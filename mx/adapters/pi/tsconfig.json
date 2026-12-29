@@ -1,0 +1,11 @@
+{
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@earendil-works/pi-coding-agent": ["../../../hypervisor/extension/node_modules/@earendil-works/pi-coding-agent"],
+      "@earendil-works/pi-ai": ["../../../hypervisor/extension/node_modules/@earendil-works/pi-ai"],
+      "fast-check": ["../../../hypervisor/extension/node_modules/fast-check"]
+    }
+  },
+  "include": ["."]
+}

@@ -7,6 +7,7 @@ import shutil
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import dispatch_steps as steps
@@ -98,6 +99,8 @@ class World:
     landings: list[landing.Landed] = field(default_factory=list)  # what GitHub is found to have landed
     env: dict[str, str] = field(default_factory=dict)
     runner: str = ""
+    session: str = ""
+    now: str = "2026-10-06T08:00:00+00:00"  # the clock, which a wait moves
     installed: bool = True  # `hosts` on PATH
     terminal: tuple[int, int] | None = None
     typed: str = ""  # stdin
@@ -107,7 +110,6 @@ class World:
     printed: list[str] = field(default_factory=list)
     waits: list[tuple[str, int]] = field(default_factory=list)
     waited: Callable[[], object] = lambda: None  # called at each wait
-    now: float = 1_800_000_000  # the clock, which a wait moves
     on_stdout: list[str] = field(default_factory=list)  # the commands whose own output went there
     boards: int = 0
     followed: steps.Follow | None = None
@@ -131,7 +133,7 @@ class World:
     def play(self, *argv: str) -> int:
         """The exit status of `dispatch <argv>`, what it said and printed since the last one kept."""
         self.ran, self.given, self.said, self.printed, self.waits, self.on_stdout = [], [], [], [], [], []
-        caller = steps.Caller(ME, Path("/home/agent"), self.env, Path("/mx/skills/dispatch"), 7, self.runner)
+        caller = steps.Caller(ME, Path("/home/agent"), self.env, Path("/mx/skills/dispatch"), self.session, 7, self.runner)
         try:
             return self.perform(steps.dispatched(argv[0], list(argv[1:]), caller))
         except steps.Died as died:
@@ -277,10 +279,13 @@ class World:
     def on_wait(self, step: steps.Wait) -> None:
         self.said.append(step.line)
         self.waits.append((step.what, step.seconds))
-        self.now += step.seconds
+        self.passes(step.seconds)
         self.waited()
 
-    def on_now(self, step: steps.Now) -> float:
+    def passes(self, seconds: int) -> None:
+        self.now = (datetime.fromisoformat(self.now) + timedelta(seconds=seconds)).isoformat()
+
+    def on_now(self, step: steps.Now) -> str:
         return self.now
 
     def on_become(self, step: steps.Become) -> None:

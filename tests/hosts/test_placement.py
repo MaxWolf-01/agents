@@ -29,9 +29,10 @@ def entry(**said) -> dict:
 
 
 def r(target: str, *, account="personal", isolated=True, state="up", held=0, slots=6, offers=("x86_64",),
-      free=8388608, most=10485760, pressure=1.0, withholds=(), placement=None):
+      free=8388608, most=10485760, pressure=1.0, withholds=(), placement=None, slow_line=None):
+    slow = hosts.SlowLine(*slow_line) if isinstance(slow_line, tuple) else slow_line
     return Reading(target, target.split("@")[1], account, isolated, state, held, slots, list(offers), free, most,
-                   pressure, list(withholds), placement)
+                   pressure, list(withholds), placement, slow)
 
 
 # --- a reading, from a probe's answer
@@ -55,23 +56,41 @@ def test_a_host_offers_what_was_probed_and_its_entrys_has_less_its_withholds() -
 
 
 def test_a_locked_hosts_reading_counts_nothing_and_carries_what_its_entry_says() -> None:
-    assert hosts.reading(entry(withholds=["gpu"]), answer("locked=1")) == Reading(
-        "agent@box", "box", None, None, "locked", None, None, ["docker"], None, None, None, ["gpu"], None)
+    assert hosts.reading(entry(withholds=["gpu"]), answer(
+        "locked=1", 'slow_line={"on":true,"phase":"holding","cap_kbit":720,"line_kbit":800}')) == Reading(
+        "agent@box", "box", None, None, "locked", None, None, ["docker"], None, None, None, ["gpu"], None, None)
 
 
 def test_an_up_hosts_reading_names_its_slots_capabilities_memory_and_pressure() -> None:
     up = hosts.reading(entry(isolated=True, account="personal", has=[]), answer(
         "held=1", "slots=6", "arch=x86_64", "memtotal_kb=16000000", "memavail_kb=9000000", "pressure=2.50", "gpu=GeForce|0|460|4096"))
-    assert up == Reading("agent@box", "box", "personal", True, "up", 1, 6, ["gpu", "x86_64"], 9000000, 16000000, 2.5, [], None)
+    assert up == Reading("agent@box", "box", "personal", True, "up", 1, 6, ["gpu", "x86_64"], 9000000, 16000000, 2.5, [], None, None)
+
+
+@pytest.mark.parametrize(("lines", "expected"), [
+    pytest.param([], None, id="absent"),
+    pytest.param(['slow_line={"on":false}'], None, id="off"),
+    pytest.param(['slow_line={"on":true,"phase":"open","cap_kbit":null,"line_kbit":800}'], None, id="on without a cap"),
+    pytest.param(['slow_line={"on":true,"phase":"holding","cap_kbit":720,"line_kbit":800}'], (720, 800), id="holding a cap"),
+    pytest.param(['slow_line={"on":true,"phase":"draining","cap_kbit":400,"line_kbit":null}'], (400, None), id="draining before line speed is known"),
+    pytest.param(['slow_line={"on":true,"phase":"fixed","cap_kbit":800,"line_kbit":950}'], (800, None), id="fixed rate ignores prior line speed"),
+    pytest.param(["slow_line=not-json"], None, id="unreadable output"),
+])
+def test_a_reading_carries_an_active_slow_line_cap_and_ignores_off_open_or_unreadable(
+        lines: list[str], expected: tuple[int, int | None] | None) -> None:
+    read = hosts.reading(entry(), answer("arch=x86_64", *lines))
+    want = hosts.SlowLine(*expected) if expected is not None else None
+    assert read.slow_line == want
 
 
 def test_json_names_each_field_of_a_reading() -> None:
     """The key names and their order, which dispatch and `clawd push` read, each value told apart from the others."""
-    reading = Reading("agent@box", "box", "personal", True, "up", 1, 6, ["gpu", "x86_64"], 9000000, 16000000, 2.5, ["docker"], "last")
+    reading = Reading("agent@box", "box", "personal", True, "up", 1, 6, ["gpu", "x86_64"], 9000000, 16000000, 2.5,
+                      ["docker"], "last", hosts.SlowLine(720, 800))
     assert json.dumps(hosts.row(reading, "A box."), separators=(",", ":")) == (
         '{"target":"agent@box","host":"box","account":"personal","isolated":true,"state":"up","slots_held":1,"slots":6,'
         '"offers":["gpu","x86_64"],"free_kb":9000000,"most_kb":16000000,"cpu_pressure":2.5,"withholds":["docker"],"placement":"last",'
-        '"description":"A box."}')
+        '"slow_line":{"cap_kbit":720,"line_kbit":800},"description":"A box."}')
 
 
 # --- placing a spawn
@@ -106,6 +125,16 @@ WAITS, NEVER = 3, 1
     pytest.param(["max@zephylux"], "personal", (),
                  [r("max@zephylux", placement="last", pressure=50), r("agent@pc", held=6), r("agent@xmg19", state="unreachable")],
                  id="a last-placed one takes the spawn when no other can"),
+    pytest.param(["agent@xmg19", "agent@pc", "agent@laptop"], "personal", (),
+                 [r("agent@laptop", slow_line=(720, 800), pressure=0, held=0), r("agent@pc", pressure=40, held=5),
+                  r("agent@xmg19", pressure=30)],
+                 id="a slow-line host after every other that can take the spawn, however idle"),
+    pytest.param(["agent@backup", "agent@laptop"], "personal", (),
+                 [r("agent@laptop", slow_line=(720, 800), pressure=0), r("agent@backup", placement="last", pressure=20)],
+                 id="a slow-line host after a fast last-placed host"),
+    pytest.param(["agent@laptop"], "personal", (),
+                 [r("agent@laptop", slow_line=(720, 800), pressure=50), r("agent@pc", held=6), r("agent@xmg19", state="unreachable")],
+                 id="a slow-line host takes the spawn when no other can"),
     pytest.param(["agent@xmg19"], "personal", (), [r("agent@pc", free=1048576, pressure=0), r("agent@xmg19", pressure=20)],
                  id="one without the memory for another worker is passed over"),
     pytest.param(["agent@pc"], "personal", (), [r("agent@pc", free=2097152)], id="one with exactly a worker's 2G free takes it"),
@@ -137,9 +166,40 @@ def test_a_spawn_no_host_takes_now_waits_or_is_never_placed(
     assert hosts.place(readings, account, needs) == ([], code)
 
 
+def test_with_no_machines_list_a_spawn_goes_to_this_machine_while_it_has_the_memory_and_what_is_asked() -> None:
+    def alone(**said) -> Reading:
+        return r(hosts.here(), account=None, isolated=None, held=None, slots=None, pressure=None, **said)
+
+    assert hosts.place([alone()], "helferline", (), unlisted=True) == ([(hosts.here(), False)], 0)
+    assert hosts.place([alone(free=0)], "helferline", (), unlisted=True) == ([], WAITS)
+    assert hosts.place([alone()], "helferline", ("gpu",), unlisted=True) == ([], NEVER)
+
+
+def test_with_no_machines_list_the_list_is_this_machine_unless_one_was_named(
+        tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    monkeypatch.setattr(hosts, "MACHINES", tmp_path / "machines.json")
+    monkeypatch.delenv("MACHINES_FILE", raising=False)
+    assert [hosts.target(entry) for entry in hosts.worker_entries()] == [hosts.here()]
+    monkeypatch.setenv("MACHINES_FILE", str(tmp_path / "machines.json"))
+    with pytest.raises(SystemExit):
+        hosts.worker_entries()
+    assert f"no machines list at {tmp_path / 'machines.json'}" in capsys.readouterr().err
+
+
 def test_each_host_comes_with_whether_it_is_isolated_and_one_whose_entry_does_not_say_is_not() -> None:
     readings = [r("agent@pc"), r("max@zephylux", isolated=False, pressure=9), r("agent@box", isolated=None, pressure=10)]
     assert hosts.place(readings, "personal", ()) == ([("agent@pc", True), ("max@zephylux", False), ("agent@box", False)], 0)
+
+
+def test_placer_readings_name_a_slow_line_cap_when_on_and_omit_it_otherwise() -> None:
+    shown = hosts.show([
+        r("agent@pc"),
+        r("agent@laptop", slow_line=(720, 800)),
+        r("agent@fixed", slow_line=(800, None)),
+    ]).splitlines()
+    assert "slow line" not in shown[0]
+    assert "slow line (cap 720 kbit/s of 800)" in shown[1]
+    assert shown[2].endswith("slow line (cap 800 kbit/s)")
 
 
 # --- what a person reads
@@ -156,4 +216,22 @@ def test_a_locked_home_is_drawn_on_a_terminal(monkeypatch: pytest.MonkeyPatch, n
     monkeypatch.setattr(sys, "stdout", Terminal())
     said = hosts.render(LOCKED, {"host": "box", "user": "agent"}, answer("locked=1"))
     assert drawn.format("  /home locked: no worker can run until `hosts unlock box`") in said
+    assert not no_color or "\033" not in said
+
+
+@pytest.mark.parametrize(("slow", "no_color", "expected"), [
+    pytest.param((720, 800), "", "\033[33m  slow line: cap 720 kbit/s of 800\033[0m", id="holding cap in yellow"),
+    pytest.param((800, None), "1", "  slow line: cap 800 kbit/s", id="fixed cap without line speed"),
+    pytest.param(None, "1", None, id="omitted when off"),
+])
+def test_a_slow_line_is_drawn_on_an_up_host_and_omitted_when_off(
+        monkeypatch: pytest.MonkeyPatch, slow: tuple[int, int | None] | None, no_color: str, expected: str | None) -> None:
+    monkeypatch.setenv("NO_COLOR", no_color)
+    monkeypatch.setattr(sys, "stdout", Terminal())
+    probe = answer("uptime=1d 2h", "cores=8", "cpu=AMD Ryzen", "df=/|50G|100G", "running=0")
+    said = hosts.render(r("agent@laptop", slow_line=slow), {"host": "laptop", "user": "agent"}, probe)
+    if expected is None:
+        assert "slow line" not in said
+    else:
+        assert f"\n{expected}\n" in said
     assert not no_color or "\033" not in said

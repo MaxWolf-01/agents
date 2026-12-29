@@ -107,6 +107,14 @@ with sync_playwright() as pw:
         page.mouse.wheel(0, dy)
         settle(page)
 
+    # a file given to the note field: pasted, pasted as a phone's clipboard holds it, its items alone, or dropped
+    GIVE = '''(field, [how, ...names]) => { const data = new DataTransfer()
+      for (const name of names) data.items.add(new File(["bytes"], name))
+      const event = how === "drop" ? new DragEvent("drop", {dataTransfer: data, bubbles: true, cancelable: true})
+        : new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true})
+      if (how === "paste-items") Object.defineProperty(event, "clipboardData", {value: {files: [], items: [...data.items].map((x) => ({kind: x.kind, getAsFile: () => x.getAsFile()}))}})
+      field.dispatchEvent(event) }'''
+
     # the address of a page served from this machine; the cache keeps it by its port, which an earlier run may have had
     def fresh(port, tab):
         base = f"http://127.0.0.1:{port}/"
@@ -504,6 +512,18 @@ with sync_playwright() as pw:
         page.click("#open-questions .t-row[data-handle=Q1] .qt")
         out["plain"] = page.evaluate('''(() => { const r = document.querySelector(".d-card").getBoundingClientRect()
           return {left: r.left, right: r.right, shown: document.querySelector(".card:not([hidden])").id} })()''')
+    elif scenario == "files_alone":
+        context, page = open_page(1280, 900)
+        page.focus("#open-questions")
+        page.keyboard.press("]")
+        page.keyboard.press("n")
+        page.keyboard.type("mine")
+        out["said"] = []
+        for how in ("paste", "drop"):
+            page.evaluate("document.getElementById('toast').textContent = ''")
+            page.locator(".note-in").evaluate(GIVE, [how, "a.png"])
+            out["said"].append(page.text_content("#toast"))
+        out["note"], out["buttons"] = page.locator(".note-in").input_value(), page.locator(".note-box button").count()
     elif scenario == "framed":
         # the page in a frame of a hub tab: what it staged comes from the hub, every change goes back to it, and the
         # send is the hub's, after which the lines it sent leave the tasks
@@ -524,12 +544,119 @@ with sync_playwright() as pw:
                   picked: r ? [...r.querySelectorAll(".pill.on")].map((p) => p.dataset.pick) : [],
                   card: c ? c.id : null, staged: c && !c.querySelector(".staged").hidden ? c.querySelector(".staged").textContent : null} })()'''
         try:
-            context, page = open_page(1280, 900, fresh(server.server_address[1], args["tab"]))
+            context, page = open_page(args.get("width", 1280), 900, fresh(server.server_address[1], args["tab"]))
             # the frame's script runs as it parses; its load waits on fonts, which the page cache answers for the tab alone
             page.wait_for_function("document.querySelector('iframe')?.contentDocument?.getElementById('open-questions')", timeout=60000)
             inner = next(f for f in page.frames if f.url.endswith("/" + Path(page_url).name))
             page.wait_for_function("window.restaged", timeout=60000)  # the page has read what the hub kept
             out["loaded"] = inner.evaluate(SHOWN)
+            if args.get("files"):
+                note = inner.locator(".note-in")
+                give = lambda how, *names: note.evaluate(GIVE, [how, *names])
+                asked = lambda n: page.wait_for_function("(n) => window.dropped.length === n", arg=n, timeout=60000)
+                answer = lambda n, r: page.evaluate("([n, r]) => window.dropped[n].answer(r)", [n, r])
+                toast = lambda words: inner.wait_for_function("(w) => document.getElementById('toast').textContent.includes(w)", arg=words, timeout=60000)
+                holds = lambda words: inner.wait_for_function("(w) => document.querySelector('.note-in').value === w", arg=words, timeout=60000)
+                fits = lambda: inner.evaluate('''(() => { const f = document.querySelector(".note-in").getBoundingClientRect(), u = document.querySelector(".note-box .ib").getBoundingClientRect()
+                  return {sideways: document.documentElement.scrollWidth > innerWidth, inside: f.left >= 0 && u.right <= innerWidth && f.right <= u.left && f.width > 200,
+                          size: getComputedStyle(document.querySelector(".note-in")).fontSize} })()''')
+                def pick(name):
+                    with page.expect_file_chooser(timeout=60000) as chooser:
+                        inner.click(".note-box .ib")
+                    # the picker takes the focus from the page
+                    note.evaluate("(f) => f.dispatchEvent(new FocusEvent('focusout', {bubbles: true}))")
+                    out["open_under_picker"] = note.count() == 1
+                    chooser.value.set_files({"name": name, "mimeType": "image/jpeg", "buffer": b"jpeg"})
+                inner.focus("#open-questions")
+                page.keyboard.press("]")
+                page.keyboard.press("n")
+                page.keyboard.type("see  here")
+                note.evaluate("(f) => f.setSelectionRange(4, 4)")
+                give("paste", "a.png")
+                asked(1)
+                page.keyboard.type("both ")  # typed while the hub saves it
+                answer(0, {"ok": True, "path": "/drops/a.png"})
+                holds("see both /drops/a.png here")
+                out["fits"] = [fits()]
+                give("paste-items", "b.png")
+                asked(2)
+                answer(1, {"ok": False, "error": "over the size cap"})
+                toast("b.png not saved: over the size cap")
+                out["after_refusal"] = note.input_value()
+                note.evaluate("(f) => f.setSelectionRange(0, 0)")
+                give("drop", "c.txt", "refused.txt")
+                asked(3)
+                answer(2, {"ok": True, "path": "/drops/c.txt"})
+                asked(4)
+                answer(3, {"ok": False, "error": "over the size cap"})
+                toast("refused.txt not saved: over the size cap")
+                holds("/drops/c.txt see both /drops/a.png here")
+                # the note left while a file is saved: the path goes after the note kept
+                give("paste", "d.png")
+                asked(5)
+                out["held"] = inner.evaluate("window.reloadWouldLose()")
+                page.keyboard.press("Enter")
+                out["held_closed"] = [note.count(), inner.evaluate("window.reloadWouldLose()"), page.evaluate("window.freed")]
+                answer(4, {"ok": True, "path": "/drops/d.png"})
+                page.wait_for_function("window.freed", timeout=60000)
+                # an edit dropped takes its file with it
+                page.keyboard.press("n")
+                give("paste", "e.png")
+                asked(6)
+                page.keyboard.press("Escape")
+                answer(5, {"ok": True, "path": "/drops/e.png"})
+                inner.wait_for_function("!window.reloadWouldLose()", timeout=60000)
+                out["inline"] = inner.evaluate("window.waitingBatch()")
+                # and in the to-do's card, from the picker
+                page.keyboard.press("]")
+                page.keyboard.press("Enter")
+                page.keyboard.press("n")
+                out["fits"].append(fits())
+                pick("f.jpg")
+                asked(7)
+                answer(6, {"ok": True, "path": "/drops/f.jpg"})
+                holds("/drops/f.jpg")
+                # left for another window, as to drag a file in, the note stays; left for elsewhere in the page, it is kept and closes
+                page.evaluate("document.hasFocus = () => false")
+                note.evaluate("(f) => f.dispatchEvent(new FocusEvent('focusout', {bubbles: true}))")
+                out["window_left"] = note.count()
+                page.evaluate("delete document.hasFocus")
+                note.evaluate("(f) => f.blur()")
+                out["left"] = note.count()
+                out["batch"] = inner.evaluate("window.waitingBatch()")
+                # the answer sent while its file is being saved
+                page.keyboard.press("n")
+                give("paste", "g.png")
+                asked(8)
+                page.keyboard.press("Enter")
+                inner.evaluate("window.waitingSent(window.waitingBatch())")
+                answer(7, {"ok": True, "path": "/drops/g.png"})
+                toast("A1 was sent without /drops/g.png")
+                out["after_send"] = inner.evaluate("window.waitingBatch()")
+                out["dropped"] = page.evaluate("window.dropped.map((d) => [d.name, d.size])")
+            if args.get("went_on"):
+                out["elsewhere"], out["saved"] = page.evaluate("[window.elsewhere, window.saved.at(-1)]")
+                out["followed"] = inner.evaluate('''(tag) => { let to = null
+                  document.querySelector(".t-on").addEventListener("click", (e) => { e.preventDefault(); to = e.target.href })
+                  const a = document.querySelector(".turn-body").appendChild(Object.assign(document.createElement("a"), {href: tag}))
+                  a.click()
+                  return to }''', args["went_on"])
+                # and those staged in another browser, once the hub tab tells the page, `there` being what the other page's session has
+                out["later"] = []
+                for there, here in args["later"]:
+                    page.evaluate("([there, here]) => { window.elsewhere = there; window.kept = here; window.moved = window.saved.length }", [there, here])
+                    inner.evaluate("window.waitingChanged()")
+                    page.wait_for_function('''window.saved.length > window.moved
+                      || document.querySelector("iframe").contentDocument.body.textContent.includes("still staged here: no unit")''', timeout=60000)
+                    out["later"].append([page.evaluate("window.elsewhere"), inner.evaluate(SHOWN)["badge"]])
+                # and with no hub, where the browser keeps what is staged
+                page.goto(page.url.rsplit("/", 1)[0] + "/" + Path(page_url).name)
+                [own, other] = page.evaluate('''([doc]) => { const key = (s) => "session-page:staged:" + s
+                  const keys = [document.getElementById("session-id").dataset.copy, document.querySelector(".t-on").dataset.to].map(key)
+                  localStorage.setItem(keys[0], JSON.stringify(doc)); return keys }''', [args["later"][0][1]])
+                page.reload()
+                page.wait_for_function("(key) => localStorage.getItem(key)", arg=other, timeout=60000)
+                out["alone"] = [json.loads(page.evaluate("(key) => localStorage.getItem(key)", key))["staged"] for key in (own, other)]
             if args.get("send"):
                 inner.focus("#open-questions")
                 out["steps"] = []
@@ -674,6 +801,38 @@ with sync_playwright() as pw:
                 out["met"] += [f"{width} {theme}: {m}" for m in met]
                 out["views"].append({"width": width, **view})
                 context.close()
+    elif scenario == "small_text":
+        # every text the page holds that is under 12.5 px, a key's chip and a count's badge left out
+        SMALL = '''() => {
+          const small = {}, note = (el, text, size) => { if (parseFloat(size) < 12.5) small[`${el.localName}.${el.className?.baseVal ?? el.className}: ${text}`] = size }
+          for (const el of document.body.querySelectorAll("*:not(script, style, kbd, kbd *, .key-over, .rv b, .pn b)")) {
+            const text = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data.trim()).join(" ").trim()
+            if (text) note(el, text.slice(0, 40), getComputedStyle(el).fontSize)
+            for (const part of ["::before", "::after"]) {
+              const style = getComputedStyle(el, part), says = /^"(.*\\S.*)"$/.exec(style.content)
+              if (says) note(el, says[1], style.fontSize)
+            }
+          }
+          return small }'''
+        out["small"], out["held"] = {}, []
+        for width in args["widths"]:
+            context, page = open_page(width, 900)
+            context.grant_permissions(["clipboard-read", "clipboard-write"])
+            page.click("#session-id")
+            page.wait_for_selector(".copied-tip")
+            out["small"] |= page.evaluate(SMALL)
+            page.keyboard.press("l")
+            page.wait_for_function("document.querySelector('#log .stretch')", timeout=60000)
+            page.click("#log [data-level=steps]")
+            page.evaluate("document.querySelectorAll('#log .step > button').forEach((b) => b.click())")
+            page.wait_for_selector("#log .detail .more", timeout=10000)
+            page.hover("#log .levels [data-tip]")
+            page.wait_for_selector(".tip.on", timeout=10000)
+            out["small"] |= page.evaluate(SMALL)
+            page.keyboard.press("?")
+            out["small"] |= page.evaluate(SMALL)
+            out["held"].append(page.evaluate("[...document.querySelectorAll('.rail .sent, .rail .spent, .opttab th, #log .size, #log .label, .turn code')].map((el) => el.className || el.localName)"))
+            context.close()
     elif scenario == "log":
         # the drawer as the reader sees it: open or not, the turn it names, each step's line
         context, page = open_page(1280, 800)
@@ -884,6 +1043,10 @@ with sync_playwright() as pw:
         page.click("#rest-landed > summary")
         page.reload()
         out["rests"] = page.evaluate("[...document.querySelectorAll('.rest')].map((d) => [d.id, d.open])")
+        file = Path(args["file"])
+        file.write_text(file.read_text().replace('<details class="rest" id="rest-next">', '<details class="rest" id="rest-new" open><summary>New</summary></details><details class="rest" id="rest-next">'))
+        page.reload()
+        out["new"] = page.evaluate("document.querySelector('#rest-new').open")
     elif scenario == "folds":
         context, page = open_page(args["width"], 1400)
         HEADS = [".said.more", "#rest-next", "#rest-landed", ".past-list", "#artefacts .chats"]
@@ -1167,13 +1330,16 @@ def hub_tab(page: Path, kept: dict) -> str:
     under way would be, and hands the page back the lines it sent, the box's own words after them."""
     tab = page.parent / "tab.html"
     tab.write_text("""<!doctype html><meta charset="utf-8"><script>
-window.wcCatch = () => {}; window.saved = []; window.sent = null; window.words = "and go"; window.kept = KEPT;
+window.wcCatch = () => {}; window.saved = []; window.dropped = []; window.freed = 0; window.pageFree = () => { window.freed++ }; window.sent = null; window.words = "and go"; window.kept = KEPT; window.elsewhere = {};
 window.hubWaiting = {
   holds: () => true,
   restaged: () => { window.restaged = true },
   load: async () => ({ ok: true, staged: window.kept }),
   save: async (w, doc) => { window.saved.push(doc); return { ok: true } },
+  stagedOf: async (w, session) => window.elsewhere ? { ok: true, staged: window.elsewhere[session] ?? null } : { ok: false, error: "no unit" },
+  stageOn: async (w, session, doc) => { window.elsewhere[session] = doc; return { ok: true } },
   words: () => window.words,
+  drop: (w, file) => new Promise((answer) => window.dropped.push({ name: file.name, size: file.size, answer })),
   send: async (w) => {
     const batch = w.waitingBatch().split("\\n").filter((l) => !l.startsWith("A1:")).join("\\n")
     window.sent = batch + "\\n\\n" + window.words
@@ -1624,6 +1790,25 @@ def worked(transcript: Path, out: Path) -> Path:
 
 
 @pytest.mark.starts_process
+def test_no_text_is_smaller_than_twelve_and_a_half_pixels(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
+    """A key's chip and a count's badge aside, whatever the page holds at a wide window and on a phone: its bar, its turns and
+    the column beside them, the cards with their option table, the log with its steps open, a tooltip."""
+    page, _ = rendered
+    record = page.parent / "turns" / "03.md"
+    asked = WAITING.partition("## Questions\n\n")[2].partition("  - (b)")[0].replace("[Q1]", "[Q90]")
+    record.write_text(record.read_text().replace("## Questions\n\n", "## Questions\n\n" + asked + "  - (b) Wait\n", 1))
+    spoken = worked(transcript, tmp_path / "t.jsonl")
+    usage = {"input_tokens": 5, "cache_read_input_tokens": 123456, "cache_creation_input_tokens": 45678, "output_tokens": 12345}
+    spoken.write_text(spoken.read_text() + json.dumps({"type": "assistant", "timestamp": "2026-09-23T01:24:00Z", "message": {
+        "id": "m", "role": "assistant", "content": [{"type": "text", "text": "done"}], "usage": usage}}) + "\n")
+    write_page(read_session(page.parent, spoken), datetime.now())
+    seen = probe(page, "small_text", widths=(WIDTHS[0], WIDTHS[-1]))
+    for held in seen["held"]:
+        assert {"sent", "spent", "th", "size", "label", "code"} <= set(held), f"not the page meant: {held}"
+    assert seen["small"] == {}
+
+
+@pytest.mark.starts_process
 def test_the_log_opens_on_demand_on_the_focused_turns_tool_calls(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
     """show-a-turns-tool-calls-on-demand: closed, the page shows no log and has loaded none of it. l
     opens the newest turn's calls in order, one line each, and the log follows j and k. A Bash call
@@ -1808,8 +1993,9 @@ def folded_page(page: Path, second: str) -> list[str]:
 @pytest.mark.starts_process
 def test_a_chat_turn_folded_in_the_timeline_is_marked_on_the_fold(waiting_page: Path) -> None:
     ids = folded_page(waiting_page, filler(2))
-    seen = probe(waiting_page, "chats")
+    seen = probe(waiting_page, "chats", file=str(waiting_page))
     assert seen["rests"] == [["rest-next", False], ["rest-landed", True]], "each fold as the reader left it"
+    assert seen["new"], "a fold the reader has not met is as the page was rendered"
     assert seen["log"] == "chat Noted.", "the log's head names a chat turn by its first line"
     assert seen["folded"] == {"open": False, "marked": ["2 chat replies"], "turn": ids[1]}
     assert seen["opened"] == {"open": True, "marked": ["2 chat replies"], "turn": ids[1]}
@@ -2001,6 +2187,27 @@ def test_in_a_hub_tab_the_staging_is_the_hubs_and_the_send_takes_the_lines_it_se
 
 
 @pytest.mark.starts_process
+def test_what_was_staged_on_an_item_that_went_on_to_another_page_is_staged_there(waiting_page: Path, tmp_path: Path) -> None:
+    """a-pickup-brings-what-was-left-open, its third round: an answer given on the page before reaches the session that holds
+    the question now. A link to the question here leads to its card there."""
+    directory, onward = waiting_page.parent, waiting_page.parent.with_name("b" * 8)
+    (onward / "turns").mkdir(parents=True)
+    (onward / "previous").write_text(f"{directory.name}\n")
+    (onward / "turns" / "00.md").write_text("---\ndate: 2026-09-23\n---\n\n# Carried over\n\n## Questions\n\n- [Q1] **Which?**\n  - (a) one\n  - (b) two\n")
+    waiting_page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
+    kept = {"staged": {"Q1": {"pick": "b", "note": "and soon"}, "A1": {"act": "done"}}, "sent": {}}
+    later = {"staged": {"Q1": {"act": "wait what"}, "A1": {"act": "done"}}, "sent": {}}
+    newer, sent = ({onward.name: {"staged": staged, "sent": went, "said": {}}} for staged, went in (({"Q1": {"pick": "a"}}, {}), ({}, {"Q1": 1})))
+    seen = probe(waiting_page, "framed", root=str(directory), tab=hub_tab(waiting_page, kept), went_on="#q1",
+                 later=[[newer, later], [sent, later], [None, later]])
+    assert seen["elsewhere"] == {onward.name: {"staged": {"Q1": {"pick": "b", "note": "and soon"}}, "sent": {}, "said": {}}}
+    assert seen["saved"]["staged"] == {"A1": {"act": "done"}} and seen["loaded"]["staged"] == ["A1"], "what stayed here is staged here"
+    assert seen["followed"] == f"{(onward / PAGE).as_uri()}#q1"
+    assert seen["later"] == [[newer, "1"], [sent, "1"], [None, "2"]], "what is staged or sent there already is the newer, and what cannot go there stays"
+    assert seen["alone"] == [{"A1": {"act": "done"}}, {"Q1": {"act": "wait what"}}]
+
+
+@pytest.mark.starts_process
 @pytest.mark.parametrize("width", [1400, 700, 530])
 def test_the_list_of_earlier_sessions_opens_walks_copies_and_closes_by_key_and_says_so_to_the_hub(waiting_page: Path, tmp_path: Path, width: int) -> None:
     """what-a-new-session-is-told-of-earlier-ones: `e` or a click opens it, j and k walk it, Enter opens a session's page,
@@ -2113,6 +2320,29 @@ def test_a_change_staged_in_another_browser_shows_without_a_reload_and_leaves_a_
     assert seen["noting"] == "mine\ntoo", seen
     assert seen["saved"]["staged"] == {"Q1": {"pick": "a", "note": "mine\ntoo"}}, seen["saved"]
     assert (seen["emptied"]["staged"], seen["emptied"]["badge"]) == ([], ""), seen["emptied"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("width", (1400, 530, 400))
+def test_a_note_takes_files_pasted_dropped_and_uploaded(waiting_page: Path, width: int) -> None:
+    """question-fields-take-pasted-and-uploaded-files: each file's path lands at the note's cursor and in what is staged."""
+    seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, {"staged": {}, "sent": {}}), files=True, width=width)
+    kept = "/drops/c.txt see both /drops/a.png here"
+    assert seen["after_refusal"] == "see both /drops/a.png here", "a refusal leaves the words"
+    assert seen["held"] and seen["held_closed"] == [0, True, 0], "no reload while a file is being saved, its note closed or not"
+    assert seen["inline"] == f"Q1: {kept} /drops/d.png", "a note closed meanwhile takes the path at its end, an edit dropped takes none"
+    assert seen["open_under_picker"] and (seen["window_left"], seen["left"]) == (1, 0), seen
+    assert seen["batch"] == f"Q1: {kept} /drops/d.png\nA1: /drops/f.jpg"
+    assert seen["dropped"] == [["a.png", 5], ["b.png", 5], ["c.txt", 5], ["refused.txt", 5], ["d.png", 5], ["e.png", 5], ["f.jpg", 4], ["g.png", 5]]
+    assert seen["after_send"] == "", "a path is staged on no item already sent"
+    for fit in seen["fits"]:
+        assert not fit["sideways"] and fit["inside"] and (width > 640 or fit["size"] == "16px"), seen["fits"]
+
+
+@pytest.mark.starts_process
+def test_a_page_no_hub_frames_says_where_a_note_takes_files(waiting_page: Path) -> None:
+    seen = probe(waiting_page, "files_alone")
+    assert seen == {"said": ["open this page in the hub to attach files"] * 2, "note": "mine", "buttons": 0}
 
 
 @pytest.mark.starts_process
