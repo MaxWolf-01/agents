@@ -14,10 +14,9 @@ import base_harness
 import crossing
 import looks
 from base_harness import Indexed, SessionState, Shows, claimed, drop_ended, for_model, implementing, session_homes
-from crossing import start_links
 from session_jobs import Held, session_jobs
 
-__all__ = ["Held", "Indexed", "SessionState", "drop_ended", "session_jobs", "start_links"]
+__all__ = ["Held", "Indexed", "SessionState", "drop_ended", "session_jobs"]
 
 SHOWN = {adapter.name: adapter for adapter in implementing("show")}
 

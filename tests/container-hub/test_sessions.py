@@ -351,4 +351,4 @@ def test_a_session_moved_here_is_claimed_from_the_host_it_ran_on(w: InProcess, m
     mx = w.hub.moves.front_end.base_harness
     assert mx.is_here("k7m4xffffffffff2")
     assert [(claim.session, claim.to) for claim in mx.claims()] == [("k7m4xffffffffff2", f"{USER}@pc")]
-    assert w.linked == [[f"{USER}@pc"]]
+    assert w.linked == [("keep", f"{USER}@pc")]

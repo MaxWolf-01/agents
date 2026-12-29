@@ -79,11 +79,12 @@ def entry_of(job_id: str) -> dict | None:
 
 
 def loaded(path: Path) -> dict | None:
+    """What a file here says; None where there is none, or a damaged one."""
     try:
         said = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
-    return said if isinstance(said, dict) and {"id", "job", "machine", "session", "state"} <= said.keys() else None
+    return said if isinstance(said, dict) else None
 
 
 def keep(entry: dict) -> None:
@@ -96,7 +97,7 @@ def drop(job_id: str) -> None:
 
 def marks() -> list[dict]:
     """Every end of a job elsewhere that a session was shown, each with the name of its file as its `id`."""
-    return [json.loads(path.read_text()) | {"id": path.name} for path in sorted(shown_root().glob("*")) if len(path.name) == 64]
+    return [said | {"id": path.name} for path in sorted(shown_root().glob("[!.]*")) if (said := loaded(path))]
 
 
 def was_shown(session: str, on: str, job: str, status: str) -> bool:
@@ -397,10 +398,9 @@ class Side:
         """Where a stray session is; nothing while it is on its way, or the machine that has it has not heard which ends to expect and
         which it was shown."""
         away = gone_to(session)
-        if away and (away.at == self.peer or any(mailbox.resolve_session(said["session"]) == session
-                                                 for there in [owed().get(away.at, Owed())] for said in (*there.handed, *there.shown))):
-            return []
-        if not away and not is_here(session):
+        there = owed().get(away.at, Owed()) if away else Owed()
+        unheard = {mailbox.resolve_session(said["session"]) for said in (*there.handed, *there.shown)}
+        if session in unheard or (away.at == self.peer if away else not is_here(session)):
             return []
         self.strays.discard(session)
         return [{"moved": {"session": session, "at": away.at, "moves": away.moves}} if away else {"again": {}}]

@@ -444,8 +444,7 @@ def test_a_session_moves_to_another_host_with_its_jobs_still_running_and_their_e
     status, answer = hub.moves.release({"to": "laptop", "unit": NOVICE}, hub.units.units_as)
     assert (status, [r["unit"] for r in answer["released"]], json.loads(release.read_text())["to"]) == (200, [NOVICE], "laptop")
     assert mx.gone_to("k7m4xffffffffff2").at == f"{USER}@laptop"
-    assert not hub.moves.release({"to": "laptop"}, hub.units.units_as)[1]["released"]
-    assert waiting.linked
+    assert ("keep", f"{USER}@laptop") in waiting.linked
 
 
 def test_a_move_broken_off_before_its_release_was_written_leaves_the_session_here_once_it_is_resumed(

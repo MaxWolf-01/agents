@@ -313,7 +313,7 @@ def test_a_line_that_is_none_changes_nothing(world: World, line: dict) -> None:
 
 def test_damaged_files_owe_nothing(world: World) -> None:
     with world[LAP].here():
-        for path in (crossing.awaited_root() / "a.json", operation_record.records() / "claims/b.json", operation_record.records() / "away/c.json"):
+        for path in (crossing.awaited_root() / "a.json", crossing.shown_root() / "d", operation_record.records() / "claims/b.json", operation_record.records() / "away/c.json"):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("{")
         assert crossing.owed() == {} and gone_to("c") is None

@@ -293,7 +293,7 @@ class Moves:
         record = {"to": to, "at": at, "from": self.sources.host, "unit": self.kept.load(session)}
         for path in written:
             write_json(path.with_name(session + RELEASE), record)
-        self.front_end.start_links()
+        self.front_end.crossing.start_links()
         return "", at
 
     def jobs_refusal(self, session: str, live: dict[str, dict]) -> str | None:
@@ -459,7 +459,7 @@ class Moves:
         self.sources.transcripts[session] = local
         try:
             self.front_end.base_harness.arrived(session, found["copy"].root / self.front_end.base_harness.IN_A_HOME)
-            self.front_end.start_links()
+            self.front_end.crossing.start_links()
         except OSError as e:  # the session goes on as a new one of mx's
             print(f"the record of {session}: {e}", file=sys.stderr, flush=True)
         host = found["copy"].root.parent.name
