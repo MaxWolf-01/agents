@@ -228,6 +228,15 @@ check "run of a command that fails at once exits 1" 1 $?
 check "and says so with the log's last line" \
     "address 8000 already in use" "$(grep -o 'address 8000 already in use' <<<"$early")"
 
+# The other checks give `run` longer to see a command end, as a busy machine can need.
+from=$(date +%s%N)
+"$job" run jt-goes-on -- sleep 6158 >/dev/null
+took=$(( ($(date +%s%N) - from) / 1000000 ))
+check "run of a command that goes on returns once its first second is over, and not much later" yes \
+    "$([ "$took" -ge 1000 ] && [ "$took" -lt 40000 ] && echo yes || echo "after $took ms")"
+"$job" stop jt-goes-on >/dev/null
+"$job" rm jt-goes-on >/dev/null
+
 # --- signals reach the command as they would in place
 
 # A shell starts a background command with SIGINT and SIGQUIT ignored, and the
@@ -1094,7 +1103,8 @@ timeout 120 tail $(printf ' --pid=%s' $left) -f /dev/null
 check "so does one a stop did not end" "Job jt-outlasts lost its runner" "$(heard "$scratch/heard" | cut -d'|' -f10)"
 touch "$scratch/outlasted"
 wait "$stopping"
-stood_in "$job" run jt-hangup-tty --tty -- sleep 6155 >/dev/null
+stood_in "$job" run jt-hangup-tty --tty -- bash -c 'echo ready; exec sleep 6155' >/dev/null
+"$job" wait jt-hangup-tty --watch ready >/dev/null
 hung_up=$(runner jt-hangup-tty)
 tmux kill-session -t "=job-jt-hangup-tty"
 timeout 120 tail --pid="$hung_up" -f /dev/null
@@ -1506,6 +1516,17 @@ for how in asks plain; do
     check "job stop ends a stopped command with the exit it makes of the TERM: $how" "T|0|143" "$state|$?|$(exit_in "jt-stop-$how")"
     "$job" rm "jt-stop-$how" >/dev/null
 done
+# bash's `wait -n` answers 127, as of no job, for about one in 600 stopped commands that end; here it does for this one.
+# The runner has the environment of the tmux server.
+tmux set-environment -g 'BASH_FUNC_wait%%' \
+    '() { [ "$1" = -n ] || { builtin wait "$@"; return; }; while kill -0 "${@: -1}" 2>/dev/null; do sleep 0.05; done; return 127; }'
+"$job" run jt-stop-unsaid -- bash -c 'echo $$ > "$0"; echo ready; while :; do sleep 0.1; done' "$scratch/stop-unsaid" >/dev/null
+tmux set-environment -gu 'BASH_FUNC_wait%%'
+await jt-stop-unsaid ready
+kill -STOP "$(cat "$scratch/stop-unsaid")"
+"$job" stop jt-stop-unsaid >/dev/null 2>&1
+check "...and with that exit too where bash's wait for any job misses it" 143 "$(exit_in jt-stop-unsaid)"
+"$job" rm jt-stop-unsaid >/dev/null
 # A call with no window is a spawned session's, which no message reaches.
 asked=$(as_agent timeout 120 "$job" call jt-call-asks-spawned --no-window -- bash -c 'read -r a < /dev/tty')
 check "a call with no window whose command waits for input returns at once, and promises no message" \
