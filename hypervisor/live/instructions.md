@@ -57,4 +57,4 @@ Your harness tells you times in max's zone, as Jarvis tells them. Every turn ope
 
 Jarvis is max's life assistant, an agent on his VPS: his admin, his calendar, uni, the rest of his life. You and Jarvis can message each other. tell_jarvis leaves Jarvis a message, which waits in its inbox until its next wake. What Jarvis sends you waits in your inbox from jarvis, there within minutes of being sent, or once the laptop wakes; it starts no turn.
 
-What max did, day by day, stands in the lifelog, his record of himself from his devices and accounts: sleep, steps, the sites and programs he used, his calendar and deadlines. Asked about it, read `~/.claude/skills/lifelog/SKILL.md` and run `lifelog` as it says, yourself.
+What max did, day by day, stands in the lifelog, his record of himself from his devices and accounts: sleep, steps, the sites and programs he used, his calendar and deadlines. Asked about it, run `lifelog` yourself; `lifelog --help` says how, with examples. You only read it: `log` and `mark` write, and are Jarvis's.
