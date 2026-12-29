@@ -30,8 +30,8 @@ afterEach(() => {
 });
 
 /** Leaves a message as `pi_send.py` does, for `session` in a process. */
-function left(id: string, session: string, { pid, began }: { pid: string; began: string }) {
-  writeFileSync(path.join(inbox, `${session}@${pid}@${began}@${id}.json`), JSON.stringify({ id, body: `${id} ended` }));
+function left(id: string, session: string, { pid, began }: { pid: string; began: string }, more: object = {}) {
+  writeFileSync(path.join(inbox, `${session}@${pid}@${began}@${id}.json`), JSON.stringify({ id, body: `${id} ended`, ...more }));
 }
 const holder = (session: string, at: { pid: string; began: string }, more: Partial<Holder> = {}): Holder => ({ session, ...at, durable: true, held: new Set(), ...more });
 const taken = (by: Holder) => take(inbox, by).messages.map(({ id }) => id);
@@ -42,22 +42,39 @@ test("a message is for the process it was sent to, whatever session that holds b
   expect(taken(holder("b", HERE))).toEqual(["1"]);
 });
 
-test("an extension that keeps its messages itself has each once, from every process its session had, and one it could not keep again", async () => {
-  const kept: string[] = [];
-  let full = true;
-  const look = handsOver("a", async ({ id }) => {
-    if (id === "2" && full) throw new Error("no room");
-    kept.push(id);
-  });
+test("an extension that keeps its messages itself has all that wait at once, from every process its session had, again until it takes them, and more as they come", async () => {
+  const offered: string[][] = [];
+  let takes = false;
+  let { promise, resolve: more } = Promise.withResolvers<void>();
   left("1", "a", ENDED);
   left("2", "a", HERE);
   left("3", "b", ENDED);
-  await expect(look()).rejects.toThrow("no room");
-  full = false;
-  await Promise.all([look(), look()]);
-  await look();
-  expect(kept).toEqual(["1", "2"]);
-  expect(readdirSync(inbox)).toEqual([`b@${ENDED.pid}@${ENDED.began}@3.json`]);
+  const { look, letters, stop } = handsOver("a", (messages) => (offered.push(messages.map(({ id }) => id)), takes && more(), takes), (error) => { throw error; });
+  closed = stop;
+  takes = true;
+  look();
+  look();
+  expect(offered.filter((ids) => ids.join() !== "1,2")).toEqual([]);
+  expect(readdirSync(inbox).sort()).toEqual([`b@${ENDED.pid}@${ENDED.began}@3.json`, "read"]);
+  expect(readdirSync(path.join(inbox, "read")).length).toBe(2);
+  ({ promise, resolve: more } = Promise.withResolvers<void>());
+  left("4", "a", HERE);
+  await promise;
+  left("5", "a", HERE, { wake: false });
+  look();
+  expect(offered.at(-1)).toEqual(["4"]);
+  expect(letters().map(({ id }) => id)).toEqual(["5"]);
+});
+
+test("a letter wakes no session and goes into no turn whole: the next turn is told of it, once", () => {
+  const { on, sent, turnEnds } = pi();
+  left("1-ab", "a", ENDED, { wake: false, from: "k7m4 (board)", subject: "the board renders" });
+  jest.advanceTimersByTime(5000);
+  expect([turnEnds("completed"), sent]).toEqual([undefined, []]);
+  const told = on("before_agent_start") as { message: { content: string } };
+  expect(told.message.content).toBe("Unread in your inbox, each opened by `sessions inbox` with its id:\n- ab, from k7m4 (board): the board renders");
+  expect(on("before_agent_start")).toBeUndefined();
+  expect(readdirSync(inbox).length).toBe(1);
 });
 
 test("a message to a process that ended is for whoever resumes the session, oldest first, and for no other session", () => {

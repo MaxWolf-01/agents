@@ -1206,7 +1206,7 @@ ROUTES = (
     Route("GET", "/api/u/<key>", lambda h: h.hub.unit_answer(urllib.parse.unquote(h.rest)),
           doc="""one unit, its "number" null (the rail's index has it), or, for a session the search lists
           that has no unit, the unit it would be, kept nowhere: {"unit", "session", "account", "title", "short", "called" (the code mx gave it, "" where it
-          has none), "tree", "repo", "state", "waiting_for",
+          has none), "started_by" (what the session that started it is called, "" where none did), "tree", "repo", "state", "waiting_for",
           "untyped" (why the hub cannot type into its session, where its base harness gives no way to), "moves" (whether
           its base harness's sessions move to another host or profile),
           "pane", "panes" (every pane its session's processes run in, as the registry names them),

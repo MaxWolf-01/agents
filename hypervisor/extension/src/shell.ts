@@ -2,7 +2,7 @@
 
 import { createHash } from "node:crypto";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { handsOver } from "../../../mx/adapters/pi/inbox.ts";
+import { handsOver, type Message, sentAt } from "../../../mx/adapters/pi/inbox.ts";
 import { bashUnderJob } from "../../../mx/adapters/pi/job.ts";
 import type { Inbox } from "./inbox.ts";
 
@@ -17,8 +17,18 @@ export function shell(pi: ExtensionAPI, profile: string, inbox: Inbox): { tool: 
 	// Each start is a new session to pi. A job outlives it, and its end is the next one's to hear.
 	const session = `hypervisor-${createHash("sha256").update(profile).digest("hex").slice(0, 12)}`;
 	const adapted = (env: NodeJS.ProcessEnv) => ({ ...Object.fromEntries(Object.entries(env).filter(([name]) => !OWN.includes(name))), PI_SESSION_ID: session });
+	const failed = (error: unknown) => {
+		throw error;
+	};
+	let handing: ReturnType<typeof handsOver> | undefined;
 	return {
 		tool: bashUnderJob(pi, adapted) as unknown as ToolDefinition,
-		arrive: handsOver(session, ({ at, from, body }) => inbox.post({ at: at.toISOString(), from: from || "mx", text: body, ping: true })),
+		arrive: async () => {
+			const posted: Promise<void>[] = [];
+			const keep = (messages: Message[]) => posted.push(...messages.map((one) => inbox.post({ at: sentAt(one).toISOString(), from: one.from || "mx", text: one.body, ping: true }))) > 0;
+			if (handing) handing.look();
+			else handing = handsOver(session, keep, failed);
+			await Promise.all(posted);
+		},
 	};
 }

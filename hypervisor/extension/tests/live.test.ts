@@ -97,7 +97,7 @@ test("what mx sends the hypervisor's pi, as the end of a job its bash left runni
 	try {
 		assert.ok(await until(() => reports.length > 0));
 		assert.match(reports[0], /^\[job build\] \(sent Mon, 16 Nov 2026, 23:05 CET\) Job build ended with exit 0 after 41 s\.$/m);
-		assert.deepEqual(readdirSync(sent), []);
+		assert.deepEqual(readdirSync(sent), ["read"]);
 		assert.ok(await until(() => readdirSync(path.join(store, "inbox", "read")).length === 1));
 		assert.equal(reports.length, 1);
 	} finally {

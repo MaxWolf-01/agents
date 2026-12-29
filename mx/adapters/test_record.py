@@ -15,7 +15,9 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator
 from functools import partial
+from itertools import count
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from hypothesis import given, settings
@@ -1020,3 +1022,60 @@ def test_the_command_finds_frees_and_messages_a_session_of_this_host(machine: Ca
     other.turn()
     several = run("records", "0000").stderr
     assert re.search(r"names 2 sessions, say which by more of its id:\n  \w{16}    idle on desk\n", several)
+
+
+# ---- what one session has to do with another --------------------------------------
+
+
+def tells(sender: Harness, text: str, **to: object) -> str:
+    return sender.calls(lambda: sessions.tell(**to), text)
+
+
+def test_a_message_to_a_session_that_ended_waits_for_the_process_that_resumes_it_and_says_whose_it_is(here: Machine) -> None:
+    board, pi = here.start(Claude), here.start(Pi)
+    board.turn()
+    pi.turn()
+    pi.killed()
+    code, mine = one(pi.context)["code"], one(board.context)["code"]
+    assert tells(board, "merged", to=code) == f"{code} has ended, and finds it in its inbox when it is resumed\n"
+    again = here.start(Pi, pi.context)
+    assert re.fullmatch(rf'\w+  {mine}  \d+ B  0 min old  "merged"\n', again.calls(lambda: sessions.inbox()))
+    opened = again.calls(lambda: sessions.inbox(mine))
+    assert opened.startswith(f"[{mine}] (sent ") and opened.endswith(f') "merged"\n\n(To answer: `sessions tell --to {mine}`, with the message on stdin.)\n')
+    assert again.calls(lambda: sessions.inbox()) == "Nothing waits in the inbox.\n"
+    with pytest.raises(SystemExit, match="no unread message k7m4: `sessions inbox` lists what waits"):
+        again.calls(lambda: sessions.inbox("k7m4"))
+    board.killed()
+    with pytest.raises(SystemExit, match=f"^{mine} has ended$"):
+        tells(again, "merged", to=mine)
+
+
+def test_a_message_that_is_to_wake_a_session_that_ended_starts_the_one_that_has_a_command_for_it(here: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    board, pi = here.start(Claude), here.start(Pi)
+    board.turn()
+    pi.about["start"] = ["hv", "start"]
+    pi.turn()
+    pi.killed()
+    ran: list[list[str]] = []
+    exits = 0
+    monkeypatch.setattr(sessions, "subprocess", SimpleNamespace(DEVNULL=None, run=lambda argv, **_: ran.append(argv) or SimpleNamespace(returncode=exits)))
+    code = one(pi.context)["code"]
+    assert "when it is resumed" in tells(board, "merged", to=code) and ran == []
+    assert (tells(board, "needs you", to=code, wake=True), ran) == (f"{code} was started on it\n", [["hv", "start"]])
+    exits = 3
+    with pytest.raises(SystemExit, match="when it is resumed: hv start exited 3"):
+        tells(board, "needs you", to=code, wake=True)
+
+
+def test_a_record_names_the_session_that_started_its_own_and_a_later_process_of_that_number_has_none(here: Machine, kind: type[Harness]) -> None:
+    by, started = here.start(Claude), here.start(kind)
+    by.turn()
+    base_harness.starts(started.pid, one(by.context)["id"])
+    started.turn()
+    assert one(started.context)["started_by"] == one(by.context)["id"]
+    base_harness.starts(started.pid, one(by.context)["id"])
+    started.killed()
+    here.pids = count(started.pid)
+    later = here.start(kind, ago=5)
+    later.turn()
+    assert (later.pid, one(later.context)["started_by"]) == (started.pid, "")
