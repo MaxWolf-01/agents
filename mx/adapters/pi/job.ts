@@ -16,15 +16,20 @@ import { readsInbox } from "./inbox.ts";
 const BIN = path.resolve(realpathSync(fileURLToPath(import.meta.url)), "../../../bin");
 
 export default function (pi: ExtensionAPI) {
+	pi.registerTool(bashUnderJob(pi));
+	readsInbox(pi);
+}
+
+/** pi's bash tool, each call under `job`, in the environment that `adapted` makes of the one pi gives it. */
+export function bashUnderJob(pi: ExtensionAPI, adapted = (env: NodeJS.ProcessEnv) => env) {
 	const settings = SettingsManager.create(process.cwd());
 	const [shell, prefix] = [settings.getShellPath() || "bash", settings.getShellCommandPrefix()];
 	let mode = "";
-	const exec: BashOperations["exec"] = (command, cwd, options) => ran(underJob(command, options.env ?? process.env, mode, shell, prefix), cwd, options);
-	pi.registerTool(createBashToolDefinition(process.cwd(), { operations: { exec } }));
+	const exec: BashOperations["exec"] = (command, cwd, options) => ran(underJob(command, adapted(options.env ?? process.env), mode, shell, prefix), cwd, options);
 	pi.on("session_start", (_event, ctx) => {
 		mode = ctx.mode;
 	});
-	readsInbox(pi);
+	return createBashToolDefinition(process.cwd(), { operations: { exec } });
 }
 
 /** Says that a call is of a Claude Code or an Antigravity session, which a pi started from one inherits. */

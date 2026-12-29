@@ -147,7 +147,7 @@ test("the watch hands each ping over once, the plain message beside it waiting; 
 	const box = inbox(store);
 	const delivered: string[][] = [];
 	const failures: unknown[] = [];
-	const w = watch(box, 2 ** 30, (pings) => void delivered.push(pings), (error) => failures.push(error));
+	const w = watch(() => box.takePings((pings) => void delivered.push(pings)), 2 ** 30, (error) => failures.push(error));
 	try {
 		await w.started;
 		await box.post({ at: AT, from: "my-repo:board-fix", text: "done" });
@@ -168,12 +168,12 @@ test("a take whose delivery fails goes to failed, and its ping is offered again 
 	const failures: unknown[] = [];
 	let refuse = true;
 	const w = watch(
-		box,
+		() =>
+			box.takePings((pings) => {
+				offered.push(pings);
+				if (refuse) throw new Error("not now");
+			}),
 		2 ** 30,
-		(pings) => {
-			offered.push(pings);
-			if (refuse) throw new Error("not now");
-		},
 		(error) => failures.push(error),
 	);
 	try {

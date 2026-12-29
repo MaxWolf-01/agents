@@ -150,6 +150,9 @@
 #                        ready line. Picking the pattern by guesswork means you
 #                        wanted a deadline.
 #
+# Where $JOB_SLICE names a slice of the user's systemd, the command runs in a
+# scope of its own there, under that slice's ceilings.
+#
 # Messages. A job started by an agent tells that agent how it goes, through
 # mx's `session-message`, found on the caller's PATH: once when it ends, and
 # while it runs, once at each of $JOB_REMIND_AT, seconds after its start
@@ -740,6 +743,8 @@ cmd_exec() {
     # and the question is whose it is.
     wrap=()
     [ "$awake" = 1 ] && command -v nosleep >/dev/null && wrap=(nosleep --why "job $name")
+    caller_var JOB_SLICE slice
+    [ -n "$slice" ] && wrap+=(systemd-run --user --scope --quiet --collect --slice="$slice")
     # The copier writes its answer where the runner has only `said`, to read from, which ends without an answer where the
     # copier died.
     if [ "$tty" = 1 ]; then
@@ -795,6 +800,7 @@ cmd_exec() {
     until read -r copied <&"$said" || [ $? -le 128 ]; do :; done
     lost=
     [ "$copied" = copied ] || lost=" output missing: ${copied:-its copy into the log died}"
+    ask_for_room >> "$log" 2>/dev/null
     # Where the call tells the end, it forgets the job, this runner with it, once it sees the status line.
     local by_call=
     ! call_tells || by_call=1
@@ -836,6 +842,14 @@ cmd_exec() {
     # nothing can follow.
     own_tmux set-option -t "$session_id" destroy-unattached on
     exit "$rc"
+}
+
+# Prints how a command asks for room where the kernel has ended something in this pane's cgroup, as it does on a machine that
+# limits what a command may hold that did not ask (`room --help`). It alone knows: the command only sees a process gone.
+ask_for_room() {
+    local at
+    read -r at < /proc/self/cgroup
+    grep -qs '^oom_kill [1-9]' "/sys/fs/cgroup${at#0::}/memory.events.local" && as_caller room over
 }
 
 # copy <log> <tell> <mark>: becomes the copier, which copies its input into <log>, and says `copied` once everything the
