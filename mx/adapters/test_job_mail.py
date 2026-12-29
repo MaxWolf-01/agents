@@ -4,6 +4,7 @@ Run: make test TESTS=mx/adapters/test_job_mail.py
 """
 
 import contextlib
+import io
 import json
 import os
 import runpy
@@ -15,6 +16,7 @@ from pathlib import Path
 import pytest
 
 import base_harness
+import crossing
 import job_mail
 import mailbox
 import operation_send
@@ -240,6 +242,36 @@ def test_session_message_script_shown(own_home: Path, tmp_path: Path, monkeypatc
     (d2 / "untold").write_text("exited 0 with --only-failure\n")
     assert mod["mark_shown"](d2, addr, "jid-2", False, True) == 0
     assert not (d2 / "told").exists() and not mailbox.mail_dir(CTX1).exists()
+
+
+def test_a_job_asked_for_from_another_machine_has_the_address_it_was_given(
+        own_home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    asked = json.dumps({"base": "claude", "unattended": False, "session": SESSION, "machine": "max@lap", "moves": 2})
+    monkeypatch.setenv("MX_ASKED_BY", asked)
+    script = runpy.run_path(str(Path(__file__).with_name("session-message")))
+    mine = json.dumps({"base": "claude", "session": CTX1})
+    monkeypatch.setattr(base_harness, "session_id", lambda: CTX1)
+    for here, says in ((mine, [CTX1, mine]), ("", [SESSION, asked])):
+        monkeypatch.setattr(base_harness, "address", lambda here=here: here)
+        script["address"]()
+        assert capsys.readouterr().out.splitlines() == says
+        assert (base_harness.gone_to(SESSION) is None) == bool(here)
+    assert base_harness.gone_to(SESSION).at == "max@lap"
+
+
+def test_the_ends_job_prints_of_other_machines_are_shown_to_the_session_that_reads_them(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    line = "build done on agent@pc  exit=3 ended=2026-12-29T17:04:00+01:00 secs=9\n"
+    monkeypatch.setattr(base_harness, "session_id", lambda: SESSION)
+    monkeypatch.setattr(sys, "argv", ["session-message", "shown-away", "--reads-stdout"])
+    for address, reads, code in (("", True, 1), ("{}", False, 1), ("{}", True, 0)):
+        assert crossing.marks() == []
+        monkeypatch.setattr(base_harness, "address", lambda address=address: address)
+        monkeypatch.setattr(base_harness, "reads", lambda _, reads=reads: reads)
+        monkeypatch.setattr(sys, "stdin", io.StringIO(line))
+        with pytest.raises(SystemExit) as ended:
+            runpy.run_path(str(Path(__file__).with_name("session-message")), run_name="__main__")
+        assert ended.value.code == code
+    assert [(end["session"], end["machine"], "build" in end["jobs"]) for end in crossing.marks()] == [(SESSION, "agent@pc", True)]
 
 
 def test_old_release_sends_coalesce_and_clear_on_shown(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -641,7 +673,7 @@ def test_record_hook_mail_only_and_agy_step_deliver_between_steps(
 ) -> None:
     """`record_hook.main(mail_only=True)` delivers Claude Code tool-hook mail once per process, and `kept` delivers
     mail on Antigravity `PreInvocation` steps (`invocationNum > 0`)."""
-    import io
+
     import record_hook
 
     pid = os.getpid()

@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters"))
 from base_harness import (  # noqa: E402
     began, by_context, compacted, harness_process, off, prompted, read, resumed, turn_ended, wake_session, went_over, within,
 )
+import crossing  # noqa: E402
 import mailbox  # noqa: E402
 
 DEADLINE = 4  # seconds a prompt waits for the record, as for a lock whose holder hangs
@@ -135,6 +136,8 @@ def kept(event) -> dict[str, str]:
                     wake_fn=wake_other,
                     holder=_holder(pid) if event.kind == "turn end" else None,
                 )
+        with suppress(Exception):  # after a restart, nothing else goes on with what is owed to other machines
+            crossing.start_links()
     known = TOLD.format(**session) if session else ""
     shown_out = "\n".join(filter(None, (told, mail_shown)))
     if event.kind == "session start" and event.why == "resume":

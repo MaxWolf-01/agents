@@ -253,7 +253,7 @@ def test_each_end_reaches_the_session_once_whatever_breaks_and_one_machine_has_i
                     if id not in read:
                         shown[id] = status
                     with world[holder].here():
-                        crossing.shown(SESSION, at, job, status)
+                        crossing.shown(SESSION, at, [job, "done"], status)
                 case "silent" if holder:
                     with world[holder].here():
                         crossing.tell_silent(names[x % 3], lambda *_: None)
@@ -449,7 +449,7 @@ def test_an_end_shown_on_the_screen_is_not_told(world: World) -> None:
 def test_what_was_told_long_ago_is_forgotten(world: World) -> None:
     world.asks(LAP, PC, "build")
     with world[LAP].here():
-        crossing.shown(SESSION, PC, "build", STATUS)
+        crossing.shown(SESSION, PC, ["build"], STATUS)
         crossing.forget_old(time.time())
         assert len(crossing.marks()) == 1
         crossing.forget_old(time.time() + mailbox.MAIL_TTL + 60)

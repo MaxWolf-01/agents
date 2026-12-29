@@ -13,7 +13,7 @@ from pathlib import Path
 import mailbox
 from base_harness import holding, implementing
 from operation_hook import current
-from operation_record import by_context, is_open, record_in, records
+from operation_record import by_context, gone_to, is_open, record_in, records
 from operation_sessions import LiveSession, began, live_sessions, registries
 
 ADAPTER_DEFINES = ("send", "address", "wake")
@@ -121,7 +121,7 @@ def _inotify_init(libc: ctypes.CDLL) -> int:
 
 
 @contextlib.contextmanager
-def _event_watch(dirs: Iterable[Path], pid: int) -> Iterator[tuple[int, list[int]]]:
+def event_watch(dirs: Iterable[Path], pid: int) -> Iterator[tuple[int, list[int]]]:
     """Watch `dirs` with inotify and `pid` with pidfd; yields `(inotify_fd, selectable_fds)`."""
     libc = ctypes.CDLL(None, use_errno=True)
     ifd = _inotify_init(libc)
@@ -140,7 +140,7 @@ def _event_watch(dirs: Iterable[Path], pid: int) -> Iterator[tuple[int, list[int
             os.close(fd)
 
 
-def _drain_inotify(fd: int) -> None:
+def drain_inotify(fd: int) -> None:
     with contextlib.suppress(BlockingIOError):
         while True:
             os.read(fd, 65536)
@@ -159,7 +159,7 @@ def _wait_and_wake(
     """Wait on kernel events for a busy or starting session to go idle or remove `msg_id`, bounded by `wait`."""
     deadline = time.monotonic() + wait
     mail_folders = mailbox.mailboxes_for(session_id, fallback_ctx)
-    with _event_watch(_watch_dirs(mail_folders), pid) as (ifd, fds):
+    with event_watch(_watch_dirs(mail_folders), pid) as (ifd, fds):
         if not fds:
             return False, last_why
         while True:
@@ -186,7 +186,7 @@ def _wait_and_wake(
             if not ready:
                 return False, last_why
             if ifd in ready:
-                _drain_inotify(ifd)
+                drain_inotify(ifd)
 
 
 def wake_session(
@@ -205,6 +205,8 @@ def wake_session(
     `starting`, waits on kernel events (inotify + pidfd) until it becomes idle, reads the message, exits, or `wait`
     seconds pass.
     """
+    if away := gone_to(mailbox.resolve_session(session_id)):
+        return False, f"the session is on {away.at}"
     fallback_ctx = str(fallback_address.get("session") or "") if fallback_address else ""
     if msg_id and not mailbox.is_unread(session_id, msg_id, fallback_ctx):
         return False, "already delivered"
@@ -268,6 +270,11 @@ def deliver(
         if job_dir is not None and (job_dir / "told").exists():
             return SENT, "already shown"
         mailbox.deposit(target, message)
+    if away := gone_to(target):
+        import crossing  # which imports what this one is part of
+
+        crossing.start_links({away.at})
+        return SENT, f"kept here until {away.at}, which has session {target}, has it"
     if wake and not mailbox.is_stopped():
         wake_session(target, to, text, msg_id)
     return SENT, f"the mailbox of session {target}"

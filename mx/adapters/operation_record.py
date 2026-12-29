@@ -599,10 +599,10 @@ def let_go_to(id: str, at: str, moves: int | None = None) -> bool:
 
 
 def stays(context: str) -> None:
-    """Take back a session let go of here that no other machine can have taken, as where a move broke off before its release
-    was written."""
+    """Take back a session let go of here that no other machine has taken, as where a move broke off before its release was
+    written. One that took it has moved it once more."""
     with locked():
-        if (record := by_context(context)) and (note := gone_to(record["id"])):
+        if (record := by_context(context)) and (note := gone_to(record["id"])) and note.moves == record["machine"]["moves"]:
             save(record | {"machine": {"host": host(), "moves": note.moves + 1}})
 
 

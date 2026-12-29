@@ -7,7 +7,8 @@ So each machine keeps what it owes another, in files:
                                  has it on its disk
     links/jobs/<job id>.json     a job elsewhere whose end a session waits for:
                                  {"id", "job", "machine", "session", "state": "waits|told", "silent": bool, "status": str, "at": float}
-    links/shown/<digest>         the end of a job elsewhere that a session was shown: {"session", "machine", "job", "status"}
+    links/shown/<digest>         the end of a job elsewhere that a session was shown: {"session", "machine", "jobs", "status"},
+                                 `jobs` being the words before the status line, the job's name among them
     sessions/claims/<id>.json    that this machine has a session, which another is still to hear
 
 `owed` reads what is owed to whom, and `link.py` holds a line to each machine for as long as there is any.
@@ -17,7 +18,7 @@ Each line is one JSON object with one key, and one whose key is not known is pas
     noted     {"session", "moves"}                      and the other has written it down
     expect    {"id", "job", "session", "machine"}       a job runs, or ran, whose end that session is to hear
     expecting {"id"}                                    and the other has written it down
-    seen      {"id", "session", "machine", "job", "status"}   that session was shown the end of that job
+    seen      {"id", "session", "machine", "jobs", "status"}   that session was shown that end
     put       {"session", "message", "status"}          a message for that session
     got       {"id"}                                    and the other has it, or that end, on its disk
     moved     {"session", "at", "moves"}                the session is on neither end of this line, but there
@@ -44,11 +45,13 @@ from pathlib import Path
 import mailbox
 from operation_hook import state
 from operation_record import Claim, claim_heard, claims, given_up, gone_to, is_here, let_go_to, machine, record_in, records
+from operation_sessions import began
 
 SILENT = 600  # seconds without a job's machine after which its session is told so
 LINK = Path(__file__).resolve().parent / "link.py"
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")  # an id becomes a file's name here
+JOB = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
 MACHINE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*@[A-Za-z0-9][A-Za-z0-9.-]*")  # and a machine's a word of an ssh command
 
 Wake = Callable[[str, str], None]  # wakes the session, for the message of that id
@@ -91,30 +94,29 @@ def drop(job_id: str) -> None:
     (awaited_root() / f"{job_id}.json").unlink(missing_ok=True)
 
 
-def mark(session: str, on: str, job: str, status: str) -> tuple[Path, str]:
-    """The file that says the session was shown that end, and what it says."""
-    said = json.dumps({"session": session, "machine": on, "job": job, "status": status.strip()})
-    return shown_root() / hashlib.sha256(said.encode()).hexdigest(), said
-
-
 def marks() -> list[dict]:
     """Every end of a job elsewhere that a session was shown, each with the name of its file as its `id`."""
     return [json.loads(path.read_text()) | {"id": path.name} for path in sorted(shown_root().glob("*")) if len(path.name) == 64]
 
 
-def shown(session: str, on: str, job: str, status: str) -> None:
+def was_shown(session: str, on: str, job: str, status: str) -> bool:
+    return bool(status) and any((end["session"], end["machine"], end["status"]) == (session, on, status) and job in end["jobs"] for end in marks())
+
+
+def shown(session: str, on: str, jobs: list[str], status: str) -> None:
     """The session has been shown that end of a job, so no message tells it, come or still to come."""
     session = mailbox.resolve_session(session)
     if on == machine():
-        for run in (mailbox.jobs_root() / job, mailbox.jobs_root() / job / "prev"):
+        for job, run in ((job, run) for job in jobs if JOB.fullmatch(job) for run in (mailbox.jobs_root() / job, mailbox.jobs_root() / job / "prev")):
             if mailbox.status_in(run) == status and (meta := mailbox.parse_meta(run / "meta")):
                 mailbox.write_atomic(run / "told", "told\n")
                 mailbox.remove_job_mail(session, mailbox.job_id_for(job, meta))
         return
     with mailbox.locked_dir(shown_root()):
-        mailbox.write_atomic(*mark(session, on, job, status))
+        said = json.dumps({"session": session, "machine": on, "jobs": jobs, "status": status})
+        mailbox.write_atomic(shown_root() / hashlib.sha256(said.encode()).hexdigest(), said)
         for entry in awaited():
-            if (entry["machine"], entry["job"], entry.get("status", "")) == (on, job, status.strip()):
+            if entry["job"] in jobs and (entry["machine"], entry["status"]) == (on, status):
                 mailbox.remove_job_mail(session, entry["id"])
 
 
@@ -128,8 +130,7 @@ def shown_in(session: str, text: str) -> None:
     above = ""
     for line in text.splitlines():
         if (ended := STATUS.match(line)) and (placed := PLACED.match(ended["head"] or above)) and placed["machine"] != machine():
-            for word in placed["words"].split():
-                shown(session, placed["machine"], word, ended["status"])
+            shown(session, placed["machine"], placed["words"].split(), ended["status"].strip())
         above = line
 
 
@@ -211,6 +212,21 @@ def started(*args: str) -> None:
     """`link.py` with these arguments, as a process of its own that outlives this one."""
     subprocess.Popen([sys.executable, str(LINK), *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True, cwd="/")
+
+
+def link_state(peer: str) -> dict:
+    """What the process that holds the link to a machine says of it; nothing where none does, or it has not said yet."""
+    with contextlib.suppress(OSError, ValueError, KeyError):
+        said = json.loads((state() / "links" / "peers" / peer).read_text())
+        if began(said["pid"]) == said["began"]:
+            return said
+    return {}
+
+
+def links() -> list[dict]:
+    """The links held now, for `job mail`."""
+    peers = sorted(path.name for path in (state() / "links" / "peers").glob("*"))
+    return [{"machine": peer, "state": said["state"], "since": mailbox.iso(said["since"]), "why": said["why"]} for peer in peers if (said := link_state(peer))]
 
 
 # ---- one end of a link ---------------------------------------------------------
@@ -346,7 +362,7 @@ class Side:
         if not is_here(session := mailbox.resolve_session(said["session"])):
             self.strays.add(session)
             return []
-        shown(session, said["machine"], said["job"], said["status"])
+        shown(session, said["machine"], said["jobs"], said["status"])
         return [{"got": {"id": said["id"]}}]
 
     def put(self, said: dict) -> list[dict]:
@@ -367,15 +383,15 @@ class Side:
         with mailbox.locked_dir(shown_root()):
             if job and not again and (entry := entry_of(job_id)) and entry["state"] == "told":
                 return False
-            was_shown = ended and not again and bool(status) and mark(session, msg["machine"], job, status)[0].exists()
-            if not was_shown:
+            on_screen = ended and not again and was_shown(session, msg["machine"], job, status)
+            if not on_screen:
                 started = mailbox.session_process_started_at(session)
                 msg["wake"] = msg["wake"] and not (started and msg["at"] < started)
                 mailbox.deposit(session, msg)
             if ended:
                 keep({"id": job_id, "job": job, "machine": msg["machine"], "session": session, "state": "told", "silent": False,
                       "status": status, "at": time.time()})
-        return not was_shown
+        return not on_screen
 
     def whereabouts(self, session: str) -> list[dict]:
         """Where a stray session is; nothing while it is on its way, or the machine that has it has not heard which ends to expect and

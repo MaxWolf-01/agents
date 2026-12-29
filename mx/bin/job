@@ -218,6 +218,14 @@
 # `job wait`. `run` and a call that leaves its job running say in their last line
 # which messages will come, where that is known by then.
 #
+# Where the job and the session are on two machines, as with --on or once the
+# session has moved, the message goes straight from the one to the other over
+# ssh, opened from whichever side can, and only while something is owed. The
+# job's machine keeps it until the other has it on its disk, however long either
+# is off. After 10 min without the job's machine the session is told once that
+# it is out of reach, and the end still comes. A call that --on left running
+# tells its end alone. `job mail` lists the links and why one waits.
+#
 # Sessions start on the caller's tmux server. JOB_TMUX_SOCKET names another by
 # its socket, for a caller whose own tmux commands are kept off it, as a
 # dispatched worker's are: a tmux command in the job goes where the caller's
@@ -263,7 +271,7 @@
 #   kept     the messages that could not be handed to `session-message`, each under the line saying when and why
 #   untold   why no message told the agent the job's end, where none had to
 #   told     there once the agent was shown the job's end, so that no message tells it
-#   mailed   JSON written once the job's end or cut-off is confirmed in the session's mailbox
+#   mailed   JSON written once the job's end or cut-off is on the disk for its session, `host` being the machine that has it
 #   cut_off  JSON written when a sweep records that the job was cut off (reboot, killed tmux server, or dead runner)
 #   expired  written when the job's unread mail expired after 30 days
 #   tmux     the tmux session the run created, the only one job changes or
@@ -282,6 +290,7 @@
 set -uo pipefail
 # The environment run and call hand their command: the one this script was started in, which the kernel keeps as it was.
 [[ ${1-} != @(run|call) ]] || mapfile -d '' -t caller_env < "/proc/$$/environ"
+unset MX_ASKED_BY  # else a tmux server that starts here has it for good, and every job in it
 
 self=${BASH_SOURCE[0]}
 [[ $self == /* ]] || self=$PWD/$self
@@ -556,6 +565,9 @@ ends_shown() {
         fi
         above=$line
     done <<<"$1"
+    # Those of other machines; session-message leaves out this one's.
+    [[ $1 != *" on "*@* || ! -d ${XDG_STATE_HOME:-$HOME/.local/state}/mx/links ]] ||
+        { session-message shown-away <<<"$1" >/dev/null 2>&1 & looks+=($!); }
     [ "${#looks[@]}" = 0 ] || wait "${looks[@]}"
 }
 
@@ -648,6 +660,17 @@ learn_agent() {
     set_meta session "${told[0]-}" agent "$agent" unknown "$unknown" && echo answered > "$dir/agent"
 }
 answered() { [ -s "$dir/agent" ]; }
+
+# `call --on` has left the job running, and the session in MX_ASKED_BY is to hear of its end after all. The answer of the
+# runner's own asking, which found none, comes first.
+cmd_tell() {
+    local ends agent
+    paths "$1"
+    runner=$(metaval pid "$meta")
+    ends_in "$ANSWER_WAIT"
+    await_answer "$ends"
+    learn_agent && [ -n "$agent" ]
+}
 
 # Starts learn_agent, as `asked`, whose answer is waited for until `answer_by`.
 ask() {
@@ -1749,6 +1772,11 @@ case ${1:-} in
             mail_py=$(dirname "$(readlink -f "$self")")/../adapters/job_mail.py
             [ -f "$mail_py" ] || die "job mail requires mx/adapters/job_mail.py beside job"
             exec python3 "$mail_py" "$@" ;;
+    __link) shift
+            link=$(dirname "$(readlink -f "$self")")/../adapters/link.py
+            [ -f "$link" ] || die "a link requires mx/adapters/link.py beside job"
+            exec python3 "$link" "$@" ;;
+    __tell) shift; cmd_tell "$@" ;;
     __exec) shift; cmd_exec "$@" ;;
     __copy) shift; copy "$@" ;;
     -h|--help|"") sed -n '2,/^set -uo/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d' ;;
