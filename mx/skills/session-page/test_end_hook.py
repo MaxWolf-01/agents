@@ -413,6 +413,7 @@ def test_a_session_that_ends_without_the_network_waits_on_neither_it_nor_the_com
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
 def test_a_clone_under_show_keeps_no_record_from_history(agent: Path, worked_example: Path) -> None:
     """git adds no path that holds a `.git`, and refuses every other path named beside it."""
     clone = worked_example / "show" / "demo"
@@ -425,6 +426,7 @@ def test_a_clone_under_show_keeps_no_record_from_history(agent: Path, worked_exa
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
 def test_an_artefact_whose_name_is_no_utf_8_is_committed_with_the_rest(agent: Path, worked_example: Path) -> None:
     (worked_example / "show").mkdir()
     (worked_example / "show" / os.fsdecode(b"caf\xe9.html")).write_text("latin 1\n")
@@ -436,6 +438,7 @@ def test_an_artefact_whose_name_is_no_utf_8_is_committed_with_the_rest(agent: Pa
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
 @pytest.mark.parametrize("before, after", [("demo", "demo/index.html"), ("demo/index.html", "demo")])
 def test_an_artefact_that_became_a_directory_or_was_one_is_committed_as_it_is(
     agent: Path, worked_example: Path, before: str, after: str,
@@ -464,6 +467,7 @@ def test_an_artefact_that_became_a_directory_or_was_one_is_committed_as_it_is(
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
 def test_more_artefacts_than_a_command_line_takes_are_committed(agent: Path, worked_example: Path, request: pytest.FixtureRequest) -> None:
     """Linux takes a quarter of the stack's limit, which is lowered here so that few files pass it."""
     stack = resource.getrlimit(resource.RLIMIT_STACK)
@@ -481,6 +485,7 @@ def test_more_artefacts_than_a_command_line_takes_are_committed(agent: Path, wor
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
 def test_a_copy_cut_short_leaves_nothing_in_the_checkout(agent: Path, worked_example: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A disk that fills as the second end of a session copies: one record changed, one new, and the copy of the last stops."""
     assert end_hook.commit_records(worked_example).startswith("committed ")
