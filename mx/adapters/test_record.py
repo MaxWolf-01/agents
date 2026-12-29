@@ -21,6 +21,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import base_harness
+import crossing
 import front_end
 import mailbox
 import operation_record
@@ -36,6 +37,7 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], 
     monkeypatch.setattr(tempfile, "tempdir", None)
     for variable in ("CLAUDE_CONFIG_DIR", "CLAUDE_ACCOUNT"):
         monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setattr(crossing, "started", lambda *_: None)  # these machines have no line to each other
     return lambda host: Machine(host, tmp_path / host / "max", monkeypatch)
 
 

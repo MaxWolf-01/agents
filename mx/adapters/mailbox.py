@@ -4,6 +4,7 @@ A session's mailbox is `state() / "mail" / <session id>/`, one JSON file per unr
 
     {"id": str, "about": str, "from": str, "subject": str, "body": str, "at": float, "wake": bool}
 
+A message for a session that another machine has waits in `state() / "links" / "out" / <session id>/` instead, which no session reads, until that machine has it on its disk (`crossing.py`); `machine` in one says which machine it came from.
 Messages about the same job run (`about`, such as `job:<job id>`) share one filename, so a later reminder or end replaces an earlier unread message of that run atomically while leaving unread ends of earlier runs of the same name intact.
 A message stays in the mailbox until its `id` stands in the session's transcript (or 30 days pass, when `job log` notes the expiry).
 Transient `.given-<pid>-<began>` markers inside a mailbox folder keep rapid step hooks in one process from doubling a message before the transcript flushes, and go once the folder empties.
@@ -26,7 +27,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from operation_hook import homes, state
-from operation_record import by_context, given_up, host, led, opened, record_in, records
+from operation_record import by_context, given_up, gone_to, led, machine, opened, record_in, records
 from operation_sessions import began, live_sessions
 from operation_transcript import transcript_of
 
@@ -50,6 +51,33 @@ def mail_root() -> Path:
 
 def mail_dir(session_id: str) -> Path:
     return mail_root() / session_id
+
+
+def out_root() -> Path:
+    return state() / "links" / "out"
+
+
+def box(session_id: str) -> Path:
+    """Where a message for the session is kept here: its mailbox, or, where another machine has the session, on its way there."""
+    return (out_root() if gone_to(session_id) else mail_root()) / session_id
+
+
+def boxes() -> list[Path]:
+    return [folder for root in (mail_root(), out_root()) if root.is_dir() for folder in sorted(root.iterdir()) if folder.is_dir()]
+
+
+def settle() -> None:
+    """Move each message that lies where its session no longer is, as after a move of the session in either direction."""
+    for folder in boxes():
+        session = resolve_session(folder.name)
+        if (gone_to(session) is None) == (folder.parent == mail_root()):
+            continue
+        for path, msg in list_messages([folder]):
+            deposit(session, msg)
+            with locked_dir(folder):
+                if (load_message(path) or {}).get("id") == msg["id"]:
+                    path.unlink(missing_ok=True)
+        _cleanup_empty_folder(folder)
 
 
 def jobs_root() -> Path:
@@ -182,8 +210,7 @@ def load_message(path: Path) -> dict | None:
 
 def deposit(session_id: str, message: dict) -> Path:
     """Store `message` in `session_id`'s mailbox, replacing an earlier message with the same `about` where newer."""
-    target = resolve_session(session_id)
-    folder = mail_dir(target)
+    folder = box(resolve_session(session_id))
     path = folder / mail_filename(str(message.get("about", "")), str(message["id"]))
     payload = {
         "id": str(message["id"]),
@@ -193,7 +220,7 @@ def deposit(session_id: str, message: dict) -> Path:
         "body": str(message["body"]),
         "at": float(message.get("at", time.time())),
         "wake": bool(message.get("wake", True)),
-    }
+    } | ({"machine": str(message["machine"])} if message.get("machine") else {})
     with locked_dir(folder):
         if (existing := load_message(path)) is not None and not should_replace(existing, payload):
             return path
@@ -214,7 +241,7 @@ def _cleanup_empty_folder(folder: Path) -> None:
 def remove_message(session_id: str, msg_id: str, context_id: str = "") -> bool:
     """Delete the unread message with `msg_id` from `session_id`'s mailbox; whether one was removed."""
     removed = False
-    for folder in mailboxes_for(session_id, context_id):
+    for folder in kept_for(session_id, context_id):
         with locked_dir(folder):
             for path in sorted(folder.glob("*.json")):
                 msg = load_message(path)
@@ -230,7 +257,7 @@ def remove_job_mail(session_id: str, job_id: str, context_id: str = "") -> bool:
     """Delete every unread message (end or reminder) belonging to `job_id` from `session_id`'s mailbox."""
     removed = False
     slot = f"job:{job_id}"
-    for folder in mailboxes_for(session_id, context_id):
+    for folder in kept_for(session_id, context_id):
         with locked_dir(folder):
             for path in sorted(folder.glob("*.json")):
                 msg = load_message(path)
@@ -249,6 +276,12 @@ def mailboxes_for(session_id: str, context_id: str = "") -> list[Path]:
         return []
     candidates = dict.fromkeys(filter(None, (canonical, context_id, session_id, *given_up(records()).get(canonical, ()))))
     return [folder for cid in candidates if (folder := mail_dir(cid)).is_dir()]
+
+
+def kept_for(session_id: str, context_id: str = "") -> list[Path]:
+    """Its mailboxes, and what is on its way to the machine that has it."""
+    out = out_root() / (resolve_session(session_id or context_id) or "none")
+    return [*mailboxes_for(session_id, context_id), *([out] if out.is_dir() else [])]
 
 
 def list_messages(folders: Iterable[Path]) -> list[tuple[Path, dict]]:
@@ -372,14 +405,9 @@ def is_unread(session_id: str, msg_id: str, context_id: str = "") -> bool:
 def expire_mail(now: float | None = None, jobs_dir: Path | None = None, ttl: float = MAIL_TTL) -> list[dict]:
     """Delete unread mail older than `ttl` seconds, noting expiry in each job's directory where it matches."""
     at = time.time() if now is None else now
-    root = mail_root()
-    if not root.is_dir():
-        return []
     jroot = jobs_root() if jobs_dir is None else jobs_dir
     expired: list[dict] = []
-    for folder in sorted(root.iterdir()):
-        if not folder.is_dir():
-            continue
+    for folder in boxes():
         changed = False
         with locked_dir(folder):
             for path in sorted(folder.glob("*.json")):
@@ -398,17 +426,25 @@ def expire_mail(now: float | None = None, jobs_dir: Path | None = None, ttl: flo
     return expired
 
 
+def run_of(jobs_dir: Path, msg: dict) -> Path | None:
+    """The directory of the job run a message is of, where this machine has it."""
+    name, target_id = job_name_of(msg), job_id_of(str(msg["id"]))
+    runs = (jobs_dir / name, jobs_dir / name / "prev") if name else ()
+    return next((run for run in runs if (meta := parse_meta(run / "meta")) and job_id_for(name, meta) == target_id), None)
+
+
+def status_in(run: Path) -> str:
+    """The line that says how the job run ended; nothing where it has none."""
+    try:
+        return (run / "status").read_text(errors="replace").strip()
+    except OSError:
+        return ""
+
+
 def note_job_expired(jobs_dir: Path, msg: dict, now: float) -> None:
     """Record on the job's directory that its unread mail expired after 30 days, for `job log`."""
-    name = job_name_of(msg)
-    if not name:
-        return
-    target_id = job_id_of(str(msg["id"]))
-    for candidate in (jobs_dir / name, jobs_dir / name / "prev"):
-        meta = parse_meta(candidate / "meta")
-        if meta and job_id_for(name, meta) == target_id:
-            write_atomic(candidate / "expired", f"{iso(now)}  unread mail expired after 30 days\n")
-            return
+    if run := run_of(jobs_dir, msg):
+        write_atomic(run / "expired", f"{iso(now)}  unread mail expired after 30 days\n")
 
 
 def swept_file() -> Path:
@@ -710,8 +746,9 @@ def job_cut_off_message(name: str, meta: dict[str, str], why: str, msg_id: str, 
     }
 
 
-def write_mailed(job_dir: Path, session_id: str, msg_id: str, at: float, cut_off: str = "") -> None:
-    payload: dict[str, object] = {"at": at, "host": host(), "session": session_id, "id": msg_id}
+def write_mailed(job_dir: Path, session_id: str, msg_id: str, at: float, cut_off: str = "", holder: str = "") -> None:
+    """Note which machine has the job's message on its disk, this one by default."""
+    payload: dict[str, object] = {"at": at, "host": holder or machine(), "session": session_id, "id": msg_id}
     if cut_off:
         payload["cut_off"] = cut_off
     write_atomic(job_dir / "mailed", json.dumps(payload) + "\n")
@@ -829,6 +866,7 @@ def sweep_jobs(
     """
     if is_stopped():
         return []
+    settle()
     jroot = jobs_root() if jobs_dir is None else jobs_dir
     if not jroot.is_dir():
         return []
@@ -882,6 +920,8 @@ def session_wait_reason(session_id: str, stopped: bool) -> tuple[str | None, str
     code = rec["code"] if rec else None
     if stopped:
         return code, "deliveries stopped"
+    if away := gone_to(resolve_session(session_id)):
+        return code, f"the session is on {away.at}"
     live = live_sessions()
     if rec and rec.get("held"):
         held = rec["held"]
@@ -937,26 +977,21 @@ def waiting_mail(
                 "why": why,
             })
 
-    root = mail_root()
-    if root.is_dir():
-        for folder in sorted(root.iterdir()):
-            if not folder.is_dir():
-                continue
-            code, why = session_wait_reason(folder.name, stopped)
-            for _, msg in list_messages([folder]):
-                about = str(msg.get("about", ""))
-                items.append({
-                    "id": msg["id"],
-                    "about": about,
-                    "job": job_name_of(msg),
-                    "session": folder.name,
-                    "code": code,
-                    "where": "mailbox",
-                    "since": iso(float(msg.get("at", at))),
-                    "at": float(msg.get("at", at)),
-                    "subject": str(msg.get("subject", "")),
-                    "why": why,
-                })
+    for folder in boxes():
+        code, why = session_wait_reason(folder.name, stopped)
+        for _, msg in list_messages([folder]):
+            items.append({
+                "id": msg["id"],
+                "about": str(msg.get("about", "")),
+                "job": job_name_of(msg),
+                "session": folder.name,
+                "code": code,
+                "where": "mailbox" if folder.parent == mail_root() else "out",
+                "since": iso(float(msg.get("at", at))),
+                "at": float(msg.get("at", at)),
+                "subject": str(msg.get("subject", "")),
+                "why": why,
+            })
 
     items.sort(key=lambda item: (item["at"], item["id"]))
     return {"stopped": stopped, "stopped_at": stopped_at(), "waiting": items}
