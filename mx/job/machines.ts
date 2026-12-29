@@ -58,7 +58,7 @@ export type Asking = {
 
 export async function main(w: World, { command, machine, asked, args }: Asking): Promise<number> {
   try {
-    if (command === "again") return await again(w);
+    if (command === "again") return await again(w, args);
     const name = args[0] ?? "";
     if (command === "running" || (command === "probe" && !name)) return await list(w, command, args);
     if (command === "run" || command === "call") {
@@ -86,9 +86,9 @@ class Refused extends Error {
   }
 }
 
-/** Asks each machine that has answered before what it holds now. */
-async function again(w: World): Promise<number> {
-  await Promise.all(w.others().filter((m) => w.known(m)).map((m) => probed(w, m)));
+/** Asks those of `machines` that are still listed what they hold now. */
+async function again(w: World, machines: string[]): Promise<number> {
+  await Promise.all(w.others().filter((m) => machines.includes(m)).map((m) => probed(w, m)));
   return 0;
 }
 

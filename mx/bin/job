@@ -144,7 +144,8 @@
 # more than one holds a name, the answer lists each as <name>@<machine>, which
 # stands for the name in every command but `mail`. A job of this machine is
 # answered without waiting for the others: which names they hold is known from
-# when they last answered, and they are asked again behind the answer.
+# when they last answered, and one whose last answer is over 5 minutes old is
+# asked again behind this one, at most every 5 minutes while it stays silent.
 # A machine that does not answer is said to be out of reach, on stderr, with when
 # it last answered, and a command that needed it exits 69. A `wait` for its job
 # goes on instead, over lost connections, until the job ends or --deadline is
@@ -1483,10 +1484,9 @@ PERL
 # --- the machines
 
 # find_machine: for the command line in `args`. Returns where this machine is to answer it, with the machine's name taken off, and
-# else becomes the program that asks the others. A job of this machine is answered without waiting for any of them: what
-# they hold is known from when they last answered, and they are asked anew behind the answer.
+# else becomes the program that asks the others. A job of this machine is answered without waiting for any of them.
 find_machine() {
-    local command=${args[0]} machine= i known
+    local command=${args[0]} machine= i known holders=()
     asked=${args[1]-}
     if [[ $asked == [!-]*@* ]]; then
         machine=${asked#*@} args[1]=${asked%%@*}
@@ -1521,21 +1521,25 @@ find_machine() {
         ! can_ask || ask_machines
         return 0
     fi
-    ask_again
-    [ "$command" != run ] || return 0
-    for known in "$state_root/.machines/"*; do
-        [[ ! -f $known || $'\n'$(< "$known")$'\n' != *$'\n'"$name"$'\n'* ]] || ! can_ask || ask_machines
+    [ "$command" = run ] || for known in "$state_root/.machines/"*; do
+        [[ ! -f $known || $'\n'$(< "$known")$'\n' != *$'\n'"$name"$'\n'* ]] || holders+=("${known##*/}")
     done
+    ask_again "${holders[@]}"
+    [ ${#holders[@]} = 0 ] || ! can_ask || ask_machines
 }
 
-# Has the machines that have answered from here before asked what they hold now, which nothing waits for.
+# Has the machines in "$@" asked what they hold now, which nothing waits for; without any, those that last answered over 5
+# minutes ago. .asking's time is when that was last done, so that a machine that stays silent is not asked at each command.
 ask_again() {
-    local known
-    for known in "$state_root/.machines/"*; do
-        [ ! -f "$known" ] || [ -z "$on" ] || ! can_ask ||
-            ( cd / && exec setsid flock -n "$state_root/.machines/.asking" bun "$asks" "$job_file" "$me" / again >/dev/null 2>&1 </dev/null & )
-        break
-    done
+    local machines=$state_root/.machines due=("$@")
+    [ -n "$on" ] && [ -d "$machines" ] && can_ask || return 0
+    if [ $# = 0 ]; then
+        [ -z "$(find "$machines/.asking" -mmin -5 2>/dev/null)" ] || return 0
+        mapfile -t due < <(find "$machines" -type f ! -name '.*' -mmin +5 -printf '%f\n')
+        [ ${#due[@]} -gt 0 ] || return 0
+        : 2>/dev/null > "$machines/.asking"
+    fi
+    ( cd / && exec setsid flock -n "$machines/.asking" bun "$asks" "$job_file" "$me" / again "" "" "${due[@]}" >/dev/null 2>&1 </dev/null & )
 }
 
 # Whether the others can be asked: not by this file alone, copied to a host without mx.

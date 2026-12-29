@@ -282,10 +282,10 @@ test("a call whose output was lost on the way keeps the job", async () => {
   expect(stage.machines[PC]!.jobs).toHaveProperty("build");
 });
 
-test("only machines that have answered from here are asked anew behind a command", async () => {
+test("the machines asked anew behind a command are those it names, as far as they are still listed", async () => {
   const stage = new Stage({ [PC]: { jobs: { build: BUILD } }, [XMG]: { jobs: {} } });
   stage.facts.set(PC, { names: ["old"], at: 0 });
-  expect(await main(stage, { command: "again", machine: "", asked: "", args: [] })).toBe(0);
+  expect(await main(stage, { command: "again", machine: "", asked: "", args: [PC, "agent@gone"] })).toBe(0);
   expect(stage.asked).toEqual([[PC, "job", "probe"]]);
   expect(stage.known(PC)).toEqual({ names: ["build"], at: AT_FIVE });
 });

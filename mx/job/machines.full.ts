@@ -2,7 +2,7 @@
 // run the real `job` in tmux servers of the check's own. Run: make test-full-path TESTS=mx/job/machines.full.ts
 import { afterAll, expect, test } from "bun:test";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 
@@ -166,19 +166,33 @@ test("a wait whose job was replaced while the line was lost does not tell the la
   expect([code, out]).toEqual([4, `gone on ${THERE}  the job was removed or replaced before this wait saw its end\n`]);
 });
 
-test("a machine that does not answer holds up no command on a job of this one", async () => {
+test("a machine that does not answer holds up no command on a job of this one, and is asked again behind one only after minutes", async () => {
   await job("run", "mine", "--", "true");
-  await job("probe"); // so that the other is known, and asked behind the next
+  await job("probe"); // so that the other is known
+  const known = path.join(home, ".local/state/jobs/.machines");
+  execFileSync("flock", [path.join(known, ".asking"), "true"]);
   writeFileSync(path.join(dir, "down"), "");
   const before = new Set(readdirSync(lines));
-  for (const command of ["log", "probe", "wait"]) {
-    const { code, err } = await job(command, "mine");
-    expect([code, err]).toEqual([0, ""]);
-  }
+  const asking = () => readdirSync(lines).filter((pid) => !before.has(pid));
+  const answered = async () => {
+    for (const command of ["log", "probe", "wait"]) {
+      const { code, err } = await job(command, "mine");
+      expect([code, err]).toEqual([0, ""]);
+    }
+  };
+  const minutes = (ago: number) => new Date(Date.now() - ago * 60_000);
+  for (const [file, ago] of [[".asking", 6], [THERE, 4]] as const) utimesSync(path.join(known, file), minutes(ago), minutes(ago));
+  await answered();
+  for (const file of [".asking", THERE]) utimesSync(path.join(known, file), minutes(6), minutes(6));
+  await answered();
+  // Each came back while the line asked behind the first, which never answers, was still out.
+  const pid = await until(lines, () => asking()[0]);
+  process.kill(Number(pid), "SIGKILL");
+  execFileSync("flock", [path.join(known, ".asking"), "true"]);
+  await answered();
+  execFileSync("flock", [path.join(known, ".asking"), "true"]);
+  expect(asking()).toEqual([pid]);
   rmSync(path.join(dir, "down"));
-  // Each came back while the line asked behind them, which never answers, was still out.
-  const asking = await until(lines, () => readdirSync(lines).find((pid) => !before.has(pid)));
-  process.kill(Number(asking), "SIGKILL");
 });
 
 test("a call there gives its output and exit as one here does, and an interrupt stops its command", async () => {
