@@ -31,6 +31,12 @@ joined to it at a pickup, and `origin` is what a fork came from:
                    "contexts": [{"id": "str", "harness": "str", "since": "float", "why": "new|clear|handoff|compact|resume|fork"}],
                    "origin": {"session": "str", "context": "str"}, "held": {"pid": "int", ...}, ...}]}
 
+`killed`, each session of this host that was killed and has not gone on since, the last first, as long as `mx/services/killed-sessions`
+runs here. `at` is when it died, `cause` what killed it, empty where nothing tells, and `resume` the shell command that goes on with it
+where it ran:
+
+    [{"id": "str", "harness": "str", "home": "str", "cwd": "str", "name": "str", "at": "float", "cause": "str", "resume": "str"}]
+
 `open` and `one-shot`, how to start a session (`env` is what differs from the caller's environment, null for a variable
 to unset; `held` is what stops the session from an action nobody wants: its base harness's judge of each call, a list
 of what it may do, a host that has nothing to lose, or its instructions alone; `warning` says what may keep a session
@@ -43,6 +49,7 @@ Examples:
     sessions list --background | jq -r '.[] | select(.state == "idle") | .name'
     sessions id
     sessions records k7m4 | jq '.sessions[0].contexts'
+    sessions killed | jq -r '.[] | "\\(.name)\\t\\(.cause)\\t\\(.resume)"'
     echo "the migration is merged" | sessions tell --to k7m4 --sender hypervisor
     echo "fix the board" | sessions open --name board-fix --dir ~/repos/agents --model gemini-4-neon --effort high
     sessions one-shot --model opus --account work --kind make
@@ -51,6 +58,7 @@ Examples:
 
 import dataclasses
 import json
+import shlex
 import subprocess
 import sys
 import time
@@ -63,6 +71,8 @@ from tyro.extras import SubcommandApp
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import base_harness  # noqa: E402
+import front_end  # noqa: E402
+import killed  # noqa: E402
 
 app = SubcommandApp()
 
@@ -112,6 +122,27 @@ def records(which: tyro.conf.Positional[str] = "") -> None:
     """
     places, sessions = base_harness.every_session(time.time())
     print(json.dumps({"places": places, "sessions": [the_one(which, places, sessions)] if which else sessions}))
+
+
+@app.command(name="killed")
+def killed_(forget: str = "") -> None:
+    """Print the sessions that were killed and have not gone on since.
+
+    Args:
+        forget: Take the session with this `id` off the list instead. Exits 1 where it is not on it.
+    """
+    listed = killed.killed_sessions()
+    if not forget:
+        return print(json.dumps([record | {"resume": resume_line(record)} for record in listed]))
+    if forget not in (record["id"] for record in listed):
+        sys.exit(f"no killed session is {forget}")
+    killed.drop_killed(forget)
+
+
+def resume_line(record: dict) -> str:
+    if record["harness"] in front_end.SHOWN:
+        return front_end.restore_line(record["id"], Path(record["home"]), record["cwd"])
+    return f"cd {shlex.quote(record['cwd'])} && {base_harness.ADAPTERS[record['harness']].resume(record['id'])}"
 
 
 @app.command

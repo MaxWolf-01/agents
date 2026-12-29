@@ -26,6 +26,9 @@ def registry(home: Path) -> Path:
     return home / "sessions"
 
 
+CLEARS_ENTRY = True  # whether a process takes its entry away as it ends, so that one left behind is of a process that was killed
+
+
 def registered(home: Path) -> Iterator[LiveSession]:
     """Every entry of the registry, of a process that has ended too: one that was killed leaves its file."""
     for entry in registry_entries(home):

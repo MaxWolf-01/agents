@@ -429,10 +429,7 @@ class Sources:
 
     def dispatched(self, pid: int) -> bool:
         """A dispatched worker's process: it stays on the mx its run started with, and its environment says it is one."""
-        try:
-            return any(v.startswith(b"DISPATCH_WORKLOG=") for v in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"))
-        except OSError:
-            return False
+        return self.front_end.base_harness.dispatched(pid)
 
     def own_transcripts(self, session: str) -> list[Path]:
         """This host's own transcripts of a session, one per account and directory that ran it."""

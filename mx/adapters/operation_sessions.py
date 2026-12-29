@@ -13,7 +13,7 @@ from operation_status import loaded_json, statuses
 from transcripts import loaded
 
 ADAPTER_DEFINES = (
-    "owns_line", "home", "homes", "recorded", "registry", "registered", "background", "title", "transcript_of", "resume",
+    "owns_line", "home", "homes", "recorded", "registry", "CLEARS_ENTRY", "registered", "background", "title", "transcript_of", "resume",
 )
 
 # What a running session is doing: starting up, before it takes a prompt; a turn; something it started in the background
@@ -99,6 +99,14 @@ def runs(session: LiveSession) -> bool:
     """Whether the process a registry entry names runs, and is the one it was written of."""
     now = began(session.pid)
     return now is not None and session.began in ("", now)
+
+
+def dispatched(pid: int) -> bool:
+    """Whether the process is a dispatched worker's, as its environment says; False once it has ended."""
+    try:
+        return any(v.startswith(b"DISPATCH_WORKLOG=") for v in (proc(pid) / "environ").read_bytes().split(b"\0"))
+    except OSError:
+        return False
 
 
 def background_sessions(live: list[LiveSession]) -> list[tuple[str, BackgroundSession]]:

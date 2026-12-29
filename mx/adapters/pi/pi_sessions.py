@@ -29,6 +29,9 @@ def registry(home: Path) -> Path:
     return home / "running"
 
 
+CLEARS_ENTRY = True  # whether a process takes its entry away as it ends, so that one left behind is of a process that was killed
+
+
 def registered(home: Path) -> Iterator[LiveSession]:
     for path in sorted(globbed(registry(home), "*.json")):
         looked(path)

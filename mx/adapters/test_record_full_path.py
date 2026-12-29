@@ -13,6 +13,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -580,3 +581,36 @@ def test_a_renewal_reads_the_whole_of_an_idle_session_and_leaves_no_trace_in_it(
     assert {str(path): (before.get(path, b"")[-400:], after.get(path, b"")[-400:]) for path in before.keys() | after.keys() if before.get(path) != after.get(path)} == {}
     [pause] = json.loads(subprocess.run([*command, "show", "--json"], capture_output=True, text=True, check=True).stdout)["open"]
     assert (pause["session"], pause["size"], [one["read"] for one in pause["renewals"]]) == (record["id"], 90_052, [90_000])
+
+
+@pytest.fixture
+def watching(host: Callable[..., Real]) -> Iterator[None]:
+    """`killed-sessions` runs, as its user service has it run."""
+    service = subprocess.Popen([ROOT / "mx/services/killed-sessions"], stderr=subprocess.DEVNULL)  # that there is no desktop to notify
+    try:
+        until((base_harness.state() / "watched-sessions.json").exists, lambda: "it did not start")
+        yield
+    finally:
+        service.kill()
+        service.wait()
+
+
+def killed_ones() -> list[dict]:
+    return json.loads(subprocess.run([ROOT / "mx/adapters/sessions", "killed"], capture_output=True, text=True, check=True).stdout)
+
+
+@pytest.mark.starts_process
+def test_a_killed_session_is_listed_until_the_command_it_is_listed_with_has_resumed_it(watching: None, start: Callable[..., Real], own_home: Path) -> None:
+    (own_home / "bin/pi").write_text(f'#!/bin/sh\nexec {shlex.join(Pi.command)} "$@"\n')
+    (own_home / "bin/pi").chmod(0o755)
+    closed, killed = start(), start()
+    assert closed.says("said first") and killed.says("said to the other")
+    context, name = killed.context(), killed.record()["names"]
+    closed.closes()
+    os.kill(killed.pid, signal.SIGKILL)
+    [record] = until(killed_ones, lambda: "it is not listed")
+    assert (record["id"], record["harness"], record["cwd"], record["cause"]) == (context, killed.name, str(own_home / "work"), "SIGKILL")
+    assert not name or record["name"] == name[0]
+    tmux("new-session", "-d", record["resume"])
+    until(lambda: not killed_ones(), lambda: f"it is still listed:\n{tmux('list-panes', '-a')}")
+    assert [s.id for s in base_harness.live_sessions()] == [context]
