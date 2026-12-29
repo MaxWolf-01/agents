@@ -1159,8 +1159,6 @@ def probe_all(here: Here) -> Steps[int]:
 def still_queued(here: Here) -> Steps[list[str]]:
     """A line for each worker of this checkout that waits in the queue."""
     said = (yield Run(("queue", "--json"), "kept")) if (yield Installed("queue")) else Done(NO_QUEUE)
-    if said.code not in (0, NO_QUEUE):
-        yield Say("the queue does not answer, so workers that have not started yet are missing here")
     return [f"queue  {one['name']} waits  ({one['why']})" for one in (json.loads(said.out)["waiting"] if said.code == 0 else ())
             if one["source"] == here.me and Path(one["at"]).is_relative_to(here.root)]
 

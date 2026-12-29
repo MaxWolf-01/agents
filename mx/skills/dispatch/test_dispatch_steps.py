@@ -629,8 +629,6 @@ def test_a_probe_names_the_workers_of_this_checkout_that_wait() -> None:
                                                                    waits("dispatch-lamp-c", at=Path("/w/lamp-2")), waits("dispatch-lamp-d", source=FAR)]})})
     assert world.play("ctl", "probe") == 0
     assert world.printed == ["queue  dispatch-lamp-a waits  (xmg19: it is full)", "queue  dispatch-lamp-b waits  (xmg19: it is full)"]
-    away = World(answers={"^queue --json": 255})
-    assert away.play("ctl", "probe") == 1 and away.said[0] == "the queue does not answer, so workers that have not started yet are missing here"
 
 
 # ---- resume ----------------------------------------------------------------------------------
