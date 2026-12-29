@@ -148,7 +148,7 @@ export function asked(state: State) {
 /** What the voice was told to ask before the held answer goes out. */
 const toAsk = (state: State) => [state.pending!.lasting && "say back what will be done", state.pending!.unmeant && `ask whether it is meant for "${itemOf(state, state.pending!.answer.item)?.title}"`].filter(Boolean).join(" and ");
 
-function read(answered: Read[], items: string[], { handed, pending, holding, lines }: State): Decision {
+function read(answered: Read[], items: string[], { handed, pending, holding, lines, resting }: State): Decision {
 	const of = (name: string) => answered.find((answer) => answer.name === name);
 	const named = of("item")?.choice;
 	const item = named === "none" ? null : named && items[Number(named) - 1];
@@ -160,11 +160,13 @@ function read(answered: Read[], items: string[], { handed, pending, holding, lin
 	// While one is held for his yes, words are a new answer only where they change it, or are for another. The voice, which
 	// heard them, hands over what it took for something to pass on.
 	const own = word !== undefined && holds !== "hypervisor" && (!item || item === pending?.answer.item);
-	const answers = own ? word === "changed" : holds === "answer" && likely("holds") >= (handed === undefined ? UNHANDED : HANDED);
+	// Told why it was not put off, he says until when once more: a word to the assistant, whatever it sounds like.
+	const insists = wants === "putoff" && !!item && !!resting[item]?.refused;
+	const answers = own ? word === "changed" : !insists && holds === "answer" && likely("holds") >= (handed === undefined ? UNHANDED : HANDED);
 	const long = lines.findLast(({ who }) => who === "max")!.text.trim().split(/\s+/).length;
 	// What he says to the hypervisor may end in a question; a question alone is answered in the talk.
-	const told = holding?.answer.item === HYPERVISOR.id || !((long < FRAGMENT && handed === undefined) || (long <= SHORT && (wants === "putoff" || (wants === "ask" && likely("wants") > QUIET))));
-	const kind = holds === "answer" && !own && handed !== undefined ? "hypervisor" : holds;
+	const told = holding?.answer.item === HYPERVISOR.id || !((long < FRAGMENT && handed === undefined) || (long <= SHORT && (wants === "putoff" || wants === "later" || (wants === "ask" && likely("wants") > QUIET))));
+	const kind = holds === "answer" && !own && !insists && handed !== undefined ? "hypervisor" : holds;
 	return {
 		// An answer that is hardly one, though the voice took it for something to pass on, is lost to nobody at the hypervisor.
 		holds: answers ? "answer" : kind === "hypervisor" ? (told ? "hypervisor" : "nothing") : holds === "assistant" || holds === "game" ? "aside" : "nothing",
