@@ -146,7 +146,7 @@ def event_watch(dirs: Iterable[Path], pid: int) -> Iterator[tuple[int, list[int]
 
 
 def drain_inotify(fd: int) -> None:
-    with contextlib.suppress(BlockingIOError):
+    with contextlib.suppress(OSError):  # it is empty, or there is none
         while True:
             os.read(fd, 65536)
 
@@ -198,11 +198,9 @@ def _wait_and_wake(
             left = deadline - time.monotonic()
             if left <= 0:
                 return False, last_why
-            ready = select.select(fds, [], [], left)[0]
-            if not ready:
+            if not select.select(fds, [], [], left)[0]:
                 return False, last_why
-            if ifd in ready:
-                drain_inotify(ifd)
+            drain_inotify(ifd)
 
 
 def wake_session(

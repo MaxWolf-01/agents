@@ -139,6 +139,9 @@ def test_a_session_is_where_its_registry_says(profile: Path) -> None:
     register(profile, os.getpid(), RUNNING, cwd="/srv/ledger", tmux="ledger:@3.%17")
     (live,) = map(base_harness.placed, base_harness.live_sessions())
     assert (live.cwd, live.pane) == (Path("/srv/ledger"), "%17")
+    register(profile, os.getpid(), RUNNING, tmux="ledger:@3.%17")
+    (live,) = map(base_harness.placed, base_harness.live_sessions())
+    assert (live.cwd, live.pane) == (Path.cwd(), "%17"), "the directory its process is in, where the registry names none"
 
 
 @pytest.mark.parametrize("tmux, pane", [("", ""), ("TMUX=/tmp/tmux,1,0", "%21")], ids=["outside tmux, though a pane started it", "in tmux"])

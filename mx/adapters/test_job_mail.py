@@ -615,12 +615,11 @@ def test_typing_blocks_termination_and_alarm_signals_while_pasting(own_home: Pat
 
 
 def test_record_hook_propagates_timeout_and_isolates_mail_errors(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`wake_other` lets `TimeoutError` unwind the hook deadline, and a mail failure does not drop the session record."""
+    """`wake_other` lets the hook's time limit through, and a mail failure does not drop the session record."""
     import record_hook
 
-    # TimeoutError propagates; other wake errors are suppressed.
-    monkeypatch.setattr(record_hook, "wake_session", lambda *a, **kw: (_ for _ in ()).throw(TimeoutError("deadline")))
-    with pytest.raises(TimeoutError):
+    monkeypatch.setattr(record_hook, "wake_session", lambda *a, **kw: (_ for _ in ()).throw(base_harness.TookTooLong("deadline")))
+    with pytest.raises(base_harness.TookTooLong):
         record_hook.wake_other(SESSION, None, {"body": "hi", "id": "m1"})
     monkeypatch.setattr(record_hook, "wake_session", lambda *a, **kw: (_ for _ in ()).throw(OSError("broken")))
     record_hook.wake_other(SESSION, None, {"body": "hi", "id": "m1"})
@@ -634,6 +633,13 @@ def test_record_hook_propagates_timeout_and_isolates_mail_errors(own_home: Path,
     })
     said = record_hook.kept(event)
     assert "mx knows this session as" in said["context"] and "mx keeps no record" not in said["shown"]
+
+    # Once the time is over, nothing more is begun, and the turn is still answered.
+    started = []
+    monkeypatch.setattr(record_hook.crossing, "start_links", lambda: started.append("links"))
+    assert (bool(record_hook.kept(event)), started) == (True, ["links"])
+    monkeypatch.setattr(mailbox, "for_session_hook", lambda *a, **kw: (_ for _ in ()).throw(base_harness.TookTooLong("deadline")))
+    assert (record_hook.kept(event)["called"], started) == (record_hook.by_context(CTX1)["code"], ["links"])
 
 
 def test_wait_and_wake_edge_cases(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

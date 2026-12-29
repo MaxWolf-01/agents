@@ -1433,10 +1433,13 @@ ln -sf "$job" "$scratch/job-link"
 HOME=$home "$scratch/job-link" mail stop >/dev/null
 closed s-stopped "$job" run jt-stopped -- true >/dev/null
 told jt-stopped
+noted() { ls "$JOB_STATE_DIR/.open" | grep -c "\.jt-stopped$"; }
+check "a run whose end nobody has is noted beside the jobs" 1 "$(noted)"
 check "job mail stop holds deliveries in the job directory without losing the end" \
     "job|deliveries stopped|" \
     "$(HOME=$home "$scratch/job-link" mail --json | jq -r '.waiting[] | select(.job == "jt-stopped") | "\(.where)|\(.why)"')|$(mailbox_subjects s-stopped)"
 HOME=$home "$scratch/job-link" mail start >/dev/null
+check "and its note goes once the end is sent" 0 "$(noted)"
 swept_body=$(mailbox_bodies s-stopped)
 check "job mail start sweeps held ends into the mailbox with the same body job itself sends" \
     "Job jt-stopped ended with exit 0 after … s: \`true\`. \`job log jt-stopped\` shows its output." "$swept_body"

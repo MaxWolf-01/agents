@@ -558,6 +558,12 @@ def test_a_run_no_note_names_is_found_once_a_boot_and_as_deliveries_start(own_ho
     by_an_older_job("third")
     assert (swept(BOOT_B), swept(BOOT_B, whole=True)) == ([], ["third"])
 
+    run = make_meta(jobs / "tells-itself", job_id=None, pid=os.getpid(), born=f"{BOOT_B} {base_harness.began(os.getpid())}").parent
+    assert (swept(BOOT_B, whole=True), len(list((jobs / ".open").glob("*.tells-itself")))) == ([], 1)
+    make_meta(run, job_id=None)
+    (run / "status").write_text("exit=0 ended=2026-12-27T10:00:01+00:00 secs=1\n")
+    assert (swept(BOOT_B), list((jobs / ".open").glob("*.tells-itself"))) == ([], []), "a job without an id told its end itself"
+
 
 def test_session_wait_reasons_and_formatting_helpers(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     rec = make_record(SESSION, CONTEXT, held={"pid": 123, "began": "50", "pane": "%1", "context": CONTEXT, "last": 10.0})

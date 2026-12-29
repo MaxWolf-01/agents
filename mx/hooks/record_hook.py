@@ -20,13 +20,14 @@ import os
 import sys
 import tempfile
 import time
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters"))
 
 from base_harness import (  # noqa: E402
-    began, by_context, compacted, harness_process, off, prompted, read, resumed, turn_ended, wake_session, went_over, within,
+    TookTooLong, began, by_context, compacted, harness_process, off, prompted, read, resumed, turn_ended, wake_session, went_over, within,
 )
 import crossing  # noqa: E402
 import mailbox  # noqa: E402
@@ -65,13 +66,20 @@ def mail_only_check(event) -> dict[str, str]:
     return {"context": ctx} if ctx else {}
 
 
-def wake_other(session_id: str, agent: dict | None, msg: dict) -> None:
+@contextmanager
+def alone() -> Iterator[None]:
+    """What fails in here keeps nothing after it from running, unless it is the time that is over."""
     try:
-        wake_session(session_id, agent, msg["body"], msg["id"], wait=0)
-    except TimeoutError:
+        yield
+    except TookTooLong:
         raise
     except Exception:
         pass
+
+
+def wake_other(session_id: str, agent: dict | None, msg: dict) -> None:
+    with alone():
+        wake_session(session_id, agent, msg["body"], msg["id"], wait=0)
 
 
 def kept(event) -> dict[str, str]:
@@ -111,31 +119,32 @@ def kept(event) -> dict[str, str]:
             mail_ctx = mailbox.for_tool_hook(session_id, event.session, event.transcript, record, holder=_holder(pid))
     elif event.kind in ("session start", "prompt", "turn end"):
         session_id = record["id"] if record else event.session
-        with suppress(Exception):
-            if adapter.name == "pi":
-                # pi's extension watches the mailbox directly; this hook still sweeps cut-off jobs and expires old mail.
-                canonical = mailbox.resolve_session(session_id)
-                if not mailbox.is_stopped():
-                    mailbox.sweep_jobs(
+        with suppress(TookTooLong):
+            with alone():
+                if adapter.name == "pi":
+                    # pi's extension watches the mailbox directly; this hook still sweeps cut-off jobs and expires old mail.
+                    canonical = mailbox.resolve_session(session_id)
+                    if not mailbox.is_stopped():
+                        mailbox.sweep_jobs(
+                            now=now,
+                            wake_fn=lambda target, agent, msg: wake_other(target, agent, msg) if target != canonical else None,
+                            quiet_sessions={canonical} if event.kind == "session start" else (),
+                        )
+                    mailbox.expire_mail(now=now)
+                else:
+                    mail_ctx, mail_shown = mailbox.for_session_hook(
+                        session_id,
+                        event.session,
+                        event.transcript,
+                        record,
+                        prompt=event.prompt if event.kind == "prompt" else "",
+                        deliver=event.kind != "session start",
                         now=now,
-                        wake_fn=lambda target, agent, msg: wake_other(target, agent, msg) if target != canonical else None,
-                        quiet_sessions={canonical} if event.kind == "session start" else (),
+                        wake_fn=wake_other,
+                        holder=_holder(pid) if event.kind == "turn end" else None,
                     )
-                mailbox.expire_mail(now=now)
-            else:
-                mail_ctx, mail_shown = mailbox.for_session_hook(
-                    session_id,
-                    event.session,
-                    event.transcript,
-                    record,
-                    prompt=event.prompt if event.kind == "prompt" else "",
-                    deliver=event.kind != "session start",
-                    now=now,
-                    wake_fn=wake_other,
-                    holder=_holder(pid) if event.kind == "turn end" else None,
-                )
-        with suppress(Exception):  # after a restart, nothing else goes on with what is owed to other machines
-            crossing.start_links()
+            with alone():  # after a restart, nothing else goes on with what is owed to other machines
+                crossing.start_links()
     known = TOLD.format(**session) if session else ""
     shown_out = "\n".join(filter(None, (told, mail_shown)))
     if event.kind == "session start" and event.why == "resume":
