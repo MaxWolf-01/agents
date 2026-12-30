@@ -6,8 +6,7 @@ description: "Whole-repo over-engineering audit: what to delete, simplify, or re
 Audit the repo for code that shouldn't exist. Read the code, not the tree:
 the manifest, the entry points, every source file outside vendored or
 generated output. The audit is complete when every dependency and every
-source file has been cleared or flagged; a file only skimmed is a file not
-yet audited. Rank findings biggest cut first.
+source file has been cleared or flagged. Rank findings biggest cut first.
 
 Tags you can orient by and use in commit body and explainers:
 - `delete:` dead code, unused flexibility, speculative feature, noops, comment/docs bloat, superfluous tests. `../code-review/SMELLS.md` and `../code-review/TEST-SMELLS.md` name the common offenders.

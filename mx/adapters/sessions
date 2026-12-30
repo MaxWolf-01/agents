@@ -78,6 +78,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import base_harness  # noqa: E402
 import front_end  # noqa: E402
 import killed  # noqa: E402
+import mailbox  # noqa: E402
 import start_session  # noqa: E402
 
 app = SubcommandApp()
@@ -197,50 +198,35 @@ def here(record: dict) -> dict:
 
 @app.command
 def tell(sender: str = "", to: str = "", pid: int = 0, wake: bool = False) -> None:
-    """Give a session of this host the message on stdin, and say whether it has it now.
+    """Leave a session the message on stdin, in its mailbox on whichever machine has it, and say whether it has it now.
 
-    A session on a base harness with an inbox (pi) is told of it at its next turn, by its sender and its first line, and opens
-    it when it chooses. One without an inbox has it at once. A message that comes from a session ends in how to answer it.
+    A session on pi is told of it at its next turn, by its sender and its first line, and opens it when it chooses. One on
+    another base harness has it at once, or at its next step. A message that comes from a session ends in how to answer it.
 
     Args:
         sender: Who the message is from, as the session reads it; if not given, the session this runs in, else its tmux window
             or its directory.
-        to: The session, as `records` takes it. One that has ended finds the message when it is resumed, where it has an inbox.
-        pid: The session's process, as `list` gives it, instead of --to.
+        to: The session, as `records` takes it. One that has ended finds the message when it is resumed.
+        pid: The session's process on this host, as `list` gives it, instead of --to.
         wake: Start a turn on it at once, and the session itself where it has ended and has a command that starts it.
     """
     if bool(to) == bool(pid):
         sys.exit("say which session, by --to or by --pid")
-    record = here(the_one(to, *base_harness.every_session(time.time()))) if to else None
-    ended = record and record["state"] == "ended"
+    record = the_one(to, *base_harness.every_session(time.time())) if to else None
+    there = record and (record["state"] == "ended" or record["machine"]["host"] != base_harness.host())
     pid = pid or (record["held"] or {"pid": 0})["pid"]
-    session = next((s for s in base_harness.live_sessions() if s.pid == pid), None)
-    if not session and not ended:
+    session = None if there else next((s for s in base_harness.live_sessions() if s.pid == pid), None)
+    if not session and not there:
         sys.exit(f"no session runs as process {pid}")
     if not (text := sys.stdin.read().strip()):
         sys.exit("the message on stdin is empty")
     if me := own_record():
         text += f"\n\n(To answer: `sessions tell --to {me['code']}`, with the message on stdin.)"
     sender = sender or (base_harness.called(me) if me else window() or str(Path.cwd()))
-    if ended:
-        return tell_ended(record, text, sender, wake)
-    called = base_harness.called(record) if record else session.name or session.id
     try:
-        has_it = base_harness.send(session, text, sender, wake)
+        print(base_harness.tell(record or base_harness.by_context(session.id), session, text, sender, wake))
     except base_harness.Unreachable as why:
-        sys.exit(f"{called} cannot be messaged: {why}")
-    print(f"{called} has it" if has_it else f"in the inbox of {called}, which is told of it at its next turn; --wake starts one")
-
-
-def tell_ended(record: dict, text: str, sender: str, wake: bool) -> None:
-    called = base_harness.called(record)
-    if not base_harness.leave(record, text, sender, wake):
-        sys.exit(f"{called} has ended")
-    if not (wake and record["start"]):
-        return print(f"{called} has ended, and finds it in its inbox when it is resumed")
-    if (started := subprocess.run(record["start"], stdin=subprocess.DEVNULL, check=False)).returncode:
-        sys.exit(f"{called} has ended, and finds it in its inbox when it is resumed: {' '.join(record['start'])} exited {started.returncode}")
-    print(f"{called} was started on it")
+        sys.exit(f"{base_harness.called(record) if record else session.name or session.id} cannot be messaged: {why}")
 
 
 def own_record() -> dict | None:
@@ -262,21 +248,21 @@ def inbox(which: tyro.conf.Positional[str] = "", all: bool = False) -> None:
         which: The id of the message to open.
         all: Open every message.
     """
-    letters = base_harness.letters()
+    letters = [(path, one, one["id"].rpartition("-")[2]) for path, one in base_harness.letters()]
     if not letters and not which:
-        return print("Nothing waits in the inbox.")
+        return print("Nothing waits in the mailbox.")
     if not which and not all:
-        for one in letters:
-            minutes = int(time.time() - one.at) // 60
+        for _, one, short in letters:
+            minutes = int(time.time() - one["at"]) // 60
             age = f"{minutes} min" if minutes < 60 else f"{minutes // 60} h" if minutes < 2880 else f"{minutes // 1440} d"
-            print(f"{one.id}  {one.sender}  {len(one.body.encode())} B  {age} old  {one.subject}")
+            print(f"{short}  {one['from']}  {len(one['body'].encode())} B  {age} old  {one['subject']}")
         return
-    chosen = [one for one in letters if all or which == one.id]
+    chosen = [(path, one) for path, one, short in letters if all or which == short]
     if not chosen:
         sys.exit(f"no unread message {which}: `sessions inbox` lists what waits")
-    for one in chosen:
-        one.open()
-    print("\n\n".join(f"[{one.sender}] (sent {time.strftime('%a %Y-%m-%d %H:%M %Z', time.localtime(one.at))}) {one.body}" for one in chosen))
+    for path, one in chosen:
+        mailbox.open_letter(path, one)
+    print("\n\n".join(f"[{one['from']}] (sent {time.strftime('%a %Y-%m-%d %H:%M %Z', time.localtime(one['at']))}) {one['body']}" for _, one in chosen))
 
 
 @app.command

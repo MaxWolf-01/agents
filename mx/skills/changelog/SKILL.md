@@ -21,7 +21,7 @@ The first-parent log holds one commit per merged branch and each commit made str
 
 ### 3. Update the changelog
 
-Add the changes the existing changelog does not yet hold, to the "Unreleased" section only. If there is none yet, add it at the top in the same style as the existing changelog (for example, `## Unreleased` vs `## [Unreleased]`).
+Add the changes the existing changelog does not yet hold, to the "Unreleased" section only. If there is none yet, add it at the top in the same style as the existing changelog (`## Unreleased` or `## [Unreleased]`).
 
 ## Ground Rules When Writing Changelogs
 
@@ -31,9 +31,6 @@ Add the changes the existing changelog does not yet hold, to the "Unreleased" se
 - Mention pull requests (`#NUMBER`) when available, but not raw commit hashes
 - Ignore insignificant changes (typo fixes, internal refactoring, minor documentation updates)
 - Order entries by importance: breaking changes first, then features, then fixes
-
-### Style Guidelines
-
 - Start each entry with a past-tense verb or descriptive phrase
 
 ### Example Format
@@ -56,5 +53,5 @@ Add the changes the existing changelog does not yet hold, to the "Unreleased" se
 
 ## Notes
 
-- Preserve the existing changelog style and formatting (headings, bullet style, ordering, and spacing)
+- Preserve the existing changelog's style, formatting and ordering
 - When in doubt about whether a change is significant, err on the side of including it

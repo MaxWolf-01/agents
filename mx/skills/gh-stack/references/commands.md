@@ -3,21 +3,6 @@
 `gh stack <command> --help` is authoritative for flags and arguments; this file covers what it
 leaves out: preconditions, side effects, atomicity, and failure modes.
 
-## Contents
-
-- [init](#init)
-- [add](#add)
-- [push](#push)
-- [submit](#submit)
-- [link](#link)
-- [sync](#sync)
-- [rebase](#rebase)
-- [view](#view)
-- [checkout](#checkout)
-- [unstack](#unstack)
-- [merge](#merge)
-- [Navigation](#navigation)
-
 ## init
 
 Creates the stack and checks out the **last** branch in the list, so a single `init` can lay down
@@ -31,8 +16,8 @@ branch does not exist, it is created from the trunk; each later new branch is cr
 branch immediately before it. There is no separate adopt mode — existence decides. `--base`
 selects a non-default trunk.
 
-`init` also enables `git rerere`. Under a TTY the first run in a repo asks for confirmation; set
-`git config rerere.enabled true` beforehand to skip it.
+`init` also enables `git rerere`. Under a TTY it asks first in a repo where it is off;
+`git config rerere.enabled true` beforehand skips the question.
 
 ## add
 
@@ -65,10 +50,8 @@ automatically retry non-atomically.
 Pushes all active branches together, then creates a PR for every branch that lacks one, basing it on the
 first non-merged ancestor, then links them into a Stack on GitHub.
 
-- **Atomic pushes by default.** One multi-ref push with per-branch `--force-with-lease` precedes
-  the bottom-to-top PR creation/update loop, even when opting out of atomicity. A failed push
-  stops before that loop. PR and stack API operations are not atomic; later API failures do not
-  undo the push.
+- **The push comes first**, as `push` does it, and a failed one stops before any PR is created or
+  updated. PR and stack API operations are not atomic; later API failures do not undo the push.
 - **A fully merged stack cannot be extended.** When every PR in the current stack is already merged,
   `submit` forks the remaining unmerged branches into a **new** stack rooted at the trunk and creates
   it on GitHub, leaving the merged stack untouched.
@@ -91,7 +74,7 @@ branches managed by another tool. Worktrees alone do not require `link`: local t
   exists.** In that case the remaining arguments are appended to the top of that stack and you do
   not re-list its current PRs: `gh stack link 7 feature-c`. Arguments already in the stack are
   skipped; arguments belonging to a different stack are rejected.
-- Branch arguments are pushed automatically (non-force, atomic by default). Missing PRs are created with
+- Branch arguments are pushed automatically (non-force). Missing PRs are created with
   auto-generated titles and correctly chained bases; existing PRs with a wrong base are corrected.
 - Stack membership is **additive only** — `link` never removes a PR from a stack.
 
@@ -107,7 +90,7 @@ The routine command. Steps, in order:
    from its remote, or a branch no longer contains its expected parent. Merged PRs are handled
    automatically. On conflict, **all branches are restored** to their pre-rebase state and the
    command exits **3**.
-5. **Push** all active branches, atomically by default.
+5. **Push** all active branches.
 6. **Refresh PR state** from GitHub.
 7. **Sync the stack object** — link open PRs into a stack, additively. Only when two or more PRs
    exist. `sync` never opens PRs; that is `submit`.
@@ -138,8 +121,6 @@ to rebase only part of the stack.
 
 ## view
 
-- `--json` writes the machine-readable payload to stdout. Its schema is in `SKILL.md`.
-- Bare `view` opens a full-screen TUI when stdout is a TTY, and prints static text when piped.
 - `--short` prints a compact one-line-per-branch summary and never opens the TUI, but it is
   formatted for humans; parse `--json` instead.
 - `view` refreshes PR state from GitHub as a side effect, best-effort — it does not fail when the
