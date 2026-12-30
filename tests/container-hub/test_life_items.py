@@ -15,7 +15,7 @@ RENT, TAX, THESIS = "followup:Pay the rent", "followup:File the tax", "calendar:
 
 
 class Lifelog:
-    """lifelog, each view's rows the test's: those its query lists, and whether it holds others, past or done. A view without rows fails."""
+    """lifelog, each view's rows the test's: those its query lists, and whether it holds others, past or done. A view that is None is refused, and one that is "slow" runs out of time."""
 
     def __init__(self, w: InProcess):
         self.w, self.told = w, []
@@ -30,6 +30,8 @@ class Lifelog:
         view = next(v for v in ("calendar", "followups") if f"FROM {v} " in args[-1])
         rows = getattr(self, view)
         if rows is None:
+            return subprocess.CompletedProcess(args, 1, "", f"no {view}")
+        if rows == "slow":
             raise subprocess.TimeoutExpired(args, timeout)
         if "WHERE" not in args[-1]:
             rows = rows or [{"held": 1}] * self.others
@@ -74,7 +76,7 @@ def test_a_hub_started_anew_knows_when_a_source_that_fails_was_last_read_though_
     asked, w.hub.queue.life_asked = [], lambda: asked.append(w.hub.units.keep_read(asked[-1] if asked else None))
     lifelog.asked()
     read_at = lifelog.asked()["at"]
-    lifelog.followups = None
+    lifelog.followups = "slow"
     hub = w.loaded(w.hub.kept.state)
     hub.queue.lifelog = ("lifelog",)
     hub.units.take_up()
