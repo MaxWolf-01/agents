@@ -362,7 +362,7 @@ class Out:
             want = wanted(tries, now)
             if want and now - looked >= LOOK:
                 looked = now
-                if self.tried_on_another(want if self.patient else "at once"):
+                if self.tried_on_another(want):
                     continue
                 waited = now - max([began, *(one.silent for one in tries if one.silent is not None)])
                 if not tries and (not self.more or not self.patient or waited > on_host.GIVE_UP):
@@ -482,8 +482,10 @@ class Out:
             sys.exit(f"`hosts place` failed: {answer.stderr.strip()}")
         self.refusals, machines = answer.stderr, json.loads(answer.stdout)
         self.more = any(one["target"] not in tried for one in machines)
-        if (machine := chosen(machines, tried, want)) or want == "at once" or here in tried or here in {one["target"] for one in machines}:
+        if machine := chosen(machines, tried, want if self.patient else "at once"):
             return machine
+        if want == "at once" or chosen(machines, tried, "any") or here in tried or here in {one["target"] for one in machines}:
+            return None
         if this := this_machine(needs):
             say("no other machine that could run it answers, so it goes to this one")
         return this

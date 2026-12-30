@@ -276,6 +276,13 @@ def test_a_call_that_failed_waits_for_no_room_for_the_tests_it_left(machines: Ma
     assert (code, [run.host for run in machines.runs]) == (2, [PLAIN]) and "ran nowhere: t.py::test_forward (needs gpu)" in said
 
 
+def test_the_tests_a_failed_run_left_go_to_this_machine_where_no_other_offers_what_they_need(machines: Machines, call) -> None:
+    machines.reports, machines.does[PLAIN], machines.here = [GPU_TEST, json.dumps({"test": "t.py::test_forward", "ran": True})], [run_checks.STARTS, 2], "gpu"
+    del machines.offers[GPUS]
+    code, said, _ = call("make", "test")
+    assert (code, [run.host for run in machines.runs]) == (2, [PLAIN, HERE]) and "ran nowhere" not in said
+
+
 # --- a machine that goes silent, dies, or has no room
 
 
