@@ -806,8 +806,9 @@
   body.phone #rail .unit .icons, body.phone #rail .unit .badges { font-size: 12px; }
   body.phone .aside-acts button { padding: 8px; }
   body.phone .unit.died .icons { padding-right: 116px; min-height: 34px; }
+  body.phone .died-acts { top: 35px; }
   body.phone .died-acts button { padding: 8px; }
-  body.phone .aside-acts svg.i { width: 18px; height: 18px; }
+  body.phone :is(.aside-acts, .died-acts) svg.i { width: 18px; height: 18px; }
   body.phone #rail .unit .cap:not(:empty) { visibility: visible; }
   body.phone :is(#search, .reply textarea, #start-line, #start-prompt, #starter .other, .q-answer .q-field) { font-size: 16px; }
   body.phone #starter .pick .o { padding: 4px 10px; font-size: 13px; }
