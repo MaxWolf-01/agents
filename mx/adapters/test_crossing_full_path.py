@@ -29,10 +29,6 @@ def runs(mx: Path, on: Machine, code: str, peer: str, heard: list[dict] | None =
     return json.loads(done.stdout)
 
 
-def without_later(message: dict) -> dict:
-    return {key: value for key, value in message.items() if key not in LATER}
-
-
 @pytest.mark.full_path
 @pytest.mark.starts_process
 @pytest.mark.parametrize("sender_is_older", [True, False])
@@ -41,16 +37,17 @@ def test_a_message_crosses_between_this_mx_and_the_one_before(tmp_path: Path, se
     sender, receiver = (before, this) if sender_is_older else (this, before)
     letter = msg("note", about="", sender="max", wake=False) | {"letter": True}
     with world_of(tmp_path, LAP, PC) as world:
-        with world[LAP].here():
-            mailbox.write_atomic(mailbox.mail_dir(SESSION) / "msg-note.json", json.dumps(letter | LATER))
         world.gives(LAP, PC)
+        with world[LAP].here():
+            # An older one takes the field out of what it moves, so there it lies on its way already.
+            mailbox.write_atomic((mailbox.out_root if sender_is_older else mailbox.mail_root)() / SESSION / "msg-note.json", json.dumps(letter | LATER))
         world.takes(PC, LAP)
         said = runs(sender, world[LAP], SAYS, PC)
         [put] = [line["put"]["message"] for line in said if "put" in line]
-        assert without_later(put) == letter | {"machine": LAP} and (sender_is_older or put["later"] == LATER["later"])
+        assert put == letter | LATER | {"machine": LAP}
         answers = runs(receiver, world[PC], HEARS, LAP, said)
         assert {"got": {"id": "note"}} in answers
         [there] = world[PC].mail()
-        assert without_later(there) == letter | {"machine": LAP}
+        assert there == letter | {"machine": LAP} | (LATER if sender_is_older or "later" in there else {})
         runs(sender, world[LAP], HEARS, PC, answers)
         assert not world[LAP].mail() and LAP not in world.owed(), "it is on one machine alone"

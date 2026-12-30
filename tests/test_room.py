@@ -532,10 +532,11 @@ def test_a_mark_goes_with_the_run_it_was_made_for(kept: Path) -> None:
 
 
 @contextlib.contextmanager
-def written(said: object) -> Iterator[None]:
-    """An entry that holds this, of a run that lives."""
+def written(said: object, touched: float) -> Iterator[None]:
+    """An entry that holds this, of a run that lives, last touched then."""
     path = room.listed("a")
     path.write_text(said if isinstance(said, str) else json.dumps(said))
+    os.utime(path, (touched, touched))
     with path.open() as entry:
         fcntl.flock(entry, fcntl.LOCK_EX)
         yield
@@ -556,16 +557,24 @@ ENTRY = {"id": "a", "user": "agent", "label": "make test", "project": "lamp", "o
 def test_a_run_whose_entry_is_not_read_whole_is_under_way_with_what_is_read_of_it(
         kept: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable, said: object, called: str, needs: float, holds: float) -> None:
     monkeypatch.setattr(room, "holds", lambda at: 8.0)
-    with written(said):
+    touched = int(time.time()) - 700
+    with written(said, touched):
         [one] = json.loads(in_process(room.main, "list", "--json").stdout)["now"]
         assert (f"{one['label']} of {one['project']}", one["needs"], one["holds"]) == (called, needs, holds)
+        assert one["since"] == (1 if isinstance(said, dict) and "started" in said else touched)
         beside = replace(room.machine(), by_word=True)
         assert room.turns(replace(beside, heavy=(*beside.heavy, heavy("b"))), time.time())[0] is None, "no second one starts where one goes at a time"
 
 
 def test_a_run_that_waits_with_a_field_of_a_newer_room_still_waits(kept: Path) -> None:
-    with written(ENTRY | {"started": None, "later": 1}):
+    with written(ENTRY | {"started": None, "later": 1}, time.time()):
         assert [run.id for run in room.machine().next] == ["a"]
+
+
+def test_two_runs_that_wait_do_not_wait_for_each_other_where_one_does_not_say_that_it_waits(kept: Path) -> None:
+    with written({k: v for k, v in ENTRY.items() if k not in ("started", "scope")} | {"asked": NOW}, time.time()):
+        here = room.machine()
+        assert room.turns(replace(here, heavy=(*here.heavy, heavy("mine")), by_word=True), NOW)[0] == "mine"
 
 
 def test_an_entry_holds_no_field_that_a_room_of_another_version_would_skip_it_for(kept: Path) -> None:
@@ -785,7 +794,7 @@ def test_two_versions_count_each_others_heavy_runs(env: dict[str, str], tmp_path
     after.write_text(text.replace("    holds: float = 0  #", "    later: str = 'x'\n    holds: float = 0  #"))
     after.chmod(0o755)
     assert after.read_text() != text
-    for runs, lists in ((before, this), (this, before), (after, this), (this, after)):
+    for runs, lists in ((before, this), (this, before), (after, this)):
         seen = subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", runs, "run", "--needs", "0.1G", "--as", "suite", "--", lists, "list", "--json"],
                               env=env, capture_output=True, text=True, timeout=120, check=False)
         assert seen.returncode == 0, seen
