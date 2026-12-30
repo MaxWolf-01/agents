@@ -2274,16 +2274,22 @@ def render_session_page(directory: Path, home: Path | None = None) -> None:
                     "python", "-c", RENDER, str(skills / "session-page"), str(skills / "show"), str(directory)], check=True, env=env)
 
 
+def with_plugin_page(w: World) -> Pane:
+    """The pane of ANSWERING, whose session page is the mx plugin's own, of one turn."""
+    p = w.pane()
+    record = p.session_page.parent / "turns" / "01.md"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
+    render_session_page(p.session_page.parent)
+    w.opened(p.session_page, ANSWERING)
+    return p
+
+
 @scenario
 def files_into_a_note_of_the_session_page(w: World) -> None:
     """question-fields-take-pasted-and-uploaded-files: a file given to a note on the mx plugin's own session page is
     saved by the hub for that session, at the desk and on a phone."""
-    p = w.pane()
-    directory = w.agent / "sessions" / ANSWERING
-    (directory / "turns").mkdir(parents=True, exist_ok=True)
-    (directory / "turns" / "01.md").write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
-    render_session_page(directory)
-    w.opened(p.session_page, ANSWERING)
+    with_plugin_page(w)
     png = b"\x89PNG"
 
     def through(tab, where: str) -> None:
@@ -2323,14 +2329,9 @@ def files_into_a_note_of_the_session_page(w: World) -> None:
 def a_turn_starts_on_the_session_page(w: World) -> None:
     """The mx plugin's own session page in the tab, its clock stood in for, so that only the hub's word can have it look: a turn that starts,
     one interrupted, and one that started while the hub was away. As a tab of its own it looks by its clock."""
-    v, p = w.view, w.pane()
-    directory = w.agent / "sessions" / ANSWERING
-    (directory / "turns").mkdir(parents=True, exist_ok=True)
-    (directory / "turns" / "01.md").write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
-    render_session_page(directory)
-    w.opened(p.session_page, ANSWERING)
+    v, p = w.view, with_plugin_page(w)
     v.wait_for_function(f"!!{SIDEBAR_PAGE}?.contentWindow.turnRuns")
-    live = directory / "live-calls.js"
+    live = p.session_page.with_name("live-calls.js")
 
     def calls(what: str) -> None:
         at = datetime.now().astimezone().isoformat()

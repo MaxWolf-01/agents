@@ -394,8 +394,8 @@
   const shown = () => !document.hidden && (!window.frameElement || window.frameElement.checkVisibility({ visibilityProperty: true }))
   let liveWas, next = null
   let runs = null  // whether the session is at work on a turn, by the hub tab's word; null where none gave it
-  // The hub tab calls this as the page loads and at each of its redraws. A turn the user interrupted leaves its calls
-  // in the file, so where the word is that none runs, it stands over them; the last look, hidden or not, takes in how the turn ended.
+  // The hub tab calls this as the page loads and at each of its redraws. Its word that no turn runs goes over the
+  // file's, which keeps the calls of a turn the user interrupted.
   window.turnRuns = (on) => {
     if (on === runs) return
     runs = on
