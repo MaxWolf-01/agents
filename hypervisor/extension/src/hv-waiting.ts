@@ -30,7 +30,7 @@ export async function listed(hub: HubConfig, store: string, id: string | undefin
 	const { items, away, silent, unread } = await waiting(hub, store);
 	const notes = [
 		...(silent.length ? [`No answer from ${silent.join(", ")}: what waits there is missing here.`] : []),
-		...unread.map(({ source, read }) => `lifelog's ${source} cannot be read now: ${read ? `its items here are from ${formatLocal(new Date(read * 1000))}` : "its items are missing here"}.`),
+		...unread.map(({ source, read }) => `${source} cannot be read now: ${read ? `its items here are from ${formatLocal(new Date(read * 1000))}` : "its items are missing here"}.`),
 	];
 	const whole = (item: Item) => `${shownItem(item, now, id !== undefined)}\n  of: ${stamp(item)}`;
 	const left = items.filter((item) => !stands(item) && !open(item, now)).toSorted(byPlace);
