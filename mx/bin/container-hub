@@ -421,11 +421,11 @@ import tyro
 HUB = Path(__file__).resolve().parent.parent / "hub"
 sys.path.insert(0, str(HUB.parent))
 sys.dont_write_bytecode = True  # its cache would land in mx's directory
-from hub.loads import load_adapters, load_programs, loaded_from  # noqa: E402
+from hub.mx_programs import load_adapters, load_programs, loaded_from  # noqa: E402
 from hub.unix_http import PeerConnection  # noqa: E402
 if sys.argv[1:2] not in (["open"], ["act"]):  # neither reads a session
-    from hub.kept import REVIEW_SAYS
-    from hub.loads import Programs
+    from hub.hub_state import REVIEW_SAYS
+    from hub.mx_programs import Programs
     from hub.server import SEND_WAIT, Handler, Hub, Settings, routes_help
 
 
@@ -902,7 +902,7 @@ class Act:
 
 
 def act_from_shell(args: Act) -> int:
-    from hub.peers import LONG_WAIT  # `open` loads no module it does not need
+    from hub.other_hubs import LONG_WAIT  # `open` loads no module it does not need
 
     asked = {"id": args.id, "act": args.act, **{k: v for k in ("until", "word") if (v := getattr(args, k)) is not None},
              **({"past_deadline": True} if args.past_deadline else {})}

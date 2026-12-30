@@ -2974,7 +2974,7 @@ def starts_on(w: World) -> list[str]:
 
 FAR = [session_id(0x50 + n) for n in range(6)]  # sessions on a laptop, each with a page or a figure open
 LOCAL_WITHIN = 0.3  # seconds what this host answers alone has, whatever another host does
-UNHELD = 0.9 * float(re.search(r"^READ_WAIT = (.+)", (fakes.MX / "hub/peers.py").read_text(), re.M)[1])  # seconds: what came sooner waited on no host that answers nothing
+UNHELD = 0.9 * float(re.search(r"^READ_WAIT = (.+)", (fakes.MX / "hub/other_hubs.py").read_text(), re.M)[1])  # seconds: what came sooner waited on no host that answers nothing
 
 
 @contextmanager
@@ -3578,7 +3578,7 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
 
         sess_frame = w.frame_at(suffix(pages["session"]))
         view = lambda name: sess_frame.is_visible("#views") and sess_frame.click(f"#views [data-view={name}]")
-        view("timeline")
+        view("links")
         sess_frame.click("#artefacts a.artefact")
         check(f"{host} in hub tab session artefact link opens the file", f"{host} artefact",
               opened_frame(suffix(pages["artefact"])).locator("h1").inner_text())

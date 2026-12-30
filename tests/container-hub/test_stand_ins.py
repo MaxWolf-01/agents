@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 import fakes
-from hub.disk import RETRY_FIRST, RETRY_LAST
+from hub.disk_watch import RETRY_FIRST, RETRY_LAST
 
 SESSIONS = [f"{n}aaaaaaa-0000-4000-8000-00000000000{n}" for n in (1, 2)]
 

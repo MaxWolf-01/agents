@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (a hub in this process, its clock, and the world it reads)
 from check import check, finish, until  # noqa: E402
 from fakes import page  # noqa: E402
-from hub.queue import LIFE_EVERY  # noqa: E402
+from hub.user_queue.ranking import LIFE_EVERY  # noqa: E402
 from hub.units import disk_event  # noqa: E402
 
 ASKER = "efefefef-0000-4000-8000-000000000009"

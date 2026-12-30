@@ -47,7 +47,7 @@ MX = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(MX), str(MX / "adapters")]
 import base_harness  # noqa: E402
 import looks  # noqa: E402
-from hub.disk import Disk  # noqa: E402
+from hub.disk_watch import Disk  # noqa: E402
 from killed import drop_killed, keep_killed, killed_directory, killed_sessions, watched_by, watched_file  # noqa: E402
 
 SETTLES = 3.0

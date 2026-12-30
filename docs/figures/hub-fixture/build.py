@@ -50,6 +50,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(MX / "skills" / "session-page"))
 import fixture  # noqa: E402
 import rendered_from  # noqa: E402
+import questions  # noqa: E402
 import session_page  # noqa: E402  this checkout's renderer, not the installed plugin's
 
 sys.path.insert(0, str(MX / "skills" / "show"))
@@ -57,7 +58,7 @@ from house_css import house_css  # noqa: E402
 
 SHOT = "hub.png"  # the README shows the hub at night only
 WIDTH, HEIGHT = 1920, 1200
-# The session sidebar as a user drags it wider: at the hub's default width the session page folds its timeline away
+# The session sidebar as a user drags it wider: at the hub's default width the session page puts its links under the tasks
 # and its bar has no room left for where the session runs.
 SESSION_WIDTH = 760
 GIT = {"GIT_AUTHOR_NAME": "demo", "GIT_AUTHOR_EMAIL": "demo@example.com", "GIT_COMMITTER_NAME": "demo",
@@ -194,7 +195,7 @@ def lay_session(s: fixture.Session, code: Path, home: Path, now: float, pane: tu
     anything there."""
     directory = code / "agent" / "sessions" / s.id
     transcript = home / ".claude" / "projects" / ("-" + str(code).strip("/").replace("/", "-")) / f"{s.id}.jsonl"
-    lines, number, first = [], 0, at(s.turns[0].ago, now)
+    lines, number, first, found = [], 0, at(s.turns[0].ago, now), {}
     write(directory / "session.md", f"---\nsession: {s.id}\nrepo: {code}\n---\n\n# {s.title}\n")
     for turn in s.turns:
         end = at(turn.ago, now)
@@ -215,6 +216,9 @@ def lay_session(s: fixture.Session, code: Path, home: Path, now: float, pane: tu
                               {"type": "tool_use", "id": f"toolu_{s.id[:8]}_{number:02d}_{i}", "name": "Write",
                                "input": {"file_path": str(p)}} for i, p in enumerate(writes)]}})
         os.utime(path, (end, end))
+        found[path.stem if turn.chat else f"t{path.stem}"] = {"at": iso(end), "answered": [], "asked": [
+            {"title": title, "words": turn.prompts[-1], "answer": answer} for title, answer in turn.asked]}
+    write(directory / questions.QUESTIONS_FOUND, questions.dumped(questions.Found(found, {})))
     write(transcript, "".join(json.dumps(line) + "\n" for line in lines))
     os.utime(directory / "session.md", (first, first))
 
