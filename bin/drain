@@ -14,7 +14,8 @@ they were set in resets, and with `--every-week` over every reset.
 A week of agy/gemini or agy/3p that would lapse is used up by itself. Where no rate was set by hand, and more than
 `lapse_left` percent of the week is left in the last `lapse_hours` hours before its reset, the budget runs until that
 reset. Its rate is then what is left under `until` over the hours left, computed anew from each reading, and `until` is
-97 where it stands at 100. A rate set by hand goes before it, 0 included.
+97 where it stands at 100. A rate set by hand goes before it, 0 included. Where the plan has nothing left for such a
+budget, the jobs that may run on it do, in the order of their files.
 
 A job is a file drain/jobs/<name>.toml:
 
@@ -61,7 +62,7 @@ every command here but `run` and `meter` runs there, from this repo at the same 
 
 `status --json`, and each line of `watch`:
     {"running": bool, "prompt": str, "plan": plan, "errors": [str],
-     "budgets": {budget: {"rate", "until", "paused", "every_week", "used", "resets_at", "five_hour", "read_at", "error",
+     "budgets": {budget: {"rate", "until", "paused", "every_week", "by_hand", "lapse_hours", "lapse_left", "used", "resets_at", "five_hour", "read_at", "error",
                           "burn": points in the hour before the last reading, "items": [{"run", "job", "since"}], "says",
                           "by_itself": {"at": when it started or may start by itself | null, "rate": the rate it computed | null, "until", "says"},
                           "last_week": {"used", "held": {by: hours of its last day}} | null}},
@@ -165,7 +166,7 @@ class Run:
 
 @dataclass(frozen=True)
 class Set(Changed):
-    """Set a budget's limits; what is not named stays. They hold until its week resets, when its rate becomes 0."""
+    """Set a budget's limits; what is not named stays. They hold until its week resets, when its rate becomes 0 and its cap 100."""
 
     budget: Annotated[Positional[str], arg(metavar="BUDGET")]
     rate: float | None = None
@@ -445,7 +446,7 @@ class Running:
 class State:
     limits: dict = field(default_factory=lambda: {b: Limits() for b in BUDGETS})
     set_at: dict = field(default_factory=dict)  # when a budget's limits but the pause were last set
-    words: dict = field(default_factory=dict)  # by (budget, "rate" or "lapse"): who last changed it, and when
+    words: dict = field(default_factory=dict)  # by (budget, limit): who last changed it, and when
     lapsing: dict = field(default_factory=dict)  # by budget: the last week that started by itself, as {"at", "used": by then, "resets_at"}
     prompt: str = ""
     plan: dict | None = None
@@ -490,9 +491,9 @@ class State:
         self.limits[e["budget"]] = now
         if was.paused == now.paused:
             self.set_at[e["budget"]] = e["at"]
-        for what, of in (("rate", ("rate", "by_hand")), ("lapse", ("lapse_hours", "lapse_left"))):
-            if any(getattr(was, k) != getattr(now, k) for k in of):
-                self.words[e["budget"], what] = (e["who"], e["at"])
+        for name, value in asdict(now).items():
+            if value != getattr(was, name):
+                self.words[e["budget"], "rate" if name == "by_hand" else name] = (e["who"], e["at"])
 
     def on_lapse(self, e: dict) -> None:
         self.lapsing[e["budget"]] = {k: e[k] for k in ("at", "used", "resets_at")}
@@ -689,10 +690,12 @@ def changed(e: dict) -> str:
 
 
 def moved(e: dict) -> dict[str, str]:
-    """What a `limit` line changed, by name. That a rate is by hand is said only where the rate itself stayed."""
+    """What a `limit` line changed, by name."""
     was, now = e["from"], e["to"]
     found = {k: f"{was[k]} -> {v}" for k, v in now.items() if was[k] != v}
-    return {k: v for k, v in found.items() if k != "by_hand" or "rate" not in found}
+    if by_hand := found.pop("by_hand", None):
+        found.setdefault("rate", f"{now['rate']:g} " + ("by hand, so its week does not start by itself" if by_hand.endswith("True") else "no longer by hand"))
+    return found
 
 
 # --- the decision
@@ -781,13 +784,19 @@ def closed(state: State, budget: str, now: float) -> Wait | None:
 
 
 def candidates(state: State, jobs: dict[str, Job], budget: str, now: float) -> tuple[list[Start], list[str]]:
-    """What may run on the budget, in order: its plan's entries, or, with no plan, the jobs that have nothing to do on a
+    """What may run on the budget, in order: its plan's entries, or, with no plan or as `by_file` says, the jobs that have nothing to do on a
     budget they prefer, or find it closed. And the jobs that cannot count what is left, which keeps them from running."""
-    if state.plan is not None:
-        turns = [Start(entry["job"], i) for i, entry in enumerate(state.plan.get(budget, [])) if entry.get("items") is None
-                 or state.made.get((budget, i), 0) + sum(r.entry == i for r in state.on(budget)) < entry["items"]]
-    else:
-        turns = [Start(name, None) for name in jobs]
+    turns = [Start(name, None) for name in jobs]
+    if state.plan is None:
+        return able(state, jobs, budget, now, turns)
+    planned = [Start(entry["job"], i) for i, entry in enumerate(state.plan.get(budget, [])) if entry.get("items") is None
+               or state.made.get((budget, i), 0) + sum(r.entry == i for r in state.on(budget)) < entry["items"]]
+    found, broken = able(state, jobs, budget, now, planned)
+    return (found, broken) if found or not by_file(state, budget, now) else able(state, jobs, budget, now, turns)
+
+
+def able(state: State, jobs: dict[str, Job], budget: str, now: float, turns: list[Start]) -> tuple[list[Start], list[str]]:
+    """Which of the turns have something to do, and the jobs among them that cannot count it."""
     found, broken = [], []
     for start in turns:
         name = start.job
@@ -803,9 +812,15 @@ def candidates(state: State, jobs: dict[str, Job], budget: str, now: float) -> t
     return found, broken
 
 
+def by_file(state: State, budget: str, now: float) -> bool:
+    """Whether the budget's jobs run in the order of their files once its plan has nothing left: nobody may be there to
+    write another before a lapsing week is over."""
+    return not state.limits[budget].rate and in_force(state, budget, now) is not None
+
+
 def counted_on(state: State, jobs: dict[str, Job], budget: str, now: float) -> list[str]:
     """The jobs whose count the loop keeps up for the budget."""
-    names = [e["job"] for e in state.plan.get(budget, [])] if state.plan is not None else jobs
+    names = [e["job"] for e in state.plan.get(budget, [])] if state.plan is not None and not by_file(state, budget, now) else jobs
     if state.limits[budget].paused or not in_force(state, budget, now):
         names = []
     return [name for name in dict.fromkeys([*names, *(name for name, job in jobs.items() if job.due)])
@@ -940,7 +955,7 @@ def expire(log: Log, now: float, read: dict[str, dict] | None = None) -> None:
     `read`: the new week may begin before the reset that the last reading gave."""
     state = log.state
     for budget, limits in state.limits.items():
-        if not (limits.rate or limits.by_hand) or limits.every_week:
+        if limits.every_week or not (limits.rate or limits.by_hand or limits.until < 100):
             continue
         before, new = state.readings.get(budget) or {"resets_at": None, "at": 0}, (read or {}).get(budget, {})
         reset, set_at = before["resets_at"], state.set_at[budget]
@@ -948,13 +963,13 @@ def expire(log: Log, now: float, read: dict[str, dict] | None = None) -> None:
         # No loop ran from before it was set until after its week, so no reading gave that week's reset.
         missed = before["at"] < set_at < now - WEEK
         if over or missed:
-            limit(log, budget, "loop", "the week it was set for has reset", rate=0.0, by_hand=False)
+            limit(log, budget, "loop", "the week it was set for has reset", rate=0.0, until=100.0, by_hand=False)
 
 
 def use_up(log: Log, now: float) -> None:
     """Starts each budget whose week would lapse, by a reading that is fresh."""
     for budget in LAPSING:
-        if lapses(log.state, budget, now) and not begun(log.state, budget) and fresh(reading := log.state.readings[budget], now):
+        if budget not in log.state.unread and lapses(log.state, budget, now) and not begun(log.state, budget) and fresh(reading := log.state.readings[budget], now):
             log.append("lapse", "loop", budget=budget, used=reading["used"], resets_at=reading["resets_at"])
 
 
@@ -1501,9 +1516,10 @@ def by_itself(state: State, budget: str, now: float) -> dict:
     limits, reading, began = state.limits[budget], state.readings.get(budget) or {}, begun(state, budget)
     if budget not in LAPSING:
         return {"at": None, "rate": None, "until": None, "says": "never starts by itself, by an agent's call of 2026-12-30: it runs at the rate set for it"}
-    said = lambda what: f"{state.words[budget, what][0]}'s word of {clock(state.words[budget, what][1], date=True)}"
-    word = said("lapse") if (budget, "lapse") in state.words else LAPSE_WORD
-    rule = f"more than {limits.lapse_left:g} % left in the last {limits.lapse_hours:g} h before the reset, by {word}"
+    said = lambda what: f"{word[0]}'s word of {clock(word[1], date=True)}" if (word := state.words.get((budget, what))) else LAPSE_WORD
+    left_by, hours_by = said("lapse_left"), said("lapse_hours")
+    rule = (f"more than {limits.lapse_left:g} % left" + (f", by {left_by}," if left_by != hours_by else "")
+            + f" in the last {limits.lapse_hours:g} h before the reset, by {hours_by}")
     opens = reading["resets_at"] - limits.lapse_hours * 3600 if reading.get("resets_at") else None
     at = rate = until = None
     if limits.paused:
@@ -1516,10 +1532,9 @@ def by_itself(state: State, budget: str, now: float) -> dict:
         says = f"does not start by itself this week, with {left:.1f} % left: it takes {rule}"
     elif now < opens:
         at, says = opens, f"starts by itself {clock(opens, day=True)}, if there is {rule}; {left:.1f} % is left now"
-    elif not began:
+    elif not (force := in_force(state, budget, now)):
         at, says = now, f"starts by itself with its next reading: it takes {rule}"
     else:
-        force = in_force(state, budget, now)
         at, rate, until = began["at"], round(force.rate, 2), force.until
         says = f"started by itself {clock(at, day=True)}, with {left:.1f} % left then: it takes {rule}"
     return {"at": at, "rate": rate, "until": until, "says": says}

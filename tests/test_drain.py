@@ -370,7 +370,7 @@ class Weeks:
             self.append("reading", "loop", read_at=self.now, budgets={BUDGET: {"error": "signed out"} if self.fails(self.now / 3600) else week})
         drain.use_up(self, self.now)
         if isinstance(found := drain.decide(self.state, self.jobs, BUDGET, self.now), drain.Start):
-            self.append("start", "loop", run=str(self.now), budget=BUDGET, job=found.job, entry=None)
+            self.append("start", "loop", run=str(self.now), budget=BUDGET, job=found.job, entry=found.entry)
         if rate := drain.by_itself(self.state, BUDGET, self.now)["rate"]:
             self.rates.append((self.now / 3600, rate))
 
@@ -379,18 +379,21 @@ class Weeks:
         return [e["at"] / 3600 for e in self.log if e["type"] == "start"]
 
 
-@pytest.mark.parametrize("cost", [0.4, 4], ids=["runs of 0.4 points", "runs four times as dear as counted"])
-def test_a_week_that_would_lapse_starts_by_itself_a_day_before_and_ends_just_below_its_cap(cost: float) -> None:
+@pytest.mark.parametrize(("cost", "dearer", "hour"), [(0.4, 0.4, 0), (4, 4, 0), (0.4, 1.6, 150), (0.4, 1.6, 166)],
+                         ids=["runs of 0.4 points", "a first run four times as dear as counted", "dearer from hour 150 on", "dearer in the last two hours"])
+def test_a_week_that_would_lapse_starts_by_itself_a_day_before_and_ends_just_below_its_cap(cost: float, dearer: float, hour: float) -> None:
     week = Weeks(cost, his=0.3)
-    week.run(168)
+    week.run(hour)
+    week.cost = dearer
+    week.run(168 - hour)
     starts = week.starts()
     assert 144 <= starts[0] < 144.1
-    assert 97 - 1.5 * cost - 0.5 < week.ended[0] <= 97
+    assert 97 - 1.5 * dearer - 0.5 < week.ended[0] <= 97
     assert week.rates[0][1] == pytest.approx((97 - 14.4) / 24, abs=0.01)
 
 
 def test_the_rate_of_a_lapsing_week_rises_with_what_is_behind() -> None:
-    # No connection for six hours: what was to run in them is spread over the 12 that are left.
+    # The meter fails for six hours: what was to run in them is spread over the 12 that are left.
     week = Weeks(0.4, his=0, fails=lambda hours: 150 < hours < 156)
     week.run(168)
     at = lambda hour: next(rate for hours, rate in week.rates if hours >= hour)
@@ -399,12 +402,22 @@ def test_the_rate_of_a_lapsing_week_rises_with_what_is_behind() -> None:
     assert not [h for h in week.starts() if 150.3 < h < 156] and 96 < week.ended[0] <= 97
 
 
-@pytest.mark.parametrize(("his", "fails"), [(0.45, lambda hours: False), (0.3, lambda hours: hours > 143)],
-                         ids=["78.4 % left", "a meter that fails from the hour before"])
+@pytest.mark.parametrize(("his", "fails"), [(0.45, lambda hours: False), (0.3, lambda hours: hours > 143), (0.3, lambda hours: hours > 143.95)],
+                         ids=["78.4 % left", "a meter that fails from the hour before", "a meter that fails minutes after it answered"])
 def test_a_week_that_does_not_meet_the_rule_or_is_not_read_starts_nothing(his: float, fails: Callable[[float], bool]) -> None:
     week = Weeks(0.4, his, fails=fails)
-    week.run(168)
+    week.run(143.9)
+    week.restart()  # which has the meter read a few minutes before the last day
+    week.run(24.1)
     assert week.starts() == [] and not week.state.lapsing and week.ended == [pytest.approx(48 * his)]
+
+
+def test_a_cap_ends_with_its_week_and_a_plan_that_has_run_out_leaves_the_jobs_to_the_next_lapsing_week() -> None:
+    weeks = Weeks(1.6, his=0.3)
+    drain.limit(weeks, BUDGET, "max", "", rate=1.0, until=16.0, by_hand=True)
+    weeks.append("plan", "hypervisor", **{"from": None, "to": {BUDGET: [{"job": "reviews", "items": 1}]}})
+    weeks.run(2 * 168)
+    assert weeks.ended[0] <= 16.001 and 93 < weeks.ended[1] <= 97
 
 
 def test_lapsing_weeks_are_used_up_one_after_another_through_restarts_with_nobody_touching_it() -> None:
@@ -636,7 +649,9 @@ def test_a_budget_says_what_keeps_it_from_starting(own) -> None:
 
 def test_a_budget_says_whether_it_starts_by_itself_and_when_and_on_whose_word(own) -> None:
     own.job("videos", VIDEOS)
-    at = lambda hours: drain.clock(drain.time.time() + hours * 3600, day=True)
+    now = 1_800_000_000.0
+    own.monkeypatch.setattr(drain, "time", SimpleNamespace(time=lambda: now, strftime=time.strftime, localtime=time.localtime))
+    at = lambda hours: time.strftime("%a %H:%M", time.localtime(now + hours * 3600))
     says = lambda budget=BUDGET: json.loads(own.says("status", "--json"))["budgets"][budget]["by_itself"]["says"]
     rule = "more than 80 % left in the last 24 h before the reset, by max's word of 2026-12-30"
     assert says("claude/personal").startswith("never starts by itself, by an agent's call of 2026-12-30")
@@ -647,6 +662,9 @@ def test_a_budget_says_whether_it_starts_by_itself_and_when_and_on_whose_word(ow
     assert says() == f"does not start by itself this week, with 77.6 % left: it takes {rule}"
     assert "more than 75 % left in the last 36 h before the reset, by ann's word of 20" in own.says(
         "set", BUDGET, "--lapse-left", "75", "--lapse-hours", "36", "--who", "ann")
+    own.says("set", BUDGET, "--lapse-hours", "30", "--who", "bob")
+    assert "more than 75 % left, by ann's word of 2027-01-15" in says() and "in the last 30 h before the reset, by bob's word of" in says()
+    own.says("set", BUDGET, "--lapse-hours", "36", "--who", "bob")
     read(22.4, resets_in=36 * 3600 - 60)
     assert says().startswith("starts by itself with its next reading: it takes more than 75 % left")
     put("lapse", budget=BUDGET, used=22.4, resets_at=drain.time.time() + 36 * 3600 - 60)
@@ -671,7 +689,17 @@ def test_a_rate_set_by_hand_goes_before_the_one_of_a_lapsing_week_until_the_rese
     assert says_of(own) == ("off: its rate is 0" if rate == "0" else "videos is next")
     with drain.Log() as log:
         drain.expire(log, drain.time.time() + 3601)
-        assert (log.state.limits[BUDGET].rate, log.state.limits[BUDGET].by_hand) == (0, False)
+        assert log.state.limits[BUDGET] == drain.Limits()
+
+
+def test_a_rate_of_0_for_every_week_keeps_a_budget_from_starting_by_itself_over_its_resets(own) -> None:
+    read(10)
+    own.says("set", BUDGET, "--rate", "0", "--every-week", "--who", "max")
+    assert "rate=0 by hand, so its week does not start by itself" in own.says("log")
+    with drain.Log() as log:
+        drain.expire(log, drain.time.time() + 3601)
+    read(10)
+    assert "does not start by itself while that stands: its rate is 0 by max's word of 20" in own.says("status")
 
 
 def test_a_plan_is_worked_through_in_its_order_and_a_job_without_one_runs_on_the_budget_it_prefers(own) -> None:
@@ -1306,7 +1334,7 @@ def test_a_week_that_lapsed_says_what_held_its_last_day(desktop: Desktop) -> Non
 def test_the_loop_starts_a_lapsing_week_when_its_last_day_begins_and_tells_the_hypervisor_once(desktop: Desktop) -> None:
     opens = desktop.stand.now + 5 * 3600 + 600
     desktop.answers["meter"] = lambda command: (0, json.dumps({b: {
-        "used": 10 + 2 * len(desktop.paid) if b == BUDGET else 60, "resets_at": opens + 86400, "five_hour": None} for b in command[1:]}), "")
+        "used": 10 + 2 * len(desktop.paid) if b != "agy/3p" else 60, "resets_at": opens + 86400, "five_hour": None} for b in command[1:]}), "")
     desktop.stand.run(lambda: len(desktop.paid) == 3)
     assert opens <= desktop.log("start")[0]["at"] < opens + 120
     desktop.stand.run(lambda: len(desktop.paid) == 5)
