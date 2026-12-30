@@ -62,8 +62,9 @@ commit finish. On Linux, a run killed outright takes a stage it runs here down w
 A new run given --after-merges N first checks whether it is due: when the trunks of the repos whose
 code its lens pass reads took N merges since the period's start, or {backstop} days have passed
 since it and one of its repos has a commit on any branch since. A run that is due is still held
-until {apart} days after the last run its log names started, a resumed run being no new start. One
-not due, or held, logs why it skipped and exits 3, having run no stage.
+until {apart} days after the project's last start in its log.
+Resuming a run is no new start.
+A run not due, or held, logs why it skipped and exits 3, having run no stage.
 
 A run that ended without its commit, once collect had finished, is resumed with --resume and its
 directory: it keeps the run's repo, period, focus and seed, picks up at the first stage that left

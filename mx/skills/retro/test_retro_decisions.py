@@ -1,6 +1,7 @@
 """Checks for what a retro's run decides (`retro_decisions.py`), each rule called with values: no check
 starts a process, reads a file or looks at the clock. The oracles are the retro's own tickets
-(retro-semi-automated, retro-runs-after-ten-merges, retro-take-ups-reach-a-worker-without-max) and
+(retro-semi-automated, retro-runs-after-ten-merges, a-retro-runs-at-most-every-three-days,
+retro-take-ups-reach-a-worker-without-max) and
 `retro_run.py --help`. That a run does what is decided here is test_retro_run.py's.
 Run: make test, or pytest on this file with tyro, pyyaml and markdown-it-py[linkify].
 """
@@ -27,8 +28,8 @@ TERMS = Terms(AGENTS, SINCE, FIRST, "", [], "base1")
 
 
 # ── whether it is due ────────────────────────────────────────────────────────
-# The ticket's rule (retro-runs-after-ten-merges): the count of merges, the starts of earlier runs and
-# the newest commit.
+# The tickets' rules: the count of merges and the newest commit (retro-runs-after-ten-merges), and the starts
+# of earlier runs (a-retro-runs-at-most-every-three-days).
 
 A_COMMIT = f"a commit at {stamp(FIRST)} in /repo (0123abc)"
 
@@ -43,12 +44,14 @@ def test_a_gated_run_waits_for_its_number_of_merges() -> None:
 
 def test_a_due_run_is_held_until_three_days_after_the_last_start() -> None:
     last = FIRST + DAY
-    ran = [last, FIRST - 5 * DAY]  # a log's order is not that of the starts
-    assert decide.gate(10, 20, last, last + 3 * DAY - timedelta(seconds=1), ran, A_COMMIT) == ("", (
-        "due (20 merges into its trunks since 2026-10-13T02:00:00Z), "
+    ran = [FIRST - 5 * DAY, last]
+    assert decide.gate(10, 20, FIRST, last + 3 * DAY - timedelta(seconds=1), ran, A_COMMIT) == ("", (
+        "due (20 merges into its trunks since 2026-10-12T02:00:00Z), "
         "but held until 2026-10-16T02:00:00Z, 3 days after its last start"))
-    assert decide.gate(10, 20, last, last + 3 * DAY, ran, A_COMMIT) == (
-        "20 merges into its trunks since 2026-10-13T02:00:00Z", "")
+    assert decide.gate(10, 20, FIRST, last + 3 * DAY, ran, A_COMMIT) == (
+        "20 merges into its trunks since 2026-10-12T02:00:00Z", "")
+    assert decide.gate(10, 0, FIRST, FIRST + 14 * DAY, [FIRST + 13 * DAY], A_COMMIT) == ("", (
+        f"due (the 14-day backstop, with {A_COMMIT}), but held until 2026-10-28T02:00:00Z, 3 days after its last start"))
 
 
 def test_a_gated_run_with_a_commit_and_too_few_merges_is_due_fourteen_days_after_its_last_and_with_no_commit_never() -> None:
