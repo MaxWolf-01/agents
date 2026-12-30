@@ -157,7 +157,7 @@ def landscape(tickets: list[dict], sessions: list[dict], judged: dict[str, dict]
             tie(u["unit"], "holds", named(slug, u["repo"]))
         for h, a in asks.items():
             things.append({"id": f"{u['unit']}/{h}", "kind": "ask", "t": a["headline"], "d": a["detail"], "state": "asked", "yours": True, **at,
-                           "u": grades[h].get("urgent"), "why": grades[h].get("why", ""),
+                           "u": grades[h].get("urgent"), "i": grades[h].get("important"), "why": grades[h].get("why", ""),
                            "links": [[l["text"], url] for l in a["links"] if l["href"].startswith("file://") and there(url := "/f" + l["href"].removeprefix("file://"))]})
             tie(u["unit"], "asks", f"{u['unit']}/{h}")
             tie(f"{u['unit']}/{h}", "waits", named(h.partition(" ")[0], u["repo"]))
@@ -182,7 +182,7 @@ def landscape(tickets: list[dict], sessions: list[dict], judged: dict[str, dict]
         at_work = [r["end"] - k * SLOT for r in ran for k in range(int(r["hours"] * 3600 / SLOT) + 1)]
         things.append({**{k: v for k, v in t.items() if k not in ("slug", "waits", "parent", "names", "worked")},
                        # as urgent as its own grade or the most urgent question that holds it up
-                       "u": max([*holding, *([own["urgent"]] if own else [])], default=None), "why": own.get("why", ""),
+                       "u": max([*holding, *([own["urgent"]] if own else [])], default=None), "i": own.get("important"), "why": own.get("why", ""),
                        "touched": max(t["touched"], *(r["end"] for r in ran), 0), "acts": slots(now, t["worked"] + at_work),
                        "hours": round(sum(r["hours"] for r in ran), 2) or None, "usd": round(sum(r["usd"] for r in ran), 1) or None,
                        "ran": [[k[0], round(r["hours"], 2)] for r in ran if (k := slots(now, [r["end"]]))]})

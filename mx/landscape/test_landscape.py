@@ -162,10 +162,10 @@ def test_a_question_holds_up_the_steps_and_tickets_that_wait_on_it_and_lends_the
 def test_a_ticket_shows_its_own_grade_and_why_or_the_urgency_of_a_question_that_presses_more(world: World) -> None:
     quiet, held = world.ticket("lamp", "paint-the-lamp-red", status="proposed"), world.ticket("lamp", "screw-in-the-bulb")
     world.session("s1", asks=[asks("screw-in-the-bulb D1")])
-    world.judged |= {f"ticket/{quiet}": {"urgent": 0, "why": "nobody sees it"}, f"ticket/{held}": {"urgent": 1, "why": "it is dark"},
-                     "s1/screw-in-the-bulb D1": {"urgent": 3, "why": "the shop closes"}}
+    world.judged |= {f"ticket/{quiet}": {"urgent": 0, "important": 1, "why": "nobody sees it"}, f"ticket/{held}": {"urgent": 1, "important": 2, "why": "it is dark"},
+                     "s1/screw-in-the-bulb D1": {"urgent": 3, "important": 3, "why": "the shop closes"}}
     on = things(world.drawn())
-    assert [(on[t]["u"], on[t]["why"]) for t in (quiet, held)] == [(0, "nobody sees it"), (3, "it is dark")]
+    assert [(on[t]["u"], on[t]["i"], on[t]["why"]) for t in (quiet, held)] == [(0, 1, "nobody sees it"), (3, 2, "it is dark")]
 
 
 def test_a_question_links_the_files_it_names_that_are_there(world: World) -> None:

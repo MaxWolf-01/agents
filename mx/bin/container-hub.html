@@ -4017,7 +4017,8 @@ function leftLine(all) {
   return foldQ("left", [judged.length && `${judged.length} left out`, unjudged && `${unjudged} more not ranked yet`].filter(Boolean).join(", "),
     "worth less of your time than what the list holds, by the last ranking", judged.map((i) => qel("div", { className: "q-gone", dataset: { id: i.id } },
       qel("span", { title: gradeTip(i) }, qel("a", { href: i.links?.[0] && tabUrl(i.links[0].href, i.host), target: "_blank", rel: "noopener", html: i.title }),
-        qel("span", { className: "q" }, ` ${metaQ(i)}`), i.judgment.why && qel("span", { className: "q-why" }, i.judgment.why)))));
+        qel("span", { className: "q" }, ` ${metaQ(i)}`), i.judgment.why && qel("span", { className: "q-why" }, i.judgment.why)),
+      qbutton("enter", "put on the list", "among what is important and not urgent, where it stays until you place it anew or it changes", () => actOn(i, "place", { place: [0, 1] }), { cls: "ghost" }))));
 }
 
 function failedLines() {
