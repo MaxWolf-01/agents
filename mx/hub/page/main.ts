@@ -1482,6 +1482,7 @@ function listUnits() {
   ].some(Boolean);
   $("rail").style.setProperty("--host-ch", `${Math.max(0, ...r.hosts.map((x) => x.host.length))}`);
   if (!changed) return;
+  for (const el of document.querySelectorAll('#rail h2.section .fold[data-cap="e"]')) el.removeAttribute("data-cap");
   document.querySelector("#rail h2.section .fold")?.setAttribute("data-cap", "e"); // ctrl+alt+e's, shown with the rail's keys
   if (focused) foldOf(focused)?.focus({ preventScroll: true });
 }
