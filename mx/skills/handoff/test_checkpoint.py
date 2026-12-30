@@ -2,12 +2,12 @@
 # requires-python = ">=3.11"
 # dependencies = ["pytest"]
 # ///
-"""Checks for the three context hooks in `checkpoint.py`. Run: uv run test_checkpoint.py
+"""Checks for the context hooks in `checkpoint.py`. Run: uv run test_checkpoint.py
 
 The seam is what each hook decides, from the tokens and marks and from a handoffs directory, and the script's `main` on
 the event's JSON, with the state directory and the marks in the environment.
 The oracle is the ticket [A long session hears where its context stands](../../../agent/tickets/context-checkpoints.md):
-a session crossing a mark is told once per mark, by the mechanism and not by a rule it remembers;
+a session a hub shows is told at its start that it may hand off; one crossing a mark is told once per mark, by the mechanism and not by a rule it remembers;
 a print-mode session and a subagent are told nothing; a dispatched worker is told once, at its own
 mark, which its contract acts on (`agent/tickets/tickets-cut-by-independent-context.md`: a long
 build hands off at 400k tokens instead of compacting); after /clear a fresh
@@ -17,9 +17,12 @@ handoff skill's pickup line, and one with no such handoff goes on from the clear
 
 import json
 import os
+import re
+import socket
 import subprocess
 import sys
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -92,13 +95,12 @@ def test_a_session_hears_each_mark_once_and_again_after_its_context_fell_back(to
     assert checkpoint.heard(tokens, told, MARKS) == (stands, says)
 
 
-def test_the_note_asks_for_the_handoff_at_a_natural_point_and_past_the_first_mark_now() -> None:
+def test_the_notes_leave_the_judgment_to_the_session_until_the_last_which_says_it_is_due() -> None:
     marks = [400_000, 500_000, 600_000]
-    first = checkpoint.note(401_000, 400_000, marks, worker=False)
-    assert "stands at 401k tokens, past its mark (400k)" in first and "handoff at the next natural point" in first and "again at 500k and 600k" in first
-    for mark in marks[1:]:
-        later = checkpoint.note(mark, mark, marks, worker=False)
-        assert "Write its handoff now" in later and "end this turn" in later
+    first, again, due = (checkpoint.note(mark + 1000, mark, marks, worker=False) for mark in marks)
+    assert "stands at 401k tokens. Judge whether to hand off" in first and "asked again at 500k; at 600k it is due" in first
+    assert "stands at 501k tokens. Judge again" in again and "at 600k it is due" in again
+    assert "stands at 601k tokens, and its hand-off is due" in due and "end this turn" in due
 
 
 def test_a_workers_note_points_at_a_section_its_contract_has() -> None:
@@ -116,28 +118,12 @@ def test_a_session_is_told_of_a_mark_once_and_another_on_its_own_account(tmp_pat
         return context(hook("checkpoint", event(transcript, session)))
 
     assert hears(399_999) == "", "one token under the mark is under it"
-    assert "natural point" in hears(400_000)
-    assert [hears(499_999), hears(500_000) != "", hears(599_999), "now" in hears(600_000), hears(900_000)] == ["", True, "", True, ""]
-    assert hears(30_000) == "" and "natural point" in hears(410_000), "a compaction, and the way back up"
+    assert "Judge whether" in hears(400_000)
+    assert [hears(499_999), hears(500_000) != "", hears(599_999), "is due. Write" in hears(600_000), hears(900_000)] == ["", True, "", True, ""]
+    assert hears(30_000) == "" and "Judge whether" in hears(410_000), "a compaction, and the way back up"
     other = hook("checkpoint", event(transcript, session="s2", name="UserPromptSubmit"))
-    assert other["hookEventName"] == "UserPromptSubmit" and "natural point" in context(other)
+    assert other["hookEventName"] == "UserPromptSubmit" and "Judge whether" in context(other)
     assert [l["session_id"] for l in logged(tmp_path) if l["decision"] == "said"] == ["s1"] * 4 + ["s2"]
-
-
-def test_a_mark_said_again_leaves_the_time_of_the_first(tmp_path: Path, hook: Callable[..., dict]) -> None:
-    """A handoff committed after the first mark is one the session was asked for, whatever marks it passed since."""
-    transcript = tmp_path / "s1.jsonl"
-
-    def stands_at(tokens: int) -> float | None:
-        transcript.write_text(turn("assistant", cache_read_input_tokens=tokens))
-        hook("checkpoint", event(transcript))
-        return checkpoint.told_at("s1")
-
-    assert stands_at(410_000) is not None
-    os.utime(checkpoint.told_file("s1"), (1000, 1000))
-    assert (stands_at(510_000), stands_at(610_000)) == (1000, 1000)
-    assert stands_at(30_000) is None
-    assert stands_at(410_000) > 1000, "a compaction, and the way back up"
 
 
 def test_a_record_no_reading_can_trust_counts_as_never_told(tmp_path: Path, hook: Callable[..., dict]) -> None:
@@ -145,7 +131,7 @@ def test_a_record_no_reading_can_trust_counts_as_never_told(tmp_path: Path, hook
     transcript.write_text(turn("assistant", cache_read_input_tokens=550_000))
     (tmp_path / "state" / "mx" / "checkpoints").mkdir(parents=True)
     (tmp_path / "state" / "mx" / "checkpoints" / "s1").write_text("garbage")
-    assert "handoff now" in context(hook("checkpoint", event(transcript)))
+    assert "Judge again" in context(hook("checkpoint", event(transcript)))
     assert (tmp_path / "state" / "mx" / "checkpoints" / "s1").read_text() == "500000"
 
 
@@ -153,7 +139,7 @@ def test_the_mark_comes_from_the_environment_so_a_demo_can_cross_it(tmp_path: Pa
     monkeypatch.setenv("MX_CONTEXT_MARK", "20000")
     transcript = tmp_path / "s1.jsonl"
     transcript.write_text(turn("assistant", cache_read_input_tokens=21_000))
-    assert "past its mark (20k)" in (said := context(hook("checkpoint", event(transcript)))) and "again at 25k and 30k" in said
+    assert "again at 25k; at 30k it is due" in context(hook("checkpoint", event(transcript)))
     monkeypatch.setenv("DISPATCH_WORKLOG", str(tmp_path / "log"))
     assert "past its mark (20k)" in context(hook("checkpoint", event(transcript, session="s2")))
 
@@ -217,6 +203,48 @@ def test_a_worker_is_told_once_at_its_own_mark(tmp_path: Path, hook: Callable[..
         transcript.write_text(turn("assistant", cache_read_input_tokens=tokens))
         said.append("past its mark (400k)" in context(hook("checkpoint", event(transcript))))
     assert said == [False, True, False]
+
+
+@pytest.fixture
+def hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Something listens where the container hub does."""
+    with tempfile.TemporaryDirectory(prefix="hub-") as there, socket.socket(socket.AF_UNIX) as listening:
+        listening.bind(f"{there}/hub.sock")
+        listening.listen()
+        monkeypatch.setenv("CONTAINER_HUB_SOCKET", f"{there}/hub.sock")
+        monkeypatch.setattr(checkpoint, "session_directory", lambda cwd, session: tmp_path / session if (cwd / "agent").is_dir() else None)  # which asks git
+        yield
+
+
+def starts(where: Path) -> dict:
+    return {"session_id": "s1", "hook_event_name": "SessionStart", "source": "startup", "cwd": str(where)}
+
+
+def test_a_session_the_hub_shows_starts_with_one_sentence_that_it_may_hand_off(hub: None, repo: Path, hook: Callable[..., dict]) -> None:
+    said = context(hook("start", starts(repo)))
+    assert said == checkpoint.MAY and said.count(". ") == 0 and "the mx handoff skill" in said
+
+
+@pytest.mark.parametrize("why", ["a dispatched worker", "a print-mode session", "no agent repo", "no hub"])
+def test_a_session_nobody_hands_off_starts_without_it(hub: None, repo: Path, tmp_path: Path, hook: Callable[..., dict], monkeypatch: pytest.MonkeyPatch, why: str) -> None:
+    where = repo
+    if why == "no agent repo":
+        (where := tmp_path / "elsewhere").mkdir()
+    else:
+        monkeypatch.setenv(*{"a dispatched worker": ("DISPATCH_WORKLOG", "/w/log"), "a print-mode session": ("CLAUDE_CODE_SESSION_ATTENDED", "0"),
+                             "no hub": ("CONTAINER_HUB_SOCKET", str(tmp_path / "none.sock"))}[why])
+    assert hook("start", starts(where)) == {}
+
+
+@pytest.mark.parametrize("says, goes_on", [("goes-on: here", True), ("", False), ("title: goes-on: here", False)])
+def test_a_handoff_says_in_its_frontmatter_that_the_session_goes_on_from_it(says: str, goes_on: bool) -> None:
+    text = f"---\nsession: s1\n{says}\n---\n\n# Next\n\ngoes-on: here\n"
+    assert (checkpoint.goes_on_here(text), checkpoint.continuation_of(text, "s1")) == (goes_on, True)
+
+
+def test_the_skill_shows_the_line_the_hub_reads() -> None:
+    [shown] = re.findall(r"```markdown\n(---\n.*?---\n)```", SKILL.read_text(), re.S)
+    assert checkpoint.goes_on_here(shown)
 
 
 def test_a_transcript_with_no_assistant_message_or_none_at_all_says_nothing(tmp_path: Path, hook: Callable[..., dict]) -> None:
@@ -287,7 +315,7 @@ def test_after_clear_the_fresh_session_of_the_same_process_is_handed_the_pickup_
 
 
 @pytest.mark.starts_process
-def test_the_plugin_registers_the_three_hooks_and_hands_the_pair_one_pid(tmp_path: Path, repo: Path) -> None:
+def test_the_plugin_registers_the_hooks_and_hands_the_pair_one_pid(tmp_path: Path, repo: Path) -> None:
     """What hooks.json says, and what its commands do run from one shell, which is what Claude
     Code is to the two /clear hooks: the pid they pass is the same, so the pair meets."""
     hooks = json.loads(HOOKS.read_text())
@@ -297,11 +325,11 @@ def test_the_plugin_registers_the_three_hooks_and_hands_the_pair_one_pid(tmp_pat
     registered = {event: [(matcher, command.partition(tail)[2]) for matcher, command in said if tail in command]
                   for event, said in commands.items()}
     assert registered == {"PostToolBatch": [(None, " checkpoint")], "UserPromptSubmit": [(None, " checkpoint")],
-                          "SessionEnd": [("clear", " ended $PPID")], "SessionStart": [("clear", " started $PPID")]}
+                          "SessionEnd": [("clear", " ended $PPID")], "SessionStart": [("clear", " started $PPID"), ("startup|clear|compact", " start")]}
 
     mine = handoff(repo, "2026-09-26-effort.md", "old-1")
     ended = next(c for _, c in commands["SessionEnd"] if tail in c)
-    started = next(c for _, c in commands["SessionStart"] if tail in c)
+    started = next(c for _, c in commands["SessionStart"] if tail + " started" in c)
     script = (f"printf '%s' '{json.dumps({"session_id": "old-1", "reason": "clear"})}' | {ended}\n"
               f"printf '%s' '{json.dumps({"session_id": "new-1", "source": "clear", "cwd": str(repo)})}' | {started}\n")
     done = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=120,

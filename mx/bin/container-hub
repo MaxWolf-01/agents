@@ -220,7 +220,7 @@ that version's skills and hooks, and mx tells the agent at its next prompt what 
 the hub's log.
 
 A hand-off puts a fresh context in a session's pane, which goes on from the session's handoff (/mx:handoff). The hub hands off
-by itself once a session told that its context is past a mark (`handoff/checkpoint.py`) has committed one since and its
+by itself once a session has committed one whose frontmatter says `goes-on: here` and its
 turn has ended, and from any other handoff on a press in the unit's box. It does so where the session runs in a pane the box can type into, in a project with an agent
 repo. A session idle but for a job of its own, or for what its base harness runs in the background for it, counts as idle: a
 /clear keeps those running. The handoff is the one a /clear would hand the new context. It sits in the agent repo of the

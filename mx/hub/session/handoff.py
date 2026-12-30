@@ -1,5 +1,5 @@
-"""Handing a session off: what its box offers, the /clear, and the line that picks the handoff up, on a press or once a session told
-its context is past the mark has committed one; and mx's reload, typed into each session once a newer mx is installed."""
+"""Handing a session off: what its box offers, the /clear, and the line that picks the handoff up, on a press or once a session has
+committed a handoff that says it goes on from it; and mx's reload, typed into each session once a newer mx is installed."""
 
 import math
 import os
@@ -344,7 +344,7 @@ class Handoff:
             time.sleep(self.disk.SETTLE)  # a turn that ends on a queued prompt starts the next at once
 
     def carry_round(self, at_work) -> bool:
-        """Keep what a session past its mark committed a handoff for, and carry out what is due; whether some of it was
+        """Keep a hand-off for each session that committed a handoff it goes on from, and carry out what is due; whether some of it was
         refused, or could not be read, and is to be tried again."""
         try:
             renewing, due = self.look(CARRY_OUT, lambda: (self.renewing(live := self.sources.registry()), self.due(live)), answers=True)
@@ -374,29 +374,38 @@ class Handoff:
                 and (offer := self.fresh(entry)) and not self.unheard(entry)]
 
     def renewing(self, live: dict[str, dict]) -> list[dict]:
-        """The registry entry of each of these sessions the hub is to keep a hand-off for itself: told that its context is past
-        a mark, with a handoff committed since that is not `spent`, at work or not."""
-        records, found = self.records(), []
-        for entry in live.values():
-            if "waits" in (record := self.record_of(entry, records)) or (told := self.renews(entry)) is None or not (offer := self.fresh(entry)):
-                continue
-            if offer["at"] >= int(told) and offer["at"] != record.get("spent"):  # git tells whole seconds
-                found.append(entry)
-        return found
+        """The registry entry of each of these sessions the hub is to keep a hand-off for itself: with a fresh handoff that says
+        the session goes on from it and is not `spent`, at work or not."""
+        records = self.records()
+        return [entry for entry in live.values() if "waits" not in (record := self.record_of(entry, records))
+                and (offer := self.goes_on_from(entry)) and offer["at"] != record.get("spent")]
 
     def fresh(self, entry: dict) -> dict | None:
         """What the session's box offers where that is to hand off from a fresh handoff."""
         offer = self.handoff_state(entry, Memo())
         return offer if offer and offer["offer"] == "hand-off" and not offer["behind"] else None
 
-    def renews(self, entry: dict) -> float | None:
-        """When the session was told that its context is past the mark, where the handoff it commits from then on is the
-        hub's to hand off from unasked: a dispatched worker's is its dispatcher's to read."""
-        session = entry["session"]
-        self.disk.looked(self.handoff_hooks.told_file(session))
-        if (told := self.handoff_hooks.told_at(session)) is None or not entry["interactive"] or not entry["pane"] or self.panes.untyped(entry):
+    def goes_on_from(self, entry: dict) -> dict | None:
+        """What the session's box offers where that is to hand off from a fresh handoff which says that the session goes on from it.
+        A dispatched worker's is its dispatcher's to read."""
+        if not entry["interactive"] or not entry["pane"] or not entry.get("cwd") or self.panes.untyped(entry):
             return None
-        return None if self.sources.dispatched(int(entry["pid"])) or self.owner.elsewhere_refusal(session) else told
+        with self.disk.recording():  # unwatched: its transcript, written at every step of a turn, whose end the registry tells of
+            offer = self.handoff_state(entry, Memo())
+        if isinstance(handoffs := self.handoffs_dir(str(entry["cwd"])), Path):
+            self.disk.globbed(handoffs, "*.md")
+        if not offer or "path" not in offer:
+            return None
+        self.committed_at(Path(offer["path"]))  # a commit of it is heard while the session is at work too
+        if offer["offer"] != "hand-off" or offer["behind"] or not self.says_it_goes_on(Path(offer["path"])):
+            return None
+        return None if self.sources.dispatched(int(entry["pid"])) or self.owner.elsewhere_refusal(entry["session"]) else offer
+
+    def says_it_goes_on(self, handoff: Path) -> bool:
+        try:
+            return self.handoff_hooks.goes_on_here(handoff.read_text(errors="replace"))
+        except OSError:  # picked up since it was found
+            return False
 
     def carried_out(self, entry: dict, offer: dict, record: dict) -> bool:
         """Carry out a kept hand-off, and tell the tabs of the session it started; whether it was refused with nothing

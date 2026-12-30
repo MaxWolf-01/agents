@@ -11,8 +11,6 @@ from pathlib import Path
 
 import pytest
 
-import base_harness
-
 import fakes
 from fakes import InProcess, page, started
 from hub_checks import NOVICE, ORCHESTRATOR, TREE, WORKER, prompted, transcript_of, written
@@ -85,14 +83,9 @@ class Desk:
     def says(self, at: float, text: str = "go on") -> None:
         written(transcript_of(self.w, ORCHESTRATOR), prompted(at, text))
 
-    def commits_handoff(self, at: float) -> None:
-        page(self.handoff, f"---\nsession: {ORCHESTRATOR}\n---\n\n# As of {at}\n")
+    def commits_handoff(self, at: float, goes_on: bool = False) -> None:
+        page(self.handoff, f"---\nsession: {ORCHESTRATOR}\n{'goes-on: here' * goes_on}\n---\n\n# As of {at}\n")
         self.w.answers.commit(self.alpha / "agent", "handoff", int(at), (HANDOFF,))
-
-    def told(self, at: float, mark: int = 400_000) -> None:
-        """The session is told that its context is past the mark, or, by 0, that it is under each again."""
-        said = page(base_harness.state() / "checkpoints" / ORCHESTRATOR, str(mark))
-        os.utime(said, (at, at))
 
     def box(self, session: str = ORCHESTRATOR) -> dict:
         return self.w.view(session)["handoff"]
@@ -326,53 +319,38 @@ def test_a_hand_off_is_kept_and_taken_back_while_another_session_is_handed_off(d
 # ---- one nobody pressed
 
 
-def test_a_session_past_its_mark_goes_on_in_a_fresh_context_once_it_has_committed_its_handoff(desk: Desk) -> None:
+def test_a_session_goes_on_in_a_fresh_context_once_it_has_committed_a_handoff_that_says_so(desk: Desk) -> None:
     now = desk.w.clock.now
-    desk.told(now - 50)
     assert (desk.renews(), "kept" in desk.box()) == ([], False), "it has written none"
-    desk.commits_handoff(now - 40)
+    desk.commits_handoff(now - 40, goes_on=True)
     assert (desk.renews(), desk.box()["kept"]) == ([], {"waits": now}), "its turn goes on"
     desk.runs("idle")
     assert desk.renews() == ["/clear", f"Continue from {desk.handoff.resolve()}"]
 
 
-def test_a_handoff_counts_from_the_second_it_was_asked_for(desk: Desk) -> None:
-    """git tells the time of a commit in whole seconds."""
-    now = desk.w.clock.now
-    desk.told(int(now) - 50 + 0.7)
-    desk.commits_handoff(int(now) - 50)
-    desk.runs("idle")
-    assert desk.renews()[:1] == ["/clear"]
-
-
-@pytest.mark.parametrize("why", ["no mark", "a mark it fell back under", "written before the mark", "a dispatched worker"])
-def test_a_handoff_no_mark_asked_for_waits_for_a_press(desk: Desk, why: str) -> None:
-    now = desk.w.clock.now
-    if why != "no mark":
-        desk.told(now - (30 if why == "written before the mark" else 50), 0 if why == "a mark it fell back under" else 400_000)
-    if why == "a dispatched worker":
+@pytest.mark.parametrize("why", ["it does not say that the session goes on", "a dispatched worker's"])
+def test_any_other_handoff_waits_for_a_press(desk: Desk, why: str) -> None:
+    if why == "a dispatched worker's":
         desk.w.workers.add(desk.pid)
-    desk.commits_handoff(now - 40)
+    desk.commits_handoff(desk.w.clock.now - 40, goes_on=why == "a dispatched worker's")
     desk.runs("idle")
     assert (desk.renews(), desk.box()["offer"], "kept" in desk.box()) == ([], "hand-off", False)
 
 
 def test_a_message_sent_after_the_handoff_was_committed_keeps_the_context_until_the_handoff_has_it(desk: Desk) -> None:
     now = desk.w.clock.now
-    desk.told(now - 50)
-    desk.commits_handoff(now - 40)
+    desk.commits_handoff(now - 40, goes_on=True)
     desk.says(now - 30, "one more thing")
     desk.runs("idle")
     assert desk.renews() == []
-    desk.commits_handoff(now - 20)
+    desk.commits_handoff(now - 20, goes_on=True)
     assert desk.renews()[:1] == ["/clear"]
 
 
 @pytest.mark.parametrize("ended", ["taken back", "failed"])
 def test_a_change_of_context_taken_back_or_failed_is_tried_again_from_a_newer_handoff_alone(desk: Desk, ended: str) -> None:
     now = desk.w.clock.now
-    desk.told(now - 50)
-    desk.commits_handoff(now - 40)
+    desk.commits_handoff(now - 40, goes_on=True)
     if ended == "taken back":
         desk.renews()
         assert desk.press("take-back")[0] == 200
@@ -384,27 +362,25 @@ def test_a_change_of_context_taken_back_or_failed_is_tried_again_from_a_newer_ha
             desk.renews()
         assert desk.box()["kept"]["failed"].startswith("not taken")
     assert desk.renews() == []
-    desk.commits_handoff(now - 20)
+    desk.commits_handoff(now - 20, goes_on=True)
     assert desk.renews()[:1] == ["/clear"]
 
 
 def test_what_was_taken_back_stays_so_in_a_session_resumed_since(desk: Desk) -> None:
     now = desk.w.clock.now
-    desk.told(now - 50)
-    desk.commits_handoff(now - 40)
+    desk.commits_handoff(now - 40, goes_on=True)
     desk.renews()
     assert desk.press("take-back")[0] == 200
     desk.pid = BESIDE
     desk.runs("idle")
     assert desk.renews() == []
-    desk.commits_handoff(now - 20)
+    desk.commits_handoff(now - 20, goes_on=True)
     assert desk.renews()[:1] == ["/clear"]
 
 
 def test_a_message_sent_as_a_change_of_context_is_due_goes_to_the_new_one_though_its_record_is_late(desk: Desk) -> None:
     now = desk.w.clock.now
-    desk.told(now - 50)
-    desk.commits_handoff(now - 40)
+    desk.commits_handoff(now - 40, goes_on=True)
     desk.runs("idle")
     desk.hub.disk.SETTLE = 0
     assert desk.hub.handoff.say({"unit": ORCHESTRATOR, "text": "and the footer"}) == (200, {"ok": True, "pane": "%7", "at": now})
@@ -416,8 +392,7 @@ def test_an_answer_from_the_queue_as_a_change_of_context_is_due_goes_to_the_new_
     pages = desk.w.home / ".claude/session-pages" / ORCHESTRATOR
     desk.w.turn_record(pages, 1, "Two layouts", todos=("A1",))
     desk.w.opened(page(pages / "index.html"), ORCHESTRATOR)
-    desk.told(now - 50)
-    desk.commits_handoff(now - 40)
+    desk.commits_handoff(now - 40, goes_on=True)
     desk.runs("idle")
     desk.hub.disk.SETTLE = 0
     assert desk.hub.acts.act({"id": f"{ORCHESTRATOR}/A1", "act": "done"})[0] == 200
@@ -476,9 +451,31 @@ def test_a_press_hands_off_in_a_pane_whose_input_box_cannot_be_read(desk: Desk) 
 
 def test_what_is_typed_in_the_terminal_while_the_context_changes_stays_in_its_input_box(desk: Desk) -> None:
     now = desk.w.clock.now
-    desk.told(now - 50)
-    desk.commits_handoff(now - 40)
+    desk.commits_handoff(now - 40, goes_on=True)
     desk.runs("idle")
     desk.terminal.cleared = lambda: (desk.runs("idle", WORKER), setattr(desk.terminal, "draft", "half a thou"))
     assert desk.renews() == ["/clear"]
     assert "picks the handoff up with the next message" in desk.box(WORKER)["kept"]["failed"]
+
+
+def test_a_handoff_written_and_committed_at_work_is_heard_and_a_step_of_the_turn_is_not(desk: Desk) -> None:
+    disk, heard, now = desk.hub.disk, desk.hub.handoff.kept_heard, desk.w.clock.now
+    index = desk.alpha / "agent/.git/index"
+    index.parent.mkdir(exist_ok=True)
+
+    def hears(step: Callable[[], object]) -> bool:
+        desk.looks()
+        heard.clear()
+        step()
+        with disk.reading:
+            disk.watch.drain()
+        return heard.is_set()
+
+    desk.says(now - 60)
+    assert disk.watch.start()
+    try:
+        assert not hears(lambda: desk.says(now - 50))
+        assert hears(lambda: page(desk.handoff, f"---\nsession: {ORCHESTRATOR}\ngoes-on: here\n---\n"))
+        assert hears(lambda: index.write_text("committed"))
+    finally:
+        disk.watch.off("the test is done")

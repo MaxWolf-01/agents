@@ -2,12 +2,15 @@
 # /// script
 # requires-python = ">=3.11"
 # ///
-"""Hooks: a session hears where its context stands, and a /clear finds the handoff it wrote.
+"""Hooks: a session hears that it may hand off and where its context stands, and a /clear finds the handoff it wrote.
+
+`start` runs on SessionStart where the context lacks its line: a new session, a /clear and a compaction. It tells a session
+that a container hub shows, in a project with an agent repo, that it may hand off at any time.
 
 `checkpoint` runs on PostToolBatch and UserPromptSubmit: it reads the session's context size off
 the last assistant message in the transcript (the tokens the last request sent as its prompt) and,
-the first time it stands past the mark, asks the model for its handoff, and asks again a quarter and
-a half of the mark further on. The mark is MARK here, or $MX_CONTEXT_MARK, in tokens. A context that has fallen
+the first time it stands past the mark, asks the model to judge whether to hand off, asks again a quarter of the mark
+further on, and at a half has it do so. The mark is MARK here, or $MX_CONTEXT_MARK, in tokens. A context that has fallen
 back under a mark said (a compaction) hears that mark again on its way back up. A dispatched
 worker (DISPATCH_WORKLOG set) hears it once, in the note its contract acts on, since no user reads it. A print-mode session and a
 subagent's tool batches hear nothing.
@@ -31,6 +34,7 @@ from one that ran and stayed silent.
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -38,12 +42,14 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "session-page"), str(Path(__file__).resolve().parents[2] / "adapters")]
 
-from base_harness import Event, context_tokens, home, print_mode, read, state  # noqa: E402
-from session_dir import pages_directory  # noqa: E402
+from base_harness import Event, context_tokens, home, on_the_hub, print_mode, read, state  # noqa: E402
+from session_dir import left_alone, pages_directory, session_directory  # noqa: E402
 
 TRACKER = Path(__file__).resolve().parents[1] / "tracker" / "tracker.py"
 PICKUP = Path(__file__).resolve().parent / "pickup.py"
 MARK = 400_000
+MAY = ("This session can go on in a fresh context whenever you judge it worth it (the mx handoff skill): sooner, where a piece of work is "
+       "done, its state is in files and what comes next needs little of what you hold; later, where many ends have to be tied together.")
 
 
 def log(mode: str, session: str | None, **entry: object) -> None:
@@ -76,10 +82,7 @@ def checkpoint(event: Event) -> None:
     now, mark = heard(tokens, told, marks)
     if now != told:
         seen.parent.mkdir(parents=True, exist_ok=True)
-        first = seen.stat().st_mtime if 0 < told < now else None
         seen.write_text(str(now))
-        if first is not None:
-            os.utime(seen, (first, first))
     if mark is None:
         return log("checkpoint", session, decision="quiet", tokens=tokens, told=now)
     event.answer(context=note(tokens, mark, marks, worker))
@@ -87,17 +90,8 @@ def checkpoint(event: Event) -> None:
 
 
 def told_file(session: str) -> Path:
-    """Holds the highest mark the session was told of, 0 or no file for none; its time is when it was told of the first of them."""
+    """Holds the highest mark the session was told of, 0 or no file for none."""
     return state() / "checkpoints" / session
-
-
-def told_at(session: str) -> float | None:
-    """When the session was told of the first mark its context still stands past, None where it stands past none."""
-    said = told_file(session)
-    try:
-        return said.stat().st_mtime if int(said.read_text()) else None
-    except (OSError, ValueError):
-        return None
 
 
 def marks_of(worker: bool) -> list[int]:
@@ -119,11 +113,35 @@ def note(tokens: int, mark: int, marks: list[int], worker: bool) -> str:
     if worker:
         return (f"Context checkpoint: this worker's context stands at {figure(tokens)} tokens, past its mark "
                 f"({figure(mark)}). What a worker does at its mark is in your contract, under \"Handing off\".")
-    stands = f"Context checkpoint: this session's context stands at {figure(tokens)} tokens, past its mark ({figure(marks[0])})."
-    if mark == marks[0]:
-        return (f"{stands} Write its handoff at the next natural point in the work, as the mx handoff skill says, and end that turn. "
-                f"This is said again at {' and '.join(map(figure, marks[1:]))}.")
-    return f"{stands} Write its handoff now, or bring the one you wrote up to date, as the mx handoff skill says, and end this turn."
+    stands = f"Context checkpoint: this session's context stands at {figure(tokens)} tokens"
+    first, again, due = marks
+    if mark == first:
+        return (f"{stands}. Judge whether to hand off (the mx handoff skill): soon, where the work in hand is done or stands in files; "
+                f"go on, where it needs what you hold tied together. You are asked again at {figure(again)}; at {figure(due)} it is due.")
+    if mark == again:
+        return f"{stands}. Judge again whether to hand off (the mx handoff skill) or go on; at {figure(due)} it is due."
+    return (f"{stands}, and its hand-off is due. Write the handoff now, or bring the one you wrote up to date, as the mx handoff skill "
+            "says, and end this turn.")
+
+
+def start(event: Event) -> None:
+    if why := left_alone() or ("" if on_the_hub() and hub_runs() else "no container hub"):
+        return log("start", event.session, decision="skip", why=why)
+    if session_directory(event.cwd, event.session) is None:
+        return log("start", event.session, decision="quiet", why="no agent repo", cwd=str(event.cwd))
+    event.answer(context=MAY)
+    log("start", event.session, decision="said")
+
+
+def hub_runs() -> bool:
+    """Whether a container hub listens on this host, on the socket `container-hub --help` names."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as hub:
+        hub.settimeout(1)
+        try:
+            hub.connect(os.path.expanduser(os.environ.get("CONTAINER_HUB_SOCKET") or "~/.local/state/container-hub/hub.sock"))
+        except OSError:
+            return False
+    return True
 
 
 def ended(event: Event, pid: str) -> None:
@@ -143,13 +161,20 @@ def handoffs_of(cwd: Path) -> Path | None:
     return Path(done.stdout.strip()).parent / "handoffs"
 
 
+def frontmatter(text: str) -> set[str]:
+    """The lines of a handoff's frontmatter."""
+    return {line.strip() for line in text.split("---", 2)[1].splitlines()} if text.startswith("---") and text.count("---") >= 2 else set()
+
+
 def continuation_of(text: str, session: str) -> bool:
     """Whether the frontmatter of a handoff's text names `session`, and is not one of the older handoffs that said they
     were a fork's, another session's to pick up."""
-    if not text.startswith("---") or text.count("---") < 2:
-        return False
-    lines = {line.strip() for line in text.split("---", 2)[1].splitlines()}
-    return f"session: {session}" in lines and "purpose: fork" not in lines
+    return f"session: {session}" in (lines := frontmatter(text)) and "purpose: fork" not in lines
+
+
+def goes_on_here(text: str) -> bool:
+    """Whether a handoff says that the session which wrote it goes on from it, so that the container hub hands off with nobody asked."""
+    return "goes-on: here" in frontmatter(text)
 
 
 def continuation(handoffs: Path, session: str) -> Path | None:
@@ -196,10 +221,12 @@ def main() -> None:
     event = read(json.load(sys.stdin))
     if mode == "checkpoint":
         checkpoint(event)
+    elif mode == "start":
+        start(event)
     elif mode in ("ended", "started", "after") and of:
         {"ended": ended, "started": started, "after": after}[mode](event, of)
     else:
-        sys.exit(f"checkpoint.py: takes checkpoint, ended <pid>, started <pid> or after <session>, not {sys.argv[1:]!r}")
+        sys.exit(f"checkpoint.py: takes start, checkpoint, ended <pid>, started <pid> or after <session>, not {sys.argv[1:]!r}")
 
 
 if __name__ == "__main__":

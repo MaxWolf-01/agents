@@ -1,20 +1,24 @@
 ---
 name: handoff
-description: "Compact the current conversation into a handoff file a fresh context starts from. Use when a context checkpoint says to write one, or when the session is full or ending."
+description: "Compact the current conversation into a handoff file a fresh context starts from. Use when a fresh context would serve the work better than this one, when a context checkpoint asks, or when the session is ending."
 argument-hint: "What the next context does first"
 ---
 
 A handoff is the conversation compacted into one file that a fresh context goes on from. `<base directory>` is this skill's directory.
 
-Write it without asking first. A context checkpoint says when:
+## When
 
-- its first message: at the next natural point, which you pick. A phase is done and committed, and what the next one needs is not read in yet.
-- a later one: in this turn.
+When this session hands off is yours to judge, at any time and without asking first. Each side has its cost:
 
-End that turn with the handoff committed.
-Where a container hub shows this session, it then clears the context and has the fresh one pick the handoff up, in the same pane and under the same name and address, with nobody asked.
+- **A fresh context** reads itself in again: the handoff, and every file and skill the work needs. What you hold and wrote nowhere is gone.
+- **Staying** has every call read the whole context, which only grows.
+
+So hand off early where a piece of work is done, its state is in files, and what comes next needs little of what you hold. Stay where many ends have to be tied together and you hold them.
+A context checkpoint says where the context stands and asks for this judgment again. The last one says the hand-off is due: it is made in that turn.
+A dispatched worker hands off when its contract says.
+
+End the turn with the handoff committed.
 The next context knows only the file: what you learn, do or are told after the commit goes into it, committed again, before the turn ends.
-A handoff no checkpoint asked for waits for the user, on a press in the hub or a `/clear`, as does any where no hub runs; tell them so.
 
 ## A home for each thread
 
@@ -47,8 +51,13 @@ A handoff, with a descriptive slug, goes in the agent repo of the project the wo
 ```markdown
 ---
 session: <the id `session-page --id` prints>
+goes-on: here
 ---
 ```
+
+`goes-on: here` says that this session goes on from the file, whatever the size of its context. A container hub that shows the session in a tmux pane then clears the context once the turn has ended, and has the fresh one pick the handoff up, in the same pane and under the same name and address, with nobody asked.
+Leave the line out of a handoff the user asked you to write, unless they want the session to go on by itself, and out of one for another session, which you write before your own.
+Without the line, or where no hub runs, a handoff waits for the user, on a press in the hub or a `/clear`; tell them so.
 
 A `/clear` in this session, the hub's or the user's, gives the fresh context the line below by itself. For a session started any other way (one for each of N successors), give the user that line, both paths filled in:
 ```
