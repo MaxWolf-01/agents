@@ -2,7 +2,7 @@
 
 A real browser window on an X server of the check's own (Xvfb), whose framebuffer is read as fast as it changes.
 The oracle is the ticket pages-update-without-a-flash: no frame between the old page and the new one is empty or of another colour.
-Firefox draws the tab bare first as that reloads, having no view transition from one document to the next, so there the tab waits until nobody sees it.
+Firefox draws the tab bare first as that reloads, having no view transition from one document to the next, so there it is held to the colour alone, and to when it reloads.
 """
 
 import json
@@ -31,13 +31,19 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>notes</title>
 <style>body { margin: 0; padding: 1rem; background: var(--ground); color: var(--strong); }</style>
 """ + "".join(f"<p>{n}: what a session wrote down in one of its turns, a line of it after another, as long as a real page's</p>\n" for n in range(6000))
 
+# What both scripts below start with.
+TAB = r"""
+FRAMES = {"session": "document.querySelector('#session-frames .current iframe')", "desk": "document.querySelector('#work iframe')"}
+SHOWN = " && ".join(f"{f}?.contentDocument?.readyState === 'complete' && {f}.contentDocument.querySelector('p')" for f in FRAMES.values())
+def hide(tab, hidden):  # Playwright holds every tab in sight
+    tab.evaluate("(hidden) => { Object.defineProperty(document, 'hidden', { value: hidden, configurable: true }); document.dispatchEvent(new Event('visibilitychange')) }", hidden)
+"""
+
 # Says where things are once the tab is open, then a line as each update may start, and what the pages kept once it is on the screen; the check films in between.
-PROBE = r"""
+PROBE = TAB + r"""
 import json, sys
 from playwright.sync_api import sync_playwright
 browser, scheme, origin, unit, width, height, profile = sys.argv[1:]
-FRAMES = {"session": "document.querySelector('#session-frames .current iframe')", "desk": "document.querySelector('#work iframe')"}
-SHOWN = " && ".join(f"{f}?.contentDocument?.readyState === 'complete' && {f}.contentDocument.querySelector('p')" for f in FRAMES.values())
 RENEWS = {"session": ["session"], "desk": ["desk"], "itself": ["desk"], "both": ["session", "desk"], "tab": []}
 says = lambda what: print(json.dumps(what), flush=True)
 with sync_playwright() as pw:
@@ -60,6 +66,8 @@ with sync_playwright() as pw:
         frames = [FRAMES[name] for name in RENEWS[update]]
         for window in [f"{frame}.contentWindow" for frame in frames] or ["window"]:
             tab.evaluate(f"{window}.old = 1")
+        if update == "tab" and browser == "firefox":
+            hide(tab, True)  # or it would wait
         says("ready")
         if update == "itself":
             tab.evaluate(f"{FRAMES['desk']}.contentWindow.location.reload()")
@@ -71,13 +79,11 @@ with sync_playwright() as pw:
 """
 
 # One line each: what became of the tab under each thing done to it once it has heard of new code.
-WAITS = r"""
+WAITS = TAB + r"""
 import json, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 origin, unit, source = sys.argv[1:]
-SESSION, DESK = "document.querySelector('#session-frames .current iframe')", "document.querySelector('#work iframe')"
-SHOWN = " && ".join(f"{f}?.contentDocument?.readyState === 'complete' && {f}.contentDocument.querySelector('p')" for f in (SESSION, DESK))
 with sync_playwright() as pw:
     tab = pw.firefox.launch().new_page()
     tab.clock.install()
@@ -85,7 +91,7 @@ with sync_playwright() as pw:
 
     def hears_of_new_code():
         tab.wait_for_function(f"!window.old && window.wc && {SHOWN} && document.getElementById('status').textContent === 'hub: connected'")
-        tab.evaluate(f"() => {{ window.old = 1; {DESK}.contentWindow.hubTold = (ev) => {{ if (ev.type === 'code') window.heard = 1 }} }}")
+        tab.evaluate(f"() => {{ window.old = 1; {FRAMES['desk']}.contentWindow.hubTold = (ev) => {{ if (ev.type === 'code') window.heard = 1 }} }}")
         Path(source).write_text(Path(source).read_text() + "<!-- new code -->")
         tab.wait_for_function("window.heard")
 
@@ -100,13 +106,15 @@ with sync_playwright() as pw:
 
     hears_of_new_code()
     after("9 minutes in sight", 9)
-    for name, frame in (("the desk", DESK), ("the session page", SESSION)):
+    for name, frame in FRAMES.items():
         box = tab.evaluate(f"(({{ left, top, width, height }}) => [left + width / 2, top + height / 2])({frame}.getBoundingClientRect())")
         tab.mouse.move(*box)
         tab.mouse.wheel(0, 300)
         tab.wait_for_function(f"{frame}.contentWindow.scrollY > 0")
-        after(f"9 minutes after the wheel over {name}", 9)
-    tab.evaluate(f"{SESSION}.contentWindow.focus()")
+        after(f"9 minutes after the wheel over the {name}", 9)
+    tab.locator("#search").click()
+    after("9 minutes after a click on the hub's own page", 9)
+    tab.evaluate(f"{FRAMES['session']}.contentWindow.focus()")
     tab.keyboard.press("Shift")
     after("9 minutes after a key", 9)
     tab.clock.fast_forward(60_000)
@@ -114,11 +122,13 @@ with sync_playwright() as pw:
 
     hears_of_new_code()
     tab.locator("#search").fill("words")
-    # Playwright holds every tab in sight
-    tab.evaluate("Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))")
+    hide(tab, True)
     after("out of sight, words typed")
+    hide(tab, False)
     tab.locator("#search").fill("")
-    reloads("out of sight, the words gone")
+    after("in sight, the words gone")
+    hide(tab, True)
+    reloads("out of sight")
 """
 
 
@@ -207,8 +217,6 @@ def test_nothing_empty_shows_between_a_page_and_the_one_that_replaces_it(browser
 
     updates = {"session": lambda n: written("session", n), "desk": lambda n: (written("desk", n), opens()), "itself": lambda n: None,
                "both": lambda n: (written("session", n), written("desk", n), opens()), "tab": new_code}
-    if browser == "firefox":
-        del updates["tab"]
     hub.start()
     session = hub.running(ORCHESTRATOR)
     probe = None
@@ -247,9 +255,10 @@ def test_nothing_empty_shows_between_a_page_and_the_one_that_replaces_it(browser
         session.kill()
         session.wait()
         hub.stop()
+    if browser == "firefox":
+        seen["tab"] = [one for one in seen["tab"] if where["ground"] not in one.split(",")[1]]
     assert seen == {name: [] for name in updates}
-    scrolled = {"session": [5000], "desk": [5000], "itself": [5000], "both": [5000, 5000], "tab": []}
-    assert kept == {name: scrolled[name] for name in updates}, "each page is where it was scrolled to"
+    assert kept == {"session": [5000], "desk": [5000], "itself": [5000], "both": [5000, 5000], "tab": []}, "each page is where it was scrolled to"
 
 
 @pytest.mark.full_path
@@ -271,10 +280,12 @@ def test_a_firefox_tab_in_use_reloads_for_new_code_once_out_of_sight_or_untouche
     assert ran.returncode == 0, ran.stdout + ran.stderr[-3000:]
     assert [json.loads(line) for line in ran.stdout.splitlines()] == [
         ["9 minutes in sight", "stays"],
+        ["9 minutes after the wheel over the session", "stays"],
         ["9 minutes after the wheel over the desk", "stays"],
-        ["9 minutes after the wheel over the session page", "stays"],
+        ["9 minutes after a click on the hub's own page", "stays"],
         ["9 minutes after a key", "stays"],
         ["10 minutes after a key", "reloaded"],
         ["out of sight, words typed", "stays"],
-        ["out of sight, the words gone", "reloaded"],
+        ["in sight, the words gone", "stays"],
+        ["out of sight", "reloaded"],
     ]

@@ -841,7 +841,7 @@ let acted = 0; // keys pressed and clicks made in the tab, its pages' keys inclu
 addEventListener("pointerdown", () => acted++, true);
 // When a key, a click or the wheel was last used in the tab or a page in it. Not a `scroll`, which a page also does by itself, as it follows a turn.
 let touchedAt = performance.now();
-let untouchedYet: ReturnType<typeof setTimeout>;
+let reloadTimer: ReturnType<typeof setTimeout>;
 const hearTouches = (win) => ["keydown", "pointerdown", "wheel"].forEach((type) => win.addEventListener(type, () => { touchedAt = performance.now(); }, { capture: true, passive: true }));
 hearTouches(window);
 function onKey(e) {
@@ -3947,12 +3947,12 @@ function newCode(ev, host?) {
 }
 // What it waits on ends with an event here: a key typed or a box left (the search or a reply emptied, or blurred), the
 // start form closed, a start landed or its row dismissed, the hub answering a change or taking an answer of the queue's, or
-// a frame's pageFree.
+// a frame's pageFree; or the tab going out of sight, and the timer of one nobody touches.
 function mayReloadTab() {
   if (!codeDue || reloadTabWouldLose()) return;
-  clearTimeout(untouchedYet);
+  clearTimeout(reloadTimer);
   const wait = Events.reloadsIn({ pictured: HOLDS_TAB, hidden: document.hidden, untouched: performance.now() - touchedAt });
-  if (wait) return void (untouchedYet = setTimeout(mayReloadTab, wait));
+  if (wait) return void (reloadTimer = setTimeout(mayReloadTab, wait));
   // no reload carries a view transition; the fragment left out, since with one this would load nothing
   if (HOLDS_TAB) location.replace(location.pathname + location.search);
   else location.reload();
