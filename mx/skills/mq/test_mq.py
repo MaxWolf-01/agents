@@ -1,5 +1,6 @@
 """mq, run as its callers run it, on throwaway repos: what lands, in which order, and what it leaves alone."""
 
+import io
 import json
 import os
 import select
@@ -71,6 +72,29 @@ def test_a_conflict_leaves_the_target_where_it_was_and_names_the_paths(repo: Pat
     result = json.loads(run.stdout)
     assert (result["outcome"], result["conflicts"], result["commit"]) == ("conflict", ["base file.txt"], None)
     assert "conflict" in run.stderr and "base file.txt" in run.stderr
+
+
+@pytest.mark.parametrize(("room", "check", "outcome"), [("exit 3", "make test", "refused"), ("exit 3", "true", "landed"), ("exit 0", "make test", "landed")],
+                         ids=["closed", "closed, checked elsewhere", "open"])
+@pytest.mark.starts_process
+def test_an_agents_landing_is_refused_before_its_setup_where_its_check_may_not_run_here(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, room: str, check: str, outcome: str) -> None:
+    stand_in = repo.parent / "room"
+    stand_in.write_text(f'#!/bin/sh\necho "$1 $3" >> "{repo.parent}/asked"\n[ "$1" = run ] || {{ echo "Refused on desk" >&2; {room}; }}\n')
+    stand_in.chmod(0o755)
+    monkeypatch.setattr(mq, "ROOM", stand_in)
+    monkeypatch.setenv("ROOM_MAY", "1")
+    monkeypatch.setenv("TMPDIR", str(repo.parent / "scratch"))
+    monkeypatch.chdir(repo)
+    branch(repo, "feature", "feature.txt")
+    before = git(repo, "rev-parse", "master")
+    monkeypatch.setattr(mq.sys, "stdin", io.StringIO("a merge\n"))
+    for name, value in ENV.items():
+        monkeypatch.setenv(name, value)
+    code = mq.main(mq.Merge("feature", into="master", check=check, setup=f"touch {repo.parent}/set-up"))
+    asked = (repo.parent / "asked").read_text().splitlines() if (repo.parent / "asked").exists() else []
+    assert code == mq.EXIT[outcome] and (git(repo, "rev-parse", "master") == before) == (outcome == "refused") == (not (repo.parent / "set-up").exists())
+    assert asked == ([] if check == "true" else ["may make test"] + ["run make test"] * (outcome == "landed"))
 
 
 @pytest.mark.starts_process

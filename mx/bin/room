@@ -14,11 +14,15 @@ one past, unless `room order` puts it first.
 What a run needs is the number beside its command (--needs) until it has run here: from then on it is the most memory
 its last five runs held, and a tenth more.
 
-The list is a directory, /run/room (ROOM_DIR names another), which the machine's config makes with a file `lock` in it.
-On a machine without one nothing waits: `room run` runs its command as it is.
+The list is a directory which the machine's config makes with a file `lock` in it: /run/room, else `room` in the user's
+runtime directory; ROOM_DIR names another. On a machine without one nothing waits: `room run` runs its command as it is.
 
 A machine whose config puts a file `by-word` beside the lock takes agents' work only while it is open: from `room open` until the time
-that names, `room close`, or the moment it goes on battery, whichever comes first. What runs by then goes on to its end.
+that names, `room close`, or the moment it goes on battery, whichever comes first. What runs by then goes on to its end. Closed, it
+takes such work only while no other machine answers. Its heavy runs go one at a time, whoever asked, and in the slice of the user's
+systemd that the file names, whose limits hold them; an empty file names none.
+
+With ROOM_MAY=1 in its environment, as what runs an agent's commands sets it, every `room run` is one with --may.
 
 Examples:
 
@@ -27,6 +31,7 @@ Examples:
     room list
     room list --json | jq '.next[].why'
     room open --until 22:00
+    room may --as "make test" && room run --may -- make test
 """
 
 import contextlib
@@ -45,12 +50,19 @@ from collections.abc import Iterator, Mapping, MutableMapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Annotated, NoReturn, Union
+from typing import Annotated, Literal, NoReturn, Union
 
 import tyro
 from tyro.conf import Positional, arg, subcommand
 
-DIR = Path(os.environ.get("ROOM_DIR") or "/run/room")
+
+def list_of(env: Mapping[str, str], shared: Path = Path("/run/room")) -> Path:
+    """The directory of this machine's list, or where one would be."""
+    own = Path(env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "room"
+    return Path(env.get("ROOM_DIR") or next((at for at in (shared, own) if (at / "lock").exists()), shared))
+
+
+DIR = list_of(os.environ)
 CGROUPS = Path("/sys/fs/cgroup")
 USERS = CGROUPS / "user.slice"
 GIB = 2**30
@@ -62,8 +74,7 @@ LINE = 1  # heavy runs that may wait here before no worker starts here any more
 WAITING_FOR_MEMORY = 10  # percent of the last 10 s in which some task waited for memory
 WORKER = 0.6  # GiB a worker holds while it runs nothing heavy
 ORDER_LASTS = 600  # seconds
-PART = 2  # an open machine gives a run of an agent's one part in so many of its threads and its memory
-CLOSED = 3  # the exit of what only an open machine does
+CLOSED = 3  # the exit of what a machine closed for agents' work does not do
 LAST = 5  # runs that say what the next one needs
 GONE = 60  # seconds without a look, after which a run that waits, stopped by a Ctrl-Z say, holds up nobody
 LOOK = 5  # seconds between two looks at the machine: nothing tells when memory comes free
@@ -81,7 +92,7 @@ class Run:
     Says on stderr what it waits for. The command gets this one's stdin, output and environment, and its exit status is
     this one's. The kernel ends processes of a run that takes more than twice what it needs, and the next run then asks
     for that much. Inside a heavy run it only runs its command. Exit 2: it needs more than this machine ever has free. Exit 3, with
-    --while-open: the machine is closed.
+    --may: `room may` says no.
     """
 
     needs: str = "4G"
@@ -89,14 +100,39 @@ class Run:
     label: Annotated[str, arg(name="as")] = ""
     """What to call it in the list, and what its runs in this project are known by; the command itself unless given."""
     processes: int = 0
-    """How many processes of it want to run at once; one for each thread it may use unless given."""
-    while_open: bool = False
-    """Start it only while this machine is open (`room open`), one such run at a time, held to half the threads and half the memory."""
+    """How many processes of it want to run at once; one for each thread unless given."""
+    may: bool = False
+    """Start it only where `room may` allows it, which is asked again at its start where it had to wait."""
 
     def run(self, command: Sequence[str]) -> NoReturn:
         if not command:
             die("run takes a command after `--`: room run --needs 4G -- make test")
         sys.exit(heavy(self, list(command)))
+
+
+@dataclass(frozen=True)
+class May:
+    """Whether this machine takes a heavy command of an agent's now. It says nothing of whether there is room for it, which `room run` waits for.
+
+    Exit 0: it does, always, as it is open, or as it is closed and no other machine answers, which it asks them over ssh.
+    Exit 3: it does not, and stderr holds the refusal. Any other exit: it could not tell.
+
+    JSON (--json), on stdout with exit 0 and 3: {"may": bool, "why": "always"|"open"|"alone"|"closed", "open_until": seconds since the
+    epoch, or null, "others": [the machines that answer, asked for only where it is closed]}
+    """
+
+    label: Annotated[str, arg(name="as")] = ""
+    """What the refusal calls the command."""
+    as_json: Annotated[bool, arg(name="json")] = False
+    """As JSON, on one line."""
+
+    def run(self, _: Sequence[str]) -> int:
+        said = may()
+        if self.as_json:
+            print(json.dumps(asdict(said)))
+        if not said.may:
+            print(refusal(self.label, said), file=sys.stderr)
+        return 0 if said.may else CLOSED
 
 
 @dataclass(frozen=True)
@@ -169,7 +205,7 @@ class Open:
         if not kept():
             return 4
         name = os.uname().nodename
-        if not by_word():
+        if by_word() is None:
             die(f"{name} takes work without being opened")
         if on_battery():
             print(f"room: {name} stays closed: it runs on battery", file=sys.stderr)
@@ -232,7 +268,7 @@ class Over:
         return 0
 
 
-COMMANDS = {"run": Run, "list": List, "admit": Admit, "open": Open, "close": Close, "order": SetOrder, "over": Over}
+COMMANDS = {"run": Run, "may": May, "list": List, "admit": Admit, "open": Open, "close": Close, "order": SetOrder, "over": Over}
 
 
 def main() -> None:
@@ -272,13 +308,34 @@ class Heavy:
     started: float | None = None
     scope: str = ""  # its cgroup
     holds: float = 0  # GiB, as read now
-    while_open: bool = False
 
 
 @dataclass(frozen=True)
 class Order:
     first: tuple[str, ...] = ()
     held: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Share:
+    """The slice a machine that takes work by word puts its heavy runs in."""
+
+    slice: str
+    most: float  # GiB
+    free: float  # GiB
+
+
+@dataclass(frozen=True)
+class Allowed:
+    """Whether a machine takes agents' work, and why."""
+
+    why: Literal["always", "open", "alone", "closed"]
+    open_until: int | None = None
+    others: tuple[str, ...] = ()
+    may: bool = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "may", self.why != "closed")
 
 
 @dataclass(frozen=True)
@@ -294,6 +351,7 @@ class Machine:
     orders: Mapping[str, Order] = field(default_factory=dict)  # by user: one user's order holds no other's runs
     by_word: bool = False  # whether it takes agents' work only while it is open
     open_until: float | None = None
+    share: "Share | None" = None  # what its heavy runs are held to together with what else is in there
 
     @property
     def now(self) -> list[Heavy]:
@@ -340,7 +398,7 @@ def turns(here: Machine, at: float) -> tuple[str | None, dict[str, str]]:
             why[run.id] = f"{kept_for} goes first"
         elif starts:
             why[run.id] = "after the one before it"
-        elif reason := beside_another(here, run) or no_room(here, at, run.needs, run.processes):
+        elif reason := no_turn(here, run) or no_room(here, at, run.needs, run.processes):
             why[run.id] = reason
             kept_for = called(run) if here.first(run) else None
         else:
@@ -348,10 +406,13 @@ def turns(here: Machine, at: float) -> tuple[str | None, dict[str, str]]:
     return starts, why
 
 
-def beside_another(here: Machine, run: Heavy) -> str | None:
-    """Why a run that an open machine takes one of at a time may not start beside those under way."""
-    other = next((h for h in here.now if h.while_open), None) if run.while_open else None
-    return f"{called(other)} is under way, and an open machine takes one such run at a time" if other else None
+def no_turn(here: Machine, run: Heavy) -> str | None:
+    """Why a machine that takes work by word, which takes one heavy run at a time and holds it to a share, does not start this one."""
+    if here.by_word and here.now:
+        return f"{called(here.now[0])} is under way, and this machine takes one heavy run at a time"
+    if here.share and here.share.free < run.needs:
+        return f"{here.share.free:.1f}G is free for it in {here.share.slice}, and it needs {run.needs:g}G"
+    return None
 
 
 def no_worker(here: Machine, at: float, name: str = "", first: bool = False) -> str | None:
@@ -392,9 +453,13 @@ def heavy(asked: Run, command: list[str]) -> int:  # pragma: no cover: becomes t
     leave_own_environment(os.environ)
     if not kept() or own_cgroup().name.startswith(UNIT):
         return become(command)
+    asked = replace(asked, may=asked.may or os.environ.get("ROOM_MAY") == "1")
+    if asked.may and not (said := may()).may:
+        print(refusal(asked.label or " ".join(command), said), file=sys.stderr)
+        return CLOSED
     mine = asked_for(asked, command, machine(), project_here())
     with entered(mine) as entry:
-        wait_for_room(mine, entry)
+        wait_for_room(mine, entry, asked.may)
         # Its own process goes into the scope and keeps the entry's lock, so nothing is on the list that does not run.
         os.set_inheritable(entry, True)
         inside = [sys.executable, os.path.realpath(__file__), "__started", str(entry), *command]
@@ -405,25 +470,23 @@ def heavy(asked: Run, command: list[str]) -> int:  # pragma: no cover: becomes t
 def asked_for(asked: Run, command: Sequence[str], here: Machine, project: str) -> Heavy:
     if not (size := re.fullmatch(r"(\d+(?:\.\d+)?)G", asked.needs)):
         die(f"--needs takes GiB, as in 4G, not {asked.needs}")
-    beside, part = float(size[1]), PART if asked.while_open else 1
-    most = here.most / PART if asked.while_open else most_for_one(here.most)
+    beside = float(size[1])
+    most = min(most_for_one(here.most), here.share.most if here.share else here.most)
     if beside > most:
         die(f"it needs {beside:g}G, and {os.uname().nodename} never has more than {most:.1f}G for one run")
     label = " ".join((asked.label or " ".join(command)).split())
     needs = min(needs_now(beside, measured().get(f"{project}: {label}", ()), here.most), most)
     # Never under twice the number beside the command: a few small runs of it say nothing of a large one.
-    limit = 2 * max(needs, beside)
-    return Heavy(uuid.uuid4().hex, getpass.getuser(), label, project, worker(os.environ), needs, min(limit, most) if asked.while_open else limit,
-                 asked.processes or max(1, here.threads // part), time.time(), while_open=asked.while_open)
+    limit = min(2 * max(needs, beside), here.share.most if here.share else math.inf)
+    return Heavy(uuid.uuid4().hex, getpass.getuser(), label, project, worker(os.environ), needs, limit,
+                 asked.processes or here.threads, time.time())
 
 
 def in_scope(run: Heavy, caller: Path, command: Sequence[str]) -> list[str]:
     """The command in a scope of its own, with the run's limit. It ends with the scope it was asked from, a worker's or a tmux
     pane's, so what a worker started ends with the worker."""
     bound = [f"--property={how}={caller.name}" for how in ("BindsTo", "After")] if caller.suffix == ".scope" and "/user@" in str(caller) else []
-    if run.while_open:
-        bound.append(f"--property=CPUQuota={(os.cpu_count() or 1) * 100 // PART}%")
-    return ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", f"--unit={UNIT}{run.id}", "--slice=room.slice",
+    return ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", f"--unit={UNIT}{run.id}", f"--slice={by_word() or 'room.slice'}",
             f"--property=MemoryMax={round(run.limit * GIB)}", "--property=MemorySwapMax=0", "--property=OOMPolicy=continue", *bound, "--", *command]
 
 
@@ -468,16 +531,12 @@ def become(command: list[str]) -> NoReturn:  # pragma: no cover: becomes the com
         sys.exit(127 if isinstance(failed, FileNotFoundError) else 126)
 
 
-def wait_for_room(mine: Heavy, entry: int) -> None:
+def wait_for_room(mine: Heavy, entry: int, only_where_it_may: bool = False) -> None:
     said = None
     while True:
         with locked(fcntl.LOCK_EX):
             os.utime(entry)
-            here = machine()
-            if mine.while_open and here.open_until is None:
-                print(f"room: {mine.label} does not start: {os.uname().nodename} is closed for work", file=sys.stderr)
-                sys.exit(CLOSED)
-            starts, why = turns(here, time.time())
+            starts, why = turns(machine(), time.time())
             if starts == mine.id:
                 rewrite(entry, replace(mine, started=time.time()))
                 break
@@ -486,8 +545,36 @@ def wait_for_room(mine: Heavy, entry: int) -> None:
                 print(f"room: {mine.label} waits for room: {reason}. `room list` shows what runs heavy here and what comes next.", file=sys.stderr, flush=True)
             said = reason
         time.sleep(LOOK)
+    if said is not None and only_where_it_may and not (now := may()).may:
+        print(refusal(mine.label, now), file=sys.stderr)
+        sys.exit(CLOSED)
     if said is not None:
         print(f"room: {mine.label} starts, after {span(time.time() - mine.asked)}", file=sys.stderr, flush=True)
+
+
+def may() -> Allowed:
+    """Whether this machine takes a heavy command of an agent's now. The others are asked only where nothing here allows it."""
+    if by_word() is None:
+        return Allowed("always")
+    if until := open_until(on_battery(), time.time()):
+        return Allowed("open", int(until))
+    others = tuple(sorted({one["host"] for one in readings() if one["state"] != "unreachable"} - {os.uname().nodename}))
+    return Allowed("closed" if others else "alone", others=others)
+
+
+def readings() -> list[dict]:
+    """What `hosts` reads of every machine; ends this where it cannot say."""
+    done = subprocess.run([Path(__file__).resolve().with_name("hosts"), "--json"], capture_output=True, text=True, check=False)
+    if done.returncode:
+        die(f"it is not known whether another machine answers: {done.stderr.strip()}")
+    return json.loads(done.stdout)
+
+
+def refusal(what: str, said: Allowed) -> str:
+    name, run = os.uname().nodename, f"`{what}`" if what else "this"
+    return (f"Refused on {name}: {run} is a test suite, a build or another heavy run, and {name} is closed for agents' work while {' or '.join(said.others)} answers. "
+            f"Run it there: `hosts` says which has room and as whom, ssh gets you there, and a worker goes there with `dispatch`. "
+            f"Do not look for a way around this; where the run can only happen here, ask the user to open {name} (`hosts open {name} --until HH:MM`).")
 
 
 def leave_own_environment(env: MutableMapping[str, str]) -> None:
@@ -581,8 +668,12 @@ def write(path: Path, text: str) -> None:
     aside.replace(path)
 
 
-def by_word() -> bool:
-    return (DIR / "by-word").exists()
+def by_word() -> str | None:
+    """The slice of a machine that takes agents' work by word, empty where its config names none; None for any other machine."""
+    try:
+        return (DIR / "by-word").read_text().strip()
+    except OSError:
+        return None
 
 
 def open_until(battery: bool, at: float) -> float | None:
@@ -591,7 +682,7 @@ def open_until(battery: bool, at: float) -> float | None:
         until = float((DIR / "open").read_text())
     except (OSError, ValueError):
         return None
-    return until if by_word() and not battery and at < until else None
+    return until if by_word() is not None and not battery and at < until else None
 
 
 def next_time(clock: str, now: datetime) -> datetime:
@@ -643,7 +734,7 @@ def machine() -> Machine:
     most, free = memory()
     battery = on_battery()
     return Machine(most, free, wanting(), os.cpu_count() or 1, pressure("memory"), battery, tuple(entries()),
-                   tuple(at for path in DIR.glob("*.start") if now - (at := path.stat().st_mtime) < YOUNG), orders(), by_word(), open_until(battery, now))
+                   tuple(at for path in DIR.glob("*.start") if now - (at := path.stat().st_mtime) < YOUNG), orders(), by_word() is not None, open_until(battery, now), share())
 
 
 def memory() -> tuple[float, float]:
@@ -655,6 +746,18 @@ def memory() -> tuple[float, float]:
         unused = sum(max(0, low - holds(user)) for user, low in kept.items())
         return min(most, limit - sum(kept.values())), max(0, min(free, limit - holds(USERS) - unused))
     return most, free
+
+
+def share() -> Share | None:
+    """The slice that holds this machine's heavy runs, where its config names one with a limit of its memory."""
+    if not (slice := by_word()):
+        return None
+    shown = subprocess.run(["systemctl", "--user", "show", slice, "-p", "MemoryMax", "-p", "ControlGroup"], capture_output=True, text=True, check=False)
+    said = dict(line.split("=", 1) for line in shown.stdout.splitlines())
+    if not said.get("MemoryMax", "").isdigit():
+        return None
+    most, at = int(said["MemoryMax"]) / GIB, said.get("ControlGroup")
+    return Share(slice, most, max(0, most - holds(CGROUPS / at.lstrip("/") if at else None)))
 
 
 def zfs_cache() -> float:

@@ -129,7 +129,6 @@ def desk(kept: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The list of a machine that takes agents' work only while it is open, on mains."""
     (kept / "by-word").touch()
     monkeypatch.setattr(room, "on_battery", lambda: False)
-    monkeypatch.setattr(room, "entries", lambda: iter(()))
     return kept
 
 
@@ -178,33 +177,98 @@ def test_a_machine_that_takes_work_at_any_time_is_not_opened(kept: Path, monkeyp
     assert in_process(room.main, "open", "--until", "22:00").returncode == 2 and says() == (False, None)
 
 
-def test_an_open_machine_takes_one_run_of_an_agents_at_a_time_and_others_beside_it() -> None:
-    under_way = replace(heavy("a", started=NOW - 600, holds=4), while_open=True)
-    here = on(XMG19, under_way, replace(heavy("b", asked=NOW - 90), while_open=True), heavy("mine"))
-    assert room.turns(here, NOW) == ("mine", {"b": "make test of lamp-a is under way, and an open machine takes one such run at a time"})
+@pytest.fixture
+def others(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    """What the other machines say, by name: `up` or `unreachable`. The desk itself always answers."""
+    states = {"pc": "up", "xmg19": "unreachable"}
+    monkeypatch.setattr(room, "readings", lambda: [{"host": name, "state": state} for name, state in [("desk", "up"), *states.items()]])
+    monkeypatch.setattr(room.os, "uname", lambda: os.uname_result(("Linux", "desk", "", "", "")))
+    return states
 
 
-def test_a_run_of_an_agents_is_held_to_half_the_machine(kept: Path, capsys: pytest.CaptureFixture) -> None:
-    asked = lambda needs, **given: room.asked_for(room.Run(needs, **given), ["make", "test"], XMG19, "lamp")  # noqa: E731
-    held = asked("8G", while_open=True)
-    assert (held.needs, held.limit, held.processes) == (8, 11, 6) and (asked("8G").limit, asked("8G").processes) == (16, 12)
-    quota = [word for word in room.in_scope(held, Path("/none"), ["true"]) if "CPUQuota" in word]
-    assert quota == [f"--property=CPUQuota={os.cpu_count() * 50}%"] and not any("CPUQuota" in word for word in room.in_scope(asked("8G"), Path("/none"), ["true"]))
-    room.remember("lamp: make test", 18)
-    assert (asked("4G", while_open=True).needs, asked("4G").needs) == (11, 19.25)
-    with pytest.raises(SystemExit):
-        asked("12G", while_open=True)
-    assert "never has more than 11.0G for one run" in capsys.readouterr().err
-
-
-def test_a_run_of_an_agents_that_waits_as_the_machine_closes_does_not_start(desk: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, in_process: Callable) -> None:
+def test_whether_an_agents_heavy_command_may_run_here_and_why(desk: Path, others: dict[str, str], monkeypatch: pytest.MonkeyPatch, in_process: Callable) -> None:
+    def asked() -> tuple[int, dict, str]:
+        done = in_process(room.main, "may", "--json", "--as", "make test")
+        return done.returncode, json.loads(done.stdout), done.stderr
+    code, said, refusal = asked()
+    assert (code, said) == (3, {"may": False, "why": "closed", "open_until": None, "others": ["pc"]})
+    assert refusal.startswith("Refused on desk: `make test` is a test suite") and "closed for agents' work while pc answers" in refusal
+    others["pc"] = "locked"
+    assert asked()[0] == 3, "a machine whose home is locked answers"
+    others["pc"] = "unreachable"
+    assert asked() == (0, {"may": True, "why": "alone", "open_until": None, "others": []}, "")
+    others["pc"] = "up"
     in_process(room.main, "open", "--until", "22:00")
-    monkeypatch.setattr(room, "memory", lambda: (22, 3))
-    monkeypatch.setattr(room.time, "sleep", lambda seconds: (desk / "open").unlink())
-    mine = room.asked_for(room.Run(while_open=True), ["make", "test"], XMG19, "lamp")
+    code, said, refusal = asked()
+    assert (code, said["why"], refusal) == (0, "open", "") and time.strftime("%H:%M", time.localtime(said["open_until"])) == "22:00"
+    (desk / "by-word").unlink()
+    monkeypatch.setattr(room, "readings", lambda: pytest.fail("asked the others"))
+    assert asked()[:2] == (0, {"may": True, "why": "always", "open_until": None, "others": []})
+
+
+def test_where_nobody_can_say_who_answers_it_is_no_yes(desk: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable) -> None:
+    monkeypatch.setattr(room.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 2, "", "hosts: no machines list"))
+    done = in_process(room.main, "may", "--json")
+    assert (done.returncode, done.stdout) == (2, "") and "no machines list" in done.stderr
+
+
+def test_a_machine_that_takes_work_by_word_takes_one_heavy_run_at_a_time() -> None:
+    here = replace(on(XMG19, heavy("a", started=NOW - 600, holds=4), heavy("b")), by_word=True)
+    assert room.turns(here, NOW) == (None, {"b": "make test of lamp-a is under way, and this machine takes one heavy run at a time"})
+    assert room.turns(replace(here, by_word=False), NOW)[0] == "b"
+
+
+def test_its_heavy_runs_go_into_the_slice_it_names_and_ask_for_no_more_than_that_has(kept: Path, capsys: pytest.CaptureFixture) -> None:
+    slice = lambda: next(word for word in room.in_scope(heavy("a"), Path("/none"), ["true"]) if word.startswith("--slice="))  # noqa: E731
+    assert slice() == "--slice=room.slice"
+    (kept / "by-word").write_text("agentwork.slice\n")
+    assert slice() == "--slice=agentwork.slice"
+    here = replace(XMG19, by_word=True, share=room.Share("agentwork.slice", 8, 3.5))
+    asked = lambda needs: room.asked_for(room.Run(needs), ["make", "test"], here, "lamp")  # noqa: E731
+    assert (asked("3G").limit, asked("6G").limit) == (6, 8)
+    with pytest.raises(SystemExit):
+        asked("9G")
+    assert "never has more than 8.0G for one run" in capsys.readouterr().err
+    assert room.turns(on(here, heavy("a")), NOW) == (None, {"a": "3.5G is free for it in agentwork.slice, and it needs 4G"})
+    assert room.turns(on(here, heavy("a", needs=3)), NOW)[0] == "a"
+
+
+@pytest.mark.parametrize(("shown", "share"), [
+    ("MemoryMax=8589934592\nControlGroup=\n", (8, 8)), ("MemoryMax=8589934592\nControlGroup=/work.slice\n", (8, 5)), ("MemoryMax=infinity\nControlGroup=\n", None), ("", None)],
+    ids=["nothing runs in it", "3G held in it", "it has no limit", "no systemd of the user's"])
+def test_what_is_free_in_the_slice_is_its_limit_less_what_it_holds(desk: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shown: str, share: tuple | None) -> None:
+    (desk / "by-word").write_text("work.slice")
+    (tmp_path / "work.slice").mkdir()
+    (tmp_path / "work.slice/memory.current").write_text(str(4 * 2**30))
+    (tmp_path / "work.slice/memory.stat").write_text(f"inactive_file {2**30}\nactive_file 0\n")
+    monkeypatch.setattr(room, "CGROUPS", tmp_path)
+    monkeypatch.setattr(room.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, shown))
+    assert room.share() == (share and room.Share("work.slice", *share))
+
+
+def test_a_run_that_waited_is_refused_where_the_machine_closed_meanwhile(desk: Path, others: dict[str, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, in_process: Callable) -> None:
+    in_process(room.main, "open", "--until", "22:00")
+    free = iter([3, 20, 3, 20])
+    monkeypatch.setattr(room, "memory", lambda: (22, next(free)))
+    monkeypatch.setattr(room.time, "sleep", lambda seconds: (desk / "open").unlink(missing_ok=True))
+    mine = room.asked_for(room.Run(), ["make", "test"], XMG19, "lamp")
     with room.entered(mine) as entry, pytest.raises(SystemExit) as refused:
+        room.wait_for_room(mine, entry, only_where_it_may=True)
+    assert refused.value.code == 3 and "Refused on desk: `make test`" in capsys.readouterr().err
+    with room.entered(mine) as entry:
         room.wait_for_room(mine, entry)
-    assert refused.value.code == 3 and "is closed for work" in capsys.readouterr().err
+    assert "make test starts, after" in capsys.readouterr().err, "one a person asked for goes on"
+
+
+def test_the_list_is_the_machines_else_the_users_own(tmp_path: Path) -> None:
+    shared, env = tmp_path / "run", {"XDG_RUNTIME_DIR": str(tmp_path / "user")}
+    assert room.list_of(env, shared) == shared
+    (tmp_path / "user/room").mkdir(parents=True)
+    (tmp_path / "user/room/lock").touch()
+    assert room.list_of(env, shared) == tmp_path / "user/room" and room.list_of({**env, "ROOM_DIR": "/x"}, shared) == Path("/x")
+    shared.mkdir()
+    (shared / "lock").touch()
+    assert room.list_of(env, shared) == shared
 
 
 # --- what a run needs
@@ -523,6 +587,32 @@ def test_a_job_and_an_agents_shell_that_did_not_ask_end_and_are_told_how(
     assert ended and says in job, done.stdout + done.stderr
     told = shell.strip().splitlines()
     assert len(told) == 1 and says in json.loads(told[0])["hookSpecificOutput"]["additionalContext"], done.stdout + done.stderr
+
+
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+@pytest.mark.starts_process
+def test_on_a_machine_that_takes_work_by_word_a_heavy_run_is_held_by_its_slice_and_an_agents_is_refused_once_closed(
+        env: dict[str, str], tmp_path: Path, request: pytest.FixtureRequest) -> None:
+    if room.on_battery():
+        pytest.skip("this machine runs on battery")
+    slice = f"roomtest{os.getpid()}.slice"
+    subprocess.run(["systemctl", "--user", "set-property", "--runtime", slice, "MemoryMax=300M", "CPUQuota=50%"], check=True)
+    request.addfinalizer(lambda: [subprocess.run(["systemctl", "--user", *words, slice], check=True, capture_output=True) for words in (["revert"], ["stop"])])
+    (tmp_path / "room/by-word").write_text(slice)
+    # One other machine, which is this one under another name and so answers.
+    (tmp_path / "machines.json").write_text(json.dumps([{"name": "other", "workers": [{"user": "agent"}]}]))
+    (tmp_path / "ssh").write_text('#!/bin/sh\nexec bash -s\n')
+    (tmp_path / "ssh").chmod(0o755)
+    held = env | {"MACHINES_FILE": str(tmp_path / "machines.json"), "PATH": f"{tmp_path}:{env['PATH']}"}
+
+    def run(*command: str, **more: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--", "room", *command], env=held | more, capture_output=True, text=True, timeout=120)
+    assert f"/{slice}/room-" in run("run", "--needs", "0.1G", "--", "cat", "/proc/self/cgroup").stdout, "a person's run goes whether it is open or not"
+    refused = run("run", "--needs", "0.1G", "--", "echo", "ran", ROOM_MAY="1")
+    assert (refused.returncode, refused.stdout) == (3, "") and "while other answers" in refused.stderr
+    assert run("open", "--until", time.strftime("%H:%M", time.localtime(time.time() + 3600))).returncode == 0
+    assert run("run", "--needs", "0.1G", "--", "echo", "ran", ROOM_MAY="1").stdout == "ran\n"
 
 
 @pytest.mark.full_path
