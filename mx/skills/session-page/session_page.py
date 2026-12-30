@@ -95,12 +95,13 @@ PREVIOUS_READ: dict[str, tuple[tuple[int, ...], str]] = {}
 
 @dataclass(frozen=True)
 class Following:
-    """Per-place lookups used when reading many sessions in one pass: each directory's `previous` is
-    scanned once per place (`following_in`), and `places` resolves a session's neighbourhoods once."""
+    """Per-place lookups used when reading many sessions in one pass.
+    Each directory's `previous` is scanned once per place (`following_in`), and `homes` and `resolve` cache neighbourhood lookups for the pass."""
 
     before: Callable[[Path, str], str]
     after: Callable[[Path, str], tuple[str, ...]]
-    places: Callable[[Path], list[Path]] | None = None
+    homes: Callable[[], Iterable[Path]] = homes
+    resolve: Callable[[Path], Path] = Path.resolve
 
 
 FOLLOWING: ContextVar[Following | None] = ContextVar("FOLLOWING", default=None)
@@ -534,8 +535,7 @@ def successors(directory: Path) -> dict[str, Path]:
     (`neighbourhoods`), whether or not they hold a page yet: one handoff split into several has
     several."""
     found, following = {}, FOLLOWING.get()
-    places = following.places(directory) if following and following.places else neighbourhoods(directory)
-    for place in reversed(places):  # the nearest place wins for a session found twice
+    for place in reversed(neighbourhoods(directory)):  # the nearest place wins for a session found twice
         if following is not None:
             named = following.after(place, directory.name)
         elif place.is_dir():
@@ -604,9 +604,11 @@ def neighbourhoods(directory: Path) -> list[Path]:
     """Where another session's directory may sit, seen from `directory`'s: beside it; in any of
     `base_harness.homes`; and in the agent repo it commits into, where a session that ended before mx
     kept the records outside the checkout left its page."""
-    agent = agent_repo_of(directory)
-    places = [directory.parent, *(place / PAGES for place in homes()), *([agent / SESSIONS.name] if agent else [])]
-    return list({place.resolve(): place for place in places}.values())
+    agent, following = agent_repo_of(directory), FOLLOWING.get()
+    all_homes = following.homes() if following else homes()
+    resolve = following.resolve if following else Path.resolve
+    places = [directory.parent, *(place / PAGES for place in all_homes), *([agent / SESSIONS.name] if agent else [])]
+    return list({resolve(place): place for place in places}.values())
 
 
 def registered_names() -> dict[str, str]:

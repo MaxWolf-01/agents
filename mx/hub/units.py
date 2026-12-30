@@ -291,16 +291,8 @@ class Units:
     def resolve_path(self, path: Path, memo: Memo) -> Path:
         return memo.for_read(("resolve", path), path.resolve)
 
-    def neighbourhoods_of(self, directory: Path, memo: Memo) -> list[Path]:
-        """`page_reader.neighbourhoods(directory)`, caching `homes()` and `Path.resolve()` for this read."""
-        agent = self.page_reader.agent_repo_of(directory)
-        home_pages = memo.for_read("page_homes", lambda: tuple(place / self.page_reader.PAGES for place in self.page_reader.homes()))
-        places = [directory.parent, *home_pages, *([agent / self.page_reader.SESSIONS.name] if agent else [])]
-        return list({self.resolve_path(place, memo): place for place in places}.values())
-
     def place_following(self, resolved: Path, memo: Memo) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
-        """Who follows whom directly under `resolved`, read in one pass and kept until a session directory or a
-        `previous` file there changes."""
+        """Who follows whom directly under `resolved`, read in one pass and kept until a session directory or a `previous` file there changes."""
         def read() -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
             self.disk.looked(resolved, "*")
             return self.page_reader.following_in(resolved, self.disk.looked)
@@ -308,17 +300,17 @@ class Units:
         return memo.once(("following", resolved), read)
 
     def following_index(self, memo: Memo):
-        """Per-place `Following` lookups backed by `place_following` and per-read resolved neighbourhoods."""
+        """Per-place `Following` lookups backed by `place_following` and per-read cached homes and path resolution."""
         return self.page_reader.Following(
             before=lambda place, sid: self.place_following(self.resolve_path(place, memo), memo)[0].get(sid, ""),
             after=lambda place, sid: self.place_following(self.resolve_path(place, memo), memo)[1].get(sid, ()),
-            places=lambda directory: self.neighbourhoods_of(directory, memo),
+            homes=lambda: memo.for_read("page_homes", lambda: tuple(self.page_reader.homes())),
+            resolve=lambda path: self.resolve_path(path, memo),
         )
 
     def session_following(self, directory: Path, memo: Memo) -> tuple:
         """Who goes on from `directory`'s session and the stamp of each successor's `turns/00.md` (`CARRIED`).
-        A shared reader of its own per session directory, so a successor coming or going reads only the session it
-        followed again, and warm reads pay one dict lookup."""
+        A shared reader of its own per session directory, so a successor coming or going reads only the session it followed again, and warm reads pay one dict lookup."""
         def read() -> tuple:
             self.disk.looked(directory / self.page_reader.AGENT_REPO)
             token = self.page_reader.FOLLOWING.set(self.following_index(memo))
@@ -330,7 +322,7 @@ class Units:
 
         return memo.once(("following-of", directory), read)
 
-    def page_says(self, directory: Path | None, memo: Memo | None = None, *, with_asks: bool = True) -> dict:
+    def page_says(self, directory: Path | None, memo: Memo, *, with_asks: bool = True) -> dict:
         """What a session's page directory says it needs: how many questions and to-dos are open, by the reader's own rule, when
         the newest turn record was written, and the status line, the newest turn's headline: a turn record's H1, or
         the first line of a chat turn's reply. A record's time is its file's, which the transcript would only confirm
@@ -339,7 +331,6 @@ class Units:
         session can take an answer."""
         if not directory:
             return NOTHING_SAID
-        memo = Memo() if memo is None else memo
         try:
             records = {p: p.stat() for p in sorted((directory / "turns").glob("*.md"))}
         except OSError:  # one gone between the glob and the stat: read at the next look
@@ -373,7 +364,7 @@ class Units:
         self.page_said[directory] = signature, said
         return said
 
-    def asks(self, session, questions: list, todos: list, memo: Memo | None = None) -> list[dict]:
+    def asks(self, session, questions: list, todos: list, memo: Memo) -> list[dict]:
         """The open questions and to-dos as the session page's cards hold them, rendered by its own reader as it renders the
         page, so that a link resolves from the session's repo root: each one's handle, its kind, its headline, detail,
         recap and what an answer unblocks as HTML, a question's options, and the artefacts it leans on as the page links
@@ -381,7 +372,6 @@ class Units:
         kind without a field has it empty."""
         if not questions and not todos:
             return []
-        memo = Memo() if memo is None else memo
         agent = self.resolve_path(session.root / self.page_reader.AGENT, memo)
         cites = memo.for_read(("cites", agent), lambda: self.page_reader.qualified.cites(agent))
         def one(turn, item, kind: str) -> dict:

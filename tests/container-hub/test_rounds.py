@@ -382,7 +382,6 @@ def test_a_session_shows_a_successor_coming_and_going(w: InProcess, agent: Path)
     settled(w)
     assert w.view(ONE)["needs_you"] == {"questions": 1, "todos": 0, "unseen": False}
 
-    # A new successor directory takes over Q1
     succ_id = "cccccccc-0000-4000-8000-000000000003"
     succ = w.home / ".claude" / PAGES / succ_id
     page(succ / "agent-repo", f"{agent}\n")
@@ -392,19 +391,16 @@ def test_a_session_shows_a_successor_coming_and_going(w: InProcess, agent: Path)
     assert units_read(w) == {ONE}
     assert w.view(ONE)["needs_you"] is None and w.view(ONE)["asks"] == []
 
-    # Removing the successor directory brings Q1 back to ONE
     shutil.rmtree(succ)
     assert units_read(w) == {ONE}
     assert w.view(ONE)["needs_you"] == {"questions": 1, "todos": 0, "unseen": False}
 
-    # Writing `previous` inside an already-existing session directory (OTHER) also updates ONE
     other_dir = w.home / ".claude" / PAGES / OTHER
     page(other_dir / "previous", f"{ONE}\n")
     w.turn_record(other_dir, 0, "Carried", questions=("Q1",), at=w.clock.tick())
     assert ONE in units_read(w)
     assert w.view(ONE)["needs_you"] is None
 
-    # Removing `previous` from OTHER brings Q1 back to ONE
     (other_dir / "previous").unlink()
     assert units_read(w) == {ONE}
     assert w.view(ONE)["needs_you"] == {"questions": 1, "todos": 0, "unseen": False}
