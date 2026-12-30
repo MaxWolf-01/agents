@@ -73,7 +73,7 @@ SCRIPT = r"""mem=$1 eta=$2 as=$3 worker=$4 CHECK_OFFERS=$5 starts=$6 at=$7; shif
 tree=$PWD unit=mx-$(basename "$PWD") held=()
 TMPDIR=$(mktemp -d /tmp/mx-XXXXXX) || exit 125
 export TMPDIR CHECK_OFFERS CHECK_REPORT=$tree/report
-echo "systemctl --user stop $unit.scope 2> /dev/null; chmod -R u+rwX $TMPDIR; rm -rf $TMPDIR" > stop  # a test may leave a directory nobody may write in
+echo "systemctl --user stop $unit.scope 2> /dev/null; chmod -R u+rwX $TMPDIR 2> /dev/null; rm -rf $TMPDIR" > stop  # a test may leave a directory nobody may write in
 : > report
 if [ -e only ]; then export CHECK_ONLY=$tree/only; else unset CHECK_ONLY; fi
 unset PYTEST_CURRENT_TEST  # a call made by a test is no part of that test's run
