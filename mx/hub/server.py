@@ -993,6 +993,9 @@ ROUTES = (
           prompt, and close its session as /api/close-panes does, answering as it does. One whose turn is
           under way or that left a command or an agent running in the background is set aside but left
           running, answering {"closed": [], "runs": [what still runs, in words]}, unless "force"."""),
+    Route("POST", "/api/mark-read", lambda h: h.hub.sources.mark_read(h.json()), token=True,
+          doc="""{"unit"}, from the hub tab with its X-Hub-Token: the user has read that its session closed unexpectedly, which makes
+          it an ended one like any other."""),
     Route("POST", "/api/recall", lambda h: h.hub.kept.mark("recall", h.json()),
           review=True,
           doc="""{"unit"}: bring a unit set aside back into the numbers."""),
@@ -1186,7 +1189,8 @@ ROUTES = (
           the judgments of the queue's items --judgments holds: {"items": {id: {"urgent",
           "important", "why", "step"}}, "failed"}; "ranking", how the ranking that writes them stands, null where this hub can
           ask for none (--rank): {"on": whether what ranks runs, "running": whether a ranking is under way, "pid", "last",
-          "next", "every"}, the last four as --rank says, null before the first."""),
+          "next", "every"}, the last four as --rank says, null before the first; "kills_missed", whether those that close
+          unexpectedly go unrecorded though this host has a unit for `killed-sessions`, since that does not run."""),
     Route("GET", "/api/sessions", lambda h: (200, h.hub.search.own_sessions()),
           doc="""every session the search lists of this host's: {"accounts", "sessions": [[id, title,
           its account's place in "accounts", when its transcript was last written]], "unread",
@@ -1207,7 +1211,9 @@ ROUTES = (
     Route("GET", "/api/u/<key>", lambda h: h.hub.unit_answer(urllib.parse.unquote(h.rest)),
           doc="""one unit, its "number" null (the rail's index has it), or, for a session the search lists
           that has no unit, the unit it would be, kept nowhere: {"unit", "session", "account", "title", "short", "called" (the code mx gave it, "" where it
-          has none), "started_by" (what the session that started it is called, "" where none did), "tree", "repo", "state", "waiting_for",
+          has none), "started_by" (what the session that started it is called, "" where none did), "tree", "repo", "state",
+          "killed" (where its session closed unexpectedly and has not gone on since (`killed-sessions --help`): {"at", "cause"},
+          else null), "waiting_for",
           "untyped" (why the hub cannot type into its session, where its base harness gives no way to), "moves" (whether
           its base harness's sessions move to another host or profile),
           "pane", "panes" (every pane its session's processes run in, as the registry names them),

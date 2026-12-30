@@ -597,6 +597,13 @@ exit 1
         gone.wait()
         self.registered(session, pid=gone.pid, started=None, **extra)
 
+    def killed(self, session: str, at: float | None = None, cause: str = "ended from outside (SIGKILL)", harness: str = "claude", cwd: Path | None = None) -> None:
+        """The session as mx/services/killed-sessions writes it down once it is killed."""
+        path = self.home / ".local/state/mx/killed" / f"{session}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"id": session, "harness": harness, "home": str(self.home / ".claude"), "cwd": str(cwd or self.home),
+                                    "name": session[:4], "at": at or self.clock.now, "cause": cause}))
+
     def statusline(self, session: str, at: float, config_dir: Path | str | None = None, context: tuple | None = None,
                    seven_day: tuple | None = None, effort: str = "", limits_at: float | None = None) -> None:
         """What the statusline keeps of a render under an account; a session with no answer yet has no limits."""

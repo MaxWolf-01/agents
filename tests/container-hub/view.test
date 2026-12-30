@@ -2318,6 +2318,82 @@ def set_aside(w: World) -> None:
 
 
 @scenario
+def killed_sessions(w: World) -> None:
+    """The sessions that closed unexpectedly stand at the top of the rail, the last first, each with when and of what, until it is
+    resumed or marked read."""
+    v, early, late = w.view, session_id(0x31), session_id(0x32)
+    kept = w.home / ".local/state/mx/killed"
+    kept.mkdir(parents=True)
+
+    def keeps(session: str, record: dict) -> None:
+        """As the service writes one: whole, by a rename."""
+        (partial := kept / f"{session}.partial").write_text(json.dumps(record))
+        partial.replace(kept / f"{session}.json")
+    for session, name, at, cause in ((early, "round the ledger", w.t0 - 7200, "ended from outside (SIGKILL)"), (late, "map the columns", w.t0 - 60, "the machine ran out of memory"),
+                                     (ORCHESTRATOR, "alpha", w.t0 - 3600, "cause unknown")):
+        fakes.page(w.home / f".claude/projects/-home-repos-alpha/{session}.jsonl", "".join(json.dumps(entry, separators=(",", ":")) + "\n" for entry in (
+            {"type": "user", "cwd": str(w.code), "sessionId": session, "entrypoint": "cli"}, {"type": "ai-title", "aiTitle": name, "sessionId": session})))
+        if session == ORCHESTRATOR:
+            gone = subprocess.Popen(["true"])
+            gone.wait()
+            w.registered(ORCHESTRATOR, w.t0 - 4000, pid=gone.pid)
+        keeps(session, {"id": session, "harness": "claude", "home": str(w.home / ".claude"), "cwd": str(w.code), "name": name, "at": at, "cause": cause})
+    listed = lambda: v.evaluate("""(() => { const under = {}; let at = null; for (const e of document.querySelectorAll('#killed-units > *, #aside-units > *')) {
+        if (e.tagName === 'H2') at = e.dataset.section; else (under[at] ??= []).push(e.querySelector('.nav').dataset.session); } return under; })()""")
+    settles("the sessions that closed unexpectedly are listed apart, the last first, one the hub never saw run among them",
+            {"killed": [late, ORCHESTRATOR, early]}, listed)
+    heading = v.locator('#rail h2[data-section="killed"]')
+    check("...under words that say so", "closed unexpectedly", heading.locator(".label").inner_text())
+    v.evaluate("""() => { localStorage.setItem('hub:folded', '["killed"]'); }""")
+    v.reload()
+    settles("folded away, they leave their number", ("3", {}), lambda: ("".join(heading.locator(".count").all_inner_texts()), listed()))
+    heading.locator(".fold").click()
+    row = lambda session: v.locator(f'#killed-units .unit[data-unit="{session}"]')
+    clock = lambda at: f"{(on := datetime.fromtimestamp(at)):{'' if on.date() == datetime.now().date() else f'%b {on.day}, '}%H:%M}"
+    said = lambda session: re.sub(r"\s+", " ", row(session).inner_text()).strip()
+    settles("(all three are back)", [late, ORCHESTRATOR, early], lambda: listed().get("killed"))
+    check("...each in two lines alike: its name and when it closed, then the cause and its two clicks",
+          [f"map the columns {clock(w.t0 - 60)} the machine ran out of memory resume mark read", f"alpha {clock(w.t0 - 3600)} cause unknown resume mark read",
+           f"round the ledger {clock(w.t0 - 7200)} ended from outside (SIGKILL) resume mark read"], [said(session) for session in (late, ORCHESTRATOR, early)])
+    tip = lambda at: at.evaluate("(e) => e.closest('[data-tip]')?.dataset.tip ?? ''")
+    check("...with what a click on it and one on mark read do in their tips", (True, True),
+          ("a click resumes it" in tip(row(late).locator(".name")), "take it off this list" in tip(row(late).locator(".mark-read"))))
+    resumes = []
+    v.route("**/api/resume", lambda route: (resumes.append(unasked(route.request.post_data_json)),
+                                            route.fulfill(status=409, content_type="application/json", body='{"error": "a stand-in"}')))
+    row(late).locator(".name").click()
+    settles("a click on its row resumes it", [{"unit": late}], lambda: resumes)
+    settles("...which goes into its unit", late, w.current)
+    row(early).locator(".mark-read").click()
+    settles("marking one read takes it off", ([late, ORCHESTRATOR], False), lambda: (listed().get("killed"), (kept / f"{early}.json").exists()))
+    w.api("/api/pin", {"unit": ORCHESTRATOR, "place": 3})
+    top = v.locator(f'#units .unit[data-unit="{ORCHESTRATOR}"]')
+    settles("one that is pinned is in its place and in the section", (1, [late, ORCHESTRATOR]), lambda: (top.count(), listed().get("killed")))
+    check("...which stands above the pinned and home", True, v.evaluate("""() => { const [mine, pinned, home] =
+        ['#rail h2[data-section="killed"]', '#units .unit', '#home-entry'].map((at) => document.querySelector(at).getBoundingClientRect().top);
+        return mine < pinned && mine < home; }"""))
+    asked = len(resumes)
+    top.locator(".nav").click()
+    settles("a click on it in its place goes into it", ORCHESTRATOR, w.current)
+    w.api("/api/unpin", {"unit": ORCHESTRATOR})
+    settles("(it is in no place)", 0, top.count)
+    check("...and resumed nothing", asked, len(resumes))
+    row(ORCHESTRATOR).locator(".mark-read").click()
+    settles("marked read, one is among the ended", {"killed": [late], "ended": [ORCHESTRATOR]}, listed)
+    keeps(ORCHESTRATOR, json.loads((kept / f"{late}.json").read_text()) | {"id": ORCHESTRATOR, "name": "alpha"})
+    settles("(it closed once more)", 2, lambda: len(listed()["killed"]))
+    w.registered(ORCHESTRATOR, w.t0)
+    settles("one that runs again leaves them", [late], lambda: listed().get("killed"))
+    row(late).locator(".mark-read").click()
+    settles("with the last one marked read the section is gone", 0, heading.count)
+    fakes.page(w.home / ".config/systemd/user/killed-sessions.service", "[Service]\n")
+    line = lambda: v.locator('h2[data-section="killed"] + .kills-missed').all_inner_texts()
+    settles("where nothing records them, a line under the heading says so with the command that starts it",
+            [f"not recording on {socket.gethostname()}\nsystemctl --user start killed-sessions"], line)
+    check("...which a click copies", "systemctl --user start killed-sessions", v.locator(".kills-missed [data-copy]").get_attribute("data-copy"))
+
+
+@scenario
 def off_the_list(w: World) -> None:
     """set-aside-sessions-can-leave-the-list: a unit set aside is taken off the rail's list, by its icon or its key, put
     back for a few seconds, and found by the search after."""
