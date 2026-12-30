@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="__TRELLIS__/style.css">
 <script>
   addEventListener("pagereveal", (e) => {
+    e.viewTransition?.ready.catch(() => {}); // a transition skipped is one that never was ready
     if (window.navigation?.activation?.navigationType === "replace") window.tabHeld = e.viewTransition; // main.ts, tabDrawn
     else e.viewTransition?.skipTransition(); // a step through the browser's history
   });

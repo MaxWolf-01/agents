@@ -103,7 +103,7 @@ class Elsewhere(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
         self.send_header("Content-Type", "text/html")
         self.end_headers()
-        self.wfile.write(b"<!doctype html><h1>an app</h1>")
+        self.wfile.write(b"<!doctype html><h1>an app</h1>" + (b"<img src=/slow>" if self.path == "/heavy" else b""))
 
     def log_message(self, *_):
         pass
@@ -1107,6 +1107,10 @@ def the_pages_and_their_links(w: World) -> None:
         # a frame it may not read holds a page of another origin
         settles("one that allows framing shows in the unit's left pane", True, lambda: v.evaluate(f"""(i => {{ if (!i) return false; try {{ i.contentWindow.location.href; return false; }} catch {{ return true; }} }})(
             [...document.querySelectorAll("iframe")].find(i => i.src === {json.dumps(f"{app}/app")}))"""))
+        w.opened(f"{app}/heavy")
+        frame = f'iframe[src="{app}/heavy"]'
+        v.wait_for_selector(frame, state="attached")
+        check("...from its first paint, whatever of it is still on its way", "1", v.locator(frame).evaluate("(f) => getComputedStyle(f).opacity"))
         w.page("show/map-columns/inner.html", f'<a id="nested" href="{app}/self">self</a>')
         w.focus_view(w.opened(w.page("show/map-columns/early.html", f'<a id="early" href="{app}/deny">deny</a><iframe src="inner.html"></iframe><img src="{app}/slow">')))
         outer = until(lambda: next((f for f in v.frames if f.url.endswith("/early.html")), None) or v.evaluate("false"), "a frame showing /early.html")
@@ -1807,6 +1811,13 @@ def the_hub_gone_and_back(w: World) -> None:
     check("a page an agent opens again that would lose what is typed in it is not loaded under it, nor asked again", (1, asked), (marked("map-columns"), w.frame_of("map-columns").evaluate("asked")))
     w.frame_of("map-columns").evaluate("window.reloadWouldLose = () => false; parent.pageFree(window)")
     settles("...and is loaded anew once it says it would lose nothing", True, reloaded("map-columns"))
+    w.frame_of("map-columns").evaluate("window.__mark = 1; window.asked = 0; window.reloadWouldLose = () => asked++ > 0")
+    w.opened(w.pages[2])
+    until(lambda: w.frame_of("map-columns").evaluate("asked") >= 2, "the tab to ask again, the picture of the page taken")
+    w.hears(lambda: None)
+    check("one typed into between the ask and its reload is not loaded either", 1, marked("map-columns"))
+    w.frame_of("map-columns").evaluate("window.reloadWouldLose = () => false; parent.pageFree(window)")
+    settles("...until it says so", True, reloaded("map-columns"))
     # a minimized page coming back, its load held, while the agent opens it once more
     w.minimize(w.ids["csv-import"])
     held = []
@@ -1980,6 +1991,7 @@ def pages_on_new_code(w: World) -> None:
     own.close()
     v.wait_for_function("window.wc && ws.views().length > 0")
     panel().wait_for_function("typeof hubTold === 'function'")
+    settles("...with the keyboard in the page that had it", True, w.holds_keyboard)
 
     stopped = time.monotonic()
     os.killpg(w.watcher.pid, signal.SIGKILL)

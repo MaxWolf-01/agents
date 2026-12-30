@@ -2,7 +2,7 @@
 
 A real browser window on an X server of the check's own (Xvfb), whose framebuffer is read as fast as it changes.
 The oracle is the ticket pages-update-without-a-flash: no frame between the old page and the new one is empty or of another colour.
-Firefox empties the tab as that reloads, having no view transition from one document to the next, so its tab is not held to it here.
+Firefox draws the tab bare first as that reloads, having no view transition from one document to the next, so there it is held to the colour alone.
 """
 
 import json
@@ -13,7 +13,6 @@ import signal
 import struct
 import subprocess
 import threading
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -22,7 +21,7 @@ import numpy as np
 import pytest
 
 import nix_browsers
-from check import free_port
+from check import free_port, until
 from fakes import Hub, own_bin, page, request, with_trellis
 from hub_checks import ORCHESTRATOR
 
@@ -32,13 +31,14 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>notes</title>
 <style>body { margin: 0; padding: 1rem; background: var(--ground); color: var(--strong); }</style>
 """ + "".join(f"<p>{n}: what a session wrote down in one of its turns, a line of it after another, as long as a real page's</p>\n" for n in range(6000))
 
-# Says a line as it is ready for each update, and once that is done; the check films in between.
+# Says where things are once the tab is open, then a line as each update may start, and what the pages kept once it is on the screen; the check films in between.
 PROBE = r"""
 import json, sys
 from playwright.sync_api import sync_playwright
 browser, scheme, origin, unit, width, height, profile = sys.argv[1:]
 FRAMES = {"session": "document.querySelector('#session-frames .current iframe')", "desk": "document.querySelector('#work iframe')"}
 SHOWN = " && ".join(f"{f}?.contentDocument?.readyState === 'complete' && {f}.contentDocument.querySelector('p')" for f in FRAMES.values())
+RENEWS = {"session": ["session"], "desk": ["desk"], "itself": ["desk"], "both": ["session", "desk"], "tab": []}
 says = lambda what: print(json.dumps(what), flush=True)
 with sync_playwright() as pw:
     size = [f"--window-size={width},{height}", "--window-position=0,0"] if browser == "chromium" else []  # with a size, a Firefox on a profile never opens
@@ -47,23 +47,27 @@ with sync_playwright() as pw:
     tab.goto(f"{origin}/u/{unit}")
     tab.wait_for_function(SHOWN)
     tab.wait_for_function("document.getElementById('status').textContent === 'hub: connected'")
-    says("open")
+    for frame in FRAMES.values():
+        tab.evaluate(f"{frame}.contentWindow.scrollTo(0, 5000)")
+    # each on the screen, below the browser's own bars, and the colour of a page
+    says(tab.evaluate('''([session, desk]) => {
+        const x = outerWidth - innerWidth, y = outerHeight - innerHeight
+        const box = (el) => { const r = el.getBoundingClientRect(); return [r.left + x, r.top + y, r.right + x, r.bottom + y].map(Math.round) }
+        const colour = getComputedStyle(document.querySelector("#session")).backgroundColor.match(/\d+/g).map((c) => (+c).toString(16).padStart(2, "0"))
+        return { ground: "#" + colour.join(""), boxes: { session: box(eval(session)), desk: box(eval(desk)), tab: box(document.documentElement) } } }''', [*FRAMES.values()]))
     for line in sys.stdin:
         update = line.strip()
-        frame = FRAMES.get({"itself": "desk"}.get(update, update))
-        tab.evaluate("window.old = 1")
-        if frame:
-            tab.evaluate(f"{frame}.contentWindow.old = 1")
-        # where it is on the screen, below the browser's own bars, and its colour
-        says(tab.evaluate('''(f) => {
-            const r = (f ? eval(f) : document.documentElement).getBoundingClientRect(), x = outerWidth - innerWidth, y = outerHeight - innerHeight
-            const colour = getComputedStyle(document.querySelector("#session")).backgroundColor.match(/\\d+/g).map((c) => (+c).toString(16).padStart(2, "0"))
-            return {box: [r.left + x, r.top + y, r.right + x, r.bottom + y].map(Math.round), ground: "#" + colour.join("")} }''', frame))
+        frames = [FRAMES[name] for name in RENEWS[update]]
+        for window in [f"{frame}.contentWindow" for frame in frames] or ["window"]:
+            tab.evaluate(f"{window}.old = 1")
+        says("ready")
         if update == "itself":
-            tab.evaluate(f"{frame}.contentWindow.location.reload()")
-        tab.wait_for_function(f"!{frame}.contentWindow.old && {SHOWN}" if frame else f"!window.old && window.wc && {SHOWN}")
-        tab.wait_for_timeout(1000)  # the picture in front has gone, and what comes after it is on film too
-        says("done")
+            tab.evaluate(f"{FRAMES['desk']}.contentWindow.location.reload()")
+        tab.wait_for_function(" && ".join([SHOWN, *(f"!{frame}.contentWindow.old" for frame in frames)]) if frames else f"!window.old && window.wc && {SHOWN}")
+        # let go before the second and a half it lasts at most
+        tab.wait_for_function("!document.getAnimations().some((a) => a.effect.pseudoElement?.startsWith('::view-transition'))", timeout=1200)
+        tab.evaluate("(async () => { for (let n = 0; n < 10; n++) await new Promise(requestAnimationFrame) })()")
+        says([tab.evaluate(f"{frame}.contentWindow.scrollY") for frame in frames])
 """
 
 
@@ -103,13 +107,16 @@ def look(shot: np.ndarray, box: list[int]) -> tuple[str, float]:
     return f"#{colours[counts.argmax()]:06x}", 1 - counts.max() / counts.sum()
 
 
-def flashes(shots: list[np.ndarray], box: list[int], ground: str) -> list[str]:
-    """The pictures that are of neither page: of another colour than both, or with less on them than either, beyond a line or two."""
-    looks = [look(shot, box) for shot in shots]
-    (before, had), (after, has) = looks[0], looks[-1]
-    assert before == after == ground and min(had, has) > 0.05, f"the film does not start and end on the page: {looks[0]}, {looks[-1]}"
-    return [f"picture {n} of {len(looks)}: {colour}, {drawn:.1%} drawn, between {had:.1%} and {has:.1%} on {ground}"
-            for n, (colour, drawn) in enumerate(looks) if colour != ground or drawn < 0.8 * min(had, has)]
+def flashes(shots: list[np.ndarray], boxes: dict[str, list[int]], ground: str) -> list[str]:
+    """The pictures in which a page, or the tab whole, is of another colour than its ground, or has less on it than the old and the new, beyond a line or two."""
+    found = []
+    for name, box in boxes.items():
+        looks = [look(shot, box) for shot in shots]
+        drawn = min(looks[0][1], looks[-1][1])
+        assert looks[0][0] == looks[-1][0] == ground and drawn > 0.05, f"the film does not start and end on the {name}: {looks[0]}, {looks[-1]}"
+        found += [f"{name}, picture {n} of {len(looks)}: {colour}, {has:.1%} drawn, where {drawn:.1%} on {ground} is" for n, (colour, has) in enumerate(looks)
+                  if colour != ground or has < 0.8 * drawn]
+    return found
 
 
 @pytest.mark.full_path
@@ -130,16 +137,19 @@ def test_nothing_empty_shows_between_a_page_and_the_one_that_replaces_it(browser
     (tmp_path / "screen").mkdir()
     opens = lambda: request(port, "POST", "/api/open", {"target": str(pages["desk"]), "session": ORCHESTRATOR})
 
-    def written(name: str) -> None:
+    band = lambda n: f"position: fixed; inset: 0 {n * 12}% auto 0; height: 2rem; background: var(--accent)"  # shorter with each, so that a picture tells whose it is
+
+    def written(name: str, n: int) -> None:
         part = pages[name].with_suffix(".part")
-        part.write_text(pages[name].read_text() + "<p>a turn later</p>")
+        part.write_text(f'{PAGE}<div style="{band(n)}"></div>')
         part.replace(pages[name])
 
-    def new_code() -> None:
+    def new_code(n: int) -> None:
         tab = bin_dir / "container-hub.html"
-        tab.write_text(tab.read_text() + "<!-- newer -->")
+        tab.write_text(f"{tab.read_text()}<style>#rail::before {{ content: ''; {band(n)} }}</style>")
 
-    updates = {"session": lambda: written("session"), "desk": lambda: (written("desk"), opens()), "itself": lambda: None, "tab": new_code}
+    updates = {"session": lambda n: written("session", n), "desk": lambda n: (written("desk", n), opens()), "itself": lambda n: None,
+               "both": lambda n: (written("session", n), written("desk", n), opens()), "tab": new_code}
     hub.start()
     session = hub.running(ORCHESTRATOR)
     probe = None
@@ -154,18 +164,21 @@ def test_nothing_empty_shows_between_a_page_and_the_one_that_replaces_it(browser
             assert line, (tmp_path / "probe.log").read_text()[-3000:]
             return line
 
-        said()
+        where = json.loads(said())
         screen = Screen(tmp_path / "screen")
-        time.sleep(1)  # the window's own first drawing, which nothing tells of
-        seen = {}
-        for name, update in updates.items():
+        until(lambda: all(look(screen.pixels, box)[0] == where["ground"] and look(screen.pixels, box)[1] > 0.05 for box in where["boxes"].values()), "the tab on the screen")
+        seen, kept = {}, {}
+        for n, (name, update) in enumerate(updates.items()):
+            if name == "itself":
+                written("desk", n)
             with screen.filmed() as shots:
                 probe.stdin.write(name + "\n")
                 probe.stdin.flush()
-                where = json.loads(said())
-                update()
                 said()
+                update(n)
+                kept[name] = json.loads(said())
             seen[name] = flashes(shots, **where)
+            assert not np.array_equal(shots[0], shots[-1]), f"{name}: the new page is not on the screen"
         probe.stdin.close()
         probe.wait(60)
     finally:
@@ -176,5 +189,6 @@ def test_nothing_empty_shows_between_a_page_and_the_one_that_replaces_it(browser
         session.wait()
         hub.stop()
     if browser == "firefox":
-        del seen["tab"]
-    assert seen == {name: [] for name in seen}
+        seen["tab"] = [one for one in seen["tab"] if where["ground"] not in one.split(",")[1]]
+    assert seen == {name: [] for name in updates}
+    assert kept == {"session": [5000], "desk": [5000], "itself": [5000], "both": [5000, 5000], "tab": []}, "each page is where it was scrolled to"
