@@ -163,6 +163,7 @@ class Shared(Memo):
         value named there is read again here, and one that is what it was, as after a write that changes nothing it is
         read from, has nobody read again."""
         watch = self.disk.watch
+        self.this_read.clear()
         for key in self.passing.keys() & self.held.keys():
             self.before[key] = self.held.pop(key)
         again: set = set()

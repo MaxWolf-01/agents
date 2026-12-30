@@ -227,7 +227,7 @@ class Units:
                 "pinned": data.get("pinned"), "started": data.get("started") or 0, "prompted": prompted,
                 "first": min((m["first"] for m in kept), default=0), "visited": data.get("visited") or 0,
                 "status_line": said["status_line"], "needs_you": needs_you(state, said, data.get("visited") or 0),
-                "asks": said["asks"] if state in LIVE_STATES else [],
+                "asks": (said["asks"] or []) if state in LIVE_STATES else [],
                 "refused": list(self.sources.transcript_read(session, memo).refused) if session else [],
                 "runs": self.panes.still_runs(entry, memo) if entry else [],
                 "resume": self.front_end.resume_line(session, self.sources.transcripts_of(session, memo)) if session else "", "tickets": tickets, "pages": pages, "members": members,
