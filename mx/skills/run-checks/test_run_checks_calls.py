@@ -182,7 +182,9 @@ class Machines:
         self.brought.append(args[-1])
 
     def remove(self, host: str, tree: str) -> bool:
-        if not self.is_away(host):
+        if self.is_away(host):
+            self.clock.sleep(10)  # as long as ssh takes to give up
+        else:
             self.trees = [one for one in self.trees if one != (host, tree)]
         return not self.is_away(host)
 
@@ -271,7 +273,7 @@ def test_a_test_no_machine_takes_fails_the_call_by_name(machines: Machines, call
 def test_a_call_that_failed_waits_for_no_room_for_the_tests_it_left(machines: Machines, call) -> None:
     machines.reports, machines.does[PLAIN], machines.room_from = [GPU_TEST], [run_checks.STARTS, 2], {GPUS: 60}
     code, said, _ = call("make", "test")
-    assert (code, machines.at) == (2, 0) and "ran nowhere: t.py::test_forward (needs gpu)" in said
+    assert (code, [run.host for run in machines.runs]) == (2, [PLAIN]) and "ran nowhere: t.py::test_forward (needs gpu)" in said
 
 
 # --- a machine that goes silent, dies, or has no room
@@ -348,12 +350,52 @@ def test_where_no_machine_can_run_it_one_is_waited_for_for_an_hour(machines: Mac
 
 
 def test_a_run_no_other_machine_can_take_over_is_kept_for_the_same_call_again(machines: Machines, call) -> None:
-    machines.does, machines.away = {GPUS: [run_checks.STARTS, "it began\n", 600.0, "it ended\n", 0]}, {GPUS: (50, 5000)}
+    machines.does, machines.away = {GPUS: [run_checks.STARTS, "it began\n", 9000.0, "it ended\n", 0]}, {GPUS: (4000, 8000)}
     code, said, _ = call("--needs", "gpu", "make", "test")
-    assert code == 125 and "has not answered for 60 minutes" in said and len(machines.trees) == 1 and not machines.left
+    assert code == 125 and "has not answered for 60 minutes" in said and machines.at >= 4000 + 3600 and len(machines.trees) == 1 and not machines.left
     code, said, out = call("--needs", "gpu", "make", "test")
     assert code == 0 and "going on with the run on agent@gpus" in said and len(machines.runs) == 1 and machines.trees == []
     assert out == "it began\nit ended\n"
+
+
+def test_a_stop_before_the_call_goes_on_with_a_kept_run_ends_that_run(machines: Machines, call, monkeypatch: pytest.MonkeyPatch) -> None:
+    machines.does, machines.away = {GPUS: [run_checks.STARTS, 90000.0]}, {GPUS: (50, 4000)}
+    assert call("--needs", "gpu", "make", "test").code == 125 and len(machines.trees) == 1
+
+    def stopped(*_: object) -> None:
+        raise run_checks.Stopped(signal.SIGINT)
+
+    monkeypatch.setattr(run_checks, "next_run", stopped)
+    assert call("--needs", "gpu", "make", "test").code == 128 + signal.SIGINT and machines.left == [GPUS]
+
+
+def test_a_tree_a_killed_call_had_not_filled_yet_is_removed_by_the_next(machines: Machines, call, monkeypatch: pytest.MonkeyPatch) -> None:
+    with monkeypatch.context() as power_cut:
+        power_cut.setattr(run_checks, "next_silence", lambda *_: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            call("make", "test")
+    (state,) = (machines.repo / "state").glob("*/state.json")
+    (kept,) = json.loads(state.read_text())["out"]
+    assert not kept["sent"]
+    machines.trees = [(kept["host"], kept["tree"])]
+    assert call("make", "test").code == 0 and machines.trees == []
+
+
+def test_a_machine_beaten_before_its_tree_was_made_gets_none(machines: Machines, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(run_checks, "threading", SimpleNamespace(Thread=lambda **_: SimpleNamespace(start=lambda: None), Lock=threading.Lock))
+    news: list = []
+    kept = {"host": PLAIN, "tree": "t", "sent": False, "log": str(tmp_path / "log")}
+    one = run_checks.Tried(None, tmp_path, None, None, kept, SimpleNamespace(put=news.append))
+    assert one.end()
+    one.carry()
+    assert news[-1][1:] == ("failed", "not wanted any more") and machines.trees == []
+
+
+def test_the_line_that_says_a_command_starts_may_come_in_two_pieces(machines: Machines, call) -> None:
+    half = len(run_checks.STARTS) // 2
+    machines.does = {PLAIN: ["room: it waits\n" + run_checks.STARTS[:half], 1.0, run_checks.STARTS[half:] + "it ran\n", 0]}
+    code, said, out = call("make", "test")
+    assert (code, out) == (0, "it ran\n") and "room: it waits\n" in said and run_checks.STARTS not in said
 
 
 def test_a_call_for_this_machine_asks_for_no_other_but_for_the_tests_it_lacks_something_for(machines: Machines, call) -> None:

@@ -213,7 +213,7 @@ def test_a_landings_check_leaves_this_machine_only_with_the_dev_shell_that_bring
         commit(repo, "flake.lock", (ROOT / "flake.lock").read_text())
         commit(repo, "flake.nix", SHELL)
     said("git", "checkout", "-q", "-b", "feature", cwd=repo)
-    commit(repo, "Makefile", f"check:\n\t@{'hello &&' if shell else '! command -v hello &&'} echo \"$$HOME\" > '{repo.parent}/checked-on'\n")
+    commit(repo, "Makefile", f"check:\n\t@{'hello && [ "$$(dirname "$$TMPDIR")" = /tmp ] &&' if shell else '! command -v hello &&'} echo \"$$HOME\" > '{repo.parent}/checked-on'\n")
     said("git", "checkout", "-q", "main", cwd=repo)
     landed = subprocess.run([str(COMMAND.with_name("mq")), "merge", "feature", "--into", "main"], cwd=repo, input="it lands\n", capture_output=True, text=True, timeout=90)
     assert landed.returncode == 0, landed.stderr

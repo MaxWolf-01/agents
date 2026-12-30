@@ -57,7 +57,8 @@ HOSTS = str(HERE.parents[1] / "bin" / "hosts")
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "run-checks"
 LEFT = STATE / "left"  # a file for each run still to be ended on a machine that did not answer, named by its tree and holding the host
 LOG_DAYS = 30
-DEV_SHELL = ("nix", "--extra-experimental-features", "nix-command flakes", "develop", "--command")
+# `nix develop` makes a TMPDIR inside the one it is given, too long a path for the sockets that tests put in it.
+DEV_SHELL = ("sh", "-c", """exec nix --extra-experimental-features 'nix-command flakes' develop --command env TMPDIR="$TMPDIR" "$@\"""", "sh")
 LOOK = 30  # seconds between two looks for a machine that has room, which has no way to say so
 REST = 300  # seconds at most between two tries to end what is left on a silent machine
 UNPLACED, WAITS = 1, 3  # `hosts place`'s exits where no machine ever could, and where one may later
