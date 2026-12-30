@@ -176,9 +176,9 @@ class Machines:
         self.trees.append((host, tree))
 
     def start(self, host: str, tree: str, script: str, memory: str, eta: str, label: str, worker: str, offers: str, starts: str, at: str,
-              exempt: str, *command: str, as_worker: bool) -> None:
+              unasked: str, *command: str, as_worker: bool) -> None:
         self.runs.append(SimpleNamespace(host=host, memory=memory, eta=eta, label=label, worker=worker, offers=offers.split(), command=command, at=self.at,
-                                         exempt=bool(exempt), only=self.only.get(tree, [])))
+                                         unasked=bool(unasked), only=self.only.get(tree, [])))
 
     def followed(self, host: str, tree: str, log, show: Callable[[bytes], object]) -> str | None:
         while True:
@@ -243,6 +243,7 @@ def machines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Machin
                             send=lambda *_: None, this_host=lambda: HERE, leave_uvs_environment=lambda env: None,
                             answers=lambda host: not stand_in.is_away(host), hang_up=lambda: None).items():
         monkeypatch.setattr(on_host, name, value)
+    monkeypatch.setenv("ROOM_MAY", "1")  # as an agent's shell has it
     monkeypatch.setattr(run_checks, "hosts", stand_in.hosts)
     monkeypatch.setattr(run_checks, "room", stand_in.room)
     monkeypatch.setattr(run_checks, "STATE", tmp_path / "state")
@@ -358,7 +359,7 @@ def test_a_closed_laptop_takes_a_check_once_no_other_machine_answers(machines: M
     machines.does, machines.room_from = {PLAIN: [run_checks.STARTS, 9000.0], GPUS: ["room: it waits\n", 9000.0]}, {GPUS: 1e6}
     code, _, _ = call("make", "test")
     assert code == 0 and [run.host for run in machines.runs] == [PLAIN, GPUS, HERE] and 600 <= machines.runs[-1].at <= 600 + SILENT + run_checks.LOOK
-    assert not any(run.exempt for run in machines.runs)
+    assert not any(run.unasked for run in machines.runs)
 
 
 @pytest.mark.parametrize("args", [["--here"], ["--needs", "camera"]])
@@ -366,6 +367,20 @@ def test_a_check_only_a_closed_laptop_could_run_gives_no_result_and_says_why(mac
     machines.may, machines.here = closed(machines), "camera"
     code, said, _ = call(*args, "make", "test")
     assert code == 125 and REFUSAL in said and machines.runs == [] and machines.at == 0
+
+
+@pytest.mark.parametrize("args", [["--here"], ["--needs", "camera"]])
+def test_what_a_person_types_on_a_closed_laptop_starts_there_unasked(machines: Machines, call, monkeypatch: pytest.MonkeyPatch, args: list[str]) -> None:
+    monkeypatch.delenv("ROOM_MAY")
+    machines.may, machines.here = closed(machines), "camera"
+    code, said, _ = call(*args, "make", "test")
+    assert (code, [(run.host, run.unasked) for run in machines.runs]) == (0, [(HERE, True)]) and REFUSAL not in said
+
+
+def test_what_a_person_sends_to_another_machine_is_asked_about_there(machines: Machines, call, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ROOM_MAY", "0")
+    code, _, _ = call("make", "test")
+    assert (code, [(run.host, run.unasked) for run in machines.runs]) == (0, [(PLAIN, False)])
 
 
 def test_a_question_that_fails_is_a_no(machines: Machines, call) -> None:
@@ -392,7 +407,7 @@ def test_only_the_tests_no_other_machine_could_run_start_on_a_closed_laptop_unas
     machines.does = {PLAIN: [run_checks.STARTS, 1]}
     machines.reports = [left, json.dumps({"test": "t.py::test_photo", "ran": True}), json.dumps({"test": "t.py::test_forward", "ran": True})]
     code, said, _ = call("--needs", "mem=16G", "make", "test")
-    assert [(run.host, run.exempt, run.only, run.memory) for run in machines.runs] == [
+    assert [(run.host, run.unasked, run.only, run.memory) for run in machines.runs] == [
         (PLAIN, False, [], "16G"), (HERE, True, ["t.py::test_photo", "t.py::test_film"], ""), (GPUS, False, ["t.py::test_forward", "t.py::test_film"], "")]
     assert code == 1 and "ran nowhere: t.py::test_film (needs camera, gpu)" in said
 

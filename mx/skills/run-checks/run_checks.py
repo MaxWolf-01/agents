@@ -7,7 +7,7 @@
 
     run-checks [options] <command> [args...]
 
-The options end at the command's first word, or at `--`. `hosts place` picks the machine, this one among them, and says what a need may be: one that would start the command at once, else the one with the shortest line, a laptop on battery last. The command starts there once that machine has room for it (`room run`), and while it waits, another that has room first gets it instead. Where no other machine answers, it runs on this one. This one is asked first whether it takes a heavy run of an agent's (`room may`), as a laptop does only while no other machine answers; where it does not, the command waits for another, or ends with the reason where no other could run it. Where this one lacks something it needs, a machine is waited for, for an hour. A call of which a run has failed waits for none. With `--here` it runs on this one without looking for another, and ends with the reason where this one takes none.
+The options end at the command's first word, or at `--`. `hosts place` picks the machine, this one among them, and says what a need may be: one that would start the command at once, else the one with the shortest line, a laptop on battery last. The command starts there once that machine has room for it (`room run`), and while it waits, another that has room first gets it instead. Where no other machine answers, it runs on this one. A machine is asked first whether it takes a heavy run of an agent's (`room may`), as a laptop does only while no other machine answers; where it does not, the command waits for another, or ends with the reason where no other could run it. This one is asked only where an agent makes the call, which ROOM_MAY=1 in the environment says: what a person types here starts here. Where this one lacks something it needs, a machine is waited for, for an hour. A call of which a run has failed waits for none. With `--here` it runs on this one without looking for another, and ends with the reason where this one takes none of an agent's.
 
 The command runs in a fresh clone of the commit there, with every branch and tag of this repo and none of its uncommitted or ignored files, in that user's login environment, and in this one's where the machine is this one. Where the commit has a `flake.nix` with a dev shell, the command runs in that (`nix develop`), and any machine with nix will do: nothing the flake brings has to be named as a need. What it prints is printed here as it comes. It has a TMPDIR of its own, and what it left running is ended with it. A run placed for `gpu` goes through that machine's `gpu-run`; one placed for `mem=<N>G` asks its machine for that much.
 
@@ -74,7 +74,7 @@ STARTS = "run-checks: the command starts\n"  # in a run's log, after what its ma
 # call it there, the worker it belongs to, what the machine offers it, and whether it need not ask if the machine takes
 # checks at all. A `room` without --may knows no such question. `stop` ends what is left of it, for this script and
 # for `on_host.remove`. Only `room` is told the worker: whose runs are held there is said by worker.
-SCRIPT = r"""mem=$1 eta=$2 as=$3 worker=$4 CHECK_OFFERS=$5 starts=$6 at=$7 exempt=$8; shift 8
+SCRIPT = r"""mem=$1 eta=$2 as=$3 worker=$4 CHECK_OFFERS=$5 starts=$6 at=$7 unasked=$8; shift 8
 tree=$PWD unit=mx-$(basename "$PWD") held=()
 TMPDIR=$(mktemp -d /tmp/mx-XXXXXX) || exit 125
 export TMPDIR CHECK_OFFERS CHECK_REPORT=$tree/report
@@ -85,7 +85,7 @@ unset PYTEST_CURRENT_TEST  # a call made by a test is no part of that test's run
 export PYTHONPATH=$tree/plugin${PYTHONPATH:+:$PYTHONPATH} PYTEST_ADDOPTS="-p check_needs${PYTEST_ADDOPTS:+ $PYTEST_ADDOPTS}"
 room=() may=()
 if command -v room > /dev/null; then
-    if [ -n "$exempt" ]; then export ROOM_MAY=0
+    if [ -n "$unasked" ]; then export ROOM_MAY=0
     elif room run --help 2> /dev/null | grep -q -e --may; then may=(--may); fi
     if room list > /dev/null 2>&1; then room=(env "MX_RUN=$worker" room run "${may[@]}" --needs "${mem:-HEAVYG}" --as "$as" --) mem=
     elif [ ${#may[@]} != 0 ]; then room may --as "$as" || { bash stop; exit REFUSED; }; fi
@@ -331,8 +331,9 @@ class Tried:
         # The tests left ask for little, so one that needs more is left again and asks for that. Their label is their own,
         # since `room` takes what a run of that name held for what the next one needs.
         label, most = (f"{asked.label}, the tests left", min(most, HEAVY)) if only else (asked.label, most)
+        unasked = self.machine["exempt"] or host == on_host.this_host() and not of_an_agent()
         on_host.start(host, tree, SCRIPT, f"{held}G" if held else "", asked.eta if "gpu" in needs else "", label, os.environ.get("MX_RUN", ""),
-                      " ".join(offered(needs, self.machine["offers"], most)), STARTS, asked.repo.name, "exempt" if self.machine["exempt"] else "", *asked.command, as_worker=False)
+                      " ".join(offered(needs, self.machine["offers"], most)), STARTS, asked.repo.name, "unasked" if unasked else "", *asked.command, as_worker=False)
 
     def look_whether_it_started(self) -> None:
         """Until the command starts, the log holds what its machine says meanwhile, which goes to stderr."""
@@ -522,8 +523,8 @@ class Out:
         return Run(one.host, status, str(one.log), self.upcoming.only, **reported(report, self.upcoming.only))
 
     def placed(self, tried: set[str], want: Literal["any", "at once"]) -> dict | None:
-        """The reading (`hosts place --json`) of the machine to try the run on now, and whether it is `exempt` from asking
-        that machine if it takes checks; without one, `more` says whether one may come."""
+        """The reading (`hosts place --json`) of the machine to try the run on now, and whether the run is `exempt`
+        from the question whether that machine takes checks; without one, `more` says whether one may come."""
         needs, here, self.more = self.upcoming.needs, on_host.this_host(), False
         if self.asked.here and not self.upcoming.only:
             if here not in tried and (why := refusal_here(self.asked.label)):
@@ -665,9 +666,14 @@ def this_machine(needs: Sequence[str]) -> dict | None:
     return {"target": on_host.this_host(), "offers": [word for word in offers if "=" not in word], "most_kb": most * 1048576, "refusal": None}
 
 
+def of_an_agent() -> bool:
+    """Whether an agent made this call. What a person types is not asked about on the machine they type it on."""
+    return os.environ.get("ROOM_MAY") == "1"
+
+
 def refusal_here(label: str) -> str:
     """Why this machine takes no check of an agent's now, empty where it does or has a `room` that knows no such question."""
-    if "--may" not in room("run", "--help").stdout:
+    if not of_an_agent() or "--may" not in room("run", "--help").stdout:
         return ""
     answer = room("may", "--as", label)
     return "" if answer.returncode == 0 else answer.stderr.strip() or f"this machine takes no check now: `room may` exited {answer.returncode}"

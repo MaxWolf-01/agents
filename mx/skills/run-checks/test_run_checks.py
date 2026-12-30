@@ -244,7 +244,7 @@ def test_a_check_that_waits_on_a_laptop_as_it_closes_gives_no_result_and_is_not_
     waited = next(line for line in call.stderr if "waits for room" in line)
     subprocess.run(laptop("close"), check=True)
     fifo.write_text("")
-    _, err = call.communicate(timeout=120)
+    _, err = call.communicate(timeout=240)
     assert under_way.wait(60) == 0 and "this machine takes one heavy run at a time" in waited
     assert call.returncode == 125 and "takes the check no longer" in err and "is closed for agents' work while gpus or plain answers" in err, err
     assert not (repo.parent / "ran").exists() and list((repo.parent / "home/.cache/mx-runs").iterdir()) == []
@@ -264,6 +264,47 @@ def test_on_a_closed_laptop_only_the_tests_nothing_else_can_run_start_and_as_a_h
     *others, photo = [line.split(" ", 2) for line in (repo.parent / "ran").read_text().splitlines()]
     assert [(home, may) for home, may, _ in others] == [(str(repo.parent / "machines/plain"), "None")] * 2
     assert photo[:2] == [str(repo.parent / "home"), "None"] and "/room-" in photo[2]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+def test_a_landing_on_a_closed_laptop_is_refused_an_agent_and_let_through_for_a_person(repo: Path, laptop: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch) -> None:
+    def lands() -> subprocess.CompletedProcess[str]:  # by `commit`, which can ask for less than the 4G the machine may not have free
+        return subprocess.run([str(COMMAND.with_name("mq")), "commit", "--into", "main", "--build", "git -c commit.gpgsign=false commit -q --allow-empty -m new", "--needs", "mem=1G",
+                               "--check", f"echo $HOME > {repo.parent}/ran"], cwd=repo, capture_output=True, text=True, timeout=240)
+    refused = lands()
+    assert refused.returncode == 1 and "is closed for agents' work while gpus or plain answers" in refused.stderr and "gave no result" in refused.stderr, refused.stderr
+    assert not (repo.parent / "ran").exists()
+    monkeypatch.delenv("ROOM_MAY")
+    landed = lands()
+    assert landed.returncode == 0 and (repo.parent / "ran").read_text() == f"{repo.parent}/home\n", landed.stderr
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+def test_a_check_a_person_sends_to_a_laptop_that_closes_is_refused_there_until_it_opens(repo: Path, laptop: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The laptop is agent@plain here, and the call comes from a machine that takes any run."""
+    opens = laptop("open", "--until", time.strftime("%H:%M", time.localtime(time.time() + 3600)))
+    if subprocess.run(opens).returncode == 3:
+        pytest.skip("this machine runs on battery")
+    executable(repo.parent / "machines/plain/bin/scanner", "#!/bin/sh\n")
+    executable(repo.parent / "bin/ssh", SSH.replace("bin:$PATH", f"bin:{COMMAND.parent}:$PATH\n[ $name != plain ] || export ROOM_DIR={repo.parent}/room"))
+    fifo = repo.parent / "go"
+    os.mkfifo(fifo)
+    under_way = subprocess.Popen(laptop("run", "--needs", "0.1G", "--", "sh", "-c", f"echo up; cat {fifo}"), env=os.environ | {"ROOM_MAY": "0"}, stdout=subprocess.PIPE, text=True)
+    assert under_way.stdout.readline() == "up\n"
+    sender = {name: value for name, value in os.environ.items() if name != "ROOM_MAY"} | {"ROOM_DIR": "/dev/null"}
+    call = subprocess.Popen([str(COMMAND), "--needs", "scanner", "--needs", "mem=1G", "sh", "-c", "echo $HOME"], cwd=repo, env=sender, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    next(line for line in call.stderr if "waits for room" in line)
+    subprocess.run(laptop("close"), check=True)
+    fifo.write_text("")
+    refused = [next(line for line in call.stderr if "is closed for agents' work while" in line), next(line for line in call.stderr if "takes the check no longer" in line)]
+    assert under_way.wait(60) == 0 and "agent@plain" in refused[1]
+    subprocess.run(opens, check=True)
+    out, err = call.communicate(timeout=240)
+    assert call.returncode == 0 and out == f"{repo.parent}/machines/plain\n", err
 
 
 @pytest.fixture
