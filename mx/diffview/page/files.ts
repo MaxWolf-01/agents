@@ -27,7 +27,7 @@ export const changed = (f: Pick<FileDiff, "status">): boolean => f.status !== "u
 const NAME_ORDER = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 /** The tree's order, read top to bottom, which everything that lists files follows: the changed files, then the untouched ones; within a
  * directory its own files, then its subdirectories; names compare without case, digits as numbers. */
-export function treeOrder(a: Pick<FileDiff, "path" | "status">, b: Pick<FileDiff, "path" | "status">): number {
+function treeOrder(a: Pick<FileDiff, "path" | "status">, b: Pick<FileDiff, "path" | "status">): number {
   if (changed(a) !== changed(b)) return changed(a) ? -1 : 1;
   const pa = a.path.split("/"), pb = b.path.split("/");
   for (let i = 0; i < Math.min(pa.length, pb.length); i++) {

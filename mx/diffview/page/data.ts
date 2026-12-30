@@ -1,6 +1,6 @@
 // What diffview writes into a page (build in mx/bin/diffview), and what the page adds to it.
 
-export type Status = "added" | "deleted" | "modified" | "renamed" | "untouched";
+type Status = "added" | "deleted" | "modified" | "renamed" | "untouched";
 /** 0 a line both versions have, 1 one added, 2 one removed; its number in the old version and in the new; its text. */
 export type Line = readonly [kind: 0 | 1 | 2, old: number | null, now: number | null, text: string];
 /** Lines around a change; `os` and `ns` are the numbers it starts at in the old version and in the new. */

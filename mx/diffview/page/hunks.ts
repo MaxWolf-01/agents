@@ -11,7 +11,7 @@ function contentOf(f: FileDiff, texts: Texts): string[] {
   return f.content ??= f.text != null ? texts[f.text]! : applyHunks(texts[f.old!]!, f.hunks) || [];
 }
 /** The old and the new line number just past the hunk. */
-export function hunkEnd(hk: Hunk): [number, number] {
+function hunkEnd(hk: Hunk): [number, number] {
   let on = hk.os, nn = hk.ns;
   for (const ln of hk.lines) { if (ln[1] != null) on++; if (ln[2] != null) nn++; }
   return [on, nn];

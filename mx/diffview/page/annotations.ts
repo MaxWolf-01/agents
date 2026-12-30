@@ -82,7 +82,7 @@ export function shownOn(r: Reviewed, c: Pick<Comment, "fileKey">): string {
   const lens = lensOf(c.fileKey, r.many);
   return !lens || r.lensed ? c.fileKey : `${lens.si}:${lens.path}`;
 }
-export const commentsOn = (r: Reviewed, fileKey: string): Comment[] => r.comments.filter((c) => shownOn(r, c) === fileKey);
+const commentsOn = (r: Reviewed, fileKey: string): Comment[] => r.comments.filter((c) => shownOn(r, c) === fileKey);
 export const openOn = (r: Reviewed, fileKey: string): number => commentsOn(r, fileKey).filter((c) => !isResolved(r, c.id)).length;
 /** The open comments written on commits, on a file the full diff leaves as it was: no card carries them. */
 export const strays = (r: Reviewed, files: readonly Placed[]): Comment[] =>
