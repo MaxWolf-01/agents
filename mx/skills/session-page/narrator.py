@@ -6,8 +6,8 @@ every turn beside their records, and never a tool call. NARRATOR.md is its syste
 
 The model's text is the record or, after a line `ASK`, questions for the agent. Questions are added to the notes under
 ASKED, where the agent answers them, so the notes hold the whole exchange, and a turn gets one round of it.
-Critics (critic.py) read the turn's design questions while the model writes that first answer, and what they find
-missing comes back to the agent in the same round.
+Critics (critic.py) read the turn's design questions while the model writes that first answer, and what they would
+change comes back to the agent in the same round.
 Whatever the model wrote, a record parses, passes the checks a record gets as it is written
 (`session_page.check_written`), asks what the notes ask and links only what the narrator was shown
 (`check_against_notes`). One that fails goes back to the model with the error, ATTEMPTS calls in all.
@@ -40,6 +40,7 @@ ASKED = "## Asked by the narrator"
 CARD_SECTIONS = ("Questions", "To do")
 CARD_ITEM = re.compile(r"- \[([QA]\d+)\]")
 KIND = re.compile(r"Kind:\s*(\S+)")
+MATTERS_ITEM = re.compile(r"matters:\s*(\S.*)", re.I)
 UNBLOCKS_ITEM = re.compile(r"unblocks:\s*(\S.*)", re.I)
 OPTION_ITEM = re.compile(r"\s+- \(([a-z])\)")
 LINK_TARGET = re.compile(r"\]\(([^()\s]+)\)")
@@ -82,7 +83,7 @@ def narrate(directory: Path, transcript: Path) -> Narration:
     prompt = page_so_far(session, notes, transcript)
     log_weighed(session, notes)
     asked_before = any(heading in notes.read_text() for heading in (ASKED, critic.HEADING))
-    found, early, why_none = beside_critics(session, notes, prompt, asked_before)
+    found, early, why_none = beside_critics(session, notes, prompt, asked_before, transcript)
     if found:
         return asked(session, notes, record, critic.section(found), asks(early), why_none)
     draft = why = ""
@@ -116,10 +117,10 @@ def drafted(prompt: str, timeout_s: int, because: str = "first") -> str:
     return unfenced(model_call.answer(INSTRUCTIONS.read_text(), prompt, site="narrator", effort=EFFORT, timeout_s=timeout_s, because=because))
 
 
-def asked(session: Session, notes: Path, record: Path, missing: str, questions: str, why: str = "") -> Narration:
+def asked(session: Session, notes: Path, record: Path, criticism: str, questions: str, why: str = "") -> Narration:
     """Put to the agent, in its notes, the critic's section and the narrator's questions, whichever there are; `why` is
     why the narrator had no say."""
-    text = "\n\n".join(part for part in (missing, questions and f"{ASKED}\n\n{questions}") if part)
+    text = "\n\n".join(part for part in (criticism, questions and f"{ASKED}\n\n{questions}") if part)
     write_whole(notes, f"{notes.read_text().rstrip()}\n\n{text}\n")
     return logged(session, Narration("asked", notes, record, text, why))
 
@@ -127,8 +128,8 @@ def asked(session: Session, notes: Path, record: Path, missing: str, questions: 
 # ---- the critic's part ------------------------------------------------------
 
 
-def beside_critics(session: Session, notes: Path, prompt: str, asked_before: bool) -> tuple[dict[str, critic.Found], str, str]:
-    """What critics find missing from the questions the notes ask anew, by tag, and the narrator's answer to `prompt`
+def beside_critics(session: Session, notes: Path, prompt: str, asked_before: bool, transcript: Path) -> tuple[dict[str, critic.Found], str, str]:
+    """What critics would change in the questions the notes ask anew, by tag, and the narrator's answer to `prompt`
     given meanwhile, or why there is none. The narrator gets the critics' time and no more, so that the turn never waits
     longer for the two than for one critic; where there is no critic it is not asked here.
     Each question gets one line of the log, whatever kept a critic from it."""
@@ -147,10 +148,11 @@ def beside_critics(session: Session, notes: Path, prompt: str, asked_before: boo
 
     cards = {tag: card for tag, card in cards_of(notes.read_text()).items() if tag.startswith("Q") and tag not in past}
     why = {tag: kept_from(tag, card) for tag, card in cards.items()}
+    theirs = everything_said(session, notes, transcript)
     found: dict[str, critic.Found] = {}
     early = why_none = ""
     with ThreadPoolExecutor(len(cards) + 1) as pool:
-        calls = {tag: pool.submit(critic.missing, card.text, artefacts_of(card.text, session)) for tag, card in cards.items() if not why[tag]}
+        calls = {tag: pool.submit(critic.read, card.text, artefacts_of(card.text, session), theirs) for tag, card in cards.items() if not why[tag]}
         narrating = pool.submit(drafted, prompt, critic.TIMEOUT_S) if calls else None
     for tag, card in cards.items():
         entry = {"critic": "not run", "why": why[tag]}
@@ -168,6 +170,12 @@ def beside_critics(session: Session, notes: Path, prompt: str, asked_before: boo
         except model_call.FAILED as e:
             why_none = str(e)
     return found, early, why_none
+
+
+def everything_said(session: Session, notes: Path, transcript: Path) -> list[str]:
+    """The user's messages up to the turn `notes` are for, oldest first."""
+    earlier = in_order([t for t in session.turns if t.number < int(notes.stem)], list(session.chats))
+    return [*(m for t in earlier for m in t.messages), *since(earlier, transcript)[0]]
 
 
 def asked_as(tag: str, replaced: dict[str, str]) -> list[str]:
@@ -292,7 +300,9 @@ class Card:
     # the notes' alone: which kind of question it is, and the item as they write it
     kind: str = field(default="", compare=False, repr=False)
     text: str = field(default="", compare=False, repr=False)
+    matters: str = field(default="", compare=False, repr=False)
     unblocks: str = field(default="", compare=False, repr=False)  # in each one's own words
+    opens: str = field(default="", compare=False, repr=False)  # the record's: what stands right after the question
 
 
 def cards_of(text: str) -> dict[str, Card]:
@@ -313,8 +323,8 @@ def cards_of(text: str) -> dict[str, Card]:
 
     return {tag: Card(tuple(m.group(1) for line in under if (m := OPTION_ITEM.match(line))),
                       one(TICKET, under, lambda m: f"{m.group(1)} {m.group(2)}"), one(BLIND, under, lambda m: m.group(1)),
-                      one(KIND, under, lambda m: m.group(1)), "\n".join(under).strip(),
-                      one(UNBLOCKS_ITEM, under, lambda m: m.group(1)))
+                      one(KIND, under, lambda m: m.group(1)), "\n".join(under).strip(), one(MATTERS_ITEM, under, lambda m: m.group(1)),
+                      one(UNBLOCKS_ITEM, under, lambda m: m.group(1)), under[0].rpartition("**")[2].strip())
             for tag, under in lines.items()}
 
 
@@ -339,11 +349,16 @@ def check_notes(session: Session, notes: Path) -> None:
             continue
         if card.kind not in critic.KINDS:
             raise RecordError(notes, None, f"{tag} needs a `  - Kind: <kind>` line under it: {', '.join(critic.KINDS)}, which {HERE / 'RULES.md'} tells apart")
+        if not card.matters:
+            raise RecordError(notes, None, f"{tag} needs a `  - Matters: <whether the choice matters, and what hangs on it>` line under it. Where little hangs on it, "
+                                           "the call may be yours to make")
         if len(card.options) < 2:
             raise RecordError(notes, None, f"{tag} needs at least two options, each a `  - (a) …` line under it, or a `  - Blind: <path>` line")
     for tag, weighed in critic.weighed_in(notes.read_text()).items():
         if not weighed.account:
             raise RecordError(notes, None, f"{tag} has nothing after `{critic.WEIGHED[2:]}`. {critic.TO_WEIGH}")
+        if tag in cards and (unnamed := [f"({letter})" for letter in weighed.drops if f"({letter})" not in weighed.account]):
+            raise RecordError(notes, None, f"{tag}'s `{critic.WEIGHED[2:]}` does not say what became of {', '.join(unnamed)}, which the critic would take out. {critic.TO_WEIGH}")
         if tag in cards and (now := len(cards[tag].options)) > weighed.options:
             raise RecordError(notes, None, f"{tag} has {now} options and had {weighed.options} before the critic: a new one takes the place of a weaker one")
     settle([*(t for t in session.turns if t.number < turn.number), turn])
@@ -379,6 +394,8 @@ def check_against_notes(record: Path, text: str, notes: str, shown: str) -> None
     for tag, card in wanted.items():
         if written[tag] != card:
             raise RecordError(record, None, f"{tag} has {written[tag]} in the record and {card} in the notes; the user's answer is read by these")
+        if card.matters and not written[tag].opens:
+            raise RecordError(record, None, f"nothing after {tag}'s question says whether the choice matters and what hangs on it, which the notes' `Matters:` line has")
         if card.unblocks and not written[tag].unblocks:
             raise RecordError(record, None, f"the notes say what {tag} unblocks and the record has no `- Unblocks:` line for it")
     if unlinked := [path for path in links_in(notes) if path not in links_in(text)]:

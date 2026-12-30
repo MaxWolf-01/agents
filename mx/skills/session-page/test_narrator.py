@@ -44,6 +44,7 @@ answered:
 
 - [Q8] whether the first bank goes
   - Kind: permission
+  - Matters: little, both banks load
   - (a) delete it: 40 lines less
   - (b) keep it: the import still reads it
   - Ticket: ledger-banks D5
@@ -195,7 +196,7 @@ def test_a_narrator_that_asks_a_second_time_is_told_to_write(
 
 DESIGN = NOTES.replace("Kind: permission", "Kind: design").replace(
     "  - Ticket", "  - show/banks.html: both, drawn\n  - show/banks.png: the first, as a picture\n  - show/ledger.md: what the ledger holds\n  - Ticket")
-MISSING = "- Merge the banks into one\n  file.\n- Do not ask: nothing imports it.\n- Three.\n- Four.\n- Five.\n- Six."
+MISSING = "- drop (b): you said\n  the import goes.\n- Merge the banks into one\n  file.\n- Do not ask: nothing imports it.\n- Three.\n- Four.\n- Five.\n- Six."
 WEIGHED = "took the merge as (a); (b) keep it went, since nothing imports it"
 
 
@@ -225,7 +226,7 @@ def criticism(log: Path) -> list[dict]:
     return logged(log, "critic")
 
 
-def test_a_critic_reads_the_question_and_its_artefacts_alone_and_the_session_weighs_what_it_names(
+def test_a_critic_reads_the_question_its_artefacts_and_the_users_words_and_the_session_weighs_what_it_names(
     notes: Path, worked_example: Path, unrecorded: Path, models: Callable[..., dict[str, list[str]]], attended: Path,
 ) -> None:
     notes.write_text(DESIGN)
@@ -237,14 +238,18 @@ def test_a_critic_reads_the_question_and_its_artefacts_alone_and_the_session_wei
     [seen] = prompts["critic"]
     assert "whether the first bank goes" in seen and "(b) keep it: the import still reads it" in seen
     assert "Two banks, one ledger" in seen and "since <2024>" in seen and "p {}" not in seen and "PNG" not in seen
-    assert "suite not run" not in seen and "ledger's second bank" not in seen, "nothing else of the notes or the session"
+    assert SPOKEN_AFTER["message"]["content"] in seen and "i feel like we need like a leading word" in seen, "what the user said, in every turn"
+    assert "suite not run" not in seen and "<record>" not in seen, "nothing else of the notes or the session"
     assert n.how == "asked" and not n.record.exists()
     held = notes.read_text()
-    assert held.startswith(DESIGN) and "  - Merge the banks into one file.\n  - Do not ask: nothing imports it.\n" in held
+    assert held.startswith(DESIGN) and "  - drop (b): you said the import goes.\n  - Merge the banks into one file.\n  - Do not ask: nothing imports it.\n" in held
     [ran] = criticism(attended)
-    assert (ran["critic"], ran["question"], len(ran["said"]), ran["tried"]) == ("ran", "Q8", 5, {"critic": "with"}) and "(b) keep it" in ran["asked"]
+    assert (ran["critic"], ran["question"], len(ran["said"]), ran["tried"]) == ("ran", "Q8", 6, {"critic": "with"}) and "(b) keep it" in ran["asked"]
 
     with pytest.raises(Refused, match="Q8 has nothing after `Weighed:`"):
+        narrate(worked_example, unrecorded)
+    notes.write_text(held.replace("- Weighed:", "- Weighed: it stands"))
+    with pytest.raises(Refused, match=r"does not say what became of \(b\), which the critic would take out"):
         narrate(worked_example, unrecorded)
     weighed = held.replace("- Weighed:", f"- Weighed: {WEIGHED}")
     notes.write_text(weighed.replace("  - show/banks.html", "  - (c) merge them: one file\n  - show/banks.html"))
@@ -273,7 +278,7 @@ REPLACING = DESIGN.replace("answered:\n  Q7: a", "superseded:\n  Q7: Q8")
 UNCRITICISED = {
     "a permission": (NOTES, True, "permission"),
     "a fact only the user has": (NOTES.replace("Kind: permission", "Kind: fact"), True, "fact"),
-    "a blind question": (NOTES.replace("  - Kind: permission\n  - (a) delete it: 40 lines less\n  - (b) keep it: the import still reads it\n",
+    "a blind question": (NOTES.replace("  - Kind: permission\n  - Matters: little, both banks load\n  - (a) delete it: 40 lines less\n  - (b) keep it: the import still reads it\n",
                                        "  - Blind: show/banks.html\n"), True, "blind"),
     "a design question the coin leaves out": (DESIGN, False, "coin"),
     "one that supersedes a question a critic read": (REPLACING, True, "criticised before"),
@@ -328,7 +333,7 @@ def test_a_design_question_added_in_the_second_round_gets_no_critic_and_its_line
     notes.write_text(DESIGN)
     models(ASKS, tossed=False)
     assert narrate(worked_example, unrecorded).how == "asked"
-    notes.write_text(notes.read_text().replace("## Links", "- [Q9] where the bank lives\n  - Kind: design\n  - (a) a file\n  - (b) a table\n\n## Links", 1))
+    notes.write_text(notes.read_text().replace("## Links", "- [Q9] where the bank lives\n  - Kind: design\n  - Matters: yes, it is read each night\n  - (a) a file\n  - (b) a table\n\n## Links", 1))
     prompts = models()
     narrate(worked_example, unrecorded)
     assert prompts["critic"] == []
@@ -390,6 +395,7 @@ BROKEN = {
     "what an answer unblocks left out": (RECORD.replace("  - Unblocks: the build of the banks, about an hour\n", ""), "what Q8 unblocks"),
     "an artefact of the notes linked in its card alone": (RECORD.replace("- [Both banks](show/banks.html): side by side", "").replace(
         "  - Ticket", "  - [Both banks](show/banks.html): side by side\n  - Ticket"), "show/banks.html"),
+    "whether the choice matters left out": (RECORD.replace("** what the import reads", "**"), "whether the choice matters"),
     "a path the narrator made up": (RECORD.replace("`Bank` at", "[`Bank`](src/bank.py) at"), "src/bank.py"),
     "a pointer in words": (RECORD.replace("what the import reads", "see Details"), "see Details"),
 }
@@ -441,6 +447,7 @@ REFUSED = {
     "a question with one option": (lambda n: n.write_text(NOTES.replace("  - (b) keep it: the import still reads it\n", "")), "Q8 needs at least two"),
     "an answer to a question nobody asked": (lambda n: n.write_text(NOTES.replace("Q7: a", "Q9: a")), "Q9 is not a question"),
     "a tag an earlier turn used": (lambda n: n.write_text(NOTES.replace("[Q8]", "[Q1]")), "Q1 was already asked"),
+    "a question that says not whether it matters": (lambda n: n.write_text(NOTES.replace("  - Matters: little, both banks load\n", "")), "Q8 needs a `  - Matters: "),
     "a question of no kind": (lambda n: n.write_text(NOTES.replace("  - Kind: permission\n", "")), "Q8 needs a `  - Kind: <kind>` line"),
     "a file that does not exist": (lambda n: (n.parent.parent / "show" / "banks.html").unlink(), "does not exist"),
     "a page changed since its cold read": (
