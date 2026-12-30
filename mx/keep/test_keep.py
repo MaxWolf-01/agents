@@ -6,6 +6,7 @@ import os
 import random
 import shutil
 import sqlite3
+import subprocess
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -261,13 +262,13 @@ def test_a_copy_holds_what_was_kept_and_is_made_again_only_where_something_chang
         assert set(stand(Keep(tmp_path / copy[:4]))) == {"job:a", "job:b"}
 
 
-def test_what_is_set_aside_is_read_from_a_copy(kept: Keep) -> None:
+def test_what_is_set_aside_is_read_as_it_stands_or_from_a_copy(kept: Keep) -> None:
     kept.put("job:a", go=["prog"])
     Work(kept, "job:a").begin("one")
     kept.go("job:a", lambda *_: (1, ""))
     kept.put("job:b", go=["prog"])
     kept.store.copy()
-    assert [work["name"] for work in module.set_aside(kept.at / module.COPY)] == ["job:a"]
+    assert [[work["name"] for work in module.set_aside(at)] for at in (kept.at / module.COPY, kept.at)] == [["job:a"]] * 2
     assert module.set_aside(kept.at / "none.db") == []
 
 
@@ -307,7 +308,7 @@ def test_whatever_block_is_damaged_nothing_older_than_the_copy_is_lost(kept: Kee
         if noticed:
             assert noticed[0]["stands"] == "set aside" and str(kept.at / "1") in noticed[0]["why"]
             assert "the database was damaged" in capsys.readouterr().err
-    assert said >= len(whole) // 4096 - 1, "all but the block of an index that nothing here reads"
+    assert said == len(whole) // 4096
     assert late > len(whole) // 4096 / 2, "what was written after the copy is read from what is whole"
 
 
@@ -323,6 +324,34 @@ def test_a_few_changed_bytes_never_make_a_record_another(tmp_path_factory: pytes
         raw[at] ^= data.draw(st.integers(1, 255))
     file.write_bytes(raw)
     assert there(kept, was) == set(was) and kept.state("numbers") == {"highest": 7}
+
+
+@pytest.mark.parametrize("at", [16, 18, 19, 47, 56], ids=["page size", "write version", "read version", "schema format", "encoding"])
+def test_a_header_that_says_something_else_is_noticed(kept: Keep, at: int) -> None:
+    was = filled(kept, 12)
+    kept.store.copy()
+    raw = bytearray(kept.store.number_file().read_bytes())
+    raw[at] ^= 16
+    kept.store.number_file().write_bytes(raw)
+    assert there(kept, was) == set(was) and kept.put("mail:new")
+
+
+def test_a_record_whose_name_is_damaged_is_not_taken_for_one_that_never_was(kept: Keep) -> None:
+    kept.put("mail:first")
+    kept.store.copy()
+    file = kept.store.number_file()
+    file.write_bytes(file.read_bytes().replace(b"mail:first", b"mail:worst"))
+    assert not kept.put("mail:first")
+
+
+def test_damage_that_the_error_itself_cannot_be_read_for_is_noticed(kept: Keep) -> None:
+    was = filled(kept, 12)
+    kept.store.copy()
+    raw = bytearray(kept.store.number_file().read_bytes())
+    for at, bits in ((18, 1), (32, 1), (3812, 128)):  # SQLite's message quotes the third
+        raw[at] ^= bits
+    kept.store.number_file().write_bytes(raw)
+    assert there(kept, was) == set(was)
 
 
 def test_without_a_copy_what_can_be_read_is_saved(kept: Keep) -> None:
@@ -367,6 +396,17 @@ def test_a_damaged_database_never_takes_the_place_of_the_copy(kept: Keep) -> Non
     assert there(kept, was) == set(was)
 
 
+def test_one_that_another_replaces_meanwhile_is_not_replaced_again(kept: Keep) -> None:
+    kept.put("job:a")
+
+    def how(db: sqlite3.Connection) -> int:
+        if not (kept.at / "2").exists():
+            shutil.copytree(kept.at / "1", kept.at / "2")
+            raise Damaged("as whoever was first found it")
+        return kept.store.number()
+    assert kept.store.using(how) == 2 and stand(kept) == {"job:a": "message"}
+
+
 def test_only_the_last_damaged_one_is_left_beside(kept: Keep) -> None:
     for _ in range(3):
         kept.put("mail:a")
@@ -390,7 +430,7 @@ def test_only_damage_counts_as_damage(name: str, damaged: bool) -> None:
 
 def test_a_failure_that_is_no_damage_reaches_the_caller_and_replaces_nothing(kept: Keep, monkeypatch: pytest.MonkeyPatch) -> None:
     kept.put("mail:a")
-    monkeypatch.setattr(module, "write", lambda *_: (_ for _ in ()).throw(failure("SQLITE_FULL")))
+    monkeypatch.setattr(module, "write", lambda *_, **__: (_ for _ in ()).throw(failure("SQLITE_FULL")))
     with pytest.raises(sqlite3.OperationalError):
         kept.put("mail:b")
     monkeypatch.undo()
@@ -426,9 +466,31 @@ def test_one_command_finds_a_piece_of_work_by_a_part_of_its_name(kept: Keep, sai
     code, text = said("show", "job:")
     assert code == 1 and "job:build-api" in text and "job:docs" in text
     assert [one["name"] for one in json.loads(said("show", "s", "--json")[1])] == ["job:docs", "starts:max@pc"]
+    assert "starts:max@pc  state" in said("show", "s")[1]
     assert said("show", "nothing") == (1, "")
     kept.done("job:docs")
     assert "job:docs  ended" in said("show", "docs")[1]
+
+
+def test_a_filter_and_the_command_of_a_step_give_their_result_and_their_exit(kept: Keep, said: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    ends = lambda code, text: monkeypatch.setattr(module.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, code, text))
+    ends(0, "[1, 2]")
+    assert said("change", "n", "--", "a-filter") == (0, "[1, 2]") and kept.state("n") == [1, 2]
+    kept.put("job:a", go=["prog"])
+    monkeypatch.setenv("KEEP_WORK", "job:a")
+    monkeypatch.setenv("KEEP_FD", "0")
+    ends(4, "")
+    assert said("step", "job:a", "one", "--", "a-command") == (4, "") and kept.show("job:a")["steps"] == {}
+    ends(0, "")
+    assert said("step", "job:a", "one", "--", "a-command") == (0, "") and "ended" in kept.show("job:a")["steps"]["one"]
+
+
+def test_a_change_wakes_the_watch(kept: Keep) -> None:
+    os.mkfifo(kept.at / "poke")
+    poked = os.open(kept.at / "poke", os.O_RDWR | os.O_NONBLOCK)
+    kept.put("job:a")
+    assert os.read(poked, 9) == b"."
+    os.close(poked)
 
 
 def test_a_whole_name_is_found_though_others_begin_with_it(kept: Keep, said: Callable) -> None:

@@ -29,7 +29,7 @@ from pathlib import Path
 
 try:
     from keep import Keep, on_disk, process
-except ImportError:  # neither staged nor sent: in mx itself
+except ImportError:  # pragma: no cover: neither staged nor sent, but run in mx itself, as test_one_of_an_older_mx_* does
     sys.path.append(str(Path(__file__).resolve().parents[2] / "keep"))
     from keep import Keep, on_disk, process
 
@@ -155,5 +155,5 @@ def main(said: str, by: str, number: str, *rest: str) -> int:
     return 0 if after else 1
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover: test_one_of_an_older_mx_* runs it
     sys.exit(main(*sys.argv[1:]))

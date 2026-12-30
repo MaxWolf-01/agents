@@ -103,6 +103,9 @@ class Damaged(Exception):
     """The database holds what nobody wrote."""
 
 
+FAILS_BY = (sqlite3.Error, Damaged, UnicodeDecodeError)  # the last where SQLite's message quotes what it cannot read
+
+
 def now() -> float:
     return float(os.environ.get("KEEP_NOW") or time.time())
 
@@ -117,10 +120,9 @@ def on_disk(at: Path) -> None:
 
 # --- the store: `change` changes one record, which is on the disk when it returns
 
-SCHEMA = """CREATE TABLE kept(id INTEGER PRIMARY KEY, kind TEXT, name TEXT, ended REAL, record TEXT, sum INTEGER, UNIQUE(kind, name));
-CREATE INDEX unfinished ON kept(name) WHERE ended IS NULL AND kind = 'work';"""
-WRITE = """INSERT INTO kept(kind, name, ended, record, sum) VALUES (?, ?, ?, ?, ?)
-ON CONFLICT(kind, name) DO UPDATE SET ended = excluded.ended, record = excluded.record, sum = excluded.sum"""
+# No index: one that is damaged hides a record and nobody notices, and to look at each of 15,000 takes 25 ms.
+SCHEMA = "CREATE TABLE kept(id INTEGER PRIMARY KEY, kind TEXT, name TEXT, ended REAL, sum INTEGER, record TEXT)"
+ROW = "kind, name, ended, sum, record"
 
 
 def connected(at: Path, how: str = "mode=rw") -> sqlite3.Connection:
@@ -128,22 +130,30 @@ def connected(at: Path, how: str = "mode=rw") -> sqlite3.Connection:
     (https://www.sqlite.org/wal.html#walresetbug), and which SQLite a machine's Python brings is not ours to say. The journal is emptied and
     not deleted, since at FULL its deletion is not forced to the disk (https://www.sqlite.org/pragma.html#pragma_synchronous)."""
     db = sqlite3.connect(f"file:{quote(str(at.absolute()))}?{how}", uri=True, isolation_level=None, timeout=30)
-    for pragma in ("journal_mode = TRUNCATE", "synchronous = FULL", "cell_size_check = ON"):
-        db.execute(f"PRAGMA {pragma}")
+    try:
+        for pragma in ("journal_mode = TRUNCATE", "synchronous = FULL", "cell_size_check = ON"):
+            db.execute(f"PRAGMA {pragma}")
+    except FAILS_BY:
+        db.close()
+        raise
     return db
 
 
 def summed(kind: str, name: str, ended: float | None, record: str) -> int:
     """SQLite notices a damaged page by its structure alone, and never a changed letter in a record."""
-    return zlib.crc32(json.dumps([kind, name, ended, record]).encode())
+    return zlib.crc32(repr((kind, name, ended, record)).encode())
 
 
-def write(db: sqlite3.Connection, kind: str, name: str, record: dict) -> None:
+def write(db: sqlite3.Connection, kind: str, name: str, record: dict, new: bool = True) -> None:
     text = json.dumps(record, ensure_ascii=False)
-    db.execute(WRITE, (kind, name, record.get("ended"), text, summed(kind, name, record.get("ended"), text)))
+    row = (kind, name, record.get("ended"), summed(kind, name, record.get("ended"), text), text)
+    if new:
+        db.execute(f"INSERT INTO kept({ROW}) VALUES (?, ?, ?, ?, ?)", row)
+    elif db.execute(f"UPDATE kept SET ({ROW}) = (?, ?, ?, ?, ?) WHERE kind = ? AND name = ?", (*row, kind, name)).rowcount != 1:
+        raise Damaged(f"{name} is not there once")
 
 
-def parsed(kind: str, name: str, ended: float | None, record: str, its_sum: int) -> dict:
+def parsed(kind: str, name: str, ended: float | None, its_sum: int, record: str) -> dict:
     if summed(kind, name, ended, record) != its_sum:
         raise Damaged(f"the record of {name} is not as it was written")
     return json.loads(record)
@@ -151,12 +161,17 @@ def parsed(kind: str, name: str, ended: float | None, record: str, its_sum: int)
 
 def is_damage(why: Exception) -> bool:
     """Whether the database is damaged, and not busy, full, or out of reach."""
-    if isinstance(why, Damaged):
+    if isinstance(why, (Damaged, UnicodeDecodeError)):
         return True
     code = getattr(why, "sqlite_errorcode", None) or 0
     return (code & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_FORMAT)
             or code in (sqlite3.SQLITE_IOERR_READ, sqlite3.SQLITE_IOERR_SHORT_READ, sqlite3.SQLITE_IOERR_DATA, sqlite3.SQLITE_IOERR_CORRUPTFS)
-            or str(why).startswith(("no such", "Could not decode")))
+            or str(why).startswith(("no such", "Could not decode", "unsupported file format")))
+
+
+def says_it_is_read_only(why: Exception, at: Path) -> bool:
+    """Whether the database's header alone forbids to write it, and not the disk or the file's permissions."""
+    return getattr(why, "sqlite_errorcode", None) == sqlite3.SQLITE_READONLY and os.access(at, os.W_OK)
 
 
 def readable(db: sqlite3.Connection) -> Iterator[tuple[str, str, dict]]:
@@ -164,12 +179,12 @@ def readable(db: sqlite3.Connection) -> Iterator[tuple[str, str, dict]]:
     at = missed = 0
     while missed < GAP:
         try:
-            row = db.execute("SELECT id, kind, name, ended, record, sum FROM kept NOT INDEXED WHERE id >= ? ORDER BY id LIMIT 1", (at,)).fetchone()
+            row = db.execute(f"SELECT id, {ROW} FROM kept WHERE id >= ? ORDER BY id LIMIT 1", (at,)).fetchone()
             if row is None:
                 return
             yield row[1], row[2], parsed(*row[1:])
             at, missed = row[0] + 1, 0
-        except (sqlite3.Error, Damaged, TypeError):
+        except FAILS_BY:
             at, missed = at + 1, missed + 1
 
 
@@ -177,7 +192,7 @@ def looked_through(db: sqlite3.Connection) -> None:
     """Raises where any of it is damaged."""
     if (said := db.execute("PRAGMA integrity_check(1)").fetchone()[0]) != "ok":
         raise Damaged(said)
-    for row in db.execute("SELECT kind, name, ended, record, sum FROM kept"):
+    for row in db.execute(f"SELECT {ROW} FROM kept"):
         parsed(*row)
 
 
@@ -202,7 +217,7 @@ class Store:
             old = read(db, kind, name)
             # What it leaves as it was is written too: the one that wrote it may have been killed before it was on the disk.
             if (new := how(old)) is not None or old:
-                write(db, kind, name, new or old)
+                write(db, kind, name, new or old, new=not old)
             db.execute("COMMIT")
             return new
         return self.using(changed, alone=True)
@@ -266,8 +281,9 @@ class Store:
 
     def using(self, how: Callable[[sqlite3.Connection], T], alone: bool = False) -> T:
         """What `how` gives, which is called again on a new database where this one turns out to be damaged."""
-        renewed = False
-        for last in (False, False, True):
+        renewed, tries = False, 0
+        while True:
+            tries += 1
             with self.locked(alone):
                 if number := self.number():
                     self.placed(self.at / str(number))
@@ -275,8 +291,8 @@ class Store:
                         with contextlib.closing(connected(self.number_file())) as db:
                             gave = how(db)
                         break
-                    except (sqlite3.Error, Damaged) as failed:
-                        if last or not (is_damage(failed) or not self.number_file().exists()):
+                    except FAILS_BY as failed:
+                        if tries == 3 or not (is_damage(failed) or not self.number_file().exists() or says_it_is_read_only(failed, self.number_file())):
                             raise
                         why = str(failed)
                 else:
@@ -302,7 +318,7 @@ class Store:
         shutil.rmtree(part, ignore_errors=True)
         part.mkdir()
         with contextlib.closing(connected(part / "keep.db", "mode=rwc")) as db:
-            db.executescript(SCHEMA)
+            db.execute(SCHEMA)
             db.execute("BEGIN")
             saved = {(kind, name): record for kind, name, record in self.rows_of(self.at / str(was) / "keep.db")} if was else {}
             copied = {(kind, name): record for kind, name, record in self.rows_of(self.at / COPY, UNCHANGED) if (kind, name) not in saved}
@@ -323,7 +339,7 @@ class Store:
 
     def rows_of(self, at: Path, how: str = "mode=rw") -> Iterator[tuple[str, str, dict]]:
         if at.exists():
-            with contextlib.suppress(sqlite3.Error), contextlib.closing(connected(at, how)) as db:
+            with contextlib.suppress(*FAILS_BY), contextlib.closing(connected(at, how)) as db:
                 yield from readable(db)
 
     def copied_at(self) -> str:
@@ -333,13 +349,15 @@ class Store:
 
 
 def read(db: sqlite3.Connection, kind: str, name: str) -> dict | None:
-    row = db.execute("SELECT kind, name, ended, record, sum FROM kept WHERE kind = ? AND name = ?", (kind, name)).fetchone()
-    return row and parsed(*row)
+    """None only where all of the database is as it was written: damage may hide what is asked for."""
+    if row := db.execute(f"SELECT {ROW} FROM kept WHERE kind = ? AND name = ?", (kind, name)).fetchone():
+        return parsed(*row)
+    looked_through(db)
+    return None
 
 
 def unfinished(db: sqlite3.Connection, prefix: str = "") -> list[dict]:
-    rows = db.execute("SELECT kind, name, ended, record, sum FROM kept INDEXED BY unfinished WHERE kind = 'work' AND ended IS NULL "
-                      "AND substr(name, 1, ?) = ? ORDER BY name", (len(prefix), prefix))
+    rows = db.execute(f"SELECT {ROW} FROM kept WHERE kind = 'work' AND ended IS NULL AND substr(name, 1, ?) = ? ORDER BY name", (len(prefix), prefix))
     return [parsed(*row) for row in rows]
 
 
@@ -461,14 +479,10 @@ class Keep:
 
     def put(self, name: str, about: object = None, go: list[str] | tuple = (), due: float | None = None) -> bool:
         """New work or a message, whether it is new. Harmless to repeat."""
-        new = []
-        self._change("work", name, lambda old: None if old else new.append(1) or fresh(name, about, list(go), due))
-        return bool(new)
+        return bool(self._change("work", name, lambda old: None if old else fresh(name, about, list(go), due)))
 
     def done(self, name: str) -> bool:
-        ends = []
-        self._change("work", name, lambda old: ends.append(1) or {**old, "ended": now()} if old and not old["ended"] else None)
-        return bool(ends)
+        return bool(self._change("work", name, lambda old: {**old, "ended": now()} if old and not old["ended"] else None))
 
     def again(self, name: str, cut: bool = False) -> bool:
         return bool(self._change("work", name, lambda old: None if not old or old["ended"] else {
@@ -477,10 +491,9 @@ class Keep:
     def change(self, name: str, how: Callable[[object], object]) -> object:
         """What `how` makes of the state. Nobody waits for it: it is called again where another changed the state meanwhile."""
         while True:
-            old, fits = self.store.read("state", name), []
+            old = self.store.read("state", name)
             new = {"state": how(old and old["state"])}
-            self._change("state", name, lambda there: fits.append(1) or new if there == old else None)
-            if fits:
+            if self._change("state", name, lambda there: new if there == old else None):
                 return new["state"]
 
     def state(self, name: str) -> object:
@@ -620,11 +633,10 @@ def ready() -> None:  # pragma: no cover: test_the_service_* hold it
     if at := os.environ.pop("NOTIFY_SOCKET", None):
         import socket
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as told:
-            told.connect(at.replace("@", "\0", 1) if at[0] == "@" else at)
-            told.send(b"READY=1")
+            told.sendto(b"READY=1", at)
 
 
-def command() -> Path:
+def command() -> Path:  # pragma: no cover: what a watch and a `go` start; test_the_watch_* hold it
     return Path(__file__).resolve().parents[1] / "bin/keep"
 
 

@@ -127,7 +127,7 @@ def test_a_fresh_home_gets_agys_instructions_and_status_line(home: Path) -> None
 
 
 def test_a_fresh_home_gets_pis_instructions_and_its_extensions(home: Path) -> None:
-    assert Pi().run() == {}
+    assert Pi().run() == {} and ADAPTERS["pi"].mx_in(home / ".pi/agent") is None
     assert leads_to(home / ".pi/agent/AGENTS.md") == Path("base-harness/AGENTS.md")
     assert leads_to(home / ".pi/agent/APPEND_SYSTEM.md") == Path("base-harness/PERMISSIONS.md")
     assert leads_to(home / ".pi/agent/extensions/mx-job.ts") == Path("mx/adapters/pi/job.ts")

@@ -4,7 +4,6 @@ set aside, and how an item is signed."""
 import json
 import os
 import re
-import sqlite3
 import subprocess
 import threading
 from pathlib import Path
@@ -116,7 +115,7 @@ class Queue:
         for host, user, at in places:
             try:
                 items += [set_aside_item(host, user, work) for work in self.keep.set_aside(at)]
-            except (OSError, sqlite3.Error, self.keep.Damaged) as why:
+            except (OSError, *self.keep.FAILS_BY) as why:
                 failed.append({"source": "keep", "why": f"{user}@{host}: {why}"})
         return items, failed
 
