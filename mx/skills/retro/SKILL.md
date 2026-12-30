@@ -23,9 +23,10 @@ What each kind reads is in `retro --help`; the vocabulary is `GLOSSARY.md`'s, un
 
 `retro <project>`, with `--focus "<focus>"` when the user names one: a pattern ("the tests are overbuilt"), which becomes one of a workflow retro's deep-dives, or a module or pain point, which directs the lens pass. A run takes an hour or more: start it in the background with `job`. In a session that also works the report, start it after the verdicts are committed, so it reads them. A run commits messages of the user's from every directory `--unprompted` does not name, so where RETRO_UNPROMPTED is unset, ask them which hold work before you start one. `runs.log` in the retro's data directory says how each run ended.
 
-## The nightly check
+## The runs nobody starts by hand
 
-Two nightly timers in max's dotfiles run the retros on the laptop: `workflow-retro` runs the workflow retro, and `repo-retros` runs one for each project on its list. `workflow-retro --help`, in mx's `services/`, describes that list.
+max's drain starts each retro that is due, on the laptop, once its whole cost fits into what the drain may spend: the job `retros`, by `drain/retros` in the agents repo, whose `--help` describes the list of projects.
+`drain status` shows which are due and what holds them.
 `retro --help` says when a gated run is due, and `placed.py` how its stages run on a worker host.
 
 ## The parts
