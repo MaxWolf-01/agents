@@ -33,12 +33,12 @@ def unit_file() -> Path:
     return Path.home() / ".config/systemd/user" / UNIT
 
 
-def follow(version: str, plugin: Path) -> None:
+def follow(version: str, plugin: Path, ask: Callable = run) -> None:
     """Moves the service to an mx that Claude Code has put beside the one it runs from, by its own update and not by `install`."""
     if unit_file().is_file() and (on := re.search(r"^ExecStart=(.*)/bin/unfinished watch$", unit_file().read_text(), re.MULTILINE)):
         runs = Path(on[1])
         if runs.parent == plugin.parent and runs != plugin and newest([(runs.name, runs), (version, plugin)]) == (version, plugin):
-            for name, why in put_in_place([(version, plugin)]).items():
+            for name, why in put_in_place([(version, plugin)], ask).items():
                 say(f"{name}: {why}")
 
 

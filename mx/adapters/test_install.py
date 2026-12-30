@@ -486,21 +486,20 @@ def unit(home: Path) -> str:
     return (home / ".config/systemd/user/unfinished-work.service").read_text()
 
 
-def test_the_service_follows_an_mx_that_claude_code_put_beside_its_own(home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+def test_the_service_follows_an_mx_that_claude_code_put_beside_its_own(home: Path, capsys: pytest.CaptureFixture) -> None:
     old, new, elsewhere = with_unfinished(home / "cache/1.0.9"), with_unfinished(home / "cache/1.0.10"), with_unfinished(home / "checkout/1.0.11")
     unfinished_service.follow("1.0.10", new)
     assert not (home / ".config").exists(), "only `install` puts it in place"
     program(home.parent / "bin/systemctl")
     unfinished_service.put_in_place([("1.0.9", old)], ask=lambda *_: None)
 
-    def put(found: list) -> dict[str, str]:
-        moved.extend(found)
-        return {"unfinished-work.service": "exited 1"}
-    moved = []
-    monkeypatch.setattr(unfinished_service, "put_in_place", put)
-    for version, plugin in (("1.0.9", old), ("1.0.11", elsewhere), ("1.0.10", new)):
-        unfinished_service.follow(version, plugin)
-    assert moved == [("1.0.10", new)] and "exited 1" in capsys.readouterr().err
+    def refused(*command: str) -> None:
+        raise Failed("exited 1")
+    for version, plugin in (("1.0.9", old), ("1.0.11", elsewhere)):
+        unfinished_service.follow(version, plugin, ask=refused)
+    assert f"ExecStart={old}/bin/" in unit(home) and "exited 1" not in capsys.readouterr().err
+    unfinished_service.follow("1.0.10", new, ask=refused)
+    assert f"ExecStart={new}/bin/" in unit(home) and "exited 1" in capsys.readouterr().err
 
 
 def test_a_user_whose_services_end_with_the_login_is_told(home: Path, capsys: pytest.CaptureFixture) -> None:
