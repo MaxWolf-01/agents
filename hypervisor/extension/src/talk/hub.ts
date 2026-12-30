@@ -10,12 +10,13 @@ import { type Answer, HYPERVISOR } from "./core.ts";
 const TYPE_MS = 60_000;
 
 /** An answer as its session reads it: his words, that they were spoken, and what they were said to. */
-function spokenAnswer(handle: string | undefined, { words, asked, confirmed, instead, takesBack }: Answer): string {
+function spokenAnswer(handle: string | undefined, { words, asked, confirmed, instead, perhaps, takesBack }: Answer): string {
 	if (takesBack) return `max takes this back, which was typed here from a talk with him by voice: "${words}". He says that it was not meant for you: do nothing on it, and undo what you began because of it.${handle === undefined ? "" : ` ${handle} is still open.`}`;
 	const note = [
 		"max said this aloud, in a talk; the wording is the transcription's, so a name or a term in it may be misheard.",
 		asked && `What he heard just before: "${asked}"`,
 		instead && `It was first taken for an answer to "${instead}", and he did not mean it for that.`,
+		perhaps && `Nobody could tell whom he said it to; it may be about "${perhaps}".`,
 		confirmed && `Before it was sent he was told: "${confirmed.saidBack}" He said: "${confirmed.yes}"`,
 	];
 	return `${handle === undefined ? "" : `${handle}: `}${words}\n\n(${note.filter(Boolean).join(" ")})`;
