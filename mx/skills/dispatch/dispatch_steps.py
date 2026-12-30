@@ -492,6 +492,8 @@ def tried_on(here: Here, host: str, sub: str, name: str, args: Sequence[str], ac
     whole, so that a resume goes on as the round before did, the trial ended or taken away meanwhile or not."""
     kept = here.prompts / "round" / f"tried-{name}"
     if sub == "resume":
+        if (yield Read(kept)) is None:  # its spawn, by an mx without trials, wrote none
+            yield Write(kept, "")
         return (yield from tried_before(here, name))
     effort = args[args.index("--effort") + 1] if "--effort" in args[:-1] else here.caller.env.get("DISPATCH_EFFORT") or "medium"
     worked = yield Tossed(f"{here.repo} {name}", {"model": args[2], "effort": effort}, here.root)
