@@ -83,7 +83,7 @@ held_by = ["mx/skills/retro/test_placed.py"]
 misses = 86
 held_by = ["mx/skills/dispatch/test_dispatch.py", "mx/skills/dispatch/test_dispatch_ps.py"]
 
-# Where it is started as a command, asks the real `hosts`, and leaves a process behind.
+# Where it is started as a command, asks the real `hosts` and `room`, and leaves a process behind.
 ["mx/skills/run-checks/run_checks.py"]
-misses = 9
+misses = 10
 held_by = ["mx/skills/run-checks/test_run_checks.py"]

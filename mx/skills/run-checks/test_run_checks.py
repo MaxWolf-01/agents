@@ -2,6 +2,7 @@
 git, rsync and pytest are the real ones. The oracles: the command's own exit, output and files, and what is left in the
 machine's home and process table."""
 
+import contextlib
 import fcntl
 import json
 import os
@@ -254,10 +255,10 @@ def test_a_landing_whose_check_this_machine_refuses_as_it_starts_is_not_red(repo
 @pytest.mark.full_path
 def test_a_test_nothing_but_this_machine_can_run_starts_here_unasked(repo: Path, laptop: Path) -> None:
     commit(repo, "test_t.py", TESTS.replace('needs("gpu")', 'needs("sh")').replace('os.environ["QUEUED"] == "1"', '"ROOM_MAY" not in os.environ').replace("(): pass", '(): assert "ROOM_MAY" not in os.environ', 1))
-    done = run(repo, "--needs", "mem=1G", "uv", "run", "--quiet", "--offline", "--with", "pytest", "pytest", "-q", "-p", "no:cacheprovider")
+    done = run(repo, "uv", "run", "--quiet", "--offline", "--with", "pytest", "pytest", "-q", "-p", "no:cacheprovider")
     assert done.returncode == 0 and "ran there: test_t.py::test_photo (needs camera)" in done.stderr, done.stderr
     (asked,) = laptop.read_text().splitlines()
-    assert asked.startswith("ROOM_MAY=0 run --needs 1G --as ") and "the tests left" in asked
+    assert asked.startswith("ROOM_MAY=0 run --needs 4G --as ") and "the tests left" in asked
 
 
 @pytest.fixture
@@ -318,6 +319,16 @@ def test_a_run_cut_off_there_starts_on_another_machine(repo: Path, held) -> None
     assert left_on(repo, "plain") == left_on(repo, "gpus") == [] and not scratch.exists()
 
 
+def left_to_end(repo: Path) -> list[int]:
+    """A pidfd, readable once it is gone, of each process a call of this test left to end its runs."""
+    found = []
+    for process in Path("/proc").glob("[0-9]*"):
+        with contextlib.suppress(OSError):  # one that is gone, or another user's
+            if b"__end-what-is-left" in (process / "cmdline").read_bytes() and str(repo.parent).encode() in (process / "environ").read_bytes():
+                found.append(os.pidfd_open(int(process.name)))
+    return found
+
+
 @pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("answers", [True, False])
@@ -337,8 +348,8 @@ def test_a_stopped_call_ends_its_run_there_now_or_once_the_machine_answers(repo:
         assert len(left_on(repo, "plain")) == 1
         executable(ssh, works)
         subprocess.run([str(COMMAND), "__end-what-is-left"], check=True, timeout=60)
-        with open(repo.parent / "state/run-checks/left.lock") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)  # held by the process the call left, until it is done
+        for ending in left_to_end(repo):
+            assert select.select([ending], [], [], 60)[0], "the process the call left is still at it"
     assert left_on(repo, "plain") == []
 
 
