@@ -13,9 +13,9 @@ import pytest
 
 import fakes
 from fakes import InProcess, page
-from hub.disk import RETRY_FIRST
+from hub.disk_watch import RETRY_FIRST
 from hub.pages import PAGES
-from hub.owner import FORK_RECORD
+from hub.session.ownership import FORK_RECORD
 
 ONE = "aaaaaaaa-0000-4000-8000-000000000001"
 OTHER = "bbbbbbbb-0000-4000-8000-000000000002"

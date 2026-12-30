@@ -30,8 +30,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (a hub in this process, its clock, and the world it reads)
 from check import BIN, PATIENCE, bin_module, check, finish  # noqa: E402
 from fakes import page  # noqa: E402
-from hub import disk as hub_disk  # noqa: E402
-from hub.disk import IN_Q_OVERFLOW, Inotify  # noqa: E402
+from hub import disk_watch  # noqa: E402
+from hub.disk_watch import IN_Q_OVERFLOW, Inotify  # noqa: E402
 from hub.translation import Script  # noqa: E402
 from hub.units import rail_index  # noqa: E402
 
@@ -700,7 +700,7 @@ try:
         def __init__(self):
             raise OSError(errno.ENOSYS, "Function not implemented")
 
-    hub_disk.Inotify = NoInotify
+    disk_watch.Inotify = NoInotify
     check("a host with no inotify starts no watch", False, w.hub.disk.watch.start())
     polled = Watched(w, start=False)
     before = polled.reads
@@ -711,7 +711,7 @@ try:
     lines = [line for line in said() if line.startswith("watching the disk")]
     check("...and the log says why, once", ["watching the disk by reading it every 2 s: inotify: [Errno 38] Function not implemented"],
           lines)
-    hub_disk.Inotify = Inotify
+    disk_watch.Inotify = Inotify
 
     w = fakes.World()
     gamma = w.repo("gamma", [("map-columns", None, READER)])
@@ -733,7 +733,7 @@ try:
                 added.append(directory)
             return super().add(directory)
 
-    hub_disk.Inotify = FewWatches
+    disk_watch.Inotify = FewWatches
     before_lines = len(said())
     watched = Watched(w)
     check("a hub that runs out of watches stops asking for them", False, w.hub.disk.watch.on)
@@ -746,7 +746,7 @@ try:
     check("...and reads it so for the rest of its life, having said so once", (False, 1),
           (w.hub.disk.watch.on, sum(line.startswith("watching the disk") for line in said()[before_lines:])))
 
-    hub_disk.Inotify = Inotify
+    disk_watch.Inotify = Inotify
 
     # --- hub-pages-told-not-polled: a diffview page is told when what is kept beside it changes, and of nothing else
 

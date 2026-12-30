@@ -14,15 +14,15 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
-from .loads import load_command
-from .disk import Memo
-from .kept import Kept, LOOSE, write_json
-from .sources import RUNNING, Sources, account_of, git_env
-from .pages import PAGES, Pages, expanded
-from .owner import FORK_RECORD, Owner, RELEASE, USER, copy_mark, id_refusal, utc
-from .peers import Peers
+from ..mx_programs import load_command
+from ..disk_watch import Memo
+from ..hub_state import Kept, LOOSE, write_json
+from .facts import RUNNING, Sources, account_of, git_env
+from ..pages import PAGES, Pages, expanded
+from .ownership import FORK_RECORD, Owner, RELEASE, USER, copy_mark, id_refusal, utc
+from ..other_hubs import Peers
 from .panes import Panes
-from .starts import BUSY, CHOICES, Starts
+from .start import BUSY, CHOICES, Starts
 
 
 FETCH_WAIT = 30  # seconds a fork waits on origin, which a train's network or a captive portal can hold forever
