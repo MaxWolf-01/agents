@@ -70,8 +70,24 @@ import tyro
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path[:0] = [str(HERE), str(HERE.parent)]
-from check import bin_module, free_port, under_nix_browsers, uv_homes  # noqa: E402
+sys.path[:0] = [str(HERE), str(HERE.parent), str(ROOT / "tools")]
+from check import bin_module, free_port, uv_homes  # noqa: E402
+
+
+def under_nix_browsers(*packages: str) -> None:
+    """Re-exec under the pinned nix Playwright browsers and `packages`, unless $PLAYWRIGHT_BROWSERS_PATH is already set."""
+    if "PLAYWRIGHT_BROWSERS_PATH" in os.environ:
+        return
+    if not shutil.which("nix"):
+        sys.exit("trouble-bench: nix is not on PATH")
+    import nix_browsers
+
+    python, env = nix_browsers.playwright()
+    extra = [arg for one in packages for arg in ("--with", one)]
+    python = [*python[:-1], *extra, python[-1]]
+    if subprocess.run([*python, "-c", ""], capture_output=True, env=env).returncode:
+        subprocess.run([*python, "-c", ""], check=True, env={**env, "UV_OFFLINE": "0"})
+    os.execvpe("uv", [*python, *sys.argv], env)
 
 GIVE_UP = 10.0
 """Seconds until an act in the tab is given up on."""
@@ -821,7 +837,7 @@ class Bed:
         for _ in range(3):
             with contextlib.suppress(PlaywrightError):
                 tab.goto(f"{self.origin}/u/{session}", wait_until="commit", timeout=60000)
-                tab.wait_for_function("bench.rail", timeout=60000)
+                tab.wait_for_function("window.bench?.rail", timeout=60000)
                 return tab
         raise TimeoutError(f"no hub tab that shows the sessions: {self.hub.said()[-600:]}")
 
@@ -841,48 +857,10 @@ class Bed:
             self.hub.start()
         for i, tab in enumerate(self.tabs):
             with contextlib.suppress(PlaywrightError):
-                if tab.evaluate("document.querySelector('#session-box .reply') && bench.rail"):
+                if tab.evaluate("document.querySelector('#session-box .reply') && window.bench?.rail"):
                     continue
             tab.close()
             self.tabs[i] = self.opened(churn.sid(i % self.live))
-
-    def verify_part_contained(self, part: str, tag: str) -> None:
-        """Verify every process in `part`, its descendants, and any process tagged with `tag` lives inside `self.at / part`."""
-        expected = str((self.at / part).relative_to("/sys/fs/cgroup"))
-        roots = {int(pid) for pid in (self.at / part / "cgroup.procs").read_text().split()}
-        children: dict[int, list[int]] = {}
-        tagged: set[int] = set()
-        needle = f"TROUBLE_BENCH_BROWSER={tag}".encode()
-        for entry in Path("/proc").iterdir():
-            if not entry.name.isdigit():
-                continue
-            pid = int(entry.name)
-            with contextlib.suppress(OSError, IndexError, ValueError):
-                rest = (entry / "stat").read_text().rsplit(")", 1)[1].split()
-                children.setdefault(int(rest[1]), []).append(pid)
-            with contextlib.suppress(OSError):
-                if needle in (entry / "environ").read_bytes():
-                    tagged.add(pid)
-        tree, stack = set(roots) | tagged, list(roots | tagged)
-        while stack:
-            for child in children.get(stack.pop(), ()):
-                if child not in tree:
-                    tree.add(child)
-                    stack.append(child)
-        pid_cgroups: dict[int, tuple[str, str]] = {}
-        for pid in tree:
-            with contextlib.suppress(OSError, IndexError):
-                cg = Path(f"/proc/{pid}/cgroup").read_text().strip().split("::/", 1)[1]
-                comm = Path(f"/proc/{pid}/comm").read_text().strip()
-                pid_cgroups[pid] = (comm, cg)
-        if bad := escaped_processes(expected, pid_cgroups):
-            for pid in bad:
-                with contextlib.suppress(OSError):
-                    os.kill(pid, signal.SIGKILL)
-            shown = ", ".join(f"{pid} ({comm}) in {cg}" for pid, (comm, cg) in sorted(bad.items()))
-            raise RuntimeError(f"browser process escaped scope {expected}: {shown}")
-        if len(pid_cgroups) <= 1:
-            raise RuntimeError(f"no browser process found inside scope {expected} (found {pid_cgroups})")
 
     def close(self) -> None:
         for step in reversed(self.closing):
@@ -913,12 +891,12 @@ IN_TAB = """if (window === top) {
   B.row = (session) => [...document.querySelectorAll('#units .nav[data-session]')].find((b) => b.dataset.session === session);
   B.click = async (session, ms) => {
     const row = B.row(session); if (!row) return null;
-    row.querySelector('.name').click();
+    row.querySelector('.name')?.click();
     return B.until(() => { const f = [...document.querySelectorAll('iframe[src]')].find((f) => f.src.includes(`/${session}/index.html`));
       return f?.checkVisibility() && f.contentDocument?.readyState === 'complete' && f.contentDocument.querySelector('h1'); }, ms).then(Boolean); };
   B.box = () => document.querySelector('#session-box .reply textarea');
-  B.write = (text) => { const a = B.box(); a.focus(); a.value = text; a.dispatchEvent(new Event('input', { bubbles: true })); };
-  B.paste = (ms) => { const a = B.box(), data = new DataTransfer(), bytes = new Uint8Array(1.8e6).map((_, i) => (i * 2654435761) >>> 13);
+  B.write = (text) => { const a = B.box(); if (!a) return false; a.focus(); a.value = text; a.dispatchEvent(new Event('input', { bubbles: true })); return true; };
+  B.paste = (ms) => { const a = B.box(); if (!a) return null; const data = new DataTransfer(), bytes = new Uint8Array(1.8e6).map((_, i) => (i * 2654435761) >>> 13);
     B.write(''); data.items.add(new File([bytes], 'shot.png', { type: 'image/png' }));
     const ev = new Event('paste', { bubbles: true, cancelable: true });
     Object.defineProperty(ev, 'clipboardData', { value: data });
@@ -1349,9 +1327,10 @@ def successor(bed: Bed) -> Iterator[Going]:
             tab.evaluate("([s, ms]) => bench.click(s, ms)", [bed.pane, 1000 * GIVE_UP])
         bed.begin(session)
         gone = []
-        bed.work.timed("click", lambda ms: (gone or (tab.evaluate("""(href) => { const d = document.querySelector('#session-frames > .current iframe').contentDocument;
-            const a = Object.assign(d.createElement('a'), { href, textContent: 'continued in' }); d.body.append(a); a.click(); }""", fakes.served(page)), gone.append(1)))
-            and tab.evaluate("([s, ms]) => bench.until(() => wc.current === s && !!bench.row(s), ms).then(Boolean)", [session, ms]))
+        bed.work.timed("click", lambda ms: (gone or (tab.evaluate("""(href) => { const d = document.querySelector('#session-frames > .current iframe')?.contentDocument;
+            if (!d?.body) return false;
+            const a = Object.assign(d.createElement('a'), { href, textContent: 'continued in' }); d.body.append(a); a.click(); return true; }""", fakes.served(page)) and gone.append(1)))
+            and tab.evaluate("([s, ms]) => bench.until(() => window.wc?.current === s && !!bench.row(s), ms).then(Boolean)", [session, ms]))
 
     bed.work.click = click
     yield

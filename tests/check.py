@@ -216,26 +216,6 @@ def intercept(tab, url, handler, **how) -> None:
     tab.unroute(probe)
 
 
-def nix(*args: str) -> str:
-    """What nix prints, from what this host already holds; only where that fails, with the network."""
-    held = subprocess.run(["nix", "--offline", *args, "--max-jobs", "0"], capture_output=True, text=True)
-    return (held if held.returncode == 0 else subprocess.run(["nix", *args], stdout=subprocess.PIPE, text=True, check=True)).stdout.strip()
-
-
-def under_nix_browsers(*packages: str) -> None:
-    """Runs the script anew, on its own command line, with the browsers nixpkgs builds for Playwright, the Playwright of the same
-    version and `packages`, unless $PLAYWRIGHT_BROWSERS_PATH names browsers already."""
-    if "PLAYWRIGHT_BROWSERS_PATH" in os.environ:
-        return
-    needs("nix")
-    browsers, version = nix("build", "--no-link", "--print-out-paths", "nixpkgs#playwright-driver.browsers"), \
-        nix("eval", "--raw", "nixpkgs#playwright-driver.version")
-    python = ["uv", "run", "--quiet", "--no-project", *(arg for one in (f"playwright=={version}", *packages) for arg in ("--with", one)), "python"]
-    if subprocess.run([*python, "-c", ""], env={**os.environ, "UV_OFFLINE": "1"}, capture_output=True).returncode:
-        subprocess.run([*python, "-c", ""], env={**os.environ, "UV_OFFLINE": "0"}, check=True)
-    os.execvpe("uv", [*python, *sys.argv], {**os.environ, "PLAYWRIGHT_BROWSERS_PATH": browsers})
-
-
 # --- properties
 
 
