@@ -576,10 +576,9 @@ class State:
             return {}
         return {name: how for name, how in self.ended.items() if how.write > self.line.heard}
 
-    @property
-    def settled(self) -> int:
-        """The number below which it is known of every start made here what became of it, or it was given up."""
-        return min((one.number for one in self.starting.values() if one.number), default=self.number + 1)
+    def settled(self, target: str) -> int:
+        """The number below which it is known of every start made here on <target> what became of it, or it was given up."""
+        return min((one.number for one in self.starting.values() if one.number and one.on == target), default=self.number + 1)
 
     @property
     def order(self) -> list[Item]:
@@ -854,8 +853,8 @@ def made(name: str, asked: float, target: str) -> Outcome:
             change.to(now := replace(state, starting={**state.starting, name: begun}, number=begun.number))
         on_the_disk()
         log(f"{name} starts on {target}, as number {begun.number}")
-        code, said = start(item, target, f"{hosts.here()} {begun.number} {now.settled}", lock)
-        came = "started" if code == 0 else "not" if code == FULL else became(name, begun, now.settled)
+        code, said = start(item, target, f"{hosts.here()} {begun.number} {now.settled(target)}", lock)
+        came = "started" if code == 0 else "not" if code == FULL else became(name, begun, now.settled(target))
         if came == "started":
             return Outcome("left", ended=started(item, target))
         if came == "not" and code not in (FULL, NO_SSH):
@@ -872,7 +871,7 @@ def settle_starts() -> None:
     state = load()
     for item in state.waiting:
         if item.source == hosts.here() and (begun := state.starting.get(item.name)):
-            came = became(item.name, begun, state.settled)
+            came = became(item.name, begun, state.settled(begun.on))
             if came == "started":
                 started(item, begun.on)
             elif came == "not":
