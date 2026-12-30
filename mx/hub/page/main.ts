@@ -2270,15 +2270,15 @@ const indexed = () => {
   return [...indexes.values()].flatMap((i) => i.sessions).filter((s) => !listed.has(s.unit) && !hiddenAccounts.has(s.account))
     .sort((a, b) => b.last - a.last);
 };
-let readingFound: { unit: string; host: string; short: string } | null = null; // a session picked from search whose host answered 503 reading, retried on fresh or disk
+let readingFound: { unit: string; host: string; short: string } | null = null; // a session picked from search or opened by address whose host answered 503 reading, retried on fresh or disk
 // A session no unit holds, brought into the tab, or why it is not.
-async function seek(U, wanted = () => true, retry = false): Promise<string | null> {
+async function seek(U, wanted = () => true): Promise<string | null> {
   const host = hostOf(U), short = keyOf(U).slice(0, 8);
   let got;
   try {
     const r = await ask(host, `${base(host)}/api/u/${encodeURIComponent(keyOf(U))}`);
     if (r.status === 503) {
-      if (retry && wanted()) readingFound = { unit: U, host, short };
+      if (wanted()) readingFound = { unit: U, host, short };
       return `reading session ${short} on ${host}…`;
     }
     if (!r.ok) return `${host} shows no session ${short} (${r.status})`;
@@ -2294,7 +2294,7 @@ async function seek(U, wanted = () => true, retry = false): Promise<string | nul
 }
 async function goFound({ unit: U }) {
   readingFound = null;
-  const why = unit(U) ? null : await seek(U, () => true, true);
+  const why = unit(U) ? null : await seek(U);
   why ? note(why) : frameUnit(U);
 }
 const goTo = (u) => (u.indexed ? goFound(u) : frameUnit(u.unit));

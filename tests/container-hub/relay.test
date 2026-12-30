@@ -164,7 +164,7 @@ try:
           (heard[0]["Content-Encoding"], heard[0]["Cache-Control"]))
     request("POST", "/api/open", {"target": str(shown), "session": SESSION}, to=laptop.socket)  # an agent there
     settles("...while the stream carries the laptop's own events, from the one it opens with, each as it happens", ["code", "added"],
-            lambda: [e["type"] for e in heard[2:] if e["type"] != "disk"])  # what the laptop's own files do meanwhile
+            lambda: [e["type"] for e in heard[2:] if e["type"] not in ("disk", "fresh", "keepalive")])  # what the laptop's own files and relay freshness do meanwhile
     names = [f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}", "http://attacker.example", f"http://attacker.example:{PORT}"]
     asked = [events(path, {"Origin": origin}) for path in ("/events", "/h/laptop/events") for origin in names]
     settles("a page at either name of the port may read the streams, and no other site's", [*names[:2], None, None] * 2,
@@ -188,8 +188,8 @@ try:
 
     drawing = fakes.page(laptop.home / "notes" / "drawing.html", f"<!doctype html><p>{random.Random(1).randbytes(20_000).hex()}</p>")
     looks = {"a page": fakes.served(drawing), "the index": "/api/hub", "a unit": f"/api/u/{SECOND}"}
-    settles("the index and unit SECOND are cached and fresh on pc before ETag check", (200, False),
-            lambda: (request("GET", f"/h/laptop/api/u/{SECOND}")[0], "stale" in request("GET", "/h/laptop/api/hub")[2]))
+    settles("the index and unit SECOND are cached and fresh on pc before ETag check", (200, False, False),
+            lambda: (lambda u: (u[0], "stale" in u[2], "stale" in request("GET", "/h/laptop/api/hub")[2]))(request("GET", f"/h/laptop/api/u/{SECOND}")))
     time.sleep(0.1)  # let any background re-ask from the settle poll finish before counting requests
     first = {kind: request("GET", "/h/laptop" + url)[2] for kind, url in looks.items()}
     settles("first read's background asks settle before the second", True,
