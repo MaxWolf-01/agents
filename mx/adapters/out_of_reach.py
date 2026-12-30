@@ -1,9 +1,9 @@
-"""What a pickup says of the machine its session was last on, where that one does not answer: which it is, and which jobs
-of the session its copy holds as running, or with an end the session had not read.
+"""What a pickup says of the machine its session was last on, where that one does not answer.
 
-A copy that is too old says at once that its machine does not answer. Behind a newer one the machine can be off all the
-same, which shows only as the link to it is dialled: the message then waits in the claim on the session
-(`operation_record.unless_answered`) and is told if nothing answers there.
+It names the machine, and the jobs of the session that its copy holds as running, or with an end the session had not read.
+A copy that is too old says at once that its machine does not answer.
+Behind a newer one the machine can be off all the same, which shows only as the link to it is dialled.
+The message then waits in the claim on the session (`operation_record.unless_answered`), and is told if nothing answers there.
 """
 
 from pathlib import Path

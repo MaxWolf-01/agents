@@ -107,5 +107,5 @@ What else is kept under `~/.local/state/mx/links/` is then read by nothing and d
   A machine out of reach is dialled every minute for ten minutes and every five after that.
 - A session that was shown an end and moved before that could be passed on may be told it once more.
 - A job that never ends, as one of `--until-stopped`, holds its line until it is stopped or its session's machine goes.
-- Each pull of `session-copies` also brings a few small files for each job whose end is still to be told, the mail no session has read, and an empty note for each such job.
+- Each pull of `session-copies` also brings a few small files for each job whose end is still to be told, and the unread mail.
 - Every reader of a session's mail asks first which machine has the session.
