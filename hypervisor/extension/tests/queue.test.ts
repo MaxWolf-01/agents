@@ -6,7 +6,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type TestContext, test } from "node:test";
-import { type After, judge, stamp, waiting, watchQueue } from "../src/queue.ts";
+import fc from "fast-check";
+import { index as pageIndex, NET } from "../../../mx/hub/page/fixtures.ts";
+import { items as pageItems, waiting as onThePage } from "../../../mx/hub/page/queue.ts";
+import { merged } from "../../../mx/hub/page/reading.ts";
+import { type After, byPlace, type Item, judge, leftOut, SITTING, stamp, waiting, watchQueue } from "../src/queue.ts";
+import { toTell } from "../src/talk/waiting.ts";
 import { until } from "./helpers.ts";
 import { standInHub } from "./stand-in-hub.ts";
 
@@ -30,7 +35,7 @@ const LIFE = [
 
 const judgment = (id: string, grades = {}) => ({ id, urgent: 3, important: 2, why: "One yes frees 30 minutes of work.", step: "Read the two options.", ...grades });
 /** The ids a listing gives, in its order. */
-const ids = (listing: string) => listing.split("\n").filter((line) => line.startsWith(SESSION) || line.startsWith("life/"));
+const ids = (listing: string) => listing.split("\n").filter((line) => [SESSION, "life/", "ticket/", "finding/"].some((start) => line.startsWith(start)));
 
 const NOW = Date.parse("2026-12-24T12:00:00Z");
 const HOUR = 3_600_000;
@@ -378,4 +383,147 @@ test("a judgment waits for another process that writes one and keeps it, and for
 	judge(hub.store, queue, [given], NOW, () => void waited++);
 	assert.ok(waited > 100);
 	assert.equal(existsSync(writing!), false);
+});
+
+const TICKET = "ticket/app:retry-notice";
+const FINDING = "finding/app:F9";
+const tracked = (id: string, more: object = {}) => ({ id, kind: id.split("/")[0], of: "app", title: id, detail: "What it is about.", says: "proposed", options: [], asks: [], unblocks: "", links: [], ...more });
+const withTracked = (items: object[], more: object = {}) => index(ASKS, [], { tracked: { items, failed: [] }, ...more });
+
+test("a ticket and a finding wait beside the sessions' items, each once over the hosts, and no ticket whose every question a session asks", async (t) => {
+	const theirs = { ...index([]), tracked: { items: [tracked(TICKET), tracked(FINDING)], failed: [] }, queue: { [FINDING]: { act: "later", until: NOW / 1000 + 3600 } } };
+	const own = [tracked("ticket/app:asked", { asks: ["Q1"] }), tracked("ticket/app:half", { asks: ["Q1", "Q7"] }), tracked(TICKET), tracked(FINDING)];
+	const hub = await standInHub(t, { "/api/hub": withTracked(own, { peers: ["pc"] }), "/h/pc/api/hub": theirs }, () => NOW);
+	await hub.start();
+	const listing = await hub.waiting();
+	assert.deepEqual(ids(listing).map((line) => line.split(",")[0]), [NOTICE, KEY, "ticket/app:half", TICKET, FINDING]);
+	assert.match(listing, new RegExp(`${FINDING}, off his list, put off`), "as the host has it that keeps his mark");
+});
+
+test("a ticket stands in the queue once it is judged worth more than the middle of what else waits, and what is left out is listed on asking", async (t) => {
+	const hub = await standInHub(t, { "/api/hub": withTracked([tracked(TICKET), tracked(FINDING)]) }, () => NOW);
+	await hub.start();
+	await hub.waiting();
+	await hub.judge(judgment(NOTICE, { urgent: 3, important: 3 }), judgment(KEY, { urgent: 0, important: 2 }), judgment(TICKET, { urgent: 1, important: 3 }), judgment(FINDING, { urgent: 0, important: 1, why: "Nothing waits on it." }));
+	assert.deepEqual(Object.entries(hub.file()).map(([id, { left }]) => [id, left]), [[NOTICE, undefined], [KEY, undefined], [TICKET, undefined], [FINDING, true]]);
+	const listing = await hub.waiting();
+	assert.deepEqual(ids(listing), [NOTICE, TICKET, KEY]);
+	assert.match(listing, /leaves out 1; hv waiting --left-out/);
+	assert.match(await hub.waiting({ id: "--left-out" }), new RegExp(`^${FINDING}, urgent 0, important 1: .*Nothing waits on it\\.$`));
+
+	const told = async () => toTell(await waiting(hub.config, hub.store), (href) => href, NOW).map(({ id }) => id);
+	assert.deepEqual(await told(), [NOTICE, TICKET, KEY], "a talk takes the queue as it stands");
+	hub.answers["/api/hub"] = withTracked([tracked(TICKET), tracked(FINDING)], { queue: { [FINDING]: { place: [1, 1] } } });
+	assert.deepEqual((await told())[1], FINDING, "what he placed himself stands where he placed it");
+});
+
+test("of things graded alike the hub's page and the hypervisor put the same one first, dated by when it was asked or is due, and what nothing dates last", async (t) => {
+	const now = NOW / 1000;
+	const life = (id: string, due?: number) => ({ id, source: "followup", title: id, detail: "", sig: id, ...(due && { due }) });
+	const own = index(
+		[question("Q1", "Asked yesterday", { written: now - 86_400 }), question("Q2", "Asked last week", { written: now - 7 * 86_400 })],
+		[life("undated"), life("due-tomorrow", now + 86_400), life("overdue-3-days", now - 3 * 86_400)],
+		{ tracked: { items: [tracked(TICKET), tracked(FINDING)], failed: [] } },
+	);
+	own.units = own.units.map((unit) => ({ ...unit, state: "idle" }));
+	const hub = await standInHub(t, { "/api/hub": own }, () => NOW);
+	await hub.start();
+	await hub.waiting();
+	const order = [`${SESSION}/Q2`, "life/overdue-3-days", NOTICE, "life/due-tomorrow", "life/undated", TICKET, FINDING];
+	await hub.judge(...order.map((id) => judgment(id, { urgent: 3, important: 3 })));
+	assert.deepEqual((await waiting(hub.config, hub.store)).items.toSorted(byPlace).map(({ id }) => id), order);
+
+	const read = merged(NET, { ...pageIndex([]), ...own, judged: { items: hub.file() } } as unknown as Parameters<typeof merged>[1], []);
+	assert.deepEqual(onThePage(pageItems(read.units, read, new Map(), now), "").map(({ local }) => local), order);
+});
+
+test("the queue's middle moves with what waits, without a judgment", async (t) => {
+	const items = [tracked(TICKET), tracked(FINDING)];
+	const hub = await ranked(t, { "/api/hub": withTracked(items) });
+	await hub.start();
+	await hub.pinged();
+	await hub.waiting();
+	await hub.judge(judgment(NOTICE, { urgent: 3, important: 3 }), judgment(KEY, { urgent: 3, important: 3 }), judgment(TICKET, { urgent: 0, important: 2 }), judgment(FINDING, { urgent: 1, important: 1 }));
+	assert.equal(hub.file()[TICKET]!.left, true);
+	hub.answers["/api/hub"] = { ...withTracked(items), units: [] };
+	hub.tell("disk");
+	assert.ok(await until(() => hub.file()[TICKET]!.left === undefined));
+	assert.equal(hub.file()[FINDING]!.left, true, "with nothing else to measure by, what is worth starting on no ground stays out");
+});
+
+test("his word on a ticket, which no session hears, brings a ranking that carries it out, once", async (t) => {
+	const hub = await ranked(t, { "/api/hub": index([], [], { tracked: { items: [tracked(TICKET), tracked(FINDING)], failed: [] }, queue: { [TICKET]: { act: "done", word: "yes, do it" }, [FINDING]: { act: "let-go" } } }) });
+	await hub.start();
+	assert.ok(await hub.pinged());
+	assert.deepEqual(hub.took(), ["0 of 0 to judge, and max's word on 1 to carry out, by your skill ranking."]);
+	assert.match(await hub.waiting(), /retry-notice, off his list, done: yes, do it/);
+	hub.ranker.settled(false);
+	hub.time.pass(HOUR);
+	await hub.looked();
+	assert.deepEqual(hub.took(), []);
+});
+
+test("more to judge than one listing holds comes a part at a time, the sessions' first", async (t) => {
+	const many = Array.from({ length: 40 }, (_, n) => tracked(`ticket/app:t${n}`, { detail: "x".repeat(600) }));
+	const hub = await standInHub(t, { "/api/hub": withTracked(many) }, () => NOW);
+	await hub.start();
+	const listing = await hub.waiting();
+	assert.deepEqual([ids(listing).length, ...ids(listing).slice(0, 2)], [30, NOTICE, KEY]);
+	assert.match(listing, /12 more are to judge/);
+	assert.ok(Buffer.byteLength(listing) < 40_000);
+});
+
+test("over any queue: at most a sitting stands and what is graded most important on top, what he placed always, and nothing left out is worth more than its like that stands", () => {
+	const grade = fc.integer({ min: 0, max: 3 });
+	const drawn = fc.record({
+		kind: fc.constantFrom("question", "life", "ticket", "finding"),
+		judged: fc.option(fc.record({ urgent: grade, important: grade }), { nil: undefined, freq: 5 }),
+		placed: fc.option(fc.tuple(fc.integer({ min: 0, max: 1 }), fc.integer({ min: 0, max: 1 })), { nil: undefined, freq: 1 }),
+		skipped: fc.option(fc.integer({ min: 1, max: 9 }), { nil: undefined, freq: 1 }),
+	});
+	const own = ({ kind }: Item) => kind === "question" || kind === "life";
+	const both = ({ judged }: Item) => [+(judged!.important >= 2) * 2 + +(judged!.urgent >= 2), judged!.urgent + judged!.important] as const;
+	const above = (a: Item, b: Item) => both(a)[0] > both(b)[0] || (both(a)[0] === both(b)[0] && both(a)[1] > both(b)[1]);
+	fc.assert(fc.property(fc.array(drawn, { maxLength: 40 }), (list) => {
+		const items = list.map((one, n) => ({ id: `${one.kind}/${n}`, ...one }) as unknown as Item);
+		const left = leftOut(items);
+		const placed = items.filter((item) => item.placed);
+		const ranked = items.filter((item) => item.judged && !item.placed);
+		const [out, stand] = [ranked.filter(({ id }) => left.has(id)), ranked.filter(({ id }) => !left.has(id))];
+		assert.equal(out.length, left.size, "what nothing judged, or he placed, is not left out");
+		assert.ok(!out.some(({ judged }) => judged!.important === 3), "what is graded most important always stands");
+		const lesser = stand.filter(({ judged }) => judged!.important < 3);
+		for (const item of lesser) assert.ok(stand.filter((other) => above(other, item)).length < SITTING - placed.length, `${item.id} is among the first of a sitting, what he placed among it`);
+		assert.ok(lesser.length <= Math.max(0, SITTING - placed.length));
+		for (const kept of lesser) assert.ok(!out.some((item) => own(item) === own(kept) && above(item, kept)), kept.id);
+		if (stand.length + placed.length < SITTING) assert.ok(!out.some(own), "a session's item goes only for want of room");
+		const unskipped = leftOut(items.map((item) => (own(item) ? item : { ...item, skipped: undefined })));
+		assert.deepEqual(left, unskipped, "a skip of a ticket orders, and leaves nothing out");
+		if (placed.length) return;
+		const mine = ranked.filter((item) => own(item) && item.skipped === undefined);
+		for (const item of lesser.filter((item) => !own(item) && mine.length)) assert.ok(mine.filter((other) => above(item, other)).length >= mine.length / 2, `${item.id} is worth more than half of what else waits`);
+	}), { numRuns: 1000 });
+});
+
+test("what he skips in a full queue goes to its foot, not out of it", async (t) => {
+	const asks = Array.from({ length: SITTING + 1 }, (_, n) => ({ ...ASKS[0], handle: `Q${n + 1}` }));
+	const at = (n: number) => `${SESSION}/Q${n}`;
+	const hub = await standInHub(t, { "/api/hub": index(asks, [], { queue: { [at(1)]: { act: "skip", until: NOW / 1000 + HOUR } } }) }, () => NOW);
+	await hub.start();
+	await hub.waiting();
+	await hub.judge(...asks.map((_, n) => judgment(at(n + 1), { urgent: 3, important: 2 })));
+	assert.deepEqual(ids(await hub.waiting()).map((line) => line.split(",")[0]).at(-1), at(1));
+	assert.equal(hub.file()[at(SITTING + 1)]!.left, true);
+});
+
+test("an exam still weeks away stands on top of a full queue, and a thing worth less makes no room for itself", async (t) => {
+	const asks = Array.from({ length: SITTING + 1 }, (_, n) => ({ ...ASKS[0], handle: `Q${n + 1}`, written: 1_798_100_000 + n }));
+	const at = (n: number) => `${SESSION}/Q${n}`;
+	const hub = await standInHub(t, { "/api/hub": index(asks, LIFE) }, () => NOW);
+	await hub.start();
+	await hub.waiting();
+	await hub.judge(...asks.map((_, n) => judgment(at(n + 1), { urgent: 3, important: 2 })), judgment(THESIS, { urgent: 1, important: 3 }));
+	const standing = ids(await hub.waiting()).map((line) => line.split(",")[0]);
+	assert.deepEqual(standing, [...asks.slice(0, SITTING).map((_, n) => at(n + 1)), THESIS]);
+	assert.deepEqual(Object.entries(hub.file()).filter(([, { left }]) => left).map(([id]) => id), [at(SITTING + 1)]);
 });

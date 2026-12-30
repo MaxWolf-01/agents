@@ -2025,6 +2025,33 @@ def the_queue(w: World) -> None:
 
 
 @scenario
+def what_the_queue_leaves_out(w: World) -> None:
+    """In a browser for what one alone shows of the fold under the queue: that it stays open over a redraw, the other fold as it was, and that
+    its button and a word on a ticket reach the hub. What it holds is held by mx/hub/page/queue.test.ts."""
+    v = w.view
+    w.page("board.html", "<h1>board</h1>")
+    for slug in ("retry-uploads", "blue-buttons"):
+        (w.agent / "tickets" / f"{slug}.md").write_text(f"---\nstatus: proposed\npriority: 2\nsize: S\n---\n\n# {slug}\n\n## Brief\n\nAn idea.\n")
+    (w.scratch / "judgments.json").write_text(json.dumps({"ticket/alpha:retry-uploads": {"urgent": 2, "important": 3, "why": "", "step": ""},
+                                                          "ticket/alpha:blue-buttons": {"urgent": 0, "important": 1, "why": "Nothing waits on it.", "step": "", "left": True}}))
+    v.wait_for_function("wc.state.tracked?.items.length === 2 && Object.keys(wc.state.judged).length === 2")
+    kept = lambda slug: {k: m[k] for m in [w.api("/api/hub")["queue"].get(f"ticket/alpha:{slug}", {})] for k in ("act", "word", "place") if k in m}
+    v.keyboard.press("Control+Alt+Space")
+    v.locator("#queue-overlay .q-field").fill("yes, build it")
+    v.keyboard.press("Control+Enter")
+    settles("ctrl+enter in a ticket's field leaves the word on it", {"act": "done", "word": "yes, build it"}, lambda: kept("retry-uploads"))
+    v.locator("#queue-overlay details[data-fold=left] summary").click()
+    v.keyboard.press("Escape")
+    v.keyboard.press("Control+Alt+Space")
+    v.keyboard.press("p")
+    v.keyboard.press("p")
+    settles("what is left out stays unfolded over a redraw, what is off the list folded", {"left": True, "away": False},
+            lambda: v.evaluate("Object.fromEntries([...document.querySelectorAll('#queue-overlay details')].map((d) => [d.dataset.fold, d.open]))"))
+    v.locator("#queue-overlay .q-gone button", has_text="put on the list").click()
+    settles("its button puts it on the list", ({"place": [0, 1]}, ["blue-buttons"]), lambda: (kept("blue-buttons"), v.locator("#queue-overlay .q-card h3").all_text_contents()))
+
+
+@scenario
 def what_waits_is_ranked(w: World) -> None:
     """In a browser for what one alone shows of the ranking: that a press reaches the hub's command, from the rail and from the
     list, and that the ring fills with nothing read. What the button says of how it stands is held by mx/hub/page/ranking.test.ts."""

@@ -22,6 +22,8 @@ class Tracker:
     root: Path
     """`agent/tickets` in the repo's main checkout, whichever worktree asked."""
     tickets: dict[str, dict]
+    waits: list[dict]
+    """The tickets that wait on the user, a proposed one or one with an open question, whole, each with the slugs of the unfinished ones it holds up ("holds")."""
 
     @property
     def agent(self) -> Path:
@@ -133,7 +135,10 @@ class Sources:
         tickets = {t["slug"]: {"status": t["status"], "parent": t.get("parent"), "title": t.get("title") or t["slug"],
                                "diff": t.get("diff") or []} for t in data["tickets"]}
         self.roots[agent] = root
-        return Tracker(root, tickets)
+        unfinished = [t for t in data["tickets"] if t["status"] != "done"]
+        waits = [{**t, "questions": asked, "holds": [o["slug"] for o in unfinished if t["slug"] in o["blocked-by"]]} for t in unfinished
+                 if (asked := [q for q in t["questions"] if q["ruled"] is None]) or t["status"] == "proposed"]
+        return Tracker(root, tickets, waits)
 
     def tracker_of(self, agent: Path, memo: Memo) -> Tracker | None:
         """tracker_at, once per `memo`."""

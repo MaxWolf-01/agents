@@ -94,7 +94,7 @@ const silentHosts = () => unanswered().filter((h) => peerReads.has(h.host) || la
 
 let ws = null;
 let codeDue = false; // a tab that runs other code than the hub serves now; read by mayReloadTab, which a change the hub answers while the tab first reads it calls
-let read: Whole = { units: [], usage: [], hosts: [], queue: {}, life: { items: [], failed: [] }, judged: {}, judgedFailed: [], ranking: null, killsMissed: [] }; // the hub's last index (/api/hub), every account's units in it
+let read: Whole = { units: [], usage: [], hosts: [], queue: {}, life: { items: [], failed: [] }, tracked: { items: [], failed: [] }, judged: {}, judgedFailed: [], ranking: null, killsMissed: [] }; // the hub's last index (/api/hub), every account's units in it
 let ownRead = null; // this hub's own part of it, as /api/hub answered it, the numbers told since laid over it
 const details = new Map(); // /api/u/<key> of each unit the tab lays out: its pages and members, which the index leaves out
 let state: Pick<Shown, "units" | "members"> = { units: [], members: [] }; // those answers as the tab shows them: the shown accounts', with the user's changes
@@ -1703,7 +1703,7 @@ const Q: { from?: any; view: Queueview.Queue["view"]; [state: string]: any } = {
   fields: new Map(), // item id → its field, drawn again as the same element, since a file being saved goes into it
   asked: null, // a ranking asked for (Ranking.Asked), until it begins
   marking: new Map() as ReadonlyMap<string, Queue.Marking>, // item id → the mark made here
-  unfolded: false, // whether what is off the list is unfolded
+  unfolded: new Set<Queueview.Fold>(),
   later: null, // the item being put off (Queue.Later), with `input`, its field for any other time, and `read`, settled once its times are read
 };
 let queued = []; // the items as the last render built them, which the home's entry and the queue's draw read
@@ -1756,7 +1756,7 @@ async function sendTo(i, words) {
 function fieldOf(i) {
   if (Q.fields.has(i.id)) return Q.fields.get(i.id);
   const field = Object.assign(document.createElement("textarea"), { className: "q-field", rows: 2, spellcheck: true,
-    placeholder: i.kind === "question" ? (i.options?.length ? "a letter picks an option, or your own words" : "your answer") : "how it went" });
+    placeholder: i.kind === "question" ? (i.options?.length ? "a letter picks an option, or your own words" : "your answer") : i.tracked ? "your word on it" : "how it went" });
   field.addEventListener("input", () => Q.drafts.set(i.id, field.value));
   field.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); const does = !e.repeat && itemOf(i.id) && Queue.entered(itemOf(i.id)); if (does) onQueue(does, e); }
@@ -1768,7 +1768,7 @@ function fieldOf(i) {
     said.hidden = false;
     said.classList.toggle("bad", refused);
   });
-  if (i.kind !== "life") takesFiles(field, attach);
+  if (i.u) takesFiles(field, attach);
   const picker = Object.assign(document.createElement("input"), { type: "file", multiple: true, hidden: true, onchange: () => {
     if (picker.files.length) attach([...picker.files]);
     picker.value = ""; // the same file picked again is a change too
@@ -1827,7 +1827,7 @@ const QUEUE_ACTS: Record<Exclude<NameOf<Queue.QueueDo>, "close" | "project" | "v
   send: (i, _, root) => sendOn(i, fieldOf(i).field.value, root),
   upload: (i) => fieldOf(i).picker.click(),
   enter: (i) => {
-    if (i.kind === "life") return note(`${plain(i.title)}: a life item has no session`);
+    if (!i.u) return note(`${plain(i.title)}: no session asks it`);
     closeQueue({ stepped: true }); // so a phone's back gesture comes back to the list
     frameUnit(i.u.unit);
   },
@@ -2001,7 +2001,10 @@ function drawQueue(force = false) {
   const atHomeQueue = atHome() && homeProject === Queueview.QUEUE && queueRoot.isConnected, shown = `${Queueview.shownOf(queueNow())}${Q.open}${atHomeQueue}`;
   if (!force && shown === queueDrawn) return;
   queueDrawn = shown;
-  Q.unfolded = (overlay.querySelector(".q-away") ?? document.querySelector<HTMLDetailsElement>(".q-away"))?.open ?? Q.unfolded;
+  for (const name of Queueview.FOLDS) {
+    const fold = [overlay, document].flatMap((within) => [...within.querySelectorAll<HTMLDetailsElement>(`details[data-fold=${name}]`)])[0];
+    if (fold) Q.unfolded[fold.open ? "add" : "delete"](name);
+  }
   // the keyboard stays with the list it was in, whatever of it was redrawn
   const inside = Q.open && overlay.contains(focus) ? () => overlay.querySelector(".qc") : queueRoot.contains(focus) ? () => queueRoot : null;
   if (atHomeQueue) drawQueueIn(queueRoot);
