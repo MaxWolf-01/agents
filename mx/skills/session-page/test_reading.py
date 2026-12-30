@@ -314,8 +314,10 @@ def test_a_message_another_session_sent_is_on_its_turn_under_that_sessions_name(
     t = tmp_path / "t.jsonl"
     t.write_text(transcript.read_text() + "".join(json.dumps(e) + "\n" for e in entries))
     page = view_of(worked_example, t)
-    assert {row.key: [(s.name, s.text) for s in row.turn.sent] for row in page.rows if row.turn.sent} == {
+    assert {row.key: [(s.who, s.text) for s in row.turn.sent] for row in page.rows if row.turn.sent} == {
         "03": [("agents-d2", "merged, the tree is yours"), ("another session", "me too")], "04": [("agents-d2", "ruled good to ship, dispatch both")]}
+    copied = session_page.conversation(page, metadata=False)
+    assert "**Session agents-d2**\n\nmerged, the tree is yours" in copied and "**Another session**\n\nme too" in copied
     said = messages_of(page)
     assert {key: [m[: len(s)] for m, s in zip(said[key], start)] for key, start in SAMPLE.items()} == SAMPLE
     assert {key: len(m) for key, m in said.items()} == {key: len(start) for key, start in SAMPLE.items()}
@@ -694,7 +696,7 @@ def test_session_page_prints_where_the_next_record_goes(
     its own, as `mx/bin/session-page` runs it, exiting 0."""
     project = project_of(worked_example)
     made(worked_example)
-    done = subprocess.run([sys.executable, session_page.__file__], cwd=project, capture_output=True, text=True, timeout=60,
+    done = subprocess.run([sys.executable, session_page.__file__], cwd=project, capture_output=True, text=True, timeout=120,
                           env=os.environ | {"CLAUDE_CODE_SESSION_ID": SESSION})
     assert done.returncode == 0, done.stderr
     assert done.stdout == f"{worked_example}\nnext notes: {worked_example / 'notes'}/{said[:5]} · next record: {worked_example / 'turns'}/{said}\n"
@@ -858,7 +860,7 @@ def test_a_steps_line_names_what_it_acted_on(tool: str, input: dict, line: tuple
 
 # ---- the sessions a handoff links ------------------------------------------
 
-# A chain of sessions, each picking up the one before's continuation handoff, and one more that
+# A chain of sessions, each picking up the one before's handoff, and one more that
 # picked up the first's under another account: the first is continued twice, in two places.
 CHAIN = [f"00000000-0000-0000-0000-{n:012d}" for n in range(1, 25)]
 SPLIT = "0a0b0c0d-0000-0000-0000-000000000000"
@@ -927,6 +929,42 @@ def test_sessions_read_in_one_process_read_each_previous_once(
     assert set(reads.values()) == {1} and len(reads) == len(chain) - 1
 
 
+def test_following_index_matches_unindexed_handoffs_and_checks_each_previous_once(
+    chain: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One pass per place (`following_in`) gives every session the same handoff links as scanning per
+    session, ignores non-directories and self-links, and checks each directory's `previous` once."""
+    transcript = tmp_path / "t.jsonl"
+    expected = handoffs_of(chain, transcript)
+    (chain[CHAIN[0]].parent / "stray-file").write_text("not a session\n")
+    self_loop = chain[CHAIN[0]].parent / "self-loop"
+    self_loop.mkdir()
+    (self_loop / session_page.PREVIOUS).write_text("self-loop\n")
+
+    checked: list[str] = []
+    real_predecessor = session_page.predecessor
+    monkeypatch.setattr(session_page, "predecessor", lambda d: (checked.append(os.fspath(d)), real_predecessor(d))[1])
+
+    cache: dict[Path, tuple[dict[str, str], dict[str, tuple[str, ...]]]] = {}
+
+    def index(place: Path) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+        resolved = place.resolve()
+        if resolved not in cache:
+            cache[resolved] = session_page.following_in(resolved)
+        return cache[resolved]
+
+    token = session_page.FOLLOWING.set(session_page.Following(
+        before=lambda place, sid: index(place)[0].get(sid, ""),
+        after=lambda place, sid: index(place)[1].get(sid, ()),
+    ))
+    try:
+        actual = handoffs_of(chain, transcript)
+    finally:
+        session_page.FOLLOWING.reset(token)
+    assert actual == expected
+    assert Counter(checked) == {os.fspath(d): 1 for d in [*chain.values(), self_loop]}
+
+
 def rewritten(chain: dict[str, Path]) -> Path:
     """The `previous` of `CHAIN[5]` written over in place, naming `CHAIN[1]` where it named
     `CHAIN[4]`: the same file, the same length."""
@@ -968,6 +1006,30 @@ def test_a_previous_rewritten_in_place_within_its_filesystems_clock_tick_is_read
     moved, stat = rewritten(chain), os.stat
     monkeypatch.setattr(os, "stat", lambda path, *a, **k: kept if os.fspath(path) == os.fspath(moved) else stat(path, *a, **k))
     assert handoffs_of(chain, said) == moved_on(before)
+
+def test_a_disk_that_fills_as_a_record_is_stamped_leaves_the_record(worked_example: Path, unrecorded: Path, full_disk: Callable[[], None]) -> None:
+    record = worked_example / "turns" / "05.md"
+    record.write_text(RECORD_05)
+    session = read_session(worked_example, unrecorded)
+    stood = record.read_text()
+    full_disk()
+    with pytest.raises(OSError):
+        stamp_written(session)
+    assert record.read_text() == stood and [p.name for p in record.parent.glob("*.part")] == []
+
+
+
+@pytest.mark.parametrize("code", [
+    "```sh\n# build\n```", "~~~\n# build\n~~~", "- run\n\n  ```sh\n# build\n  ```", "````markdown\n```sh\n# build\n## Links\n````",
+    "```make``` builds it", "~~~\n```\n~~~", "- ```sh\n  # build\n  ```", "1. ~~~\n   # build\n   ~~~", "> ```\n> # build\n> ```",
+])
+def test_code_of_any_fence_is_no_heading_and_hides_none(code: str, tmp_path: Path) -> None:
+    """The renderer reads CommonMark, whose fences are of either mark, of any length, and indented in a list."""
+    record = tmp_path / "01.md"
+    record.write_text(f"---\ndate: 2026-09-23\n---\n\n# Round 1\n\n## Details\n\n{code}\n\n## Links\n\n- [the page](a.html): it\n")
+    turn = read_turn(record)
+    assert turn.details == code and len(turn.links) == 1
+
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

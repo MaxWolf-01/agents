@@ -24,6 +24,7 @@ Examples:
     tracker frontier
     tracker new map-columns --parent csv-import --priority 2 --size M
     tracker new map-columns --priority 2 --size M --title "Map the CSV's columns" --brief - < brief.md
+    tracker new map-columns --status open --unchecked --priority 3 --size M --brief - < brief.md
     tracker set map-columns status=claimed --message "claim map-columns"
     tracker rule map-columns D3 "keep it in the fast suite"
     tracker import map-columns           # its worker's report off its branch, where the ticket lacks it
@@ -42,46 +43,31 @@ from __future__ import annotations
 import contextlib
 import datetime
 import difflib
-import functools
+import fcntl
 import json
+import os
 import re
+import shlex
 import subprocess
 import sys
-import threading
-import tomllib
-from dataclasses import asdict, dataclass, field, replace
+import time
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Annotated, Callable, Collection, Iterable, Iterator, Literal, Sequence, get_args
+from typing import Annotated, Callable, Collection, Iterable, Iterator, Literal, Sequence, TextIO
 
-import tyro
-import yaml
-from tyro.extras import SubcommandApp
-
-from agent_repo import TICKETS, main_checkout, tickets_at  # beside this script
+from agent_repo import TICKETS, main_checkout  # beside this script
+import tracker_data  # `data` over the whole tracker, beside this script
 import in_step  # two main checkouts of a repo kept in step through git, beside this script
-from history import Git, Merge, Repo, commit_of, merge_base, merges, reached, run_git  # beside this script
+from history import Merge, Repo, commit_of, merge_base, merges, reached  # beside this script
+from ticket_files import (  # beside this script
+    Size, Priority, Field, STATUSES, FIELDS, LIST_FIELDS, SLUG, RANGE, OWN_REPOS, as_data, Tracker, Refused, tracker_root,
+    project_root, tracker_of, text_at, refusals_of, listed_ranges, ranges, Refusal, Ticket, Report, read, read_report,
+    section_named, detail_tags, Listed, integration_refs, refuse, answered, git, tried, held_still, toplevel,
+)
 
-# libyaml's loader where PyYAML was built with it: the same safe subset, several times faster
-SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-Status = Literal["proposed", "open", "claimed", "review", "done"]
-Size = Literal["XS", "S", "M", "L", "XL"]
-Priority = Literal[1, 2, 3, 4, 5]
-Field = Literal["status", "parent", "blocked-by", "needs-user", "close-out", "unseen", "priority", "size", "repos", "diff", "gh", "reports"]
-STATUSES, SIZES, PRIORITIES = get_args(Status), get_args(Size), get_args(Priority)
-FIELDS = get_args(Field)
-LIST_FIELDS = ("blocked-by", "repos", "diff", "gh", "reports")
 
 MQ = Path(__file__).resolve().parents[1] / "mq/mq.py"
-SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-GH_REF = re.compile(r"[\w.-]+/[\w.-]+#\d+")
-REPO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
-# `<repo>@<first>..<last>`, the repo `code`, `agent` or a listed one's name; a bare range is the code repo's
-RANGE = re.compile(rf"(?:({REPO_NAME.pattern})@)?[0-9a-f]{{7,40}}\.\.([0-9a-f]{{7,40}})")
-SHA = re.compile(r"[0-9a-f]{7,40}")
-OWN_REPOS = (None, "code", "agent")  # what a range names a repo every project has by
-
-REPO_LIST = "repos.toml"  # beside the tickets, in the agent repo
+UNCHECKED = "Unchecked: a program filed this, and nobody has looked yet whether its work is finished or has a home."
 LOGS = "logs"  # under the user's home: where an untracked file goes when it leaves the tree
 # What `hook` installs: each hook's name, the file beside this one it is, and what it runs.
 HOOKS = {"pre-commit": ("pre-commit", "tracker check"), "post-commit": ("post-commit", "tracker sync --here"),
@@ -90,10 +76,19 @@ HOOKS = {"pre-commit": ("pre-commit", "tracker check"), "post-commit": ("post-co
 
 # ---- the commands ----------------------------------------------------------
 
-app = SubcommandApp()
+Command = Callable[..., int]
+COMMANDS: dict[str, Command] = {}
 
 
-@app.command(name="check")
+def command(name: str) -> Callable[[Command], Command]:
+    """Make a function a command. `cli` hands them to tyro, which every hook that imports this module does without."""
+    def add(run: Command) -> Command:
+        COMMANDS[name] = run
+        return run
+    return add
+
+
+@command(name="check")
 def check(paths: Annotated[list[Path], tyro.conf.Positional] = []) -> int:
     """Refuse every ticket file that says something no reader can read, one `file:line: message` per
     finding, and every ticket file staged on a `ticket/<slug>` branch whatever it says, since a
@@ -136,7 +131,7 @@ def checked(tracker: Tracker, files: Sequence[Path], reports: Sequence[tuple[Pat
     return [str(refusal) for said in refused for refusal in said] + count
 
 
-@app.command(name="root")
+@command(name="root")
 def root() -> int:
     """Print the tracker this working directory plans: the `agent/tickets` of the agent repo its
     code repo holds, in that repo's main checkout. Every ticket file is written and committed
@@ -145,7 +140,7 @@ def root() -> int:
     return 0
 
 
-@app.command(name="repos")
+@command(name="repos")
 def repos() -> int:
     """Print the repos this project's tickets land in beside the code repo and the agent repo, one
     line each, tab-separated: its name, its absolute path, its trunk, its check and its setup, each of
@@ -172,7 +167,7 @@ def repos() -> int:
     return 0
 
 
-@app.command(name="get")
+@command(name="get")
 def get(slug: Annotated[str, tyro.conf.Positional], field: Annotated[Field, tyro.conf.Positional]) -> int:
     """Print one frontmatter field of one ticket, as the file writes it, a list field one entry per
     line; a retired ticket is read from the commit before its removal. Exit 1 when the ticket does
@@ -193,7 +188,7 @@ def field_of(ticket: Ticket, field: str) -> str:
     return "\n".join(rendered(one) for one in value) if isinstance(value, list) else rendered(value)
 
 
-@app.command(name="data")
+@command(name="data")
 def data(source: Annotated[str, tyro.conf.Positional] = "", called: str = "") -> int:
     """The tracker as JSON: every ticket with its frontmatter, sections, questions, properties,
     acceptance criteria and assumptions. One ticket alone when given a slug, a path or `-`, which
@@ -216,6 +211,8 @@ def data(source: Annotated[str, tyro.conf.Positional] = "", called: str = "") ->
     A ticket on stdin is read alone: its own text is held to every rule, and the references it
     makes to other tickets are nobody's to resolve, since the tracker it came from is not here.
 
+    The whole tracker is read on from the last such read (`tracker_data.py`), kept as `tracker-data` in the agent repo's git directory.
+
     Args:
         source: a slug, a ticket file, or `-` for one on stdin; the whole tracker when absent.
         called: what a refusal calls a ticket read from stdin, so it names the object it came from.
@@ -223,19 +220,21 @@ def data(source: Annotated[str, tyro.conf.Positional] = "", called: str = "") ->
     if source == "-" or (source and source.endswith(".md")):
         alone = source == "-"
         path = Path(called or "<stdin>") if alone else Path(source)
-        text = sys.stdin.read() if alone else path.read_text()
+        text = sys.stdin.buffer.read().decode(errors="surrogateescape") if alone else text_at(path)
         ticket = read(path, text)
         # a file read by path is read in the tracker its directory holds, so its references resolve
-        beside = {} if alone else {one: one.read_text() for one in sorted(path.parent.glob("*.md"))}
+        beside = {} if alone else {one: text_at(one) for one in sorted(path.parent.glob("*.md"))}
         tracker = Tracker(path.parent, {}, {}, {}) if alone else tracker_of(path.parent, {**beside, path: text})
         refuse(ticket.refusals if alone else refusals_of(ticket, tracker))
         printed(tracker, [ticket])
         return 0
+    if not source:
+        return tracker_data.print_data()
     tracker = here()
-    tickets = [tracker.found(source)] if source else list(tracker.tickets.values())
+    ticket = tracker.found(source)
     # a retired ticket was held to every rule when it was committed, against the tracker it was in
-    refuse([refusal for ticket in tickets if ticket.slug in tracker.tickets for refusal in refusals_of(ticket, tracker)])
-    printed(tracker, tickets)
+    refuse(refusals_of(ticket, tracker) if ticket.slug in tracker.tickets else [])
+    printed(tracker, [ticket])
     return 0
 
 
@@ -244,28 +243,7 @@ def printed(tracker: Tracker, tickets: Iterable[Ticket], **beside: object) -> No
     print(json.dumps({"root": str(tracker.root), "tickets": [as_data(one, tracker) for one in tickets], **beside}, indent=2))
 
 
-def as_data(ticket: Ticket, tracker: Tracker) -> dict:
-    return {
-        "slug": ticket.slug, "path": str(ticket.path), "status": ticket.status,
-        "parent": ticket.parent, "blocked-by": ticket.blocked_by, "needs-user": ticket.needs_user,
-        "close-out": ticket.close_out, "unseen": ticket.unseen, "priority": ticket.meta.get("priority"), "size": ticket.meta.get("size"),
-        "repos": ticket.repos,
-        "diff": [str(one) for one in ticket.meta.get("diff") or []],
-        "gh": [str(one) for one in ticket.meta.get("gh") or []],
-        "reports": [str(one) for one in ticket.meta.get("reports") or []],
-        "title": ticket.title, "brief": ticket.brief,
-        "sections": [{"heading": s.heading, "line": s.line, "text": s.text} for s in ticket.sections],
-        "questions": [asdict(one) for one in ticket.questions],
-        "assumptions": [asdict(one) for one in ticket.assumptions],
-        "resolved": ticket.resolved,
-        "properties": [asdict(one) for one in ticket.properties],
-        "criteria": [asdict(one) for one in ticket.criteria],
-        "children": [child.slug for child in tracker.children(ticket.slug)],
-        "ancestors": [one.slug for one in tracker.ancestors(ticket.slug)] if ticket.slug in tracker.tickets else [],
-    }
-
-
-@app.command(name="context")
+@command(name="context")
 def context(slug: Annotated[str, tyro.conf.Positional]) -> int:
     """The context a ticket is built and reviewed in: its own body, then every ancestor's body,
     nearest first, and for a close-out review every other child's of its parent, the tree it reviews.
@@ -300,7 +278,7 @@ def in_context(ticket: Ticket, tracker: Tracker) -> list[tuple[str, Ticket]]:
     return held
 
 
-@app.command(name="frontier")
+@command(name="frontier")
 def frontier() -> int:
     """What can be started right now: the unclaimed, unblocked open tickets that do not need the
     user; a proposed ticket waits for a triage to promote it to open. A blocker holds until it is
@@ -379,7 +357,7 @@ def line_of(ticket: Ticket, said: str) -> str:
     return f"{ticket.slug:<44}{ticket.status:<10}p{ticket.meta.get('priority')}  {str(ticket.meta.get('size')):<4}{said}".rstrip()
 
 
-@app.command(name="new")
+@command(name="new")
 def new(
     slug: Annotated[str, tyro.conf.Positional],
     priority: Priority,
@@ -394,6 +372,7 @@ def new(
     brief: str = "",
     criteria: str = "",
     message: str = "",
+    unchecked: bool = False,
 ) -> int:
     """File a ticket: its frontmatter and the skeleton of its body, which the filing agent writes
     into, committed. Prints the path. Refuses a slug the tracker already holds.
@@ -415,6 +394,8 @@ def new(
         criteria: a file holding the ticket's acceptance criteria, its `- [ ]` items; left to the
             filing agent when not given.
         message: the commit's message; `file <slug>` when not given.
+        unchecked: end the brief on a line saying that nobody has looked yet whether the ticket should
+            be there. The ticket is refused a claim until that line is out of the file.
     """
     tracker = writing()
     refuse_slug(slug, tracker)
@@ -425,6 +406,8 @@ def new(
     meta = {"status": status, "parent": parent, "blocked-by": list(blocked_by), "repos": list(repos),
             "needs-user": needs_user, "close-out": close_out, "priority": priority, "size": size}
     told = sys.stdin.read() if brief == "-" else Path(brief).read_text() if brief else ""
+    if unchecked:
+        told = f"{told.rstrip()}\n\n{UNCHECKED}"
     ticket = filed(slug, meta, tracker, title, told, Path(criteria).read_text() if criteria else "")
     save(tracker, message or f"file {slug}", [ticket])
     print(ticket.path)
@@ -469,7 +452,7 @@ INTO = {
 }
 
 
-@app.command(name="set")
+@command(name="set")
 def set_fields(
     slug: Annotated[str, tyro.conf.Positional],
     assignments: Annotated[tuple[str, ...], tyro.conf.Positional],
@@ -549,6 +532,8 @@ def refuse_transition(ticket: Ticket, want: str, tracker: Tracker) -> None:
     allowed, rule = INTO[want]
     if ticket.status not in allowed:
         raise Refused([f"{ticket.slug} {ticket.status} → {want}: {rule}"])
+    if want == "claimed" and UNCHECKED in ticket.body.splitlines():
+        raise Refused([f"{ticket.slug} {ticket.status} → claimed: nobody has looked yet whether it should be there; `tracker drop` it where its work is finished or has a home, and else take the line that opens with `Unchecked:` out of {ticket.path} and commit it"])
     if want == "done":
         refuse_open(ticket)
     if want == "done" and (why := unlanded(ticket, tracker)):
@@ -560,7 +545,7 @@ def refuse_transition(ticket: Ticket, want: str, tracker: Tracker) -> None:
 # status and its `diff:` ranges, decided here and written in one write.
 
 
-@app.command(name="land")
+@command(name="land")
 def land(slug: Annotated[str, tyro.conf.Positional], merge: bool = False, dry_run: bool = False) -> int:
     """Take a ticket's round whole, in one write committed in the agent repo: the report its worker
     committed that the ticket lacks (as `import` brings it), the merge of its agent branch, its
@@ -602,7 +587,7 @@ def land(slug: Annotated[str, tyro.conf.Positional], merge: bool = False, dry_ru
     return land_round(slug, merge=merge, dry_run=dry_run)
 
 
-@app.command(name="accept")
+@command(name="accept")
 def accept(slug: Annotated[str, tyro.conf.Positional]) -> int:
     """The user's accept, written: `done`, with the ranges, on the ticket and on what it takes in, in
     one commit, or on none of it.
@@ -629,16 +614,19 @@ def accept(slug: Annotated[str, tyro.conf.Positional]) -> int:
     if not tracker.children(slug):
         return land_round(slug, merge=True, accepting=True)
 
+    taken = ruled_whole(parent, tracker, merging_own(tracker), noted)
+    save(tracker, f"{slug} landed, ruled whole", taken)
+    printed(here(), reversed(taken))  # read again: the merge and its sync may have changed any ticket
+    return 0
+
+
+def merging_own(tracker: Tracker) -> Callable[[str], Tracker]:
+    """What lands a round's agent branch, given its ticket, and answers with the tracker as it then stands: what
+    another session wrote while the merge ran is in it, and what the sync after it brought from the other machine."""
     def merge_own(slug: str) -> Tracker:
         merge_agent(tracker.agent, slug)
-        return writing()  # what another session wrote while the merge ran is in it
-
-    taken = ruled_whole(parent, tracker, merge_own, noted)
-    save(tracker, f"{slug} landed, ruled whole", taken)
-    for one in taken:
-        tracker = tracker.with_ticket(one)
-    printed(tracker, reversed(taken))
-    return 0
+        return writing()
+    return merge_own
 
 
 def ruled_whole(parent: Ticket, tracker: Tracker, merge_own: Callable[[str], Tracker], say: Callable[[str], None]) -> list[Ticket]:
@@ -652,6 +640,8 @@ def ruled_whole(parent: Ticket, tracker: Tracker, merge_own: Callable[[str], Tra
             refuse_open(one)  # the done this merge brings would be refused, and the merge stand
         tracker = merge_own(parent.slug)
     with standing(tracker.agent if taking.merging else None, parent.slug):
+        if taking.merging:
+            start = taken_in(tracker.ticket(parent.slug), tracker, lambda _: None)[0]
         return accepted(start, replace(taking, ruled=[tracker.ticket(one.slug) for one in taking.ruled]), tracker)
 
 
@@ -709,10 +699,11 @@ def land_round(slug: str, merge: bool = False, dry_run: bool = False, accepting:
     """`land`, and `accept` of a ticket ruled alone, which also refuses what leaves it short of done."""
     tracker = here() if dry_run else writing()
     ticket = tracker.ticket(slug)
-    made = landing(ticket, tracker, noted, merge, accepting, None if dry_run else merge_agent)
-    if made.after != ticket and not dry_run:
+    made = landing(ticket, tracker, noted, merge, accepting, None if dry_run else merging_own(tracker))
+    if not dry_run:
         save(tracker, made.message, [made.after])
-    printed(tracker.with_ticket(made.after), [made.after], merged=all(one.merged for one in made.branches), merging=made.merging,
+    # read again after a landing: its merge and the sync after that may have changed any ticket
+    printed(tracker.with_ticket(made.after) if dry_run else here(), [made.after], merged=all(one.merged for one in made.branches), merging=made.merging,
             round=[{"repo": one.repo, "tip": one.tip, "merged": one.merged, "range": one.range} for one in made.branches])
     return 0
 
@@ -726,18 +717,21 @@ class Landing:
 
 
 def landing(ticket: Ticket, tracker: Tracker, say: Callable[[str], None], merge: bool = False, accepting: bool = False,
-            merge_agent: Callable[[Repo, str], None] | None = None) -> Landing:
-    """The ticket's round taken whole. `merge_agent` lands its agent branch, once nothing known holds
-    the ticket back; without one, the landing is what it would be with that branch as it stands."""
+            merge_own: Callable[[str], Tracker] | None = None) -> Landing:
+    """The ticket's round taken whole. `merge_own` lands its agent branch, once nothing known holds
+    the ticket back, and answers with the tracker as it then stands; without one, the landing is what
+    it would be with that branch as it stands."""
     start, message = taken_in(ticket, tracker, say)
     found = round_to_land(start, tracker, merge, accepting)
-    branches, merges_now = found.branches, found.merging and merge_agent is not None
+    branches, merges_now = found.branches, found.merging and merge_own is not None
     if merges_now:
-        merge_agent(tracker.agent, start.slug)
-        branches = round_of(start, tracker)
-    if branches and not any(one.range for one in branches):
-        say(f"no branch of {start.slug} carries a commit, so this round built nothing to review")
+        tracker = merge_own(start.slug)
     with standing(tracker.agent if merges_now else None, start.slug):
+        if merges_now:
+            start, message = taken_in(tracker.ticket(start.slug), tracker, lambda _: None)
+            branches = round_of(start, tracker)
+        if branches and not any(one.range for one in branches):
+            say(f"no branch of {start.slug} carries a commit, so this round built nothing to review")
         after, said = landed_as(start, branches, tracker, accepting)
     return Landing(after, said or message, branches, found.merging)
 
@@ -853,25 +847,46 @@ def ranged(ticket: Ticket, branches: Sequence[Branch]) -> dict[str, str]:
 
 def save(tracker: Tracker, message: str, tickets: Sequence[Ticket]) -> None:
     for one in tickets:
-        one.path.write_text(one.text)
+        write(one)
     commit_tickets(tracker, message, [one.path for one in tickets])
+
+
+def write(ticket: Ticket) -> None:
+    ticket.path.write_text(ticket.text, errors="surrogateescape")
 
 
 def commit_tickets(tracker: Tracker, message: str, paths: Sequence[Path]) -> None:
     """The ticket files at `paths` committed in the agent repo as they stand, a file the write made or
-    removed among them, and nothing else staged there; no commit where none of them changed. While a
-    merge of what the other main checkout pushed stops at a conflict (`tracker sync`), git commits no
-    path alone, so the files are staged and go in with the merge's resolution."""
+    removed among them; no commit where none of them changed."""
     top = tracker.top
     names = [str(path.relative_to(top)) for path in paths]
-    if not git(top, "status", "--porcelain", "--", *names).strip():
-        return
-    if made := [name for name, path in zip(names, paths) if path.exists()]:  # one removed is staged by its `git rm`
-        run(top, "git", "add", "--", *made, aside=True)
-    if in_step.underway_in(top) == "a merge":
-        print(f"tracker: a merge is underway in {top}, so {message!r} is staged and goes in with its resolution", file=sys.stderr)
-        return
-    run(top, "git", "commit", "-q", "-m", message, "--", *names, aside=True)
+    if git(top, "status", "--porcelain", "--", *names).strip():
+        made = [name for name, path in zip(names, paths) if path.exists()]  # one removed is staged by its `git rm`
+        commit_alone(top, ["-m", message], names, made, aside=True)
+
+
+def commit_alone(top: Path, message: Sequence[str], names: Sequence[str], made: Sequence[str] = (), aside: bool = False) -> None:
+    """The files `names` committed in `top` under `message`, git's options for it, `made` of them staged
+    first, and nothing else staged there. While a merge of what the other main checkout pushed stops at
+    a conflict (`tracker sync`), git commits no path alone, so the files are staged and go in with the
+    merge's resolution. Other sessions share the index, so one's commit may take the files in first."""
+    add, commit = ["git", "add", "--", *made], ["git", "commit", "-q", *message, "--", *names]
+    def merging() -> bool:
+        return in_step.underway_in(top) == "a merge"
+    try:
+        if made:
+            run(top, *add, aside=aside)
+        if merging():
+            print(f"tracker: a merge is underway in {top}, so {message[1]!r} is staged and goes in with its resolution", file=sys.stderr)
+            return
+        run(top, *commit, aside=aside)
+    except Refused as failed:
+        if not git(top, "status", "--porcelain", "--", *names).strip():
+            noted(f"another commit in {top} took in {', '.join(names)}")
+            return
+        left = [add] * bool(made) + [commit] * (not merging())
+        by_hand = " && ".join(shlex.join(["git", "-C", str(top), *step[1:]]) for step in left)
+        raise Refused([str(failed), f"Not committed: {', '.join(names)}. Once the above is cleared, run: {by_hand}"])
 
 
 @dataclass(frozen=True)
@@ -1031,18 +1046,6 @@ def unreached(listed: Listed, tip: str, ticket: Ticket, tracker: Tracker) -> str
     return None if reached(repo, tip, onto) else f"{onto} in {listed.name}"
 
 
-def listed_ranges(ticket: Ticket) -> list[tuple[str, str, str]]:
-    """(the range as written, the listed repo it names, its last commit), for every `diff:` range
-    in a listed repo."""
-    return [(found.group(0), found.group(1), found.group(2)) for found in ranges(ticket) if found.group(1) not in OWN_REPOS]
-
-
-def ranges(ticket: Ticket) -> list[re.Match]:
-    """Every `diff:` range that reads as one, matched: its group 1 the repo it names, 2 its last commit."""
-    written = ticket.meta.get("diff")
-    return [found for one in (written if isinstance(written, list) else []) if (found := RANGE.fullmatch(str(one)))]
-
-
 def listed_branches(ticket: Ticket, tracker: Tracker) -> list[tuple[Listed, str]]:
     """The ticket's branch in each listed repo of its tree (`tree_repos`), where that repo has one."""
     found = []
@@ -1112,114 +1115,10 @@ def ticket_branch_out(root: Path) -> str | None:
     return said if said.startswith("ticket/") else None
 
 
-def repos_beside(root: Path, start: Path) -> tuple[Repo | None, Repo | None]:
-    """The code repo and the agent repo of the tracker at `root`, each None where it is in no git
-    checkout. The code repo is the checkout `start` is in, where that is the code repo, since dispatch
-    runs in the worktree a parent ticket is built in and the merge is there; its main checkout otherwise."""
-    if not in_git(root):
-        return None, None
-    agent = toplevel(root)
-    here_ = tried(start, "rev-parse", "--show-toplevel")
-    code = Path(here_.stdout.strip()) if here_.returncode == 0 else None
-    if code is None or (agent != project_root(root) and same_repo(code, agent)):
-        code = project_root(root)
-    return git_at(code) if in_git(code) else None, git_at(agent)
-
-
-def in_git(directory: Path) -> bool:
-    return tried(directory, "rev-parse").returncode == 0
-
-
-def same_repo(one: Path, other: Path) -> bool:
-    """Whether two checkouts are two views of one repository: a linked worktree and the main
-    checkout share a git directory and differ in path."""
-    return git_common_dir(one) == git_common_dir(other)
-
-
-def git_common_dir(top: Path) -> Path:
-    return Path(git(top, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()).resolve()
-
-
 def ticket_branch(repo: Repo, slug: str) -> str | None:
     """The ticket's own branch, by the slug it ends in, or None where the repo has none."""
     branches = sorted(ref.removeprefix("refs/heads/") for ref in repo.refs().at if ref.startswith("refs/heads/ticket/"))
     return next((branch for branch in branches if branch.rsplit("/", 1)[-1] == slug), None)
-
-
-# ---- the repo list ---------------------------------------------------------
-# The repos a project's tickets land in beside the code repo and the agent repo, `agent/repos.toml`.
-# `tracker repos` is its one reader for every other tool; `--help` there says what it holds.
-
-
-@dataclass(frozen=True)
-class Listed:
-    """One repo on the repo list."""
-
-    name: str
-    path: Path
-    integration: str  # the branch its tickets merge into and are done on
-    check: str  # what a merge into it has to pass; empty where the list names none
-    setup: str  # what sets that merge's worktree up before the check; empty where the list names none
-    repo: Repo
-
-
-def repo_list(root: Path) -> dict[str, dict]:
-    """The repo list beside the tracker at `root`, its tables by name, in the file's order; empty
-    where the project has none."""
-    return tables(root.parent / REPO_LIST, listing_text(root))
-
-
-def listing_text(root: Path) -> str:
-    path = root.parent / REPO_LIST
-    return path.read_text() if path.is_file() else ""
-
-
-@functools.cache
-def tables(path: Path, text: str) -> dict[str, dict]:
-    """The repo list's text read and held to its keys, once per text: a read of the whole tracker
-    checks every ticket against it."""
-    try:
-        parsed = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as broken:
-        raise Refused([f"{path} is not TOML: {broken}"])
-    said = []
-    for name, table in parsed.items():
-        if not isinstance(table, dict):
-            said.append(f"{path}: `{name}` is no table; a listed repo is `[{name}]` with its `path` under it")
-        elif not REPO_NAME.fullmatch(name):
-            said.append(f"{path}: `[{name}]` is no name a range can carry; a listed repo's name is letters, digits, `-` and `_`")
-        elif name in OWN_REPOS:
-            said.append(f"{path}: `[{name}]` is what a range calls the project's {name} repo; a listed repo takes another name")
-        elif not isinstance(table.get("path"), str) or not table["path"]:
-            said.append(f"{path}: `[{name}]` has no `path`; it says where the repo is, from the project root or absolute")
-        elif extra := sorted(set(table) - {"path", "integration", "check", "setup", "retro"}):
-            said.append(f"{path}: `[{name}]` declares {', '.join(extra)}; a listed repo declares `path`, `integration`, `check`, `setup` and `retro`")
-        elif not isinstance(table.get("integration", ""), str):
-            said.append(f"{path}: `[{name}]` integration is no branch name")
-        elif bad := [key for key in ("check", "setup") if not is_command_line(table.get(key, "-"))]:
-            said.append(f"{path}: `[{name}]` {bad[0]} is no command line; it is one line with no tab, which `sh -c` runs on a merge into the repo")
-        elif not isinstance(table.get("retro", True), bool):
-            said.append(f"{path}: `[{name}]` retro is no boolean; it is `retro = false` to leave the repo out of the project's retro")
-    refuse(said)
-    return parsed
-
-
-def is_command_line(value: object) -> bool:
-    return isinstance(value, str) and bool(value.strip()) and len(value.splitlines()) == 1 and "\t" not in value
-
-
-def listed_path(root: Path, table: dict) -> Path:
-    """The absolute path a table of the repo list names, opening nothing: `~` expanded, a relative
-    path read from the project root."""
-    path = Path(table["path"]).expanduser()
-    return (path if path.is_absolute() else project_root(root) / path).resolve()
-
-
-def integration_refs(repo: Repo, branch: str) -> list[str]:
-    """Where `repo` holds its trunk: the local branch and `origin`'s, those it has. A
-    merge counts in either, since a merge on the user's machine is local and a PR's is at origin."""
-    held = repo.refs().at
-    return [ref for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}") if ref in held]
 
 
 def written_with(text: str, changes: dict[str, str | None]) -> str:
@@ -1229,20 +1128,20 @@ def written_with(text: str, changes: dict[str, str | None]) -> str:
     opening = re.match(r"\A---\n(.*?\n)---\n", text, re.DOTALL)
     if not opening:
         raise Refused(["no frontmatter to write into"])
-    lines, left = [], dict(changes)
+    lines, left, replaced = [], dict(changes), False
     for line in opening.group(1).splitlines():
-        key = re.match(r"([\w-]+):", line)
-        if key and key.group(1) in left:
-            value = left.pop(key.group(1))
-            if value is not None:
+        if key := re.match(r"([\w-]+):", line):
+            replaced = key.group(1) in changes
+            if replaced and (value := left.pop(key.group(1), None)) is not None:
                 lines.append(f"{key.group(1)}: {value}")
-        else:
+        # the lines under a replaced key are its old value's, a list written one item per line
+        if not replaced or line.startswith("#"):
             lines.append(line)
     lines += [f"{key}: {value}" for key, value in left.items() if value is not None]
     return "---\n" + "\n".join(lines) + "\n---\n" + text[opening.end():]
 
 
-@app.command(name="rule")
+@command(name="rule")
 def rule(
     slug: Annotated[str, tyro.conf.Positional],
     tag: Annotated[str, tyro.conf.Positional],
@@ -1271,13 +1170,14 @@ def ruled(ticket: Ticket, tag: str, answer: str, today: str, tracker: Tracker) -
         raise Refused([f"{slug} {tag} was ruled {asked.ruled}: {asked.answer}; a later decision amends that line in place, marked `(amended <date>, was …)`"])
     item = next(bullet for section in ticket.sections for bullet in section.bullets if bullet.line == asked.line)
     lines = ticket.text.splitlines()
-    lines.insert(item.last, f"{' ' * (item.indent + 2)}- Ruled {today}: {answer}")
+    # on one line, as every reader takes the answer: a line of its own would end the bullet, or open one
+    lines.insert(item.last, f"{' ' * (item.indent + 2)}- Ruled {today}: {' '.join(answer.split())}")
     after = read(ticket.path, "\n".join(lines) + "\n")
     refuse(caused(after, tracker))
     return after
 
 
-@app.command(name="import")
+@command(name="import")
 def import_report(slug: Annotated[str, tyro.conf.Positional]) -> int:
     """Bring the report a ticket's worker committed into the ticket, where the ticket lacks it,
     committed: the closing comment under `## Comments`, the questions it raised under
@@ -1468,7 +1368,7 @@ def added_to(text: str, ticket: Ticket, heading: str, block: str) -> str:
 LINKED = re.compile(r"agent/(?:prototypes|research)/[\w./-]*[\w-]")
 
 
-@app.command(name="retire")
+@command(name="retire")
 def retire(dry_run: bool = False) -> int:
     """Take every finished tree out of the live tracker, with the show directories, prototypes and
     research notes its tickets own, and commit the removal.
@@ -1506,7 +1406,9 @@ def retire(dry_run: bool = False) -> int:
             print(f"  {path.relative_to(top)}")
         return 0
 
-    away = sorted_out(leaving, {top / name for name in git(top, "ls-files").splitlines()})
+    if doing := in_step.underway_in(top):  # before anything goes: git would refuse the commit of these files alone
+        raise Refused([f"{doing} is underway in {top}; nothing was retired, so retire once it is over"])
+    away = sorted_out(leaving, {top / name for name in named(git(top, "ls-files", "-z"))})
     refuse_uncommitted(away.tracked, top)
     if away.tracked:
         run(top, "git", "rm", "-q", *[str(path.relative_to(top)) for path in away.tracked])
@@ -1521,7 +1423,7 @@ def retire(dry_run: bool = False) -> int:
             run(top, "rmdir", str(directory.relative_to(top)))
     # an edge onto a retired ticket stays, read from its history as done (Tracker.retired)
     if away.tracked:  # a commit with no path would take whatever else is staged
-        run(top, "git", "commit", "-q", *retire_message(list(trees)), "--", *[str(path.relative_to(top)) for path in away.tracked])
+        commit_alone(top, retire_message(list(trees)), [str(path.relative_to(top)) for path in away.tracked])
     print(f"retired {', '.join(trees)}, {len(retiring)} ticket{'s' * (len(retiring) > 1)} in all")
     return 0
 
@@ -1588,7 +1490,7 @@ def finished(tracker: Tracker) -> tuple[dict[str, list[Ticket]], dict[str, str]]
     return trees, held
 
 
-@app.command(name="drop")
+@command(name="drop")
 def drop(slug: Annotated[str, tyro.conf.Positional], message: str = "") -> int:
     """Take a ticket that was never done out of the tracker: the reject ruling, and a proposal withdrawn.
     `git rm`s the file and drops the blocking edges onto it from the tickets that stay, printing each
@@ -1607,8 +1509,7 @@ def drop(slug: Annotated[str, tyro.conf.Positional], message: str = "") -> int:
     run(top, "git", "rm", "-q", str(dropping.path.relative_to(top)))
     for ticket in unblocked:
         print(f"+ drop {slug} from {ticket.slug}'s blocked-by", flush=True)
-        ticket.path.write_text(ticket.text)
-        run(top, "git", "add", str(ticket.path.relative_to(top)))
+        write(ticket)
     commit_tickets(tracker, message or f"drop {slug}", [dropping.path, *[one.path for one in unblocked]])
     print(f"dropped {slug}")
     return 0
@@ -1674,18 +1575,48 @@ def renders(path: Path, known: Collection[Path]) -> bool:
 
 
 def run(cwd: Path, *args: str, aside: bool = False) -> None:
-    """`args` run in `cwd`, said first. `aside` says both on stderr, for a command whose stdout is data."""
+    """`args` run in `cwd`, said first, and again while another git is in the way (`past_locks`).
+    `aside` says both on stderr, for a command whose stdout is data."""
     print("+ " + " ".join(args), file=sys.stderr if aside else sys.stdout, flush=True)
     # fd 2, not sys.stderr, which a caller running this in process may have swapped for a stream with no file
-    done = subprocess.run(args, cwd=cwd, stdout=2 if aside else None)
+    done = past_locks(lambda: subprocess.run(args, cwd=cwd, stdout=2 if aside else None, stderr=subprocess.PIPE, text=True,
+                                             errors="surrogateescape", env={**os.environ, "LC_ALL": "C"}))
+    print(done.stderr, end="", file=sys.stderr, flush=True)
     if done.returncode != 0:
-        raise Refused([f"{' '.join(args)} failed"])
+        failed = f"{' '.join(args)} failed"
+        if lock := LOCKED.search(done.stderr):
+            failed += f": {lock[1]} was in the way for {LOCK_WAIT} s. If no git is running in {cwd}, a killed git left that file: remove it."
+        raise Refused([failed])
+
+
+LOCK_WAIT = 10  # seconds another git may keep a command of `run` from its lock
+LOCKED = re.compile(r"Unable to create '(.+\.lock)': File exists")
+# What git says where another commit landed while this one's hooks ran.
+OVERTAKEN = re.compile(r"cannot lock ref 'HEAD': is at \w+ but expected")
+
+
+def past_locks(attempt: Callable[[], subprocess.CompletedProcess], clock: Callable[[], float] = time.monotonic,
+               pause: Callable[[float], None] = time.sleep) -> subprocess.CompletedProcess:
+    """What `attempt`, a git command, comes to once no other git is in its way, or after LOCK_WAIT seconds of that.
+
+    Git has no setting that waits for the index's lock and tells nobody when it is free, so this asks again.
+    """
+    until, said = clock() + LOCK_WAIT, False
+    while True:
+        done = attempt()
+        lock = LOCKED.search(done.stderr)
+        if done.returncode == 0 or not (lock or OVERTAKEN.search(done.stderr)) or clock() >= until:
+            return done
+        if lock and not said:
+            said = True
+            noted(f"waiting for another git, which holds {lock[1]}")
+        pause(0.1)
 
 
 # ---- the commit hook -------------------------------------------------------
 
 
-@app.command(name="hook")
+@command(name="hook")
 def hook() -> int:
     """Install the tracker's hooks into the repository the working directory is in, from any
     worktree of it: the pre-commit hook that runs `tracker check` over the staged ticket files and
@@ -1715,7 +1646,7 @@ def hook() -> int:
 # ---- two main checkouts ---------------------------------------------------
 
 
-@app.command(name="sync")
+@command(name="sync")
 def sync_checkouts(here: bool = False) -> int:
     """Push the agent repo's main checkout to its branch's upstream, which keeps the main checkouts
     of a project worked from two machines in step. A push refused because the other machine pushed
@@ -1726,7 +1657,8 @@ def sync_checkouts(here: bool = False) -> int:
     The sync hook (`tracker hook`) runs this after every commit and merge in that checkout, so a
     commit there is pushed as it is made. Only the agent repo is synced: the trunk is pushed by
     whoever merges into it, and a ticket branch never is. A remote that does not answer
-    leaves the commits waiting for the next sync. A conflict, the two machines having changed the
+    leaves the commits waiting for the next sync. A push still sending after 30 s goes on in the
+    background, and what is committed meanwhile follows it. A conflict, the two machines having changed the
     same lines, leaves the merge stopped for whoever resolves it; committing the resolution pushes
     it. The tracker refuses no write meanwhile: git takes no commit of single files during a
     merge, so a ticket write, the tracker's or dispatch's, is staged and goes in with the
@@ -1757,843 +1689,6 @@ def sync_checkouts(here: bool = False) -> int:
     return 1 if synced.outcome in in_step.FAILS else 0
 
 
-# ---- what the tracker's rules refuse ---------------------------------------
-# Every rule a ticket file is held to, each refusal naming the rule that refused it.
-
-
-def refusals_of(ticket: Ticket, tracker: Tracker) -> list[Refusal]:
-    """What `ticket` says that no reader can read: what its own text refuses, its frontmatter, its
-    layout, and every reference in it that names no ticket or property."""
-    found = list(ticket.refusals)
-    found += frontmatter_refusals(ticket)
-    found += layout_refusals(ticket, tracker)
-    found += reference_refusals(ticket, tracker)
-    return sorted(found, key=lambda refusal: (str(refusal.path), refusal.line, refusal.what))
-
-
-def at(ticket: Ticket, key: str) -> int:
-    return ticket.at.get(key, 1)
-
-
-def refs_of(ticket: Ticket) -> list[tuple[str, object]]:
-    """Every (field, reference) pair the ticket declares, `parent` and `blocked-by` alike."""
-    parent = ticket.meta.get("parent")
-    blocking = ticket.meta.get("blocked-by")
-    return ([("parent", parent)] if parent is not None else []) + [
-        ("blocked-by", ref) for ref in (blocking if isinstance(blocking, list) else [])
-    ]
-
-
-def frontmatter_refusals(ticket: Ticket) -> list[Refusal]:
-    found, meta = [], ticket.meta
-    refuse = lambda key, what: found.append(Refusal(ticket.path, at(ticket, key), what))  # noqa: E731
-
-    for key in meta:
-        if key == "type":
-            refuse(key, "`type` is dropped, and a ticket whose deliverable is an answer is a ticket like any other; `needs-user` says whether the user is in the loop")
-        elif key == "hinge":
-            refuse(key, "`hinge` is gone: no child ticket is ruled alone; a shape later children build on is settled before the cut, and a shape question a build raises is a ticket question blocking its dependents")
-        elif key not in FIELDS:
-            refuse(key, f"`{key}` is no ticket field; a ticket declares {', '.join(FIELDS)}")
-
-    status = meta.get("status")
-    if status in ("draft", "confirmed"):
-        refuse("status", f"`status: {status}` was a spec's, and a spec is a top-level ticket now; a ticket's status is one of {', '.join(STATUSES)}")
-    elif status is None:
-        refuse("status", f"no `status`; a ticket declares one of {', '.join(STATUSES)}")
-    elif status not in STATUSES:
-        refuse("status", f"`status: {status}` is no ticket status; a ticket declares one of {', '.join(STATUSES)}")
-
-    for key, allowed in (("priority", PRIORITIES), ("size", SIZES)):
-        value = meta.get(key)
-        if value is None:
-            refuse(key, f"no `{key}`; whoever files a ticket fills its priority and its size (the user's time on it)")
-        elif value not in allowed:
-            refuse(key, f"`{key}: {value}` is none of {', '.join(str(one) for one in allowed)}")
-
-    if "needs-user" in meta and not isinstance(meta["needs-user"], bool):
-        refuse("needs-user", "`needs-user` is true or false: whether the ticket is worked with the user rather than by a worker")
-    if "close-out" in meta and not isinstance(meta["close-out"], bool):
-        refuse("close-out", "`close-out` is true or false: whether the ticket is its parent's close-out review")
-    elif meta.get("close-out") and not meta.get("parent"):
-        refuse("close-out", "`close-out` marks the review of a parent ticket's tree, so it goes on a child of that parent")
-
-    if "unseen" in meta and not isinstance(meta["unseen"], bool):
-        refuse("unseen", "`unseen` is true or false: whether the build landed without the user having looked at it")
-
-    # a list field is checked for being a list first: a bare scalar is a string, and walking it
-    # would refuse the line once per character
-    for key, written in ((key, meta[key]) for key in LIST_FIELDS if meta.get(key) is not None):
-        if not isinstance(written, list):
-            refuse(key, f"`{key}: {written}` is one value; `{key}` is a list, written `{key}: [{written}]`")
-    for key, ref in refs_of(ticket):
-        if what := unreadable_ref(ref):
-            refuse(key, f"`{key}: {ref}` {what}")
-    if meta.get("parent") == ticket.slug:
-        refuse("parent", "a ticket is not its own parent ticket")
-
-    for ref in meta.get("diff") if isinstance(meta.get("diff"), list) else []:
-        if not RANGE.fullmatch(str(ref)):
-            refuse("diff", f"`diff: {ref}` is no commit range; a round lands as `code@<sha>..<sha>` and `agent@<sha>..<sha>`, one per repo, and as `<name>@<sha>..<sha>` in a repo {REPO_LIST} lists by that name, and never as a branch name, since a ticket branch is deleted once it lands")
-    for ref in meta.get("gh") if isinstance(meta.get("gh"), list) else []:
-        if not GH_REF.fullmatch(str(ref)):
-            refuse("gh", f"`gh: {ref}` is no reference; a reference is `owner/repo#number`")
-    for ref in meta.get("reports") if isinstance(meta.get("reports"), list) else []:
-        if not SHA.fullmatch(str(ref)):
-            refuse("reports", f"`reports: {ref}` is no commit; `reports` lists the agent repo commit each report the ticket carries came from, by its SHA")
-    return found
-
-
-def unreadable_ref(ref: object) -> str | None:
-    """Why a `parent` or `blocked-by` entry names no ticket, or None when it names one."""
-    if isinstance(ref, int) or str(ref).isdigit():
-        return "is a number; `NN` numbering is dropped, and a reference names the blocking ticket's slug"
-    if "/" in str(ref):
-        return "is `<feature>/NN`; a feature is a ticket now, and a reference names a slug"
-    if not SLUG.fullmatch(str(ref)):
-        return "is no slug; a slug is lower case words joined by hyphens"
-    return None
-
-
-def layout_refusals(ticket: Ticket, tracker: Tracker) -> list[Refusal]:
-    """The tracker is flat, and a ticket's file name is its id."""
-    name = ticket.path.name
-    if name == "spec.md":
-        return [Refusal(ticket.path, 1, "a spec is dropped, and becomes a top-level ticket named for the work, with the tickets sliced from it as its child tickets")]
-    if re.fullmatch(r"\d\d-.*\.md", name):
-        return [Refusal(ticket.path, 1, f"`{name}` carries a number; `NN` numbering is dropped, and the file is `agent/tickets/<slug>.md`")]
-    if not SLUG.fullmatch(ticket.slug):
-        return [Refusal(ticket.path, 1, f"`{name}` is no slug; a slug is lower case words joined by hyphens")]
-    if ticket.path.parent != tracker.root:
-        return [Refusal(ticket.path, 1, f"`{ticket.path.parent.name}/` is a feature directory; the tracker is flat, and a feature is a top-level ticket its tickets name as their `parent`")]
-    return []
-
-
-def reference_refusals(ticket: Ticket, tracker: Tracker) -> list[Refusal]:
-    """Every reference in the ticket resolves: its parent, what blocks it, and every property it
-    cites through its ancestry."""
-    found = []
-    for key, ref in refs_of(ticket):
-        if unreadable_ref(ref) is None and str(ref) not in tracker.tickets \
-                and not (key == "blocked-by" and tracker.retired(str(ref))):
-            found.append(Refusal(ticket.path, at(ticket, key), f"`{key}: {ref}` names no ticket at {tracker.root / f'{ref}.md'}"))
-    if ticket.parent in tracker.tickets and ticket.slug in {one.slug for one in tracker.ancestors(ticket.parent)}:
-        found.append(Refusal(ticket.path, at(ticket, "parent"), f"`parent: {ticket.parent}` closes a cycle; a ticket's ancestry is a line to a top-level ticket"))
-    for ref, line in ticket.cites:
-        slug, _, number = ref.partition("#")
-        if slug not in tracker.tickets:
-            found.append(Refusal(ticket.path, line, f"`{ref}` names no ticket at {tracker.root / f'{slug}.md'}"))
-        elif number not in {one.id for one in tracker.tickets[slug].properties}:
-            found.append(Refusal(ticket.path, line, f"`{ref}` names no property; {slug} states {', '.join(one.id for one in tracker.tickets[slug].properties) or 'none'}"))
-    found += repo_refusals(ticket, tracker)
-    for slug, claimed in tracker.collisions.items():
-        if ticket.path in claimed:
-            found.append(Refusal(ticket.path, 1, f"two files claim the slug {slug}: {', '.join(str(one) for one in claimed)}"))
-    return found
-
-
-def repo_refusals(ticket: Ticket, tracker: Tracker) -> list[Refusal]:
-    """Every repo the ticket names is on the repo list: each `repos:` entry, and the repo of every
-    `diff:` range that names neither the code repo nor the agent repo."""
-    to_name = {"repos": f"a ticket names a repo {REPO_LIST} lists",
-               "diff": f"a range lands in `code`, `agent` or a repo {REPO_LIST} lists, one per repo"}
-    named = [("repos", f"repos: {name}", name) for name in ticket.repos]
-    named += [("diff", f"diff: {written}", name) for written, name, _ in listed_ranges(ticket)]
-    if not named:
-        return []
-    file = tracker.root.parent / REPO_LIST
-    try:
-        listing = tracker.listing()
-    except Refused as unread:
-        return [Refusal(ticket.path, at(ticket, named[0][0]), f"{file} cannot be read, so no repo a ticket names resolves: {unread}")]
-    lists = f"it lists {', '.join(listing)}" if listing else f"the project lists none at {file}"
-    return [Refusal(ticket.path, at(ticket, key), f"`{written}` names no repo; {to_name[key]}, and {lists}")
-            for key, written, name in named if name not in listing]
-
-
-# ---- what a ticket file holds ----------------------------------------------
-
-
-@dataclass(frozen=True)
-class Refusal:
-    """One thing a ticket file says that no reader can read, addressed the way an editor jumps to it."""
-
-    path: Path
-    line: int
-    what: str
-
-    def __str__(self) -> str:
-        return f"{self.path}:{self.line}: {self.what}"
-
-
-@dataclass
-class Bullet:
-    """One bullet of a ticket file, read whole: `head` carries the lines the writer wrapped it onto,
-    joined, since a reader that took the first line alone would drop the rest."""
-
-    line: int
-    indent: int
-    head: str
-    last: int  # the last line of the item, the lines nested under it included
-    under: list["Bullet"] = field(default_factory=list)
-
-
-@dataclass(frozen=True)
-class Section:
-    """One `## ` section: where its heading sits, its text, and the bullets under it."""
-
-    heading: str
-    line: int
-    text: str
-    bullets: list[Bullet]
-
-
-@dataclass(frozen=True)
-class Question:
-    """One `- [Dn] **headline** detail` item under `## Questions`: a call only the user can make."""
-
-    tag: str
-    headline: str
-    detail: str
-    ruled: str | None
-    answer: str
-    line: int
-
-
-@dataclass(frozen=True)
-class Assumption:
-    """One ``- A<n> `path:line`: text`` bullet: a call the worker made alone, anchored where it landed."""
-
-    id: int
-    path: str
-    line: int | None
-    text: str
-    at: int
-
-
-@dataclass(frozen=True)
-class Property:
-    """One `- P<n> …` bullet under `## Properties`: what holds for this ticket and its descendants."""
-
-    id: str
-    text: str
-    line: int
-
-
-@dataclass(frozen=True)
-class Criterion:
-    """One `- [ ]` item under `## Acceptance criteria`, and the properties it cites."""
-
-    met: bool
-    text: str
-    cites: list[str]
-    line: int
-
-
-@dataclass(frozen=True)
-class Ticket:
-    """A ticket file as every reader gets it: its frontmatter, its body, and the constructs in the
-    body that a machine reads. `refusals` is what no reader could read, in file order."""
-
-    slug: str
-    path: Path
-    meta: dict
-    at: dict[str, int]  # the line each frontmatter key sits on
-    title: str | None
-    brief: str
-    body: str
-    sections: list[Section]
-    questions: list[Question]
-    assumptions: list[Assumption]
-    resolved: list[str]
-    properties: list[Property]
-    criteria: list[Criterion]
-    cites: list[tuple[str, int]]  # every `<slug>#P<n>` the body carries, with its line
-    refusals: list[Refusal]
-    text: str  # the whole file
-
-    @property
-    def status(self) -> str:
-        return str(self.meta.get("status", ""))
-
-    @property
-    def parent(self) -> str | None:
-        parent = self.meta.get("parent")
-        return str(parent) if parent else None
-
-    @property
-    def blocked_by(self) -> list[str]:
-        return [str(ref) for ref in self.meta.get("blocked-by") or []]
-
-    @property
-    def repos(self) -> list[str]:
-        written = self.meta.get("repos")
-        return [str(one) for one in written] if isinstance(written, list) else []
-
-    @property
-    def needs_user(self) -> bool:
-        return bool(self.meta.get("needs-user"))
-
-    @property
-    def close_out(self) -> bool:
-        return bool(self.meta.get("close-out"))
-
-    @property
-    def unseen(self) -> bool:
-        return bool(self.meta.get("unseen"))
-
-
-@dataclass(frozen=True)
-class Report:
-    """What a worker hands back for its ticket, in the shapes the ticket file gives both: the
-    closing comment its `## Comments` carries, and the questions its build raised. `refusals` is
-    what no reader could read, in file order."""
-
-    comment: str
-    questions: str
-    asked: list[Question]
-    tags: list[str]  # every `[Dn]` it defines, its questions' and its details'
-    assumptions: list[Assumption]
-    refusals: list[Refusal]
-
-
-FENCED = re.compile(r"^(```|~~~).*?^\1", re.MULTILINE | re.DOTALL)
-BULLET = re.compile(r"^(\s*)-\s+(\S.*)$")
-HEADING = re.compile(r"^##\s+(.+?)\s*$")
-TITLE = re.compile(r"^#\s+(.+?)\s*$")
-ASKED = re.compile(r"\[(D\d+)\]\s*(.*)", re.DOTALL)
-HEADLINE = re.compile(r"\*\*(.+?)\*\*\s*(.*)", re.DOTALL)
-RULED = re.compile(r"Ruled\s+(\d{4}-\d\d-\d\d)\s*:\s*(.*)", re.DOTALL)
-SAYS_RULED = re.compile(r"^Ruled\b")
-ASSUMED = re.compile(r"A(\d+)\s+`([^:`]+)(?::(\d+))?`:\s*(\S.*)", re.DOTALL)
-SAYS_ASSUMED = re.compile(r"^A\d+\b")
-ADDRESSED = re.compile(r"^Addressed:\s*(.*)$")
-SAYS_ADDRESSED = re.compile(r"^\s*Addressed\b")
-COMMENT = re.compile(r"C\d+")  # a comment id, as a review page exports one
-PROPERTY = re.compile(r"P(\d+)\s+(\S.*)", re.DOTALL)
-CRITERION = re.compile(r"\[([ xX])\]\s*(.*)", re.DOTALL)
-CITED = re.compile(r"(?<![\w-])([a-z0-9][a-z0-9-]*)?#P(\d+)\b")
-OLD_CLAIM = re.compile(r"^(?:\[[ xX]\]\s*)?\*{0,2}Property\b[ ]*(?:P\d+|,)")
-# a session named by its id, as a path (`sessions/5309b83a-…`) or in words (`session 5309b83a`)
-SESSION = re.compile(r"\bsessions?(?:/|\s+)`?([0-9a-f]{8})", re.IGNORECASE)
-TURN = re.compile(r"\bturns/(\d+)\.md")
-QUOTED = re.compile(r'"[^"\n]+"|“[^”\n]+”|^\s*>|^\s*(```|~~~)', re.MULTILINE)
-QUOTE_BLOCK = re.compile(r"^\s*(>|```|~~~)")
-CODE_SPAN = re.compile(r"`[^`\n]*`")
-ANY_HEADING = re.compile(r"^#{1,6}\s")
-
-
-def unfenced(text: str) -> str:
-    """The text with its fenced code blanked and every offset kept: a bullet inside a fence is a
-    shape the ticket quotes, not one of its own."""
-    return FENCED.sub(lambda fence: re.sub(r"[^\n]", " ", fence.group()), text)
-
-
-def bullets(lines: Sequence[tuple[int, str]]) -> list[Bullet]:
-    """The bullet tree of a run of `(line number, text)`, each bullet read whole: a line indented
-    under a bullet, and a line lazily continuing one (CommonMark), joins the bullet above it."""
-    top: list[Bullet] = []
-    stack: list[Bullet] = []
-    blank = True
-    for number, raw in lines:
-        if marker := BULLET.match(raw):
-            indent = len(marker.group(1))
-            while stack and stack[-1].indent >= indent:
-                stack.pop()
-            opened = Bullet(line=number, indent=indent, head=marker.group(2).rstrip(), last=number)
-            (stack[-1].under if stack else top).append(opened)
-            stack.append(opened)
-            for holding in stack:
-                holding.last = number
-            blank = False
-            continue
-        if not raw.strip():
-            blank = True
-            continue
-        indent = len(raw) - len(raw.lstrip())
-        if blank:
-            while stack and indent <= stack[-1].indent:
-                stack.pop()
-        if stack:
-            stack[-1].head += " " + raw.strip()
-            for holding in stack:
-                holding.last = number
-        blank = False
-    return top
-
-
-def read(path: Path, text: str) -> Ticket:
-    """A ticket file as data, with everything in it no reader could read collected as refusals."""
-    refusals: list[Refusal] = []
-    meta, at, body_line, body = frontmatter(path, text, refusals)
-    lines = [(body_line + n, line) for n, line in enumerate(unfenced(body).splitlines())]
-    # the bullets and headings are found in the unfenced text, where a shape the ticket quotes is
-    # not one of its own; a section's words are the file's own lines, fences and all
-    raw = {body_line + n: line for n, line in enumerate(body.splitlines())}
-
-    title = next((TITLE.match(line).group(1) for _, line in lines if TITLE.match(line)), None)
-    if title is None:
-        refusals.append(Refusal(path, body_line, "no `# ` heading; the H1 is the ticket's short name, which a board row shows"))
-    written = sections(lines, raw)
-    if not any(section.heading.lower() == "brief" for section in written):
-        refusals.append(Refusal(path, body_line, "no `## Brief` section; the brief is what a row tells the user, reading cold"))
-
-    questions = read_questions(path, written, dict(lines), refusals)
-    assumptions = read_assumptions(path, lines, refusals)
-    resolved = read_addressed(path, lines, refusals)
-    properties = read_properties(path, written, refusals)
-    criteria = read_criteria(path, written, refusals)
-    cites = read_citations(path, lines, refusals)
-    read_session_quotes(path, lines, raw, refusals)
-    duplicates(path, [(q.tag, q.line) for q in questions] + detail_tags(written), "tag", refusals)
-    duplicates(path, [(f"A{a.id}", a.at) for a in assumptions], "assumption", refusals)
-    duplicates(path, [(p.id, p.line) for p in properties], "property", refusals)
-
-    return Ticket(
-        slug=path.stem, path=path, meta=meta, at=at, title=title,
-        brief=brief_of(written), body=body, sections=written, questions=questions,
-        assumptions=assumptions, resolved=resolved, properties=properties, criteria=criteria,
-        cites=cites, refusals=sorted(refusals, key=lambda r: (r.line, r.what)), text=text,
-    )
-
-
-def read_report(path: Path, text: str) -> Report:
-    """A worker's report as data. It is a ticket's two report sections and no frontmatter, so it is
-    held to the rules those sections carry and to nothing a ticket declares."""
-    refusals: list[Refusal] = []
-    lines = [(number, line) for number, line in enumerate(unfenced(text).splitlines(), start=1)]
-    raw = {number: line for number, line in enumerate(text.splitlines(), start=1)}
-    written = sections(lines, raw)
-
-    for section in written:
-        if section.heading.lower() not in ("comments", "questions"):
-            refusals.append(Refusal(path, section.line, f"`## {section.heading}` is no part of a report, and nothing would take it into the ticket; a report writes its closing comment under `## Comments` and the calls only the user can make under `## Questions`"))
-    opens = written[0].line if written else len(lines) + 1
-    for number, line in lines:
-        if number < opens and line.strip():
-            refusals.append(Refusal(path, number, "this text is under no heading, so nothing takes it into the ticket; the closing comment goes under `## Comments`"))
-            break
-    said = section_named(written, "comments")
-    if not said:
-        refusals.append(Refusal(path, 1, "no `## Comments` section; a report is the closing comment its ticket carries, and the questions the build raised"))
-
-    asked = read_questions(path, written, dict(lines), refusals)
-    assumptions = read_assumptions(path, lines, refusals)
-    read_addressed(path, lines, refusals)
-    read_citations(path, lines, refusals)
-    tags = [(one.tag, one.line) for one in asked] + detail_tags(written)
-    duplicates(path, tags, "tag", refusals)
-    duplicates(path, [(f"A{one.id}", one.at) for one in assumptions], "assumption", refusals)
-    return Report(
-        comment="\n\n".join(section.text for section in said),
-        questions="\n\n".join(section.text for section in section_named(written, "questions")),
-        asked=asked,
-        tags=[tag for tag, _ in tags],
-        assumptions=assumptions,
-        refusals=sorted(refusals, key=lambda one: (one.line, one.what)),
-    )
-
-
-def frontmatter(path: Path, text: str, refusals: list[Refusal]) -> tuple[dict, dict[str, int], int, str]:
-    """(the frontmatter, the line each of its keys sits on, the line the body opens on, the body)."""
-    match = re.match(r"\A---\n(.*?)\n---\n?(.*)", text, re.DOTALL)
-    if not match:
-        refusals.append(Refusal(path, 1, "no frontmatter; a ticket opens with `---` and declares status, priority and size"))
-        return {}, {}, 1, text
-    block = match.group(1)
-    opens = block.count("\n") + 4  # the line the body starts on, which a refusal in the body counts from
-    try:
-        meta = yaml.load(block, Loader=SAFE_LOADER) or {}
-    except yaml.YAMLError as broken:
-        refusals.append(Refusal(path, 1, f"frontmatter is not YAML, {' '.join(str(broken).split())}"))
-        return {}, {}, opens, match.group(2)
-    if not isinstance(meta, dict):
-        refusals.append(Refusal(path, 1, "frontmatter is not a mapping of fields"))
-        return {}, {}, opens, match.group(2)
-    at = {}
-    for number, line in enumerate(block.splitlines(), start=2):
-        if key := re.match(r"([\w-]+):", line):
-            at.setdefault(key.group(1), number)
-    return meta, at, opens, match.group(2)
-
-
-def sections(lines: Sequence[tuple[int, str]], raw: dict[int, str]) -> list[Section]:
-    """The `## ` sections in file order; what stands above the first of them is no section's."""
-    found: list[Section] = []
-    opened: tuple[str, int, list[tuple[int, str]]] | None = None
-    for number, line in lines:
-        if heading := HEADING.match(line):
-            if opened:
-                found.append(shut(opened, raw))
-            opened = (heading.group(1), number, [])
-        elif opened:
-            opened[2].append((number, line))
-    if opened:
-        found.append(shut(opened, raw))
-    return found
-
-
-def shut(opened: tuple[str, int, list[tuple[int, str]]], raw: dict[int, str]) -> Section:
-    heading, line, lines = opened
-    text = "\n".join(raw[number] for number, _ in lines).strip("\n")
-    return Section(heading=heading, line=line, text=text, bullets=bullets(lines))
-
-
-def section_named(written: Sequence[Section], name: str) -> list[Section]:
-    return [section for section in written if section.heading.lower() == name]
-
-
-def brief_of(written: Sequence[Section]) -> str:
-    return " ".join(" ".join(section.text.split()) for section in section_named(written, "brief")).strip()
-
-
-def read_questions(
-    path: Path, written: Sequence[Section], numbered: dict[int, str], refusals: list[Refusal]
-) -> list[Question]:
-    """Every question the ticket asks: a top-level bullet, as every reader of one looks for. A
-    top-level bullet that is not a question is refused, since a reader takes it for the detail of
-    the question above it. `numbered` is the body's unfenced lines by line, which is what a ruling
-    that is no bullet of its own is found in."""
-    found = []
-    for section in section_named(written, "questions"):
-        asking = False
-        for bullet in flat(section.bullets):
-            if bullet.indent and ASKED.fullmatch(bullet.head):
-                refusals.append(Refusal(path, bullet.line, "this question is indented, and every reader of one looks for it at the start of a line"))
-        for bullet in [bullet for bullet in section.bullets if not bullet.indent]:
-            item = ASKED.fullmatch(bullet.head)
-            if not item:
-                if asking:
-                    refusals.append(Refusal(path, bullet.line, "this bullet is read as part of the question above it; a question is `- [Dn] **headline** detail`"))
-                continue
-            asking = True
-            found.append(question(path, bullet, item, numbered, refusals))
-    return found
-
-
-def question(
-    path: Path, bullet: Bullet, item: re.Match, numbered: dict[int, str], refusals: list[Refusal]
-) -> Question:
-    ruling = next((RULED.fullmatch(under.head) for under in bullet.under if RULED.fullmatch(under.head)), None)
-    for under in bullet.under:
-        if SAYS_RULED.match(under.head) and not RULED.fullmatch(under.head):
-            refusals.append(Refusal(path, under.line, "this ruling carries no date, so no reader takes the question as answered; a ruling is `Ruled <date>: the answer`"))
-    # A line under the question that is no bullet of its own continues the question (CommonMark), so
-    # its words land in the detail and the question stays open with nothing saying why.
-    opens = {one.line for one in flat([bullet])}
-    for number in range(bullet.line, bullet.last + 1):
-        if number not in opens and RULED.fullmatch(numbered.get(number, "").strip()):
-            refusals.append(Refusal(path, number, "this ruling is no bullet of its own, so every reader takes it for the question's detail and the question stays open; a ruling is `- Ruled <date>: the answer`, under its question"))
-    headline = HEADLINE.fullmatch(item.group(2).strip())
-    if not headline:
-        refusals.append(Refusal(path, bullet.line, f"{item.group(1)} has no bold headline; a question is `- [Dn] **headline** detail`"))
-    return Question(
-        tag=item.group(1),
-        headline=" ".join((headline.group(1) if headline else item.group(2)).split()),
-        detail=" ".join((headline.group(2) if headline else "").split()),
-        ruled=ruling.group(1) if ruling else None,
-        answer=" ".join(ruling.group(2).split()) if ruling else "",
-        line=bullet.line,
-    )
-
-
-def detail_tags(written: Sequence[Section]) -> list[tuple[str, int]]:
-    """The `[Dn]` tags the closing comment's detail entries carry: one sequence with the questions'."""
-    return [
-        (tag.group(1), bullet.line)
-        for section in section_named(written, "comments")
-        for bullet in section.bullets
-        if not bullet.indent and (tag := ASKED.fullmatch(bullet.head))
-    ]
-
-
-def read_assumptions(path: Path, lines: Sequence[tuple[int, str]], refusals: list[Refusal]) -> list[Assumption]:
-    """Every assumption bullet, wherever the closing comment puts it, read whole."""
-    found = []
-    for bullet in flat(bullets(lines)):
-        if not SAYS_ASSUMED.match(bullet.head):
-            continue
-        anchored = ASSUMED.fullmatch(bullet.head)
-        if not anchored:
-            refusals.append(Refusal(path, bullet.line, "this assumption has no anchor, and the review page would drop it; an assumption is ``- A<n> `path:line`: the call and why``"))
-            continue
-        found.append(Assumption(
-            id=int(anchored.group(1)), path=anchored.group(2),
-            line=int(anchored.group(3)) if anchored.group(3) else None,
-            text=" ".join(anchored.group(4).split()), at=bullet.line,
-        ))
-    return found
-
-
-def flat(tree: Iterable[Bullet]) -> Iterable[Bullet]:
-    for bullet in tree:
-        yield bullet
-        yield from flat(bullet.under)
-
-
-def read_addressed(path: Path, lines: Sequence[tuple[int, str]], refusals: list[Refusal]) -> list[str]:
-    """The review comments a round's closing comment resolves: `Addressed: C1, C4`, at a line's start.
-    The ids are the review page's, which is the one thing they can be: the page is what shows the
-    user's comments, and marking one resolved is what the line is for."""
-    found = []
-    for number, line in lines:
-        if not SAYS_ADDRESSED.match(line):
-            continue
-        listed = ADDRESSED.match(line)
-        if not listed:
-            refusals.append(Refusal(path, number, "this line resolves nothing; a round opens `Addressed: C1, C4`, at the start of a line"))
-            continue
-        named = [name for name in (name.strip() for name in listed.group(1).split(",")) if name]
-        if not named:
-            refusals.append(Refusal(path, number, "this line names no comment; a round that answers review comments opens `Addressed: C1, C4`"))
-        for name in named:
-            if COMMENT.fullmatch(name):
-                found.append(name)
-            else:
-                refusals.append(Refusal(path, number, f"`{name}` is no comment id; `Addressed:` names the review page's comments as the page shows them, `C1`, `C4`, and never a ticket's own `Dn` tag"))
-    return found
-
-
-def read_properties(path: Path, written: Sequence[Section], refusals: list[Refusal]) -> list[Property]:
-    found = []
-    for section in section_named(written, "properties"):
-        for bullet in section.bullets:
-            stated = PROPERTY.fullmatch(bullet.head)
-            if not stated:
-                refusals.append(Refusal(path, bullet.line, "this property has no id to cite it by; a property is `- P<n> what always or never holds`"))
-                continue
-            found.append(Property(id=f"P{int(stated.group(1))}", text=" ".join(stated.group(2).split()), line=bullet.line))
-    return found
-
-
-def read_criteria(path: Path, written: Sequence[Section], refusals: list[Refusal]) -> list[Criterion]:
-    found = []
-    for section in section_named(written, "acceptance criteria"):
-        for bullet in section.bullets:
-            if OLD_CLAIM.match(bullet.head):
-                refusals.append(Refusal(path, bullet.line, "a criterion does not stamp a property of its own; a property is stated once and cited `<slug>#P<n>`, read through the ticket's ancestry"))
-                continue
-            ticked = CRITERION.fullmatch(bullet.head)
-            if not ticked:
-                continue
-            text = " ".join(ticked.group(2).split())
-            found.append(Criterion(met=ticked.group(1) in "xX", text=text, cites=[ref for ref, _ in cited(text)], line=bullet.line))
-    return found
-
-
-def cited(text: str) -> list[tuple[str, int]]:
-    """The `<slug>#P<n>` citations one line of prose carries; a bare `#P<n>` comes back bare, for the
-    reader to refuse."""
-    return [(f"{citation.group(1) or ''}#P{int(citation.group(2))}", citation.start()) for citation in CITED.finditer(text)]
-
-
-def read_citations(path: Path, lines: Sequence[tuple[int, str]], refusals: list[Refusal]) -> list[tuple[str, int]]:
-    """Every property the body cites, read off the bullets and the lines outside them: a bullet is
-    read whole, so the column its writer wrapped at cannot change what it cites."""
-    tree = list(flat(bullets(lines)))
-    written = [(bullet.line, bullet.head) for bullet in tree] + outside(lines, tree)
-    found = []
-    for number, line in sorted(written):
-        for ref, _ in cited(line):
-            if ref.startswith("#"):
-                refusals.append(Refusal(path, number, f"`{ref}` names no ticket; a property is cited `<slug>{ref}`"))
-                continue
-            found.append((ref, number))
-    return found
-
-
-def outside(lines: Sequence[tuple[int, str]], tree: Sequence[Bullet]) -> list[tuple[int, str]]:
-    """The lines no bullet of `tree` holds."""
-    inside = {number for bullet in tree for number in range(bullet.line, bullet.last + 1)}
-    return [(number, line) for number, line in lines if number not in inside]
-
-
-def read_session_quotes(path: Path, lines: Sequence[tuple[int, str]], raw: dict[int, str], refusals: list[Refusal]) -> None:
-    """Refuse every session turn the body cites with no quote after it: in the bullet or paragraph
-    that cites it, the bullets nested under it, or a quote block or fence right below. A session's
-    records stay out of git until it ends, so a worker host can hold no copy of the turn a ticket
-    points at: what the ticket takes from it has to be in the ticket. A turn is cited where the
-    bullet or paragraph names its session by id before it."""
-    words, last_line = dict(lines), max(raw, default=0)
-    for first, cites_to, last in units(lines):
-        text = "\n".join(words[number] for number in range(first, cites_to + 1))
-        own = "\n".join(raw[number] for number in range(first, cites_to + 1))
-        after = "\n".join(raw.get(number, "") for number in range(cites_to + 1, last + 1))
-        below = next((raw[number] for number in range(last + 1, last_line + 1) if raw[number].strip()), "")
-        named = list(SESSION.finditer(text))
-        for turn in TURN.finditer(text):
-            session = next((one for one in reversed(named) if one.start() < turn.start()), None)
-            if session is None:
-                continue
-            rest = CODE_SPAN.sub(lambda span: " " * len(span.group()), own[turn.end():] + "\n" + after)
-            if not QUOTED.search(rest) and not QUOTE_BLOCK.match(below):
-                refusals.append(Refusal(path, first + text.count("\n", 0, turn.start()), f"session {session.group(1)}'s `turns/{turn.group(1)}.md` is cited with no quote after it; a session's records stay out of git until it ends, so no worker host has the turn, and a ticket quotes what it takes from one (in quote marks, a `>` block or a fence) with the path beside the quote"))
-
-
-def units(lines: Sequence[tuple[int, str]]) -> list[tuple[int, int, int]]:
-    """The body's bullets and paragraphs as `(first line, last line of its own words, last line)`:
-    a bullet's own words stop where the first bullet nested under it starts, and its last line is
-    that of the last bullet nested under it."""
-    tree = list(flat(bullets(lines)))
-    found = [(bullet.line, bullet.under[0].line - 1 if bullet.under else bullet.last, bullet.last) for bullet in tree]
-    loose = dict(outside(lines, tree))
-    run: list[int] = []
-    for number, _ in [*lines, (None, "")]:
-        if number in loose and loose[number].strip() and not ANY_HEADING.match(loose[number]):
-            run.append(number)
-        elif run:
-            found.append((run[0], run[-1], run[-1]))
-            run = []
-    return found
-
-
-def duplicates(path: Path, ids: Sequence[tuple[str, int]], what: str, refusals: list[Refusal]) -> None:
-    seen: dict[str, int] = {}
-    for name, line in ids:
-        if name in seen:
-            refusals.append(Refusal(path, line, f"{what} {name} is already taken, on line {seen[name]}; an id names one thing for good"))
-        else:
-            seen[name] = line
-
-
-# ---- the tracker -----------------------------------------------------------
-
-
-@functools.cache
-def git_at(top: Path) -> Repo:
-    """The repo at `top`, each commit read once in this process."""
-    return Git(top, tried)
-
-
-def rooted_at(path: Path) -> Repo | None:
-    """The repo whose root `path` is, None where it is none's."""
-    top = tried(path, "rev-parse", "--show-toplevel") if path.is_dir() else None
-    return git_at(path) if top and top.returncode == 0 and Path(top.stdout.strip()).resolve() == path else None
-
-
-@dataclass(frozen=True)
-class Tracker:
-    """Every ticket of one `agent/tickets`, by slug and by path, and the repos its work lands in, which
-    every rule reads through it. `collisions` holds the slugs two files claim, which the flat layout has
-    no room for."""
-
-    root: Path
-    tickets: dict[str, Ticket]
-    by_path: dict[Path, Ticket]
-    collisions: dict[str, list[Path]]
-    # what `retired` read, by slug: a tracker is read once per command, and its history only grows
-    gone: dict[str, "Ticket | None"] = field(default_factory=dict, compare=False, repr=False)
-    code: Repo | None = field(default=None, compare=False, repr=False)  # the code repo, None where the project is in no git checkout
-    agent: Repo | None = field(default=None, compare=False, repr=False)  # the agent repo, which is the code repo where `agent/` is not one of its own yet
-    repos_toml: str = field(default="", compare=False, repr=False)  # the repo list's text
-    repo_at: Callable[[Path], Repo | None] = field(default=lambda path: None, compare=False, repr=False)  # the listed repo whose root a path is, None where it is none's
-
-    @property
-    def top(self) -> Path:
-        """The checkout the ticket files are committed in."""
-        return self.agent_repo().top
-
-    def agent_repo(self) -> Repo:
-        if self.agent is None:
-            raise Refused([f"{self.root} is in no git checkout"])
-        return self.agent
-
-    def repos(self) -> list[Repo]:
-        """The repos a round lands in, the code repo and the agent repo. One where the project's `agent/`
-        is not one of its own yet, and then a linked worktree of it is that same repo seen from
-        elsewhere, not a second one to land in."""
-        agent = self.agent_repo()
-        if self.code is None:
-            raise Refused([f"{project_root(self.root)} is in no git checkout"])
-        return [self.code, agent] if agent.top != project_root(self.root) else [self.code]
-
-    def listing(self) -> dict[str, dict]:
-        """The repo list, its tables by name. It opens no repo, so a ticket's names are checked against it
-        without a git command per ticket."""
-        return tables(self.root.parent / REPO_LIST, self.repos_toml)
-
-    def listed(self, name: str) -> Listed:
-        """The listed repo `name`: its absolute path, which is a git repo's root, and its trunk, which the
-        repo has, locally or at `origin`."""
-        listing, file = self.listing(), self.root.parent / REPO_LIST
-        if name not in listing:
-            raise Refused([f"`{name}` names no repo {file} lists"])
-        table = listing[name]
-        path = listed_path(self.root, table)
-        repo = self.repo_at(path)
-        if repo is None:
-            raise Refused([f"{file}: `[{name}]` path {path} is no git repo's root"])
-        integration = table.get("integration") or repo.origin_head()
-        if not integration:
-            raise Refused([f"{file}: `[{name}]` names no `integration`, and {path} has no origin/HEAD to read it from; name the branch its tickets merge into"])
-        if not integration_refs(repo, integration):
-            raise Refused([f"{file}: `[{name}]` integration {integration} is no branch of {path}, locally or at origin"])
-        return Listed(name, path, integration, table.get("check", ""), table.get("setup", ""), repo)
-
-    def ticket(self, slug: str) -> Ticket:
-        if slug not in self.tickets:
-            raise Refused([f"no ticket {slug} at {self.root / f'{slug}.md'}"])
-        return self.tickets[slug]
-
-    def retired(self, slug: str) -> Ticket | None:
-        """The done ticket `tracker retire` took out under `slug`, as its file read in the commit
-        before the one that removed it; None where no done ticket of that slug left. A ticket that
-        stays may still wait on it, and its history is where it is read from then."""
-        if slug not in self.gone:
-            self.gone[slug] = self.read_retired(slug)
-        return self.gone[slug]
-
-    def read_retired(self, slug: str) -> Ticket | None:
-        if self.agent is None or not SLUG.fullmatch(slug):
-            return None
-        path = self.root / f"{slug}.md"
-        name = str(path.resolve().relative_to(self.agent.top.resolve()))
-        removed = self.agent.wrote("HEAD", name, removed=True)
-        if removed is None:
-            return None
-        ticket = read(path, self.agent.text(self.agent.commits(removed)[removed].parents[0], name))
-        return ticket if ticket.status == "done" else None
-
-    def found(self, slug: str) -> Ticket:
-        """A ticket that stays, else one retired, read from its history (`retired`); refused where
-        neither is."""
-        if slug in self.tickets:
-            return self.tickets[slug]
-        if gone := self.retired(slug):
-            return gone
-        raise Refused([f"no ticket {slug} at {self.root / f'{slug}.md'}, and none retired from there"])
-
-    def at_path(self, path: Path) -> Ticket:
-        if path not in self.by_path:
-            raise Refused([f"no ticket at {path}"])
-        return self.by_path[path]
-
-    def ancestors(self, slug: str) -> list[Ticket]:
-        """The ticket's parent, its parent's parent, and so on: the context it is built in."""
-        found, seen = [], {slug}
-        parent = self.tickets[slug].parent
-        while parent and parent not in seen and parent in self.tickets:
-            seen.add(parent)
-            found.append(self.tickets[parent])
-            parent = self.tickets[parent].parent
-        return found
-
-    def children(self, slug: str) -> list[Ticket]:
-        return [one for one in self.tickets.values() if one.parent == slug]
-
-    def with_ticket(self, ticket: Ticket) -> "Tracker":
-        """The tracker as one ticket's text would leave it: what a write is checked against."""
-        return replace(self, tickets={**self.tickets, ticket.slug: ticket},
-                       by_path={**self.by_path, ticket.path: ticket})
-
-
-class Refused(Exception):
-    """What the tracker's rules forbid, said with the rule that forbids it."""
-
-    def __init__(self, said: Sequence[Refusal | str]) -> None:
-        super().__init__("\n".join(str(line) for line in said))
-
-
 def staged_tracker(start: Path) -> Path:
     """The tracker a commit made at `start` is of, which is the one in the repo being committed in:
     the agent repo's `tickets`, or the `agent/tickets` a project whose agent directory is not a repo
@@ -2611,42 +1706,6 @@ def staged_tracker(start: Path) -> Path:
     raise Refused([f"no tracker of {top}'s own"])
 
 
-def tracker_root(start: Path) -> Path:
-    """The tracker of the project at `start` (`tickets_at`), refused where it has none."""
-    if (root := tickets_at(start)) is None:
-        raise Refused([f"no tracker at {start / TICKETS} or above it"])
-    return root
-
-
-def project_root(root: Path) -> Path:
-    """The code repo's root, from the tracker's: the directory the agent repo sits in. It is what a
-    ticket's links are written from, what names the project, and what holds its code, whether or not
-    `agent/` is a repo of its own yet."""
-    return root.parent.parent
-
-
-def tracker_of(root: Path, texts: dict[Path, str] | None = None, start: Path | None = None) -> Tracker:
-    """The tracker `root` holds, or exactly the files `texts` names: the commit hook reads the
-    staged text of every ticket the index has, never the worktree's. `start` is where its code repo is
-    looked for (`repos_beside`), the working directory where none is given."""
-    said = texts if texts is not None else {path: path.read_text() for path in sorted(root.glob("*.md"))}
-    code, agent = repos_beside(root, start or Path.cwd())
-    return replace(indexed(root, said), code=code, agent=agent, repos_toml=listing_text(root), repo_at=rooted_at)
-
-
-def indexed(root: Path, said: dict[Path, str]) -> Tracker:
-    """The tracker holding the files `said` gives, with no repo beside it."""
-    by_path = {path: read(path, text) for path, text in sorted(said.items())}
-    tickets: dict[str, Ticket] = {}
-    collisions: dict[str, list[Path]] = {}
-    for ticket in by_path.values():
-        if ticket.slug in tickets:
-            collisions.setdefault(ticket.slug, [tickets[ticket.slug].path]).append(ticket.path)
-        else:
-            tickets[ticket.slug] = ticket
-    return Tracker(root, tickets, by_path, collisions)
-
-
 def here() -> Tracker:
     return tracker_of(tracker_root(Path.cwd()))
 
@@ -2659,9 +1718,43 @@ def writing() -> Tracker:
     for top in checkouts_at(Path.cwd()):
         if built := ticket_branch_out(top):
             raise Refused([f"{built} is the branch {top} has out, and a ticket file is written in the agent repo's main checkout, never from a ticket branch"])
+    take_turn(tracker_root(Path.cwd()))
     tracker = here()
     tracker.agent_repo()  # every write is committed, so a tracker in no git checkout is refused here
     return tracker
+
+
+TURNS: dict[Path, TextIO] = {}  # the agent repos whose turn to write this command has, each by its open lock file
+WAITED = 120  # seconds a write waits for another's end
+
+
+def take_turn(root: Path) -> None:
+    """Wait until no other command writes the tracker at `root`, and keep the others out until this one
+    ends (`cli`): a write goes from the text it reads here to its commit, and two at once would each
+    write the ticket without the other's change, or meet at git's index lock."""
+    found = tried(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if found.returncode != 0 or (lock := Path(found.stdout.strip()) / "tracker.lock") in TURNS:
+        return
+    held = lock.open("w")
+    until, said = time.monotonic() + WAITED, False
+    while True:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() > until:
+                held.close()
+                raise Refused([f"another tracker command has been writing in {root} for {WAITED} s"])
+            if not said:
+                said = True
+                noted(f"waiting for another tracker command's write in {root}")
+            time.sleep(0.05)
+    TURNS[lock] = held
+
+
+def end_turns() -> None:
+    while TURNS:
+        TURNS.popitem()[1].close()
 
 
 def checkouts_at(start: Path) -> list[Path]:
@@ -2677,65 +1770,17 @@ def checkouts_at(start: Path) -> list[Path]:
     return [top] if agent == top else [top, agent]
 
 
-def refuse(found: Sequence[Refusal | str]) -> None:
-    if found:
-        raise Refused(found)
-
-
-# ---- git -------------------------------------------------------------------
-
-
-def git(root: Path, *args: str) -> str:
-    done = tried(root, *args)
-    if done.returncode != 0:
-        raise Refused([f"git {' '.join(args)} failed in {root}: {done.stderr.strip()}"])
-    return done.stdout
-
-
-def tried(root: Path, *args: str) -> subprocess.CompletedProcess:
-    """A git command whose failing is an answer rather than a refusal: whether a branch is there,
-    whether a tip has landed. Inside `held_still`, a read asked before is answered from then."""
-    reads = getattr(HELD, "reads", None)
-    if reads is None or not args or args[0] not in READS_ONLY:
-        return run_git(root, *args)
-    key = (str(root), args)
-    if key not in reads:
-        reads[key] = run_git(root, *args)
-    return reads[key]
-
-
-# The git subcommands that only ever read, which `held_still` answers a second time from its first answer.
-READS_ONLY = frozenset({"rev-parse", "for-each-ref", "symbolic-ref", "log", "show", "cat-file"})
-HELD = threading.local()  # `reads`, the answers of the scope this thread is in, where it is in one
-
-
-@contextlib.contextmanager
-def held_still() -> Iterator[None]:
-    """A scope in which every repo is taken to stand still for this thread, so a read asked twice
-    is answered from its first run: a reader that asks one question per ticket (the board, the
-    frontier) forks git once per distinct question, not once per ticket. What this process writes
-    inside the scope, and what another process writes while it is open, is not seen until it ends.
-    Cut 2,240 git processes to about 240 in one board render of 488 tickets."""
-    outer = getattr(HELD, "reads", None)
-    HELD.reads = {} if outer is None else outer
-    try:
-        yield
-    finally:
-        HELD.reads = outer
-
-
-def toplevel(start: Path) -> Path:
-    done = tried(start, "rev-parse", "--show-toplevel")
-    if done.returncode != 0:
-        raise Refused([f"{start} is in no git checkout"])
-    return Path(done.stdout.strip())
+def named(listed: str) -> list[str]:
+    """The paths a git command given `-z` lists. Without it git quotes and escapes a name that is not
+    ASCII, and what it prints is no path."""
+    return [name for name in listed.split("\0") if name]
 
 
 def staged(root: Path) -> Tracker:
     """The tracker as the commit being made will leave it: every ticket file the index holds, read
     from the index, since the commit is made of that and not of the worktree."""
     top = toplevel(root)
-    listed = git(top, "ls-files", "--", str(root.relative_to(top))).splitlines()
+    listed = named(git(top, "ls-files", "-z", "--", str(root.relative_to(top))))
     return tracker_of(root, {top / name: git(top, "show", f":{name}") for name in listed if name.endswith(".md")})
 
 
@@ -2744,16 +1789,16 @@ def staged_reports(root: Path) -> list[tuple[Path, str]]:
     text the index holds."""
     top = toplevel(root)
     show = (root.parent / "show").relative_to(top)
-    listed = git(top, "diff", "--cached", "--name-only", "--diff-filter=ACMR", "--", str(show))
-    return [(top / name, git(top, "show", f":{name}")) for name in listed.splitlines()
+    listed = named(git(top, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--", str(show)))
+    return [(top / name, git(top, "show", f":{name}")) for name in listed
             if Path(name).parent.parent == show and Path(name).name == "report.md"]
 
 
 def staged_paths(root: Path) -> list[Path]:
     """The ticket files this commit writes: what the hook has to answer for."""
     top = toplevel(root)
-    listed = git(top, "diff", "--cached", "--name-only", "--diff-filter=ACMR", "--", str(root.relative_to(top)))
-    return [top / name for name in listed.splitlines() if name.endswith(".md")]
+    listed = named(git(top, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--", str(root.relative_to(top))))
+    return [top / name for name in listed if name.endswith(".md")]
 
 
 # ---- the command line ------------------------------------------------------
@@ -2761,15 +1806,17 @@ def staged_paths(root: Path) -> list[Path]:
 
 def cli(argv: Sequence[str]) -> int:
     """The command line as a call: what `main` runs, answering with the code it would exit on."""
+    global tyro  # the commands' annotations, strings until tyro reads them, name it
+    import tyro
+    from tyro.extras import SubcommandApp
+
+    app = SubcommandApp()
+    for name, run in COMMANDS.items():
+        app.command(name=name)(run)
     try:
-        return app.cli(prog="tracker", args=list(argv), description=__doc__, config=(tyro.conf.OmitArgPrefixes,)) or 0
-    except OSError as missing:
-        print(f"tracker: refused: {missing}", file=sys.stderr)
-        return 1
-    except Refused as no:
-        said = str(no)
-        print(f"tracker: refused:\n{said}" if "\n" in said else f"tracker: refused: {said}", file=sys.stderr)
-        return 1
+        return answered(lambda: app.cli(prog="tracker", args=list(argv), description=__doc__, config=(tyro.conf.OmitArgPrefixes,)))
+    finally:
+        end_turns()
 
 
 def main() -> None:

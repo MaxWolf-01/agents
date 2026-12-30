@@ -1,3 +1,229 @@
+## 1.5.0
+
+- A question holds only what decides it, and marks the asker's pick
+  When a coding agent puts a multiple-choice question to its user, it now marks the option it would take and gives a one-line reason, or says why it has no pick. Such marks were previously banned, which left the user to work out the tradeoffs. Questions must also say whether the choice matters. An automated reviewer, run on a random share of design questions, now sees the user's messages and can suggest dropping options or changing the pick. A new page check fails comparison pages that don't fit on one screen.
+- A worker spawned before there were trials can be resumed
+  A resume copies the file with its ticket's side of a trial, which only a spawn since b0f1f6a1 writes; it is made empty where there is none. Without it every resume of an older worker failed at the copy, for twenty minutes on the machines that dispatch from a checkout.
+- What matters most reaches max by itself, in a list he gets through in a sitting
+  The list of things waiting on the user now also includes proposed tickets, tickets with unanswered questions, and unaddressed findings of the retros, which review the agents' work. These appear only once the ranking agent judges them worth more than the middle of what else waits. The list holds about 12 ranked items plus anything graded most important, and the rest sits in a fold with reasons. A new command, `hv matters`, stores the user's own dated statements of what matters now, and the agent ranks by them. The agent also carries out the user's word on a ticket or finding.
+- Any part of mx can be tried by a coin, and `trials` shows how each trial goes and ends it
+  A trial is a file, mx/trials/<name>.toml: its question, what the coin falls on (a design question, a page or a build), the default, the options with their shares, the outcome that decides, its rule and its end date. `trials` lists every one with its sides, their outcomes, how large a difference it can still show, and a warning where an option is sent back clearly more; `trials end <name> --reason "…"` ends one on every machine. A build's trial changes the model, the effort or one skill's text a worker gets; the side is settled at the spawn, stays through every resume and is joined to how the build ended. The critic's trial and the page reader's run on it, each thing keeping its side; `critic-report` is gone. `trials` and `shown` keep what they read (~/.cache/mx/kept.sqlite) and answer in seconds; a model reads max's words on pages only where `--read` asks for it.
+- A job waits for the user only from an ask to his answer
+  A job's purple mark on the hub and its desktop notification are up only while its command asks: from the moment it wants the terminal or a security key until Enter, the touch, or the end of what asked. Before, a `job run --tty` counted as waiting for its whole life, so a deploy that compiled for minutes looked like one that needed him. Every command now starts in the background of its pane, so the kernel stops it as it asks; one process beside the runner raises and clears the mark. `job touch` is how the YubiKey agent's askpass says that a touch, or the password after it, is waited for. The notification names the job's tmux session, the host and the command. In a job's meta and in `running --json`, `waits` and `asks` stand for `tty`; meta keeps a fixed `tty=0` for machines on mx 1.4.0 or older. A hub that runs the old code has to be restarted.
+- The queue sends a worker only to a machine that can run it
+  Background agent workers now start only on machines that can run the command-line agent they use (Claude Code or agy) and are signed in to it. Before, the scheduler ignored this when choosing a machine. A request that no machine could satisfy, including one for an unknown account or an unsupported permission mode, is now refused immediately with the reason. Workers already queued keep waiting if a login is lost, and the machine listing shows why each agent cannot run there.
+- A release's hour stands still while its checks wait for room
+  In the merge queue tool, which tests each change before landing it on a branch, time that a build, setup or check spends waiting for free capacity on the machine no longer counts towards its deadline. A new option, `--room-wait`, limits that waiting separately, to two hours per command by default. A request that exceeds it is refused rather than reported as a failed check, since nothing in it is known to have failed. The tool also prints when such a wait begins and ends.
+- Each session has an address in the hub
+  In the hub, a browser page listing coding-agent sessions across your machines, each session now keeps its own web address while you are in it. Before, the address returned to the hub's root. You can now copy a link to a session, use back and forward between sessions, and reload a tab without landing in a session last opened in another tab. Rows in the sidebar are real links, so a middle-click or ctrl-click opens a session in a new tab. Addresses also open ended sessions missing from the sidebar. If a session cannot be found, the hub shows its homepage and says why.
+
+## 1.4.0
+
+- The two-machine checks of job no longer wait out a change bun does not tell of
+  The wait in `mx/job/machines.full.ts` looks again twice a second besides at each change, since bun 1.4.5's `fs.watch` drops a file's second change close behind the first, which node does not. The check of a lost line failed once by it in the runs of 1.4.0, 100 s late. A fix to a test alone, reviewed by session rr7k, whose point on the listeners is in it; the file passed three times on pc.
+- Automatic "ok" turns fold into one row, and an icon says who sent a message
+  Chat turns that nobody typed for and that only say "ok" or the like stand as one closed row: how many, what they replied, what started them, a failure first. A click, Enter or a link opens it to each message and reply. Who sent a message is an icon with its word on hover: you, a job, a background task, a subagent, another session; a job or a session keeps its name beside it, and a job's message no longer stands under "you". An Antigravity session's page shows the message that started a turn, and its log what each slow command and subagent came to.
+- On a phone a question can be opened, answered and left by touch
+  On a phone the session page opens on the newest turn, with Turns, Tasks and Timeline as three names in a row, one tap apart, in place of an icon nobody found. A question fills the screen under a row that stays in sight, with the items before and after it and a close button, and the words at its foot are buttons. What was picked stands above those buttons, and after a send the tasks show what went. A chat turn's line in the timeline shows no stray markdown, and the tool-call log can be closed by touch. At desk width the page is as before, but for that line, and the card's words can be clicked there too.
+- Two commits at once in an agent repo both land
+  A `tracker` write that meets another git in the agent repo waits up to ten seconds for its lock and lands, where it was refused with the ticket file written and not committed. It asks again too where another commit landed while its own hooks ran, and says so where another session's commit took the file in first. A lock that stays is named, with the file to remove and the command that commits what was written. `tracker retire` and `drop` do the same.
+- The laptop takes agents' work while max has opened it
+  The queue starts a worker on the laptop, and an agent's heavy run starts there, only while max has opened it until a time, or while no other machine answers. `hosts open zephylux --until 22:00` opens it, as does "I'm home till ten, use the laptop" said to the hypervisor; `hosts close`, that time or battery closes it. Open, it takes one worker and one heavy run at a time, in the slice of 8 GB and 5 threads. Whether it is open stands on the laptop alone: `room may` says it to the shell's guard, the drain, `mq` and scripts, and `queue` shows it on every machine. Before, the queue took the laptop once every other machine was full.
+- A hub that starts with nothing kept answers in 6 s, not 21 s
+  A hub with nothing kept from the one before, as after a change of what it keeps, reads every session before its first answer. To find which session goes on from which, it looked through all sessions' directories once for each session, 882,360 looks for 860 sessions. It now looks through them once and keeps that right by the disk's notices. The names of running sessions and of tickets are read once a read too, and the questions of an ended session, which nothing shows, are not rendered. Measured alternating, five rounds at 860 sessions: 21.2 s before, 5.6 s now (median); a read with everything kept takes 1.65 s where it took 1.50 s.
+- The hub's page is TypeScript modules that tests call
+  The script of the hub's page moves from one block of some 6,400 lines in container-hub.html into TypeScript modules under mx/hub/page/. What the page decides (what is listed and in which order, what a key does, what a row says, what is sent) is tested by calls, 357 of bun's tests in about a second, and a check stays in a browser only for what a browser alone can show: 22 scenarios where there were 127. The hub has bun translate the sources at its start and whenever one changes; a release carries the translated script, so an installed mx needs no bun. If a translation fails, the hub says so in its log and goes on with the last script that worked, or the release's. The page looks and behaves as before, with everything master's page had.
+- A project's retro starts at most once in three days
+  A due retro waits until three days after the project's last start, and its log line names the moment the hold ends. Before, a project could start one a day and three in seven days. What makes one due is as it was: a number of merges, or 14 days with any commit. Resuming a run is no new start, and a run started by hand is never held.
+- Every other skill and the standing instructions, shorter
+  The text of the skills, base-harness/, claude/CLAUDE.md and the output style is 7% shorter; what every session loads of base-harness/AGENTS.md is 6% shorter. Repeats, reasons and copies of a command's --help are gone; every rule stays, as far as six readers could tell, who named 24 lost lines that are back. The retro's skill names its scripts and leaves what each does, the order of its stages included, to their docstrings.
+- Agents read every page with yoink read
+  Both instruction lines (base-harness/AGENTS.md, mx/skills/dispatch/worker-prompt.md) now name `yoink read <url>` instead of `curl defuddle.md/<url>`, keeping the shorter skills' clause on raw curl and webfetch. yoink is installed for every worker user on pc and xmg19 since their deploys on 2026-12-29, and falls back to defuddle.md by itself. max's yes: session r6y9 Q1 a, item 3.
+
+## 1.3.0
+
+- A job's end reaches its agent on any machine, and is kept until it has it
+  A job's end is a message in its session's mailbox, a directory on the disk, and stays there until the session's transcript holds it. So it survives a closed session, a `/clear`, a handoff, a reboot and a killed tmux server, on Claude Code, Antigravity and pi, and the process that waited beside each job to deliver it is gone. An idle session is woken at once, one at work hears at its next step, and after a restart no session starts by itself: its mail is there with the next prompt. `job run` and `call` take `--on <machine>`, and `log`, `wait`, `stop`, `probe`, `rm` and `running` find a job by its name on whichever machine runs it. An end goes straight from the job's machine to the session's, over an ssh line that a small process holds only while something is owed, so a session can move while its jobs run (ADR 0008). `job mail` lists what waits, holds and resumes deliveries, and sends an end once more. `sessions tell` and `sessions inbox` use the same mailbox, so a message also reaches a session on another machine or one that has ended.
+- One damaged entry of what the hub kept costs one entry
+  A hub that starts takes up what the last one had read. Where one session's entry in it lacked a field or was cut off, all of it was thrown away and every session read again, 23 s with the hub empty at 900 sessions. Now each entry is checked by itself. One that cannot be used is named in the log and read anew before the first answer, and the rest is used as it is, so no session is missing from that answer: a tab lets go of the drafts it keeps for a session that is missing.
+- A release passes its own checks
+  The checks a release runs no longer fail now and then: they wait for the event they are about, with two minutes for a busy machine, and fetch their browsers and build their scripts' environments before any clock runs. A check of a real Gemini call skips only where the plan is used up. A release that is refused prints what failed and names the one file that holds everything the checks said. What the runs found in the product is mended there: the hub's page keeps the keyboard where you moved it after bringing a page back, keeps a press of Space on the rail and an act on the queue through a read of the hub, and keeps the pages of a hidden account; `job stop` tells a stopped command's own exit; a pickup commits before the reader of threads can, so that no thread goes unfiled.
+- Killed sessions are listed and can be resumed
+- Mq checks under coverage fail by chance
+- The Blood command-line library leaves its prototype
+- The hypervisor is a session of mx's, and works by mx's commands
+  The hypervisor, the agent that coordinates max's coding sessions, loses 17 of its 21 tools and works through the shell; bash, read and the memory's zoom and date stay. Its prompt is 46 % shorter. What it did by tools of its own, any session can now do by a command: `sessions start` opens a session in a tmux window on the model pick-model gives, `sessions tell` leaves a message or, with --wake, starts a turn on it, and `sessions inbox` opens what waits. A wake also starts a hypervisor that has stopped. The hub shows which session started another. `spawn --account` runs a task on a given account.
+
+## 1.2.16
+
+- The check of what a cleanup leaves counts jobs alone
+  `job` keeps its lock files in `.starting` beside the jobs since af40a1ac, and the check took that folder for a job left behind, so it failed in every whole run since. A fix to one line of a test; no product code changes. Checked on xmg19: the check itself passes.
+- Every later stage of the retro reads the whole month of the user's messages
+  A retro now sorts the past month of the user's messages near the start of a run, right after its fresh reading of the period, where it did so after most stages had finished. The file it hands on holds every reading by week, with example messages and how often two readings by models agreed, where it held two lists of groups. The stages that pick, trace or weigh read it: follow-up, go-deep, the lens pass, prompting and synthesis. Follow-up also writes `again.md`, which holds each thing the user had to say again against the rules already written, and says whether the rule does not hold, is not read where the agent acts, was written since, or is missing. The fresh reading gets none of it, and a test holds that.
+
+## 1.2.15
+
+- Each machine starts the workers asked for on it, also while pc is away
+  Every machine keeps the workers asked for on it and makes their starts itself; pc keeps only the order across all of them. After three minutes without an answer from pc a machine goes through its own in the order they came, and once pc answers, what has not started stands in its one list again. A start has a number that its target takes once, and a target that said a start was not made refuses it from then on, however late it arrives, also after a reboot or a power cut.
+
+## 1.2.14
+
+- A machine that hangs no longer holds up the hub's own pages, and its place menu keeps the keyboard
+  The hub tab opens its event streams at the port's other name (localhost for 127.0.0.1), which has six connections of its own, and what it asks of a peer by itself goes one request at a time and is given up within seconds. A click on this host's page took 5 to 15 s while a peer hung, and takes 0.07 s now. The chip that opens the place menu keeps the keyboard when it is drawn anew, so esc closes the menu.
+- What waits on the user is ranked every 50 minutes at most, and at once by a button
+  Changes of the queue are gathered: the first after a ranking waits until 50 minutes after that one began, and nothing runs where nothing changed. A button in the hub, with the key `n`, ranks at once and shows how long until the next ranking; what came since the last one is marked as not ranked yet. Where the hypervisor is off, the rail says so and a press starts it. The hub reads how the ranking stands from `ranking.json` beside the judgments, which the hypervisor writes. The button needs the hub's new `--rank`.
+- The skills show, dispatch and tracker, shorter
+  An agent that dispatches a ticket without children reads 37% less, one that files or rules on a ticket 27% less, a worker 12% less and one that builds a page 8% less. Each rule is said once, what a command's --help says stays there, and what only a ticket with children needs moves to dispatch's TREE.md. Three things fd4a640b had left red in `make check` are repaired: the README's figures are rendered again, how-a-ui-behaves.html shows the scrollbar rule, and what mq's scratch leaves behind is tested in the fast suite.
+- A command reaches its shell as written
+  `systemd-run --scope` puts in words of its own environment for a `${x}` or `$$` in the command it is given. Since 9e992413 every Bash call of every agent on the laptop goes that way, so a shell's own variables came out empty: `rm -rf "${dir}/build"` ran as `rm -rf "/build"`. `job` under JOB_SLICE, `room run`, a worker's runner and the retro's sandbox now pass `--expand-environment=no`; a check of `job` and one of `room` fail without it.
+- What waits on the user is skipped, put off, done or taken back, by a press, a key or a word
+  Each act is one call of the hub's (`POST /api/queue`, `container-hub act`), kept in one record on the machine where the item waits; a peer's item is acted on there. What is put off is gone from every list until its time or until it changes, and a time past its deadline is said before it is taken. "Done" is typed with its word into the session that asked, and the act is refused where that fails.
+- The README's images are drawn from the house tokens as they are
+  The four README figures are rendered again, since the thin scrollbars changed the tokens they link and `make check` refused every tree for it.
+- The hub draws the open work as a map, and the evening's fixes
+  The hub gains a landscape page, a map of all unfinished tickets and open sessions with related work placed close together; it shows what has gone quiet or waits on max, and which tickets are worth most for an hour of his time. Fixes in the background tools: starting one job name twice at once runs a single job, cleanup reports worktrees it could not delete, an unresponsive host counts as unreachable after 30 seconds, ticket boards show raw HTML as text, and dependencies move up. Every page of the house style has thin scrollbars with nothing behind them, and the show skill carries that rule.
+- The tracker reads only the tickets that changed
+- Test runs leave no script environments
+- Unattended runs wait out an outage
+- The check of half a character expects U+FFFD
+  The reader of transcripts makes half a character U+FFFD since 09fe4a1f; one check of the handoff's thread reader still expected a question mark.
+- The adapters hold a read-only run to reading, and lose no message to a slow tmux
+  11 bugs of the code between mx and each base harness, each with its check. A run held to `--reads` alone could write and edit files, the cold reader among them; one tmux answer slower than 10 s lost a job's message to its agent; one dropped connection ended the reading of every plan's quota; a prompt that opens with a dash failed a worker's resume; and a process whose name is no UTF-8 broke the lookup of the session above it.
+- The session page and its hooks lose nothing an agent or the user wrote
+  17 bugs, each with its check. A click on a page still loading no longer replaces the answers staged before it; a session's records reach the agent repo's history whatever its `show/` holds; half an emoji, a line separator of Unicode's or a cut-off log line ends no page; a full disk leaves each file whole or as it was; code in any fence hides no section; and the hook against `pkill -f` lets its own advice through and catches `--full`.
+
+## 1.2.13
+
+- A hung lock never outlasts its limit
+  The time limit on work with mx's session records repeats its alarm until one is heard, and ends the block by an exception no read under it catches. A prompt or a pickup could hang by it as the release did.
+- A job runs under its caller's memory and CPU ceiling
+  `JOB_SLICE`, which the dotfiles' claude-shell sets on the laptop, puts each job's command in a systemd slice. tests/job/job.test on xmg19: 184 checks green, none red, when it landed; its last ones were still running. max, 2026-12-29: skip the suite for this kind of merge.
+- The hypervisor has a shell
+  It has pi's bash tool as every pi session of mx's has it: a call past 30 s becomes a job, whose end starts a turn and is told at the next start where the hypervisor was off. Small things it does itself, `lifelog` and git logs among them; code, tickets, docs and work max wants to watch still go to a session. Its commands carry none of what its own pi signs in with. ADR 0007 replaces 0004.
+- Work waits in one queue, and each machine says whether it has room
+  `room` holds each machine's list of heavy runs: a suite or a build asks for memory through `room run`, waits until it is free and is ended at its limit, and `make test`, `check`, `coverage` and `test-full-path` ask by themselves. `queue` holds the workers of every machine that have not started; `dispatch ctl spawn` hands a worker to it, and `queue first`, `hold`, `only` and `go` change the order. `hosts` shows both. A hook tells an agent how to ask where the kernel ended a command that did not. ADR 0006 has the reasons.
+- fix(adapters): a session in a tmux pane is found there though Claude Code's registry names none
+  Claude Code sometimes leaves a session's tmux pane out of its registry entry, as when many sessions start at once. mx took such a session for one outside tmux, so the hub gave it no input box, an Enter it lost was not pressed again, and a message to it once resumed found no pane. The pane is now read from the environment of the session's process where the entry names none; a process outside tmux still has none.
+- Answers staged before a hand-off are staged on the new session's page
+  What max staged on a session page and had not sent is now on the page of the session that took the handoff over. Before, only the old page could pass it on, and the hub closes that page as its session ends, so the answers stayed behind under the ended session. The new page fetches them from the pages that held the item before, however many hand-offs ago, past sessions that draw no page. An answer already given on the new page wins, and the older one goes. With no hub, staging is kept under the context's id in place of the session's code.
+
+## 1.2.12
+
+- Claude reviews from a Gemini worker write their report
+- No fast test waits out a retry
+- A link to another session's page goes there at once
+  In the hub tab, a click on a link to another session, such as a handoff's successor, opens that session immediately where the tab already holds it. Before, the tab first read all the host's sessions again, over 20 s on a busy host, showed nothing meanwhile, and held up every other link clicked. A session the tab does not hold yet still waits for that read; the rail's log says so, and other links keep working. A link that resolves late no longer takes the user away from where they have gone since.
+- Help texts say the user
+- A page's links to files open outside the hub tab too
+  A link to a file on a markdown page or a session page, written as a file:// address, did nothing where the page was open in a browser tab of its own, since a browser refuses such an address on a page it got over http. Every page the hub serves now points these links at the hub's own copy of the file there, under the host's prefix for a page of another machine; in the hub tab they work as before. One place does it for all pages, and the session page's own version of it is gone.
+- The hub in modules
+- mx installs on somebody else's machine
+  `mx-check`, new, names the tools a machine lacks and what each is for, and installs nothing. Without uv the hooks do nothing and a session's start says so once, where every prompt showed errors. With no machines list, `hosts` places a worker on this machine; dispatch names a missing git, tmux, jq, uv, pgrep or claude; `review` and `model-runs` run on uv's Python where there is no `python3`; `pick-model` gives its reason for not knowing the quota once. The README's "On your machine" says how to take the setup, the plugin alone or the clone with `mx/adapters/install`, how `agent/` is kept, and what in it fits max alone. The tracker and dispatch skills say "standing instructions" where they named Claude Code's CLAUDE.md, which Gemini and pi do not have. `tests/test_stranger_install.py` runs the README's steps in an empty Debian up to a dispatched worker, against a stand-in for the model's API.
+- A held Claude run writes where its --writes reaches through a symlink
+  Claude Code matches a write against the real path, so a rule naming only a symlinked path refused it. On an Antigravity worker home is a folder of links, so both code-review subagents of the first two agy-built tickets were refused their reports. The write and hide rules of a held Claude run now name the real path beside the given one; a model-runs check holds it, and a live Haiku run wrote through the link with the fix and was refused without it. The merge's check leaves out the two live agy runs, which Gemini's five-hour quota refused.
+- The thread reader sees the question beside each answer
+  At a pickup it now reads the turn records of the session's page whole, with the question or to-do under each line of max's that answers one, where it had only the last 1,200 characters the agent wrote. On 17 of his sessions, read twice each, it finds 15 of 16 known lost threads instead of 11, with 5 needless instead of 4, for about 2 cents more a pickup. More effort and opening files did no better and are not in it.
+- Skills say the user
+- An Antigravity worker's shell is a plain one
+- The tmux skill is gone, and `job --help` is where a long run is explained
+  The skill that taught agents to run long commands is removed; `job`, which it described, stays as it was. AGENTS.md asks for `job --help` before the first `job run` and names what is there: a message only on failure, an earlier reminder, a server, a prompt for max. Three facts that stood only in the skill moved: a driven terminal program gets a tmux server of its own and a session no message reaches waits with `job wait` (AGENTS.md), and one unlock reaches one command, a pane is read through `job log`, and `job` works alone on a host without mx (`job --help`). The skills that pointed to it name `job`.
+- The panel on agents' time shows dollars beside the hours
+  One switch, hours | dollars, redraws the same weeks and roles by what their tokens cost at list price, split by what the tokens did. Beside each role stands what an agent hour of it cost, and a click on a role in dollars lists its jobs, the dearest first. The prices, their source and day, and that max pays by subscription stand behind `?`. A hub whose `agent-hours` says no dollars draws the panel as before.
+- A renewal runs on its session's login
+
+## 1.2.11
+
+- A pickup in the sessions' checks starts no thread reader
+  The reader's job ends some seconds after a pickup and wakes the session it ran in, so the next step of the check met a busy session. The release of 28 December was refused by it, in the whole run and alone. Tests alone; one review, no findings on its correctness; the file passed three times in a row.
+- Workers stay off a laptop on a slow line
+- Steps that need the user's hands are walked in the chat; the wizard skill is gone
+  `/mx:walkthrough` replaces `/mx:wizard` and its script template: the agent does all it can first, asks for one thing at a time, checks it, and lets what it finds decide the next step. Several touches in a row still go in one short script that decides nothing. Steps to be followed with no agent there go in a README or runbook, written after they were walked once.
+- Ideas max mentions in passing get tickets at a pickup
+  When a session starts from a handoff, one call to Sonnet at low effort reads what max typed in the session before, the last thing the agent said before each message, the handoff, and the trackers the session touched, and files an open ticket for each idea that has no home. Such a ticket quotes him as he typed it, carries a priority and the reason for it, and cannot be claimed until an agent has looked whether it belongs there. The new session's page lists what was filed under "threads you left", and below it what was dropped and why. A quote counts as his where the model left out filling words alone; what concerns an employer's work stays out of other projects' trackers. `MX_THREAD_READER=off` turns it off.
+- What a command prints, and what a page shows, leads its reader on
+  The CLI skill gains a rule, "Each answer leads to the next": an answer holds what decides its reader's next step, and names the command that shows the rest, in the caller's own terms. Principle 3 points to it, and the house style's habit on progressive disclosure says the same of a page: what was left out says how much there is, and a state that needs something done holds the control that does it.
+- Job wakes only for what needs it
+- Idle sessions keep their cache
+- Job stop ends a stopped command
+- The hub starts from what it kept again, and requests no longer race
+  A hub started anew, or run again on new code, uses the read it kept, where since 27 December it could fail on one session and read every unit first, over a minute at max's size. Looking up whether a page may be served no longer fails while another request opens one. Both tests fail on the code before; the start's own test had passed on it, since the fallback shows the same rail, only later.
+- Starter picks the base harness
+- The menu that moves a session no longer stays open twice
+  The place menu of a session, opened in the row over the sidebar while its session page was still loading, was drawn a second time in the page once that was there, and closing it took only the first away. It now goes along with the page, the keyboard on the row or the chip it was on.
+- A change on disk costs the hub 2 to 4 times less
+  A round of the disk watch reads again only the units a change touches: what units share (the registry, the trackers, the logs of the agent repos, the look for transcripts) is kept from one round to the next until a notice names something it was read from, and only the changed rows are digested. With 100 running sessions, median processor time per change before and after: a status line drawn 12.2 and 5.0 ms, a session going busy 49 and 19, a ticket written 171 and 62, a commit 279 and 123, on a busy host, so the ratios count. Reading every unit costs what it did.
+- 34 bugs of the hub and its page are fixed
+  One session whose record held an odd link or a file that is not UTF-8 emptied the rail in every tab; now that unit alone is left out or read around. A session copied from another host or profile while the disk was full stayed cut short for good; now the pages go first and the transcript last, whole or not at all. A key held too long no longer counts as the second press that closes a pane, or sends an answer several times. The hub's tab keeps half-written answers and first prompts through a reload onto new code, a click on the rail survives a redraw under it, and an item of the queue brought back at once stays in hand. A session starts in a directory whose name tmux would expand. The rest concern links, text encodings and dropped files.
+- Starter hides other model field
+- An Antigravity worker gets a shell and file writes
+  The agent file dispatch writes for an Antigravity worker now names its tools: read_file, write_file, edit_file, run_command and search_web. Without a list Antigravity gave the worker only its chat tools, so the first Antigravity worker on a real ticket (dotfiles yoink-fetches-through-a-chain, 2026-12-27) stopped at once, unable to run a command or write a file. agy's own subagents, messages, tasks and schedules stay out, since mx's primitives do that work; agy 1.6.2 adds manage_task by itself. A dispatch check holds the list.
+- Question fields take pasted and uploaded files
+- The session page's checks read no real session of the machine they run on
+  Sessions of other base harnesses are kept under `XDG_STATE_HOME`, which no check of the session page moved, so five of them read this laptop's own. They went red on 2026-12-27, once a Gemini session had a page there, and stopped every release made here.
+- Gemini sessions reach the session copies
+- Every page of the house takes a colour scheme, picked on a card at its sun or moon
+  Colour schemes are a file each, and every page of max's tools can wear any of them: House by day and by night, Soot and Slate by night. A click on the sun or moon opens a card that shows each scheme on the page under the pointer; a pick is kept for that kind of page or used on every page, and `i` switches day and night everywhere. The house style says once what a scheme sets, what is derived from it and where each colour is used, and a check refuses a scheme that leaves a colour out, misses a contrast, or gives a chart two neighbours a colour-blind reader could confuse. diffview, the session page, the board, the hub, the retro report and the demo gave up the colours they held of their own. The session page's small grey text is larger, and darker by day.
+- The test suite behaves the same whoever starts it
+  A test run drops what tells whose session and which worker it was started from, so a job that a test starts takes nobody for its owner. Before, the full suite was red whenever an agent started it: two tries at the mx release failed on test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_others, whose jobs were still waiting to tell that agent of their end. Tests alone, reviewed.
+- diffview wears the house style, with new keys, an icon bar and a fraction of its old cost The page max reviews changes on takes the house's colours, type and fonts, by day and by night, and its bar is icons with tooltips on one row. `c` comments on what is in hand and `C` on the whole diff, `v` and `V` pick a line and a range, deleting a comment asks first, and any served page without a summary offers to write one. A page carries each file's text once and packed, so one of 83 files went from 8.8 to about 3.1 MB; `--watch` waits for the system's notice of a change instead of asking git every two seconds; the container hub keeps at most 32 MB of pages rendered anew. On every page that uses `keys.js`, a held Ctrl or Ctrl+Alt shows the keys, in columns where the page names groups, and a page put in front in the hub has the keyboard without a click. The history of a page of `A...B` lists only the commits its diff shows. Old pages open on the new template with their comments.
+- The tracker loses no ruling to a write beside it, and 26 smaller bugs go
+  Two tracker writes at once lost one, and a landing wrote an old ticket over what its sync had brought; a write now waits its turn, up to 120 s. The retro page saves comments past 64 KiB, a placed retro clears its own repo's tree alone, and the rest, a commit each, are in the tracker, the retro, model-runs and the show tools.
+- claude-redact-secrets finds what it missed, and five tools have tests
+  The tool that takes secrets out of transcripts left a secret at the start of a printed line, or in quotes after its name, and reported success. diffview cut a hunk at a form feed or a lone carriage return, extract-conversation dropped a message holding a Unicode line separator, and `tre --limit` counted two directories as one. The three, session-index and diffview's patch parsing have property tests.
+- A command under job finds the session it runs in
+  With `job` and mx's session record both on master, no command an agent ran found its session: above it stood the job's runner and tmux, and no Claude Code, Antigravity or pi. A pickup recorded nothing, and a handoff began a second session. The search now goes on from the runner to those above the job's caller, which the job keeps, through an outer job too, so it holds for a run begun in a call that has returned. Which tmux pane a process is in is still asked of its real parents, so no message goes to the pane a job was started from.
+- The hub runs no command that a cloned repo names
+  A folder in a clone can pose as a repo of its own, with settings that name commands, and git ran them as soon as the hub served a file from it. The hub, and the tracker and diffview it starts, now refuse such folders; for a repo unpacked from an archive, the settings known to run something are off for what the hub reads itself.
+- Each plan's use is kept over time, and `plan-use` reads it back
+  Every reading of how full a subscription's week or five hours are, which the status line, `clawd quota`, the drain and the quota spender make anyway, leaves a line in `~/.local/state/mx/plan-use.jsonl` where it says something new. `plan-use --since 2026-12-21 --until 2026-12-28` says how many points of each plan a span of time took, over its resets, and from which reading to which it counted.
+- Long commands run as jobs on every base harness, and an agent hears of an end once
+  Long shell commands of an agent go through one job runner on pi as they do on Claude Code, and the session is told how each ended, also when it was closed meanwhile and is resumed. An end the agent has already read in `job wait`, `job log` or `job probe` is not told again, and a job's message that needs nothing is answered `ok`. A killed runner, a closed password prompt, Ctrl-C at a prompt and a starved machine no longer leave an agent waiting for good or told something untrue; a command that hangs is reported after 5 minutes. The hub shows which jobs a session waits on, read from `job` itself, and does not move a session while one runs. The retro's readers are processes of their own, started with `spawn` and waited on with `job wait`, which costs about 15 % more for the same reading. `job probe` lists a thousand ended jobs in 0.2 s.
+- Every session has a record of mx's own, and is called by four signs
+  A session gets an id at its first message and keeps it: through a `/clear`, a rename, a crash, a handoff to another program, and a move or a handoff to another machine. It is called by the first four signs of it, such as `k7m4`, in the hub, on its page, in the status line and by `sessions`. One window at a time goes on with a session, in Claude Code, Antigravity and pi: a second one is told as it opens it, with the command that goes to the first, and a message sent there all the same is refused before a model runs and comes back. The hub goes to the window that has a session instead of opening it twice. pi offers a handoff after `/new`.
+- A pickup brings what was left open, and the handoff has no fork
+  A session that picks up a handoff is given what the one before left open: its questions and to-dos under their numbers, the plan steps not done, and the jobs and workers that still run. The new page holds them from its start, and the old one says in a line where they went and counts none of them. `dispatch` keeps which session started, resumed or waited on each run (`dispatch ps --session`), so workers started from inside a script are found too. The handoff skill asks only for what a handoff alone can carry: for each open thread, what max approved of it and what holds it, and the next context starts what nothing holds. A pickup asks no other host and takes about a second.
+- The hub shows what agents' time goes on
+  The workflow's model runs now log what each run was for and why it started. Starting a subagent names its purpose (`spawn --kind`), and resuming a worker or continuing a subagent names the reason (`--because`). The hub's homepage breaks the agent hours down by week and by role, keeps the hours that stood still apart, and sorts a sample of runs by purpose at a press. A code review given no starting point begins where the last finished review in the run log ended, and refuses if there is none, so commits carry no `Workflow-stage:` line any more.
+- The page reader takes any file
+- A notification closes on GNOME
+
+## 1.2.10
+
+- The retro reads how max prompts, and how OptChat's memory evolves
+- chore(license): MITNC-1.1, with a notice naming Anthropic
+  The license goes from MITNC-1.0, which excluded Anthropic by name, to MITNC-1.1, which excludes any AI lab that restricts the public's research or gates its best models while its own use stays free. Below the unchanged 1.1 text stands a notice that the copyright holder regards Anthropic as such a lab, with the source. Notices for third-party parts stay as they were, and copies released before this stay under MITNC-1.0.
+- Session page links open outside the hub too
+- A call's output always arrives whole
+- A sync that times out ends whole
+- A pane that asks max says which session asks
+  When a job an agent started waits on max, its pane prints `Asked by session <id>`: above the prompt of a `--tty` job, on a line of its own under the prompt of a command that asked for the terminal itself. The hub's search finds the session by that id. The desktop notification stays as it is; the ticket asks-show-in-the-top-bar replaces it.
+- A hub started anew answers at once
+
+## 1.2.9
+
+- Pages load without Google's fonts
+- fix(session-page): the Stop hook runs again outside pytest
+  The Stop hook puts skills/show on its own sys.path, so it finds cold_stamp when Claude Code starts it. In mx 1.2.8 that import failed at the end of every turn, and no session page was rendered. make check now loads every Python hook in hooks.json outside pytest, whose pythonpath had hidden the missing directory.
+
+## 1.2.8
+
+- Pages show instead of narrating
+- What became of a page is on record
+
+## 1.2.7
+
+- A folded rail leaves no strip at the window's edge
+  With the rail folded away, 29 px of it stayed in sight at the left edge until the hub tab had drawn its workspace over it, on every reload. A folded sidebar now clips what it holds. A browser scenario holds the hub's first answer and compares the window's edge with its empty middle.
+- A tab draws before every detail is read
+
+## 1.2.6
+
+- Two fast tests hold on any host
+- Private instructions reach every base harness
+- Coverage gate green on master
+- The hub restarts without a hang
+- Local hub actions never wait on another host
+
 ## 1.2.5
 
 - The testing skill says what the suite refuses

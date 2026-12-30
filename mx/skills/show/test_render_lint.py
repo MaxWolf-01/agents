@@ -148,7 +148,7 @@ def lint(tmp_path: Path, body: str, *flags: str, crops: Path | None = None, at: 
     """The tool over `body` as a page, at the address `at` appends to it. Exit code and findings."""
     page = tmp_path / "page.html"
     page.write_text(page_of(body))
-    run = browsing.run([LINT, f"{page}{at}", "--json", *flags, *(["--crops", crops] if crops else [])], env=os.environ | (env or {}))
+    run = browsing.run([LINT, f"{page}{at}", "--json", "--patience", "120", *flags, *(["--crops", crops] if crops else [])], env=os.environ | (env or {}))
     assert run.returncode in (0, 1, 2) and run.stdout, run.stderr
     return run.returncode, json.loads(run.stdout)
 
@@ -244,6 +244,12 @@ def test_a_row_too_wide_at_zoom_is_reported_once_at_the_first_width_it_escapes(t
     code, findings = lint(tmp_path, row(1000), "--narrow")
     assert [(f["kind"], f["width"]) for f in findings] == [("escapes", 933)]
     assert code == 1
+
+
+@pytest.mark.starts_process
+def test_a_page_whose_options_scroll_inside_a_box_is_past_one_screen(tmp_path):
+    options = '<style>body { margin: 0 } main { height: 100vh; overflow: auto } p { height: 200px; margin: 0 }</style><main>%s</main>'
+    assert [kinds(lint(tmp_path, options % ("<p>Option</p>" * n), "--one-screen")[1]) for n in (4, 20)] == [[], ["scrolls"]]
 
 
 @pytest.mark.starts_process

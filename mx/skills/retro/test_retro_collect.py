@@ -27,10 +27,11 @@ from hypothesis import strategies as st
 
 import retro_collect
 from history import InMemory
-from retro_checks import SINCE, Transcript, ticket
+from retro_checks import SINCE, Transcript, git, ticket
 from retro_collect import Digest, Worked
 
 UNTIL = datetime(2026, 10, 12, tzinfo=UTC)
+TEMPORARY = retro_collect.TEMPORARY  # as a run has it; conftest.py empties it for the checks
 DAY = timedelta(days=1)
 
 
@@ -42,10 +43,10 @@ def process_pool_helpers() -> None:
     multiprocessing.resource_tracker.ensure_running()
 
 
-def collect(tmp_path: Path, since: datetime = SINCE) -> Path:
+def collect(tmp_path: Path, since: datetime = SINCE, until: datetime = UNTIL, **given: list[Path]) -> Path:
     """What a collect writes of the sessions one home holds."""
     run = tmp_path / "data" / "runs" / "1"
-    retro_collect.collect_sessions(since, UNTIL, run, tmp_path / "data" / "cache", [tmp_path / ".claude"], [], sample_seed=0)
+    retro_collect.collect_sessions(since, until, run, tmp_path / "data" / "cache", given.pop("homes", [tmp_path / ".claude"]), [], sample_seed=0, **given)
     return run
 
 
@@ -87,7 +88,7 @@ def test_a_digest_keeps_maxs_messages_verbatim_and_no_tool_output() -> None:
 
     digested = digest(t).text
 
-    assert f"MAX: {message}" in digested
+    assert f"USER: {message}" in digested
     assert "I'll check the suite's timings first." in digested
     assert '"command": "make test", "description": "run the suite"' in digested
     assert long_error in digested
@@ -95,7 +96,7 @@ def test_a_digest_keeps_maxs_messages_verbatim_and_no_tool_output() -> None:
     assert "! DENIED Bash" in digested and "Permission to use Bash has been denied." in digested
     assert "! ERROR Bash: rm: cannot remove 'x': Permission denied" in digested
     assert "look at this line of a log" in digested and "chars clipped" in digested and pasted.strip() not in digested
-    assert "MAX: and this a short traceback too" in digested
+    assert "USER: and this a short traceback too" in digested
     assert "! ERROR mcp__browser__screenshot: the page did not load" in digested
     assert "TOOL-OUTPUT-MARKER" not in digested
 
@@ -147,15 +148,15 @@ def test_a_digest_marks_what_max_did_to_a_turn_and_what_the_harness_did_to_it(tm
 
     digest = (collect(tmp_path) / "sessions" / f"{t.sid}.md").read_text()
 
-    assert "MAX: build the parser" in digest
-    assert "MAX: what does this mean: <cross-session-message>QUOTED" in digest
-    assert "MAX REWOUND and re-sent (the agent's turn after the first send was abandoned): parse dates too" in digest
-    for marker in ("MAX INTERRUPTED", "MAX (queued while the agent worked): and the docs", "! HOOK → agent: run make check first",
+    assert "USER: build the parser" in digest
+    assert "USER: what does this mean: <cross-session-message>QUOTED" in digest
+    assert "USER REWOUND and re-sent (the agent's turn after the first send was abandoned): parse dates too" in digest
+    for marker in ("USER INTERRUPTED", "USER (queued while the agent worked): and the docs", "! HOOK → agent: run make check first",
                    "! STOP HOOK blocked: tests fail", '! API ERROR "overloaded"', "(context compacted)", "(turn took 4m12s)"):
         assert marker in digest, marker
     assert "PEER-MARKER" not in digest, "another session's message is no message of max's"
     assert "SHELL-MARKER" not in digest, "a command max ran in the terminal himself is no message"
-    assert "5 messages of max's" in digest, "hello, build the parser, parse dates too, and the docs, the quoted one"
+    assert "5 messages of the user's" in digest, "hello, build the parser, parse dates too, and the docs, the quoted one"
 
 
 def test_another_sessions_message_is_none_of_maxs_wherever_an_adapter_says_it_came_from_one() -> None:
@@ -176,8 +177,8 @@ def test_a_command_claude_code_runs_itself_is_no_message_of_maxs() -> None:
     digested = digest(t).text
 
     assert "reload-plugins" not in digested
-    assert "MAX: /mx:show the grid" in digested
-    assert "2 messages of max's" in digested, "fix the header, /mx:show the grid"
+    assert "USER: /mx:show the grid" in digested
+    assert "2 messages of the user's" in digested, "fix the header, /mx:show the grid"
 
 
 def test_a_digest_draws_no_line_for_what_claude_code_writes_beside_the_conversation() -> None:
@@ -201,9 +202,14 @@ def test_a_digest_draws_no_line_for_what_claude_code_writes_beside_the_conversat
 
     assert "models: claude-opus-5-5\n" in digested and "claude code: 2.1.300\n" in digested
     assert [line for line in digested.splitlines() if line.startswith("[")] == \
-        [f"[{(SINCE + timedelta(days=1, minutes=1)):%H:%M}] MAX: build the parser", f"[{(SINCE + timedelta(days=1, minutes=9)):%H:%M}] A: Done."]
+        [f"[{(SINCE + timedelta(days=1, minutes=1)):%H:%M}] USER: build the parser", f"[{(SINCE + timedelta(days=1, minutes=9)):%H:%M}] A: Done."]
     assert "MARKER" not in digested
     assert '→ Read {"file_path": "/home/u/repos/untimed/a.py"}' in digested, "a call with no time is listed, untimed"
+
+
+def prompted(run: Path) -> list[dict]:
+    """The messages of his a run is to read."""
+    return [json.loads(line) for line in (run / "prompting/messages.jsonl").read_text().splitlines()]
 
 
 def test_the_period_holds_its_interactive_sessions_alone(tmp_path: Path, projects: Path) -> None:
@@ -217,11 +223,64 @@ def test_the_period_holds_its_interactive_sessions_alone(tmp_path: Path, project
     run = collect(tmp_path)
 
     assert {p.stem for p in (run / "sessions").glob("*.md")} == {mine.sid}
-    assert "MAX: a month ago" in (run / "sample" / f"{older.sid}.md").read_text()
+    assert "USER: a month ago" in (run / "sample" / f"{older.sid}.md").read_text()
     rows = [json.loads(line) for line in (run / "sessions.jsonl").read_text().splitlines()]
     assert {(r["id"], r["set"]) for r in rows} == {(mine.sid, "sessions"), (older.sid, "sample")}
     assert "UNTIMED" not in everything(run)
-    assert not any(s in everything(run) for s in ("WORKER", worker.sid, before.sid))
+    assert not any(s in everything(run) for s in ("WORKER", worker.sid))
+    assert not any(before.sid in p.read_text() for p in run.rglob("*") if p.is_file() and p.parent.name != "prompting")
+    assert {p.stem for p in (run / "prompting").glob("*.md")} == {mine.sid, before.sid, older.sid}, "the month's conversations, the period's or not"
+    assert {m["text"] for m in prompted(run)} == {"ship it", "last week", "a month ago"}
+
+
+def test_a_session_that_ran_in_a_temporary_directory_is_in_no_part_of_a_run(
+        tmp_path: Path, projects: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """max's own run of 2026-12-26 counted about 400 messages of such sessions, which tests had started, as his."""
+    monkeypatch.setattr(retro_collect, "TEMPORARY", TEMPORARY)
+    mine = Transcript(projects, "/home/u/tmp/agents", SINCE + DAY).says("ship it")
+    for cwd in ("/var/tmp/pytest-of-max/pytest-3/x", "/tmp/pytest-of-max/pytest-1", "/var/tmp/no-such-repro", str(tmp_path / "gone")):
+        Transcript(projects, cwd, SINCE + DAY).says("Run exactly these Bash commands, one per response")
+    run = collect(tmp_path)
+    assert [json.loads(row)["id"] for row in (run / "sessions.jsonl").read_text().splitlines()] == [mine.sid]
+    assert "Run exactly these" not in everything(run)
+
+
+def test_an_unprompted_project_or_home_stays_out_of_how_max_prompts_and_in_the_rest_of_the_run(tmp_path: Path, projects: Path) -> None:
+    homes = [tmp_path / ".claude", tmp_path / ".claude-work"]
+    wordless = Transcript(projects, "/home/u/repos/agents", SINCE + DAY).says("/clear")
+    mine, near, inside, profile = (
+        Transcript(where, cwd, SINCE + DAY).says(f"wait what {words}") for where, cwd, words in (
+            (projects, "/home/u/repos/agents", "mine"), (projects, "/home/u/workshop", "near"),
+            (projects, "/home/u/work/helferline/app", "INSIDE"), (homes[1] / "projects", "/home/u/repos/agents", "PROFILE")))
+    run = collect(tmp_path, homes=homes, unprompted=[Path("/home/u/work"), homes[1]])
+    assert {p.stem for p in (run / "prompting").glob("*.md")} == {mine.sid, near.sid}
+    assert {m["text"] for m in prompted(run)} == {"wait what mine", "wait what near"}
+    assert {p.stem for p in (run / "sessions").glob("*.md")} == {mine.sid, near.sid, inside.sid, profile.sid, wordless.sid}
+
+
+def test_a_run_holds_his_answers_of_the_month_alone(tmp_path: Path, projects: Path) -> None:
+    asked = UNTIL - timedelta(days=40)
+    t = Transcript(projects, "/home/u/repos/agents", asked).says("ask me")
+    t.at = asked + 2 * DAY
+    t.says("Q1: a")
+    t.at = SINCE + DAY
+    t.says("Q2: b")
+    turns = tmp_path / ".claude/session-pages" / t.sid / "turns"
+    turns.mkdir(parents=True)
+    (turns / "01.md").write_text(f"---\ndate: {asked.date()}\nwritten: {asked:%Y-%m-%dT%H:%M:%SZ}\n---\n\n# A turn\n\n## Questions\n\n" + "".join(
+        f"- [Q{n}] **Question {n}?**\n  - (a) Yes\n  - (b) No\n" for n in (1, 2)))
+    [answer] = json.loads((collect(tmp_path) / "prompting/answers.json").read_text())
+    assert (answer["session"], answer["question"], answer["text"]) == (t.sid, "Question 2?", "b")
+
+
+def test_a_run_takes_over_what_the_last_one_that_read_his_messages_kept(tmp_path: Path, projects: Path) -> None:
+    Transcript(projects, "/home/u/repos/agents", SINCE + DAY).says("ship it")
+    run = collect(tmp_path)
+    assert not (run / "prompting/readings.jsonl").exists()
+    for name, kept in (("2026-01-01T000000Z", "older"), ("2026-01-02T000000Z", "newer")):
+        (run.parent / name / "prompting").mkdir(parents=True)
+        (run.parent / name / "prompting/readings.jsonl").write_text(kept)
+    assert (collect(tmp_path) / "prompting/readings.jsonl").read_text() == "newer"
 
 
 def test_a_session_that_started_before_the_period_holds_only_the_periods_days() -> None:
@@ -235,8 +294,23 @@ def test_a_session_that_started_before_the_period_holds_only_the_periods_days() 
 
     assert digested.startswith(f"# session {t.sid}")
     assert "left out: 2026-10-02 to 2026-10-04" in digested
-    assert "MAX: after" in digested
-    assert "MAX: before" not in digested and "the day before" not in digested
+    assert "USER: after" in digested
+    assert "USER: before" not in digested and "the day before" not in digested
+
+
+def test_a_message_before_the_times_step_back_over_midnight_stays_in_the_period() -> None:
+    """Entries written together carry the times they began at, so one can follow a later one."""
+    t = session(start=SINCE - DAY).says("the day before")
+    t.at = SINCE + timedelta(minutes=1)
+    t.says("just after midnight")
+    t.at = SINCE - timedelta(minutes=5)
+    t.says("just before midnight")
+    t.at = SINCE + timedelta(minutes=9)
+    t.says("later on")
+
+    digested = digest(t).since(SINCE)
+
+    assert "USER: just after midnight" in digested and "USER: later on" in digested and "USER: the day before" not in digested
 
 
 def marked(tmp_path: Path, t: Transcript) -> None:
@@ -251,12 +325,12 @@ def test_the_cache_keeps_a_sessions_earlier_days_for_a_run_with_an_earlier_start
     t = Transcript(projects, "/home/u/repos/agents", SINCE - 3 * DAY).says("before")
     t.at = SINCE + timedelta(hours=1)
     t.says("after")
-    assert "MAX: before" not in (collect(tmp_path) / "sessions" / f"{t.sid}.md").read_text()
+    assert "USER: before" not in (collect(tmp_path) / "sessions" / f"{t.sid}.md").read_text()
     marked(tmp_path, t)
 
     digest = (collect(tmp_path, since=SINCE - 4 * DAY) / "sessions" / f"{t.sid}.md").read_text()
 
-    assert "MAX: before" in digest and "MAX: after" in digest and "CACHED-MARKER" in digest
+    assert "USER: before" in digest and "USER: after" in digest and "CACHED-MARKER" in digest
 
 
 def test_the_versions_are_those_that_ran_in_the_period_alone() -> None:
@@ -295,7 +369,7 @@ def test_a_digested_session_is_read_from_the_cache_until_its_transcript_changes(
 
     t.says("second")
     again = (collect(tmp_path) / "sessions" / f"{t.sid}.md").read_text()
-    assert "MAX: second" in again and "CACHED-MARKER" not in again
+    assert "USER: second" in again and "CACHED-MARKER" not in again
 
 
 @pytest.mark.starts_process
@@ -405,6 +479,46 @@ def test_git_holds_only_the_periods_commits_and_its_tickets(tmp_path: Path) -> N
     retro_collect.git(repo, "read-tree", "HEAD")  # the index names the files a repo tracks
     retro_collect.collect_touched(SINCE, UNTIL, tmp_path / "run", [repo])
     assert re.findall(r"^- .*$", (tmp_path / "run/touched.md").read_text(), re.M) == ["- 2 a.py"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_file_of_any_name_is_collected(tmp_path: Path) -> None:
+    hour = timedelta(hours=1)
+    repo = repo_of(tmp_path / "proj", [("a file", {"größe tabelle.py": "1"}, SINCE + hour)])
+    agent = repo_of(repo / "agent", [("reports", {
+        "show/two words/report.md": "FRICTION: a space\n", "show/größe/report.md": "FRICTION: an umlaut\n",
+        "tickets/größe.md": ticket("proposed")}, SINCE + hour)])
+
+    record = retro_collect.git_record(repo, SINCE, UNTIL)
+    retro_collect.git(repo, "read-tree", "HEAD")
+    retro_collect.collect_touched(SINCE, UNTIL, tmp_path / "run", [repo])
+    retro_collect.collect_tickets(tmp_path / "run", agent)
+
+    assert "### show/two words/report.md (" in record and "FRICTION: a space" in record
+    assert "- größe (" in record
+    assert "### show/größe/report.md (" in record and "FRICTION: an umlaut" in record
+    assert "- 1 größe tabelle.py\n" in (tmp_path / "run/touched.md").read_text()
+    assert (tmp_path / "run/proposed/größe.md").exists()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_ticket_and_a_report_that_are_not_utf_8_are_collected(tmp_path: Path) -> None:
+    repo = repo_of(tmp_path / "proj", [("a file", {"a.py": "1"}, SINCE - DAY)])
+    agent = repo_of(repo / "agent", [("a commit", {"notes.md": ""}, SINCE - DAY)])
+    git(agent, "reset", "-q", "--hard", "main")
+    for path, text in (("tickets/one.md", ticket("proposed")), ("show/one/report.md", "FRICTION: ")):
+        (agent / path).parent.mkdir(parents=True)
+        (agent / path).write_bytes(text.encode() + b"a caf\xe9\n")
+    git(agent, "add", "-A")
+    git(agent, "commit", "-q", "-m", "latin-1")
+
+    record = retro_collect.git_record(repo, SINCE)
+    retro_collect.collect_tickets(tmp_path / "run", agent)
+
+    assert "- one (" in record and "FRICTION: a caf\N{REPLACEMENT CHARACTER}" in record
+    assert "a caf\N{REPLACEMENT CHARACTER}" in (tmp_path / "run/proposed/one.md").read_text()
 
 
 def a_commit(subject: str, when: datetime = SINCE + DAY, sha: str = "0123456789abcdef") -> dict:

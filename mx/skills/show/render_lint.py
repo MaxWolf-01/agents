@@ -23,6 +23,8 @@ Kinds, by severity:
 - clipped: a box with overflow hidden cuts an HTML text off, by an ellipsis or plainly
   (reported, never fatal: a truncated title is sometimes the design). Its --json cutters
   tell the box meant to truncate from one that was not.
+- scrolls: with --one-screen, a page taller than one screen of --width by 900 pixels, or a
+  box on it that scrolls down.
 - unmeasurable: the page never finished loading or never stopped moving, so nothing on it was
   measured.
 
@@ -51,7 +53,7 @@ clip is read as a rectangle, and text the page makes inert, or a modal dialog le
 hidden. The paint-over check asks only inside the window, and a pair that meets outside it keeps
 its finding.
 
-Exit codes: 0 nothing found, 1 an escape or an overlap, 2 a page that never loaded or stopped moving,
+Exit codes: 0 nothing found, 1 an escape, an overlap or a page past its one screen, 2 a page that never loaded or stopped moving,
 3 the run itself failed, a usage error among them. A page that could not be measured outranks a
 finding, so a run holding both exits 2.
 
@@ -59,6 +61,7 @@ Examples:
 
     render-lint figure.html
     render-lint app.html --narrow              # also at 150% zoom and at 700px
+    render-lint options.html --one-screen      # what a question links: all of it seen at once
     render-lint page.html?theme=night#row-3    # a query and a fragment go on the address
     render-lint figure.html --crops /tmp/lint  # a PNG per finding, to look at
     render-lint board.html --cache ~/.cache/mx/page-cache  # the CDN answered from disk after the first run
@@ -103,6 +106,11 @@ STILL = r"""
 # Readings that have to agree before a page counts as at rest: three, so the quiet window is two
 # settle intervals of the page's clock wide.
 AGREE = 3
+# How far the box that scrolls furthest down does.
+INNER = """() => Math.max(0, ...[...document.body.querySelectorAll("*")]
+  .filter((e) => e.clientHeight && e.checkVisibility({ visibilityProperty: true }) && ["auto", "scroll"].includes(getComputedStyle(e).overflowY))
+  .map((e) => e.scrollHeight - e.clientHeight))"""
+SCREEN = 900  # pixels high
 # Seconds between looks at the requests still in flight, and at what the browser has yet to render,
 # while a page waits on them.
 REQUEST_POLL = 0.05
@@ -432,6 +440,8 @@ class Args:
     narrow: bool = False
     """Also measure each page at width/1.5 (the window at 150% zoom) and at 700px, in the same tab,
     narrowest last; a width not narrower than --width is skipped."""
+    one_screen: bool = False
+    """Fail a page that is taller than one screen at --width, for a page that has to be taken in at once."""
     pad: float = 6.0
     """Clearance in pixels an SVG text needs from its rect's edge before it counts as tight."""
     settle: float = 0.25
@@ -448,7 +458,7 @@ class Args:
     (page_cache.py says how). A copy is never refreshed, so a page linking an address whose content
     moves is measured against the day it was first fetched."""
     json: bool = False
-    """Emit findings as a JSON array. Schema: [{"file": str, "width": int, "kind": "escapes"|"overlap"|"tight"|"clipped"|"unmeasurable", "where": str, "el": str, "text": str, "by": float, "box": {"x","y","w","h"}, "crop": str|null}], and a clipped finding adds "cutters": [str], every box that cuts off what the boxes inside it left showing."""
+    """Emit findings as a JSON array. Schema: [{"file": str, "width": int, "kind": "escapes"|"overlap"|"tight"|"clipped"|"scrolls"|"unmeasurable", "where": str, "el": str, "text": str, "by": float, "box": {"x","y","w","h"}, "crop": str|null}], `crop` null without --crops and for a finding past the page's edge, and a clipped finding adds "cutters": [str], every box that cuts off what the boxes inside it left showing."""
 
 
 def chromium(args: Args) -> list[dict]:  # pragma: no cover: drives Chromium, which test_render_lint.py's checks run
@@ -461,7 +471,7 @@ def chromium(args: Args) -> list[dict]:  # pragma: no cover: drives Chromium, wh
                                      args=[f"--mx-run={os.environ.get('MX_RUN') or os.getcwd()}"])
         # One context, a tab per address: a fresh document and window each time, and whatever the
         # pages fetch in common, a graph engine among them, fetched once.
-        context = browser.new_context(viewport={"width": args.width, "height": 900})
+        context = browser.new_context(viewport={"width": args.width, "height": SCREEN})
         for spec in args.files:
             page = context.new_page()
             page.clock.install()
@@ -470,7 +480,7 @@ def chromium(args: Args) -> list[dict]:  # pragma: no cover: drives Chromium, wh
 
                 serve(context, args.cache)
             try:
-                for f in measure(page, spec, args, TimeoutError):
+                for f in measure(page, spec, args, TimeoutError, before=len(findings)):
                     findings.append({"file": str(spec), "crop": None} | f)
             finally:
                 page.close()
@@ -498,9 +508,11 @@ def main(args: Args, browse: Callable[[Args], list[dict]] = chromium) -> int:
 
 
 def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
-            clock: Callable[[], float] = time.monotonic) -> list[dict]:
-    """What one address, in a tab of its own, holds at each width it comes to rest at (`at_widths`)."""
-    path = str(spec).partition("#")[0].partition("?")[0]
+            clock: Callable[[], float] = time.monotonic, before: int = 0) -> list[dict]:
+    """What one address, in a tab of its own, holds at each width it comes to rest at (`at_widths`).
+    `before` is how many findings the run has made on other pages: a crop is named by its number in
+    the run, since many a page is called index.html."""
+    path = str(spec) if Path(spec).is_file() else str(spec).partition("#")[0].partition("?")[0]
     found: list[dict] = []
     made: set[tuple] = set()
     for width, restless in at_widths(page, spec, args, slow, clock):
@@ -508,11 +520,19 @@ def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
             found.append(unmeasurable(width, restless))
             continue
         here = page.evaluate(MEASURE, args.pad)
+        if args.one_screen and width == args.width and (over := max(page.viewport_size["height"] - SCREEN, page.evaluate(INNER))) > 0:
+            here.append({"kind": "scrolls", "where": "page", "el": "", "by": over, "text": f"past one screen of {width}x{SCREEN}",
+                         "box": {"x": 0, "y": SCREEN, "w": width, "h": over}})
         for f in [f for f in here if same(f) not in made]:
             f["width"] = width
             if args.crops:
                 b, m = f["box"], 24
-                out = args.crops / f"{Path(path).stem}-{len(found) + 1:02d}-{f['kind']}.png"
+                # not the window's height: a page laid out in vh outgrows the window made as tall as it
+                wide, tall = (page.evaluate(f"document.documentElement.{side}") for side in ("scrollWidth", "scrollHeight"))
+                if b["x"] - m >= wide or b["y"] - m >= tall or b["x"] + b["w"] + m <= 0 or b["y"] + b["h"] + m <= 0:
+                    found.append(f)  # past the page's edge, where there is nothing to picture
+                    continue
+                out = args.crops / f"{Path(path).stem}-{before + len(found) + 1:02d}-{f['kind']}.png"
                 page.screenshot(path=str(out), full_page=True, clip={"x": max(0, b["x"] - m), "y": max(0, b["y"] - m), "width": b["w"] + 2 * m, "height": b["h"] + 2 * m})
                 f["crop"] = str(out)
             found.append(f)
@@ -520,7 +540,28 @@ def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
     return found
 
 
-def at_widths(page: Page, spec: Path, args: Args, slow: type[Exception],
+def address(spec: Path | str) -> str:
+    """Where a tab opens `spec`: a file, with the query and the fragment that follow its path, or an address as it stands."""
+    if str(spec).startswith(("http://", "https://")):
+        return str(spec)
+    if Path(spec).is_file():  # its name may hold a `#` or a `?`
+        return Path(spec).resolve().as_uri()
+    head, mark, fragment = str(spec).partition("#")
+    path, _, query = head.partition("?")
+    return Path(path).resolve().as_uri() + (f"?{query}" if query else "") + mark + fragment
+
+
+def loading_on(page: Page) -> set:
+    """The page's requests in flight from here on, kept current as they come and go."""
+    loading: set = set()
+    # An event stream stays open for as long as its page does.
+    page.on("request", lambda r: loading.add(r) if r.resource_type != "eventsource" else None)
+    page.on("requestfinished", lambda r: loading.discard(r))
+    page.on("requestfailed", lambda r: loading.discard(r))
+    return loading
+
+
+def at_widths(page: Page, spec: Path | str, args: Args, slow: type[Exception],
               clock: Callable[[], float] = time.monotonic) -> Iterator[tuple[int, str]]:
     """Bring one address to each width in turn: at rest, in a window as tall as the page, at the top. Yields the
     width, and why the page never rested there, which ends the walk; empty where it did. A later width resizes the
@@ -529,16 +570,9 @@ def at_widths(page: Page, spec: Path, args: Args, slow: type[Exception],
 
     The patience is each width's, not each wait's: the rests and the scroll at one width share one
     deadline, and the load shares the first width's."""
-    head, mark, fragment = str(spec).partition("#")
-    path, _, query = head.partition("?")
-    url = Path(path).resolve().as_uri() + (f"?{query}" if query else "") + (mark + fragment)
-    loading: set = set()
-    page.on("request", lambda r: loading.add(r))
-    page.on("requestfinished", lambda r: loading.discard(r))
-    page.on("requestfailed", lambda r: loading.discard(r))
-    left = args.patience
+    loading, left = loading_on(page), args.patience
     try:
-        page.goto(url, timeout=args.patience * 1000)
+        page.goto(address(spec), timeout=args.patience * 1000)
     except slow:
         yield args.width, f"still loading after {args.patience:g}s"
         return
@@ -612,6 +646,9 @@ def cli() -> None:
         args = tyro.cli(Args, description=__doc__)
     except SystemExit as stop:  # argparse answers a usage error with 2, which a page holds here
         raise SystemExit(3 if stop.code else 0) from None
+    if not args.files:  # tyro takes a list of none, as an unset variable or an empty glob leaves it
+        print("no page to measure", file=sys.stderr)
+        sys.exit(3)
     try:
         code = main(args)
     except Exception:

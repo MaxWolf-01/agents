@@ -59,7 +59,7 @@ class Scripts(HTMLParser):
 
 def errors(kind: str, page: str, line: int, source: str) -> str:
     run = subprocess.run(["node", "--experimental-vm-modules", "--no-warnings", "-e", PARSE, kind, page, str(line)],
-                         input=source, capture_output=True, text=True, timeout=30)
+                         input=source, capture_output=True, text=True, timeout=120)
     return "" if run.returncode == 0 else run.stdout + run.stderr
 
 

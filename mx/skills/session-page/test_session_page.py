@@ -34,9 +34,10 @@ from pathlib import Path
 import pytest
 from hypothesis import given, settings, strategies as st
 
+import base_harness
 import session_page
 from session_checks import (
-    ACCOUNT_VARIABLE, DRAWN, SESSION, TURN_ANCHOR, anchors, answered_rows, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
+    ACCOUNT_VARIABLE, DRAWN, SESSION, SPOKEN_AFTER, TURN_ANCHOR, anchors, answered_rows, appended, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
 )
 from session_page import (
     AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block,
@@ -436,6 +437,22 @@ def test_the_turns_run_newest_first_with_only_the_newest_open(worked_example: Pa
     rows = view_of(worked_example, transcript).rows
     assert [row.key for row in rows] == ["04", "03", "02", "01"]
     assert [row.key for row in rows if row.open] == ["04"]
+
+
+@pytest.mark.parametrize(("reply", "line"), [
+    ("**First, about today, not about code:** it went well.\n\nMore.", "First, about today, not about code: it went well."),
+    ("**What holds now,\nand since when:** all of it.", "What holds now,"),
+    ("- `make check` is *green*\n- so are the tests", "make check is green"),
+    ("2 * 3 * 4 is 24", "2 * 3 * 4 is 24"),
+    ("```\n**kept** as code\n```\n\nThe rest.", "**kept** as code"),
+    ("---", ""),
+])
+def test_a_chat_turns_line_in_the_timeline_is_its_first_words_without_markdown(worked_example: Path, transcript: Path, reply: str, line: str) -> None:
+    at = datetime(2026, 9, 23, 2, 0, tzinfo=UTC)
+    chat = chat_path(worked_example / "turns", at)
+    chat.write_text(chat_record(reply, at))
+    row = f"tl-{chat.stem}"
+    assert text_of(elements(render_session(worked_example, transcript, now=NOW), row)[row]) == line
 
 
 @pytest.mark.parametrize(("zone", "days"), [("America/Los_Angeles", "2026-09-22 – 2026-09-23"), ("Asia/Tokyo", "2026-09-23")])
@@ -842,7 +859,12 @@ def test_the_session_id_copies_whole_from_the_meta_line(worked_example: Path, tr
     assert f'data-copy="{SESSION}"' in button and button.endswith(f">{SESSION[:8]}</button>")
 
 
-@pytest.mark.parametrize("origin, named", [("", SESSION), ("b52e7d10-9a3c-4f68-8e17-3c9b2a5d4e81",) * 2], ids=["in a session", "in a subagent"])
+SPAWNER = "b52e7d10-9a3c-4f68-8e17-3c9b2a5d4e81"
+
+
+@pytest.mark.parametrize("origin, named", [("", SESSION), (f'{{"base": "claude", "pid": 7, "session": "{SPAWNER}"}}', SPAWNER), (SPAWNER, SPAWNER),
+                                           ('{"base": "pi", "pid": 7, "session": ""}', SESSION)],
+                         ids=["in a session", "in a subagent", "in a subagent an older mx started", "in a subagent of a session with no id"])
 def test_a_page_made_here_names_the_session_its_reader_resumes_and_the_command_that_does(
     origin: str, named: str, registry: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
@@ -922,6 +944,16 @@ def test_the_short_name_shows_in_the_bar_where_the_registry_has_the_session(
     assert name() == "agents-10"
     shown = elements(render_session(worked_example, transcript, now=NOW), "session-name")
     assert text_of(shown["session-name"]) == "agents-10", "the page shows the name the view holds"
+
+
+def test_the_bar_shows_what_mx_calls_the_session_and_its_contexts_id_until_it_has_a_record(
+    worked_example: Path, transcript: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "own-state"))
+    shown = lambda: text_of(elements(render_session(worked_example, transcript, now=NOW), "session-id")["session-id"])
+    assert shown() == SESSION[:8]
+    base_harness.save(base_harness.DEFAULTS | {"id": "k7m4xffffffffff2", "code": "k7m4", "contexts": [{"id": SESSION, "harness": "claude", "since": 0, "why": "new"}]})
+    assert shown() == "k7m4"
 
 
 
@@ -1010,7 +1042,8 @@ TODO_TURNS = (
     "---\ndate: 2026-10-29\n---\n\n# Unity's lint baseline cleared\n\n"
     "## Questions\n\n- [Q1] **Force-push devops #4 and #5 now?** nobody has reviewed them\n"
     "  - (a) Push now *my pick*\n    - Gives: #4 and #5 carry the rule today\n    - Costs: their old SHAs stop resolving\n"
-    "  - (b) Wait for the first review\n    - Gives: a reviewer sees one history\n\n"
+    "  - (b) Wait for the first review\n    - Gives: a reviewer sees one history\n"
+    "  - Why: nobody has built on the old SHAs\n\n"
     "## To do\n\n- [A1] **Review devops #3** at `4d7a3b8`\n\n- [A2] **Post the first #coding message** once\n  FeedbackFlow#62 is merged\n\n"
     "## Links\n\n- [The six PR texts](agent/show/lint/texts.html): Q1 leans on them\n",
     "---\ndate: 2026-10-29\nanswered:\n  A1: done\nsuperseded:\n  A2: A3\n---\n\n# devops #3 reviewed; the #coding message changed\n\n"
@@ -1242,14 +1275,23 @@ def test_the_tasks_tell_what_landed_from_what_waits(tmp_path: Path) -> None:
 
 def test_a_question_lays_out_its_options_as_what_each_gives_and_costs(tmp_path: Path) -> None:
     """The floor D3 sets: each option a row, its gives and costs in columns of their own; an option
-    that names no cost leaves its cell empty. An older record's pick mark shows nowhere: no option
-    is marked as the agent's."""
+    that names no cost leaves its cell empty. The agent's pick is marked on its option, with why right
+    under the table (a-question-holds-only-what-decides-it D1)."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     card = elements(render_session(directory, transcript, now=NOW), "q1")["q1"]
     rows = [[text_of(cell) for cell in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", row)] for row in re.findall(r"<tr.*?</tr>", card)]
     assert rows == [["", "option", "gives", "costs"],
-                    ["a", "Push now", "#4 and #5 carry the rule today", "their old SHAs stop resolving"],
+                    ["a", "Push now my pick", "#4 and #5 carry the rule today", "their old SHAs stop resolving"],
                     ["b", "Wait for the first review", "a reviewer sees one history", ""]]
+    assert "I would take a: nobody has built on the old SHAs" in text_of(card[card.index("</table>"):])
+
+
+def test_a_question_without_a_pick_says_why_it_has_none(tmp_path: Path) -> None:
+    directory, transcript = todo_session(tmp_path, transcript_turns=True)
+    record = directory / "turns" / "01.md"
+    record.write_text(record.read_text().replace(" *my pick*", ""))
+    card = text_of(elements(render_session(directory, transcript, now=NOW), "q1")["q1"])
+    assert "No pick: nobody has built on the old SHAs" in card and "my pick" not in card
 
 
 def test_an_artefact_is_found_under_its_turn_and_never_in_a_list_of_its_own(tmp_path: Path) -> None:
@@ -1324,6 +1366,131 @@ def test_a_relative_link_read_outside_a_render_stays_as_written() -> None:
     """The hub reads a chat turn's first line as its status line through `inline`, with no page being
     rendered and so no repo root: a relative link there once raised, and the hub's read with it."""
     assert 'href="agent/show/x/report.md"' in inline("Waiting on [the worker](agent/show/x/report.md)", paths=False)
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\u0085"])
+def test_a_message_that_holds_a_line_separator_of_unicodes_is_read(worked_example: Path, transcript: Path, tmp_path: Path, separator: str) -> None:
+    """Text pasted from a web page or a document carries them. JSON leaves each as it is, inside the transcript's one line."""
+    said_here = json.dumps(SPOKEN_AFTER | {"message": {"role": "user", "content": f"Pasted{separator}text\nQ7: a"}}, ensure_ascii=False)
+    longer = tmp_path / "separated.jsonl"
+    longer.write_text(transcript.read_text() + said_here + "\n")
+    assert read_session(worked_example, longer).settled["Q7"].value == "a"
+
+
+def test_a_transcript_that_holds_half_an_emoji_renders(worked_example: Path, transcript: Path, tmp_path: Path) -> None:
+    """A tool's output cut by its length in JavaScript can end between the two halves of one, which the transcript keeps as
+    an escape of the first."""
+    cut = json.loads(json.dumps("the suite passed \U0001f389").replace("\\udf89", ""))
+    call = {"type": "assistant", "timestamp": "2026-09-23T01:36:00.000Z",
+            "message": {"content": [{"type": "tool_use", "id": "cut", "name": "Bash", "input": {"command": "make test"}}]}}
+    result = {"type": "user", "timestamp": "2026-09-23T01:36:01.000Z",
+              "message": {"content": [{"type": "tool_result", "tool_use_id": "cut", "content": cut}]}}
+    longer = appended(transcript, tmp_path / "cut.jsonl", call, result)
+    record_5 = worked_example / "turns" / "05.md"
+    record_5.write_text("---\ndate: 2026-09-23\nwritten: 2026-09-23T01:37:00+00:00\n---\n\n# Round 4\n")
+    write_page(read_session(worked_example, longer), NOW)
+    assert "the suite passed \ufffd" in (worked_example / LOG).read_text()
+
+
+def test_a_render_cut_short_leaves_the_page_that_stood(worked_example: Path, transcript: Path, full_disk: Callable[[], None]) -> None:
+    """A disk that fills, or a hook ended at its limit, as the page is written."""
+    session = read_session(worked_example, transcript)
+    write_page(session, NOW)
+    stood = {name: (worked_example / name).read_text() for name in (PAGE, LOG)}
+    full_disk()
+    with pytest.raises(OSError):
+        write_page(session, NOW + timedelta(hours=1))
+    assert {name: (worked_example / name).read_text() for name in stood} == stood
+
+
+AGY = Path(__file__).resolve().parents[2] / "adapters" / "agy" / "fixtures" / "transcript.jsonl"
+JOB_ENDED = "Job Lint-API ended with exit 0 after 2 min: `make`. `job log Lint-API` shows its output."
+
+
+@pytest.mark.parametrize("sent, sender, icon, label, text", [
+    (None, "background task", "A background task", "**Background task**", "Command exited with code 0."),
+    (JOB_ENDED, "job Lint-API", "A job", "**Job Lint-API**", JOB_ENDED),
+], ids=["a finished task", "a job's end"])
+def test_a_turn_antigravity_started_shows_the_message_that_started_it(tmp_path: Path, sent: str | None, sender: str, icon: str, label: str, text: str) -> None:
+    """The recorded conversation's last turn was started by the message agy gave it as a background task finished, or
+    by `sent` in its place. That turn shows it under its sender, not as the user's; the one before shows the user's prompt."""
+    lines = [json.loads(line) for line in AGY.read_text().splitlines()]
+    woken = max(i for i, line in enumerate(lines) if line["type"] == "SYSTEM_MESSAGE")
+    if sent:
+        head, tail = lines[woken]["content"].split(" content=")[0], "\n</SYSTEM_MESSAGE>"
+        lines[woken]["content"] = f"{head} content={sent}{tail}"
+    transcript = tmp_path / "transcript_full.jsonl"
+    transcript.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    directory = tmp_path / "agent" / "sessions" / DRAWN
+    (directory / "turns").mkdir(parents=True)
+    for line in (lines[woken - 1], lines[-1]):
+        at = datetime.fromisoformat(line["created_at"]) + timedelta(milliseconds=500)
+        chat_path(directory / "turns", at).write_text(chat_record("ok", at))
+    last, before = view_of(directory, transcript).rows
+    assert before.turn.messages[-1].startswith("Run the shell command") and not before.turn.sent
+    assert not last.turn.messages and [s.name for s in last.turn.sent] == [sender]
+    page = render_session(directory, transcript, now=NOW)
+    drawn = elements(page, TURN_ANCHOR)[last.key]
+    shown = text_of(drawn)
+    assert f'aria-label="{icon}"' in drawn and text in shown
+    assert not any(wrong in shown for wrong in ("SYSTEM_MESSAGE", "priority=", "another session", "no message of yours"))
+    assert label in json.loads(re.search(r'<script type="application/json" id="sources">(.*?)</script>', page, re.S)[1])["session"]
+
+
+PEER = 'Another Claude session sent a message:\n<cross-session-message from-name="lead">\n{}\n</cross-session-message>'
+JOB = "Job {} ended with exit 0 after 2 min: `make`."
+
+
+def chatted(tmp_path: Path, *turns: tuple[str | None, str]) -> tuple[Path, Path]:
+    """A session of chat turns a minute apart: what started each, where the transcript has it, and its reply."""
+    directory, transcript = tmp_path / "agent" / "sessions" / DRAWN, tmp_path / "t.jsonl"
+    (directory / "turns").mkdir(parents=True)
+    lines = []
+    for n, (said_first, reply) in enumerate(turns):
+        at = datetime(2026, 10, 5, 9, n, tzinfo=UTC)
+        if said_first:
+            lines.append({"type": "user", "timestamp": at.isoformat(), "message": {"role": "user", "content": said_first}})
+        chat_path(directory / "turns", at + timedelta(seconds=30)).write_text(chat_record(reply, at + timedelta(seconds=30)))
+    transcript.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    return directory, transcript
+
+
+def runs_on(page: str) -> dict[str, str]:
+    """Each run of the feed: its row, as text, to all it holds."""
+    return {text_of(run.split("</summary>")[0]): text_of(run) for run in elements(page, r"run-chat-\w+").values()}
+
+
+def test_automatic_chat_turns_in_a_row_are_one_row_that_says_their_replies_and_what_started_them(tmp_path: Path) -> None:
+    page = render_session(*chatted(tmp_path, ("Build it.", "Building it now."), (JOB.format("lint"), "ok"), (PEER.format("merged"), "Still building."), (JOB.format("types"), "ok"), (JOB.format("lint"), "ok")), now=NOW)
+    assert list(runs_on(page)) == ["chat 4 replies ok, Still building lint ×2 types lead"]
+    [held] = runs_on(page).values()
+    assert all(message in held for message in ("Job lint ended with exit 0", "Job types ended with exit 0", "merged")), "each message is in there"
+    assert "Build it." not in held and "Build it." in text_of(page)
+
+
+@pytest.mark.parametrize("started, reply", [
+    ("And now?", "ok"), (JOB.format("build"), "The build is through; I have started the landing."), (JOB.format("build"), "Land it?"), (JOB.format("build"), "ok\n\n- one"),
+], ids=["the user typed", "a sentence to read", "a question", "more than a line"])
+def test_a_chat_turn_that_holds_something_for_the_user_stays_in_the_feed_and_ends_the_run(tmp_path: Path, started: str, reply: str) -> None:
+    quiet = (JOB.format("lint"), "ok")
+    runs = runs_on(render_session(*chatted(tmp_path, quiet, quiet, quiet, (started, reply), quiet, quiet), now=NOW))
+    assert [row[:14] for row in runs] == ["chat 2 replies", "chat 3 replies"]
+
+
+def test_what_failed_is_named_first_in_a_runs_row(tmp_path: Path) -> None:
+    failed = JOB.replace("exit 0", "exit 2")
+    lost = "Job {} lost its runner: it was killed."
+    page = render_session(*chatted(tmp_path, (lost.format("bench"), "ok"), (failed.format("lint"), "ok"), (JOB.format("lint"), "ok")), now=NOW)
+    assert list(runs_on(page)) == ["chat 3 replies ok lint failed bench failed lint"]
+
+
+def test_a_reply_to_nothing_the_transcript_names_is_automatic(tmp_path: Path) -> None:
+    """Claude Code starts a turn when its own background task ends, and the user typed nothing for it."""
+    assert list(runs_on(render_session(*chatted(tmp_path, ("Go.", "Going."), (None, "ok"), (None, "ok")), now=NOW))) == ["chat 2 replies ok"]
+
+
+def test_an_automatic_chat_turn_alone_is_its_own_row(tmp_path: Path) -> None:
+    assert runs_on(render_session(*chatted(tmp_path, ("Go.", "Going."), (JOB.format("lint"), "ok")), now=NOW)) == {}
 
 
 if __name__ == "__main__":

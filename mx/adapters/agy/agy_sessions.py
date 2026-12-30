@@ -14,7 +14,7 @@ from looks import globbed, looked
 from transcripts import from_the_end
 
 HOLDS = ("conversation_summaries", "--conversation", "agent_state", "fullyIdle")
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
+EFFORTS = ("low", "medium", "high", "xhigh")
 PICK_FLAGS = {"model": "--model", "effort": "--effort", "mode": "--mode"}
 
 
@@ -28,6 +28,9 @@ def recorded(home: Path) -> Iterator[Session]:
     for transcript in sorted((agy_directory() / "brain").glob(f"*/{LOG}")):
         if (session := conversation_of(transcript)) not in subagents:
             yield Session(session, home, transcript, resume(session))
+
+
+CLEARS_ENTRY = False
 
 
 def registered(home: Path) -> Iterator[LiveSession]:

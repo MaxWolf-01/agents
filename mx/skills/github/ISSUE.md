@@ -4,15 +4,13 @@ Load `/mx:writing-for-agents` beside writing-for-humans, since their agents read
 
 ## Earn the filing
 
-**Reproduce every claim, and state the version you ran.** A report whose
-assertions were never run costs the maintainer more than it saves them, and it
-spends max's reputation.
+**Reproduce every claim, and state the version you ran.**
 
 **Search the tracker, closed issues included.**
 
 **Read the project's rules**: `CONTRIBUTING`, the issue templates, any policy on
 AI-assisted reports. A project that rejects AI-assisted reports gets none from
-max's account.
+the user's account.
 
 **Check what the templates allow.** `blank_issues_enabled: false` means the listed
 forms are the only route. A required checkbox is a statement the filer makes: a
@@ -21,12 +19,10 @@ you to affirm you found a bug.
 
 **Drill down to a minimal reproduction.** The state you happened to hit it in is
 the starting point, not the report, and a minimal case rarely contains anything
-of max's.
+of the user's.
 
 The files in the report are the files you ran: build the repro in an empty
-directory, run it there, and paste that directory and its output. A repro
-assembled afterwards out of a larger project reports numbers its own code cannot
-produce.
+directory, run it there, and paste that directory and its output.
 
 Some findings resist it: a race, something that needs the real data, a crash you
 saw once. Then the report is the observation plus its log or stack trace, said
@@ -47,7 +43,7 @@ through the skill's publishing gate, then files it: `gh issue create -R <repo>
 
 A gate that does not pass sends it round again: another subagent round when the
 gap is real work, a direct edit when it is wording. A finding the
-session later invalidates, or max judges not worth filing, is dropped.
+session later invalidates, or the user judges not worth filing, is dropped.
 
 ## Title
 
@@ -81,15 +77,15 @@ report; a crash and a documentation gap are two.
 
 These headings are available, not owed. Drop a section you have nothing behind;
 inventing a cause or a consequence to fill one is the failure this skill exists
-to prevent, and a maintainer spots it immediately.
+to prevent.
 
-The value judgements that belong in an issue are the ones only max can make:
-expected against actual, and why it cost him something.
+The value judgements that belong in an issue are the ones only the user can make:
+expected against actual, and why it cost them something.
 
 ## Fix direction
 
 Report the finding and leave the fix to the maintainer. Name a fix only where
-several are plausible, one is clearly better for max, and the maintainer cannot
+several are plausible, one is clearly better for the user, and the maintainer cannot
 see the difference from where they sit; then say which and why.
 
 Dont ever add "happy to PR" or bs like that unless the user explicitly asks!

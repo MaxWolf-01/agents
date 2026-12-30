@@ -8,8 +8,8 @@
 The directory is `session-pages/<session-id>/` under `base_harness.home`, outside every checkout: a copy of it
 pulled from another host never stands in the way of a `git pull` there. It holds `session.md`, one
 `turns/NN.md` per turn the agent recorded and one `turns/chat-<time>.md` per turn the Stop hook
-recorded from a chat reply, in the shape RULES.md gives them; `previous`, which the handoff skill's
-`pickup.py` writes where the session picked up another's continuation handoff; `forked-from.json`
+recorded from a chat reply, in the shape RULES.md gives them; `previous` and `turns/00.md` (`CARRIED`), which the
+handoff skill's `pickup.py` writes where the session picked up another's handoff; `forked-from.json`
 (`FORKED_FROM`), where the session forks a copy pulled from another host; `agent-repo`, the
 agent repo whose `sessions/` the SessionEnd hook commits the records into, from which a record's
 paths are read; and `account`, a file naming the account whose token the session runs on, where
@@ -20,7 +20,7 @@ with the first record. The page shows the
 title, links to the pages of the sessions before and after it across a handoff and to the page of
 the session it forks, the questions no later turn answered or superseded and the tickets' questions a turn put
 to the user that their tickets hold open, those answered already folded below them, then the turns newest first,
-each with the user's messages it answered and what other sessions sent meanwhile, read from the
+each with the user's messages it answered and what others sent meanwhile, read from the
 transcript.
 The page is laid out in panes that each scroll on their own: the title and the questions above
 the turns, and beside them the timeline, every numbered turn newest first with the artefacts it
@@ -32,7 +32,6 @@ way's show there too as they come in, from the live hook's file (`LIVE`).
 Run as a command, it prints where a session's directory is, and where its next record goes.
 """
 
-import base64
 import bisect
 import html
 import itertools
@@ -43,7 +42,8 @@ import shutil
 import sys
 import textwrap
 import urllib.parse
-from collections.abc import Callable, Iterator
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -64,28 +64,48 @@ import tracker  # noqa: E402  where a project's tickets are, and what a slug is
 from cold_stamp import read_as  # noqa: E402  what a page says of its cold read
 import qualified  # noqa: E402  what a ticket's qualified tag names, which the page shows its questions by and links
 from base_harness import (  # noqa: E402  whose the session's directory is, and its transcript's entries
-    account_of, home as account, homes, live_sessions, named_account, origin_session, read_transcript, resume_command, session_id,
+    account_of, by_context, holding, home as account, homes, live_sessions, named_account, origin_session, read_transcript, resume_command, session_id,
     title as kept_title, transcript_of,
 )
-from transcripts import WRITES, flat  # noqa: E402
+from transcripts import JOB_FAILED, JOB_SAYS, WRITES, flat  # noqa: E402
 from steps import Spent, Step, keep_images, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
+from house_css import SCRIPTS, house_css  # noqa: E402
 from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
-from session_dir import AGENT_REPO, ARTEFACTS, FORKED_FROM, NOTES, PAGES, SESSIONS, agent_repo_at, agent_repo_of, pages_directory  # noqa: E402  where the session's directory sits
-from session_plan import PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the tasks column draws
+from session_dir import AGENT_REPO, ARTEFACTS, FORKED_FROM, MADE_IN, NOTES, PAGES, SESSIONS, agent_repo_at, agent_repo_of, pages_directory  # noqa: E402  where the session's directory sits
+from found_threads import Thread, Threads, read as read_threads  # noqa: E402  what the context before left without a home
+from session_plan import PLAN, PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the tasks column draws
 
 PAGE = "index.html"  # the rendered page, in the session's own directory
 # The turns' tool calls, beside the page as a script setting `window.toolCalls`, which the page
 # loads only once its log is first opened, so the page's own size never grows with them.
 # The turn under way's, which no render holds, are the live hook's (`live_hook.LIVE`).
 LOG = "tool-calls.js"
-# In a session's directory, the id of the session whose continuation handoff it picked up, which the
+# In a session's directory, the id of the session whose handoff it picked up, which the
 # handoff skill's `pickup.py` writes once. The link forward from that session's page is read from
 # it, not written.
 PREVIOUS = "previous"
+# Under a session's `turns/`, the record of what the page of the session before left open, which `pickup.py` writes and no
+# turn of the session's own does. Its questions and to-dos keep their tags, so the session's own number on from them.
+CARRIED = "00.md"
+CARRIED_ITEM = re.compile(r"^- \[([^\]]+)\]", re.M)  # the handle a question or a to-do of that record opens with
 # Each `previous` this process has read, by path: the file's identity, size and change times as it
 # was read, and the session it named. `successors` asks every session beside the one being read
 # for its `previous`, so without it a process reading N sessions reads each of those files N times.
 PREVIOUS_READ: dict[str, tuple[tuple[int, ...], str]] = {}
+
+
+@dataclass(frozen=True)
+class Following:
+    """Per-place lookups used when reading many sessions in one pass.
+    Each directory's `previous` is scanned once per place (`following_in`), and `homes` and `resolve` cache neighbourhood lookups for the pass."""
+
+    before: Callable[[Path, str], str]
+    after: Callable[[Path, str], tuple[str, ...]]
+    homes: Callable[[], Iterable[Path]] = homes
+    resolve: Callable[[Path], Path] = Path.resolve
+
+
+FOLLOWING: ContextVar[Following | None] = ContextVar("FOLLOWING", default=None)
 # A `previous` changed less than this long ago is read every time rather than remembered: a rewrite
 # within one tick of the filesystem's clock can leave its size and times as they were. Two seconds
 # is FAT's tick, the coarsest a local filesystem keeps; a network filesystem whose server's clock
@@ -108,15 +128,6 @@ COLUMN = "artefacts"
 ARTEFACT = "data-artefact"
 
 HERE = Path(__file__).resolve().parent
-TOKENS = HERE.parent / "show" / "house-style" / "tokens.css"
-FONTS = HERE.parent / "show" / "fonts"
-# Each face the page is set in: its family, style, weights and file. Both Newsreaders are variable.
-FACES = (
-    ("Newsreader", "normal", "200 800", "newsreader-latin-opsz-normal.woff2"),
-    ("Newsreader", "italic", "200 800", "newsreader-latin-opsz-italic.woff2"),
-    ("IBM Plex Mono", "normal", "400", "ibm-plex-mono-latin-400-normal.woff2"),
-    ("IBM Plex Mono", "normal", "500", "ibm-plex-mono-latin-500-normal.woff2"),
-)
 
 CLI = """Make the directory this session's records go in, where it is not there yet, and print it:
 `session-pages/<session-id>` under the directory of the account the session runs on, or, for a base
@@ -132,8 +143,8 @@ newest notes' record, and prints the record. It takes up to a minute, and up to 
 draft does not parse.
 Where a note is unclear it writes no record: its questions are added to the notes and printed, and
 the next `narrate` writes the record from the notes as they then stand. The same goes for what a
-critic, a model that reads one design question and its artefacts, finds missing from it; which
-design questions get one is a coin toss (`critic-report` compares the two halves).
+critic, a model that reads one design question, its artefacts and the user's messages, would take out
+of it or add to it; which design questions get one is a coin toss (`trials view critic` compares the two halves).
 Where another session asked the user for a permission the notes ask for, that is printed last.
 
 Exits 1, saying why, outside a session, where the session has no directory yet and
@@ -286,18 +297,37 @@ def render_session(directory: Path, transcript: Path, now: datetime | None = Non
 def write_page(session: "Session", now: datetime, before: Callable[[str], object] = lambda rendered: None) -> None:
     """Write the session's page and its tool-call log (`LOG`), with the images it shows, into its
     directory, the page last, so a page the hub reloads as it is written finds the log rendered with it, and whatever
-    `before` did with the rendered page."""
+    `before` did with the rendered page. Each lands whole, so a render cut short leaves the page that stood."""
     rendered = page(session, now)
     before(rendered)
     keep_images((image for steps in session.log.values() for step in steps for image in step.images), session.directory)
-    (session.directory / LOG).write_text(log_script(session))
-    (session.directory / PAGE).write_text(rendered)
+    for name, text in ((LOG, log_script(session)), (PAGE, rendered)):
+        write_whole(session.directory / name, text)
 
 
-def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = ()) -> "Session":
+def write_whole(path: Path, text: str) -> None:
+    """Write `path` in one step: a write cut short, by a disk that fills, leaves the file as it was."""
+    part = path.with_name(f"{path.name}.part")
+    try:
+        part.write_text(text)
+        part.replace(path)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def read_session(
+    directory: Path,
+    transcript: Path,
+    pending: tuple[dict, ...] = (),
+    *,
+    registered: dict[str, str] | None = None,
+    resolve_tickets: Callable[[Path], Callable[[str, str], qualified.Named | None]] = qualified.resolver,
+    entries: list[dict] | None = None,
+) -> "Session":
     """The session `directory` holds, with each turn's messages read from `transcript`. `pending`
     is entries the transcript does not hold yet, read as though it ended on them: Claude Code writes
-    a tool call there only after the call's PostToolUse hooks have run.
+    a tool call there only after the call's PostToolUse hooks have run. `entries` is the transcript's
+    where the caller has read it.
 
     Where there is no `session.md` yet, the title is the one the base harness keeps for the session;
     where it names no `repo`, the repo is the directory the session started
@@ -309,19 +339,23 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     front, title, _ = read_record(
         directory / "session.md", allowed={"session", "repo"}, sections={"Brief"},
     ) if (directory / "session.md").exists() else ({}, "", {})
-    entries = read_transcript(transcript) + list(pending)
+    entries = (read_transcript(transcript) if entries is None else entries) + list(pending)
     agent = agent_repo_of(directory)
     # A directory tied to no agent repo is one made by hand: its paths are read from where the session
     # started, else from the directory itself, so its page renders with links that may lead nowhere.
     root = agent.parent if agent else started_in(entries) or directory
     turns = read_turns(directory / "turns")
     chats = read_chats(directory / "turns")
-    turns = [replace(t, notes=notes_of(directory, t)) for t in held_in_tickets(turns, root / tracker.TICKETS)]
+    turns = [replace(t, notes=notes_of(directory, t)) for t in held_in_tickets(turns, root / tracker.TICKETS, resolve_tickets)]
     written = written_at(entries, directory, turns)
     turns = [replace(t, written=min(filter(None, (written.get(t.number), t.written)), default=None)) for t in turns]
     spoken = said(entries)
     plan = read_plan(directory)
-    settled = settle(turns, spoken, plan)
+    after = goes_on_in(directory)
+    took = took_over(after)
+    taken = taken_over(took)
+    settled = settle(turns, spoken, plan) | {handle: Settled("taken over", title_of(d) or f"session {d.name[:8]}", None) for handle, d in taken.items()}
+    plan, steps_taken = plan_left(directory, plan, took)
     timeline = in_order(turns, chats)
     times = [t.written for t in timeline]
     starts = sorted(turn_starts(entries))
@@ -332,12 +366,13 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     paired = {t.path: replace(t, messages=tuple(said_before), sent=tuple(sent_before))
               for t, said_before, sent_before in zip(timeline, messages, peers)}
     session = str(front.get("session", directory.name))
-    previous = predecessor(directory)
+    before = went_on_from(directory)
     forked = fork_of(directory)
-    others = successors(directory) | ({previous: d} if previous and (d := located(directory, previous)) else {})
+    others = after | ({before.name: before} if before else {})
     return Session(
         id=session,
-        name=registered_names().get(session, ""),
+        name=(registered_names() if registered is None else registered).get(session, ""),
+        called=record["code"] if (record := by_context(session)) else "",
         repo=Path(str(front["repo"])) if "repo" in front else started_in(entries) or root,
         title=title or kept_title(transcript, entries) or f"session {session[:8]}",
         turns=tuple(paired[t.path] for t in turns),
@@ -347,15 +382,18 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
         spoke=spoke_in(entries),
         root=root,
         directory=directory,
-        previous=previous if previous in others else "",
-        following=tuple(sorted(s for s in others if s != previous)),
+        previous=before.name if before else "",
+        following=tuple(sorted(other for other, d in others.items() if d != before)),
         forked=forked,
         titles={other: title_of(d) for other, d in others.items()},
         others=others,
         log=work,
         spent=spent,
         plan=plan,
+        taken=taken,
+        steps_taken=steps_taken,
         earlier=read_earlier(directory),
+        threads=read_threads(before) if before else None,
     )
 
 
@@ -373,12 +411,16 @@ def notes_of(directory: Path, turn: Turn) -> str:
     return re.sub(r"\A---\n.*?^---\n", "", path.read_text(), flags=re.S | re.M).strip() if path.exists() else ""
 
 
-def held_in_tickets(turns: list[Turn], tickets: Path) -> list[Turn]:
+def held_in_tickets(
+    turns: list[Turn],
+    tickets: Path,
+    make_resolver: Callable[[Path], Callable[[str, str], qualified.Named | None]] = qualified.resolver,
+) -> list[Turn]:
     """Each turn with what the tracker at `tickets` holds under every ticket's question it asks: a
     tag that names no question there, a retired ticket's or a closing comment's detail entry, is
     held as none. A ticket's question put to the user in several turns stays with the latest, which
     is the one the user is reading."""
-    resolve = qualified.resolver(tickets)
+    resolve = make_resolver(tickets)
     latest = {q.handle: t.number for t in turns for q in t.questions if isinstance(q, TicketQuestion)}
 
     def held(q: Question | TicketQuestion) -> Question | TicketQuestion:
@@ -419,6 +461,42 @@ def predecessor(directory: str | os.PathLike) -> str:
     return named
 
 
+def sessions_before(directory: Path) -> Iterator[Path]:
+    """The directories of the sessions `directory`'s goes on from, over handoffs, the last one first; that of one which has
+    none here is where it would be beside the one it handed over to."""
+    following, passed = FOLLOWING.get(), {directory.name}
+    while (named := following.before(directory.parent, directory.name) if following is not None else predecessor(directory)) and named not in passed:
+        passed.add(named)
+        yield (directory := kept_in(directory, named))
+
+
+def kept_in(directory: Path, session: str) -> Path:
+    """The directory of another session as `located` finds it, else one without a page, else where it would be beside
+    `directory`."""
+    there = (d for place in neighbourhoods(directory) if (d := place / session).is_dir())
+    return located(directory, session) or next(there, directory.parent / session)
+
+
+def draws_pages(directory: Path) -> bool:
+    """Whether the base harness whose session's directory this is draws session pages."""
+    return "show" in holding("hook", directory.parent.parent).IMPLEMENTS
+
+
+def went_on_from(directory: Path) -> Path | None:
+    """The directory of the session `directory`'s goes on from: the last before it that has a page, since a handoff may
+    have gone through a base harness that draws none."""
+    return next((before for before in sessions_before(directory) if (before / PAGE).is_file()), None)
+
+
+def goes_on_in(directory: Path) -> dict[str, Path]:
+    """The directories of the sessions that go on from `directory`'s, by id, past those of a base harness that draws no
+    page."""
+    found = {}
+    for name, there in successors(directory).items():
+        found |= {name: there} if draws_pages(there) else goes_on_in(there)
+    return {name: there for name, there in found.items() if name != directory.name}
+
+
 def fork_of(directory: Path) -> "Fork | None":
     """The session `directory`'s session forks, from its `FORKED_FROM`; None where it has none, or
     one that does not parse or names the copy's directory by a relative path, which has no file
@@ -437,18 +515,85 @@ def fork_of(directory: Path) -> "Fork | None":
     return Fork(host=host, session=session, page=page / PAGE, title=title_of(page), pulled=pulled)
 
 
+def following_in(place: Path, looked: Callable[[str], object] = lambda path: None) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+    """Every `previous` directly under `place` in one pass: `{session: previous}` and `{previous: (session, ...)}`."""
+    before: dict[str, str] = {}
+    after: dict[str, list[str]] = {}
+    try:
+        with os.scandir(place) as entries:
+            for entry in entries:
+                if entry.is_dir() and (named := predecessor(entry.path)):
+                    looked(os.path.join(entry.path, PREVIOUS))
+                    before[entry.name] = named
+                    if named != entry.name:
+                        after.setdefault(named, []).append(entry.name)
+    except OSError:
+        return {}, {}
+    return before, {k: tuple(sorted(v)) for k, v in after.items()}
+
+
 def successors(directory: Path) -> dict[str, Path]:
     """The directories of the sessions whose `previous` names `directory`'s, by id, wherever they are
     (`neighbourhoods`), whether or not they hold a page yet: one handoff split into several has
     several."""
-    found = {}
+    found, following = {}, FOLLOWING.get()
     for place in reversed(neighbourhoods(directory)):  # the nearest place wins for a session found twice
-        if place.is_dir():
+        if following is not None:
+            named = following.after(place, directory.name)
+        elif place.is_dir():
             # by os's own calls on strings: this runs once for every session beside each one read
             with os.scandir(place) as entries:
                 named = [e.name for e in entries if e.name != directory.name and e.is_dir() and predecessor(e.path) == directory.name]
-            found |= {name: place / name for name in named}
+        else:
+            continue
+        found |= {name: place / name for name in named}
     return found
+
+
+def took_over(after: dict[str, Path]) -> list[Path]:
+    """The directories of those of a session's successors whose page took over what its page left open (`CARRIED`)."""
+    return [there for there in after.values() if (there / "turns" / CARRIED).is_file()]
+
+
+def taken_over(took: list[Path], asked: frozenset[Path] = frozenset()) -> dict[str, Path]:
+    """What the pages in the directories `took` took over, each item by its handle with the directory of the session
+    whose page holds it now: the last, where one took over from another. That page alone knows what became of it."""
+    held: dict[str, Path] = {}
+    for there in took:
+        if there not in asked:  # two sessions may each have picked up the other's handoff
+            onward = taken_over(took_over(goes_on_in(there)), asked | {there})
+            held |= {handle: onward.get(handle, there) for handle in carried_items(there) if handle not in held}
+    return held
+
+
+def carried_items(directory: Path) -> list[str]:
+    """The handles of what the page in `directory` took over at its pickup."""
+    record = directory / "turns" / CARRIED
+    return CARRIED_ITEM.findall(record.read_text()) if record.is_file() else []
+
+
+def came_from(directory: Path) -> dict[str, list[str]]:
+    """The sessions before `directory`'s whose pages held what it took over, by id, the last one first, each with the
+    handles its page held."""
+    found, held = {}, carried_items(directory)
+    for before in sessions_before(directory):
+        if not held:
+            break
+        if not draws_pages(before):  # it took nothing over: what it was handed stayed on the page before it
+            continue
+        found[before.name] = held
+        earlier = set(carried_items(before))
+        held = [h for h in held if h in earlier]
+    return found
+
+
+def plan_left(directory: Path, plan: tuple[PlanStep, ...], took: list[Path]) -> tuple[tuple[PlanStep, ...], tuple[Path, int] | None]:
+    """The plan of the page in `directory`, and which of the sessions that `took` it over has its undone steps, with how many:
+    a plan written since is the session's own again."""
+    left = [s for s in walk(plan) if s.state != "done"]
+    by = next((there for there in took
+               if left and (there / "turns" / CARRIED).stat().st_mtime_ns >= (directory / PLAN).stat().st_mtime_ns), None)
+    return (tuple(replace(s, under=()) for s in walk(plan) if s.state == "done"), (by, len(left))) if by else (plan, None)
 
 
 def located(directory: Path, session: str) -> Path | None:
@@ -461,9 +606,11 @@ def neighbourhoods(directory: Path) -> list[Path]:
     """Where another session's directory may sit, seen from `directory`'s: beside it; in any of
     `base_harness.homes`; and in the agent repo it commits into, where a session that ended before mx
     kept the records outside the checkout left its page."""
-    agent = agent_repo_of(directory)
-    places = [directory.parent, *(place / PAGES for place in homes()), *([agent / SESSIONS.name] if agent else [])]
-    return list({place.resolve(): place for place in places}.values())
+    agent, following = agent_repo_of(directory), FOLLOWING.get()
+    all_homes = following.homes() if following else homes()
+    resolve = following.resolve if following else Path.resolve
+    places = [directory.parent, *(place / PAGES for place in all_homes), *([agent / SESSIONS.name] if agent else [])]
+    return list({resolve(place): place for place in places}.values())
 
 
 def registered_names() -> dict[str, str]:
@@ -501,6 +648,7 @@ class Option:
     gives: str = ""
     costs: str = ""
     leads: str = ""  # what deciding it this way sets going: the work, the change, the next question
+    pick: bool = False  # the one the agent would take, marked `*my pick*`
 
 
 @dataclass(frozen=True)
@@ -514,7 +662,7 @@ class Question:
     headline: str  # the bold sentence the page shows
     detail: str  # the rest of the item, as written
     options: tuple[Option, ...] = ()
-    why: str = ""  # the `- Why:` sub-item an older record carries, its argument for the pick it marked
+    why: str = ""  # why the agent would take its pick, or why it has none, from its `- Why:` sub-item
     # A blind question's test page (`blind-test`), from the repo root or absolute: the page holds its
     # options and the agent's pick, if any, so the question carries neither.
     blind: str = ""
@@ -600,10 +748,16 @@ class Link:
 
 @dataclass(frozen=True)
 class Sent:
-    """A message another session sent into this one."""
+    """A message sent into this session by another one, or by a background task, a subagent or a job."""
 
-    name: str  # the sender's
+    name: str  # the sender's; empty where a session gave none
     text: str
+    session: bool  # whether another session sent it
+    failed: bool = False  # whether it says that what the sender ran failed
+
+    @property
+    def who(self) -> str:
+        return self.name or "another session"
 
 
 @dataclass(frozen=True)
@@ -616,7 +770,7 @@ class Turn:
     headline: str  # the record's H1
     written: datetime | None = None  # its earliest write call in the transcript, or its stamp (`STAMP`), whichever is earlier
     messages: tuple[str, ...] = ()  # what the user said that this turn answered, whole, oldest first
-    sent: tuple[Sent, ...] = ()  # what other sessions sent in the same stretch, oldest first
+    sent: tuple[Sent, ...] = ()  # what others than the user sent in the same stretch, oldest first
     questions: tuple[Question | TicketQuestion, ...] = ()  # in the order the record asks them
     todos: tuple[ToDo, ...] = ()  # in the order the record lists them
     links: tuple[Link, ...] = ()
@@ -661,9 +815,9 @@ class Chat:
 class Settled:
     """How a question left the top: answered with `value`, or superseded by the question `value`
     names, in turn `turn`, or, where `turn` is None, by a line of the user's message; or `done`,
-    by the plan step `value` naming it going done."""
+    by the plan step `value` naming it going done; or taken over by the later session `value` names."""
 
-    how: Literal["answered", "superseded", "done"]
+    how: Literal["answered", "superseded", "done", "taken over"]
     value: str
     turn: int | None
 
@@ -702,19 +856,23 @@ class Session:
     root: Path  # the repo root the directory sits under, which a record's paths are from
     directory: Path  # the session's own, which holds its records
     name: str = ""  # its short name; empty where it has none, or no longer runs
+    called: str = ""  # the code of the session, which outlives its contexts; empty where mx has no record of it
     turns: tuple[Turn, ...] = ()
     chats: tuple[Chat, ...] = ()  # oldest first
     settled: dict[str, Settled] = field(default_factory=dict)  # by question or to-do tag; the rest are open
     began: datetime | None = None  # when the newest turn began, as the transcript has it (turn_start)
     spoke: datetime | None = None  # when the turn holding the user's last message began (spoke_in)
-    previous: str = ""  # the session whose continuation handoff this one picked up, where that one has a page
-    following: tuple[str, ...] = ()  # the sessions that picked up a continuation handoff of this one
+    previous: str = ""  # the session whose handoff this one picked up, where that one has a page
+    following: tuple[str, ...] = ()  # the sessions that picked up a handoff of this one
     forked: Fork | None = None  # the session pulled from another host that this one forks
     titles: dict[str, str] = field(default_factory=dict)  # those sessions' titles, by id, where their session.md has one
     others: dict[str, Path] = field(default_factory=dict)  # those sessions' directories, by id, which hold their pages
     log: dict[str, tuple["Step", ...]] = field(default_factory=dict)  # each turn's steps, by the id of its block (`worked_for`)
     spent: dict[str, "Spent"] = field(default_factory=dict)  # what each turn consumed and produced, by the id of its block, as `log` divides it
     plan: tuple[PlanStep, ...] = ()  # the session's plan (`session_plan`), its steps in the file's order
+    taken: dict[str, Path] = field(default_factory=dict)  # `taken_over`
+    steps_taken: tuple[Path, int] | None = None  # the session that took the plan's undone steps over, and how many
+    threads: Threads | None = None  # what the session before left without a home; None where nobody looked
     earlier: tuple[EarlierNote, ...] = ()  # the earlier sessions on its subject, the most relevant first
 
 
@@ -736,6 +894,11 @@ def read_turns(turns: Path) -> list[Turn]:
 
 def numbered(turns: Path) -> list[Path]:
     return sorted((p for p in turns.glob("*.md") if re.fullmatch(r"\d+\.md", p.name)), key=lambda p: int(p.stem))
+
+
+def own_records(directory: Path) -> list[Path]:
+    """Every record the session's own turns left in its `directory`, numbered and chat ones."""
+    return sorted(p for p in (directory / "turns").glob("*.md") if p.name != CARRIED)
 
 
 def read_turn(path: Path) -> Turn:
@@ -794,7 +957,7 @@ def stamp_written(session: "Session") -> list[Path]:
         if turn.written is None:
             text = turn.path.read_text()
             end = text.index("\n---\n", 3) + 1
-            turn.path.write_text(f"{text[:end]}{STAMP}: {changed.isoformat()}\n{text[end:]}")
+            write_whole(turn.path, f"{text[:end]}{STAMP}: {changed.isoformat()}\n{text[end:]}")
             stamped.append(turn.path)
     return stamped
 
@@ -873,17 +1036,33 @@ def in_order(turns: list[Turn], chats: list[Chat]) -> list[Turn | Chat]:
 CROSS_REFERENCE = re.compile(r"\b(?:see|under|in) (?:the )?(?:Details|Links|Questions)\b|\bsee (?:below|above)\b")
 
 
+# what opens a code block, on a line of its own or a list item's or a quote's
+FENCE = re.compile(r"[\s>]*(?:(?:[-*+]|\d+[.)])\s+[\s>]*)*(`{3,}(?=[^`]*$)|~{3,})")
+
+
+def with_fences(lines: list[str]) -> Iterator[tuple[str, bool]]:
+    """Each line, and whether it is part of a fenced code block, which only a line of the same mark, as long or longer, ends."""
+    fence = ""
+    for line in lines:
+        if fence:
+            yield line, True
+            mark = line.strip("> \t")
+            if set(mark) == {fence[0]} and len(mark) >= len(fence):
+                fence = ""
+        else:
+            opened = FENCE.match(line)
+            fence = opened[1] if opened else ""
+            yield line, bool(fence)
+
+
 def check_references(path: Path) -> None:
     """A record's prose points at another part of the page by linking it; code and the
     frontmatter, which holds the user's own words, are not prose. Checked as a record is written,
     never as the page renders, since a record is never edited and older ones predate the check."""
     lines = path.read_text().split("\n")
     body = lines.index("---", 1) + 1 if "---" in lines[1:] else 0
-    fence = False
-    for n, line in enumerate(lines[body:], start=body + 1):
-        if line.startswith("```"):
-            fence = not fence
-        elif not fence and (m := CROSS_REFERENCE.search(re.sub(r"`[^`]*`", "", line))):
+    for n, (line, code) in enumerate(with_fences(lines[body:]), start=body + 1):
+        if not code and (m := CROSS_REFERENCE.search(re.sub(r"`[^`]*`", "", line))):
             raise RecordError(path, n, f"{m.group()!r} points at another part of the page in words; link it instead: "
                                        "[text](#t07) opens turn 07, [text](#q3) shows question Q3")
 
@@ -908,20 +1087,26 @@ def check_linked(session: "Session", turn: "Turn") -> None:
     which the Stop hook keeps from the container hub, or a page an agent made that nobody read cold as it stands
     (`cold-read`). A page whose read failed says so, and passes."""
     text = turn.path.read_text()
-    front = FRONTMATTER.match(text)  # the user's own words, which the page links nothing in
-    bare = [*(link.path for link in turn.links), *(q.blind for q in turn.questions if isinstance(q, Question) and q.blind)]
-    with rendering(session):
-        linked = linked_files(block(text[front.end() if front else 0:]) + "".join(f'<a href="{esc(href(path))}">' for path in bare))
-    for file in linked:
+    for file in linked_by(session, turn):
         if holds_secret(file):
             why = (f"{file} holds a secret by its place, so the container hub is not given it and a link to it opens nothing there. "
                    "Name it in plain text, with no link and no backticks")
         elif made_page(file) and read_as(file.read_text(errors="replace")) is None:
-            why = f"nobody read {file} cold as it stands. Run `cold-read {file}` and act on each word it names"
+            why = f"nobody read {file} cold as it stands. Run `cold-read {file}` and act on what it names"
         else:
             continue
         n = next((n for n, line in enumerate(text.split("\n"), start=1) if file.name in line), None)
         raise RecordError(turn.path, n, why)
+
+
+def linked_by(session: "Session", turn: "Turn", there: bool = True) -> list[Path]:
+    """Every file on this machine the turn's record links, or its notes where `turn` is read from them; without `there`,
+    those that are gone by now too."""
+    text = turn.path.read_text()
+    front = FRONTMATTER.match(text)  # the user's own words, which the page links nothing in
+    bare = [*(link.path for link in turn.links), *(q.blind for q in turn.questions if isinstance(q, Question) and q.blind)]
+    with rendering(session):
+        return linked_files(block(text[front.end() if front else 0:]) + "".join(f'<a href="{esc(href(path))}">' for path in bare), there)
 
 
 def check_links(root: Path, directory: Path, turn: "Turn") -> None:
@@ -938,8 +1123,6 @@ def check_links(root: Path, directory: Path, turn: "Turn") -> None:
                                         "or an absolute one")
 
 
-# Where an agent's own pages go: its projects' agent repos, a session's `show/`, and the throwaways'.
-MADE_IN = re.compile(rf"/(agent/(show|prototypes)|({PAGES}|{SESSIONS.name})/[^/]+/{ARTEFACTS}|Downloads/show)/")
 TOOL_MADE = ('<meta name="diffview-code"', ", blind test</title>")  # in the head of a page `diffview` or `blind-test` renders
 
 
@@ -947,8 +1130,11 @@ def made_page(file: Path) -> bool:
     """Whether a file is a page an agent wrote for the user to read, rather than one a command of mx's rendered."""
     if file.suffix != ".html" or not MADE_IN.search(str(file)):
         return False
-    with file.open(errors="replace") as page:
-        head = page.read(4096)
+    try:
+        with file.open(errors="replace") as page:
+            head = page.read(4096)
+    except FileNotFoundError:  # its path is all that is left to go by
+        return True
     return not any(mark in head for mark in TOOL_MADE)
 
 
@@ -1015,12 +1201,8 @@ def split_sections(path: Path, body: str, offset: int, allowed: set[str]) -> tup
     h1: str | None = None
     sections: dict[str, tuple[int, list[str]]] = {}
     current: str | None = None
-    fence = False
-    for i, line in enumerate(body.split("\n")):
-        n = offset + i
-        if line.startswith("```"):
-            fence = not fence
-        heading = None if fence else re.match(r"(#{1,2})(?!#)\s+(.+?)\s*$", line)
+    for n, (line, code) in enumerate(with_fences(body.split("\n")), start=offset):
+        heading = None if code else re.match(r"(#{1,2})(?!#)\s+(.+?)\s*$", line)
         if heading and heading.group(1) == "#":
             if h1 is not None:
                 raise RecordError(path, n, "a second H1; a record has one H1, its headline")
@@ -1057,7 +1239,7 @@ TICKET_QUESTION = re.compile(rf"({tracker.SLUG.pattern}) (D\d+)")  # a ticket's 
 TICKET_QUESTION_ITEM = re.compile(rf"- \[{TICKET_QUESTION.pattern}\](.*)")
 SUB_ITEM = re.compile(r"\s{2,}- (.*)")
 OPTION = re.compile(r"\(([a-z])\)\s+(.*)")
-PICK = re.compile(r"\s*\*my pick\*\s*")  # an older record's mark of the agent's pick, which the page no longer shows
+PICK = re.compile(r"\s*\*my pick\*\s*")  # the mark of the option the agent would take
 WHY = re.compile(r"Why:\s*(.*)")
 BLIND = re.compile(r"Blind:\s*(\S+)")
 TICKET = re.compile(rf"Ticket:\s*{TICKET_QUESTION.pattern}\s*")
@@ -1127,8 +1309,9 @@ def read_questions(path: Path, start: int, text: str) -> tuple[Question | Ticket
     A blind question carries one `Blind: path` sub-item, its test page, and no options. A line back
     at the question's indent once its sub-items began is refused: markdown would show it under the
     question, but continuing the last sub-item would put it inside that option.
-    An older record's forms still read: `*my pick*` on an option, dropped; `Why: text`; and a
-    ticket's question as `- [<ticket> D3]` alone, whose words live in its ticket (`read_session`)."""
+    `*my pick*` marks the option the agent would take, and `Why: text` says why, or why it has none.
+    An older record's form still reads: a ticket's question as `- [<ticket> D3]` alone, whose words live
+    in its ticket (`read_session`)."""
     items: list[dict | TicketQuestion] = []
     part: dict | None = None  # the item or sub-item a continuation line extends
     dash = 0  # the indent of that part's `-`, which a continuation line goes deeper than
@@ -1187,7 +1370,7 @@ def read_questions(path: Path, start: int, text: str) -> tuple[Question | Ticket
             elif (leaned := leaned_on(path, n, item, m.group(1), indent)) is not None:
                 part = leaned
             else:
-                raise RecordError(path, n, "a question's sub-item is an option `(a) text`, `Recap: text`, `Unblocks: text`, "
+                raise RecordError(path, n, "a question's sub-item is an option `(a) text`, `Why: text`, `Recap: text`, `Unblocks: text`, "
                                            "a link `[text](path): note`, `Ticket: <slug> D3` or `Blind: path`")
         elif line.startswith(" ") and part is not None and indent > dash:
             continued(part, line)
@@ -1211,7 +1394,7 @@ def read_questions(path: Path, start: int, text: str) -> tuple[Question | Ticket
         letters = [o["letter"] for o in item["options"]]
         if len(set(letters)) != len(letters):
             raise RecordError(path, item["line"], f"{item['tag']} repeats an option letter")
-        options = tuple(Option(o["letter"], PICK.sub(" ", o["text"]).strip(),
+        options = tuple(Option(o["letter"], PICK.sub(" ", o["text"]).strip(), pick=bool(PICK.search(o["text"])),
                                **{key: o.get(key, {}).get("text", "") for key in OPTION_PARTS.values()}) for o in item["options"])
         if len(options) < 2:
             raise RecordError(path, item["line"], f"{item['tag']} offers {len(options)} option{'s' * (len(options) != 1)}; a question offers at least two, `(a) text` sub-items")
@@ -1260,13 +1443,13 @@ def check_current_forms(path: Path) -> None:
     and to-dos carry what they lean on rather than link a turn for it. Checked as a record is
     written, never as the page renders, since a record is never edited and older ones predate the
     forms."""
-    section = ""
+    section, marked = "", 0
     for n, line in enumerate(path.read_text().split("\n"), start=1):
         if heading := re.match(r"##\s+(.+?)\s*$", line):
             section = heading.group(1)
-        if section == "Questions" and PICK.search(line):
-            raise RecordError(path, n, "no option is marked as yours: the user reads a marked option as one they already "
-                                       "picked. Drop *my pick*; what each option leads to, gives and costs is the argument")
+        marked = 0 if QUESTION_ITEM.fullmatch(line) else marked + bool(PICK.search(line))
+        if section == "Questions" and marked > 1:
+            raise RecordError(path, n, "a second *my pick* under one question: mark the one option you would take")
         if section == "Questions" and TICKET_QUESTION_ITEM.fullmatch(line):
             raise RecordError(path, n, "a ticket's question is put to the user as a question of the session's own, written for "
                                        "what they know now: `- [Q8] **the question** detail` with a `- Ticket: <slug> D3` sub-item")
@@ -1376,8 +1559,8 @@ def said(entries: list[dict]) -> list[tuple[datetime, str]]:
 
 
 def sent(entries: list[dict]) -> list[tuple[datetime, Sent]]:
-    """What other sessions sent into this one, with when, oldest first."""
-    return sorted(((when, Sent(peer["name"] or "another session", peer["text"])) for when, origin, peers in prompts(entries)
+    """What others than the user sent into this session, with when, oldest first."""
+    return sorted(((when, Sent(peer["name"], peer["text"], peer["session"], peer["failed"])) for when, origin, peers in prompts(entries)
                    if origin == "peers" for peer in peers), key=lambda s: s[0])
 
 
@@ -1398,8 +1581,8 @@ def local_commands(entries: list[dict]) -> set[str]:
 
 
 def prompts(entries: list[dict]) -> list[tuple[datetime, str, object]]:
-    """Each user entry and queued prompt, with when, the kind of its origin and its content: for messages other
-    sessions sent, `peers` and those messages."""
+    """Each user entry and queued prompt, with when, the kind of its origin and its content: for messages others
+    than the user sent, `peers` and those messages."""
     out, local = [], local_commands(entries)
     for entry in entries:
         if prompted(entry) and entry.get("uuid") not in local:
@@ -1604,6 +1787,8 @@ KEYS = [
     ("e", "show or close the earlier sessions on this subject, where the title's line counts any: there j k walk them, Enter opens one's page, y copies one, i only the ids"),
     ("E", "copy every earlier session on this subject"),
     ("c", "copy the link or code under the pointer"),
+    ("i", "day or night"),
+    ("I", "pick a colour scheme"),
     ("?", "this list"),
     ("Ctrl Alt", "held: each control's key, over it"),
 ]
@@ -1611,7 +1796,8 @@ KEYS = [
 
 def open_questions(session: Session) -> list[tuple[Turn, Question | TicketQuestion]]:
     """The questions waiting on the user, with the turn that asked each, oldest first: the session's
-    own that no later turn answered or superseded, and each ticket's question its ticket holds open."""
+    own that no later turn answered or superseded, and each ticket's question its ticket holds open. One a later session
+    took over waits on that session's page."""
     return [(t, q) for t in session.turns for q in t.questions if waits(q, session.settled)]
 
 
@@ -1626,7 +1812,8 @@ def own_previews(session: Session) -> dict[str, str]:
     def state(tag: str) -> str:
         how = session.settled.get(tag)
         return (" · waiting" if how is None else f" · answered {how.value}" if how.how == "answered"
-                else f" · replaced by {how.value}" if how.how == "superseded" else f" · settled by the plan: {how.value}")
+                else f" · replaced by {how.value}" if how.how == "superseded" else f" · went on in {how.value}" if how.how == "taken over"
+                else f" · settled by the plan: {how.value}")
     items = [i for t in session.turns for i in (*t.questions, *t.todos) if not isinstance(i, TicketQuestion)]
     return {i.tag: f"{i.tag} · {strip_tags(inline(i.headline, paths=False))}{state(i.tag)}" for i in items}
 
@@ -1634,7 +1821,12 @@ def own_previews(session: Session) -> dict[str, str]:
 def waits(q: Question | TicketQuestion, settled: dict[str, Settled]) -> bool:
     """Whether the question waits on the user: one put to them for a ticket while its ticket holds
     it open, and the session's own until it is settled (`settle`)."""
-    return q.open if isinstance(q, TicketQuestion) else q.tag not in settled and not q.ruled
+    return q.handle not in settled and (q.open if isinstance(q, TicketQuestion) else not q.ruled)
+
+
+def held_here(items: Iterable[Question | TicketQuestion | ToDo], settled: dict[str, Settled]) -> list[Question | TicketQuestion | ToDo]:
+    """The items but for what a later session took over, which its own page shows."""
+    return [i for i in items if i.handle not in settled or settled[i.handle].how != "taken over"]
 
 
 @dataclass(frozen=True)
@@ -1728,8 +1920,8 @@ class Row:
     when: str  # its date, with its time to the minute where the transcript has the turn
     open: bool  # the newest numbered turn, the one the page opens
     # What the page says where it shows no message of the user's: that it pairs none, since the
-    # record has no write time; or, from the newest of a run of turns with none before them, that
-    # there was none.
+    # record has no write time; or, from the newest of a run of turns with no message before them,
+    # anyone's, that there was none.
     silence: Literal["", "unwritten", "unanswered"]
     links: tuple[Shown, ...]
     spent: Spent | None = None  # None where the transcript shows none of the turn's work
@@ -1790,8 +1982,8 @@ def shown_links(turn: Turn, root: Path, directory: Path) -> tuple[Shown, ...]:
 
 
 def unanswered(t: Turn | Chat) -> bool:
-    """Whether the transcript shows the turn and no message of the user's before it."""
-    return t.written is not None and not t.messages
+    """Whether the transcript shows the turn and no message before it, on a turn of the session's own."""
+    return t.written is not None and not t.messages and not t.sent and t.path.name != CARRIED
 
 
 def when(t: Turn | Chat) -> str:
@@ -1803,44 +1995,42 @@ def when(t: Turn | Chat) -> str:
 # ---- the page, as HTML ------------------------------------------------------
 
 
-def faces() -> str:
-    """The page's fonts, held in the page: a stylesheet or font asked for elsewhere holds back or redraws the page as it comes."""
-    return "".join(
-        f'@font-face {{ font-family: "{family}"; font-style: {style}; font-weight: {weight}; '
-        f'src: url(data:font/woff2;base64,{base64.b64encode((FONTS / file).read_bytes()).decode()}) format("woff2"); }}\n'
-        for family, style, weight, file in FACES)
-
-
 def assemble(v: View, now: datetime) -> str:
     session = v.session
-    body = "".join(chat_row(r) if isinstance(r.turn, Chat) else turn_section(r, session.settled) for r in v.rows)
+    body = "".join(chat_run(list(rows)) if quiet else "".join(chat_row(r) if isinstance(r.turn, Chat) else turn_section(r, session.settled) for r in rows)
+                   for quiet, rows in itertools.groupby(v.rows, automatic))
     title = inline(session.title)
     name = (f'<span class="sep">|</span><span class="name" id="session-name" title="the session\'s short name">{esc(session.name)}</span>'
             if session.name else "")
+    copies = f"copy what the session is called; its context's id is {session.id}" if session.called else f"copy the session id: {session.id}"
     turns = len(v.rows)
     held = account_name(session.directory)
     account = (f'<span class="sep">|</span><span class="account" id="session-account" title="the Claude Code account the session runs on">{esc(held)}</span>'
                if held else "")
     return f"""<!doctype html>
-<html lang="en">
+<html lang="en" data-kind="session-page">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(strip_tags(title))} · session page</title>
-<style>{faces()}{TOKENS.read_text()}{(HERE / "page.css").read_text()}{(HERE / "log.css").read_text()}</style>
-<script>{THEME}</script>
+<style>{house_css()}{(HERE / "page.css").read_text()}{(HERE / "log.css").read_text()}</style>
+<script>{SCRIPTS["schemes"].read_text()}</script>
 </head>
 <body>
 {GLYPHS}
 <header class="bar">
-  <span class="v-meta where"><span title="the repo the session runs in">{esc(session.repo.name)}</span><span class="sep">/</span><button class="id" id="session-id" data-copy="{esc(session.id)}" title="copy the session id: {esc(session.id)}">{esc(session.id[:8])}</button>{name}{account}</span>{newest_control(v.rows)}
-  <button class="icon view-toggle" id="view-toggle" aria-controls="{QUESTIONS}" aria-label="the turns"><span class="to-turns">{ICONS["turns"]}</span><span class="to-tasks">{ICONS["tasks"]}</span></button>
+  <span class="v-meta where"><span title="the repo the session runs in">{esc(session.repo.name)}</span><span class="sep">/</span><button class="id" id="session-id" data-session="{esc(session.directory.name)}" data-copy="{esc(session.called or session.id)}" title="{esc(copies)}">{esc(session.called or session.id[:8])}</button>{name}{account}</span>{newest_control(v.rows)}
   <button class="icon" id="keys" aria-label="keyboard shortcuts" aria-keyshortcuts="?"><kbd>?</kbd></button>
-  <button class="icon" id="scheme" aria-label="switch to night">
+  <button class="icon" id="scheme" aria-label="colour scheme" aria-keyshortcuts="I">
     <svg class="sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
     <svg class="moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
   </button>
 </header>
+<nav class="views" id="views" aria-label="what the page shows">
+  <button type="button" data-view="turns" aria-controls="turns-pane">Turns</button>
+  <button type="button" data-view="tasks" aria-controls="{QUESTIONS}">Tasks <b class="v-num"></b></button>
+  <button type="button" data-view="timeline" aria-controls="{COLUMN}">Timeline</button>
+</nav>
 <main class="panes">
   <div class="left">
     <div class="pane" id="turns-pane">
@@ -1882,7 +2072,7 @@ FRONTMATTER = re.compile(r"---\n(.*?\n)?---\n", re.S)
 
 def conversation(v: View, metadata: bool) -> str:
     """The session as one markdown document, oldest turn first, a rule between turns: its title, then for each turn
-    what the user and other sessions sent it and the agent's record, each under a bold label saying who. With
+    what the user and others sent it and the agent's record, each under a bold label saying who. With
     `metadata`, the session's id, repo and dates under the title, when the turn began on the user's first message,
     when it ended and what its requests took on the agent's, and a numbered record's frontmatter but its date, which
     the label already says, as a YAML block."""
@@ -1896,7 +2086,9 @@ def conversation(v: View, metadata: bool) -> str:
         for i, message in enumerate(() if r.silence else t.messages):
             began = f" · {r.spent.at.astimezone():%Y-%m-%d %H:%M}" if metadata and r.spent and i == 0 else ""
             parts.append(f"**User**{began}\n\n{message.strip()}")
-        parts += [f"**Session {p.name}**\n\n{p.text.strip()}" for p in t.sent]
+        for p in t.sent:
+            sender = f"session {p.name}" if p.session and p.name else p.who
+            parts.append(f"**{sender[0].upper()}{sender[1:]}**\n\n{p.text.strip()}")
         text = t.path.read_text()
         m = FRONTMATTER.match(text)
         body = text[m.end():] if m else text
@@ -2071,12 +2263,21 @@ def folded_chats(rows: list[Row]) -> str:
 
 def chat_group(r: Row) -> str:
     """A chat turn in the timeline: its reply's first line, quiet, with no number."""
-    first = next((line for line in r.turn.reply.splitlines() if line.strip()), "")
-    text = esc(strip_tags(inline(first.strip().lstrip("#-*> ").strip())))
+    text = esc(first_line(r.turn.reply))
     return f"""
     <section class="group chat" id="tl-{r.key}">
       <span class="turn-ref"></span><div class="tl"><a class="hl" href="#{r.key}" tabindex="-1" title="{text}">{text}</a></div>
     </section>"""
+
+
+def first_line(markdown: str) -> str:
+    """The first line of text a markdown document shows, its markup gone: what a mark opens there may close lines later."""
+    for token in MARKDOWN.parse(markdown, {"paths": False}):
+        shown = token.content if token.type in ("fence", "code_block") else "".join(
+            "\n" if t.type in ("softbreak", "hardbreak") else t.content for t in token.children or ())
+        if shown.strip():
+            return shown.strip().splitlines()[0]
+    return ""
 
 
 def timeline_row(r: Row) -> str:
@@ -2089,8 +2290,7 @@ def timeline_row(r: Row) -> str:
 def newest_control(rows: tuple[Row, ...]) -> str:
     """The control that takes the reader to the newest turn, showing its number, or `chat` for a
     chat turn, which the page marks while a turn has arrived that the reader has not reached. It
-    sits in the timeline's head, and in the bar where the timeline is a sheet; nothing where there
-    is no turn."""
+    sits in the timeline's head, and in the bar on a phone; nothing where there is no turn."""
     if not rows:
         return ""
     label = f"turn {rows[0].key}" if isinstance(rows[0].turn, Turn) else "a chat turn"
@@ -2130,6 +2330,7 @@ ICONS = {
 "doing": '<span class="ring" aria-hidden="true"></span>',
     "open": svg('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
     "note": svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
+    "attach": svg('<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>', 15),
     "send": svg('<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/>'
                 '<path d="m21.854 2.147-10.94 10.939"/>'),
     "play": svg('<polygon points="6 3 20 12 6 21 6 3"/>'),
@@ -2141,7 +2342,6 @@ ICONS = {
     "page": svg('<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/>', 15),
     "file": svg('<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>', 15),
     "turns": svg('<path d="M4 6h16M4 12h16M4 18h10"/>', 18),
-    "tasks": svg('<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>', 18),
     "newest": svg('<path d="M17 18 12 13l-5 5"/><path d="M17 11 12 6l-5 5"/>'),
     "up": svg('<path d="m18 15-6-6-6 6"/>'),
     "down": svg('<path d="m6 9 6 6 6-6"/>'),
@@ -2156,6 +2356,9 @@ ICONS = {
     "history": svg('<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>', 14),
     "what": svg('<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>'),
     "clock": svg('<path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/>', 14),
+    "person": svg('<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>', 14),
+    "agent": svg('<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>', 14),
+    "task": svg('<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>', 14),
 }
 FOLD_CHEVRON = ICONS["right"].replace('class="ico"', 'class="ico chev"')  # at the head of every fold, turned down while it is open
 # What an artefact is, by its path, as its icon says: (the icon, its name in the tooltip).
@@ -2195,9 +2398,9 @@ STATE_TIPS = {"wait": "Waits on you\nThe calls under it hold it up.", "doing": "
 NEXT = 3  # the steps to come that the column shows before the rest is asked for
 
 
-def rest_of(section: str, says: str, rows: str) -> str:
-    """The rows of a section past those it shows, folded."""
-    return f'<details class="rest" id="rest-{section}"><summary class="fold-head v-meta">{FOLD_CHEVRON}<span>{says}</span></summary>{rows}</details>'
+def rest_of(section: str, says: str, rows: str, opened: bool = False) -> str:
+    """The rows of a section past those it shows, folded unless `opened`."""
+    return f'<details class="rest" id="rest-{section}"{" open" if opened else ""}><summary class="fold-head v-meta">{FOLD_CHEVRON}<span>{says}</span></summary>{rows}</details>'
 
 
 def landed_steps(landed: list[PlanStep]) -> str:
@@ -2217,7 +2420,7 @@ def next_steps(coming: list[str], under_way: list[str]) -> str:
 def tasks_column(v: View) -> str:
     """The tasks, in the order the user should look at them: what needs them, each call and to-do under the
     plan step it holds up, those no step names first; the plan's next steps (`next_steps`); what landed last
-    (`landed_steps`); what was answered, folded. Each row's icon or tag says which of them it is.
+    (`landed_steps`); the threads the context before left without a home (`threads_list`); what was answered, folded. Each row's icon or tag says which of them it is.
     The plan's steps are drawn as the plan nests them, a step the user holds up at the top level.
     Every item's card waits in the page's dialog (`card_dialog`)."""
     open_rows = {q.handle: decide_row(t, q) for t, q in v.waiting} | {d.tag: todo_row(t, d) for t, d in v.todos}
@@ -2241,14 +2444,60 @@ def tasks_column(v: View) -> str:
         visit(step, None, -1)
     landed = sorted((s for s in walk(v.session.plan) if s.state == "done" and s.landed), key=lambda s: s.landed, reverse=True)
     count = len(v.waiting) + len(v.todos)
-    body = ("".join(sections["needs"]) + next_steps(sections["next"], sections["doing"])
+    body = (went_on(v.session) + brought(v.session) + "".join(sections["needs"]) + next_steps(sections["next"], sections["doing"])
             + (landed_steps(landed) if landed else "")
+            + threads_list(v.session.threads)
             + answered_list(v.session))
     return f"""
     <section class="tasks" id="{QUESTIONS}" aria-labelledby="tasks-title" tabindex="-1">
       <div class="t-head"><h2 class="unseen" id="tasks-title">Tasks</h2><span class="grow"></span>{button("play", "Enter", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "The keys are the same in there.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-tasks" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the tasks"{tip("Fold the tasks" + chr(10) + "The timeline gets the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
-      <div class="t-list">{body}</div>
+      <div class="t-list"><div class="t-sent" id="sent" hidden></div>{body}</div>
     </section>"""
+
+
+def threads_list(threads: Threads | None) -> str:
+    """The user's threads the context before left without a home: those filed as tickets, then those that got none or whose ticket
+    left its tracker again, each with its words and the reason."""
+    if threads is None:
+        return ""
+    if not threads.ended or threads.failed:
+        says = (f"The context before could not be read for your threads without a home: {esc(threads.failed)}" if threads.failed else
+                f"The context before is being read for your threads without a home, since {threads.at:%H:%M}.")
+        return f'<p class="t-thread">{says}</p>'
+    if not threads.found:
+        return ""
+
+    def row(t: Thread) -> str:
+        title = f'<a href="{esc(Path(t.ticket).as_uri())}" target="_blank" rel="noopener">{esc(t.title)}</a>' if t.ticket and not t.left else esc(t.title)
+        return f'<p class="t-thread">{title}<q>{esc(t.words)}</q><span>{esc(t.left or t.note)}</span></p>'
+
+    tickets, others = [t for t in threads.found if not t.dropped], [t for t in threads.found if t.dropped]
+    says = ", ".join(f"{len(some)} {became}" for some, became in ((tickets, "filed"), (others, "dropped")) if some)
+    dropped = '<p class="t-thread-head v-meta">dropped, and why</p>' if tickets and others else ""
+    return rest_of("threads", f"threads you left: {says}", "".join(map(row, tickets)) + dropped + "".join(map(row, others)), opened=True)
+
+
+def went_on(session: Session) -> str:
+    """What later sessions took over, a line for each: its page, and each question and to-do as a link to its card there,
+    at the anchor its own card had here. page.js moves what was staged on one of them here to that page (`data-to`)."""
+    items = {i.handle: i for t in session.turns for i in (*t.questions, *t.todos) if i.handle in session.taken}
+    steps = dict([session.steps_taken] if session.steps_taken else [])
+    lines = ""
+    for there in dict.fromkeys([*session.taken.values(), *steps]):
+        page = esc((there / PAGE).as_uri())
+        names = [f'<a class="v-num" id="{card_anchor(i)}" href="{page}#{card_anchor(i)}" data-handle="{esc(handle)}"{tip(f"{handle} · {strip_tags(inline(i.headline, paths=False))}")}>{i.tag}</a>'
+                 for handle, i in items.items() if session.taken[handle] == there]
+        n = steps.get(there, 0)
+        names += [f"{n} plan step{'s' if n > 1 else ''}"] * bool(n)
+        lines += (f'<p class="t-on" data-to="{esc(there.name)}">Went on in <a href="{page}">'
+                  f'{inline(title_of(there), paths=False) or "the session that picked up the handoff"}</a>: {", ".join(names)}</p>') if names else ""
+    return lines
+
+
+def brought(session: Session) -> str:
+    """The earlier sessions whose pages held an item before this one took it over, for page.js, which stages here what was staged there."""
+    return "".join(f'<p class="t-from" data-from="{esc(name)}" data-handles="{esc(json.dumps(handles))}" hidden></p>'
+                   for name, handles in came_from(session.directory).items())
 
 
 def card_dialog(v: View) -> str:
@@ -2257,16 +2506,19 @@ def card_dialog(v: View) -> str:
     what scrolls in it, would hold a dialog inside its own edges."""
     settled = v.session.settled
     cards = [todo_card(t, i, outcome(i, settled)) if isinstance(i, ToDo) else decide_card(t, i, outcome(i, settled))
-             for t in v.session.turns for i in (*t.questions, *t.todos)]
-    return f"""<div class="card-dialog" id="card-dialog" hidden><div class="d-card">{"".join(cards)}
+             for t in v.session.turns for i in held_here((*t.questions, *t.todos), settled)]
+    return f"""<div class="card-dialog" id="card-dialog" hidden><div class="d-card">
+  <div class="card-top"><button type="button" class="ib" data-key="[" aria-label="the item before">{ICONS["left"]}</button><button type="button" class="ib" data-key="]" aria-label="the item after">{ICONS["right"]}</button><button type="button" class="ib" data-act="close" aria-label="close">{ICONS["x"]}</button></div>{"".join(cards)}
   <section class="review" id="review" aria-label="the batch" tabindex="-1" hidden></section>
-</div></div>"""
+</div></div>
+<template id="note-upload"><button type="button" class="ib" aria-label="Upload a file"{tip("Upload a file" + chr(10) + "Its path goes into the note at the cursor, as a pasted or dropped file's does.")}>{ICONS["attach"]}</button></template>"""
 
 
 def answered_list(session: Session) -> str:
     """Every question and to-do that waits on the user no longer, the one asked last first, folded to its count. One
     that waits has its row here too, hidden, which page.js shows once the answer is sent."""
-    items = [(i, outcome(i, session.settled)) for t in reversed(session.turns) for i in (*reversed(t.questions), *reversed(t.todos))]
+    items = [(i, outcome(i, session.settled)) for t in reversed(session.turns)
+             for i in held_here((*reversed(t.questions), *reversed(t.todos)), session.settled)]
     if not items:
         return ""
     count = sum(out is not None for _, out in items)
@@ -2350,7 +2602,7 @@ def card(*, cls: str, anchor: str, handle: str, kind: str, rail: str, headline: 
     what n gives it, a note, or the answer itself where it offers no option to pick; `opens` is what
     o opens; `out` is how it was answered, which opens the card and makes it read-only, as page.js makes one whose
     answer was sent; `data`, the card's further `data-` attributes, which page.js reads."""
-    opening = f"<span><kbd>o</kbd> {opens}</span>" if opens else ""
+    opening = card_key("o", opens) if opens else ""
     answered = f'<p class="answer">{out.glance}</p>' + (f'<p class="v-meta">{out.where}</p>' if out.where else "") if out else ""
     attributes = "".join(f' data-{name}="{esc(value)}"' for name, value in {"handle": handle, "kind": kind, **(data or {})}.items())
     return f"""
@@ -2361,11 +2613,21 @@ def card(*, cls: str, anchor: str, handle: str, kind: str, rail: str, headline: 
     <h3 class="v-h2">{headline}</h3>
     <p class="v-meta from">{meta}</p>
     <div class="card-body">{body}</div>
-    <p class="keys-row past-keys v-meta">{opening}<span><kbd>[</kbd> <kbd>]</kbd> items</span><span><kbd>Esc</kbd> back</span></p>
-    <p class="keys-row v-meta">{opening}{keys}<span><kbd>w</kbd> wait what</span><span><kbd>n</kbd> {noted}</span><span><kbd>u</kbd> clear</span><span><kbd>[</kbd> <kbd>]</kbd> items</span><span><kbd>r</kbd> review</span></p>
-    <p class="staged v-small" hidden></p>
+    <div class="card-foot">
+      <p class="keys-row past-keys v-meta">{opening}{ITEM_KEYS}{card_key("Escape", "back", "Esc")}</p>
+      <p class="keys-row v-meta">{opening}{keys}{card_key("w", "wait what")}{card_key("n", noted)}{card_key("u", "clear")}{ITEM_KEYS}{card_key("r", "review")}</p>
+      <p class="staged v-small" hidden></p>
+    </div>
   </div>
 </article>"""
+
+
+def card_key(key: str, does: str, shown: str = "") -> str:
+    """What a key does on a card, which a click or a tap on it does too. Out of the Tab order: the keyboard has the key."""
+    return f'<button type="button" class="key" data-key="{key}" tabindex="-1"><kbd>{shown or key}</kbd> {does}</button>'
+
+
+ITEM_KEYS = f'<span class="items"><button type="button" class="key" data-key="[" tabindex="-1"><kbd>[</kbd></button> {card_key("]", "items")}</span>'
 
 
 def asked_in(turn: Turn, verb: str = "asked") -> str:
@@ -2388,7 +2650,6 @@ def decide_card(turn: Turn, q: Question | TicketQuestion, out: Outcome | None) -
                     meta=f"{ticket_link(q, opens=True)} · {asked_in(turn, 'put to you')}",
                     keys="", opens="open the ticket" if q.named else "")
     detail = f'<p class="q-detail">{inline(q.detail)}</p>' if q.detail else ""
-    why = f'<p class="why v-small"><span class="v-meta">why</span> {inline(q.why)}</p>' if q.why else ""
     meta = (f"{for_ticket(q)} · " if q.ticket else "") + asked_in(turn)
     if q.blind:
         test = Shown(Link("open the blind test", q.blind, ""), href(q.blind), resolved(q.blind, ROOT.get()), None)
@@ -2397,7 +2658,16 @@ def decide_card(turn: Turn, q: Question | TicketQuestion, out: Outcome | None) -
                     keys="", opens="open the test", out=out, noted="the answer the test gave you")
     letters = "".join(o.letter for o in q.options)
     return card(cls="question", anchor=q.tag.lower(), handle=q.handle, kind="decide", rail=q.tag, headline=inline(q.headline),
-                meta=meta, body=detail + option_table(q, out.letter if out else "") + why + leaned(q), keys="", out=out, data={"options": letters})
+                meta=meta, body=detail + option_table(q, out.letter if out else "") + pick_line(q) + leaned(q), keys="", out=out, data={"options": letters})
+
+
+def pick_line(q: Question) -> str:
+    """What the agent would take and why, or why it has no pick, under the question's options."""
+    marked = ", ".join(o.letter for o in q.options if o.pick)
+    return f'<p class="why">{f"I would take {marked}" if marked else "No pick"}: {inline(q.why)}</p>' if q.why else ""
+
+
+MY_PICK = ' <span class="pick">my pick</span>'
 
 
 def for_ticket(q: Question) -> str:
@@ -2423,7 +2693,7 @@ def option_table(q: Question, picked: str = "") -> str:
     head = "<th></th><th>option</th>" + "".join(f"<th>{name}</th>" for _, name in columns)
     chosen = ' class="chosen"'
     rows = "".join(
-        f'<tr data-option="{o.letter}"{chosen if o.letter == picked else ""}><td class="k">{o.letter}</td><td>{inline(o.text)}</td>'
+        f'<tr data-option="{o.letter}"{chosen if o.letter == picked else ""}><td class="k">{o.letter}</td><td><span class="option">{inline(o.text)}</span>{MY_PICK if o.pick else ""}</td>'
         + "".join(f'<td class="{key[0]}">{inline(getattr(o, key))}</td>' for key, _ in columns) + "</tr>"
         for o in q.options)
     return f'<table class="opttab"><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>'
@@ -2432,7 +2702,7 @@ def option_table(q: Question, picked: str = "") -> str:
 def todo_card(turn: Turn, d: ToDo, out: Outcome | None) -> str:
     detail = f'<p class="q-detail">{inline(d.detail)}</p>' if d.detail else ""
     return card(cls="todo", anchor=d.tag.lower(), handle=d.handle, kind="do", rail=d.tag, headline=inline(d.headline),
-                meta=asked_in(turn, "listed"), body=detail + leaned(d), out=out, keys="<span><kbd>d</kbd> done</span><span><kbd>x</kbd> dismiss</span>")
+                meta=asked_in(turn, "listed"), body=detail + leaned(d), out=out, keys=card_key("d", "done") + card_key("x", "dismiss"))
 
 
 def ticket_question_anchor(c: TicketQuestion) -> str:
@@ -2464,7 +2734,7 @@ def options(q: Question, answer: str | None = None) -> str:
     items = []
     for o in q.options:
         state = "chosen" if answer == o.letter else "passed" if answer else ""
-        tags = '<span class="tag you">your answer</span>' if answer == o.letter else ""
+        tags = (MY_PICK if o.pick else "") + ('<span class="tag you">your answer</span>' if answer == o.letter else "")
         items.append(f'<li class="{state}">'
                      f'<span class="k v-num">{o.letter}</span><span>{inline(o.text)}{tags}</span></li>')
     return f'<ol class="opts">{"".join(items)}</ol>'
@@ -2473,7 +2743,7 @@ def options(q: Question, answer: str | None = None) -> str:
 def turn_section(r: Row, settled: dict[str, Settled]) -> str:
     t = r.turn
     lead = f'<div class="prose lead">{block(t.lead)}</div>' if t.lead else ""
-    asked = "".join(asked_item(i, out) for i in (*t.questions, *t.todos) if (out := outcome(i, settled)) is not None)
+    asked = "".join(asked_item(i, out) for i in held_here((*t.questions, *t.todos), settled) if (out := outcome(i, settled)) is not None)
     asked = f'<div class="asked">{asked}</div>' if asked else ""
     return f"""
 <details class="turn blk" id="t{r.key}" data-block{ended(r)}{' open' if r.open else ''}>
@@ -2500,6 +2770,41 @@ def more(t: Turn) -> str:
 <details class="said more">
   <summary class="fold-head" aria-keyshortcuts="m"{tip("More" + chr(10) + holds[0].upper() + holds[1:] + ".")}>{FOLD_CHEVRON}<span class="v-meta who">more</span>{weight((t.details if t.lead else "") + t.notes, "v-meta count")}</summary>
   <div class="said-text">{folded}</div>
+</details>"""
+
+
+SHORT = 20  # characters: "ok", "Still building."; a run's row shows several of them whole
+
+
+def automatic(r: Row) -> bool:
+    """Whether it is a chat turn nobody typed anything for and whose reply is a word on the way: short, and no question.
+    A transcript of Claude Code holds a job's messages as the user's."""
+    if not isinstance(r.turn, Chat):
+        return False
+    typed = [m for m in r.turn.messages if not JOB_SAYS.match(m)]
+    reply = r.turn.reply.strip()
+    return not typed and len(reply) <= SHORT and not re.search(r"[?\n]", reply)
+
+
+def chat_run(rows: list[Row]) -> str:
+    """Automatic chat turns that follow each other, newest first, in one row that opens to them: how many, what they
+    replied, and what started them, a failure first. One alone is its own row. Its id is its oldest turn's, since a run grows at its newest."""
+    if len(rows) < 2:
+        return "".join(map(chat_row, rows))
+    replies = list(dict.fromkeys(strip_tags(inline(r.turn.reply.strip().rstrip("."), paths=False)) for r in rows))
+    jobs = ((f"job {JOB_SAYS.match(m)[1]}", bool(JOB_FAILED.match(m))) for r in rows for m in r.turn.messages)
+    senders = Counter([*jobs, *((s.who, s.failed) for r in rows for s in r.turn.sent)])
+    named = lambda failures: ", ".join(f"{who}{' failed' * failed}{f' ×{n}' * (n > 1)}" for (who, failed), n in senders.items() if failed == failures)
+    failed, others = named(True), named(False)
+    started = ", ".join(filter(None, [failed, others]))
+    sessions = {s.who for r in rows for s in r.turn.sent if s.session}
+    drawn = lambda failures: "".join(f'<span class="cause">{sender(who, who in sessions)}{" failed" * failed}{f" ×{n}" * (n > 1)}</span>'
+                                     for (who, failed), n in senders.items() if failed == failures)
+    causes = f'<span class="failed">{drawn(True)}</span>' * bool(failed) + drawn(False)
+    span = f"{rows[-1].when} to {rows[0].when.removeprefix(rows[-1].when[:11])}"
+    return f"""
+<details class="run" id="run-{rows[-1].key}">
+  <summary class="fold-head"{tip(chr(10).join(filter(None, [f"{len(rows)} chat replies", span, started])))}><span class="v-meta">chat</span>{FOLD_CHEVRON}<span class="v-meta who">{len(rows)} replies</span><span class="preview">{esc(", ".join(replies))}</span><span class="v-meta count">{causes}</span></summary>{"".join(map(chat_row, rows))}
 </details>"""
 
 
@@ -2595,29 +2900,44 @@ SILENCES = {
 
 
 def you(r: Row) -> str:
-    """The user's messages, under "you", or what the page says where it shows none."""
+    """The user's messages, a job's that came among them under its own name, or what the page says where it shows none."""
     if r.silence:
         return f'<p class="v-meta you-none">{SILENCES[r.silence]}</p>'
     messages = r.turn.messages
     if not messages:
         return ""
-    return message_block("said you", "you", messages, "")
+    typed = tuple(m for m in messages if not JOB_SAYS.match(m))
+    return (message_block("said you", sender("you"), typed, "") if typed else "") + "".join(
+        message_block("said peer", sender(f"job {job[1]}"), (m,), "") for m in messages if (job := JOB_SAYS.match(m)))
+
+
+SENDERS = {"you": ("person", "You"), "job": ("term", "A job"), "background task": ("task", "A background task"), "subagent": ("fork", "A subagent")}
+
+
+def sender(name: str, session: bool = False) -> str:
+    """Who sent a message: an icon for the kind, its word on hover, then the name where it has one of its own."""
+    kind, own = ("job", name[4:]) if name.startswith("job ") and not session else (name, "")
+    icon, says = SENDERS[kind] if kind in SENDERS and not session else ("agent", "Another session")
+    own = own or (name if icon == "agent" and name != "another session" else "")
+    return (f'<span class="sender"{tip(says + (chr(10) + own if own else ""))}><span role="img" aria-label="{says}">{ICONS[icon]}</span>'
+            + (f'<span class="own">{esc(own)}</span>' if own else "") + "</span>")
 
 
 def peer(s: Sent) -> str:
-    """A message another session sent, behind one click, under that session's name."""
-    return message_block("said peer", s.name, (s.text,), f'<span class="v-meta count"><span class="lead">another session</span>{weight(s.text)}</span>')
+    """A message someone other than the user sent, behind one click, under the sender's name."""
+    lead = '<span class="failed">failed</span>' if s.failed else ""
+    return message_block("said peer", sender(s.name, s.session), (s.text,), f'<span class="v-meta count">{lead}{weight(s.text)}</span>')
 
 
 def message_block(cls: str, who: str, messages: tuple[str, ...], count: str) -> str:
-    """Messages behind one click, each whole, its paragraphs and line breaks kept, each of several with its size."""
+    """Messages behind one click, under `who` as `sender` draws it, each whole, its paragraphs and line breaks kept, each of several with its size."""
     parts = "".join(
         '<div class="msg">' + (weight(m, "v-meta size") if len(messages) > 1 else "")
         + "".join(f"<p>{esc(p.strip()).replace(chr(10), '<br>')}</p>" for p in re.split(r"\n[ \t]*\n+", m) if p.strip()) + "</div>"
         for m in messages)
     return f"""
 <details class="{cls}">
-  <summary class="fold-head">{FOLD_CHEVRON}<span class="v-meta who">{esc(who)}</span><span class="preview">{esc(" ".join(messages[0].split()))}</span>{count}</summary>
+  <summary class="fold-head">{FOLD_CHEVRON}<span class="v-meta who">{who}</span><span class="preview">{esc(" ".join(messages[0].split()))}</span>{count}</summary>
   <div class="said-text">{parts}</div>
 </details>"""
 
@@ -2663,15 +2983,6 @@ def help_dialog() -> str:
     <p class="v-meta">the same keys as diffview, where diffview has one</p>
   </div>
 </div>"""
-
-
-THEME = """
-(() => {
-  const t = new URLSearchParams(location.search).get("theme")
-  const night = t ? t === "night" : matchMedia("(prefers-color-scheme: dark)").matches
-  document.documentElement.dataset.theme = night ? "night" : "day"
-})()
-"""
 
 
 # ---- markdown ---------------------------------------------------------------
@@ -2906,11 +3217,12 @@ def local_file(path: str, root: Path, directory: Path | None = None) -> Path:
     return (directory if directory is not None and local.parts[:1] == (ARTEFACTS,) else root) / local
 
 
-def linked_files(rendered: str) -> list[Path]:
-    """Every file on this machine that HTML rendered here links, once each, in its order; a directory is none."""
+def linked_files(rendered: str, there: bool = True) -> list[Path]:
+    """Every file on this machine that HTML rendered here links, once each, in its order; a directory is none. Without
+    `there`, every path it links, whatever is at it now."""
     urls = (html.unescape(url) for url in re.findall(r'<a [^>]*?href="(file:[^"]*)"', rendered))
     paths = dict.fromkeys(Path(urllib.parse.unquote(urllib.parse.urlsplit(url).path)) for url in urls)
-    return [path for path in paths if os.path.isfile(path)]
+    return [path for path in paths if not there or os.path.isfile(path)]
 
 
 SECRET_PLACES = ("~/.ssh", "~/.dotfiles/secrets")

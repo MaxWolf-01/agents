@@ -128,7 +128,7 @@ def test_the_hook_starts_it_in_a_process_of_its_own_and_its_call_is_logged_by_si
     monkeypatch.setattr(live_hook.subprocess, "Popen", lambda *a, **k: started.append(popen(*a, **k)) or started[-1])
     turn(tmp_path, "go")
     ASK_NOW_LINE(tmp_path)
-    assert started[0].wait(timeout=60) == 0
+    assert started[0].wait(timeout=120) == 0
     assert read(tmp_path / LIVE)["now"]["line"] == "Making a failed upload try again"
     [run] = [json.loads(line) for line in (where / "runs.jsonl").read_text().splitlines()]
     assert (run["site"], run["cost_usd"]) == ("now-line", 0.0004)

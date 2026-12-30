@@ -1,8 +1,15 @@
 {
   "renderer": "docs/figures/render.py",
   "sources": {
-    "docs/figures/render.py": "81eb0a4e0ee8750cb04b80b4c45a36d81ca7ef10392d0fe535fd60b6c9a29231",
-    "docs/figures/session-boundary.html": "2a545516ea24cfbf2f26c3d5f8f970f8a9fe8e7ae06f412263bef78ad99bcb27",
-    "mx/skills/show/house-style/tokens.css": "0663c855055bae72235736a2f0ba5a451a9d900cbcd975de4fc9163f9db7c487"
+    "docs/figures/render.py": "616c0115d0cbbad8ef867e4e03703c5b6f274fb718dd792e5cad99b66ce89810",
+    "docs/figures/session-boundary.html": "abbb649e856b263ec00fabbf7dfd60f9e8ed6fad238717342abe3ab6df719695",
+    "mx/skills/show/house-style/tokens.css": "de10bf72bb7d7b871c0f1b45a58ff57556e330afda94fa22b06791970b4d4eaf",
+    "mx/skills/show/house-style/schemes/house-day.css": "366a17e05a0c9cda2c8d5fa0be9f1e9dcc45b7b869571dba8f2aaf73f4ce7f13",
+    "mx/skills/show/house-style/schemes/house-night.css": "f0e9fcd4998c713bb819d2c355274306f07787d0bc676891fe5f69169a7d14c0",
+    "mx/skills/show/fonts/fonts.css": "e3b0348a813ac494fdac84a783133aff8a8de66d5e2373e03971d38746b9c244",
+    "mx/skills/show/fonts/ibm-plex-mono-latin-400-normal.woff2": "08949f728dc52d528e69b1667d15c89a5686a4ee9a296ff90983985f99c380f7",
+    "mx/skills/show/fonts/ibm-plex-mono-latin-500-normal.woff2": "01d285447409c8a588692162439a038b8cbd7871309ee20267b0d2d91c6e8e22",
+    "mx/skills/show/fonts/newsreader-latin-opsz-italic.woff2": "5dfcd10d24af8c82927ba57f7983dd997f7b200594c09c35a1b1ed9fc4597506",
+    "mx/skills/show/fonts/newsreader-latin-opsz-normal.woff2": "6e4f2958c3a7c4a80acde4e5a679abe7e01bc1e30b92be3c7a8b696ef401d101"
   }
 }

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>rec, scribe and yoink: proposed recording and transcription tools</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../fonts/fonts.css">
 <link rel="stylesheet" href="../house-style/tokens.css">
 <style>
 :root { --size-body: 18px; --page: 64rem; }
@@ -47,9 +47,9 @@ kbd { padding: 0.05rem 0.375rem; border: 1px solid var(--edge); border-radius: 3
 .frame { border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ground-2); padding: 0.8rem 1rem; font: 400 0.8125rem/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
 .frame b { font-weight: 400; color: var(--strong); }
 .frame b::before { content: "$ "; color: var(--accent); }
-.frame i { font-style: normal; color: light-dark(#675f59, #958d85); }
+.frame i { font-style: normal; color: var(--faint); }
 .frame .k { color: var(--body); }
-.frame .s { color: light-dark(#466662, #72a09a); }
+.frame .s { color: var(--cyan); }
 .frame.rows { display: grid; grid-template-columns: max-content 1fr; gap: 0 1.5rem; white-space: normal; }
 .rows .gap { grid-column: 1 / -1; height: 0.7rem; }
 .rows span:nth-child(1n) { overflow-wrap: normal; }

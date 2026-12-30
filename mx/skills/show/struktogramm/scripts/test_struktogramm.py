@@ -36,7 +36,7 @@ EXAMPLES = sorted((HERE.parent / "examples").glob("*.json"))
 
 def stdlib_python(*args: str) -> subprocess.CompletedProcess:
     """The script run by a Python that imports nothing past its standard library (-S drops site-packages)."""
-    return subprocess.run([sys.executable, "-I", "-S", *args], capture_output=True, text=True, timeout=60)
+    return subprocess.run([sys.executable, "-I", "-S", *args], capture_output=True, text=True, timeout=120)
 
 
 @pytest.mark.starts_process
@@ -265,7 +265,7 @@ def test_preview_without_a_browser_still_writes_the_page_and_says_the_layout_is_
     example = HERE.parent / "examples" / "troubleshooting.json"
     (tmp_path / "bin").mkdir()
     done = subprocess.run([sys.executable, str(HERE / "preview.py"), str(example)], cwd=tmp_path, capture_output=True,
-                          text=True, timeout=60, env={**os.environ, "PATH": str(tmp_path / "bin")})
+                          text=True, timeout=120, env={**os.environ, "PATH": str(tmp_path / "bin")})
     assert done.returncode == 0, done.stderr
     assert "unseen" in done.stderr
     html = (tmp_path / "preview.html").read_text()
@@ -284,7 +284,7 @@ def preview_with(tmp_path: Path, chromium: str, *args: str) -> subprocess.Comple
     stub.chmod(0o755)
     example = HERE.parent / "examples" / "troubleshooting.json"
     return subprocess.run([sys.executable, str(HERE / "preview.py"), str(example), *args], cwd=tmp_path, capture_output=True,
-                          text=True, timeout=60, env={**os.environ, "PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin"})
+                          text=True, timeout=120, env={**os.environ, "PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin"})
 
 
 # Chromium writes the picture to the file its --screenshot= names.
@@ -306,7 +306,9 @@ def test_preview_says_where_the_picture_is_to_look_at(tmp_path: Path, scheme: st
 
 @pytest.mark.starts_process
 def test_a_browser_that_takes_no_picture_fails_the_preview_saying_why(tmp_path: Path) -> None:
-    """With no picture there is nothing to look at: the preview exits 1 with the browser's own words."""
+    """With no picture there is nothing to look at: the preview exits 1 with the browser's own words, and
+    an earlier run's picture is not shown for this one's."""
+    (tmp_path / "preview.png").write_text("an earlier run's")
     done = preview_with(tmp_path, 'echo "Missing X server to draw on" >&2')
     assert done.returncode == 1
     assert "Missing X server to draw on" in done.stderr

@@ -4,6 +4,7 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { everyMessage, sentAt } from "../../../mx/adapters/pi/inbox.ts";
 import { parsed } from "./inbox.ts";
 import { JARVIS } from "./jarvis.ts";
 import { run } from "./run.ts";
@@ -24,18 +25,16 @@ export const HV = "hv";
 /** Where Jarvis's workspace lies on the VPS host: its Docker volume, as jarvis-mailbox and the backup find it. */
 const JARVIS_WORKSPACE = "/var/lib/docker/volumes/jarvis_jarvis-workspace/_data";
 
-/** Every message in the hypervisor's inbox under `store`, read or not: Jarvis's, the orchestrators' and hv tell's. */
-export function hypervisorInbox(store: string): Mail[] {
-	const dir = path.join(store, "inbox");
-	return [
-		{ dir, read: false },
-		{ dir: path.join(dir, "read"), read: true },
-	].flatMap(({ dir, read }) =>
-		names(dir, ".json").flatMap((name) => {
-			const told = parsed(contents(path.join(dir, name)) ?? "");
-			return told ? [{ at: told.at, from: told.from, to: HV, text: told.text, read }] : [];
-		}),
-	);
+/** Every message of the hypervisor's, the session `session` of mx's, read or not: Jarvis's, the orchestrators' and hv tell's. Those from before it was one lie in `store`. */
+export function hypervisorInbox(store: string, session: string): Mail[] {
+	const files = (dir: string) => [false, true].flatMap((read) => names(read ? path.join(dir, "read") : dir, ".json").map((name) => ({ read, text: contents(path.join(dir, read ? "read" : "", name)) ?? "" })));
+	const since = everyMessage(session).map(({ message, read }) => ({ at: sentAt(message).toISOString(), from: message.from ?? "", to: HV, text: message.body, read }));
+	const moved = new Set(since.map(({ at, from, text }) => JSON.stringify([at, from, text])));
+	const before = files(path.join(store, "inbox")).flatMap(({ read, text }) => {
+		const told = parsed(text);
+		return told && !moved.has(JSON.stringify([told.at, told.from, told.text])) ? [{ at: told.at, from: told.from, to: HV, text: told.text, read }] : [];
+	});
+	return [...before, ...since];
 }
 
 /**

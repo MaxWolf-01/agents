@@ -14,14 +14,18 @@ The machines are listed in ~/.config/machines.json (MACHINES_FILE points elsewhe
                   any account from a dispatcher on that machine,
                   "isolated": whether a worker is kept from the rest of the machine,
                   "has": [capabilities no probe reads off it], "withholds": [capabilities it has and does not offer],
-                  "placement": "last" to be chosen only when no other host can take the spawn,
+                  "placement": "first" to be chosen before the others, "last" only when no other host can take the spawn,
                   "record": the text of the user's HOST.md, for when the machine is down}],
-     "ssh": the destination `unlock` reaches it at,
+     "ssh": the destination that reaches it as you,
      "unlock": [{"run": [a command's words], "secret": the sops file it reads on stdin, "ageKey": true to read the
                  age key there instead}],
-     "backups": [the restic backups it runs, by unit name]}
+     "backups": [the restic backups it runs, by unit name],
+     "queue": the path of `queue` there, on the one machine that keeps the order of the workers that wait; it is reached at `ssh`}
 
 `name` and a worker's `user` are required; a field left out is empty.
+
+Without that file, and with MACHINES_FILE unset, the list is this machine and you: read without ssh, and given every
+spawn it has the memory for, whatever the account.
 
 Examples:
 
@@ -30,18 +34,21 @@ Examples:
     hosts agent@xmg19
     hosts place personal --needs gpu
     hosts unlock xmg19
+    hosts open laptop --until 22:00
 """
 
 import json
 import os
 import pwd
 import re
+import shlex
 import subprocess
 import sys
 import textwrap
 import time
+from collections.abc import Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn, Union
 
@@ -55,8 +62,16 @@ MACHINES = Path(
 # Trust on first use: without it a machine that has never reached the host reports it down rather than new.
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new"]
 WATCH_SECONDS = 10
+# A probe takes a second or two. One that has not ended by then is of a host that went away or hangs, a mount or a GPU
+# driver that never answers for one.
+PROBE_SECONDS = 30
+# No worker starts on a base harness that has not said by then whether it is signed in, and the rest of the probe goes on.
+READY_SECONDS = 10
+UNSAID = f"it did not say within {READY_SECONDS} s whether a worker can run there"
+ADAPTERS = Path(__file__).resolve().parents[1] / "adapters"
 # A worker fits where this much memory is free for workers: its own few hundred MB, and room for the checks it
 # runs.
+GIB_KB = 1024 * 1024
 WORKER_KB = 2 * 1048576
 
 
@@ -68,12 +83,15 @@ class View:
     """Every worker user, with its machine's live state; or, named, one worker user's whole record.
 
     Probes run in parallel with a connect timeout, so an unreachable host costs that timeout and delays none of the
-    others. An unreachable host's description still prints, from the `record` in the machines list: you read a
+    others; one that connects and then does not finish within 30 s is unreachable too. An unreachable host's description still prints, from the `record` in the machines list: you read a
     description when a machine is down and you need to know whether it was the one you wanted.
 
     JSON (--json): a list of the readings placement decides from, null where a host did not answer, each with
     target, host, account, isolated, state (up, locked or unreachable), slots_held, slots, offers (a list),
-    free_kb, most_kb, cpu_pressure, withholds (a list), placement and description.
+    free_kb, most_kb, cpu_pressure, withholds (a list), placement, runs (the workers of this user that run there, each by
+    its tmux session), room (what `room list --json` says there, null on a machine that keeps no list), harnesses ({base harness: null
+    where a worker on it can run there, else why none can}, empty where the host is not up), slow_line ({"cap_kbit": int, "line_kbit":
+    int | null} while `slow-line` caps the upload, else null) and description.
     """
 
     host: Annotated[Positional[str | None], arg(metavar="HOST|USER@HOST")] = None
@@ -107,37 +125,50 @@ class Place:
 
     A spawn asks for capabilities by name, and a machine's are read off it where they are facts: its
     architecture (`x86_64`), `gpu`, and `mem=<N>G`, met where the workers may use N GiB; the entry's `has` adds to
-    them and its `withholds` takes from them. A machine without slots (`host-slots`) is never chosen, only named.
+    them and its `withholds` takes from them. A machine that neither says whether it has room (`room`) nor counts
+    slots (`host-slots`) is never chosen, only named, unless it is this one and no machines list exists. One that takes
+    agents' work only while it is open (`hosts open`) is chosen for one worker at a time then, and otherwise only while no
+    other machine answers. An account that no machine's entry names is refused, unless none names any.
 
-    Placement keeps the hosts up on that account that have a slot free, offer every capability asked for, and have
-    room for one more worker: 2G free. Of those it ranks a `placement = "last"` entry after every other, then first the
-    machine whose tasks waited least for a CPU in the last 10 s (/proc/pressure/cpu), then the one holding fewer
-    slots. Load average overstates a machine running many processes that its workers' CPU weights keep responsive;
-    pressure measures how long its tasks waited for a CPU.
+    Placement keeps the hosts up on that account that offer every capability asked for and have room for one more
+    worker: as the machine itself says, or, where it does not, with a slot and 2G free. Of those it puts any host on a
+    slow line (`slow-line` capping its upload) after every other, then a `placement = "first"` entry before every
+    other and a `placement = "last"` entry after, then first the machine whose tasks
+    waited least for a CPU in the last 10 s (/proc/pressure/cpu), then the one holding fewer slots. Load average
+    overstates a machine running many processes that its workers' CPU weights keep responsive; pressure measures how
+    long its tasks waited for a CPU.
     """
 
     account: Annotated[Positional[str], arg(metavar="ACCOUNT")]
     """The account the spawn runs on."""
     needs: Annotated[tuple[str, ...], UseAppendAction, arg(metavar="CAPABILITY")] = ()
     """A capability the spawn needs: a word, or mem=<N>G."""
+    harness: Annotated[str, arg(metavar="BASE-HARNESS")] = ""
+    """The base harness the worker runs on (`claude`, `agy`): only a host that can run one on it and is signed in for it is chosen."""
 
     def run(self) -> NoReturn:
         for need in self.needs:
             if not re.fullmatch(r"[a-z0-9_-]+|mem=[0-9]+G", need):
                 die("--needs takes a capability: a word, or mem=<N>G")
         entries = worker_entries()
+        if why := no_such_account(entries, self.account):
+            print(f"hosts: {why}", file=sys.stderr)
+            sys.exit(1)
         readings = [reading(e, a) for e, a in zip(entries, probe_all(entries))]
         print("hosts: placing from these readings:", file=sys.stderr)
-        print(show(readings), file=sys.stderr)
-        chosen, code = place(readings, self.account, self.needs)
+        print(show(readings, self.harness), file=sys.stderr)
+        unlisted = any(e.get("unlisted") for e in entries)
+        chosen, code = place(readings, self.account, self.needs, self.harness, unlisted)
         for target, isolated in chosen:
             print(f"{target}\t{'isolated' if isolated else 'not isolated'}")
         offering = f" that offers {' '.join(self.needs)}" if self.needs else ""
         if code == 3:
             print(f"hosts: no host on account {self.account}{offering} can take a worker now; "
                   "the readings above say why", file=sys.stderr)
+        elif why := none_runs([r for r in readings if could_ever(r, self.account, self.needs, here(), unlisted)], self.harness):
+            print(f"hosts: no host on account {self.account}{offering} can run a worker on {self.harness}: {why}", file=sys.stderr)
         elif code == 1:
-            print(f"hosts: no host on account {self.account}{offering} counts slots; the readings above say why",
+            print(f"hosts: no host on account {self.account}{offering} takes workers; the readings above say why",
                   file=sys.stderr)
         sys.exit(code)
 
@@ -156,6 +187,32 @@ class Unlock:
 
     def run(self) -> None:
         unlock(self.host)
+
+
+@dataclass(frozen=True)
+class Open:
+    """Open HOST for agents' work until a time, as `room open` does there: one worker of the queue's, and one heavy run at a
+    time. It is for a machine that takes such work by word, and `queue` shows it. Exits as `room open` does, 255 where
+    HOST does not answer."""
+
+    host: Annotated[Positional[str], arg(metavar="HOST")]
+    """The machine, by its name in the list."""
+    until: Annotated[str, arg(metavar="HH:MM")]
+    """The next time its clock shows this."""
+
+    def run(self) -> NoReturn:
+        sys.exit(room_there(self.host, "open", "--until", self.until))
+
+
+@dataclass(frozen=True)
+class Close:
+    """Close HOST for agents' work before its time is over, as `room close` does there; what runs goes on to its end."""
+
+    host: Annotated[Positional[str], arg(metavar="HOST")]
+    """The machine, by its name in the list."""
+
+    def run(self) -> NoReturn:
+        sys.exit(room_there(self.host, "close"))
 
 
 @dataclass(frozen=True)
@@ -190,7 +247,7 @@ class Backups:
         backups()
 
 
-COMMANDS = {"view": View, "place": Place, "unlock": Unlock, "targets": Targets, "backups": Backups}
+COMMANDS = {"view": View, "place": Place, "unlock": Unlock, "open": Open, "close": Close, "targets": Targets, "backups": Backups}
 
 
 def main() -> None:
@@ -221,6 +278,9 @@ def machines() -> list[dict]:
     try:
         return json.loads(MACHINES.read_text())
     except OSError:
+        if "MACHINES_FILE" not in os.environ and not MACHINES.is_symlink() and not MACHINES.exists():
+            user, name = here().split("@")
+            return [{"name": name, "workers": [{"user": user, "unlisted": True}]}]
         die(f"no machines list at {MACHINES}; `hosts --help` says what it holds, and MACHINES_FILE names another")
 
 
@@ -230,6 +290,12 @@ def worker_entries() -> list[dict]:
     if not entries:
         die(f"no worker hosts: no machine in {MACHINES} lists a worker user")
     return entries
+
+
+def no_such_account(entries: list[dict], account: str) -> str | None:
+    """Why no spawn on <account> is taken: no entry names it, though some name one."""
+    names = sorted({e["account"] for e in entries if e.get("account")})
+    return f"no machine runs workers on account {account} (have: {' '.join(names)})" if names and account not in names else None
 
 
 def target(entry: dict) -> str:
@@ -273,7 +339,7 @@ if grep -qx '[0-9]*' "$users/memory.max" 2>/dev/null; then
   echo "users_max_kb=$(($(cat "$users/memory.max") / 1024))"
   inactive=$(awk '$1 == "inactive_file" {print $2}' "$users/memory.stat")
   echo "users_used_kb=$(( ($(cat "$users/memory.current") - ${inactive:-0}) / 1024 ))"
-  # What a user's slice is protected up to (max's sessions reserve) is never
+  # What a slice is protected up to (the reserve of the user's own sessions) is never
   # the workers' to use.
   cat "$users"/user-*.slice/memory.low 2>/dev/null |
     awk '/^[0-9]+$/ {s += $1} END {print "users_reserved_kb=" int(s / 1024)}'
@@ -296,15 +362,40 @@ elif command -v nvidia-smi >/dev/null 2>&1; then
 fi
 # Dispatch's runners, one per run on any base harness. A runner's subshells share its command line, which names the
 # run, so each line counts once.
-echo "running=$(pgrep -a -u "$(id -un)" -f '^bash [^ ]*/\.local/state/dispatch/[^/ ]+/(run-worker\.sh|runner-[^/ ]+) ' |
-  cut -d' ' -f2- | sort -u | wc -l)"
+pgrep -a -u "$(id -un)" -f '^bash [^ ]*/\.local/state/dispatch/[^/ ]+/(run-worker\.sh|runner-[^/ ]+) ' |
+  cut -d' ' -f2- | sort -u | awk '{sub(/-[0-9]+$/, "", $6); print "run=" $6}'
+# Exit 4 is a machine that keeps no list. A list that cannot be read says nothing of whether there is room, so neither does
+# this answer.
+if command -v room >/dev/null 2>&1; then
+  room=$(room list --json)
+  case $? in 0) echo "room=$room" ;; 4) ;; *) exit 1 ;; esac
+fi
 if command -v host-slots >/dev/null 2>&1 && read -r held slots < <(host-slots count); then
   echo "held=$held"
   echo "slots=$slots"
 fi
+if command -v slow-line >/dev/null 2>&1 && slow_line=$(slow-line status --json 2>/dev/null); then
+  echo "slow_line=$slow_line"
+fi
 tmux list-panes -a -F 'worker=#{session_name}|#{pane_current_path}' 2>/dev/null | grep '^worker=dispatch-' | sort -u
-exit 0
 """
+
+
+def ready_probe(path: str = "") -> str:
+    """The rest of the probe: a `harness=<name>|<why no worker on it can run there>` line for each base harness, by what a spawn asks there.
+    <path> is the PATH the spawn would have, where that is not the probe's own."""
+    on = f"env {shlex.quote(f'PATH={path}')} " if path else ""
+    host = (ADAPTERS / "worker_host.sh").read_text()
+    # A program asked in a home that is not there yet makes one.
+    return "[ -d \"$HOME\" ] || exit 0\n" + "".join(f"""
+(why=$(timeout {READY_SECONDS} {on}bash -c {shlex.quote(f"{host}{side.read_text()}mode=$(harness_mode); harness_ready")} </dev/null 2>/dev/null)
+case $? in
+  0) why= ;;
+  124) why={shlex.quote(UNSAID)} ;;
+  *) why=${{why:-it does not say why}} ;;
+esac
+echo "harness={side.parent.name}|${{why%%$'\\n'*}}") &
+""" for side in ADAPTERS.glob("*/*_worker.sh")) + "wait\nexit 0\n"
 
 
 @dataclass(frozen=True)
@@ -330,20 +421,39 @@ def parse(out: str) -> dict[str, list[str]]:
     return values
 
 
-def probe(entry: dict) -> Answer:
+def reach(target: str) -> list[str]:
+    """What runs a command as that user@host. This one needs no ssh, which a machine cut off from its network may not have to itself."""
+    return [] if target == here() else ["ssh", *SSH_OPTS, target]
+
+
+def probe(entry: dict, path: str = "") -> Answer:
     # stderr is kept, not discarded: an unauthorized key and a machine that is off both produce no output, and only
     # the error tells you which one you are looking at. One of them you can fix in a minute.
-    done = subprocess.run(["ssh", *SSH_OPTS, target(entry), "bash", "-s"], input=REMOTE_PROBE,
-                          capture_output=True, text=True, check=False)
+    try:
+        done = subprocess.run([*reach(target(entry)), "bash", "-s"], input=REMOTE_PROBE + ready_probe(path),
+                              capture_output=True, text=True, errors="replace", check=False, timeout=PROBE_SECONDS)
+    except subprocess.TimeoutExpired:
+        return Answer({}, f"it did not answer the probe within {PROBE_SECONDS} s")
+    if done.returncode:  # cut off, or its list of heavy runs cannot be read: what it did say would read as a host without slots
+        return Answer({}, done.stderr or f"the probe ended early (exit {done.returncode})")
     return Answer(parse(done.stdout), done.stderr)
 
 
-def probe_all(entries: list[dict]) -> list[Answer]:
+def probe_all(entries: list[dict], paths: Mapping[str, str] = {}) -> list[Answer]:
+    """Each host's answer; <paths> gives the PATH a spawn would have there, by user@host, where it is not the one a probe has."""
     with ThreadPoolExecutor(max_workers=len(entries)) as pool:
-        return list(pool.map(probe, entries))
+        return list(pool.map(lambda entry: probe(entry, paths.get(target(entry), "")), entries))
 
 
 # --- a reading
+
+
+@dataclass(frozen=True)
+class SlowLine:
+    """An active upload cap reported by `slow-line status --json`, in kbit/s."""
+
+    cap_kbit: int
+    line_kbit: int | None = None
 
 
 @dataclass(frozen=True)
@@ -364,12 +474,17 @@ class Reading:
     cpu_pressure: float | None
     withholds: list[str]
     placement: str | None
+    slow_line: SlowLine | None = None
+    runs: list[str] = field(default_factory=list)
+    room: dict | None = None
+    harnesses: dict[str, str | None] = field(default_factory=dict)
 
 
 def reading(entry: dict, answer: Answer) -> Reading:
     state = "unreachable" if not answer.values else "locked" if answer.get("locked") == "1" else "up"
     up = state == "up"
-    free, most = memory(answer) if up else (None, None)
+    room = json.loads(answer.get("room") or "null") if up else None
+    free, most = (int(room["free"] * GIB_KB), int(room["most"] * GIB_KB)) if room else memory(answer) if up else (None, None)
     return Reading(
         target=target(entry), host=entry["host"], account=entry.get("account"), isolated=entry.get("isolated"),
         state=state,
@@ -379,7 +494,29 @@ def reading(entry: dict, answer: Answer) -> Reading:
         free_kb=free, most_kb=most,
         cpu_pressure=number(answer.get("pressure"), float) if up else None,
         withholds=list(entry.get("withholds") or []), placement=entry.get("placement"),
+        slow_line=parse_slow_line(answer.get("slow_line")) if up else None,
+        runs=answer.all("run"), room=room,
+        harnesses={name: why or None for name, _, why in (one.partition("|") for one in sorted(answer.all("harness")))} if up else {},
     )
+
+
+def parse_slow_line(raw: str | None) -> SlowLine | None:
+    """The host's active upload cap from `slow-line status --json`, None when off, uncapped, or unreadable."""
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+    if not data.get("on") or not (cap := data.get("cap_kbit")):
+        return None
+    line = None if data.get("phase") == "fixed" else data.get("line_kbit")
+    return SlowLine(cap_kbit=cap, line_kbit=line)
+
+
+def slow_line_text(slow: SlowLine) -> str:
+    cap = f"cap {slow.cap_kbit} kbit/s"
+    return f"{cap} of {slow.line_kbit}" if slow.line_kbit is not None else cap
 
 
 def number(value: str | None, kind: type[int] | type[float]):
@@ -416,30 +553,78 @@ def here() -> str:
     return f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}"
 
 
-def place(readings: list[Reading], account: str, needs: tuple[str, ...]) -> tuple[list[tuple[str, bool]], int]:
-    """The user@hosts, each with whether it is isolated, a spawn on account needing every capability may start on
-    now, best first, and the exit code `hosts place` gives: 0 for some, 3 where one may later, 1 where none ever
-    could. A host that is down may take the spawn once back, unless its entry withholds what the spawn needs. A
-    record naming no account takes a spawn on any account from a dispatcher on its machine."""
-    later = False
-    fits: list[tuple[tuple, tuple[str, bool]]] = []
-    for r in readings:
-        if r.account != account and not (r.account is None and r.target == here()):
-            continue
-        if r.state != "up":
-            if not set(needs) & set(r.withholds):
-                later = True
-            continue
-        if r.slots is None or not all(offers(r, need) for need in needs):
-            continue
-        later = True
-        if (r.slots_held is None or r.slots_held >= r.slots or r.free_kb is None or r.free_kb < WORKER_KB
-                or r.cpu_pressure is None):
-            continue
-        fits.append(((r.placement == "last", r.cpu_pressure, r.slots_held, r.target), (r.target, r.isolated is True)))
-    if fits:
-        return [chosen for _, chosen in sorted(fits)], 0
-    return [], 3 if later else 1
+def place(readings: list[Reading], account: str, needs: tuple[str, ...], harness: str = "",
+          unlisted: bool = False) -> tuple[list[tuple[str, bool]], int]:
+    """The user@hosts, each with whether it is isolated, a spawn on account needing every capability, its worker on
+    <harness>, may start on now, best first, and the exit code `hosts place` gives: 0 for some, 3 where one may later, 1 where none ever
+    could. A host that is down may take the spawn once back, unless its entry withholds what the spawn needs.
+    The machine no list names needs neither a word of its own, nor slots, nor a CPU pressure reading: there is no other
+    to prefer."""
+    possible = [r for r in readings if could_ever(r, account, needs, here(), unlisted)]
+    if fits := sorted((r for r in possible if not (cannot_run(r, harness) or refusal(r, unlisted=unlisted) or by_word(r, readings))), key=rank):
+        return [(r.target, r.isolated is True) for r in fits], 0
+    return [], 3 if possible and not none_runs(possible, harness) else 1
+
+
+def could_ever(r: Reading, account: str, needs: tuple[str, ...], by: str, unlisted: bool = False) -> bool:
+    """Whether a spawn from the dispatcher <by>, a user@host, may go there, now or later. A record naming no account
+    takes a spawn on any account from a dispatcher on its machine."""
+    if r.account != account and not (r.account is None and r.target == by):
+        return False
+    if r.state != "up":
+        return not set(needs) & set(r.withholds)
+    return (unlisted or r.room is not None or r.slots is not None) and all(offers(r, need) for need in needs)
+
+
+def cannot_run(r: Reading, harness: str) -> str | None:
+    """Why a machine that is up takes no worker on <harness> as it is now."""
+    return r.harnesses.get(harness, f"no worker runs on {harness}") if harness and r.state == "up" else None
+
+
+def none_runs(possible: Sequence[Reading], harness: str) -> str | None:
+    """Why none of these machines can run a worker on <harness>, each with its own reason; None where one can or may."""
+    whys = [f"{r.target}: {why}" for r in possible if (why := cannot_run(r, harness)) and why != UNSAID]
+    return "; ".join(whys) if whys and len(whys) == len(possible) else None
+
+
+def refusal(r: Reading, first: bool = False, unlisted: bool = False) -> str | None:
+    """Why no worker, or not one that goes <first>, may start there now: the machine's own word, or, where it keeps no list
+    of what it has room for, what its slots and its memory say."""
+    if r.state != "up":
+        return r.state
+    if r.room is not None:
+        return r.room["first_worker" if first else "worker"]
+    if not unlisted and (r.slots_held is None or r.slots is None or r.slots_held >= r.slots):
+        return f"{r.slots_held} of {r.slots} slots held"
+    if r.free_kb is None or r.free_kb < WORKER_KB:
+        return f"{gib(r.free_kb)} free for workers"
+    return None if unlisted or r.cpu_pressure is not None else "it does not say how long its tasks wait"
+
+
+def by_word(r: Reading, readings: Sequence[Reading], starting: Collection[str] = ()) -> str | None:
+    """Why a machine that takes agents' work only while it is open takes no worker, though it may have room: while any other machine answers, it takes one where it is open,
+    and none where it is closed. The machine that asks answers itself.
+    <starting> names the machines a worker is starting on, which counts as one that runs."""
+    if not (r.room and r.room.get("by_word")):
+        return None
+    others = sorted(({o.host for o in readings if o.state != "unreachable"} | {here().partition("@")[2]}) - {r.host})
+    if not others:
+        return None
+    if r.room["open_until"]:
+        return "it is open for one worker, and one runs there" if r.host in starting or any(o.runs for o in readings if o.host == r.host) else None
+    return f"closed for work while {' or '.join(others)} answers"
+
+
+def opening(r: Reading) -> str:
+    """Whether a machine that takes agents' work by word is open, for after `taking`."""
+    if not (r.room and r.room.get("by_word")):
+        return ""
+    until = r.room["open_until"]
+    return f"; open for work until {time.strftime('%H:%M', time.localtime(until))}" if until else "; closed for work while another machine answers"
+
+
+def rank(r: Reading) -> tuple:
+    return (r.slow_line is not None, {"first": 0, "last": 2}.get(r.placement or "", 1), r.cpu_pressure or 0, r.slots_held or 0, r.target)
 
 
 def offers(r: Reading, need: str) -> bool:
@@ -448,16 +633,28 @@ def offers(r: Reading, need: str) -> bool:
     return need in r.offers
 
 
-def show(readings: list[Reading]) -> str:
+def show(readings: list[Reading], harness: str = "") -> str:
     """The readings, one line each, as the placer shows what it chose from."""
     def dash(v) -> str:
         return "-" if v is None or v == [] else ",".join(v) if isinstance(v, list) else str(v)
 
     return "\n".join(
-        f"  {r.target:<18} {dash(r.account):<11} {r.state:<11} {dash(r.slots_held)} of {dash(r.slots)} slots held on "
-        f"{r.host}   cpu {pressure(r.cpu_pressure)}% waiting   "
+        f"  {r.target:<18} {dash(r.account):<11} {r.state:<11} {taking(r)}   cpu {pressure(r.cpu_pressure)}% waiting   "
         f"{'-' if r.free_kb is None else f'{r.free_kb / 1048576:.1f}G'} free for workers   offers {dash(r.offers)}"
+        f"{f'   slow line ({slow_line_text(r.slow_line)})' if r.slow_line else ''}"
+        f"{f'   no worker on {harness}: {why}' if (why := cannot_run(r, harness)) else ''}"
         for r in readings)
+
+
+def taking(r: Reading) -> str:
+    """Whether a machine takes a worker, in the terms it decides by."""
+    if r.state != "up":
+        return "-"
+    if r.room is not None:
+        return (f"{r.host} takes no worker: {why}" if (why := refusal(r)) else f"{r.host} has room for a worker") + opening(r)
+    if r.slots is None:
+        return f"{r.host} has no slot count"
+    return f"{'-' if r.slots_held is None else r.slots_held} of {r.slots} slots held on {r.host}"
 
 
 def pressure(p: float | None) -> str:
@@ -514,9 +711,9 @@ def gib(kb: int | None) -> str:
 
 
 def render(r: Reading, entry: dict, answer: Answer) -> str:
-    """One worker user as a person reads it: its state, slots, memory, pressure and offers from its reading, so it
-    never shows what placement would read otherwise; the rest (uptime, CPU model, GPU, disks, sessions) from the
-    probe."""
+    """One worker user as a person reads it: its state, slots, memory, pressure, offers and slow line from its
+    reading, so it never shows what placement would read otherwise; the rest (uptime, CPU model, GPU, disks,
+    sessions) from the probe."""
     def label(text: str) -> str:
         return paint(text, DIM)
 
@@ -532,6 +729,8 @@ def render(r: Reading, entry: dict, answer: Answer) -> str:
     if r.state == "locked":
         return out + paint(f"  /home locked: no worker can run until `hosts unlock {r.host}`", YELLOW) \
             + "\n\n"
+    if r.slow_line:
+        out += paint(f"  slow line: {slow_line_text(r.slow_line)}", YELLOW) + "\n"
 
     p = r.cpu_pressure
     waiting = paint(f"{pressure(p)}%", *(() if p is None else (GREEN,) if p < 5 else (YELLOW,) if p < 25 else (RED,)))
@@ -542,7 +741,8 @@ def render(r: Reading, entry: dict, answer: Answer) -> str:
         line += f"   {label('gpu')} asleep"
     elif gpu:
         gname, gutil, gused, gtotal = gpu.split("|")
-        free = gib((int(gtotal) - int(gused)) * 1024)
+        used, total = number(gused, int), number(gtotal, int)  # a GPU that shares the machine's memory says [N/A]
+        free = gib(None if used is None or total is None else (total - used) * 1024)
         line += f"   {label('gpu')} {gname.removeprefix('NVIDIA ')} {gutil}%, {free} free"
     out += line + "\n"
 
@@ -550,15 +750,29 @@ def render(r: Reading, entry: dict, answer: Answer) -> str:
                     for mount, avail, size in (d.split("|") for d in answer.all("df")))
     out += f"  {label('disk')}{disks}\n"
 
-    held = f"{r.slots_held if r.slots_held is not None else '-'} of {r.slots} slots held on {r.host}" \
-        if r.slots is not None else f"{r.host} has no slot count"
-    out += f"  {label('workers:')} {answer.get('running') or '-'} running here; {held}\n"
+    out += f"  {label('workers:')} {len(r.runs)} running here; {taking(r)}\n"
+    out += "".join(f"  {label(when)} {run}\n" for when, run in heavy(r))
     out += f"  {label('offers:')} {', '.join(r.offers) or '-'}\n"
     # The worktree directory names the repo, feature and ticket a session is on, which its name alone does not on a
     # host shared by several dispatchers.
     sessions = ", ".join(f"{s} ({path.rsplit('/', 1)[-1]})"
                          for s, _, path in (w.partition("|") for w in answer.all("worker")))
     return out + f"  {label('sessions:')} {sessions or 'none'}\n\n"
+
+
+def heavy(r: Reading) -> list[tuple[str, str]]:
+    """What runs heavy on the machine now and what comes next, every user's: a run is one of them by having been
+    started through `room run`, whichever user's worker did it."""
+    def called(run: dict) -> str:
+        return f"{run['label']} of {(run['of'] or run['project']).removeprefix('dispatch-')}, for {span(time.time() - run['since'])}"
+    if r.room is None:
+        return []
+    return [("heavy now:", f"{called(run)}, {run['holds']:g}G held") for run in r.room["now"]] \
+        + [("heavy next:", f"{called(run)}: {run['why']}") for run in r.room["next"]]
+
+
+def span(seconds: float) -> str:
+    return f"{seconds:.0f} s" if seconds < 90 else f"{seconds / 60:.0f} min"
 
 
 def cpu_model(answer: Answer) -> str:
@@ -587,13 +801,28 @@ def record(entry: dict) -> str:
     """One worker user's record: the host's own, which names the tools it has, else, saying so, the list's. A locked
     host lands here too: its HOST.md is in the home `hosts unlock` opens."""
     t = target(entry)
-    remote = subprocess.run(["ssh", *SSH_OPTS, t, "cat", "HOST.md"], capture_output=True, text=True, check=False)
+    if entry.get("unlisted"):
+        own = Path.home() / "HOST.md"
+        return own.read_text() if own.is_file() else f"{t} has no ~/HOST.md\n"
+    # With a stdin of its own: ssh would read the list out of a `hosts targets | while read` around this command.
+    remote = subprocess.run([*reach(t), "cat", "HOST.md"], cwd=Path.home(), stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                            errors="replace", check=False)
     if remote.returncode == 0:
         return remote.stdout
     if not entry.get("record"):
         die(f"{t} is unreachable, and its entry in {MACHINES} has no `record`")
     print(f"hosts: {t} is unreachable; the record in {MACHINES} follows", file=sys.stderr)
     return entry["record"]
+
+
+# --- opening
+
+
+def room_there(name: str, *command: str) -> int:
+    """`room` on that machine, as the first user the list has there: its exit."""
+    if not (entry := next((e for e in worker_entries() if e["host"] == name), None)):
+        die(f"no such host: {name} (have: {' '.join(dict.fromkeys(e['host'] for e in worker_entries()))})")
+    return subprocess.run([*reach(target(entry)), "room", *command], stdin=subprocess.DEVNULL, check=False).returncode
 
 
 # --- unlock

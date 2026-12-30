@@ -51,7 +51,6 @@ import hashlib
 import json
 import mimetypes
 import re
-import shutil
 import socket
 import subprocess
 import sys
@@ -65,10 +64,12 @@ from typing import Annotated, Literal
 import tyro
 from tyro.extras import SubcommandApp
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/show"))
+from house_css import house_css  # noqa: E402
+
 app = SubcommandApp()
 
 TEMPLATE = Path(__file__).resolve().parent / "ratings.html"
-TOKENS = Path(__file__).resolve().parents[1] / "skills/show/house-style/tokens.css"
 LOG_NAME = "ratings.jsonl"
 TEXT_PREVIEW_BYTES = 200_000
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -129,7 +130,7 @@ def scan(root: Path, log: Path, exts: list[str]) -> list[dict]:
     Hidden directories, the log itself and the logs of text files are left out, and so is any file
     whose extension is not in exts when exts names some. An item lists every
     path its content sits at, relative to root, so a file copied into five
-    folders is rated once.
+    folders is rated once. One that cannot be read is left out, and said on stderr.
     """
     wanted = {e.lower().lstrip(".") for e in exts}
     files = sorted(
@@ -141,10 +142,14 @@ def scan(root: Path, log: Path, exts: list[str]) -> list[dict]:
     )
     by_sha: dict[str, dict] = {}
     for p in files:
-        with p.open("rb") as f:
-            sha = hashlib.file_digest(f, "sha256").hexdigest()[:16]
-        item = by_sha.setdefault(sha, {"sha": sha, "name": p.name, "kind": kind(p),
-                                       "bytes": p.stat().st_size, "paths": []})
+        try:
+            with p.open("rb") as f:
+                sha = hashlib.file_digest(f, "sha256").hexdigest()[:16]
+            item = by_sha.setdefault(sha, {"sha": sha, "name": p.name, "kind": kind(p),
+                                           "bytes": p.stat().st_size, "paths": []})
+        except OSError as e:
+            print(f"ratings: left out: {e}", file=sys.stderr)
+            continue
         item["paths"].append(str(p.relative_to(root)))
     return list(by_sha.values())
 
@@ -230,15 +235,20 @@ def valid(rating, scale: str) -> bool:
 
 def append(log: Path, sha: str, scale: str, rating: int | None, path: str, note: str | None = None,
            text: str | None = None) -> None:
-    """One line, written in one call, so a crash leaves at most a line short rather than a line torn.
+    """One line, written in one call, so a crash leaves at most a line short rather than a line torn. A last line that
+    has no line break, from an editor or a disk that was full, is closed first, or the two would be one that is neither.
 
     A line carries a rating, or with note given a comment in its place, and the text rated where it is one.
     """
     at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     what = {"rating": rating} if note is None else {"note": note}
     of = {"path": path} if text is None else {"path": path, "text": text}
-    with log.open("a") as f:
-        f.write(json.dumps({"sha": sha, "scale": scale, **what, **of, "at": at}) + "\n")
+    line = json.dumps({"sha": sha, "scale": scale, **what, **of, "at": at}).encode() + b"\n"
+    with log.open("ab+") as f:
+        if f.seek(0, 2):
+            f.seek(-1, 2)
+            line = line if f.read(1) == b"\n" else b"\n" + line
+        f.write(line)
 
 
 # ---------------------------------------------------------------- serve
@@ -280,14 +290,15 @@ def serve_cmd(args: ServeArgs) -> None:
     src = source(args.root, args.ext, args.log, args.scale, args.labels)
     if not src.items:
         sys.exit(f"ratings: nothing to rate in {args.root}" + (f" ending in {', '.join(args.ext)}" if args.ext else ""))
+    load(src.log, src.scale)   # refuses a log it could not show, before anything is rated into it
     hosts = allowed_hosts(args.host)
     server = make_server(src.root, src.items, src.log, src.scale, args.host, args.port, hosts, src.labels, args.ask)
     port = server.server_address[1]
-    names = sorted(h for h in hosts if h not in LOOPBACK) or ["127.0.0.1"]
+    names, here = reached_by(args.host, hosts)
     print(f"ratings: {len(src.items)} items on the {src.scale} scale at "
           + "  ".join(f"http://{h}:{port}/" for h in names) + "  (Ctrl-C stops)", file=sys.stderr)
     if args.open:
-        subprocess.Popen(["xdg-open", f"http://127.0.0.1:{port}/"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(["xdg-open", f"http://{here}:{port}/"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -318,6 +329,18 @@ def allowed_hosts(bind: str) -> set[str]:
     return hosts
 
 
+def reached_by(bind: str, hosts: set[str]) -> tuple[list[str], str]:
+    """The names to print, and the one to open here, as a URL writes them, of a server listening on `bind`: this machine's
+    names only where it listens on every address, and no IPv6 address of a server on IPv4."""
+    written = lambda h: f"[{h}]" if ":" in h else h  # noqa: E731
+    everywhere = {"0.0.0.0": "127.0.0.1", "::": "::1"}
+    here = written(everywhere.get(bind, bind))
+    if bind not in everywhere:
+        return [here], here
+    names = sorted(h for h in hosts if h not in LOOPBACK and h not in everywhere and (":" not in h or ":" in bind))
+    return [written(h) for h in names] or [here], here
+
+
 def make_server(root: Path, items: list[dict], log: Path, scale: str, host: str, port: int,
                 hosts: set[str] = set(LOOPBACK), labels: tuple[str, str] | None = None, ask: str = "") -> ThreadingHTTPServer:
     """The server for one folder or text file on one scale, bound but not yet serving."""
@@ -335,8 +358,11 @@ def make_server(root: Path, items: list[dict], log: Path, scale: str, host: str,
                 return self.reply(403, b"forbidden")
             path = self.path.split("?")[0]
             if path == "/":
-                ratings = {sha: r for sha, r in load(log, scale).items() if sha in by_sha}
-                page = TEMPLATE.read_text().replace("/*TOKENS*/", TOKENS.read_text()).replace("/*DATA*/null", inline(
+                try:
+                    ratings = {sha: r for sha, r in load(log, scale).items() if sha in by_sha}
+                except SystemExit as e:   # what `list` ends on; here it would end the thread, and the browser get no answer
+                    return self.reply(500, str(e).encode())
+                page = TEMPLATE.read_text().replace("/*HOUSE*/", house_css()).replace("/*DATA*/null", inline(
                     {"items": items, "ratings": ratings, "notes": load_notes(log, scale),
                      "root": root.name, "ask": ask, "scale": scale, "values": scale_values(scale, labels)}))
                 return self.reply(200, page.encode(), "text/html; charset=utf-8")
@@ -354,15 +380,35 @@ def make_server(root: Path, items: list[dict], log: Path, scale: str, host: str,
             self.send_file(file)
 
         def send_file(self, file: Path) -> None:
-            """Streamed rather than read whole: a file here may be a video of several GB."""
-            self.send_response(200)
+            """Streamed rather than read whole: a file here may be a video of several GB. The part a Range names where one is
+            asked for, which Safari on a phone needs to play a video at all and other browsers to seek in one."""
+            size = file.stat().st_size
+            start, end, part = 0, size - 1, re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+            if part and any(part.groups()):
+                first, last = part.groups()
+                start = int(first) if first else max(size - int(last), 0)
+                end = min(int(last), size - 1) if first and last else size - 1
+                if start > end:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    return self.end_headers()
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            else:
+                self.send_response(200)
+            self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Type", mimetypes.guess_type(file.name)[0] or "application/octet-stream")
-            self.send_header("Content-Length", str(file.stat().st_size))
+            self.send_header("Content-Length", str(end - start + 1))
             self.send_header("Cache-Control", "max-age=86400")   # a sha's bytes never change
             self.end_headers()
             with file.open("rb") as f:
+                f.seek(start)
+                left = end - start + 1
                 try:
-                    shutil.copyfileobj(f, self.wfile)
+                    while left and (data := f.read(min(left, 1 << 16))):
+                        self.wfile.write(data)
+                        left -= len(data)
                 except (BrokenPipeError, ConnectionResetError):
                     pass   # the page moved on before the file finished
 
@@ -402,7 +448,10 @@ def make_server(root: Path, items: list[dict], log: Path, scale: str, host: str,
         def log_message(self, *_):
             pass
 
-    return ThreadingHTTPServer((host, port), Handler)
+    class Server(ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+
+    return Server((host, port), Handler)
 
 
 def inline(data) -> str:
@@ -455,4 +504,5 @@ def list_cmd(args: ListArgs) -> None:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="surrogateescape")   # a file name that is no UTF-8 is printed as the bytes it is
     app.cli(description=__doc__, config=(tyro.conf.OmitArgPrefixes,))

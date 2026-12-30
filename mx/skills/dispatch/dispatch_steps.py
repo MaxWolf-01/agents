@@ -11,7 +11,8 @@ import os
 import re
 import shlex
 from collections.abc import Callable, Generator, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypeVar
 
@@ -19,6 +20,7 @@ import landing
 from dispatch_table import SSH_LOST, answered, host_row, last_lines, size, table, worker_named
 from history import Repo as History, commit_of, reached
 from landing import Died
+from trial import PERSONAL, Worked
 
 T = TypeVar("T")
 # Every host's scratch dirs, relative to its home, as ssh and scp resolve it.
@@ -28,9 +30,13 @@ CONFLICT, RED = 3, 4  # mq's exits for a branch that does not merge, and for a c
 # since `ps` asks its hosts at once in the background, where a passphrase prompt would have no
 # terminal of its own.
 SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2")
-FULL = 3  # dispatch-ctl's exit for a machine with every slot held
+FULL = 3  # dispatch-ctl's exit for a machine with no room
 LOCKED, UNSTAGED = 3, 4  # `host_gap`'s exits
 SLOT_WAIT = 60  # seconds between two rounds of asking machines that were all full
+QUEUED = "DISPATCH_QUEUED"  # set for a spawn that `queue run` makes, to the branch it was handed to the queue from
+SESSION = "DISPATCH_SESSION"  # set beside it, to the session that asked
+START = "QUEUE_START"  # the number `queue` gives each start (`start-numbers`)
+NOT_WAITING, NO_QUEUE = 3, 4  # `queue wait`'s exit for a worker the queue knows nothing of, and `queue`'s where no machine keeps one
 
 
 # ---- the steps -------------------------------------------------------------
@@ -129,6 +135,15 @@ class Stdin:
 
 
 @dataclass(frozen=True)
+class Tossed:
+    """What the trial on builds gives a ticket's worker, a `trial.Worked`, None where none runs for it (`trial.for_worker`)."""
+
+    ticket: str
+    picked: Mapping[str, str]
+    checkout: Path
+
+
+@dataclass(frozen=True)
 class Terminal:
     """The columns and lines of the terminal on stdout, 0 where it does not say; None where it is none."""
 
@@ -138,6 +153,11 @@ class Wait:
     seconds: int
     what: str
     line: str  # said once the clock is read
+
+
+@dataclass(frozen=True)
+class Now:
+    """The time, in UTC, as ISO 8601 to the second."""
 
 
 @dataclass(frozen=True)
@@ -288,7 +308,7 @@ def host_for(asked: Ctl, recorded: str, me: str) -> str:
     if not host and not asked.sub:
         raise Died("ctl takes a dispatch-ctl command after its flags")
     if not host and not placing and asked.sub != "probe":
-        raise Died(f"no run of {asked.name or asked.sub} recorded here; --host names the host to run this on")
+        raise Died(f"no run of {asked.name or asked.sub} recorded here; `queue` shows what has not started yet, and --host names the host to run this on")
     if asked.flagged and host:
         raise Died(f"--account and --needs place a spawn, and {asked.name or asked.sub} goes to {host}: pass them to a spawn with no run recorded and no --host")
     if host == "local":
@@ -300,6 +320,11 @@ def ctl(args: list[str], caller: Caller) -> Steps[int]:
     if args[:1] in ([], ["-h"], ["--help"]):
         yield Become(("bash", str(caller.skill / "dispatch-ctl"), "--help"))
     asked = ctl_args(args, caller.env.get("DISPATCH_ACCOUNT") or "personal")
+    if asked.sub == "resume":
+        # The host refuses a wrong option too, but only once the ticket is claimed and the host staged.
+        options = yield Run(("bash", str(caller.skill / "dispatch-ctl"), "resume-options", *asked.args[1:]), "both")
+        if options.code:
+            raise Died(options.out.strip().removeprefix("dispatch-ctl: "))
     here = yield from locate(caller)
     name = asked.name
     if asked.sub in ("spawn", "resume"):
@@ -309,10 +334,17 @@ def ctl(args: list[str], caller: Caller) -> Steps[int]:
         # Before anything is staged or recorded, so a mistyped path leaves the host as it was.
         if caller.runner and not (yield IsFile(Path(caller.runner))):
             raise Died(f"DISPATCH_RUNNER={caller.runner} is not a file")
+    if asked.sub == "spawn" and (mode := caller.env.get("DISPATCH_PERMISSION_MODE")):
+        # No machine changes this, so nothing has to be asked or queued to know it.
+        yield from mode_taken(here, asked, mode)
     host = host_for(asked, host_of((yield from recorded(here)), here.base, name), here.me)
     if asked.sub == "probe" and not host:
         return (yield from probe_all(here))
     if asked.sub == "spawn":
+        if (base := caller.env.get(QUEUED, here.base)) != here.base:
+            raise Died(f"{here.root} has {here.base} out, and {name} was handed to the queue from {base}; spawn it again from there")
+        if not host and (yield from handed_to_the_queue(here, asked)):
+            return 0
         if not host and not (yield Installed("hosts")):
             raise Died(f"no `hosts` here to place {name} from; --host names the host to run it on")
         return (yield from spawn(here, host, asked))
@@ -326,7 +358,32 @@ def ctl(args: list[str], caller: Caller) -> Steps[int]:
         yield from pull_runs(here, host)
         yield from forget_run(here, name)
         return 0
-    return (yield from forward(here, host, asked.args))
+    return (yield from registered(here, host, asked.sub, name, forward(here, host, asked.args)))
+
+
+def handed_to_the_queue(here: Here, asked: Ctl) -> Steps[bool]:
+    """Whether the spawn waits in the queue now, which makes it with --host once a machine has room; false where no
+    machine keeps a queue."""
+    if not (yield Installed("queue")):
+        return False
+    if not (yield IsFile(here.prompts / f"prompt-{asked.name}.md")):
+        raise Died(no_message(asked.name))
+    env = {key: value for key in ("PATH", "DISPATCH_PERMISSION_MODE", "DISPATCH_EFFORT") if (value := here.caller.env.get(key))}
+    env |= {"DISPATCH_RUNNER": here.caller.runner} if here.caller.runner else {}
+    env |= {SESSION: here.caller.session, QUEUED: here.base, "DISPATCH_ACCOUNT": asked.account}
+    setup = ("--setup-cmd", asked.setup) if asked.setup else ()
+    harness = yield from harness_of(here, asked.args[2])
+    rc = (yield Run(("queue", "add", session_of(here, asked.name), "--account", asked.account, *asked.needs, "--harness", harness, "--",
+                     "env", *(f"{key}={value}" for key, value in env.items()),
+                     str(here.caller.skill / "dispatch.py"), "ctl", "--host", "{}", *setup, *asked.args))).code
+    if rc not in (0, NO_QUEUE):
+        raise Died(f"`queue add` failed, so {asked.name} is not started")
+    return rc == 0
+
+
+def session_of(here: Here, name: str) -> str:
+    """The worker's tmux session, as dispatch-ctl names it."""
+    return f"dispatch-{here.repo}-{name}"
 
 
 def spawn(here: Here, host: str, asked: Ctl) -> Steps[int]:
@@ -349,12 +406,14 @@ def spawn(here: Here, host: str, asked: Ctl) -> Steps[int]:
             raise Died(f"{name} is not spawned: {candidate} did not take its ticket branches, as the lines above say")
         # Written before the spawn runs, so a failed one still says where to look.
         yield Edit(here.runs, lambda record: f"{record}{here.base}\t{name}\t{candidate}\n")
-        rc = yield from carried(here, candidate, "spawn", name, listed_prompt, [*asked.args, *repos])
-        if rc == FULL and not host:  # nothing started there, so the run's record must not send a later command to it
+        rc = yield from registered(here, candidate, "spawn", name, carried(here, candidate, "spawn", name, listed_prompt, [*asked.args, *repos], asked.account))
+        if rc == FULL and (not host or QUEUED in here.caller.env):  # nothing started there, so the run's record must not send a later command to it
             yield from forget_run(here, name)
         return rc
 
-    return (yield from in_a_slot(host, asked, on))
+    if QUEUED in here.caller.env:  # the queue waits, not the spawn it makes
+        return (yield from on(host))
+    return (yield from in_a_slot(here, host, asked, on))
 
 
 def resume(here: Here, host: str, asked: Ctl) -> Steps[int]:
@@ -372,30 +431,35 @@ def resume(here: Here, host: str, asked: Ctl) -> Steps[int]:
     # Before anything below can fail, so the ticket never reads as waiting in `review`.
     if one_ticket((yield from tracked(name)), name)["status"] == "review":
         yield from tracker_wrote("set", name, "status=claimed", "--message", f"claim {name}")
-    return (yield from in_a_slot(host, asked, lambda candidate: carried(here, candidate, "resume", name, "", asked.args)))
+    return (yield from in_a_slot(here, host, asked, lambda candidate: registered(
+        here, candidate, "resume", name, carried(here, candidate, "resume", name, "", asked.args))))
 
 
-def in_a_slot(host: str, asked: Ctl, attempt: Callable[[str], Steps[int]]) -> Steps[int]:
+def in_a_slot(here: Here, host: str, asked: Ctl, attempt: Callable[[str], Steps[int]]) -> Steps[int]:
     """<attempt> on <host>, or on each host `hosts place` names where that is empty, until one is not
     a machine full (exit 3); once every one is, they are asked again SLOT_WAIT seconds later."""
     where = f"the machine of {host}" if host else f"any machine {asked.name} may go to"
     while True:
-        for candidate in [host] if host else (yield from place_spawn(asked.name, asked)):
+        for candidate in [host] if host else (yield from place_spawn(here, asked.name, asked)):
             if (rc := (yield from attempt(candidate))) != FULL:
                 return rc
-        yield Wait(SLOT_WAIT, "slot", f"no slot free on {where}; looking again in {SLOT_WAIT}s")
+        yield Wait(SLOT_WAIT, "slot", f"no room on {where}; looking again in {SLOT_WAIT}s")
 
 
-def carried(here: Here, host: str, sub: str, name: str, listed_prompt: str, args: Sequence[str]) -> Steps[int]:
+def carried(here: Here, host: str, sub: str, name: str, listed_prompt: str, args: Sequence[str], account: str = "") -> Steps[int]:
     """The round's prompt, context and runner copied to <host> and `dispatch-ctl <args>` run on them;
     once it starts, its context is the one the next round's is compared with."""
     message = yield Read(here.prompts / f"prompt-{name}.md")
     if message is None:
-        raise Died(f"no message for {name} here; write one: dispatch prompt {name} < <file>")
+        raise Died(no_message(name))
+    worked = yield from tried_on(here, host, sub, name, args, account)
+    args = under(args, worked)
     env = [f"DISPATCH_HARNESS={(yield from harness_of(here, args[2]))}"]
     if sub == "resume":
         # The one no model names, which a run recorded without its base harness ran on.
         env.append(f"DISPATCH_DEFAULT_HARNESS={(yield from harness_of(here, ''))}")
+    elif number := here.caller.env.get(START):
+        env.append(f"{START}={number}")
     rounds = here.prompts / "round"
     if sub == "spawn":
         yield Write(rounds / f"listed-{name}", listed_prompt)
@@ -408,7 +472,9 @@ def carried(here: Here, host: str, sub: str, name: str, listed_prompt: str, args
     files = {rounds / f"prompt-{name}.md": told_worker, rounds / f"context-{name}.md": whole}
     for path, text in files.items():
         yield Write(path, text)
-    yield from copy_to(here, host, {path.name: path for path in files})
+    # The side goes as a file, one that says none where there is none: the command is echoed to whoever dispatched it.
+    of_trial = [f"tried-{name}", *([f"skill-{name}"] if worked and worked.skill_text else [])]
+    yield from copy_to(here, host, {path.name: path for path in (*files, *(rounds / one for one in of_trial))})
     if here.caller.runner:
         # Copied as runner-<slug>, so it can replace no scratch-dir file (the manifest, say) and no
         # other ticket's runner; dispatch-ctl gets the name and finds it beside itself.
@@ -417,7 +483,61 @@ def carried(here: Here, host: str, sub: str, name: str, listed_prompt: str, args
     if rc := (yield from forward(here, host, args, env)):
         return rc
     yield Write(last, context)
+    yield from said_tried(name, worked)
     return 0
+
+
+def tried_on(here: Here, host: str, sub: str, name: str, args: Sequence[str], account: str) -> Steps[Worked | None]:
+    """What a trial gives the ticket's worker. It is settled at the spawn and kept among the round's files, a skill's text
+    whole, so that a resume goes on as the round before did, the trial ended or taken away meanwhile or not."""
+    kept = here.prompts / "round" / f"tried-{name}"
+    if sub == "resume":
+        if (yield Read(kept)) is None:  # its spawn, by an mx without trials, wrote none
+            yield Write(kept, "")
+        return (yield from tried_before(here, name))
+    effort = args[args.index("--effort") + 1] if "--effort" in args[:-1] else here.caller.env.get("DISPATCH_EFFORT") or "medium"
+    worked = yield Tossed(f"{here.repo} {name}", {"model": args[2], "effort": effort}, here.root)
+    if worked and (yield from account_of(host, account)) != PERSONAL:
+        worked = None
+    if worked and worked.skill_text:
+        yield Write(kept.with_name(f"skill-{name}"), (yield Read(here.caller.skill.parents[1] / "trials" / worked.value)) or "")
+    yield Write(kept, json.dumps(asdict(worked)) if worked else "")
+    return worked
+
+
+def tried_before(here: Here, name: str) -> Steps[Worked | None]:
+    held = yield Read(here.prompts / "round" / f"tried-{name}")
+    return Worked(**json.loads(held)) if held else None
+
+
+def account_of(host: str, spawns: str) -> Steps[str]:
+    """The account the host works on, `spawns`, the spawn's own, where the machines list gives it none."""
+    if not (yield Installed("hosts")):
+        return spawns
+    listed = yield Run(("hosts", "targets", "--json"), "kept")
+    return next((one["account"] for one in json.loads(listed.out or "[]") if one["target"] == host), None) or spawns
+
+
+def under(args: Sequence[str], worked: Worked | None) -> list[str]:
+    """dispatch-ctl's arguments as the trial has them."""
+    args = list(args)
+    if worked and worked.value and worked.changes == "model":
+        args[2] = worked.value
+    elif worked and worked.value and worked.changes == "effort":
+        if "--effort" in args[:-1]:
+            del args[(at := args.index("--effort")):at + 2]
+        args += ["--effort", worked.value]
+    return args
+
+
+def said_tried(name: str, worked: Worked | None) -> Steps[None]:
+    if worked:
+        yield Say(f"{name} is under the trial {worked.trial}, which sets part of what its worker gets: until that is ended, tell the user of {name} neither the model, "
+                  "the effort nor the skill text it runs by")
+
+
+def no_message(name: str) -> str:
+    return f"no message for {name} here; write one: dispatch prompt {name} < <file>"
 
 
 def harness_of(here: Here, model: str) -> Steps[str]:
@@ -428,16 +548,25 @@ def harness_of(here: Here, model: str) -> Steps[str]:
     return said.out.strip()
 
 
+def mode_taken(here: Here, asked: Ctl, mode: str) -> Steps[None]:
+    """Dies where no worker on the spawn's model runs in the permission mode set here."""
+    harness = yield from harness_of(here, asked.args[2])
+    side = here.caller.skill.parents[1] / "adapters" / harness / f"{harness}_worker.sh"
+    said = yield Run(("bash", "-c", 'source "$1" && mode=$2 && harness_takes_mode', "-", str(side), mode), "kept")
+    if said.code:
+        raise Died(f"{session_of(here, asked.name)} cannot run on {asked.args[2]} here: {said.out.strip() or f'no worker runs on {harness}'}")
+
+
 def forward(here: Here, host: str, args: Sequence[str], env: Sequence[str] = ()) -> Steps[int]:
     """`dispatch-ctl <args>` on <host>, with the worker's settings set here; unset, the host's
-    default holds. Exit 3 is that machine with every slot held."""
+    default holds. Exit 3 is that machine with no room."""
     settings = [f"{key}={value}" for key in ("DISPATCH_PERMISSION_MODE", "DISPATCH_EFFORT") if (value := here.caller.env.get(key))]
     return (yield on_host(here, host, "env", *settings, *env, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", *args, shown=True)).code
 
 
-def place_spawn(name: str, asked: Ctl) -> Steps[list[str]]:
+def place_spawn(here: Here, name: str, asked: Ctl) -> Steps[list[str]]:
     """The user@hosts `hosts place` names for this spawn, best first; none while each is full or down."""
-    placed = yield Run(("hosts", "place", asked.account, *asked.needs), "kept")
+    placed = yield Run(("hosts", "place", asked.account, *asked.needs, "--harness", (yield from harness_of(here, asked.args[2]))), "kept")
     if placed.code == 0:
         return [line.split("\t")[0] for line in placed.out.splitlines()]
     if placed.code == 3:
@@ -449,13 +578,45 @@ def place_spawn(name: str, asked: Ctl) -> Steps[list[str]]:
 
 def wait(args: list[str], caller: Caller) -> Steps[int]:
     here = yield from locate(caller)
-    host = yield from ticket_host(here, args[0])
-    for attempt in range(1, 9):
-        rc = (yield on_host(here, host, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", "wait", *args)).code
-        if rc != SSH_LOST:  # a lost connection is retried for two minutes
+    slug, options = args[0], args[1:]
+    if (yield Installed("queue")):
+        began = datetime.fromisoformat((yield Now()))
+        at = options.index("--deadline") if "--deadline" in options[:-1] else len(options)
+        until = options[at:at + 2]
+        asked = ("queue", "wait", session_of(here, slug))
+        if host_of((yield from recorded(here)), here.base, slug):
+            # The record is written as the start begins. The run it names is waited for with the queue away, too.
+            rc = (yield Run((*asked, *until, "--now"))).code
+            rc = NOT_WAITING if rc == SSH_LOST else rc
+        else:
+            rc = yield from asked_until_it_answers("the queue", until, lambda left: Run((*asked, *left)))
+        if rc not in (0, NOT_WAITING, NO_QUEUE):
             return rc
-        yield Wait(15, "retry", f"no connection to {host} (attempt {attempt} of 8); retrying in 15s")
+        options = with_deadline_less(options, int((datetime.fromisoformat((yield Now())) - began).total_seconds()))
+    host = yield from ticket_host(here, slug)
+    yield from said_tried(slug, (yield from tried_before(here, slug)))  # what a start from the queue said went to the queue's log
+    return (yield from registered(here, host, "wait", slug, asked_until_it_answers(host, options, lambda left: on_host(
+        here, host, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", "wait", slug, *left))))
+
+
+def asked_until_it_answers(host: str, options: Sequence[str], waiting: Callable[[Sequence[str]], Run]) -> Steps[int]:
+    """The exit status of <waiting>, asked again while its connection is lost, with what is left of the --deadline in <options>."""
+    began, lost = datetime.fromisoformat((yield Now())), 0
+    while lost < 8:  # a lost connection is retried for two minutes
+        asked = datetime.fromisoformat((yield Now()))
+        rc = (yield waiting(with_deadline_less(options, int((asked - began).total_seconds())))).code
+        if rc != SSH_LOST:
+            return rc
+        # A wait lasts hours, and one connection that held says the host was there: only what failed since then counts.
+        held = datetime.fromisoformat((yield Now())) - asked
+        lost = 1 if held.total_seconds() >= 60 else lost + 1
+        yield Wait(15, "retry", f"no connection to {host} (attempt {lost} of 8); retrying in 15s")
     raise Died(f"{host} unreachable for two minutes; probe it when it is back and arm a new wait")
+
+
+def with_deadline_less(args: Sequence[str], spent: int) -> list[str]:
+    """A wait's arguments with the seconds it has already taken off its --deadline."""
+    return [str(max(0, int(one) - spent)) if before == "--deadline" and one.isdecimal() else one for before, one in zip(["", *args], args)]
 
 
 def fetch(args: list[str], caller: Caller) -> Steps[int]:
@@ -540,6 +701,7 @@ class Caller:
     home: Path
     env: Mapping[str, str]
     skill: Path  # where dispatch's scripts are
+    session: str = ""  # the id of the agent's session that runs it, empty for a person's shell
     pid: int = 0
     runner: str = ""  # DISPATCH_RUNNER's file, absolute
 
@@ -811,10 +973,57 @@ def forget_run(here: Here, name: str) -> Steps[None]:
     """Drops <name>'s lines for this branch, once its run is cleaned up."""
     if (yield Read(here.runs)) is not None:
         yield Edit(here.runs, lambda record: forgotten(record, here.base, name))
+    register = here.caller.home / REGISTER
+    if (yield Read(register)) is not None:
+        yield Edit(register, lambda text: "".join(f"{line}\n" for line in text.splitlines() if not of_run(line, here, name)))
 
 
 def forgotten(record: str, base: str, name: str) -> str:
     return "".join(f"{line}\n" for line in record.splitlines() if line.split("\t")[:2] != [base, name])
+
+
+# ---- the register of sessions ------------------------------------------------
+# session TAB last TAB at TAB host TAB dispatch state dir TAB base TAB slug, a line for each session that started, resumed
+# or waited on a run from this machine, the newest last. `last` is what it did last, or `ended` once it saw the run end;
+# the session is `-` for a person's shell. One file for every repo here, so a session is found from anywhere.
+
+REGISTER = f"{STATE_ROOT}/sessions"
+LAST = {"spawn": "started", "resume": "resumed", "wait": "waited"}
+
+
+def registered(here: Here, host: str, sub: str, name: str, command: Steps[int]) -> Steps[int]:
+    """<command>, which runs dispatch-ctl's <sub> on <host>, with what it makes known of <name>'s run on the register: a
+    start once it took, a wait as it begins, and the end that a wait or a stop saw."""
+    def note(last: str) -> Steps[None]:
+        at = yield Now()
+
+        def noted(text: str) -> str:
+            theirs = here.caller.session or "-"
+            kept = [line for line in text.splitlines() if not (of_run(line, here, name) and line.startswith(f"{theirs}\t"))]
+            return "".join(f"{line}\n" for line in [*kept, "\t".join((theirs, last, at, host, str(here.state), here.base, name))])
+        yield Edit(here.caller.home / REGISTER, noted)
+
+    if sub == "wait":
+        yield from note(LAST[sub])
+    rc = yield from command
+    if rc == 0 and sub in ("spawn", "resume"):
+        yield from note(LAST[sub])
+    if (sub, rc) in (("wait", 0), ("wait", 1), ("stop", 0)):  # a wait's 1 is a run that is gone
+        yield from note("ended")
+    return rc
+
+
+def of_run(line: str, here: Here, name: str) -> bool:
+    return line.split("\t")[4:] == [str(here.state), here.base, name]
+
+
+def runs_of(register: str, sessions: Sequence[str]) -> list[list[str]]:
+    """The host, base, slug, last and at of each run one of <sessions> is on the register for, the newest first; what any
+    session did last to a run says how it stands."""
+    lines = [line.split("\t") for line in register.splitlines()]
+    theirs = {tuple(run) for session, _, _, _, *run in lines if session in sessions}
+    newest = {tuple(run): (at, last, host) for _, last, at, host, *run in lines}  # the file's order is that of time
+    return [[host, *run[1:], last, at] for run, (at, last, host) in sorted(newest.items(), key=lambda one: one[1], reverse=True) if run in theirs]
 
 
 def ticket_host(here: Here, slug: str) -> Steps[str]:
@@ -1013,10 +1222,16 @@ def pull_runs(here: Here, host: str) -> Steps[None]:
 
 def probe_all(here: Here) -> Steps[int]:
     """The probe of every host this branch has a run on (`probed`), after the sweep, whose lines go
-    to stderr. A host that does not answer is said there too."""
+    to stderr. A host that does not answer is said there too. First, each worker asked for from here that has
+    not started yet."""
     yield OnStderr(sweep(here))
     record = yield from recorded(here)
     hosts = hosts_used(record, here.base)
+    queued = yield from still_queued(here)
+    for line in queued:
+        yield Print(line)
+    if queued and not hosts:
+        return 0
     if not hosts:
         raise Died(f"no run recorded for {here.base}; nothing has been spawned from here")
     ok = True
@@ -1030,6 +1245,13 @@ def probe_all(here: Here) -> Steps[int]:
         for line in lines or ():
             yield Print(line)
     return 0 if ok else 1
+
+
+def still_queued(here: Here) -> Steps[list[str]]:
+    """A line for each worker of this checkout that waits in the queue."""
+    said = (yield Run(("queue", "--json"), "kept")) if (yield Installed("queue")) else Done(NO_QUEUE)
+    return [f"queue  {one['name']} waits  ({one['why']})" for one in (json.loads(said.out)["waiting"] if said.code == 0 else ())
+            if one["source"] == here.me and Path(one["at"]).is_relative_to(here.root)]
 
 
 def probed(host: str, repo: str, slugs: Sequence[str], said: Done, gap: int) -> list[str] | None:
@@ -1395,9 +1617,16 @@ def retirable(here: Here, slug: str, host: str, probe: str, listed: Listed) -> S
 
 def ps(args: list[str], caller: Caller) -> Steps[int]:
     """A row per worker, then a count per state; what went unread is an `unreachable`,
-    `unreadable` or `incomplete` row. In color on a terminal or with --color, unless NO_COLOR."""
+    `unreadable` or `incomplete` row. In color on a terminal or with --color, unless NO_COLOR.
+    With --session, what the register here says, which no host is asked for."""
+    if args[:1] == ["--session"]:
+        if not args[1:]:
+            raise Died("--session takes the ids of one or more sessions")
+        for row in [["HOST", "BASE", "TICKET", "LAST", "AT"], *runs_of((yield Read(caller.home / REGISTER)) or "", args[1:])]:
+            yield Print("\t".join(row))
+        return 0
     if set(args) - {"--color", "--follow"}:
-        raise Died("ps takes --color and --follow and nothing else")
+        raise Died("ps takes --color and --follow, or --session and ids, and nothing else")
     terminal = yield Terminal()
     color = (terminal is not None or "--color" in args) and not caller.env.get("NO_COLOR")
     if "--follow" in args:

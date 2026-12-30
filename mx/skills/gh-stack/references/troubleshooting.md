@@ -1,16 +1,5 @@
 # Troubleshooting and recovery
 
-## Contents
-
-- [Rebase conflicts (exit 3)](#rebase-conflicts-exit-3)
-- [After a squash merge](#after-a-squash-merge)
-- [Local and remote stacks have diverged](#local-and-remote-stacks-have-diverged)
-- [Restructuring a stack](#restructuring-a-stack)
-- [Branch belongs to several stacks (exit 6)](#branch-belongs-to-several-stacks-exit-6)
-- [Driving stacks from another tool or worktree](#driving-stacks-from-another-tool-or-worktree)
-- [Stack file is locked (exit 8)](#stack-file-is-locked-exit-8)
-- [An interrupted modify session (exit 10)](#an-interrupted-modify-session-exit-10)
-
 ## Rebase conflicts (exit 3)
 
 `rebase` and `sync` both exit 3 on conflict. `sync` restores every branch to its pre-rebase state
@@ -62,8 +51,7 @@ tracking. If every PR is locked, GitHub rejects the operation and local tracking
 
 ## Restructuring a stack
 
-There is no non-interactive reorder, rename, or removal. `add` run from the wrong branch suggests
-`gh stack modify`, but that is TUI-only. Tear the stack down and rebuild it instead:
+To reorder, rename or remove a layer, tear the stack down and rebuild it:
 
 ```bash
 gh stack unstack                       # removes local tracking and the GitHub grouping
@@ -107,9 +95,8 @@ from the current branch, so they never hit this.
 
 ## Driving stacks from another tool or worktree
 
-`gh stack link` creates and updates stacks through the API alone, with no local tracking state: use
-it when jj, Sapling, git-town or another tool outside gh-stack's local catalog manages the branches.
-Linked worktrees share `<common-dir>/gh-stack` and do not require `link`.
+Use `gh stack link` (`commands.md`) when jj, Sapling, git-town or another tool outside gh-stack's local
+catalog manages the branches.
 
 ```bash
 gh stack link branch-a branch-b branch-c        # bottom to top
@@ -135,8 +122,7 @@ shared recovery journals after their process lock has been released.
 
 ## An interrupted modify session (exit 10)
 
-`gh stack modify` is TUI-only, so an agent never starts one. A repository someone else left in
-this state is restored with:
+A repository someone else left in this state is restored with:
 
 ```bash
 gh stack modify --abort

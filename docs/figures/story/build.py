@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["tyro", "markdown", "tinycss2"]
+# dependencies = ["tyro", "markdown-it-py", "tinycss2"]
 # ///
 """Render story.md into a self-contained static folder: the mx workflow told as one page whose pictures grow.
 
@@ -37,15 +37,19 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import markdown
 import tinycss2
 import tyro
+from markdown_it import MarkdownIt
 
+MARKDOWN = MarkdownIt("commonmark")
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / "mx" / "skills" / "show"))
+from house_css import house_tokens  # noqa: E402
+
 ASSETS = REPO / "mx" / "assets"
 FIGURES = REPO / "docs" / "figures"
-TOKENS = REPO / "mx" / "skills" / "show" / "house-style" / "tokens.css"
+FONTS = REPO / "mx" / "skills" / "show" / "fonts"
 PLUGIN = REPO / "mx" / ".claude-plugin" / "plugin.json"
 GENERATOR = "docs/figures/story/build.py"
 COPIED = ("story.css", "head.js", "story.js")
@@ -183,7 +187,7 @@ def namespace_ids(svg: str, prefix: str) -> tuple[str, dict[str, str]]:
 def root_tokens() -> dict[str, str]:
     """The page's own custom properties, so a figure's identical copies of them can be dropped."""
     out = {}
-    for rule in tinycss2.parse_stylesheet(TOKENS.read_text(), skip_comments=True, skip_whitespace=True):
+    for rule in tinycss2.parse_stylesheet(house_tokens(), skip_comments=True, skip_whitespace=True):
         if rule.type == "qualified-rule" and tinycss2.serialize(rule.prelude).strip() == ":root":
             for d in tinycss2.parse_declaration_list(rule.content, skip_comments=True, skip_whitespace=True):
                 if d.type == "declaration":
@@ -327,11 +331,11 @@ def renders(section: Section) -> dict[str, Path]:
 
 def inline(text: str) -> str:
     """One paragraph of markdown as inline HTML, without the <p>."""
-    return re.sub(r"^<p>|</p>$", "", markdown.markdown(text))
+    return re.sub(r"^<p>|</p>$", "", MARKDOWN.render(text).strip())
 
 
 def plain(text: str) -> str:
-    return html.unescape(re.sub(r"<[^>]+>", "", markdown.markdown(text))).replace("\n", " ")
+    return html.unescape(re.sub(r"<[^>]+>", "", MARKDOWN.render(text))).strip().replace("\n", " ")
 
 
 def slug(text: str) -> str:
@@ -377,13 +381,13 @@ def chapter(i: int, section: Section, stage_html: str) -> str:
     steps = "\n".join(
         f'<div class="beat prose" data-step="{s.number}"'
         + (f' data-region="{" ".join(f"{v:g}" for v in s.region)}"' if s.region else "")
-        + f">{markdown.markdown(s.body)}</div>"
+        + f">{MARKDOWN.render(s.body)}</div>"
         for s in section.steps)
     return f"""<section class="chapter" id="{slug(section.heading)}">
       {stage_html}
       <div class="text">
         <h2 class="v-h2"><span class="v-num">{i:02}</span> {html.escape(section.heading)}</h2>
-        <div class="prose intro">{markdown.markdown(section.intro)}</div>
+        <div class="prose intro">{MARKDOWN.render(section.intro)}</div>
         {steps}
       </div>
     </section>"""
@@ -425,7 +429,7 @@ def page(story: Story, chapters: list[str], css: str, version: str, github: str)
     <div class="hero">
       <h1 class="v-title">{html.escape(story.title)}</h1>
       <p class="v-lead">{inline(story.lead)}</p>
-      <div class="prose">{markdown.markdown(story.intro)}</div>
+      <div class="prose">{MARKDOWN.render(story.intro)}</div>
       <ol class="contents" aria-label="contents">
         {contents}
       </ol>
@@ -452,7 +456,6 @@ def prepare(out: Path) -> None:
             fail(f"{out} holds files this script did not write; pick an empty or new folder")
         shutil.rmtree(out)
     (out / "img").mkdir(parents=True)
-    (out / "fonts").mkdir()
 
 
 def main(args: Args) -> None:
@@ -483,11 +486,10 @@ def main(args: Args) -> None:
         chapters.append(chapter(i, section, stage_html))
 
     (out / "index.html").write_text(page(story, chapters, "\n".join(css), plugin["version"], github))
-    shutil.copy2(TOKENS, out / "tokens.css")
+    (out / "tokens.css").write_text(house_tokens())
     for name in COPIED:
         shutil.copy2(HERE / name, out / name)
-    for font in (HERE / "fonts").iterdir():
-        shutil.copy2(font, out / "fonts" / font.name)
+    shutil.copytree(FONTS, out / "fonts")
     print(f"wrote {out / 'index.html'}: {len(story.sections)} sections; {counts['figures']} figures, "
           f"{counts['screenshots']} screenshots")
 

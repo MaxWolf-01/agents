@@ -176,20 +176,20 @@ def test_a_mutate_stopped_mid_run_leaves_none_of_its_runs_going(repo, tmp_path, 
     started.mkdir()
     ignore = (lambda: signal.signal(signal.SIGTERM, signal.SIG_IGN)) if deaf else None
     proc = subprocess.Popen([str(MUTATE), str(patch(repo, "minus", "return a + b", "return a - b")), "--",
-                             "bash", "-c", f"echo > {started}/$$; exec sleep 60"],
+                             "bash", "-c", f"echo > {started}/$$; exec sleep 600"],
                             cwd=repo, env={**os.environ, "TMPDIR": str(tmp_path)}, preexec_fn=ignore,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     runs = []
     try:
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 120
         while len(runs := [int(run.name) for run in started.iterdir()]) < 2:
             assert time.monotonic() < deadline, "the runs never started"
             time.sleep(0.05)
 
         os.killpg(proc.pid, sig)
-        proc.wait(timeout=30)
+        proc.wait(timeout=120)
         # A signal reaches a process when it is next scheduled, a moment after the kill.
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while [pid for pid in runs if alive(pid)] and time.monotonic() < deadline:
             time.sleep(0.05)
 

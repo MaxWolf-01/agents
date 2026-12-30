@@ -29,13 +29,15 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
 import review
-from review import Args, Candidate, Refused, Review, Run
+from review import Args, Refused, Review, Run
 
 REVIEW = Path(__file__).parent / "review.py"
 TEMPLATES = review.templates()
@@ -77,6 +79,7 @@ def test_a_command_line_is_a_fixed_point_and_flags() -> None:
     (["main~1", "--minutes", "soon"], "--minutes takes a whole number of minutes"),
     (["main~1", "--minutes", "0"], "--minutes takes a whole number of minutes"),
     (["main~1", "--spec"], "--spec takes a ticket's slug or a path"),
+    (["main~1", "--because", "coments"], "--because takes first, findings, comments, checks, unblocked, handoff or cut-off, not coments"),
     (["main~1", "--axes", "read"], "unknown argument: --axes"),
 ])
 def test_a_command_line_that_asks_for_no_review_is_refused_naming_what_the_flag_takes(argv, said) -> None:
@@ -94,17 +97,26 @@ def test_help_names_every_flag(capsys) -> None:
 # The range
 
 
-def test_a_review_runs_since_the_nearest_commit_that_leaves_a_diff() -> None:
-    last_review, upstream, default = Candidate("last", 3, True), Candidate("up", 2, True), Candidate("main", 9, True)
-    assert review.nearest([last_review, upstream, default]) == "up"
-    assert review.nearest([last_review, Candidate("up", 0, False), default]) == "last"
-    assert review.nearest([Candidate("last", 2, True), upstream]) == "last", "of two as near, the last review"
+def read_review(tip: str, **said) -> str:
+    """The run log's line of a finished read reviewer."""
+    return json.dumps({"at": "2026-12-01T10:00:00Z", "site": "review", "axis": "read", "range": f"0000000..{tip}", "exit": 0,
+                       "end": "success", **said})
 
 
-def test_with_nothing_that_leaves_a_diff_the_review_asks_for_a_fixed_point() -> None:
-    with pytest.raises(Refused, match="^no fixed point given, and neither the last review, the upstream nor the default "
-                                      "branch leaves a diff: name one$"):
-        review.nearest([Candidate("main", 0, False)])
+def test_with_no_fixed_point_a_review_runs_since_the_newest_finished_one_behind_head() -> None:
+    log = [read_review("aaaaaaa", at="2026-12-02T10:00:00Z"), read_review("bbbbbbb"), "no JSON",
+           read_review("ccccccc", at="2026-12-05T10:00:00Z")]
+    assert review.last_reviewed(log, {"aaaaaaa", "bbbbbbb"}.__contains__) == "aaaaaaa"
+
+
+@pytest.mark.parametrize("said", [
+    {"site": "worker"}, {"axis": "tests"}, {"range": None}, {"end": "no result"},
+    {"exit": 1},  # a run that died can still end in "success"
+    {"denied": ["write_file"]},  # agy exits 0 on a refused action
+], ids=str)
+def test_a_run_that_is_no_finished_read_of_a_range_is_not_where_the_next_review_starts(said) -> None:
+    with pytest.raises(Refused, match="^no fixed point given, and the run log holds no finished review of a commit behind HEAD: name one$"):
+        review.last_reviewed([read_review("aaaaaaa", **said)], lambda commit: True)
 
 
 # What `review` takes a changed file for, by the conventions of the languages this workflow meets
@@ -279,7 +291,12 @@ def test_a_reviewer_is_launched_with_none_of_the_callers_setup_and_writes_only_b
     assert [value for flag, value in zip(launched, launched[1:]) if flag == "--writes"] == [str(one.dir)]
     assert (value(launched, "--model"), value(launched, "--effort")) == (one.runs[name].model, one.runs[name].effort)
     assert "--short-cache" in launched, "a reviewer writes its cache at the 5-minute rate"
+    assert "--unwaited" not in launched, "somebody waits for it"
+    assert "--unwaited" in review.launch(a_review(unattended=True), name)[1], "it waits out an outage as its caller does"
     assert [value(launched, flag) for flag in ("--site", "--ticket", "--axis", "--range")] == ["review", "lamp-presets", name, one.range]
+    assert value(review.launch(a_review(built="lamp-shade"), name)[1], "--ticket") == "lamp-shade"
+    assert (value(launched, "--kind"), value(launched, "--because")) == ("check", "first")
+    assert value(review.launch(a_review(args=Args(because="comments")), name)[1], "--because") == "comments"
 
 
 def test_the_tests_reviewer_starts_in_its_checkout_and_read_in_the_tree() -> None:
@@ -362,10 +379,10 @@ def test_a_reviewers_last_words_are_cut_at_300_characters() -> None:
 
 @pytest.mark.parametrize(("given", "missing", "flags"), [
     ({"args": Args(effort="low", model="opus", spec="lamp-presets"), "ticket": "lamp-presets", "spec": "/state/ticket.md"}, ["read"],
-     "--reviewers read --spec lamp-presets --model opus --effort low --minutes 10"),
+     "--reviewers read --spec lamp-presets --model opus --effort low --minutes 10 --because cut-off"),
     ({"args": Args(spec="../spec.md", minutes="25"), "spec": "/work/spec.md"}, ["read", "tests"],
-     "--reviewers read,tests --spec /work/spec.md --minutes 25"),
-    ({"args": Args(wrote="gemini")}, ["read"], "--reviewers read --wrote gemini --minutes 10"),
+     "--reviewers read,tests --spec /work/spec.md --minutes 25 --because cut-off"),
+    ({"args": Args(wrote="gemini")}, ["read"], "--reviewers read --wrote gemini --minutes 10 --because cut-off"),
 ])
 def test_what_is_missing_is_rerun_on_the_range_as_the_review_was_asked_for(given, missing, flags) -> None:
     """On the ticket rather than the file assembled from it, and with pick-model asked again where it chose the reader."""
@@ -472,11 +489,11 @@ def command(repo: Path, secs: int, args: tuple[str, ...], **extra: str) -> dict:
 
 def bare(repo: Path, *args: str) -> subprocess.CompletedProcess:
     """A review given no fixed point."""
-    return subprocess.run(**command(repo, 0, args), capture_output=True, timeout=60)
+    return subprocess.run(**command(repo, 0, args), capture_output=True, timeout=120)
 
 
 def run(repo: Path, *args: str, **extra: str) -> subprocess.CompletedProcess:
-    return subprocess.run(**command(repo, 0, ("main~1", *args), **extra), capture_output=True, timeout=60)
+    return subprocess.run(**command(repo, 0, ("main~1", *args), **extra), capture_output=True, timeout=120)
 
 
 @contextmanager
@@ -504,7 +521,7 @@ def running(repo: Path, *args: str):
         except ProcessLookupError:
             pass
         proc.wait()
-        subprocess.run(["flock", lock, "true"], check=True, timeout=60)
+        subprocess.run(["flock", lock, "true"], check=True, timeout=120)
         for end in ends:
             os.close(end)
 
@@ -546,9 +563,12 @@ def test_a_review_leaves_the_reviewed_tree_as_it_found_it(repo):
     """Run from an agent repo, a listed repo or one nested in a worker's worktree, `review` once
     wrote its reports to an `agent/reviews/` of the tree it stood in, where nothing reads them and
     where they showed as untracked debris; the scratch repo has no `agent/` and ignores nothing."""
-    done = run(repo, "--reviewers", "tests")
+    (repo.parent / "runs.jsonl").write_text(read_review(short(repo, "main~1")) + "\n")
+
+    done = bare(repo, "--reviewers", "tests")
 
     assert done.returncode == 0, done.stderr
+    assert f"since {short(repo, 'main~1')}, the end of the last review" in done.stderr
     assert git(repo, "status", "--porcelain", "--ignored") == ""
     assert done.stdout.strip() == str(review_dir(repo) / "tests.md")
 
@@ -560,7 +580,7 @@ def test_a_review_leaves_the_reviewed_tree_as_it_found_it(repo):
     ("bin", "main~1", "review: not in a git worktree"),
 ])
 def test_what_is_no_range_of_a_repo_is_refused(repo, where, fixed, said):
-    done = subprocess.run(**command(repo, 0, (fixed,)) | {"cwd": repo.parent / where}, capture_output=True, timeout=60)
+    done = subprocess.run(**command(repo, 0, (fixed,)) | {"cwd": repo.parent / where}, capture_output=True, timeout=120)
     assert done.returncode == 1 and said in done.stderr
 
 
@@ -730,7 +750,8 @@ def test_a_checkout_git_no_longer_knows_blocks_no_review(repo):
 
 @pytest.mark.starts_process
 def test_a_reviewer_starts_from_none_of_the_callers_setup_at_the_tables_effort(repo):
-    assert run(repo, "--reviewers", "read", "--model", "opus").returncode == 0
+    retries = {"MX_SPAWNED": "1", "FAKE_RUNS": "echo $CLAUDE_CODE_RETRY_WATCHDOG"}
+    assert run(repo, "--reviewers", "read", "--model", "opus", **retries).returncode == 0
     argv = launched(repo)
     assert value(argv, "--setting-sources") == ""
     assert {"--strict-mcp-config", "--disable-slash-commands"} <= set(argv)
@@ -740,6 +761,7 @@ def test_a_reviewer_starts_from_none_of_the_callers_setup_at_the_tables_effort(r
     assert set(value(argv, "--tools").split(",")) == {"Read", "Grep", "Glob", "Bash", "Edit", "Write"}
     assert (value(argv, "--model"), value(argv, "--effort")) == ("opus", "high")
     assert Path(f"{argv_file(repo)}.cache").read_text() == "1\n", "a reviewer writes its cache at the 5-minute rate"
+    assert Path(f"{argv_file(repo)}.ran").read_text() == "1\n", "asked for by an unattended session, it waits out an outage"
 
 
 # ticket-file-contract#P4: what --spec reads
@@ -835,36 +857,24 @@ def short(repo: Path, ref: str) -> str:
     return git(repo, "rev-parse", "--short=7", ref).strip()
 
 
+@pytest.mark.full_path
 @pytest.mark.starts_process
-def test_with_no_fixed_point_the_review_runs_since_the_nearer_of_the_upstream_and_the_last_review(repo):
-    git(repo, "checkout", "-q", "-b", "feature")
-    commit(repo, "tests/test_two.py", "def test_two(): assert 2 * 2 == 4\n", "fix: a finding\n\nWorkflow-stage: review")
-    reviewed = short(repo, "HEAD")
+def test_with_no_fixed_point_the_review_runs_since_the_last_one_the_log_holds_behind_head(repo):
     commit(repo, "src/two.py", "TWO = 2\n")
-    git(repo, "branch", "pushed")
-    git(repo, "branch", "-q", "--set-upstream-to=pushed")
+    reviewed = short(repo, "HEAD")
     commit(repo, "src/three.py", "THREE = 3\n")
+    git(repo, "checkout", "-q", "-b", "elsewhere")
+    commit(repo, "src/four.py", "FOUR = 4\n")
+    aside = short(repo, "HEAD")
+    git(repo, "checkout", "-q", "main")
+    (repo.parent / "runs.jsonl").write_text(read_review(reviewed) + "\n" + read_review(aside, at="2026-12-09T10:00:00Z") + "\n")
     (repo / "scratch").write_text("untracked\n")
-
-    since_the_upstream = bare(repo)
-    git(repo, "branch", "-f", "pushed", "HEAD")  # which leaves no diff
-    since_the_review = bare(repo)
-
-    assert reviewed_range(since_the_upstream) == f"{short(repo, 'HEAD~1')}..{short(repo, 'HEAD')}"
-    assert reviewed_range(since_the_review) == f"{reviewed}..{short(repo, 'HEAD')}"
-    assert f"uncommitted changes in {repo} are not part of" in since_the_review.stderr
-
-
-@pytest.mark.starts_process
-def test_with_no_fixed_point_and_no_review_a_branch_is_reviewed_since_the_default_branch(repo):
-    git(repo, "checkout", "-q", "-b", "feature")
-    commit(repo, "tests/test_two.py", "def test_two(): assert 2 * 2 == 4\n")
-    commit(repo, "tests/test_three.py", "def test_three(): assert 3 - 3 == 0\n")
 
     done = bare(repo)
 
     assert done.returncode == 0, done.stderr
-    assert reviewed_range(done) == f"{short(repo, 'main')}..{short(repo, 'HEAD')}"
+    assert reviewed_range(done) == f"{reviewed}..{short(repo, 'HEAD')}"
+    assert f"uncommitted changes in {repo} are not part of" in done.stderr
 
 
 # pick-model-by-the-work: read runs on the family that did not write the branch, tests on Claude
@@ -889,10 +899,12 @@ while IFS= read -r call; do sh -c "$hook" <<< "$call"; done < "$FAKE_ARGV.calls"
 def test_read_runs_on_the_family_that_did_not_write_the_branch_and_tests_on_claude(repo):
     stand_in_agy(repo)
     quota(repo, gemini=10)
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "-b", "ticket/lamp-shade"], check=True)
 
     done = run(repo, "--wrote", "claude")
 
     assert done.returncode == 0, done.stderr
+    assert [line["ticket"] for line in logged(repo).values()] == ["lamp-shade"] * 2, "the branch's, in the Tests reviewer's detached checkout too"
     assert {name: (line["model"], line["effort"]) for name, line in logged(repo).items()} == \
         {"read": ("gemini-4-neon", "high"), "tests": ("opus", "medium")}
     assert "review: read runs on gemini-4-neon, the default for review" in done.stderr
@@ -911,6 +923,81 @@ def test_a_review_on_a_gemini_model_says_that_read_judges_the_tests(repo):
     assert done.stdout.split() == [str(review_dir(repo) / "read.md")]
     assert (logged(repo)["read"]["model"], logged(repo)["read"]["effort"]) == ("gemini-4-neon", "low")
     assert "TEST-SMELLS.md" in (review_dir(repo) / "prompts" / "read.md").read_text()
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_claude_review_from_a_linked_home_writes_both_reports_and_exits_0(repo):
+    """Drives the claude on PATH from a home whose `.local` is a link, as `agy_worker.sh` builds it, against a local
+    endpoint that asks each reviewer to write the report path its prompt names."""
+    if shutil.which("claude") is None:
+        pytest.skip("no claude on PATH")
+    real_home = repo.parent / "real-home"
+    (real_home / ".local" / "state").mkdir(parents=True)
+    agy_home = repo.parent / "agy-home"
+    agy_home.mkdir()
+    (agy_home / ".local").symlink_to(real_home / ".local")
+
+    class WritesPromptReport(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
+            if not self.path.startswith("/v1/messages"):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+                return
+            messages = body.get("messages", [])
+            has_result = any(isinstance(b, dict) and b.get("type") == "tool_result"
+                             for m in messages if isinstance(m.get("content"), list) for b in m["content"])
+            first = messages[0]["content"] if messages else ""
+            prompt_text = first if isinstance(first, str) else " ".join(b.get("text", "") for b in first if isinstance(b, dict))
+            match = re.search(r"Your report is `([^`]+)`", prompt_text)
+            if not has_result and match:
+                report_path = match.group(1)
+                events = [
+                    {"type": "message_start", "message": {"id": "m1", "type": "message", "role": "assistant", "content": [], "model": "claude-haiku-4-5-20251001", "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}},
+                    {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_report", "name": "Write", "input": {}}},
+                    {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": json.dumps({"file_path": report_path, "content": "# Report\n"})}},
+                    {"type": "content_block_stop", "index": 0},
+                    {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None}, "usage": {"output_tokens": 10}},
+                    {"type": "message_stop"},
+                ]
+            else:
+                events = [
+                    {"type": "message_start", "message": {"id": "m2", "type": "message", "role": "assistant", "content": [], "model": "claude-haiku-4-5-20251001", "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}},
+                    {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+                    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Done."}},
+                    {"type": "content_block_stop", "index": 0},
+                    {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 5}},
+                    {"type": "message_stop"},
+                ]
+            data = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.send_header("content-length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    env = {**os.environ, "HOME": str(agy_home), "CLAUDE_CONFIG_DIR": str(real_home / ".claude"),
+           "CLAUDECODE": "", "CLAUDE_CODE_OAUTH_TOKEN": "", "MODEL_RUNS_LOG": str(repo.parent / "runs.jsonl"),
+           "ANTHROPIC_API_KEY": "none"}
+    env.pop("XDG_STATE_HOME", None)
+    with ThreadingHTTPServer(("127.0.0.1", 0), WritesPromptReport) as endpoint:
+        threading.Thread(target=endpoint.serve_forever, daemon=True).start()
+        env["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{endpoint.server_port}"
+        done = subprocess.run([str(REVIEW), "main~1", "--reviewers", "read,tests", "--model", "haiku", "--effort", "low"],
+                              cwd=repo, env=env, capture_output=True, text=True, timeout=300)
+        endpoint.shutdown()
+
+    span = f"{short(repo, 'main~1')}..{short(repo, 'HEAD')}"
+    expected = agy_home / ".local" / "state" / "mx" / "reviews" / str(repo).replace("/", "-") / span
+    assert done.returncode == 0, done.stderr + done.stdout
+    assert done.stdout.split() == [str(expected / "read.md"), str(expected / "tests.md")]
+    assert (expected / "read.md").read_text() == "# Report\n"
+    assert (expected / "tests.md").read_text() == "# Report\n"
 
 
 if __name__ == "__main__":

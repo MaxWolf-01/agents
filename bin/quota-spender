@@ -70,6 +70,7 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
+import weakref
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -77,6 +78,10 @@ from typing import Annotated, Literal, NoReturn, Union
 
 import tyro
 from tyro.conf import Positional, arg, subcommand
+
+sys.dont_write_bytecode = True  # its cache would land in mx's directory
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mx/adapters"))
+from base_harness import FIVE_HOURS, Limit, for_model, keep_use  # noqa: E402
 
 DOTFILES = Path.home() / ".dotfiles"
 DIR = Path(os.environ.get("QUOTA_SPENDER_DIR") or Path.home() / ".local/state/quota-spender")
@@ -467,6 +472,10 @@ class Controller:
             off = described({**last, "mode": "off",
                              "accounts": [described_account({**a, "mode": "off"}) for a in last.get("accounts", [])]})
             write_atomic(DIR / "state.json", json.dumps({**off, "at": iso(time.time())}) + "\n")
+            signal.set_wakeup_fd(-1)
+            self.selector.unregister(woken)
+            os.close(woken)
+            os.close(wake)
 
     def step(self) -> None:
         now, pause = time.time(), pause_state()
@@ -541,6 +550,7 @@ class Account:
             self.reading = read_week(self.token)
             self.unread = None
             self.log({"type": "snapshot", "used": self.reading["used"]}, now)
+            keep_week(self.name, self.reading, now)
         except UsageUnread as e:
             self.unread = f"no usage reading: {e}"
             if e.token_refused:
@@ -629,6 +639,13 @@ def read_week(token: str, api: str = API) -> dict:
     except OSError as e:
         raise UsageUnread(f"the Messages call failed: {e}") from None
     return week_from_headers({k.lower(): v for k, v in headers.items()})
+
+
+def keep_week(account: str, week: dict, now: float) -> None:
+    """Keep the reading in mx's log of each plan's use."""
+    windows = (("week", int(WEEK * 3600), week), ("5h", FIVE_HOURS, week["five_hour"] or {}))
+    limits = [Limit(name, name, seconds, one["used"], parse(one["resets_at"])) for name, seconds, one in windows if "used" in one]
+    keep_use(f"{for_model(PING['model'])}/{account}", limits, now)
 
 
 def week_from_headers(headers: dict[str, str]) -> dict:
@@ -749,6 +766,7 @@ class Inotify:
     def __init__(self, directory: Path):
         libc = ctypes.CDLL(None, use_errno=True)
         self.fd = libc.inotify_init1(os.O_CLOEXEC)
+        weakref.finalize(self, lambda fd: fd < 0 or os.close(fd), self.fd)
         if self.fd < 0 or libc.inotify_add_watch(self.fd, str(directory).encode(), self.MASK) < 0:
             die(f"cannot watch {directory}: {os.strerror(ctypes.get_errno())}")
 

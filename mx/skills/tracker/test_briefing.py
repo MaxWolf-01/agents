@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["pytest", "hypothesis", "tyro", "pyyaml", "markdown", "markdown-it-py[linkify]"]  # the last four: the demo tracker and the board the shared fixtures import
+# dependencies = ["pytest", "hypothesis", "tyro", "pyyaml", "markdown-it-py[linkify]"]  # the last three: the demo tracker and the board the shared fixtures import
 # ///
 """The briefing session's schedule. Run: uv run test_briefing.py
 
@@ -199,6 +199,9 @@ def test_a_ping_the_session_answers_with_a_rewrite_replaces_the_briefing(
 @pytest.mark.parametrize("answer, words", [
     ("echo '{\"type\": \"result\", \"is_error\": true}'", None),  # an error that gives no words of its own
     ("echo 'Invalid API key · Please run /login' >&2; exit 1", "Invalid API key"),  # a login that lapsed prints no JSON at all
+    ("""echo '{"type": "system", "prompt_submit_outcome": {"kind": "blocked_by_hook", "reason": "session k7m4x is open"}}'
+        echo '{"type": "result", "session_id": "abc-123", "is_error": false, "result": "blocked by hook", "prompt_ending": {"kind": "blocked_by_hook"}}'""",
+     "session k7m4x is open"),  # its prompt was refused, which claude ends as a success
 ])
 def test_a_ping_the_session_does_not_answer_leaves_the_cache_where_it_is(
     tmp_path: Path, path_with: Callable[..., Path], answer: str, words: str | None
@@ -237,6 +240,8 @@ def test_a_tracker_state_or_change_note_past_the_argument_limit_reaches_the_mode
         said = ping(Briefing("where things stand", START, "abc-123", START, START, 3), told, tmp_path, START + timedelta(minutes=20))
     assert said and said.text == "Two builds wait on your ruling.", briefing.SILENT
     assert told in received.read_text()
+    logged = json.loads((tmp_path / "runs.jsonl").read_text())
+    assert (logged["kind"], logged["because"]) == ("pass-on", "first" if run == "first" else None)
 
 
 def test_the_cache_file_reads_back_what_it_was_written_with(tmp_path: Path) -> None:

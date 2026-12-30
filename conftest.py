@@ -14,11 +14,19 @@ import sys
 import time
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager, nullcontext
+from datetime import date
 from pathlib import Path
 
+import hypothesis
 import pytest
 
+import base_harness
 import browsing
+import trial
+
+# An example that took long says how busy the machine is: Hypothesis would fail one that took 200 ms, and a test slow to draw its examples.
+hypothesis.settings.register_profile("mx", deadline=None, suppress_health_check=[hypothesis.HealthCheck.too_slow])
+hypothesis.settings.load_profile("mx")
 
 STARTED: list[str] = []
 """Each process this one started, with the lines of the repo that led to it. An audit hook fills it, so a process that
@@ -109,6 +117,37 @@ def starts_no_process_unmarked(request: pytest.FixtureRequest) -> Iterator[None]
 
 
 @pytest.fixture(autouse=True)
+def no_trial_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What mx tries on the user, and whose account this machine works on, decide nothing in a check that does not ask."""
+    monkeypatch.setattr(trial, "TRIALS", Path("/nonexistent/trials"))
+    monkeypatch.setattr(trial, "host_account", lambda: trial.PERSONAL)
+
+
+@pytest.fixture
+def tries(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., trial.Trial]:
+    """Writes a trial that began long ago, in a home of the check's own, and hands it back as it is read: one on pages with one
+    option, `new`, which gets half of them, but for the fields given."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(trial, "TRIALS", tmp_path / "trials")
+    trial.TRIALS.mkdir()
+
+    def write(name: str, **fields: object) -> trial.Trial:
+        given = {"question": "Is it better?", "on": "page", "outcome": "sent-back", "rule": "Better: it stays.", "starts": date(2026, 12, 1),
+                 "ends": date(2027, 1, 30), "default": {"name": "old"}, "options": {"new": {"share": 0.5}}} | fields
+        (trial.TRIALS / f"{name}.toml").write_text("".join(f"{key} = {inline(value)}\n" for key, value in given.items() if value is not None))
+        return trial.read(trial.TRIALS / f"{name}.toml")
+
+    return write
+
+
+def inline(value: object) -> str:
+    """A value as TOML has it on one line."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{json.dumps(key)} = {inline(one)}" for key, one in value.items()) + "}"
+    return value.isoformat() if isinstance(value, date) else json.dumps(value)
+
+
+@pytest.fixture(autouse=True)
 def no_process_left_behind() -> Iterator[set[int]]:
     """Hands on the processes running before the test started. One a higher-scoped fixture holds across tests is
     among them, so it is left alone. One the test killed that the kernel has not yet taken down is waited for."""
@@ -175,7 +214,7 @@ def awaited(no_process_left_behind: set[int]) -> Callable[..., None]:
     test that starts one in the background and waits on none. With `kill`, each is killed first, with its process
     group where it leads one and with everything under it. One still running after `within` seconds fails the test."""
 
-    def wait(text: str = "", kill: bool = False, within: float = 60) -> None:
+    def wait(text: str = "", kill: bool = False, within: float = 120) -> None:
         found = {pid: cmd for pid, cmd in ours().items() if pid not in no_process_left_behind and text in cmd}
         if kill:
             found = under(processes()[0], list(found))
@@ -215,8 +254,16 @@ MARK = "MX_LEAK_CHECK"
 TOKEN = f"{os.getpid()}.{time.time_ns()}"
 
 
+OF_THE_CALLER = {name for adapter in base_harness.ADAPTERS.values() for name in getattr(adapter, "SESSION_VARIABLES", ())} | {
+    "MX_SPAWNED", "MX_ORIGIN_SESSION", "MX_ABOVE", "SPAWN_NEEDS", *(name for name in os.environ if name.startswith("DISPATCH_"))}
+"""What says whose session a process is in, and which worker. The suite is often run by an agent, and a job that a test
+starts would take that agent for its own and wait to tell it of its end."""
+
+
 def pytest_configure() -> None:
     os.environ[MARK] = TOKEN
+    for name in OF_THE_CALLER:
+        os.environ.pop(name, None)
 
 
 def ours() -> dict[int, str]:

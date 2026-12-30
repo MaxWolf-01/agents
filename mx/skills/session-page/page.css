@@ -1,8 +1,9 @@
 
 /* The session page, on the house tokens read in before it. */
-:root { --size-body: 17px; --leading-body: 1.58; --rail: 4.5rem; --measure: 53rem; --page: calc(var(--rail) + var(--measure)); --column: 17.5rem; --tasks: 30rem; --pad: 1.75rem; --bar: 2.3rem; }
+:root { --size-body: 17px; --leading-body: 1.58; --rail: 5.5rem; --measure: 53rem; --page: calc(var(--rail) + var(--measure)); --column: 17.5rem; --tasks: 30rem; --pad: 1.75rem; --bar: 2.3rem; --views: 0rem; }
 
-code { font-size: 0.84em; background: var(--ground-2); padding: 0.08em 0.32em; border-radius: 3px; }
+code { font-size: max(0.84em, 0.8rem); background: var(--ground-2); padding: 0.08em 0.32em; border-radius: 3px; }
+.v-num { font-size: max(0.92em, 0.8rem); }
 kbd { display: inline-block; min-width: 1.35em; box-sizing: border-box; padding: 0 0.3em; border: 1px solid var(--edge); border-radius: 3px; background: var(--ground-2); font: 400 0.72rem/1.5 var(--font-mono); color: var(--muted); text-align: center; }
 p, h1, h2, h3 { margin: 0; }
 .prose > * + * { margin-top: 0.7em; }
@@ -27,8 +28,8 @@ p, h1, h2, h3 { margin: 0; }
    the pointer is on the turn. */
 .turn .rail { display: flex; flex-direction: column; align-items: flex-start; gap: 0.1rem; }
 .rail .meta, .rail .sent, .rail .spent { display: flex; flex-direction: column; align-items: flex-start; gap: 0.1rem; }
-.rail .meta { font-size: 0.68rem; line-height: 1.3; color: var(--muted); }
-.rail .when { font-size: 0.72rem; }
+.rail .meta { font-size: 0.8rem; line-height: 1.3; color: var(--muted); }
+.rail .when { font-size: 0.86rem; }
 .rail .sent, .rail .spent { box-sizing: border-box; width: calc(var(--rail) - 1.25rem); margin-top: 0.4rem; padding-top: 0.4rem; border-top: 1px solid var(--edge); }
 .rail .sent .amount, .rail .spent .amount { gap: 0.35em; }
 .turn-acts { display: flex; margin: 0.25rem 0 0 -0.3rem; }
@@ -41,8 +42,10 @@ p, h1, h2, h3 { margin: 0; }
 html, body { height: 100%; }
 body { display: flex; flex-direction: column; overflow: hidden; }
 .bar { flex: none; display: flex; align-items: center; gap: 0.5rem; min-height: var(--bar); padding: 0 1.25rem; box-sizing: border-box; border-bottom: 1px solid var(--edge); }
+.bar .where, .intro .meta { font-size: 0.9rem; }
+.bar, .intro, .rail { --muted: light-dark(color-mix(in srgb, var(--day-body) 45%, var(--day-muted)), var(--night-muted)); }
 .bar .where { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bar .where .sep { margin: 0 0.45em; opacity: 0.55; }
+.bar .where .sep { margin: 0 0.45em; opacity: 0.75; }
 .bar .where .name { color: var(--body); }
 .bar .where .account { color: var(--accent); }
 .icon { display: inline-flex; align-items: center; padding: 0.3rem; border: 0; background: none; color: var(--muted); cursor: pointer; transition: color 150ms; }
@@ -58,22 +61,22 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 
 .help { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: color-mix(in srgb, var(--strong) 40%, transparent); }
 .help[hidden] { display: none; }
-.help .card { background: var(--ground); border: 1px solid var(--edge); border-radius: var(--radius); padding: 1.25rem 1.5rem 1rem; min-width: 20rem; }
+.help .card { background: var(--over); border: 1px solid var(--edge); border-radius: var(--radius); padding: 1.25rem 1.5rem 1rem; min-width: 20rem; }
 .help table { border-collapse: collapse; margin: 0.75rem 0; }
 .help td { padding: 0.3rem 1.5rem 0.3rem 0; font-size: 0.92rem; vertical-align: baseline; }
 .help td:first-child { white-space: nowrap; }
-.toast { position: fixed; left: 50%; bottom: 1.5rem; transform: translateX(-50%); max-width: min(40rem, calc(100vw - 3rem)); box-sizing: border-box; padding: 0.5rem 0.9rem; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ground); font: 400 0.8rem/1.5 var(--font-mono); color: var(--body); opacity: 0; pointer-events: none; transition: opacity 200ms; overflow-wrap: anywhere; }
+.toast { position: fixed; left: 50%; bottom: 1.5rem; transform: translateX(-50%); max-width: min(40rem, calc(100vw - 3rem)); box-sizing: border-box; padding: 0.5rem 0.9rem; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--over); font: 400 0.8rem/1.5 var(--font-mono); color: var(--body); opacity: 0; pointer-events: none; transition: opacity 200ms; overflow-wrap: anywhere; }
 .toast.on { opacity: 1; }
 /* the word that rises over what a click copied and fades, as a copy button says it did */
-.copied-tip { position: fixed; z-index: 20; transform: translate(-50%, -100%); padding: 0.15rem 0.5rem; border-radius: 4px; background: var(--strong); color: var(--ground); font: 500 0.72rem/1.4 var(--font-mono); white-space: nowrap; pointer-events: none; animation: copied-tip 1.1s ease-out forwards; }
+.copied-tip { position: fixed; z-index: 20; transform: translate(-50%, -100%); padding: 0.15rem 0.5rem; border-radius: 4px; background: var(--strong); color: var(--ground); font: 500 0.8rem/1.4 var(--font-mono); white-space: nowrap; pointer-events: none; animation: copied-tip 1.1s ease-out forwards; }
 @keyframes copied-tip { 0% { opacity: 0; margin-top: 0; } 15%, 70% { opacity: 1; margin-top: -0.4rem; } 100% { opacity: 0; margin-top: -0.7rem; } }
 /* under the link or code the pointer or the focus is on, the key that copies it */
-.key-hint { position: fixed; z-index: 15; padding: 0.1rem 0.4rem; border: 1px solid var(--edge); border-radius: 4px; background: var(--ground); font: 400 0.72rem/1.5 var(--font-mono); color: var(--muted); white-space: nowrap; pointer-events: none; }
+.key-hint { position: fixed; z-index: 15; padding: 0.1rem 0.4rem; border: 1px solid var(--edge); border-radius: 4px; background: var(--over); font: 400 0.8rem/1.5 var(--font-mono); color: var(--muted); white-space: nowrap; pointer-events: none; }
 .key-hint kbd { font-size: 0.66rem; }
 /* a size's detail, under it after 750 ms of hover (page.js), over the tool-call log */
 .tip { position: fixed; z-index: 50; left: 0; top: 0; max-width: min(26rem, calc(100vw - 1rem)); box-sizing: border-box; padding: 0.4rem 0.65rem;
-  border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ground); color: var(--body);
-  font: 400 0.72rem/1.5 var(--font-mono); white-space: pre-line; pointer-events: none; visibility: hidden; opacity: 0; transition: opacity 200ms; }
+  border: 1px solid var(--edge); border-radius: var(--radius); background: var(--over); color: var(--body);
+  font: 400 0.8rem/1.5 var(--font-mono); white-space: pre-line; pointer-events: none; visibility: hidden; opacity: 0; transition: opacity 200ms; }
 .tip.on { visibility: visible; opacity: 1; }
 .tip b { font-weight: 500; color: var(--strong); }
 /* a count after the glyph that says what it counts: what the model consumed or produced, a prompt's messages */
@@ -81,11 +84,11 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .glyph { width: 1.05em; height: 1.05em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* a control's key over it, while Ctrl+Alt is held (page.js) */
 .key-over { position: fixed; z-index: 60; translate: -50% -50%; padding: 0.05rem 0.35rem; border: 1px solid var(--accent); border-radius: 4px;
-  background: var(--ground); color: var(--accent); font: 500 0.72rem/1.4 var(--font-mono); white-space: nowrap; pointer-events: none; }
+  background: var(--ground); color: var(--accent); font: 500 0.8rem/1.4 var(--font-mono); white-space: nowrap; pointer-events: none; }
 
 /* Three columns where they fit: the title and the turns' pane, the tasks, the timeline, each full height
-   and scrolling on its own. Narrower, the tasks sit over the timeline in one column; on a phone the bar's
-   button shows the turns or that column. */
+   and scrolling on its own. Narrower, the tasks sit over the timeline in one column; a phone shows one of
+   the three at a time. */
 main.panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--tasks) var(--column); }
 .side { display: contents; }
 main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr) auto var(--column); }
@@ -101,7 +104,7 @@ main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr) auto var(-
 .pane { flex: 1; min-height: 0; overflow-y: auto; padding: 0.4rem var(--pad) 0; }
 .turns { max-width: var(--page); padding-bottom: 3rem; }
 /* one rule between what sits above the turns and the first turn: the band's or the title's border */
-.turns > .turn:first-child { border-top: 0; }
+.turns > :is(.turn, .run):first-child { border-top: 0; }
 
 /* No pane shows a scrollbar; a fade marks an edge with more behind it (page.js sets fade-t and
    fade-b, and --head keeps a sticky heading out of the top fade). */
@@ -124,7 +127,7 @@ details[open] > .fold-head .chev { transform: rotate(90deg); }
 /* the timeline: a spine down the turns, each turn's number left of it, a dot on it at the turn's headline, and
    the artefacts the turn linked under the headline */
 .column { position: relative; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 0 1rem 2rem 1.1rem; border-left: 1px solid var(--edge); background: var(--ground); --head: 2.75rem; }
-.column-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 2.75rem; margin-bottom: 0.35rem; background: var(--ground); }
+.column-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 2.75rem; margin-bottom: 0.35rem; background: var(--over); }
 /* what the agent does now, on the spine above the turns: a filled dot while a turn is under way, a hollow ring where
    something runs in the background between turns */
 .now { display: none; grid-template-columns: 1.55rem minmax(0, 1fr); width: 100%; margin: 0; padding: 0; border: 0; background: none; color: var(--strong); font: 400 0.86rem/1.4 var(--font-body); text-align: left; cursor: pointer; }
@@ -138,7 +141,7 @@ details[open] > .fold-head .chev { transform: rotate(90deg); }
 .now:focus-visible { outline: none; }
 .live .now > .between, :root:not(.live) .now > .now-line { display: none; }
 .column .group { display: grid; grid-template-columns: 1.55rem minmax(0, 1fr); align-items: baseline; }
-.column .turn-ref { color: var(--muted); font-size: 0.78rem; text-decoration: none; }
+.column .turn-ref { color: var(--muted); font-size: 0.8rem; text-decoration: none; }
 .column .turn-ref:hover, .column .group.cur .turn-ref { color: var(--accent); }
 .column .tl { position: relative; min-width: 0; padding: 0 0 0.95rem 0.8rem; border-left: 1px solid var(--edge); }
 .column .group:last-child .tl { border-left-color: transparent; }
@@ -172,7 +175,7 @@ details[open] > .fold-head .chev { transform: rotate(90deg); }
 .column a.artefact:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* the control to the newest turn, marked while a turn has arrived that the reader has not reached */
-.newest { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.6rem; padding: 0; border: 1px solid var(--edge); border-radius: var(--radius); background: none; color: var(--muted); font: 400 0.72rem/1 var(--font-mono); white-space: nowrap; cursor: pointer; transition: color 150ms, border-color 150ms; }
+.newest { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.6rem; padding: 0; border: 1px solid var(--edge); border-radius: var(--radius); background: none; color: var(--muted); font: 400 0.8rem/1 var(--font-mono); white-space: nowrap; cursor: pointer; transition: color 150ms, border-color 150ms; }
 .newest:hover { color: var(--accent); border-color: var(--accent); }
 .newest .dot { display: none; width: 0.42rem; height: 0.42rem; border-radius: 50%; background: var(--accent); }
 .newest.fresh { color: var(--accent); border-color: var(--accent); }
@@ -196,13 +199,13 @@ details[open] > .fold-head .chev { transform: rotate(90deg); }
 /* the count of earlier sessions on the subject, last in the line under the title, and their list, which page.js opens under it */
 .earlier-open { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0; border: none; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; transition: color 150ms; }
 .earlier-open:hover, .earlier-open:focus-visible, .earlier-open[aria-expanded="true"], .intro .earlier-open:is(:hover, :focus-visible, [aria-expanded="true"]) .ico { color: var(--accent); }
-.earlier { position: fixed; z-index: 9; display: flex; flex-direction: column; box-sizing: border-box; width: min(36rem, calc(100vw - 1.5rem)); border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ground); }
+.earlier { position: fixed; z-index: 9; display: flex; flex-direction: column; box-sizing: border-box; width: min(36rem, calc(100vw - 1.5rem)); border: 1px solid var(--edge); border-radius: var(--radius); background: var(--over); }
 .earlier[hidden] { display: none; }
 .earlier:focus, .earlier li:focus { outline: none; }
 .earlier ol { flex: 0 1 auto; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 0.5rem; }
 .earlier li { display: grid; grid-template-columns: 4.2rem minmax(0, 1fr) auto; gap: 0.15rem 0.6rem; align-items: baseline; padding: 0.5rem 0.6rem; border-radius: var(--radius); font-size: 0.92rem; line-height: 1.45; }
 .earlier li.at { background: var(--wash-ink); }
-.earlier .ago, .earlier .src, .earlier-copy { font: 400 0.72rem/1.5 var(--font-mono); color: var(--muted); }
+.earlier .ago, .earlier .src, .earlier-copy { font: 400 0.8rem/1.5 var(--font-mono); color: var(--muted); }
 .earlier .earlier-line { color: var(--strong); text-decoration: none; }
 .earlier a.earlier-line:hover, .earlier a.earlier-line:focus-visible { color: var(--accent); }
 .earlier p { grid-column: 2 / 4; color: var(--body); overflow-wrap: anywhere; }
@@ -243,8 +246,10 @@ button.id:hover { color: var(--accent); }
 .ring { display: inline-block; box-sizing: border-box; width: 0.6rem; height: 0.6rem; margin: 0 0.2rem; border-radius: 50%; border: 1.5px solid var(--accent-2); }
 .live .ring { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-2) 30%, transparent); }
 .t-gap { height: 0.9rem; }
-.tasks.folded > :not(.t-head) { display: none; }
-.tasks.folded { padding-bottom: 0; }
+@media (min-width: 44.0625rem) {
+  .tasks.folded > :not(.t-head) { display: none; }
+  .tasks.folded { padding-bottom: 0; }
+}
 .tasks.folded .when-open, .tasks:not(.folded) .when-folded { display: none; }
 /* folded beside the timeline, the tasks are a strip of their controls, what waits on the user counted on the play icon */
 @media (min-width: 73.8125rem) {
@@ -256,7 +261,7 @@ button.id:hover { color: var(--accent); }
 }
 /* The timeline folds to a strip of its head's controls and the dot of what runs now, beside the tasks or, where the tasks sit over it, under them,
    which then take the column's height; with the tasks folded too, the two strips are the whole side, and the turns
-   get its width. A phone shows the timeline as a sheet, which does not fold. */
+   get its width. On a phone neither folds: a tap on another's name puts it away. */
 .column-head .grow { flex: 1; }
 .column:not(.folded) .when-folded { display: none; }
 @media (min-width: 44.0625rem) {
@@ -299,16 +304,26 @@ button.id:hover { color: var(--accent); }
 .t-row .qt { padding-top: 0.12rem; color: var(--accent); font-size: 0.8rem; text-decoration: none; }
 .t-row.st .qt { text-decoration: underline; text-underline-offset: 3px; }
 .t-row .t-h { min-width: 0; color: var(--body); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.t-row .t-h a.qualified { color: var(--muted); font: 400 0.78rem/1 var(--font-mono); white-space: nowrap; }
+.t-row .t-h a.qualified { color: var(--muted); font: 400 0.8rem/1 var(--font-mono); white-space: nowrap; }
 .t-row .t-acts { display: flex; gap: 0.1rem; opacity: 0; transition: opacity 150ms; }
 .t-row:hover .t-acts, .t-row.at .t-acts, .t-acts .kept { opacity: 1; }
 .t-row .t-pick { display: flex; gap: 0.25rem; align-items: center; }
-.pill { min-width: 1.6rem; height: 1.6rem; padding: 0 0.3rem; border: 1px solid var(--edge); border-radius: 999px; background: var(--ground); color: var(--muted); font: 400 0.78rem/1 var(--font-mono); cursor: pointer; transition: color 150ms, border-color 150ms; }
+.pill { min-width: 1.6rem; height: 1.6rem; padding: 0 0.3rem; border: 1px solid var(--edge); border-radius: 999px; background: var(--ground); color: var(--muted); font: 400 0.8rem/1 var(--font-mono); cursor: pointer; transition: color 150ms, border-color 150ms; }
 .pill:hover { color: var(--accent); border-color: var(--accent); }
 .pill.on { color: var(--ground); background: var(--accent); border-color: var(--accent); }
 .t-type { display: inline-flex; color: var(--muted); }
 /* a row's note field, under the row and as wide as the column's content, lined up with the row's left edge */
-.note-in.t-note { margin: 0.2rem 0 0.4rem; width: 100%; }
+.note-box.t-note { margin: 0.2rem 0 0.4rem; }
+/* what a later session took over, which its page holds now */
+.t-on { margin: 0.2rem 0 0.9rem; color: var(--muted); font-size: 0.86rem; line-height: 1.5; }
+.t-on a { color: var(--accent); }
+/* a thread the context before left without a home: its title, the user's words, and the priority it was filed at or why it was dropped */
+.t-thread { display: grid; gap: 0.1rem; margin: 0.3rem 0 0.7rem; color: var(--body); font-size: 0.93rem; line-height: 1.4; overflow-wrap: anywhere; }
+.t-thread a { color: var(--accent); text-decoration: none; }
+.t-thread a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.t-thread q { font-style: italic; font-size: 0.86rem; }
+.t-thread span, .t-thread-head { color: var(--muted); font-size: 0.86rem; }
+.t-thread-head { margin: 0.6rem 0 0.2rem; }
 /* what was answered: folded to its count under what waits, a row its tag, its words and its answer */
 .past-list { margin-top: 0.9rem; }
 .past-list[hidden] { display: none; }
@@ -320,7 +335,7 @@ button.id:hover { color: var(--accent); }
 /* a question's or a to-do's card, over the page: one at a time, with the review of the batch in its place */
 .card-dialog { position: fixed; inset: 0; z-index: 8; display: grid; grid-template-columns: minmax(0, 1fr); place-items: start center; padding: 6vh 1rem 1rem; background: color-mix(in srgb, var(--strong) 35%, transparent); overflow-y: auto; }
 .card-dialog[hidden] { display: none; }
-.d-card { width: min(56rem, 100%); box-sizing: border-box; padding: 1.25rem 1.5rem 1.1rem; background: var(--ground); border: 1px solid var(--edge); border-radius: var(--radius); }
+.d-card { width: min(56rem, 100%); box-sizing: border-box; padding: 1.25rem 1.5rem 1.1rem; background: var(--over); border: 1px solid var(--edge); border-radius: var(--radius); }
 .recap { margin-top: 0.8rem; max-width: var(--measure); }
 /* A recap's table, under a list item as often as not, takes the width it needs: the card grows to it, up to the
    window's, and past that the cells wrap, a path in code too, every column in view beside the one it is compared against. */
@@ -347,7 +362,7 @@ button.id:hover { color: var(--accent); }
 .card .blind-test a { color: var(--accent); }
 .q-detail { margin-top: 0.35rem; max-width: var(--measure); }
 .opttab { margin-top: 0.8rem; border-collapse: collapse; width: 100%; max-width: 60rem; }
-.opttab th { font: 400 0.75rem/1.5 var(--font-mono); color: var(--muted); text-align: left; border-bottom: 1px solid var(--muted); padding: 0.25rem 1rem 0.25rem 0; }
+.opttab th { font: 400 0.8rem/1.5 var(--font-mono); color: var(--muted); text-align: left; border-bottom: 1px solid var(--muted); padding: 0.25rem 1rem 0.25rem 0; }
 .opttab td { vertical-align: baseline; padding: 0.45rem 1rem 0.45rem 0; border-bottom: 1px solid var(--edge); }
 .opttab tr[data-option] { cursor: pointer; }
 .opttab tr:last-child td { border-bottom: 0; }
@@ -387,15 +402,20 @@ button.id:hover { color: var(--accent); }
   .opttab td.l::before { content: "leads to "; }
   .opttab td.g::before { content: "gives "; }
   .opttab td.c::before { content: "costs "; }
-  .opttab td.l::before, .opttab td.g::before, .opttab td.c::before { font: 400 0.72rem/1.5 var(--font-mono); color: var(--muted); }
+  .opttab td.l::before, .opttab td.g::before, .opttab td.c::before { font: 400 0.8rem/1.5 var(--font-mono); color: var(--muted); }
 }
 .keys-row { display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; margin-top: 0.9rem; }
 .keys-row > * { white-space: nowrap; }
-.keys-row .key { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.keys-row .key { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; color: inherit; cursor: pointer; }
 .keys-row .key:hover, .keys-row .key:hover kbd { color: var(--accent); }
 .staged { margin-top: 0.7rem; color: var(--accent); max-width: var(--measure); white-space: pre-wrap; }
 .note-in { display: block; width: 100%; box-sizing: border-box; padding: 0.3rem 0.55rem; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--ground); color: var(--strong); font: inherit; resize: none; max-height: 50vh; overflow-y: auto; }
 .note-in:focus { outline: none; }
+.note-box { display: flex; align-items: flex-start; gap: 0.35rem; }
+.note-box .note-in { flex: 1; min-width: 0; }
+.note-box .ib { flex: none; }
+.note-box .ib:focus-visible { outline: 2px solid var(--accent); }
+.card-top, .t-sent { display: none; }
 .review { flex: none; }
 .review:focus { outline: none; }
 .review h3 { margin-bottom: 0.5rem; font-size: 1.22rem; }
@@ -408,10 +428,12 @@ button.id:hover { color: var(--accent); }
 .opts { list-style: none; margin: 0.6rem 0 0; padding: 0; display: grid; gap: 0.35rem; }
 .opts li { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); }
 .opts .k { color: var(--muted); padding-top: 0.08rem; }
-.tag { font: 400 0.75rem/1 var(--font-mono); color: var(--muted); margin-left: 0.6rem; white-space: nowrap; }
+.tag { font: 400 0.8rem/1 var(--font-mono); color: var(--muted); margin-left: 0.6rem; white-space: nowrap; }
 .tag.you { color: var(--accent); }
-.why, .unblocks { margin-top: 0.65rem; color: var(--muted); max-width: var(--measure); }
-.why .v-meta, .unblocks .v-meta, .free .v-meta { margin-right: 0.35rem; }
+.pick { color: var(--accent); white-space: nowrap; font-family: var(--font-mono); font-size: 0.8rem; }
+.why { margin-top: 0.65rem; max-width: var(--measure); }
+.unblocks { margin-top: 0.65rem; color: var(--muted); max-width: var(--measure); }
+.unblocks .v-meta, .free .v-meta { margin-right: 0.35rem; }
 
 /* turns */
 .turn { border-top: 1px solid var(--edge); }
@@ -455,9 +477,29 @@ button.id:hover { color: var(--accent); }
 .chat-head:empty { display: none; }
 .reply { grid-column: 2 / -1; }
 
+:is(.run, .said) > summary .failed { color: var(--accent-2); }
+/* automatic chat turns in one row, its words in the column of the turns' own; open, the turns follow under it as they do in the feed */
+.run { border-top: 1px solid var(--edge); }
+.run:last-child, .run > .turn:last-child { border-bottom: 0; }
+.turns > .run:last-child { border-bottom: 1px solid var(--edge); }
+.run > summary { position: relative; display: grid; grid-template-columns: calc(var(--rail) - 0.45rem) auto auto minmax(3rem, 1fr) fit-content(55%); column-gap: 0; align-items: baseline; padding: 0.75rem 0.45rem 0.75rem 0; margin-right: -0.45rem; border-radius: var(--radius); }
+.run > summary .chev { align-self: center; margin: -3px 0.6rem 0 0.45rem; }
+.run > summary .who { color: inherit; margin-right: 0.6rem; }
+.run > summary :is(.preview, .count) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.run > summary .preview { font-size: 0.92em; }
+.run > summary .count { margin-left: 1rem; }
+.run > summary.at { background: var(--wash); }
+.run:has(> summary.at) > .blk.cur::before { display: none; }
+.run > summary.at::before { content: ""; position: absolute; left: -1rem; top: 0.35rem; bottom: 0.35rem; width: 2px; border-radius: 1px; background: var(--accent); }
+
 .said > summary { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; column-gap: 0.6rem; align-items: baseline; padding: 0.4rem 0.45rem; margin: 0 -0.45rem; border-radius: var(--radius); }
 .said > summary .chev { align-self: center; margin-top: -3px; }
-.said > summary .who { color: inherit; }
+.said > summary .who { color: inherit; min-width: 0; }
+.sender { display: inline-flex; align-items: center; gap: 0.4em; min-width: 0; vertical-align: bottom; }
+.sender .ico { display: block; }
+.sender .own { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run .cause { margin-left: 0.8em; }
+.run .cause .own { max-width: 10rem; }
 .said > summary.at { background: var(--wash); }
 .said.you > .fold-head { color: var(--accent); }
 .said.peer > .fold-head:not(:hover) { color: var(--body); }
@@ -496,24 +538,50 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
 .aq a { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
 .free { margin-top: 0.3rem; }
 
-/* On a phone one view at a time, the bar's button flipping them: the turns, or the tasks over the
-   timeline. The control to the newest turn moves into the bar, and what the agent does now over the tasks,
-   by log.js, which knows this width too. */
-.view-toggle { display: none; }
-body[data-view="turns"] .view-toggle .to-turns, body[data-view="tasks"] .view-toggle .to-tasks { display: none; }
+/* On a phone one view at a time, the whole of it, under a row of the three names. The control to the newest turn
+   moves into the bar, and what the agent does now over the tasks and the timeline, by log.js, which knows this width too. */
+.views { display: none; }
 @media (max-width: 44rem) {
-  :root { --pad: 1.1rem; }
+  :root { --pad: 1.1rem; --views: 2.75rem; }
+  .views { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); height: var(--views); box-sizing: border-box; border-bottom: 1px solid var(--edge); }
+  .views button { padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font: 400 0.95rem/1 var(--font-body); cursor: pointer; transition: color 150ms, border-color 150ms; }
+  .views button:hover { color: var(--accent); }
+  .views [aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--strong); font-weight: 600; }
+  .views b { color: var(--accent); font-weight: 500; }
   main.panes, main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr); }
-  body[data-view="tasks"] .left, body[data-view="turns"] .side { display: none; }
-  .side { border-left: 0; overflow-y: auto; }
-  .side .tasks { max-height: none; flex: 0 0 auto; overflow: visible; }
-  .side .column { flex: none; overflow: visible; }
-  .column-head { display: none; }
+  body:not([data-view="turns"]) .left, body[data-view="turns"] .side, body[data-view="tasks"] .column, body[data-view="timeline"] .tasks { display: none; }
+  .side { border-left: 0; }
+  .side .tasks { flex: 1; max-height: none; border-bottom: 0; }
+  .column-head, .t-head .fold, .pn b { display: none; }
+  .t-head .ib { width: 2.5rem; height: 2.5rem; }
   .side .column { padding-top: 1rem; }
-  .bar .newest, .view-toggle { display: inline-flex; }
-  .card { grid-template-columns: 2.1rem minmax(0, 1fr); }
+  .bar .newest { display: inline-flex; }
+  /* A card fills the screen. A row over it closes it or goes to the items beside it; the foot shows what was picked, above a
+     button for each key. Both stay in sight as the card scrolls. */
   .card-dialog { padding: 0; }
-  .d-card { min-height: 100%; border: 0; border-radius: 0; padding: 1rem; }
+  .d-card { --ground-card: var(--over); display: flex; flex-direction: column; min-height: 100%; padding: 0 1rem; border: 0; border-radius: 0; }
+  .d-card:has(.card.past:not([hidden])) { --ground-card: var(--ground-2); }
+  .card-top { position: sticky; top: 0; z-index: 1; display: flex; margin: 0 -1rem 0.6rem; padding: 0 0.4rem; border-bottom: 1px solid var(--edge); background: var(--ground-card); }
+  .card-top .ib { width: 2.75rem; height: 2.75rem; }
+  .card-top .ib:disabled { opacity: 0.35; pointer-events: none; }
+  .card-top [data-act="close"] { margin-left: auto; color: var(--strong); }
+  .card { flex: 1; grid-template-columns: 2.1rem minmax(0, 1fr); }
+  .card-main, .review:not([hidden]) { flex: 1; display: flex; flex-direction: column; }
+  .card-foot, .review .keys-row { position: sticky; bottom: 0; margin: auto -1rem 0; padding: 0.5rem 1rem; border-top: 1px solid var(--edge); background: var(--ground-card); }
+  .card-foot { margin-left: -3.1rem; display: flex; flex-direction: column-reverse; gap: 0.5rem; }
+  .card.past .card-foot { margin-left: -4.4rem; }
+  .card.past .card-foot:not(:has([data-key="o"])) { display: none; }
+  .card-body, .review .message { margin-bottom: 1rem; }
+  .card-foot :is(.keys-row, .staged) { margin: 0; }
+  .card-foot .staged { max-width: none; max-height: 35vh; overflow-y: auto; }
+  .keys-row { gap: 0.4rem; }
+  .keys-row .key { min-height: 2.5rem; padding: 0 0.65rem; border: 1px solid var(--edge); border-radius: var(--radius); color: var(--body); }
+  .keys-row .key kbd, .keys-row .items, .past-keys [data-key="Escape"] { display: none; }
+  .card:has(.staged:not([hidden])) [data-key="r"], .review [data-key="Enter"] { border-color: var(--accent); color: var(--accent); }
+  .t-sent:not([hidden]) { display: block; margin-bottom: 0.8rem; padding: 0.5rem 0.7rem; border-left: 2px solid var(--accent); color: var(--strong); font-size: 0.93rem; line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .toast { top: 3.25rem; bottom: auto; z-index: 12; } /* over a card, clear of its foot */
+  .note-in { font-size: 16px; } /* iOS zooms the page into a field of smaller type */
+  .note-box .ib { width: 2.25rem; height: 2.25rem; }
   .t-row .t-acts { opacity: 1; }
   /* a row's words take the screen's width, its controls a line of their own under them */
   .t-row { grid-template-columns: 2.4rem minmax(0, 1fr) auto; row-gap: 0.2rem; }
@@ -524,9 +592,9 @@ body[data-view="turns"] .view-toggle .to-turns, body[data-view="tasks"] .view-to
   .side > .now > span { border-left: 0; padding-bottom: 0.7rem; }
 }
 @media (max-width: 50rem) {
-  :root { --rail: 4rem; }
-  .blk.cur::before { left: -0.75rem; }
-  .said > summary .count .lead { display: none; }
+  :root { --rail: 5rem; }
+  .blk.cur::before, .run > summary.at::before { left: -0.75rem; }
+  .sender .own { max-width: 7rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }

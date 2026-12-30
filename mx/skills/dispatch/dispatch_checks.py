@@ -7,6 +7,7 @@ import shutil
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import dispatch_steps as steps
@@ -98,7 +99,9 @@ class World:
     landings: list[landing.Landed] = field(default_factory=list)  # what GitHub is found to have landed
     env: dict[str, str] = field(default_factory=dict)
     runner: str = ""
-    installed: bool = True  # `hosts` on PATH
+    session: str = ""
+    now: str = "2026-10-06T08:00:00+00:00"  # the clock, which a wait moves
+    installed: bool = True  # `hosts` and `queue` on PATH
     terminal: tuple[int, int] | None = None
     typed: str = ""  # stdin
     ran: list[str] = field(default_factory=list)
@@ -110,6 +113,8 @@ class World:
     on_stdout: list[str] = field(default_factory=list)  # the commands whose own output went there
     boards: int = 0
     followed: steps.Follow | None = None
+    worked: object = None  # the `trial.Worked` a trial gives its workers
+    tossed: list[steps.Tossed] = field(default_factory=list)
     aside: int = 0  # how deep in steps whose output goes to stderr
 
     def lists(self, name: str, repo: InMemory, top: str = "", trunk: str = "main", check: str = "", setup: str = "") -> InMemory:
@@ -130,7 +135,7 @@ class World:
     def play(self, *argv: str) -> int:
         """The exit status of `dispatch <argv>`, what it said and printed since the last one kept."""
         self.ran, self.given, self.said, self.printed, self.waits, self.on_stdout = [], [], [], [], [], []
-        caller = steps.Caller(ME, Path("/home/agent"), self.env, Path("/mx/skills/dispatch"), 7, self.runner)
+        caller = steps.Caller(ME, Path("/home/agent"), self.env, Path("/mx/skills/dispatch"), self.session, 7, self.runner)
         try:
             return self.perform(steps.dispatched(argv[0], list(argv[1:]), caller))
         except steps.Died as died:
@@ -161,6 +166,8 @@ class World:
             if re.search(pattern, line):
                 answer = answer() if callable(answer) else answer
                 return answer if isinstance(answer, steps.Done) else steps.Done(answer) if isinstance(answer, int) else steps.Done(0, answer)
+        if words[0] == "queue":  # no machine keeps one
+            return steps.Done(4)
         return self.git(Path(words[2]), *words[3:]) if words[:2] == ("git", "-C") else steps.Done(0)
 
     def git(self, top: Path, *words: str) -> steps.Done:
@@ -276,7 +283,14 @@ class World:
     def on_wait(self, step: steps.Wait) -> None:
         self.said.append(step.line)
         self.waits.append((step.what, step.seconds))
+        self.passes(step.seconds)
         self.waited()
+
+    def passes(self, seconds: int) -> None:
+        self.now = (datetime.fromisoformat(self.now) + timedelta(seconds=seconds)).isoformat()
+
+    def on_now(self, step: steps.Now) -> str:
+        return self.now
 
     def on_become(self, step: steps.Become) -> None:
         self.ran.append(" ".join(step.command))
@@ -291,6 +305,10 @@ class World:
 
     def on_installed(self, step: steps.Installed) -> bool:
         return self.installed
+
+    def on_tossed(self, step: steps.Tossed) -> object:
+        self.tossed.append(step)
+        return self.worked
 
     def on_terminal(self, step: steps.Terminal) -> tuple[int, int] | None:
         return self.terminal

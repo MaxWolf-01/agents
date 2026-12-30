@@ -20,3 +20,8 @@ def status(payload: dict) -> Status:
         limits=(Limit("seven_day", "week", WEEK, week["used_percentage"], week.get("resets_at")),)
         if week.get("used_percentage") is not None else (),
         answer_mark=(payload.get("cost") or {}).get("total_api_duration_ms") or 0)
+
+
+def plan_of_limit(limit: Limit, account: str) -> str:
+    """The `Plan.account` the limit is of; empty where the account has no name."""
+    return account

@@ -8,14 +8,17 @@ import importlib.util
 import json
 import os
 import subprocess
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 from functools import partial
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import base_harness
+import start_session
 
 SESSIONS = Path(__file__).resolve().parent / "sessions"
 loader = SourceFileLoader("sessions", str(SESSIONS))
@@ -53,7 +56,7 @@ def run(host: Path, in_process: Callable[..., subprocess.CompletedProcess]) -> C
 @pytest.mark.starts_process
 def test_the_command_reads_text_on_stdin_and_answers_json(host: Path, run: Callable[..., subprocess.CompletedProcess]) -> None:
     listed = subprocess.run([SESSIONS, "list"], capture_output=True, text=True, check=True).stdout
-    assert json.loads(listed) == [{"harness": "claude", "id": "c-1", "name": "agents-46", "state": "idle", "cwd": "/srv/ledger",
+    assert json.loads(listed) == [{"session": None, "code": None, "names": [], "ids": [], "harness": "claude", "id": "c-1", "name": "agents-46", "state": "idle", "cwd": "/srv/ledger",
                                                "pid": os.getpid(), "pane": "%17", "background": False, "status": None}]
     base_harness.write_whole(base_harness.statuses() / "c-1.json", {"context": {"used": 40, "tokens": 9000}})
     assert json.loads(run("list").stdout)[0]["status"]["context"] == {"used": 40, "tokens": 9000}
@@ -72,14 +75,15 @@ def test_a_one_shot_is_a_model_run_with_the_users_own_setup_judged_by_the_classi
 printf '%s\\n' "$@" "$CLAUDE_CONFIG_DIR" > {host}/argv
 printf '{{"type": "result", "subtype": "success", "session_id": "s", "result": "%s"}}\\n' "$(cat)"
 """)
-    answer = json.loads(run("one-shot", "--model", "opus", "--effort", "low", "--account", "work").stdout)
+    answer = json.loads(run("one-shot", "--model", "opus", "--effort", "low", "--account", "work", "--kind", "check").stdout)
     env = {k: v for k, v in (os.environ | answer["env"]).items() if v is not None} | {"MODEL_RUNS_LOG": str(host / "runs.jsonl")}
     ran = subprocess.run(answer["argv"], input="2 + 2?", env=env, cwd=host, capture_output=True, text=True)
     assert (answer["held"], ran.stdout, ran.stderr) == ("classifier", "2 + 2?\n", "")
     assert (host / "argv").read_text().splitlines() == [
         "-p", "--model", "opus", "--effort", "low", "--setting-sources", "user,project,local", "--permission-mode", "auto",
         "--verbose", "--output-format", "stream-json", str(host / ".claude-work")]
-    assert json.loads((host / "runs.jsonl").read_text())["site"] == "one-shot"
+    logged = json.loads((host / "runs.jsonl").read_text())
+    assert (logged["site"], logged["kind"], logged["because"]) == ("one-shot", "check", "first")
 
 
 def test_an_agy_one_shot_is_gated_or_on_an_isolated_host_or_refused(host: Path, run: Callable[..., subprocess.CompletedProcess]) -> None:
@@ -91,10 +95,10 @@ def test_an_agy_one_shot_is_gated_or_on_an_isolated_host_or_refused(host: Path, 
         assert "a gated one-shot takes" in run("one-shot", *gemini, *half).stderr
     gated = ("--writes", str(host), "--command", "git log *", "--command", "date")
     answer = json.loads(run("one-shot", *gemini, *gated).stdout)
-    assert (answer["held"], answer["argv"][1:]) == ("gate", ["run", "--site", "one-shot", *gemini, "--inherit", "nothing", *gated])
+    assert (answer["held"], answer["argv"][1:]) == ("gate", ["run", "--site", "one-shot", "--because", "first", *gemini, "--inherit", "nothing", *gated])
     (host / "HOST.md").write_text("---\nisolated: true\n---\n")
     answer = json.loads(run("one-shot", *gemini).stdout)
-    assert (answer["held"], answer["argv"][1:]) == ("isolated host", ["run", "--site", "one-shot", *gemini, "--inherit", "user", "--permissions", "skip"])
+    assert (answer["held"], answer["argv"][1:]) == ("isolated host", ["run", "--site", "one-shot", "--because", "first", *gemini, "--inherit", "user", "--permissions", "skip"])
 
 
 def test_an_account_the_base_harness_lacks_is_refused_by_name(host: Path, run: Callable[..., subprocess.CompletedProcess]) -> None:
@@ -110,3 +114,133 @@ def test_a_failure_is_said_on_stderr_and_answers_nothing(host: Path, run: Callab
     (host / "bin" / "claude").write_text("#!/bin/sh\necho 'not signed in' >&2; exit 3\n")
     failed = run("list", "--background")
     assert (failed.returncode, failed.stdout, failed.stderr) == (1, "", "claude agents --json failed: not signed in\n")
+
+
+def test_a_message_goes_to_the_session_named_and_the_answer_is_how_it_went(host: Path, run: Callable[..., subprocess.CompletedProcess], monkeypatch: pytest.MonkeyPatch) -> None:
+    given = []
+    monkeypatch.setattr(base_harness, "tell", lambda record, session, text, sender, wake: given.append((record, session.id, text, sender, wake)) or "board has it")
+    monkeypatch.delenv("TMUX_PANE", raising=False)
+    monkeypatch.setattr(base_harness, "session_id", lambda: "")
+    me = ("tell", "--pid", str(os.getpid()))
+    assert run(*me, "--wake", stdin="needs you\n").stdout == "board has it\n"
+    run(*me, "--sender", "board", stdin="merged")
+    assert given == [(None, "c-1", "needs you", str(Path.cwd()), True), (None, "c-1", "merged", "board", False)]
+    assert run(*me).stderr == "the message on stdin is empty\n"
+    assert run("tell", stdin="merged").stderr == "say which session, by --to or by --pid\n"
+    monkeypatch.setattr(base_harness, "tell", lambda *_: (_ for _ in ()).throw(base_harness.Unreachable("its pane is gone")))
+    assert run(*me, stdin="merged").stderr == "agents-46 cannot be messaged: its pane is gone\n"
+
+
+def test_a_line_for_each_session_says_where_it_is(host: Path, run: Callable[..., subprocess.CompletedProcess], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(base_harness, "own_tmux", lambda *_: subprocess.CompletedProcess((), 0, "%17 ledger:board\n", ""))
+    assert run("list", "--plain").stdout == "agents-46 · claude · idle · /srv/ledger · ledger:board\n"
+    starter, mine = (base_harness.DEFAULTS | {"id": code * 4, "code": code, "names": [name], "contexts": [{"id": context, "harness": "claude", "since": 1.0, "why": "new"}]}
+                     for code, name, context in (("k7m4", "hypervisor", "c-0"), ("wf99", "board", "c-1")))
+    for record in (starter, mine | {"started_by": starter["id"]}):
+        base_harness.save(record)
+    monkeypatch.setattr(base_harness, "own_tmux", lambda *_: subprocess.CompletedProcess((), 0, "", ""))
+    assert run("list", "--plain").stdout == "wf99 (board) · claude · idle · /srv/ledger · no tmux window · started by k7m4 (hypervisor)\n"
+
+
+class Windows:
+    """A tmux with the windows of one session, `ledger`."""
+
+    def __init__(self, *names: str) -> None:
+        self.names, self.opened = names, []
+
+    def __call__(self, command: str, *args: str) -> subprocess.CompletedProcess:
+        if command == "list-windows":
+            return subprocess.CompletedProcess(args, 0, "\n".join(self.names), "")
+        if command.startswith("new-"):
+            self.opened = [command, *args]
+        return subprocess.CompletedProcess(args, 0 if self.names or command != "has-session" else 1, "%9 4242\n", "")
+
+
+PLACE = start_session.Place("claude-opus-5-6", "low", "", "claude-opus-5-6 at low effort")
+
+
+def test_a_started_session_is_a_window_of_its_repo_that_runs_the_session_itself(host: Path) -> None:
+    worktree = host / "ledger-board"
+    (host / "ledger" / ".git").mkdir(parents=True)
+    worktree.mkdir()
+    (worktree / ".git").write_text(f"gitdir: {host}/ledger/.git/worktrees/ledger-board\n")
+    tmux = Windows("other")
+    [said, on, *_] = start_session.start("Board fix!", worktree, "--help", PLACE, "", tmux)
+    assert (said, on) == (f"Started ledger:Board-fix in {worktree}. Step in with: tmux switch-client -t %9", PLACE.says)
+    assert tmux.opened[:7] == ["new-window", "-d", "-t", "=ledger:", "-n", "Board-fix", "-c"]
+    assert tmux.opened[tmux.opened.index("env") :][-4:] == ["--effort", "low", "--", "--help"]
+    start_session.start("board", worktree, "fix it", PLACE, "", empty := Windows())
+    assert empty.opened[:4] == ["new-session", "-d", "-s", "ledger"]
+    start_session.start("board", host / "ledger", "fix it", PLACE, "", beside := Windows("other"))
+    assert beside.opened[:4] == ["new-window", "-d", "-t", "=ledger:"]
+
+
+@pytest.mark.parametrize(("name", "where", "why"), [
+    ("other", "ledger", "ledger:other exists already"), ("!", "ledger", "leaves no tmux name"),
+    ("board", "gone", "is no directory"), ("board", "a#b", "reads the # in it as a format")])
+def test_a_session_that_cannot_get_its_window_is_not_started(host: Path, name: str, where: str, why: str) -> None:
+    (host / "ledger").mkdir()
+    (host / "a#b").mkdir()
+    tmux = Windows("other")
+    with pytest.raises(start_session.NotStarted, match=why):
+        start_session.start(name, host / where, "fix it", PLACE, "", tmux)
+    assert tmux.opened == []
+
+
+def test_a_window_tmux_refuses_is_said_in_tmuxs_words(host: Path) -> None:
+    (host / "ledger").mkdir()
+
+    def refuses(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess(args, 1, "", "no space for new pane\n")
+    with pytest.raises(start_session.NotStarted, match="tmux: no space for new pane"):
+        start_session.start("board", host / "ledger", "fix it", PLACE, "", refuses)
+
+
+def test_a_variable_the_session_must_not_have_is_unset_in_its_window() -> None:
+    opening = base_harness.Opening(["claude", "fix it"], "classifier", {"CLAUDE_CONFIG_DIR": "/srv/work", "ANTHROPIC_API_KEY": None}, "")
+    assert start_session.command(opening) == ["env", "-u", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR=/srv/work", "claude", "fix it"]
+
+
+def pick(**given: object) -> dict:
+    return {"model": "claude-opus-5-6", "effort": "low", "why": "the default for code", "subscription": "claude/work", "account": "work", "held": "classifier",
+            "wait": None, "readings": {}} | given
+
+
+@pytest.fixture
+def in_vienna(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("TZ", "Europe/Vienna")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.usefixtures("in_vienna")
+def test_the_work_goes_where_pick_model_says_unless_that_is_nowhere_yet() -> None:
+    assert start_session.placed_by(pick(), "") == start_session.Place(
+        "claude-opus-5-6", "low", "work", "claude-opus-5-6 at low effort on claude/work, held by: classifier; the default for code.")
+    unread = start_session.placed_by(pick(readings={"claude/work": {"standing": "unread", "why": "no answer"}}), "high")
+    assert unread.effort == "high" and unread.says.endswith("What claude/work has left could not be read: no answer.")
+    with pytest.raises(start_session.NotStarted, match="claude/work full, and the work waits until Wed 30 Dec 18:00, in 2 h"):
+        start_session.placed_by(pick(wait={"until": "2026-12-30T17:00:00Z", "hours": 2}, readings={"claude/work": {"standing": "full"}}), "")
+    with pytest.raises(start_session.NotStarted, match="nothing started: no such model"):
+        start_session.placed_by(pick(model="", why="no such model"), "")
+
+
+def test_sessions_start_asks_pick_model_and_has_the_session_report_to_the_one_that_starts_it(
+        host: Path, run: Callable[..., subprocess.CompletedProcess], monkeypatch: pytest.MonkeyPatch) -> None:
+    asked, by = [], []
+    answers = [json.dumps(pick()), json.dumps(pick()), ""]
+    monkeypatch.setattr(start_session, "subprocess", SimpleNamespace(run=lambda argv, **_: asked.append(argv[1:]) or SimpleNamespace(stdout=answers.pop(0), stderr="no kind x\n")))
+    monkeypatch.setattr(start_session, "starts", lambda pid, me: by.append((pid, me)))
+    monkeypatch.setattr(start_session, "interactive", lambda _name, _where, prompt, *_: base_harness.Opening(["claude", prompt], "classifier", {}, ""))
+    monkeypatch.setattr(base_harness, "own_tmux", tmux := Windows("other"))
+    monkeypatch.setattr(sessions, "own_record", lambda: None)
+    begins = ("start", "--name", "board", "--dir", str(host), "--kind", "code")
+    assert run(*begins, "--account", "work", stdin="fix it").stdout.startswith("Started ")
+    assert (asked, tmux.opened[-1], by) == ([["code", "--runs=window", "--account=work", "--json"]], "fix it", [])
+    monkeypatch.setattr(sessions, "own_record", lambda: base_harness.DEFAULTS | {"id": "k7m4xyz", "code": "k7m4", "names": ["hypervisor"]})
+    run(*begins, stdin="fix it")
+    assert "`sessions tell --to k7m4`" in tmux.opened[-1] and by == [(4242, "k7m4xyz")]
+    assert run(*begins, stdin="fix it").stderr == "no kind x\n"
+    assert run(*begins).stderr == "the first message, on stdin, is empty\n"

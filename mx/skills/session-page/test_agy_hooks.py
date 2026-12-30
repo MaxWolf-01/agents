@@ -25,9 +25,9 @@ from session_checks import ACCOUNT_VARIABLE, logged
 
 SESSION = "a97e55e5-0000-4000-8000-000000000000"
 BEFORE = "bef0e000-0000-4000-8000-000000000000"
-RECORD = "---\ndate: {day}\n---\n\n# The second bank is in\n\n## Questions\n\n- [Q1] **Keep the old bank?** It holds last year's entries.\n  - (a) Keep it.\n  - (b) Drop it.\n\n## Details\n\nBoth banks load.\n"
+RECORD = "---\ndate: {day}\n---\n\n# The second bank is in\n\n## Questions\n\n- [Q1] **Keep the old bank?** It holds last year's entries.\n  - (a) Keep it. *my pick*\n  - (b) Drop it.\n  - Why: last year is still asked for.\n\n## Details\n\nBoth banks load.\n"
 
-NOTES = "- both banks load, checked once\n\n## Questions\n\n- [Q1] whether the old bank stays; it holds last year's entries\n  - Kind: design\n  - (a) keep it\n  - (b) drop it\n"
+NOTES = "- both banks load, checked once\n\n## Questions\n\n- [Q1] whether the old bank stays; it holds last year's entries\n  - Kind: design\n  - Matters: little, both load\n  - (a) keep it *my pick*\n  - (b) drop it\n  - Why: last year is still asked for\n"
 
 
 class Agy:
@@ -197,7 +197,7 @@ def test_a_design_question_gets_the_critics_round_before_its_record(agy: Agy, mo
     agy.prompted("load the second bank")
     agy.write(notes, NOTES)
     sites: list[str] = []
-    monkeypatch.setattr(critic, "tossed", lambda session, tag: True)
+    monkeypatch.setattr(critic, "tossed", lambda session, tag, where: critic.trial.Toss(True, {"critic": "with"}))
     monkeypatch.setattr(model_call, "answer", lambda system, prompt, *, site, **call: sites.append(site) or (
         "- Merge the banks." if site == "critic" else RECORD.partition("---\n\n")[2]))
     monkeypatch.setattr(sys, "argv", ["session-page", "narrate"])
@@ -270,7 +270,7 @@ def test_a_fresh_session_after_a_clear_is_handed_the_handoff_the_last_one_wrote(
     """agy starts a new conversation on /clear, in the same process, and says nothing of the old one's end."""
     handoff = agy.project / "agent" / "handoffs" / "2026-12-18-bank.md"
     handoff.parent.mkdir()
-    handoff.write_text(f"---\nsession: {SESSION}\npurpose: continuation\n---\n\nThe second bank is next.\n")
+    handoff.write_text(f"---\nsession: {SESSION}\n---\n\nThe second bank is next.\n")
     answers = []
     for mode, event, session in (("started", "SessionStart", SESSION), ("ended", "Stop", SESSION), ("started", "SessionStart", BEFORE)):
         monkeypatch.setattr(sys, "argv", ["checkpoint.py", mode, "4242"])
@@ -307,9 +307,10 @@ def test_a_page_whose_agy_transcript_is_gone_is_linked_to_and_left_as_it_was(
 
 
 def picked_up(agy: Agy, before: str, monkeypatch: pytest.MonkeyPatch) -> str:
-    """What a pickup says of its link, in `agy`'s session on a continuation `before` wrote."""
+    """What a pickup says of its link, in `agy`'s session on a handoff `before` wrote, and of the page before."""
     monkeypatch.chdir(agy.project)
-    return pickup.link(f"---\nsession: {before}\npurpose: continuation\n---\n\nGo on.\n")
+    said, page = pickup.link(f"---\nsession: {before}\n---\n\nGo on.\n")
+    return said + pickup.render(page)
 
 
 @pytest.mark.starts_process

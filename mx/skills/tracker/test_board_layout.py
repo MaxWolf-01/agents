@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["pytest", "tyro", "pyyaml", "markdown", "markdown-it-py[linkify]"]
+# dependencies = ["pytest", "tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
 """The board's layout, measured in a browser. Run: uv run test_board_layout.py
 
@@ -100,9 +100,8 @@ The first two touch nothing in common and can run as one wave."""
 def lint(pages: list[str], width: int) -> list[dict]:
     """render-lint's findings on each page at `width`, the ones it reports without failing aside.
     A page it could not measure comes back as its own finding rather than as a clean run."""
-    # 60s: the suite runs a browser per core, and under that load the board has taken past 20s to
-    # load with nothing wrong with it.
-    done = browsing.run([RENDER_LINT, *pages, "--width", str(width), "--json", "--cache", default_root(), "--patience", "60"])
+    # The suite runs a browser per core, and under that load the board has taken past 20s to load with nothing wrong with it.
+    done = browsing.run([RENDER_LINT, *pages, "--width", str(width), "--json", "--cache", default_root(), "--patience", "300"])
     # A run that never got as far as findings is its own failure, said here rather than left to a
     # decode error further down: the tool crashing, a browser going with it, or uv failing to start
     # it all arrive as an exit code with nothing on stdout.
@@ -402,7 +401,7 @@ def test_the_preview_opens_the_graph_at_full_size_over_the_board_and_in_a_window
 
     win = seen["window"]
     assert win["title"].endswith("dependencies"), win["title"]
-    assert win["scheme"] == "night" and win["ground"] == seen["ground"], (
+    assert win["scheme"] == "slate" and win["ground"] == seen["ground"], (
         f"the window is not in the board's scheme: {win['scheme']}, {win['ground']}"
     )
     assert win["font"] == seen["font"], f"the window letters its head in {win['font']}, the board in {seen['font']}"

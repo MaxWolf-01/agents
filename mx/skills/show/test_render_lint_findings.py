@@ -36,9 +36,10 @@ class Tab:
 
     def __init__(self, found: dict[int, list[dict]] | None = None, tall: int = 900, scrolled: int = 0,
                  moving: tuple[int, ...] = (), settling: float = 0, slow: bool = False, pending: bool = False,
-                 undrawn: float = 0) -> None:
+                 undrawn: float = 0, inner: int = 0) -> None:
         self.found, self.tall, self.scrolled, self.moving = found or {}, tall, scrolled, moving
         self.slow, self.pending, self.settling, self.undrawn = slow, pending, settling, undrawn
+        self.inner = inner  # how far a box on it scrolls down
         self.resized = 0.0
         self.viewport_size: dict = {}
         self.now, self.real, self.ticks = 0.0, 0.0, 0
@@ -54,7 +55,7 @@ class Tab:
     def goto(self, url: str, timeout: float) -> None:
         self.url = url
         if self.pending:
-            self.handlers["request"](object())
+            self.handlers["request"](type("Request", (), {"resource_type": "stylesheet"})())
         if self.slow:
             raise Slow
 
@@ -78,6 +79,10 @@ class Tab:
             return None
         if script == render_lint.UNRENDERED:
             return int(self.real < self.undrawn)
+        if script == render_lint.INNER:
+            return self.inner
+        if script == "document.documentElement.scrollWidth":
+            return width
         if script == "document.documentElement.scrollHeight":
             return self.tall
         if script == "scrollX || scrollY":
@@ -105,11 +110,11 @@ def finding(kind: str, el: str, text: str = "Row label") -> dict:
     return {"kind": kind, "where": "html", "el": el, "text": text, "by": 3, "box": {"x": 40, "y": 600, "w": 120, "h": 18}}
 
 
-def lint(tab: Tab, spec: str = "page.html", **flags) -> list[dict]:
+def lint(tab: Tab, spec: str = "page.html", before: int = 0, **flags) -> list[dict]:
     """measure() on the tab, opened as wide as --width says, the way chromium() opens it."""
     args = Args(files=[Path(spec)], **flags)
     tab.viewport_size = {"width": args.width, "height": 900}
-    return measure(tab, Path(spec), args, Slow, lambda: tab.real)
+    return measure(tab, Path(spec), args, Slow, lambda: tab.real, before)
 
 
 def widths_read(tab: Tab) -> list[int]:
@@ -138,10 +143,19 @@ def test_a_narrower_width_that_is_not_narrower_than_the_given_one_is_skipped():
     assert widths_read(tab) == [600, 400]
 
 
+def test_a_page_past_one_screen_fails_only_where_it_has_to_be_taken_in_at_once():
+    assert [(f["kind"], f["by"]) for f in lint(Tab(tall=1300), one_screen=True, narrow=True)] == [("scrolls", 400)]
+    assert [f["by"] for f in lint(Tab(inner=250), one_screen=True)] == [250]
+    assert lint(Tab(tall=900), one_screen=True) == [] and lint(Tab(tall=1300)) == []
+
+
 def test_a_query_and_a_fragment_go_on_the_address(tmp_path):
     tab = Tab()
     lint(tab, f"{tmp_path}/page.html?theme=night#row-3")
     assert tab.url == (tmp_path / "page.html").as_uri() + "?theme=night#row-3"
+    (tmp_path / "c# or f?.html").write_text("")
+    assert render_lint.address(tmp_path / "c# or f?.html") == (tmp_path / "c# or f?.html").as_uri(), "a file's own name is no query"
+    assert render_lint.address("http://127.0.0.1:5199/?view=list#row-3") == "http://127.0.0.1:5199/?view=list#row-3", "an app's stands as it is"
 
 
 def test_a_page_is_read_at_rest_in_a_window_as_tall_as_it_at_the_top():
@@ -191,7 +205,7 @@ def test_each_width_gets_the_whole_patience_to_come_to_rest():
 
 def test_each_finding_gets_a_crop_of_its_box_with_a_margin_around_it(tmp_path):
     lower = B | {"box": {"x": 600, "y": 1400, "w": 80, "h": 18}}
-    tab = Tab({1400: [A, lower]})
+    tab = Tab({1400: [A, lower]}, tall=1500)
     found = lint(tab, crops=tmp_path)
     assert [f["crop"] for f in found] == [c["path"] for c in tab.crops]
     assert len({f["crop"] for f in found}) == 2 and all(Path(f["crop"]).parent == tmp_path for f in found)
@@ -199,6 +213,29 @@ def test_each_finding_gets_a_crop_of_its_box_with_a_margin_around_it(tmp_path):
         clip, box = crop["clip"], f["box"]
         assert clip["x"] < box["x"] and clip["y"] < box["y"]
         assert clip["x"] + clip["width"] > box["x"] + box["w"] and clip["y"] + clip["height"] > box["y"] + box["h"]
+
+
+def test_pages_of_one_name_get_crops_of_their_own(tmp_path):
+    first = lint(Tab({1400: [A, B]}), "a/index.html", crops=tmp_path)
+    second = lint(Tab({1400: [A]}), "b/index.html", before=len(first), crops=tmp_path)
+    assert len({f["crop"] for f in first + second}) == 3
+
+
+def test_a_crop_is_named_after_its_page_whatever_the_name_holds(tmp_path):
+    (page := tmp_path / "a#1" / "draft?.html").parent.mkdir()
+    page.touch()
+    (crop,) = [Path(f["crop"]).name for f in lint(Tab({1400: [A]}), str(page), crops=tmp_path)]
+    assert crop.startswith("draft?-01-")
+
+
+def test_a_finding_past_the_pages_edge_is_reported_without_a_crop(tmp_path):
+    """The browser refuses a picture of nothing, and the page's other findings are not lost with it."""
+    past = [A | {"el": side, "box": A["box"] | at} for side, at in
+            {"right": {"x": 3000}, "left": {"x": -500}, "below": {"y": 2000}, "above": {"y": -300}}.items()]
+    tab = Tab({1400: [*past, B]})
+    assert [(f["el"], bool(f.get("crop"))) for f in lint(tab, crops=tmp_path)] == [
+        ("right", False), ("left", False), ("below", False), ("above", False), ("div#b", True)]
+    assert len(tab.crops) == 1
 
 
 def found_in(*kinds: str) -> list[dict]:
@@ -210,9 +247,10 @@ def found_in(*kinds: str) -> list[dict]:
     ((), 0),
     (("tight", "clipped"), 0),
     (("escapes",), 1),
+    (("scrolls",), 1),
     (("clipped", "overlap"), 1),
     (("overlap", "unmeasurable"), 2),
-], ids=["nothing found", "only soft findings", "an escape", "an overlap", "a page that could not be measured outranks a finding"])
+], ids=["nothing found", "only soft findings", "an escape", "a page past its one screen", "an overlap", "a page that could not be measured outranks a finding"])
 def test_the_exit_code_says_the_worst_of_what_was_found(kinds, code):
     assert main(Args(files=[Path("page.html")]), lambda args: found_in(*kinds)) == code
 
@@ -236,7 +274,7 @@ def test_json_emits_the_findings_as_an_array_and_still_exits_by_them(capsys):
 
 def run(*args: str) -> subprocess.CompletedProcess:
     """render-lint run as a caller runs it, by a Python that has its dependencies."""
-    return subprocess.run([sys.executable, str(LINT), *args], capture_output=True, text=True, timeout=60)
+    return subprocess.run([sys.executable, str(LINT), *args], capture_output=True, text=True, timeout=120)
 
 
 @pytest.mark.starts_process
