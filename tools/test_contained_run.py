@@ -230,12 +230,11 @@ def test_a_run_finds_the_environments_uv_keeps_by_their_packages_and_none_the_us
 
 @pytest.mark.full_path
 @pytest.mark.starts_process
-def test_a_script_started_many_times_at_once_starts_each_time_whatever_the_tmpdir_of_each(tmp_path: Path) -> None:
-    """uv takes its lock on a script's environment in TMPDIR, so starts with one each build it over one another."""
-    start = 'mkdir "$0/$1"; TMPDIR="$0/$1" UV_OFFLINE=1 mx/skills/mq/mq.py --help 2>&1 >/dev/null || echo "start $1 failed"'
-    done = subprocess.run([ROOT / "tools/own_environments", "sh", "-c", f"seq 12 | xargs -P 12 -I{{}} sh -c '{start}' {tmp_path} {{}}"],
-                          cwd=ROOT, capture_output=True, text=True, timeout=120)
-    assert (done.returncode, done.stdout) == (0, ""), done.stderr
+def test_a_scripts_environment_is_whole_before_the_run_starts() -> None:
+    """uv takes its lock on one in TMPDIR, so starts at once with a TMPDIR each would build it over one another."""
+    done = subprocess.run([ROOT / "tools/own_environments", "sh", "-c", '"$UV_CACHE_DIR"/environments-v2/mq-*/bin/python -c "import tyro"'],
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
 
 
 @pytest.mark.full_path

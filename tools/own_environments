@@ -35,7 +35,7 @@ find "$cache" -mindepth 1 -maxdepth 1 ! -name environments-v2 -exec ln -s -t "$o
 find "$cache/environments-v2" -mindepth 1 -maxdepth 1 ! -name '*-*' -exec ln -s -t "$own/environments-v2" {} +
 # A script whose environment uv cannot build here says why where it is started.
 root=$(cd "$(dirname "$0")/.." && pwd -P)
-git -C "$root" grep --untracked -lzE '^#!.*uv run.*--script' |
-    (cd "$root" && UV_CACHE_DIR=$own xargs -0 -r -P "$(nproc)" -I '{}' uv sync --quiet --offline --script '{}') {held}<&- 2>/dev/null
+git -C "$root" grep --untracked -lzE '^#!.*uv run.*--script' -- ':!:*.md' |
+    (cd "$root" && UV_CACHE_DIR=$own nice -n 10 xargs -0 -r -P "$(nproc)" -I '{}' uv sync --offline --script '{}') {held}<&- 2>/dev/null
 # Ended with this script, as an interrupted make ends it.
 UV_CACHE_DIR=$own setpriv --pdeathsig TERM "$@" {held}<&-

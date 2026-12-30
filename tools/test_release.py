@@ -67,10 +67,12 @@ def test_a_release_queued_behind_a_merge_lands_after_it_and_holds_the_version_an
 
 def until(run: subprocess.Popen, word: str) -> None:
     """Reads the run's stderr up to the first line holding the word; the run saying it is the event the test waits on."""
+    said = []
     for line in run.stderr:
         if word in line:
             return
-    raise AssertionError(f"the run ended without saying {word!r}")
+        said.append(line)
+    raise AssertionError(f"the run ended without saying {word!r}: {''.join(said)}")
 
 
 def git(repo: Path, *args: str) -> str:
