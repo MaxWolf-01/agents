@@ -368,16 +368,15 @@ def copy(step: str, *args: str) -> str:
 
 
 def ran(step: str, command: Sequence[str], check: bool = True, given: str = "", env: dict[str, str] | None = None, quiet: bool = False) -> str:
-    running = begun(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
-    try:
-        done = subprocess.CompletedProcess(command, 0, *running.communicate(given))
-        done.returncode = running.returncode
-    except BaseException:
-        running.kill()
-        running.communicate()
-        raise
-    finally:
-        STARTED.discard(running)
+    with begun(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env) as running:
+        try:
+            done = subprocess.CompletedProcess(command, 0, *running.communicate(given))
+            done.returncode = running.returncode
+        except BaseException:  # not read to the end, which what the command started may hold off
+            running.kill()
+            raise
+        finally:
+            STARTED.discard(running)
     if check and done.returncode:
         said = "; ".join(line for line in done.stderr.splitlines() if line.strip())  # so the log's last line holds the step and the reason
         sys.exit(f"could not {step}: {said or f'exited {done.returncode}'}")

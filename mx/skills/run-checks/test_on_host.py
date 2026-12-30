@@ -9,7 +9,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -116,7 +116,8 @@ def test_another_host_is_reached_over_ssh_and_this_one_without(monkeypatch: pyte
 
 
 def test_a_step_that_fails_ends_the_call_by_its_name_and_reason(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
-    done = Mock(returncode=1, stderr="one\n\ntwo\n")
+    done = MagicMock(returncode=1, stderr="one\n\ntwo\n")
+    done.__enter__.return_value = done
     done.communicate = lambda given: ("out", done.stderr)
     monkeypatch.setattr(on_host, "begun", lambda *_, **__: done)
     with pytest.raises(SystemExit, match="could not send it: one; two"):
@@ -262,7 +263,8 @@ def test_a_repo_has_a_dev_shell_where_the_commits_flake_names_one(monkeypatch: p
 
 
 def test_a_step_whose_caller_is_stopped_ends_its_command(monkeypatch: pytest.MonkeyPatch) -> None:
-    step = Mock(communicate=Mock(side_effect=[KeyboardInterrupt, ("", "")]))
+    step = MagicMock(communicate=Mock(side_effect=KeyboardInterrupt))
+    step.__enter__.return_value, step.__exit__.return_value = step, False
     monkeypatch.setattr(on_host, "begun", lambda *_, **__: step)
     with pytest.raises(KeyboardInterrupt):
         on_host.ran("send it", ["git"])

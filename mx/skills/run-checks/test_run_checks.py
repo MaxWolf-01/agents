@@ -106,7 +106,7 @@ def left_on(repo: Path, machine: str) -> list[str]:
 def test_a_command_runs_on_the_commit_there_and_its_status_output_and_files_are_here_afterwards(repo: Path) -> None:
     (repo / "kept.txt").write_text("not committed\n")
     done = run(repo, "--bring", "made", "--bring", "never", "sh", "-c",
-               'cat kept.txt; echo "$HOME"; as=written; echo "${as%ten}"; git status --porcelain; mkdir made; echo it > made/file; touch "$TMPDIR/left"; echo "$TMPDIR" > made/tmp; '
+               'cat kept.txt; echo "$HOME"; as=written; echo "${as%ten}"; git status --porcelain; mkdir made; echo it > made/file; mkdir "$TMPDIR/left"; touch "$TMPDIR/left/file"; chmod a-w "$TMPDIR/left"; echo "$TMPDIR" > made/tmp; '
                "exit 7")
     assert done.returncode == 7, done.stderr
     assert "committed\n" in done.stdout and "\nwrit\n" in done.stdout and "not committed" not in done.stdout and str(repo.parent / "machines/plain") in done.stdout
