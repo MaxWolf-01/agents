@@ -59,7 +59,7 @@ import sys
 import time
 import uuid
 from collections.abc import Iterator, Mapping, MutableMapping, Sequence
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn, Union
@@ -604,7 +604,7 @@ def in_scope(run: Heavy, caller: Path, command: Sequence[str]) -> list[str]:
 def started(entry: int, key: str, command: list[str]) -> int:  # pragma: no cover: runs the command; test_a_heavy_run_* hold it
     """The rest of a heavy run, in its scope: runs the command, measures it, and takes it off the list."""
     at = own_cgroup() if own_cgroup().name.startswith(UNIT) else None
-    mine = replace(entry_of(os.pread(entry, 65536, 0).decode()), scope=str(at or ""))
+    mine = replace(Heavy(**readable(os.pread(entry, 65536, 0))), scope=str(at or ""))
     with locked(fcntl.LOCK_EX):
         rewrite(entry, mine)
     os.set_inheritable(entry, False)
@@ -756,7 +756,7 @@ def listed(id: str) -> Path:
 
 
 def kept_mark(id: str) -> Path:
-    """Made when memory begins to be kept for the run. A file of its own, since a `room` of another version skips an entry with a field it does not know."""
+    """Made when memory begins to be kept for the run. A file of its own: a `room` of mx 1.6.0 or older leaves out an entry with a field it does not know."""
     return DIR / f"{getpass.getuser()}.{id}.kept"
 
 
@@ -792,20 +792,37 @@ def rewrite(entry: int, run: Heavy) -> None:
     os.ftruncate(entry, len(said))
 
 
-def entry_of(text: str) -> Heavy:
-    return Heavy(**json.loads(text))
+def entry_of(path: Path) -> Heavy:
+    """What can be read of an entry, which a `room` of another version may have written. What cannot counts as none. A run that does not
+    say whether it has started waits where it has no cgroup and still looks, and else is under way since its entry was last touched."""
+    known, touched = readable(path.read_bytes()), path.stat().st_mtime
+    waits = not known.get("scope") and time.time() - touched < 2 * LOOK
+    unread = {"id": path.stem.rpartition(".")[2], "label": "a run", "project": "a project it does not name", "of": None,
+              "needs": 0, "limit": 0, "processes": 0, "asked": touched, "started": None if waits else touched}
+    return Heavy(**unread | known | {"user": path.owner()})
+
+
+def readable(entry: bytes) -> dict:
+    """The fields of an entry that this `room` knows and that hold the kind of value it expects."""
+    try:
+        said = json.loads(entry)
+    except ValueError:
+        return {}
+    # JSON has one kind of number.
+    return {one.name: said[one.name] for one in fields(Heavy) if isinstance(said, dict) and one.name in said
+            and (isinstance(said[one.name], one.type) or isinstance(said[one.name], int) and isinstance(0.0, one.type))}
 
 
 def entries() -> Iterator[Heavy]:
     """Every run on the list whose process lives, and still looks where it waits; an entry of this user's that none holds goes."""
     for path in DIR.glob("*.run"):
-        with contextlib.suppress(OSError, ValueError, TypeError), path.open() as file:
+        with contextlib.suppress(OSError), path.open() as file:
             try:
                 fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:
-                run = entry_of(file.read())
+                run = entry_of(path)
                 if run.started or time.time() - os.fstat(file.fileno()).st_mtime < GONE:
-                    yield replace(run, user=path.owner(), holds=holds(Path(run.scope)) if run.scope else 0)
+                    yield replace(run, holds=holds(Path(run.scope)) if run.scope else 0)
             else:
                 path.unlink()
                 path.with_suffix(".kept").unlink(missing_ok=True)
