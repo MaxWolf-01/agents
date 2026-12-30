@@ -952,6 +952,9 @@
     .q-stop:disabled { cursor: default; } .q-stop:disabled > * { opacity: 0.45; }
     .q-acts .q-when { width: auto; padding: 4px 8px; font: 12px/1.5 var(--font-mono); }
     .q-gone { display: flex; justify-content: space-between; gap: 1em; align-items: center; color: var(--muted); font-size: 13.5px; }
+    .q-gone + .q-gone:has(.q-why) { margin-top: 10px; }
+    .q-gone a { color: var(--body); text-decoration: none; } .q-gone a:hover { color: var(--accent); text-decoration: underline; }
+    .q-gone .q-why { display: block; margin: 0; color: var(--muted); font-size: inherit; }
 
     /* the next view: a few cards, the one in hand open */
     .qv[data-view="next"], .qc[data-view="next"] .qc-body { max-width: 46em; }
@@ -1399,12 +1402,14 @@ function merged(own, others) {
   const queue = Object.fromEntries(every.flatMap(([host, index]) => Object.entries(index.queue ?? {}).map(([id, m]) => [`${host}\u0000${id}`, m])));
   const life = { items: every.flatMap(([host, index]) => (index.life?.items ?? []).map((l) => ({ ...l, host }))),
     failed: every.flatMap(([, index]) => index.life?.failed ?? []) };
+  const tracked = { items: every.flatMap(([host, index]) => (index.tracked?.items ?? []).map((t) => ({ ...t, host }))),
+    failed: every.flatMap(([, index]) => index.tracked?.failed ?? []) };
   // a judgment is by the item's id alone: one host's file judges the items of every host
   const judged = Object.assign({}, ...every.map(([, index]) => index.judged?.items));
   // what ranks it runs on one host too, which is asked only while it answers
   const ranking = every.flatMap(([host, index]) => (index.ranking && !index.unreachable ? [{ ...index.ranking, host }] : []))[0] ?? null;
   const judgedFailed = every.map(([, index]) => index.judged?.failed).filter(Boolean);
-  return { ...own, units, usage, spender, agent_hours, accounts, queue, life, judged, judgedFailed, ranking,
+  return { ...own, units, usage, spender, agent_hours, accounts, queue, life, tracked, judged, judgedFailed, ranking,
     hosts: [{ host: home, unreachable: null }, ...others.map(([host, index]) => ({ host, unreachable: index.unreachable ?? null }))] };
 }
 
@@ -3530,8 +3535,8 @@ function reportRow(h, r) {
     h("span", { className: "q when" }, ...when("changed ", r.changed), " · ", ...when("looked ", r.looked)), seen);
 }
 
-// ---- what waits on you: one item per question or to-do of every host's sessions, and per life item lifelog lists, in
-// the home under its first entry and over any view (ctrl+alt+space). A judgment, which the hub reads, grades each
+// ---- what waits on you: one item per question or to-do of every host's sessions, per life item lifelog lists, and per
+// ticket and retro finding the hubs' trackers hold that waits on you, in the home under its first entry and over any view (ctrl+alt+space). A judgment, which the hub reads, grades each
 // item; what the acts left of an item (skipped, put off, done, let go, placed by hand) its host keeps, whose
 // POST /api/queue says what each does and how long it holds.
 
@@ -3546,10 +3551,10 @@ const Q = {
   fields: new Map(), // item id → its field, drawn again as the same element, since a file being saved goes into it
   asked: null, // {at, last}: when you asked for a ranking, and the last one's start then, until the next begins
   marking: new Map(), // item id → the mark sent and not yet answered, laid over the hub's
-  unfolded: false, // whether what is off the list is unfolded
+  unfolded: new Set(), // which folds at the foot are open: "away", what is off the list, and "left", what it leaves out
   later: null, // the item being put off: {id, times: what /api/later answers, input: its field for any other time, other: whether that is out, late: the time past its deadline said and not yet confirmed}
 };
-const KINDS = { question: "question", todo: "to do", life: "" };
+const KINDS = { question: "question", todo: "to do", life: "", ticket: "ticket", finding: "" };
 const LIFE_NAMES = { followup: "Jarvis", moodle: "Moodle", kusss: "KUSSS", primary: "calendar" };
 const lifeName = (source) => LIFE_NAMES[source] ?? source;
 
@@ -3562,7 +3567,7 @@ const NEXT_FEW = 3;
 const graded = (j) => (j ? [+(j.urgent >= 2), +(j.important >= 2)] : null);
 const quadrantOf = (place) => (place ? QUADRANTS.findIndex(([u, im]) => u === place[0] && im === place[1]) : QUADRANTS.length);
 // A skipped item is at the foot of its quadrant, and of the next view's few, the one skipped first before the others.
-const byPlace = (a, b) => quadrantOf(a.place) - quadrantOf(b.place) || a.skipped - b.skipped || b.score - a.score || a.since - b.since;
+const byPlace = (a, b) => quadrantOf(a.place) - quadrantOf(b.place) || a.skipped - b.skipped || b.score - a.score || a.tracked - b.tracked || a.since - b.since;
 const AWAY = { later: "put off", done: "done", "let-go": "let go" }; // the acts that take an item off the list, and how the list counts them
 
 // Every item, each with its host, its id there (which its mark and its judgment are kept by), and its sig: the item as
@@ -3576,7 +3581,8 @@ function queueItems() {
     const kept = Q.marking.has(id) ? Q.marking.get(id) : read.queue?.[id];
     const mark = kept && kept.sig === sig ? kept : {};
     const judgment = read.judged?.[local] ?? null, act = mark.until <= now() ? undefined : mark.act;
-    out.push({ ...item, host, local, id, sig, judgment, act, until: mark.until, word: mark.word, actedAt: mark.at ?? now(),
+    out.push({ tracked: false, ...item, host, local, id, sig, judgment, act, until: mark.until, word: mark.word, actedAt: mark.at ?? now(),
+      left: !mark.place && (judgment ? judgment.left : !!item.tracked),
       away: act in AWAY, skipped: act === "skip" ? mark.until : 0, placed: !!mark.place,
       place: mark.place ?? graded(judgment), score: judgment ? judgment.urgent + judgment.important : 0 });
   };
@@ -3591,6 +3597,14 @@ function queueItems() {
     add(l.host, `life/${l.id}`, l.sig, { kind: "life", source: l.source, project: lifeName(l.source), context: lifeName(l.source),
       title: escQ(l.title), detail: escQ(l.detail ?? ""), due: l.due ?? null, since: l.due ?? now() });
   }
+  // Two hosts may hold one tracker: the one that keeps your mark shows the thing. A ticket whose every question a session asks you answer there.
+  const asked = new Set(out.map((i) => i.handle)), marked = (t) => !!read.queue?.[`${t.host}\u0000${t.id}`], once = new Map();
+  for (const t of read.tracked?.items ?? []) if (!once.has(t.id) || (marked(t) && !marked(once.get(t.id)))) once.set(t.id, t);
+  for (const t of once.values()) {
+    if (t.asks.length && t.asks.every((handle) => asked.has(handle))) continue;
+    add(t.host, t.id, t.sig, { tracked: true, kind: t.kind, project: t.of, says: t.says, title: escQ(t.title), detail: escQ(t.detail),
+      recap: t.options.map((o) => `<p>${escQ(o)}</p>`).join(""), links: t.links, since: 0 });
+  }
   return out;
 }
 const escQ = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -3600,8 +3614,8 @@ const textOf = (markup) => Object.assign(document.createElement("div"), { innerH
 const appointments = () => (read.life?.items ?? []).filter((l) => l.at && l.at > now() - 15 * MIN).sort((a, b) => a.at - b.at);
 
 // The project the list is held to, while anything of it waits.
-const heldTo = (all) => (all.some((i) => !i.away && i.project === Q.project) ? Q.project : "");
-const queueShown = (all) => { const p = heldTo(all); return all.filter((i) => !i.away && (!p || i.project === p)).sort(byPlace); };
+const heldTo = (all) => (all.some((i) => !i.away && !i.left && i.project === Q.project) ? Q.project : "");
+const queueShown = (all) => { const p = heldTo(all); return all.filter((i) => !i.away && !i.left && (!p || i.project === p)).sort(byPlace); };
 const unrankedIn = (list) => list.filter((i) => !i.judgment).length;
 const nextOf = (list) => list.filter((i) => quadrantOf(i.place) < 3).sort((a, b) => a.skipped - b.skipped).slice(0, NEXT_FEW);
 
@@ -3609,7 +3623,7 @@ const nextOf = (list) => list.filter((i) => quadrantOf(i.place) < 3).sort((a, b)
 
 const agoQ = (t) => { const s = now() - t; return s < HOUR ? `${Math.max(1, Math.round(s / MIN))} min` : s < 48 * HOUR ? `${Math.round(s / HOUR)} h` : `${Math.round(s / 86400)} d`; };
 const untilQ = (t) => { const s = t - now(); return s < 0 ? `${agoQ(t)} ago` : s < HOUR ? `in ${Math.max(1, Math.round(s / MIN))} min` : s < 48 * HOUR ? `in ${Math.round(s / HOUR)} h` : `in ${Math.round(s / 86400)} d`; };
-const whenQ = (i) => (i.kind === "life" ? (!i.due ? "" : i.due < now() ? `overdue ${agoQ(i.due)}` : `due ${untilQ(i.due)}`) : `waiting ${agoQ(i.since)}`);
+const whenQ = (i) => (i.tracked ? i.says : i.kind === "life" ? (!i.due ? "" : i.due < now() ? `overdue ${agoQ(i.due)}` : `due ${untilQ(i.due)}`) : `waiting ${agoQ(i.since)}`);
 const metaQ = (i) => [i.kind === "life" ? i.context : i.project, KINDS[i.kind], whenQ(i)].filter(Boolean).join(" · ");
 const dayTime = (t) => { const d = new Date(t * 1000); return `${d.toDateString() === new Date().toDateString() ? "today" : d.toLocaleDateString([], { weekday: "short" })} ${clock(d)}`; };
 // A time an item is put off to: its day only where that is another, its date from a week on.
@@ -3770,7 +3784,7 @@ function laterKey(e, i, after) {
 }
 
 function switchIn(i) {
-  if (i.kind === "life") return note(`${textOf(i.title)}: a life item has no session`);
+  if (!i.unit) return note(`${textOf(i.title)}: no session asks it`);
   closeQueue({ stepped: true }); // so a phone's back gesture comes back to the list
   frameUnit(i.unit);
 }
@@ -3799,7 +3813,7 @@ async function sendTo(i, text) {
 }
 // The line the session page's own batch sends for an answer: the handle, then the letter or the words.
 const answerOf = (i, letter) => `${i.handle}: ${letter}`;
-const typeable = (i) => i.kind !== "life" && i.u?.state === "idle";
+const typeable = (i) => i.u?.state === "idle";
 function queueView(view) {
   Q.view = view;
   localStorage.setItem("hub:queue:view", view);
@@ -3822,7 +3836,7 @@ function judgedLines(i) {
 function fieldOf(i) {
   if (Q.fields.has(i.id)) return Q.fields.get(i.id);
   const field = qel("textarea", { className: "q-field", rows: 2, spellcheck: "true",
-    placeholder: i.kind === "question" ? (i.options?.length ? "a letter picks an option, or your own words" : "your answer") : "how it went" });
+    placeholder: i.kind === "question" ? (i.options?.length ? "a letter picks an option, or your own words" : "your answer") : i.tracked ? "your word on it" : "how it went" });
   field.addEventListener("input", () => Q.drafts.set(i.id, field.value));
   const said = qel("p", { className: "q-said", role: "status", hidden: true });
   const attach = (files) => saveInto(field, i.host, keyOf(i.unit), files, (text, refused = false) => {
@@ -3830,7 +3844,7 @@ function fieldOf(i) {
     said.hidden = false;
     said.classList.toggle("bad", refused);
   });
-  if (i.kind !== "life") takesFiles(field, attach);
+  if (i.unit) takesFiles(field, attach);
   const picker = qel("input", { type: "file", multiple: true, hidden: true, onchange: () => {
     if (picker.files.length) attach([...picker.files]);
     picker.value = ""; // the same file picked again is a change too
@@ -3844,7 +3858,7 @@ function answerer(i, { after = () => {} } = {}) {
   const { field, picker, said } = fieldOf(i), draft = Q.drafts.get(i.id) ?? "";
   if (field.value !== draft) field.value = draft;
   const done = () => { after(i); finish(i); };
-  const go = i.kind === "life" ? done : async () => { if (can && await sendTo(i, field.value)) { said.hidden = true; after(i); } };
+  const go = !i.unit ? done : async () => { if (can && await sendTo(i, field.value)) { said.hidden = true; after(i); } };
   field.onkeydown = (e) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) go(); }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); field.closest("[data-keys]")?.focus(); }
@@ -3859,19 +3873,19 @@ function answerer(i, { after = () => {} } = {}) {
       title: `puts "${answerOf(i, o.letter)}" in the field, for your words after it; ctrl+enter sends it` , onclick: () => pick(o) },
       qel("b", {}, o.letter), qel("span", { html: o.text })))) : null,
     field, can && [picker, said],
-    !can && i.kind !== "life" && qel("p", { className: "q-said" }, "The session is at work: it takes an answer once its turn ends."),
+    !can && i.unit && qel("p", { className: "q-said" }, "The session is at work: it takes an answer once its turn ends."),
     sent && qel("p", { className: "q-said" }, `sent ${now() - sent.at < MIN ? "just now" : `${agoQ(sent.at)} ago`}: ${sent.text}`),
     failed && qel("p", { className: "q-said bad" }, failed),
     Q.later?.id === i.id ? laterRow(i, after) : qel("div", { className: "q-acts" },
       can && qbutton("send", "send", "types what the field holds into the session's pane, and presses Enter", go, { cls: "solid", key: "ctrl+enter" }),
       can && qbutton("attach", "upload", "a file from this device, which goes into the field as the path the hub saved it under", () => picker.click()),
       qbutton("done", "done", i.kind === "life" ? "off the list, what the field holds kept as a word on it; lifelog keeps it as pending"
-        : `tells the session: types "${i.handle}: done" and what the field holds after it`, done, { key: "o" }),
+        : i.tracked ? "off the list; what the field holds is your word on it, which the hypervisor carries out at its next ranking" : `tells the session: types "${i.handle}: done" and what the field holds after it`, done, { key: "o" }),
       qbutton("skip", "skip", "to the foot of the list, for this sitting", () => { after(i); skip(i); }, { key: "s" }),
       qbutton("later", "later", "off the list until a time you pick, or until it changes", () => openLater(i), { key: "l" }),
-      i.kind !== "life" && qbutton("enter", "switch in", "into the session: its page, and its box to type in", () => switchIn(i), { key: "enter" }),
-      i.kind !== "life" && qbutton("pane", "pane", "moves your terminal to the session's tmux pane", () => toPane(i), { cls: "ghost", key: "g" }),
-      qbutton("x", "let go", `off the list until it changes${i.kind === "life" ? "" : "; the session is not told"}`, () => { after(i); letGo(i); }, { cls: "ghost", key: "x" })));
+      i.unit && qbutton("enter", "switch in", "into the session: its page, and its box to type in", () => switchIn(i), { key: "enter" }),
+      i.unit && qbutton("pane", "pane", "moves your terminal to the session's tmux pane", () => toPane(i), { cls: "ghost", key: "g" }),
+      qbutton("x", "let go", `off the list until it changes${i.unit ? "; the session is not told" : ""}`, () => { after(i); letGo(i); }, { cls: "ghost", key: "x" })));
 }
 
 // The keys of a list: j k move, Enter switches in, a letter picks an option, r goes to the field, o is done with what the
@@ -3888,7 +3902,7 @@ function listKeys(e, list, { field, after = () => {} } = {}) {
   const act = {
     j: () => move(1), ArrowDown: () => move(1), k: () => move(-1), ArrowUp: () => move(-1),
     Enter: () => i && switchIn(i),
-    g: () => i && i.kind !== "life" && toPane(i),
+    g: () => i?.unit && toPane(i),
     v: () => i && openLink(i),
     x: () => { if (!i) return; after(i); letGo(i); },
     s: () => { if (!i) return; after(i); skip(i); },
@@ -3976,7 +3990,7 @@ function overList(all, title, says, swap) {
     qel("div", { className: "q-does" }, rankButton(), whereFilter(all), swap));
 }
 function whereFilter(all) {
-  const live = all.filter((i) => !i.away), held = heldTo(all), projects = [...new Set(live.map((i) => i.project))].sort();
+  const live = all.filter((i) => !i.away && !i.left), held = heldTo(all), projects = [...new Set(live.map((i) => i.project))].sort();
   if (projects.length < 2) return null;
   const pill = (on, label, title, set, count) => qel("button", { className: `q-pill${on ? " on" : ""}`, title, onclick: () => { set(); drawQueue(true); } },
     label, qel("span", { className: "n" }, ` ${count}`));
@@ -3985,21 +3999,32 @@ function whereFilter(all) {
 }
 
 const awayWords = (i) => (i.act === "later" ? `until ${atQ(i.until)}`
-  : `${AWAY[i.act]}${i.word ? `, ${i.word}` : ""}${i.act === "done" && i.kind === "life" ? "; still pending in lifelog" : ""}`);
+  : `${AWAY[i.act]}${i.word ? `, ${i.word}` : ""}${i.act === "done" && i.kind === "life" ? "; still pending in lifelog" : i.tracked && i.word ? "; the next ranking carries it out" : ""}`);
+const foldQ = (name, says, title, rows) => qel("details", { className: "q-away", open: Q.unfolded.has(name), ontoggle: (e) => Q.unfolded[e.target.open ? "add" : "delete"](name) },
+  qel("summary", { className: "q", title }, says), rows);
 function awayLine(all) {
   const away = all.filter((i) => i.away).sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || b.actedAt - a.actedAt);
   if (!away.length) return null;
   const counts = Object.entries(AWAY).map(([act, words]) => [away.filter((i) => i.act === act).length, words]);
-  return qel("details", { className: "q-away", open: Q.unfolded, ontoggle: (e) => { Q.unfolded = e.target.open; } },
-    qel("summary", { className: "q", title: "off the list: each comes back at its time, or once it changes" }, counts.filter(([n]) => n).map(([n, words]) => `${n} ${words}`).join(", ")),
+  return foldQ("away", counts.filter(([n]) => n).map(([n, words]) => `${n} ${words}`).join(", "), "off the list: each comes back at its time, or once it changes",
     away.map((i) => qel("div", { className: "q-gone" }, qel("span", {}, qel("span", { html: i.title }), qel("span", { className: "q" }, ` ${awayWords(i)}`)),
       qbutton("undo", "take back", "on the list again; a session told it is done is told it is not", () => takeBack(i), { cls: "ghost" }))));
 }
+// What the list leaves out, the highest first, each with why; what nothing judged yet is counted alone, since nothing orders it.
+function leftLine(all) {
+  const left = all.filter((i) => i.left && !i.away), judged = left.filter((i) => i.judgment).sort(byPlace), unjudged = left.length - judged.length;
+  if (!left.length) return null;
+  return foldQ("left", [judged.length && `${judged.length} left out`, unjudged && `${unjudged} more not ranked yet`].filter(Boolean).join(", "),
+    "worth less of your time than what the list holds, by the last ranking", judged.map((i) => qel("div", { className: "q-gone", dataset: { id: i.id } },
+      qel("span", { title: gradeTip(i) }, qel("a", { href: i.links?.[0] && tabUrl(i.links[0].href, i.host), target: "_blank", rel: "noopener", html: i.title }),
+        qel("span", { className: "q" }, ` ${metaQ(i)}`), i.judgment.why && qel("span", { className: "q-why" }, i.judgment.why)))));
+}
 
 function failedLines() {
-  const failed = read.life?.failed ?? [], judging = read.judgedFailed ?? [];
+  const failed = read.life?.failed ?? [], trackers = read.tracked?.failed ?? [], judging = read.judgedFailed ?? [];
   return [failed.length ? qel("p", { className: "q-said bad", title: failed.map((f) => `${f.source}: ${f.why}`).join("\n") },
     `lifelog listed nothing from ${failed.map((f) => lifeName(f.source)).join(", ")}`) : null,
+  trackers.length ? qel("p", { className: "q-said bad", title: trackers.map((f) => f.why).join("\n") }, `not read: ${trackers.map((f) => f.source).join(", ")}`) : null,
   judging.length ? qel("p", { className: "q-said bad", title: judging.join("\n") }, "some judgments could not be read") : null];
 }
 
@@ -4012,6 +4037,7 @@ function appointmentStrip() {
 function markOf(i) {
   const m = qel("span", { className: "mark q-mark" });
   if (i.kind === "life") m.dataset.life = i.source;
+  else if (i.tracked) m.dataset.life = i.kind;
   else drawMark(m, i.u);
   return m;
 }
@@ -4065,7 +4091,7 @@ function nextView(all, focusRoot, { after } = {}) {
   appointmentStrip(), ...failedLines(),
   next.length ? qel("div", { className: "q-cards" }, next.map(card))
     : qel("p", { className: "q-empty" }, list.length ? "Nothing ranked is worth starting now. The plan holds the rest: place an item there to bring it here." : "Nothing waits on you."),
-  awayLine(all)];
+  leftLine(all), awayLine(all)];
 }
 
 // The plan: every item on the matrix, the unjudged apart, the item in hand beside them.
@@ -4102,7 +4128,7 @@ function planView(all, focusRoot, { after } = {}) {
         qel("h3", { className: "q", title: "what came since the last ranking: 1 to 4 places the highlighted one" }, qel("span", { className: "qd-name" }, "not ranked yet"),
           qel("span", { className: "qd-sum" }, String(unplaced.length))), unplaced.map(row)) : null),
     qel("div", { className: "q-hand" }, i ? [itemHead(i, "h3"), answerer(i, { after })] : qel("p", { className: "q-empty" }, list.length ? "" : "Nothing waits on you."),
-      awayLine(all)))];
+      leftLine(all), awayLine(all)))];
 }
 
 function drawQueueView(root, all, focusRoot, how = {}) {
@@ -4175,7 +4201,7 @@ function drawQueue(force = false) {
   if (!force && focus?.matches?.("textarea, .q-when") && (overlay.contains(focus) || queueRoot.contains(focus))) return;
   const all = force ? (queued = queueItems()) : queued, atHomeQueue = atHome() && homeProject === QUEUE && queueRoot.isConnected;
   const sig = JSON.stringify([all.map((i) => [i.id, i.sig, i.act, i.until, i.word, i.place, i.judgment, i.u?.state]), appointments().map((a) => a.id),
-    read.life?.failed, read.judgedFailed, read.ranking, Q.asked, Q.sel, Q.view, Q.project, Q.open, [...Q.sent.keys()], [...Q.failed], Q.later?.id, atHomeQueue, Math.floor(now() / MIN)]);
+    read.life?.failed, read.tracked?.failed, read.judgedFailed, read.ranking, Q.asked, Q.sel, Q.view, Q.project, Q.open, [...Q.sent.keys()], [...Q.failed], Q.later?.id, atHomeQueue, Math.floor(now() / MIN)]);
   if (!force && sig === queueDrawn) return;
   queueDrawn = sig;
   // the keyboard stays with the list it was in, whatever of it was redrawn

@@ -207,8 +207,8 @@ export const SITTING = 12;
 /** Whether nobody but the tracker brings it up: such a thing stands in the queue only once it is judged worth it. */
 const tracked = ({ kind }: Item) => kind === "ticket" || kind === "finding";
 
-/** Whether `item` is in his queue: what is judged and not left out, and what a session or his life brings from the start. */
-export const stands = (item: Item) => (item.judged ? !item.judged.left : !tracked(item));
+/** Whether `item` is in his queue: what he placed himself, what is judged and not left out, and what a session or his life brings from the start. */
+export const stands = (item: Item) => item.placed !== undefined || (item.judged ? !item.judged.left : !tracked(item));
 
 /** The hub's quadrants in its reading order, by his own placing before the judgment; what nothing placed comes last. */
 export function quadrant(item: Item): number {

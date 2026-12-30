@@ -407,8 +407,10 @@ test("a ticket stands in the queue once it is judged worth more than the middle 
 	assert.match(listing, /leaves out 1; hv waiting --left-out/);
 	assert.match(await hub.waiting({ id: "--left-out" }), new RegExp(`^${FINDING}, urgent 0, important 1: .*Nothing waits on it\\.$`));
 
-	const unlisted = toTell(await waiting(hub.config, hub.store), (href) => href, NOW).map(({ id }) => id);
-	assert.deepEqual(unlisted, [NOTICE, TICKET, KEY], "a talk takes the queue as it stands");
+	const told = async () => toTell(await waiting(hub.config, hub.store), (href) => href, NOW).map(({ id }) => id);
+	assert.deepEqual(await told(), [NOTICE, TICKET, KEY], "a talk takes the queue as it stands");
+	hub.answers["/api/hub"] = withTracked([tracked(TICKET), tracked(FINDING)], { queue: { [FINDING]: { place: [1, 1] } } });
+	assert.deepEqual((await told())[1], FINDING, "what he placed himself stands where he placed it");
 });
 
 test("the queue's middle moves with what waits, without a judgment", async (t) => {

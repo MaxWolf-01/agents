@@ -6447,6 +6447,35 @@ def in_hand(w: World):
 
 
 @scenario
+def a_ticket_worth_his_time_stands_in_the_queue(w: World) -> None:
+    """what-matters-reaches-max-by-itself: a proposed ticket is on the list once a judgment has it there, and is answered with
+    a word; one left out is in the fold at the foot, with why, and one nothing judged is counted there."""
+    v = w.view
+    w.page("board.html", "<h1>board</h1>")
+    for slug, brief in (("retry-uploads", "A <failed> upload is lost."), ("grey-buttons", "The buttons are blue."), ("new-idea", "An idea.")):
+        (w.agent / "tickets" / f"{slug}.md").write_text(f"---\nstatus: proposed\npriority: 2\nsize: S\n---\n\n# {slug.replace('-', ' ').capitalize()}\n\n## Brief\n\n{brief}\n")
+    (w.scratch / "judgments.json").write_text(json.dumps({
+        "ticket/alpha:retry-uploads": {"urgent": 2, "important": 3, "why": "You said on 23 Dec: 'no upload is lost'.", "step": "Read its brief."},
+        "ticket/alpha:grey-buttons": {"urgent": 0, "important": 1, "why": "Nothing waits on it.", "step": "Say no.", "left": True}}))
+    v.wait_for_function("wc.state.tracked?.items.length >= 3 && Object.keys(wc.state.judged ?? {}).length === 2", timeout=10000)
+    v.keyboard.press("Control+Alt+Space")
+    settles("the ticket judged worth it is on the list, with where it is from and why", ["Retry uploads", "alpha · ticket · proposed, priority 2, size S", "You said on 23 Dec: 'no upload is lost'."],
+            lambda: v.evaluate("['h3', '.q', '.q-why'].map((what) => document.querySelector('#queue-overlay .q-card.current')?.querySelector(what)?.textContent)"))
+    check("its brief is text, and no act there needs a session", ("A <failed> upload is lost.", ["done", "skip", "later", "let go"]),
+          (v.locator("#queue-overlay .q-detail").text_content(), v.evaluate("[...document.querySelectorAll('#queue-overlay .q-acts .q-btn > span')].map((b) => b.textContent)")))
+    fold = v.locator("#queue-overlay .q-away summary")
+    settles("what is left out is counted at the foot", ["1 left out, 1 more not ranked yet"], lambda: fold.all_text_contents())
+    fold.click()
+    settles("...and opens to each with why, linked to its file", ["Grey buttons", True, "Nothing waits on it."],
+            lambda: v.evaluate("((g) => [g.querySelector('a').textContent, g.querySelector('a').href.endsWith('/tickets/grey-buttons.md'), g.querySelector('.q-why').textContent])(document.querySelector('#queue-overlay .q-gone'))"))
+    v.locator("#queue-overlay .q-field").fill("yes, build it")
+    v.keyboard.press("Control+Enter")
+    settles("ctrl+enter leaves his word on it, for the ranking to carry out", {"act": "done", "word": "yes, build it"},
+            lambda: {k: m.get(k) for m in [w.api("/api/hub")["queue"].get("ticket/alpha:retry-uploads", {})] for k in ("act", "word")})
+    settles("...and says so where it went", True, lambda: "done, yes, build it; the next ranking carries it out" in " ".join(v.evaluate(OFF_LIST)))
+
+
+@scenario
 def letting_go_moves_on_by_one(w: World) -> None:
     """x lets the item in hand go, and the one right after it is in hand next, whether by its key or its button."""
     three_waiting(w)
