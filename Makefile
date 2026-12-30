@@ -111,10 +111,11 @@ FILE_LIMIT ?= 2147483648
 LIMITED = env --default-signal=INT,QUIT prlimit --fsize=$(FILE_LIMIT)
 RUNTIME_DIR := $(wildcard /run/user/$(shell id -u))
 NO_USER_BUS = $(if $(RUNTIME_DIR),--perms 0700 --tmpfs $(RUNTIME_DIR)) --setenv DBUS_SESSION_BUS_ADDRESS unix:path=/dev/null
-# A contained run is handed no variable naming a path in RUNTIME_DIR, empty there, nor one pointing at the caller's tmux server.
+# A contained run is handed no variable naming a path in RUNTIME_DIR, empty there, nor one pointing at the caller's tmux server,
+# nor the slice the caller's jobs run in: with no user bus every `job` under one fails.
 # PATH stays whatever it names: a run without it finds no command.
 IN_RUNTIME_DIR := $(if $(RUNTIME_DIR),$(foreach v,$(filter-out PATH,$(.VARIABLES)),$(if $(findstring environment,$(origin $v)),$(if $(findstring $(RUNTIME_DIR)/,$(value $v)),$v))))
-NO_CALLER_PATHS = $(addprefix --unsetenv ,TMUX TMUX_PANE TMUX_TMPDIR JOB_TMUX_SOCKET $(IN_RUNTIME_DIR))
+NO_CALLER_PATHS = $(addprefix --unsetenv ,TMUX TMUX_PANE TMUX_TMPDIR JOB_TMUX_SOCKET JOB_SLICE $(IN_RUNTIME_DIR))
 # The agent that signs commits is in the runtime directory, so git signs none here. Nor does a commit start
 # git's background maintenance, which no repo a check makes lives long enough to need.
 GIT_SETTINGS = --setenv GIT_CONFIG_COUNT 2 --setenv GIT_CONFIG_KEY_0 commit.gpgsign --setenv GIT_CONFIG_VALUE_0 false \
