@@ -185,15 +185,23 @@ test("a judgment outlasts a time its item's source cannot be read, whether the h
 	hub.answers["/api/hub"] = life([], [failure]);
 	await hub.judge(judgment(NOTICE));
 	assert.deepEqual(Object.keys(hub.file()), [NOTICE, RENT], "the calendar was read");
-	hub.answers["/api/hub"] = { ...life([]), life: null };
+	hub.answers["/api/hub"] = { ...life([]), peers: ["pc"] };
+	hub.answers["/h/pc/api/hub"] = { ...index([]), life: { items: [], failed: [failure] } };
 	await hub.judge(judgment(NOTICE));
-	assert.deepEqual(Object.keys(hub.file()), [NOTICE, RENT], "a hub that has not asked lifelog yet");
+	assert.deepEqual(Object.keys(hub.file()), [NOTICE, RENT], "a peer's source");
+	const unasked = { items: [], failed: [], at: null };
+	for (const said of [null, unasked]) {
+		hub.answers["/api/hub"] = { ...life([]), life: said };
+		await hub.judge(judgment(NOTICE));
+		assert.deepEqual(Object.keys(hub.file()), [NOTICE, RENT], "a hub, or one from before null, that has not asked lifelog yet");
+	}
 
 	hub.answers["/api/hub"] = life([rent]);
 	assert.match(await hub.waiting({ id: RENT }), /judged 0m ago/);
-	hub.answers["/api/hub"] = life([]);
+	hub.answers["/api/hub"] = { ...life([]), life: { ...unasked, at: 1 }, peers: ["pc"] };
+	hub.answers["/h/pc/api/hub"] = { ...index([]), life: unasked };
 	await hub.judge(judgment(NOTICE));
-	assert.deepEqual(Object.keys(hub.file()), [NOTICE]);
+	assert.deepEqual(Object.keys(hub.file()), [NOTICE], "a host given no lifelog keeps nothing");
 });
 
 test("a judgment of a kind this process does not know, or that a hub does not list, stays in the file as it was, whatever else is judged or gone", async (t) => {

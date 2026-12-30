@@ -206,7 +206,7 @@ export interface LifeItem {
 }
 export interface Life {
   items: LifeItem[];
-  /** The sources that could not be read, and when each last was, whose items then are still listed; null for never. A hub from before `read` lists none of theirs. */
+  /** The sources that could not be read. `read` is when one last was, in epoch seconds, and its items as of then are still listed. It is null if the source was never read, and absent from an older hub, which lists no items of a failed source. */
   failed: { source: string; why: string; read?: number | null }[];
 }
 export type Act = "skip" | "later" | "done" | "let-go" | "place" | "take-back";

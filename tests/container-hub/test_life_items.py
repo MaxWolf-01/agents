@@ -69,6 +69,26 @@ def test_a_source_that_fails_keeps_its_items_and_says_since_when_until_it_is_rea
     assert ([i["id"] for i in life["items"]], life["failed"]) == ([TAX], [])
 
 
+def test_a_hub_started_anew_knows_when_a_source_that_fails_was_last_read_though_nothing_had_changed(lifelog: Lifelog, w: InProcess) -> None:
+    w.rail()
+    asked, w.hub.queue.life_asked = [], lambda: asked.append(w.hub.units.keep_read(asked[-1] if asked else None))
+    lifelog.asked()
+    read_at = lifelog.asked()["at"]
+    lifelog.followups = None
+    hub = w.loaded(w.hub.kept.state)
+    hub.queue.lifelog = ("lifelog",)
+    hub.units.take_up()
+    assert failed(lifelog.asked(hub)) == [("followup", read_at)]
+
+
+def test_a_source_failing_since_a_hub_that_dropped_its_items_says_no_time_and_is_read_again(lifelog: Lifelog, w: InProcess) -> None:
+    w.hub.queue.life.update(items=[], failed=[{"source": "followup", "why": "timed out"}], at=w.clock.now)
+    followups, lifelog.followups = lifelog.followups, None
+    assert failed(lifelog.asked()) == [("followup", None)]
+    lifelog.followups = followups
+    assert ids(lifelog.asked()) == [THESIS, RENT, TAX]
+
+
 def test_a_source_never_read_lists_nothing_and_says_so(lifelog: Lifelog) -> None:
     lifelog.followups = None
     for _ in range(2):

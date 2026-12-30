@@ -113,7 +113,7 @@ test("a host whose hub signs nothing yet lists its items, and what this tab does
 
 test("a source of life items that cannot be read says since when its items are, by the date once that is a week ago", () => {
   const says = (read: { read?: number | null }) => texts(drawn(queue(THREE, { ...JUDGED, life: { items: [], failed: [{ source: "followup", why: "timed out", ...read }] } })), "p.bad")[0];
-  expect(says({ read: NOW - 60 })).toBe(`Jarvis cannot be read now: its items are from ${Queue.atWords(NOW - 60, NOW)}`);
+  expect(says({ read: NOW - 60 })).toBe("Jarvis cannot be read now: its items are from 07:59");
   expect(says({ read: NOW - 9 * 24 * HOUR })).toMatch(/ from .*\b6\b/);
   expect([says({ read: null }), says({})]).toEqual(Array(2).fill("lifelog listed nothing from Jarvis"));
 });

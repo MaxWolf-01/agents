@@ -112,7 +112,7 @@ class Units:
         """Each unit as view_digest_of last digested it, unnumbered, with the digest of its row of the rail's index but for its
         numbers (ROW), and those: a round digests the units it read again alone."""
         self.kept.saved = self.read_ahead
-        self.queue.life_changed = self.news.set
+        self.queue.life_asked = self.news.set
 
     def unit_pages(self, session_page: Path | None, members: list[dict]) -> list[dict]:
         """Every page of a unit as its session page lists it: the column's links in the column's order, opened or not,
@@ -454,7 +454,7 @@ class Units:
         """Write the last read where it differs from the one `kept`, and return the one kept now. None is written while part
         of it is itself what was kept (stale)."""
         with self.disk.reading:  # a read under way takes its last unit from stale before last is its own
-            said, now = self.last_read(), (self.last, self.queue.life["items"], self.queue.life["failed"])
+            said, now = self.last_read(), (self.last, dict(self.queue.life))
             if self.stale or not self.last or now == kept:
                 return kept
         write_whole(self.kept_read_file(), gzip.compress(json.dumps({"version": READ_VERSION, **said}).encode(), 6, mtime=0))
@@ -463,10 +463,9 @@ class Units:
     def last_kept(self) -> dict | None:
         """What keep_reads kept, None where nothing is."""
         try:
-            kept = json.loads(gzip.decompress(self.kept_read_file().read_bytes()))
+            return json.loads(gzip.decompress(self.kept_read_file().read_bytes()))
         except FileNotFoundError:
             return None
-        return kept
 
     def take_up(self, fd: int | None = None) -> None:
         """Start from what a hub before this one last read, handed on in `fd` (hand_on) or else kept, each session's unit as
@@ -480,7 +479,8 @@ class Units:
                     last = json.load(f)
             if last is None:
                 return
-            self.take_up_life(last)
+            life = last.get("life", {})  # whatever becomes of the units: without them, a source that fails now has none to keep
+            self.queue.life.update({k: life[k] for k in self.queue.life if k in life})
             if fd is None and last["version"] != READ_VERSION:
                 raise ValueError(f"version {last['version']}")
             view, details = last["read"]
@@ -519,17 +519,6 @@ class Units:
         running = {key for key, (row, _) in rows.items() if row["session"] in live}
         for key in (*moved, *running, *rows):  # the order they are read anew in
             self.stale.setdefault(key, AHEAD if key in marked else UNHEARD)
-
-    def take_up_life(self, last: dict) -> None:
-        """The life items a hub before this one had, whatever becomes of its units: without them, a source that fails now has none to keep."""
-        try:
-            life = {k: last["life"][k] for k in self.queue.life}
-            if not (all(isinstance(i["id"], str) for i in life["items"]) and all(isinstance(f["source"], str) for f in life["failed"])
-                    and isinstance(life["at"], (int, float, type(None)))):
-                raise TypeError("malformed")
-        except (KeyError, TypeError) as e:
-            return print(f"letting go of the kept life items: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
-        self.queue.life.update(life)
 
     def take_up_unit(self, unit: object, details: dict, live: dict, before: dict, at: float) -> tuple[str, dict, str, tuple, bool, bool] | None:
         """One kept unit, as the registry has it now and checked for the rail; None where its state file is gone."""

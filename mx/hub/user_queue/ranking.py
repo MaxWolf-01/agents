@@ -61,8 +61,8 @@ class Queue:
         """The life items, each source's as lifelog last listed them; the sources that failed when last asked, why, and when each
         was last read ("read", None for never); and when lifelog was last asked, None before the first time."""
         self.life_asking = threading.Lock()
-        self.life_changed = lambda: None
-        """Called once lifelog lists something else."""
+        self.life_asked = lambda: None
+        """Called once lifelog was asked."""
 
     def judgments(self) -> dict:
         """The judgments --judgments holds, by item id: {"urgent", "important", "why", "step", "left"}, the two grades of GRADES,
@@ -166,8 +166,8 @@ class Queue:
                     failed.append({"source": source, "why": str(e)[-300:], "read": read_before.get(source, self.life["at"])})
             changed = (items, failed) != (self.life["items"], self.life["failed"])
             self.life.update(items=items, failed=failed, at=self.clock.time())
+            self.life_asked()
             if changed:
-                self.life_changed()
                 self.kept.broadcast({"type": "life"})
         finally:
             self.life_asking.release()

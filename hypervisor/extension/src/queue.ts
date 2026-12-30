@@ -115,7 +115,7 @@ export interface Queue {
 	sessions: Session[];
 	peers: string[];
 	silent: string[];
-	/** The kinds that a hub which answered lists nothing of, not even that there is none, as one from before them does. */
+	/** The kinds that a hub which answered lists nothing of, not even that there is none, as one from before them does. Life items too while no hub has asked lifelog: an older one then answers as one that is given no lifelog, an empty list `at` null. */
 	untold: Item["kind"][];
 	/** The sources of life items that a hub could not read. */
 	unread: Unread[];
@@ -125,7 +125,7 @@ export interface Queue {
 export interface Unread {
 	/** What the ids of its items begin with, after `life/`. */
 	source: string;
-	/** When it last was, in epoch seconds: its items as they were then are listed. None where it never was, or its hub is from before it kept them, and lists none. */
+	/** When the source was last read, in epoch seconds. Its items as of then are still listed. Null if it was never read; absent from an older hub, which lists no items of a failed source. */
 	read?: number | null;
 }
 
@@ -155,7 +155,7 @@ export interface Mark {
 /** The hub's answer to `/api/hub`, as far as the queue is read from it. */
 interface HubIndex {
 	units: Unit[];
-	life?: { items: { id: string; source: string; title: string; detail?: string; at?: number; due?: number }[]; failed?: Unread[] } | null;
+	life?: { items: { id: string; source: string; title: string; detail?: string; at?: number; due?: number }[]; failed?: Unread[]; at?: number | null } | null;
 	tracked?: { items: { id: string; kind: "ticket" | "finding"; of: string; title: string; detail: string; says: string; options: string[]; asks: string[]; unblocks: string; links: Item["links"] }[] };
 	queue?: Record<string, Mark>;
 	peers?: string[];
@@ -216,7 +216,7 @@ export async function waiting(config: HubConfig, store: string): Promise<Queue> 
 		sessions,
 		peers,
 		silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable),
-		untold: KINDS.filter((kind) => indexes.some((index) => !index[LISTED_IN[kind]])),
+		untold: KINDS.filter((kind) => indexes.some((index) => !index[LISTED_IN[kind]]) || (kind === "life" && indexes.every(({ life }) => life?.at === null))),
 		unread: indexes.flatMap((index) => index.life?.failed ?? []),
 	};
 }
