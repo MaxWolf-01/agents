@@ -32,7 +32,8 @@
    A thing is the list of its levels, outermost first. A level is a <details>, or any object whose `open` can be read
    and set, and null where this thing lacks a level the others have.
    hand   the thing in hand, null where none is, and the pair then acts on all of them
-   all    every thing on the page; its <details> where left out
+   all    every thing on the page; its <details> where left out. A page whose thing in hand is several, a turn with two
+          folds in it, gives those here instead of `hand`
    of     the levels, in words, for the card
    group  as for a key */
 {
@@ -275,7 +276,8 @@
       if (e.key === "Shift") return
       const copies = held && e.key === "c" && !getSelection().isCollapsed
       const newLine = e.key === "Enter" && e.shiftKey && document.activeElement?.matches("textarea")
-      const others = copies || newLine || (held ? BROWSERS_OWN.includes(e.key) : e.altKey) // the browser's, or with Alt alone its menus'
+      const back = e.key === "Tab" && e.shiftKey
+      const others = copies || newLine || back || (held ? BROWSERS_OWN.includes(e.key) : e.altKey) // the browser's, or with Alt alone its menus'
       // The container hub, which frames pages, prevents every Ctrl+Alt chord before the page hears it.
       const now = others || e.defaultPrevented || e.isComposing ? new Map() : working()
       const hit = (held && e.key === "Enter" && now.get("ctrl+Enter")) || ((!held || shown()) && now.get(e.key))
