@@ -167,10 +167,11 @@ export type QueueDo =
   | { skip: string } | { later: string } | { closeLater: string } | { otherTime: string } | { typedTime: string } | { putOff: string; until: number } | { putOffTo: string; stop: number | null }
   | { letGo: string } | { back: string | null } | { place: string; quadrant: number | null } | { field: string } | { view: "plan" | "next" } | { project: string } | { rank: true } | { unfold: boolean } | { close: true };
 
+/** The key that says an item is done: none where an option of it is lettered so, which a press then picks. */
+export const doneKey = (i: Item): string | undefined => (i.options?.some((o) => o.letter === "d") ? undefined : "d");
 const HELD = ["j", "k", "ArrowDown", "ArrowUp"];
 /** What a key does on the list, the item `hand` in hand; null where the key is none of the list's, "nothing" where it is and does nothing now.
- * Held down, only a move repeats: x would let go of one after another. The item in hand being put off (`later`), the keys of its times come first.
- * An option lettered d has d, which else tells the session that the item is done. */
+ * Held down, only a move repeats: x would let go of one after another. The item in hand being put off (`later`), the keys of its times come first. */
 export function queueKey(key: string, { list, hand, view, later = null, repeat = false }: { list: readonly Item[]; hand: string | null; view: "plan" | "next"; later?: Later | null; repeat?: boolean }): QueueDo | "nothing" | null {
   const at = list.findIndex((x) => x.id === hand), i = list[at];
   const times = i && later?.id === i.id ? timesKey(key, i.id, later.late) : null;
@@ -184,9 +185,8 @@ export function queueKey(key: string, { list, hand, view, later = null, repeat =
     p: () => ({ view: view === "plan" ? "next" : "plan" }), n: () => ({ rank: true }),
     1: () => place(0), 2: () => place(1), 3: () => place(2), 4: () => place(3), 0: () => place(null),
   };
-  const option = i?.options?.some((o) => o.letter === key);
-  if (Object.hasOwn(keys, key) && !(key === "d" && option)) return (repeat && !HELD.includes(key) ? null : keys[key]!()) ?? "nothing";
-  return i && option ? (typeable(i) ? { option: i.id, letter: key } : "nothing") : null;
+  if (Object.hasOwn(keys, key) && !(key === "d" && i && !doneKey(i))) return (repeat && !HELD.includes(key) ? null : keys[key]!()) ?? "nothing";
+  return i && i.options?.some((o) => o.letter === key) ? (typeable(i) ? { option: i.id, letter: key } : "nothing") : null;
 }
 const timesKey = (key: string, id: string, late: number | null): QueueDo | null =>
   key === "Escape" ? { closeLater: id } : key === "t" ? { otherTime: id } : key === "Enter" && late ? { putOff: id, until: late }

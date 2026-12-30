@@ -1,7 +1,7 @@
 // What waits on you, drawn in the home under its first entry and over any view (ctrl+alt+space): the few to start now, or the matrix to plan on.
 import { icon, QUEUE_ICONS } from "./icons.ts";
 import type { Whole } from "./reading.ts";
-import { agoWords, answerOf, appointments, atWords, AWAY, awayWords, dayTime, gradeWords, heldTo, lifeName, likely, nextOf, pastDeadline, QUADRANTS, quadrantOf, stopName, stopWords, typeable, unranked, untilWords, waiting,
+import { agoWords, answerOf, appointments, atWords, AWAY, awayWords, dayTime, doneKey, gradeWords, heldTo, lifeName, likely, nextOf, pastDeadline, QUADRANTS, quadrantOf, stopName, stopWords, typeable, unranked, untilWords, waiting,
   whenWords, type Item, type Later, type QueueDo } from "./queue.ts";
 import { ring, standing, type Asked } from "./ranking.ts";
 import { mark } from "./sessions.ts";
@@ -69,7 +69,7 @@ function answer(q: Queue, i: Item): Part {
       can && button("send", "send", "types what the field holds into the session's pane, and presses Enter", { send: i.id }, "solid", "ctrl+enter"),
       can && button("attach", "upload", "a file from this device, which goes into the field as the path the hub saved it under", { upload: i.id }),
       button("done", "done", life ? "off the list, what the field holds kept as a word on it; lifelog keeps it as pending"
-        : `tells the session: types "${answerOf(i, "done")}" and what the field holds after it`, { done: i.id }, "", i.options?.some((o) => o.letter === "d") ? undefined : "d"),
+        : `tells the session: types "${answerOf(i, "done")}" and what the field holds after it`, { done: i.id }, "", doneKey(i)),
       button("skip", "skip", "to the foot of the list, for this sitting", { skip: i.id }, "", "s"),
       button("later", "later", "off the list until a time you pick, or until it changes", { later: i.id }, "", "l"),
       !life && button("enter", "switch in", "into the session: its page, and its box to type in", { enter: i.id }, "", "enter"),

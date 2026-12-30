@@ -2122,6 +2122,19 @@ def a_review_page(w: World) -> None:
 
     header = lambda hi: page.locator(f'tbody.hunk[data-key="0:a.txt"][data-hi="{hi}"] tr.hunkhdr').inner_text()
     check("the hunk header is git's, function context included", "@@ −17 +17  line 16", header(0))
+    # what the hunks leave out is unpacked at the first press that wants it, and the second comes meanwhile
+    for keys, left in (("oO", original), ("oo", [])):
+        fresh = browser.new_page()
+        fresh.goto(url)
+        fresh.wait_for_selector("tbody.hunk")
+        fresh.keyboard.press("j")
+        fresh.evaluate("(keys) => { for (const key of keys) dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true })) }", keys)
+        fresh.wait_for_function("TEXTS")
+        fresh.evaluate("new Promise(requestAnimationFrame)")
+        check(f"{keys} pressed at once leaves the file as its last press asks", left,
+              fresh.locator('.fcard[data-key="0:a.txt"] tr.gap td').evaluate_all("tds => tds.map(td => td.firstChild.textContent)"))
+        fresh.keyboard.press("O")   # which leaves the saved state as it was found
+        fresh.close()
     page.keyboard.press("j")          # focus hunk 0
     page.keyboard.press("[")          # 20 above, but only 16 exist
     page.wait_for_selector('tbody.hunk[data-key="0:a.txt"][data-hi="0"] td.no[data-side="new"][data-no="1"]')

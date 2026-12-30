@@ -250,7 +250,7 @@ const $ = id => document.getElementById(id);
 const esc = t => String(t).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
 /* ---- overview: filters, views, the sheet ---- */
 let view = 'grouped', current = null;
-let shut = null;   // the entry, or the bar of a chart, whose sheet O closed: still in hand, so o opens it again and j goes on from it
+let inHand = null;   // an entry's id, or a bar of the charts; its sheet shows, or O closed it
 const filt = {q: '', area: new Set(), state: new Set(), commented: false};
 const views = {grouped: $('v-grouped'), flat: $('v-flat')};
 const sheetBody = $('sh-body');
@@ -315,7 +315,7 @@ function mark(a) {
 function open(a) {
   const d = ENTRIES[a];
   if (!d) return;
-  current = a; shut = null;
+  current = inHand = a;
   const kind = {finding: 'finding', candidate: 'candidate', dismissed: 'dismissed', dropped: 'left the report'}[d.kind];
   let h = '';
   if (d.kind === 'dropped') {
@@ -358,7 +358,7 @@ function artefact(x) {
 /* the messages a bar of the charts counts */
 function openBar(b) {
   const chart = DATA.small[b.dataset.chart], shown = chart.bars[b.dataset.week];
-  current = null; shut = b;
+  current = null; inHand = b;
   if (ENTRIES[location.hash.slice(1)]) history.replaceState(null, '', location.pathname + location.search);
   mark('');
   b.classList.add('sel');
@@ -373,7 +373,7 @@ const bars = [...document.querySelectorAll('.hp-bar:enabled')];
 for (const b of bars) b.onclick = () => openBar(b);
 
 function close() {
-  body.classList.remove('open'); current = shut = null;
+  body.classList.remove('open'); current = inHand = null;
   for (const r of document.querySelectorAll('.row.sel, .hp .sel')) r.classList.remove('sel');
   if (ENTRIES[location.hash.slice(1)]) history.replaceState(null, '', location.pathname + location.search);
 }
@@ -382,7 +382,7 @@ function go(a) { history.replaceState(null, '', '#' + a); open(a); }
 
 function step(n) {
   const vs = visible(); if (!vs.length) return;
-  const i = vs.findIndex(r => r.dataset.a === (current ?? shut));
+  const i = vs.findIndex(r => r.dataset.a === inHand);
   const j = i < 0 ? (n > 0 ? 0 : vs.length - 1) : Math.min(vs.length - 1, Math.max(0, i + n));
   go(vs[j].dataset.a);
 }
@@ -414,7 +414,7 @@ pageKeys([
   {key: 'k', does: 'previous entry', at: above, run: () => step(-1)},
   {key: 'ArrowDown', does: 'next entry, from outside the sheet', at: outsideSheet(row), run: () => step(1)},
   {key: 'ArrowUp', does: 'previous entry, from outside the sheet', at: outsideSheet(above), run: () => step(-1)},
-  {key: 'Escape', does: 'close the sheet and let go of the entry, or leave a field', at: () => typing() || (body.classList.contains('open') ? $('close') : !!shut),
+  {key: 'Escape', does: 'close the sheet and let go of the entry, or leave a field', at: () => typing() || (body.classList.contains('open') ? $('close') : !!inHand),
     run: () => { if (editing()) editing().querySelector('.cancel').click(); else if (typing()) typing().blur(); else close(); }},
   {key: '/', does: 'filter by id or title', at: '#q'},
   {key: 'a', does: 'to the area filters', at: '#areas .lbl', run: () => $('areas').querySelector('.pill').focus()},
@@ -435,18 +435,16 @@ pageKeys([
   {key: 'f', does: 'to the whole report', at: '#whole'},
   ...schemeKeys,
 ], DATA.title, {
-  of: 'the entry, then its evidence; with none in hand, what the overview and the whole report fold away',
-  hand: () => {
-    const inHand = current ?? shut;
-    return inHand && [
-      {get open() { return body.classList.contains('open'); }, set open(on) {
-        if (on) return typeof inHand === 'string' ? go(inHand) : openBar(inHand);
-        close(); shut = inHand;
-        typeof inHand === 'string' ? mark(inHand) : inHand.classList.add('sel');
-      }},
-      ...sheetBody.querySelectorAll('details'),
-    ];
-  },
+  of: 'the entry, then its evidence; with none in hand, every fold of the page but the lists of what changed, which a digit opens',
+  hand: () => inHand && [
+    {get open() { return body.classList.contains('open'); }, set open(on) {
+      const it = inHand, entry = typeof it === 'string';
+      if (on) return entry ? go(it) : openBar(it);
+      close(); inHand = it;
+      entry ? mark(it) : it.classList.add('sel');
+    }},
+    ...sheetBody.querySelectorAll('details'),
+  ],
   all: () => [...document.querySelectorAll('.wrap details')].map(el => [el])
     .concat(more ? [[{get open() { return more.getAttribute('aria-expanded') === 'true'; }, set open(on) { more.click(); }}]] : []),
 });

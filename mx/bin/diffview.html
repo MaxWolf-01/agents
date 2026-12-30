@@ -1158,8 +1158,8 @@ function expandBelow(f, hi, n) {
   for (let i = 0; i < n; i++) hk.lines.push([0, changed(f) ? on + i : null, nn + i, content[nn + i - 1]]);
   return n;
 }
-/* F keeps the hunks it replaced, and the per-hunk record keeps riding along under `all`, so F
-   again is a way back to exactly what [ ] had opened before */
+/* the hunks it replaces are kept, and the per-hunk record keeps riding along under `all`, so closing
+   the whole file is a way back to exactly what [ ] had opened before */
 function openWholeFile(f) {
   f.before ??= structuredClone(f.hunks);
   f.hunks.forEach((hk, hi) => expandAbove(f, hi, Infinity));
@@ -2165,15 +2165,13 @@ function openJump() {
 
 /* ================= folding =================
    A folded directory is closed in the tree and every card under it is collapsed, subdirectories
-   included; j/J/d pass it as one stop, and opening any card inside unfolds it. A section's root
-   has no row in the tree, so folding the root takes only its own files. A fold is {si, changed, dir},
-   so the untouched section folds apart from the changed one. Folds last the session, as collapsed
+   included; j/J/d pass it as one stop, and opening any card inside unfolds it. A fold is
+   {si, changed, dir}, so the untouched section folds apart from the changed one. Folds last the session, as collapsed
    cards do. */
 const dirOfPath = path => path.slice(0, path.lastIndexOf("/") + 1);
 const foldKey = fold => [fold.si, fold.changed, fold.dir].join(":");
 function holds(fold, x) {
-  return x.si === fold.si && changed(x.f) === fold.changed
-    && (fold.dir ? x.f.path.startsWith(fold.dir) : !x.f.path.includes("/"));
+  return x.si === fold.si && changed(x.f) === fold.changed && x.f.path.startsWith(fold.dir);
 }
 function foldHolding(x) {   // the outermost folded directory a file sits in, if any
   let out = null;
@@ -2206,6 +2204,7 @@ function toggleCard(card) {
 }
 /* What o and O move through, for one file: its directory, null for a file of the root, the file, and all of its
    lines, null for one that has no more to show (keys.js). */
+const WHOLE_ASKED = new Map();   // by file, while the texts unpack: whether all its lines are to show
 function levelsOf(x) {
   const card = CARDS.get(x.f.key), { f } = x;
   const own = { si: x.si, changed: changed(f), dir: dirOfPath(f.path) };
@@ -2220,7 +2219,10 @@ function levelsOf(x) {
       inHand();
     } } : null,
     { get open() { return !isClosed(card); }, set open(on) { toggleCard(card); inHand(); } },
-    f.length != null && (f.before || card?.querySelector("tr.gap")) ? { get open() { return !!f.before; }, set open(on) { Promise.resolve(toggleWholeFile(f)).then(inHand); } } : null,
+    f.length != null && (f.before || card?.querySelector("tr.gap")) ? { get open() { return WHOLE_ASKED.get(f) ?? !!f.before; }, set open(on) {
+      WHOLE_ASKED.set(f, on);
+      withTexts(() => { WHOLE_ASKED.delete(f); if (on !== !!f.before) toggleWholeFile(f); inHand(); });
+    } } : null,
   ];
 }
 const DETAIL = {

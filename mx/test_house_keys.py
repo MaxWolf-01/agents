@@ -10,7 +10,8 @@ SOURCES = {str(path.relative_to(ROOT)): path.read_text(errors="ignore")
            for directory in ("mx", "docs", "hypervisor/extension/src") for path in (ROOT / directory).rglob("*")
            if path.suffix in (".html", ".js", ".ts", ".py") and "node_modules" not in path.parts and not re.search(r"(^test_|\.test\.)", path.name)}
 LISTENS = re.compile(r"""addEventListener\(\s*["']key(?:down|up|press)["']|\bonkey(?:down|up|press)\b""")
-DETAIL_KEY = re.compile(r"""\bkey:\s*(?:\[[^\]]*)?["'][oO]["']""")
+DETAIL_KEY = re.compile(r"""(?:\bkey:\s*(?:\[[^\]]*)?|\bdata-key=)["'][oO]["']""")
+FOLDS = re.compile(r"""\bkey:\s*([^\n]*?),[^\n]*\bdoes:\s*["'`][^"'`]*\b(?:un)?(?:fold|collapse|expand)""")
 
 THE_KEYS = {"mx/skills/show/house-style/keys.js", "mx/skills/show/house-style/schemes.js"}  # schemes.js: along its own card alone
 # The hub takes only what the pages it frames leave it; in the others nothing opens or closes.
@@ -23,7 +24,10 @@ def test_every_page_but_those_named_takes_its_keys_from_the_house_style() -> Non
     assert {path for path, source in SOURCES.items() if LISTENS.search(source)} == THE_KEYS | NEVER | NOT_YET
 
 
-def test_no_page_with_a_key_list_binds_the_keys_of_detail_to_anything_else() -> None:
+def test_a_page_with_a_key_list_opens_detail_by_the_pair_alone() -> None:
     pages = {path: source for path, source in SOURCES.items() if "pageKeys(" in source and path not in THE_KEYS | NEVER}
     assert {"mx/bin/diffview.html", "mx/bin/container-hub-landscape.html", "mx/skills/retro/report_page.html", "hypervisor/extension/src/talk/page.js"} <= set(pages)
-    assert [path for path, source in pages.items() if DETAIL_KEY.search(source)] == []
+    assert [path for path, source in pages.items() if DETAIL_KEY.search(source)] == [], "o or O bound to something else"
+    assert [path for path, source in pages.items() if re.search("key(down|up|press)", source)] == [], "a key bound beside the list"
+    # Enter does what a click on the highlighted file would
+    assert [(path, key) for path, source in pages.items() for key in FOLDS.findall(source)] == [("mx/bin/diffview.html", '"Enter"')], "detail on another key"

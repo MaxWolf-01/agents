@@ -227,6 +227,11 @@ with sync_playwright() as pw:
         return after
     page.goto(url)
     seen["the page's own details"] = walk("oooOOO")
+    for _ in range(3):
+        page.keyboard.down("o")
+    page.keyboard.up("o")
+    seen["held down"] = opened()
+    page.keyboard.press("O")
     page.focus("#q")
     seen["typed"] = [walk("oO"), page.input_value("#q")]
     seen["listed"] = page.locator(".page-card dl kbd").all_text_contents()
@@ -255,6 +260,7 @@ def test_o_opens_one_more_level_of_what_is_in_hand_or_of_the_whole_page_and_shif
 
     sheets, notes = "s1 s2 r", "s1 n1 s2 n2 r"
     assert seen["the page's own details"] == [sheets, notes, notes, sheets, "", ""]
+    assert seen["held down"] == sheets, "one level a press, however long it is held"
     assert seen["typed"] == [["", ""], "oO"]
     assert seen["listed"][:2] == ["o", "O"]
     assert all("another key" in (said or "") for said in seen["refused"])

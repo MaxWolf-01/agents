@@ -1471,7 +1471,7 @@ const ACT = {
       t = land.threads.find((t) => t.id === id);
     if (!t) return;
     S.hist.push(leave());
-    Object.assign(S, { view: "land", one: null, sel: null, thread: id, find: "" });
+    Object.assign(S, { view: "land", one: null, sel: null, thread: id, find: "", all: false });
     chrome();
     legend();
     sidebar();
@@ -1481,6 +1481,7 @@ const ACT = {
   },
   back: () => {
     const h = S.hist.pop();
+    S.all = false;
     if (h) {
       Object.assign(S, { sel: h.sel, thread: h.thread, one: h.one });
     } else Object.assign(S, { sel: null, thread: null, one: null, show: [] });
@@ -1498,7 +1499,7 @@ const ACT = {
       S.find = "";
       chrome();
     }
-    Object.assign(S, { sel: null, thread: null, one: null, show: [], hist: [] });
+    Object.assign(S, { sel: null, thread: null, one: null, show: [], hist: [], all: false });
     sidebar();
     url();
     if (S.view === "land") fly(home());
@@ -1523,6 +1524,7 @@ const ACT = {
   },
   one: (v) => {
     S.one = v === undefined || v === "" ? null : +v;
+    S.all = false;
     S.sel = null;
     S.hist = [];
     sidebar();
@@ -1571,7 +1573,7 @@ addEventListener("change", (e) => {
   document.querySelector(`[data-ch="${c}"]`)?.focus();
 });
 $("find").addEventListener("input", (e) => {
-  Object.assign(S, { find: e.target.value, sel: null, thread: null, show: [] });
+  Object.assign(S, { find: e.target.value, sel: null, thread: null, show: [], all: false });
   if (S.view === "hour") {
     Object.assign(S, { view: "land", one: null });
     all();
@@ -1791,12 +1793,16 @@ pageKeys([
   { ...schemeKeys[0], key: ["t", "i"], group: "page" },
   { ...schemeKeys[1], group: "page" },
 ], undefined, {
-  of: "into the row in hand, or the first, and back out of it",
+  of: "the rest of a list cut short, then into the row in hand, or the first; and back out",
   group: "list",
   hand: () => {
-    const into = () => (nth(S.row) ?? nth(0))?.click(), out = () => side.querySelector(".back:not([data-act=all])");
-    // under what is open lies one level more: the row in hand
-    return [{ get open() { return !!out(); }, set open(on) { on ? into() : out().click(); } }, nth(0) ? { get open() { return false; }, set open(on) { into(); } } : null];
+    const row = nth(S.row) ?? nth(0), out = side.querySelector(".back:not([data-act=all])"), cut = side.querySelector("[data-act=all]");
+    return [
+      out ? { get open() { return true; }, set open(_) { out.click(); } } : null,
+      S.all || (cut && S.row < 0) ? { get open() { return S.all; }, set open(on) { S.all = on; sidebar(); } } : null,
+      // a ticket's rows are its neighbours, none of them inside it
+      row && !S.sel ? { get open() { return false; }, set open(_) { row.click(); } } : null,
+    ];
   },
 });
 
