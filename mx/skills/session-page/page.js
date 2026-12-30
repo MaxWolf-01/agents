@@ -250,8 +250,9 @@ const stagedKey = (session) => "session-page:staged:" + session
 const STAGED = stagedKey(document.getElementById("session-id").dataset.session)
 // staged: each item's answer by its handle, {pick, act, note}; sent: when each item went in a batch,
 // which keeps it off the tasks until a turn that ended after the send is on the page; said: what each
-// sent item was staged with, for its answered row
-let state = { staged: {}, sent: {}, said: {}, earlier: [] }
+// sent item was staged with, for its answered row; asks, again: the marks and the staging of what the reader asked (asks.js);
+// brought: the contexts before this one whose marks came along
+let state = { staged: {}, sent: {}, said: {}, earlier: [], asks: {}, again: {}, brought: [] }
 let readable = true  // whether what the hub or this browser keeps could be read
 let loaded = !waiting, at = -1, open = false, reviewing = false, noting = null, noteField = null, before = "", pending = null
 let unfiled = 0  // the files of a note the hub has not answered for yet
@@ -276,7 +277,7 @@ const goes = (h) => !!state.staged[h]
 // What was staged on an item this render no longer shows (a question settled meanwhile): kept until
 // it is sent, and sent after the rows' lines.
 const orphans = () => Object.keys(state.staged).filter((h) => !handles.has(h))
-const batch = () => [...items().map((r) => r.dataset.handle).filter(goes), ...orphans()].map(line).join("\n")
+const batch = () => [...items().map((r) => r.dataset.handle).filter(goes), ...orphans()].map(line).concat(asks.texts()).join("\n")
 const words = () => (hub ? hub.words(window) : "").trim()
 
 let saving = Promise.resolve()
@@ -323,12 +324,13 @@ const waitWhat = (h) => stage(h, { pick: null, act: st(h).act === WAIT ? null : 
 const ended = [...document.querySelectorAll("[data-block][data-at]")].map((b) => Date.parse(b.dataset.at))
 const adopt = (doc) => {
   if (doc) take(doc)
-  return passOn().then(fetchBrought)
+  return passOn().then(fetchBrought).then(asks.bring)
 }
 const take = (doc) => {
   const sent = Object.fromEntries(Object.entries(doc.sent || {}).filter(([h, t]) => handles.has(h) && !ended.some((e) => e > t)))
   state = { staged: doc.staged || {}, sent,
-            said: Object.fromEntries(Object.entries(doc.said || {}).filter(([h]) => sent[h])), earlier: doc.earlier || [] }
+            said: Object.fromEntries(Object.entries(doc.said || {}).filter(([h]) => sent[h])), earlier: doc.earlier || [],
+            asks: doc.asks || {}, again: doc.again || {}, brought: doc.brought || [] }
 }
 // What another session's page has staged, and staging there.
 const stagedOf = async (session) => {
@@ -425,7 +427,7 @@ window.waitingChanged = () => {
 }
 // the hub tab's side: the batch a send from the review carries, and the lines that went, which leave the tasks
 window.waitingBatch = () => (loaded ? batch() : "")
-window.waitingStaged = () => (loaded ? items().filter((r) => goes(r.dataset.handle)).length + orphans().length : 0)
+window.waitingStaged = () => (loaded ? items().filter((r) => goes(r.dataset.handle)).length + orphans().length + asks.texts().length : 0)
 window.waitingSent = (text) => read.then(() => {
   // a line runs over several where its note does
   const sent = `\n${text}\n`, now = Date.now(), keys = inBand()
@@ -433,6 +435,7 @@ window.waitingSent = (text) => read.then(() => {
     if (handles.has(h)) { state.sent[h] = now; state.said[h] = st(h) }
     delete state.staged[h]
   }
+  asks.sent(sent)
   persist()
   // back to the first item still waiting, the keys kept in the tasks where the review had them
   reviewing = false
@@ -448,7 +451,7 @@ window.waitingReviewing = () => reviewing
 // the box's words changed as the user typed there: the review's message shows them, the rest of it left as it is
 window.waitingWords = () => { if (reviewing) review.querySelector(".message").outerHTML = message() }
 // a reload under a note being typed would take the field from under the reader's fingers, and one under a file being saved its path
-window.reloadWouldLose = () => noting !== null || unfiled > 0
+window.reloadWouldLose = () => noting !== null || unfiled > 0 || asks.editing()
 
 const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 const picked = (row, s) => {
@@ -518,11 +521,12 @@ const draw = () => {
   if (c && !isPast(current())) drawCard(c, current())
   dialog.querySelectorAll(".card-top [data-key]").forEach((b) => { b.disabled = reviewing || !c || !beside(b.dataset.key) })
   drawSent()
-  const n = list.filter((r) => goes(r.dataset.handle)).length + orphans().length
+  const n = list.filter((r) => goes(r.dataset.handle)).length + orphans().length + asks.texts().length
   const badge = waiting.querySelector(".rv b") || waiting.querySelector(".rv").appendChild(Object.assign(document.createElement("b"), { className: "v-num" }))
   badge.textContent = n || ""
   review.hidden = !reviewing
-  if (reviewing) drawReview(list)
+  if (reviewing && !asks.editing()) drawReview(list)
+  asks.draw()
   refade()
 }
 const message = () => {
@@ -533,7 +537,7 @@ const drawReview = (list) => {
   const left = list.filter((r) => !goes(r.dataset.handle))
   const stays = left.length ? `<p class="left-out v-small">Still open: ${esc(left.map((r) => r.dataset.handle).join(", "))}</p>` : ""
   const gone = orphans()
-  review.innerHTML = `<h3 class="v-h2">The batch</h3>` + message() +
+  review.innerHTML = `<h3 class="v-h2">The batch</h3>` + message() + asks.reviewed() +
     (gone.length ? `<p class="left-out v-small">No longer on the page, sent too: ${esc(gone.join(", "))}</p>` : "") +
     stays +
     `<p class="keys-row v-meta"><button type="button" class="key" data-key="Enter"><kbd>↵</kbd> ${hub ? "send" : "copy"}</button>` +
@@ -863,6 +867,7 @@ const place = () => ({
   seen,
   card: open && current() ? current().dataset.card : null,
   pastOpen: !!pastList && pastList.open,
+  asks: asks.open(),
   rests: rests.filter((d) => d.open).map((d) => d.id),
   folds: rests.map((d) => d.id),
   folded: !!waiting && waiting.classList.contains("folded"),
@@ -886,6 +891,7 @@ const restore = (s) => {
   mark()
   if (waiting) { pending = s.card; fold(!!s.folded) }
   if (pastList) pastList.open = !!s.pastOpen
+  asks.reopen(s.asks || [])
   // a fold the save did not know stays as rendered
   rests.forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })
   if (foldTimelineButton) foldTimeline(!!s.timelineFolded)
@@ -1171,6 +1177,7 @@ document.addEventListener("keydown", (e) => {
   if (typed !== null && byNumber(e)) { e.preventDefault(); return }
   if (e.key === "?") { toggleHelp(); e.preventDefault(); return }
   if (earlier && !earlier.hidden && earlierKey(e)) { e.preventDefault(); return }
+  if (asks.key(e)) { e.preventDefault(); return }
   if (inBand() && bandKey(e.key)) { e.preventDefault(); return }
   if (e.key === "Escape") { toggleHelp(false); return }
   if (nativeKey(e)) return
@@ -1197,6 +1204,7 @@ document.addEventListener("keydown", (e) => {
       fold(false)
       focusRow(stops().indexOf(headOf(pastList)))
     } break
+    case "U": if (asks.rows.length) { setView("tasks"); fold(false); asks.step() } else say("no question of yours found yet"); break
     case "q": if (waiting) fold(); break
     case "Q": if (foldTimelineButton) foldTimeline(); break
     case "r": if (waiting) openReview(); break

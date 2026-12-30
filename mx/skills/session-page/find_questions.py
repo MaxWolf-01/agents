@@ -33,9 +33,9 @@ import model_call  # noqa: E402
 import session_log  # noqa: E402
 from base_harness import transcript_of  # noqa: E402
 from live_hook import locked  # noqa: E402
-from questions import QUESTIONS_FOUND, Asked, Found, asked_in, dumped, read, unread, with_failure, with_turn  # noqa: E402
+from questions import QUESTIONS_FOUND, Asked, Found, behind, dumped, questions_of, read, unread, with_failure, with_turn  # noqa: E402
 from session_page import (  # noqa: E402
-    FRONTMATTER, Chat, RecordError, Turn, block_id, in_order, read_session, sessions_before, write_page, write_whole,
+    FRONTMATTER, Chat, RecordError, Turn, block_id, contexts_of, in_order, read_session, write_page, write_whole,
 )
 from transcripts import JOB_SAYS  # noqa: E402
 
@@ -52,13 +52,12 @@ def main() -> None:
         return
     began = datetime.now(UTC)  # a turn that ends later is the run's that its own end starts
     directory, transcript = Path(sys.argv[1]), Path(sys.argv[2])
-    contexts = [*reversed([d for d in sessions_before(directory) if d.is_dir()]), directory]
-    was, looked = asked_in(contexts), 0
+    contexts = contexts_of(directory)
+    was = questions_of(contexts), behind(contexts)
     for n, context in enumerate(contexts, 1):
         with one_at_a_time(context):
-            looked += catch_up(context, transcript if context == directory else None, contexts[:n], began)
-    # the page names a turn that is unread though it is not the newest, so reading several changes it whatever they held
-    if asked_in(contexts) != was or looked > 1 or any(read(context).failed for context in contexts):
+            catch_up(context, transcript if context == directory else None, contexts[:n], began)
+    if (questions_of(contexts), behind(contexts)) != was:
         with locked(directory):
             try:
                 write_page(read_session(directory, transcript), datetime.now())
@@ -73,24 +72,25 @@ def one_at_a_time(context: Path) -> Iterator[None]:
         yield
 
 
-def catch_up(context: Path, transcript: Path | None, contexts: list[Path], began: datetime) -> int:
-    """Read the context's unread turns; how many it had. `contexts` are those whose open questions a turn may answer, its own last."""
+def catch_up(context: Path, transcript: Path | None, contexts: list[Path], began: datetime) -> None:
+    """Read the context's unread turns. `contexts` are those whose open questions a turn may answer, its own last."""
     if not (left := set(unread(context))):
-        return 0
-    if (transcript := transcript or transcript_of(context.parent.parent, context.name)) is None:
-        session_log.log(context.name, questions="not looked for", why="its transcript is not on this host")
-        return 0
-    try:
-        session = read_session(context, transcript)
-    except RecordError as e:
-        session_log.log(context.name, questions="not looked for", why=str(e))
-        return 0
-    turns = [t for t in in_order(list(session.turns), list(session.chats)) if block_id(t) in left and (t.written is None or t.written <= began)]
+        return
     found = read(context)
+    try:
+        if (transcript := transcript or transcript_of(context.parent.parent, context.name)) is None:
+            raise FileNotFoundError("the session's transcript is not on this host")
+        session = read_session(context, transcript)
+    except (RecordError, OSError) as e:
+        for turn in left:
+            found = with_failure(found, turn, str(e)[:300])
+        write_whole(context / QUESTIONS_FOUND, dumped(found))
+        return session_log.log(context.name, questions="no turn read", why=str(e)[:300])
+    turns = [t for t in in_order(list(session.turns), list(session.chats)) if block_id(t) in left and (t.written is None or t.written <= began)]
     tried = lambda t: found.failed.get(block_id(t), {}).get("times", 0) >= TRIES
     for turn in sorted(turns, key=tried):
         try:
-            entry = look_through(turn, [q for q in asked_in(contexts) if not q.answer])
+            entry = look_through(turn, [q for q in questions_of(contexts) if not q.answer])
         except (*model_call.FAILED, ValueError) as e:
             found = with_failure(found, block_id(turn), str(e)[:300])
             session_log.log(context.name, questions="turn not read", turn=block_id(turn), why=str(e)[:300])
@@ -99,7 +99,6 @@ def catch_up(context: Path, transcript: Path | None, contexts: list[Path], began
         write_whole(context / QUESTIONS_FOUND, dumped(found))
         if block_id(turn) in found.failed and not tried(turn):
             break
-    return len(turns)
 
 
 def look_through(turn: Turn | Chat, waiting: list[Asked]) -> dict:

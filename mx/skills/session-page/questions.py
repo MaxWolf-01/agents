@@ -72,7 +72,21 @@ def unread(directory: Path) -> list[str]:
     return sorted({f"t{name}" if name.isdigit() else name for name in names} - read(directory).turns.keys())
 
 
-def asked_in(contexts: Iterable[Path]) -> tuple[Asked, ...]:
+@dataclass(frozen=True)
+class Behind:
+    """What keeps the list of questions from being whole."""
+
+    failed: tuple[tuple[Place, str], ...] = ()  # each turn that could not be read, and why
+    waiting: int = 0  # turns nobody has tried yet, where that is more than the one whose end starts the finder
+
+
+def behind(contexts: Iterable[Path]) -> Behind:
+    left = [(Place(directory, turn), read(directory).failed.get(turn)) for directory in contexts for turn in unread(directory)]
+    untried = sum(failed is None for _, failed in left)
+    return Behind(tuple((place, failed["why"]) for place, failed in left if failed), untried if untried > 1 else 0)
+
+
+def questions_of(contexts: Iterable[Path]) -> tuple[Asked, ...]:
     """Every question asked in the contexts, in the order asked, with the first answer one of them gave."""
     read_turns = sorted(((Place(directory, turn), entry) for directory in contexts for turn, entry in read(directory).turns.items()),
                         key=lambda t: t[1]["at"])

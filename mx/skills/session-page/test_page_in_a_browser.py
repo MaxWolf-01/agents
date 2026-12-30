@@ -36,7 +36,7 @@ from urllib.parse import quote
 import pytest
 
 import browsing
-from session_checks import SESSION, appended, with_write
+from session_checks import SESSION, appended, hub_tab, with_write
 from live_hook import LIVE, PREFIX
 from session_page import PAGE, QUESTIONS, chat_path, chat_record, read_session, render_session, write_page
 
@@ -1500,35 +1500,6 @@ def waiting(tmp_path: Path, record: str) -> Path:
     with_write(transcript, "Write", directory / "turns" / "01.md")  # record 01 ends at 2026-09-23T01:36Z
     (directory / PAGE).write_text(render_session(directory, transcript))
     return directory / PAGE
-
-
-def hub_tab(page: Path, kept: dict | None, elsewhere: dict | None = None) -> str:
-    """A hub tab as the page meets one, written beside `page`: `hubWaiting` holding `kept`, the staging the hub
-    kept for the page earlier, keeping each change, and a send that leaves out the to-do's line, as one restaged while the send was
-    under way would be, and hands the page back the lines it sent, the box's own words after them.
-    `elsewhere` is the staging the hub kept for other sessions' pages, by session."""
-    tab = page.parent / "tab.html"
-    tab.write_text("""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><script>
-window.wcCatch = () => {}; window.saved = []; window.dropped = []; window.freed = 0; window.pageFree = () => { window.freed++ }; window.sent = null; window.words = "and go"; window.kept = KEPT; window.elsewhere = ELSEWHERE;
-window.hubWaiting = {
-  holds: () => true,
-  restaged: () => { window.restaged = true },
-  load: async () => ({ ok: true, staged: window.kept }),
-  save: async (w, doc) => { window.saved.push(doc); return { ok: true } },
-  stagedOf: async (w, session) => window.elsewhere ? { ok: true, staged: window.elsewhere[session] ?? null } : { ok: false, error: "no unit" },
-  stageOn: async (w, session, doc) => { window.elsewhere[session] = doc; return { ok: true } },
-  words: () => window.words,
-  drop: (w, file) => new Promise((answer) => window.dropped.push({ name: file.name, size: file.size, answer })),
-  send: async (w) => {
-    const batch = w.waitingBatch().split("\\n").filter((l) => !l.startsWith("A1:")).join("\\n")
-    window.sent = batch + "\\n\\n" + window.words
-    w.waitingSent(batch)
-    return { ok: true }
-  },
-};
-</script><iframe src="PAGE" style="width: 100%; height: 860px"></iframe>
-""".replace("KEPT", json.dumps(kept)).replace("ELSEWHERE", json.dumps(elsewhere or {})).replace("PAGE", page.name))
-    return tab.name
 
 
 @pytest.fixture

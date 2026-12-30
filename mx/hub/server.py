@@ -1042,7 +1042,7 @@ ROUTES = (
           doc="""{"unit", "staged"?, "by"?}, from the hub tab with its X-Hub-Token: what the user staged on
           the items of the unit's session page, kept in --state until they send it or clear it. With
           "staged" (an object, or null to drop it) answers {"ok"}; without, {"staged"}, null where
-          none is kept."""),
+          none is kept. It outlives the unit, for the page of the session that goes on from this one."""),
     Route("POST", "/api/draft", lambda h: h.hub.kept.under_way("draft", str, h.json()), token=True,
           doc="""{"unit", "draft"?, "by"?}, as /api/staged, for the words in the unit's box: a string, or
           null or "" to drop them. /events tells of a change to either as {"type": "under-way",

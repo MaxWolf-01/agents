@@ -1,6 +1,6 @@
 """The finder of the user's questions. The seam is `find_questions.main` as the Stop hook starts it, on a session's
 directory and its transcript, with the model stood in for by what it answers to a turn's words; the oracle is what the
-ticket the-session-page-keeps-his-questions-and-sorts-its-artefacts decides, read back through `questions.asked_in`.
+ticket the-session-page-keeps-his-questions-and-sorts-its-artefacts decides, read back through `questions.questions_of`.
 Run: pytest test_find_questions.py"""
 
 import json
@@ -9,41 +9,15 @@ import sys
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 
 import find_questions
 import model_call
-from questions import QUESTIONS_FOUND, Asked, asked_in, read
-from session_page import PAGE, PREVIOUS, account, pages_directory
+from questions import QUESTIONS_FOUND, Asked, questions_of, read
+from session_checks import Context
 
 FIRST, SECOND = "11111111-0000-4000-8000-000000000000", "22222222-0000-4000-8000-000000000000"
-BEGAN = datetime(2026, 12, 28, 9, 0, tzinfo=UTC)
-
-
-class Context:
-    """A session's directory and transcript, a turn at a time: what the user said and the lines of the record that came of it."""
-
-    def __init__(self, session: str, day: int = 0, before: str = ""):
-        self.directory = pages_directory(account(), session)
-        self.transcript = account() / "projects" / "-home-u-garden" / f"{session}.jsonl"
-        self.at, self.count = BEGAN + timedelta(days=day), 0
-        (self.directory / "turns").mkdir(parents=True)
-        self.transcript.parent.mkdir(parents=True, exist_ok=True)
-        self.transcript.write_text("")
-        if before:
-            (self.directory / PREVIOUS).write_text(before)
-
-    def turn(self, said: str, *lines: str) -> None:
-        self.count += 1
-        self.at += timedelta(minutes=10)
-        ended = self.at + timedelta(minutes=5)
-        if said:
-            with self.transcript.open("a") as f:
-                f.write(json.dumps({"type": "user", "uuid": str(self.count), "timestamp": self.at.isoformat(), "message": {"role": "user", "content": said}}) + "\n")
-        (self.directory / "turns" / f"{self.count:02d}.md").write_text(
-            f"---\ndate: {ended:%Y-%m-%d}\nwritten: {ended.isoformat()}\n---\n\n# Turn {self.count}\n\n## Details\n\n" + "\n".join(lines) + "\n")
 
 
 def lines_with(prompt: str, words: str) -> list[list[int]]:
@@ -94,14 +68,14 @@ def find(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[str]]:
 
 def told(*contexts: Context) -> dict[str, tuple[str, str]]:
     """Each question by its title: its answer, and the turn that gave it."""
-    return {q.title: (q.answer, q.answered.turn if q.answered else "") for q in asked_in([c.directory for c in contexts])}
+    return {q.title: (q.answer, q.answered.turn if q.answered else "") for q in questions_of([c.directory for c in contexts])}
 
 
 def test_a_question_is_kept_with_the_lines_that_answer_it_and_the_turn_it_was_asked_in(find: Callable) -> None:
     here = Context(FIRST)
     here.turn("why is the pump loud?", "I looked.", "- [Q1] The bearing is worn.", "Nothing else.")
     find(here, asks("Why is the pump loud?", "bearing"))
-    [q] = asked_in([here.directory])
+    [q] = questions_of([here.directory])
     assert (q.title, q.words, q.answer, q.place.turn, q.answered) == ("Why is the pump loud?", "why is the pump loud?", "- Q1 The bearing is worn.", "t01", q.place)
 
 
@@ -208,7 +182,7 @@ def test_a_session_picked_up_again_has_the_questions_of_the_contexts_before_it_f
     here.turn("go on", "The bearing is worn.")
     find(here, asks("Why is the pump loud?"), asks("Why is the lamp dim?", "dimmer"), settles("Why is the pump loud?", "bearing"))
     assert told(before, here) == {"Why is the pump loud?": ("The bearing is worn.", "t01"), "Why is the lamp dim?": ("Its dimmer is low.", "t02")}
-    answered: Asked = asked_in([before.directory, here.directory])[0]
+    answered: Asked = questions_of([before.directory, here.directory])[0]
     assert (answered.place.context, answered.answered.context) == (before.directory, here.directory)
     assert told(before)["Why is the pump loud?"] == ("", ""), "each context keeps what its own turns hold"
 
