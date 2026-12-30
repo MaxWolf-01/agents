@@ -2989,11 +2989,11 @@ class Laptop:
         self.received, recorder = w.scratch / "lap-received", w.scratch / "recorder.py"
         recorder.write_text("import os, sys, tty\ntty.setraw(0)\nos.write(1, b'\\x1b[?2004h')\nout = open(sys.argv[1], 'ab', buffering=0)\n"
                             "while data := os.read(0, 4096):\n    out.write(data)\n")
-        w.tmux("-f", "/dev/null", "new-session", "-d", "-s", "lap", "-x", "100", "-y", "20", f"exec {sys.executable} {recorder} {self.received}")
+        w.tmux("-f", "/dev/null", "new-session", "-d", "-s", "lap", "-x", "100", "-y", "20", "-c", self.home, f"exec {sys.executable} {recorder} {self.received}")
         self.pane, pid = w.tmux("display-message", "-p", "-t", "lap:", "#{pane_id} #{pane_pid}").split()
         (self.home / ".claude/sessions" / f"{pid}.json").write_text(json.dumps({
             "pid": int(pid), "procStart": started(pid), "sessionId": PEER, "status": "idle", "statusUpdatedAt": int(w.t0 * 1000) - 50_000,
-            "tmux": f"lap:@1.{self.pane}"}))
+            "cwd": str(self.home), "tmux": f"lap:@1.{self.pane}"}))
         self.shown = fakes.page(self.home / "notes/laptop.html", "<!doctype html><h1>written on the laptop</h1>")
         self.figure = fakes.page(self.home / "notes/figure.svg",
                                  '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>')
