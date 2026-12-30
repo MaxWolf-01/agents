@@ -2267,7 +2267,7 @@ function turnHours() {
   if (!atHome()) goHome();
   render();
   const at = $("home").querySelector(hoursUi.table ? ".agent-hours .copy" : ".agent-hours .turn");
-  at?.focus({ preventScroll: true });
+  if (at) takeKeyboard(at);
   at?.closest(".agent-hours").scrollIntoView({ block: "nearest" });
 }
 
@@ -2305,7 +2305,6 @@ function drawUsage() {
     limitsDrawn = ringShown;
     $("limits").replaceChildren(...ringNodes.map((r) => mount(r)));
   }
-  if ($("usage").hidden) return;
   const listNodes = limitsList(plans), listShown = JSON.stringify(listNodes);
   if (listShown !== usageDrawn) {
     usageDrawn = listShown;
@@ -4302,6 +4301,21 @@ function listenTo(host) {
     heard(Events.toldBy(net(), host, ev), host);
   };
 }
+const pendingArrivals = new Map<string, { ev: any; was: string | null; own: boolean; inLayout: boolean }>();
+function finishArrival(ev, m, { was, own, inLayout }) {
+  if (m.kind === "session") return render(); // its sidebar's, never the layout's; drawSession reloads it once rewritten
+  const does = Events.arrival(ev, m, { current, was, title: titleOf(m), of: unit(m.group)?.title ?? m.group, own, inLayout, phone: phone() });
+  apply({ select: does.front ? m.id : undefined });
+  const v = ws.view(m.id);
+  if (v && does.reload) reloadWhenFree(v.element.querySelector("iframe"));
+  if (does.focus) ws.focus(m.id);
+  if (v && does.marked) {
+    const panel = panelElement(v.panelId);
+    panel?.classList.add("arrived");
+    setTimeout(() => panel?.classList.remove("arrived"), 2500);
+  }
+  note(does.note);
+}
 async function heard(ev, host = home) {
   if (ev.type === "code") return newCode(ev);
   if (Events.forPages(ev)) return tellPages({ ...ev, base: base(host) });
@@ -4319,23 +4333,21 @@ async function heard(ev, host = home) {
   await refresh(Events.changedBy(ev), host);
   if (ev.type === "disk") retryReading(host);
   if (!ws) return; // the workspace starts on what is read by then
+  if (ev.type === "disk" && pendingArrivals.size) {
+    for (const [id, p] of [...pendingArrivals]) {
+      const m = state.members.find((x) => x.id === id);
+      if (m) { pendingArrivals.delete(id); finishArrival(p.ev, m, p); }
+    }
+  }
   const hidden = hiddenAccounts.has(read.units.find((u) => u.unit === ev.unit)?.account);
   if (ev.type === "board") return Events.boardOpens(ev, hidden) ? openBoard(ev.url, ev.unit, false) : render();
   const along = Events.alongTo(ev, current, goneUnit);
   if (along) return frameUnit(along);
   if (ev.type !== "added" && ev.type !== "reopened") return host === home ? apply() : undefined;
   const m = state.members.find((x) => x.group === ev.unit && x.mid === ev.id) ?? await memberOf(ev.unit, ev.id);
-  if (!m) return apply();
-  if (m.kind === "session") return render(); // its sidebar's, never the layout's; drawSession reloads it once rewritten
-  const does = Events.arrival(ev, m, { current, was, title: titleOf(m), of: unit(m.group)?.title ?? m.group, own, inLayout, phone: phone() });
-  apply({ select: does.front ? m.id : undefined });
-  const v = ws.view(m.id);
-  if (v && does.reload) reloadWhenFree(v.element.querySelector("iframe"));
-  if (does.focus) ws.focus(m.id);
-  if (v && does.marked) {
-    const panel = panelElement(v.panelId);
-    panel?.classList.add("arrived");
-    setTimeout(() => panel?.classList.remove("arrived"), 2500);
+  if (!m) {
+    pendingArrivals.set(vid(ev.unit, ev.id), { ev, was, own, inLayout });
+    return apply();
   }
-  note(does.note);
+  finishArrival(ev, m, { was, own, inLayout });
 };
