@@ -199,6 +199,8 @@ def test_whether_an_agents_heavy_command_may_run_here_and_why(desk: Path, others
     code, said, refusal = asked()
     assert (code, said) == (3, {"may": False, "why": "closed", "open_until": None, "others": ["pc"]})
     assert refusal.startswith("Refused on desk: `make test` is a test suite") and "closed for agents' work while pc answers" in refusal
+    plain = in_process(room.main, "may")
+    assert (plain.returncode, plain.stdout) == (3, "") and plain.stderr.startswith("Refused on desk: this is a test suite")
     others["pc"] = "locked"
     assert asked()[0] == 3, "a machine whose home is locked answers"
     others["pc"] = "unreachable"
