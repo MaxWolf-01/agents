@@ -252,6 +252,7 @@ def test_a_page_whose_options_scroll_inside_a_box_is_past_one_screen(tmp_path):
     assert [kinds(lint(tmp_path, options % ("<p>Option</p>" * n), "--one-screen")[1]) for n in (4, 20)] == [[], ["scrolls"]]
 
 
+@pytest.mark.starts_process
 def test_labels_that_take_no_pointer_still_collide(tmp_path):
     """The reader sees text the pointer passes through, so hit-testing it must not lose it, however
     firmly the page says so."""
