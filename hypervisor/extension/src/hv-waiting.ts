@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { matters, worded } from "./hv-matters.ts";
 import { byPlace, type HubConfig, hubOf, type Item, open, SITTING, shownItem, stamp, stands, waiting } from "./queue.ts";
 import { command } from "./said.ts";
+import { formatLocal } from "./time.ts";
 
 /** How much a listing shows of what is to judge: with the queue, less than the 50 KB that pi hands on of a command's output. */
 const AT_ONCE = 30;
@@ -26,8 +27,11 @@ worth more than the middle of what else waits, and whatever comes after the firs
 
 /** The list, or the item `id` whole. */
 export async function listed(hub: HubConfig, store: string, id: string | undefined, now: number): Promise<string> {
-	const { items, away, silent } = await waiting(hub, store);
-	const missing = silent.length ? [`No answer from ${silent.join(", ")}: what waits there is missing here.`] : [];
+	const { items, away, silent, unread } = await waiting(hub, store);
+	const missing = [
+		...(silent.length ? [`No answer from ${silent.join(", ")}: what waits there is missing here.`] : []),
+		...unread.map(({ source, read }) => `lifelog's ${source} cannot be read now: ${read ? `its items here are from ${formatLocal(new Date(read * 1000))}` : "its items are missing here"}.`),
+	];
 	const whole = (item: Item) => `${shownItem(item, now, id !== undefined)}\n  of: ${stamp(item)}`;
 	const left = items.filter((item) => !stands(item) && !open(item, now)).toSorted(byPlace);
 	if (id === "--left-out") return [left.map((item) => `${item.id}, urgent ${item.judged!.urgent}, important ${item.judged!.important}: ${item.title}. ${item.judged!.why}`).join("\n") || "The queue leaves nothing out.", ...missing].join("\n\n");
