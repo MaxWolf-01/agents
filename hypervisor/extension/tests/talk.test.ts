@@ -497,6 +497,9 @@ test("the-hypervisor-is-talked-to-by-voice#P4: the talk's page opens for this ma
 		assert.ok(own.status === 200 && own.text.includes(holds), file);
 		for (const headers of [{ Origin: "https://elsewhere.example" }, { Host: "elsewhere.example" }] as Record<string, string>[]) assert.ok(!(await get(file, headers)).text.includes(holds), `${file} for ${JSON.stringify(headers)}`);
 	}
+	const sheets = [...(await get("/tokens.css", {})).text.matchAll(/@import "([^"]+)"/g)].map(([, file]) => file!);
+	assert.ok(sheets.length, "the house style is in several files");
+	for (const file of sheets) assert.equal((await get(file, {})).status, 200, `${file}, which the page's colours are in`);
 	const page = (origin: string, host?: string) => new WebSocket(own.replace("http", "ws"), { origin, ...(host ? { headers: { Host: host } } : {}) });
 	for (const [origin, host] of [["https://elsewhere.example"], [own, "elsewhere.example"]] as const) await assert.rejects(once(page(origin, host), "open"), `${origin} by ${host}`);
 	const first = page(own);

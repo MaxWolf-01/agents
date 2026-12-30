@@ -437,8 +437,8 @@ test("the-hypervisor-is-talked-to-by-voice#P5: whatever was read as an answer go
 				const holds = (answer?: Answer) => answer !== undefined && (items.includes(answer.item) || answer.item === to || (answer.item === HYPERVISOR.id && (answer.perhaps !== undefined || placements.some(({ to, all }) => all.includes(word) || (to === undefined && all.some((one) => wordsOf(answer.words).includes(one)))))) || answer.instead !== undefined) && wordsOf(answer.words).includes(word);
 				const out = did.some(({ effect }) => effect.type === "deliver" && holds(effect.answer));
 				const told = did.slice(Math.max(0, at - 3)).some(({ effect }) => [...items, to].some((id) => spokenBy(effect).includes(`Nothing was sent on "the ${id} question"`)) || wordsOf(/Nothing was sent of "(.*?)"/.exec(spokenBy(effect))?.[1] ?? "").includes(word));
-				// What goes to the mind, again where it could not tell, is for nobody yet.
-				const waits = [state.holding, ...state.placing].some((one) => one && wordsOf(one.answer.words).includes(word)) || [state.pending?.answer, ...state.unsent.map(({ answer }) => answer), ...broken].some(holds);
+				// What goes to the mind, again where it could not tell, is for nobody yet, nor is what he is asked about.
+				const waits = [state.holding, state.pending?.asksWhom ? state.pending : undefined, ...state.placing].some((one) => one && wordsOf(one.answer.words).includes(word)) || [state.pending?.answer, ...state.unsent.map(({ answer }) => answer), ...broken].some(holds);
 				assert.ok(out || told || waits, `"${word}" on ${item} went nowhere`);
 			}
 		}),
