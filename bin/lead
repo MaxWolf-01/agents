@@ -341,7 +341,7 @@ def command_on(entry: Mapping) -> list[str]:
     return ["env", 'PATH="$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:$PATH"', str(Path(entry["queue"]).parents[2] / "bin/lead")]
 
 
-def run_on(entry: Mapping, words: Sequence[str]) -> tuple[int, str]:  # pragma: no cover: starts ssh; tests/lead.test holds it
+def run_on(entry: Mapping, words: Sequence[str]) -> tuple[int, str]:  # pragma: no cover: starts ssh; tests/test_lead.py's full path holds it
     """`lead` there: its exit, or 255 where the machine does not answer, and what it printed, or why it failed."""
     try:
         done = subprocess.run([*leading.SSH, entry["ssh"], *command_on(entry), *words], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=2 * LETS_GO + 60, check=False)

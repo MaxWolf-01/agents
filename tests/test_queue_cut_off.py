@@ -668,7 +668,7 @@ def test_pc_says_that_it_cannot_reach_a_machine_no_list_names(fleet: Fleet, monk
 
 @pytest.mark.full_path
 @pytest.mark.starts_process
-def test_a_target_keeps_the_numbers_as_the_simulation_has_it(tmp_path: Path) -> None:
+def test_a_target_keeps_the_numbers_as_the_simulation_has_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The property is about `Numbers`, and what runs is `start-numbers`: both say the same through any order of calls."""
     script, env = Path(queue.__file__).resolve().parents[1] / "skills/dispatch/start-numbers", {**os.environ, "HOME": str(tmp_path)}
     gone = subprocess.Popen(["true"])
@@ -688,3 +688,8 @@ def test_a_target_keeps_the_numbers_as_the_simulation_has_it(tmp_path: Path) -> 
         assert said == expected, (what, by, number, settled, done.stderr)
         seen[what, expected] += 1
     assert len(seen) == 7, "each answer came up"
+    for by in (PC, LAPTOP):
+        for home, highest in ((tmp_path, numbers.highest[by]), (tmp_path / "locked", None)):
+            monkeypatch.setattr(queue.hosts, "here", lambda by=by: by)
+            monkeypatch.setattr(queue.hosts, "reach", lambda _, home=home: ["env", f"HOME={home}"])
+            assert queue.highest_start("agent@pc") == highest

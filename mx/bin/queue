@@ -1055,9 +1055,9 @@ def ask(target: str, start: Sequence[str]) -> str | None:  # pragma: no cover: s
     return next(iter(hosts.parse(done.stdout).get("answer", [])), None)
 
 
-def highest_start(target: str) -> int | None:  # pragma: no cover: starts ssh; tests/lead.test holds it
+def highest_start(target: str) -> int | None:  # pragma: no cover: starts ssh; test_a_target_keeps_* holds it
     """The highest number <target> has had of this machine's starts; None where it does not answer."""
-    script = f'cat "$HOME/.local/state/mx/starts/{hosts.here()}" 2> /dev/null | head -n 1; echo asked'
+    script = f'[ -d "$HOME" ] || exit 1; cat "$HOME/.local/state/mx/starts/{hosts.here()}" 2> /dev/null | head -n 1; echo asked'
     done = subprocess.run([*hosts.reach(target), "bash", "-s"], input=script, capture_output=True, text=True, check=False)
     said = done.stdout.split()
     return None if said[-1:] != ["asked"] else int(said[0]) if len(said) == 2 else 0

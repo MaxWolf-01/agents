@@ -37,6 +37,7 @@ SSH_STUB = r"""#!/usr/bin/env bash
 while [[ $1 == -* ]]; do [ "$1" = -l ] && { user=$2; shift; }; shift; done
 host=${1#*@}; [[ $1 == *@* ]] && user=${user:-${1%@*}}; user=${user:-max}; shift
 home="$HOMES/$host/$user"
+unset LEAD_DIR  # it is the caller's
 [ -e "$HOMES/$host/down" ] && { echo "ssh: connect to host $host port 22: Connection timed out" >&2; exit 255; }
 [ -e "$HOMES/$host/locked" ] && { echo "$user@$host: Permission denied (publickey)." >&2; exit 255; }
 [ -e "$HOMES/$host/drops-after" ] && [[ $1 == rsync* ]] && {
@@ -131,11 +132,11 @@ def run_cases(work: Path) -> None:
     (stub / "ssh-add").write_text("#!/bin/sh\nexit \"${AGENT_RC:-0}\"\n")
     for exe in stub.iterdir():
         exe.chmod(0o755)
-    env = {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}", "HOMES": str(homes), "DROPPING": DROPPING, "RUN_LOG_DIR": str(logs)}
+    env = {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}", "HOMES": str(homes), "DROPPING": DROPPING, "RUN_LOG_DIR": str(logs), "MACHINES_FILE": str(work / "none.json"), "LEAD_DIR": str(work / "lead")}
 
-    def pull(*sources: str, worker_hosts: bool = False, run_log: str = str(Path(__file__).with_name("fake-run-log")),
+    def pull(*sources: str, worker_hosts: bool = False, led: bool = False, run_log: str = str(Path(__file__).with_name("fake-run-log")),
              **extra: str) -> subprocess.CompletedProcess:
-        return subprocess.run([str(SCRIPT), "--sources", *sources, *(["--worker-hosts"] if worker_hosts else []),
+        return subprocess.run([str(SCRIPT), "--sources", *sources, *(["--worker-hosts"] if worker_hosts else []), *(["--led"] if led else []),
                                "--root", str(root), "--run-log", run_log],
                               env={**env, **extra}, capture_output=True, text=True, timeout=120, check=False)
 
@@ -317,6 +318,37 @@ def run_cases(work: Path) -> None:
     done = pull(worker_hosts=True, MACHINES_FILE=str(work / "none.json"))
     check("...and with no list to read, the run fails before a pull, saying why", (1, "fail", True),
           (done.returncode, last_run()["outcome"], "none.json" in last_run()["reason"]))
+
+    # --- what moves with the lead
+
+    leader = homes / "leader/max"
+    led = {str(write(leader / part, "{}").relative_to(leader)) for part in (
+        ".local/state/mx/lead/heard", ".local/state/mx/lead/began", ".local/state/drain/log.jsonl", ".local/share/hypervisor/optchat/profiles/hv/main.jsonl", ".local/share/hypervisor-inputs/a.md")}
+    led.add(str(write(leader / ".local/state/mx/queue/state.json", json.dumps({"writes": 12, "waiting": ["newer"]}, indent=1)).relative_to(leader)))
+    write(leader / ".local/share/hypervisor/optchat-pi/auth.json", "a sign-in")
+    write(leader / ".local/state/mx/lead/said", "a boot")
+    write(leader / ".claude/projects/p/aaaa.jsonl", "{}\n")
+    pull("leader")
+    check("what moves with the lead is copied, the sign-in and what is the machine's own not", {*led, ".claude/projects/p/aaaa.jsonl"}, tree(root / "leader/max"))
+    write(leader / ".claude/projects/p/bbbb.jsonl", "{}\n")
+    write(leader / ".local/state/drain/log.jsonl", "later")
+    done = pull("leader", led=True)
+    check("--led refreshes that alone and leaves the rest of the copy", (0, "later", {*led, ".claude/projects/p/aaaa.jsonl"}),
+          (done.returncode, (root / "leader/max/.local/state/drain/log.jsonl").read_text(), tree(root / "leader/max")))
+    write(leader / ".local/state/mx/queue/state.json", json.dumps({"writes": 4, "waiting": ["older"]}, indent=1))
+    done = pull("leader")
+    kept = root / "leader/max.before-put-back"
+    check("a source whose queue was written fewer times than its copy had its disk put back: what the copy held is kept, and said", (led, 12, 4, True),
+          (tree(kept), *(json.loads((at / ".local/state/mx/queue/state.json").read_text())["writes"] for at in (kept, root / "leader/max")), str(kept) in done.stderr))
+
+    write(work / "lead/heard", "0 - -\n")
+    write(homes / "leader/max/.local/state/mx/lead/heard", "3 leader crew\n")
+    listed = write(work / "leaders.json", json.dumps([{"name": name, "ssh": name, "queue": "/mx/bin/queue"} for name in ("leader", "crew")]))
+    pull("leader", MACHINES_FILE=str(listed))
+    check("a run hears who leads of the machines in the list", "3 leader crew", (work / "lead/heard").read_text().strip())
+    write(work / "broken.json", "{")
+    done = pull("leader", MACHINES_FILE=str(work / "broken.json"))
+    check("...and one that cannot ask pulls all the same", (0, True), (done.returncode, "who leads was not asked" in done.stderr))
 
     # --- a run log that cannot be written to
 

@@ -27,7 +27,7 @@ LED = (f"{STATE}/heard", f"{STATE}/began", str(QUEUE), str(DRAIN), f"{HYPERVISOR
 """What moves with the lead, from a home, as rsync's filter takes it."""
 NOT_LED = (f"{HYPERVISOR}/optchat-pi/auth.json",)  # a sign-in, which each machine makes for itself
 REFUSED = 94  # `lead-number`'s exit for an order under a lead that is over
-SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2"]
+SSH = ["ssh", "-oBatchMode=yes", "-oConnectTimeout=5", "-oStrictHostKeyChecking=accept-new", "-oServerAliveInterval=15", "-oServerAliveCountMax=2"]
 WITHIN = 20  # seconds a machine has to say who leads
 
 
@@ -142,7 +142,7 @@ def parsed(out: str) -> Lead | None:
 Run = Callable[[str, Sequence[str]], tuple[int, str]]
 
 
-def over_ssh(to: str, words: Sequence[str]) -> tuple[int, str]:  # pragma: no cover: starts ssh; tests/lead.test holds it
+def over_ssh(to: str, words: Sequence[str]) -> tuple[int, str]:  # pragma: no cover: starts ssh; tests/test_lead.py's full path holds it
     try:
         done = subprocess.run([*SSH, to, shlex.join(words)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=WITHIN, check=False)
     except subprocess.TimeoutExpired:
