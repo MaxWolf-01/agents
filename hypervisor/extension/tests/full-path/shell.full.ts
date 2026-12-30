@@ -13,7 +13,7 @@ import { isSummary, type Reply, type Request, standInAnthropic, textOf } from ".
 const HV = path.resolve(import.meta.dirname, "../../../hv");
 const MX_BIN = path.resolve(import.meta.dirname, "../../../../mx/bin");
 const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-shell-")));
-const [bin, home, store] = ["bin", "home", "store"].map((d) => path.join(dir, d));
+const [bin, home, store] = ["bin", "home", "home/.local/share/hypervisor"].map((d) => path.join(dir, d));
 const agent = path.join(store, "optchat-pi");
 for (const d of [bin, home, agent]) mkdirSync(d, { recursive: true });
 const realTmux = execFileSync("sh", ["-c", "command -v tmux"], { encoding: "utf8" }).trim();
@@ -25,10 +25,12 @@ const turns: Request[] = [];
 const anthropic = await standInAnthropic((request) => (isSummary(request) ? { text: "a line of memory" } : (turns.push(request), plan.shift() ?? { text: "ok" })));
 writeFileSync(path.join(agent, "models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: anthropic.url } } }));
 
-const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, HV_HOME: home, HV_STORE: store, PI_OFFLINE: "1", ANTHROPIC_OAUTH_TOKEN: "sk-ant-oat01-own-sign-in" };
+const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, HV_HOME: home, HV_STORE: `${store}/`, PI_OFFLINE: "1", ANTHROPIC_OAUTH_TOKEN: "sk-ant-oat01-own-sign-in" };
 for (const name of ["TMUX", "TMUX_PANE", "MX_SPAWNED", "JOB_TMUX_SOCKET", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"]) delete env[name];
 const tmux = (...args: string[]) => execFileSync("tmux", args, { env, encoding: "utf8", stdio: "pipe" });
 const ping = (text: string) => execFileSync(HV, ["tell", "--ping", text], { env, encoding: "utf8", timeout: 60_000 });
+const sessions = (input: string, ...args: string[]) => execFileSync(path.join(MX_BIN, "sessions"), args, { env, encoding: "utf8", input, timeout: 60_000 });
+const record = () => JSON.parse(sessions("", "records", "hypervisor")).sessions[0] as { id: string; names: string[]; contexts: object[] };
 const bash = (command: string): Reply => ({ tool: "Bash", input: { command } });
 const log = () => {
 	const main = path.join(store, "optchat/profiles/hv/main");
@@ -50,7 +52,7 @@ after(async () => {
 	rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); // pi writes until it has ended
 });
 
-test("the hypervisor's bash runs in max's environment without its own sign-in, a long output fills neither its context nor its memory, and a job's end starts a turn, after a restart too", { timeout: 300_000 }, async () => {
+test("the hypervisor's bash runs in max's environment without its own sign-in, a long output fills neither its context nor its memory, and a job's end starts a turn, after a restart too, as does a message to it by its name", { timeout: 300_000 }, async () => {
 	plan.push(bash('command -v job; pwd; env | grep -E "^(PI_CODING_AGENT_DIR|PI_CACHE_RETENTION|ANTHROPIC_)|own-sign-in"; echo looked'), bash("seq 200000"), { text: "looked" });
 	ping("look around");
 	await asked("the first turn", 3);
@@ -78,7 +80,13 @@ test("the hypervisor's bash runs in max's environment without its own sign-in, a
 	process.kill(Number(pid), "SIGTERM");
 	assert.ok(await until(() => { try { process.kill(Number(pid), 0); return false; } catch { return true; } }, 30_000), "pi ended");
 	writeFileSync(path.join(home, "second"), "");
-	assert.ok(await until(() => readdirSync(path.join(home, ".local/state/mx/pi-inbox")).length === 1, 30_000), "the end waits for the hypervisor");
-	ping("back again");
+	assert.ok(await until(() => readdirSync(path.join(home, ".local/state/mx/pi-inbox")).filter((name) => name.endsWith(".json")).length === 1, 30_000), "the end waits for the hypervisor");
+	const before = record();
+	assert.deepEqual([before.names, before.contexts.length], [["hypervisor"], 1]);
+	assert.match(sessions("back again", "tell", "--to", "hypervisor", "--wake", "--sender", "a timer"), /hypervisor/);
+	assert.ok(await until(() => log().some(({ kind, text }) => kind === "work" && /\[a timer\] \(sent [^)]*\) back again/.test(text)), 60_000), "what woke it is told to it");
+	const { id, contexts } = record();
+	assert.deepEqual([id, contexts.length], [before.id, 1], "the next start goes on with the session");
+	assert.deepEqual(readdirSync(path.join(store, "inbox")), ["read"], "nothing is left where nobody looks");
 	assert.ok(await until(() => turns.slice(8).some((request) => ENDED.test(request.messages.map((m) => textOf(m)).join("\n").replace(/<chat>[^]*?<\/chat>/, ""))), 60_000), "the next start hears of it");
 });

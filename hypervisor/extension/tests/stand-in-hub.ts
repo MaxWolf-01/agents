@@ -6,10 +6,12 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
-import { queueTools } from "../src/tools.ts";
-import { resultText } from "./helpers.ts";
+import { act, type Act } from "../src/acts.ts";
+import { judged } from "../src/hv-judge.ts";
+import { listed } from "../src/hv-waiting.ts";
+import type { Given } from "../src/queue.ts";
 
-/** A hub of the test's own whose answers, by path, the test sets, one with an `error` a refusal; `posted` holds what it was sent. `tell` sends an event to the streams of one path, and `hangUp` ends them. The tools and the hub share `clock`. */
+/** A hub of the test's own whose answers, by path, the test sets, one with an `error` a refusal; `posted` holds what it was sent. `tell` sends an event to the streams of one path, and `hangUp` ends them. The commands and the hub share `clock`. */
 export async function standInHub(t: TestContext, answers: Record<string, object>, clock = Date.now) {
 	const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-hub-")));
 	const socket = path.join(dir, "hub.sock");
@@ -45,8 +47,8 @@ export async function standInHub(t: TestContext, answers: Record<string, object>
 		server.close();
 		rmSync(dir, { recursive: true, force: true });
 	});
-	const [waiting, judge, act, tellTalk] = queueTools({ socket }, store, clock);
-	const call = (tool: typeof waiting, params: object) => tool.execute("call", params as never, undefined, undefined, undefined as never).then(resultText);
+	/** The item as the last listing showed it, by its id: what a judgment takes back. */
+	const seen = new Map<string, string>();
 	return {
 		config: { socket },
 		store,
@@ -57,10 +59,13 @@ export async function standInHub(t: TestContext, answers: Record<string, object>
 		streams: (address: string) => at(address).size,
 		tell: (type: string, address = "/events") => at(address).forEach((stream) => stream.write(`data: ${JSON.stringify({ type })}\n\n`)),
 		hangUp: (address = "/events") => at(address).forEach((stream) => stream.end()),
-		waiting: (params = {}) => call(waiting, params),
-		act: (params: object) => call(act, params),
-		tellTalk: (params: object) => call(tellTalk, params),
-		judge: (...judgments: object[]) => call(judge, { judgments }),
+		waiting: async ({ id }: { id?: string } = {}) => {
+			const text = await listed({ socket }, store, id, clock());
+			for (const item of text.split("\n\n")) if (item.includes("\n  of: ")) seen.set(item.split("\n")[0]!, item.split("\n  of: ")[1]!);
+			return text;
+		},
+		act: (asked: Act) => act({ socket }, asked),
+		judge: (...judgments: Omit<Given, "of">[]) => judged({ socket }, store, judgments.map((one) => ({ ...one, of: seen.get(one.id) ?? "" })), clock()),
 		file: () => JSON.parse(readFileSync(path.join(store, "judgments.json"), "utf8")) as Record<string, Record<string, unknown>>,
 	};
 }

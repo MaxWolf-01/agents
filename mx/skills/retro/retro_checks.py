@@ -132,7 +132,7 @@ fi
 [ "$stage" = "${STUB_FAILS_AT:-}" ] && { echo "API Error: overloaded"; exit 1; }
 case $stage in
     "read fresh") mkdir -p notes && echo "notes" > notes/git.md && for b in $(jq -r '.[].name' batches.json); do echo notes > "notes/$b.md"; done ;;
-    "follow up") echo "follow-up" > follow-up.md ;;
+    "follow up") echo "follow-up" > follow-up.md && echo "again" > again.md ;;
     "go deep") mkdir -p deep && for f in leading-words permissions; do echo "deep" > "deep/$f.md"; done ;;
     "lens pass") mkdir -p lens-pass && for f in architecture bloat tests footguns escaped-defects; do echo "lens" > "lens-pass/$f.md"; done ;;
     "how the user prompts") echo "## Findings and candidates" > prompting/patterns.md ;;

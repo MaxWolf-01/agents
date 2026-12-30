@@ -3,10 +3,10 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro"]
 # ///
-"""List the agent sessions on this host, find one on any host by its id or its name, give one a message, and say how to
-start one, whatever base harness runs them.
+"""List the agent sessions on this host, find one on any host by its id or its name, give one a message, open those this
+session was given, and start one, whatever base harness runs them.
 
-Every command that answers prints JSON.
+`list`, `records`, `open` and `one-shot` print JSON.
 
 `list`, one object per session (`harness` is the adapter's directory under mx/adapters; a session in the background has
 no pid and no pane, and its state is in its base harness's own word):
@@ -43,7 +43,11 @@ Examples:
     sessions list --background | jq -r '.[] | select(.state == "idle") | .name'
     sessions id
     sessions records k7m4 | jq '.sessions[0].contexts'
-    echo "the migration is merged" | sessions tell --to k7m4 --sender hypervisor
+    sessions list --plain
+    echo "the migration is merged" | sessions tell --to k7m4
+    echo "the release waits for your yes" | sessions tell --to hypervisor --wake
+    sessions inbox
+    echo "fix the board" | sessions start --name board-fix --dir ~/repos/agents --kind code
     echo "fix the board" | sessions open --name board-fix --dir ~/repos/agents --model gemini-4-neon --effort high
     sessions one-shot --model opus --account work --kind make
     sessions one-shot --model gemini-4-neon --writes /tmp/notes --command 'git log *' --command 'git show *'
@@ -51,6 +55,7 @@ Examples:
 
 import dataclasses
 import json
+import os
 import subprocess
 import sys
 import time
@@ -63,16 +68,19 @@ from tyro.extras import SubcommandApp
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import base_harness  # noqa: E402
+import start_session  # noqa: E402
 
 app = SubcommandApp()
 
 
 @app.command(name="list")
-def list_(background: bool = False) -> None:
+def list_(background: bool = False, plain: bool = False) -> None:
     """List the running sessions.
 
     Args:
         background: List those a base harness runs in the background too, which takes starting it.
+        plain: Print a line for each instead: its code and name, its base harness, its state, its directory, its tmux window
+            and the session that started it.
     """
     live, was = base_harness.live_sessions(), base_harness.given_up(base_harness.records())
     rows = [recorded(s.id, was) | {"harness": base_harness.harness_of(s), "id": s.id, "name": s.name, "state": s.state,
@@ -80,7 +88,16 @@ def list_(background: bool = False) -> None:
     if background:
         rows += [recorded(s.id, was) | {"harness": harness, "id": s.id, "name": s.name, "state": s.state, "cwd": s.cwd and str(s.cwd),
                   "pid": None, "pane": None, "background": True, "status": None} for harness, s in base_harness.background_sessions(live)]
-    print(json.dumps(rows))
+    if not plain:
+        return print(json.dumps(rows))
+    panes = base_harness.own_tmux("list-panes", "-a", "-F", "#{pane_id} #{session_name}:#{window_name}").stdout.splitlines()
+    windows = dict(line.split(" ", 1) for line in panes)
+    for row in rows:
+        record = base_harness.by_context(row["id"])
+        by = record and base_harness.started_by(record)
+        where = "background" if row["background"] else windows.get(row["pane"], "no tmux window")
+        print(" · ".join(filter(None, [base_harness.called(record) if record else row["name"] or row["id"], row["harness"], row["state"], row["cwd"], where,
+                                       by and f"started by {by}"])))
 
 
 def recorded(context: str, was: Mapping[str, dict[str, str]]) -> dict:
@@ -145,28 +162,113 @@ def here(record: dict) -> dict:
 
 
 @app.command
-def tell(sender: str, to: str = "", pid: int = 0) -> None:
-    """Give a running session of this host the message on stdin.
+def tell(sender: str = "", to: str = "", pid: int = 0, wake: bool = False) -> None:
+    """Give a session of this host the message on stdin, and say whether it has it now.
+
+    A session on a base harness with an inbox (pi) is told of it at its next turn, by its sender and its first line, and opens
+    it when it chooses. One without an inbox has it at once. A message that comes from a session ends in how to answer it.
 
     Args:
-        sender: Who the message is from, as the session reads it.
-        to: The session, as `records` takes it.
+        sender: Who the message is from, as the session reads it; if not given, the session this runs in, else its tmux window
+            or its directory.
+        to: The session, as `records` takes it. One that has ended finds the message when it is resumed, where it has an inbox.
         pid: The session's process, as `list` gives it, instead of --to.
+        wake: Start a turn on it at once, and the session itself where it has ended and has a command that starts it.
     """
     if bool(to) == bool(pid):
         sys.exit("say which session, by --to or by --pid")
-    if to:
-        record = here(the_one(to, *base_harness.every_session(time.time())))
-        if record["state"] == "ended":
-            sys.exit(f"{base_harness.called(record)} has ended")
-        pid = record["held"]["pid"]
+    record = here(the_one(to, *base_harness.every_session(time.time()))) if to else None
+    ended = record and record["state"] == "ended"
+    pid = pid or (record["held"] or {"pid": 0})["pid"]
     session = next((s for s in base_harness.live_sessions() if s.pid == pid), None)
-    if session is None:
+    if not session and not ended:
         sys.exit(f"no session runs as process {pid}")
+    if not (text := sys.stdin.read().strip()):
+        sys.exit("the message on stdin is empty")
+    if me := own_record():
+        text += f"\n\n(To answer: `sessions tell --to {me['code']}`, with the message on stdin.)"
+    sender = sender or (base_harness.called(me) if me else window() or str(Path.cwd()))
+    if ended:
+        return tell_ended(record, text, sender, wake)
+    called = base_harness.called(record) if record else session.name or session.id
     try:
-        base_harness.send(session, sys.stdin.read(), sender)
+        has_it = base_harness.send(session, text, sender, wake)
     except base_harness.Unreachable as why:
-        sys.exit(f"{session.name or session.id} cannot be messaged: {why}")
+        sys.exit(f"{called} cannot be messaged: {why}")
+    print(f"{called} has it" if has_it else f"in the inbox of {called}, which is told of it at its next turn; --wake starts one")
+
+
+def tell_ended(record: dict, text: str, sender: str, wake: bool) -> None:
+    called = base_harness.called(record)
+    if not base_harness.leave(record, text, sender, wake):
+        sys.exit(f"{called} has ended")
+    if not (wake and record["start"]):
+        return print(f"{called} has ended, and finds it in its inbox when it is resumed")
+    if (started := subprocess.run(record["start"], stdin=subprocess.DEVNULL, check=False)).returncode:
+        sys.exit(f"{called} has ended, and finds it in its inbox when it is resumed: {' '.join(record['start'])} exited {started.returncode}")
+    print(f"{called} was started on it")
+
+
+def own_record() -> dict | None:
+    return (context := base_harness.session_id()) and base_harness.by_context(context) or None
+
+
+def window() -> str:
+    """The tmux window this runs in, as `session:window`."""
+    pane = os.environ.get("TMUX_PANE")
+    return base_harness.own_tmux("display-message", "-p", "-t", pane, "#{session_name}:#{window_name}").stdout.strip() if pane else ""
+
+
+@app.command
+def inbox(which: tyro.conf.Positional[str] = "", all: bool = False) -> None:
+    """List the messages that wait for this session, a line for each: its id, sender, size, age and subject. With an id or
+    --all, print those whole, which then wait no longer.
+
+    Args:
+        which: The id of the message to open.
+        all: Open every message.
+    """
+    letters = base_harness.letters()
+    if not letters and not which:
+        return print("Nothing waits in the inbox.")
+    if not which and not all:
+        for one in letters:
+            minutes = int(time.time() - one.at) // 60
+            age = f"{minutes} min" if minutes < 60 else f"{minutes // 60} h" if minutes < 2880 else f"{minutes // 1440} d"
+            print(f"{one.id}  {one.sender}  {len(one.body.encode())} B  {age} old  {one.subject}")
+        return
+    chosen = [one for one in letters if all or which == one.id]
+    if not chosen:
+        sys.exit(f"no unread message {which}: `sessions inbox` lists what waits")
+    for one in chosen:
+        one.open()
+    print("\n\n".join(f"[{one.sender}] (sent {time.strftime('%a %Y-%m-%d %H:%M %Z', time.localtime(one.at))}) {one.body}" for one in chosen))
+
+
+@app.command
+def start(name: str, dir: Path, kind: str, model: str = "", effort: str = "", account: str = "", wrote: str = "") -> None:
+    """Start an interactive session whose first message is stdin, in a new window of its repo's tmux session, where the user can
+    step into it. `pick-model` says what it runs on, and the answer says that and why. Started from a session, its first message
+    ends in how to report back to that one.
+
+    Args:
+        name: What the window and the session are called.
+        dir: The directory it runs in.
+        kind: The kind of work, as `pick-model --help` lists them.
+        model: A model to use in the default's place: one the user named, or one you have a reason for.
+        effort: An effort to use in the default's place.
+        account: The account the project's work is on; `pick-model`'s own default if not given.
+        wrote: For a review, the family of models that wrote what it judges: claude or gemini.
+    """
+    if not (prompt := sys.stdin.read().strip()):
+        sys.exit("the first message, on stdin, is empty")
+    if me := own_record():
+        prompt += (f"\n\nSession {base_harness.called(me)} started you. Report to it when you finish: `sessions tell --to {me['code']}`, with what happened "
+                   "and where the user should look on stdin. With `--wake` it acts on it at once: for what needs the user.")
+    try:
+        print("\n".join(start_session.start(name, dir, prompt, start_session.picked(kind, model, effort, account, wrote), me["id"] if me else "", base_harness.own_tmux)))
+    except (start_session.NotStarted, base_harness.Refused) as why:
+        sys.exit(str(why))
 
 
 @app.command(name="open")

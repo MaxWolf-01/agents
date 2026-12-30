@@ -12,11 +12,12 @@ from claude_type import Terminal, runs
 from typed_message import Place, ends, turn_ends, typed
 
 HOLDS = ("messagingSocketPath",)
+INBOX = ""
 
 INBOX_SECONDS = 5  # how long a session has to take a message
 
 
-def send(session: LiveSession, text: str, sender: str) -> None:
+def send(session: LiveSession, text: str, sender: str, wake: bool) -> None:
     """Write the message to the session's inbox socket."""
     try:
         inbox = json.loads((registry(session.home) / f"{session.pid}.json").read_text()).get("messagingSocketPath")

@@ -130,9 +130,30 @@ def test_a_pi_session_keeps_its_pages_with_mxs_own_files_and_is_not_on_the_hub(c
 
 def test_another_sessions_message_is_left_in_the_inbox_unless_the_pi_runs_without_a_terminal(own_home: Path) -> None:
     pi = base_harness.LiveSession("s", own_home, "", pid=os.getpid(), name="", state="idle", updated=0)
-    pi_send.send(pi, "merged\nall of it", "hypervisor")
+    assert base_harness.send(replace(pi, home=base_harness.state() / "pi"), "merged\nall of it", "hypervisor")
     [file] = (base_harness.state() / "pi-inbox").iterdir()
     assert file.name.startswith(f"s@{os.getpid()}@{base_harness.began(os.getpid())}@")
     assert {key: json.loads(file.read_text())[key] for key in ("from", "subject", "body")} == {"from": "hypervisor", "subject": "merged", "body": "merged\nall of it"}
     with pytest.raises(base_harness.Unreachable, match="without a terminal"):
-        pi_send.send(replace(pi, interactive=False), "merged", "hypervisor")
+        pi_send.send(replace(pi, interactive=False), "merged", "hypervisor", True)
+
+
+def test_a_message_that_wakes_nobody_waits_until_the_session_opens_it(call: pytest.MonkeyPatch) -> None:
+    pi = base_harness.LiveSession("s-pi", base_harness.state() / "pi", "", pid=os.getppid(), name="", state="idle", updated=0)
+    assert not base_harness.send(pi, "merged\nall of it", "k7m4 (board)", wake=False)
+    base_harness.send(pi, "needs you", "k7m4 (board)")
+    base_harness.send(replace(pi, id="another", pid=os.getpid()), "not yours", "k7m4 (board)", wake=False)
+    [letter] = base_harness.letters()
+    assert (letter.sender, letter.subject, letter.body) == ("k7m4 (board)", "merged", "merged\nall of it") and time.time() - letter.at < 60
+    letter.open()
+    assert base_harness.letters() == []
+    assert (base_harness.state() / "pi-inbox" / "read" / letter.file.name).is_file()
+
+
+def test_nothing_waits_for_a_shell_that_is_in_no_session(call: pytest.MonkeyPatch) -> None:
+    pi = base_harness.LiveSession("s-pi", base_harness.state() / "pi", "", pid=os.getppid(), name="", state="idle", updated=0)
+    base_harness.send(pi, "merged", "k7m4 (board)", wake=False)
+    assert len(base_harness.letters()) == 1
+    for variable in PI:
+        call.delenv(variable)
+    assert base_harness.letters() == []

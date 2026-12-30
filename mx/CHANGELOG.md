@@ -1,3 +1,10 @@
+## 1.2.16
+
+- The check of what a cleanup leaves counts jobs alone
+  `job` keeps its lock files in `.starting` beside the jobs since af40a1ac, and the check took that folder for a job left behind, so it failed in every whole run since. A fix to one line of a test; no product code changes. Checked on xmg19: the check itself passes.
+- Every later stage of the retro reads the whole month of the user's messages
+  A retro now sorts the past month of the user's messages near the start of a run, right after its fresh reading of the period, where it did so after most stages had finished. The file it hands on holds every reading by week, with example messages and how often two readings by models agreed, where it held two lists of groups. The stages that pick, trace or weigh read it: follow-up, go-deep, the lens pass, prompting and synthesis. Follow-up also writes `again.md`, which holds each thing the user had to say again against the rules already written, and says whether the rule does not hold, is not read where the agent acts, was written since, or is missing. The fresh reading gets none of it, and a test holds that.
+
 ## 1.2.15
 
 - Each machine starts the workers asked for on it, also while pc is away
