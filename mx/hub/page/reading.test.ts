@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { index, NET, row } from "./fixtures.ts";
-import { freshened, lacks, letGo, merged, NOT_READ, overtaken, overtakenClose, readingRetry, settledBy, shownOf, unreadHost, visitedAt, withNumbers } from "./reading.ts";
+import { freshened, freshDraws, lacks, letGo, merged, NOT_READ, overtaken, overtakenClose, readingRetry, settledBy, shownOf, unreadHost, visitedAt, withNumbers } from "./reading.ts";
 
 const both = (own: object, theirs: object) => merged(NET, index([], own), [["laptop", index([], theirs)]]);
 
@@ -131,4 +131,13 @@ test("readingRetry returns only the reading units and search hit belonging to th
   expect(readingRetry(units, { host: "pc" }, "pc", NET)).toEqual({ units: ["a", "c"], found: true });
   expect(readingRetry(units, { host: "pc" }, "laptop", NET)).toEqual({ units: ["laptop/b"], found: false });
   expect(readingRetry(units, null, "laptop", NET)).toEqual({ units: ["laptop/b"], found: false });
+});
+
+test("freshDraws skips a redraw when fresh only settles visits already laid over, and draws on unread flip, start landing, or other settled changes", () => {
+  expect(freshDraws([], false, false, false)).toBe(false);
+  expect(freshDraws([{ what: "visit", refused: false }], false, false, false)).toBe(false);
+  expect(freshDraws([{ what: "visit", refused: true }], false, false, false)).toBe(true);
+  expect(freshDraws([{ what: "pin", refused: false }], false, false, false)).toBe(true);
+  expect(freshDraws([], true, false, false)).toBe(true);
+  expect(freshDraws([], false, false, true)).toBe(true);
 });

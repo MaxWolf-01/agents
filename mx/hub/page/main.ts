@@ -39,7 +39,7 @@ import * as Events from "./events.ts";
 import { fitted as fittedIn, isStep, percent, scaledAbout, sizeOf, stepped } from "./zoom.ts";
 import { mount } from "./mount.ts";
 import { ago as agoAt } from "./times.ts";
-import { type Shown, type Whole, freshened, lacks, letGo, merged, NOT_READ, overtaken, overtakenClose, readingRetry, settledBy, shownOf, unreadHost, vid, visitedAt, withNumbers } from "./reading.ts";
+import { type Shown, type Whole, freshened, freshDraws, lacks, letGo, merged, NOT_READ, overtaken, overtakenClose, readingRetry, settledBy, shownOf, unreadHost, vid, visitedAt, withNumbers } from "./reading.ts";
 
 const RESTART = "__RESTART__"; // the hub writes in the command that brings it back
 const CODE = "__CODE__"; // the version of the code this tab runs, as the hub names it (newCode)
@@ -222,17 +222,19 @@ async function readHost(peer, r) {
   for (const p of answered) again.add(p.body.unit);
   merge();
   if (peer) draw();
-  if (!(await hold(peer, again))) return { newer: r.next }; // for who asked; awaited here, it would wait on this read
+  const held = await hold(peer, again);
+  if (!held.ok) return { newer: r.next }; // for who asked; awaited here, it would wait on this read
   for (const p of answered) pending.delete(p);
   Q.marking = Queue.stillMarking(Q.marking, peer ?? home, started);
-  derive();
+  const needDerive = held.changed || answered.length > 0;
+  if (needDerive) derive();
   if (peer && !(idx?.stale && idx.stale.at == null)) settled.add(peer);
   for (const k of Object.keys(localStorage)) {
     const [, kind, U] = k.match(/^hub:(panes|draft):(.*)$/s) ?? [];
     // a host that does not answer, or has not yet, keeps what was kept of its units
     if (kind && !read.units.some((u) => u.unit === U) && !(read.hosts ?? []).some((h) => h.host === hostOf(U) && unreadHost(h))) localStorage.removeItem(k);
   }
-  if (peer) draw();
+  if (peer) { if (needDerive) draw(); }
   else {
     if (ws) begin(); // the tab's first read found the hub restarting: it starts on the first that answers
     // what a host that does not answer shows is this hub's to say, from what it keeps and copied of it
@@ -348,20 +350,25 @@ const laidOutOf = (peer) => laidOut().map((u) => u.unit).filter((U) => peerOf(U)
 async function hold(peer, again) {
   const r = readers.get(peer), mine = laidOutOf(peer), wanted = mine.filter((U) => due(U, again));
   for (const U of letGo([...details.keys()].filter((U) => peerOf(U) === peer), mine, read.units, hiddenAccounts)) details.delete(U);
-  if (!peer) return await Promise.all(wanted.filter((U) => U === current || again.has(U)).map((U) => bring(U, again))), true;
-  let dirty = false;
+  if (!peer) {
+    const pick = wanted.filter((U) => U === current || again.has(U));
+    if (pick.length) await Promise.all(pick.map((U) => bring(U, again)));
+    return { ok: true, changed: pick.length > 0 };
+  }
+  let dirty = false, changed = false;
   while (wanted.length) {
     const U = wanted.shift();
     await bring(U, again);
+    changed = true;
     if (U === current) { derive(); draw(); dirty = false; }
     else dirty = true;
     if (r.next && wanted.length) {
       if (dirty) { derive(); draw(); }
       for (const left of wanted) if (again.has(left)) r.again.add(left);
-      return false; // each read brings one, however fast its events come
+      return { ok: false, changed }; // each read brings one, however fast its events come
     }
   }
-  return true;
+  return { ok: true, changed };
 }
 
 // The rest of this host's details, one after another, which leaves the browser's connections to what you do meanwhile,
@@ -505,8 +512,13 @@ const boardUnit = () => [current, handed?.unit].map(unit).find((u) => u?.board &
 // or loses included; anything else keeps the panels it framed.
 let applying = false;
 let rebuilding = false; // the workspace tells of every page it mounts and every badge set: the tab is drawn once, at the end
+let lastLayoutDoc = null;
+let lastLayoutSig = "";
 function apply({ select }: { select?: string } = {}) {
   const before = ws.getDocument();
+  const top = floats();
+  const sig = Layout.layoutSignature({ units: state.units, members: state.members, current, net: net(), top: top ? { over, ...top } : null });
+  if (!select && before === lastLayoutDoc && sig === lastLayoutSig) return rebuilding ? undefined : render();
   // a unit alone in the layout framed whole reads as no framing at all; a unit with nothing open had no framing, and
   // gets one with its first pane
   const onUnit = current && (ws.navigation.framed === unitFramed || !Layout.nodeOf(before, current));
@@ -514,7 +526,6 @@ function apply({ select }: { select?: string } = {}) {
   const float = before.floating.find((f) => f.panel.id === "board-panel");
   if (float) boardRect = float.rect;
   const s = spec(before, select);
-  const top = floats();
   const floating = top
     ? [{ panel: L.panel({ id: "board-panel" }, L.view(over, { id: top.id, title: over, params: { url: top.url, kind: over } })),
          rect: boardRect, layer: "overlay" }]
@@ -523,12 +534,17 @@ function apply({ select }: { select?: string } = {}) {
   // News that leaves the layout as it is (most of it: a turn ending in some unit, a session going busy) builds
   // nothing anew: a new document would reframe the camera and lay every page out again, under the user's hands.
   const layout = (d) => JSON.stringify([d.root, d.floating, d.hidden, d.views]);
-  if (layout(doc) === layout(before)) return render();
+  if (layout(doc) === layout(before)) {
+    lastLayoutDoc = before;
+    lastLayoutSig = sig;
+    return rebuilding ? undefined : render();
+  }
   doc.navigation = { ...before.navigation };
   // a page with the keyboard leaving the layout would take the keyboard out of the tab, where no focus() reaches it
   const active = document.activeElement?.closest?.("[data-trellis-content]")?.dataset.trellisContent;
   if (active && !doc.views[active]) document.activeElement.blur();
   // the camera still frames what it framed before, which may be a unit you just left; that is no move of yours
+  const wasRebuilding = rebuilding;
   rebuilding = true;
   try {
     applying = true;
@@ -544,18 +560,25 @@ function apply({ select }: { select?: string } = {}) {
     }
     if (leftMaximized()) restore();
     else if (onUnit || (current && lost)) frameCurrent();
-  } finally { rebuilding = false; }
-  render();
+  } finally { rebuilding = wasRebuilding; }
+  lastLayoutDoc = ws.getDocument();
+  lastLayoutSig = sig;
+  if (!wasRebuilding) render();
 }
 
 function frameUnit(U) {
   const known = unit(U);
   if (!known) return note(`no orchestrator ${U}`);
-  enter(U);
-  if (!known.number) apply(); // an ended or dismissed unit joins the layout while you are in it
-  if (phone()) return showScreen("session");
-  frameCurrent();
-  focusIn(U);
+  const wasRebuilding = rebuilding;
+  rebuilding = true;
+  try {
+    enter(U);
+    if (!known.number) apply(); // an ended or dismissed unit joins the layout while you are in it
+    if (phone()) { rebuilding = wasRebuilding; return showScreen("session"); }
+    frameCurrent();
+    focusIn(U);
+  } finally { rebuilding = wasRebuilding; }
+  if (!wasRebuilding) render();
 }
 
 // The previous or next unit on the rail, wrapping round; from outside the numbers, the first or the last.
@@ -601,7 +624,7 @@ function enter(U) {
     (lacks && peerOf(U) ? refresh([], hostOf(U)) : bring(U)).then(() => { derive(); apply(); if (current === U && acted === at) focusIn(U); });
   // an unnumbered unit leaves the layout with you, and an open board is the new unit's tree's
   if ((left && !unit(left)?.number) || (over === "board" && boardOf() !== board)) apply();
-  render();
+  else if (!rebuilding) render();
 }
 
 function nextNewUnit() {
@@ -3991,7 +4014,7 @@ ws.on("navigate", (framed) => {
   if (!framed || framed === "root") return enter(unitAt(ws.getDocument().root?.id) === current ? current : null);
   const U = unitAt(framed);
   if (U) enter(U);
-  render();
+  if (!rebuilding) render();
 });
 // The page that has the keyboard has it again after a reload of the tab.
 const HAD_KEYBOARD = "hub:had-keyboard";
@@ -4189,14 +4212,14 @@ function freshen(peer, ev) {
     const changed = freshened(index, ev);
     if (peer) peerReads.set(peer, changed);
     else ownRead = changed;
-    let settledAny = false;
-    for (const p of [...pending]) if (settledBy(p, peer, changed)) { pending.delete(p); settledAny = true; }
+    const settledPending = [];
+    for (const p of [...pending]) if (settledBy(p, peer, changed)) { pending.delete(p); settledPending.push(p); }
     const nowUnread = unreadHost({ unreachable: null, stale: changed.stale ?? null });
     if (ownRead) {
       const h = read?.hosts?.find((x) => x.host === host);
       if (h) { h.stale = changed.stale ?? null; h.read_at = changed.read_at ?? null; }
       const startChanged = [...starts.values()].some((s) => s.host === host) && landStarts();
-      if (settledAny || wasUnread !== nowUnread || startChanged) { merge(); draw(); }
+      if (freshDraws(settledPending, wasUnread, nowUnread, startChanged)) { merge(); draw(); }
       else drawStale();
     }
   }
@@ -4247,7 +4270,7 @@ async function heard(ev, host = home) {
   if (ev.type === "board") return Events.boardOpens(ev, hidden) ? openBoard(ev.url, ev.unit, false) : render();
   const along = Events.alongTo(ev, current, goneUnit);
   if (along) return frameUnit(along);
-  if (ev.type !== "added" && ev.type !== "reopened") return apply();
+  if (ev.type !== "added" && ev.type !== "reopened") return host === home ? apply() : undefined;
   const m = state.members.find((x) => x.group === ev.unit && x.mid === ev.id) ?? await memberOf(ev.unit, ev.id);
   if (!m) return apply();
   if (m.kind === "session") return render(); // its sidebar's, never the layout's; drawSession reloads it once rewritten

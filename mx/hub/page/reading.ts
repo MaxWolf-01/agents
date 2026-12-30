@@ -46,6 +46,12 @@ export function freshened(index: Index, ev: { read_at?: number | null; stale?: S
   return { ...index, stale: ev.stale ?? null, ...(nextAt != null && { read_at: nextAt }) };
 }
 
+/** Whether a `fresh` event needs a full redraw (rather than updating the stale banner alone).
+ * Settling a `visit` that `layOver` already applied changes nothing on screen; unread flips, landed starts, refusals, and other changes do. */
+export function freshDraws(settled: readonly { what?: string; refused?: boolean }[], wasUnread: boolean, nowUnread: boolean, startChanged: boolean): boolean {
+  return wasUnread !== nowUnread || startChanged || settled.some((p) => p.refused || p.what !== "visit");
+}
+
 /** Whether a pending local change is settled by `idx` (read_at >= at, refused, or an older hub's fresh read after answered). */
 export interface PendingChange {
   body: { unit?: string | null };

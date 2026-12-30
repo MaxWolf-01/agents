@@ -134,6 +134,25 @@ export interface Laid {
   tree: Node | null;
   views: ReadonlyMap<string, View>;
 }
+export function layoutSignature(s: { units: readonly Placed[]; members: readonly Page[]; current: string | null; net: Net;
+  top: { over?: string | null; id: string; url: string } | null }): string {
+  const laid = laidOut(s.units, s.current), byGroup = new Map<string, Page[]>();
+  for (const m of s.members) {
+    if (m.kind === "session" || !shown(m) || m.tab) continue;
+    let list = byGroup.get(m.group);
+    if (!list) byGroup.set(m.group, list = []);
+    list.push(m);
+  }
+  const parts: string[] = [s.top ? `${s.top.over ?? ""}\u0001${s.top.id}\u0001${s.top.url}` : ""];
+  for (const { unit: U } of laid) {
+    const pages = byGroup.get(U);
+    if (!pages) { parts.push(U); continue; }
+    pages.sort((a, b) => a.first - b.first);
+    parts.push(`${U}:${pages.map((m) => `${m.id}\u0001${m.lane}\u0001${m.url}\u0001${m.ticket ?? ""}\u0001${m.kind}\u0001${pageTitle(s.net, s.units, m)}`).join("\u0002")}`);
+  }
+  return parts.join("\u0000");
+}
+
 export function layoutOf(s: { units: readonly Placed[]; members: readonly Page[]; current: string | null; net: Net; before: Doc;
   /** The arrangement this browser keeps of a unit the document does not hold. */
   stored: (U: string) => Arrangement | null;

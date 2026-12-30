@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { NET, unit } from "./fixtures.ts";
-import { arrangementIn, laidOut, layoutOf, nearestTo, nodeOf, paneBeside, panelsOf, tabBeside, unitAt, type Arrangement, type Doc, type Laid, type Node } from "./layout.ts";
+import { arrangementIn, laidOut, layoutOf, layoutSignature, nearestTo, nodeOf, paneBeside, panelsOf, tabBeside, unitAt, type Arrangement, type Doc, type Laid, type Node } from "./layout.ts";
 import type { Page } from "./pages.ts";
 
 const page = (id: string, group: string, over: Partial<Page> = {}): Page => ({ id: `${group}~${id}`, mid: id, group, url: `/f/${id}.html`, path: null, tracker: null, ticket: null, kind: "show",
@@ -103,4 +103,16 @@ test("from the session page the keyboard goes to the leftmost pane, and left of 
 test("a page minimized gives the keyboard to the panel nearest its own", () => {
   expect(nearestTo(at("", 0, 0).r, [at("far", 500, 0), at("near", 120, 0)])).toBe("near");
   expect(nearestTo(at("", 0, 0).r, [])).toBeNull();
+});
+
+test("layoutSignature is unchanged when only rail fields (state, context, last) change, and changes when members, titles, laid-out units, or floats change", () => {
+  const u1 = unit("a", { number: 1, first: 1, state: "busy", context: { used_percentage: 10, total_input_tokens: 1000 } });
+  const u1Updated = unit("a", { number: 1, first: 1, state: "idle", context: { used_percentage: 80, total_input_tokens: 9000 }, last: 500 });
+  const u2 = unit("b", { number: 2, first: 2 });
+  const p1 = page("plan", "a");
+  const base = layoutSignature({ units: [u1, u2], members: [p1], current: "a", net: NET, top: null });
+  expect(layoutSignature({ units: [u1Updated, u2], members: [p1], current: "a", net: NET, top: null })).toBe(base);
+  expect(layoutSignature({ units: [u1, u2], members: [p1, page("diff", "a", { lane: "code" })], current: "a", net: NET, top: null })).not.toBe(base);
+  expect(layoutSignature({ units: [u1, u2], members: [p1], current: "a", net: NET, top: { over: "board", id: "b1", url: "/b" } })).not.toBe(base);
+  expect(layoutSignature({ units: [u1], members: [p1], current: "a", net: NET, top: null })).not.toBe(base);
 });
