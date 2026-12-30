@@ -570,10 +570,14 @@ class Handler(BaseHTTPRequestHandler):
                 ready = select.select(watching, [], [], 1)[0]
                 if self.connection in ready and self.peer_gone():
                     return
+                if q is not None and wake is not None and between and not q.empty():
+                    self.wfile.write(drain_relay(q, wake))
+                    self.wfile.flush()
+                    told = time.monotonic()
                 if peer in ready:
                     if not (got := peer.recv(65536)):
                         return
-                    was_failed = self.hub.peers.clear_failed(host)
+                    was_failed = self.hub.peers.clear_failed(host, exclude=q)
                     self.wfile.write((b'data: {"type": "reached"}\n\n' if (said_slow or was_failed) else b"") + got)
                     self.wfile.flush()
                     last, said_slow = time.monotonic(), False
@@ -585,10 +589,6 @@ class Handler(BaseHTTPRequestHandler):
                     said_slow = True
                     self.wfile.write(self.silent_event(host, True, "nothing on its event stream"))
                     self.wfile.flush()
-                if q is not None and wake is not None and between and not q.empty():
-                    self.wfile.write(drain_relay(q, wake))
-                    self.wfile.flush()
-                    told = time.monotonic()
                 # the relay's own keepalive, for a peer whose hub sends one no page hears (an older hub's comment)
                 if between and time.monotonic() - told >= self.hub.keepalive:
                     self.wfile.write(keepalive())

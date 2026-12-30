@@ -203,10 +203,23 @@ def test_relay_kept_answer_serves_copies_review_marks_and_write_refreshes(
     code, down = hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {})
     assert code == 200 and "unreachable" in down and down["read_at"] is None
 
-    # clear_failed restores reachability once stream bytes arrive.
-    hub.peers.slow_peers.add("laptop")
-    assert hub.peers.clear_failed("laptop") is True
-    assert "laptop" not in hub.peers.failed and "laptop" not in hub.peers.slow_peers
+    # clear_failed restores reachability once stream bytes arrive, and notifies other open streams.
+    q1: queue.Queue = queue.Queue()
+    q2: queue.Queue = queue.Queue()
+    w1, w2 = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC), os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
+    hub.peers.join_relay("laptop", q1, w1)
+    hub.peers.join_relay("laptop", q2, w2)
+    try:
+        hub.peers.slow_peers.add("laptop")
+        assert hub.peers.clear_failed("laptop", exclude=q1) is True
+        assert "laptop" not in hub.peers.failed and "laptop" not in hub.peers.slow_peers
+        assert q1.empty()
+        assert q2.get_nowait() == {"type": "reached"}
+    finally:
+        hub.peers.leave_relay("laptop", q1, w1)
+        hub.peers.leave_relay("laptop", q2, w2)
+        os.close(w1)
+        os.close(w2)
 
     # Cached read in review mode also attaches review queue marks.
     hub.peers.reads["laptop"] = {"/api/hub": {"at": 1250.0, "body": copy_body}}

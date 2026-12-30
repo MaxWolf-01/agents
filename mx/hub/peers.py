@@ -91,9 +91,9 @@ class Peers:
                 if not self.relay_listeners[host]:
                     del self.relay_listeners[host]
 
-    def tell_relay(self, host: str, event: dict) -> None:
+    def tell_relay(self, host: str, event: dict, exclude: queue.Queue | None = None) -> None:
         with self.lock:
-            listeners = list(self.relay_listeners.get(host, ()))
+            listeners = [(q, wake) for q, wake in self.relay_listeners.get(host, ()) if q is not exclude]
         for q, wake in listeners:
             q.put(event)
             try:
@@ -101,11 +101,13 @@ class Peers:
             except OSError:
                 pass
 
-    def clear_failed(self, host: str) -> bool:
-        """Mark `host` reachable again once bytes arrive on its event stream; returns whether it was marked failed."""
+    def clear_failed(self, host: str, exclude: queue.Queue | None = None) -> bool:
+        """Mark `host` reachable again once bytes arrive on its event stream; notifies other open streams."""
         with self.lock:
             was_failed = self.failed.pop(host, None) is not None
             self.slow_peers.discard(host)
+        if was_failed:
+            self.tell_relay(host, {"type": "reached"}, exclude=exclude)
         return was_failed
 
     def ask_after_write(self, host: str, units: Iterable[str], headers: dict[str, str] | None = None) -> None:
