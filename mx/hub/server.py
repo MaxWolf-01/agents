@@ -1215,7 +1215,7 @@ ROUTES = (
           user in the trackers whose board a unit shows, an employer's left out: {"items": [{"id", "kind": "ticket" or
           "finding", "of": the repo, "title", "detail", "says", "options": what it asks, "asks": the handles a session asks
           those under, "unblocks", "links", "sig"}], "read": the repos whose tracker was read, "failed": [{"source", "why",
-          "ids": what the ids of its items begin with, "read": when it was last read, null for never}]}. The items of what failed are
+          "ids": what the ids of its items begin with, for tickets that do not read in a tracker that does their whole ids, "read": when it was last read, null for never}]}. The items of what failed are
           still listed, as of then. One that is not listed, and whose id begins with no "ids", is gone. All of it is null while a hub with no kept
           read has not read the trackers. An item is a ticket that is proposed or has an open
           question, and a finding of the retro's report that nothing has taken up; "judged",

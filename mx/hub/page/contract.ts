@@ -271,7 +271,7 @@ export interface Tracked {
   items: TrackedItem[];
   /** The repos whose tracker was read. A hub from before this says neither these nor whose items a failure keeps. */
   read?: string[];
-  /** What could not be read: what the ids of its items begin with, and when it was last read, whose items then are still listed; null for never. */
+  /** What could not be read, a tracker or the tickets of one that do not read: what the ids of its items begin with, and when it was last read, whose items then are still listed; null for never. */
   failed: { source: string; why: string; ids?: string[]; read?: number | null }[];
 }
 

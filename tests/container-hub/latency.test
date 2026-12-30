@@ -4,7 +4,7 @@
 # dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]  # the hub's own, whose module this loads
 # ///
 """Check that no read of the hub waits on a child process, and what it serves while one runs: the last answer, caught
-up once the commits stop, and the last good one while a ticket file is malformed. Run it directly; no framework.
+up once the commits stop, and the last good one while a tracker cannot be read. Run it directly; no framework.
 
 The hub is made in this process (fakes.World), its reads not waiting on what they ask (Behind.waits off), as
 the hub runs them. `git` and `tracker` reach it through stubs that wait at a gate while the test holds it,
@@ -42,17 +42,19 @@ def said() -> str:
 
 class Gate:
     """`git` and `tracker` as stubs that note each call, then wait for the gate before running the real one:
-    shut while the test holds its lock. git's next log of every branch fails once the test says so."""
+    shut while the test holds its lock. git's next log of every branch fails once the test says so, and the tracker
+    for as long as it says so."""
 
     def __init__(self, scratch: Path, tracker: Path):
         self.dir, self.lock, self.log = scratch / "gate", scratch / "gate.lock", scratch / "gate.calls"
-        self.failing = scratch / "gate.fail"
+        self.failing, self.refusing = scratch / "gate.fail", scratch / "gate.refuse"
         self.dir.mkdir()
         self.lock.touch()
         for name, real in (("git", shutil.which("git")), ("tracker", tracker)):
             stub = self.dir / name
             stub.write_text(f"#!/usr/bin/env bash\nprintf '%s\\n' \"{name} $*\" >> {self.log}\n"
                             f"if [[ \" $* \" = *' log --all '* ]] && rm {self.failing} 2>/dev/null; then exit 128; fi\n"
+                            f"if [[ {name} = tracker && -e {self.refusing} ]]; then echo 'tracker: refused' >&2; exit 1; fi\n"
                             f"flock -s {self.lock} true\nexec {real} \"$@\"\n")
             stub.chmod(0o755)
         self.held = None
@@ -150,14 +152,25 @@ try:
     check("...and on the tree another session's commits put its ticket under, a parent of its parent's included",
           ("archive", {"map-columns": "done"}), shown(w.view(READER)))
 
-    # --- P3: one malformed ticket file costs the tracker's freshness, not its tickets
+    # --- P3: one malformed ticket file hides no other, and a tracker that cannot be read costs its freshness, not its tickets
 
     (agent / "tickets/broken.md").write_text("no frontmatter, no heading\n")
+    w.committed(agent, "map-columns", READER, "claimed", parent="imports")
+    w.view(READER)
+    hub.disk.behind.settled()
+    told()
+    check("with a malformed ticket beside it, the unit shows the change to its own", ("archive", {"map-columns": "claimed"}), shown(w.view(READER)))
+    (agent / "tickets/broken.md").unlink()
+    w.committed(agent, "map-columns", READER, "done", parent="imports")
+    w.view(READER)
+    hub.disk.behind.settled()
+    told()
+    gate.refusing.touch()
     w.committed(agent, "map-columns", READER, "review", parent="imports")
     w.view(READER)
     hub.disk.behind.settled()
     told()
-    check("with a malformed ticket beside it, the unit keeps its tree and its ticket as the tracker last read them",
+    check("with a tracker that cannot be read, the unit keeps its tree and its ticket as the tracker last read them",
           ("archive", {"map-columns": "done"}), shown(w.view(READER)))
     check("...and the hub says once why the tracker refuses", 1, said().count(f"tracker data in {alpha} failed"))
     gate.calls()
@@ -169,11 +182,12 @@ try:
     hub.disk.behind.settled()
     check("...or its retry comes, which asks it once more and says nothing new", (1, 1),
           (gate.calls()[0], said().count(f"tracker data in {alpha} failed")))
-    (agent / "tickets/broken.md").unlink()
+    gate.refusing.unlink()
+    w.committed(agent, "data", TRIAGE, "review")
     w.view(READER)
     hub.disk.behind.settled()
     told()
-    check("the ticket mended, the tracker reads again, and the unit shows the change it held back",
+    check("once it can be read again, the tracker reads again, and the unit shows the change it held back",
           ("archive", {"map-columns": "review"}), shown(w.view(READER)))
 
     # --- P2: a log of the sessions' commits git fails to give is asked again, not taken for an empty one

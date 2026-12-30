@@ -887,9 +887,9 @@ def tracker_data(agent: Path) -> dict:
     if not root.is_dir():
         raise RuntimeError(f"no tracker at {agent}")
     held = tr.indexed(root, {path: path.read_text() for path in sorted(root.glob("*.md"))})
-    tickets = list(held.tickets.values())
-    tr.refuse([refusal for one in tickets for refusal in tr.refusals_of(one, held)])
-    return {"root": str(root), "tickets": [tr.as_data(one, held) for one in tickets]}
+    unread = tr.unread_in(held.tickets.values(), held)
+    return {"root": str(root), "tickets": [tr.as_data(one, held) for slug, one in held.tickets.items() if slug not in unread],
+            "unread": [tr.as_unread(held.tickets[slug], said) for slug, said in unread.items()]}
 
 
 def listed_jobs(jobs: Path) -> list[dict]:

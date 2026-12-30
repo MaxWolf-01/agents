@@ -98,7 +98,7 @@ function times({ times, other, late }: Later, i: Item, now: number): Part[] {
 }
 
 function unread({ read: { life, tracked, judgedFailed }, now }: Queue): Part[] {
-  const stale = (name: string, f: { why: string; read?: number | null }) => f.read && line(`${name} cannot be read now: its items are from ${atWords(f.read, now)}`, "q-said bad", f.why);
+  const stale = (name: string, f: { why: string; read?: number | null }) => f.read && line(`${name} cannot be read now, items as of ${atWords(f.read, now)}`, "q-said bad", f.why);
   const missing = tracked.failed.filter((f) => !f.read), aside = life.failed.filter((f) => f.of);
   return kept([...life.failed.filter((f) => !f.of).map((f) => stale(lifeName(f.source), f) || line(`lifelog listed nothing from ${lifeName(f.source)}`, "q-said bad", f.why)),
     aside.length && line(`the unfinished work set aside by ${aside.map((f) => f.of).join(", ")} could not be read`, "q-said bad", aside.map((f) => `${f.of}: ${f.why}`).join("\n")),

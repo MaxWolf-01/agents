@@ -134,6 +134,11 @@ class Queue:
             repos.append(tracker.repo)
             if why := self.disk.behind.failure(("tracker", agent)):
                 failed.append((f"the tracker of {tracker.repo}", why, [f"ticket/{tracker.repo}:"]))
+            elif tracker.unread:
+                failed.append(unread_tickets(tracker))
+                listed_before = {i["id"] for i in (self.waits or {"items": []})["items"]}
+                for key in failed[-1][2]:  # one that was listed was last read with its tracker, before it broke
+                    stood.setdefault(key, stood.get(f"ticket/{tracker.repo}:") if key in listed_before else None)
             items += [self.ticket_item(tracker, t) for t in tracker.waits]
             report = tracker.agent / "retro" / "report.md"
             if self.disk.is_file(report):
@@ -154,7 +159,7 @@ class Queue:
     def answered(self, items: list[dict], repos: list[str], failed: list[tuple[str, str, list[str]]], stood: dict[str, float | None]) -> dict:
         """The answer of `tracked`: the `items` read of these `repos`, and of what `failed`, each its name, why and what the ids of its items begin with, the items of the answer before."""
         missing, listed = {start for _, _, ids in failed for start in ids}, {i["id"] for i in items}
-        held = [i for i in (self.waits or {"items": []})["items"] if i["id"].startswith(tuple(missing)) and i["id"] not in listed]
+        held = [i for i in (self.waits or {"items": []})["items"] if any(covers(start, i["id"]) for start in missing) and i["id"] not in listed]
         self.waits = {"items": items + held, "read": sorted({repo for repo in repos if missing.isdisjoint(ids_of(repo))}),
                       "failed": [{"source": source, "why": why, "ids": ids, "read": min((stood[i] for i in ids if stood.get(i)), default=None)}
                                  for source, why, ids in failed]}
@@ -170,7 +175,7 @@ class Queue:
     def ticket_item(self, tracker: Tracker, t: dict) -> dict:
         plain = self.report_page.plain
         return tracked_item("ticket", tracker, t["slug"], title=plain(t["title"] or t["slug"]), detail=cut(plain(t["brief"])),
-                            says=f"{t['status']}, priority {t['priority']}, size {t['size']}",
+                            says=f"{t['status']}, priority {t['priority']}, size {t['size']}" + (f", hangs on {', '.join(t['unread'])}, which cannot be read" if t["unread"] else ""),
                             options=[f"({q['tag']}) {plain(q['headline'])} {plain(q['detail'])}".strip() for q in t["questions"]],
                             asks=[f"{t['slug']} {q['tag']}" for q in t["questions"]],
                             unblocks=f"{', '.join(t['holds'])} wait{'s' if len(t['holds']) == 1 else ''} for it" if t["holds"] else "",
@@ -266,6 +271,17 @@ class Queue:
         if feed in DEADLINE_FEEDS and re.search(r"\bopens\s*$", title, re.I) or start > self.clock.time() + APPOINTMENTS_AHEAD:
             return None
         return {**item, "at": start}
+
+
+def unread_tickets(tracker: Tracker) -> tuple[str, str, list[str]]:
+    """The tickets of a tracker that do not read, as one thing that failed."""
+    slugs = list(tracker.unread)
+    return f"the ticket{'s' if len(slugs) > 1 else ''} {', '.join(slugs)} of {tracker.repo}", "\n".join(tracker.unread.values()), [f"ticket/{tracker.repo}:{slug}" for slug in slugs]
+
+
+def covers(start: str, key: str) -> bool:
+    """Whether what failed under `start` holds the item `key`: a whole tracker's ends on a colon or a slash, and a ticket's is its item's whole id."""
+    return key.startswith(start) if start[-1] in ":/" else key == start
 
 
 def ids_of(repo: str) -> list[str]:
