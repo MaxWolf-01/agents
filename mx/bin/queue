@@ -861,7 +861,8 @@ def ask(target: str, start: Sequence[str]) -> str | None:  # pragma: no cover: s
     program = (f"import sys, types\nsys.modules['keep'] = keep = types.ModuleType('keep')\nexec({(mx / 'keep/keep.py').read_text()!r}, vars(keep))\n"
                f"{(mx / 'skills/dispatch/start-numbers').read_text()}")
     # Isolated, so that no file of the directory it lands in is taken for a module.
-    done = subprocess.run([*hosts.reach(target), "python3", "-I", "-", "ask", *start], input=program, capture_output=True, text=True, check=False)
+    script = f"""exec "$(type -P python3 || uv python find '>=3.11')" -I - ask "$@" << 'START_NUMBERS'\n{program}\nSTART_NUMBERS\n"""
+    done = subprocess.run([*hosts.reach(target), "bash", "-s", "--", *start], input=script, capture_output=True, text=True, check=False)
     return next(iter(hosts.parse(done.stdout).get("answer", [])), None)
 
 

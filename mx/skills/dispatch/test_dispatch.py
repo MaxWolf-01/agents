@@ -4756,6 +4756,7 @@ def test_a_start_given_up_while_its_pane_had_yet_to_read_the_line_starts_no_work
         assert time.monotonic() < until and spawns.poll() is None, "the line was never typed"
         time.sleep(0.05)
     assert start_numbers(staged, env, *question) == "answer=starting\n"
+    assert start_numbers(staged, env, "ask", "max@pc", "1", "0", "dispatch-lamp-warm-preset", "60") == "answer=starting\n", "by an mx that gives no number"
     os.killpg(spawns.pid, signal.SIGKILL)
     spawns.wait()
     assert start_numbers(staged, env, *question) == "answer=not\n"
