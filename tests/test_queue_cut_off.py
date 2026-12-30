@@ -185,7 +185,7 @@ class LinesComeAndGo(RuleBasedStateMachine):
     @precondition(lambda self: (self.fleet.dir / "backup-of-pc").exists() and not self.fleet.late_starts and not self.fleet.spawning and not self.fleet.typed)
     @rule()
     def the_disk_of_pc_is_put_back(self) -> None:
-        """While it reaches every machine: one that reaches none cannot ask what it had started (ADR 0009, Costs)."""
+        """While it reaches every machine: one that reaches none cannot ask what it had started (ADR 0010, Costs)."""
         self.put_back = True
         for one in ("pc", "pc-lead"):
             shutil.rmtree(self.fleet.dir / one)

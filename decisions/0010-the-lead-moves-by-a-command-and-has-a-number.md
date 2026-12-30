@@ -1,4 +1,4 @@
-# 9. The lead moves by a command, and has a number
+# 10. The lead moves by a command, and has a number
 
 Date: 2026-12-30
 
@@ -52,7 +52,7 @@ The rest is an agent's call of the same day, which max has not confirmed.
 
 ## 5 Costs
 
-- With a dead leader, up to two minutes of the queue's moves, the hypervisor's memory and the drain's log are missing, and stay on its disk.
+- With a dead leader, up to two minutes of the queue's moves, the hypervisor's memory and the drain's log and results are missing, and stay on its disk.
   So are the earlier versions of the hypervisor's memory, whose git repository no copy holds: one copied while it is written to may be broken.
 - If the user says that a machine is off and it is only cut off, both lead until one of the others has reached it.
 - An old leader that comes back hears of the new one within two minutes, or within 30 seconds while something waits in its queue.

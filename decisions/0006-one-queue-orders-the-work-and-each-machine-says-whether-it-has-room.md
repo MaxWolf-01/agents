@@ -14,7 +14,7 @@ Each orchestrator also asked the machines again and again by itself, so nobody c
 max ruled the one queue, the hold of one orchestrator and the enforced asking for room on 2026-12-28, and that work starts without pc on 2026-12-29.
 
 - One queue holds the order of the workers of every machine that have not started, and the hypervisor changes it there.
-  It is on the machine that leads (ADR 0009), which is pc where this file says pc.
+  It is on the machine that leads (ADR 0010), which is pc where this file says pc.
 - Each machine keeps the workers asked for on it, and it alone starts them: pc says which starts now and where, and the machine does it unless it has already.
   So a worker starts once whatever is lost on the way, and nothing is handed over when pc goes or comes back.
 - A machine that pc has not answered for three minutes, or that pc could not reach for as long, goes through its own workers in the order they came, on the machines it reaches.
@@ -78,4 +78,4 @@ max ruled the one queue, the hold of one orchestrator and the enforced asking fo
 - 2026-12-30: the laptop takes a worker only by word, where it took one once every other machine was full.
 - 2026-12-30: a failure is told from silence.
   For 16 minutes that day pc's older queue died on a field the laptop's newer one sent, and the laptop took that for silence and started workers past the order.
-- 2026-12-30: the queue is on the machine that leads, where it was always on pc (ADR 0009).
+- 2026-12-30: the queue is on the machine that leads, where it was always on pc (ADR 0010).
