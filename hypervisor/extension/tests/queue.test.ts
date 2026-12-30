@@ -2,11 +2,11 @@
 // read as that hub reads it.
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type TestContext, test } from "node:test";
-import { type After, watchQueue } from "../src/queue.ts";
+import { type After, judge, stamp, waiting, watchQueue } from "../src/queue.ts";
 import { until } from "./helpers.ts";
 import { standInHub } from "./stand-in-hub.ts";
 
@@ -356,12 +356,26 @@ test("a state of the ranking that cannot be read or written is reported and stop
 	assert.equal(hub.failures.length, 2);
 });
 
-test("a judgment whose writer was killed amid it holds up no later one", async (t) => {
-	const hub = await standInHub(t, { "/api/hub": index([ASKS[0]]) });
+test("a judgment waits for another process that writes one and keeps it, and for no writer that was killed", async (t) => {
+	const hub = await standInHub(t, { "/api/hub": index(ASKS) });
 	await hub.start();
 	await hub.waiting();
-	mkdirSync(hub.store, { recursive: true });
-	writeFileSync(path.join(hub.store, "judgments.json.writing"), "");
-	assert.match(await hub.judge(judgment(NOTICE)), /^Judged 1\./);
-	assert.match(await hub.judge(judgment(NOTICE)), /^Judged 1\./);
+	await hub.judge(judgment(NOTICE));
+	const [file, writing] = ["judgments.json", "judgments.json.writing"].map((name) => path.join(hub.store, name));
+	const queue = await waiting(hub.config, hub.store);
+	const key = queue.items.find(({ id }) => id === KEY)!;
+	const [mine, theirs] = [hub.file()[NOTICE], { ...hub.file()[NOTICE], of: key.version }];
+	writeFileSync(file!, "{}");
+	writeFileSync(writing!, "");
+	const given = { ...judgment(NOTICE), of: stamp(queue.items.find(({ id }) => id === NOTICE)!) };
+	judge(hub.store, queue, [given], NOW, () => {
+		writeFileSync(file!, JSON.stringify({ [KEY]: theirs }));
+		rmSync(writing!);
+	});
+	assert.deepEqual([Object.keys(hub.file()).sort(), hub.file()[NOTICE]!.why], [[NOTICE, KEY].sort(), mine!.why]);
+	writeFileSync(writing!, "");
+	let waited = 0;
+	judge(hub.store, queue, [given], NOW, () => void waited++);
+	assert.ok(waited > 100);
+	assert.equal(existsSync(writing!), false);
 });

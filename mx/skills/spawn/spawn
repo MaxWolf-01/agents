@@ -96,7 +96,7 @@ class Args:
     base: Literal["claude", "pi"] = "claude"
     """The base harness. pi's adapter starts no sessions yet."""
     account: str = ""
-    """The account it runs on, as `pick-model` names it; the environment's if not given."""
+    """The account it runs on, as `pick-model` names it; the environment's if not given. --continue keeps the run's own."""
     json: bool = False
     """Print what started as JSON."""
 
@@ -113,15 +113,18 @@ def main(args: Args) -> int:
         return refuse("SPAWN_NEEDS holds the subagent, which starts afresh in the caller's directory: --cwd, --agent, --fork and --continue are not taken")
     if args.continue_ and args.because == "first":
         return refuse("--continue goes on from an earlier run: say why with --because")
+    if args.account and (args.fork or args.continue_):
+        return refuse("--account is for a session that starts afresh: a fork stays on the caller's, and --continue on the one NAME runs on")
+    runs = Path(os.environ.get("SPAWN_STATE_DIR") or Path.home() / ".local/state/spawn") / args.name
+    before = latest(runs)
+    account = kept.read_text() if args.continue_ and before and (kept := before / "account").is_file() else args.account
     try:
-        env = environment(running(args.model), args.account)
+        env = environment(running(args.model), account)
     except Refused as why:
         return refuse(str(why))
     caller = session_id()
     if args.fork and not to_fork(args.model):
         return refuse(f"--fork needs the caller's session on the base harness {args.model} runs on, and this shell is in none")
-    runs = Path(os.environ.get("SPAWN_STATE_DIR") or Path.home() / ".local/state/spawn") / args.name
-    before = latest(runs)
     if args.continue_ and not (before and (before / "session").is_file()):
         return refuse(f"no run of {args.name} to continue under {runs}")
     if not shutil.which("job"):
@@ -140,6 +143,7 @@ def main(args: Args) -> int:
         session = str(uuid.uuid4())
         which = ["--session", session]
     (run / "session").write_text(session + "\n")
+    (run / "account").write_text(account)
     (run / "message").write_text(f"{args.task}\n\nYour report goes to {report}.\n")
     (run / "prompt.md").write_text((HERE / "prompt.md").read_text() + ("" if held is not None else shared_prompt()))
     needs = [*which, "--model", args.model, "--effort", args.effort, *limits(held, run, isolated()),

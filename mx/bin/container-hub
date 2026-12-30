@@ -900,7 +900,8 @@ def act_from_shell(args: Act) -> int:
         return 1
     said = json.loads(answer)
     if status != 200:
-        print(f"container-hub act: {said.get('error') or f'the hub answered {status}'}", file=sys.stderr)
+        why = said.get("error") or f"the hub answered {status}"
+        print(f"container-hub act: {why}{'; --past-deadline puts it off all the same' if said.get('past_deadline') else ''}", file=sys.stderr)
         for key, title in (said.get("waits") or {}).items():
             print(f"  {key}  {html.unescape(re.sub('<[^>]*>', '', title or ''))}", file=sys.stderr)
         return 1

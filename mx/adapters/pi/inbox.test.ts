@@ -54,7 +54,7 @@ test("an extension that keeps its messages itself has all that wait at once, fro
   takes = true;
   look();
   look();
-  expect(offered.filter((ids) => ids.join() !== "1,2")).toEqual([]);
+  expect(offered).toEqual([["1", "2"], ["1", "2"]]);
   expect(readdirSync(inbox).sort()).toEqual([`b@${ENDED.pid}@${ENDED.began}@3.json`, "read"]);
   expect(readdirSync(path.join(inbox, "read")).length).toBe(2);
   ({ promise, resolve: more } = Promise.withResolvers<void>());

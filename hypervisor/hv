@@ -26,7 +26,7 @@ case ${1:-} in -h|--help) awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/,""); print}' 
 
 here=$(dirname "$(readlink -f "$0")")
 extension=$here/extension
-store=${HV_STORE:-$HOME/.local/share/hypervisor}
+store=$(realpath -ms "${HV_STORE:-$HOME/.local/share/hypervisor}") # spelled one way, since the id below is made from it
 profile=${HV_PROFILE:-hv}
 memory=$store/optchat/profiles/$profile
 account=$(cat "$store/account" 2>/dev/null) || account=personal

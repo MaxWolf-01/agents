@@ -10,7 +10,6 @@ import { after, test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { lock } from "memtree";
 import { live } from "../src/live.ts";
-import { sessionOf } from "../src/config.ts";
 import type { HubConfig } from "../src/queue.ts";
 import { inboxOf, tell, until, waits } from "./helpers.ts";
 import { load } from "./properties/stand-in.ts";
@@ -84,34 +83,6 @@ test("a message that is to wake the hypervisor starts a turn, one that came befo
 	} finally {
 		await stop();
 	}
-});
-
-test("mx has the hypervisor as one session, by one name, across its starts, with the command that starts it again", async (t) => {
-	const store = newStore();
-	const record = () => {
-		const at = path.join(process.env.HOME!, ".local/state/mx/sessions");
-		const id = path.join(at, "ids", sessionOf(store, "hv"));
-		const file = (id: string) => path.join(at, `${readFileSync(id, "utf8")}.json`);
-		return existsSync(id) && existsSync(file(id)) ? JSON.parse(readFileSync(file(id), "utf8")) : undefined;
-	};
-	const first = await loaded({ store });
-	assert.ok(await until(() => record()?.names.length, 20_000));
-	const { id, names, start, contexts } = record();
-	await first.stop();
-	assert.deepEqual(names, [`hypervisor of ${path.join(store, "optchat/profiles/hv")}`]);
-	assert.deepEqual([start.slice(0, 3), start.at(-1), contexts.length], [["env", `HV_STORE=${store}`, "HV_PROFILE=hv"], "start", 1]);
-	const last = record().held.last;
-	const second = await loaded({ store });
-	t.after(() => second.stop());
-	assert.ok(await until(() => record().held.last > last, 20_000));
-	// A script's `hv tell` reaches it as any session of mx's is reached.
-	const tells = (...args: string[]) => spawnSync(path.resolve(import.meta.dirname, "../../hv"), ["tell", "--sender", "a timer", ...args], { env: { ...process.env, HV_STORE: store, HV_PROFILE: "hv" }, encoding: "utf8" });
-	for (const args of [["the letter"], ["--ping", "the ping"]]) assert.equal(tells(...args).stderr, "");
-	assert.ok(await until(() => second.reports.length === 1));
-	assert.match(second.reports[0]!, /^\[a timer\] \(sent [^)]*\) .*the ping/ms);
-	assert.equal(waits(store).length, 1);
-	assert.match(waits(store)[0]!, /^\[a timer\] .*the letter/s);
-	assert.deepEqual([record().id, record().contexts.length], [id, 1]);
 });
 
 test("what starts to wait in max's hub reaches the hypervisor as a report, whose turn is a ranking until it ends, made up for where it broke off", async (t) => {

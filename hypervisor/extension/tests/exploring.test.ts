@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { type JournalLine, parse, stepMessage, stopBefore } from "../src/exploring.ts";
+import { exploring, type JournalLine, parse, stepMessage, stopBefore } from "../src/exploring.ts";
 import { found } from "../src/hv-explore.ts";
 import { lines } from "../src/journal.ts";
 import { weekFromHeaders } from "../src/quota.ts";
@@ -232,6 +232,31 @@ test("a message from max while the run waits for his turn ends it before its fir
 	assert.match(runs.get("called-off")!, /^explore run ended after 0 steps, .*: stopped by a message from max\./m);
 	const requests = fixtures.get("called-off")!.requests;
 	assert.ok(!requests.some((r) => said(r).some((text) => /^Explore/.test(text))), "no step was sent");
+});
+
+test("a turn that a message of max's begins before pi has settled the step's is not the step's", async () => {
+	const store = fixture("overtaken").store;
+	type Handler = (event: object) => unknown;
+	const handlers = new Map<string, Handler[]>();
+	const fire = (type: string, event: object = {}) => handlers.get(type)?.forEach((handler) => handler({ type, ...event }));
+	const says = (role: string, text: string) => ({ role, content: [{ type: "text", text }] });
+	const pi = {
+		on: (type: string, handler: Handler) => handlers.set(type, [...(handlers.get(type) ?? []), handler]),
+		async sendUserMessage(text: string) {
+			fire("agent_start");
+			await new Promise(setImmediate);
+			fire("agent_end", { messages: [says("user", text), says("assistant", "the step's finding")] });
+			fire("input", { source: "interactive", text: "max here" });
+			fire("agent_end", { messages: [says("user", "max here"), says("assistant", "the reply to max")] });
+			fire("agent_settled");
+		},
+		registerCommand: (_name: string, { handler }: { handler: (args: string, ctx: object) => void }) => (explores = handler),
+	};
+	let explores!: (args: string, ctx: object) => void;
+	exploring(pi as never, { store, usage: path.join(store, "usage.jsonl") });
+	await new Promise<void>((ended) => explores("3", { isIdle: () => true, ui: { notify: (note: string) => note.startsWith("explore run ended") && ended() } }));
+	const [step, end] = await journal("overtaken");
+	assert.deepEqual([(step as { finding: string }).finding, (end as { ended: string }).ended], ["the step's finding", "a message from max"]);
 });
 
 test("a step that fails stops the run, and says so", async () => {

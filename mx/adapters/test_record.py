@@ -1040,7 +1040,7 @@ def test_a_message_to_a_session_that_ended_waits_for_the_process_that_resumes_it
     assert tells(board, "merged", to=code) == f"{code} has ended, and finds it in its inbox when it is resumed\n"
     again = here.start(Pi, pi.context)
     assert re.fullmatch(rf'\w+  {mine}  \d+ B  0 min old  "merged"\n', again.calls(lambda: sessions.inbox()))
-    opened = again.calls(lambda: sessions.inbox(mine))
+    opened = again.calls(lambda: sessions.inbox(again.calls(lambda: sessions.inbox()).split()[0]))
     assert opened.startswith(f"[{mine}] (sent ") and opened.endswith(f') "merged"\n\n(To answer: `sessions tell --to {mine}`, with the message on stdin.)\n')
     assert again.calls(lambda: sessions.inbox()) == "Nothing waits in the inbox.\n"
     with pytest.raises(SystemExit, match="no unread message k7m4: `sessions inbox` lists what waits"):

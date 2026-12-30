@@ -305,6 +305,10 @@ def test_a_subagent_runs_on_the_account_it_is_given_and_on_no_other(monkeypatch:
     monkeypatch.setattr(script.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, "", ""))
     assert script.main(script.Args("api", "x", "opus", "low", "make", account="work")) == 0
     assert f"export CLAUDE_CONFIG_DIR={tmp_path}/.claude-work" in (tmp_path / "api/1/run").read_text().splitlines()
+    assert script.main(script.Args("api", "x", "opus", "low", "make", because="comments", continue_=True)) == 0
+    assert f"export CLAUDE_CONFIG_DIR={tmp_path}/.claude-work" in (tmp_path / "api/2/run").read_text().splitlines(), "whose sessions lie in that account's directory"
+    assert script.main(script.Args("api", "x", "opus", "low", "make", because="comments", continue_=True, account="work")) == 1
+    assert "--account is for a session that starts afresh" in capsys.readouterr().err
     assert script.main(script.Args("other", "x", "opus", "low", "make", account="nobody")) == 1
     assert "claude has no account nobody on this host" in capsys.readouterr().err and not (tmp_path / "other").exists()
 

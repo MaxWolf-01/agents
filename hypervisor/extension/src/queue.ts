@@ -201,16 +201,16 @@ export type Given = { id: string; of: string } & Judgment;
 
 /**
  * Judges the items of `queue` that `given` names. One that changed since it was read stays not judged. Returns the ids
- * given of those, and of what waits no longer.
+ * given of those, and of what waits no longer. `wait` waits a moment for another process that writes the judgments.
  */
-export function judge(store: string, queue: Queue, given: Given[], now: number): { gone: string[]; changed: string[] } {
+export function judge(store: string, queue: Queue, given: Given[], now: number, wait?: () => void): { gone: string[]; changed: string[] } {
 	const items = new Map(queue.items.map((item) => [item.id, item]));
 	const gone = given.map(({ id }) => id).filter((id) => !items.has(id));
 	const changed = given.filter(({ id, of }) => items.has(id) && stamp(items.get(id)!) !== of).map(({ id }) => id);
 	const judged = given
 		.filter(({ id }) => !gone.includes(id) && !changed.includes(id))
 		.map(({ id, urgent, important, why, step }) => [id, { urgent, important, why: line(why), step: line(step), at: new Date(now).toISOString(), of: items.get(id)!.version }] as const);
-	rewrite(store, (held) => ({ ...standing(held, queue), ...Object.fromEntries(judged) }));
+	rewrite(store, (held) => ({ ...standing(held, queue), ...Object.fromEntries(judged) }), wait);
 	return { gone, changed };
 }
 
@@ -220,20 +220,21 @@ function standing(held: Record<string, Held>, queue: Queue): Record<string, Held
 	return Object.fromEntries(Object.entries(held).filter(([id, { of }]) => (versions.has(id) ? versions.get(id) === of : queue.silent.length > 0)));
 }
 
-/** How long the file's writer is waited for: it holds it for one read and one write, so past that it was killed at it. */
-const WRITES_MS = 2000;
+/** How often, and how long apart, the file's writer is waited for: it holds it for one read and one write, so after some 2 s it was killed at it. */
+const WAITS = 400;
+const pause = (): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
 
 /** Writes the judgments anew from what they are, no other process writing meanwhile. */
-function rewrite(store: string, change: (held: Record<string, Held>) => Record<string, Held>): void {
+function rewrite(store: string, change: (held: Record<string, Held>) => Record<string, Held>, wait = pause): void {
 	mkdirSync(store, { recursive: true });
 	const writing = path.join(store, `${JUDGMENTS}.writing`);
-	for (const end = Date.now() + WRITES_MS; ; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5)) {
+	for (let waited = 0; ; waited++, wait()) {
 		try {
 			writeFileSync(writing, "", { flag: "wx" });
 			break;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-			if (Date.now() > end) rmSync(writing, { force: true });
+			if (waited >= WAITS) rmSync(writing, { force: true });
 		}
 	}
 	try {

@@ -130,7 +130,7 @@ export function readsInbox(pi: ExtensionAPI) {
 }
 
 /** When a message was sent: `pi_send.py` begins its id with the nanoseconds. */
-export const sentAt = ({ id }: Message) => new Date(Number(id.split("-")[0]) / 1e6);
+export const sentAt = ({ id }: Message) => new Date(Number(BigInt(id.split("-")[0]!) / 1_000_000n));
 
 /**
  * For a pi whose extension keeps its messages itself: hands `keep` all that wait for `session` or for this process, oldest

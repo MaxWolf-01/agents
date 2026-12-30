@@ -8,7 +8,8 @@ import importlib.util
 import json
 import os
 import subprocess
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 from functools import partial
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
@@ -117,7 +118,8 @@ def test_a_failure_is_said_on_stderr_and_answers_nothing(host: Path, run: Callab
 
 def test_a_message_is_given_or_waits_and_the_answer_says_which(host: Path, run: Callable[..., subprocess.CompletedProcess], monkeypatch: pytest.MonkeyPatch) -> None:
     given = []
-    monkeypatch.setattr(base_harness, "send", lambda session, text, sender, wake: given.append((session.id, text, sender, wake)) or wake)
+    has = iter([True, False])
+    monkeypatch.setattr(base_harness, "send", lambda session, text, sender, wake: given.append((session.id, text, sender, wake)) or next(has))
     monkeypatch.delenv("TMUX_PANE", raising=False)
     monkeypatch.setattr(base_harness, "session_id", lambda: "")
     me = ("tell", "--pid", str(os.getpid()))
@@ -133,6 +135,12 @@ def test_a_message_is_given_or_waits_and_the_answer_says_which(host: Path, run: 
 def test_a_line_for_each_session_says_where_it_is(host: Path, run: Callable[..., subprocess.CompletedProcess], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(base_harness, "own_tmux", lambda *_: subprocess.CompletedProcess((), 0, "%17 ledger:board\n", ""))
     assert run("list", "--plain").stdout == "agents-46 · claude · idle · /srv/ledger · ledger:board\n"
+    starter, mine = (base_harness.DEFAULTS | {"id": code * 4, "code": code, "names": [name], "contexts": [{"id": context, "harness": "claude", "since": 1.0, "why": "new"}]}
+                     for code, name, context in (("k7m4", "hypervisor", "c-0"), ("wf99", "board", "c-1")))
+    for record in (starter, mine | {"started_by": starter["id"]}):
+        base_harness.save(record)
+    monkeypatch.setattr(base_harness, "own_tmux", lambda *_: subprocess.CompletedProcess((), 0, "", ""))
+    assert run("list", "--plain").stdout == "wf99 (board) · claude · idle · /srv/ledger · no tmux window · started by k7m4 (hypervisor)\n"
 
 
 class Windows:
@@ -188,13 +196,23 @@ def pick(**given: object) -> dict:
             "wait": None, "readings": {}} | given
 
 
+@pytest.fixture
+def in_vienna(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("TZ", "Europe/Vienna")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.usefixtures("in_vienna")
 def test_the_work_goes_where_pick_model_says_unless_that_is_nowhere_yet() -> None:
     assert start_session.placed_by(pick(), "") == start_session.Place(
         "claude-opus-5-6", "low", "work", "claude-opus-5-6 at low effort on claude/work, held by: classifier; the default for code.")
     unread = start_session.placed_by(pick(readings={"claude/work": {"standing": "unread", "why": "no answer"}}), "high")
     assert unread.effort == "high" and unread.says.endswith("What claude/work has left could not be read: no answer.")
-    with pytest.raises(start_session.NotStarted, match="claude/work full, and the work waits until 18:00, in 2 h"):
-        start_session.placed_by(pick(wait={"until": "18:00", "hours": 2}, readings={"claude/work": {"standing": "full"}}), "")
+    with pytest.raises(start_session.NotStarted, match="claude/work full, and the work waits until Wed 30 Dec 18:00, in 2 h"):
+        start_session.placed_by(pick(wait={"until": "2026-12-30T17:00:00Z", "hours": 2}, readings={"claude/work": {"standing": "full"}}), "")
     with pytest.raises(start_session.NotStarted, match="nothing started: no such model"):
         start_session.placed_by(pick(model="", why="no such model"), "")
 

@@ -221,11 +221,11 @@ def window() -> str:
 
 @app.command
 def inbox(which: tyro.conf.Positional[str] = "", all: bool = False) -> None:
-    """The messages that wait for this session, which none of them woke: a line for each with its id, its sender, its size, its
-    age and its subject; or whole, those asked for, which then wait no longer.
+    """List the messages that wait for this session, a line for each: its id, sender, size, age and subject. With an id or
+    --all, print those whole, which then wait no longer.
 
     Args:
-        which: The message to open, by its id, or every message of one sender, by its name or its code.
+        which: The id of the message to open.
         all: Open every message.
     """
     letters = base_harness.letters()
@@ -237,7 +237,7 @@ def inbox(which: tyro.conf.Positional[str] = "", all: bool = False) -> None:
             age = f"{minutes} min" if minutes < 60 else f"{minutes // 60} h" if minutes < 2880 else f"{minutes // 1440} d"
             print(f"{one.id}  {one.sender}  {len(one.body.encode())} B  {age} old  {one.subject}")
         return
-    chosen = [one for one in letters if all or which in (one.id, one.sender, one.sender.split(" ")[0])]
+    chosen = [one for one in letters if all or which == one.id]
     if not chosen:
         sys.exit(f"no unread message {which}: `sessions inbox` lists what waits")
     for one in chosen:

@@ -4,6 +4,7 @@ import json
 import re
 import subprocess
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from base_harness import Opening, Tmux, interactive, starts
@@ -85,7 +86,8 @@ def placed_by(pick: dict, effort: str) -> Place:
     """The place an answer of `pick-model --json` names, at `effort` where one is given."""
     of = {standing: [name for name, one in pick["readings"].items() if one["standing"] == standing] for standing in ("full", "unread")}
     if wait := pick["wait"]:
-        raise NotStarted(f"nothing started: {' and '.join(of['full'])} full, and the work waits until {wait['until']}, in {wait['hours']} h")
+        until = datetime.fromisoformat(wait["until"]).astimezone()
+        raise NotStarted(f"nothing started: {' and '.join(of['full'])} full, and the work waits until {until:%a %d %b %H:%M}, in {wait['hours']} h")
     if not pick["model"]:
         raise NotStarted(f"nothing started: {pick['why']}")
     effort = effort or pick["effort"]

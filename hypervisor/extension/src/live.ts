@@ -17,7 +17,7 @@ import { keepsRecord } from "../../../mx/adapters/pi/session.ts";
 import { type Config, fromEnvironment, memoryOf, sessionOf } from "./config.ts";
 import { exploreTools } from "./explore.ts";
 import { exploring } from "./exploring.ts";
-import { ASKS_RANKING, delivered, movesOldInbox, statusLine } from "./inbox.ts";
+import { ASKS_RANKING, delivered, emptiesOldInbox, statusLine } from "./inbox.ts";
 import { append } from "./journal.ts";
 import { save } from "./inputs.ts";
 import { type HubConfig, hubOf, watchQueue } from "./queue.ts";
@@ -42,6 +42,7 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; clock
 		// Before memory's own handlers, so that a prompt mx refuses is in no memory.
 		keepsRecord(pi, { session, title: itself ? "hypervisor" : `hypervisor of ${profile}`, start: ["env", `HV_STORE=${config.store}`, `HV_PROFILE=${name}`, HV, "start"] });
 		let waiting: ReturnType<typeof handsOver> | undefined;
+		let emptied: (() => void) | undefined;
 		const tools = [shell(pi, session), ...exploreTools(config).filter((tool) => tool.name === "read")];
 		const time = turns(config.store, clock, (error) => void append(config.store, "time.jsonl", { at: new Date(clock()).toISOString(), error: String(error) }).catch(() => {}));
 		let ranker: ReturnType<typeof watchQueue> | undefined;
@@ -112,7 +113,7 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; clock
 			const ask = (body: string) => report(delivered({ id: `${BigInt(Math.round(clock())) * 1_000_000n}-`, from: ASKS_RANKING, body }));
 			ranker ??= watchQueue(hub, config.store, ask, failed("queue.jsonl"), { clock });
 			try {
-				movesOldInbox(config.store, session);
+				emptied ??= emptiesOldInbox(config.store, session, failed("inbox.jsonl"));
 			} catch (error) {
 				failed("inbox.jsonl")(error);
 			}
@@ -122,6 +123,8 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; clock
 		pi.on("session_shutdown", () => {
 			ranker?.stop();
 			ranker = undefined;
+			emptied?.();
+			emptied = undefined;
 			waiting?.stop();
 			waiting = undefined;
 		});

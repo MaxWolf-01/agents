@@ -1,7 +1,7 @@
 // What waits for the hypervisor in mx's inbox for pi's sessions (mx/adapters/pi/inbox.ts), as the hypervisor and its memory read it.
 
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, watch, writeFileSync } from "node:fs";
 import path from "node:path";
 import { directory, type Message, sentAt } from "../../../mx/adapters/pi/inbox.ts";
 import { age, formatLocal } from "./time.ts";
@@ -27,19 +27,28 @@ export function statusLine(letters: Message[], now = Date.now()): string | undef
 }
 
 /**
- * Moves what waits in the inbox `store` had of its own, before the hypervisor was a session of mx's, into mx's, for `session`.
- * `hv tell` still leaves a message there while mx has no record of the hypervisor, as beside one that an older version runs.
+ * Moves what waits in the inbox `store` had of its own, before the hypervisor was a session of mx's, into mx's, for `session`,
+ * now and as more comes, until the function it returns is called. `hv tell` still leaves a message there while mx has no
+ * record of the hypervisor: beside one that an older version runs, and until a first start has its record.
  */
-export function movesOldInbox(store: string, session: string): void {
+export function emptiesOldInbox(store: string, session: string, failed: (error: unknown) => void): () => void {
 	const old = path.join(store, "inbox");
-	let names: string[];
-	try {
-		names = readdirSync(old).filter((name) => name.endsWith(".json")).sort();
-	} catch {
-		return;
-	}
 	mkdirSync(directory(), { recursive: true });
 	mkdirSync(path.join(old, "read"), { recursive: true });
+	const look = () => {
+		try {
+			moves(old, session);
+		} catch (error) {
+			failed(error);
+		}
+	};
+	const watcher = watch(old, { persistent: false }, look);
+	look();
+	return () => watcher.close();
+}
+
+function moves(old: string, session: string): void {
+	const names = readdirSync(old).filter((name) => name.endsWith(".json") && !name.startsWith(".")).sort();
 	for (const [n, name] of names.entries()) {
 		const told = parsed(readFileSync(path.join(old, name), "utf8"));
 		if (told) {
