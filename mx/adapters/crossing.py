@@ -10,7 +10,8 @@ So each machine keeps what it owes another, in files:
                                  its id is one of this machine's until the other says the job's own (`asked_for`)
     links/shown/<digest>         the end of a job elsewhere that a session was shown: {"session", "machine", "jobs", "status"},
                                  `jobs` being the words before the status line, the job's name among them
-    sessions/claims/             that this machine has a session, which another is still to hear (`operation_record.claim`)
+    sessions/claims/             that this machine has a session, which another is still to hear (`operation_record.claim`), and what
+                                 the session is told should that one not answer (`out_of_reach.py`)
 
 `owed` reads what is owed to whom, and `link.py` holds a line to each machine for as long as there is any.
 Each line is one JSON object with one key, and one whose key is not known is passed over, so that an old and a new mx can talk:
@@ -45,10 +46,11 @@ from pathlib import Path
 
 import mailbox
 from operation_hook import state
-from operation_record import Claim, claim_heard, claims, given_up, gone_to, is_here, let_go_to, machine, record_in, records
+from operation_record import Claim, claim_heard, claims, given_up, gone_to, is_here, let_go_to, machine, record_in, records, unless_answered
 from operation_sessions import began
 
 SILENT = 600  # seconds without a job's machine after which its session is told so
+UNANSWERED = 10  # and after which one that was taken over from it is told what may be missing
 LINK = Path(__file__).resolve().parent / "link.py"
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")  # an id becomes a file's name here
@@ -499,3 +501,12 @@ def tell_silent(peer: str, wake: Wake) -> None:
         told[entry["session"]] = id
     for session, id in told.items():
         wake(session, id)
+
+
+def tell_unanswered(peer: str, wake: Wake) -> None:
+    """Tell each session taken over from a machine that does not answer, once, what may be missing for that."""
+    for held in owed().get(peer, Owed()).claims:
+        if held.unanswered and is_here(held.session):
+            mailbox.deposit(held.session, held.unanswered | {"at": time.time()})
+            unless_answered(held.session, peer, None)
+            wake(held.session, held.unanswered["id"])
