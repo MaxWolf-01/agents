@@ -15,6 +15,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -118,6 +119,92 @@ def test_what_starts_leaves_the_eighth_free_and_everything_else_has_a_reason(ask
 def test_a_worker_starts_where_there_is_room_and_no_line(monkeypatch: pytest.MonkeyPatch, why: str | None, here: Machine) -> None:
     monkeypatch.setattr(room.getpass, "getuser", lambda: "agent")
     assert room.no_worker(here, NOW, "dispatch-lamp-new") == why
+
+
+# --- a machine that takes agents' work by word
+
+
+@pytest.fixture
+def desk(kept: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The list of a machine that takes agents' work only while it is open, on mains."""
+    (kept / "by-word").touch()
+    monkeypatch.setattr(room, "on_battery", lambda: False)
+    monkeypatch.setattr(room, "entries", lambda: iter(()))
+    return kept
+
+
+@pytest.fixture
+def says(in_process: Callable) -> Callable[[], tuple[bool, float | None]]:
+    def says() -> tuple[bool, float | None]:
+        said = json.loads(in_process(room.main, "list", "--json").stdout)
+        return said["by_word"], said["open_until"]
+    return says
+
+
+@pytest.mark.parametrize(("clock", "then"), [("22:00", datetime(2026, 12, 30, 22)), ("9:30", datetime(2026, 12, 31, 9, 30)), ("20:15", datetime(2026, 12, 31, 20, 15))],
+                         ids=["later today", "tomorrow", "the very minute is a day away"])
+def test_a_time_is_the_next_one_the_clock_shows(clock: str, then: datetime) -> None:
+    assert room.next_time(clock, datetime(2026, 12, 30, 20, 15)) == then
+
+
+def test_a_machine_is_open_from_the_word_until_its_time(desk: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable, says: Callable) -> None:
+    assert says() == (True, None) and "  closed for work" in in_process(room.main, "list").stdout
+    said = in_process(room.main, "open", "--until", "22:00")
+    until = says()[1]
+    assert said.returncode == 0 and "is open for work until 22:00" in said.stdout and time.strftime("%H:%M", time.localtime(until)) == "22:00"
+    assert "  open for work until 22:00" in in_process(room.main, "list").stdout
+    now = time.time
+    monkeypatch.setattr(room.time, "time", lambda: now() + 86400)
+    assert says() == (True, None)
+
+
+def test_a_word_closes_it_before_then(desk: Path, in_process: Callable, says: Callable) -> None:
+    for _ in range(2):
+        assert in_process(room.main, "open", "--until", "22:00").returncode == 0 and says()[1]
+        assert in_process(room.main, "close").returncode == 0 and says() == (True, None)
+        assert in_process(room.main, "close").returncode == 0, "closed already"
+
+
+def test_on_battery_it_is_closed_and_does_not_open(desk: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable, says: Callable) -> None:
+    in_process(room.main, "open", "--until", "22:00")
+    monkeypatch.setattr(room, "on_battery", lambda: True)
+    assert says() == (True, None)
+    refused = in_process(room.main, "open", "--until", "22:00")
+    assert refused.returncode == 3 and "it runs on battery" in refused.stderr
+
+
+def test_a_machine_that_takes_work_at_any_time_is_not_opened(kept: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable, says: Callable) -> None:
+    monkeypatch.setattr(room, "entries", lambda: iter(()))
+    assert in_process(room.main, "open", "--until", "22:00").returncode == 2 and says() == (False, None)
+
+
+def test_an_open_machine_takes_one_run_of_an_agents_at_a_time_and_others_beside_it() -> None:
+    under_way = replace(heavy("a", started=NOW - 600, holds=4), while_open=True)
+    here = on(XMG19, under_way, replace(heavy("b", asked=NOW - 90), while_open=True), heavy("mine"))
+    assert room.turns(here, NOW) == ("mine", {"b": "make test of lamp-a is under way, and an open machine takes one such run at a time"})
+
+
+def test_a_run_of_an_agents_is_held_to_half_the_machine(kept: Path, capsys: pytest.CaptureFixture) -> None:
+    asked = lambda needs, **given: room.asked_for(room.Run(needs, **given), ["make", "test"], XMG19, "lamp")  # noqa: E731
+    held = asked("8G", while_open=True)
+    assert (held.needs, held.limit, held.processes) == (8, 11, 6) and (asked("8G").limit, asked("8G").processes) == (16, 12)
+    quota = [word for word in room.in_scope(held, Path("/none"), ["true"]) if "CPUQuota" in word]
+    assert quota == [f"--property=CPUQuota={os.cpu_count() * 50}%"] and not any("CPUQuota" in word for word in room.in_scope(asked("8G"), Path("/none"), ["true"]))
+    room.remember("lamp: make test", 18)
+    assert (asked("4G", while_open=True).needs, asked("4G").needs) == (11, 19.25)
+    with pytest.raises(SystemExit):
+        asked("12G", while_open=True)
+    assert "never has more than 11.0G for one run" in capsys.readouterr().err
+
+
+def test_a_run_of_an_agents_that_waits_as_the_machine_closes_does_not_start(desk: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, in_process: Callable) -> None:
+    in_process(room.main, "open", "--until", "22:00")
+    monkeypatch.setattr(room, "memory", lambda: (22, 3))
+    monkeypatch.setattr(room.time, "sleep", lambda seconds: (desk / "open").unlink())
+    mine = room.asked_for(room.Run(while_open=True), ["make", "test"], XMG19, "lamp")
+    with room.entered(mine) as entry, pytest.raises(SystemExit) as refused:
+        room.wait_for_room(mine, entry)
+    assert refused.value.code == 3 and "is closed for work" in capsys.readouterr().err
 
 
 # --- what a run needs
@@ -257,7 +344,7 @@ def test_a_worker_is_let_in_counts_as_young_and_a_held_one_is_not(kept: Path, in
     assert in_process(room.main, "admit", "dispatch-lamp-b").returncode == 0
 
 
-@pytest.mark.parametrize("command", [["list"], ["admit", "dispatch-lamp-a"], ["order"]])
+@pytest.mark.parametrize("command", [["list"], ["admit", "dispatch-lamp-a"], ["order"], ["open", "--until", "22:00"], ["close"]])
 def test_a_machine_without_a_list_says_so(command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable) -> None:
     monkeypatch.setattr(room, "DIR", tmp_path)
     assert in_process(room.main, *command, stdin="{}").returncode == 4

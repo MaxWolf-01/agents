@@ -67,6 +67,17 @@ def test_the_next_worker_is_the_first_that_finds_room(items: list, readings: lis
     assert {name.rpartition("-")[2]: said for name, said in now.why.items()} == why and now.never == ()
 
 
+def test_a_worker_waits_for_a_full_machine_before_a_closed_laptop_until_that_is_opened_or_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hosts, "here", lambda: FAR)
+    full = [reads("agent@pc", room="it is full"), reads("agent@xmg19", state="unreachable")]
+    laptop = lambda until: reads(FAR, account=None, by_word=True, open_until=until)  # noqa: E731
+    mine = item("a", source=FAR)
+    closed = queue.turns(waiting(mine), [*full, laptop(None)])
+    assert closed.start is None and closed.why[A] == "pc: it is full; xmg19: unreachable; laptop: closed for work while pc answers"
+    assert queue.turns(waiting(mine), [*full, laptop(1798664400)]).start == (mine, FAR)
+    assert queue.turns(waiting(mine), [reads("agent@pc", state="unreachable"), full[1], laptop(None)]).start == (mine, FAR)
+
+
 def test_a_worker_no_machine_could_ever_take_is_told_from_one_that_waits() -> None:
     never, waits = item("a", needs=("gpu",)), item("b", needs=("gpu",))
     assert queue.turns(waiting(never), [PC, XMG]).never == (never,)
@@ -515,6 +526,8 @@ def test_the_view_shows_each_machine_and_what_each_worker_waits_for(monkeypatch:
         "  1  lamp-later   2 min   xmg19: 2 heavy runs wait here already; laptop: unreachable", "  2  lamp-a       2 min   starting on agent@pc",
         "", "moves", "  first  lamp-later", "  only   lamp-a on pc"]
     assert queue.as_text(queue.State(), [XMG], False, 0).endswith("\nnothing waits to start")
+    until = time.strftime("%H:%M", time.localtime(1798664400))
+    assert queue.machine_lines([reads(FAR, by_word=True, open_until=1798664400)])[0].endswith(f"has room for a worker; open for work until {until}")
 
 
 # --- the command

@@ -34,6 +34,7 @@ Examples:
     hosts agent@xmg19
     hosts place personal --needs gpu
     hosts unlock xmg19
+    hosts open laptop --until 22:00
 """
 
 import json
@@ -44,6 +45,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -118,7 +120,9 @@ class Place:
     A spawn asks for capabilities by name, and a machine's are read off it where they are facts: its
     architecture (`x86_64`), `gpu`, and `mem=<N>G`, met where the workers may use N GiB; the entry's `has` adds to
     them and its `withholds` takes from them. A machine that neither says whether it has room (`room`) nor counts
-    slots (`host-slots`) is never chosen, only named, unless it is this one and no machines list exists.
+    slots (`host-slots`) is never chosen, only named, unless it is this one and no machines list exists. One that takes
+    agents' work only while it is open (`hosts open`) is chosen for one worker at a time then, and otherwise only while no
+    other machine answers.
 
     Placement keeps the hosts up on that account that offer every capability asked for and have room for one more
     worker: as the machine itself says, or, where it does not, with a slot and 2G free. Of those it puts any host on a
@@ -172,6 +176,32 @@ class Unlock:
 
 
 @dataclass(frozen=True)
+class Open:
+    """Open HOST for agents' work until a time, as `room open` does there: one worker of the queue's, and one heavy run at a
+    time. It is for a machine that takes such work by word, and `queue` shows it. Exits as `room open` does, 255 where
+    HOST does not answer."""
+
+    host: Annotated[Positional[str], arg(metavar="HOST")]
+    """The machine, by its name in the list."""
+    until: Annotated[str, arg(metavar="HH:MM")]
+    """The next time its clock shows this."""
+
+    def run(self) -> NoReturn:
+        sys.exit(room_there(self.host, "open", "--until", self.until))
+
+
+@dataclass(frozen=True)
+class Close:
+    """Close HOST for agents' work before its time is over, as `room close` does there; what runs goes on to its end."""
+
+    host: Annotated[Positional[str], arg(metavar="HOST")]
+    """The machine, by its name in the list."""
+
+    def run(self) -> NoReturn:
+        sys.exit(room_there(self.host, "close"))
+
+
+@dataclass(frozen=True)
 class Targets:
     """Every user@host, one per line, nothing probed: the list itself, for a script that goes to the hosts on its
     own.
@@ -203,7 +233,7 @@ class Backups:
         backups()
 
 
-COMMANDS = {"view": View, "place": Place, "unlock": Unlock, "targets": Targets, "backups": Backups}
+COMMANDS = {"view": View, "place": Place, "unlock": Unlock, "open": Open, "close": Close, "targets": Targets, "backups": Backups}
 
 
 def main() -> None:
@@ -492,7 +522,7 @@ def place(readings: list[Reading], account: str, needs: tuple[str, ...],
     The machine no list names needs neither a word of its own, nor slots, nor a CPU pressure reading: there is no other
     to prefer."""
     possible = [r for r in readings if could_ever(r, account, needs, here(), unlisted)]
-    if fits := sorted((r for r in possible if not refusal(r, unlisted=unlisted)), key=rank):
+    if fits := sorted((r for r in possible if not (refusal(r, unlisted=unlisted) or by_word(r, readings))), key=rank):
         return [(r.target, r.isolated is True) for r in fits], 0
     return [], 3 if possible else 1
 
@@ -519,6 +549,25 @@ def refusal(r: Reading, first: bool = False, unlisted: bool = False) -> str | No
     if r.free_kb is None or r.free_kb < WORKER_KB:
         return f"{gib(r.free_kb)} free for workers"
     return None if unlisted or r.cpu_pressure is not None else "it does not say how long its tasks wait"
+
+
+def by_word(r: Reading, readings: Sequence[Reading]) -> str | None:
+    """Why a machine that takes agents' work only while it is open takes no worker, though it may have room: open, it takes one,
+    and closed, one only while no other machine answers. The machine that asks answers itself."""
+    if not (r.room and r.room.get("by_word")):
+        return None
+    if r.room["open_until"]:
+        return "it is open for one worker, and one runs there" if any(o.runs for o in readings if o.host == r.host) else None
+    others = sorted(({o.host for o in readings if o.state != "unreachable"} | {here().partition("@")[2]}) - {r.host})
+    return f"closed for work while {' or '.join(others)} answers" if others else None
+
+
+def opening(r: Reading) -> str:
+    """Whether a machine that takes agents' work by word is open, for after `taking`."""
+    if not (r.room and r.room.get("by_word")):
+        return ""
+    until = r.room["open_until"]
+    return f"; open for work until {time.strftime('%H:%M', time.localtime(until))}" if until else "; closed for work while another machine answers"
 
 
 def rank(r: Reading) -> tuple:
@@ -548,7 +597,7 @@ def taking(r: Reading) -> str:
     if r.state != "up":
         return "-"
     if r.room is not None:
-        return f"{r.host} takes no worker: {why}" if (why := refusal(r)) else f"{r.host} has room for a worker"
+        return (f"{r.host} takes no worker: {why}" if (why := refusal(r)) else f"{r.host} has room for a worker") + opening(r)
     if r.slots is None:
         return f"{r.host} has no slot count"
     return f"{'-' if r.slots_held is None else r.slots_held} of {r.slots} slots held on {r.host}"
@@ -710,6 +759,16 @@ def record(entry: dict) -> str:
         die(f"{t} is unreachable, and its entry in {MACHINES} has no `record`")
     print(f"hosts: {t} is unreachable; the record in {MACHINES} follows", file=sys.stderr)
     return entry["record"]
+
+
+# --- opening
+
+
+def room_there(name: str, *command: str) -> int:
+    """`room` on that machine, as the first user the list has there: its exit."""
+    if not (entry := next((e for e in worker_entries() if e["host"] == name), None)):
+        die(f"no such host: {name} (have: {' '.join(dict.fromkeys(e['host'] for e in worker_entries()))})")
+    return subprocess.run([*reach(target(entry)), "room", *command], stdin=subprocess.DEVNULL, check=False).returncode
 
 
 # --- unlock
