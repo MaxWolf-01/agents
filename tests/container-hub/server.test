@@ -84,6 +84,7 @@ git, repo, registered, statusline, opened, clicked, view, number, member_of, rai
 hub.handoff.clear_wait = 2
 HUB_FLAGS = ["--tmux-socket", str(TMUX_SOCKET), "--clear-wait", "2"]
 ORIGIN = f"http://127.0.0.1:{PORT}"
+NOT_MOVED = {"number": 0, "machine": "-"}  # the lead, on a machine that has heard of no move of it
 TEMP_PAGE = TEMP / f"container-hub-test-{PORT}.html"  # directly in the temp dir
 
 # --- the pages already open, and what the routes below reach them by
@@ -1313,7 +1314,7 @@ exec {shutil.which("curl")} "$@"
 
     # --- the routes, and who may use them
 
-    check("/.health says diffview pages can save, and where the hub tab is", (200, {"saves": True, "url": ORIGIN}), request("GET", "/.health"))
+    check("/.health says diffview pages can save, and where the hub tab is", (200, {"saves": True, "url": ORIGIN, "lead": NOT_MOVED}), request("GET", "/.health"))
     with urllib.request.urlopen(f"{ORIGIN}/.health", timeout=PATIENCE) as health:
         check("/.health is readable from hub.mwolf.dev alone, which tells by it a hub that answers",
               "https://hub.mwolf.dev", health.headers.get("Access-Control-Allow-Origin"))
@@ -2047,7 +2048,7 @@ exec {shutil.which("curl")} "$@"
             return None
 
     try:
-        settles("a hub given an address and no port, as pc runs one, names that address", {"saves": True, "url": TAILNET},
+        settles("a hub given an address and no port, as pc runs one, names that address", {"saves": True, "url": TAILNET, "lead": NOT_MOVED},
                 pc_answers)
         check("...and listens on no TCP port", [], listening_ports(pc_hub.pid))
         on_pc = page(gamma / "agent/show/one-flow/on-pc.html")
@@ -2089,7 +2090,7 @@ exec {shutil.which("curl")} "$@"
         check("a newer mx installed changes nothing: the hub reads the tracker and the session's page by its own", ("map-columns", "Imported the CSV"),
               (lambda u: (u.get("tree"), u.get("status_line")))(service("GET", f"/api/u/{WORKER}")[1]))
         check("...and serves its own house tokens", (200, css.encode()), service("GET", "/static/tokens.css")[:2])
-        check("a hub with no diffview beside it says its pages cannot save", (200, {"saves": False, "url": f"http://127.0.0.1:{service_port}"}),
+        check("a hub with no diffview beside it says its pages cannot save", (200, {"saves": False, "url": f"http://127.0.0.1:{service_port}", "lead": NOT_MOVED}),
               service("GET", "/.health"))
     finally:
         os.killpg(service_hub.pid, signal.SIGKILL)
@@ -2180,17 +2181,17 @@ esac
         events = urllib.request.urlopen(f"{new_origin}/events", timeout=PATIENCE)
         connected(events)
         module = new_bin.parent / "hub/server.py"
-        code = module.read_text().replace('"url": h.hub.serving.url}', '"new": True}')
+        code = module.read_text().replace('"url": hub.serving.url}', '"new": True}')
         module.write_text(code)
         check("the hub's code changing on disk ends an open hub tab's event stream, long before a keepalive would "
               "find it gone", True, ends(events))
         reconnect = urllib.request.urlopen(f"{new_origin}/events", timeout=PATIENCE)
-        check("...which connects again at once, and is answered by the new code", (True, (200, {"saves": True, "new": True})),
+        check("...which connects again at once, and is answered by the new code", (True, (200, {"saves": True, "new": True, "lead": NOT_MOVED})),
               (connected(reconnect), request("GET", "/.health", origin=new_origin)))
         reconnect.close()
         check("...in the hub's own process, under the one uv that started it", serving, server_of(new_hub))
         check("...and on the socket it had, as well as its port, so a tool asking meanwhile waits rather than finds none",
-              (200, {"saves": True, "new": True}, bound),
+              (200, {"saves": True, "new": True, "lead": NOT_MOVED}, bound),
               (*over_socket("GET", "/.health", hub_socket=new_socket), new_socket.stat().st_ino))
         # --- hub-pages-reload-on-new-code: the version of the pages' code rides on each stream's open
         events = urllib.request.urlopen(f"{new_origin}/events", timeout=PATIENCE)
@@ -2220,7 +2221,7 @@ esac
               "as it was", ("code", before["hub"], True), (after["type"], after["hub"], after["diffview"] != before["diffview"]))
         check("...a diffview page's stream of its own too", after, opened_with(pages_stream))
         pages_stream.close()
-        check("...by the hub running on, its own code unchanged", (serving, (200, {"saves": True, "new": True})),
+        check("...by the hub running on, its own code unchanged", (serving, (200, {"saves": True, "new": True, "lead": NOT_MOVED})),
               (server_of(new_hub), request("GET", "/.health", origin=new_origin)))
         held = diff_page()
         check("a diffview page rendered before is served on the template on disk, its data with it",
@@ -2238,11 +2239,11 @@ esac
         events.close()
         module.write_text(code + "\ndef half_written(\n")
         settles("(code that does not compile is refused)", True, lambda: "staying on the code" in (SCRATCH / "new-hub.log").read_text())
-        check("code that does not compile leaves the hub on the code it runs", (None, (200, {"saves": True, "new": True})),
+        check("code that does not compile leaves the hub on the code it runs", (None, (200, {"saves": True, "new": True, "lead": NOT_MOVED})),
               (new_hub.poll(), request("GET", "/.health", origin=new_origin)))
         module.write_text(code)
         (new_bin / "diffview").unlink()
-        settles("diffview changing on disk has the hub run again without it", (200, {"saves": False, "new": True}),
+        settles("diffview changing on disk has the hub run again without it", (200, {"saves": False, "new": True, "lead": NOT_MOVED}),
                 lambda: request("GET", "/.health", origin=new_origin))
         stop(new_hub)
         (fake / f"screen-{second}").write_text(box("❯ "))  # due from now; the hub started next is the first to look
@@ -2271,7 +2272,7 @@ esac
     before.close()
     try:
         settles("a hub from before the socket that takes up this code keeps answering on its port, under the address it had",
-                (200, {"saves": True, "url": before_origin}),
+                (200, {"saves": True, "url": before_origin, "lead": NOT_MOVED}),
                 lambda: request("GET", "/.health", origin=before_origin) if rolled.poll() is None else rolled.poll())
         check("...and listens on its socket too", 200, over_socket("GET", "/.health", hub_socket=rolled_socket)[0])
     finally:
@@ -2348,7 +2349,7 @@ def a_restart() -> None:
         """The hub's code become edit n, in one step; and whether the hub has said since that it heard."""
         said = restarts()
         whole = module.with_name("server.new")
-        whole.write_text((fakes.MX / "hub/server.py").read_text().replace('"url": h.hub.serving.url}', f'"url": h.hub.serving.url, "edit": {n}}}'))
+        whole.write_text((fakes.MX / "hub/server.py").read_text().replace('"url": hub.serving.url}', f'"url": hub.serving.url, "edit": {n}}}'))
         whole.replace(module)
         return lambda: restarts() > said
 
