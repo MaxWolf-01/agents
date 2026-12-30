@@ -1,9 +1,11 @@
 """A message typed into a session's tmux pane once nothing of the user's is in its way, for an adapter whose base harness
 has no other way in."""
 
+import contextlib
 import os
 import select
 import signal
+import subprocess
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -34,26 +36,42 @@ def typed(text: str, find: Callable[[], Place], terminal: Terminal, deadline: fl
     resumed, it waits until the monotonic clock reads `by`, which is `deadline` seconds in all."""
     with Wake(terminal.tmux, by) as wake:
         while True:
-            at = find()
-            if not at.pane and not at.closed:
-                return NO_WAY, at.why
-            with terminal.typing:  # a pane has one pipe, and a second message piping it at the same time would close it
-                wake.listen(at.pane)
-            # A stop that lands between the paste and its Enter would leave the text in the box for the user's next Enter
-            # to send as their own: it waits until the paste is done.
-            signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
             try:
-                with terminal.typing:
-                    if at.pane and at.takes and terminal.holds_nothing(at.pane):
-                        failed = terminal.paste(at.pane, text)
-                        while signal.sigtimedwait(STOPS, 0):  # heard now, it would call a message unsent that has gone
-                            pass
-                        return (failed.code if isinstance(failed, NotTaken) else NO_WAY if failed else SENT), failed or at.pane
-            finally:
-                signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
+                at = find()
+                if not at.pane and not at.closed:
+                    return NO_WAY, at.why
+                with terminal.typing:  # a pane has one pipe, and a second message piping it at the same time would close it
+                    wake.listen(at.pane)
+                # A stop that lands between the paste and its Enter would leave the text in the box for the user's next Enter
+                # to send as their own: it waits until the paste is done.
+                signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
+                try:
+                    with terminal.typing:
+                        if at.pane and at.takes and terminal.holds_nothing(at.pane):
+                            failed = pasted(terminal, at.pane, text)
+                            while signal.sigtimedwait(STOPS, 0):  # heard now, it would call a message unsent that has gone
+                                pass
+                            return (failed.code if isinstance(failed, NotTaken) else NO_WAY if failed else SENT), failed or at.pane
+                finally:
+                    signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
+            except subprocess.TimeoutExpired:  # tmux was too slow to answer, on a loaded machine: it is asked again
+                if time.monotonic() >= by:
+                    return DEADLINE, f"tmux gave no answer as the {deadline:.0f}s ran out"
+                continue
             if not wake.wait():
                 return (DEADLINE, f"the input box in tmux pane {at.pane} held something for {deadline:.0f}s") if at.pane else (
                     NO_WAY, f"{at.why}; waited {deadline:.0f}s for it to come back")
+
+
+def pasted(terminal: Terminal, pane: str, text: str) -> str:
+    """Type the message and send it, as `Terminal.paste`. A tmux that gives no answer once it was told to paste may have
+    typed it, so it is not typed again."""
+    try:
+        return terminal.paste(pane, text)
+    except subprocess.TimeoutExpired:
+        if not terminal.inserted:
+            raise
+        return NotTaken(f"tmux gave no answer as the message was typed into pane {pane}; it may wait in the session's input box")
 
 
 def ends(pid: int, by: float) -> bool:
@@ -164,8 +182,12 @@ class Wake:
             self.piped = ""
 
     def __exit__(self, *_) -> None:
-        self.unpipe()
+        with contextlib.suppress(subprocess.TimeoutExpired):  # how the message went is known, and is what the caller hears
+            self.unpipe()
+        # The shell tmux started for the pipe may open the FIFO only now: with no reader it would wait for one for good, and
+        # with the FIFO gone from its directory make a file there. So the path goes first, whole, and the reader last.
+        gone = self.dir.rename(f"{self.dir}-ended")
+        (gone / self.fifo.name).unlink()
+        gone.rmdir()
         for fd in (self.output, self.changes):
             os.close(fd)
-        self.fifo.unlink(missing_ok=True)
-        self.dir.rmdir()

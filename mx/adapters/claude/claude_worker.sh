@@ -46,6 +46,7 @@ harness_prepare() {
         --effort "$effort"
         --inherit project
         --plugin "$view"
+        --unwaited
         --append-system-prompt "$(cat "$prompt_file")
 
 The Read tool reads a whole file in one call with \`allow_large: true\`.
@@ -63,7 +64,6 @@ $asking_rule"
 # A new conversation's id, chosen here.
 harness_new_session() { cat /proc/sys/kernel/random/uuid; }
 
-# claude -p retries a transient API error itself (~13 requests over ~13 min) before it exits nonzero.
 # By id, never --continue: --continue means the newest conversation in this directory, which stops
 # being this worker's the moment anything else runs claude here (someone attaching to try something).
 harness_attempt() { # <unit> start <message-file> | <unit> resume <text>

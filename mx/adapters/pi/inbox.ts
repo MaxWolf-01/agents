@@ -7,6 +7,9 @@
 //
 // While pi works, the message goes in at the end of a turn, as an entry pi writes at once: Escape empties the queue that
 // `pi.sendMessage` puts it in.
+//
+// A message that is not to wake the session is a letter: the session's next turn is told who sent it and its subject, and
+// `sessions inbox` opens it.
 
 import { existsSync, type FSWatcher, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, watch } from "node:fs";
 import { homedir } from "node:os";
@@ -20,20 +23,26 @@ const TYPE = "mx-message";
  */
 const STARTING = 1000;
 /**
+ * Milliseconds a prompt pi has heard may take to begin its turn: other extensions have it first, of which `session.ts`
+ * gives it to two hooks of 10 s each. Past them one has taken the prompt.
+ */
+const HEARD = 30_000;
+/**
  * Milliseconds between looks while a message waits for what no event tells of: another process to end, or pi to finish
  * compacting.
  */
 const AGAIN = 1000;
 
 /** What a session is given of a message `pi_send.py` wrote. */
-export type Message = { id: string; body: string };
+export type Message = { id: string; body: string; from?: string; subject?: string; wake?: false };
 /** A session in the process that holds it: whether a resume would find what it holds, and which messages those are. */
 export type Holder = { session: string; pid: string; began: string; durable: boolean; held: Set<string> };
 
 export function readsInbox(pi: ExtensionAPI) {
-	const inbox = path.join(process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"), "mx", "pi-inbox");
-	const own = { pid: String(process.pid), began: began(process.pid)! };
+	const inbox = directory();
+	const own = thisProcess();
 	const given = new Set<string>();
+	const announced = new Set<string>();
 	let ctx: ExtensionContext | undefined;
 	let resting = true;
 	let watcher: FSWatcher | undefined;
@@ -86,11 +95,17 @@ export function readsInbox(pi: ExtensionAPI) {
 			timer = setTimeout(() => {
 				resting = true;
 				look();
-			}, STARTING);
+			}, HEARD);
 			return;
 		}
 		pi.sendUserMessage([{ type: "text", text }, ...images], { deliverAs: "followUp", expandPromptTemplates: true });
 		return { action: "handled" };
+	});
+	pi.on("before_agent_start", () => {
+		const fresh = ctx ? letters(inbox, holder(ctx)).filter(({ id }) => !announced.has(id)) : [];
+		for (const { id } of fresh) announced.add(id);
+		const lines = fresh.map(({ id, from, subject }) => `- ${id.split("-")[1]}, from ${from}: ${subject}`);
+		if (lines.length) return { message: { customType: TYPE, content: ["Unread in your inbox, each opened by `sessions inbox` with its id:", ...lines].join("\n"), display: true, details: { ids: [] } } };
 	});
 	pi.on("agent_start", () => {
 		clearTimeout(timer);
@@ -119,11 +134,58 @@ export function readsInbox(pi: ExtensionAPI) {
 	});
 }
 
-/** The messages in `inbox` that are the holder's to give, oldest first, each now its own; and whether one may be later. */
+/** When a message was sent: `pi_send.py` begins its id with the nanoseconds. */
+export const sentAt = ({ id }: Message) => new Date(Number(BigInt(id.split("-")[0]!) / 1_000_000n));
+
+/**
+ * For a pi whose extension keeps its messages itself: hands `keep` all that wait for `session` or for this process, oldest
+ * first, now and whenever more come. Those `keep` takes, by returning true, move to `read/`; the others wait for the next look.
+ */
+export function handsOver(session: string, keep: (messages: Message[]) => boolean, failed: (error: unknown) => void) {
+	const inbox = directory();
+	mkdirSync(path.join(inbox, "read"), { recursive: true });
+	const holder = { ...thisProcess(), session, durable: true, held: new Set<string>() };
+	const look = () => {
+		try {
+			const { messages } = take(inbox, holder);
+			if (!messages.length || !keep(messages)) return;
+			const kept = new Set(messages.map(({ id }) => id));
+			for (const { name, id } of files(inbox)) if (kept.has(id)) renameSync(path.join(inbox, name), path.join(inbox, "read", name));
+		} catch (error) {
+			failed(error);
+		}
+	};
+	const watcher = watch(inbox, { persistent: false }, look);
+	look();
+	return { look, letters: () => letters(inbox, holder), stop: () => watcher.close() };
+}
+
+/** The letters that wait for the holder, oldest first. */
+export function letters(inbox: string, { session, pid, began }: Pick<Holder, "session" | "pid" | "began">): Message[] {
+	const mine = files(inbox).filter((file) => file.session === session || (file.pid === pid && file.started === began));
+	return mine.flatMap(({ name }) => read(path.join(inbox, name)) ?? []).filter(({ wake }) => wake === false).sort(byAge);
+}
+
+const byAge = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : 1);
+
+/** A message, undefined where another process has moved it. */
+function read(file: string): Message | undefined {
+	try {
+		return JSON.parse(readFileSync(file, "utf8"));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+	}
+}
+
+/** Where every message waits. */
+export const directory = () => path.join(process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"), "mx", "pi-inbox");
+const thisProcess = () => ({ pid: String(process.pid), began: began(process.pid)! });
+
+/** The messages in `inbox` that are the holder's to give, the letters left out, oldest first, each now its own; and whether one may be later. */
 export function take(inbox: string, holder: Holder): { messages: Message[]; later: boolean } {
 	const messages: Message[] = [];
 	let later = false;
-	for (const { name, session, pid, started, id } of files(inbox).sort((a, b) => (a.id < b.id ? -1 : 1))) {
+	for (const { name, session, pid, started, id } of files(inbox).sort(byAge)) {
 		if (pid !== holder.pid || started !== holder.began) {
 			if (session !== holder.session) continue;
 			if (began(pid) === started) {
@@ -132,6 +194,8 @@ export function take(inbox: string, holder: Holder): { messages: Message[]; late
 			}
 		}
 		if (holder.held.has(id)) continue;
+		const message = read(path.join(inbox, name));
+		if (!message || message.wake === false) continue;
 		// Until a session is durable, a message stays with the one before it, which can be resumed.
 		const taken = path.join(inbox, `${[holder.durable ? holder.session : session, holder.pid, holder.began, id].join("@")}.json`);
 		try {
@@ -140,7 +204,7 @@ export function take(inbox: string, holder: Holder): { messages: Message[]; late
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue; // another process took it
 			throw error;
 		}
-		messages.push(JSON.parse(readFileSync(taken, "utf8")));
+		messages.push(message);
 	}
 	return { messages, later };
 }

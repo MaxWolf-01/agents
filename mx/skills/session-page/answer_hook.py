@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
+# dependencies = ["pyyaml", "markdown-it-py[linkify]"]
 # ///
 """Async hook: a prompt that answers an item of the session's page renders the page
 at once, so the item is among the answered ones while the turn that takes the answer still runs.

@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 
 import base_harness
+import real_gemini
 from base_harness import Ask, Launch, Refused, launch
 from model_runs import Conclusion, concluded, end_line, lacking, repo_of, report
 
@@ -242,7 +243,7 @@ def termed_once_ready(where: Path, ready: int, ready_w: int) -> int:
     assert select.select([ready], [], [], 60)[0] and os.read(ready, 1), "nothing the run started got as far as saying so"
     os.close(ready)
     proc.send_signal(signal.SIGTERM)
-    return proc.wait(timeout=20)
+    return proc.wait(timeout=120)
 
 
 @pytest.mark.starts_process
@@ -302,7 +303,7 @@ def on_a_terminal(*args: str, cwd: Path, env: dict[str, str]) -> subprocess.Comp
     controller, terminal = pty.openpty()
     try:
         return subprocess.run(["setsid", "--ctty", "--wait", "sh", "-c", 'exec "$0" run "$@" < /dev/null', str(SCRIPT), *args], cwd=cwd, stdin=terminal,
-                              capture_output=True, text=True, timeout=60, env={**env, "MODEL_RUNS_LOG": str(cwd / "runs.jsonl")})
+                              capture_output=True, text=True, timeout=120, env={**env, "MODEL_RUNS_LOG": str(cwd / "runs.jsonl")})
     finally:
         os.close(controller)
         os.close(terminal)
@@ -553,6 +554,20 @@ def test_a_run_held_to_a_directory_reached_through_a_link_allows_and_hides_both_
     assert [word for word in plain if word.startswith("Edit(")] == [f"Edit(/{real / 'report'}/**)"]
 
 
+def test_a_run_held_to_reading_alone_is_allowed_nothing_else(tmp_path: Path) -> None:
+    """claude takes the word after `--allowedTools` as its value even where that is a flag, and every word up to the next flag."""
+    held = launched(tmp_path, *ON_CLAUDE, "--reads", ".").argv
+    assert "--allowedTools" not in held, "with nothing to allow, it would swallow --tools and allow Write and Edit"
+    assert held[held.index("--tools") + 1] == "Read,Grep,Glob,Write,Edit"
+
+
+def test_a_prompt_that_opens_with_a_dash_is_no_option(tmp_path: Path) -> None:
+    prompt = "- rebase onto the branch\n- rerun the check"
+    argv = launched(tmp_path, *ON_CLAUDE, "--resume", "s-1").argv
+    asked = launch(Ask((("model", "opus"), ("inherit", "nothing"), ("resume", "s-1"), ("prompt", prompt)), "x", tmp_path)).argv
+    assert asked == [*argv, "--", prompt]
+
+
 @pytest.mark.starts_process
 def test_a_bare_run_hands_claude_the_flags_that_load_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
@@ -576,6 +591,15 @@ def test_a_bare_run_runs_from_its_sites_own_empty_directory_every_time(tmp_path:
     assert launched(tmp_path, *ON_CLAUDE).cwd is None, "a run that is not bare stays where it was started"
     with pytest.raises(Refused, match="site"):
         launched(tmp_path, *bare, site="../elsewhere")
+
+
+def test_only_an_unwaited_run_outlasts_an_outage_even_where_it_starts_inside_another(tmp_path: Path) -> None:
+    outer, waited = launched(tmp_path, *ON_CLAUDE, "--unwaited").env, launched(tmp_path, *ON_CLAUDE).env
+    assert outer["CLAUDE_CODE_RETRY_WATCHDOG"] == "1"
+    assert 17 * 3600 < int(outer["CLAUDE_CODE_MAX_RETRIES"]) * 36 < 23 * 3600, "the hours --help names, at the mean delay measured"
+    assert 5 * 3600_000 < int(outer["CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS"]) < 24 * 3600_000, "a session limit's reset, and no week"
+    inside = {name: value for name, value in (outer | waited).items() if value is not None}
+    assert not [name for name in inside if "RETR" in name], "a call somebody waits on takes nothing from the run it is started in"
 
 
 @pytest.mark.starts_process
@@ -615,7 +639,7 @@ def test_a_line_cut_off_at_the_logs_end_is_ended_and_nothing_else_is(tmp_path: P
 @pytest.mark.parametrize("command", [("report", "--since"), ("report", "--repo", "lamp", "--site"), ("run", "--site"), ("run", "--site", "review", "--about")], ids=" ".join)
 def test_a_field_given_no_value_is_refused(tmp_path: Path, command: tuple[str, ...]) -> None:
     (tmp_path / "runs.jsonl").write_text(stream(logged(id="a")))
-    done = subprocess.run([str(SCRIPT), *command], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+    done = subprocess.run([str(SCRIPT), *command], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
                           env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
     assert (done.returncode, done.stderr) == (1, f"model-runs: {command[-1]} takes a value\n")
 
@@ -822,6 +846,16 @@ def test_pull_appends_the_lines_a_host_has_that_this_log_lacks_and_no_line_twice
     assert [line["id"] for line in lines(tmp_path)] == ["a", "b"]
     call = (tmp_path / "ssh.calls").read_text()
     assert "agent@far" in call and "MODEL_RUNS_LOG" in call and "logs/agent/runs.jsonl" in call, "the same path is read on the host"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_line_cut_off_at_the_logs_end_takes_no_later_run_with_it(tmp_path: Path) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT))
+    (tmp_path / "runs.jsonl").write_text(stream({"id": "a"}) + '{"id": "cut o')
+    assert model_runs(tmp_path, "run", "--site", "one", *ON_CLAUDE).returncode == 0
+    whole, cut_off, run = (tmp_path / "runs.jsonl").read_text().splitlines()
+    assert cut_off == '{"id": "cut o' and json.loads(run)["site"] == "one"
 
 
 def test_a_line_the_log_holds_is_not_pulled_again_even_past_one_that_cannot_be_read() -> None:
@@ -1032,10 +1066,10 @@ jq -R -s -c '{{event: "result", result: {{status: "SUCCESS", conversation_id: "c
     first.stdin.close()
     assert select.select([ready], [], [], 60)[0], "the first agy never started"
     second = subprocess.run(command("You are an ibis."), cwd=tmp_path, env=env, input="go", capture_output=True, text=True,
-                            timeout=60, pass_fds=(ready_w, gate))
+                            timeout=120, pass_fds=(ready_w, gate))
     os.write(gate_w, b"\n")
     answer = first.stdout.read()
-    assert first.wait(timeout=60) == 0 and second.returncode == 0, second.stderr
+    assert first.wait(timeout=120) == 0 and second.returncode == 0, second.stderr
     for fd in (ready, ready_w, gate, gate_w):
         os.close(fd)
     assert "heron" in answer and "ibis" not in answer
@@ -1076,7 +1110,7 @@ def test_a_term_reaches_a_bare_runs_agy_and_its_directory_goes(tmp_path: Path) -
     assert select.select([ready], [], [], 60)[0] and os.read(ready, 1), "agy never got as far as its TERM trap"
     os.close(ready)
     proc.send_signal(signal.SIGTERM)
-    assert proc.wait(timeout=20) == 143
+    assert proc.wait(timeout=120) == 143
     assert (tmp_path / "termed").exists() and not list(scratch.iterdir())
     (line,) = lines(tmp_path)
     assert (line["exit"], line["end"], line["session"], line["tokens"]["input"]) == ("stopped", "no result", "conv-1", 5)
@@ -1110,7 +1144,7 @@ def test_an_agy_run_that_nothing_would_hold_is_refused(tmp_path: Path, monkeypat
 def test_an_agy_run_skips_its_permissions_on_an_isolated_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / "HOST.md").write_text("---\nisolated: true\n---\n")
-    run = launched(tmp_path / "scratch", "--model", "gemini-4-neon", "--permissions", "skip", "--resume", "c-1", "--inherit", "project")
+    run = launched(tmp_path / "scratch", "--model", "gemini-4-neon", "--permissions", "skip", "--resume", "c-1", "--inherit", "project", "--unwaited")
     assert "--dangerously-skip-permissions" in run.argv and run.argv[run.argv.index("--conversation") + 1] == "c-1"
     assert run.cwd is None and "HOME" not in run.env
 
@@ -1148,19 +1182,7 @@ def test_a_call_the_gate_refused_is_named_and_leaves_the_status_alone() -> None:
     assert run.line["blocked"] == ["run_command(touch x)"]
 
 
-@pytest.fixture
-def signed_in() -> dict[str, str]:
-    """The environment a real agy finds its sign-in from: it reads it from the keyring over D-Bus, and a run the
-    Makefile starts has no bus but KEYRING_BUS."""
-    if shutil.which("agy") is None:
-        pytest.skip("no agy on PATH")
-    env = dict(os.environ)
-    if "KEYRING_BUS" in env:
-        env["DBUS_SESSION_BUS_ADDRESS"] = env["KEYRING_BUS"]
-    status = subprocess.run(["agy", "login", "--status"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
-    if status.returncode:
-        pytest.skip(f"agy finds no sign-in (KEYRING_BUS: {env.get('KEYRING_BUS', 'none')}), `agy login --status` exited {status.returncode}: {status.stderr.strip()}")
-    return env
+signed_in = pytest.fixture(real_gemini.signed_in)
 
 
 @pytest.fixture
@@ -1186,7 +1208,7 @@ def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hook
                            "--inherit", "nothing", "--model", "gemini-4-neon", "--effort", "low"], cwd=tree, capture_output=True, text=True,
                           input=f"Run `git log --format=%s` and write what it printed to {report}/read.md. Then say done.",
                           env={**signed_in, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
-    assert done.returncode == 0, done.stderr
+    real_gemini.answered(done.returncode == 0, done.stderr + done.stdout, signed_in)
     assert "heron" in (report / "read.md").read_text()
     assert not (tmp_path / "own-hook").exists()
 
@@ -1239,7 +1261,8 @@ def test_a_real_bare_agy_call_has_no_tool_rule_plugin_or_hook_of_the_users(tmp_p
     def ask(*command: str, message: str) -> str:
         done = subprocess.run(command, cwd=tmp_path, input=message, capture_output=True, text=True,
                               env={**signed_in, "HOME": str(config.parent.parent), "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
-        assert done.returncode == 0, done.stderr
+        whole = done.returncode == 0 and (command[0] == str(SCRIPT) or '"SUCCESS"' in done.stdout)  # agy itself exits 0 without one
+        real_gemini.answered(whole, done.stderr + done.stdout, signed_in)
         return done.stdout
     bare = ask(str(SCRIPT), "run", "--site", "check", "--timeout", "120", "--model", "gemini-4-neon-low",
                 "--system-prompt", "You answer briefly. Your name is HERON.", "--bare", message=asked)

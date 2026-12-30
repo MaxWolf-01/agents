@@ -30,9 +30,10 @@ from transcripts import from_the_end
 from typed_message import Place, ends, turn_ends, typed, watching
 
 HOLDS = ("agentapi", "ANTIGRAVITY_AGENTAPI_EXE", "messages/undelivered")
+INBOX = ""
 
 
-def send(session: LiveSession, text: str, sender: str) -> None:
+def send(session: LiveSession, text: str, sender: str, wake: bool) -> None:
     raise Unreachable("agy tells the way in to the session's own commands alone")
 
 
@@ -130,6 +131,7 @@ class Resumed(Terminal):
         try:
             if self.entry:
                 self.entry.unlink()
+                self.entry = None  # it is this one's now, at a second try too
         except FileNotFoundError:
             return ""
         return super().paste(pane, text)

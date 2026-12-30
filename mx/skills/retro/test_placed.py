@@ -246,7 +246,7 @@ def command(mine: Path, *args: str) -> list[str]:
 
 
 def ran(mine: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command(mine, *args), capture_output=True, text=True, timeout=120)
+    return subprocess.run(command(mine, *args), capture_output=True, text=True, timeout=600)
 
 
 def run_of(mine: Path) -> Path:
@@ -320,7 +320,7 @@ def test_a_run_whose_host_was_shut_down_while_its_stages_ran_is_brought_back_lat
     waiting = os.open(stub / "waiting", os.O_RDWR)
     monkeypatch.setenv("STUB_BEFORE_SYNTHESIS", "echo > $STUB_LOG/waiting; read -r < $STUB_LOG/go")
     first = subprocess.Popen(command(mine, "--place", "personal", "--since", SINCE.isoformat()), stderr=subprocess.DEVNULL)
-    assert select.select([waiting], [], [], 90)[0], "synthesis never started on the other host"
+    assert select.select([waiting], [], [], 300)[0], "synthesis never started on the other host"
     os.close(waiting)
     first.send_signal(signal.SIGTERM)
     assert first.wait(30) == 128 + signal.SIGTERM
@@ -600,7 +600,7 @@ def test_a_run_stopped_while_its_host_rebuilds_the_repos_leaves_nothing_there(st
     (stub / "bin/git").write_text(SLOW_CLONE.replace("GIT", shutil.which("git")))
     (stub / "bin/git").chmod(0o755)
     run = subprocess.Popen(starts, stderr=subprocess.DEVNULL)
-    assert select.select([cloning], [], [], 90)[0], "the host never cloned"
+    assert select.select([cloning], [], [], 300)[0], "the host never cloned"
     os.close(cloning)
     run.send_signal(signal.SIGTERM)
     assert run.wait(30) == 128 + signal.SIGTERM

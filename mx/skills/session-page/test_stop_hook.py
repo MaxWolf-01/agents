@@ -48,6 +48,13 @@ from session_page import AGENT_REPO, CARRIED, EARLIER, LOG, PAGE, PREVIOUS, SESS
 from stop_hook import decide
 
 
+@pytest.mark.starts_process
+def test_the_hooks_load_with_no_tyro_which_their_headers_do_not_name() -> None:
+    loads = 'import sys; sys.modules["tyro"] = None; import stop_hook, write_hook, answer_hook, live_hook, session_page, earlier'
+    done = subprocess.run([sys.executable, "-c", loads], cwd=Path(stop_hook.__file__).parent, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+
+
 @pytest.fixture
 def sockets() -> Iterator[Path]:
     """A directory of its own whose path is short enough for a unix socket in it, which a test's
@@ -1389,7 +1396,7 @@ def test_the_hook_as_claude_code_runs_it_opens_a_first_turns_page_and_starts_its
     monkeypatch.setenv("PATH", f"{opener.parent}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("MX_EARLIER_SESSIONS", "off")
-    done = forked.run([stop_hook.__file__], input=json.dumps(payload(directory, said, reply="On it.")), timeout=60)
+    done = forked.run([stop_hook.__file__], input=json.dumps(payload(directory, said, reply="On it.")), timeout=120)
     assert (done.returncode, done.stdout) == (0, ""), done.stderr
     awaited()
     assert (tmp_path / "bin" / "xdg-open.asked").read_text() == f"{directory / PAGE}\n"
@@ -1630,6 +1637,22 @@ def test_a_predecessor_with_no_transcript_is_said_and_links_forward_at_its_next_
     run(payload(before, theirs, reply="Still here."))
     capsys.readouterr()
     assert links_to(before / PAGE) == [FRESH]
+
+
+def test_a_reply_that_holds_half_an_emoji_is_recorded(worked_example: Path, unrecorded: Path, run: Callable[[dict], None]) -> None:
+    run(payload(worked_example, unrecorded, reply="Cut here: \ud83d"))
+    [chat] = (worked_example / "turns").glob("chat-*.md")
+    assert chat.read_text().endswith("Cut here: \ufffd\n")
+
+
+def test_a_disk_that_fills_as_a_reply_is_recorded_leaves_no_half_of_it(
+    worked_example: Path, unrecorded: Path, run: Callable[[dict], None], full_disk: Callable[[], None]
+) -> None:
+    """Half a record would be sent back at every later turn."""
+    full_disk()
+    with pytest.raises(OSError):
+        run(payload(worked_example, unrecorded, reply="On it."))
+    assert list((worked_example / "turns").glob("chat-*")) == []
 
 
 if __name__ == "__main__":

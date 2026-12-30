@@ -269,7 +269,7 @@ def test_no_path_a_tool_call_names_costs_the_reading(tmp_path_factory: pytest.Te
 def test_a_character_cut_in_half_costs_no_reading(home: Path, machine: Machine) -> None:
     said(home, *LAMP_TALK, (5, "user", "the lamp \ud83d"))
     read(home)
-    assert "USER: the lamp ?" in machine.given and len(machine.filed) == 1
+    assert "USER: the lamp \ufffd" in machine.given and len(machine.filed) == 1
 
 
 def test_a_tracker_that_cannot_be_read_is_said_and_costs_no_other(home: Path, machine: Machine) -> None:
@@ -587,13 +587,12 @@ def jobs() -> Jobs:
 
 
 def test_a_context_is_read_once_whichever_of_its_handoffs_is_picked_up_first(home: Path, machine: Machine, jobs: Jobs, monkeypatch, capsys) -> None:
-    monkeypatch.setattr(pickup, "git", lambda *_: subprocess.CompletedProcess([], 0, "beef\n", ""))
     one = home.parent / "lamp" / "agent" / "handoffs" / "one.md"
-    told = pickup.read_for_threads(one, OLD, jobs)
+    told = pickup.read_for_threads(one, "beef", OLD, jobs)
     assert jobs.commands == [("threads-of-10000000", str(pickup.READER), str(home / "session-pages" / OLD), str(one.parents[1]), "beef", "handoffs/one.md")]
     assert "`job log threads-of-10000000 all`" in told and "is being read for your threads" in tasks(home)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", THIRD)
-    assert pickup.read_for_threads(one.with_name("two.md"), OLD, jobs) == "" and len(jobs.commands) == 1
+    assert pickup.read_for_threads(one.with_name("two.md"), "beef", OLD, jobs) == "" and len(jobs.commands) == 1
     assert "looked for already" in capsys.readouterr().err
 
 
@@ -601,10 +600,12 @@ def test_a_reader_that_does_not_start_is_said_and_the_handoff_stands(home: Path,
     handoff = home.parent / "lamp" / "agent" / "handoffs" / "one.md"
     handoff.parent.mkdir()
     handoff.write_text(f"---\nsession: {OLD}\n---\n\nThe dimmer is next.\n")
-    monkeypatch.setattr(pickup, "git", lambda *_: subprocess.CompletedProcess([], 0, "", ""))
+    asked: list[str] = []
+    monkeypatch.setattr(pickup, "git", lambda _, verb, *args: asked.append(verb) or subprocess.CompletedProcess([], 0, "", ""))
     monkeypatch.setattr(pickup, "brings", lambda text: ("", home / "session-pages" / NEW / "turns" / "00.md"))
     jobs.why, drawn = "no tmux", []
-    assert not pickup.pick_up(handoff, lambda *pages: drawn.append(tasks(home)), jobs)
+    assert not pickup.pick_up(handoff, lambda *pages: drawn.append(tasks(home)), lambda *job: asked.append("the reader") or jobs(*job))
+    assert asked.index("commit") < asked.index("the reader"), "which commits in the same repo, and git refuses one of two at once"
     out, err = capsys.readouterr()
     assert out == handoff.read_text(), "all of it, and nothing of a reader"
     assert "no tmux" in err and "no tmux" in drawn[0]
@@ -613,13 +614,13 @@ def test_a_reader_that_does_not_start_is_said_and_the_handoff_stands(home: Path,
 @pytest.mark.parametrize("before, off", [("", ""), (THIRD, ""), (OLD, "off")], ids=["it names no session", "this session continues another", "switched off"])
 def test_nothing_is_read(home: Path, jobs: Jobs, monkeypatch, capsys, before: str, off: str) -> None:
     monkeypatch.setenv("MX_THREAD_READER", off)
-    assert pickup.read_for_threads(home / "one.md", before, jobs) == "" and jobs.commands == []
+    assert pickup.read_for_threads(home / "one.md", "beef", before, jobs) == "" and jobs.commands == []
     assert bool(capsys.readouterr().err) == bool(off), "that it is switched off is said"
 
 
 def test_a_context_with_no_page_here_is_not_read_and_that_is_said(home: Path, jobs: Jobs, monkeypatch, capsys) -> None:
     (home / "session-pages" / NEW / "previous").write_text("elsewhere\n")
-    assert pickup.read_for_threads(home / "one.md", "elsewhere", jobs) == ""
+    assert pickup.read_for_threads(home / "one.md", "beef", "elsewhere", jobs) == ""
     assert "has no page here" in capsys.readouterr().err
 
 

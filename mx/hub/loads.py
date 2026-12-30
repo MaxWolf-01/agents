@@ -91,11 +91,13 @@ def loaded_from(directory: Path) -> tuple[Path, ...]:
 
 
 def load_diffview() -> Any:
-    path = BIN / "diffview"
-    if not path.is_file():
-        return None
-    loader = importlib.machinery.SourceFileLoader("diffview", str(path))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("diffview", loader))
+    return load_command("diffview") if (BIN / "diffview").is_file() else None
+
+
+def load_command(name: str) -> Any:
+    """A command of mx's bin/ as a module, read anew."""
+    loader = importlib.machinery.SourceFileLoader(name, str(BIN / name))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
     sys.dont_write_bytecode = True  # its cache would land in bin/, which is on PATH
     loader.exec_module(module)
     return module

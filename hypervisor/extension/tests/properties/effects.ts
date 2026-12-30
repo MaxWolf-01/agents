@@ -13,6 +13,8 @@ export interface Launch {
 	program: string;
 	args: string[];
 	shell: boolean;
+	/** The environment spawn was given. */
+	env?: NodeJS.ProcessEnv;
 }
 
 export interface Seen {
@@ -28,7 +30,7 @@ export interface Seen {
  * Install it before importing the code it watches, so a binding taken at load is the watched one.
  * A program run with a callback prints what `reply` gives for its launch and its stdin, nothing by default.
  */
-export function watchEffects(writable: string, reply: (launch: Launch, input: string) => string = () => "") {
+export function watchEffects(writable: string[], reply: (launch: Launch, input: string) => string = () => "") {
 	let watching = true;
 	const stray: Seen = { launches: [], writes: [] };
 	let seen = stray;
@@ -36,13 +38,13 @@ export function watchEffects(writable: string, reply: (launch: Launch, input: st
 	const opened = new Map<unknown, string>();
 	const resolved = (target: unknown) => (typeof target === "number" ? (opened.get(target) ?? "fd") : pathOf(target));
 
-	const launch = (program: unknown, args: unknown, shell: unknown) => {
-		seen.launches.push({ program: String(program), args: Array.isArray(args) ? args.map(String) : [], shell: Boolean(shell) });
+	const launch = (program: unknown, args: unknown, shell: unknown, env?: NodeJS.ProcessEnv) => {
+		seen.launches.push({ program: String(program), args: Array.isArray(args) ? args.map(String) : [], shell: Boolean(shell), env });
 	};
-	const options = (args: unknown[]) => args.find((a): a is { shell?: unknown } => typeof a === "object" && a !== null && !Array.isArray(a));
+	const options = (args: unknown[]) => args.find((a): a is { shell?: unknown; env?: NodeJS.ProcessEnv } => typeof a === "object" && a !== null && !Array.isArray(a));
 	// The launch each child_process function makes from its arguments; exec and execSync always go through a shell.
 	const launches: Record<string, (args: unknown[]) => void> = {
-		spawn: ([file, argv, ...rest]) => launch(file, argv, options([argv, ...rest])?.shell),
+		spawn: ([file, argv, ...rest]) => launch(file, argv, options([argv, ...rest])?.shell, options([argv, ...rest])?.env),
 		spawnSync: ([file, argv, ...rest]) => launch(file, argv, options([argv, ...rest])?.shell),
 		execFile: ([file, argv, ...rest]) => launch(file, argv, options([argv, ...rest])?.shell),
 		execFileSync: ([file, argv, ...rest]) => launch(file, argv, options([argv, ...rest])?.shell),
@@ -103,7 +105,7 @@ export function watchEffects(writable: string, reply: (launch: Launch, input: st
 			if (watching) {
 				const paths = targets(args).map(resolved);
 				seen.writes.push(...paths);
-				const outside = paths.find((p) => p === "fd" || !under(p, writable));
+				const outside = paths.find((p) => p === "fd" || !writable.some((dir) => under(p, dir)));
 				if (outside) throw Object.assign(new Error(`EACCES: watched write to ${outside}`), { code: "EACCES" });
 			}
 			const result = original.apply(this, args);

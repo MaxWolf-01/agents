@@ -23,7 +23,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from check import check, finish, needs, until
+from check import PATIENCE, check, finish, needs, until
 
 needs("tmux", "git")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -34,7 +34,7 @@ CLAUDE_CODE, ANTIGRAVITY, ENDED = (f"{c * 8}-0000-4000-8000-000000000001" for c 
 STARTED, CLEARED = (f"{c * 8}-0000-4000-8000-000000000001" for c in "de")
 
 w = fakes.World(tmux=True)
-w.hub.starts.start_wait = 15
+w.hub.starts.start_wait = PATIENCE
 state = w.home / ".local/state/mx"
 own = w.home / ".gemini/antigravity-cli"
 ran = w.scratch / "agy-ran"
@@ -107,7 +107,7 @@ check("a session in no pane takes no message", (409, "the session runs in no tmu
 w.hub.disk.PACE, w.hub.disk.SETTLE = 0.05, 0.01
 assert w.hub.disk.watch.start()
 tab = queue.Queue()
-w.hub.kept.seen_by[tab] = w.hub.units.view_digest()
+w.hub.kept.seen_by[tab] = [w.hub.units.view_digest()]
 w.hub.kept.join(tab)
 
 

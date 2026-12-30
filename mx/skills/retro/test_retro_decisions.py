@@ -195,6 +195,7 @@ def test_a_stage_writes_in_its_run_directory_alone_and_runs_no_command_but_gits_
         assert refused(command, stage, within), command
     line = decide.launch(stage, RUN, decide.held(stage, RUN, within), PLACE, "first")
     assert line[line.index("--inherit") + 1] == "nothing"
+    assert "--unwaited" in line, "it waits out an outage, as the readers it waits on do"
 
 
 @pytest.mark.parametrize(("kind", "stage"), STAGES)
@@ -238,6 +239,14 @@ def test_read_fresh_reads_its_run_directory_alone_and_the_later_stages_the_repos
     repos = {WORKFLOW: [AGENTS, DOTFILES, AGENT, DOTFILES / "agent"], REPO: [DOTFILES, QUARTZ, DOTFILES / "agent"]}[kind]
     assert stage.fresh == (stage is kind.stages[0])
     assert asked(stage, KINDS[kind], "reads", reader=True) == [str(d) for d in ([RUN] if stage.fresh else [RUN, *repos, decide.HERE.parent])]
+
+
+@pytest.mark.parametrize("kind", [WORKFLOW, REPO], ids=lambda kind: kind.name)
+def test_read_fresh_runs_before_the_months_reading_and_is_told_of_none_of_it(kind: decide.Kind) -> None:
+    assert names(list(kind.stages[:2])) == ["read-fresh", "read-messages"]
+    template, readers = ((decide.HERE / "stages" / f"{name}.md").read_text() for name in ("read-fresh", "readers"))
+    prompt = decide.stage_prompt(kind.stages[0], template, readers, decide.prompt_values(kind, TERMS, RUN, AGENT, [AGENTS]))
+    assert "prompting/" not in prompt and "again.md" not in prompt
 
 
 def test_a_repo_retros_stages_reach_no_session_page_of_its_agent_repos_and_a_workflow_retros_do() -> None:
@@ -285,20 +294,20 @@ def names(stages: list[decide.Stage]) -> list[str]:
 
 
 def test_a_workflow_retro_runs_its_deep_dives_and_a_repo_retro_none() -> None:
-    assert names(decide.stages_to_run(WORKFLOW, False, {}.get, "", "")) == ["read-fresh", "follow-up", "go-deep", "lens-pass", "read-messages", "prompting", "synthesize"]
-    assert names(decide.stages_to_run(REPO, False, {}.get, "", "")) == ["read-fresh", "follow-up", "lens-pass", "read-messages", "prompting", "synthesize"]
+    assert names(decide.stages_to_run(WORKFLOW, False, {}.get, "", "")) == ["read-fresh", "read-messages", "follow-up", "go-deep", "lens-pass", "prompting", "synthesize"]
+    assert names(decide.stages_to_run(REPO, False, {}.get, "", "")) == ["read-fresh", "read-messages", "follow-up", "lens-pass", "prompting", "synthesize"]
 
 
 def test_every_stage_runs_on_its_own_model_unless_the_run_names_one() -> None:
     own, named = (decide.stages_to_run(WORKFLOW, False, {}.get, *given) for given in (("", ""), ("claude-sonnet-5-5", "medium")))
     assert [(s.model, s.effort) for s in own] == [(s.model, s.effort) for s in WORKFLOW.stages]
     assert {(s.model, s.effort) for s in named} == {("claude-sonnet-5-5", "medium")}
-    line = decide.launch(named[1], RUN, [], PLACE, "first")
+    line = decide.launch(named[-1], RUN, [], PLACE, "first")
     assert [line[line.index(flag) + 1] for flag in ("--model", "--effort")] == ["claude-sonnet-5-5", "medium"]
 
 
 WRITTEN = {"batches.json": '[{"name": "batch-01"}, {"name": "sample-01"}]',
-           **dict.fromkeys(("notes/batch-01.md", "notes/sample-01.md", "notes/git.md", "follow-up.md", "deep/leading-words.md",
+           **dict.fromkeys(("notes/batch-01.md", "notes/sample-01.md", "notes/git.md", "follow-up.md", "again.md", "deep/leading-words.md",
                             "deep/permissions.md", "lens-pass/architecture.md", "lens-pass/bloat.md", "lens-pass/tests.md",
                             "lens-pass/footguns.md", "lens-pass/escaped-defects.md", "prompting/patterns.md", "prompting/evidence.md", "report.md", "changes.md"), "written\n"),
            "prompting.json": "{}",
@@ -339,7 +348,7 @@ def test_a_stage_that_failed_reads_apart_from_one_that_left_out_a_file_and_one_w
     quoteless = "# R\n\nRun x\n\n## Findings and candidates\n\n### F1 A way of putting it\n\n- **Lens**: prompting\n- **Replay**: a reading\n"
     for stage, file in ((decide.PROMPTING, "prompting/patterns.md"), (synthesis, "report.md")):
         assert "F1 has fewer than two evidence lines" in decide.went_wrong(stage, 0, (WRITTEN | {file: quoteless}).get)
-    made_up = json.dumps({"does": [{"example": {"at": "2026-12-21T09:00:00Z", "session": "95b46b42", "text": "made up"}}]})
+    made_up = json.dumps({"does": [{"cases": [{"at": "2026-12-21T09:00:00Z", "session": "95b46b42", "text": "made up"}]}]})
     assert 'the page quotes "made up"' in decide.went_wrong(decide.READING, 0, (WRITTEN | {"prompting.json": made_up}).get)
 
 

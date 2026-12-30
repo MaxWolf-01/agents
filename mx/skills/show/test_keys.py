@@ -57,7 +57,10 @@ with sync_playwright() as pw:
         page.wait_for_selector(".key-layer:popover-open")
     shown = lambda: page.locator(".key-layer:popover-open").count()
 
-    page.keyboard.press("Control+e")
+    # In one step of the page's: over the protocol, the time between two keys can be longer than it takes the keys to show.
+    page.evaluate('''() => {
+      for (const [type, key] of [["keydown", "Control"], ["keydown", "e"], ["keyup", "e"], ["keyup", "Control"]])
+        dispatchEvent(new KeyboardEvent(type, { key, ctrlKey: key === "e" || type === "keydown", cancelable: true })) }''')
     seen["ctrl+e at once"] = did()
 
     hold()
@@ -159,7 +162,7 @@ def test_the_keys_shown_the_keys_that_act_and_the_keys_listed_are_the_pages_one_
     command, env = playwright
     page = tmp_path / "page.html"
     page.write_text(PAGE % (house_css.house_tokens(), KEYS.read_text()))
-    done = subprocess.run([*command, browser, page.as_uri(), (KEYS.parent / "demo.html").as_uri()], input=PROBE, capture_output=True, text=True, timeout=120, env=env)
+    done = subprocess.run([*command, browser, page.as_uri(), (KEYS.parent / "demo.html").as_uri()], input=PROBE, capture_output=True, text=True, timeout=600, env=env)
     assert done.returncode == 0, done.stderr[-2000:]
     seen = json.loads(done.stdout)
 

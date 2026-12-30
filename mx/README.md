@@ -77,7 +77,7 @@ Three parts fit me alone until you change them:
 - [`.antigravity-plugin/plugin.json`](.antigravity-plugin/plugin.json): the same plugin to Antigravity, which reads the same `skills/`; the release writes its version too.
 - [`CHANGELOG.md`](CHANGELOG.md): one section per release; a session moved to a newer mx reads the sections it skipped.
 - [`bin/`](bin/): the commands skills call, on PATH in every Claude Code session with the plugin enabled (Antigravity puts no plugin's commands there, so its shell's own PATH has to), each answering `--help`: a script of its own, or the way to one in its skill.
-- [`services/`](services/): the scripts a timer or a service runs by path, on no PATH: `session-copies` pulls other hosts' sessions to this one, `workflow-retro` runs the retros that are due.
+- [`services/`](services/): the scripts a timer or a service runs by path, on no PATH: `session-copies` pulls other hosts' sessions to this one, `workflow-retro` runs the retros that are due, `killed-sessions` writes down each session that closed unexpectedly.
 - [`hooks/`](hooks/): `hooks.json`, which wires the session page, the context checkpoint and the update notice to Claude Code's session events, and the few hooks no skill holds.
 - [`hooks.json`](hooks.json): the same for Antigravity, which reads a plugin's hooks from here alone.
 - [`skills/`](skills/): one directory per skill, listed by kind under [Skills](#skills), plus `session-page/`, the scripts and rules behind the session page. [`skills/show/mermaid/`](skills/show/mermaid/) and [`skills/show/struktogramm/`](skills/show/struktogramm/) are skills inside a skill: `show` points to them for Mermaid diagrams, validated with Pele, and for Nassi-Shneiderman diagrams; Claude Code does not list them, and each folder imports into claude.ai as it stands.
@@ -105,7 +105,7 @@ Three parts fit me alone until you change them:
 - `plan-use`: how much of each subscription a span of time took, from the readings made on this host.
 - `model-runs`, `retro`: the log of model runs, and the retro that reads it.
 - `job`: run a long command in tmux and be told how it ended.
-- `container-hub`: the hub tab. `container-hub --port 8377` serves it at http://127.0.0.1:8377, and `container-hub open` hands it a page.
+- `container-hub`: the hub tab. `container-hub --port 8377` serves it at http://127.0.0.1:8377, `container-hub open` hands it a page, and `container-hub act` does on its list of what waits on you what you would press there: put a thing off, skip it, call it done.
 - `diffview`: render a diff as one review page.
 - `hosts`: the machines that run workers, what each has free, and where the next worker goes, from a list in `~/.config/machines.json`.
 - `queue`: the workers that wait to start on any machine, in one order, and what each waits for; a spawn hands its worker to it.

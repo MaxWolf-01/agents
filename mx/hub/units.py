@@ -26,7 +26,7 @@ from .owner import Owner, copy_mark, copy_page
 from .panes import Panes, in_panes
 from .handoff import Handoff
 from .starts import Starts
-from .queue import Queue
+from .queue import Queue, signed
 
 
 NOTHING_SAID = {"questions": 0, "todos": 0, "recorded": 0, "status_line": "", "asks": []}
@@ -40,7 +40,7 @@ UNHEARD, AHEAD, ASKED = "unheard", "ahead", "asked"
 
 KEEP_EVERY = 60.0
 """Seconds from one write of the last read to --state to the next, at least."""
-READ_VERSION = 1
+READ_VERSION = 3
 """The shape of the last read as --state keeps it; one kept in another is let go. A field of a unit's row that comes,
 goes or changes its meaning makes another."""
 
@@ -59,11 +59,11 @@ KEPT_UNIT = {
 }
 """Fields a kept unit's row must carry, and the types they take, for the rail and its digest to hold."""
 
-REGISTRY, STATUSLINES, UNITS = ("registry",), ("statusline",), ("units",)
-SPENDER, HOURS, PURPOSES, JUDGED, PLANS = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("plans",)
-"""The readers that are no unit, beside JOBS: the session registry, the statusline inputs and the names of the units'
+REGISTRY, KILLED, RECORDER, STATUSLINES, UNITS = ("registry",), ("killed",), ("recorder",), ("statusline",), ("units",)
+SPENDER, HOURS, PURPOSES, JUDGED, RANKING, PLANS = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("ranking",), ("plans",)
+"""The readers that are no unit, beside JOBS: the session registry, the sessions that closed unexpectedly and what records them, the statusline inputs and the names of the units'
 state files, which the units share, the quota spender's state, the agent hours, what they were for, the queue's
-judgments and the declared plans. Every other reader of a read of the hub is a unit, by its key."""
+judgments, how the ranking that writes them stands and the declared plans. Every other reader of a read of the hub is a unit, by its key."""
 
 
 class Units:
@@ -152,6 +152,7 @@ class Units:
         if data is None:
             return None
         session = data.get("session")
+        killed = self.sources.death(session, memo) if session and session not in live else None
         kept = [m for m in data["members"] if self.stays(m)]
         tracker, gone = self.unit_tracker(kept, session, memo)
         committed = [s for s in self.sources.session_tickets(tracker.agent, session, memo) if s in tracker.tickets] if tracker and session else []
@@ -168,10 +169,11 @@ class Units:
                 roots = data.setdefault("roots", {})
                 # a tree once known and no longer in its tracker is retired; a tracker that refuses to read retires nothing.
                 # The loose pages belong to no session's tree, and go only once every one of them is deleted. A running
-                # session that has opened no page has its stand-in alone until it renders its page, and stays while it runs.
+                # session that has opened no page has its stand-in alone until it renders its page, and stays while it runs,
+                # and once killed for as long as it is listed so.
                 known = roots.get(str(tracker.root)) if tracker else None
                 retired = session and (gone or (tracker and known and not tree and known not in tracker.tickets))
-                if retired or not (session in live or [m for m in kept if not stand_in(m)]):
+                if retired or not (session in live or killed or [m for m in kept if not stand_in(m)]):
                     self.kept.state_file(key).unlink(missing_ok=True)
                     self.kept.under_way_file("draft", key).unlink(missing_ok=True)
                     return None
@@ -219,7 +221,7 @@ class Units:
         dismissed = bool(data.get("dismissed")) and data["dismissed"] >= (prompted or 0)
         return {"unit": key, "session": session, "account": account, "title": title,
                 "tree": tree, "repo": tracker.repo if tracker else "",
-                "state": state, **self.in_registry(session, entry, tracker.repo if tracker else ""),
+                "state": state, "killed": killed, **self.in_registry(session, entry, tracker.repo if tracker else ""),
                 "last": last, "number": None,
                 "dismissed": dismissed, "unlisted": dismissed and bool(data.get("unlisted")),
                 "pinned": data.get("pinned"), "started": data.get("started") or 0, "prompted": prompted,
@@ -241,7 +243,7 @@ class Units:
                 "waiting_for": (entry or {}).get("waiting_for"), "pane": (entry or {}).get("tmux") or None,
                 "untyped": self.panes.untyped(entry) if entry else None,
                 "panes": list({p["pane"]: p["tmux"] for p in in_panes(entry)}.values()) if entry else [],
-                "project": repo or (Path(cwd).name.lstrip(".") if cwd else "")}
+                "cwd": cwd or "", "project": repo or (Path(cwd).name.lstrip(".") if cwd else "")}
 
     def found_view(self, session: str, live: dict[str, dict], memo: Memo) -> dict | None:
         """The unit a session of this host's would be where it has none: one the search found, ended, whose unit went or
@@ -335,9 +337,9 @@ class Units:
                               "href": self.page_reader.href(self.page_reader.ticket_path(ticket.split()[0]), session.root, session.directory)})
             named = getattr(item, "named", None)
             detail = getattr(item, "detail", "") or (named.detail if named and not hasattr(item, "detail") else "")
-            return {"handle": item.handle, "kind": kind,
-                    "written": turn.written.timestamp() if turn.written else 0,
-                    "headline": self.page_reader.inline(item.headline), "detail": self.page_reader.inline(detail),
+            written, headline = turn.written.timestamp() if turn.written else 0, self.page_reader.inline(item.headline)
+            return {"handle": item.handle, "kind": kind, "written": written, "headline": headline,
+                    "sig": signed(headline, [o.letter for o in getattr(item, "options", ())], written), "detail": self.page_reader.inline(detail),
                     "recap": self.page_reader.block(item.recap) if getattr(item, "recap", "") else "",
                     "unblocks": self.page_reader.inline(getattr(item, "unblocks", "")),
                     "options": [{"letter": o.letter, "text": self.page_reader.inline(o.text)} for o in getattr(item, "options", ())],
@@ -506,7 +508,8 @@ class Units:
         status = entry["status"] if entry else "ended"
         state = "idle" if status in ("background", "starting") else status
         same, quiet = state == row["state"], status not in RUNNING  # quiet: no run of its own is left, which no transcript need say
-        return {**row, **self.in_registry(row["session"], entry, row["repo"]), "state": state, "account": entry["account"] if entry else row["account"],
+        return {**row, **self.in_registry(row["session"], entry, row["repo"]), "state": state, "killed": None if entry else row.get("killed"),
+                "account": entry["account"] if entry else row["account"],
                 "needs_you": row["needs_you"] if same else None, "handoff": row["handoff"] if same else None,
                 "asks": row["asks"] if entry else [], "context": row["context"] if entry else None, "tty_job": row["tty_job"] if entry else None,
                 "background": [] if quiet else row["background"],
@@ -546,6 +549,10 @@ class Units:
             self.last = self.read_changed(heard)
             if not self.stale:
                 self.last_from = began, self.common["live"]
+            if heard != set() and (listening := [seen for q in list(self.kept.listeners) if (seen := self.kept.seen_by.get(q))]):
+                found = self.view_digest_of(*self.last)
+                for seen in listening:  # a request may show it to that tab, and the next round find it undone
+                    seen.append(found)
             self.news.set()
             return self.last
         except BaseException:  # what it took is read again, with everything else
@@ -571,6 +578,13 @@ class Units:
             if self.adopt_running(live if heard is None or UNITS in heard else {s: live[s] for s in moved if s in live}):
                 self.common.pop("names", None)
         live = self.common["live"]
+        if heard is None or KILLED in heard:
+            killed = self.disk.watch.read(KILLED, lambda: self.sources.killed_sessions(memo))
+            if self.adopt({session: record["cwd"] for session, record in killed.items() if not self.kept.state_file(session).exists()}):
+                self.common.pop("names", None)
+        if heard is None or RECORDER in heard or "recorder" not in self.common:
+            self.common["recorder"] = recorder = self.disk.watch.read(RECORDER, self.sources.recorder)
+            self.disk.watch.processes(RECORDER, {recorder["pid"]} - {None})
         if heard is None or STATUSLINES in heard or "inputs" not in self.common:
             inputs = self.disk.watch.read(STATUSLINES, lambda: self.sources.statusline_inputs(memo))
             contexts, before = context_use(inputs), self.common.get("contexts", {})
@@ -585,6 +599,9 @@ class Units:
             self.common["agent_hours"] = self.disk.watch.read(HOURS, lambda: self.sources.agent_hours(self.last and self.last[0].get("agent_hours")))
         if heard is None or JUDGED in heard or "judged" not in self.common:
             self.common["judged"] = self.disk.watch.read(JUDGED, self.queue.judgments)
+        if heard is None or RANKING in heard or "ranking" not in self.common:
+            self.common["ranking"] = ranking = self.disk.watch.read(RANKING, self.queue.ranking)
+            self.disk.watch.processes(RANKING, {ranking["pid"]} if ranking and ranking["on"] else set())
         if heard is None or PURPOSES in heard or "purposes" not in self.common:
             self.common["purposes"] = purposes = self.disk.watch.read(PURPOSES, self.sources.purposes_state)
             self.disk.watch.processes(PURPOSES, {purposes["running"]["pid"]} if purposes and purposes["running"] else set())
@@ -659,7 +676,7 @@ class Units:
         limits = [{**row, **self.common["plans"].get(row["account"], {})} for row in usage(self.common["inputs"])]
         return {"units": rail_order(units), "usage": limits, "spender": self.common["spender"],
                 "agent_hours": (hours := self.common["agent_hours"]) and hours | {"purposes": self.common["purposes"]},
-                "judged": self.common["judged"]}, details
+                "judged": self.common["judged"], "ranking": self.common["ranking"], "kills_missed": self.common["recorder"]["missed"]}, details
 
     def unit_row(self, key: str, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]], memo: Memo) -> tuple[dict | None, str | None]:
         """A unit as rows holds it."""
@@ -692,7 +709,7 @@ class Units:
         s = view["session"]
         own = jobs.get(s, []) if s in live else []
         waiting = next((j for j in own if j["tty"]), None)
-        return {**view, "called": self.sources.called(s), "context": contexts.get(s) if s in live else None,
+        return {**view, **self.sources.recorded(s), "context": contexts.get(s) if s in live else None,
                 "tty_job": waiting and {"job": waiting["job"], "command": said_command(waiting), "at": waiting["at"]},
                 "background": [{"what": j["job"], "command": said_command(j), "at": j["at"],
                                 "watcher": j["until_stopped"]} for j in own],
@@ -731,6 +748,7 @@ class Units:
                 tuple((self.stamp_once(f, memo), self.watched(record)) for f, record in files),
                 tuple(self.page_dir_inputs(*d, memo) for d in dirs),
                 live.get(session) if session else None,
+                session and self.sources.death(session, memo),
                 session and self.transcript_inputs(session, memo))
 
     def trackers_read(self, key: str, memo: Memo) -> tuple[tuple | None, tuple | None, tuple]:
@@ -826,7 +844,7 @@ class Units:
         tracker of its working directory; True where it made one. A dispatched worker's session, and one that is not
         interactive, get none: the first reaches max through its orchestrator's unit, and nobody
         types into the second."""
-        made = False
+        found = {}
         for session, entry in live.items():
             self.starts.launched.pop(session, None)  # registered: a resume is refused for running now
             pid = int(entry["pid"])
@@ -835,10 +853,15 @@ class Units:
             if not entry["interactive"] or self.sources.dispatched(pid):
                 self.off_rail.add((session, pid))
                 continue
-            agent, _ = agent_of(Path(entry["cwd"])) if entry.get("cwd") else (None, ())
+            found[session] = entry.get("cwd")
+        return self.adopt(found)
+
+    def adopt(self, sessions: dict[str, str | None]) -> bool:
+        """Make a unit of each session, under the tracker of the directory it worked in; True where there was one to make."""
+        for session, cwd in sessions.items():
+            agent, _ = agent_of(Path(cwd)) if cwd else (None, ())
             self.pages.adopt(session, str(agent / "tickets") if agent else None)
-            made = True
-        return made
+        return bool(sessions)
 
     def with_copies(self, host: str, body: dict | None, path: str) -> dict | None:
         """A read of a host that does not answer, answered from what its relay last read of it, where it did, and from
@@ -870,8 +893,8 @@ class Units:
         page = copy_page(session, found) or stand_in_url(session)
         return {"unit": session, "session": session, "account": f"{found['copy'].home.rstrip('/')}/{found['account']}",
                 "title": read.title or f"session {session[:8]}", "short": session[:8], "tree": None, "repo": "",
-                "called": self.sources.called(session, found["copy"].root / self.front_end.base_harness.IN_A_HOME),
-                "state": {"idle": "idle", "working": "busy"}.get(found["state"], "ended"),
+                **self.sources.recorded(session, found["copy"].root / self.front_end.base_harness.IN_A_HOME),
+                "state": {"idle": "idle", "working": "busy"}.get(found["state"], "ended"), "killed": None,
                 "waiting_for": None, "untyped": None, "pane": None, "panes": [], "last": found["transcript"].stat().st_mtime, "number": None,
                 "dismissed": False, "unlisted": False, "pinned": None, "started": 0, "prompted": read.prompted, "project": "",
                 "first": 0, "visited": 0, "status_line": "", "needs_you": None, "background": [], "jobs_unread": None, "refused": [], "resume": "",
@@ -888,7 +911,7 @@ class Units:
         self.row_digests = held = {u["unit"]: self.row_digest(u) for u in view["units"]}
         numbers = {"usage": view["usage"], "spender": view.get("spender"), "agent_hours": view.get("agent_hours"),
                    "accounts": self.sources.account_names(view), "rows": {key: rows for key, (_, _, rows) in held.items()}}
-        index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("judged")]
+        index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("judged"), view.get("ranking"), view.get("kills_missed")]
         return {"index": hashlib.sha1(json.dumps(index, sort_keys=True).encode()).hexdigest(), "numbers": numbers, "units": details}
 
     def row_digest(self, unit: dict) -> tuple[dict, str, dict]:
@@ -985,13 +1008,13 @@ def rail_index(view: dict) -> dict:
                               for u in view["units"]]}
 
 
-def disk_event(heard: dict | None, now: dict) -> dict | None:
-    """What a listener that has seen `heard` of the hub is told once it is `now`: the units whose details changed
-    (`units`), every unit where what it had seen is not known, the numbers where nothing else changed, and nothing
-    where nothing it reads changed."""
-    if not heard:
+def disk_event(seen: list[dict] | None, now: dict) -> dict | None:
+    """What a listener that may have seen each of `seen` of the hub is told once it is `now`: the units whose details
+    changed (`units`), every unit where what it had seen is not known, the numbers where nothing else changed, and
+    nothing where nothing it reads changed."""
+    if not seen:
         return {"type": "disk", "units": sorted(now["units"])}
-    changed = sorted(k for k in heard["units"].keys() | now["units"].keys() if heard["units"].get(k) != now["units"].get(k))
-    if changed or heard["index"] != now["index"]:
+    changed = sorted({k for was in seen for k in was["units"].keys() | now["units"].keys() if was["units"].get(k) != now["units"].get(k)})
+    if changed or any(was["index"] != now["index"] for was in seen):
         return {"type": "disk", "units": changed}
-    return {"type": "numbers", **now["numbers"]} if heard["numbers"] != now["numbers"] else None
+    return {"type": "numbers", **now["numbers"]} if any(was["numbers"] != now["numbers"] for was in seen) else None

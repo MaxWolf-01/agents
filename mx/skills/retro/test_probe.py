@@ -50,6 +50,13 @@ def run(tmp_path: Path, repo: Path) -> Path:
     return run
 
 
+@pytest.fixture(autouse=True)
+def users_own_uv_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The sandbox holds uv's cache and nothing its links lead to, and a test run's cache is links (tools/own_environments)."""
+    cache = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip()
+    monkeypatch.setenv("UV_CACHE_DIR", str(Path(cache, "archive-v0").resolve().parent))
+
+
 def group(run: Path, name: str, **patches: str) -> Path:
     """A group whose patches each hold the lines one adds to or removes from a file, put to test_retries.sh."""
     at = run / "lens-pass/probes" / name

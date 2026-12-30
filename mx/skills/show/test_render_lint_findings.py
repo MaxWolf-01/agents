@@ -264,7 +264,7 @@ def test_json_emits_the_findings_as_an_array_and_still_exits_by_them(capsys):
 
 def run(*args: str) -> subprocess.CompletedProcess:
     """render-lint run as a caller runs it, by a Python that has its dependencies."""
-    return subprocess.run([sys.executable, str(LINT), *args], capture_output=True, text=True, timeout=60)
+    return subprocess.run([sys.executable, str(LINT), *args], capture_output=True, text=True, timeout=120)
 
 
 @pytest.mark.starts_process

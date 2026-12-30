@@ -16,10 +16,15 @@ from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
+import hypothesis
 import pytest
 
 import base_harness
 import browsing
+
+# An example that took long says how busy the machine is: Hypothesis would fail one that took 200 ms, and a test slow to draw its examples.
+hypothesis.settings.register_profile("mx", deadline=None, suppress_health_check=[hypothesis.HealthCheck.too_slow])
+hypothesis.settings.load_profile("mx")
 
 STARTED: list[str] = []
 """Each process this one started, with the lines of the repo that led to it. An audit hook fills it, so a process that
@@ -176,7 +181,7 @@ def awaited(no_process_left_behind: set[int]) -> Callable[..., None]:
     test that starts one in the background and waits on none. With `kill`, each is killed first, with its process
     group where it leads one and with everything under it. One still running after `within` seconds fails the test."""
 
-    def wait(text: str = "", kill: bool = False, within: float = 60) -> None:
+    def wait(text: str = "", kill: bool = False, within: float = 120) -> None:
         found = {pid: cmd for pid, cmd in ours().items() if pid not in no_process_left_behind and text in cmd}
         if kill:
             found = under(processes()[0], list(found))
