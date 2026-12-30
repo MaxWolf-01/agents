@@ -60,7 +60,7 @@ class Machine:
         self.answer: dict = {"threads": [THREAD]}
         self.model: Callable[[], tuple[int, str, str]] = lambda: (0, json.dumps({"structured_output": self.answer, "total_cost_usd": 0.2}), "")
         self.names = ""  # what the handoff says beside
-        self.handoffs: list[tuple[str, str]] = []  # what each commit did to one, the newest first
+        self.handoffs: list[tuple[str, str]] = []  # which one each commit wrote, the newest first
         self.older: dict[str, str] = {}  # each as a commit holds it
         self.refuses = ""
         self.later: float | None = None  # when a commit that takes lamp-dims out was made
@@ -93,8 +93,8 @@ class Machine:
                 return done("The dimmer is next. \"Paint it red\", he said." + self.names)
             case ["show", older] if older in self.older:
                 return done(self.older[older])
-            case ["log", "c0ffee", "--format=%H", "--name-status", *_]:
-                return done("".join(f"{commit}\n\n{change}\n" for commit, change in self.handoffs))
+            case ["log", "c0ffee", "--diff-filter=AM", "--format=%H", *_]:
+                return done("".join(f"{commit}\n\nhandoffs/{name}\n" for commit, name in self.handoffs))
             case ["rev-list", "-1", before, "HEAD"]:
                 gone = self.later and int(before.removeprefix("--before=")) >= self.later
                 return done("" if self.empty and f"/{self.empty}/" in args[1] else "beefed\n" if gone else "c0ffee\n")
@@ -439,7 +439,7 @@ def test_profiles_that_cannot_be_read_file_nothing_and_that_is_said(home: Path, 
 
 # ---- the older handoffs it names ------------------------------------------------------
 
-OLDER = f"---\nsession: {THIRD}\n---\n\n- The hall lamp, um, sings: not begun.\n- He said \"a lamp for the cat\".\n- The rest: handoffs/2026-12-01-first.md\n"
+OLDER = f"---\nsession: {THIRD}\n---\n\n- The hall lamp, um, sings: not begun.\n- He said \"a lamp for the cat\" and \"Paint it red\".\n- Boil: ~/kettle/src/boil.py\n- The rest: handoffs/2026-12-01-first.md\n"
 SINGS = THREAD | {"title": "The hall lamp sings", "words": "The hall lamp sings: not begun"}
 
 
@@ -448,9 +448,8 @@ def pointed(home: Path, machine: Machine) -> Machine:
     """A handoff that leaves threads in one already picked up, which itself names a still older one."""
     said(home, *LAMP_TALK)
     machine.names = "\nThe rest: `git -C agent show dead^:handoffs/2026-12-20-hall.md`; 2026-12-22-shade.md waits. How: notes.md, 2026-12-23-lamp.md."
-    machine.handoffs = [("dead", "D\thandoffs/2026-12-20-hall.md"), ("f00d", "M\thandoffs/2026-12-22-shade.md"), ("cafe", "A\thandoffs/2026-12-22-shade.md"),
-                        ("babe", "M\thandoffs/2026-12-20-hall.md"), ("beef", "A\thandoffs/2026-12-23-lamp.md"), ("aced", "D\thandoffs/2026-12-01-first.md")]
-    machine.older = {"dead^:handoffs/2026-12-20-hall.md": OLDER, "f00d:handoffs/2026-12-22-shade.md": "The shade is torn."}
+    machine.handoffs = [("f00d", "2026-12-22-shade.md"), ("cafe", "2026-12-22-shade.md"), ("babe", "2026-12-20-hall.md"), ("beef", "2026-12-23-lamp.md"), ("aced", "2026-12-01-first.md")]
+    machine.older = {"babe:handoffs/2026-12-20-hall.md": OLDER, "f00d:handoffs/2026-12-22-shade.md": "The shade is torn."}
     return machine
 
 
@@ -458,23 +457,29 @@ def test_the_older_handoffs_the_handoff_names_are_read_as_git_had_them_last_and_
     read(home)
     assert re.findall(r'<older-handoff name="(.+?)">\n(.+?)\n</older-handoff>', pointed.given, re.S) == [
         ("2026-12-20-hall.md", OLDER.strip()), ("2026-12-22-shade.md", "The shade is torn.")]
+    assert re.findall(r'<tracker name="(\w+)">', pointed.given) == ["lamp", "kettle"], "and the tracker a thread of theirs may have its home in"
 
 
 def test_a_thread_that_only_an_older_handoff_says_is_filed_in_its_words_and_as_its_words(home: Path, pointed: Machine) -> None:
-    pointed.answer["threads"] = [SINGS, THREAD | {"title": "A cat lamp", "words": "a lamp for the cat"}, THREAD | {"title": "A made-up lamp", "words": "a lamp for the dog"}]
-    (home.parent / "lamp" / "agent" / "tickets" / "the-hall-lamp-sings.md").touch()
+    pointed.answer["threads"] = [SINGS, THREAD | {"title": "A cat lamp", "words": "a lamp for the cat"}, THREAD | {"title": "A red lamp", "words": "Paint it red"},
+                                 THREAD | {"title": "A made-up lamp", "words": "a lamp for the dog"}, SINGS | {"title": "Held", "employers_work": "unsure"}]
+    for slug in ("the-hall-lamp-sings", "a-cat-lamp", "a-red-lamp"):
+        (home.parent / "lamp" / "agent" / "tickets" / f"{slug}.md").touch()
     printed = read(home)
-    [(_, _, sings), (_, _, cat)] = pointed.filed
+    [(_, _, sings), (_, _, cat), (_, _, red)] = pointed.filed
     assert 'The older handoff `2026-12-20-hall`: "The hall lamp, um, sings: not begun."' in sings and "The user, " not in sings
     assert 'The user, in the older handoff `2026-12-20-hall`: "a lamp for the cat"' in cat
-    assert "in the words of the older handoff `2026-12-20-hall`" in tasks(home) and "lamp for the dog" in printed.partition("not filed")[2]
+    assert 'The user, context 10000000: "Paint it red"' in red, "the newer handoff has it too"
+    assert tasks(home).count("The older handoff `2026-12-20-hall` says it so") == 2, "of the filed one and of the one held back"
+    assert "lamp for the dog" in printed.partition("not filed")[2]
 
 
-@pytest.mark.parametrize("project, reads", [("work/shop", False), ("lamp", True)], ids=["at an employer's", "at the user's own"])
-def test_an_older_handoff_whose_context_ran_at_an_employers_is_not_read_and_that_is_said(home: Path, pointed: Machine, project: str, reads: bool) -> None:
+@pytest.mark.parametrize("project, repo, reads", [("work/shop", "lamp", False), ("lamp", "lamp", True), ("work/shop", "work/shop", True)],
+                         ids=["at an employer's", "at the user's own", "at an employer's, whose repo has it"])
+def test_an_older_handoff_whose_context_ran_at_an_employers_is_not_read_and_that_is_said(home: Path, pointed: Machine, project: str, repo: str, reads: bool) -> None:
     ran = {"type": "user", "timestamp": "2026-12-20T08:00:00+00:00", "uuid": "1", "cwd": str(home.parent / project), "message": {"role": "user", "content": "go"}}
     (home / "projects" / "-lamp" / f"{THIRD}.jsonl").write_text(json.dumps(ran) + "\n")
-    printed = read(home)
+    printed = reader.read_and_file(home / "session-pages" / OLD, home.parent / repo / "agent", *HANDOFF)
     assert ("The hall lamp" in pointed.given) == reads and "The shade is torn." in pointed.given
     assert ("2026-12-20-hall.md: its session ran in " in printed) == (not reads)
 
@@ -697,15 +702,20 @@ def test_a_pickup_files_the_thread_and_the_new_page_has_it(home: Path, tmp_path:
         monkeypatch.setenv(f"GIT_{who}_NAME", "t")
         monkeypatch.setenv(f"GIT_{who}_EMAIL", "t@t")
     (agent / "handoffs").mkdir()
-    (agent / "handoffs" / "lamp.md").write_text(f"---\nsession: {OLD}\n---\n\nThe dimmer is next.\n")
+    older = f"---\nsession: {THIRD}\n---\n\n{'The hall lamp sings, and nobody has looked at it. ' * 5}\n"
+    (agent / "handoffs" / "hall.md").write_text(older)
     (agent / "tickets" / "lamp-dims.md").write_text(LAMP.replace("status: open", "status: open\npriority: 2\nsize: S") + "\n## Acceptance criteria\n\n## Comments\n")
     for args in (["init", "-q", str(project)], ["init", "-q", str(agent)], ["-C", str(agent), "add", "."], ["-C", str(agent), "commit", "-q", "-m", "hand off"]):
         subprocess.run(["git", *args], check=True)
+    (agent / "handoffs" / "hall.md").rename(agent / "handoffs" / "lamp.md")
+    (agent / "handoffs" / "lamp.md").write_text(older.replace(THIRD, OLD) + "\nThe rest: hall.md. The dimmer is next.\n")
+    for args in (["add", "-A"], ["commit", "-q", "-m", "hand off again"]):
+        subprocess.run(["git", "-C", str(agent), *args], check=True)
     result = {"type": "result", "subtype": "success", "result": "", "structured_output": {"threads": [THREAD | {"title": "The lamp has a name"}]},
               "total_cost_usd": 0.2, "session_id": "s"}
     (tmp_path / "result.json").write_text(json.dumps(result))
     (tmp_path / "bin").mkdir()
-    stand_ins = {"claude": f"cat >/dev/null; cat {tmp_path}/result.json",
+    stand_ins = {"claude": f"cat >>{tmp_path}/given; cat {tmp_path}/result.json",
                  "session-message": f"case $1 in address) printf '%s\\n' an-id an-address;; is) exit 1;; send) echo \"$2\" >>{tmp_path}/heard;; esac"}
     for program, does in stand_ins.items():
         (tmp_path / "bin" / program).write_text(f"#!/bin/sh\n{does}\n")
@@ -720,6 +730,7 @@ def test_a_pickup_files_the_thread_and_the_new_page_has_it(home: Path, tmp_path:
     job = str(pickup.BIN / "job")
     waited = subprocess.run([job, "wait", "threads-of-10000000", "--deadline", "100"], capture_output=True, text=True, timeout=120)
     assert waited.returncode == 0, waited.stdout + waited.stderr + (home / "session-pages" / OLD / found_threads.THREADS).read_text()
+    assert f'<older-handoff name="hall.md">\n{older.strip()}' in (tmp_path / "given").read_text()
     ticket = agent / "tickets" / "the-lamp-has-a-name.md"
     assert "- the-lamp-has-a-name, in " in subprocess.run([job, "log", "threads-of-10000000", "all"], capture_output=True, text=True).stdout
     assert "status: open\npriority: 3" in ticket.read_text() and "\nUnchecked: " in ticket.read_text()

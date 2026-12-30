@@ -7,7 +7,7 @@
 
 A model (READER.md is its system prompt) reads what the user typed in the context, the last thing the agent wrote before each
 of those messages, the turn records of its session page, the handoff, each older handoff that one names, and the tracker of
-every project the context touched: where it worked, and the paths its tool calls name. Under each line that answers a question or a to-do of the page stands that item.
+every project the context touched: where it worked, the paths its tool calls name, and the paths the older handoffs name. Under each line that answers a question or a to-do of the page stands that item.
 Of a ticket it sees the title and the opening of the brief, of the rest of a tracker the titles.
 An older handoff is one of the same agent repo, read from git where it was picked up already. What it names in turn is not read.
 A thread from there is quoted in that handoff's words where it has none of the user's, and the ticket says so.
@@ -64,7 +64,7 @@ OPENING = 260  # characters of a ticket's brief
 RETIRED_DAYS = 40  # how long a ticket that left its tracker is still listed
 PICKED_UP = "Continue from "  # what the line a pickup starts on opens with, which no user worded
 HANDOFF = re.compile(r"[\w.-]+\.md\b")  # the name of one, wherever a text has it
-SESSION = re.compile(r"^session: *([\w-]+)", re.M)  # the one a handoff says wrote it
+SESSION = re.compile(r"\A---\n(?:(?!---$).*\n)*?session: *([\w-]+)", re.M)  # the one a handoff says wrote it
 QUOTED = re.compile(r'"[^"\n]+"|“[^”]+”|^>.*', re.M)
 WORD = re.compile(r"\w+")
 GAP = 4  # words the model may leave out of a quote in one place, as many as "um, like, you know": a clause is longer. In all it may leave out half as many as it keeps, or a few words picked from a message would pass
@@ -186,7 +186,7 @@ def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
     named = older_than(handoff, int(at))
     left_out = {} if employers.owns(them, handoff.repo) else {h.name: why for h in named if (why := where_it_ran(h, them))}
     older = [h for h in named if h.name not in left_out]
-    projects, trackers, unread = named_apart([handoff.repo, *touched(entries)]), {}, {}
+    projects, trackers, unread = named_apart([handoff.repo, *touched(entries), *projects_of(paths_in(h.text for h in older))]), {}, {}
     for name, repo in projects.items():
         try:
             trackers[name] = tracker_of(repo, int(at))
@@ -195,7 +195,7 @@ def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
     lines = conversation(talk(typed, replies(entries)), records_of(session, projects.values(), entries, at))
     given = "\n\n".join([*(tracker_text(*t) for t in trackers.items()), f"<handoff>\n{handoff.text.strip()}\n</handoff>",
                          *(f'<older-handoff name="{Path(h.name).name}">\n{h.text.strip()}\n</older-handoff>' for h in older), "<messages>\n" + "\n\n".join(lines) + "\n</messages>"])
-    answer, cost = ask(given, list(trackers))
+    answer, cost = ask(given, list(trackers), bool(older))
     ran_at = employers.ran_at(them, home, next(iter(worked_in(entries)), ""))
     held = {name: {*map(name_of, t.texts), *t.left} for name, t in trackers.items()}
     return Found(called(session), handoff, older, left_out, answer["threads"], them, ran_at, {name: projects[name] for name in trackers}, held, unread, typed, cost)
@@ -210,14 +210,13 @@ def older_than(handoff: Handoff, at: int) -> list[Handoff]:
     names = {*HANDOFF.findall(handoff.text)} - {Path(handoff.name).name}
     if not names or not (commit := git(handoff.repo, "rev-list", "-1", f"--before={at}", "HEAD").strip()):
         return []
-    held: dict[str, str] = {}  # the newest commit that has each
-    for line in git(handoff.repo, "log", commit, "--format=%H", "--name-status", "--no-renames", "--", "handoffs").splitlines():
-        change, _, name = line.partition("\t")
-        if not name:
-            commit = change or commit
-        elif Path(name).name in names:
-            held.setdefault(name, f"{commit}^" if change == "D" else commit)
-    return [handoff_at(handoff.repo, commit, name) for name, commit in sorted(held.items())]
+    wrote: dict[str, str] = {}  # the newest commit that wrote each
+    for line in git(handoff.repo, "log", commit, "--diff-filter=AM", "--format=%H", "--name-only", "--no-renames", "--", "handoffs").splitlines():
+        if line.startswith("handoffs/"):
+            wrote.setdefault(line, commit)
+        elif line:
+            commit = line
+    return [handoff_at(handoff.repo, commit, name) for name, commit in sorted(wrote.items()) if Path(name).name in names]
 
 
 def where_it_ran(handoff: Handoff, them: list[employers.Employer]) -> str:
@@ -297,7 +296,12 @@ def shown(line: tuple[datetime, str, str], asked: dict[str, Question | ToDo]) ->
 
 def touched(entries: list[dict]) -> list[Path]:
     """The agent repo of each project the session worked in or named a path of in a tool call, in the order it came to them."""
-    tops = dict.fromkeys(top for path in (*worked_in(entries), *paths_in(calls_in(entries))) if (top := project_top(path)))
+    return projects_of([*worked_in(entries), *paths_in(calls_in(entries))])
+
+
+def projects_of(paths: Iterable[str]) -> list[Path]:
+    """The agent repo of each project one of the paths is in, in their order."""
+    tops = dict.fromkeys(top for path in paths if (top := project_top(path)))
     return list(dict.fromkeys(tickets.parent for top in tops if (tickets := tickets_at(top))))
 
 
@@ -386,8 +390,8 @@ def git(repo: Path, *args: str) -> str:
 # ---- the model -------------------------------------------------------------------
 
 
-def ask(given: str, projects: list[str]) -> tuple[dict, float]:
-    return answer_to(given, INSTRUCTIONS.read_text(), schema(projects), "--site", "thread-reader", "--kind", "understand", "--because", "first")
+def ask(given: str, projects: list[str], older: bool) -> tuple[dict, float]:
+    return answer_to(given, INSTRUCTIONS.read_text(), schema(projects, older), "--site", "thread-reader", "--kind", "understand", "--because", "first")
 
 
 def answer_to(given: str, instructions: str, shape: dict, *about: str) -> tuple[dict, float]:
@@ -404,12 +408,15 @@ def answer_to(given: str, instructions: str, shape: dict, *about: str) -> tuple[
     return answer, result.get("total_cost_usd") or 0
 
 
-def schema(projects: list[str]) -> dict:
+def schema(projects: list[str], older: bool) -> dict:
+    """The answer's. Where there are `older` handoffs it opens with a list nothing reads: a model that writes down each thing left there
+    before it judges any raises more of them."""
     text = {"type": "string"}
     thread = {"thread": text, "words": text, "why": text, "employers_work": {"type": "string", "enum": list(DOUBTS)}, "nearest": {"type": ["string", "null"]}, "why_not": text,
               "tracker": {"type": "string", "enum": projects}, "title": text, "priority": {"type": "integer", "minimum": 1, "maximum": 5},
               "why_priority": text, "size": {"type": "string", "enum": ["XS", "S", "M", "L"]}}
-    return {"type": "object", "required": ["threads"], "properties": {
+    left = {"left_in_older": {"type": "array", "items": {"type": "object", "required": ["thing", "becomes"], "properties": {"thing": text, "becomes": text}}}} if older else {}
+    return {"type": "object", "required": [*left, "threads"], "properties": left | {
         "threads": {"type": "array", "items": {"type": "object", "required": list(thread), "properties": thread}}}}
 
 
@@ -422,13 +429,14 @@ def filed(thread: dict, found: Found) -> Thread:
     if not words:
         return Thread(title, line(thread["words"]), note="the user typed no such words, nor does a handoff hold them")
     ticket = ticket_for(thread, found)
+    whose = "" if users else f". {who} says it so"
     if why := held_back(thread, found, ticket):
-        return Thread(title, words, note=f"it touches your employer's work ({why}), which goes into no other tracker")
+        return Thread(title, words, note=f"it touches your employer's work ({why}), which goes into no other tracker{whose}")
     try:
         path = file(ticket)
     except (RuntimeError, OSError) as e:
-        return Thread(title, words, note=str(e))
-    return Thread(title, words, path, f"priority {thread['priority']}: {line(thread['why_priority'])}{'' if users else f' (in the words of {who})'}")
+        return Thread(title, words, note=f"{e}{whose}")
+    return Thread(title, words, path, f"priority {thread['priority']}: {line(thread['why_priority'])}{whose}")
 
 
 def held_back(thread: dict, found: Found, ticket: Ticket) -> str:
@@ -454,16 +462,12 @@ def quoted(words: str, found: Found) -> Quote:
     for told in (
         [(text, f"The user, {at.astimezone():%Y-%m-%d}, {found.called}", True) for at, text in found.typed],
         [(text, f"The user, {found.called}", True) for text in quotes(found.handoff)],
-        [(text, f"The user, in {known(older)}", True) for older in found.older for text in quotes(older)],
-        [(text, known(older), False) for older in found.older for text in older.text.splitlines()],
+        [(text, f"The user, in the older handoff `{Path(older.name).stem}`", True) for older in found.older for text in quotes(older)],
+        [(text, f"The older handoff `{Path(older.name).stem}`", False) for older in found.older for text in older.text.splitlines()],
     ):
         if held := [Quote(quote, who, users) for text, who, users in told if (quote := stretch(words, text))]:
             return min(held, key=lambda q: len(WORD.findall(q.words)))
     return Quote("")
-
-
-def known(older: Handoff) -> str:
-    return f"the older handoff `{Path(older.name).stem}`"
 
 
 def stretch(words: str, text: str) -> str:
@@ -486,7 +490,7 @@ def brief(thread: dict, found: Found) -> str:
     words, who, _ = quoted(thread["words"], found)
     near = f"\nThe nearest ticket then was `{thread['nearest']}`: {line(thread['why_not'])}" if thread["nearest"] else ""
     return (f"{line(thread['thread'])}\n"
-            f"{who[:1].upper()}{who[1:]}: \"{words}\"\n"
+            f"{who}: \"{words}\"\n"
             f"Priority {thread['priority']}: {line(thread['why_priority'])}\n\n"
             f"The thread reader filed it, without asking the user, as the handoff `{Path(found.handoff.name).stem}` was picked up: {line(thread['why'])}{near}\n")
 
@@ -524,7 +528,7 @@ def told(kept: list[Thread], unread: dict[str, str], left_out: dict[str, str]) -
     tickets, without = [t for t in kept if t.ticket], [t for t in kept if not t.ticket]
     parts = [] if kept else ["The context before left no thread of the user's without a home."]
     if tickets:
-        parts.append("\n".join(["Filed, each a thread with no home, which the user raised in the context before or an older handoff that its handoff names still held:", "", *(f"- {Path(t.ticket).stem}, in {Path(t.ticket).parents[2]}" for t in tickets), "",
+        parts.append("\n".join(["Filed, each a thread with no home, from the context before or from an older handoff that its handoff names:", "", *(f"- {Path(t.ticket).stem}, in {Path(t.ticket).parents[2]}" for t in tickets), "",
                                 "Read each ticket. Where its thread is finished or has a home, take the ticket out, in the project it is in, with "
                                 "`tracker drop <slug> --message \"drop <slug>: <why>\"`: this session's page shows the user that reason. "
                                 "Else correct a title, brief or priority that is wrong, take out the line that opens with `Unchecked:`, and commit the file: "

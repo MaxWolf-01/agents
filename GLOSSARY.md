@@ -350,7 +350,7 @@ Something the user raised in a context, a wish, a question or an idea, that is n
 _Avoid_: idea (one kind of thread), loose end, topic
 
 **Thread reader**:
-The one that reads a context as its handoff is picked up, with the older handoffs that one names, and files a ticket for each of the user's threads that has no home.
+The one that reads a context as its handoff is picked up, and files a ticket for each of the user's threads that has no home.
 _Avoid_: critic, narrator, sweeper
 
 **Session plan**:
