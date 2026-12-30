@@ -33,7 +33,8 @@ max ruled the first, the fifth and the seventh on 2026-12-28, and that work star
 
 - Keeping the hypervisor's moves on a machine that is cut off from pc.
 - Stopping work that runs, so that something more urgent can start.
-- Moving a heavy run that waits on one machine to another that is idle: it belongs to a worker, whose files are there.
+- Moving a heavy run that a worker started and that waits on one machine to another that is idle: the worker's files are there.
+  A check that `run-checks` sends carries its commit, so it starts on whichever machine has room for it first.
 
 ## 4 Alternatives
 
@@ -63,3 +64,5 @@ max ruled the first, the fifth and the seventh on 2026-12-28, and that work star
 - 2026-12-29: a target that says a start was not made refuses it from then on.
   A model of every order of events (`agent/research/48-how-durable-agent-systems-keep-their-state.md`) found the second start that a late one makes.
 - 2026-12-29: each machine keeps and starts its own workers, where pc's queue held them all, so that work starts without pc.
+- 2026-12-30: a check that waits for room starts on another machine that has it, and one whose machine has been silent for three minutes starts on the next.
+  The first version held every waiting heavy run to its machine, though a check needs nothing there but its commit.
