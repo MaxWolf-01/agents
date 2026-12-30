@@ -2281,6 +2281,11 @@ def killed_sessions(w: World) -> None:
     v, early, late = w.view, session_id(0x31), session_id(0x32)
     kept = w.home / ".local/state/mx/killed"
     kept.mkdir(parents=True)
+
+    def keeps(session: str, record: dict) -> None:
+        """As the service writes one: whole, by a rename."""
+        (partial := kept / f"{session}.partial").write_text(json.dumps(record))
+        partial.replace(kept / f"{session}.json")
     for session, name, at, cause in ((early, "round the ledger", w.t0 - 7200, "ended from outside (SIGKILL)"), (late, "map the columns", w.t0 - 60, "the machine ran out of memory"),
                                      (ORCHESTRATOR, "alpha", w.t0 - 3600, "cause unknown")):
         fakes.page(w.home / f".claude/projects/-home-repos-alpha/{session}.jsonl", "".join(json.dumps(entry, separators=(",", ":")) + "\n" for entry in (
@@ -2289,8 +2294,7 @@ def killed_sessions(w: World) -> None:
             gone = subprocess.Popen(["true"])
             gone.wait()
             w.registered(ORCHESTRATOR, w.t0 - 4000, pid=gone.pid)
-        (kept / f"{session}.json").write_text(json.dumps({"id": session, "harness": "claude", "home": str(w.home / ".claude"), "cwd": str(w.code),
-                                                          "name": name, "at": at, "cause": cause}))
+        keeps(session, {"id": session, "harness": "claude", "home": str(w.home / ".claude"), "cwd": str(w.code), "name": name, "at": at, "cause": cause})
     listed = lambda: v.evaluate("""(() => { const under = {}; let at = null; for (const e of document.querySelectorAll('#aside-units > *')) {
         if (e.tagName === 'H2') at = e.dataset.section; else (under[at] ??= []).push(e.querySelector('.nav').dataset.session); } return under; })()""")
     settles("the sessions that closed unexpectedly are listed apart, the last first, one the hub never saw run among them",
@@ -2326,7 +2330,7 @@ def killed_sessions(w: World) -> None:
     v.keyboard.press("Control+Alt+d")
     settles("...as ctrl+alt+d in it does", [ORCHESTRATOR], lambda: listed()["killed"])
     record = {k: v for k, v in json.loads((kept / f"{ORCHESTRATOR}.json").read_text()).items() if k != "seen"}
-    again = lambda at: (kept / f"{ORCHESTRATOR}.json").write_text(json.dumps(record | {"at": at}))
+    again = lambda at: keeps(ORCHESTRATOR, record | {"at": at})
     row(ORCHESTRATOR).locator(".nav").click()
     settles("(in its unit, where the click asks for its resume)", (ORCHESTRATOR, 2), lambda: (w.current(), len(resumes)))
     v.wait_for_function(f"{HOLDS_KEYBOARD} && !!document.activeElement.contentDocument?.documentElement?.dataset.theme", timeout=30000)
@@ -2341,7 +2345,7 @@ def killed_sessions(w: World) -> None:
     settles("(and once more)", ({"killed": [ORCHESTRATOR]}, 1), lambda: (listed(), dot.count()))
     v.mouse.move(900, 400)
     v.wait_for_function("() => !document.getElementById('peek').classList.contains('on')")
-    (kept / f"{early}.json").write_text(json.dumps(record | {"id": early, "name": "round the ledger", "at": w.t0 - 10}))
+    keeps(early, record | {"id": early, "name": "round the ledger", "at": w.t0 - 10})
     settles("(another one)", ({"killed": [early, ORCHESTRATOR]}, 1), lambda: ({k: s for k, s in listed().items() if k == "killed"}, dot.count()))
     v.clock.install()
     w.second()
