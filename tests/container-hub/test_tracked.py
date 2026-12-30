@@ -257,7 +257,7 @@ def test_a_hub_just_started_lists_what_the_one_before_it_read_until_the_trackers
         try:
             for _ in range(3):
                 now = said()
-                assert (ids(now), now["read"], failed(now)) == (BOTH, [], [(APP, kept)])
+                assert (ids(now), now["read"], now["failed"]) == (BOTH, ["app"], []), "as it stood, with no word of a failure"
         finally:
             answers.set()
         for _ in range(4):
@@ -326,7 +326,10 @@ def test_another_failure_over_one_moves_no_time_it_was_last_read_nor_does_a_star
     w.hub.units.keep_read(None)
     w.clock.tick(60)
     with started(w, refuses) as started_said:
-        assert failed(started_said()) == [(APP, since)]
+        for _ in range(4):
+            now = started_said()
+            started_said.answered()
+        assert failed(now) == [(APP, since)]
 
 
 def torn_state(w: InProcess) -> None:

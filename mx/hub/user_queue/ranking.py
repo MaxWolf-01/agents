@@ -116,7 +116,8 @@ class Queue:
     def tracked(self, trackers: dict[Path, Tracker | None], unread: dict[Path, str], unlisted: str) -> dict | None:
         """What waits on the user in these trackers, by their agent directories, as GET /api/hub documents it.
         `unread` names the repo of each that has given no answer yet, and `unlisted` says why units that may show others cannot be listed.
-        None while nothing is known of the trackers, not even by a hub before this one: the hypervisor takes an item missing from a list for one that is gone."""
+        Until each has answered or failed, the answer before stands, a hub's before this one too.
+        That is None where there was none, since the hypervisor takes an item missing from a list for one that is gone."""
         failing = {start for f in (self.waits or {"failed": []})["failed"] for start in f.get("ids", [])}
         stood = {start: read if start in failing else self.waits_at or self.clock.time() for start, read in self.stood.items()}
         self.disk.looked(self.employers.PROFILES)
@@ -140,11 +141,11 @@ class Queue:
                 except (OSError, ValueError) as e:
                     failed.append((f"the retro's report of {tracker.repo}", str(e), [f"finding/{tracker.repo}:"]))
         whys = {agent: self.disk.behind.failure(("tracker", agent)) for agent in unread.keys() & ours.keys() if unread[agent] not in repos}
-        if self.waits is None and None in whys.values():
-            return None
+        if None in whys.values():
+            return self.waits
         for agent, why in sorted(whys.items()):
             repos.append(repo := unread[agent])
-            failed.append((f"the tracker of {repo}", why or "not read yet", ids_of(repo)))
+            failed.append((f"the tracker of {repo}", why, ids_of(repo)))
         if unlisted and (lost := sorted(stood.keys() - {start for repo in repos for start in ids_of(repo)})):
             failed.append(("what a session that cannot be listed shows", unlisted, lost))
         return self.answered(items, repos, failed, stood)
