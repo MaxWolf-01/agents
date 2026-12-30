@@ -756,7 +756,9 @@ def decide(state: State, jobs: dict[str, Job], budget: str, now: float) -> Start
     coming = sum(cost(r.job) for r in [*running, *(r for r in state.ended if r.budget == budget)])
     start = next((s for s in found if reading["used"] + coming + cost(s.job) <= limits.until), None)
     if start is None:
-        return Wait(does_not_fit(found[0].job, cost(found[0].job), reading["used"], coming, limits.until), "the cap")
+        job = found[0].job
+        return Wait(f"at its cap: an item of {job}, about {cost(job):.1f} points, does not fit beside {reading['used']:.1f} used and {coming:.1f} running, "
+                    f"of {limits.until:g}", "the cap")
     if state.cost(budget, start.job) is None and any(r.job == start.job for r in [*running, *state.ended] if r.budget == budget):
         return Wait(f"the first item of {start.job} shows what one costs", "the first item of a job")
     # One that began at a time to come began before the clock was set back, and paces nothing.
@@ -766,10 +768,6 @@ def decide(state: State, jobs: dict[str, Job], budget: str, now: float) -> Start
     if last and (due := last.since + max(cost(last.job, sure) for sure in (False, True)) / limits.rate * 3600) > now:
         return Wait(f"the next item starts at {clock(due)}, by its rate", "the rate", due)
     return start
-
-
-def does_not_fit(job: str, cost: float, used: float, coming: float, until: float) -> str:
-    return f"at its cap: an item of {job}, about {cost:.1f} points, does not fit beside {used:.1f} used and {coming:.1f} running, of {until:g}"
 
 
 def holds(state: State, jobs: dict[str, Job], budget: str, name: str, now: float) -> str | None:
