@@ -497,6 +497,9 @@ test("the-hypervisor-is-talked-to-by-voice#P4: the talk's page opens for this ma
 		assert.ok(own.status === 200 && own.text.includes(holds), file);
 		for (const headers of [{ Origin: "https://elsewhere.example" }, { Host: "elsewhere.example" }] as Record<string, string>[]) assert.ok(!(await get(file, headers)).text.includes(holds), `${file} for ${JSON.stringify(headers)}`);
 	}
+	const sheets = [...(await get("/tokens.css", {})).text.matchAll(/@import "([^"]+)"/g)].map(([, file]) => file!);
+	assert.ok(sheets.length, "the house style is in several files");
+	for (const file of sheets) assert.equal((await get(file, {})).status, 200, `${file}, which the page's colours are in`);
 	const page = (origin: string, host?: string) => new WebSocket(own.replace("http", "ws"), { origin, ...(host ? { headers: { Host: host } } : {}) });
 	for (const [origin, host] of [["https://elsewhere.example"], [own, "elsewhere.example"]] as const) await assert.rejects(once(page(origin, host), "open"), `${origin} by ${host}`);
 	const first = page(own);
@@ -921,6 +924,7 @@ test("the-hypervisor-is-talked-to-by-voice#P2: what the reading model answers ho
 	assert.equal(await kind("Sunday.", { holds: "hypervisor" }), "nothing", "nor is a fragment passed on");
 	assert.equal(await kind("Sunday.", { holds: "hypervisor" }, { handed: "ask1" }), "hypervisor", "but where the voice took it for something to pass on");
 	assert.equal(await kind(thought, { holds: "answer", answer: 0.01 }, { handed: "ask1" }), "hypervisor", "nor is what is hardly an answer lost");
+	assert.equal(await kind("Can you close the door, please?", { holds: "aside" }), "aside", "what he says to somebody else is an aside");
 	const held = heard(["Release it.", "Yes."], { taken: 1, pending: { answer: { item: "a", words: "Release it.", asked: "" }, from: 1, after: 1 } });
 	const said = async (given: object) => {
 		const { holds, word, saidBack } = await reads(held, { answer: 0.9, ...given });
@@ -998,7 +1002,7 @@ test("the-hypervisor-is-talked-to-by-voice#P4: while no line is open the microph
 	assert.equal(mic.hear(1, -20).sound, 0);
 });
 
-test("a game that hums on is the room, and he is heard over it", () => {
+test("a machine that hums on is the room, and he is heard over it", () => {
 	const mic = microphone();
 	mic.hear(20, -35);
 	const before = mic.stirs();

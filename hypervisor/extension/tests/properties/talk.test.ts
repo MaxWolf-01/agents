@@ -272,6 +272,21 @@ const readAgain: fc.Arbitrary<Move[]> = fc.tuple(decision, decision).map(([first
 	{ do: "time passes", ms: 1000 },
 	{ do: "he is read", decision: second },
 ]);
+const read = (decision: Partial<Decision>): Move[] => [
+	{ do: "he speaks", names: undefined },
+	{ do: "time passes", ms: 1000 },
+	{ do: "he is read", decision: { holds: "answer", unsure: false, lasting: false, saidBack: false, wants: "nothing", item: undefined, word: undefined, done: false, back: 0, ...decision } as Extract<Move, { do: "he is read" }>["decision"] },
+];
+/** Asked whom his words are for, with nothing in hand, he says what a revert does not undo. It is read as putting that off, and the mind has it for the hypervisor. */
+const orderReadAsRest: Move[] = [
+	...read({ lasting: true, item: "colour" }),
+	{ do: "time passes", ms: 3000 },
+	...read({ holds: "aside", wants: "later" }),
+	{ do: "the mind places", to: undefined, back: 0, done: false },
+	...read({ holds: "aside", wants: "putoff", lasting: true }),
+	{ do: "time passes", ms: 3000 },
+	{ do: "the mind places", to: HYPERVISOR.id, back: 0, done: false },
+];
 const moves = fc.array(fc.oneof({ weight: 15, arbitrary: move.map((one) => [one]) }, { weight: 1, arbitrary: lasting }, { weight: 1, arbitrary: rests }, { weight: 3, arbitrary: readAgain }), { minLength: 10, maxLength: 80, size: "max" }).map((all) => all.flat());
 /** The items `word` was read as an answer to by then: where it was last read for itself, and wherever a later reading took it along. */
 const readFor = (readings: ReturnType<typeof talk>["readings"], word: string, at = Infinity) => {
@@ -377,7 +392,7 @@ test("the-hypervisor-is-talked-to-by-voice#P2: an answer a revert does not undo 
 				confirmed++;
 			}
 		}),
-		{ numRuns: 1500 },
+		{ numRuns: 1500, examples: [[orderReadAsRest]] },
 	);
 	assert.ok(confirmed > 20, `the talks held ${confirmed} such answers`);
 });
@@ -396,7 +411,10 @@ test("the-hypervisor-is-talked-to-by-voice#P5: what the hub refused is told him 
 				assert.match(next ? spokenBy(next.effect) : "", new RegExp(`${answer.takesBack ? (answer.later ? "to stay on his list" : "was not meant for it") : answer.item === HYPERVISOR.id ? "What he said to you" : `the ${answer.item} question`}.*did NOT reach`, "s"));
 			}
 			for (const [i, { effect }] of did.entries()) if (/reached (the|its) session/.test(spokenBy(effect))) assert.ok(arrivals.some(({ at }) => at <= i), "told as arrived before it had");
-			for (const { answer } of refusals) {
+			const tookBack = did.some(({ event }) => event.type === "decided" && event.decision.wants === "undo");
+			for (const { answer, over } of refusals) {
+				// Nobody hears of what he took back once the talk is over.
+				if (over && tookBack) continue;
 				const back = did.some(({ effect }) => (effect.type === "deliver" && (effect.answer.takesBack || effect.answer.instead !== undefined) && effect.answer.words === answer.words) || ((answer.lasting || answer.later || answer.item === HYPERVISOR.id) && /is not sent any more/.test(spokenBy(effect))));
 				if (back && !answer.takesBack) continue;
 				const arrived = arrivals.some((one) => one.answer.words === answer.words);
@@ -419,8 +437,8 @@ test("the-hypervisor-is-talked-to-by-voice#P5: whatever was read as an answer go
 				const holds = (answer?: Answer) => answer !== undefined && (items.includes(answer.item) || answer.item === to || (answer.item === HYPERVISOR.id && (answer.perhaps !== undefined || placements.some(({ to, all }) => all.includes(word) || (to === undefined && all.some((one) => wordsOf(answer.words).includes(one)))))) || answer.instead !== undefined) && wordsOf(answer.words).includes(word);
 				const out = did.some(({ effect }) => effect.type === "deliver" && holds(effect.answer));
 				const told = did.slice(Math.max(0, at - 3)).some(({ effect }) => [...items, to].some((id) => spokenBy(effect).includes(`Nothing was sent on "the ${id} question"`)) || wordsOf(/Nothing was sent of "(.*?)"/.exec(spokenBy(effect))?.[1] ?? "").includes(word));
-				// What goes to the mind, again where it could not tell, is for nobody yet.
-				const waits = [state.holding, ...state.placing].some((one) => one && wordsOf(one.answer.words).includes(word)) || [state.pending?.answer, ...state.unsent.map(({ answer }) => answer), ...broken].some(holds);
+				// What goes to the mind, again where it could not tell, is for nobody yet, nor is what he is asked about.
+				const waits = [state.holding, state.pending?.asksWhom ? state.pending : undefined, ...state.placing].some((one) => one && wordsOf(one.answer.words).includes(word)) || [state.pending?.answer, ...state.unsent.map(({ answer }) => answer), ...broken].some(holds);
 				assert.ok(out || told || waits, `"${word}" on ${item} went nowhere`);
 			}
 		}),

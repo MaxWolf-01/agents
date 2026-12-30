@@ -5,6 +5,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
 import path from "node:path";
+import { THERE as READS } from "./machines.ts";
 
 const BIN = path.resolve(import.meta.dirname, "../bin");
 const HERE = `${userInfo().username}@${hostname()}`;
@@ -213,6 +214,21 @@ test("a call there gives its output and exit as one here does, and an interrupt 
   call.child.kill("SIGINT");
   expect((await call.ended).code).toBe(130);
   expect((await job("probe", "cut")).out).toStartWith(`cut done on ${THERE}`);
+});
+
+test("a call reads what a job there waits for, of a `job` that writes `asks` and of one that writes `tty`", () => {
+  const metas = { typed: "waits=T\nasks=typed\ntty=0", touch: "waits=T\nasks=touch\ntty=0", none: "waits=\nasks=\ntty=0", older: "tty=1", olderNone: "tty=0" };
+  const read = Object.entries(metas).map(([name, lines]) => {
+    const at = path.join(away, ".local/state/jobs", `reads-${name}`);
+    mkdirSync(at, { recursive: true });
+    writeFileSync(path.join(at, "meta"), `pid=1\n${lines}\ncmd=echo\nasks=typed\ntty=1\n`);
+    writeFileSync(path.join(at, "log"), "its first line\nits last");
+    const said = execFileSync("bash", ["-c", READS.read, "there", `reads-${name}`], { env: env(away), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    rmSync(at, { recursive: true });
+    return [name, said];
+  });
+  const all = (asks: string) => `job answers\n\n${asks}\nits first line\nits last`;
+  expect(Object.fromEntries(read)).toEqual({ typed: all("typed"), touch: all("touch"), none: all(""), older: all("typed"), olderNone: all("") });
 });
 
 const [SESSION, CONTEXT] = ["y6m6w6kymk7k779w", "00000000-0000-4000-8000-000000000001"] as const;

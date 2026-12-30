@@ -39,6 +39,9 @@ def owns_line(line: dict) -> bool:
     return "step_index" in line
 
 
+LINE_BY_LINE = False
+
+
 def entries(lines: Iterable[dict], transcript: Path) -> list[dict]:
     """The lines translated, each with what agy writes nowhere in them: the directory the session runs in, and, as
     Claude Code marks it, that someone sat at it."""

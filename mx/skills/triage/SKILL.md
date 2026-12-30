@@ -1,6 +1,6 @@
 ---
 name: triage
-description: "Triage the proposed tickets: group the pile by shared cause, decide the bookkeeping, and put only the design calls to the user. Use when the user starts a triage."
+description: "Triage the proposed tickets: group the pile by shared cause, decide the bookkeeping, and put only the design calls to the user. Use when a prompt or the user asks for a triage."
 ---
 
 # Triage
@@ -18,3 +18,4 @@ The writes: a promotion is `tracker set <slug> status=open`, a drop `tracker dro
 
 The triage is done when every proposed ticket is either moved by a call of yours or carries an open question.
 Close it with one turn on [the session page](../session-page/RULES.md), in two parts that name which is which: your calls, applied, one line per group with its reason; then the user's calls alone, each with its artefact, the TODO lines to cut among them.
+Where the hypervisor started the triage, the design calls stay on their tickets alone, from where its ranking brings the user those worth their time, and the page asks only for the TODO lines.

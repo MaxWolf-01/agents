@@ -15,18 +15,18 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .disk import Disk, Memo
-from .kept import Kept, LOOSE, write_whole
-from .sources import JOBS, RUNNING, Sources, Tracker, account_of, context_use, said_command, usage
+from .disk_watch import Disk, Memo
+from .hub_state import Kept, LOOSE, write_whole
+from .session.facts import JOBS, RUNNING, Sources, Tracker, account_of, context_use, epoch_of, said_command, usage
 from .pages import (
     Page, Pages, STAND_IN, agent_of, may_be_diffview, member_id, page_records, session_member, session_title, stand_in,
     stand_in_url, title_of,
 )
-from .owner import Owner, copy_mark, copy_page
-from .panes import Panes, in_panes
-from .handoff import Handoff
-from .starts import Starts
-from .queue import Queue, signed
+from .session.ownership import Owner, copy_mark, copy_page
+from .session.panes import Panes, in_panes
+from .session.handoff import Handoff
+from .session.start import Starts
+from .user_queue.ranking import Queue, signed
 
 
 NOTHING_SAID = {"questions": 0, "todos": 0, "recorded": 0, "status_line": "", "asks": []}
@@ -60,10 +60,10 @@ KEPT_UNIT = {
 """Fields a kept unit's row must carry, and the types they take, for the rail and its digest to hold."""
 
 REGISTRY, KILLED, RECORDER, STATUSLINES, UNITS = ("registry",), ("killed",), ("recorder",), ("statusline",), ("units",)
-SPENDER, HOURS, PURPOSES, JUDGED, RANKING, PLANS = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("ranking",), ("plans",)
+SPENDER, HOURS, PURPOSES, JUDGED, RANKING, PLANS, TRACKED = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("ranking",), ("plans",), ("tracked",)
 """The readers that are no unit, beside JOBS: the session registry, the sessions that closed unexpectedly and what records them, the statusline inputs and the names of the units'
 state files, which the units share, the quota spender's state, the agent hours, what they were for, the queue's
-judgments, how the ranking that writes them stands and the declared plans. Every other reader of a read of the hub is a unit, by its key."""
+judgments, how the ranking that writes them stands, the declared plans and what waits in the trackers. Every other reader of a read of the hub is a unit, by its key."""
 
 
 class Units:
@@ -367,7 +367,7 @@ class Units:
     def asks(self, session, questions: list, todos: list, memo: Memo) -> list[dict]:
         """The open questions and to-dos as the session page's cards hold them, rendered by its own reader as it renders the
         page, so that a link resolves from the session's repo root: each one's handle, its kind, its headline, detail,
-        recap and what an answer unblocks as HTML, a question's options, and the artefacts it leans on as the page links
+        recap and what an answer unblocks as HTML, a question's options and what the session would take, and the artefacts it leans on as the page links
         them. Where the record asking it was written, by its file's time, is when it last changed. One of a
         kind without a field has it empty."""
         if not questions and not todos:
@@ -387,7 +387,8 @@ class Units:
                     "sig": signed(headline, [o.letter for o in getattr(item, "options", ())], written), "detail": self.page_reader.inline(detail),
                     "recap": self.page_reader.block(item.recap) if getattr(item, "recap", "") else "",
                     "unblocks": self.page_reader.inline(getattr(item, "unblocks", "")),
-                    "options": [{"letter": o.letter, "text": self.page_reader.inline(o.text)} for o in getattr(item, "options", ())],
+                    "options": [{"letter": o.letter, "text": self.page_reader.inline(o.text), "pick": o.pick} for o in getattr(item, "options", ())],
+                    "pick": self.page_reader.pick_line(item) if getattr(item, "options", ()) else "",
                     "links": links}
 
         def rendered() -> list[dict]:
@@ -706,6 +707,9 @@ class Units:
             if row:
                 units.append(dict(row))
                 details[key] = digest
+        agents = sorted({Path(urllib.parse.unquote(u["board"].removeprefix("/f"))).parent for u in units if u["board"]})
+        if heard is None or TRACKED in heard or agents != self.common.get("agents"):
+            self.common.update(agents=agents, tracked=self.disk.watch.read(TRACKED, lambda: self.queue.tracked({a: t for a in agents if (t := self.sources.tracker_of(a, memo))})))
         gone = (self.views.keys() | self.rows.keys() | self.unlisted.keys()) - set(keys)
         if heard is None and not part:  # and what units shared that none reads any more, and the answers none asked for
             gone |= memo.unused()
@@ -727,7 +731,7 @@ class Units:
         limits = [{**row, **self.common["plans"].get(row["account"], {})} for row in usage(self.common["inputs"])]
         return {"units": rail_order(units), "usage": limits, "spender": self.common["spender"],
                 "agent_hours": (hours := self.common["agent_hours"]) and hours | {"purposes": self.common["purposes"]},
-                "judged": self.common["judged"], "ranking": self.common["ranking"], "kills_missed": self.common["recorder"]["missed"]}, details
+                "tracked": self.common["tracked"], "judged": self.common["judged"], "ranking": self.common["ranking"], "kills_missed": self.common["recorder"]["missed"]}, details
 
     def unit_row(self, key: str, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]], memo: Memo) -> tuple[dict | None, str | None]:
         """A unit as rows holds it."""
@@ -759,9 +763,9 @@ class Units:
         on disk, so it is never kept."""
         s = view["session"]
         own = jobs.get(s, []) if s in live else []
-        waiting = next((j for j in own if j["tty"]), None)
+        waiting = min((j for j in own if j.get("waits")), key=lambda j: epoch_of(j["waits"]), default=None)
         return {**view, **self.sources.recorded(s), "context": contexts.get(s) if s in live else None,
-                "tty_job": waiting and {"job": waiting["job"], "command": said_command(waiting), "at": waiting["at"]},
+                "tty_job": waiting and {"job": waiting["job"], "command": said_command(waiting), "at": epoch_of(waiting["waits"])},
                 "background": [{"what": j["job"], "command": said_command(j), "at": j["at"],
                                 "watcher": j["until_stopped"]} for j in own],
                 "jobs_unread": unread if s in live else None,
@@ -967,7 +971,7 @@ class Units:
         self.row_digests = held = {u["unit"]: self.row_digest(u) for u in view["units"]}
         numbers = {"usage": view["usage"], "spender": view.get("spender"), "agent_hours": view.get("agent_hours"),
                    "accounts": self.sources.account_names(view), "rows": {key: rows for key, (_, _, rows) in held.items()}}
-        index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("judged"), view.get("ranking"), view.get("kills_missed")]
+        index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("tracked"), view.get("judged"), view.get("ranking"), view.get("kills_missed")]
         return {"index": hashlib.sha1(json.dumps(index, sort_keys=True).encode()).hexdigest(), "numbers": numbers, "units": details}
 
     def row_digest(self, unit: dict) -> tuple[dict, str, dict]:
@@ -1003,8 +1007,8 @@ def rail_order(units: list[dict]) -> list[dict]:
 
 
 def rises(unit: dict) -> bool:
-    """Whether a unit rises to the top of the unpinned list: its session blocked in its terminal, or a `--tty` job of
-    its own waiting on what you type into it."""
+    """Whether a unit rises to the top of the unpinned list: its session blocked in its terminal, or a job of its own
+    waiting on you."""
     return unit["state"] == "waiting" or bool(unit["tty_job"])
 
 

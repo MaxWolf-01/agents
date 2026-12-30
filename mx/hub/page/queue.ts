@@ -1,4 +1,5 @@
-// What waits on you: one item per question or to-do of every host's sessions, and per life item lifelog lists. A judgment, which the hub reads,
+// What waits on you: one item per question or to-do of every host's sessions, per life item lifelog lists, and per ticket and retro finding that
+// waits on you in the trackers the hubs read. A judgment, which the hub reads,
 // grades each item; what the acts left of one (skipped, put off, done, let go, placed by hand) its host keeps, whose POST /api/queue says what
 // each does and how long it holds.
 import type { Act, Ask, Judgment, LaterTime, Mark, Place } from "./contract.ts";
@@ -9,6 +10,8 @@ import { clock } from "./times.ts";
 import { escaped } from "./view.ts";
 
 const MIN = 60, HOUR = 3600, DAY = 86400;
+/** Where nothing dates an item, it comes after those of its grade that something does. */
+const UNDATED = Number.MAX_VALUE;
 
 export interface Item {
   /** Its host and its id there, which its mark and its judgment are kept by. */
@@ -32,6 +35,10 @@ export interface Item {
   actedAt: number;
   /** Off the list. */
   away: boolean;
+  /** Left out of the list, by the last ranking or since nothing ranked it yet. */
+  left: boolean;
+  /** A tracker's, so no session hears your word on it: the next ranking carries it out. */
+  tracked: boolean;
   /** Until when it is at the foot of the list, 0 where it is not skipped. One whose time the hub has yet to give stands behind those that have
    * theirs, which were skipped before it. */
   skipped: number;
@@ -44,12 +51,15 @@ export interface Item {
   handle?: string;
   recap?: string;
   options?: Ask["options"];
+  pick?: Ask["pick"];
   links?: Ask["links"];
   /** A life item's. */
   source?: string;
   due?: number | null;
+  /** A tracker's: how it stands there. */
+  says?: string;
 }
-type Read = Pick<Whole, "queue" | "life" | "judged">;
+type Read = Pick<Whole, "queue" | "life" | "tracked" | "judged">;
 
 const LIFE_NAMES: Record<string, string> = { followup: "Jarvis", moodle: "Moodle", kusss: "KUSSS", primary: "calendar" };
 export const lifeName = (source: string): string => LIFE_NAMES[source] ?? source;
@@ -71,25 +81,42 @@ export function items(units: readonly Placed[], read: Read, marking: ReadonlyMap
   const item = (host: string, local: string, sig: string, of: Pick<Item, "kind" | "title" | "detail" | "project" | "context" | "since"> & Partial<Item>): Item => {
     const id = `${host}\u0000${local}`, kept = marking.get(id)?.mark ?? read.queue[id], mark: Mark = kept && kept.sig === sig ? kept : {};
     const judgment = read.judged[local] ?? null, act = (mark.until ?? Infinity) <= now ? undefined : mark.act;
-    return { ...of, id, host, local, sig, judgment, act, until: mark.until, word: mark.word, actedAt: mark.at ?? now, away: !!act && act in AWAY,
+    return { tracked: false, ...of, id, host, local, sig, judgment, act, until: mark.until, word: mark.word, actedAt: mark.at ?? now, away: !!act && act in AWAY,
+      // what is graded most important stands, whatever an older judgments file says of it
+      left: !mark.place && (judgment ? !!judgment.left && judgment.important < 3 : !!of.tracked),
       skipped: act === "skip" ? mark.until ?? Infinity : 0, placed: !!mark.place, place: mark.place ?? graded(judgment), score: judgment ? judgment.urgent + judgment.important : 0 };
   };
   const asked = units.filter((u) => u.session && !u.unreachable && ["idle", "busy", "waiting"].includes(u.state)).flatMap((u) => (u.asks ?? []).map((a) =>
     item(u.host, `${keyOf(u.unit)}/${a.handle}`, a.sig,
       { ...a, title: a.headline, u, project: u.project || "no project", context: u.title, since: a.written || u.last || u.started || now })));
+  const handles = new Set(asked.map((i) => i.handle));
   return [...asked, ...read.life.items.filter((l) => !l.at).map((l) => item(l.host, `life/${l.id}`, l.sig ?? "",
-    { kind: "life", source: l.source, project: lifeName(l.source), context: lifeName(l.source), title: escaped(l.title), detail: escaped(l.detail ?? ""), due: l.due ?? null, since: l.due ?? now }))];
+    { kind: "life", source: l.source, project: lifeName(l.source), context: lifeName(l.source), title: escaped(l.title), detail: escaped(l.detail ?? ""), due: l.due ?? null, since: l.due ?? UNDATED })),
+  ...once(read).filter((t) => !t.asks.length || !t.asks.every((handle) => handles.has(handle))).map((t) => item(t.host, t.id, t.sig,
+    { tracked: true, kind: t.kind, project: t.of, context: t.of, says: t.says, title: escaped(t.title), detail: escaped(t.detail), recap: t.options.map((o) => `<p>${escaped(o)}</p>`).join(""), links: t.links, since: 0 }))];
+}
+/** Each tracker's item once, though two hosts read its tracker: as the one has it that keeps a mark of yours. */
+function once(read: Read): Read["tracked"]["items"] {
+  const marked = (t: { host: string; id: string }) => !!read.queue[`${t.host}\u0000${t.id}`], held = new Map<string, Read["tracked"]["items"][number]>();
+  for (const t of read.tracked.items) { const was = held.get(t.id); if (!was || (marked(t) && !marked(was))) held.set(t.id, t); }
+  return [...held.values()];
 }
 
 /** Those of the next two days still ahead, at their time, apart from what is ranked. */
 export const appointments = (read: Read, now: number) => read.life.items.filter((l) => l.at && l.at > now - 15 * MIN).sort((a, b) => a.at! - b.at!);
 const foot = (a: Item, b: Item): number => (a.skipped === b.skipped ? 0 : a.skipped - b.skipped);
+/** On the list. */
+export const stands = (i: Item): boolean => !i.away && !i.left;
 /** The project or source the list is held to, while anything of it waits. */
-export const heldTo = (all: readonly Item[], project: string): string => (all.some((i) => !i.away && i.project === project) ? project : "");
+export const heldTo = (all: readonly Item[], project: string): string => (all.some((i) => stands(i) && i.project === project) ? project : "");
 /** What still waits, of one project or source where the list is held to one, by where it sits, the skipped at the foot of each quadrant, the one skipped first before
- * the others, then the higher graded first, then the one waiting longest. */
-export const waiting = (all: readonly Item[], project: string): Item[] => { const held = heldTo(all, project); return all.filter((i) => !i.away && (!held || i.project === held))
-  .sort((a, b) => quadrantOf(a.place) - quadrantOf(b.place) || foot(a, b) || b.score - a.score || a.since - b.since); };
+ * the others, then as `worth` has it. */
+export const waiting = (all: readonly Item[], project: string): Item[] => { const held = heldTo(all, project); return all.filter((i) => stands(i) && (!held || i.project === held))
+  .sort((a, b) => quadrantOf(a.place) - quadrantOf(b.place) || foot(a, b) || worth(a, b)); };
+/** The higher graded first; of two graded alike, what a session or your life asks before what a tracker holds, then the one waiting longest, or due first. */
+const worth = (a: Item, b: Item): number => b.score - a.score || +a.tracked - +b.tracked || a.since - b.since;
+/** What the list leaves out and something ranked, the highest first; what nothing ranked has no order, and is counted alone. */
+export const leftOut = (all: readonly Item[]): Item[] => all.filter((i) => i.left && !i.away && i.judgment).sort((a, b) => quadrantOf(a.place) - quadrantOf(b.place) || worth(a, b));
 export const unranked = (list: readonly Item[]): number => list.filter((i) => !i.judgment).length;
 export const nextOf = (list: readonly Item[]): Item[] => list.filter((i) => quadrantOf(i.place) < 3).sort(foot).slice(0, NEXT_FEW);
 
@@ -137,9 +164,9 @@ export const answerOf = (i: Item, words: string): string => `${i.handle}: ${word
 /** The word on what is done: what its field holds, without the handle an option put before it. */
 export const wordOf = (i: Item, draft: string): string => (draft.startsWith(answerOf(i, "")) ? draft.slice(answerOf(i, "").length) : draft).trim();
 /** Its session's pane takes words. */
-export const typeable = (i: Item): boolean => i.kind !== "life" && i.u?.state === "idle";
+export const typeable = (i: Item): boolean => i.u?.state === "idle";
 /** What ctrl+enter in its field does. */
-export const entered = (i: Item): QueueDo | null => (i.kind === "life" ? { done: i.id } : typeable(i) ? { send: i.id } : null);
+export const entered = (i: Item): QueueDo | null => (!i.u ? { done: i.id } : typeable(i) ? { send: i.id } : null);
 
 // ---- putting off
 
@@ -167,8 +194,9 @@ export type QueueDo =
   | { skip: string } | { later: string } | { closeLater: string } | { otherTime: string } | { typedTime: string } | { putOff: string; until: number } | { putOffTo: string; stop: number | null }
   | { letGo: string } | { back: string | null } | { place: string; quadrant: number | null } | { field: string } | { view: "plan" | "next" } | { project: string } | { rank: true } | { unfold: boolean } | { close: true };
 
-/** The key that says an item is done: none where an option of it is lettered so, which a press then picks. */
-export const doneKey = (i: Item): string | undefined => (i.options?.some((o) => o.letter === "d") ? undefined : "d");
+/** The key that says an item is done: none where it shows an option lettered so. A press then picks a session's; a ticket's stands in its
+ * question's words, where no key picks. */
+export const doneKey = (i: Item): string | undefined => (i.options?.some((o) => o.letter === "d") || (i.tracked && i.recap?.includes("(d)")) ? undefined : "d");
 const HELD = ["j", "k", "ArrowDown", "ArrowUp"];
 /** What a key does on the list, the item `hand` in hand; null where the key is none of the list's, "nothing" where it is and does nothing now.
  * Held down, only a move repeats: x would let go of one after another. The item in hand being put off (`later`), the keys of its times come first. */
@@ -180,11 +208,12 @@ export function queueKey(key: string, { list, hand, view, later = null, repeat =
   const own = (does: (i: Item) => QueueDo | null): QueueDo | null => (i ? does(i) : null), place = (quadrant: number | null) => own(({ id }) => ({ place: id, quadrant }));
   const keys: Record<string, () => QueueDo | null> = {
     j: () => move(1), ArrowDown: () => move(1), k: () => move(-1), ArrowUp: () => move(-1), Enter: () => own(({ id }) => ({ enter: id })),
-    g: () => own((x) => (x.kind === "life" ? null : { pane: x.id })), v: () => own(({ id }) => ({ open: id })), x: () => own(({ id }) => ({ letGo: id })), u: () => ({ back: null }),
+    g: () => own((x) => (x.u ? { pane: x.id } : null)), v: () => own(({ id }) => ({ open: id })), x: () => own(({ id }) => ({ letGo: id })), u: () => ({ back: null }),
     r: () => own(({ id }) => ({ field: id })), d: () => own(({ id }) => ({ done: id })), o: () => ({ unfold: true }), O: () => ({ unfold: false }), s: () => own(({ id }) => ({ skip: id })), l: () => own(({ id }) => ({ later: id })),
     p: () => ({ view: view === "plan" ? "next" : "plan" }), n: () => ({ rank: true }),
     1: () => place(0), 2: () => place(1), 3: () => place(2), 4: () => place(3), 0: () => place(null),
   };
+  if (key === "d" && i && !doneKey(i) && !i.options) return "nothing";
   if (Object.hasOwn(keys, key) && !(key === "d" && i && !doneKey(i))) return (repeat && !HELD.includes(key) ? null : keys[key]!()) ?? "nothing";
   return i && i.options?.some((o) => o.letter === key) ? (typeable(i) ? { option: i.id, letter: key } : "nothing") : null;
 }
@@ -197,7 +226,7 @@ const timesKey = (key: string, id: string, late: number | null): QueueDo | null 
 export const agoWords = (t: number, now: number): string => { const s = now - t; return s < HOUR ? `${Math.max(1, Math.round(s / MIN))} min` : s < 48 * HOUR ? `${Math.round(s / HOUR)} h` : `${Math.round(s / DAY)} d`; };
 export const untilWords = (t: number, now: number): string => (t < now ? `${agoWords(t, now)} ago` : `in ${agoWords(now, t)}`);
 export const whenWords = (i: Item, now: number): string =>
-  i.kind !== "life" ? `waiting ${agoWords(i.since, now)}` : !i.due ? "" : i.due < now ? `overdue ${agoWords(i.due, now)}` : `due ${untilWords(i.due, now)}`;
+  i.tracked ? i.says! : i.kind !== "life" ? `waiting ${agoWords(i.since, now)}` : !i.due ? "" : i.due < now ? `overdue ${agoWords(i.due, now)}` : `due ${untilWords(i.due, now)}`;
 export const dayTime = (t: number, now: number): string => {
   return `${sameDay(t, now) ? "today" : new Date(t * 1000).toLocaleDateString([], { weekday: "short" })} ${clock(t * 1000)}`;
 };
@@ -212,6 +241,6 @@ export const stopWords = (t: number, now: number): string => { const days = (t -
   return days < 2 ? clock(t * 1000) : new Date(t * 1000).toLocaleDateString([], days < 6 ? { weekday: "short" } : { day: "numeric", month: "short" }); };
 /** Why it is off the list. */
 export const awayWords = (i: Item, now: number): string => i.act === "later" ? `until ${atWords(i.until!, now)}`
-  : `${AWAY[i.act as keyof typeof AWAY]}${i.word ? `, ${i.word}` : ""}${i.act === "done" && i.kind === "life" ? "; still pending in lifelog" : ""}`;
+  : `${AWAY[i.act as keyof typeof AWAY]}${i.word ? `, ${i.word}` : ""}${i.act === "done" && i.kind === "life" ? "; still pending in lifelog" : i.tracked && i.word ? "; the next ranking carries it out" : ""}`;
 export const gradeWords = (i: Item): string => i.placed ? `placed here by you; 0 puts it where ${i.judgment ? "its judgment has it" : "it was, not ranked yet"}`
   : i.judgment ? `urgent ${i.judgment.urgent} of 3, important ${i.judgment.important} of 3${i.judgment.why ? `: ${i.judgment.why}` : ""}` : "not ranked yet: 1 to 4 places it";

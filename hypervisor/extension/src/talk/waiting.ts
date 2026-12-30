@@ -1,7 +1,7 @@
 // What waits on max, as a talk speaks of it: the hub's queue, in the order the hub shows it, each item as the text the
 // voice is given.
 
-import type { Item, Queue, Session } from "../queue.ts";
+import { byPlace, type Item, type Queue, quadrant, type Session, stands } from "../queue.ts";
 import { age, formatLocal } from "../time.ts";
 import type { Waiting } from "./core.ts";
 
@@ -11,26 +11,17 @@ const RECAP = 1500;
 /** The queue as a talk takes it at `now`, the most important first and what he skipped last. `pageOf` is where a browser finds a link of an item. */
 export function toTell(queue: Queue, pageOf: (href: string, peer?: string) => string, now: number): Waiting[] {
 	const sessions = new Map(queue.sessions.map((session) => [session.unit, session]));
-	return queue.items.toSorted((a, b) => (a.skipped ?? 0) - (b.skipped ?? 0) || rank(a) - rank(b) || score(b) - score(a) || (a.since ?? 0) - (b.since ?? 0)).map((item) => told(item, pageOf, now, item.asked && sessions.get(item.asked.unit)));
+	return queue.items.filter(stands).toSorted(byPlace).map((item) => told(item, pageOf, now, item.asked && sessions.get(item.asked.unit)));
 }
-
-/** The hub's quadrants in its reading order, by his own placing before the judgment; what nothing placed comes last. */
-function rank(item: Item): number {
-	const place = item.placed ?? (item.judged && [+(item.judged.urgent >= 2), +(item.judged.important >= 2)]);
-	if (!place) return 4;
-	const [urgent, important] = place;
-	return important ? (urgent ? 0 : 1) : urgent ? 2 : 3;
-}
-const score = (item: Item) => (item.judged ? item.judged.urgent + item.judged.important : 0);
 
 function told(item: Item, pageOf: (href: string, peer?: string) => string, now: number, session?: Session): Waiting {
 	const { id, version } = item;
 	const ago = (at: number) => `${age(now - at * 1000)} ago`;
-	const minor = rank(item) === 3 || (rank(item) === 4 && item.kind === "life");
+	const minor = quadrant(item) === 3 || (quadrant(item) === 4 && item.kind === "life");
 	const link = item.links[0];
 	const lines = [
 		`Item "${item.title}"`,
-		`Kind: ${{ question: "a question to him", todo: "something for him to do", life: "a thing of his own life" }[item.kind]}. From: ${item.from}.${session?.code ? ` The session's code: ${session.code}.` : ""}`,
+		`Kind: ${{ question: "a question to him", todo: "something for him to do", life: "a thing of his own life", ticket: "a ticket of his work that waits on his word", finding: "something the review of his agents' work found, for him to take up or not" }[item.kind]}. From: ${item.from}.${session?.code ? ` The session's code: ${session.code}.` : ""}`,
 		item.since && `As it was when it was written, ${ago(item.since)}:`,
 		item.detail,
 		item.recap && `What it rests on: ${item.recap.length > RECAP ? `${item.recap.slice(0, RECAP)}…` : item.recap}`,

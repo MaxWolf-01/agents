@@ -4,7 +4,7 @@ import { type Answer, type Asked, type Asking, main, type What, type World } fro
 const [HERE, PC, XMG] = ["max@zephylux", "agent@pc", "agent@xmg19"] as const;
 const AT_FIVE = new Date(2026, 11, 29, 17, 5).getTime();
 
-type Held = { probe: string; log?: string; status?: string; tty?: string };
+type Held = { probe: string; log?: string; status?: string; asks?: string };
 /** What a machine does with one question: the job held there answers, or an `Answer` of the test's own. */
 type Machine = { jobs: Record<string, Held>; answers?: (what: What, args: string[], how: Asked) => Partial<Answer> | Promise<Partial<Answer>> | undefined };
 const NO_LINE: Partial<Answer> = { code: null, reached: false, err: "ssh: connect to host pc port 22: No route to host" };
@@ -56,7 +56,7 @@ class Stage implements World {
     const text = (out: string) => answer({ out: Buffer.from(out) });
     if (what === "job" && args[0] === "probe") return text(Object.values(jobs).map((job) => `${job.probe}\n`).join(""));
     const held = jobs[args[what === "job" ? 1 : 0]!];
-    if (what === "read" && held) return text(`${held.status ?? ""}\n${held.tty ?? 0}\n${held.log ?? ""}`);
+    if (what === "read" && held) return text(`${held.status ?? ""}\n${held.asks ?? ""}\n${held.log ?? ""}`);
     if (what === "job" && args[0] === "rm") return delete jobs[args[1]!], text("");
     throw new Error(`nothing answers ${what} ${args}`);
   }
@@ -311,14 +311,18 @@ test("a call still running past its window is left running, as is one that asks 
     expect(stage.did).toEqual(["claims agent@pc", `links agent@pc for ${code ? "no job" : "build"}`]);
   }
   stage.address = "";
-  stage.machines[PC] = calling({ probe: "", tty: "1" }, 5);
+  stage.machines[PC] = calling({ probe: "", asks: "typed" }, 5);
   stage.said = "";
   await job(stage, "call", "build", "--on", "pc", "--", "sudo make");
   expect(stage.said).toStartWith("job build on agent@pc waits for input in its pane, which `ssh -t agent@pc tmux attach -t job-build` reaches");
-  stage.machines[PC] = calling({ probe: "", tty: "1" }, 5, "build.x");
+  stage.machines[PC] = calling({ probe: "", asks: "typed" }, 5, "build.x");
   stage.said = "";
   await job(stage, "call", "build.x", "--on", "pc", "--", "sudo make");
   expect(stage.said).toContain("`ssh -t agent@pc tmux attach -t job-build.x:` reaches");
+  stage.machines[PC] = calling({ probe: "", asks: "touch", log: "a\n" }, 5);
+  stage.said = "";
+  await job(stage, "call", "build", "--on", "pc", "--", "sudo make");
+  expect(stage.said).toStartWith("a\njob build on agent@pc waits for a touch of the user's security key: ");
 });
 
 test("an interrupted call stops its command and leaves the job, as one of this machine does", async () => {

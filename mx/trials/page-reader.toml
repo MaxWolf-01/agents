@@ -1,0 +1,20 @@
+question = "Does max criticise a page less once a reader with ten questions has read it, than after the strike test alone?"
+on = "page"
+outcome = "remarks"
+starts = 2026-12-26
+ends = 2027-02-28
+rule = """
+Fewer remarks per page with the ten questions, and at most 10 points more pages sent back: they read every page.
+As many remarks or more: they go, and the strike test stays.
+Fewer remarks and more than 10 points more sent back: max decides.
+With fewer than 60 settled pages on either side: the same reading on 2027-03-31, whatever the count then is."""
+
+[default]
+name = "strike-test"
+
+[options.ten-questions]
+share = 0.5
+
+[now] # the 30 days before the trial
+a_month = 108
+mean = 2.6

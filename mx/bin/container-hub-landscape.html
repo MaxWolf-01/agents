@@ -274,7 +274,7 @@ const ASK = {
     height: "priority",
     colour: "urgency",
     size: "yours",
-    means: "High ground is important, dark dots are urgent. Few things are graded, so most dots stay hollow.",
+    means: "High ground has a high priority, dark dots are urgent. A hollow dot is not graded yet.",
   },
   spent: {
     say: "Where do agents work?",
@@ -1205,6 +1205,7 @@ function thing(x) {
           ["priority", fact("priority", x)],
           ["your time", fact("yours", x)],
           ["urgency", fact("urgency", x)],
+          ["importance", ["not important", "a little important", "important", "very important"][x.i]],
           ["agents so far", x.hours ? `${long(x.hours * 60)}${x.usd >= 1 ? `, $${Math.round(x.usd)}` : ""}` : ""],
           ["age", since(days(x.born))],
           ["last touched", ago(days(x.touched))],

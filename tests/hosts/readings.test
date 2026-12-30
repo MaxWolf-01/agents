@@ -70,6 +70,12 @@ EOF
 # Two of pc's six slots are held.
 printf '#!/bin/sh\n[ "$1" = count ] && echo "${HELD_OF:?}"\n' >"$scratch/bin/host-slots"
 printf '#!/bin/sh\necho 12\n' >"$scratch/bin/nproc"
+# No machine keeps a list of heavy runs, as the one this runs on may.
+printf '#!/bin/sh\nexit 4\n' >"$scratch/bin/room"
+# Each base harness is signed in unless SIGNED_IN is false.
+printf '#!/bin/sh\necho "{\\"loggedIn\\": ${SIGNED_IN:-true}}"\n' >"$scratch/bin/claude"
+printf '#!/bin/sh\nexec "${SIGNED_IN:-true}"\n' >"$scratch/bin/agy"
+chmod +x "$scratch/bin/room" "$scratch/bin/claude" "$scratch/bin/agy"
 printf '#!/bin/sh\necho "NVIDIA GeForce GTX 1650, 0, 460, 4096"\n' >"$scratch/bin/nvidia-smi"
 chmod +x "$scratch/bin/ssh" "$scratch/bin/slow-line" "$scratch/bin/pgrep" "$scratch/bin/nproc" "$scratch/bin/nvidia-smi" "$scratch/bin/host-slots"
 # The machines, the laptop's GPU withheld, which overheats under load.
@@ -129,6 +135,17 @@ check "...and a locked host's numbers as null, not as zero" "null null" \
     "$(jq -r '.[3] | "\(.slots) \(.free_kb)"' <<<"$json")"
 [[ $(jq -r ".[3].description" <<<"$json") == "A laptop in max"* ]] && passed "...each with its record's description" ||
     fail "...each with its record's description" "$(jq -r '.[3].description' <<<"$json")"
+
+# What a spawn would ask there: a worker on agy takes an isolated host and a login.
+runs_on() { jq -c '.[0,3].harnesses' <<<"$1" | paste -sd' ' -; }
+check "...and why a worker on agy cannot run on a host that is not isolated, nothing said of a locked one" \
+    '{"agy":"~/HOST.md does not say isolated: true, and a worker on agy runs with its permissions skipped","claude":null} {}' "$(runs_on "$json")"
+printf -- '---\nisolated: true\n---\n' >"$scratch/home/HOST.md"
+"$bin/hosts" --json >"$scratch/signed-in" & SIGNED_IN=false "$bin/hosts" --json >"$scratch/signed-out" & wait
+rm "$scratch/home/HOST.md"
+check "...nor any on one where its base harness is not signed in" \
+    '{"agy":null,"claude":null} {} {"agy":"agy is not signed in; `agy login --no-browser` signs it in","claude":"claude is not signed in; `claude auth login` signs it in"} {}' \
+    "$(runs_on "$(<"$scratch/signed-in")") $(runs_on "$(<"$scratch/signed-out")")"
 
 mkfifo "$scratch/stream"
 # In a process group of its own, so its sleep between rounds goes with it.

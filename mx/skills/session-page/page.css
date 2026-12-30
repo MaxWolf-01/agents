@@ -86,8 +86,8 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .key-over { position: fixed; z-index: 60; translate: -50% -50%; padding: 0.05rem 0.35rem; border: 1px solid var(--accent); border-radius: 4px;
   background: var(--ground); color: var(--accent); font: 500 0.8rem/1.4 var(--font-mono); white-space: nowrap; pointer-events: none; }
 
-/* Three columns where they fit: the title and the turns' pane, the tasks, the timeline, each full height
-   and scrolling on its own. Narrower, the tasks sit over the timeline in one column; a phone shows one of
+/* Three columns where they fit: the title and the turns' pane, the tasks, the links, each full height
+   and scrolling on its own. Narrower, the tasks sit over the links in one column; a phone shows one of
    the three at a time. */
 main.panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--tasks) var(--column); }
 .side { display: contents; }
@@ -99,7 +99,7 @@ main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr) auto var(-
   .side .tasks { flex: 0 1 auto; max-height: 60%; border-left: 0; border-bottom: 1px solid var(--edge); }
   .side .column { flex: 1 1 0; border-left: 0; }
 }
-.left { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; container-type: inline-size;
+.left { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; container-type: inline-size;
   --gutter: max(var(--pad), (100cqw - var(--page)) / 2); --text: min(var(--measure), 100cqw - 2 * var(--gutter) - var(--rail)); }
 .pane { flex: 1; min-height: 0; overflow-y: auto; padding: 0.4rem var(--pad) 0; }
 .turns { max-width: var(--page); padding-bottom: 3rem; }
@@ -124,55 +124,51 @@ details[open] > .fold-head .chev { transform: rotate(90deg); }
 :is(.tasks, .pane) .fold-head:not(.at):hover { background: color-mix(in srgb, var(--wash) 55%, transparent); }
 .fold-head.fold-head:hover, .fold-head.fold-head:hover :is(.preview, .count) { color: var(--accent); }
 
-/* the timeline: a spine down the turns, each turn's number left of it, a dot on it at the turn's headline, and
-   the artefacts the turn linked under the headline */
+/* what the turns link: what is opened first in the accent, what lies outside in the text's ink with its host, then files and,
+   quietest, tickets, folded to a line each */
 .column { position: relative; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 0 1rem 2rem 1.1rem; border-left: 1px solid var(--edge); background: var(--ground); --head: 2.75rem; }
 .column-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 2.75rem; margin-bottom: 0.35rem; background: var(--over); }
-/* what the agent does now, on the spine above the turns: a filled dot while a turn is under way, a hollow ring where
+/* what the agent does now, over the links: a filled dot while a turn is under way, a hollow ring where
    something runs in the background between turns */
-.now { display: none; grid-template-columns: 1.55rem minmax(0, 1fr); width: 100%; margin: 0; padding: 0; border: 0; background: none; color: var(--strong); font: 400 0.86rem/1.4 var(--font-body); text-align: left; cursor: pointer; }
+.now { display: none; width: 100%; margin: 0; padding: 0; border: 0; background: none; color: var(--strong); font: 400 0.86rem/1.4 var(--font-body); text-align: left; cursor: pointer; }
 .live .now, .now.runs { display: grid; }
-.now > span { grid-column: 2; position: relative; padding: 0 0 0.95rem 0.8rem; border-left: 1px solid var(--edge); overflow-wrap: anywhere; transition: color 150ms; }
-.now > span::before { content: ""; position: absolute; left: -5px; top: 0.35em; width: 9px; height: 9px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--accent-2); background: var(--ground); }
+.now > span { position: relative; padding: 0 0 1.1rem 1.25rem; overflow-wrap: anywhere; transition: color 150ms; }
+.now > span::before { content: ""; position: absolute; left: 3px; top: 0.35em; width: 9px; height: 9px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--accent-2); background: var(--ground); }
 .now > .now-line::before { border-color: var(--accent); background: var(--accent); }
 .now > .between { display: flex; gap: 0.35rem; color: var(--body); }
 .now > .between .ico { flex: none; margin-top: 0.2em; color: var(--muted); }
 .now:is(:hover, :focus-visible) > span { color: var(--accent); }
 .now:focus-visible { outline: none; }
 .live .now > .between, :root:not(.live) .now > .now-line { display: none; }
-.column .group { display: grid; grid-template-columns: 1.55rem minmax(0, 1fr); align-items: baseline; }
-.column .turn-ref { color: var(--muted); font-size: 0.8rem; text-decoration: none; }
-.column .turn-ref:hover, .column .group.cur .turn-ref { color: var(--accent); }
-.column .tl { position: relative; min-width: 0; padding: 0 0 0.95rem 0.8rem; border-left: 1px solid var(--edge); }
-.column .group:last-child .tl { border-left-color: transparent; }
-.column .tl::before { content: ""; position: absolute; left: -4px; top: 0.42em; width: 7px; height: 7px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--edge); background: var(--ground); }
-.column .group.cur .tl::before { border-color: var(--accent); background: var(--accent); }
-.column .hl { display: block; font-size: 0.86rem; line-height: 1.4; color: var(--body); text-decoration: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; transition: color 150ms; }
-.column .group.bare .hl { color: var(--muted); }
-.column .hl:hover { color: var(--accent); }
-.column .group.cur .hl { color: var(--strong); }
-.column ol { list-style: none; margin: 0.35rem 0 0; padding: 0; display: grid; gap: 0.2rem; }
-/* a chat turn: a smaller hollow dot, its reply's first line on one line */
-.column .group.chat .tl { padding-bottom: 0.7rem; }
-.column .group.chat .tl::before { left: -3px; width: 5px; height: 5px; top: 0.5em; }
-.column .group.chat .hl { font-size: 0.8rem; color: var(--muted); -webkit-line-clamp: 1; }
-.column .group.chat.cur .hl { color: var(--body); }
-/* several between two numbered turns, folded */
-.column .group.fold-head :is(.turn-ref, .hl) { color: inherit; }
-.column .fold-head.cur:not(:hover) { color: var(--strong); }
-.column .fold-head .chev { vertical-align: -2px; }
-.column .chats > .group:last-child .tl { border-left-color: var(--edge); }
-/* the sessions this one continued and was continued in, at the timeline's ends */
+.column :is(ul, ol) { list-style: none; margin: 0; padding: 0; }
+.column li { display: flex; align-items: baseline; gap: 0.4rem; padding: 0.22rem 0; font-size: 0.88rem; line-height: 1.35; }
+.column .t-type { flex: none; align-self: flex-start; margin-top: 1px; color: var(--muted); }
+.column .t-type .ico { display: block; margin-top: 0.12em; }
+.column .name { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.35rem; } /* a line for the hub's mark and the link, one for the host */
+.column .name a.artefact { flex: 1; min-width: 0; }
+.column a.artefact { color: var(--accent); text-decoration: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.column a.artefact:hover { text-decoration: underline; text-underline-offset: 3px; }
+.column .turn-ref { flex: none; color: var(--muted); font-size: 0.8rem; text-decoration: none; }
+.column .turn-ref:hover { color: var(--accent); }
+.linked { margin-top: 0.9rem; }
+.column-head + .linked, .now + .linked { margin-top: 0; }
+.linked.tickets { margin-top: 0.1rem; }
+.outside a.artefact { color: var(--body); }
+.outside .host { flex-basis: 100%; color: var(--muted); font-size: 0.8rem; overflow-wrap: anywhere; }
+.files a.artefact { color: var(--body); }
+.tickets a.artefact { color: var(--muted); }
+.more-links > .fold-head { display: flex; align-items: center; gap: 0.4rem; min-height: 1.9rem; font-size: 0.86rem; }
+.more-links > .fold-head:focus-visible { outline: none; color: var(--accent); }
+/* the pages no turn links, which the hub adds */
+#hub-unlinked { margin-top: 0.9rem; }
+#hub-unlinked .turn-ref, #hub-unlinked .n { display: none; }
+#hub-unlinked .hl { color: var(--muted); font-size: 0.86rem; }
+/* the sessions this one continued and was continued in, at the column's ends */
 .column .tl-end { display: flex; align-items: baseline; gap: 0.4rem; margin: 0 0 0.9rem 0.15rem; color: var(--muted); font-size: 0.8rem; line-height: 1.4; text-decoration: none; transition: color 150ms; }
-.column .tl-end.previous { margin: 0.2rem 0 0 0.15rem; }
+.column .tl-end.previous { margin: 1rem 0 0 0.15rem; }
 .column .tl-end svg { flex: none; align-self: center; }
 .column .tl-end .title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .column .tl-end:hover { color: var(--accent); }
-.column li { display: grid; grid-template-columns: 1.3rem minmax(0, 1fr); align-items: baseline; font-size: 0.8rem; line-height: 1.4; }
-.column .n { justify-self: start; }
-/* an artefact's name on up to two lines, cut after that */
-.column a.artefact { color: var(--accent); text-decoration: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.column a.artefact:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* the control to the newest turn, marked while a turn has arrived that the reader has not reached */
 .newest { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.6rem; padding: 0; border: 1px solid var(--edge); border-radius: var(--radius); background: none; color: var(--muted); font: 400 0.8rem/1 var(--font-mono); white-space: nowrap; cursor: pointer; transition: color 150ms, border-color 150ms; }
@@ -251,7 +247,7 @@ button.id:hover { color: var(--accent); }
   .tasks.folded { padding-bottom: 0; }
 }
 .tasks.folded .when-open, .tasks:not(.folded) .when-folded { display: none; }
-/* folded beside the timeline, the tasks are a strip of their controls, what waits on the user counted on the play icon */
+/* folded beside the links, the tasks are a strip of their controls, what waits on the user counted on the play icon */
 @media (min-width: 73.8125rem) {
   .tasks.folded { padding: 0 0.3rem; }
   .tasks.folded .t-head { flex-direction: column; gap: 0.35rem; padding-top: 0.5rem; }
@@ -259,15 +255,15 @@ button.id:hover { color: var(--accent); }
   .tasks.folded .fold { order: -1; }
   .tasks.folded .pn b { right: 0; top: -0.3rem; }
 }
-/* The timeline folds to a strip of its head's controls and the dot of what runs now, beside the tasks or, where the tasks sit over it, under them,
+/* The links fold to a strip of its head's controls and the dot of what runs now, beside the tasks or, where the tasks sit over it, under them,
    which then take the column's height; with the tasks folded too, the two strips are the whole side, and the turns
    get its width. On a phone neither folds: a tap on another's name puts it away. */
 .column-head .grow { flex: 1; }
 .column:not(.folded) .when-folded { display: none; }
 @media (min-width: 44.0625rem) {
   .column.folded > :not(.column-head, .now) { display: none; }
-  .column.folded .now { grid-template-columns: auto; justify-content: center; }
-  .column.folded .now > span { grid-column: 1; width: 9px; height: 9px; margin: 0.6rem 0; padding: 0; border: 0; overflow: hidden; text-indent: 2rem; white-space: nowrap; }
+  .column.folded .now { justify-content: center; }
+  .column.folded .now > span { width: 9px; height: 9px; margin: 0.6rem 0; padding: 0; border: 0; overflow: hidden; text-indent: 2rem; white-space: nowrap; }
   .column.folded .now > span::before { left: 0; top: 0; }
   .column.folded { padding: 0 0.3rem; overflow: hidden; }
   .column.folded .column-head { flex-direction: column; justify-content: flex-start; gap: 0.35rem; padding-top: 0.5rem; }
@@ -345,11 +341,6 @@ button.id:hover { color: var(--accent); }
 .recap table { max-width: 100%; }
 .recap :is(th, td) code { overflow-wrap: anywhere; }
 .card .links { margin-top: 0.8rem; }
-/* the timeline: an artefact's type before it */
-.column li .t-type { margin-right: 0.3rem; vertical-align: -2px; }
-/* the type and the link one cell, which the mark the hub puts before the link joins */
-.column .tl-art { display: flex; align-items: baseline; gap: 0.25rem; min-width: 0; }
-.column .tl-art a.artefact { flex: 1; min-width: 0; }
 .card { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); font-size: 0.92rem; }
 .card[hidden] { display: none; }
 .card:focus { outline: none; }
@@ -430,8 +421,10 @@ button.id:hover { color: var(--accent); }
 .opts .k { color: var(--muted); padding-top: 0.08rem; }
 .tag { font: 400 0.8rem/1 var(--font-mono); color: var(--muted); margin-left: 0.6rem; white-space: nowrap; }
 .tag.you { color: var(--accent); }
-.why, .unblocks { margin-top: 0.65rem; color: var(--muted); max-width: var(--measure); }
-.why .v-meta, .unblocks .v-meta, .free .v-meta { margin-right: 0.35rem; }
+.pick { color: var(--accent); white-space: nowrap; font-family: var(--font-mono); font-size: 0.8rem; }
+.why { margin-top: 0.65rem; max-width: var(--measure); }
+.unblocks { margin-top: 0.65rem; color: var(--muted); max-width: var(--measure); }
+.unblocks .v-meta, .free .v-meta { margin-right: 0.35rem; }
 
 /* turns */
 .turn { border-top: 1px solid var(--edge); }
@@ -521,6 +514,10 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
 .link-main { display: flex; flex-wrap: wrap; column-gap: 0.6rem; align-items: baseline; }
 .links a.link { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 .links a.link:hover { text-decoration-color: var(--accent); }
+.link-name { display: inline-flex; align-items: baseline; gap: 0.4rem; min-width: 0; }
+.link-name .t-type { color: var(--muted); }
+.link-name .t-type .ico { vertical-align: -2px; }
+.links .to-ticket a.link { color: var(--muted); }
 .links .desc { flex-basis: 100%; color: var(--muted); }
 
 .asked { display: grid; gap: 1.1rem; padding-top: 1.25rem; border-top: 1px solid color-mix(in srgb, var(--edge) 60%, transparent); max-width: var(--measure); }
@@ -537,7 +534,7 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
 .free { margin-top: 0.3rem; }
 
 /* On a phone one view at a time, the whole of it, under a row of the three names. The control to the newest turn
-   moves into the bar, and what the agent does now over the tasks and the timeline, by log.js, which knows this width too. */
+   moves into the bar, and what the agent does now over the tasks and the links, by log.js, which knows this width too. */
 .views { display: none; }
 @media (max-width: 44rem) {
   :root { --pad: 1.1rem; --views: 2.75rem; }
@@ -547,7 +544,7 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
   .views [aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--strong); font-weight: 600; }
   .views b { color: var(--accent); font-weight: 500; }
   main.panes, main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr); }
-  body:not([data-view="turns"]) .left, body[data-view="turns"] .side, body[data-view="tasks"] .column, body[data-view="timeline"] .tasks { display: none; }
+  body:not([data-view="turns"]) .left, body[data-view="turns"] .side, body[data-view="tasks"] .column, body[data-view="links"] .tasks { display: none; }
   .side { border-left: 0; }
   .side .tasks { flex: 1; max-height: none; border-bottom: 0; }
   .column-head, .t-head .fold, .pn b { display: none; }
@@ -587,7 +584,11 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
   .t-row .t-acts { grid-column: 2; grid-row: 2; margin-left: -0.35rem; }
   .t-row .t-pick { grid-column: 3; grid-row: 2; }
   .side > .now { flex: none; padding: 0.7rem 1rem 0; }
-  .side > .now > span { border-left: 0; padding-bottom: 0.7rem; }
+  .side > .now > span { padding-bottom: 0.7rem; }
+  .column li { min-height: 2.6rem; padding: 0; align-items: center; font-size: 0.95rem; }
+  .column .t-type { align-self: center; }
+  .more-links > .fold-head { min-height: 2.6rem; }
+  .column .turn-ref { padding: 0.7rem 0.3rem; }
 }
 @media (max-width: 50rem) {
   :root { --rail: 5rem; }
