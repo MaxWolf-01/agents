@@ -1,0 +1,21 @@
+question = "Does max find his answer among a design question's options more often once a critic has named what to take out of them and what is missing?"
+on = "question"
+outcome = "none-taken"
+starts = 2026-12-30 # the critic takes options out since, and a question marks a pick
+ends = 2027-01-24
+rule = """
+At least 8 points lower with a critic: it reads every design question.
+No drop: it goes.
+In between: another month, then the same reading, and max decides if it is still in between."""
+salt = "" # its coin was tossed before a trial's name was part of it
+
+[default]
+name = "without"
+
+[options.with]
+value = true
+share = 0.5
+
+[now] # December, before the trial
+a_month = 259
+share = 0.32

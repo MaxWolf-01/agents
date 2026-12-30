@@ -283,7 +283,7 @@ def test_a_job_list_that_fails_again_for_the_same_reason_is_asked_again_at_its_n
         raise ChildProcessError("job: broken")
 
     lists, w.hub.sources.listed_jobs = w.hub.sources.listed_jobs, refuses
-    w.job("late-build", ONE, tty=False, command="make late")
+    w.job("late-build", ONE, waits=False, command="make late")
     settled(w)
     w.clock.tick(RETRY_FIRST)
     settled(w)

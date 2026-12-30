@@ -4,8 +4,7 @@ options to take out of it, a better pick than the marked one, and the answers mi
 It sees the question, what it rests on, the text of its artefacts and what the user said in the session, and nothing
 else of it. What it names goes into the notes under HEADING (`section`), where the session weighs it before the record
 is written: a critic that sees a question alone may be wrong on a fact, so it takes no option out unseen.
-Whether a question gets a critic is a trial (model-runs/trial.py) whose coin its session and tag fix (`tossed`), so that
-the answers to questions that had one can be held against the answers to those that had none (critic_report.py).
+Whether a question gets a critic is the trial `critic` (model-runs/trial.py), whose coin its session and tag fix (`tossed`).
 """
 
 import re
@@ -27,7 +26,6 @@ ARTEFACT_CHARS = 20_000  # of one artefact
 SAID_CHARS = 40_000  # of the user's messages, the newest
 MESSAGE_CHARS = 8_000  # of one of them, from its start, so that a pasted log leaves room for the others
 
-TRIAL, WITH, WITHOUT = "critic", "with", "without"
 KINDS = ("design", "permission", "fact")  # of a question, which RULES.md tells apart
 HEADING = "## What a critic would change"
 DROP = re.compile(r"drop \(([a-z])\)")
@@ -61,14 +59,9 @@ class Weighed:
     account: str  # what the session took, what it dropped and why; empty until it has said
 
 
-def tossed(session: str, tag: str) -> bool:
-    """Whether the coin gives this question a critic."""
-    return trial.heads(f"{session} {tag}")
-
-
-def on(read: bool) -> dict:
-    """What the log's line on a question the coin decided says of its side."""
-    return trial.on(TRIAL, WITH if read else WITHOUT)
+def tossed(session: str, tag: str, where: Path) -> trial.Toss:
+    """Whether the question, asked of the work at `where`, gets a critic."""
+    return trial.toss("critic", f"{session} {tag}", False, where)
 
 
 def read(question: str, artefacts: dict[str, Path], messages: list[str]) -> list[str]:

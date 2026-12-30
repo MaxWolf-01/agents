@@ -20,6 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 import cold_read
+from trial import Trial
 from cold_read import Args, Unread, main
 from cold_stamp import marked, read_as
 
@@ -274,9 +275,10 @@ def test_a_long_text_is_read_in_whole_lines_and_says_how_many_are_left(tmp_path:
     ("Panel.tsx", "COLD-READER-SOURCE.md", "## The strike test", ["unclear", "mark", "control", "strike", "too much", "place", "missing"]),
 ])
 def test_a_text_gets_the_reader_of_its_kind_and_is_on_no_side_of_the_trial(
-    name: str, told: str, test: str, kinds: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
+    name: str, told: str, test: str, kinds: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, coin: Callable[[bool], None],
 ) -> None:
     """In a directory whose pages are on the trial."""
+    coin(True)
     file = tmp_path / "agent" / "show" / "banks" / name
     file.parent.mkdir(parents=True)
     file.write_text("Two banks\n")
@@ -298,11 +300,9 @@ def test_a_text_gets_the_reader_of_its_kind_and_is_on_no_side_of_the_trial(
 
 
 @pytest.fixture
-def coin(monkeypatch: pytest.MonkeyPatch) -> dict[str, bool]:
-    """How the coin falls for each thing it is tossed on."""
-    falls: dict[str, bool] = {}
-    monkeypatch.setattr(cold_read.trial, "heads", falls.__getitem__)
-    return falls
+def coin(tries: Callable[..., Trial]) -> Callable[[bool], None]:
+    """Has the trial `page-reader` run, which gives nearly every page the ten questions, or nearly none."""
+    return lambda ten: tries("page-reader", default={"name": "strike-test"}, options={"ten-questions": {"share": 0.999999 if ten else 0.000001}}) and None
 
 
 BOTH = {"kind": "strike", "stop": False, "entry": 1, "why": "The rows show it.", "instead": "Banks"}
@@ -315,10 +315,10 @@ BOTH = {"kind": "strike", "stop": False, "entry": 1, "why": "The rows show it.",
     ("docs", None, None, "COLD-READER-TEN-QUESTIONS.md", "findings", answer(), []),
 ], ids=["tails", "heads", "a page nothing records the fate of"])
 def test_the_coin_decides_which_reader_a_page_gets_and_the_run_log_names_it(
-    where: str, heads: bool | None, side: str | None, told: str, form: str, answers: dict, findings: list[dict], tmp_path: Path, coin: dict[str, bool],
+    where: str, heads: bool | None, side: str | None, told: str, form: str, answers: dict, findings: list[dict], tmp_path: Path, coin: Callable[[bool], None],
 ) -> None:
     ran = {}
-    coin["page-reader agent/show/banks/index.html"] = heads
+    coin(bool(heads))
 
     def model(command: list[str], **how) -> SimpleNamespace:
         ran.update(command=command, **how)
@@ -334,25 +334,31 @@ def test_the_coin_decides_which_reader_a_page_gets_and_the_run_log_names_it(
     assert given.get("--tried") == (side and f"page-reader={side}")
 
 
-def test_a_page_keeps_its_side_in_every_worktree_and_pages_fall_half_and_half(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def side(checkout: str, name: str) -> str:
-        return cold_read.side_of(str(tmp_path / checkout / "agent" / "show" / name / "index.html"))
+def test_a_page_keeps_its_side_in_every_worktree_and_after_the_trial_gets_the_strike_test(
+    tmp_path: Path, tries: Callable[..., Trial], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def reads(checkout: Path | str) -> list[str]:
+        return [cold_read.tossed_for(str(Path(checkout) / "agent" / "show" / f"page-{n}" / "index.html")).value for n in range(40)]
 
-    sides = [side("lamp", f"page-{n}") for n in range(400)]
-    assert sides == [side("lamp-warm-preset", f"page-{n}") for n in range(400)]
+    assert set(reads(tmp_path / "lamp")) == {"strike-test"}
+    tries("page-reader", default={"name": "strike-test"}, options={"ten-questions": {"share": 0.5}})
+    sides = reads(tmp_path / "lamp")
+    assert sides == reads(tmp_path / "lamp-warm-preset")
+    first = [hashlib.sha256(f"page-reader agent/show/page-{n}/index.html".encode()).digest()[0] % 2 == 0 for n in range(40)]
+    assert [side == "ten-questions" for side in sides] == first, "where the trial's first coin put them"
     monkeypatch.chdir(tmp_path)
-    assert [cold_read.side_of(f"agent/show/page-{n}/index.html") for n in range(400)] == sides, "as a path from where it is run"
-    assert 160 < sides.count("strike-test") < 240 and set(sides) == {"strike-test", "ten-questions"}
-    assert cold_read.side_of("http://127.0.0.1:5199/agent/show/x/index.html") == ""
+    assert reads("") == sides, "as a path from where it is run"
+    app = cold_read.tossed_for("http://127.0.0.1:5199/agent/show/x/index.html")
+    assert (app.value, app.tried) == ("ten-questions", {})
 
 
-def test_the_maker_is_told_nothing_of_the_side(tmp_path: Path, coin: dict[str, bool], capsys: pytest.CaptureFixture) -> None:
+def test_the_maker_is_told_nothing_of_the_side(tmp_path: Path, coin: Callable[[bool], None], capsys: pytest.CaptureFixture) -> None:
     """The same finding on the same page from either reader leaves the same lines, the same mark and the same exit."""
     page = tmp_path / "agent" / "show" / "banks" / "index.html"
     page.parent.mkdir(parents=True)
     said = []
     for heads, answers in ((False, {"entries": [judged(1, "strike"), judged(9, "strike")]}), (True, answer(found(1, "strike", 2, "text 'Two banks'", "The rows show it.")))):
-        coin["page-reader agent/show/banks/index.html"] = heads
+        coin(heads)
         page.write_text(PAGE)
         read = partial(cold_read.reader, page=str(page), run=lambda command, answers=answers, **how: SimpleNamespace(
             stdout=json.dumps({"structured_output": answers}), stderr="", returncode=0))

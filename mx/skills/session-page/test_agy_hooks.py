@@ -197,7 +197,7 @@ def test_a_design_question_gets_the_critics_round_before_its_record(agy: Agy, mo
     agy.prompted("load the second bank")
     agy.write(notes, NOTES)
     sites: list[str] = []
-    monkeypatch.setattr(critic, "tossed", lambda session, tag: True)
+    monkeypatch.setattr(critic, "tossed", lambda session, tag, where: critic.trial.Toss(True, {"critic": "with"}))
     monkeypatch.setattr(model_call, "answer", lambda system, prompt, *, site, **call: sites.append(site) or (
         "- Merge the banks." if site == "critic" else RECORD.partition("---\n\n")[2]))
     monkeypatch.setattr(sys, "argv", ["session-page", "narrate"])

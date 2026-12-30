@@ -6,9 +6,10 @@ from itertools import chain
 from pathlib import Path
 
 from base_harness import claimed, holding
-from transcripts import from_the_end, loaded, parsed
+from transcripts import from_the_end, lines_between, loaded, parsed
 
-ADAPTER_DEFINES = ("owns_line", "entries", "usage", "transcript_of", "homes")
+ADAPTER_DEFINES = ("owns_line", "entries", "usage", "transcript_of", "homes", "LINE_BY_LINE")
+# LINE_BY_LINE says whether each line gives its entries alone, so that a transcript that grew can be read on from where it ended.
 
 
 def read_transcript(transcript: Path) -> list[dict]:
@@ -24,6 +25,22 @@ def entries_from_the_start(transcript: Path) -> Iterator[dict]:
         lines = loaded(text)
         first = next(lines, {})
         yield from claimed("transcript", lambda adapter: adapter.owns_line(first)).entries(chain([first], lines), transcript)
+
+
+def reads_on(transcript: Path) -> bool:
+    """Whether `entries_between` may start past the transcript's start."""
+    return adapter_of_transcript(transcript).LINE_BY_LINE
+
+
+def entries_between(transcript: Path, start: int, end: int) -> Iterable[dict]:
+    """The entries of the lines from one byte of the transcript to another, each the start of a line."""
+    return adapter_of_transcript(transcript).entries(loaded(lines_between(transcript, start, end)), transcript)
+
+
+def adapter_of_transcript(transcript: Path) -> object:
+    with transcript.open(errors="replace") as text:
+        first = next(loaded(text), {})
+    return claimed("transcript", lambda adapter: adapter.owns_line(first))
 
 
 def context_tokens(transcript: Path) -> int | None:

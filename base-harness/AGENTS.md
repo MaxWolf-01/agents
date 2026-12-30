@@ -5,7 +5,7 @@ Hi, I'm max, aka the user.
 
 - Don't ask me to do things that you could do yourself.
     - Where a step needs me, I do just that (e.g. touch the yubikey, add a secret to our sops, ...) and you drive the rest (`job run --tty`, `/mx:walkthrough`).
-    - Call `notify` (`notify --help`) iff something is blocked on me and needs me soon, never for news; a `job run --tty` notifies by itself.
+    - Call `notify` (`notify --help`) iff something is blocked on me and needs me soon, never for news; a `job` whose command asks for me notifies by itself.
 
 - Explain your decisions clearly. I'm learning. Don't assume I know better. Assume you need to teach me (and make me actually learn and understand fundamental concepts, even when I delegate). 
 - I don't read any messages you send mid-turn -- I only read the session page (which your turn's last message is part of).
