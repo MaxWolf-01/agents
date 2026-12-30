@@ -384,7 +384,16 @@ _Avoid_: prompting score, prompting tip
 
 **Replay**:
 Messages of the user's put to a model again, as typed and worded another way, to see whether the first reply changes.
-_Avoid_: simulation, A/B test (a coin on live work)
+_Avoid_: simulation, trial (a coin on live work)
+
+**Trial**:
+A change to the workflow tried on the user's own work: a coin puts each question, page or build on the default or on an option, and what became of them is compared.
+_Avoid_: A/B test, experiment
+_In code_: `mx/trials/`, `trial.py`
+
+**Trial side**:
+What a trial gives a thing: its default or one of its options.
+_Avoid_: arm, variant, bucket, group
 
 **Living report**:
 A retro's one report for its tracker, which each run rewrites whole from the last few, so the newest holds what the earlier runs found.

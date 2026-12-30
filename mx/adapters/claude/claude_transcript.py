@@ -16,6 +16,9 @@ PEER = re.compile(r"<cross-session-message\b([^>]*)>\n?(.*?)(?:\n?</cross-sessio
 FROM_NAME = re.compile(r'\bfrom-name="([^"]+)"')
 
 
+LINE_BY_LINE = True
+
+
 def entries(lines: Iterable[dict], transcript: Path) -> Iterator[dict]:
     return (line | keys if (keys := added(line)) else line for line in lines)
 
@@ -29,6 +32,8 @@ def added(line: dict) -> dict:
         keys["peers"] = [{"name": m[1] if (m := FROM_NAME.search(own)) else "", "text": text, "session": True, "failed": False} for own, text in PEER.findall(prompt)]
     if isinstance(decision, dict) and decision.get("decision") == "accept" and decision.get("reasonType") == "classifier":
         keys["classifier_allowed"] = True
+    if line.get("customTitle") or line.get("aiTitle"):
+        keys["titled"] = True
     return keys
 
 

@@ -15,6 +15,7 @@ Whatever the model wrote, a record parses, passes the checks a record gets as it
 
 import os
 import re
+import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
@@ -22,10 +23,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-import critic
-import model_call
-import session_log
-from session_page import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "adapters"))
+
+import critic  # noqa: E402
+import model_call  # noqa: E402
+import session_log  # noqa: E402
+from installed import mx_at  # noqa: E402
+from session_page import (  # noqa: E402
     BLIND, FRONTMATTER, NOTES, STAMP, TICKET, Chat, Link, Question, RecordError, Session, ToDo, Turn, check_linked, check_links,
     check_ticket_questions, check_written, file_part, held_in_tickets, in_order, local_file, numbered, read_frontmatter, read_session,
     read_transcript, said, sent, settle, settled_in, tracker, turn_of, turn_starts, write_whole,
@@ -143,8 +147,10 @@ def beside_critics(session: Session, notes: Path, prompt: str, asked_before: boo
             return "criticised before"
         if asked_before:
             return "added after the round"
-        return "" if critic.tossed(session.id, line[-1]) else "coin"
+        tosses[tag] = critic.tossed(session.id, line[-1], session.root)
+        return "" if tosses[tag].value else "coin" if tosses[tag].tried else "no trial"
 
+    tosses: dict[str, critic.trial.Toss] = {}
     cards = {tag: card for tag, card in cards_of(notes.read_text()).items() if tag.startswith("Q") and tag not in past}
     why = {tag: kept_from(tag, card) for tag, card in cards.items()}
     found: dict[str, critic.Found] = {}
@@ -160,7 +166,7 @@ def beside_critics(session: Session, notes: Path, prompt: str, asked_before: boo
                 entry = {"critic": "ran", "said": found[tag].answers}
             except model_call.FAILED as e:
                 entry = {"critic": "failed", "why": str(e)}
-        side = critic.on(tag in calls) if why[tag] in ("", "coin") else {}
+        side = {"tried": tosses[tag].tried, "mx": mx_at()} if tag in tosses and tosses[tag].tried else {}
         session_log.log(session.id, **entry, **side, question=tag, notes=str(notes), asked=card.text)
     if narrating:
         try:
