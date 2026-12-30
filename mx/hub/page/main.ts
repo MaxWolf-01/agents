@@ -1831,7 +1831,7 @@ function advance(i, root) {
   focusList(root);
 }
 const sendOn = async (i, words, root) => { if (await sendTo(i, words)) { fieldOf(i).said.hidden = true; advance(i, root); } };
-const QUEUE_ACTS: Record<Exclude<NameOf<Queue.QueueDo>, "close" | "project" | "view" | "back" | "rank">, (i: any, what?: any, root?: any) => unknown> = {
+const QUEUE_ACTS: Record<Exclude<NameOf<Queue.QueueDo>, "close" | "project" | "view" | "back" | "rank" | "unfold">, (i: any, what?: any, root?: any) => unknown> = {
   hand: (i, _, root) => { Q.sel = i.id; drawQueue(true); focusList(root); },
   option: (i, { letter }) => draft(i, `${Queue.answerOf(i, letter)} `),
   field: (i) => fieldOf(i).field.focus(),
