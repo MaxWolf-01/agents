@@ -4440,7 +4440,7 @@ def test_a_spawn_without_a_host_is_placed_and_prints_the_readings_it_chose_from(
     assert spawned.returncode == 0, spawned.stderr
     assert f"placing warm-preset on {HERE}" in spawned.stderr
     assert "placing from these readings:\n  agent@far  0 of 8 slots held" in spawned.stderr
-    assert placer_calls(toy) == ["place personal"]
+    assert placer_calls(toy) == ["place personal --harness claude"]
     waited(toy)
     assert run(toy, "ctl", "probe").stdout.startswith(f"{HERE}  dispatch-lamp-warm-preset exited")
 
@@ -4540,7 +4540,7 @@ def test_a_placed_spawn_waits_while_no_machine_can_take_it(toy: Path, staged: Pa
         clock.advance(dispatch_steps.SLOT_WAIT)
         assert spawning.wait(timeout=120) == 0, err.read_text()
         assert f"placing warm-preset on {HERE}" in err.read_text()
-        assert set(placer_calls(toy)) == {"place personal"} and len(placer_calls(toy)) >= 3
+        assert set(placer_calls(toy)) == {"place personal --harness claude"} and len(placer_calls(toy)) >= 3
         waited(toy)
     finally:
         stopped(spawning)

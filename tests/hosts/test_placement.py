@@ -30,10 +30,10 @@ def entry(**said) -> dict:
 
 
 def r(target: str, *, account="personal", isolated=True, state="up", held=0, slots=6, offers=("x86_64",),
-      free=8388608, most=10485760, pressure=1.0, withholds=(), placement=None, slow_line=None, room=None, runs=()):
+      free=8388608, most=10485760, pressure=1.0, withholds=(), placement=None, slow_line=None, room=None, runs=(), harnesses=None):
     slow = hosts.SlowLine(*slow_line) if isinstance(slow_line, tuple) else slow_line
     return Reading(target, target.split("@")[1], account, isolated, state, held, slots, list(offers), free, most,
-                   pressure, list(withholds), placement, slow, list(runs), room)
+                   pressure, list(withholds), placement, slow, list(runs), room, harnesses or {})
 
 
 def keeps(*, worker=None, now=(), next=(), **said) -> dict:
@@ -132,7 +132,7 @@ def test_json_names_each_field_of_a_reading() -> None:
     assert json.dumps(hosts.row(reading, "A box."), separators=(",", ":")) == (
         '{"target":"agent@box","host":"box","account":"personal","isolated":true,"state":"up","slots_held":1,"slots":6,'
         '"offers":["gpu","x86_64"],"free_kb":9000000,"most_kb":16000000,"cpu_pressure":2.5,"withholds":["docker"],"placement":"last",'
-        '"slow_line":{"cap_kbit":720,"line_kbit":800},"runs":[],"room":null,"description":"A box."}')
+        '"slow_line":{"cap_kbit":720,"line_kbit":800},"runs":[],"room":null,"harnesses":{},"description":"A box."}')
 
 
 # --- placing a spawn
@@ -273,6 +273,43 @@ def test_with_no_machines_list_the_list_is_this_machine_unless_one_was_named(
     with pytest.raises(SystemExit):
         hosts.worker_entries()
     assert f"no machines list at {tmp_path / 'machines.json'}" in capsys.readouterr().err
+
+
+SIGNED_OUT = "agy is not signed in"
+
+
+def test_a_spawn_goes_only_where_its_base_harness_can_run_and_waits_for_one_nobody_can_ask() -> None:
+    cannot, can = r("agent@xmg19", harnesses={"agy": SIGNED_OUT, "claude": None}), r("agent@pc", pressure=9, harnesses={"agy": None, "claude": None})
+    assert hosts.place([cannot, can], "personal", (), "agy") == ([("agent@pc", True)], 0)
+    assert [target for target, _ in hosts.place([cannot, can], "personal", (), "claude")[0]] == ["agent@xmg19", "agent@pc"]
+    assert [hosts.place([cannot, r("agent@pc", state=state)], "personal", (), "agy") for state in ("unreachable", "locked")] == [([], WAITS)] * 2
+    slow = r("agent@pc", harnesses={"agy": hosts.UNSAID})
+    assert hosts.place([cannot, slow], "personal", (), "agy") == ([], WAITS), "a slow answer is no refusal"
+    assert hosts.place([cannot], "personal", (), "agy") == ([], NEVER) == hosts.place([can], "personal", (), "pi")
+
+
+def test_what_each_base_harness_lacks_there_is_read_of_a_host_that_is_up() -> None:
+    lines = ("arch=x86_64", f"harness=agy|{SIGNED_OUT}", "harness=claude|")
+    assert hosts.reading(entry(), answer(*lines)).harnesses == {"agy": SIGNED_OUT, "claude": None}
+    assert hosts.reading(entry(), answer("locked=1", *lines)).harnesses == {}
+
+
+def test_place_refuses_an_account_no_entry_names_and_says_what_no_host_can_run(tmp_path, monkeypatch: pytest.MonkeyPatch, in_process) -> None:
+    listed = [{"name": "pc", "workers": [{"user": "agent", "account": "personal"}, {"user": "hl", "account": "helferline"}]},
+              {"name": "desk", "workers": [{"user": "max", "account": None}]}]
+    (tmp_path / "machines.json").write_text(json.dumps(listed))
+    monkeypatch.setattr(hosts, "MACHINES", tmp_path / "machines.json")
+    monkeypatch.setattr(hosts, "here", lambda: "max@desk")
+    monkeypatch.setattr(hosts, "probe", lambda *_: pytest.fail("asked a machine"))
+    refused = in_process(hosts.main, "place", "work")
+    assert (refused.returncode, refused.stdout, refused.stderr) == (1, "", "hosts: no machine runs workers on account work (have: helferline personal)\n")
+    monkeypatch.setattr(hosts, "probe", lambda *_: answer("held=0", "slots=6", f"harness=agy|{SIGNED_OUT}"))
+    nowhere = in_process(hosts.main, "place", "personal", "--harness", "agy")
+    assert f"0 of 6 slots held on pc   cpu -% waiting   - free for workers   offers -   no worker on agy: {SIGNED_OUT}\n" in nowhere.stderr
+    assert nowhere.returncode == 1 and nowhere.stderr.endswith(
+        f"no host on account personal can run a worker on agy: agent@pc: {SIGNED_OUT}; max@desk: {SIGNED_OUT}\n")
+    (tmp_path / "machines.json").write_text(json.dumps(listed[1:]))
+    assert "no machine runs workers on account" not in in_process(hosts.main, "place", "work").stderr, "a list that names no account has none to hold a spawn to"
 
 
 def test_each_host_comes_with_whether_it_is_isolated_and_one_whose_entry_does_not_say_is_not() -> None:

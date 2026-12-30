@@ -503,15 +503,15 @@ def test_a_ticket_naming_a_repo_the_list_lacks_starts_no_worker() -> None:
 
 def test_a_placed_spawn_takes_its_account_from_the_flag_else_the_environment() -> None:
     world = spawning()
-    world.answers["hosts place"] = f"{FAR}\tisolated\n"
+    world.answers |= {"hosts place": f"{FAR}\tisolated\n", "runs-on gemini-4-neon": "agy\n"}
     asked = []
     for env, flags in (({}, []), ({"DISPATCH_ACCOUNT": "work"}, []), ({"DISPATCH_ACCOUNT": "work"}, ["--account", "other", "--needs", "gpu", "--needs", "display"])):
         world.env = env
         world.recorded()
-        assert world.play("ctl", *flags, "spawn", SLUG, "opus") == 0
+        assert world.play("ctl", *flags, "spawn", SLUG, "gemini-4-neon") == 0
         assert world.said == [f"placing {SLUG} on {FAR}"] and world.runs == [("main", SLUG, FAR)]
         asked += [line for line in world.ran if line.startswith("hosts place")]
-    assert asked == ["hosts place personal", "hosts place work", "hosts place other --needs gpu --needs display"]
+    assert asked == ["hosts place personal --harness agy", "hosts place work --harness agy", "hosts place other --needs gpu --needs display --harness agy"]
 
 
 @pytest.mark.parametrize("code, says", [
@@ -560,12 +560,12 @@ def test_a_spawn_on_the_machine_it_named_waits_there_and_keeps_its_record() -> N
 def test_a_spawn_without_a_host_is_handed_to_the_queue_with_what_starts_it_later() -> None:
     world = spawning(env={"PATH": "/bin", "DISPATCH_EFFORT": "low", "SECRET": "x"}, session="s1", runner="/w/runner")
     world.files[Path("/w/runner")] = ""
-    world.answers["^queue add"] = 0
-    assert world.play("ctl", "--account", "work", "--needs", "gpu", "--setup-cmd", "make it", "spawn", SLUG, "opus", "--kind", "make") == 0
+    world.answers |= {"^queue add": 0, "runs-on gemini-4-neon": "agy\n"}
+    assert world.play("ctl", "--account", "work", "--needs", "gpu", "--setup-cmd", "make it", "spawn", SLUG, "gemini-4-neon", "--kind", "make") == 0
     assert world.given[-1].command == (
-        "queue", "add", f"dispatch-lamp-{SLUG}", "--account", "work", "--needs", "gpu", "--",
+        "queue", "add", f"dispatch-lamp-{SLUG}", "--account", "work", "--needs", "gpu", "--harness", "agy", "--",
         "env", "PATH=/bin", "DISPATCH_EFFORT=low", "DISPATCH_RUNNER=/w/runner", "DISPATCH_SESSION=s1", "DISPATCH_QUEUED=main",
-        "/mx/skills/dispatch/dispatch.py", "ctl", "--host", "{}", "--setup-cmd", "make it", "spawn", SLUG, "opus", "--kind", "make")
+        "/mx/skills/dispatch/dispatch.py", "ctl", "--host", "{}", "--setup-cmd", "make it", "spawn", SLUG, "gemini-4-neon", "--kind", "make")
     assert (started(world), world.runs, world.waits) == ([], [], [])
 
 
@@ -573,6 +573,15 @@ def test_a_spawn_the_queue_does_not_take_starts_nothing_and_says_so() -> None:
     world = spawning()
     world.answers["^queue add"] = 1
     assert (world.play("ctl", "--needs", "gpu", "spawn", SLUG, "opus"), world.said, started(world)) == (1, [f"`queue add` failed, so {SLUG} is not started"], [])
+
+
+def test_a_spawn_in_a_permission_mode_its_base_harness_has_no_worker_in_is_refused_before_the_queue() -> None:
+    world = spawning(env={"DISPATCH_PERMISSION_MODE": "auto"})
+    world.answers |= {"^queue add": 0, "harness_takes_mode": Done(1, "it runs with its permissions skipped\n")}
+    assert (world.play("ctl", "spawn", SLUG, "gemini-4-neon"), world.said) == (1, [f"dispatch-lamp-{SLUG} cannot run on gemini-4-neon here: it runs with its permissions skipped"])
+    assert not [line for line in world.ran if line.startswith("queue")]
+    world.answers["harness_takes_mode"] = 0
+    assert world.play("ctl", "spawn", SLUG, "opus") == 0
 
 
 def test_a_spawn_with_no_message_stays_out_of_the_queue() -> None:
