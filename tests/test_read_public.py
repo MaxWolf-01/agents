@@ -44,7 +44,7 @@ def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
             raise said
         return said if isinstance(said, bytes) else (said if isinstance(said, str) else json.dumps(said)).encode()
 
-    def ask(system: str, text: str) -> str:
+    def ask(system: str, text: str, kind: str) -> str:
         desk.asked.append(text), desk.systems.append(system)
         said = next(desk.answers, "It adds nothing.")
         if isinstance(said, Exception):
@@ -255,16 +255,16 @@ def test_a_link_as_feeds_write_them_is_fetched(monkeypatch: pytest.MonkeyPatch) 
 def test_the_model_gets_the_text_and_no_tool_and_a_run_that_failed_gives_no_answer(monkeypatch: pytest.MonkeyPatch, code, said, web, why) -> None:
     def run(command, input, **_):
         assert input == "the text" and {"--bare", "gemini-4-neon"} <= set(command)
-        assert command[command.index("--system-prompt") + 1] == "the prompt"
+        assert command[command.index("--system-prompt") + 1] == "the prompt" and command[command.index("--kind") + 1] == "check"
         return SimpleNamespace(returncode=code, stdout=said, stderr="")
 
     monkeypatch.setattr(public.subprocess, "run", run)
     monkeypatch.setattr(public, "online", lambda: web)
     if why is None:
-        assert public.ask("the prompt", "the text") == said
+        assert public.ask("the prompt", "the text", "check") == said
     else:
         with pytest.raises(why):
-            public.ask("the prompt", "the text")
+            public.ask("the prompt", "the text", "check")
 
 
 @pytest.mark.full_path

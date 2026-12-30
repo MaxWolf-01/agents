@@ -233,8 +233,8 @@ def online() -> bool:
     return True
 
 
-def ask(system: str, text: str) -> str:
-    run = subprocess.run([MODEL_RUNS, "run", "--site", "drain", "--model", MODEL, "--effort", EFFORT, "--timeout", str(RUN_WITHIN),
+def ask(system: str, text: str, kind: str) -> str:
+    run = subprocess.run([MODEL_RUNS, "run", "--site", "drain", "--kind", kind, "--because", "first", "--model", MODEL, "--effort", EFFORT, "--timeout", str(RUN_WITHIN),
                           "--bare", "--system-prompt", system], input=text, capture_output=True, text=True)
     if run.returncode or not run.stdout.strip():
         raise (Failed if online() else Offline)(run.stderr.strip()[-1500:] or f"the model run exited {run.returncode} and said nothing")
@@ -286,8 +286,8 @@ Under the last heading, "Refuted", give each finding that fell one line with the
 
 def review(item: Item, text: str) -> str:
     file = f"The file {item.id.replace(':', ', ', 1)}:\n\n{text}"
-    found = ask(FIND, file)
-    return ask(HOLD, f"{file}\n\n---\n\nThe reviewer's findings:\n\n{found}") if "No defects found" not in found[:200] else found
+    found = ask(FIND, file, "check")
+    return ask(HOLD, f"{file}\n\n---\n\nThe reviewer's findings:\n\n{found}", "check") if "No defects found" not in found[:200] else found
 
 
 # --- posts and papers
@@ -373,7 +373,7 @@ The text is a paper with its pages marked: put the page after each claim, and un
 
 
 def claims(more: str = "") -> Callable[[Item, str], str]:
-    return lambda item, text: marked(ask(CLAIMS + more, f"{item.title}\n{item.url}\n\n{text}"), text)
+    return lambda item, text: marked(ask(CLAIMS + more, f"{item.title}\n{item.url}\n\n{text}", "understand"), text)
 
 
 def marked(said: str, text: str) -> str:
