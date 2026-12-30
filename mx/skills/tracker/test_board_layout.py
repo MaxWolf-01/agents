@@ -426,6 +426,38 @@ def test_the_preview_opens_the_graph_at_full_size_over_the_board_and_in_a_window
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+def test_o_opens_one_more_level_of_the_row_in_hand_or_of_the_whole_board_and_shift_o_closes_one(transcribed: Demo, tmp_path: Path) -> None:
+    out = tmp_path / "board.html"
+    render(transcribed.root, transcribed.repo, out)
+    done = browsing.run([HERE / "board_probe_keys.py", out, OPENED, KIN, "saved-views"])
+    assert done.returncode == 0, f"probe: {done.stderr.strip()[-3000:]}"
+    seen = json.loads(done.stdout)
+    assert seen["errors"] == []
+
+    # the group, the row, its comments: one level a press, and nothing past either end
+    shut, group, row, comments = [False, False, False], [True, False, False], [True, True, False], [True, True, True]
+    assert seen["row"] == [row, comments, row, group, shut, shut, group, row]
+    # the group, the parent ticket's row, the row; it has no comments
+    assert seen["kin"] == [[True] * n + [False] * (3 - n) + [None] for n in (3, 2, 1, 0, 0, 1, 2, 3)]
+    assert [seen["row in hand"], seen["kin in hand"]] == [OPENED, KIN], "a row closed away with its group is no longer in hand"
+
+    groups, rows, commented = zip(*seen["whole"], strict=True)
+    every = [counted[0][1] for counted in (groups, rows, commented)]
+    assert [n for n, _ in groups] == [every[0] - 2, *[every[0]] * 5, 0, 0], "the done group and the commits start folded"
+    # after the third press the rows folded under a parent ticket's are open too, beside the comments
+    top = rows[2][0]
+    assert 0 < top < every[1]
+    assert [n for n, _ in rows] == [0, 0, top, every[1], top, 0, 0, 0]
+    assert [n for n, _ in commented] == [0, 0, 0, every[2], 0, 0, 0, 0]
+    assert seen["hidden"] == 0, "a row of a hidden tree opened"
+
+    assert seen["let go"] == [None, [True, True, True, None]], "Escape lets go of the row and leaves it open"
+    assert [seen["typed"], seen["cleared"]] == ["oO", ""]
+    assert "open one more level of detail" in seen["card"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
 def test_an_engine_changed_from_its_pin_is_refused_and_the_board_says_the_engine_did_not_load(transcribed: Demo, tmp_path: Path) -> None:
     """The ticket's acceptance criterion: a file whose bytes differ from its pinned hash is refused,
     the graph does not draw, the board says so the way it says the engine did not load, and the rest

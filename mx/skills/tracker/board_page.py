@@ -382,7 +382,7 @@ def column_tokens(selector: str, widths: dict[str, int]) -> str:
 # head with the tree/whole-tracker switch and whatever that view adds, over one box holding
 # either a note or the drawing. Two views of one thing, so one markup and one script for both.
 GRAPH_VIEW = Template(
-    '<div class="gfhead"><span class="label">dependencies</span><span class="gname"></span>'
+    '<div class="gfhead" data-keys="below"><span class="label">dependencies</span><span class="gname"></span>'
     '<span class="seg"><button class="btn" data-gmode="tree" title="${tree_says}">tree</button>'
     '<button class="btn" data-gmode="all" title="${all_says}">all</button></span>${extra}</div>'
     '<div class="gfbody"><div class="gnote" hidden></div><div class="gsvg"></div></div>'
@@ -501,7 +501,7 @@ ${columns}
   * { box-sizing: border-box; }
   p { margin: 0; }
   .tree, .slug, .asks, .pri, .time, .chip, .rp, .gh, .label, .n, .treechip, .search,
-    .btn, .gname, .log, .footmeta, kbd { font-family: var(--font-mono); }
+    .btn, .gname, .log, .footmeta { font-family: var(--font-mono); }
 
   /* ---- the top bar: the project, the tree pills, the filter, the graph mode, the scheme ---- */
   .top { position: sticky; top: 0; z-index: 10; display: flex; gap: 1rem; align-items: center; min-height: 52px;
@@ -787,14 +787,6 @@ ${columns}
     font: .8rem var(--font-mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     opacity: 0; transition: opacity 200ms; pointer-events: none; }
   #toast.on { opacity: 1; }
-
-  #help { position: fixed; inset: 0; z-index: 100; display: none; align-items: center; justify-content: center;
-    background: color-mix(in srgb, var(--strong) 40%, transparent); }
-  #help.open { display: flex; }
-  #help .card { background: var(--over); border: 1px solid var(--edge); border-radius: var(--radius); padding: 1.2rem 1.5rem; }
-  #help table { border-collapse: collapse; font-size: .9rem; }
-  #help td { padding: .2rem 1rem .2rem 0; }
-  kbd { font-size: .78rem; border: 1px solid var(--edge); border-radius: 4px; padding: 0 .4rem; color: var(--body); }
 """
 
 
@@ -808,14 +800,15 @@ PAGE = Template(r"""<!doctype html>
 """ + STYLE + r"""</style>
 <script>
 """ + SCRIPTS["schemes"].read_text().replace("$", "$$") + r"""</script>
+<script>
+""" + SCRIPTS["keys"].read_text().replace("$", "$$") + r"""</script>
 </head>
 <body data-stamp="${stamp}" data-stamp-src="${stamp_src}">
-<div class="top">
+<div class="top" data-keys="below">
   <span class="name">board <span>${project}</span></span>
   <nav class="treenav" id="treenav">${chips}</nav>
   <input class="search" id="search" type="search" placeholder="filter  /" autocomplete="off">
   <span class="seg" id="modes"><button class="btn" data-gmode="tree" title="the graph of the row's top-level ticket (a)">tree</button><button class="btn" data-gmode="all" title="the whole tracker's graph (a)">all</button></span>
-  <button class="btn" id="helpbtn" title="keys (?)">?</button>
   <button class="btn scheme" id="scheme" title="colour scheme (I); i, day or night">
     <svg class="sun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
     <svg class="moon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
@@ -823,7 +816,7 @@ PAGE = Template(r"""<!doctype html>
 </div>
 <div class="absences">${absences}</div>
 <main>
-<div class="rows" id="rows">
+<div class="rows" id="rows" data-keys="below">
 ${groups}
 <details class="grp" id="grp-log"><summary><h2>recent commits</h2></summary>
   <pre class="log">${log}</pre>
@@ -832,7 +825,7 @@ ${groups}
 </div>
 <aside class="side" id="side">
   <div class="briefing" id="briefing">${briefing}</div>
-  <div class="ghead"><span class="label">dependencies</span><span class="gname" id="gname"></span>
+  <div class="ghead" data-keys="below"><span class="label">dependencies</span><span class="gname" id="gname"></span>
     <button class="btn" id="gopen" title="the graph at full size, over the board (f)">full</button>
     <button class="btn" id="gwinopen" title="the graph at full size, in a window of its own beside the board (w)">window</button>
     <button class="btn" id="sidefold" title="fold the graph (b)">fold</button></div>
@@ -846,25 +839,12 @@ ${groups}
 
 <div id="gfull"><div class="card">${overlay}</div></div>
 
-<div id="help"><div class="card"><table>
-<tr><td><kbd>j</kbd> <kbd>k</kbd></td><td>next / previous row (the graph follows)</td></tr>
-<tr><td><kbd>J</kbd> <kbd>K</kbd></td><td>next / previous group</td></tr>
-<tr><td><kbd>gg</kbd> <kbd>G</kbd></td><td>top / bottom</td></tr>
-<tr><td><kbd>x</kbd> <kbd>o</kbd> <kbd>Enter</kbd></td><td>open / close the row</td></tr>
-<tr><td><kbd>X</kbd> <kbd>O</kbd></td><td>close / open every group</td></tr>
-<tr><td><kbd>z</kbd></td><td>fold / unfold the row's group</td></tr>
-<tr><td><kbd>d</kbd></td><td>open the row's review page</td></tr>
-<tr><td><kbd>y</kbd></td><td>copy the path of the row's file; a click on its number does too</td></tr>
-<tr><td><kbd>a</kbd></td><td>graph: the row's top-level ticket / the whole tracker</td></tr>
-<tr><td><kbd>b</kbd></td><td>fold / unfold the graph</td></tr>
-<tr><td><kbd>f</kbd></td><td>the graph at full size over the board; a click on a node goes to its row</td></tr>
-<tr><td><kbd>w</kbd></td><td>the graph at full size in a window of its own, beside the board</td></tr>
-<tr><td><kbd>i</kbd></td><td>day or night</td></tr>
-<tr><td><kbd>I</kbd></td><td>pick a colour scheme</td></tr>
-<tr><td><kbd>1</kbd>…<kbd>9</kbd> <kbd>0</kbd></td><td>hide / show the nth tree; all on</td></tr>
-<tr><td><kbd>/</kbd></td><td>filter rows; <kbd>Esc</kbd> clears</td></tr>
-<tr><td><kbd>?</kbd></td><td>this help</td></tr>
-</table></div></div>
+<template id="about">
+  <p>Every ticket of the project's tracker, grouped by whose move is next. A row opens to the ticket itself, and the graph beside the rows shows what waits on what in the tree of the row in hand.</p>
+  <details><summary>where it comes from</summary>
+    <p>The tickets are the markdown files under <code>agent/tickets/</code>. The page is drawn from them again whenever one changes, and an open tab follows within seconds, keeping what you had open.</p>
+  </details>
+</template>
 <div id="toast" role="status"></div>
 
 <script>
@@ -967,8 +947,7 @@ ${viewjs}
   const search = document.getElementById("search");
   let mode = saved?.mode ?? "tree";
   let cur = saved?.cur ? document.getElementById(saved.cur) : null;
-  const inField = (e) => e.target.closest("input, textarea, [contenteditable]");
-  const visible = (el) => el.checkVisibility();  // false inside a closed group too, where offsetParent still holds
+    const visible = (el) => el.checkVisibility();  // false inside a closed group too, where offsetParent still holds
   const rows = () => [...rowsEl.querySelectorAll(".ticket")].filter(visible);
   const groups = () => [...rowsEl.querySelectorAll("details.grp")].filter(visible);
 
@@ -1234,63 +1213,50 @@ ${viewjs}
     copy(t?.dataset.path, t?.dataset.path);
   }
 
-  const help = document.getElementById("help");
-  document.getElementById("helpbtn").addEventListener("click", () => help.classList.toggle("open"));
-  help.addEventListener("click", () => help.classList.remove("open"));
-
   addEventListener("schemechange", paintFull);  // the window of its own follows the board's scheme
 
-  // j/k, J/K, G, o/Enter, z, b, / and ? make the move they make in diffview, so one set of
-  // habits drives both.
-  let gPending = false, gTimer = null;
-  document.addEventListener("keydown", (e) => {
-    if (inField(e)) {
-      if (e.key === "Escape") { search.value = ""; applyFilters(); search.blur(); }
-      return;
-    }
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === "g") {
-      if (gPending) { clearTimeout(gTimer); gPending = false; scrollTo(0, 0); setCur(rows()[0]); }
-      else { gPending = true; gTimer = setTimeout(() => gPending = false, 500); }
-      return;
-    }
-    switch (e.key) {
-      case "Escape":
-        help.classList.remove("open");
-        if (full.classList.contains("open")) openFull(false);
-        else if (cur?.open) cur.open = false;
-        else setCur(null);
-        break;
-      case "?": help.classList.toggle("open"); break;
-      case "/": e.preventDefault(); search.focus(); search.select(); break;
-      case "j": e.preventDefault(); moveCur(1); break;
-      case "k": e.preventDefault(); moveCur(-1); break;
-      case "J": jumpGroup(1); break;
-      case "K": jumpGroup(-1); break;
-      case "G": scrollTo(0, document.body.scrollHeight); setCur(rows().at(-1), false); break;
-      case "x": case "o": case "Enter": if (cur) { e.preventDefault(); cur.open = !cur.open; } break;
-      case "X": case "O": {
-        const open = e.key === "O";
-        for (const g of rowsEl.querySelectorAll("details.grp[data-state]")) g.open = open;
-        break;
-      }
-      case "z": { const g = cur?.closest("details.grp") ?? groups()[0]; if (g) g.open = !g.open; break; }
-      case "d": { const href = cur?.querySelector("a.rp")?.href; if (href) window.open(href, "_blank"); break; }
-      case "y": copyPath(cur); break;
-      case "a": setMode(mode === "all" ? "tree" : "all"); break;
-      case "b": side.classList.toggle("folded"); break;
-      case "f": openFull(!full.classList.contains("open")); break;
-      case "w": openWindow(); break;
-      case "i": flipScheme(); break;
-      case "I": document.getElementById("scheme").click(); break;
-      case "0": off.clear(); applyFilters(); break;
-      default:
-        if (/^[1-9]$$/.test(e.key)) {  // the doubled dollar is the page template's escape
-          const chip = document.querySelectorAll(".treechip")[e.key - 1];
-          if (chip) { off.has(chip.dataset.tree) ? off.delete(chip.dataset.tree) : off.add(chip.dataset.tree); applyFilters(); }
-        }
-    }
-  });
+  // ---- the keys ----
+  // What o and O move through: every fold around an element, outermost first, and the element's own (keys.js).
+  function foldsTo(el) {
+    const levels = [];
+    for (let d = el; d; d = d.parentElement.closest("details")) levels.unshift(d);
+    return levels;
+  }
+  const DETAIL = {
+    of: "the group, the row, its comments; all over the board where no row is in hand",
+    group: "open",
+    hand: () => cur && [...foldsTo(cur), cur.querySelector(":scope > .body > details.history")],
+    all: () => [...rowsEl.querySelectorAll("details")].filter((d) => !d.closest(".off, .miss, .empty")).map(foldsTo),
+  };
+
+  const way = (forward, go) => (e) => go(e.key === forward ? 1 : -1);
+  const inRow = (mark) => () => cur?.querySelector(":scope > summary " + mark);
+  const graphAt = (over, beside) => () => document.querySelector(full.classList.contains("open") ? over : beside);
+  // what Escape leaves: the filter being typed, the graph over the board, the row in hand
+  const leaving = () => document.activeElement === search ? [search, () => { search.value = ""; applyFilters(); search.blur(); }]
+    : full.classList.contains("open") ? [document.getElementById("gclose"), () => openFull(false)]
+    : [!!cur, () => setCur(null)];
+  pageKeys([
+    { group: "move", key: ["j", "k"], short: "row", does: "next or previous row; the graph follows", at: true, run: way("j", moveCur) },
+    { group: "move", key: ["J", "K"], short: "group", does: "next or previous group", at: true, run: way("J", jumpGroup) },
+    { group: "move", key: ["g", "G"], short: "top, bottom", does: "to the first or the last row", at: true, run: (e) => {
+      const top = e.key === "g";
+      scrollTo(0, top ? 0 : document.body.scrollHeight);
+      setCur(rows().at(top ? 0 : -1), false);
+    } },
+    { group: "open", key: "d", short: "review page", does: "open the row's review page", at: inRow("a.rp") },
+    { group: "open", key: "y", short: "copy path", does: "copy the path of the row's file", at: inRow(".slug") },
+    { group: "open", key: "Escape", short: "leave", does: "clear the filter, close the graph over the board, or let go of the row", at: () => leaving()[0], run: () => leaving()[1]() },
+    { group: "graph", key: "a", short: "tree, all", does: "the graph of the row's tree, or of the whole tracker", at: graphAt("#gfull .seg", "#modes"), run: () => setMode(mode === "all" ? "tree" : "all") },
+    { group: "graph", key: "b", short: "show, hide", does: "show or hide the graph", at: "#sidefold" },
+    { group: "graph", key: "f", short: "full size", does: "the graph at full size over the board, or back", at: graphAt("#gclose", "#gopen") },
+    { group: "graph", key: "w", short: "window", does: "the graph in a window of its own", at: graphAt("#gwinfull", "#gwinopen") },
+    { group: "find", key: "/", short: "filter", does: "filter the rows", at: "#search", run: () => { search.focus(); search.select(); } },
+    ...[...document.querySelectorAll(".treechip")].slice(0, 9).map((chip, i) => (
+      { group: "find", key: String(i + 1), short: chip.dataset.tree, does: "show or hide " + chip.dataset.tree, at: () => chip })),
+    { group: "find", key: "0", short: "every tree", does: "show every tree", at: () => off.size > 0, run: () => { off.clear(); applyFilters(); } },
+    ...schemeKeys.map((entry) => ({ group: "page", ...entry })),
+  ], document.title, DETAIL);
 
   // anchor navigation: open the target ticket, move the cursor to it, flash it.
   // A click on an in-page link (a graph node, a chip) runs it directly, so the
