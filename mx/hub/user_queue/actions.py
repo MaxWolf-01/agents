@@ -9,9 +9,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ..hub_state import Kept, REVIEW_SAYS, read_json, write_json
+from ..session.handoff import Handoff
 from ..session.ownership import Owner
 from ..other_hubs import LONG_WAIT, Peers, RELAY
-from ..session.panes import Panes
 from .ranking import Queue
 from ..units import Units
 
@@ -44,8 +44,8 @@ class Refused(Exception):
 class Acts:
     """Every act on what waits on the user, here or on a peer, and the marks they leave."""
 
-    def __init__(self, kept: Kept, owner: Owner, peers: Peers, panes: Panes, queue: Queue, units: Units, *, clock):
-        self.kept, self.owner, self.peers, self.panes, self.queue, self.units, self.clock = kept, owner, peers, panes, queue, units, clock
+    def __init__(self, kept: Kept, owner: Owner, peers: Peers, handoff: Handoff, queue: Queue, units: Units, *, clock):
+        self.kept, self.owner, self.peers, self.handoff, self.queue, self.units, self.clock = kept, owner, peers, handoff, queue, units, clock
         self.under_way: set[str] = set()
         """The items an act is under way on: one that types into a session takes seconds, and a second would type it twice."""
         self.lapsing: threading.Timer | None = None
@@ -103,7 +103,7 @@ class Acts:
             if says := told(key, before, after):
                 if self.kept.review:
                     return 403, {"error": REVIEW_SAYS}
-                status, said = self.panes.type_into(says)
+                status, said = self.handoff.say(says)
                 if status != 200:
                     return status, {**said, "error": f"its session was not told: {said['error']}"}
             with self.kept.lock:

@@ -764,7 +764,7 @@ class Hub:
         self.units = Units(self.disk, self.kept, self.sources, self.pages, self.owner, self.panes, self.handoff, self.starts,
                            self.queue, front_end=programs.front_end, page_reader=programs.page_reader,
                            diffview=programs.diffview, clock=clock)
-        self.acts = Acts(self.kept, self.owner, self.peers, self.panes, self.queue, self.units, clock=clock)
+        self.acts = Acts(self.kept, self.owner, self.peers, self.handoff, self.queue, self.units, clock=clock)
         self.search = Search(self.kept, self.sources, self.pages, self.owner, front_end=programs.front_end)
         self.reports = Reports(self.sources, clock=clock)
         self.landscape = Landscape(self.kept, self.queue, self.units, clock=clock)
@@ -1043,9 +1043,9 @@ ROUTES = (
     Route("POST", "/api/unpin", lambda h: h.hub.kept.mark("unpin", h.json()),
           review=True,
           doc="""{"unit"}: the unit leaves its place."""),
-    Route("POST", "/api/type", lambda h: h.hub.panes.type_into(h.json()), token=True, unforked=True,
+    Route("POST", "/api/type", lambda h: h.hub.handoff.say(h.json()), token=True, unforked=True,
           doc="""{"unit", "text"}, from the hub tab with its X-Hub-Token: type the text into the unit's
-          session and press Enter. 409 {"error": why} where nothing may be typed; 502 {"error",
+          session and press Enter, once a hand-off of it that is due or under way is through. 409 {"error": why} where nothing may be typed; 502 {"error",
           "pane", "stuck": true} where it was typed, but the session did not take it."""),
     Route("POST", "/api/enter", lambda h: h.hub.panes.enter_into(h.json()), token=True, unforked=True,
           doc="""{"unit"}, from the hub tab with its X-Hub-Token: press Enter in the unit's session, for a

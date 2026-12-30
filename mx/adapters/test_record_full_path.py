@@ -570,6 +570,31 @@ def test_a_context_cleared_after_a_handoff_is_offered_it(start: Callable[..., Re
 
 
 @pytest.mark.starts_process
+@pytest.mark.skipif(not THERE[Claude], reason="needs claude")
+def test_a_session_past_its_mark_goes_on_in_a_fresh_context_with_nobody_pressing(host: Callable[..., Real], agent_repo: Path, own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a hub that runs by its path. The stand-in for the model reports a context of 4.3k tokens at every call."""
+    monkeypatch.setenv("MX_CONTEXT_MARK", "4000")
+    socket = Path(os.environ["TMUX_TMPDIR"]) / "hub"
+    with (own_home / "hub.log").open("w") as log:
+        hub = subprocess.Popen([ROOT / "mx/bin/container-hub", "--socket", socket, "--url", "http://hub.invalid"], stderr=log)
+    try:
+        window = host(Claude)
+        assert window.says("said first")
+        session, wrote = window.record()["id"], window.context()
+        hands_off(window, agent_repo, "next")
+        told = lambda of: next((said for said in Model.heard if of in said), "")
+        until(lambda: told(f"Continue from {agent_repo}/handoffs/next.md: first run"), lambda: f"it does not go on:\n{window.screen()}\n{(own_home / 'hub.log').read_text()}")
+        assert "Write its handoff at the next natural point" in told("Context checkpoint: ")
+        assert "said first" not in told(f"Continue from {agent_repo}/handoffs/next.md: first run"), "the context is not a fresh one"
+        assert (window.record()["id"], [c["id"] for c in window.record()["contexts"]]) == (session, [wrote, window.context()])
+        units = lambda: [u["unit"] for u in json.loads(subprocess.run(["curl", "-s", "--unix-socket", socket, "http://hub/api/hub"], capture_output=True, text=True).stdout)["units"] if u["unit"] != "loose"]
+        until(lambda: units() == [window.context()], lambda: f"the hub does not list the one session: {units()}")
+    finally:
+        hub.terminate()
+        hub.wait()
+
+
+@pytest.mark.starts_process
 @pytest.mark.parametrize("then", HARNESSES[1:])
 @pytest.mark.skipif(not THERE[Claude], reason="needs claude")
 def test_a_session_goes_on_in_another_program_and_back(host: Callable[..., Real], agent_repo: Path, own_home: Path, then: type[Real]) -> None:

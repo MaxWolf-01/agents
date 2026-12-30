@@ -219,39 +219,42 @@ worker, which stays on the mx its run started with, nor into a session forked el
 that version's skills and hooks, and mx tells the agent at its next prompt what changed. Each reload typed is a line of
 the hub's log.
 
-A unit's box can also hand its session off to a new session in the same pane, from the session's handoff
-(/mx:handoff). It does so where the session runs in a pane the box can type into, in a project with an agent
+A hand-off puts a fresh context in a session's pane, which goes on from the session's handoff (/mx:handoff). The hub hands off
+by itself once a session told that its context is past a mark (`handoff/checkpoint.py`) has committed one since and its
+turn has ended, and from any other handoff on a press in the unit's box. It does so where the session runs in a pane the box can type into, in a project with an agent
 repo. A session idle but for a job of its own, or for what its base harness runs in the background for it, counts as idle: a
-/clear keeps those running. The handoff is the one a /clear would hand the new session. It sits in the agent repo of the
+/clear keeps those running. The handoff is the one a /clear would hand the new context. It sits in the agent repo of the
 session's working directory, and mx's own hook (`handoff/checkpoint.py`) finds it.
 
 The box offers one of three things, the handoff linked beside it where there is one:
 
 - hand off, while the handoff is fresh. It is fresh while it is committed, unedited since, and last committed after
-  the user's last prompt to the session. A prompt is a line of the session's transcript the user sent; a tool's
-  result, text a hook or a skill put in, and a task notification are none. The rail marks such a session ready to
+  the user's last prompt to the session. A prompt is a line of the session's transcript the user sent, one its turn
+  under way was told included; a tool's result, text a hook or a skill put in, and a task notification are none. The rail marks such a session ready to
   hand off.
 - update handoff, where the handoff is stale.
 - write handoff, where there is none.
 
 A click on update or write types one request, `/mx:handoff` with what to do, and the user reads what the session
-commits before the next click hands off. A click on hand off types `/clear` into the pane. It waits up to --clear-wait
-seconds for the registry entry of the same process to name a new session that is not working, then types `continue`,
-which that session answers by picking the handoff up. Those two lines are all it types.
+commits before the next click hands off. A hand-off types `/clear` into the pane. It waits up to --clear-wait
+seconds for the registry entry of the same process to name a new context that is not working, then types the line that has
+it pick the handoff up. Those two lines are all it types.
 While the session is at work, a request waits its turn there, as anything typed into it does, and the handoff counts as
 stale until it is committed after the request; a base harness that queues nothing is asked only once it is idle. A click on hand
-off is kept, over a restart of the hub too, and carried out once the turn has ended and the handoff is fresh, unless it
-is taken back in the box first; it types over no draft in the session's input box.
+off is kept, over a restart of the hub too, and carried out once the turn has ended and the handoff is fresh, as is one the
+hub does by itself. The box says so, and takes it back until then; the hub then does none by itself until a newer
+handoff is committed. A kept one types over no draft in the session's input box, and is tried again until the draft is gone.
+What the hub is given to type into the session from when a hand-off is due goes to the new context.
 What the session's base harness runs in the background ends unheard where that tells only the session the /clear left,
 where nobody sees it: the box says so and hands off at a second click, and the rail does not mark the session ready.
-The box says, beside its offer, which jobs the hand-off carries over: each whose end is told to the new session.
+The box says, beside its offer, which jobs the hand-off carries over: each whose end is told to the new context.
 The line that picks the handoff up names them.
-The new session is a unit from then, its session page a stand-in until it renders one, and the hub tab goes to it; the
-old one is among the ended.
+The unit stays the session's, with its place, its address and its pages; its session page is that of the context before
+until the new one has its own.
 
 A step is refused, said in the box, and nothing more typed, where a request finds the session blocked, its pane no
-longer holds it, its handoff is another or was committed again since the box offered it, or no new session starts in
-time.
+longer holds it, its handoff is another or was committed again since the box offered it, no new context starts in
+time, or its input box holds something once one has, which picks the handoff up with the next message.
 
 The hub listens on a unix socket (--socket) that only its own user can open, and on 127.0.0.1:<port> as well where
 it is given a port, which every user of the host can open. The tools on the host (`container-hub open`, diffview, the Stop

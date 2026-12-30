@@ -68,7 +68,7 @@ def checkpoint(event: Event) -> None:
     tokens = context_tokens(event.transcript)
     if tokens is None:
         return log("checkpoint", session, decision="quiet", why="no assistant message in the transcript")
-    seen = state() / "checkpoints" / session
+    seen = told_file(session)
     try:
         told = int(seen.read_text())
     except (OSError, ValueError):
@@ -81,6 +81,20 @@ def checkpoint(event: Event) -> None:
         return log("checkpoint", session, decision="quiet", tokens=tokens, told=now)
     event.answer(context=note(tokens, mark, marks, worker))
     log("checkpoint", session, decision="said", tokens=tokens, mark=mark, **({"worker": True} if worker else {}))
+
+
+def told_file(session: str) -> Path:
+    """Holds the highest mark the session was told of, 0 or no file for none, and was written as it was told."""
+    return state() / "checkpoints" / session
+
+
+def told_at(session: str) -> float | None:
+    """When the session was last told of a mark its context still stands past, None where it stands past none."""
+    said = told_file(session)
+    try:
+        return said.stat().st_mtime if int(said.read_text()) else None
+    except (OSError, ValueError):
+        return None
 
 
 def marks_of(worker: bool) -> list[int]:

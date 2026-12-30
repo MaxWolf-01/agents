@@ -68,7 +68,7 @@ export type OfferDo = { read: string } | { confirm: true } | { handOff: Handoff;
 /** What a press asks of the hub: what the box offers, or to take a kept hand-off back. */
 export type Asks = Handoff["offer"] | "take-back";
 const OFFERS: Record<Handoff["offer"], { button: string; title: string }> = {
-  "hand-off": { button: "hand off", title: "/clear in the session's pane, and the new session picks this handoff up; the tab goes with it" },
+  "hand-off": { button: "hand off", title: "/clear in the session's pane, and a fresh context picks this handoff up" },
   update: { button: "update", title: "asks the session to bring its handoff up to date and commit it" },
   write: { button: "write handoff", title: "no handoff yet: asks the session to write its handoff and commit it" },
 };
