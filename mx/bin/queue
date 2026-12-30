@@ -1006,7 +1006,9 @@ def settle_doubt(item: Item, where: Sequence[str]) -> None:
     """Asks each machine a worker in doubt may have started on, which knows it by its runs since it was asked for."""
     state, silent = load(), []
     for target in where:
-        said = became(item.name, Start(target, item.asked, state.number), state.number)
+        below = state.settled(target)
+        # Every number from before the disk was put back is lower, and one that was taken would answer for its own worker.
+        said = became(item.name, Start(target, item.asked, below - 1), below)
         if said == "started":
             started(item, target)
             return

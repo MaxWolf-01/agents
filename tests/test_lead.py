@@ -258,6 +258,35 @@ def test_a_worker_that_may_have_started_before_the_disk_was_put_back_waits_for_i
     assert "dispatch-lamp-b" in [name for name, *_ in fleet.runs], "and what is asked for since starts"
 
 
+def test_a_worker_in_doubt_is_not_taken_for_a_later_one_that_started_where_it_may_have(fleet: Fleet) -> None:
+    fleet.full = set(TARGETS)
+    fleet.add(PC, "b")
+    shutil.copytree(fleet.dir / "pc", fleet.dir / "backup")
+    with fleet.as_(PC):
+        queue.Drop("dispatch-lamp-b").run([])
+    fleet.full = {PC, "agent@pc", LAPTOP}
+    looks(fleet)
+    fleet.goes_down("pc")
+    shutil.rmtree(fleet.dir / "pc")
+    (fleet.dir / "backup").rename(fleet.dir / "pc")
+    fleet.now += 3600
+    fleet.boots_up("pc")
+    fleet.unheard = [True] * 99
+    fleet.now += 1
+    fleet.add(PC, "c")
+    with fleet.as_(PC):
+        queue.First(("c",)).run([])
+    fleet.looks(PC)
+    assert "dispatch-lamp-c" in [name for name, *_ in fleet.runs] and fleet.unheard, "c starts while xmg19 has not said what became of b"
+    fleet.full = set(TARGETS)
+    fleet.unheard = []
+    fleet.looks(PC)
+    assert "b" in fleet.waits(PC), "it has started nowhere"
+    fleet.full = set()
+    looks(fleet)
+    assert set(fleet.made.values()) == {1} and [name for name, *_ in fleet.runs].count("dispatch-lamp-b") == 1
+
+
 # --- moves that break off
 
 
