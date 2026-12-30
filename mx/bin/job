@@ -194,9 +194,9 @@
 #                        wanted a deadline.
 #
 # Asks. A job waits for the user from an ask to their answer, and for as long
-# `running` says so and a desktop notification names its tmux session, the host
-# and the command that asked, with a button that switches their tmux client to the
-# session (`notify`, where it is on PATH and a notification service answers).
+# `running` says so and the user is shown its tmux session, the host, the
+# command and the agent's session that asked, with a button that switches their
+# tmux client to the job's (`notify`, where it is on PATH, says how).
 #   typed    begins as the command reads from the pane's terminal or changes its
 #            settings (a sudo or ssh prompt), which it does from the background,
 #            so that the kernel stops it; it is then given the terminal. Ends at
@@ -314,6 +314,7 @@
 #            cmd last. A call's session, agent, unknown and as are empty
 #            until it leaves its job running
 #   marks    the lock held while meta's waits and asks are changed
+#   unnamed  the ask that went up before it was known which session asks
 #   kept     the messages that could not be handed to `session-message`, each under the line saying when and why
 #   untold   why no message told the agent the job's end, where none had to
 #   told     there once the agent was shown the job's end, so that no message tells it
@@ -736,7 +737,7 @@ learn_agent() {
     agent=${told[1]-}
     dir=$(run_dir) || return  # the answer can come after another run took the name
     meta=$dir/meta
-    set_meta session "${told[0]-}" agent "$agent" unknown "$unknown" && echo answered > "$dir/agent"
+    set_meta session "${told[0]-}" agent "$agent" unknown "$unknown" && echo answered > "$dir/agent" && name_asker
 }
 answered() { [ -s "$dir/agent" ]; }
 
@@ -1222,9 +1223,31 @@ mark_up() {
     # before the withdraw.
     [ -e "$status" ] || set_meta asks "$1"
     # The process that keeps it up would keep the lock.
-    [ -e "$status" ] || for_caller env TMUX="$socket,$server_pid,${session_id#?}" notify raise "job-$name" --while "$runner" --tmux "$attaches" \
-        "$session waits for you" "$(printf '%s: %s' "$2" "$3" | redact)" {lock}>&- 2>/dev/null
+    if answered; then rm -f "$dir/unnamed"; else printf '%s\0' "$@" > "$dir/unnamed"; fi
+    [ -e "$status" ] || raise_ask "$@" {lock}>&-
     [ -e "$status" ] || set_meta waits "${since:-$(iso)}"
+    exec {lock}>&-
+}
+
+raise_ask() { # <typed|touch> <host> <command>
+    local asking says=()
+    asking=$(metaval session "$meta")
+    [ -z "$asking" ] || says+=(--session "$asking")
+    [ "$1" != touch ] || says+=(--touch)
+    for_caller env TMUX="$socket,$server_pid,${session_id#?}" notify raise "job-$name" --while "$runner" --tmux "$attaches" \
+        --job "$name" "${says[@]}" --host "$2" --command "$(printf '%s' "$3" | redact)" "$session waits for you" 2>/dev/null
+}
+
+# What is up says which session asks, once that is known: an ask can come first, as a call's job learns it only as the ask
+# has the call return.
+name_asker() {
+    local lock ask=()
+    [ -e "$dir/unnamed" ] && own_session || return 0
+    lock_marks
+    mapfile -d '' -t ask 2>/dev/null < "$dir/unnamed"
+    rm -f "$dir/unnamed"
+    [ ${#ask[@]} -ne 3 ] || [ -e "$status" ] || [ -z "$(metaval session "$meta")" ] || [ -z "$(metaval asks "$meta")" ] ||
+        raise_ask "${ask[@]}" {lock}>&-
     exec {lock}>&-
 }
 

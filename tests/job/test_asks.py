@@ -42,6 +42,10 @@ def until[T](what: str, look: Callable[[], T], within: float = 15) -> T:
     return seen
 
 
+def said(given: dict[str, str]) -> list[str]:
+    return [given["summary"], f"{given['host']}: {given['command']}"]
+
+
 class Desk:
     """A tmux server, a job directory and the client max sits at."""
 
@@ -128,19 +132,34 @@ class Desk:
     def logged(self, name: str, text: str) -> None:
         until(f"{name} says {text!r}", lambda: text in (self.jobs / name / "log").read_text())
 
-    def raised(self) -> list[list[str]]:
-        """The summary and the body of each notification so far."""
-        return [said[-2:] for line in self.told.read_text().splitlines() if (said := line.split("\0"))[0] == "raise"]
+    def told_of(self) -> list[tuple[str, str, dict[str, str]]]:
+        """Each call of `notify` so far: its verb, its key and what it was given, the last word as `summary`."""
+        calls = []
+        for line in self.told.read_text().splitlines():
+            verb, key, *rest = line.split("\0")
+            given, words = {}, iter(rest)
+            for word in words:
+                given |= {"touch": "yes"} if word == "--touch" else {word[2:]: next(words)} if word.startswith("--") else {"summary": word}
+            calls.append((verb, key, given))
+        return calls
 
-    def shown(self) -> list[str] | None:
-        """The summary and the body of the one notification that is up."""
+    def raised(self) -> list[list[str]]:
+        """What the user is told by each ask so far: its summary, and where which command asks."""
+        return [said(given) for verb, _, given in self.told_of() if verb == "raise"]
+
+    def up(self) -> dict[str, str] | None:
+        """What the one ask that is up was given."""
         up = {}
-        for verb, key, *rest in (line.split("\0") for line in self.told.read_text().splitlines()):
+        for verb, key, given in self.told_of():
             up.pop(key, None)
             if verb == "raise":
-                up[key] = rest[-2:]
+                up[key] = given
         assert len(up) <= 1, up
         return next(iter(up.values()), None)
+
+    def shown(self) -> list[str] | None:
+        """What the user is told by the one ask that is up."""
+        return said(up) if (up := self.up()) else None
 
     def begins(self, name: str, why: str) -> None:
         try:
@@ -259,6 +278,25 @@ def test_a_local_sudo_waits_for_a_touch(desk: Desk) -> None:
     assert desk.meta("apt", "asks") == "typed"
     desk.types("p", "Enter")
     desk.ends("apt", "Enter")
+
+
+@pytest.mark.starts_process
+def test_an_ask_names_the_job_and_the_session_that_asks(desk: Desk) -> None:
+    """A call learns its session only once an ask has it return, so what is up then is told of again, named."""
+    who = desk.at / "bin/session-message"
+    who.write_text(f'#!/bin/sh\n[ "$1" = address ] || exit 0\nuntil [ -e "{desk.at}/known" ]; do sleep 0.05; done\necho k7m4\necho its-address\n')
+    who.chmod(0o755)
+    called = desk.job("call", "apt", "--within", "20", "--", "sudo", "touched", "true")
+    assert "waits for a touch" in called.stdout
+    assert {k: desk.up().get(k) for k in ("job", "tmux", "touch", "session")} == {"job": "apt", "tmux": "job-apt", "touch": "yes", "session": None}
+    desk.go("known")
+    until("the ask names the session", lambda: (desk.up() or {}).get("session") == "k7m4")
+    assert desk.shown() == ["job-apt waits for you", f"{HOST}: sudo true"]
+    desk.go("touched")
+    desk.ends("apt", "the touch")
+    desk.run("typed", "read -r a")
+    desk.begins("typed", "it asks")
+    assert (desk.up()["session"], "touch" in desk.up()) == ("k7m4", False)
 
 
 @pytest.mark.starts_process

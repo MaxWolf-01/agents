@@ -1,27 +1,41 @@
 #!/usr/bin/env bash
-# Put a desktop notification up while something is blocked on the user, and
-# take it down when it no longer is.
+# Show the user that something is blocked on them, and take it down when it no
+# longer is: a card in the top bar where the ask-card extension runs (dotfiles'
+# desktop/ask-card), a desktop notification everywhere else.
 #
-# Usage: notify raise <key> [--tmux TARGET] [--while PID] <summary> [<body>]
+# Usage: notify raise <key> [flags] <summary> [<body>]
 #        notify withdraw <key>
 #        notify go [<key>]
-#   raise     shows a critical notification, which the desktop keeps on
-#             screen until it goes, and returns once it is up. It goes when
-#             `notify withdraw <key>` runs, when the user dismisses it, or
-#             when the process that ran `raise` ends (with --while PID, when PID
-#             ends instead).
-#             Raising a key already up replaces that notification.
+#        notify yes <key> <sha256>
+#   raise     shows the ask until it goes, and returns once it is up. It goes
+#             when `notify withdraw <key>` runs, when the user dismisses its
+#             notification, or when the process that ran `raise` ends (with
+#             --while PID, when PID ends instead).
+#             Raising a key already up replaces that ask.
 #             --tmux TARGET adds a button that switches the most recently
 #             active tmux client to TARGET (a session, window or pane), on
 #             the tmux server $TMUX names, else the default one; with no
 #             client attached it opens a ghostty attached to TARGET.
-#   withdraw  takes the key's notification down; a key not up is no error.
-#   go        does what the button of the key's notification does, or, with
-#             no key, of the newest notification up that has one; the
+#             --command TEXT and --host NAME are what the user's answer lets run,
+#             and where. Without a <body> the notification says both.
+#             These show on the card alone:
+#             --job NAME       the job that asks, which a button stops
+#             --session ID     the agent's session that asks
+#             --touch          the ask takes a touch of a security key
+#             --text FILE      a text shown whole, as FILE holds it now
+#             --yes FIFO       a yes button, which writes the sha256 of the text
+#                              as the card shows it to FIFO, on one line. A
+#                              notification has no room for the text, so where
+#                              the card does not show it, `raise` exits 69.
+#   withdraw  takes the key's ask down; a key not up is no error.
+#   go        does what the tmux button of the key's ask does, or, with
+#             no key, of the newest ask up that has one; the
 #             keyboard's way to the button (GNOME binds it to Super+G).
-#             Exit 1: no such notification is up.
+#             Exit 1: no such ask is up.
+#   yes       what the card's yes button runs. Exit 1: no such ask is up.
 #
-# Keys are names of your choosing, per user ($XDG_RUNTIME_DIR/notify/<key>).
+# Keys are names of your choosing, per user. Each ask up is a file
+# $XDG_RUNTIME_DIR/notify/<key> of name=value fields, each ended by a NUL.
 #
 # For a blocking ask only: a command waiting on the user's touch, password
 # or answer. Never for news; a notification nobody needs to act on soon trains
@@ -31,9 +45,9 @@
 # session's process, the shell's parent: `notify raise <key> --while $PPID ...`,
 # and withdraws the key once the user has answered.
 #
-# Exit codes: 0 done, 64 usage, 69 no notification service to show it on
-# (no notify-send, gdbus, setsid, waitpid or flock on PATH, or no session bus
-# answering).
+# Exit codes: 0 done, 64 usage, 69 nothing to show it on (no card, and no
+# notify-send, or no notification service answering; or no gdbus, setsid,
+# waitpid or flock on PATH).
 set -uo pipefail
 
 self=$(realpath "${BASH_SOURCE[0]}")
@@ -49,12 +63,16 @@ valid_key() {
 
 cmd_raise() {
     [ $# -ge 1 ] || die "raise needs a key"
-    local key=$1 tmux='' caller=$PPID
+    local key=$1 caller=$PPID text='' tool
+    local -A ask=()
     shift
     valid_key "$key"
     while [ $# -gt 0 ]; do
         case $1 in
-            --tmux)  [ $# -ge 2 ] || die "--tmux needs a target"; tmux=$2; shift 2 ;;
+            --tmux|--job|--session|--host|--command|--yes)
+                     [ $# -ge 2 ] || die "$1 needs a value"; ask[${1#--}]=$2; shift 2 ;;
+            --text)  [ -r "${2:-}" ] || die "--text needs a file that can be read"; text=$2; shift 2 ;;
+            --touch) ask[touch]=1; shift ;;
             --while) [[ ${2:-} =~ ^[0-9]+$ ]] || die "--while needs a pid"; caller=$2; shift 2 ;;
             --)      shift; break ;;
             -*)      die "raise: unknown flag '$1'" ;;
@@ -62,7 +80,9 @@ cmd_raise() {
         esac
     done
     [ $# -ge 1 ] && [ $# -le 2 ] || die "raise needs a summary and at most a body"
-    for tool in notify-send gdbus setsid waitpid flock; do
+    [ -z "${ask[yes]-}" ] || [ -n "$text" ] || die "--yes needs a --text to say yes to"
+    ask[summary]=$1 ask[body]=${2-}
+    for tool in gdbus setsid waitpid flock; do
         command -v "$tool" >/dev/null || die "no $tool on PATH" 69
     done
     mkdir -p "$dir" || die "cannot create $dir" 69
@@ -71,134 +91,214 @@ cmd_raise() {
     local turn
     exec {turn}>"$dir/.$key.turn"
     flock -w 30 "$turn" || die "another raise has not ended within 30 s" 69
-    cmd_withdraw "$key"
-    # The holder keeps the notification while it is up. It runs in a session of
+    local -A before=()
+    read_ask "$dir/$key" before
+    # What the buttons need: the tmux server, and the commands of the mx and the job directory that raised it.
+    ask[server]=${TMUX:-} ask[server]=${ask[server]%%,*} ask[bin]=${self%/*} ask[jobs]=${JOB_STATE_DIR:-}
+    local name fields=()
+    for name in "${!ask[@]}"; do fields+=("$name=${ask[$name]}"); done
+    # The holder keeps the ask while it is up. It runs in a session of
     # its own, so a Ctrl-C meant for the caller's command does not take it down,
     # and with none of the caller's stdio, so a caller reading this command's
     # output is not held open by it. Its stdout is a pipe back to here, on
     # which it says `up` or why not, and which it then closes.
-    local answer
+    local answer said
     # The deadline is for a holder that never answers, as on a session bus that
     # accepts the call and hangs.
-    read -r -t 10 answer < <(setsid -f "$self" __hold "$key" "$caller" "$tmux" "$@" </dev/null 2>/dev/null {turn}>&-)
-    [ $? -le 128 ] || die "the notification service did not answer within 10 s" 69
-    [ "$answer" = up ] || die "the notification service did not show it${answer:+: $answer}" 69
+    read -r -t 10 answer < <(setsid -f "$self" __hold "$key" "$caller" "$text" "${fields[@]}" </dev/null 2>/dev/null {turn}>&-)
+    said=$?
+    # The one it replaces goes only now, so that on the card one becomes the other in its place.
+    retire before
+    [ "$answer" != up ] || return 0
+    cmd_withdraw "$key"
+    [ $said -le 128 ] || die "the desktop did not answer within 10 s" 69
+    die "the desktop did not show it${answer:+: $answer}" 69
 }
 
-# The holder: shows the notification, and takes it down when its notify-send
-# ends (withdrawn, clicked or dismissed), when the caller ends, or on TERM.
+# read_ask <file> <array>: the fields of the ask kept in <file>, none where there is none.
+read_ask() {
+    local -n into=$2
+    local field
+    [ -f "$1" ] || return 0
+    while IFS= read -r -d '' field; do into[${field%%=*}]=${field#*=}; done 2>/dev/null <"$1"
+}
+
+# The holder: shows the ask, and takes it down when its notification goes
+# (clicked or dismissed), when the caller ends, or on TERM.
 cmd_hold() {
-    local key=$1 caller=$2 tmux=$3 summary=$4 body=${5:-}
-    local file=$dir/$key err=$dir/.$key.err id='' sender reader='' watcher=''
-    local args=(--app-name=notify --urgency=critical --print-id --wait)
-    # A pane id (%12) means nothing to read; a session name does.
-    [ -z "$tmux" ] || args+=("--action=go=Go to $([[ $tmux == %* ]] && echo the pane || echo "$tmux")")
-    # notify-send reads escapes in a body (not in a summary): without this max would read `grep .py$` for `grep \.py$`.
-    exec {out}< <(exec notify-send "${args[@]}" -- "$summary" "${body//\\/\\\\}" 2>"$err")
-    sender=$!
-    # notify-send that cannot reach the service prints id 0 and waits forever,
-    # having said why on stderr.
-    read -r -u "$out" id
-    if ! [[ $id =~ ^[1-9][0-9]*$ ]]; then
-        kill "$sender" 2>/dev/null
-        # Gone before the answer, which raise returns on.
-        local why
-        why=$(head -1 "$err")
-        rm -f "$err"
-        echo "$why"
-        exit 1
-    fi
-    rm -f "$err"
+    local key=$1 caller=$2 text=$3 field reader='' watcher='' out=''
+    local file=$dir/$key
+    local -A ask=()
+    shift 3
+    for field; do ask[${field%%=*}]=${field#*=}; done
+    [ -z "$text" ] || IFS= read -r -d '' ask[text] <"$text"
+    ask[holder]=$$
     take_down() {
         trap '' TERM INT HUP
-        kill "$sender" "$reader" "$watcher" 2>/dev/null
-        # GNOME refuses a close from anyone but the sender for as long as the sender is on the bus.
-        wait "$sender" 2>/dev/null
-        close_notification "$id"
+        kill $reader $watcher 2>/dev/null
+        close_notification ask
         # A raise that replaced this one owns the file now.
-        [ "$(cut -d' ' -f1 "$file" 2>/dev/null)" != "$sender" ] || rm -f "$file"
+        local -A now=()
+        read_ask "$file" now
+        [ "${now[holder]-}" != $$ ] || forget
         exit 0
     }
     trap take_down TERM INT HUP
-    # Written under a name no key has, so it is never the file of another key, nor one that `go` looks at.
-    printf '%s %s %s\n' "$sender" "$id" "$tmux" >"$dir/.$key.new" && mv "$dir/.$key.new" "$file"
+    keep
+    if [ "$(tell_card)" != "(true,)" ]; then
+        [ -z "${ask[yes]-}" ] || { echo "no card in the top bar"; take_down; }
+        send_notification
+        keep
+    fi
     # The file is in place, so a withdraw right after raise finds it. A service
     # that answered after raise gave up leaves nobody to read this: the
-    # notification goes at once, as raise already said it did not come.
+    # ask goes at once, as raise already said it did not come.
     trap '' PIPE
     echo up 2>/dev/null || take_down
     exec >/dev/null
-    while read -r line; do
-        [ "$line" = go ] && [ -n "$tmux" ] && go_to "$tmux"
-    done <&"$out" &
-    reader=$!
+    if [ -n "$out" ]; then
+        while read -r line; do
+            [ "$line" = go ] && [ -n "${ask[tmux]-}" ] && go_to "${ask[tmux]}" "${ask[server]}"
+        done <&"$out" &
+        reader=$!
+    fi
     # waitpid waits on a pidfd; a caller already gone makes it return at once.
     waitpid "$caller" 2>/dev/null &
     watcher=$!
-    wait -n "$reader" "$watcher"
+    wait -n $reader $watcher
     take_down
 }
 
+# Writes the holder's ask to its file, under a name no key has until it is whole, so it is never the file of another key,
+# nor one that `go` or the card looks at.
+keep() {
+    local name
+    for name in "${!ask[@]}"; do printf '%s=%s\0' "$name" "${ask[$name]}"; done >"$dir/.$key.new" && mv "$dir/.$key.new" "$file"
+}
+
+# Removes the file of $key, and has the card see that.
+forget() {
+    rm -f "${dir:?}/${key:?}"
+    tell_card >/dev/null
+}
+
+# Has the card read the asks anew; prints (true,) once it shows that of $key. It fails at once where no card runs.
+tell_card() {
+    gdbus call --session --timeout 5 --dest dev.mwolf.AskCard --object-path /dev/mwolf/AskCard \
+        --method dev.mwolf.AskCard.Shows "$key" 2>/dev/null
+}
+
+# Shows the holder's ask as a notification: ask[id] is its number, and `out` says what is clicked.
+send_notification() {
+    local err=$dir/.$key.err body=${ask[body]} tmux=${ask[tmux]-} why
+    local args=(--app-name=notify --urgency=critical --print-id --wait)
+    [ -n "$body" ] || body=${ask[host]+${ask[host]}: }${ask[command]-}
+    # A pane id (%12) means nothing to read; a session name does.
+    [ -z "$tmux" ] || args+=("--action=go=Go to $([[ $tmux == %* ]] && echo the pane || echo "$tmux")")
+    # notify-send reads escapes in a body (not in a summary): without this max would read `grep .py$` for `grep \.py$`.
+    exec {out}< <(exec notify-send "${args[@]}" -- "${ask[summary]}" "${body//\\/\\\\}" 2>"$err")
+    ask[sender]=$!
+    # notify-send that cannot reach the service prints id 0 and waits forever,
+    # having said why on stderr.
+    read -r -u "$out" ask[id]
+    if ! [[ ${ask[id]} =~ ^[1-9][0-9]*$ ]]; then
+        # Gone before the answer, which raise returns on.
+        why=$(head -1 "$err")
+        rm -f "$err"
+        echo "$why"
+        take_down
+    fi
+    rm -f "$err"
+}
+
+# close_notification <array>: closes the notification of an ask, where it has one.
+close_notification() {
+    local -n its=$1
+    [ -n "${its[sender]-}" ] || return 0
+    # Where it was killed outright, the pid may since belong to another process.
+    if [[ $(tr '\0' ' ' 2>/dev/null <"/proc/${its[sender]}/cmdline") == *" --app-name=notify "* ]]; then
+        kill "${its[sender]}" 2>/dev/null && waitpid "${its[sender]}" 2>/dev/null
+    fi
+    # GNOME refuses a close from anyone but the sender for as long as the sender is on the bus.
+    gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
+        --method org.freedesktop.Notifications.CloseNotification "${its[id]-0}" >/dev/null 2>&1
+}
+
+# retire <array>: ends the holder of an ask that was read, and closes its notification where the holder was killed outright.
+retire() {
+    local -n old=$1
+    if [[ -n ${old[holder]-} && $(tr '\0' ' ' 2>/dev/null <"/proc/${old[holder]}/cmdline") == *" __hold $key "* ]]; then
+        kill "${old[holder]}" 2>/dev/null && waitpid "${old[holder]}" 2>/dev/null
+    else
+        close_notification "$1"
+    fi
+    return 0
+}
+
+# go_to <target> <the tmux server's socket, empty for the default one>
 # The client the user touched last is the one in front of them.
 go_to() {
-    # shellcheck disable=SC2153 # $TMUX is the one tmux sets, not a misspelt $tmux
-    local client socket=${TMUX:-}
-    socket=${socket%%,*}
-    client=$(tmux list-clients -F '#{client_activity} #{client_name}' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-)
+    local client server=(${2:+-S "$2"})
+    client=$(tmux "${server[@]}" list-clients -F '#{client_activity} #{client_name}' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-)
     if [ -n "$client" ]; then
-        tmux switch-client -c "$client" -t "$1"
+        tmux "${server[@]}" switch-client -c "$client" -t "$1"
         return
     fi
     # No client in front of them: a terminal of its own, attached to the target. Without $TMUX, which would make the
-    # tmux inside refuse to nest; with the server's socket, which $TMUX named.
+    # tmux inside refuse to nest.
     command -v ghostty >/dev/null || return 0
-    setsid -f env -u TMUX ghostty -e tmux ${socket:+-S "$socket"} attach-session -t "$1" </dev/null >/dev/null 2>&1
+    setsid -f env -u TMUX ghostty -e tmux "${server[@]}" attach-session -t "$1" </dev/null >/dev/null 2>&1
 }
 
 cmd_withdraw() {
     [ $# -eq 1 ] || die "withdraw needs a key"
     valid_key "$1"
-    local file=$dir/$1 sender id
-    [ -f "$file" ] || return 0
-    read -r sender id _ <"$file"
-    # The holder ends once its notify-send has. Where both were killed outright, the pid may since belong to
-    # another process.
-    [[ $(tr '\0' ' ' 2>/dev/null <"/proc/$sender/cmdline") == *" --app-name=notify "* ]] &&
-        kill "$sender" 2>/dev/null && waitpid "$sender" 2>/dev/null
-    close_notification "$id"
-    rm -f "$file"
+    local key=$1
+    local -A up=()
+    read_ask "$dir/$key" up
+    retire up
+    # Still there where its holder was killed outright.
+    [ ! -f "$dir/$key" ] || forget
 }
 
 cmd_go() {
     [ $# -le 1 ] || die "go takes at most a key"
-    local file sender id target
+    local file='' f
+    local -A up=()
     if [ $# -eq 1 ]; then
         valid_key "$1"
         file=$dir/$1
     else
         # The newest that has a button.
-        local f
-        file=''
         for f in "$dir"/*; do
-            read -r sender id target <"$f" 2>/dev/null && [ -n "$target" ] || continue
+            up=()
+            read_ask "$f" up
+            [ -n "${up[tmux]-}" ] || continue
             { [ -z "$file" ] || [ "$f" -nt "$file" ]; } && file=$f
         done
     fi
-    [ -n "$file" ] && [ -f "$file" ] || { echo "notify: no notification with a button is up" >&2; exit 1; }
-    read -r sender id target <"$file"
-    [ -n "$target" ] || { echo "notify: ${file##*/} has no button" >&2; exit 1; }
-    go_to "$target"
+    [ -n "$file" ] && [ -f "$file" ] || { echo "notify: no ask with a button is up" >&2; exit 1; }
+    up=()
+    read_ask "$file" up
+    [ -n "${up[tmux]-}" ] || { echo "notify: ${file##*/} has no button" >&2; exit 1; }
+    go_to "${up[tmux]}" "${up[server]-}"
 }
 
-close_notification() {
-    gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
-        --method org.freedesktop.Notifications.CloseNotification "$1" >/dev/null 2>&1
+cmd_yes() {
+    [ $# -eq 2 ] || die "yes needs a key and the sha256 of the text shown"
+    valid_key "$1"
+    local -A up=()
+    read_ask "$dir/$1" up
+    [ -p "${up[yes]-}" ] || { echo "notify: $1 waits for no yes" >&2; exit 1; }
+    # Open for reading too, so that it never waits for a reader that went.
+    echo "$2" 1<>"${up[yes]}"
 }
 
 case ${1:-} in
     raise)    shift; cmd_raise "$@" ;;
     withdraw) shift; cmd_withdraw "$@" ;;
     go)       shift; cmd_go "$@" ;;
+    yes)      shift; cmd_yes "$@" ;;
     __hold)   shift; cmd_hold "$@" ;;
     -h|--help|"") sed -n '2,/^set -uo/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d' ;;
     *) die "unknown command: $1" ;;
