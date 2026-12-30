@@ -318,6 +318,32 @@ def test_only_the_last_five_runs_of_the_same_command_count(kept: Path) -> None:
     assert [(run.needs, run.limit) for run in (asked("lamp"), asked("barn"), asked("new"))] == [(2.5, 8), (8, 16), (4, 8)]
 
 
+SUITE = {"": [7.6, 3], "view": [6], "tabs": [1], "board keys": [2], "keys tabs view": [3.5], "keys tabs many": [14.2]}
+
+
+@pytest.mark.parametrize(("files", "ran", "needs"), [
+    pytest.param("keys board", {"board keys": [4], "board keys tabs": [2]}, 4.5, id="what just these held, in whichever order they are named"),
+    pytest.param("tabs", {"many tabs": [14.2]}, 9, id="unmeasured, right after a large run with them in it: no more than the number beside the command"),
+    pytest.param("tabs board keys", SUITE, 4, id="unmeasured: what runs that have them all between them need together"),
+    pytest.param("keys view", {"keys": [3], "view": [3], "keys tabs view": [4]}, 4.5, id="unmeasured: no more than one run with all of them in it"),
+    pytest.param("tabs new", SUITE, 8.5, id="one file never ran: what the whole suite needs"),
+    pytest.param("tabs new", {"tabs": [1]}, 9, id="one file never ran, nor did the whole suite: the number beside the command"),
+    pytest.param("keys tabs many view", SUITE, 16, id="unmeasured: no less than some of them needed"),
+    pytest.param("", {"tabs": [1]}, 9, id="the whole suite is known by no part of it"),
+])
+def test_a_run_of_some_files_asks_for_what_those_files_need(kept: Path, files: str, ran: dict[str, list[float]], needs: float) -> None:
+    for of, last in ran.items():
+        for held in last:
+            room.remember(room.key_of("lamp: make test", frozenset(of.split())), held)
+    room.remember(room.key_of("barn: make test", frozenset(files.split())), 1)
+    assert room.asked_for(room.Run("9G", "make test", of=files), ["sh"], XMG19, "lamp").needs == needs
+
+
+@pytest.mark.parametrize(("files", "label"), [("tests/a.py", "make test of tests/a.py"), ("a b", "make test of 2 files")])
+def test_the_list_says_how_many_files_a_run_is_held_to(kept: Path, files: str, label: str) -> None:
+    assert room.asked_for(room.Run(label="make test", of=files), ["sh"], XMG19, "lamp").label == label
+
+
 @pytest.mark.parametrize(("needs", "says"), [("4", "--needs takes GiB, as in 4G, not 4"), ("20G", "never has more than 19.2G for one run")])
 def test_a_run_that_could_never_start_is_refused(kept: Path, capsys: pytest.CaptureFixture, needs: str, says: str) -> None:
     with pytest.raises(SystemExit) as refused:
@@ -563,9 +589,9 @@ def limited(limit: str, *command: str) -> list[str]:
 @pytest.mark.user_systemd
 @pytest.mark.starts_process
 def test_a_heavy_run_is_listed_held_to_its_limit_and_asks_for_more_the_next_time(env: dict[str, str]) -> None:
-    def run(needs: str, *command: str) -> subprocess.CompletedProcess:
+    def run(needs: str, *command: str, of: str = "") -> subprocess.CompletedProcess:
         # In a scope of its own, as this may run inside a heavy run, where asking is over.
-        return subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--", "room", "run", "--needs", needs, "--as", "suite", "--", *command], env=env, capture_output=True, text=True, timeout=120)
+        return subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--", "room", "run", "--needs", needs, "--as", "suite", "--of", of, "--", *command], env=env, capture_output=True, text=True, timeout=120)
     # `room run` inside it is in it already, and waits for nothing.
     seen = run("0.1G", "sh", "-c", "room list --json; room run --needs 9999G -- cat /proc/self/cgroup; exit 7")
     listed, cgroup = seen.stdout.splitlines()
@@ -574,6 +600,10 @@ def test_a_heavy_run_is_listed_held_to_its_limit_and_asks_for_more_the_next_time
     over = run("0.1G", "python3", "-c", ALLOCATE.format(2000))
     assert over.returncode == 128 + signal.SIGKILL and "room: the kernel ended 1 of its processes: it took more than 1G. Its next run asks for 1.5G" in over.stderr
     assert run("0.1G", "nosuch").returncode == 127
+    needed = lambda of: json.loads(run("0.1G", "room", "list", "--json", of=of).stdout)["now"][0]["needs"]  # noqa: E731
+    assert run("0.1G", "sh", "-c", "kill -TERM $$", of="a b").returncode == 128 + signal.SIGTERM
+    assert needed("a b") == 0.1, "one cut short was not seen whole"
+    assert needed("b a") == 0.5, "it has run"
     assert run("0.1G", "sh", "-c", 'x=inner; echo "${x} $$" | grep -c "^inner [0-9]"').stdout == "1\n", "systemd-run put its own words in"
     assert not list(Path(env["ROOM_DIR"]).glob("*.run"))
 
@@ -701,3 +731,14 @@ def test_on_a_machine_that_takes_work_by_word_a_heavy_run_is_held_by_its_slice_a
 def test_without_a_list_a_heavy_run_is_its_command(tmp_path: Path) -> None:
     done = subprocess.run([BIN / "room", "run", "--", "sh", "-c", "echo ran; exit 3"], env=os.environ | {"ROOM_DIR": str(tmp_path)}, capture_output=True, text=True)
     assert (done.returncode, done.stdout, done.stderr) == (3, "ran\n", "")
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_make_asks_for_a_suite_by_the_files_it_names_and_from_within_another_target_too(tmp_path: Path) -> None:
+    (tmp_path / "sh").write_text('#!/bin/sh\necho "$ROOM_NEEDS|$ROOM_AS|$ROOM_OF"\n')
+    (tmp_path / "sh").chmod(0o755)
+    light = [word for name in ("packages", "browsers", "node_modules", "hypervisor/extension/node_modules") for word in ("-o", name)]
+    suite = shlex.join(["make", "-s", *light, "test-full-path", "TESTS=b.py a.py", f"SHELL={tmp_path}/sh"])
+    done = subprocess.run(["make", "-s", f"--eval=outer: ; @env -u MAKEFLAGS {suite}", "outer"], cwd=BIN.parent.parent, capture_output=True, text=True, timeout=120)
+    assert done.stdout.splitlines()[-1:] == ["8G|make test-full-path|b.py a.py"], done.stderr

@@ -12,7 +12,9 @@ a thread for every two processes that want to run, too. Those that wait start in
 one past, unless `room order` puts it first.
 
 What a run needs is the number beside its command (--needs) until it has run here: from then on it is the most memory
-its last five runs held, and a tenth more.
+its last five runs held, and a tenth more. A run held to some files (--of) is known by those files. Where just these have not run
+here yet, it needs the least that is known to be enough: --needs, what a run with all of them in it needs, the whole command's
+among those, or what several that have them all between them need together. It never needs less than a run of some of them.
 
 The list is a directory which the machine's config makes with a file `lock` in it: /run/room, else `room` in the user's
 runtime directory; ROOM_DIR names another. On a machine without one nothing waits: `room run` runs its command as it is.
@@ -32,6 +34,7 @@ Examples:
 
     room run --needs 4G -- make test
     room run --needs 6G --as "the image" -- docker build .
+    room run --needs 8G --as "make test" --of "tests/a.py tests/b.py" -- make test TESTS="tests/a.py tests/b.py"
     room list
     room list --json | jq '.next[].why'
     room open --until 22:00
@@ -105,6 +108,8 @@ class Run:
     """The memory it holds at the most, in GiB, until runs of it have been measured here."""
     label: Annotated[str, arg(name="as")] = ""
     """What to call it in the list, and what its runs in this project are known by; the command itself unless given."""
+    of: str = ""
+    """The files it is held to, with spaces between them; the command is then known by --as and these. Empty: it runs whole."""
     processes: int = 0
     """How many processes of it want to run at once; one for each thread unless given."""
     may: bool = False
@@ -285,7 +290,7 @@ COMMANDS = {"run": Run, "may": May, "list": List, "admit": Admit, "open": Open, 
 def main() -> None:
     args, command = sys.argv[1:], []
     if args[:1] == ["__started"]:
-        sys.exit(started(int(args[1]), args[2:]))  # pragma: no cover: as started
+        sys.exit(started(int(args[1]), args[2], args[3:]))  # pragma: no cover: as started
     if "--" in args:
         args, command = args[:args.index("--")], args[args.index("--") + 1:]
     listing = args[:1] in ([], ["-h"], ["--help"])
@@ -447,6 +452,19 @@ def needs_now(asked: float, last: Sequence[float], most: float) -> float:
     return min(math.ceil(max(last) * 1.1 * 2) / 2 if last else asked, most_for_one(most))
 
 
+def needs_for(files: frozenset[str], asked: float, runs: Mapping[frozenset[str], Sequence[float]], most: float) -> float:
+    """What a run held to those files needs, by the runs of its command, each known by the files it was held to: none, where it ran whole."""
+    if files in runs or not files:
+        return needs_now(asked, runs.get(files, ()), most)
+    needed = {of: needs_now(asked, held, most) for of, held in runs.items()}
+    enough = [asked, *(needs for of, needs in needed.items() if not of or files < of)]
+    if files <= frozenset().union(*needed):
+        cheapest = {min((of for of in needed if file in of), key=needed.__getitem__) for file in files}
+        enough.append(sum(needed[of] for of in cheapest))
+    parts = [needs for of, needs in needed.items() if of and of < files]
+    return min(max(min(enough), *parts, 0), most_for_one(most))
+
+
 def unasked(ended: int, limit: float) -> str:
     what = "a process" if ended == 1 else f"{ended} processes"
     return (f"room: the kernel ended {what} here: a command that did not ask for room may hold {limit:.1f}G. "
@@ -466,12 +484,13 @@ def heavy(asked: Run, command: list[str]) -> int:  # pragma: no cover: becomes t
     if asked.may and not (said := may()).may:
         print(refusal(asked.label or " ".join(command), said), file=sys.stderr)
         return CLOSED
-    mine = asked_for(asked, command, machine(), project_here())
+    project, files = project_here(), files_of(asked)
+    mine = asked_for(asked, command, machine(), project)
     with entered(mine) as entry:
         wait_for_room(mine, entry, fifos, asked.may)
         # Its own process goes into the scope and keeps the entry's lock, so nothing is on the list that does not run.
         os.set_inheritable(entry, True)
-        inside = [sys.executable, os.path.realpath(__file__), "__started", str(entry), *command]
+        inside = [sys.executable, os.path.realpath(__file__), "__started", str(entry), key_of(f"{project}: {called_as(asked, command)}", files), *command]
         whole = in_scope(mine, own_cgroup(), inside) if user_manager() else inside
         os.execvp(whole[0], whole)
 
@@ -483,12 +502,22 @@ def asked_for(asked: Run, command: Sequence[str], here: Machine, project: str) -
     most = min(most_for_one(here.most), here.share.most if here.share else here.most)
     if beside > most:
         die(f"it needs {beside:g}G, and {os.uname().nodename} never has more than {most:.1f}G for one run")
-    label = " ".join((asked.label or " ".join(command)).split())
-    needs = min(needs_now(beside, measured().get(f"{project}: {label}", ()), here.most), most)
+    label, files = called_as(asked, command), files_of(asked)
+    needs = min(needs_for(files, beside, measured_of(f"{project}: {label}"), here.most), most)
+    if files:
+        label += f" of {next(iter(files)) if len(files) == 1 else f'{len(files)} files'}"
     # Never under twice the number beside the command: a few small runs of it say nothing of a large one.
     limit = min(2 * max(needs, beside), here.share.most if here.share else math.inf)
     return Heavy(uuid.uuid4().hex, getpass.getuser(), label, project, worker(os.environ), needs, limit,
                  asked.processes or here.threads, time.time())
+
+
+def called_as(asked: Run, command: Sequence[str]) -> str:
+    return " ".join((asked.label or " ".join(command)).split())
+
+
+def files_of(asked: Run) -> frozenset[str]:
+    return frozenset(asked.of.split())
 
 
 def in_scope(run: Heavy, caller: Path, command: Sequence[str]) -> list[str]:
@@ -499,7 +528,7 @@ def in_scope(run: Heavy, caller: Path, command: Sequence[str]) -> list[str]:
             f"--property=MemoryMax={round(run.limit * GIB)}", "--property=MemorySwapMax=0", "--property=OOMPolicy=continue", *bound, "--", *command]
 
 
-def started(entry: int, command: list[str]) -> int:  # pragma: no cover: runs the command; test_a_heavy_run_* hold it
+def started(entry: int, key: str, command: list[str]) -> int:  # pragma: no cover: runs the command; test_a_heavy_run_* hold it
     """The rest of a heavy run, in its scope: runs the command, measures it, and takes it off the list."""
     at = own_cgroup() if own_cgroup().name.startswith(UNIT) else None
     mine = replace(entry_of(os.pread(entry, 65536, 0).decode()), scope=str(at or ""))
@@ -523,8 +552,8 @@ def started(entry: int, command: list[str]) -> int:  # pragma: no cover: runs th
             code = child.wait(SAMPLE)
             break
     ended = killed(at) if at else 0
-    if at:
-        remember(f"{mine.project}: {mine.label}", max(most, mine.limit) if ended else most)
+    if at and (ended or 0 <= code < 128 or most > mine.needs):  # one that a signal cut short was not seen whole
+        remember(key, max(most, mine.limit) if ended else most)
     if ended:
         print(f"room: the kernel ended {ended} of its processes: it took more than {mine.limit:g}G. Its next run asks for "
               f"{needs_now(0, [mine.limit], machine().most):g}G and may take twice that.", file=sys.stderr)
@@ -746,6 +775,17 @@ def measured() -> dict[str, list[float]]:
         return json.loads(memory_file().read_text())
     except (OSError, ValueError):
         return {}
+
+
+def key_of(command: str, files: frozenset[str]) -> str:
+    """What the runs of a project's command held to those files are kept under: the command's line, then one for each file."""
+    return "\n".join([command, *sorted(files)])
+
+
+def measured_of(command: str) -> dict[frozenset[str], list[float]]:
+    """What the last runs of a project's command held, by the files they were held to."""
+    split = [(key.split("\n"), held) for key, held in measured().items()]
+    return {frozenset(lines[1:]): held for lines, held in split if lines[0] == command}
 
 
 def remember(key: str, gib: float) -> None:
