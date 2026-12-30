@@ -85,7 +85,7 @@ function waitsFor(u: Box["u"], o: Handoff): string {
 export const offerShows = (u: Box["u"], confirming: boolean): string => `${offerKey(u)} ${working(u)} ${confirming}`;
 /** To hand off from its committed handoff, else to have the session write one or update one edited since its commit; the handoff's link opens
  * it, to be read first. A handoff a prompt came after is still handed off from, once a second click confirms it (`confirming`, after the
- * first), and offered to update beside that; so is one from a session whose command left running would tell the new session nothing of its
+ * first), and offered to update beside that; so is one from a session whose command left running would tell the new context nothing of its
  * end, with no update. While it is at work, a press on hand off is kept instead, with nothing to confirm, as it waits for a fresh handoff;
  * a kept one says what it waits for, and is taken back. */
 export function offerRow(u: Box["u"], confirming = false): El<OfferDo>[] {
@@ -96,7 +96,7 @@ export function offerRow(u: Box["u"], confirming = false): El<OfferDo>[] {
   const back = (textContent: string, title: string) => h("button", { type: "button", className: "behind", textContent, title, do: { handOff: o, as: "take-back" as const } });
   const failed = o.kept?.failed ? [h("span", { className: "failed", textContent: `not handed off: ${o.kept.failed}` }), back("dismiss", "you have read it")] : [];
   const carried = jobs.length ? [h("span", { className: "carries", textContent: `carries ${jobs.length} job${jobs.length > 1 ? "s" : ""}`,
-    title: `a hand-off carries these to the new session, which the pickup line names:\n${jobs.map((j) => `${j.command} (${j.job})`).join("\n")}` })] : [];
+    title: `a hand-off carries these to the new context, which the pickup line names:\n${jobs.map((j) => `${j.command} (${j.job})`).join("\n")}` })] : [];
   const waits = o.kept?.waits ? [h("span", { textContent: waitsFor(u, o) }), back("take back", "the session is not handed off")] : null;
   if (!o.path) return [...failed, ...carried, ...(waits ?? []), request("write")];
   const link = h("a", { href: o.url!, textContent: "handoff", title: `${o.path}\n${o.behind ? "written before your last message" : o.offer === "update" ? "edited since its commit" : "committed"}`, do: { read: o.url! } });
@@ -105,7 +105,7 @@ export function offerRow(u: Box["u"], confirming = false): El<OfferDo>[] {
   if (working(u) && o.offer === "hand-off") return [...failed, link, ...carried, go("hand-off", `once its turn has ended and its handoff is up to date: ${OFFERS["hand-off"].title}`), ...update];
   if (!o.behind && !o.unheard) return [...failed, link, ...carried, ...(update.length ? update : [go(o.offer)])];
   const asks = h("button", { type: "button", className: "behind", textContent: confirming ? "hand off anyway? again to confirm" : OFFERS["hand-off"].button,
-    title: `${o.unheard ? "a command it left running still runs, and the new session will not hear of its end\n" : ""}${OFFERS["hand-off"].title}`,
+    title: `${o.unheard ? "a command it left running still runs, and the new context will not hear of its end\n" : ""}${OFFERS["hand-off"].title}`,
     do: confirming ? { handOff: o, as: "hand-off" as const } : { confirm: true as const } });
   return [...failed, link, ...carried, asks, ...update];
 }
@@ -166,8 +166,8 @@ export const sentSaid = (a: Answer & { stuck?: boolean }, staged = 0): Said => a
   : !a.ok ? refused(`not sent: ${a.error}`) : { text: `sent to tmux pane ${a.pane}${staged ? ` · ${staged} staged, not sent` : ""}` };
 /** What is said while the hub works on a press. */
 export const askingWords = (as: Asks, u: Box["u"]): string => as === "take-back" ? "taking the hand-off back" : as !== "hand-off" ? `asking the session to ${as} its handoff`
-  : working(u) ? "keeping the hand-off for the end of its turn" : "handing off: /clear, then the new session picks up the handoff";
-/** What a hand-off came to where it did not end in the new session, whose `unit` the answer names: a step refused after the /clear started it
+  : working(u) ? "keeping the hand-off for the end of its turn" : "handing off: /clear, then the new context picks up the handoff";
+/** What a hand-off came to where it did not end in the new context, whose `unit` the answer names: a step refused after the /clear started it
  * is for that one's box to say; one kept or taken back, its offer says. */
 export const handedSaid = (a: Answer & { asked?: string; queued?: boolean; unit?: string }, as: Asks): Said | null =>
   a.ok ? (!a.asked ? null : a.queued ? { text: `asked the session to ${a.asked} its handoff; it is at work, so the request waits its turn there`, ms: LONG }

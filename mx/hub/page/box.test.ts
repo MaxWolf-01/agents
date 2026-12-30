@@ -141,7 +141,7 @@ test("a hand-off refused says whether it was handed off or not asked, one that s
 test("while the hub works on a press, the box says at what", () => {
   const says = (as: B.Asks, state = "idle") => B.askingWords(as, answering({ state }));
   expect([says("write", "busy"), says("take-back", "busy"), says("hand-off", "busy"), says("hand-off")]).toEqual(["asking the session to write its handoff", "taking the hand-off back",
-    "keeping the hand-off for the end of its turn", "handing off: /clear, then the new session picks up the handoff"]);
+    "keeping the hand-off for the end of its turn", "handing off: /clear, then the new context picks up the handoff"]);
 });
 
 test("a hand-off leaves you in the session its /clear started, a refusal after that included, else where you are", () => {

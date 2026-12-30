@@ -1055,11 +1055,11 @@ ROUTES = (
           doc="""{"unit", "offer", "path"?, "at"?, "behind"?, "unheard"?, "working"?}, from the hub tab with its X-Hub-Token: what the
           unit's box offered, as /api/u/<key> gave its "handoff", "working": whether it showed the session at work, "offer" the one clicked: "update" is
           also taken where it offered to hand off. "hand-off" answers {"unit", "view", "pane", "handoff"},
-          "unit" the new session's, or, of a session at work, {"kept": true}: it is carried out once the turn has ended
+          "unit" the new context's, or, of a session at work, {"kept": true}: it is carried out once the turn has ended
           and the handoff is fresh, which /events tells as {"type": "handed-off", "unit", "to"}, "to" the
-          new session's unit; the offer "take-back" lets go of it, and of what its failure said, and answers {"taken_back": true};
+          new context's unit; the offer "take-back" lets go of it, and of what its failure said, and answers {"taken_back": true};
           "write" or "update" answers {"asked", "pane", "queued"}, "queued" where the session is at work and the request waits its turn there;
-          409 {"error": why, "unit"?} where a step is refused, "unit" the new session's once it started."""),
+          409 {"error": why, "unit"?} where a step is refused, "unit" the new context's once it started."""),
     Route("POST", "/api/drop?unit=&name=", lambda h: h.drop(), token=True,
           doc="""a file's bytes, from the hub tab with its X-Hub-Token: saved, answers {"path"}. With no
           unit, it is for the first prompt of a session not started yet."""),

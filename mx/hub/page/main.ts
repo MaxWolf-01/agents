@@ -2677,7 +2677,7 @@ async function handOff(box, { path, at, behind, unheard }: Partial<Handoff>, off
     if (box.held === refusal) refusal.offer = Box.offerKey(unit(box.unit));
     return;
   }
-  // a step refused after the /clear started a new session: the old one is gone, and the new one is where to act
+  // a step refused after the /clear started a new context: the old one is gone, and the new one is where to act
   await refresh([], hostOf(box.unit));
   frameUnit(to);
   if (current !== to) return came ? refuse(box, came.text) : tell(box, `handed off to session ${to.slice(0, 8)}`);
