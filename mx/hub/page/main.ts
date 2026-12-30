@@ -315,17 +315,23 @@ async function bring(U, again?) {
 const laidOutOf = (peer) => laidOut().map((u) => u.unit).filter((U) => peerOf(U) === peer).sort((a, b) => +(b === current) - +(a === current));
 
 // The details a read of a host waits for; those reading.ts names are let go. A peer's are all that are due,
-// one after another (alone), the unit you are in first, each drawn as it comes. False where a newer read of the peer
-// cut it short, which is told what this one left.
+// one after another (alone), the unit you are in first and drawn at once, the rest drawn together when the read ends
+// or yields to a newer one. False where a newer read of the peer cut it short, which is told what this one left.
 async function hold(peer, again) {
   const r = readers.get(peer), mine = laidOutOf(peer), wanted = mine.filter((U) => due(U, again));
   for (const U of letGo([...details.keys()].filter((U) => peerOf(U) === peer), mine, read.units, hiddenAccounts)) details.delete(U);
   if (!peer) return await Promise.all(wanted.filter((U) => U === current || again.has(U)).map((U) => bring(U, again))), true;
+  let dirty = false;
   while (wanted.length) {
-    await bring(wanted.shift(), again);
-    derive();
-    draw();
-    if (r.next && wanted.length) return wanted.forEach((U) => r.again.add(U)), false; // each read brings one, however fast its events come
+    const U = wanted.shift();
+    await bring(U, again);
+    if (U === current) { derive(); draw(); dirty = false; }
+    else dirty = true;
+    if (r.next && wanted.length) {
+      if (dirty) { derive(); draw(); }
+      for (const left of wanted) if (again.has(left)) r.again.add(left);
+      return false; // each read brings one, however fast its events come
+    }
   }
   return true;
 }
