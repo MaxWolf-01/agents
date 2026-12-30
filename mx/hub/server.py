@@ -45,7 +45,7 @@ from .file_responses import (
     content_type, copy_banner, fork_line, gzipped_json, house_font, html_type, listing, markdown_page, renders_with,
     review_badge, stream_headers, takes_gzip, unreachable_page, with_links_caught,
 )
-from .translation import Script, sources
+from .translation import DIFFVIEW, Script, for_script_element, sources
 
 
 @dataclass(frozen=True)
@@ -778,7 +778,7 @@ class Hub:
         """What the hub tab runs, translated."""
         self.streams = self.sources.bin / "container-hub-streams.js"
         self.landscape_page = self.sources.bin / "container-hub-landscape.html"
-        self.page_code = (self.tab, *sources(self.script.page), self.streams, self.landscape_page, self.sources.bin / "diffview.html", TOKENS, FONTS / "fonts.css",
+        self.page_code = (self.tab, *sources(self.script.page), self.streams, self.landscape_page, self.sources.bin / "diffview.html", *sources(DIFFVIEW), TOKENS, FONTS / "fonts.css",
                           *sorted(programs.house_css.SCHEMES.glob("*.css")), *programs.house_css.SCRIPTS.values())
         """The pages' code, which the hub reads at each request: a change to it is told to every event stream (tell_code)."""
         self.answering: set["Handler"] = set()
@@ -880,7 +880,7 @@ class Hub:
 
     def tab_page(self) -> bytes:
         """The hub tab, its script in it, before what is of one request or one hub is written in."""
-        return self.tab.read_bytes().replace(b"__HUB_TAB__", self.script.read().replace(b"</script", rb"<\/script"))
+        return self.tab.read_bytes().replace(b"__HUB_TAB__", for_script_element(self.script.read()))
 
     def tab_version(self, tab: bytes) -> str:
         """The version of the code a hub tab runs: its page as tab_page has it, the shared worker holding its streams, and the trellis it loads."""

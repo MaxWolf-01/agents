@@ -1,6 +1,8 @@
-"""The hub tab's script: `page/*.ts` as one JavaScript module, which bun translates them to where it is, and which a release carries."""
+"""A page's script, the hub tab's and diffview's: the TypeScript of its directory as one JavaScript module, which bun translates it to where
+it is, and which a release carries."""
 
 import hashlib
+import re
 import shutil
 import subprocess
 import sys
@@ -9,8 +11,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 PAGE = Path(__file__).resolve().parent / "page"
+DIFFVIEW = PAGE.parents[1] / "diffview" / "page"
+PAGES = {PAGE: "the hub tab", DIFFVIEW: "diffview's page"}
 RELEASED = "released.js"
-"""In PAGE, the script as the last release translated it, its first line naming the sources it is of. A release commit alone writes it."""
+"""In a page's directory, the script as the last release translated it, its first line naming the sources it is of. A release commit alone writes it."""
 
 
 class Script:
@@ -40,12 +44,27 @@ class Script:
             instead = self.last[1] if self.last else released
             if not instead:
                 raise
-            print(f"the hub tab runs {'its script as last served' if self.last else 'the last release of its script'}: {e}", file=sys.stderr, flush=True)
+            print(f"{PAGES.get(self.page, self.page)} runs {'its script as last served' if self.last else 'the last release of its script'}: {e}", file=sys.stderr, flush=True)
             return instead
 
 
+IMPORTED = re.compile(r"""^(?:import|export)\b[^"';]*["'](\.[^"']*\.ts)["']""", re.M)
+
+
 def sources(page: Path = PAGE) -> list[Path]:
-    return sorted(p for p in page.glob("*.ts") if not p.name.endswith((".test.ts", ".d.ts")))
+    """main.ts and what it imports, the modules of another page's directory included."""
+    found, todo = set(), [page / "main.ts"]
+    while todo:
+        path = todo.pop()
+        if path not in found:
+            found.add(path)
+            todo += [(path.parent / name).resolve() for name in IMPORTED.findall(path.read_text())]
+    return sorted(found)
+
+
+def for_script_element(script: bytes) -> bytes:
+    """The script as an HTML page holds it, where nothing in it ends its element."""
+    return script.replace(b"</script", rb"<\/script")
 
 
 def digest(page: Path) -> str:
@@ -70,12 +89,12 @@ def translated(page: Path, find: Callable[[], str | None] = found_bun, run: Call
     """OSError where there is no bun, or a source it cannot translate."""
     bun = find()
     if not bun:
-        raise FileNotFoundError("no bun on PATH to translate mx/hub/page with; https://bun.sh installs it")
+        raise FileNotFoundError(f"no bun on PATH to translate {page} with; https://bun.sh installs it")
     ran = run([bun, "build", str(page / "main.ts"), "--target=browser", "--external=__TRELLIS__*"], capture_output=True, check=False)
     if ran.returncode:
         raise OSError(f"bun does not translate {page}: {ran.stderr.decode(errors='replace').strip()}")
     return ran.stdout
 
 
-def release(page: Path = PAGE, translate: Callable[[Path], bytes] = translated) -> None:
+def release(page: Path, translate: Callable[[Path], bytes] = translated) -> None:
     (page / RELEASED).write_bytes(header(digest(page)) + b"\n" + translate(page))
