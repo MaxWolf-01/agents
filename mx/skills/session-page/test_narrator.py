@@ -45,8 +45,9 @@ answered:
 - [Q8] whether the first bank goes
   - Kind: permission
   - Matters: little, both banks load
-  - (a) delete it: 40 lines less
+  - (a) delete it: 40 lines less *my pick*
   - (b) keep it: the import still reads it
+  - Why: 40 lines cost more than one changed import
   - Ticket: ledger-banks D5
   - unblocks: the ledger-banks build, about an hour
 
@@ -54,15 +55,17 @@ answered:
 
 - show/banks.html: both banks side by side
 """
+WHY = "  - Why: 40 lines cost more than one changed import\n"
 RECORD = """# The ledger has a second bank, and its tests have not run yet
 
 ## Questions
 
 - [Q8] **Should the first bank go?** little, both banks load what the import **reads**
-  - (a) Delete it
+  - (a) Delete it *my pick*
     - Gives: 40 lines less
   - (b) Keep it
     - Gives: the import goes on reading it
+  - Why: one import is cheaper to change than 40 lines are to keep
   - Ticket: ledger-banks D5
   - Unblocks: the build of the banks, about an hour
 
@@ -288,7 +291,7 @@ REPLACING = DESIGN.replace("answered:\n  Q7: a", "superseded:\n  Q7: Q8")
 UNCRITICISED = {
     "a permission": (NOTES, True, "permission"),
     "a fact only the user has": (NOTES.replace("Kind: permission", "Kind: fact"), True, "fact"),
-    "a blind question": (NOTES.replace("  - Kind: permission\n  - Matters: little, both banks load\n  - (a) delete it: 40 lines less\n  - (b) keep it: the import still reads it\n",
+    "a blind question": (NOTES.replace("  - Kind: permission\n  - Matters: little, both banks load\n  - (a) delete it: 40 lines less *my pick*\n  - (b) keep it: the import still reads it\n  - Why: 40 lines cost more than one changed import\n",
                                        "  - Blind: show/banks.html\n"), True, "blind"),
     "a design question the coin leaves out": (DESIGN, False, "coin"),
     "one that supersedes a question a critic read": (REPLACING, True, "criticised before"),
@@ -343,7 +346,7 @@ def test_a_design_question_added_in_the_second_round_gets_no_critic_and_its_line
     notes.write_text(DESIGN)
     models(ASKS, tossed=False)
     assert narrate(worked_example, unrecorded).how == "asked"
-    notes.write_text(notes.read_text().replace("## Links", "- [Q9] where the bank lives\n  - Kind: design\n  - Matters: yes, it is read each night\n  - (a) a file\n  - (b) a table\n\n## Links", 1))
+    notes.write_text(notes.read_text().replace("## Links", "- [Q9] where the bank lives\n  - Kind: design\n  - Matters: yes, it is read each night\n  - (a) a file\n  - (b) a table\n  - Why: no pick, both are read once\n\n## Links", 1))
     prompts = models()
     narrate(worked_example, unrecorded)
     assert prompts["critic"] == []
@@ -402,6 +405,8 @@ BROKEN = {
     "a to-do the notes do not have": (RECORD.replace("## Links", "## To do\n\n- [A9] **Run the suite** it has not run\n\n## Links"), "A9"),
     "the options in another order": (RECORD.replace("(a) Delete it", "(b) Delete it").replace("(b) Keep it", "(a) Keep it"), "Q8"),
     "a question cut off from its ticket": (RECORD.replace("  - Ticket: ledger-banks D5\n", ""), "ledger-banks D5"),
+    "the agent's pick on the other option": (RECORD.replace(" *my pick*", "").replace("(b) Keep it", "(b) Keep it *my pick*"), "Q8"),
+    "why it is the agent's pick left out": (RECORD.replace("  - Why: one import is cheaper to change than 40 lines are to keep\n", ""), "would take its pick on Q8"),
     "what an answer unblocks left out": (RECORD.replace("  - Unblocks: the build of the banks, about an hour\n", ""), "what Q8 unblocks"),
     "an artefact of the notes linked in its card alone": (RECORD.replace("- [Both banks](show/banks.html): side by side", "").replace(
         "  - Ticket", "  - [Both banks](show/banks.html): side by side\n  - Ticket"), "show/banks.html"),
@@ -459,6 +464,10 @@ REFUSED = {
     "a tag an earlier turn used": (lambda n: n.write_text(NOTES.replace("[Q8]", "[Q1]")), "Q1 was already asked"),
     "a question that says not whether it matters": (lambda n: n.write_text(NOTES.replace("  - Matters: little, both banks load\n", "")), "Q8 needs a `  - Matters: "),
     "a question of no kind": (lambda n: n.write_text(NOTES.replace("  - Kind: permission\n", "")), "Q8 needs a `  - Kind: <kind>` line"),
+    "a permission with a pick and no reason": (lambda n: n.write_text(NOTES.replace(WHY, "")), "Q8 needs a `  - Why: "),
+    "a design question that says neither a pick nor why it has none": (
+        lambda n: n.write_text(DESIGN.replace(WHY, "").replace(" *my pick*", "")), "Q8 needs a `  - Why: "),
+    "a question with two picks": (lambda n: n.write_text(NOTES.replace("still reads it\n", "still reads it *my pick*\n")), "Q8 marks 2 options"),
     "a file that does not exist": (lambda n: (n.parent.parent / "show" / "banks.html").unlink(), "does not exist"),
     "a page changed since its cold read": (
         lambda n: (page := n.parent.parent / "show" / "banks.html").write_text(page.read_text() + "<p>More</p>"), "cold as it stands. Run `cold-read"),
@@ -501,6 +510,7 @@ def test_the_examples_in_the_rules_are_ones_the_readers_take(tmp_path: Path) -> 
     (question,) = turn.questions
     full, *rest = question.options
     assert rest and full.leads and full.gives and full.costs
+    assert question.why and [o.pick for o in question.options] == [True, False]
     assert question.ticket and question.recap and question.links and turn.todos[0].recap and turn.todos[0].links
     session_page.check_current_forms(record)
 
@@ -508,7 +518,7 @@ def test_the_examples_in_the_rules_are_ones_the_readers_take(tmp_path: Path) -> 
     notes.write_text(example(narrator.HERE / "RULES.md"))
     turn = narrator.turn_from(notes, tmp_path)
     asked = narrator.cards_of(notes.read_text())["Q7"]
-    assert asked.kind == "design" and asked.matters
+    assert asked.kind == "design" and asked.matters and asked.why and asked.picks == ("a",)
     assert [(q.tag, q.ticket) for q in turn.questions] == [("Q7", "upload-retries D5")] and [t.tag for t in turn.todos] == ["A3"]
     assert set(turn.answered) == {"Q3", "Q4", "A2"} and turn.superseded == {"Q5": "Q7"}
     assert [link.path for link in turn.links] == ["agent/show/upload-retries/before-after.html"]

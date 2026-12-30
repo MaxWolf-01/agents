@@ -26,7 +26,7 @@ import critic
 import model_call
 import session_log
 from session_page import (
-    BLIND, FRONTMATTER, NOTES, STAMP, TICKET, Chat, Link, Question, RecordError, Session, ToDo, Turn, check_linked, check_links,
+    BLIND, FRONTMATTER, NOTES, PICK, STAMP, TICKET, Chat, Link, Question, RecordError, Session, ToDo, Turn, check_linked, check_links,
     check_ticket_questions, check_written, file_part, held_in_tickets, in_order, local_file, numbered, read_frontmatter, read_session,
     read_transcript, said, sent, settle, settled_in, tracker, turn_of, turn_starts, write_whole,
 )
@@ -41,8 +41,10 @@ CARD_SECTIONS = ("Questions", "To do")
 CARD_ITEM = re.compile(r"- \[([QA]\d+)\]")
 KIND = re.compile(r"Kind:\s*(\S+)")
 MATTERS_ITEM = re.compile(r"matters:\s*(\S.*)", re.I)
+WHY_ITEM = re.compile(r"why:\s*(\S.*)", re.I)
 UNBLOCKS_ITEM = re.compile(r"unblocks:\s*(\S.*)", re.I)
 OPTION_ITEM = re.compile(r"\s+- \(([a-z])\)")
+MARK = "*my pick*"
 LINK_TARGET = re.compile(r"\]\(([^()\s]+)\)")
 
 
@@ -297,13 +299,15 @@ class Card:
     """What the user's answer to a question or to-do is read by, which the narrator keeps as the notes have it."""
 
     options: tuple[str, ...] = ()
+    picks: tuple[str, ...] = ()  # the options marked as the agent's pick
     ticket: str = ""
     blind: str = ""
     # the notes' alone: which kind of question it is, and the item as they write it
     kind: str = field(default="", compare=False, repr=False)
     text: str = field(default="", compare=False, repr=False)
     matters: str = field(default="", compare=False, repr=False)
-    unblocks: str = field(default="", compare=False, repr=False)  # in each one's own words
+    why: str = field(default="", compare=False, repr=False)  # in each one's own words, as is what it unblocks
+    unblocks: str = field(default="", compare=False, repr=False)
 
 
 def cards_of(text: str) -> dict[str, Card]:
@@ -322,9 +326,14 @@ def cards_of(text: str) -> dict[str, Card]:
     def one(pattern: re.Pattern, under: list[str], pick: Callable[[re.Match], str]) -> str:
         return next((pick(m) for line in under if (m := pattern.fullmatch(line.strip().removeprefix("- ")))), "")
 
-    return {tag: Card(tuple(m.group(1) for line in under if (m := OPTION_ITEM.match(line))),
+    def picks(under: list[str]) -> tuple[str, ...]:
+        options = re.split(r"^\s+- ", "\n".join(under), flags=re.M)
+        return tuple(o[1] for o in options if re.match(r"\([a-z]\)", o) and PICK.search(o))
+
+    return {tag: Card(tuple(m.group(1) for line in under if (m := OPTION_ITEM.match(line))), picks(under),
                       one(TICKET, under, lambda m: f"{m.group(1)} {m.group(2)}"), one(BLIND, under, lambda m: m.group(1)),
                       one(KIND, under, lambda m: m.group(1)), "\n".join(under).strip(), one(MATTERS_ITEM, under, lambda m: m.group(1)),
+                      one(WHY_ITEM, under, lambda m: m.group(1)),
                       one(UNBLOCKS_ITEM, under, lambda m: m.group(1)))
             for tag, under in lines.items()}
 
@@ -355,6 +364,11 @@ def check_notes(session: Session, notes: Path) -> None:
                                            "the call may be yours to make")
         if len(card.options) < 2:
             raise RecordError(notes, None, f"{tag} needs at least two options, each a `  - (a) …` line under it, or a `  - Blind: <path>` line")
+        if len(card.picks) > 1:
+            raise RecordError(notes, None, f"{tag} marks {len(card.picks)} options `{MARK}`: mark the one you would take")
+        if not card.why and (card.picks or card.kind != "fact"):
+            raise RecordError(notes, None, f"{tag} needs a `  - Why: <one line>` line under it: why you would take the option you mark `{MARK}`, "
+                                           "or, where you truly have no pick, why you have none")
     for tag, weighed in critic.weighed_in(notes.read_text()).items():
         if not weighed.account:
             raise RecordError(notes, None, f"{tag} has nothing after `{critic.WEIGHED[2:]}`. {critic.TO_WEIGH}")
@@ -395,6 +409,8 @@ def check_against_notes(record: Path, text: str, notes: str, shown: str) -> None
     for tag, card in wanted.items():
         if written[tag] != card:
             raise RecordError(record, None, f"{tag} has {written[tag]} in the record and {card} in the notes; the user's answer is read by these")
+        if card.why and not written[tag].why:
+            raise RecordError(record, None, f"the notes say why the agent would take its pick on {tag}, or has none, and the record has no `- Why:` line for it")
         if card.unblocks and not written[tag].unblocks:
             raise RecordError(record, None, f"the notes say what {tag} unblocks and the record has no `- Unblocks:` line for it")
     if unlinked := [path for path in links_in(notes) if path not in links_in(text)]:

@@ -25,9 +25,9 @@ from session_checks import ACCOUNT_VARIABLE, logged
 
 SESSION = "a97e55e5-0000-4000-8000-000000000000"
 BEFORE = "bef0e000-0000-4000-8000-000000000000"
-RECORD = "---\ndate: {day}\n---\n\n# The second bank is in\n\n## Questions\n\n- [Q1] **Keep the old bank?** It holds last year's entries.\n  - (a) Keep it.\n  - (b) Drop it.\n\n## Details\n\nBoth banks load.\n"
+RECORD = "---\ndate: {day}\n---\n\n# The second bank is in\n\n## Questions\n\n- [Q1] **Keep the old bank?** It holds last year's entries.\n  - (a) Keep it. *my pick*\n  - (b) Drop it.\n  - Why: last year is still asked for.\n\n## Details\n\nBoth banks load.\n"
 
-NOTES = "- both banks load, checked once\n\n## Questions\n\n- [Q1] whether the old bank stays; it holds last year's entries\n  - Kind: design\n  - Matters: little, both load\n  - (a) keep it\n  - (b) drop it\n"
+NOTES = "- both banks load, checked once\n\n## Questions\n\n- [Q1] whether the old bank stays; it holds last year's entries\n  - Kind: design\n  - Matters: little, both load\n  - (a) keep it *my pick*\n  - (b) drop it\n  - Why: last year is still asked for\n"
 
 
 class Agy:

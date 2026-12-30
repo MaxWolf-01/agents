@@ -50,10 +50,12 @@ One `- [Dn] **headline** detail` item each, the tag continued from the highest t
 ```markdown
 ## Questions
 
-- [D1] **Retry the upload, or fake the clock?** A retry hides a real slowdown; a fake clock makes the test say nothing about timing.
+- [D1] **Retry the upload, or fake the clock?** A retry hides a real slowdown; a fake clock makes the test say nothing about timing. My pick: the fake clock, since the slowdown has a benchmark of its own.
 - [D2] **Keep the test in the fast suite?** It takes four seconds either way.
   - Ruled 2026-09-21: keep it in the fast suite.
 ```
+
+The detail of a design or permission question ends with the asker's pick and one line of why, or says why there is none.
 
 A question is open, and in the board's needs-me group, until `tracker rule` writes the user's answer under it.
 A question with no ticket to hang on, or one a build's ruling leaves open, is filed as a proposed ticket, whose ruling is the answer.

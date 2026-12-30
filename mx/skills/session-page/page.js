@@ -452,7 +452,7 @@ window.reloadWouldLose = () => noting !== null || unfiled > 0
 
 const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 const picked = (row, s) => {
-  const c = cardOf(row), option = s.pick && c && c.querySelector(`tr[data-option="${s.pick}"] td:nth-child(2)`)
+  const c = cardOf(row), option = s.pick && c && c.querySelector(`tr[data-option="${s.pick}"] .option`)
   return option ? `${s.pick} · ${option.textContent.trim()}` : s.pick
 }
 const staged = (row) => {

@@ -62,7 +62,8 @@ function answer(q: Queue, i: Item): Part {
     i.links?.length && h("div", { className: "q-links" }, ...i.links.map((l, n) => h<QueueDo>("a", { href: q.url(l.href, i.host), target: "_blank", rel: "noopener", title: `opens ${plain(l.text)} in a tab of its own` },
       h("span", {}, glyph("open")), h("span", { textContent: l.text }), ...(n ? [] : [cap("v")])))),
     i.options?.length && h("div", { className: "q-options" }, ...i.options.map((o) => h<QueueDo>("button", { className: "q-opt", do: { option: i.id, letter: o.letter },
-      title: `puts "${answerOf(i, o.letter)}" in the field, for your words after it; ctrl+enter sends it` }, h("b", { textContent: o.letter }), h("span", { innerHTML: o.text })))),
+      title: `puts "${answerOf(i, o.letter)}" in the field, for your words after it; ctrl+enter sends it` }, h("b", { textContent: o.letter }), h("span", {}, h("span", { innerHTML: o.text }), ...(o.pick ? [h("span", { className: "q-pick", textContent: "my pick" })] : []))))),
+    i.pick && h("div", { className: "q-would", innerHTML: i.pick }),
     h("slot", { dataset: { field: i.id } }), can && h("slot", { dataset: { files: i.id } }), !can && !life && line("The session is at work: it takes an answer once its turn ends."),
     sent && line(`sent ${q.now - sent.at < 60 ? "just now" : `${agoWords(sent.at, q.now)} ago`}: ${sent.text}`), failed && line(failed, "q-said bad"),
     ...(q.later?.id === i.id ? times(q.later, i, q.now) : [h<QueueDo>("div", { className: "q-acts" }, ...kept([

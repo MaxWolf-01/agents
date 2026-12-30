@@ -47,7 +47,9 @@ export interface Ask {
   detail: string;
   recap: string;
   unblocks: string;
-  options: { letter: string; text: string }[];
+  options: { letter: string; text: string; pick?: boolean }[];
+  /** What the session would take and why, as HTML; "" where it says nothing of it, absent from a host whose hub is older. */
+  pick?: string;
   links: { text: string; href: string }[];
 }
 

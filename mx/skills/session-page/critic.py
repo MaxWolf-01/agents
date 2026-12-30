@@ -1,5 +1,5 @@
 """The critic: a model call that reads one question the notes put to the user, before the user does, and names the
-options to take out of it and the answers missing from it. CRITIC.md is its system prompt.
+options to take out of it, a better pick than the marked one, and the answers missing from it. CRITIC.md is its system prompt.
 
 It sees the question, what it rests on, the text of its artefacts and what the user said in the session, and nothing
 else of it. What it names goes into the notes under HEADING (`section`), where the session weighs it before the record
@@ -39,7 +39,8 @@ TO_WEIGH = (
     "the work: take out each option it would drop, unless it is wrong on a fact, and weigh each answer: put it in place of a weaker "
     "option, ask something else under the same tag, decide it yourself and take the question out, or let it stand. Where one option is "
     f"left there is no question. The question ends with no more options than it had. After `{WEIGHED[2:]}` say what you took, which options went, "
-    "in their words, and why, and name each `(letter)` the critic would drop."
+    "in their words, and why, and name each `(letter)` the critic would drop. "
+    "Where it names a better pick than yours and is right, move your mark and its `Why:`."
 )
 
 

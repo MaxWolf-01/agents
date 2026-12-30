@@ -127,6 +127,12 @@ test("the item in hand shows its recap and what it leans on, linked where the hu
   expect([texts(d, "div.q-recap"), all(d, "div.q-links a")[0]!.props.href, click(d, "button.q-opt", "A grid")]).toEqual([["One voice & no more."], "served:pc:agent/x.html", { option: id("Q1"), letter: "b" }]);
 });
 
+test("the item in hand marks the option its session would take, with why under the options", () => {
+  const q1 = ask("Q1", { options: [{ letter: "a", text: "A list", pick: true }, { letter: "b", text: "A grid" }], pick: "<p>I would take a: it <em>scans</em>.</p>" });
+  const d = drawn(queue([session([q1])], JUDGED));
+  expect([texts(d, "button.q-opt").map((t) => t.includes("my pick")), texts(d, "div.q-would")]).toEqual([[true, false], ["I would take a: it scans."]]);
+});
+
 test("a session at work takes no answer, and says so, its field there for a word on what is done", () => {
   const of = (state: string) => { const q = queue([session([ask("Q1")], { state })], JUDGED), d = drawn(q); return [all(d, "slot").map((s) => s.props.dataset), all(d, "button.solid").length, texts(d, "p.q-said"), Queue.entered(q.all[0]!)]; };
   expect(of("idle")).toEqual([[{ field: id("Q1") }, { files: id("Q1") }], 1, [], { send: id("Q1") }]);

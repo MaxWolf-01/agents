@@ -44,6 +44,7 @@ export interface Item {
   handle?: string;
   recap?: string;
   options?: Ask["options"];
+  pick?: Ask["pick"];
   links?: Ask["links"];
   /** A life item's. */
   source?: string;

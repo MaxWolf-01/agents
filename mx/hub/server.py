@@ -1229,7 +1229,7 @@ ROUTES = (
           "last", "number", "status_line", "needs_you" ({"questions", "todos", "unseen"},
           where it needs you), "asks" (its session page's open questions and to-dos while it runs,
           as its cards hold them: [{"handle", "kind", "written", "headline", "sig", "detail",
-          "recap", "unblocks", "options": [{"letter", "text"}], "links": [{"text", "href"}]}], the words HTML), "tty_job" (the --tty job it started that waits on you, the one
+          "recap", "unblocks", "options": [{"letter", "text", "pick"}], "pick", "links": [{"text", "href"}]}], the words HTML), "tty_job" (the --tty job it started that waits on you, the one
           waiting longest: {"job", "command", "at"}), "board", "worked_on" (the tickets the board
           marks),
           "dismissed", "unlisted" (dismissed, and taken off the rail's list of those), "pinned"

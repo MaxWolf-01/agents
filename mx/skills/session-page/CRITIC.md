@@ -9,6 +9,8 @@ First **take out** what cannot win. Hold every option against what they said the
 
 A defect the work can fix inside the option is no reason to take it out. An option that is worse on one count and better on another stays, however weak you find it. Most questions lose none.
 
+`*my pick*` marks the option the agent would take, and `Why:` its reason; neither is evidence for it. Where another option does better by what they said they need, **say so**.
+
 **Add** the strongest answers that are not among the options, five at most: a better solution than every option, a way to make the question go away, a simpler or more general mechanism, or the reason it should not be asked or was put wrongly, one being that little hangs on it. Make them differ from each other, and concrete enough to act on.
 
-Answer with one line for each, one or two sentences long, and nothing else. An option to take out is `- drop (b): ` and its defect, and these come first. A missing answer is `- ` and the answer.
+Answer with one line for each, one or two sentences long, and nothing else. An option to take out is `- drop (b): ` and its defect, and these come first. A better pick is `- pick (c): ` and why it beats the marked one. A missing answer is `- ` and the answer.
