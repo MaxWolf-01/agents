@@ -588,7 +588,7 @@ class Sampler:
         was = self.look()
         while not self.stop.wait(0.5):
             now = self.look()
-            idle, busy, own = ((b - a) / (now[0] - was[0]) for a, b in zip(was[1:], now[1:]))
+            idle, busy, own = ((b - a) / (now[0] - was[0]) for a, b in zip(was[1:], now[1:], strict=True))
             avail_mb = mem_available_bytes() / 2**20
             self.machine.append(Machine(was[0], now[0], idle, max(0.0, busy - own), avail_mb))
             self.mb.append((now[0], self.cgroup.mb("hub")))
@@ -1137,7 +1137,7 @@ class Work:
             if said == "ok":
                 rem = max(0.1, start + GIVE_UP - time.monotonic())
                 with bed.heard:
-                    bed.heard.wait_for(lambda: text in bed.in_pane(), timeout=rem)
+                    bed.heard.wait_for(lambda t=text: t in bed.in_pane(), timeout=rem)
                 arrived = next((at for at, _ in bed.typed if at >= sent_at), None) if text in bed.in_pane() else None
                 self.readings["prompt"].append(Reading(start, arrived or time.monotonic(), done=arrived is not None))
                 return
@@ -1626,7 +1626,8 @@ def built(at: Path, spec: dict[str, int]) -> Path:
         size.unlink(missing_ok=True)
         shutil.rmtree(world, ignore_errors=True)
         flags = [arg for k, v in spec.items() for arg in (f"--{k.replace('_', '-')}", str(v))]
-        subprocess.run([HERE / "churn-bench", "build", "--world", world, *flags], check=True)
+        env = {**os.environ, **{k: v for k, v in uv_homes().items() if v}}
+        subprocess.run([HERE / "churn-bench", "build", "--world", world, *flags], env=env, check=True)
         size.write_text(json.dumps(spec))
     return world
 
@@ -1813,8 +1814,12 @@ def main() -> None:
     began = time.monotonic()
     rows, called, stopped, planned = run(args, above, began)
     seconds, of = time.monotonic() - began, verdicts([row.marks for row in rows])
-    print(json.dumps(payload(rows, called, seconds, stopped))
-          if args.json else report(rows, called, seconds, args.plain, stopped, planned))
+    result = payload(rows, called, seconds, stopped)
+    if args.out is not None:
+        write_json(args.out.expanduser(), result)
+    if OFFLINE not in os.environ:
+        write_json(args.world / "last-run.json", result)
+    print(json.dumps(result) if args.json else report(rows, called, seconds, args.plain, stopped, planned))
     sys.stdout.flush()
     sys.exit(1 if "broke" in of.values() else 3 if ("untold" in of.values() or stopped) else 0)
 
