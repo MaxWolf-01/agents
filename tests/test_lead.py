@@ -275,6 +275,153 @@ def test_what_may_run_only_where_the_lead_is_is_told_why_not(fleet: Fleet, says:
     assert says("_may")[0] == 4
 
 
+# --- what the command runs
+
+
+@pytest.fixture
+def ran(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """What it runs, each ending as `ran.ends` says, or in time never."""
+    class Ran(list):
+        ends: object = (0, "", "")
+
+    ran = Ran()
+
+    def run(words: list, **_: object) -> subprocess.CompletedProcess:
+        ran.append([str(word) for word in words])
+        if ran.ends is None:
+            raise subprocess.TimeoutExpired(words, 1)
+        return subprocess.CompletedProcess(words, *ran.ends)
+    monkeypatch.setattr(lead.subprocess, "run", run)
+    return ran
+
+
+@pytest.mark.parametrize(("ends", "why"), [((1, "", "pi hangs\n"), "pi hangs"), (None, "it did not within 120 s")], ids=["fails", "hangs"])
+def test_a_leader_whose_hypervisor_does_not_end_does_not_let_go(ran: list, capsys: pytest.CaptureFixture, ends: tuple | None, why: str) -> None:
+    lead.end("the hypervisor", lead.HV, "stop")
+    assert ran == [[str(lead.HV), "stop"]]
+    ran.ends = ends
+    with pytest.raises(SystemExit):
+        lead.end("the hypervisor", lead.HV, "stop")
+    assert capsys.readouterr().err.endswith(f"did not end: {why}\n")
+
+
+def test_a_leader_that_answers_and_does_not_let_go_moves_nothing(fleet: Fleet, says: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lead, "run_on", lambda entry, words: (1, "the drain on pc did not end: it hangs"))
+    with pytest.raises(SystemExit):
+        fleet.lead(LAPTOP)
+    assert fleet.leaders() == ["pc"]
+
+
+def test_each_that_never_took_over_names_the_one_before_until_one_holds_the_state(fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> None:
+    more = [{"name": name, "ssh": name, "queue": "/mx/bin/queue"} for name in ("attic", "barn")]
+    monkeypatch.setattr(lead.hosts, "machines", lambda: [*MACHINES, *more])
+    holds, asked = {"pc": "attic", "attic": "barn", "barn": "barn"}, []
+    monkeypatch.setattr(lead, "run_on", lambda entry, words: asked.append(entry["name"]) or (0, json.dumps({"holds": holds[entry["name"]]})))
+    monkeypatch.setattr(lead, "refresh", lambda entry: asked.append(f"copies {entry['name']}"))
+    assert "barn has let go" in fleet.lead(LAPTOP) and asked == ["pc", "attic", "barn", "copies barn"]
+
+
+def test_where_each_names_another_nothing_moves(fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lead.hosts, "machines", lambda: [*MACHINES, {"name": "attic", "ssh": "attic", "queue": "/mx/bin/queue"}])
+    monkeypatch.setattr(lead, "run_on", lambda entry, words: (0, json.dumps({"holds": {"pc": "attic", "attic": "pc"}[entry["name"]]})))
+    with pytest.raises(SystemExit):
+        fleet.lead(LAPTOP)
+    assert fleet.leaders() == ["pc"]
+
+
+def test_a_later_move_is_not_undone_by_an_older_one(fleet: Fleet, says: Callable) -> None:
+    fleet.told(PC, leading.Lead(1, "pc", "laptop"))
+    code, _, err = says("_let-go", "1", "laptop")
+    assert (code, err) == (1, "lead: pc leads, by a later move\n")
+
+
+def test_the_machine_that_leads_is_asked_to_let_go_by_the_command_itself(fleet: Fleet, says: Callable) -> None:
+    assert says("_let-go", "1", "laptop") == (0, '{"holds": "pc"}\n', "") and fleet.leaders() == []
+
+
+def test_a_state_that_does_not_get_here_leaves_nobody_leading_and_says_what_to_type(ran: list, capsys: pytest.CaptureFixture) -> None:
+    ran.ends = (0, "{\"pulled\": 1}", "")
+    lead.refresh(MACHINES[0])
+    assert ran[0][1:] == ["--led", "--sources", "pc=pc"]
+    ran.ends = (1, "", "no route")
+    with pytest.raises(SystemExit):
+        lead.refresh(MACHINES[0])
+    assert "Nobody leads until it does" in capsys.readouterr().err
+
+
+def test_the_hypervisor_starts_where_one_has_run(ran: list, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert "none was started" in lead.start_hypervisor()[0] and ran == []
+    (tmp_path / leading.HYPERVISOR / "optchat").mkdir(parents=True)
+    assert lead.start_hypervisor() == ["the hypervisor runs"] and ran == [[str(lead.HV), "start"]]
+    ran.ends = (1, "", "no tmux\n")
+    assert lead.start_hypervisor() == ["the hypervisor did not start: no tmux. `hv` starts it"]
+
+
+def test_the_drains_log_and_the_hypervisors_inputs_go_along_and_each_machine_keeps_its_sign_in(fleet: Fleet) -> None:
+    with fleet.as_(LAPTOP):
+        copy, home = lead.copy_of("pc"), Path(os.environ["HOME"])
+    for at, text in ((copy / leading.DRAIN, "pc's"), (home / leading.DRAIN, "the laptop's"), (copy / leading.INPUTS / "a.md", "read this"), (home / leading.HYPERVISOR / "optchat-pi/auth.json", "a sign-in")):
+        at.parent.mkdir(parents=True, exist_ok=True)
+        at.write_text(text)
+    said = fleet.lead(LAPTOP)
+    assert (home / leading.DRAIN).read_text() == "pc's" and (home / leading.INPUTS / "a.md").read_text() == "read this"
+    assert (home / leading.HYPERVISOR / "optchat-pi/auth.json").read_text() == "a sign-in"
+    aside, = (home / leading.DRAIN.parent).glob("log.jsonl.before-lead-1-*")
+    assert aside.read_text() == "the laptop's" and str(aside) in said
+
+
+def test_a_disk_put_back_before_the_copy_is_named_with_what_it_led(fleet: Fleet) -> None:
+    with fleet.as_(LAPTOP):
+        fleet.copies("pc")
+        kept = lead.copy_of("pc").with_name(f"{lead.copy_of('pc').name}.before-put-back")
+        kept.mkdir()
+    fleet.goes_down("pc")
+    assert f"what it led until then is in {kept}" in fleet.lead(LAPTOP, off=True)
+
+
+def test_the_hypervisors_session_is_here_from_then_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(sys, "path", [*sys.path, str(BIN.parent / "adapters"), str(BIN.parent / "skills/model-runs")])
+    from front_end import base_harness
+
+    arrived = []
+    monkeypatch.setattr(base_harness, "arrived", lambda *args: arrived.append(args))
+    lead.bring_session(tmp_path / "copy")
+    (session, records), = arrived
+    assert session.startswith("hypervisor-") and len(session) == 23 and records == tmp_path / "copy" / base_harness.IN_A_HOME
+
+
+def test_a_list_in_which_no_machine_may_lead_says_so(says: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lead.hosts, "machines", lambda: [{"name": "pc", "ssh": "pc"}])
+    assert says() == (2, "", 'lead: no machine in the list may lead (`hosts --help`: "queue")\n')
+
+
+# --- the number
+
+
+def test_what_lead_number_says_is_what_is_known(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(leading, "DIR", tmp_path)
+    monkeypatch.setattr(leading.subprocess, "run", lambda words, **_: subprocess.CompletedProcess(words, 0, "a login's greeting\nlead=3 laptop pc\n", ""))
+    assert leading.hear(leading.Lead(1, "pc")) == leading.Lead(3, "laptop", "pc") and leading.parsed("a login's greeting") is None
+
+
+def test_machines_asked_side_by_side_all_learn_the_highest_and_a_name_no_list_has_is_no_leader(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(leading, "DIR", tmp_path)
+    monkeypatch.setattr(leading, "hear", lambda said: said)
+    asked = []
+
+    def run(to: str, words: list[str]) -> tuple[int, str]:
+        asked.append((to, words[4]))
+        return 0, {"laptop": "lead=2 laptop pc\n", "xmg": "lead=9 a-machine-that-went pc\n"}[to]
+    assert leading.ask_around([*MACHINES[:2], {"name": "xmg19", "ssh": "xmg"}], "pc", run) == {"laptop": None, "xmg19": None}
+    assert sorted(asked) == [("laptop", "0"), ("laptop", "2"), ("xmg", "0"), ("xmg", "2")]
+    assert leading.ask_around(MACHINES[:1], "pc", run) == {}
+    rises = iter(range(1, 9))
+    leading.ask_around(MACHINES[:2], "pc", lambda to, words: (0, f"lead={next(rises)} laptop pc\n"))
+    assert next(rises) == 3, "a lead that moves meanwhile is heard at the next look"
+
+
 # --- the real thing
 
 

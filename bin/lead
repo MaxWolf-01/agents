@@ -151,7 +151,7 @@ def take_the_lead(off: bool) -> list[str]:
     known, was = leading.heard(), leading.leader(machines)
     lead = known if known.name == here() else Lead(known.number + 1, here(), was["name"])
     holder, answers = lead.before, True
-    for _ in range(2):  # one that was named and never took over says who holds the state
+    for _ in machines:  # one that was named and never took over says who holds the state
         if holder == here():
             break
         answers, holds = ask_to_let_go(entry_of(holder), lead)
@@ -162,6 +162,8 @@ def take_the_lead(off: bool) -> list[str]:
         if holds == holder:
             break
         holder = holds
+    else:
+        fail("no machine holds the state of the lead: each names another", 1)
     leading.hear(Lead(lead.number, lead.name, holder))
     if holder == here():
         said.append(f"{was['name']} never took over, so {here()} goes on from what it held itself")

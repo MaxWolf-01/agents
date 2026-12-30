@@ -629,6 +629,46 @@ def test_a_wait_for_one_that_left_here_is_answered_here_where_the_keeper_fails(
     assert (done.returncode, done.stdout, done.stderr) == (code, out, err)
 
 
+@pytest.mark.parametrize("left_here", [True, False])
+def test_a_command_that_an_old_leader_refuses_goes_to_the_new_one(listed: Callable, monkeypatch: pytest.MonkeyPatch, in_process: Callable, left_here: bool) -> None:
+    listed(name="faraway", ssh="faraway")
+    hosts.MACHINES.write_text(json.dumps([*json.loads(hosts.MACHINES.read_text()), {"name": "attic", "ssh": "attic", "queue": "/mx/bin/queue"}]))
+    if left_here:
+        put(item("a"))
+        queue.leave(A, queue.Ended(time.time(), 0, "lamp-a started"))
+    monkeypatch.setattr(queue.leading, "hear", lambda lead: queue.leading.write("heard", " ".join(lead.words)))
+    monkeypatch.setattr(queue, "ask_around", lambda: queue.leading.hear(queue.leading.Lead(4, "attic", "faraway")))
+    went = []
+
+    def answers(words: list[str], **_: object) -> subprocess.CompletedProcess:
+        went.append(words[-2])
+        return subprocess.CompletedProcess(words, *((94, "lead=4 attic faraway\n", "") if went[-1] == "faraway" else (0, "from attic\n", "")))
+    monkeypatch.setattr(queue.subprocess, "run", answers)
+    monkeypatch.setattr(queue.subprocess, "call", lambda words: answers(words).returncode)
+    assert in_process(queue.main, "wait", "a").returncode == 0 and went == ["faraway", "attic"]
+
+
+def test_a_worker_in_doubt_starts_once_each_machine_has_said_that_it_did_not_start_there(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    put(item("a"), state=queue.State(doubts={A: ("agent@xmg19", "agent@pc")}, number=5))
+    starts, silent = machines([XMG], 0), {"agent@pc"}
+    monkeypatch.setattr(queue, "ask", lambda target, start: None if target in silent else "not")
+    queue.one_look()
+    assert queue.load().doubts == {A: ("agent@pc",)} and starts == []
+    assert "pc has not said whether it started there since" in queue.turns(queue.load(), [XMG]).why[A]
+    assert queue.made(A, queue.load().waiting[0].asked, "agent@xmg19") == queue.Outcome("unsure", "agent@pc"), "nor where the machine that leads says so"
+    silent.clear()
+    queue.one_look()
+    assert starts == [("a", "agent@xmg19")] and queue.load().doubts == {}
+
+
+def test_a_leader_that_hears_of_another_as_it_gives_its_order_starts_nothing(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    put(item("a"))
+    starts, says = machines([XMG]), iter(["leads", "follows"])
+    monkeypatch.setattr(queue, "standing", lambda: next(says, "follows"))
+    queue.one_look()
+    assert starts == [] and len(queue.load().waiting) == 1
+
+
 def test_a_worker_is_started_with_the_ssh_agent_it_was_asked_for_with_while_that_is_there(home: Path) -> None:
     a = item("a", command=("start", "{}", "a b", "chmod +x {} +"))
     (home / "agent").touch()

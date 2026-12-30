@@ -1339,6 +1339,24 @@ def test_a_loop_ends_once_another_machine_leads_and_waits_until_this_one_does(ow
     assert again[1:] == ["runs"]
 
 
+def test_a_loop_on_a_log_of_its_own_asks_nobody_who_leads(own) -> None:
+    own.monkeypatch.setenv("DRAIN_DIR", str(drain.DIR))
+    ran = []
+    own.monkeypatch.setattr(drain, "Loop", lambda *_: SimpleNamespace(loop=lambda: ran.append("runs")))
+    own.says("run")
+    assert ran == ["runs"]
+
+
+def test_a_machine_that_lets_go_of_the_lead_ends_what_its_drain_runs(own) -> None:
+    own.says("_let-go")
+    assert not drain.DIR.exists(), "none has run here"
+    put("start", run="r1", job="videos", budget=BUDGET, entry="videos")
+    ended = []
+    own.monkeypatch.setattr(drain, "end", ended.append)
+    own.says("_let-go")
+    assert ended == ["r1"]
+
+
 def test_a_drain_outside_the_home_directory_has_no_place_on_another_host(own) -> None:
     own.monkeypatch.setenv("DRAIN_HOST", "pc")
     own.monkeypatch.setattr(drain.Path, "home", lambda: own.home)
