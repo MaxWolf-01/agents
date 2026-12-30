@@ -17,6 +17,7 @@ import textwrap
 import threading
 import time
 import urllib.parse
+from contextlib import contextmanager
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -46,7 +47,7 @@ from .file_responses import (
     content_type, copy_banner, fork_line, gzipped_json, house_font, html_type, listing, markdown_page, renders_with,
     review_badge, stream_headers, takes_gzip, unreachable_page, with_links_caught,
 )
-from .translation import Script, sources
+from .translation import DIFFVIEW, Script, for_script_element, sources
 
 
 @dataclass(frozen=True)
@@ -786,14 +787,15 @@ class Hub:
         """What the hub tab runs, translated."""
         self.streams = self.sources.bin / "container-hub-streams.js"
         self.landscape_page = self.sources.bin / "container-hub-landscape.html"
-        self.page_code = (self.tab, *sources(self.script.page), self.streams, self.landscape_page, self.sources.bin / "diffview.html", TOKENS, FONTS / "fonts.css",
+        self.page_code = (self.tab, *sources(self.script.page), self.streams, self.landscape_page, self.sources.bin / "diffview.html", *sources(DIFFVIEW), TOKENS, FONTS / "fonts.css",
                           *sorted(programs.house_css.SCHEMES.glob("*.css")), *programs.house_css.SCRIPTS.values())
         """The pages' code, which the hub reads at each request: a change to it is told to every event stream (tell_code)."""
         self.answering: set["Handler"] = set()
         """The requests under way, those whose client does not read the answer or whose peer does not give one included, but for
         the event streams: one ends with the exec, which closes its socket, and its tab connects again a second later."""
-        self.working: set["Handler"] = set()
-        """The requests this hub works on itself, a peer's left out, until their answer starts to go out: what a restart would
+        self.working: set[object] = set()
+        """The requests this hub works on itself, a peer's left out, until their answer starts to go out, and the kept hand-offs it
+        carries out (at_work): what a restart would
         cut in half, such as a hand-off between its /clear and its pickup line."""
         self.answered = threading.Condition()
         """Notified as a request leaves answering or working, which change under it alone."""
@@ -939,6 +941,19 @@ class Hub:
                 self.disk.watch.since = None
         return frozenset()
 
+    @contextmanager
+    def at_work(self):
+        """The block is work of the hub's own that a restart waits for, as for a request's."""
+        work = object()
+        with self.answered:
+            self.working.add(work)
+        try:
+            yield
+        finally:
+            with self.answered:
+                self.working.discard(work)
+                self.answered.notify_all()
+
     def work_done(self, within: float) -> bool:
         """Whether working empties within that many seconds."""
         with self.answered:
@@ -946,7 +961,7 @@ class Hub:
 
     def tab_page(self) -> bytes:
         """The hub tab, its script in it, before what is of one request or one hub is written in."""
-        return self.tab.read_bytes().replace(b"__HUB_TAB__", self.script.read().replace(b"</script", rb"<\/script"))
+        return self.tab.read_bytes().replace(b"__HUB_TAB__", for_script_element(self.script.read()))
 
     def tab_version(self, tab: bytes) -> str:
         """The version of the code a hub tab runs: its page as tab_page has it, the shared worker holding its streams, and the trellis it loads."""
@@ -1112,11 +1127,13 @@ ROUTES = (
           text /api/type left stuck there; only where the session is idle and its input box holds
           something. Answers as /api/type does."""),
     Route("POST", "/api/hand-off", lambda h: h.hub.handoff.hand_off(h.json()), token=True, unforked=True,
-          doc="""{"unit", "offer", "path"?, "at"?, "behind"?, "unheard"?}, from the hub tab with its X-Hub-Token: what the
-          unit's box offered, as /api/u/<key> gave its "handoff", "offer" the one clicked: "update" is
+          doc="""{"unit", "offer", "path"?, "at"?, "behind"?, "unheard"?, "working"?}, from the hub tab with its X-Hub-Token: what the
+          unit's box offered, as /api/u/<key> gave its "handoff", "working": whether it showed the session at work, "offer" the one clicked: "update" is
           also taken where it offered to hand off. "hand-off" answers {"unit", "view", "pane", "handoff"},
-          "unit" the new session's;
-          "write" or "update" answers {"asked", "pane"};
+          "unit" the new session's, or, of a session at work, {"kept": true}: it is carried out once the turn has ended
+          and the handoff is fresh, which /events tells as {"type": "handed-off", "unit", "to"}, "to" the
+          new session's unit; the offer "take-back" lets go of it, and of what its failure said, and answers {"taken_back": true};
+          "write" or "update" answers {"asked", "pane", "queued"}, "queued" where the session is at work and the request waits its turn there;
           409 {"error": why, "unit"?} where a step is refused, "unit" the new session's once it started."""),
     Route("POST", "/api/drop?unit=&name=", lambda h: h.drop(), token=True,
           doc="""a file's bytes, from the hub tab with its X-Hub-Token: saved, answers {"path"}. With no
@@ -1274,10 +1291,14 @@ ROUTES = (
           {"sig", "at", "act"?, "until"?, "word"?, "place"?}, an item off the list under "later", "done" and "let-go";
           "life", the life items lifelog lists where this hub reads it
           (--lifelog): {"items": [{"id", "source", "title", "detail", "at" or "due", "sig"}], "failed":
-          [{"source", "why"}], "at"}, "at" an appointment's start and "due" a deadline; "tracked", what waits on the
+          [{"source", "why", "read"}], "at"}, "at" an appointment's start and "due" a deadline, a failed source's items
+          those of when it was last "read", null for never, and all of it null until lifelog was first asked; "tracked", what waits on the
           user in the trackers whose board a unit shows, an employer's left out: {"items": [{"id", "kind": "ticket" or
           "finding", "of": the repo, "title", "detail", "says", "options": what it asks, "asks": the handles a session asks
-          those under, "unblocks", "links", "sig"}], "failed": [{"source", "why"}]}, a ticket that is proposed or has an open
+          those under, "unblocks", "links", "sig"}], "read": the repos whose tracker was read, "failed": [{"source", "why",
+          "ids": what the ids of its items begin with, "read": when it was last read, null for never}]}. The items of what failed are
+          still listed, as of then. One that is not listed, and whose id begins with no "ids", is gone. All of it is null while a hub with no kept
+          read has not read the trackers. An item is a ticket that is proposed or has an open
           question, and a finding of the retro's report that nothing has taken up; "judged",
           the judgments of the queue's items --judgments holds: {"items": {id: {"urgent",
           "important", "why", "step", "left"}}, "failed"}; "ranking", how the ranking that writes them stands, null where this hub can
@@ -1326,8 +1347,9 @@ ROUTES = (
           ({"place", "at"}, where it is pinned), "started" (when the hub first saw it), "prompted" (when the user last sent its session a prompt), "project" (its
           tracker's repo, else the directory its session runs in),
           "handoff" (what its box offers: {"offer", "path"?, "url"?, "at"?, its last commit,
-          "behind"?, a prompt sent since that commit, "unheard"?, what it left running would tell the new
-          session nothing of its end}, as above),
+          "behind"?, a prompt sent since that commit or a newer handoff asked for, "unheard"?, what it left running would tell the new
+          session nothing of its end, "kept"?: {"waits"?, since when a hand-off is kept, "held"?, why it was refused though due,
+          "failed"?, where one stopped after its /clear, "asked"?, when a request was typed that still waits its turn}}, as above),
           "background" (its session's jobs that still run, the oldest first: [{"what", the job's name,
           "command", "at", "watcher"}]), "jobs_unread" (why those could not be read, "background" as last
           read, else null), "runs" (what keeps a close from killing it without its force, in

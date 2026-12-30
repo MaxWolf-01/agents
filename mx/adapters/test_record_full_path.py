@@ -329,7 +329,7 @@ def unhurried(mx: Path) -> None:
 
 
 THERE = {Claude: shutil.which("claude"), Agy: shutil.which("agy"), Pi: PI.exists() and shutil.which("node")}
-HARNESSES = [pytest.param(kind, id=kind.name, marks=pytest.mark.skipif(not there, reason=f"needs {kind.name}")) for kind, there in THERE.items()]
+HARNESSES = [pytest.param(kind, id=kind.name, marks=pytest.mark.skipif(not THERE[Pi], reason="needs pi") if kind is Pi else pytest.mark.needs(kind.name)) for kind in THERE]
 
 
 @pytest.fixture(params=HARNESSES)
@@ -453,7 +453,7 @@ def test_a_second_process_is_refused_with_its_message_kept_and_the_session_keeps
 
 
 @pytest.mark.starts_process
-@pytest.mark.skipif(not THERE[Claude], reason="no claude here")
+@pytest.mark.needs("claude")
 def test_a_session_that_one_starts_stands_in_a_window_of_its_repo_and_its_record_names_that_one(host: Callable[..., Real], own_home: Path) -> None:
     (with_mx := own_home / "bin/claude").write_text(f'#!/bin/sh\ncase "$*" in *--plugin-dir*) ;; *) set -- --plugin-dir {ROOT}/mx "$@" ;; esac\nexec {shutil.which("claude")} "$@"\n')
     with_mx.chmod(0o755)
@@ -571,7 +571,7 @@ def test_a_context_cleared_after_a_handoff_is_offered_it(start: Callable[..., Re
 
 @pytest.mark.starts_process
 @pytest.mark.parametrize("then", HARNESSES[1:])
-@pytest.mark.skipif(not THERE[Claude], reason="needs claude")
+@pytest.mark.needs("claude")
 def test_a_session_goes_on_in_another_program_and_back(host: Callable[..., Real], agent_repo: Path, own_home: Path, then: type[Real]) -> None:
     first = host(Claude)
     assert first.says("said first")
@@ -609,7 +609,7 @@ def test_where_no_record_can_be_kept_the_session_goes_on_and_says_so(start: Call
     until(lambda: "goes on without" in first.shown(), lambda: f"it is not said:\n{first.screen()}")
 
 
-@pytest.mark.skipif(not THERE[Claude], reason="needs claude")
+@pytest.mark.needs("claude")
 @pytest.mark.starts_process
 def test_a_renewal_reads_the_whole_of_an_idle_session_and_leaves_no_trace_in_it(host: Callable[..., Real], own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`idle-caches renew` by its path. The API's cache is of a prompt's beginning, so a fork that begins as the session did reads it."""

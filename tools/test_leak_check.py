@@ -101,7 +101,7 @@ def ran(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[str, str]]:
     (d / "conftest.py").write_text(CONFTEST)
     (d / "test_stand_ins.py").write_text(STAND_INS)
     done = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-rA", "--rootdir", d, d],
-                          cwd=d, env={**os.environ, **CALLER, "TAG": tag, "PYTHONPATH": f"{ROOT / 'tools'}{os.pathsep}{ROOT / 'mx/adapters'}{os.pathsep}{ROOT / 'mx/skills/model-runs'}"}, capture_output=True, text=True, timeout=120)
+                          cwd=d, env={**os.environ, **CALLER, "TAG": tag, "PYTHONPATH": f"{ROOT / 'tools'}{os.pathsep}{ROOT / 'mx/adapters'}{os.pathsep}{ROOT / 'mx/skills/run-checks'}{os.pathsep}{ROOT / 'mx/skills/model-runs'}"}, capture_output=True, text=True, timeout=120)
     yield done.stdout, tag
     subprocess.run(["pkill", "-KILL", "-f", rf"^sleep 600\.{tag}"])
 

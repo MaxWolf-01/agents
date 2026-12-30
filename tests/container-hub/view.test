@@ -617,13 +617,16 @@ unasked = lambda body: {k: v for k, v in body.items() if k != "ask"}
 class Pane:
     """ANSWERING, a session in a tmux pane of the world's own server, the tab in its unit with the keyboard in its
     input box. The session's program stands in for Claude Code: it asks for bracketed paste, and records every byte
-    typed into its pane. ANSWERING's session page lists its one page."""
+    typed into its pane. With `draws`, it shows an empty input box until something is typed, and again after each Enter.
+    ANSWERING's session page lists its one page."""
 
-    def __init__(self, w: World):
+    def __init__(self, w: World, draws: bool = False):
         self.w = w
         self.received, recorder = w.scratch / "received", w.scratch / "recorder.py"
+        box = "\x1b[2J\x1b[H" + "─" * 40 + "\r\n❯ \r\n" + "─" * 40 if draws else ""
         recorder.write_text("import os, sys, tty\ntty.setraw(0)\nos.write(1, b'\\x1b[?2004h')\nout = open(sys.argv[1], 'ab', buffering=0)\n"
-                            "while data := os.read(0, 4096):\n    out.write(data)\n")
+                            f"box = {box!r}.encode()\nos.write(1, box)\n"
+                            "while data := os.read(0, 4096):\n    out.write(data)\n    if box:\n        os.write(1, box if data.endswith(b'\\r') else b'\\x1b[2J')\n")
         # no config: the user's own would load plugins whose tmux calls name no socket
         w.tmux("-f", "/dev/null", "new-session", "-d", "-s", "answering", "-x", "100", "-y", "20",
                f"exec {sys.executable} {recorder} {self.received}")
@@ -1271,9 +1274,15 @@ def the_rail(w: World) -> None:
     w.opened(w.page("show/unit-7/meanwhile.html", "<h1>meanwhile</h1>"), work)
     w.hears(lambda: None)
     intercept(v, "**/api/hub", lambda _: None)  # what brings its pages back is no read the hub's news happens to start
+    asked = []
+    intercept(v, "**/api/u/*", asked.append)  # the details of its unit, held until the look below
     account.focus()
     v.keyboard.press("Enter")
-    check("Enter on it brings them back at once, though the hub was read meanwhile", 1, views())
+    check("Enter on it brings back the page the tab knew before the hub answers anything, though the hub was read meanwhile", 1, views())
+    until(lambda: asked, "the tab to ask for the details of the account's unit")
+    v.unroute("**/api/u/*")
+    for details in asked:
+        details.continue_()
     settles("...the name keeping the keyboard", True, lambda: account.evaluate("e => e === document.activeElement"))
     settles("...and then the page an agent opened in it while it was hidden", 2, views)
     v.unroute("**/api/hub")
@@ -1527,6 +1536,9 @@ def sessions_beyond_the_two(w: World) -> None:
     until(lambda: v.locator(f'.unit[data-unit="{SECOND}"] .ic.new').count(), "the other orchestrator's news")
     v.keyboard.press("Control+Alt+Enter")
     settles("ctrl+alt+enter goes to the session with news, the keyboard on its page", (SECOND, True), lambda: (w.current(), w.holds_keyboard()))
+    until(lambda: re.search("opened .*news", w.log()), "the tab's word of the page that was the news")
+    w.settle()
+    check("...and it stays there as the page that was the news, opened before you came, lands", True, w.holds_keyboard())
     v.keyboard.press("Control+Alt+b")
     settles("the board marks the tickets of the unit you are in", ["drop-zone"], w.board_marks)
     v.keyboard.press("Control+Alt+1")
@@ -1553,15 +1565,28 @@ def sessions_beyond_the_two(w: World) -> None:
     w.hears(lambda: w.registered(unit, time.time(), "busy"))
     v.mouse.up()
     settles("a press whose release finds the rail redrawn is still a click, the rail showing what it heard meanwhile", (unit, "busy"), lambda: (w.current(), state()))
+    until(w.holds_keyboard, "the page the click went to to have the keyboard")  # it leaves the tab for that page, which ends a press held meanwhile
     with w.context.expect_page() as tab:
         v.mouse.move(*row_name(w, unit))
         v.mouse.down(button="middle")
+        v.evaluate("document.querySelector('#session-frames > .current iframe').contentWindow.focus()")  # as a page still loading takes the keyboard
         w.hears(lambda: w.registered(unit, time.time(), "idle"))
         v.mouse.up(button="middle")
     check("...and so is the middle button's", f"{w.origin}/u/{unit}", tab.value.url)
     tab.value.close()
     v.bring_to_front()
-    w.registered(unit, time.time(), "busy")
+    name(ORCHESTRATOR).click()
+    settles("(back in the first)", ORCHESTRATOR, w.current)
+    with w.context.expect_page() as tab:
+        v.mouse.move(*row_name(w, unit))
+        v.mouse.down()
+        v.mouse.up()
+        v.mouse.down(button="middle")
+        w.hears(lambda: w.registered(unit, time.time(), "busy"))
+        v.mouse.up(button="middle")
+    check("...pressed while the tab still goes where a click before it led, too", f"{w.origin}/u/{unit}", tab.value.url)
+    tab.value.close()
+    v.bring_to_front()
     settles("(at work again)", "busy", state)
     name(unit).click(button="right")
     w.registered(unit, time.time(), "idle")
@@ -2285,16 +2310,22 @@ def render_session_page(directory: Path, home: Path | None = None) -> None:
                     "python", "-c", RENDER, str(skills / "session-page"), str(skills / "show"), str(directory)], check=True, env=env)
 
 
+def with_plugin_page(w: World) -> Pane:
+    """The pane of ANSWERING, whose session page is the mx plugin's own, of one turn."""
+    p = w.pane()
+    record = p.session_page.parent / "turns" / "01.md"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
+    render_session_page(p.session_page.parent)
+    w.opened(p.session_page, ANSWERING)
+    return p
+
+
 @scenario
 def files_into_a_note_of_the_session_page(w: World) -> None:
     """question-fields-take-pasted-and-uploaded-files: a file given to a note on the mx plugin's own session page is
     saved by the hub for that session, at the desk and on a phone."""
-    p = w.pane()
-    directory = w.agent / "sessions" / ANSWERING
-    (directory / "turns").mkdir(parents=True, exist_ok=True)
-    (directory / "turns" / "01.md").write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
-    render_session_page(directory)
-    w.opened(p.session_page, ANSWERING)
+    with_plugin_page(w)
     png = b"\x89PNG"
 
     def through(tab, where: str) -> None:
@@ -2328,6 +2359,58 @@ def files_into_a_note_of_the_session_page(w: World) -> None:
         through(ph, "on a phone")
     finally:
         ph.context.close()
+
+
+@scenario
+def a_turn_starts_on_the_session_page(w: World) -> None:
+    """The mx plugin's own session page in the tab, its clock standing still, so that the hub's word alone has it look: a turn that
+    starts, one interrupted, and one that started while the hub was away. How a page looks that no hub tells, its own
+    checks hold (test_page_in_a_browser.py)."""
+    v, p = w.view, with_plugin_page(w)
+    live = p.session_page.with_name("live-calls.js")
+
+    def calls(what: str) -> None:
+        at = datetime.now().astimezone().isoformat()
+        live.write_text("window.liveCalls = " + json.dumps({"heard": [{"at": at, "text": "go", "user": True}], "steps": [
+            {"kind": "command", "tool": "Bash", "verb": "ran", "subject": what, "input": {}, "output": "", "failed": False, "at": at, "done": None, "id": what}]}) + "\n")
+    live.write_text("window.liveCalls = null\n")
+    v.clock.install()
+    v.reload()
+    p.enter()
+    page = lambda: w.frame_at(f"/{ANSWERING}/index.html")
+    page().evaluate("window.__mark = 1")
+    p.session_page.write_text(p.session_page.read_text() + "<!-- the turn before, rendered -->")
+    settles("(the page is loaded anew, as each turn's end has it)", True, reading(lambda: page().evaluate("!window.__mark && document.readyState === 'complete'")))
+    page().click("#views [data-view=tasks]")  # which the now line stands over at the sidebar's width
+    page().press("body", "l")
+    v.clock.pause_at(datetime.fromtimestamp(v.evaluate("Date.now()") / 1000 + 1))
+    seen = lambda selector: reading(lambda: page().evaluate("(s) => (el => el?.checkVisibility() ? el.textContent : null)(document.querySelector(s))", selector))
+    doing, logged = seen("#now > .now-line"), seen("#log .which > .now-line")
+    looks = []
+    w.context.on("request", lambda r: looks.append(r.url) if "live-calls.js" in r.url else None)
+
+    def idle_looks() -> int:
+        """How often the page looks in a minute of its clock."""
+        before = len(looks)
+        v.clock.run_for(60_000)
+        page().evaluate("1")  # what it asked for is told of by then
+        return len(looks) - before
+    check("while no turn runs, the page looks for none", 0, idle_looks())
+    calls("make test")
+    p.in_pane("busy")
+    settles("a turn's first step shows as the hub hears the session work, in the open log too", ("make test", "make test"), lambda: (doing(), logged()))
+    calls("make check")
+    v.clock.run_for(2500)
+    settles("...and the next as the page looks again", "make check", doing)
+    p.in_pane("idle")
+    settles("an interrupted turn, whose calls stay in the file, is over once the hub hears so, in the log too", (None, None), lambda: (doing(), logged()))
+    check("...and is looked for no more", 0, idle_looks())
+
+    w.kill_hub()
+    calls("make lint")
+    p.in_pane("busy")
+    w.start_hub()
+    settles("a turn that started while the hub was away shows once it is back", "make lint", doing)
 
 
 # ---- pages on another origin, and links
@@ -2566,6 +2649,35 @@ def the_session_box(w: World) -> None:
     v.keyboard.press("Control+Alt+r")
     settles("...and again as tall as it is empty, the caret in view", (True, True), lambda: (near(natural), v.evaluate(
         f"((a) => a.scrollTop + a.clientHeight >= a.scrollHeight - parseFloat(getComputedStyle(a).paddingBottom) - parseFloat(getComputedStyle(a).lineHeight) / 2)({area})")))
+
+
+@scenario
+def a_hand_off_pressed_at_work(w: World) -> None:
+    """Through the hub's own thread, which the disk's notices wake, a real pane and the hub's events to where the tab ends
+    up. What the box shows is held by mx/hub/page/box.test.ts, when a kept hand-off is due by test_handoff.py."""
+    v, p = w.view, Pane(w, draws=True)
+    offer = v.locator("#session-box .reply .handoff")
+    buttons = offer.locator("button").all_inner_texts
+    handoff = fakes.page(w.agent / "handoffs/2026-12-30-unit-1.md", f"---\nsession: {ANSWERING}\n---\n\n# Unit 1, handed on\n")
+    w.git(w.agent, "add", "handoffs")
+    w.git(w.agent, "commit", "-q", "-m", "handoff", at=int(time.time()))
+    p.in_pane("busy")
+    settles("a session at work is offered to hand off", ("working", ["hand off"]), lambda: (p.says()[0], buttons()))
+    offer.locator("button").click()
+    settles("...a press keeps the hand-off, and the box says what it waits for", (["hands off once its turn has ended"], ["take back"]),
+            lambda: (offer.locator("span").all_inner_texts(), buttons()))
+    offer.locator("button").click()
+    settles("...until it is taken back", ["hand off"], buttons)
+    offer.locator("button").click()
+    settles("...and kept again", ["take back"], buttons)
+    check("...with nothing typed", b"", p.arrived())
+    p.in_pane("idle")
+    until(lambda: b"/clear" in p.arrived(), "the /clear once the turn has ended")
+    handed = session_id(0x21)
+    w.registered(handed, w.t0 - 301, "idle", pid=p.pid, started=p.started, tmux=p.target)
+    (w.home / ".claude/sessions" / f"{ANSWERING[:8]}.json").unlink()
+    settles("the session is handed off, and the tab goes along", handed, w.current)
+    settles("...having typed the line that picks the handoff up", True, lambda: b"Continue from " + str(handoff.resolve()).encode() in p.arrived())
 
 
 @scenario
@@ -2904,7 +3016,7 @@ class Laptop:
         self.pane, pid = w.tmux("display-message", "-p", "-t", "lap:", "#{pane_id} #{pane_pid}").split()
         (self.home / ".claude/sessions" / f"{pid}.json").write_text(json.dumps({
             "pid": int(pid), "procStart": started(pid), "sessionId": PEER, "status": "idle", "statusUpdatedAt": int(w.t0 * 1000) - 50_000,
-            "tmux": f"lap:@1.{self.pane}"}))
+            "cwd": str(self.home), "tmux": f"lap:@1.{self.pane}"}))
         self.shown = fakes.page(self.home / "notes/laptop.html", "<!doctype html><h1>written on the laptop</h1>")
         self.figure = fakes.page(self.home / "notes/figure.svg",
                                  '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>')

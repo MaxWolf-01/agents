@@ -298,7 +298,7 @@ def test_writes_across_panes_handoff_starts_and_moves_return_at_and_mark_due(
 
     # Handoff write request returns `at` and marks the unit due.
     offer = {"offer": "write", "path": str(two.home / "handoff.md"), "at": 1, "behind": 0}
-    monkeypatch.setattr(hub.handoff, "handoff_state", lambda e, m: offer)
+    monkeypatch.setattr(hub.handoff, "handoff_state", lambda e, m, **k: offer)
     two.clock.tick(1)
     code, asked = hub.handoff.hand_off({"unit": ORCHESTRATOR, **offer})
     assert code == 200 and asked["asked"] == "write" and asked["at"] == two.clock.now and hub.disk.watch.is_due(ORCHESTRATOR)

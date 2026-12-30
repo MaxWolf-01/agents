@@ -89,6 +89,9 @@ export const connShown = (peers: readonly { host: string; unreachable: Pick<Unre
   title: peers.map(({ host, unreachable: { why, slow } }) => (why?.startsWith(`${host} `) ? why : `${silent(host, slow)}${why ? `: ${why}` : ""}`)).join("\n"),
 });
 
+/** Whether a turn of it is under way, one blocked in its terminal included; null where its host does not answer. */
+export const turnRuns = (u: Placed | undefined | null): boolean | null => (!u || u.unreachable ? null : u.state === "busy" || u.state === "waiting");
+
 /** Its state in the session page's bar: null where the box says what there is to know (ended, on another host, forked, released). */
 export function stateShown(u: Placed | undefined | null, current: string | null): { word: string; state: string; needs?: true } | null {
   if (!u?.session || u.state === "ended" || u.unreachable || u.forked || u.released || !u.pane) return null;

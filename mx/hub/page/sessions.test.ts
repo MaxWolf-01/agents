@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { connShown, STALE_AGE, STALE_HOLD, staleHosts } from "./sessions.ts";
+import { unit } from "./fixtures.ts";
+import { connShown, STALE_AGE, STALE_HOLD, staleHosts, turnRuns } from "./sessions.ts";
 
 const peer = (host: string, unreachable: { why?: string; slow?: boolean } = {}) => ({ host, unreachable });
 
@@ -42,4 +43,9 @@ test("staleHosts says from when a host is once older than 5 s and held past the 
   expect(cleared.lines).toEqual([]);
   expect(cleared.tracked.size).toBe(0);
   expect(cleared.nextMs).toBe(Infinity);
+});
+
+test("a turn runs while the session works or is blocked in its terminal, and where its host does not answer nobody knows", () => {
+  expect(["busy", "waiting", "idle", "ended"].map((state) => turnRuns(unit("a", { state })))).toEqual([true, true, false, false]);
+  expect(turnRuns(unit("a", { state: "busy", unreachable: { at: 0, why: "no route" } }))).toBeNull();
 });

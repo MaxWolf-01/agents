@@ -621,8 +621,8 @@ while data := os.read(0, 4096):
         idle_in_pane()
         prompt(h0)  # the request, as the session receives it
         check("a click asks the session to write its handoff, and types nothing else",
-              ((200, "write", pane), True),
-              ((lambda r: (r[0], r[1].get("asked"), r[1].get("pane")))(asked("write")), one_request(b"Write", b"commit")))
+              ((200, "write", pane, False), True),
+              ((lambda r: (r[0], r[1].get("asked"), r[1].get("pane"), r[1].get("queued")))(asked("write")), one_request(b"Write", b"commit")))
         check("...its log naming the request it typed, and where", [f"hand-off of {CONTINUER}, offered write: the write request into {pane}; done"], logged)
         typed_in.write_bytes(b"")
         commit_handoff(h0 + 10)
@@ -648,8 +648,8 @@ while data := os.read(0, 4096):
         check("...and a click that hands off from what was fresh when the box offered it is refused, nothing typed",
               (409, True, b""), (status_code, "changed since" in answer.get("error", ""), got()))
         check("a click asks the session to update its handoff, by its path, and types "
-              "nothing else", ((200, "update", pane), True),
-              ((lambda r: (r[0], r[1].get("asked"), r[1].get("pane")))(asked("update")), one_request(b"Update", str(handoff.resolve()).encode())))
+              "nothing else", ((200, "update", pane, False), True),
+              ((lambda r: (r[0], r[1].get("asked"), r[1].get("pane"), r[1].get("queued")))(asked("update")), one_request(b"Update", str(handoff.resolve()).encode())))
         typed_in.write_bytes(b"")
         prompt(h0 + 31, "/mx:handoff Update it")
         behind = lambda: (offered() or {}).get("behind")
@@ -673,12 +673,8 @@ while data := os.read(0, 4096):
         status_code, answer = asked("hand-off", box=read)
         check("a click that hands off from a handoff committed again since the box offered it is refused, nothing typed",
               ("hand-off", 409, True, b""), ((offered() or {}).get("offer"), status_code, "changed since" in answer.get("error", ""), got()))
-        idle_in_pane("busy")
-        check("no offer while the session works", None, offered())
-        idle_in_pane("waiting", waiting_for="permission prompt")
-        check("...nor while it is blocked", None, offered())
         registered(CONTINUER, tmux=where, cwd=kappa)  # the pane, but a process outside it
-        check("...nor where the pane does not hold the session's process", None, offered())
+        check("no offer where the pane does not hold the session's process", None, offered())
         idle_in_pane()
         check("...and again once it is idle in its pane", "hand-off", (offered() or {}).get("offer"))
 
@@ -717,16 +713,13 @@ while data := os.read(0, 4096):
         idle_in_pane()
 
         then.write_text(json.dumps({"sessionId": CONTINUED}))
-        # the session went busy, or blocked, or its pane came to hold another process, since the box offered
-        for case, registers, why in (("working", lambda: idle_in_pane("busy"), "working"),
-                                     ("blocked", lambda: idle_in_pane("waiting", waiting_for="dialog open"), "dialog open"),
-                                     ("out of its pane", lambda: registered(CONTINUER, tmux=where, cwd=kappa), "no longer holds")):
-            registers()
-            status_code, answer = asked("hand-off")
-            check(f"a session {case} is refused before anything is typed, the hub saying why",
-                  (409, True, b""), (status_code, why in answer.get("error", ""), got()))
-            check("...and its log saying, in one line, the unit, the offer, that nothing was typed, and the refusal",
-                  [f"hand-off of {CONTINUER}, offered hand-off: typed nothing; refused (409): {answer.get('error')}"], logged)
+        box = shown()
+        registered(CONTINUER, tmux=where, cwd=kappa)  # its pane came to hold another process since the box offered
+        status_code, answer = asked("hand-off", box=box)
+        check("a session out of its pane is refused before anything is typed, the hub saying why",
+              (409, True, b""), (status_code, "no longer holds" in answer.get("error", ""), got()))
+        check("...and its log saying, in one line, the unit, the offer, that nothing was typed, and the refusal",
+              [f"hand-off of {CONTINUER}, offered hand-off: typed nothing; refused (409): {answer.get('error')}"], logged)
         idle_in_pane()
         then.write_text("{}")
         status_code, answer = asked("hand-off")

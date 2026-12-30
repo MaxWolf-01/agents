@@ -129,7 +129,7 @@ class Units:
         self.stale_listeners: set = set()
         """Event listeners connected when an HTTP read answered with `stale`, cleared on the next fresh round."""
         self.kept.saved = self.read_ahead
-        self.queue.life_changed = self.news.set
+        self.queue.life_asked = self.news.set
 
     def unit_pages(self, session_page: Path | None, members: list[dict]) -> list[dict]:
         """Every page of a unit as its session page lists it: the column's links in the column's order, opened or not,
@@ -434,7 +434,8 @@ class Units:
 
     def last_read(self) -> dict:
         at, live = self.last_from  # before last: a read that ends in between is no older than they are
-        return {"at": at, "live": live, "read": self.last, "life": self.queue.life}
+        return {"at": at, "live": live, "read": self.last, "life": self.queue.life, "stood": self.queue.stood,
+                "roots": {str(agent): str(root) for agent, root in list(self.sources.roots.items())}}
 
     def read_ahead(self, key: str) -> None:
         """A unit whose state the hub wrote is read before the others in stale."""
@@ -536,7 +537,7 @@ class Units:
         """Write the last read where it differs from the one `kept`, and return the one kept now. None is written while part
         of it is itself what was kept (stale)."""
         with self.disk.reading:  # a read under way takes its last unit from stale before last is its own
-            said, now = self.last_read(), (self.last, self.queue.life["items"], self.queue.life["failed"])
+            said, now = self.last_read(), (self.last, dict(self.queue.life))
             if self.stale or not self.last or now == kept:
                 return kept
         write_whole(self.kept_read_file(), gzip.compress(json.dumps({"version": READ_VERSION, **said}).encode(), 6, mtime=0))
@@ -545,12 +546,9 @@ class Units:
     def last_kept(self) -> dict | None:
         """What keep_reads kept, None where nothing is."""
         try:
-            kept = json.loads(gzip.decompress(self.kept_read_file().read_bytes()))
+            return json.loads(gzip.decompress(self.kept_read_file().read_bytes()))
         except FileNotFoundError:
             return None
-        if kept["version"] != READ_VERSION:
-            raise ValueError(f"version {kept['version']}")
-        return kept
 
     def take_up(self, fd: int | None = None) -> None:
         """Start from what a hub before this one last read, handed on in `fd` (hand_on) or else kept, each session's unit as
@@ -564,9 +562,17 @@ class Units:
                     last = json.load(f)
             if last is None:
                 return
+            life = last.get("life", {})  # whatever becomes of the units: without them, a source that fails now has none to keep
+            self.queue.life.update({k: life[k] for k in self.queue.life if k in life})
+            at = last.get("at", self.clock.time())  # a hub from before these hands on what it just read
+            if last.get("read"):
+                self.queue.take_up(last["read"][0].get("tracked"), last.get("stood"), at)
+                self.sources.roots.update({Path(agent): Path(root) for agent, root in last.get("roots", {}).items()})
+            if fd is None and last["version"] != READ_VERSION:
+                raise ValueError(f"version {last['version']}")
             view, details = last["read"]
             live, rows, moved, marked = self.sources.registry(), {}, set(), set()
-            at, before = last.get("at", self.clock.time()), last.get("live", live)  # a hub from before these hands on what it just read
+            before = last.get("live", live)
             if not (isinstance(view, dict) and isinstance(details, dict) and isinstance(view["units"], list)
                     and isinstance(before, dict) and isinstance(at, (int, float)) and not isinstance(at, bool)):
                 raise TypeError("malformed kept read")
@@ -591,7 +597,6 @@ class Units:
             details = {key: details[key] for key in rows}
             self.row_digests = row_digests
             digest = self.view_digest_of(view, details)
-            self.queue.life.update({k: last["life"][k] for k in self.queue.life})
         except Exception as e:  # any shape another version's code may give it
             self.row_digests.clear()
             return print(f"starting from nothing: what the hub last read is not to be read ({type(e).__name__}: {e})", file=sys.stderr, flush=True)
@@ -644,7 +649,7 @@ class Units:
         same, quiet = state == row["state"], status not in RUNNING  # quiet: no run of its own is left, which no transcript need say
         return {**row, **self.in_registry(row["session"], entry, row["repo"]), "state": state, "killed": None if entry else row.get("killed"),
                 "account": entry["account"] if entry else row["account"],
-                "needs_you": row["needs_you"] if same else None, "handoff": row["handoff"] if same else None,
+                "needs_you": row["needs_you"] if same else None, "handoff": row["handoff"] if entry else None,
                 "asks": row["asks"] if entry else [], "context": row["context"] if entry else None, "tty_job": row["tty_job"] if entry else None,
                 "background": [] if quiet else row["background"],
                 "runs": [] if not entry else self.panes.still_runs(entry, Memo()) if quiet else row["runs"]}
@@ -800,9 +805,11 @@ class Units:
             if row:
                 units.append(dict(row))
                 details[key] = digest
-        agents = sorted({Path(urllib.parse.unquote(u["board"].removeprefix("/f"))).parent for u in units if u["board"]})
+        shown = {Path(urllib.parse.unquote(u["board"].removeprefix("/f"))).parent for u in units if u["board"]}
+        named = {agent for key in keys if (plan := self.states.get(key, (None,))[-1]) for _, agent, _ in plan[1]}
+        agents = shown, named - shown, "\n".join(self.unlisted[key] for key in keys if key in self.unlisted)
         if heard is None or TRACKED in heard or agents != self.common.get("agents"):
-            self.common.update(agents=agents, tracked=self.disk.watch.read(TRACKED, lambda: self.queue.tracked({a: t for a in agents if (t := self.sources.tracker_of(a, memo))})))
+            self.common.update(agents=agents, tracked=self.disk.watch.read(TRACKED, lambda: self.tracked(*agents, memo)))
         gone = (self.views.keys() | self.rows.keys() | self.unlisted.keys()) - set(keys)
         if heard is None and not part:  # and what units shared that none reads any more, and the answers none asked for
             gone |= memo.unused()
@@ -825,6 +832,15 @@ class Units:
         return {"units": rail_order(units), "usage": limits, "spender": self.common["spender"],
                 "agent_hours": (hours := self.common["agent_hours"]) and hours | {"purposes": self.common["purposes"]},
                 "tracked": self.common["tracked"], "judged": self.common["judged"], "ranking": self.common["ranking"], "kills_missed": self.common["recorder"]["missed"]}, details
+
+    def tracked(self, shown: set[Path], named: set[Path], unlisted: str, memo: Memo) -> dict | None:
+        """What waits in the trackers whose board a unit shows (`shown`). One of the others its pages sit in (`named`) may be another such once
+        it is read, so it counts as unread until then."""
+        there = lambda agents: [agent for agent in sorted(agents) if self.disk.is_dir(agent / "tickets")]
+        # whether it was read, as a value of its own: a ticket changed in a tracker no unit shows then has nothing read
+        waits = [agent for agent in there(named) if memo.once((agent, "unread"), lambda agent=agent: self.sources.tracker_of(agent, memo) is None)]
+        trackers = {agent: self.sources.tracker_of(agent, memo) for agent in there(shown)} | dict.fromkeys(waits)
+        return self.queue.tracked(trackers, {agent: self.sources.repo_of(agent) for agent, tracker in trackers.items() if not tracker}, unlisted)
 
     def unit_row(self, key: str, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]], memo: Memo) -> tuple[dict | None, str | None]:
         """A unit as rows holds it."""

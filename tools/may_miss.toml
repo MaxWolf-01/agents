@@ -38,7 +38,7 @@ misses = 77
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/session/handoff.py"]
-misses = 168
+misses = 109
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/session/start.py"]
@@ -50,7 +50,7 @@ misses = 190
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/user_queue/ranking.py"]
-misses = 35
+misses = 12
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/units.py"]
@@ -70,15 +70,20 @@ misses = 479
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/bin/hosts"]
-misses = 125
+misses = 110
 held_by = ["tests/hosts/*.test"]
 
 # What is left talks to git and to other hosts.
 ["mx/skills/retro/placed.py"]
-misses = 92
+misses = 52
 held_by = ["mx/skills/retro/test_placed.py"]
 
 # What is left performs the steps: git, ssh, and the terminal.
 ["mx/skills/dispatch/dispatch.py"]
 misses = 86
 held_by = ["mx/skills/dispatch/test_dispatch.py", "mx/skills/dispatch/test_dispatch_ps.py"]
+
+# Where it is started as a command, asks the real `hosts` and `room`, and leaves a process behind.
+["mx/skills/run-checks/run_checks.py"]
+misses = 10
+held_by = ["mx/skills/run-checks/test_run_checks.py"]

@@ -1,0 +1,293 @@
+"""What a unit's box does with its session's handoff while the session is at work, and the hand-off kept until its turn has ended."""
+
+import contextlib
+import os
+import queue
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from fakes import InProcess, page, started
+from hub_checks import ORCHESTRATOR, TREE, WORKER, prompted, transcript_of, written
+
+HANDOFF = "handoffs/2026-12-30-columns.md"
+
+
+class Terminal:
+    """The session's terminal: what is sent into it, and what its input box holds. A /clear does what `cleared` says."""
+
+    typing = contextlib.nullcontext()
+
+    def __init__(self):
+        self.sent: list[str] = []
+        self.draft, self.fails = "", ""
+        self.cleared: Callable[[], None] = lambda: None
+        self.looked_at: Callable[[], object] = lambda: None
+        """What happens as its input box is looked at, right before a /clear nobody watches."""
+
+    def holds_nothing(self, pane: str) -> bool:
+        self.looked_at()
+        return not self.draft
+
+    def quoted(self, command: str) -> str:
+        return command
+
+    def paste(self, pane: str, text: str) -> str:
+        if self.fails and text != "/clear":
+            return self.fails
+        self.sent.append(text)
+        if text == "/clear":
+            self.cleared()
+        return ""
+
+
+class Desk:
+    """The orchestrator's session in a pane, and its box."""
+
+    def __init__(self, w: InProcess, monkeypatch: pytest.MonkeyPatch):
+        self.w, self.patch, self.terminal = w, monkeypatch, Terminal()
+        self.alpha, self.pid = w.repo("alpha", TREE), os.getpid()
+        self.handoff = self.alpha / "agent" / HANDOFF
+        self.terminal.cleared = lambda: self.runs("idle", WORKER)
+        self.runs_on(w.hub)
+        self.runs("busy")
+        w.opened(page(w.home / "notes/columns.html"), ORCHESTRATOR)
+
+    def runs_on(self, hub) -> None:
+        self.hub = self.w.hub = hub
+        self.patch.setattr(hub.panes, "terminal", lambda entry: self.terminal)
+        self.patch.setattr(hub.panes, "tmux", lambda *_, **__: subprocess.CompletedProcess("tmux", 0, str(self.pid), ""))
+
+    def runs(self, status: str, session: str = ORCHESTRATOR, **more) -> None:
+        self.w.registered(session, status, pid=self.pid, started=started(self.pid), file="the-process", tmux="columns:@0.%7", cwd=self.alpha, **more)
+
+    def says(self, at: float, text: str = "go on") -> None:
+        written(transcript_of(self.w, ORCHESTRATOR), prompted(at, text))
+
+    def commits_handoff(self, at: float) -> None:
+        page(self.handoff, f"---\nsession: {ORCHESTRATOR}\n---\n\n# As of {at}\n")
+        self.w.answers.commit(self.alpha / "agent", "handoff", int(at), (HANDOFF,))
+
+    def box(self, session: str = ORCHESTRATOR) -> dict:
+        return self.w.view(session)["handoff"]
+
+    def press(self, offer: str, session: str = ORCHESTRATOR) -> tuple[int, dict]:
+        return self.hub.handoff.hand_off({"unit": session, **self.box(session), "offer": offer})
+
+    def looks(self) -> bool:
+        """The hub looks at what it keeps, as it does once it hears of a change."""
+        return self.hub.handoff.carry_round(self.hub.at_work)
+
+
+@pytest.fixture
+def desk(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> Desk:
+    return Desk(w, monkeypatch)
+
+
+def test_the_box_offers_a_handoff_at_work_as_it_does_idle(desk: Desk) -> None:
+    now, shown = desk.w.clock.now, []
+    for step in (lambda: None, lambda: desk.commits_handoff(now - 50), lambda: desk.says(now - 40), lambda: desk.handoff.write_text(desk.handoff.read_text() + "more\n")):
+        step()
+        for status, more in (("idle", {}), ("busy", {}), ("waiting", {"waiting_for": "permission prompt"})):
+            desk.runs(status, **more)
+            shown.append((desk.box()["offer"], desk.box().get("behind")))
+    assert shown == [("write", None)] * 3 + [("hand-off", False)] * 3 + [("hand-off", True)] * 3 + [("update", None)] * 3
+
+
+def test_a_request_to_a_session_at_work_waits_its_turn_there(desk: Desk) -> None:
+    assert desk.press("write") == (200, {"asked": "write", "pane": "%7", "queued": True, "at": desk.w.clock.now})
+    desk.runs("idle")
+    assert desk.press("write")[1]["queued"] is False
+    assert desk.box().get("kept", {}).keys() == {"asked"}, "until the session has it"
+    desk.says(desk.w.clock.now, "/mx:handoff Write it")
+    assert "kept" not in desk.box()
+    assert [text.split(" handoff")[0] for text in desk.terminal.sent] == ["/mx:handoff Write the"] * 2
+
+
+@pytest.mark.parametrize("doing", ["working", "blocked"])
+def test_a_request_that_could_not_wait_its_turn_is_refused(desk: Desk, doing: str) -> None:
+    if doing == "blocked":
+        desk.runs("waiting", waiting_for="permission prompt")
+    else:
+        desk.patch.setattr(desk.hub.sources.adapter_at(str(desk.w.home / ".claude")), "QUEUES", False)
+    status, answer = desk.press("write")
+    assert (status, desk.terminal.sent) == (409, []) and answer["error"].startswith(f"the session is {doing}")
+
+
+@pytest.mark.parametrize("pressed", ["busy", "waiting"])
+def test_a_hand_off_pressed_at_work_is_carried_out_once_the_turn_has_ended(desk: Desk, pressed: str) -> None:
+    desk.runs(pressed)
+    restarts: list[bool] = []
+    desk.terminal.cleared = lambda: (restarts.append(desk.hub.work_done(0)), desk.runs("idle", WORKER))
+    desk.commits_handoff(desk.w.clock.now - 50)
+    tab: queue.Queue = queue.Queue()
+    desk.hub.kept.join(tab)
+    assert desk.press("hand-off") == (200, {"kept": True})
+    assert desk.box()["kept"] == {"waits": desk.w.clock.now}
+    for status, more in (("busy", {}), ("waiting", {"waiting_for": "permission prompt"})):
+        desk.runs(status, **more)
+        assert (desk.looks(), desk.terminal.sent) == (False, [])
+    desk.runs("idle")
+    assert desk.looks() is False
+    assert (restarts, desk.hub.work_done(0)) == ([False], True), "a restart waits for it"
+    clear, pickup = desk.terminal.sent
+    assert clear == "/clear" and pickup.startswith(f"Continue from {desk.handoff.resolve()}")
+    assert {"type": "handed-off", "unit": ORCHESTRATOR, "to": WORKER} in [tab.get_nowait() for _ in range(tab.qsize())]
+    assert (desk.looks(), len(desk.terminal.sent), "kept" in desk.box(WORKER)) == (False, 2, False)
+
+
+def test_a_kept_hand_off_waits_for_the_handoff_asked_for_though_the_request_is_still_queued(desk: Desk) -> None:
+    now = desk.w.clock.now
+    desk.commits_handoff(now - 50)
+    desk.press("update")
+    desk.press("hand-off")
+    desk.runs("idle")  # between the turn's end and the queued request's own
+    assert (desk.looks(), desk.box()["behind"]) == (False, True)
+    desk.says(now + 1, "/mx:handoff Update it")
+    desk.looks()
+    assert "/clear" not in desk.terminal.sent
+    desk.commits_handoff(now + 9)
+    desk.looks()
+    assert desk.terminal.sent[1:2] == ["/clear"]
+
+
+def test_a_kept_hand_off_waits_for_the_answer_to_a_prompt_sent_since(desk: Desk) -> None:
+    now = desk.w.clock.now
+    desk.commits_handoff(now - 50)
+    desk.press("hand-off")
+    desk.says(now, "one more thing")
+    desk.runs("idle")
+    assert (desk.looks(), desk.terminal.sent) == (False, [])
+    desk.handoff.write_text(desk.handoff.read_text() + "One more thing.\n")
+    assert (desk.looks(), desk.terminal.sent) == (False, []), "nor from one it has not committed"
+    desk.commits_handoff(now + 9)
+    desk.looks()
+    assert desk.terminal.sent[0] == "/clear"
+
+
+def test_a_hand_off_the_box_showed_at_work_is_kept_though_the_turn_has_ended_since(desk: Desk) -> None:
+    now = desk.w.clock.now
+    desk.commits_handoff(now - 50)
+    desk.says(now - 40)
+    box = desk.box()
+    desk.runs("idle")
+    assert desk.hub.handoff.hand_off({"unit": ORCHESTRATOR, **box, "working": True}) == (200, {"kept": True})
+    assert (desk.looks(), desk.terminal.sent) == (False, [])
+
+
+def test_a_kept_hand_off_types_nothing_into_a_turn_begun_since_it_came_due(desk: Desk) -> None:
+    desk.commits_handoff(desk.w.clock.now - 50)
+    desk.press("hand-off")
+    desk.runs("idle")
+    desk.terminal.looked_at = lambda: desk.runs("busy")
+    assert (desk.looks(), desk.terminal.sent, "waits" in desk.box()["kept"]) == (True, [], True)
+
+
+def test_a_kept_hand_off_waits_for_what_would_end_unheard(desk: Desk) -> None:
+    desk.patch.setattr(desk.hub.sources.adapter_at(str(desk.w.home / ".claude")), "CLEAR_CARRIES", False)
+    desk.commits_handoff(desk.w.clock.now - 50)
+    desk.press("hand-off")
+    desk.runs("shell")
+    assert (desk.looks(), desk.box()["unheard"], desk.terminal.sent) == (False, True, [])
+    desk.runs("idle")
+    desk.looks()
+    assert desk.terminal.sent[0] == "/clear"
+
+
+def test_a_kept_hand_off_is_taken_back(desk: Desk) -> None:
+    desk.commits_handoff(desk.w.clock.now - 50)
+    assert desk.press("take-back")[0] == 409, "none is kept"
+    desk.press("hand-off")
+    assert desk.press("take-back") == (200, {"taken_back": True})
+    desk.runs("idle")
+    assert (desk.looks(), desk.terminal.sent, "kept" in desk.box()) == (False, [], False)
+
+
+def test_a_hand_off_taken_back_as_it_comes_due_types_nothing(desk: Desk) -> None:
+    desk.commits_handoff(desk.w.clock.now - 50)
+    desk.press("hand-off")
+    desk.runs("idle")
+    answers: list[tuple[int, dict]] = []
+    desk.terminal.looked_at = lambda: answers.append(desk.press("take-back"))
+    desk.looks()
+    assert (answers, desk.terminal.sent, "kept" in desk.box()) == ([(200, {"taken_back": True})], [], False)
+
+
+def test_a_kept_hand_off_types_over_no_draft_and_goes_on_once_it_is_gone(desk: Desk, capsys: pytest.CaptureFixture) -> None:
+    desk.commits_handoff(desk.w.clock.now - 50)
+    desk.press("hand-off")
+    desk.runs("idle")
+    desk.terminal.draft = "half a thou"
+    assert (desk.looks(), desk.looks(), desk.terminal.sent) == (True, True, []), "it is tried again"
+    assert capsys.readouterr().err.count("holds something") == 1, "said once in the log"
+    assert desk.box()["kept"]["held"] == "the input box in tmux pane %7 holds something"
+    desk.terminal.draft = ""
+    assert (desk.looks(), desk.terminal.sent[0]) == (False, "/clear")
+
+
+def test_a_kept_hand_off_that_stops_after_its_clear_says_so_where_the_session_went_until_it_is_read(desk: Desk) -> None:
+    desk.commits_handoff(desk.w.clock.now - 50)
+    desk.press("hand-off")
+    desk.runs("idle")
+    desk.terminal.fails = "tmux paste-buffer into %7: no space"
+    assert desk.looks() is False
+    assert desk.box(WORKER)["kept"] == {"failed": f"tmux paste-buffer into %7: no space; the handoff is {desk.handoff.resolve()}"}
+    assert (desk.looks(), desk.terminal.sent) == (False, ["/clear"]), "it is not tried again"
+    desk.terminal.fails = ""
+    desk.runs("busy", WORKER)
+    desk.press("write", WORKER)
+    assert "failed" in desk.box(WORKER)["kept"], "no other press reads it for you"
+    desk.press("take-back", WORKER)
+    assert "failed" not in desk.box(WORKER)["kept"]
+
+
+def test_a_kept_hand_off_outlives_the_hub_but_not_the_sessions_process(desk: Desk) -> None:
+    desk.commits_handoff(desk.w.clock.now - 50)
+    desk.press("hand-off")
+    desk.runs_on(desk.w.loaded(desk.hub.kept.state))
+    assert "waits" in desk.box()["kept"]
+    desk.pid = os.getppid()  # resumed in another
+    desk.runs("idle")
+    assert (desk.looks(), desk.terminal.sent, "kept" in desk.box()) == (False, [], False)
+
+
+def test_a_kept_hand_off_whose_record_cannot_be_written_is_tried_again(desk: Desk) -> None:
+    desk.commits_handoff(desk.w.clock.now - 50)
+    desk.press("hand-off")
+    desk.runs("idle")
+    desk.terminal.draft = "half a thou"
+    with desk.patch.context() as full:
+        full.setattr("hub.session.handoff.write_json", lambda *_: (_ for _ in ()).throw(OSError("No space left on device")))
+        assert desk.looks() is True
+    desk.terminal.draft = ""
+    assert (desk.looks(), desk.terminal.sent[0]) == (False, "/clear")
+
+
+def test_a_hub_started_again_shows_the_handoff_of_a_session_that_went_to_work_meanwhile(desk: Desk) -> None:
+    desk.commits_handoff(desk.w.clock.now - 50)
+    desk.runs("idle")
+    desk.box()
+    handed_on = desk.hub.units.hand_on()
+    desk.runs("busy")
+    hub = desk.w.loaded(desk.hub.kept.state)
+    hub.units.take_up(handed_on)
+    row = next(u for u in hub.units.hub_view()["units"] if u["unit"] == ORCHESTRATOR)
+    assert hub.units.stale and (row["state"], row["handoff"]["offer"]) == ("busy", "hand-off")
+
+
+def test_a_kept_hand_off_that_tmux_took_nothing_of_is_tried_again(desk: Desk) -> None:
+    desk.commits_handoff(desk.w.clock.now - 50)
+    desk.press("hand-off")
+    desk.runs("idle")
+    with desk.patch.context() as gone:
+        gone.setattr(desk.terminal, "paste", lambda *_: (_ for _ in ()).throw(FileNotFoundError("tmux")))
+        assert (desk.looks(), desk.box()["kept"]["held"]) == (True, "tmux: tmux")
+    assert (desk.looks(), desk.terminal.sent[0]) == (False, "/clear")
+
+
+def test_a_hand_off_is_kept_and_taken_back_while_another_session_is_handed_off(desk: Desk) -> None:
+    desk.commits_handoff(desk.w.clock.now - 50)
+    with desk.hub.handoff.handing_off:
+        assert (desk.press("hand-off")[0], desk.press("take-back")[0]) == (200, 200)

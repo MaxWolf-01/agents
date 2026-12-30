@@ -17,7 +17,7 @@ own=$log.$name.$$
 # Ended with this script, as an interrupted make ends it.
 setpriv --pdeathsig TERM "$@" >"$own" 2>&1
 status=$?
-out=$(cat "$own")
+said=$(cat "$own")  # not `out`, which a nix dev shell exports: each command here would then be handed all of it
 exec 9>>"$log"
 flock 9
 from=$(($(wc -l <"$log") + 1))
@@ -25,10 +25,10 @@ cat "$own" >&9
 exec 9>&-
 rm -f "$own"
 if [ $status -eq 0 ] || [ $status -eq "$passing" ]; then
-    echo "$name: $(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -1 | sed -E 's/^=+ (.*) =+$/\1/' | grep . || echo passed)"
+    echo "$name: $(printf '%s\n' "$said" | grep -v '^[[:space:]]*$' | tail -1 | sed -E 's/^=+ (.*) =+$/\1/' | grep . || echo passed)"
     exit 0
 fi
-lines=$(printf '%s\n' "$out" | sed -nE "$errors")
+lines=$(printf '%s\n' "$said" | sed -nE "$errors")
 echo "$name failed with exit $status, its output from line $from of $log:"
 printf '%s\n' "${lines:-ERROR $name - exited $status without naming a failing test; the end of $log says why}"
 exit $status

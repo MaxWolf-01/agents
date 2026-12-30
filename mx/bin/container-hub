@@ -220,8 +220,8 @@ that version's skills and hooks, and mx tells the agent at its next prompt what 
 the hub's log.
 
 A unit's box can also hand its session off to a new session in the same pane, from the session's handoff
-(/mx:handoff). It does so where the session runs idle in a pane the box can type into, in a project with an agent
-repo. A session idle but for a job of its own, or for what its base harness runs in the background for it, counts: a
+(/mx:handoff). It does so where the session runs in a pane the box can type into, in a project with an agent
+repo. A session idle but for a job of its own, or for what its base harness runs in the background for it, counts as idle: a
 /clear keeps those running. The handoff is the one a /clear would hand the new session. It sits in the agent repo of the
 session's working directory, and mx's own hook (`handoff/checkpoint.py`) finds it.
 
@@ -238,6 +238,10 @@ A click on update or write types one request, `/mx:handoff` with what to do, and
 commits before the next click hands off. A click on hand off types `/clear` into the pane. It waits up to --clear-wait
 seconds for the registry entry of the same process to name a new session that is not working, then types `continue`,
 which that session answers by picking the handoff up. Those two lines are all it types.
+While the session is at work, a request waits its turn there, as anything typed into it does, and the handoff counts as
+stale until it is committed after the request; a base harness that queues nothing is asked only once it is idle. A click on hand
+off is kept, over a restart of the hub too, and carried out once the turn has ended and the handoff is fresh, unless it
+is taken back in the box first; it types over no draft in the session's input box.
 What the session's base harness runs in the background ends unheard where that tells only the session the /clear left,
 where nobody sees it: the box says so and hands off at a second click, and the rail does not mark the session ready.
 The box says, beside its offer, which jobs the hand-off carries over: each whose end is told to the new session.
@@ -245,7 +249,7 @@ The line that picks the handoff up names them.
 The new session is a unit from then, its session page a stand-in until it renders one, and the hub tab goes to it; the
 old one is among the ended.
 
-A step is refused, said in the box, and nothing more typed, where the session is working or blocked, its pane no
+A step is refused, said in the box, and nothing more typed, where a request finds the session blocked, its pane no
 longer holds it, its handoff is another or was committed again since the box offered it, or no new session starts in
 time.
 
@@ -341,11 +345,12 @@ the new code, and every event stream is back within a second. The new code answe
 that unit anew, one after another, those heard to have changed first. A hub started any other way, at a boot or after a
 crash, does the same from what the hub before it kept in --state, each session shown running or ended as it is now; with
 nothing kept, or what another version kept, it reads every unit before its first answer. Code that does not compile it leaves on disk, and says so once in its log. The pages' code
-(container-hub.html, the TypeScript of its script in mx/hub/page, diffview.html and the house fonts, tokens and keys it takes in) it
-reads at every request. bun, from PATH or from the checkout's node_modules, translates that script anew once it changed; an mx as
-released carries it translated and needs no bun. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
+(container-hub.html and diffview.html, the TypeScript of their scripts in mx/hub/page and mx/diffview/page, and the house fonts, tokens and keys
+they take in) it reads at every request. bun, from PATH or from the checkout's node_modules, translates a script anew once it changed; an mx as
+released carries both translated and needs no bun. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
 and names it again once the pages' code changes on disk; a page that runs other code reloads, once that loses nothing
-being typed, and a hub tab's frames reload with it. A diffview page is served on the template on disk, whichever one
+being typed, and a hub tab's frames reload with it. In a browser that would show the tab empty meanwhile, as Firefox does, a hub tab
+in sight waits until it is out of sight, or has had no key, click or turn of the wheel for 10 minutes. A diffview page is served on the template on disk, whichever one
 its file was rendered with.
 
 The line the Stop hook prints under a finished turn links the hub tab at that session's unit, /u/<session id> at the
@@ -536,7 +541,7 @@ def main(args: Args, programs: "Programs") -> None:
     threading.Thread(target=watch_disk, args=(hub, code, servers), daemon=True).start()
     hub.acts.watch_lapses()
     if not settings.review:
-        threading.Thread(target=hub.handoff.keep_plugins_current, daemon=True).start()
+        hub.handoff.start(hub.at_work)
     for server in servers[1:]:
         threading.Thread(target=server.serve_forever, daemon=True).start()
     print(f"container-hub on {args.socket}" + (f" and http://127.0.0.1:{args.port}/" if args.port else "")

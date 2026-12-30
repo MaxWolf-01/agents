@@ -85,11 +85,14 @@ export interface Handoff {
   path?: string;
   url?: string;
   at?: number | null;
-  /** A prompt came after the handoff's commit. */
+  /** A prompt came after the handoff's commit, or a newer one was asked for. */
   behind?: boolean;
   /** What the session left running would tell its end to nobody. */
   unheard?: boolean;
   jobs?: { job: string; command: string }[];
+  /** A hand-off kept since `waits`, `held` where it was due and refused; `failed` where one stopped after its /clear, `asked` when a request was typed that
+   * still waits its turn. */
+  kept?: { asked?: number; waits?: number; held?: string; failed?: string };
 }
 
 /** A unit as both the index and its details have it. */
@@ -210,7 +213,8 @@ export interface LifeItem {
 }
 export interface Life {
   items: LifeItem[];
-  failed: { source: string; why: string }[];
+  /** The sources that could not be read. `read` is when one last was, in epoch seconds, and its items as of then are still listed. It is null if the source was never read, and absent from an older hub, which lists no items of a failed source. */
+  failed: { source: string; why: string; read?: number | null }[];
 }
 export type Act = "skip" | "later" | "done" | "let-go" | "place" | "take-back";
 /** What the acts left of an item, which holds while the item is as `sig` has it, its act until `until` where it has one. */
@@ -268,7 +272,10 @@ export interface TrackedItem {
 }
 export interface Tracked {
   items: TrackedItem[];
-  failed: { source: string; why: string }[];
+  /** The repos whose tracker was read. A hub from before this says neither these nor whose items a failure keeps. */
+  read?: string[];
+  /** What could not be read: what the ids of its items begin with, and when it was last read, whose items then are still listed; null for never. */
+  failed: { source: string; why: string; ids?: string[]; read?: number | null }[];
 }
 
 /** What a numbers event lays over an index. */
@@ -287,8 +294,10 @@ export interface Index extends Numbers {
   peers?: string[];
   /** The marks, by the item's id on this host. */
   queue?: Record<string, Mark>;
-  life?: Life;
-  tracked?: Tracked;
+  /** null until the hub first asked lifelog. */
+  life?: Life | null;
+  /** null while a hub with no kept read has not read the trackers. */
+  tracked?: Tracked | null;
   judged?: { items: Record<string, Judgment>; failed?: string | null };
   /** Null where this hub can ask for none. */
   ranking?: Ranking | null;
