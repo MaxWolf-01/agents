@@ -415,7 +415,7 @@ def test_a_run_of_its_stages_alone_leaves_the_report_for_a_resume_to_commit(stub
 @pytest.mark.starts_process
 @pytest.mark.full_path
 def test_the_check_that_meets_a_run_another_retro_waits_for_is_a_skip(mine: Path) -> None:
-    """The nightly check, and a run started by hand whose stages are still out."""
+    """A gated run, and a run started by hand whose stages are still out."""
     run = left(mine)
     with (run / placed.RECORD).open() as held:
         fcntl.flock(held, fcntl.LOCK_EX)

@@ -11,7 +11,23 @@
 <link rel="stylesheet" href="/static/tokens.css">
 <script src="/static/schemes.js"></script>
 <link rel="stylesheet" href="__TRELLIS__/style.css">
+<script>
+  addEventListener("pagereveal", (e) => {
+    e.viewTransition?.ready.catch(() => {}); // a transition skipped is one that never was ready
+    if (window.navigation?.activation?.navigationType === "replace") window.tabHeld = e.viewTransition; // main.ts, tabDrawn
+    else e.viewTransition?.skipTransition(); // a step through the browser's history
+  });
+</script>
 <style>
+  /* the picture of a document that loads anew, in front of the new one until that is drawn (main.ts, reloadHeld): of the
+     tab whole, or cut to a frame of it, the rest live around it */
+  @view-transition { navigation: auto; }
+  ::view-transition { pointer-events: none; }
+  ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+  ::view-transition-old(root) { animation: held var(--held-for, 4s); mix-blend-mode: normal; z-index: 1; clip-path: var(--held, none); }
+  @keyframes held { from { opacity: 1; } to { opacity: 1; } }
+  iframe.undrawn { opacity: 0; }
+
   /* the hub's own colours beside the house palette */
   :root {
     --size-body: 15px;
