@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import fakes
 from check import bin_module
 from fakes import InProcess, page, recorded, served
 from hub_checks import NOVICE, ORCHESTRATOR, SPIKER, TREE, WORKER, line, titled, transcript_of, values, written
@@ -39,6 +40,58 @@ def test_an_ended_session_keeps_its_unit_only_where_its_page_was_rendered(w: InP
     for session in (ORCHESTRATOR, NOVICE):
         w.ended(session)
     assert (w.view(ORCHESTRATOR), w.view(NOVICE)["state"]) == (None, "ended")
+
+
+def test_a_killed_session_shows_when_it_died_and_of_what_until_it_is_resumed(w: InProcess) -> None:
+    alpha = w.repo("alpha", TREE)
+    w.registered(ORCHESTRATOR, cwd=alpha)
+    assert w.view(ORCHESTRATOR)["killed"] is None
+    w.ended(ORCHESTRATOR)
+    assert w.view(ORCHESTRATOR) is None, "it opened no page"
+    w.killed(ORCHESTRATOR, at=w.clock.now - 60, cause="the machine ran out of memory", cwd=alpha)
+    unit = w.view(ORCHESTRATOR)
+    assert values(unit, "state", "number", "killed") == ("ended", None, {"at": w.clock.now - 60, "cause": "the machine ran out of memory"})
+    assert unit["members"][0]["tracker"] == str(alpha / "agent/tickets"), "under the tracker of the repo it worked in"
+    w.killed(ORCHESTRATOR, cause="exited with error 3")
+    assert w.view(ORCHESTRATOR)["killed"]["cause"] == "exited with error 3"
+    w.registered(ORCHESTRATOR, cwd=alpha)  # before the service has heard of it
+    assert values(w.view(ORCHESTRATOR), "state", "killed") == ("idle", None)
+
+
+def test_a_session_that_closed_unexpectedly_is_an_ordinary_ended_one_once_it_is_marked_read(w: InProcess) -> None:
+    w.opened(page(w.home / "show/old/index.html"), NOVICE)
+    for session in (ORCHESTRATOR, NOVICE):
+        w.killed(session)
+    assert w.hub.panes.set_aside({"unit": NOVICE})[0] == w.hub.kept.mark("recall", {"unit": NOVICE})[0] == 200
+    assert w.view(NOVICE)["killed"] and w.view(ORCHESTRATOR)["killed"], "setting one aside is no reading of it"
+    for _ in range(2):  # another tab may have marked it already
+        assert w.hub.sources.mark_read({"unit": NOVICE}) == (200, {"ok": True, "at": w.clock.now})
+    assert values(w.view(NOVICE), "state", "killed", "dismissed") == ("ended", None, False)
+    assert w.view(ORCHESTRATOR)["killed"]
+
+
+def test_marking_read_takes_away_no_file_but_a_record_of_theirs(w: InProcess) -> None:
+    other = page(w.home / ".local/state/mx/other.json", "{}")
+    w.killed(NOVICE)
+    w.hub.sources.mark_read({"unit": "../other"})
+    assert other.exists()
+
+
+def test_a_host_that_has_a_unit_for_what_records_the_killed_and_does_not_run_it_says_so(w: InProcess) -> None:
+    missed = lambda: w.hub.units.hub_view()["kills_missed"]
+    keeps = w.home / ".local/state/mx/watched-sessions.json"
+    assert missed() is False, "no unit is installed"
+    page(w.home / ".config/systemd/user/killed-sessions.service", "[Service]\n")
+    assert missed() is True
+    page(keeps, json.dumps({"pid": os.getpid(), "started": fakes.started()}))
+    assert missed() is False
+    page(keeps, json.dumps({"pid": fakes.NO_PROCESS, "started": "1"}))
+    assert missed() is True
+
+
+def test_a_killed_session_of_a_base_harness_the_hub_does_not_show_is_no_unit(w: InProcess) -> None:
+    w.killed(NOVICE, harness="pi")
+    assert w.rail() == []
 
 
 # --- a session that a window has is gone to, not opened a second time
@@ -262,6 +315,13 @@ def test_a_session_is_called_by_the_start_of_its_id_in_every_context_and_found_b
     assert [search.w.hub.units.unit_read(search.ids[name])["called"] for name in ("paged", "renamed", "growing")] == ["k7m4", "k7m4", ""]
 
 
+def test_a_unit_names_the_session_that_started_its_own(search: Search) -> None:
+    recorded(search.w.home, "h2p9xffffffffff2", "hypervisor-1", names=("hypervisor",))
+    recorded(search.w.home, "k7m4xffffffffff2", search.ids["paged"], started_by="h2p9xffffffffff2")
+    recorded(search.w.home, "w2f9mffffffffff2", search.ids["renamed"], started_by="gone")
+    assert [search.w.hub.units.unit_read(search.ids[name])["started_by"] for name in ("paged", "renamed", "growing")] == ["h2p9 (hypervisor)", "gone", ""]
+
+
 def test_a_context_that_a_fork_shares_with_its_session_is_called_alike_on_the_rail_and_in_the_search(search: Search) -> None:
     context = search.ids["paged"]
     recorded(search.w.home, "w2f9mffffffffff2", context)  # the fork made here while the session was away
@@ -344,3 +404,26 @@ def test_a_session_moved_here_is_called_what_it_was_and_is_moved_without_its_rec
     transcript_of(w, moving, project="-ledger").unlink()
     w.hub.sources.transcripts.clear()
     assert (w.hub.moves.take_over(moving), w.hub.units.unit_read(moving)["called"]) == ("pc", "k7m4")
+
+
+def test_a_session_moved_here_is_claimed_from_the_host_it_ran_on(w: InProcess, moving: str) -> None:
+    w.hub.moves.take_over(moving)
+    mx = w.hub.moves.front_end.base_harness
+    assert mx.is_here("k7m4xffffffffff2")
+    assert [(claim.session, claim.to) for claim in mx.claims()] == [("k7m4xffffffffff2", f"{USER}@pc")]
+    assert w.linked == [("keep", f"{USER}@pc")]
+
+
+def test_a_take_over_broken_off_before_the_session_is_here_is_finished_at_the_next(w: InProcess, moving: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    def dies(*_: object) -> None:
+        raise KeyboardInterrupt  # the hub is killed there
+
+    mx = w.hub.moves.front_end.base_harness
+    adapter = w.hub.moves.front_end.of(w.hub.owner.released_here(moving)[0]["transcript"])
+    for broken, what in ((mx, "arrived"), (adapter, "bring")):
+        with monkeypatch.context() as cut, pytest.raises(KeyboardInterrupt):
+            cut.setattr(broken, what, dies)
+            w.hub.moves.take_over(moving)
+        w.hub.sources.transcripts.clear()
+    assert w.hub.moves.take_over(moving) == "pc"
+    assert mx.is_here("k7m4xffffffffff2")

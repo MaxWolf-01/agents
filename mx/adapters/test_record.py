@@ -9,22 +9,29 @@ import json
 import os
 import re
 import runpy
+import signal
 import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Iterator
 from functools import partial
+from itertools import count
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import base_harness
+import crossing
 import front_end
+import mailbox
 import operation_record
+import operation_send
 import record_hook
-from record_checks import HARNESSES, Agy, Claude, Harness, Machine, Pi, script
+from mailbox_checks import jobs_read, make_meta, make_record, notes_open
+from record_checks import HARNESSES, Agy, Claude, Harness, Machine, Pi, lines, script
 
 sessions = script("sessions")
 
@@ -35,6 +42,7 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], 
     monkeypatch.setattr(tempfile, "tempdir", None)
     for variable in ("CLAUDE_CONFIG_DIR", "CLAUDE_ACCOUNT"):
         monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setattr(crossing, "started", lambda *_: None)  # these machines have no line to each other
     return lambda host: Machine(host, tmp_path / host / "max", monkeypatch)
 
 
@@ -645,6 +653,23 @@ def test_where_the_record_fails_the_session_goes_on_and_is_told_once(here: Machi
     assert one(process.context)["id"] in told
 
 
+def test_a_limit_holds_where_its_first_alarm_is_missed() -> None:
+    with pytest.raises(operation_record.TookTooLong), base_harness.within(0.05):
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+        signal.sigwait({signal.SIGALRM})  # takes the alarm, as one is lost that comes just before a call blocks
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+        time.sleep(2)
+    assert signal.getitimer(signal.ITIMER_REAL) == (0, 0)
+
+
+def test_a_limit_ends_a_read_that_goes_on_past_an_error() -> None:
+    with pytest.raises(operation_record.TookTooLong), base_harness.within(0.05):
+        try:
+            time.sleep(2)
+        except OSError:
+            pytest.fail("the read took the end of its time for a file that is missing")
+
+
 def test_a_file_off_beside_the_records_stops_all_that_writes_them(machine: Callable[[str], Machine], kind: type[Harness]) -> None:
     lamp, desk = machine("lamp"), machine("desk")
     elsewhere = desk.start(kind)
@@ -779,8 +804,10 @@ def test_a_fork_from_the_copy_of_another_machine_names_its_origin(machine: Calla
     assert base_harness.by_context(fork.context)["origin"] == {"session": session, "context": wrote.context}
 
 
-def test_a_handoff_written_on_another_machine_takes_the_session_over_from_there_and_back(machine: Callable[[str], Machine]) -> None:
-    lamp, desk = machine("lamp"), machine("desk")
+def test_a_handoff_written_on_another_machine_takes_the_session_over_from_there_and_back(
+        machine: Callable[[str], Machine], monkeypatch: pytest.MonkeyPatch) -> None:
+    lamp, desk, links = machine("lamp"), machine("desk"), []
+    monkeypatch.setattr(crossing, "started", lambda *args: links.append(args))
     before, wrote, back, reader = lamp.start(Claude), lamp.start(Claude), lamp.start(Claude), desk.start(Claude)
     lamp.sits()
     before.titles(before.context, "Ledger import")
@@ -792,7 +819,12 @@ def test_a_handoff_written_on_another_machine_takes_the_session_over_from_there_
     desk.pulls(lamp)
     desk.sits()
     reader.turn()
+    assert links == []
     assert session["id"] in reader.picks_up(wrote.context)
+    assert links == [("keep", "max@lamp")], "so that lamp lets go of it"
+    links.clear()
+    reader.turn()
+    assert set(links) == {("keep", "max@lamp")}, "as after a restart, which left no process to go on with it"
     record = one(given_up)
     assert (record["id"], record["code"], record["names"], record["machine"]) == (session["id"], session["code"], ["Ledger import"], {"host": "desk", "moves": 1})
     assert contexts(record) == [(before.context, "new"), (wrote.context, "handoff"), (reader.context, "handoff")]
@@ -957,12 +989,29 @@ def test_a_damaged_entry_names_no_running_pi(here: Machine) -> None:
     assert (adapter.owns_line({"type": "session"}), [*adapter.recorded(home)], adapter.transcript_of(home, pi.context), adapter.title(home, [])) == (False, [], None, "")
 
 
-def test_a_pi_is_in_no_front_end_and_finds_a_message_in_its_inbox(here: Machine, run: Callable[..., subprocess.CompletedProcess]) -> None:
+def test_a_pi_is_in_no_front_end_and_finds_a_message_in_its_mailbox(here: Machine, run: Callable[..., subprocess.CompletedProcess]) -> None:
     pi, claude = here.start(Pi), here.start(Claude)
     assert [s.id for s in front_end.live_sessions()] == [claude.context]
     assert run("tell", "--pid", str(pi.pid), "--sender", "hypervisor", stdin="merged").stderr == ""
-    [message] = (base_harness.state() / "pi-inbox").glob(f"{pi.context}@{pi.pid}@*.json")
+    [message] = (base_harness.state() / "mail" / pi.context).glob("*.json")
     assert {key: json.loads(message.read_text())[key] for key in ("from", "body")} == {"from": "hypervisor", "body": "merged"}
+    assert [waits["why"] for waits in mailbox.waiting_mail()["waiting"]] == ["session has yet to open it"]
+
+
+def test_an_agy_session_is_listed_beside_a_claude_code_one_and_has_a_message_whole_at_its_next_step(here: Machine, run: Callable[..., subprocess.CompletedProcess]) -> None:
+    claude, agy = here.start(Claude), here.start(Agy)
+    claude.turn()
+    agy.turn()
+    listed = {session["harness"]: session for session in json.loads(run("list").stdout)}
+    assert {name: (session["ids"][-1], session["pid"]) for name, session in listed.items()} == {
+        "claude": (claude.context, claude.pid), "agy": (agy.context, agy.pid)}
+    here.patch.setattr(base_harness.ADAPTERS["agy"], "wake", lambda *_, **__: (False, "it is busy"))
+    code = one(agy.context)["code"]
+    assert run("tell", "--to", code, "--sender", "hypervisor", stdin="merged").stdout == f"{code} has it at its next step or prompt: it is busy\n"
+    assert "[hypervisor] merged\n[mx-mail:" in agy.say("go on").told
+    mailbox.stop_deliveries()
+    assert run("tell", "--to", code, "--sender", "hypervisor", stdin="and pushed").stdout == f"kept for {code} until `job mail start`, since deliveries are stopped\n"
+    assert "pushed" not in agy.say("go on").told
 
 
 def test_the_status_line_opens_on_the_code(here: Machine) -> None:
@@ -982,7 +1031,9 @@ def test_the_command_finds_frees_and_messages_a_session_of_this_host(machine: Ca
     assert run("free", code).stdout == f"{code} is free: send the message again\n"
     assert one(code)["held"] is None
     claude.turn()
-    assert "cannot be messaged" in run("tell", "--to", code, "--sender", "hypervisor", stdin="merged").stderr  # it is no Claude Code
+    lamp.patch.setattr(base_harness.ADAPTERS["claude"], "wake", lambda *_, **__: (False, "it is busy"))
+    assert run("tell", "--to", code, "--sender", "hypervisor", stdin="merged").stdout == f"{code} has it at its next step or prompt: it is busy\n"
+    assert "[hypervisor] merged\n[mx-mail:" in claude.say("go on").told
     wrote = lamp.start(Claude)
     wrote.turn()
     session, given_up = one(wrote.context), one(code)
@@ -992,7 +1043,7 @@ def test_the_command_finds_frees_and_messages_a_session_of_this_host(machine: Ca
     assert (listed["session"], listed["code"], listed["names"]) == (session["id"], session["code"], [])
     assert set(listed["ids"]) == {session["id"], session["code"], given_up["id"], code, wrote.context, claude.context}
     claude.killed()
-    assert run("tell", "--to", code, "--sender", "hypervisor", stdin="merged").stderr == f"{session['code']} has ended\n"
+    assert run("tell", "--to", code, "--sender", "hypervisor", stdin="merged").stdout == f"{session['code']} has ended, and finds it when it is resumed\n"
     assert run("tell", "--sender", "hypervisor", stdin="merged").stderr == "say which session, by --to or by --pid\n"
     desk.sits()
     desk.pulls(lamp, at=1)
@@ -1002,3 +1053,191 @@ def test_the_command_finds_frees_and_messages_a_session_of_this_host(machine: Ca
     other.turn()
     several = run("records", "0000").stderr
     assert re.search(r"names 2 sessions, say which by more of its id:\n  \w{16}    idle on desk\n", several)
+
+
+def test_a_prompt_reads_no_job_that_ended_long_ago_though_a_session_is_elsewhere(here: Machine, tmp_path: Path, kind: type[Harness]) -> None:
+    jobs = tmp_path / "jobs"
+    here.patch.setenv("JOB_STATE_DIR", str(jobs))
+    process = here.start(kind)
+    process.turn()
+    make_record(gone := "y6m6w6kymk7k779w", "elsewhere")
+    base_harness.let_go_to(gone, "agent@desk")
+    for n in range(30):
+        make_meta(jobs / f"ended-{n}", job_id=f"e{n}", started=mailbox.iso(time.time()), session=gone)
+        (jobs / f"ended-{n}/status").write_text(f"exit=0 ended={mailbox.iso(time.time())} secs=1\n")
+    process.turn()
+    make_meta(jobs / "runs", pid=os.getpid(), born=f"{mailbox.boot_id()} {base_harness.began(os.getpid())}", job_id="runs", session=gone)
+    with jobs_read(jobs) as read:
+        assert process.turn().refused == ""
+        assert [job["job"] for job in crossing.owed()["agent@desk"].running] == ["runs"]
+    assert read == {"runs"}
+
+
+def test_record_hook_delivers_mail_on_prompt_and_turn_end_and_sweeps_for_pi_and_off(here: Machine, tmp_path: Path) -> None:
+    jobs = tmp_path / "jobs"
+    here.patch.setenv("JOB_STATE_DIR", str(jobs))
+    now = time.time()
+    claude = here.start(Claude)
+    claude.turn()
+    session_id = one(claude.context)["id"]
+
+    # Deposit mail while closed; resume shows waiting summary (no context) and prompt delivers with mark.
+    claude.killed()
+    resumed = here.start(Claude)
+    mailbox.deposit(session_id, {
+        "id": "j-1", "about": "job:j-1", "from": "job build",
+        "subject": "Job build ended with exit 0", "body": "Job build ended with exit 0.", "at": now, "wake": True,
+    })
+    said_resume = resumed.resume(claude.context)
+    assert "Mail waiting" in said_resume.shown and "Job build ended with exit 0" in said_resume.shown and said_resume.told == ""
+    said_prompt = resumed.say("hello")
+    assert "Job build ended with exit 0." in said_prompt.told and "[mx-mail:j-1]" in said_prompt.told
+
+    # Recording the mark in transcript clears it at turn end; a second mail arriving mid-turn is returned on turn end.
+    tpath = base_harness.transcript_of(here.home / ".claude", resumed.context)
+    with tpath.open("a") as f:
+        f.write(json.dumps({"content": "[mx-mail:j-1]"}) + "\n")
+    mailbox.deposit(session_id, {
+        "id": "j-2", "about": "job:j-2", "from": "job lint",
+        "subject": "Job lint ended with exit 1", "body": "Job lint ended with exit 1.", "at": now + 1, "wake": True,
+    })
+    said_end = resumed.event("Stop")
+    assert "Job lint ended with exit 1." in said_end.told and "[mx-mail:j-2]" in said_end.told
+    assert [m["id"] for _, m in mailbox.list_messages([mailbox.mail_dir(session_id)])] == ["j-2"]
+
+    # pi hook sweeps cut-off jobs (waking other idle sessions for a runner that died on this boot beside them,
+    # ignoring wake exceptions) without returning mail context.
+    pi = here.start(Pi)
+    pi.turn()
+    other = jobs / "other-cut"
+    other.mkdir(parents=True)
+    (other / "meta").write_text(
+        f"pid={2**22 + 1}\nborn={mailbox.boot_id()} 1\nid=j-other\nstarted={mailbox.iso(now - 10)}\ncwd={other}\n"
+        f"awake=0\ntty=0\nuntil_stopped=0\nonly_failure=0\nsession={session_id}\nagent=\nunknown=\norigin=\ncall=0\nas=\ncmd=true\n"
+    )
+    notes_open(jobs, "other-cut", "j-other")
+    woken: list[str] = []
+    def fails_to_start(_what: str, sid: str, *_: str) -> None:
+        woken.append(sid)
+        raise RuntimeError("no process could be started")
+    here.patch.setattr(record_hook.crossing, "started", fails_to_start)
+    pi_said = pi.say("hi")
+    assert "other-cut" not in pi_said.told
+    assert woken == [session_id] and (other / "mailed").exists()
+
+    # Stopped deliveries skip pi sweep; records `off` still delivers mail using event.session.
+    mailbox.stop_deliveries()
+    pi.say("while stopped")
+    mailbox.start_deliveries()
+    (base_harness.records() / "off").write_text("")
+    off_claude = here.start(Claude)
+    mailbox.deposit(off_claude.context, {
+        "id": "j-off", "about": "job:j-off", "from": "job test",
+        "subject": "Job test ended", "body": "Job test ended.", "at": now + 2, "wake": True,
+    })
+    off_said = off_claude.say("ping")
+    assert "Job test ended." in off_said.told and "[mx-mail:j-off]" in off_said.told
+
+
+@pytest.mark.parametrize("kind", HARNESSES)
+@pytest.mark.parametrize("dies", ["before the turn ends", "after it"])
+def test_an_end_printed_to_a_session_that_dies_is_told_once_it_is_resumed_but_where_its_transcript_has_it(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: type[Harness], dies: str) -> None:
+    machine, jobs = Machine("desk", tmp_path / "desk" / "home", monkeypatch), tmp_path / "jobs"
+    machine.sits()
+    monkeypatch.setenv("JOB_STATE_DIR", str(jobs))
+    process = machine.start(kind)
+    process.turn()
+    process.say("wait for build")
+    address = process.calls(lambda: print(base_harness.address())).strip()
+    session, now = base_harness.by_context(process.context)["id"], time.time()
+    make_meta(jobs / "build", job_id="j-1", session=session, started=mailbox.iso(now - 9), agent=json.loads(address))
+    (jobs / "build/status").write_text(status := f"exit=3 ended={mailbox.iso(now)} secs=9\n")
+    process.calls(lambda: script("session-message").mark_shown(jobs / "build", address, "j-1", False))
+    if dies == "after it":
+        at = tmp_path / "pi.jsonl" if kind is Pi else process.transcript()
+        lines(at, {"stdout": f"done build  {status}"})
+        if kind is Pi:
+            process.about["transcript"] = str(at)
+        process.ends_turn()
+    process.killed()
+    again = machine.start(kind)
+    again.resume(process.context)
+    if again.say("continue").refused:  # agy tells no hook of a resume
+        again.say("continue")
+    waits = [m["id"] for _, m in mailbox.list_messages(mailbox.mailboxes_for(session))]
+    assert waits == ([] if dies == "after it" else ["j-1"])
+
+
+# ---- what one session has to do with another --------------------------------------
+
+
+def tells(sender: Harness, text: str, **to: object) -> str:
+    return sender.calls(lambda: sessions.tell(**to), text)
+
+
+def test_a_message_to_a_session_that_ended_waits_for_the_process_that_resumes_it_and_says_whose_it_is(here: Machine) -> None:
+    board, pi = here.start(Claude), here.start(Pi)
+    board.turn()
+    pi.turn()
+    pi.killed()
+    code, mine = one(pi.context)["code"], one(board.context)["code"]
+    assert tells(board, "merged", to=code) == f"{code} has ended, and finds it when it is resumed\n"
+    again = here.start(Pi, pi.context)
+    assert re.fullmatch(rf'\w+  {mine}  \d+ B  0 min old  "merged"\n', again.calls(lambda: sessions.inbox()))
+    opened = again.calls(lambda: sessions.inbox(again.calls(lambda: sessions.inbox()).split()[0]))
+    assert opened.startswith(f"[{mine}] (sent ") and opened.endswith(f') "merged"\n\n(To answer: `sessions tell --to {mine}`, with the message on stdin.)\n')
+    assert again.calls(lambda: sessions.inbox()) == "Nothing waits in the mailbox.\n"
+    with pytest.raises(SystemExit, match="no unread message k7m4: `sessions inbox` lists what waits"):
+        again.calls(lambda: sessions.inbox("k7m4"))
+    board.killed()
+    tells(again, "thanks", to=mine)
+    assert f'[{code}] "thanks"' in here.start(Claude, board.context, ago=-1).say("go on").told
+
+
+def test_a_message_that_is_to_wake_a_session_that_ended_starts_the_one_that_has_a_command_for_it(here: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    board, pi = here.start(Claude), here.start(Pi)
+    board.turn()
+    pi.about["start"] = ["hv", "start"]
+    pi.turn()
+    pi.killed()
+    ran: list[list[str]] = []
+    exits = 0
+    monkeypatch.setattr(operation_send, "subprocess", SimpleNamespace(DEVNULL=None, run=lambda argv, **_: ran.append(argv) or SimpleNamespace(returncode=exits)))
+    code = one(pi.context)["code"]
+    assert "when it is resumed" in tells(board, "merged", to=code) and ran == []
+    assert (tells(board, "needs you", to=code, wake=True), ran) == (f"{code} was started on it\n", [["hv", "start"]])
+    exits = 3
+    with pytest.raises(SystemExit, match="when it is resumed: hv start exited 3"):
+        tells(board, "needs you", to=code, wake=True)
+
+
+@pytest.mark.parametrize("wake", [False, True])
+def test_a_message_to_a_session_on_another_machine_goes_to_its_mailbox_there(machine: Callable[[str], Machine], monkeypatch: pytest.MonkeyPatch, wake: bool) -> None:
+    lamp, desk, links = machine("lamp"), machine("desk"), []
+    pi = lamp.start(Pi)
+    pi.turn()
+    session = one(pi.context)
+    board = desk.start(Claude)
+    board.turn()
+    desk.pulls(lamp)
+    monkeypatch.setattr(crossing, "started", lambda *args: links.append(args))
+    assert tells(board, "merged", to=session["code"], wake=wake) == f"on its way to {session['code']}, which is on max@lamp\n"
+    assert links == [("keep", "max@lamp")]
+    [(_, waits)] = mailbox.list_messages([base_harness.state() / "links/out" / session["id"]])
+    assert (waits["body"].partition("\n")[0], waits["wake"], waits.get("letter", False)) == ('"merged"', wake, not wake)
+    assert not mailbox.mail_dir(session["id"]).exists(), "no session here has it"
+
+
+def test_a_record_names_the_session_that_started_its_own_and_a_later_process_of_that_number_has_none(here: Machine, kind: type[Harness]) -> None:
+    by, started = here.start(Claude), here.start(kind)
+    by.turn()
+    base_harness.starts(started.pid, one(by.context)["id"])
+    started.turn()
+    assert one(started.context)["started_by"] == one(by.context)["id"]
+    base_harness.starts(started.pid, one(by.context)["id"])
+    started.killed()
+    here.pids = count(started.pid)
+    later = here.start(kind, ago=5)
+    later.turn()
+    assert (later.pid, one(later.context)["started_by"]) == (started.pid, "")

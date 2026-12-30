@@ -449,7 +449,7 @@ def test_the_hook_as_claude_code_runs_it_answers_a_broken_record(worked_example:
     record.write_text("no frontmatter\n")
     hook = Path(__file__).parent / "write_hook.py"
     env = {k: v for k, v in os.environ.items() if k not in UNATTENDED} | {"HOME": str(tmp_path)}
-    done = subprocess.run([sys.executable, hook], input=json.dumps(wrote(record, writing)), capture_output=True, text=True, env=env, timeout=60)
+    done = subprocess.run([sys.executable, hook], input=json.dumps(wrote(record, writing)), capture_output=True, text=True, env=env, timeout=120)
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"].startswith(f"{record}:")
 

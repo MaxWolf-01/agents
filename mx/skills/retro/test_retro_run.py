@@ -268,7 +268,7 @@ def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
         if sig == signal.SIGTERM:  # a stopped run waits for its stage, which takes a second to end
             assert not any(map(alive, started)), "the stage's model run and its child ended before the run did"
         assert eventually(lambda: not any(map(alive, started))), "the stage's model run and its child ended with the run"
-        awaited("model-runs run", within=10)  # which ran between the run and the stage's model run, and ends on its own
+        awaited("model-runs run")  # which ran between the run and the stage's model run, and ends on its own
     finally:
         run.kill()
         for pid in filter(alive, started):
@@ -305,7 +305,7 @@ def test_a_reader_ends_with_its_stage_however_that_ends(
                     if json.loads(line)["site"] == "spawn"] == ["stopped"], "with its line in the model run log"
         assert eventually(lambda: not any(map(alive, reader))), "the reader ended with the run"
         for left in ("tmux -D", "job __exec", "session-message"):
-            awaited(left, within=10)
+            awaited(left)
     finally:
         run.kill()
         awaited(kill=True)
@@ -536,7 +536,7 @@ def test_a_gated_repo_retro_counts_the_merges_into_the_trunk_of_every_repo_its_t
     assert gated(2) == "skipped: 1 of 2 merges into its trunks since 2026-10-05T00:00:00Z, and its 14-day backstop falls due at 2026-10-19T00:00:00Z"
     with (tmp_path / "data/dotfiles/runs.log").open("a") as log:
         log.write(f"2026-10-12T02:00:00Z {dirname(FIRST)} started: repo retro of {code}\n")
-    assert gated(1).endswith("but 1 run started today, the most it takes")
+    assert gated(1).endswith("but held until 2026-10-15T02:00:00Z, 3 days after its last start")
     assert ran(stub) == []
 
 

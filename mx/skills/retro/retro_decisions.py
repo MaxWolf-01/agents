@@ -12,7 +12,7 @@ import re
 import subprocess
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import prompting
@@ -25,7 +25,7 @@ HERE = Path(__file__).resolve().parent
 MODEL = "claude-opus-5-5"
 EFFORT = "high"
 BACKSTOP = timedelta(days=14)  # a gated run with any commit since the period's start is due this long after it
-CAPS = ((1, 1), (3, 7))  # (runs, days): a gated run is held once this many started in the last this many days, today included
+APART = timedelta(days=3)  # a gated run is held until this long after the last start
 RUN_NAME = "%Y-%m-%dT%H%M%SZ"  # a run's directory and its name in the log: the end of its period, in UTC
 STARTED = re.compile(r"\S+ (\S+) started: ")  # a log line saying a run started, its run's name captured
 STAGE_TIMEOUT = 4 * 3600  # seconds; a stage reading a heavy week runs about an hour
@@ -82,21 +82,21 @@ class Kind:
 READ_FRESH = Stage("read-fresh", ("notes/{batch}.md", "notes/git.md"), fresh=True)
 LENS_PASS = Stage("lens-pass", tuple(f"lens-pass/{lens}.md" for lens in
                                      ("architecture", "bloat", "tests", "footguns", "escaped-defects")), runs=(PROBE,))
-FOLLOW_UP = Stage("follow-up", ("follow-up.md",))
-READING = Stage("read-messages", (prompting.CHARTS, prompting.FOR_SYNTHESIS), script=READ_MESSAGES, check=prompting.misquoted)
+FOLLOW_UP = Stage("follow-up", ("follow-up.md", "again.md"))
+READING = Stage("read-messages", (prompting.CHARTS, prompting.HANDED_ON), script=READ_MESSAGES, check=prompting.misquoted)
 PROMPTING = Stage("prompting", (prompting.PATTERNS,), runs=(REPLAY,), check=lambda read: prompting.problems(read, prompting.PATTERNS))
 SYNTHESIZE = Stage("synthesize", ("report.md", "changes.md", TAKE_UPS),
                    check=lambda read: take_up_problems(read) + prompting.problems(read, "report.md"))
 WORKFLOW = Kind("workflow retro", (
     READ_FRESH,
+    READING,
     FOLLOW_UP,
     Stage("go-deep", ("deep/leading-words.md", "deep/permissions.md")),
     LENS_PASS,
-    READING,
     PROMPTING,
     SYNTHESIZE,
 ))
-REPO = Kind("repo retro", (READ_FRESH, FOLLOW_UP, LENS_PASS, READING, PROMPTING, SYNTHESIZE))
+REPO = Kind("repo retro", (READ_FRESH, READING, FOLLOW_UP, LENS_PASS, PROMPTING, SYNTHESIZE))
 
 
 # ── whether and over what it runs ────────────────────────────────────────────
@@ -159,11 +159,10 @@ def dirname(until: datetime) -> str:
 
 
 def gate(needed: int, merged: int, since: datetime, now: datetime, starts: list[datetime],
-         commit: str, zone: tzinfo | None = None) -> tuple[str, str]:
+         commit: str) -> tuple[str, str]:
     """Whether a run given --after-merges runs: why it is due and "", or "" and why it skips.
     `merged` is the merges its trunks took since `since`, `starts` when its earlier runs started,
-    and `commit` the newest commit since `since` on a branch of its repos, "" for none. Days are
-    calendar days in `zone`, None for the host's."""
+    and `commit` the newest commit since `since` on a branch of its repos, "" for none."""
     if merged >= needed:
         due = f"{merged} merges into its trunks since {stamp(since)}"
     elif commit and now - since >= BACKSTOP:
@@ -172,12 +171,8 @@ def gate(needed: int, merged: int, since: datetime, now: datetime, starts: list[
         backstop = (f"its {BACKSTOP.days}-day backstop falls due at {stamp(since + BACKSTOP)}" if commit
                     else "with no commit since then, no backstop either")
         return "", f"{merged} of {needed} merges into its trunks since {stamp(since)}, and {backstop}"
-    today = now.astimezone(zone).date()
-    for most, days in CAPS:
-        recent = [s for s in starts if (today - s.astimezone(zone).date()).days < days]
-        if len(recent) >= most:
-            window = "today" if days == 1 else f"in the {days} days to today"
-            return "", f"due ({due}), but {len(recent)} run{'s' * (len(recent) > 1)} started {window}, the most it takes"
+    if starts and now < (free := max(starts) + APART):
+        return "", f"due ({due}), but held until {stamp(free)}, {APART.days} days after its last start"
     return due, ""
 
 
@@ -321,7 +316,7 @@ def launch(stage: Stage, run: Path, held: list[str], place: Path, because: str) 
     if stage.script:
         return [str(stage.script), str(run)]
     return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--kind", "understand", "--because", because,
-            "--timeout", str(STAGE_TIMEOUT), "--model", stage.model, "--effort", stage.effort, "--inherit", "nothing", *held,
+            "--timeout", str(STAGE_TIMEOUT), "--unwaited", "--model", stage.model, "--effort", stage.effort, "--inherit", "nothing", *held,
             f"--reads={place / 'readers'}", *(f"--{need}={value}" for need, value in READERS)]
 
 

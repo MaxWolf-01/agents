@@ -242,6 +242,10 @@ class Owner:
             unit = str(json.loads(body or b"{}").get("unit"))
         except (ValueError, AttributeError):
             return None
+        return self.forked_here(host, unit)
+
+    def forked_here(self, host: str, unit: str) -> str | None:
+        """Why nothing more goes into a peer's session, where it was forked here."""
         said = self.forks().get((host, unit))
         return f"the session was forked here as {said['fork'][:8]}; it goes on there, and nothing more goes into it on {host}" if said else None
 

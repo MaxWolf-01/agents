@@ -105,6 +105,7 @@ sys.path[:0] = [str(SKILL.parent / "tracker"), str(ADAPTERS)]
 import base_harness  # noqa: E402
 import dispatch_steps as steps  # noqa: E402  what each command does, for this file to perform
 import landing  # noqa: E402
+import ticket_files  # noqa: E402  the repos a ticket lands in, as the tracker reads them
 import tracker  # noqa: E402  the only reader and writer of ticket files; it runs here, never on a host
 from dispatch_table import backoff, fit, fleet_change, following, size, table, unanswered  # noqa: E402
 
@@ -121,7 +122,7 @@ def main(argv: Sequence[str]) -> int:
     runner = os.environ.get("DISPATCH_RUNNER")
     env = dict(os.environ)
     # What a queue says of this one spawn. A tmux server the spawn starts would hand it to every session after.
-    session = [os.environ.pop(name, "") for name in (steps.SESSION, steps.QUEUED)][0]
+    session = [os.environ.pop(name, "") for name in (steps.SESSION, steps.QUEUED, steps.START)][0]
     caller = steps.Caller(f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}", Path.home(), env, SKILL,
                           session or base_harness.session_id(), os.getpid(), os.path.realpath(runner) if runner else "")
     with contextlib.ExitStack() as leaving:
@@ -332,12 +333,12 @@ def _(step: steps.Now, shell: Shell) -> str:
 
 @act.register
 def _(step: steps.HistoryOf, shell: Shell) -> tracker.Repo:
-    return tracker.git_at(step.top)
+    return ticket_files.git_at(step.top)
 
 
 @act.register
 def _(step: steps.PullRequests, shell: Shell) -> landing.Landed:
-    histories = {name: tracker.git_at(Path(top)) for name, top in step.tops.items()}
+    histories = {name: ticket_files.git_at(Path(top)) for name, top in step.tops.items()}
     return landing.on_github(step.slug, step.tickets, step.repos, step.unmerged, histories, landing.Gh(step.tops), landing.say)
 
 
@@ -403,7 +404,7 @@ def staged_files(aside: Path) -> list[Path]:
     # dereference: a checkout may link them in.
     with tarfile.open(aside / "adapters.tar", "w", dereference=True) as archive:
         archive.add(ADAPTERS, "adapters", filter=plain)
-    return [SKILL / "dispatch-ctl", SKILL / "run-worker.sh", SKILL / "worker-prompt.md", SKILL.parent / "model-runs" / "model-runs",
+    return [SKILL / "dispatch-ctl", SKILL / "start-numbers", SKILL / "run-worker.sh", SKILL / "worker-prompt.md", SKILL.parent / "model-runs" / "model-runs",
             SKILL.parent / "tracker" / "pre-commit", SKILL.parents[1] / "bin" / "job", SKILL.parents[1] / "bin" / "room", aside / "adapters.tar"]
 
 

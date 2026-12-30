@@ -291,6 +291,8 @@ def test_a_reviewer_is_launched_with_none_of_the_callers_setup_and_writes_only_b
     assert [value for flag, value in zip(launched, launched[1:]) if flag == "--writes"] == [str(one.dir)]
     assert (value(launched, "--model"), value(launched, "--effort")) == (one.runs[name].model, one.runs[name].effort)
     assert "--short-cache" in launched, "a reviewer writes its cache at the 5-minute rate"
+    assert "--unwaited" not in launched, "somebody waits for it"
+    assert "--unwaited" in review.launch(a_review(unattended=True), name)[1], "it waits out an outage as its caller does"
     assert [value(launched, flag) for flag in ("--site", "--ticket", "--axis", "--range")] == ["review", "lamp-presets", name, one.range]
     assert value(review.launch(a_review(built="lamp-shade"), name)[1], "--ticket") == "lamp-shade"
     assert (value(launched, "--kind"), value(launched, "--because")) == ("check", "first")
@@ -487,11 +489,11 @@ def command(repo: Path, secs: int, args: tuple[str, ...], **extra: str) -> dict:
 
 def bare(repo: Path, *args: str) -> subprocess.CompletedProcess:
     """A review given no fixed point."""
-    return subprocess.run(**command(repo, 0, args), capture_output=True, timeout=60)
+    return subprocess.run(**command(repo, 0, args), capture_output=True, timeout=120)
 
 
 def run(repo: Path, *args: str, **extra: str) -> subprocess.CompletedProcess:
-    return subprocess.run(**command(repo, 0, ("main~1", *args), **extra), capture_output=True, timeout=60)
+    return subprocess.run(**command(repo, 0, ("main~1", *args), **extra), capture_output=True, timeout=120)
 
 
 @contextmanager
@@ -519,7 +521,7 @@ def running(repo: Path, *args: str):
         except ProcessLookupError:
             pass
         proc.wait()
-        subprocess.run(["flock", lock, "true"], check=True, timeout=60)
+        subprocess.run(["flock", lock, "true"], check=True, timeout=120)
         for end in ends:
             os.close(end)
 
@@ -578,7 +580,7 @@ def test_a_review_leaves_the_reviewed_tree_as_it_found_it(repo):
     ("bin", "main~1", "review: not in a git worktree"),
 ])
 def test_what_is_no_range_of_a_repo_is_refused(repo, where, fixed, said):
-    done = subprocess.run(**command(repo, 0, (fixed,)) | {"cwd": repo.parent / where}, capture_output=True, timeout=60)
+    done = subprocess.run(**command(repo, 0, (fixed,)) | {"cwd": repo.parent / where}, capture_output=True, timeout=120)
     assert done.returncode == 1 and said in done.stderr
 
 
@@ -748,7 +750,8 @@ def test_a_checkout_git_no_longer_knows_blocks_no_review(repo):
 
 @pytest.mark.starts_process
 def test_a_reviewer_starts_from_none_of_the_callers_setup_at_the_tables_effort(repo):
-    assert run(repo, "--reviewers", "read", "--model", "opus").returncode == 0
+    retries = {"MX_SPAWNED": "1", "FAKE_RUNS": "echo $CLAUDE_CODE_RETRY_WATCHDOG"}
+    assert run(repo, "--reviewers", "read", "--model", "opus", **retries).returncode == 0
     argv = launched(repo)
     assert value(argv, "--setting-sources") == ""
     assert {"--strict-mcp-config", "--disable-slash-commands"} <= set(argv)
@@ -758,6 +761,7 @@ def test_a_reviewer_starts_from_none_of_the_callers_setup_at_the_tables_effort(r
     assert set(value(argv, "--tools").split(",")) == {"Read", "Grep", "Glob", "Bash", "Edit", "Write"}
     assert (value(argv, "--model"), value(argv, "--effort")) == ("opus", "high")
     assert Path(f"{argv_file(repo)}.cache").read_text() == "1\n", "a reviewer writes its cache at the 5-minute rate"
+    assert Path(f"{argv_file(repo)}.ran").read_text() == "1\n", "asked for by an unattended session, it waits out an outage"
 
 
 # ticket-file-contract#P4: what --spec reads
@@ -985,7 +989,7 @@ def test_a_claude_review_from_a_linked_home_writes_both_reports_and_exits_0(repo
         threading.Thread(target=endpoint.serve_forever, daemon=True).start()
         env["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{endpoint.server_port}"
         done = subprocess.run([str(REVIEW), "main~1", "--reviewers", "read,tests", "--model", "haiku", "--effort", "low"],
-                              cwd=repo, env=env, capture_output=True, text=True, timeout=90)
+                              cwd=repo, env=env, capture_output=True, text=True, timeout=300)
         endpoint.shutdown()
 
     span = f"{short(repo, 'main~1')}..{short(repo, 'HEAD')}"

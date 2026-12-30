@@ -1,12 +1,13 @@
 // `hv mail`: what the hypervisor and Jarvis sent each other, as one timeline, for max to look into.
 
 import { setTimeout as sleep } from "node:timers/promises";
+import { sessionOf } from "./config.ts";
 import { type Filter, hypervisorInbox, identity, instant, jarvisInbox, type Mail, render, timeline } from "./mail.ts";
 
 export const USAGE = `usage: hv mail [--all] [--since DATE] [--until DATE] [-n N] [-f] [--json]
 
 Prints what the hypervisor and Jarvis sent each other, oldest first, read and unread alike: the hypervisor's inbox on
-the laptop, in the store $HV_STORE, which hv sets, and Jarvis's inbox on the VPS, which it reads as $HV_JARVIS_HOST
+the laptop, for the memory in the store $HV_STORE, which hv sets, and Jarvis's inbox on the VPS, which it reads as $HV_JARVIS_HOST
 (default jarvis) over your own ssh login, in the workspace $HV_JARVIS_WORKSPACE (default its Docker volume). A message
 Jarvis has sent waits in its outbox until hv fetch brings it over, and shows from then on.
 
@@ -47,7 +48,7 @@ if (import.meta.main) {
 			if (!warned) console.error(`hv mail: Jarvis's inbox left out, ${(error as Error).message}`);
 			warned = true;
 		}
-		return [...hypervisorInbox(store), ...remote];
+		return [...hypervisorInbox(store, sessionOf(store)), ...remote];
 	};
 	const seen = new Set<string>();
 	for (const m of timeline(await gather(), options.filter)) {

@@ -254,21 +254,24 @@ try:
     fakes.page(pc_copies / "laptop" / f"{USER}.pulled.json", json.dumps({"at": PULLED + 200, "home": str(laptop.home)}))
     processes += [pc.running(ENDED), pc.running(WORKING)]
     pc.start()
+
+    def forked(unit: dict) -> dict:
+        return {k: (unit.get("forked") or {}).get(k) for k in ("on", "session", "after")}
+
+    # A hub that runs again shows a unit as it last had it until it has read it anew, and the relay does while pc is slow to answer.
     settles("once pc answers, its own hub shows the session forked on the laptop, from the fork record in its copy of the "
             "laptop, the latest fork where there are two, with what pc wrote after the point it started from, the turns of "
             "agents left out",
             (200, {"on": "laptop", "session": FORK.replace("e", "f"), "after": {"bytes": after, "turns": 2}}),
             lambda: (request("GET", f"/h/{PC}/api/hub"),
-                     (lambda r: (r[0], {k: (r[2].get("forked") or {}).get(k) for k in ("on", "session", "after")}))(request("GET", f"/h/{PC}/api/u/{ENDED}")))[1])
+                     (lambda status, _, unit: (status, forked(unit)))(*request("GET", f"/h/{PC}/api/u/{ENDED}")))[1])
     refused = [request("POST", f"/h/{PC}/api/{route}", {"unit": ENDED, "text": "hi", "offer": "hand-off"}, {"X-Hub-Token": tab})
                for route in ("type", "hand-off", "resume")]
     check("...and pc's hub types nothing into it, nor hands it off or resumes it", [(409, True)] * 3,
           [(status, "forked on laptop" in said.get("error", "")) for status, _, said in refused])
-    status, _, index = request("GET", f"/h/{PC}/api/hub")
-    working = next((u for u in index["units"] if u["unit"] == WORKING), {})
-    check("a session forked here that pc does not know of yet is marked so by the relay, from the laptop's own record",
-          ("laptop", FORK, {"bytes": 0, "turns": 0}),
-          ((working.get("forked") or {}).get("on"), (working.get("forked") or {}).get("session"), (working.get("forked") or {}).get("after")))
+    settles("a session forked here that pc does not know of yet is marked so by the relay, from the laptop's own record",
+          {"on": "laptop", "session": FORK, "after": {"bytes": 0, "turns": 0}},
+          lambda: forked(next((u for u in request("GET", f"/h/{PC}/api/hub")[2]["units"] if u["unit"] == WORKING), {})))
     refused = [request("POST", f"/h/{PC}/api/{route}", {"unit": WORKING, "text": "hi", "offer": "hand-off"}, {"X-Hub-Token": tab})
                for route in ("type", "hand-off", "resume")]
     check("...and the relay types nothing into it, nor hands it off or resumes it", [(409, True)] * 3,

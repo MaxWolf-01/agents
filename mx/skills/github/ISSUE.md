@@ -4,9 +4,7 @@ Load `/mx:writing-for-agents` beside writing-for-humans, since their agents read
 
 ## Earn the filing
 
-**Reproduce every claim, and state the version you ran.** A report whose
-assertions were never run costs the maintainer more than it saves them, and it
-spends the user's reputation.
+**Reproduce every claim, and state the version you ran.**
 
 **Search the tracker, closed issues included.**
 
@@ -24,9 +22,7 @@ the starting point, not the report, and a minimal case rarely contains anything
 of the user's.
 
 The files in the report are the files you ran: build the repro in an empty
-directory, run it there, and paste that directory and its output. A repro
-assembled afterwards out of a larger project reports numbers its own code cannot
-produce.
+directory, run it there, and paste that directory and its output.
 
 Some findings resist it: a race, something that needs the real data, a crash you
 saw once. Then the report is the observation plus its log or stack trace, said
@@ -81,7 +77,7 @@ report; a crash and a documentation gap are two.
 
 These headings are available, not owed. Drop a section you have nothing behind;
 inventing a cause or a consequence to fill one is the failure this skill exists
-to prevent, and a maintainer spots it immediately.
+to prevent.
 
 The value judgements that belong in an issue are the ones only the user can make:
 expected against actual, and why it cost them something.

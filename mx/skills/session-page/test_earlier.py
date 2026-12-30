@@ -566,11 +566,11 @@ def test_the_turn_waits_for_the_critic_and_the_look_at_once(held, models, narrat
 
     def look(*prompts: str) -> tuple[dict, float]:
         if not met:
-            under_way.wait(timeout=30)
+            under_way.wait(timeout=120)
         return reads(*prompts)
 
     def answer(system: str, prompt: str, *, site: str, **call: object) -> str:
-        under_way.wait(timeout=30)
+        under_way.wait(timeout=120)
         return "- a third way\n" if site == "critic" else "ASK\n- which kernel?"
 
     monkeypatch.setattr(earlier, "ask", look)

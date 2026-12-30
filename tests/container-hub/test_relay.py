@@ -230,3 +230,10 @@ def test_relay_kept_answer_serves_copies_review_marks_and_write_refreshes(
         assert framed == b'data: {"type": "fresh", "read_at": 1250.0}\n\n'
     finally:
         os.close(wake)
+
+
+@pytest.mark.parametrize("method, path, seconds", [
+    ("GET", "/api/move-targets", 5), ("POST", "/api/copies", 5), ("GET", "/diff", 330), ("POST", "/api/start", 330),
+])
+def test_a_peer_that_hangs_is_waited_on_for_minutes_only_where_it_may_take_them(w: InProcess, method: str, path: str, seconds: float) -> None:
+    assert w.hub.peers.wait_for("laptop", method, path) == seconds

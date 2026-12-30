@@ -1,6 +1,6 @@
 #!/usr/bin/env zsh
 # Prints what zsh offers when Tab is pressed after a command line, one candidate per
-# line: an interactive zsh on a pty, with the completion functions of a directory loaded.
+# line, and any variable a completion function prints over the prompt: an interactive zsh on a pty, with the completion functions of a directory loaded.
 # Usage: zsh-offers.zsh FPATH_DIR 'hosts pl'
 zmodload zsh/zpty
 home=$(mktemp -d)
@@ -24,5 +24,5 @@ zpty -w -n probe "$2"$'\t'
 # The marker is split in the command so that only its output, never its echo, reads as the end.
 zpty -w probe $'\025print "<DO""NE>"'
 zpty -r -m probe out '*<DONE>*'
-print -r -- "$out" | grep -o '<OFFER>[^<]*</OFFER>' | sed 's/<[^>]*>//g' | sort -u
+print -r -- "$out" | grep -oE '<OFFER>[^<]*</OFFER>|(state|line)=.*' | sed 's/<[^>]*>//g' | sort -u
 zpty -d probe

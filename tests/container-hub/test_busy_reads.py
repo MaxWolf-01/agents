@@ -82,7 +82,7 @@ def test_reads_and_events_join_do_not_wait_on_a_read_under_way(two: InProcess) -
 def test_a_stale_answer_clears_once_the_read_finishes_even_when_nothing_changed(two: InProcess) -> None:
     hub = two.hub
     q: queue.Queue = queue.Queue()
-    hub.kept.seen_by[q] = hub.units.last_digest
+    hub.kept.seen_by[q] = [hub.units.last_digest]
     hub.kept.join(q)
     hub.units.reading_now = True
     try:
@@ -248,7 +248,7 @@ def test_watch_step_without_kernel_watch_and_fresh_beside_numbers_event(two: InP
     assert not hub.watch_step(longest=0)
     # A numbers event leaves a stale listener needing a fresh event beside it.
     q: queue.Queue = queue.Queue()
-    hub.kept.seen_by[q] = hub.units.last_digest
+    hub.kept.seen_by[q] = [hub.units.last_digest]
     hub.kept.join(q)
     hub.units.mark_stale_served()
     two.clock.tick(5)

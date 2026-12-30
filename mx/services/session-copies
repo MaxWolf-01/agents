@@ -11,9 +11,10 @@ directory in the home the login lands in, the pull copies the transcripts, the s
 each session whose process runs, and beside them the home's model run log (`logs/agent/runs.jsonl`, which `agent-hours`
 counts) and mx's record of every session, into `<root>/<name>/<user>/`, laid out as they are in the source's home.
 What is copied of a base harness's sessions, its adapter in mx says (`COPIED`); of one whose adapter names nothing, the
-records and the registry entries alone are copied. Nothing else of the home comes along: no
-credentials, settings, plugins or registry keys, and no `.git` directory anywhere. A copy mirrors its source: what
-the source deleted, the next pull deletes. Each pull that finishes records beside the copy, in
+records and the registry entries alone are copied. Of the home's jobs come those whose end is still to be told, without
+their output, and with them the mail no session has read, which a pickup names where the source does not answer.
+Nothing else of the home comes along: no credentials, settings, plugins or registry keys, and no `.git` directory
+anywhere. A copy mirrors its source: what the source deleted, the next pull deletes. Each pull that finishes records beside the copy, in
 `<root>/<name>/<user>.pulled.json`, when it read the source and where the source's home is there: {"at", "home"},
 which the container hub reads the copy by.
 
@@ -48,6 +49,7 @@ import tyro
 
 UNIT = "session-copies"
 MX = Path(__file__).resolve().parents[1]
+RUN = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*(/prev)?")  # of a job, as the source names it
 # A peer that goes silent mid-pull (a lid closed, a network changed) ends ssh within 45s, not hours. accept-new as
 # `hosts` has it: a source nobody has reached from here yet is pulled too.
 SSH = ["ssh", "-oBatchMode=yes", "-oConnectTimeout=10", "-oServerAliveInterval=15", "-oServerAliveCountMax=3",
@@ -65,13 +67,23 @@ MIRROR = ["--recursive", "--delete", "--delete-excluded", "--prune-empty-dirs", 
 
 # Run on the source, by sh whatever the login shell is (zsh fails a glob that matches nothing). It names the user
 # the login landed as (sshd sets USER) and its home, the directories that match the patterns it is handed, then every
-# process with its start time, in clock ticks as /proc has it. The start time is the 22nd field of /proc/<pid>/stat,
+# run of a job whose end is noted as still to be told (`job --help`), and every process with its start time, in clock
+# ticks as /proc has it. The start time is the 22nd field of /proc/<pid>/stat,
 # the 20th after the command's name, which may hold spaces and parentheses, so the line is cut at its last ")".
 PROBE = r"""
 echo "user ${USER:-$(id -un)}"
 echo "home $HOME"
 for d in HOMES; do
   [ -d "$d" ] && [ ! -L "${d%/}" ] && echo "there ${d%/}"
+done
+for note in JOBS/.open/*; do
+  name=${note##*/}; name=${name#*.}
+  for run in "$name" "$name/prev"; do
+    [ -f "JOBS/$run/meta" ] || continue
+    # A call that its caller waits for tells its end to that alone.
+    [ ! -d "JOBS/$run/claim" ] && [ -n "$(sed -n '/^cmd=/q; /^call=1$/p' "JOBS/$run/meta")" ] && continue
+    echo "job $run"
+  done
 done
 cat /proc/[0-9]*/stat 2>/dev/null | sed -n 's/^\([0-9][0-9]*\) (.*) /\1 /p' | awk '{print "process", $1, $21}'
 """
@@ -111,7 +123,7 @@ def main(args: Args) -> int:
             sources = peers(args.sources + (worker_targets() if args.worker_hosts else []))
         except Exception as e:
             return report(args.run_log, "fail", str(e), {})
-        results = {dest: pull_one(name, dest, root, front_end) for name, dest in sources}
+        results = {(name, dest): pull_one(name, dest, root, front_end) for name, dest in sources}
     return summarise(results, args.run_log)
 
 
@@ -120,6 +132,11 @@ def load_front_end() -> ModuleType:
     sys.dont_write_bytecode = True  # its cache would land in mx's directory
     sys.path.insert(0, str(MX / "adapters"))
     return importlib.import_module("front_end")
+
+
+def left_behind() -> ModuleType:
+    """What reads a source's jobs and mail from its copy, once `load_front_end` has run."""
+    return importlib.import_module("out_of_reach")
 
 
 def peers(targets: list[str]) -> list[tuple[str, str]]:
@@ -148,14 +165,14 @@ def pull_one(name: str, source: str, root: Path, front_end: ModuleType) -> tuple
         at = time.time()
         copied = [adapter.COPIED for adapter in front_end.SHOWN.values()]
         homes = [*(f"{c.ran}/" for c in copied), f"{front_end.base_harness.IN_A_HOME}/"]
-        user, home, there, processes = probe(source, " ".join(homes))
+        user, home, there, runs, processes = probe(source, " ".join(homes))
         if not there:
             raise Skipped(f"{source} has none of {', '.join(f'~/{h}' for h in homes)}")
         if not re.fullmatch(r"[a-z_][a-z0-9_-]*", user):
             raise RuntimeError(f"{source} names its user {user!r}, which is no user name")
         copy = root / name / user
         copy.mkdir(parents=True, exist_ok=True)
-        pull_files(source, copy, rsync_filter(copied, front_end.base_harness))
+        pull_files(source, copy, rsync_filter(copied, front_end.base_harness, runs))
         # an entry in a copy names a session that was running when the source was probed
         front_end.drop_ended(copy, lambda pid, began: pid in processes and began in ("", processes[pid]))
         pulled = copy.with_name(f"{user}.pulled.json")  # beside the copy, where rsync --delete never reaches
@@ -169,18 +186,18 @@ def pull_one(name: str, source: str, root: Path, front_end: ModuleType) -> tuple
     return "ok", ""
 
 
-def probe(source: str, homes: str) -> tuple[str, str, list[str], dict[int, str]]:
-    """The user the source's login lands as, its home, the directories there that match `homes`, and the start time of
-    each process that runs there, by its pid."""
+def probe(source: str, homes: str) -> tuple[str, str, list[str], list[str], dict[int, str]]:
+    """The user the source's login lands as, its home, the directories there that match `homes`, the runs of its jobs whose
+    end is still to be told, and the start time of each process that runs there, by its pid."""
     try:
-        run = subprocess.run([*SSH, source, "sh -s"], input=PROBE.replace("HOMES", homes), capture_output=True, text=True, timeout=120,
-                             check=False)
+        run = subprocess.run([*SSH, source, "sh -s"], input=PROBE.replace("HOMES", homes).replace("JOBS", str(left_behind().JOBS)), capture_output=True, text=True, timeout=120,
+                             errors="replace", check=False)
     except subprocess.TimeoutExpired:
         raise Skipped(f"{source} did not answer within 120s") from None
     if run.returncode != 0:
         raise unreachable(source, run.returncode, run.stderr) or RuntimeError(
             f"probing {source} exited {run.returncode}: {run.stderr.strip()[-300:]}")
-    user, home, there, processes = "", "", [], {}
+    user, home, there, runs, processes = "", "", [], [], {}
     for line in run.stdout.splitlines():
         kind, _, rest = line.partition(" ")
         if kind == "user":
@@ -189,10 +206,12 @@ def probe(source: str, homes: str) -> tuple[str, str, list[str], dict[int, str]]
             home = rest
         elif kind == "there":
             there.append(rest)
+        elif kind == "job" and RUN.fullmatch(rest):
+            runs.append(rest)
         elif kind == "process":
             pid, _, started = rest.partition(" ")
             processes[int(pid)] = started
-    return user, home, there, processes
+    return user, home, there, runs, processes
 
 
 def unreachable(source: str, code: int, stderr: str) -> Skipped | None:
@@ -207,12 +226,14 @@ def unreachable(source: str, code: int, stderr: str) -> Skipped | None:
     return Skipped(f"{source} does not answer: {stderr.strip()[-200:]}")
 
 
-def rsync_filter(copied: list, base_harness: ModuleType) -> str:
-    """What each adapter names of its sessions, mx's session records with every registry their state is read from, and the
-    model run log. A trailing slash matches a directory alone, so an account directory that is
-    a link to another is not copied twice."""
+def rsync_filter(copied: list, base_harness: ModuleType, runs: list[str]) -> str:
+    """What each adapter names of its sessions, mx's session records with every registry their state is read from, the
+    model run log, and what `out_of_reach.py` reads of the `runs` of jobs and of the mail. A trailing slash matches a
+    directory alone, so an account directory that is a link to another is not copied twice."""
     rules = ["- .git", "+ /logs/", "+ /logs/agent/", "+ /logs/agent/runs.jsonl"]
-    for part in (f"{base_harness.IN_A_HOME}/***", *(adapter.REGISTRY for adapter in base_harness.implementing("record")),
+    there = left_behind()
+    for part in (*(f"{there.JOBS}/{run}/{file}" for run in runs for file in there.OF_A_RUN), f"{there.JOBS}/.open/***", f"{there.MAIL}/***",
+                 f"{there.AWAITED}/*.json", f"{base_harness.IN_A_HOME}/***", *(adapter.REGISTRY for adapter in base_harness.implementing("record")),
                  *(part for c in copied for part in c.parts)):
         rules += [*(f"+ /{above}/" for above in reversed(Path(part).parents[:-1])), f"+ /{part}"]
     return "\n".join([*dict.fromkeys(rules), "- *", ""])
@@ -242,14 +263,15 @@ def pull_files(source: str, copy: Path, rules: str) -> None:
 
 
 def rsync(source: str, into: Path, stdin: str, *options: str) -> subprocess.CompletedProcess:
+    # The names as the bytes they are, which need not be UTF-8.
     run = subprocess.run([*RSYNC, *options, f"{source}:", f"{into}/"], input=stdin, capture_output=True, text=True,
-                         check=False)
+                         errors="surrogateescape", check=False)
     if run.returncode and "ssh exited 255" in run.stderr:
         raise Skipped(f"{source} stopped answering mid-pull: {run.stderr.strip()[-200:]}")
     return run
 
 
-def summarise(results: dict[str, tuple[str, str]], run_log: Path | None) -> int:
+def summarise(results: dict[tuple[str, str], tuple[str, str]], run_log: Path | None) -> int:
     outcomes = [outcome for outcome, _ in results.values()]
     stats = {"pulled": outcomes.count("ok"), "skipped": outcomes.count("skip"), "failed": outcomes.count("fail")}
     reason = "; ".join(why for outcome, why in results.values() if outcome != "ok")
@@ -257,7 +279,7 @@ def summarise(results: dict[str, tuple[str, str]], run_log: Path | None) -> int:
         outcome = "fail"
     elif "ok" in outcomes:
         outcome = "ok"
-        print(f"{UNIT}: pulled {', '.join(s for s, (o, _) in results.items() if o == 'ok')}")
+        print(f"{UNIT}: pulled {', '.join(dest for (_, dest), (o, _) in results.items() if o == 'ok')}")
     else:
         outcome, reason = "skip", reason or "no source to pull"
     return report(run_log, outcome, reason, stats)

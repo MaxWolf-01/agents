@@ -227,6 +227,11 @@ class Peers:
         """Seconds the peer has to answer a read."""
         return SLOW_READ_WAIT if host in self.slow_peers else READ_WAIT
 
+    def wait_for(self, host: str, method: str, path: str) -> float:
+        """Seconds the peer has to answer a request the relay carries."""
+        read = path == "/api/copies" or (method == "GET" and path.startswith("/api/"))
+        return self.read_wait(host) if read else LONG_WAIT
+
     def slow(self, host: str, failed: Exception) -> bool:
         """Whether a peer that failed to answer is slow, there but too busy: it took the request and said nothing in time,
         and was heard within SILENT_STREAM. Otherwise it is gone."""
@@ -309,17 +314,23 @@ class Peers:
         """The peer's units read once, as the hub tab would read them, for the relay to keep."""
         try:
             for path in paths:
-                try:
-                    status, _, body = self.peer_get(host, urllib.parse.quote(path), {}, self.read_wait(host))
-                except (OSError, http.client.HTTPException):
+                if not self.read_anew(host, path):
                     return
-                if status == 200:
-                    self.remember(host, path, body)
-                    with self.lock:
-                        self.confirmed.add((host, path))
         finally:
             with self.lock:
                 self.reading_units.discard(host)
+
+    def read_anew(self, host: str, path: str) -> bool:
+        """One read of the peer, kept as the relay keeps it; whether the peer answered at all."""
+        try:
+            status, _, body = self.peer_get(host, urllib.parse.quote(path), {}, self.read_wait(host))
+        except (OSError, http.client.HTTPException):
+            return False
+        if status == 200:
+            self.remember(host, path, body)
+            with self.lock:
+                self.confirmed.add((host, path))
+        return True
 
 
 def silent(host: str, is_slow: bool) -> str:

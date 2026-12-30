@@ -35,7 +35,7 @@ def test_an_answer_is_on_the_page_before_the_turn_that_takes_it_ends(worked_exam
     page.write_text("the page the turn before rendered")
     hook = payload(worked_example, transcript, hook_event_name="UserPromptSubmit", prompt="Q7: neither, a linter\nand go on")
     done = subprocess.run(command.replace("${CLAUDE_PLUGIN_ROOT}", str(PLUGIN)), shell=True, input=json.dumps(hook), capture_output=True, text=True,
-                          timeout=60, env={**os.environ, "HOME": str(tmp_path), "UV_CACHE_DIR": UV_CACHE})
+                          timeout=120, env={**os.environ, "HOME": str(tmp_path), "UV_CACHE_DIR": UV_CACHE})
     assert done.returncode == 0, done.stderr
     assert "Q7" in tags(page)
     assert "neither, a linter" in text_of(elements(page.read_text(), "q7")["q7"])

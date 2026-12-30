@@ -2,11 +2,11 @@
 # The decisions of the hub and of `hosts` are still coming under tests by calls.
 
 ["mx/bin/container-hub"]
-misses = 180
+misses = 177
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/loads.py"]
-misses = 7
+misses = 5
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/disk.py"]
@@ -50,7 +50,7 @@ misses = 192
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/queue.py"]
-misses = 54
+misses = 36
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/units.py"]
@@ -66,7 +66,7 @@ misses = 113
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/server.py"]
-misses = 493
+misses = 491
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/bin/hosts"]
