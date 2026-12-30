@@ -2,6 +2,7 @@
 to be read again: a `reader` is any key a read goes by, and what it is a read of is not known here."""
 
 import ctypes
+import contextlib
 import errno
 import fnmatch
 import itertools
@@ -427,28 +428,21 @@ class Watch:
         self.wanted = False
 
     def __del__(self) -> None:
-        if (wake := getattr(self, "wake", None)) is not None:
-            try:
-                os.close(wake)
-            except OSError:
-                pass
+        with contextlib.suppress(OSError):
+            os.close(self.wake)
 
     def ask(self, *readers) -> None:
         """Wake the disk watch for a round without taking `Disk.reading`, marking `readers` due where any are named."""
         with self.ask_lock:
             self.asked_readers.update(readers)
             self.asked.set()
-        try:
+        with contextlib.suppress(OSError):
             os.eventfd_write(self.wake, 1)
-        except OSError:
-            pass
 
     def take_ask(self) -> tuple[bool, set]:
         """Drain the wake descriptor and return whether a round was asked for and any readers marked due."""
-        try:
+        with contextlib.suppress(BlockingIOError, OSError):
             os.eventfd_read(self.wake)
-        except (BlockingIOError, OSError):
-            pass
         with self.ask_lock:
             asked = self.asked.is_set()
             self.asked.clear()
