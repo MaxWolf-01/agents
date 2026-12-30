@@ -172,6 +172,8 @@ def test_a_started_session_is_a_window_of_its_repo_that_runs_the_session_itself(
     assert tmux.opened[tmux.opened.index("env") :][-4:] == ["--effort", "low", "--", "--help"]
     start_session.start("board", worktree, "fix it", PLACE, "", empty := Windows())
     assert empty.opened[:4] == ["new-session", "-d", "-s", "ledger"]
+    start_session.start("board", host / "ledger", "fix it", PLACE, "", beside := Windows("other"))
+    assert beside.opened[:4] == ["new-window", "-d", "-t", "=ledger:"]
 
 
 @pytest.mark.parametrize(("name", "where", "why"), [
@@ -184,6 +186,15 @@ def test_a_session_that_cannot_get_its_window_is_not_started(host: Path, name: s
     with pytest.raises(start_session.NotStarted, match=why):
         start_session.start(name, host / where, "fix it", PLACE, "", tmux)
     assert tmux.opened == []
+
+
+def test_a_window_tmux_refuses_is_said_in_tmuxs_words(host: Path) -> None:
+    (host / "ledger").mkdir()
+
+    def refuses(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess(args, 1, "", "no space for new pane\n")
+    with pytest.raises(start_session.NotStarted, match="tmux: no space for new pane"):
+        start_session.start("board", host / "ledger", "fix it", PLACE, "", refuses)
 
 
 def test_a_variable_the_session_must_not_have_is_unset_in_its_window() -> None:

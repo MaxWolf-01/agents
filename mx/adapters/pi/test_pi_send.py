@@ -148,3 +148,12 @@ def test_a_message_that_wakes_nobody_waits_until_the_session_opens_it(call: pyte
     letter.open()
     assert base_harness.letters() == []
     assert (base_harness.state() / "pi-inbox" / "read" / letter.file.name).is_file()
+
+
+def test_nothing_waits_for_a_shell_that_is_in_no_session(call: pytest.MonkeyPatch) -> None:
+    pi = base_harness.LiveSession("s-pi", base_harness.state() / "pi", "", pid=os.getppid(), name="", state="idle", updated=0)
+    base_harness.send(pi, "merged", "k7m4 (board)", wake=False)
+    assert len(base_harness.letters()) == 1
+    for variable in PI:
+        call.delenv(variable)
+    assert base_harness.letters() == []
