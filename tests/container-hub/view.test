@@ -2911,9 +2911,10 @@ def a_peers_session(w: World) -> None:
         w.context.on("request", lambda r: asked.append(urllib.parse.urlsplit(r.url).path) if "/api/" in r.url else None)
 
         def quiet() -> None:
-            """The reads the tab makes as its streams open, the relay's "reached" among them, done with."""
+            """The reads the tab makes as its streams open, the relay's "reached" among them, and the peer's paced
+            follow-up round (PACE = 2 s) done with."""
             while (before := len(asked)) or not before:
-                v.wait_for_timeout(1500)
+                v.wait_for_timeout(2500)
                 if len(asked) == before:
                     return asked.clear()
         ctx = lambda session: v.evaluate(f"document.querySelector('#units button[data-session=\"{session}\"] .ctx')?.textContent ?? null")
