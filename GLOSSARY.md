@@ -76,7 +76,7 @@ The status of a ticket an agent filed that nobody has promoted yet: off the fron
 _Avoid_: backlog, suggested, draft ticket, idea
 
 **Triage**:
-A pass the user starts over the proposed tickets: grouped by shared cause, each is dropped, merged, or promoted to open, and only the design calls go to the user.
+A pass over the proposed tickets, which the hypervisor has a session run, or the user starts: grouped by shared cause, each is dropped, merged, or promoted to open, and only the design calls go to the user.
 _Avoid_: grooming, backlog review
 
 **Review**:

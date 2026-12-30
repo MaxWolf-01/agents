@@ -18,7 +18,7 @@ The body is yours to write, in the shape below; [SLICING.md](SLICING.md) is how 
 
 The frontmatter's fields are `tracker get --help`'s, and `tracker new --help` says what the ones a ticket is filed with hold. Three are judgments:
 
-- **priority**: your reading of how soon the ticket matters to the user, never their chore to rank: how important it seemed in the context it came up in, and how much emphasis and enthusiasm they put behind it. An idea they only mentioned is judged the same way, never the lowest by rule.
+- **priority**: your reading of how soon the ticket matters to the user, never their chore to rank: how important it seemed in the context it came up in, and how much emphasis and enthusiasm they put behind it. An idea they only mentioned is judged the same way, never the lowest by rule. A priority whose last change quotes the user in its commit is their own: only newer words of theirs change it, quoted in the `--message`.
 - **size**: the user's own time on it, never the agent's. XS under 15 minutes, S about 20, M about an hour, L half a day, XL several sessions.
 - **needs-user**: the user is in the loop for this one, so dispatch keeps it from a worker and their ruling is what lands it.
 

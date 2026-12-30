@@ -1,6 +1,6 @@
 ---
 name: triage
-description: "Triage the proposed tickets: group the pile by shared cause, decide the bookkeeping, and put only the design calls to the user. Use when the user starts a triage."
+description: "Triage the proposed tickets: group the pile by shared cause, decide the bookkeeping, and put only the design calls to the user. Use when a prompt or the user asks for a triage."
 ---
 
 # Triage
@@ -16,4 +16,4 @@ A TODO line gone stale (a ticket now holds it after this triage, or its work lan
 
 The writes: a promotion is `tracker set <slug> status=open`, a drop `tracker drop <slug>`, each committing itself with the call's reason as its `--message`; a merge writes what the dropped ticket adds into the one it joins, committed with its reason, then drops it; a refile files it in the other tracker with what it was cut from, then drops it here. Render the board once the calls are written (`/mx:tracker`).
 
-The triage is done when every proposed ticket is either moved by a call of yours or carries an open question, and every stale TODO line has been put to the user. Close it with one turn on [the session page](../session-page/RULES.md), in two parts that name which is which: your calls, applied, one line per group with its reason; then the user's calls alone, each with its artefact, the TODO lines to cut among them.
+The triage is done when every proposed ticket is either moved by a call of yours or carries an open question, and every stale TODO line has been put to the user. Close it with one turn on [the session page](../session-page/RULES.md), in two parts that name which is which: your calls, applied, one line per group with its reason; then the user's calls alone, each with its artefact, the TODO lines to cut among them. Where the hypervisor started the triage, the design calls stay on their tickets alone, from where its ranking brings the user those worth their time, and the page asks only for the TODO lines.
