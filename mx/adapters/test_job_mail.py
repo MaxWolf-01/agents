@@ -244,7 +244,7 @@ def test_a_job_asked_for_from_another_machine_has_the_address_it_was_given(
 
 
 def test_the_ends_job_prints_of_other_machines_are_shown_to_the_session_that_reads_them(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    line = "build done on agent@pc  exit=3 ended=2026-12-29T17:04:00+01:00 secs=9\n"
+    line = "build done on agent@far  exit=3 ended=2026-12-29T17:04:00+01:00 secs=9\n"
     monkeypatch.setattr(base_harness, "session_id", lambda: SESSION)
     monkeypatch.setattr(sys, "argv", ["session-message", "shown-away", "--reads-stdout"])
     for address, reads, code in (("", True, 1), ("{}", False, 1), ("{}", True, 0)):
@@ -255,7 +255,7 @@ def test_the_ends_job_prints_of_other_machines_are_shown_to_the_session_that_rea
         with pytest.raises(SystemExit) as ended:
             runpy.run_path(str(Path(__file__).with_name("session-message")), run_name="__main__")
         assert ended.value.code == code
-    assert [(end["session"], end["machine"], "build" in end["jobs"]) for end in crossing.marks()] == [(SESSION, "agent@pc", True)]
+    assert [(end["session"], end["machine"], "build" in end["jobs"]) for end in crossing.marks()] == [(SESSION, "agent@far", True)]
 
 
 def test_old_release_sends_coalesce_and_clear_on_shown(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
