@@ -173,12 +173,9 @@ def main(args: Args) -> None:
 
 def started(args: Args, tickets_root: Path, repo: Path, out: Path) -> "Watch":
     """A start of the board's own. A restart on new code skips it (`taken`): its tab is open, and a
-    tracker that refuses must not end it."""
+    tracker that cannot be read must not end it."""
     drawn = tracker_snapshot(tickets_root, repo)  # before the render, so what moves during it is a change
-    try:
-        render(tickets_root, repo, out)
-    except ticket_files.Refused as refused:
-        sys.exit(f"board: {refused}")
+    render(tickets_root, repo, out)
     address = None
     if args.open:
         address = served(tickets_root.parent, out)
@@ -387,7 +384,7 @@ def turn(watching: Watch, tickets_root: Path, repo: Path, out: Path) -> Watch:
                 print(f"board: the server came back at {back}; a tab open at {watching.address} no longer follows the tracker", file=sys.stderr)
             watching = replace(watching, address=back or watching.address, retry=0.0 if back else time.monotonic() + SERVER_RETRY)
         watching = replace(watching, seen=look(watching.seen, watching.session, tickets_root, repo, out))
-    except Exception as e:  # a file deleted mid-scan, a half-written ticket, a ticket the tracker refuses
+    except Exception as e:  # a file deleted mid-scan or that cannot be opened, git out of reach
         return replace(watching, failing=failed(watching.failing, e, out))
     if watching.failing:
         print("board: passes succeed again, and the board follows the tracker", file=sys.stderr)
@@ -931,7 +928,7 @@ def shown(
     under_unread = tuple(one.slug for one in whole.ancestors(read.slug) if one.slug in unread)
     freed = [
         ref for ref, state in blocked_by if state not in ("done", "unread") and ref in tickets
-        and tracker.frees(tickets[ref], read, whole)
+        and tracker.frees(tickets[ref], read, whole) and not under_unread
     ]
     status = read.status
     if status == "open" and (under_unread or any(state != "done" and ref not in freed for ref, state in blocked_by)):

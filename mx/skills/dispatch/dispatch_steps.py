@@ -804,8 +804,10 @@ def tracked(slug: str = "") -> Steps[dict]:
     """`tracker data` of the ticket, or of every ticket, each of which has to read: what dispatch does with
     them all takes a ticket that is missing for one that is gone."""
     said = yield Tracker(("data", *([slug] if slug else [])))
-    if said is None or (read := json.loads(said)).get("unread"):
+    if said is None:
         raise Died()
+    if (read := json.loads(said)).get("unread"):
+        raise Died(f"this needs every ticket to read, and does not go on without {', '.join(one['slug'] for one in read['unread'])}")
     return read
 
 

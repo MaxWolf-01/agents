@@ -319,6 +319,7 @@ def test_a_ticket_that_does_not_read_is_named_in_one_line_and_hides_no_other(w: 
     assert (says["ticket/app:a-child"], says["ticket/app:ask-him"]) == (", hangs on lamp-ui, which cannot be read", "")
     assert says["ticket/app:a-grandchild"] == ", hangs on lamp-ui, retry-uploads, which cannot be read"
     filed(w, agent, "retry-uploads", status="claimed")
+    assert [(f["ids"], f["read"]) for f in said()["failed"]] == [(["ticket/app:lamp-ui"], None)], "it was never listed"
     (agent / "tickets/lamp-ui.md").unlink()
     for slug in ("a-child", "a-grandchild"):
         (agent / f"tickets/{slug}.md").unlink()
@@ -329,8 +330,9 @@ def test_a_unit_stays_on_its_tree_while_the_ticket_does_not_read(w: InProcess, a
     tree = lambda: [(u["tree"], [t["status"] for t in u["tickets"]]) for u in w.rail()]
     before = tree()
     assert before[0][0] == "one-retry"
-    page(agent / "tickets/one-retry.md", "no ticket")
-    assert tree() == [("one-retry", ["unread"])]
+    filed(w, agent, "retries")
+    filed(w, agent, "one-retry", status="opne", more="parent: retries\n")
+    assert tree() == [("retries", ["unread"])], "its parent's, which its file still names"
 
 
 def test_a_tracker_failing_while_the_hub_runs_says_the_time_it_was_last_read_and_only_its_own_items_stay(
@@ -372,8 +374,8 @@ def test_another_failure_over_one_moves_no_time_it_was_last_read_nor_does_a_star
         assert failed(now) == [(APP, since)]
 
 
-def torn_state(w: InProcess) -> None:
-    state = w.hub.kept.state_file(ORCHESTRATOR)
+def torn_state(w: InProcess, session: str = ORCHESTRATOR) -> None:
+    state = w.hub.kept.state_file(session)
     held = json.loads(state.read_text())
     state.write_text(json.dumps({**held, "members": [*held["members"], 3]}))
 
@@ -387,6 +389,27 @@ def test_a_unit_that_cannot_be_listed_takes_no_tracker_with_it(w: InProcess, kep
             now = said()
             said.answered()
         assert (ids(now), now["failed"][0]["ids"]) == (BOTH, sorted(APP)), "nor in a hub that starts with it"
+
+
+def test_a_ticket_that_does_not_read_is_named_once_and_goes_once_mended_while_another_unit_cannot_be_listed(w: InProcess, agent: Path) -> None:
+    other = "cdcdcdcd-0000-4000-8000-000000000002"
+    code = w.repo("other", [("some-ticket", None, other)])
+    page(code / "agent/board.html")
+    w.registered(other, "idle", cwd=code)
+    filed(w, agent, "retry-uploads")
+    w.rail()
+    said = lambda: w.hub.units.hub_view()["tracked"]
+    said()
+    torn_state(w, other)
+    filed(w, agent, "retry-uploads", status="opne")
+    said()
+    w.rail()
+    assert [f["source"] for f in said()["failed"] if "ticket/app:retry-uploads" in f["ids"]] == ["the ticket retry-uploads of app"]
+    filed(w, agent, "retry-uploads", status="claimed")
+    said()
+    now = said()
+    assert "ticket/app:retry-uploads" not in [*ids(now), *(start for f in now["failed"] for start in f["ids"])]
+    assert [f["source"] for f in now["failed"]] == ["what a session that cannot be listed shows"]
 
 
 def test_a_tracker_that_is_no_ones_any_more_goes_with_its_items(w: InProcess, kept: float) -> None:

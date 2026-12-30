@@ -17,7 +17,7 @@ import ticket_files
 from history import commit_of
 from tracker_data import Kept, data_of, keep, loaded, read_again
 from project_checks import Project, commit, ticket_text
-from ticket_files import Tracker, as_data, as_unread, unread_in
+from ticket_files import Tracker, as_data, as_unread, refusals_of, unread_in
 
 SLUGS = ("lamp-ui", "map-columns", "one-flow", "warm-preset")
 
@@ -141,6 +141,10 @@ def test_a_read_on_from_the_last_prints_what_a_read_of_every_ticket_does(happene
         step(project)
         said, before = read_on(project, before)
         assert said == read_whole(project)
+        given, tracker = json.loads(said), project.tracker
+        refused = {slug for slug, one in tracker.tickets.items() if any("property" not in no.what for no in refusals_of(one, tracker))}
+        assert refused <= {one["slug"] for one in given["unread"]}
+        assert sorted(one["slug"] for one in [*given["tickets"], *given["unread"]]) == sorted(tracker.tickets)
 
 
 # ---- what each change has read again ----------------------------------------
@@ -286,4 +290,7 @@ def test_the_script_prints_what_tracker_data_does_and_reads_a_ticket_changed_sin
     path = lamp.ticket("one-flow", status="claimed")
     path.write_text(lamp.texts[path])
     assert said("tracker_data.py", "data") == said("tracker.py", "data") == read_whole(lamp) + "\n"
+    path.write_text(torn := lamp.texts[path].replace("status: claimed", "status: opne"))
+    lamp.texts[path] = torn
+    assert said("tracker_data.py", "data") == said("tracker_data.py", "data") == read_whole(lamp) + "\n", "the second read starts from none that holds what does not read"
     assert "tracker_data.py data" in said("tracker_data.py", "--help")

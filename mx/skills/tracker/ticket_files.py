@@ -311,8 +311,8 @@ def git_common_dir(top: Path) -> Path:
 
 def unread_in(tickets: Iterable[Ticket], tracker: Tracker) -> dict[str, list[Refusal]]:
     """Those of `tickets` that do not read, by slug, each with what it is refused for. A ticket that cites
-    a property which an unread one does not state is not refused for that: what the unread one meant to
-    state is not known."""
+    a property which one refused for more than its citations does not state is not refused for that: what
+    that one meant to state is not known."""
     refused = [one for one in tickets if refusals_of(one, tracker)]
     broken = {one.slug for one in refused if refusals_of(one, tracker, tracker.tickets)}
     return {one.slug: said for one in refused if (said := refusals_of(one, tracker, broken))}

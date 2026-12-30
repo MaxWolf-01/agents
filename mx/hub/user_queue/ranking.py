@@ -114,9 +114,9 @@ class Queue:
         why = refusal(self.rank_command, run)
         return (200, {"ok": True}) if why is None else (502, {"error": why})
 
-    def tracked(self, trackers: dict[Path, Tracker | None], unread: dict[Path, str], unlisted: str) -> dict | None:
+    def tracked(self, trackers: dict[Path, Tracker | None], unanswered: dict[Path, str], unlisted: str) -> dict | None:
         """What waits on the user in these trackers, by their agent directories, as GET /api/hub documents it.
-        `unread` names the repo of each that has given no answer yet, and `unlisted` says why units that may show others cannot be listed.
+        `unanswered` names the repo of each that has given no answer yet, and `unlisted` says why units that may show others cannot be listed.
         Until each has answered or failed, the answer before stands, a hub's before this one too.
         That is None where there was none, since the hypervisor takes an item missing from a list for one that is gone."""
         failing = {start for f in (self.waits or {"failed": []})["failed"] for start in f.get("ids", [])}
@@ -146,13 +146,13 @@ class Queue:
                     items += self.finding_items(tracker, report)
                 except (OSError, ValueError) as e:
                     failed.append((f"the retro's report of {tracker.repo}", str(e), [f"finding/{tracker.repo}:"]))
-        whys = {agent: self.disk.behind.failure(("tracker", agent)) for agent in unread.keys() & ours.keys() if unread[agent] not in repos}
+        whys = {agent: self.disk.behind.failure(("tracker", agent)) for agent in unanswered.keys() & ours.keys() if unanswered[agent] not in repos}
         if None in whys.values():
             return self.waits
         for agent, why in sorted(whys.items()):
-            repos.append(repo := unread[agent])
+            repos.append(repo := unanswered[agent])
             failed.append((f"the tracker of {repo}", why, ids_of(repo)))
-        if unlisted and (lost := sorted(stood.keys() - {start for repo in repos for start in ids_of(repo)})):
+        if unlisted and (lost := sorted(key for key in stood if not any(covers(start, key) for repo in repos for start in ids_of(repo)))):
             failed.append(("what a session that cannot be listed shows", unlisted, lost))
         return self.answered(items, repos, failed, stood)
 
@@ -175,7 +175,7 @@ class Queue:
     def ticket_item(self, tracker: Tracker, t: dict) -> dict:
         plain = self.report_page.plain
         return tracked_item("ticket", tracker, t["slug"], title=plain(t["title"] or t["slug"]), detail=cut(plain(t["brief"])),
-                            says=f"{t['status']}, priority {t['priority']}, size {t['size']}" + (f", hangs on {', '.join(t['unread'])}, which cannot be read" if t["unread"] else ""),
+                            says=f"{t['status']}, priority {t['priority']}, size {t['size']}" + (f", hangs on {', '.join(t['hangs_on'])}, which cannot be read" if t["hangs_on"] else ""),
                             options=[f"({q['tag']}) {plain(q['headline'])} {plain(q['detail'])}".strip() for q in t["questions"]],
                             asks=[f"{t['slug']} {q['tag']}" for q in t["questions"]],
                             unblocks=f"{', '.join(t['holds'])} wait{'s' if len(t['holds']) == 1 else ''} for it" if t["holds"] else "",

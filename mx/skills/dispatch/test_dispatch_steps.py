@@ -1401,6 +1401,9 @@ def test_a_ticket_that_does_not_read_is_not_taken_for_one_that_is_gone() -> None
     world = swept(World(tracker={"data": json.dumps(read)}), "code", "agent")
     world.play("ctl", "probe")
     assert world.said == ["the tracker did not read, so no run of a done ticket was retired"] and len(world.runs) == 1
+    with pytest.raises(steps.Died, match=f"needs every ticket to read, .*{SLUG}"):
+        next(given := steps.tracked())
+        given.send(json.dumps(read))
 
 
 def test_a_ticket_retired_from_under_an_open_parent_is_swept_by_that_parents_branch() -> None:

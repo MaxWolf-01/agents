@@ -354,9 +354,9 @@ def test_a_byte_that_is_no_utf_8_is_refused_at_its_line_and_survives_a_write(tic
     path.write_bytes(path.read_bytes() + b"A caf\xe9.\n")
     git(repo, "add", "-A")
     refusal = f"{path}:{len(path.read_bytes().splitlines())}: this line holds a byte that is no UTF-8"
-    for reader in (["check"], ["check", str(path)], ["data"], ["data", str(path)]):
+    for reader, code in ((["check"], 1), (["check", str(path)], 1), (["data"], 0), (["data", str(path)], 1)):
         said = run(repo, *reader)
-        assert said.code == 1 and refusal in said.said, said.said
+        assert said.code == code and refusal in said.said, said.said
     assert run(repo, "set", "one-flow", "priority=2").code == 0
     assert path.read_bytes().endswith(b"A caf\xe9.\n") and b"priority: 2" in path.read_bytes()
 

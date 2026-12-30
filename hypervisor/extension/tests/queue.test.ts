@@ -178,7 +178,7 @@ test("a judgment of set-aside work outlasts a time it cannot be read, which is s
 	await hub.judge(judgment(OURS), judgment(THEIRS));
 
 	hub.answers["/api/hub"] = life([], [{ source: "unfinished", of: "agent@lamp", why: "file is not a database" }]);
-	assert.match(await hub.waiting(), /the unfinished work set aside by agent@lamp cannot be read now: its items are missing here\.$/);
+	assert.match(await hub.waiting(), /the unfinished work set aside by agent@lamp cannot be read now, no items of it here\.$/);
 	await hub.judge(judgment(NOTICE));
 	assert.deepEqual(Object.keys(hub.file()).toSorted(), [NOTICE, THEIRS].toSorted(), "max's own was read, and is gone");
 });
@@ -194,9 +194,9 @@ test("a judgment outlasts a time its item's source cannot be read, whether the h
 
 	const failure = { source: "followup", why: "timed out" };
 	hub.answers["/api/hub"] = life([LIFE[0], rent], [{ ...failure, read: NOW / 1000 }]);
-	assert.match(await hub.waiting(), /lifelog's followup cannot be read now: its items here are from Thu, 24 Dec 2026, 13:00 CET\.$/);
+	assert.match(await hub.waiting(), /lifelog's followup cannot be read now, items here as of Thu, 24 Dec 2026, 13:00 CET\.$/);
 	hub.answers["/api/hub"] = life([LIFE[0]], [failure]);
-	assert.match(await hub.waiting(), /lifelog's followup cannot be read now: its items are missing here\.$/, "a hub from before it kept them");
+	assert.match(await hub.waiting(), /lifelog's followup cannot be read now, no items of it here\.$/, "a hub from before it kept them");
 	hub.answers["/api/hub"] = life([], [failure]);
 	await hub.judge(judgment(NOTICE));
 	assert.deepEqual(Object.keys(hub.file()), [NOTICE, RENT], "the calendar was read");
@@ -268,9 +268,14 @@ test("a judgment of a ticket or a finding falls only where its tracker was read 
 	}
 	assert.deepEqual(await left({ ...none, failed: [failure("ticket/app:", "finding/app:")] }), all);
 	assert.deepEqual(await left({ ...none, failed: [failure("ticket/", "finding/")] }), all, "none of the trackers");
+	const longer = `${TICKET}-twice`;
+	hub.answers["/api/hub"] = withTracked([...items, tracked(longer)]);
+	await hub.waiting();
+	await hub.judge(...[...all, longer].map((id) => judgment(id)));
+	assert.deepEqual(await left({ ...none, items: [tracked(FINDING)], read: ["app"], failed: [failure(TICKET)] }), all, "one ticket that does not read, beside a gone one whose id begins with its own");
 	assert.deepEqual(await left({ ...none, read: ["app"] }, { ...none, failed: [failure("ticket/app:", "finding/app:")] }), all, "a peer that holds the tracker too");
 	hub.answers["/api/hub"] = withTracked([], { tracked: { ...none, items, failed: [failure("ticket/app:", "finding/app:")] } });
-	assert.match(await hub.waiting(), /the tracker of app cannot be read now: its items here are from Thu, 24 Dec 2026, 13:00 CET\.$/);
+	assert.match(await hub.waiting(), /the tracker of app cannot be read now, items here as of Thu, 24 Dec 2026, 13:00 CET\.$/);
 
 	assert.deepEqual(await left({ ...none, failed: [failure("ticket/app:")] }), [NOTICE, TICKET], "the retro's report was read");
 	hub.answers["/api/hub"] = withTracked(items);

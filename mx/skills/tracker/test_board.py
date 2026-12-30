@@ -619,9 +619,9 @@ def test_a_briefing_run_that_fails_says_why_and_leaves_what_the_session_was_told
     run has started is one such failure: the run has no state to hand a fresh session."""
     out = tmp_path / "board.html"
     session = board.Briefer(repo, out)
-    fail(monkeypatch, "no git here")
+    fail(monkeypatch, "the disk is gone")
     session.write(tracker, None, None, tracker_snapshot(tracker, repo), (("second", "open"),))
-    assert "no git here" in capsys.readouterr().err, "the failed run did not say why"
+    assert "the disk is gone" in capsys.readouterr().err, "the failed run did not say why"
     assert not cache_path(out).exists()
     assert (session.told, session.told_statuses) == ((), None), "a run that failed counted as told"
 
@@ -855,9 +855,10 @@ def test_what_hangs_on_a_ticket_that_does_not_read_is_blocked_and_says_so(held: 
     held.texts[at("child")] = ticket_text("child", "open", parent="torn")
     held.texts[at("grandchild")] = ticket_text("grandchild", "open", parent="child")
     held.texts[at("built-child")] = ticket_text("built-child", "review", parent="torn")
+    held.texts[at("after-built")] = ticket_text("after-built", "open", parent="torn", blocked_by=["built-child"])
     held.texts[at("free")] = ticket_text("free", "open")
     seen = view_of(held)
-    assert (rows_in(seen, "blocked"), rows_in(seen, "open"), rows_in(seen, "needs")) == ({"child", "grandchild", "waits"}, {"free"}, {"built-child"})
+    assert (rows_in(seen, "blocked"), rows_in(seen, "open"), rows_in(seen, "needs")) == ({"child", "grandchild", "waits", "after-built"}, {"free"}, {"built-child"})
     for slug, how in {"waits": "Waits on", "child": "Part of", "grandchild": "Part of", "built-child": "Part of"}.items():
         chip = mark(seen.rows[slug], "chip")
         assert (chip.shows, chip.look, chip.href) == ("torn", "unread", "#t-torn") and chip.says.startswith(f"{how} torn, whose file does not read")
@@ -1196,7 +1197,7 @@ def test_a_build_in_flight_is_on_the_board_from_the_trackers_own_directory(tmp_p
 
 
 @pytest.mark.starts_process
-def test_the_board_renders_the_agent_repo_its_project_holds(tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_board_renders_the_agent_repo_its_project_holds(tmp_path: Path, path_with: Callable[..., Path]) -> None:
     """A project is a code repo with its `agent/` a repo of its own inside it: `board` run anywhere
     in the code repo renders that tracker, names the page after the code repo, and reads its commit
     log from there, while the tickets and the sessions that wrote them come from the agent repo.
@@ -1222,10 +1223,6 @@ def test_the_board_renders_the_agent_repo_its_project_holds(tmp_path: Path, path
     assert "<title>board — lamp</title>" in page, "the project's name is the code repo's, on the browser's tab"
     assert "the importer reads a bank export" in page, "and its log is the code repo's"
     assert "map-columns: filed" not in page, "not the agent repo's, which is the tickets' own history"
-
-    fail(monkeypatch, "git is gone")
-    with pytest.raises(SystemExit, match="^board: git is gone"):
-        board.main(board.Args(tickets_root=tickets, out=out, open=False, watch=False))
 
 
 @pytest.mark.starts_process
@@ -2720,10 +2717,10 @@ def test_the_watcher_starts_no_model_run_while_one_is_in_flight_or_while_the_tra
 
 
 def fail(monkeypatch: pytest.MonkeyPatch, *lines: str) -> None:
-    """Has every read of the whole tracker refused with these lines."""
-    def refused_whole(*_: object) -> None:
-        raise ticket_files.Refused(lines)
-    monkeypatch.setattr(board, "load_tickets", refused_whole)
+    """Has every read of the tracker fail with these lines, as one does on a file the system does not open."""
+    def unopened(*_: object) -> None:
+        raise OSError("\n".join(lines))
+    monkeypatch.setattr(board, "load_tickets", unopened)
 
 
 def polled(out: Path) -> dict[str, object]:
@@ -2756,18 +2753,18 @@ def test_failing_passes_say_each_error_once_and_mark_the_open_board_stale_until_
 
     second, reads = tracker / "second.md", board.load_tickets
     second.write_text(second.read_text() + "\n")  # a change, which the passes fail to draw
-    fail(monkeypatch, "git is gone", "and so is the disk")
-    assert passes(3).count("git is gone") == 1
+    fail(monkeypatch, "the disk is gone", "and so is git")
+    assert passes(3).count("the disk is gone") == 1
     stale = polled(out)
     assert stale["Stamp"] == drawn["Stamp"], "a failed pass reloads the tab"
-    assert "stale since 07 Oct 09:30" in str(stale["Stale"]) and "git is gone" in str(stale["Stale"])
-    assert "the disk" not in str(stale["Stale"]), "the mark carries more than the error's first line"
+    assert "stale since 07 Oct 09:30" in str(stale["Stale"]) and "the disk is gone" in str(stale["Stale"])
+    assert "git" not in str(stale["Stale"]), "the mark carries more than the error's first line"
 
     clock[0] = datetime(2026, 10, 7, 10, 45).astimezone()
-    fail(monkeypatch, "git is slow")
-    assert passes(3).count("git is slow") == 1
+    fail(monkeypatch, "the disk is slow")
+    assert passes(3).count("the disk is slow") == 1
     assert "stale since 07 Oct 09:30" in str(polled(out)["Stale"]), "a new error moved when the board went stale"
-    assert "git is slow" in str(polled(out)["Stale"])
+    assert "the disk is slow" in str(polled(out)["Stale"])
 
     monkeypatch.setattr(board, "load_tickets", reads)
     assert passes(3).count("succeed again") == 1
@@ -2779,13 +2776,13 @@ def test_a_failing_pass_with_no_page_to_mark_stale_leaves_the_watcher_running(re
     """`restamp`: no page drawn yet, so no tab to tell; the pass fails as any failing pass does, and
     the watcher goes on to the next one."""
     out = tmp_path / "board.html"
-    fail(monkeypatch, "git is gone")
+    fail(monkeypatch, "the disk is gone")
     watching = board.turn(board.Watch(Seen(), board.Briefer(repo, out)), tracker, repo, out)
-    assert watching.failing and "git is gone" in watching.failing.error
+    assert watching.failing and "the disk is gone" in watching.failing.error
     board.stamp_path(out).write_text("written by something else\n")
-    fail(monkeypatch, "git is slow")
+    fail(monkeypatch, "the disk is slow")
     watching = board.turn(watching, tracker, repo, out)
-    assert "git is slow" in watching.failing.error
+    assert "the disk is slow" in watching.failing.error
 
 
 def test_the_watcher_watches_every_module_it_loaded() -> None:
@@ -3288,6 +3285,11 @@ def test_a_sibling_merged_into_the_parents_branch_blocks_nothing(lamp: Project) 
     assert "in review and merged into the parent ticket's branch" in mark(seen.rows["after-built"], "chip").says, (
         "the chip of a blocker that frees it says so, rather than that the row still waits"
     )
+
+    lamp.texts[at(TREE)] = lamp.texts[at(TREE)].replace("status: open", "status: opne")
+    row = view_of(lamp).rows["after-built"]
+    said = {m.shows: m.says for m in row.marks if m.kind == "chip"}
+    assert row.ticket.status == "blocked" and TREE in said and "can start" not in said["built"], "nothing under a parent that does not read is free"
 
 
 @pytest.mark.starts_process

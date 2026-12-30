@@ -24,7 +24,7 @@ class Tracker:
     tickets: dict[str, dict]
     waits: list[dict]
     """The tickets that wait on the user, a proposed one or one with an open question, whole, each with the slugs of the unfinished ones it holds up ("holds") and
-    of the unread ones it hangs on, its ancestors and what blocks it ("unread")."""
+    of the unread ones it hangs on, its ancestors and what blocks it ("hangs_on")."""
     unread: dict[str, str]
     """Why each ticket that does not read does not, by its slug, a `<file>:<line>: <reason>` per line. `tickets` holds them too, their status "unread"."""
 
@@ -147,7 +147,7 @@ class Sources:
         self.roots[agent] = root
         unfinished = [t for t in data["tickets"] if t["status"] != "done"]
         waits = [{**t, "questions": asked, "holds": [o["slug"] for o in unfinished if t["slug"] in o["blocked-by"]],
-                  "unread": [slug for slug in dict.fromkeys([*t["ancestors"], *t["blocked-by"]]) if slug in unread]} for t in unfinished
+                  "hangs_on": [slug for slug in dict.fromkeys([*t["ancestors"], *t["blocked-by"]]) if slug in unread]} for t in unfinished
                  if (asked := [q for q in t["questions"] if q["ruled"] is None]) or t["status"] == "proposed"]
         return Tracker(root, tickets, waits, unread)
 
