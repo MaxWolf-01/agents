@@ -31,9 +31,8 @@ joined to it at a pickup, and `origin` is what a fork came from:
                    "contexts": [{"id": "str", "harness": "str", "since": "float", "why": "new|clear|handoff|compact|resume|fork"}],
                    "origin": {"session": "str", "context": "str"}, "held": {"pid": "int", ...}, ...}]}
 
-`killed`, each session of this host that ended unexpectedly and has not gone on since, the last first, as long as
-`mx/services/killed-sessions` runs here, whose --help says which count. `at` is when it ended, `cause` what ended it, empty where nothing
-tells, `seen` there once the user has looked at it in the hub, and `resume` the shell command that goes on with it
+`killed`, each session of this host that closed unexpectedly and has not gone on since, the last first, as long as
+`mx/services/killed-sessions` runs here, whose --help says which count. `at` is when it ended, `cause` what ended it, in words, `seen` there once the user has looked at it in the hub, and `resume` the shell command that goes on with it
 where it ran, or from anywhere once that directory is gone. Where the service does not run, stderr says so:
 
     [{"id": "str", "harness": "str", "home": "str", "cwd": "str", "name": "str", "at": "float", "cause": "str", "seen"?: true, "resume": "str"}]
@@ -127,7 +126,7 @@ def records(which: tyro.conf.Positional[str] = "") -> None:
 
 @app.command(name="killed")
 def killed_(forget: str = "") -> None:
-    """Print the sessions that ended unexpectedly and have not gone on since.
+    """Print the sessions that closed unexpectedly and have not gone on since.
 
     Args:
         forget: Take the session with this `id` off the list instead. Exits 1 where it is not on it.
@@ -135,10 +134,10 @@ def killed_(forget: str = "") -> None:
     listed = killed.killed_sessions()
     if not forget:
         if killed.watched_by() is None:
-            print("killed-sessions does not run on this host, so none that ended since it last did is listed", file=sys.stderr)
+            print("killed-sessions does not run on this host, so none that closed unexpectedly since it last did is listed", file=sys.stderr)
         return print(json.dumps([record | {"resume": resume_line(record)} for record in listed]))
     if forget not in (record["id"] for record in listed):
-        sys.exit(f"no killed session is {forget}")
+        sys.exit(f"no session that closed unexpectedly is {forget}")
     killed.drop_killed(forget)
 
 

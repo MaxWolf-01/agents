@@ -134,6 +134,7 @@ class Real:
 
     scripted: tuple[str, ...] = ()  # what its run needs beside that
     effort = "low"  # that it then runs at
+    asks_again = ""  # what it shows after a Ctrl-C, for as long as another one ends it; agy and pi show nothing
 
     def ready(self) -> bool: ...
 
@@ -203,6 +204,7 @@ class Claude(Real):
     attached = "[Image #1]"
     command = ("claude", "--model", "claude-opus-5-5", "--dangerously-skip-permissions", "--plugin-dir", str(ROOT / "mx"))
     resuming = "--resume"
+    asks_again = "again to exit"
     forking = ("--fork-session", "--resume")
     scripted = ("--model", "claude-opus-5-5", "--effort", "low", "--plugin", str(ROOT / "mx"))
 
@@ -602,9 +604,10 @@ def killed_ones() -> list[dict]:
 @pytest.mark.starts_process
 def test_a_session_its_user_ends_in_any_way_is_not_listed_and_those_of_a_killed_tmux_server_are(watching: None, start: Callable[..., Real]) -> None:
     def twice(one: Real) -> None:
-        for _ in range(2):
-            tmux("send-keys", "-t", one.pane, "C-c")
-            time.sleep(0.3)  # within the second in which another one ends it
+        tmux("send-keys", "-t", one.pane, "C-c")
+        if one.asks_again:
+            until(lambda: one.asks_again in one.shown(), lambda: f"it does not ask for another:\n{one.screen()}")
+        tmux("send-keys", "-t", one.pane, "C-c")
     ways = [lambda one: one.types("/quit" if one.name == "pi" else "/exit"), twice, Real.closes]
     if start.args[0] is not Agy:  # agy ends at no Ctrl-D
         ways.append(lambda one: tmux("send-keys", "-t", one.pane, "C-d", "C-d"))
@@ -618,7 +621,7 @@ def test_a_session_its_user_ends_in_any_way_is_not_listed_and_those_of_a_killed_
         until(lambda one=one: base_harness.began(one.pid) is None, lambda one=one: f"it still runs:\n{one.screen()}")
     os.kill(int(tmux("display-message", "-p", "#{pid}")), signal.SIGKILL)
     [record] = until(killed_ones, lambda: "the one the server took with it is not listed")
-    assert (record["id"], record["cause"]) == (context, "its tmux server was killed: SIGKILL")
+    assert (record["id"], record["cause"]) == (context, "its tmux ended from outside (SIGKILL)")
 
 
 @pytest.mark.starts_process
@@ -631,7 +634,7 @@ def test_a_killed_session_is_listed_until_the_command_it_is_listed_with_has_resu
     closed.closes()
     os.kill(killed.pid, signal.SIGKILL)
     [record] = until(killed_ones, lambda: "it is not listed")
-    assert (record["id"], record["harness"], record["cwd"], record["cause"]) == (context, killed.name, str(own_home / "work"), "SIGKILL")
+    assert (record["id"], record["harness"], record["cwd"], record["cause"]) == (context, killed.name, str(own_home / "work"), "ended from outside (SIGKILL)")
     assert not name or record["name"] == name[0]
     tmux("new-session", "-d", record["resume"])
     until(lambda: not killed_ones(), lambda: f"it is still listed:\n{tmux('list-panes', '-a')}")

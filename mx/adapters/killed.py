@@ -1,11 +1,11 @@
-"""The sessions on this host that ended unexpectedly and have not gone on since, as `mx/services/killed-sessions` writes them down.
+"""The sessions on this host that closed unexpectedly and have not gone on since, as `mx/services/killed-sessions` writes them down.
 
 Each is a `<id>.json` under `killed_directory()`:
 
     {"id": str, "harness": str, "home": str, "cwd": str, "name": str, "at": float, "cause": str, "seen"?: true}
 
 `id` is its context's, as its base harness has it, `name` what the user knew it by, `at` when it ended and `cause` what ended it,
-empty where nothing tells. `seen` is there once the user has looked at it.
+in words. `seen` is there once the user has looked at it.
 """
 
 import os
@@ -23,7 +23,7 @@ def killed_directory() -> Path:
 
 
 def killed_sessions() -> list[dict]:
-    """The one killed last first."""
+    """The one that closed last first."""
     records = map(loaded_json, globbed(killed_directory(), "*.json"))
     return sorted(filter(None, records), key=lambda record: record["at"], reverse=True)
 
