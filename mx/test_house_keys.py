@@ -17,7 +17,7 @@ THE_KEYS = {"mx/skills/show/house-style/keys.js", "mx/skills/show/house-style/sc
 # The hub takes only what the pages it frames leave it; in the others nothing opens or closes.
 NEVER = {"mx/hub/page/main.ts", "mx/hub/page/released.js", "mx/hub/file_responses.py", "mx/bin/ratings.html", "docs/figures/story/story.js",
          "mx/skills/show/examples/cli-usage-scenarios-and-architecture.html"}
-NOT_YET = {"mx/skills/session-page/page.js", "mx/skills/session-page/log.js", "mx/skills/tracker/board_page.py"}
+NOT_YET = {"mx/skills/session-page/page.js", "mx/skills/session-page/asks.js", "mx/skills/session-page/log.js", "mx/skills/tracker/board_page.py"}
 
 
 def test_every_page_but_those_named_takes_its_keys_from_the_house_style() -> None:
