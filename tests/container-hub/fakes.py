@@ -34,7 +34,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
-from check import BIN, uv_homes  # tests/ is on sys.path in every test that imports this
+from check import BIN, PATIENCE, uv_homes  # tests/ is on sys.path in every test that imports this
 
 MX = BIN.parent
 ADAPTERS = str(MX / "adapters")
@@ -89,7 +89,7 @@ class Clock:
 
 
 SETTINGS = {"url": "http://127.0.0.1:18377", "tailnet": "", "host": "", "peers": {}, "tmux_socket": None,
-            "clear_wait": 30.0, "start_wait": 30.0, "keepalive": 15.0, "pull": "", "agent_hours": "", "sort_purposes": "", "judgments": None,
+            "clear_wait": 30.0, "start_wait": 30.0, "keepalive": 15.0, "pull": "", "agent_hours": "", "sort_purposes": "", "judgments": None, "rank": "",
             "lifelog": (), "review": False}
 
 
@@ -130,6 +130,17 @@ def moved(home: Path, **extra: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("CLAUDE", "ANTIGRAVITY", "MX_", "GIT_", "XDG_", "CONTAINER_HUB", "TMUX", "JOB_", "DISPATCH_"))}
     return {**env, "HOME": str(home), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "PATH": f"{BIN}:{env['PATH']}", **extra}
+
+
+@cache
+def outside_tmux() -> int:
+    """The pid of a process no pane started, wherever this test runs."""
+    held.append(subprocess.Popen(["cat"], stdin=subprocess.PIPE, env={"PATH": os.environ["PATH"]}))
+    return held[-1].pid
+
+
+held = []
+"""Processes that end with the test, which holds their stdin."""
 
 
 def scrubbed(home: Path, **extra: str) -> dict[str, str]:
@@ -175,6 +186,26 @@ class Job:
         return lines
 
 
+STARTS = "start 'it now'"
+"""A command an option of the hub's names, as a shell would split it."""
+
+
+def never(*_, **__) -> None:
+    raise AssertionError("the command was run")
+
+
+def ends(status: int, stderr: str = "") -> Callable:
+    """A run of the command STARTS that ends so, once it was asked for as an option names it."""
+    def run(args: list[str], **_) -> subprocess.CompletedProcess:
+        assert args == ["start", "it now"]
+        return subprocess.CompletedProcess(args, status, "", stderr)
+    return run
+
+
+def cannot(*_, **__) -> None:
+    raise FileNotFoundError("no such command")
+
+
 def started(pid: int | str = "self") -> str:
     """When the process started, as Claude Code's registry records it: /proc/<pid>/stat's starttime field."""
     return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
@@ -190,7 +221,7 @@ def newer_mx(home: Path) -> Path:
     """An mx installed under `home`, newer than any release, each of whose files a hub might take for its own fails or
     says otherwise."""
     newer = home / ".claude/plugins/cache/market/mx/99.0.0"
-    for script in ("skills/tracker/tracker.py", "bin/tracker"):
+    for script in ("skills/tracker/tracker.py", "skills/tracker/tracker_data.py", "bin/tracker"):
         page(newer / script, "#!/bin/sh\nexit 1\n").chmod(0o755)
     for module in ("session-page/session_page.py", "handoff/checkpoint.py"):
         page(newer / "skills" / module, "raise RuntimeError('the installed mx')\n")
@@ -198,11 +229,14 @@ def newer_mx(home: Path) -> Path:
     return newer
 
 
+USER_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "container-hub"
+
+
 def with_trellis(home: Path) -> None:
     """The trellis of this user's own cache under `home`, so a hub there fetches only what no hub of this user has yet,
     and what it fetches stays for the next run."""
     version = re.search(r'TRELLIS_VERSION = "(.+)"', (MX / "hub/serving.py").read_text())[1]
-    cached = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "container-hub" / f"trellis-{version}"
+    cached = USER_CACHE / f"trellis-{version}"
     cached.mkdir(parents=True, exist_ok=True)
     (home / ".cache/container-hub").mkdir(parents=True, exist_ok=True)
     (home / ".cache/container-hub" / cached.name).symlink_to(cached)
@@ -231,15 +265,15 @@ def kept_status(home: Path, session: str, account: Path | str, at: float, contex
 
 
 def recorded(home: Path, session: str, *contexts: str, names: tuple[str, ...] = (), given_up: str = "", code: str = "",
-             harness: str = "claude", pid: int = 0, pane: str = "", moved_to: str = "") -> None:
+             harness: str = "claude", pid: int = 0, pane: str = "", moved_to: str = "", started_by: str = "") -> None:
     """mx's record of a session under `home`: of these contexts, the newest last and that one of `harness`, and joined at
     a pickup by a session of the id `given_up`; called by the start of its id that is `code`, or by the first four signs;
-    held by the process `pid` in `pane` where one is given, and on the machine it was `moved_to`."""
+    held by the process `pid` in `pane` where one is given, on the machine it was `moved_to`, and `started_by` the session of that id."""
     held = {"pid": pid, "began": started(pid), "pane": pane, "context": contexts[-1], "last": 0.0} if pid else None
     with patch.object(operation_record, "records", lambda: home / base_harness.IN_A_HOME):
         base_harness.save(base_harness.DEFAULTS | {"id": session, "code": code or session[:4], "names": [*names], "contexts": [
             {"id": context, "harness": harness if context == contexts[-1] else "claude", "since": 0, "why": "new"} for context in contexts],
-            "held": held, "machine": {"host": moved_to, "moves": int(bool(moved_to))}})
+            "held": held, "machine": {"host": moved_to, "moves": int(bool(moved_to))}, "started_by": started_by})
         if given_up:
             base_harness.lead(given_up, session)
             base_harness.give(given_up[:4], given_up)
@@ -250,7 +284,7 @@ def job(home: Path, name: str, session: str | None, waits: str | bool = True, pi
         origin: str = "", origin_agent: tuple[int, str] | None = None, agent: tuple[int, str] | None = None, call: bool = False, returned: bool = False, as_: str = "",
         until_stopped: bool = False) -> Path:
     """A job as `job` leaves it in the job state directory under `home`: the meta its runner writes on entry (`cmd_exec`
-    in mx/bin/job, whose shape this copies), naming
+    in mx/bin/job, whose shape this copies), its note of the open run, naming
     the session that started it (none where `session` is None), the one its starter was spawned for (`origin`), the pid
     and start of the process each ran in (`agent`, `origin_agent`; without the second, `origin` is a bare id), whether it runs `--until-stopped`, and since when it `waits` on the user (True: since its start); the status line it
     writes on exit where the job has `ended`; and the claim a `call` makes once it has `returned` without its job.
@@ -260,7 +294,8 @@ def job(home: Path, name: str, session: str | None, waits: str | bool = True, pi
     (d / "status").unlink(missing_ok=True)
     if returned:
         (d / "claim").mkdir(parents=True, exist_ok=True)
-    page(d / "meta", f"pid={pid or os.getpid()}\nborn={born(pid or os.getpid())}\nstarted={started}\ncwd={home}\nawake=0\nwaits={started if waits is True else waits or ''}\nasks={'typed' if waits else ''}\nuntil_stopped={int(until_stopped)}\n"
+    page(d.parent / ".open" / f"id-{name}.{name}", "")
+    page(d / "meta", f"pid={pid or os.getpid()}\nborn={born(pid or os.getpid())}\nid=id-{name}\nstarted={started}\ncwd={home}\nawake=0\nwaits={started if waits is True else waits or ''}\nasks={'typed' if waits else ''}\nuntil_stopped={int(until_stopped)}\n"
                      f"session={session or ''}\nagent={address(session, agent) if agent else ''}\nunknown=\n"
                      f"origin={address(origin, origin_agent) if origin_agent else origin}\ncall={int(call)}\nas={as_}\ncmd={command}\n")
     if ended:
@@ -305,7 +340,7 @@ class Hub:
 
     def start(self) -> None:
         self.proc = hub_process(self.argv, self.env, self.log.open("a"))
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and self.proc.poll() is None:
             try:
                 with socket.socket(socket.AF_UNIX) as s:
@@ -318,7 +353,7 @@ class Hub:
     def stop(self) -> None:
         os.killpg(self.proc.pid, signal.SIGKILL)  # `uv run` leads the group; the server is its child
         self.proc.wait()
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline:
             try:
                 os.killpg(self.proc.pid, 0)
@@ -401,7 +436,7 @@ class Unix(http.client.HTTPConnection):
     """HTTP to a hub over its socket, as a local tool speaks to it."""
 
     def __init__(self, path: Path):
-        super().__init__("hub", timeout=30)
+        super().__init__("hub", timeout=PATIENCE)
         self.path_ = path
 
     def connect(self):
@@ -409,7 +444,7 @@ class Unix(http.client.HTTPConnection):
         self.sock.connect(str(self.path_))
 
 
-def request(to: int | Path, method: str, path: str, body=None, headers: dict | None = None, timeout: float = 60,
+def request(to: int | Path, method: str, path: str, body=None, headers: dict | None = None, timeout: float = PATIENCE,
             raw: bool = False):
     """(status, headers, body as JSON where it parses, or as it came over the wire where `raw`) of a request to a hub:
     at its port on 127.0.0.1, as a browser reaches it, or at its socket, as a local tool does. A body of bytes goes as
@@ -563,6 +598,13 @@ exit 1
         gone.wait()
         self.registered(session, pid=gone.pid, started=None, **extra)
 
+    def killed(self, session: str, at: float | None = None, cause: str = "ended from outside (SIGKILL)", harness: str = "claude", cwd: Path | None = None) -> None:
+        """The session as mx/services/killed-sessions writes it down once it is killed."""
+        path = self.home / ".local/state/mx/killed" / f"{session}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"id": session, "harness": harness, "home": str(self.home / ".claude"), "cwd": str(cwd or self.home),
+                                    "name": session[:4], "at": at or self.clock.now, "cause": cause}))
+
     def statusline(self, session: str, at: float, config_dir: Path | str | None = None, context: tuple | None = None,
                    seven_day: tuple | None = None, effort: str = "", limits_at: float | None = None) -> None:
         """What the statusline keeps of a render under an account; a session with no answer yet has no limits."""
@@ -684,6 +726,8 @@ class InProcess(World):
 
     def __init__(self, scratch: Path):
         self.answers, self.workers = Git(), set()
+        self.linked: list[tuple[str, ...]] = []
+        """What each link was started with."""
         self.renders: list[list[str]] = []
         """What each run of diffview was asked, its options left out."""
         super().__init__(scratch=scratch)
@@ -695,6 +739,7 @@ class InProcess(World):
         hub = super().loaded(state, **settings)
         hub.sources.git, hub.sources.tracker_data, hub.serving.run_diffview, hub.sources.dispatched = self.answers, tracker_data, self.diffview, self.workers.__contains__
         hub.sources.listed_jobs = lambda: listed_jobs(hub.sources.job_state)
+        hub.moves.front_end.crossing.started = lambda *args: self.linked.append(args)
         return hub
 
     def init(self, repo: Path) -> None:
@@ -729,7 +774,7 @@ def diffview_page(root: Path, *paths: str) -> str:
 
 def tracker_data(agent: Path) -> dict:
     """What `tracker data` prints in an agent directory's repo, by the tracker's own rules."""
-    import tracker as tr  # on the path of the Python tests alone
+    import ticket_files as tr  # on the path of the Python tests alone
 
     root = (agent / "tickets").resolve()
     if not root.is_dir():

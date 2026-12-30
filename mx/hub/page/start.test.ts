@@ -1,0 +1,257 @@
+import { expect, test } from "bun:test";
+import type { Harness, Picked, StartOffer } from "./contract.ts";
+import { all, cells, click, texts } from "./fixtures.ts";
+import * as S from "./start.ts";
+import { inkOf, pickRow, profileList, projectList } from "./startview.ts";
+
+const HOME = "/home/a", NOW = 1_000_000, repo = (name: string) => `${HOME}/repos/${name}`;
+const TO_HIGH = ["low", "medium", "high"], TO_MAX = [...TO_HIGH, "xhigh", "max"];
+const CLAUDE: Harness = { id: "claude", name: "Claude Code", accounts: true, models: ["fable", "opus", "sonnet", "haiku"].map((name) => ({ name, efforts: TO_MAX })),
+  efforts: TO_MAX, modes: ["manual", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions"] };
+const AGY: Harness = { id: "agy", name: "Antigravity", accounts: false, efforts: [...TO_HIGH, "xhigh"], modes: ["accept-edits", "auto", "plan"],
+  models: [{ name: "gemini-4-neon", efforts: [...TO_HIGH, "xhigh"] }, { name: "claude-opus-5-5", efforts: TO_HIGH }] };
+const PERSONAL = { name: "personal", dir: `${HOME}/.claude`, paths: [`${HOME}/repos`], colour: "blue", default: true };
+const WORK = { name: "work", dir: `${HOME}/.claude-work`, paths: [repo("work")], colour: "violet", default: false };
+const OLD = { name: "old", dir: `${HOME}/.claude-old`, paths: [repo("repos-old")], colour: "cyan" };
+const picked = (over: Partial<Picked> = {}): Picked => ({ harness: "claude", account: PERSONAL.dir, model: "opus", effort: "high", mode: "auto", ...over });
+const NAMES = ["dotfiles", "alpha", "work/helferline", "repos-old/dot-files-2019", "notes"];
+const ALPHA = picked({ model: "fable", effort: "xhigh", mode: "plan", at: NOW - 7200 });
+/** The latest project first, a minute between them; the hub started a session in alpha before. */
+const offer = (over: Partial<StartOffer> = {}): StartOffer => ({ profiles: [PERSONAL, WORK], hidden: [OLD], harnesses: [CLAUDE, AGY], last: picked(), home: HOME,
+  projects: NAMES.map((name, i) => ({ path: repo(name), agent: name === "alpha", at: NOW - 60 * i, ...(name === "alpha" && { last: ALPHA }) })), ...over });
+const opened = (over: Partial<StartOffer> = {}, asked: string | null = null) => S.joined(S.empty("pc"), "pc", offer(over), ["pc"], true, asked);
+
+const settings = (f: S.Form) => [f.harness, f.profile, f.model, f.effort, f.mode];
+const paths = (f: S.Form) => f.shown.map((p) => p.path);
+const labels = (f: S.Form, k: S.Setting) => S.options(f, k).map((o) => o.label);
+const press = (f: S.Form, ...keys: string[]) => keys.reduce((g, key) => S.lineKey(g, key)!.form, f);
+const pick = (f: S.Form, ...picks: [S.Setting, string][]) => picks.reduce((g, [k, value]) => S.picked(g, k, value), f);
+
+test("the form opens on the latest project, with the host's last start's settings, under the profile owning its path", () => {
+  const f = opened();
+  expect([paths(f), f.project?.path, settings(f), f.taken]).toEqual([NAMES.map(repo), repo("dotfiles"), ["claude", "personal", "opus", "high", "auto"], false]);
+});
+
+test("each project shows what it would start with: its own last start's settings, else the host's last start's, quieter", () => {
+  const list = projectList(opened(), NOW);
+  const shown = Object.fromEntries(list.map((li) => { const [path, ...rest] = cells(li, "li")[0]!; return [path, [...rest, all(li, "li.fresh").length === 1]]; }));
+  expect(shown["~/repos/alpha"]).toEqual(["fable", "xhigh", "plan", "pc", "2h", "personal", false]);
+  expect(shown["~/repos/dotfiles"]).toEqual(["opus", "high", "auto", "pc", "", "personal", true]);
+  expect(shown["~/repos/work/helferline"]).toEqual(["opus", "high", "auto", "pc", "", "work", true]);
+  expect(shown["~/repos/repos-old/dot-files-2019"]!.at(-2)).toBe("personal"); // a hidden profile's path falls to the default
+});
+
+test("a prefix owns the paths under it and itself, not one that only begins with its letters", () => {
+  const owner = (path: string) => S.ownerOf(opened(), path).profile?.name;
+  expect([repo("work"), `${repo("work")}/`, "~/repos/work/x", repo("workshop"), "/srv/x"].map(owner)).toEqual(["work", "work", "work", "personal", "personal"]);
+});
+
+test("every option of a row is in sight, a hidden profile never offered", () => {
+  const f = opened();
+  expect(Object.fromEntries(S.ROWS.map((k) => [k, labels(f, k)]))).toEqual({ harness: ["claude", "agy"], profile: ["personal", "work"], host: ["pc"],
+    model: ["default", "fable", "opus", "sonnet", "haiku", "other"], effort: ["default", ...TO_MAX], mode: CLAUDE.modes });
+  const rows = S.ROWS.flatMap((k) => pickRow(f, k, false)).filter((e) => e.props.className?.split(" ").includes("on"));
+  expect(rows.map((e) => e.props.dataset?.["value"])).toEqual(["claude", "personal", "pc", "opus", "high", "auto"]);
+});
+
+test("a path typed finds projects, offered itself after them; one that finds none is picked as typed", () => {
+  const f = S.typed(opened(), "~/rep/dot-f");
+  expect([paths(f), f.project?.path]).toEqual([[repo("repos-old/dot-files-2019"), `${HOME}/rep/dot-f`], repo("repos-old/dot-files-2019")]);
+  const none = S.typed(f, "/srv/new-project");
+  expect([paths(none), none.project?.path]).toEqual([["/srv/new-project"], "/srv/new-project"]);
+  const under = S.typed(f, "~/repos/work/new-thing");
+  expect([under.project?.path, under.profile]).toEqual([repo("work/new-thing"), "work"]);
+});
+
+test("a path the hub says is a directory goes ahead of what it finds, unless something else was typed or picked since", () => {
+  const f = S.typed(opened(), "~/repos");
+  expect(S.unknownPath(f)).toBe("~/repos");
+  const said = S.isDirectory(f, "~/repos", "pc");
+  expect([paths(said)[0], said.project?.path, said.shown.length > 1, S.unknownPath(said)]).toEqual([`${HOME}/repos`, `${HOME}/repos`, true, null]);
+  const since = S.typed(f, "~/repos/x");
+  expect(S.isDirectory(since, "~/repos", "pc")).toBe(since);
+  expect(S.isDirectory(f, "~/repos", "laptop")).toBe(f);
+  expect(S.unknownPath(S.typed(f, "~/repos/alpha"))).toBeNull();
+  const two = S.typed(both(), "~/scratch/foo");
+  expect([two, S.picked(two, "host", "pc"), S.picked(two, "host", "laptop"), said].map(S.dirAsked)).toEqual(["pc ~/scratch/foo", "pc ~/scratch/foo", "laptop ~/scratch/foo", null]);
+});
+
+test("typing finds as fzf ranks, the first found picked; the arrows and ctrl+j, k go along the list and stop at its ends", () => {
+  const f = S.typed(opened(), "dtfl");
+  expect(paths(f)).toEqual([repo("repos-old/dot-files-2019"), repo("dotfiles")]);
+  const second = S.lineKey(f, "j", true)!.form;
+  expect([second.project?.path, press(second, "ArrowDown").project?.path, press(second, "ArrowUp").project?.path, press(second, "ArrowUp", "ArrowUp").hl])
+    .toEqual([repo("dotfiles"), repo("dotfiles"), repo("repos-old/dot-files-2019"), 0]);
+  expect(S.lineKey(f, "j")).toBeNull();
+});
+
+test("enter settles on the project found, its last start's settings with it, and goes to the prompt", () => {
+  const { form, to } = S.lineKey(S.typed(opened(), "alph"), "Enter")!;
+  expect([form.taken, form.line, settings(form), to]).toEqual([true, "~/repos/alpha ", ["claude", "personal", "fable", "xhigh", "plan"], "prompt"]);
+  expect(S.lineKey(form, "Enter")).toEqual({ form, to: "prompt" });
+  expect(S.lineKey(form, "ArrowDown")).toEqual({ form, to: "harness" });
+  expect(S.lineKey(form, "Enter", true)).toBeNull(); // which starts
+});
+
+test("words of the line set what they name, the rest finding the project", () => {
+  const f = S.typed(opened(), "helf haiku max plan ");
+  expect([f.project?.path, ...settings(f)]).toEqual([repo("work/helferline"), "claude", "work", "haiku", "max", "plan"]);
+  expect(S.took(f).line).toBe("~/repos/work/helferline haiku max plan ");
+  expect(S.typed(opened(), "accept").mode).toBe("acceptEdits"); // by its first word
+});
+
+test("# offers the profiles and @ the hosts, tab taking the first; one picked over the project's usual is marked, and says why", () => {
+  const f = S.typed(opened(), "helf haiku #pers");
+  expect(texts(projectList(f, NOW)[0]!, "li span")).toEqual(["#personal", "personal", "profile"]);
+  expect(click(projectList(f, NOW)[0]!, "li")).toEqual({ complete: "#personal" });
+  const over = press(f, "Tab");
+  expect([over.line, over.profile]).toEqual(["helf haiku #personal ", "personal"]);
+  const on = pickRow(over, "profile", false).find((e) => e.props.className === "o on mine")!;
+  expect(on.props.title).toBe("picked by you; usual here: work (~/repos/work is work's); /home/a/.claude; key p or 1");
+  expect(S.why(opened())).toBe("usual here (~/repos is personal's)");
+  expect(S.completions(S.typed(over, "@"))?.map((c) => [c.word, c.sub])).toEqual([["@pc", "host, this hub"]]);
+  expect(S.lineKey(f, "Tab", false, true)).toBeNull();
+});
+
+test("another project drops a profile picked, and keeps every other setting picked by hand", () => {
+  const f = pick(S.typed(opened(), "helf haiku max plan"), ["profile", "personal"]);
+  const back = S.typed(S.typed(f, "notes"), "helf");
+  expect(settings(back)).toEqual(["claude", "work", "haiku", "max", "plan"]);
+});
+
+test("a key in a row picks by digit or by the letter underlined, each letter once", () => {
+  const row = S.options(opened(), "mode"), by = (key: string) => S.optionAt(row, key)?.value;
+  expect([by("a"), by("2"), by("u"), by("P"), by("9"), by("z"), by("ArrowRight")]).toEqual(["acceptEdits", "acceptEdits", "auto", "plan", undefined, undefined, undefined]);
+  expect(S.optionAt(S.options(opened(), "model"), "t")?.value).toBe(S.OTHER);
+  expect(texts(pickRow(opened(), "model", false).at(-1)!, "button u")).toEqual(["t"]);
+});
+
+test("the arrows go from row to row, the line above them and the prompt below, past the profiles where none is picked", () => {
+  const f = opened(), agy = S.picked(f, "harness", "agy");
+  expect([S.rowFrom(f, "host", -1), S.rowFrom(agy, "host", -1), S.rowFrom(f, "harness", -1), S.rowFrom(f, "mode", 1)]).toEqual(["profile", "harness", "line", "prompt"]);
+});
+
+test("another base harness brings its own models, efforts and modes, and drops the picks it does not take", () => {
+  const f = pick(opened(), ["model", "opus"], ["effort", "max"], ["mode", "dontAsk"], ["harness", "agy"]);
+  expect([labels(f, "model"), labels(f, "effort"), labels(f, "mode")]).toEqual([["default", "gemini-4-neon", "claude-opus-5-5", "other"], ["default", ...TO_HIGH, "xhigh"], AGY.modes]);
+  expect([f.model, f.effort, f.mode, S.takesProfile(f), inkOf(f)]).toEqual(["", "", "", false, "var(--edge)"]);
+  const limited = pick(f, ["effort", "xhigh"], ["model", "claude-opus-5-5"]);
+  expect([labels(limited, "effort"), limited.effort]).toEqual([["default", ...TO_HIGH], ""]);
+  expect(labels(pick(limited, ["model", "gemini-4-neon"]), "effort")).toContain("xhigh");
+  expect(S.takesProfile(pick(limited, ["harness", "claude"]))).toBe(true);
+});
+
+test("a model typed picks the base harness it runs on, and the words before it are read under that one", () => {
+  const at = (line: string, f = opened()) => { const g = S.typed(f, line); return [g.harness, g.model, g.effort, g.mode]; };
+  const agy = S.typed(opened(), "claude-opus-5-5 ");
+  expect([agy.harness, agy.model]).toEqual(["agy", "claude-opus-5-5"]);
+  expect(at("claude-opus-5-5 max dontAsk opus", agy)).toEqual(["claude", "opus", "max", "dontAsk"]);
+  expect(at("accept opus", agy)[3]).toBe("acceptEdits");
+  expect(at("m:claude-opus-5-5 ").slice(0, 2)).toEqual(["claude", "claude-opus-5-5"]);
+  expect(at("m:opus[1m] ", agy).slice(0, 2)).toEqual(["agy", "opus[1m]"]);
+});
+
+test("a model named under other stays on the base harness picked, and shows by its name", () => {
+  const f = pick(opened(), ["harness", "agy"], ["model", "named-by-hand"]);
+  expect([f.harness, texts(pickRow(f, "model", false).at(-1)!, "button")[0]]).toEqual(["agy", "other: named-by-hand4"]);
+});
+
+test("a project last started on another base harness shows and brings that one, a base harness picked by hand staying without its model", () => {
+  const f = opened({ projects: [{ path: repo("alpha"), agent: true, at: NOW },
+    { path: repo("beta"), agent: false, at: NOW - 60, last: picked({ harness: "agy", model: "gemini-4-neon", effort: "low", mode: "accept-edits", at: NOW - 60 }) }] });
+  expect(projectList(f, NOW).map((li) => texts(li, "li span.who")[0])).toEqual(["personal", "agy"]);
+  const beta = S.typed(f, "beta");
+  expect([beta.harness, beta.model, beta.effort, beta.mode]).toEqual(["agy", "gemini-4-neon", "low", "accept-edits"]);
+  const claude = S.typed(S.typed(S.picked(beta, "harness", "claude"), "alpha"), "beta");
+  expect([claude.harness, claude.model, claude.effort, claude.mode]).toEqual(["claude", "", "low", ""]);
+});
+
+// ---- several hosts
+const LAPTOP = offer({ profiles: [{ ...PERSONAL, name: "mine", colour: "rose" }], hidden: [], last: picked({ model: "haiku" }),
+  projects: [{ path: repo("alpha"), agent: true, at: NOW - 30, last: picked({ model: "sonnet", at: NOW - 60 }) },
+    { path: repo("gamma"), agent: false, at: NOW - 40, last: picked({ model: "sonnet", effort: "low", at: NOW - 40 }) }] });
+const both = (untouched = true, f = opened()) => S.joined(f, "laptop", LAPTOP, ["pc", "laptop"], untouched);
+
+test("a project both hosts have starts where it last did; one only the laptop has, there, under the laptop's profiles", () => {
+  const f = both(), alpha = S.typed(f, "alpha"), gamma = S.typed(f, "gamma");
+  expect(labels(f, "host")).toEqual(["pc", "laptop"]);
+  expect(f.projects.find((p) => p.path === repo("alpha"))!.hosts).toEqual(["pc", "laptop"]);
+  expect([alpha.host, alpha.model, alpha.profile]).toEqual(["laptop", "sonnet", "mine"]);
+  expect([gamma.host, gamma.effort, labels(gamma, "profile")]).toEqual(["laptop", "low", ["mine"]]);
+  expect([S.typed(f, "dotfiles").host, S.typed(f, "gamma @pc ").host]).toEqual(["pc", "pc"]);
+});
+
+test("a host's offer that comes late joins what was typed meanwhile, the highlight where it was", () => {
+  const f = press(S.typed(opened(), "~/repos opus"), "ArrowDown"), late = both(false, f);
+  expect([late.line, late.project?.path]).toEqual([f.line, f.project!.path]);
+  expect(paths(late)).toContain(repo("gamma"));
+  expect(both(true, f).line).toBe("");
+});
+
+test("another host picked has profiles of its own: the project's usual there, or the one picked where it has it", () => {
+  expect(S.picked(both(), "host", "laptop").profile).toBe("mine");
+  const shared = S.joined(opened(), "laptop", offer(), ["pc", "laptop"], true);
+  expect(pick(shared, ["profile", "work"], ["host", "laptop"]).profile).toBe("work");
+});
+
+test("a repo asked for opens settled on its checkout, or with its name typed where no host has it", () => {
+  const dots = { projects: [{ path: repo("notes"), agent: false, at: NOW }, { path: `${HOME}/.dotfiles`, agent: true, at: NOW - 60 }] };
+  const f = opened(dots, "dotfiles"), none = opened(dots, "gone");
+  expect([f.taken, f.project?.path]).toEqual([true, `${HOME}/.dotfiles`]);
+  expect([none.taken, none.line]).toEqual([false, "gone"]);
+});
+
+// ---- the start
+test("a start asks for what the form holds, and is refused where it holds no project or no profile", () => {
+  const f = pick(S.typed(opened(), "alpha"), ["model", "sonnet"], ["effort", "low"], ["mode", "acceptEdits"]);
+  const made = S.submitted(f, "map the columns", "a1");
+  if ("refused" in made) throw new Error(made.refused);
+  expect(made.body).toEqual({ project: repo("alpha"), harness: "claude", account: PERSONAL.dir, model: "sonnet", effort: "low", mode: "acceptEdits", prompt: "map the columns", ask: "a1" });
+  expect(S.submitted(S.empty("pc"), "", "a")).toEqual({ refused: "not started: no project picked" });
+  const bare = opened({ profiles: [], hidden: [] });
+  expect(S.submitted(bare, "", "a")).toEqual({ refused: "not started: pc offers no profile to start under" });
+  expect(S.submitted(S.picked(bare, "harness", "agy"), "", "a")).toMatchObject({ body: { harness: "agy", account: "" } });
+});
+
+const failed = (f: S.Form, prompt = "mend the lamp") => { const made = S.submitted(f, prompt, "a1"); if ("refused" in made) throw new Error(made.refused); return made.start; };
+test("a failed start says how far it came", () => {
+  const s = failed(opened()), said = (over: object) => S.answered(s, { ok: false, error: "no tmux server runs", ...over }).error;
+  expect([said({}), said({ pane: "%3" }), said({ pane: "%3", unit: "u" }), S.answered(s, { ok: true, unit: "u" }).error])
+    .toEqual(["not started: no tmux server runs", "started, unconfirmed: no tmux server runs", "no tmux server runs", null]);
+});
+
+test("started again, the form is as that start had it, on its host, its project settled on", () => {
+  const was = pick(S.typed(both(), "alpha @pc "), ["profile", "work"], ["model", "opus[1m]"], ["effort", "max"], ["mode", "dontAsk"]);
+  const f = S.again(both(), failed(was));
+  expect([f.taken, f.host, f.project?.path, ...settings(f)]).toEqual([true, "pc", repo("alpha"), "claude", "work", "opus[1m]", "max", "dontAsk"]);
+  const agy = pick(opened(), ["harness", "agy"], ["model", "named-by-hand"]);
+  expect(settings(S.again(opened(), failed(agy))).slice(0, 3)).toEqual(["agy", "personal", "named-by-hand"]);
+});
+
+test("its first prompt goes back where the form holds none, and into its session's box below what was typed", () => {
+  const s = failed(opened());
+  expect([S.promptAgain(" ", s), S.promptAgain("mend the lamp ", s), S.promptAgain("other", s)])
+    .toEqual([{ prompt: "mend the lamp", stays: false }, { prompt: "mend the lamp ", stays: false }, { prompt: "other", stays: true }]);
+  expect([S.belowTyped("typed there\n", "mend"), S.belowTyped("", "mend")]).toEqual(["typed there\n\nmend", "mend"]);
+});
+
+test("a start under a hidden account shows that account again", () => {
+  const units = [{ unit: "u", account: "work" }, { unit: "v", account: "main" }], hidden = new Set(["work"]);
+  expect(["u", "v", null].map((unit) => S.accountShown({ unit }, units, hidden))).toEqual(["work", null, null]);
+});
+
+test("a host whose hub predates the harnesses is not offered, the form saying so", () => {
+  expect(S.tooOld("laptop", { projects: [] })).toBe("laptop runs an older hub: update it to start a session there");
+  expect(S.tooOld("laptop", offer())).toBeNull();
+});
+
+test("an offer sets the form anew where nothing was done yet or none had come, and only joins it else", () => {
+  expect([S.setsAnew(S.empty("pc"), false), S.setsAnew(opened(), true), S.setsAnew(opened(), false)]).toEqual([true, true, false]);
+});
+
+test("the profiles fold open as declared, the hidden ones too", () => {
+  expect(profileList(opened()).map((p) => cells(p, "div")[0])).toEqual([["personal", "~/.claude", "~/repos", "the default"], ["work", "~/.claude-work", "~/repos/work", "shown"],
+    ["old", "~/.claude-old", "~/repos/repos-old", "hidden"]]);
+  const label = pickRow(opened(), "profile", true)[0]!;
+  expect([label.props.ariaExpanded, label.props.do, label.props.title?.startsWith("fold away")]).toEqual(["true", { profiles: true }, true]);
+});

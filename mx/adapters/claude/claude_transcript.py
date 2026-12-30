@@ -26,7 +26,7 @@ def added(line: dict) -> dict:
     prompt = flat(line.get("message", {}).get("content")) if kind == "user" else flat(queued.get("prompt")) if kind == "attachment" else ""
     keys: dict = {}
     if SENT.match(prompt):
-        keys["peers"] = [{"name": m[1] if (m := FROM_NAME.search(own)) else "", "text": text} for own, text in PEER.findall(prompt)]
+        keys["peers"] = [{"name": m[1] if (m := FROM_NAME.search(own)) else "", "text": text, "session": True, "failed": False} for own, text in PEER.findall(prompt)]
     if isinstance(decision, dict) and decision.get("decision") == "accept" and decision.get("reasonType") == "classifier":
         keys["classifier_allowed"] = True
     return keys

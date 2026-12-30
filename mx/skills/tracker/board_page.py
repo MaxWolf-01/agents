@@ -13,7 +13,7 @@ from pathlib import Path
 from string import Template
 from typing import TYPE_CHECKING, Literal
 
-import markdown
+from markdown_it import MarkdownIt
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "show"))
 from house_css import SCRIPTS, house_css  # noqa: E402
@@ -24,6 +24,9 @@ if TYPE_CHECKING:
 
 # ---- what the page shows, as values ---------------------------------------
 
+
+# Raw HTML is shown as text, so a `<slug>` in a ticket stays readable.
+MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
 
 ALONE = "alone"  # the pill for a ticket with no parent ticket and no child tickets
 
@@ -353,7 +356,7 @@ def briefing_html(b: Briefed) -> str:
     return (
         f'<div class="bhead"><span class="label">briefing</span>'
         f'<span class="bwhen" title="{html.escape(b.says)}">{html.escape(b.when)}</span></div>'
-        f'<div class="btext">{markdown.markdown(b.text)}</div>'
+        f'<div class="btext">{MARKDOWN.render(b.text)}</div>'
     )
 
 
@@ -496,7 +499,6 @@ ${columns}
   /* What a row asks wears a hue each: magenta, which the priority ramps on, yellow, purple, and red, which a question's
      tag takes from the answer it waits for. Cyan is the user's time and nothing else. */
   * { box-sizing: border-box; }
-  html { scrollbar-color: var(--edge) var(--ground); }
   p { margin: 0; }
   .tree, .slug, .asks, .pri, .time, .chip, .rp, .gh, .label, .n, .treechip, .search,
     .btn, .gname, .log, .footmeta, kbd { font-family: var(--font-mono); }

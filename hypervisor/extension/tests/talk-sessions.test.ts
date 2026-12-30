@@ -46,13 +46,12 @@ test("each open session is told once, under what it waits for, its question firs
 	for (const { title } of UNITS.slice(0, 7)) assert.equal(told.filter((line) => line.includes(title)).length, 1, title);
 });
 
-test("what he put off comes up again a day before it is due", async (t) => {
-	const hub = await standInHub(t, { "/api/hub": { units: [], life: { items: [{ id: "tax", source: "reminders", title: "Send the form", due: NOW / 1000 + 48 * 3600 }], failed: [] }, queue: {}, peers: [] } });
+test("what he skipped comes after all the others", async (t) => {
+	const life = ["Send the form", "Call the landlord", "Water the plants"].map((title, i) => ({ id: `${i}`, source: "reminders", title, due: NOW / 1000 + 3600 }));
+	const queue = { "life/0": { act: "skip", until: NOW / 1000 + 7200, place: [1, 1] }, "life/1": { act: "skip", until: NOW / 1000 + 3600 } };
+	const hub = await standInHub(t, { "/api/hub": { units: [], life: { items: life, failed: [] }, queue, peers: [] } });
 	await hub.start();
-	const all = await waiting(hub.config, hub.store);
-	const at = (hours: number) => toTell(all, (href) => href, NOW + hours * 3_600_000)[0]!.version;
-	assert.equal(at(0), at(23));
-	assert.notEqual(at(0), at(25));
+	assert.deepEqual(toTell(await waiting(hub.config, hub.store), (href) => href, NOW).map(({ title }) => title), ["Water the plants", "Call the landlord", "Send the form"]);
 });
 
 test("a session is found by its code however he spells it, by the start of its id, by its name, and by a code misheard in one sign", async (t) => {

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Usage: tools/release_check [<make target>...]
+#
+# What a release has to pass, `make check test test-full-path`, or the targets named, run in the tree of the commit. mq removes
+# that tree when it refuses the release, and .test.log with it, and keeps what this prints. So on a failure this prints
+# .test.log whole after `==== .test.log`, with what a stage stopped at mq's deadline had said, and then, after
+# `==== what failed`, once more what the targets printed, which names each failed check and its lines in that log.
+# Exits with make's status.
+set -u
+case "${1:-}" in -*) sed -n '2,/^set -u/p' "$0" | sed 's/^# \{0,1\}//;$d'; [ "$1" = --help ] && exit 0; exit 2 ;; esac
+[ $# -gt 0 ] || set -- check test test-full-path
+said=$(mktemp) && trap 'rm -f "$said"' EXIT || exit
+trap : TERM # mq's, to the whole process group; what is below still runs
+make "$@" 2>&1 | tee "$said"
+status=${PIPESTATUS[0]}
+[ "$status" -eq 0 ] || {
+    for log in .test.log*; do [ ! -s "$log" ] || { echo "==== $log"; cat "$log"; }; done
+    echo "==== what failed"; cat "$said"
+}
+exit "$status"

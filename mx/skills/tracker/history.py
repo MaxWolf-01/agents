@@ -78,6 +78,10 @@ class Repo(Protocol):
         """The newest commit in `tip`'s history that changed the file at `path`, as `git log -- <path>`
         walks it; with `removed`, the newest on any side of any merge that took it out."""
 
+    def removed_since(self, since: str, tip: str, under: str) -> frozenset[str] | None:
+        """The files below `under` that a commit in `tip`'s history and not in `since`'s took out, as
+        `wrote` finds one; None where `tip`'s history does not hold the commit `since`."""
+
 
 # ---- the questions ---------------------------------------------------------
 
@@ -269,6 +273,15 @@ class Git:
         only = ("--full-history", "--diff-filter=D") if removed else ()
         return self.run(self.top, "log", "-1", *only, "--format=%H", tip, "--", path).stdout.strip() or None
 
+    def removed_since(self, since: str, tip: str, under: str) -> frozenset[str] | None:
+        if since == tip:
+            return frozenset()
+        if self.run(self.top, "merge-base", "--is-ancestor", since, tip).returncode != 0:
+            return None
+        # a file renamed is one taken out, as where `wrote` asks for it alone
+        said = must(self.run(self.top, "log", "--full-history", "--diff-filter=D", "--no-renames", "--format=", "--name-only", "-z", f"{since}..{tip}", "--", under))
+        return frozenset(name for name in said.split("\0") if name)
+
 
 def must(done: subprocess.CompletedProcess) -> str:
     if done.returncode != 0:
@@ -362,6 +375,12 @@ class InMemory:
                     seen.add(one)
                     heapq.heappush(queued, (-self.graph[one].committed, len(seen), one))
         return None
+
+    def removed_since(self, since: str, tip: str, under: str) -> frozenset[str] | None:
+        if not reached(self, since, tip):
+            return None
+        new = [sha for sha in beyond(self, tip, since) if len(self.graph[sha].parents) == 1]
+        return frozenset(path for sha in new for path, _, after in self.patch(sha) if after is None and path.startswith(f"{under}/"))
 
     def patch(self, sha: str) -> frozenset[tuple[str, str | None, str | None]]:
         """What the commit changes from its first parent: each path, its text before and its text after."""

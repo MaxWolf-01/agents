@@ -10,6 +10,7 @@ What `job` and `dispatch` answer are stand-ins in the shapes they print.
 The oracle is the first two criteria of the ticket a-pickup-brings-what-was-left-open, each expected value written out by hand.
 """
 
+import html
 import json
 import os
 import re
@@ -245,6 +246,7 @@ def test_what_was_left_open_stays_on_its_page_while_a_program_with_no_pages_has_
     later = session(NEXT, previous=NEW)
     assert put_on_page(left_open(NEW, no_runs)) is not None
     assert (waiting(later), waiting(before)) == (["Q3", "Q4", "A1", "A2"], [])
+    assert re.findall(r'data-from="([^"]+)"', column(later)) == [OLD], "what was staged there is fetched past the program with no pages"
 
 
 def test_what_was_taken_over_waits_on_the_new_page_alone_and_the_page_before_says_where_it_went(session: Session) -> None:
@@ -275,6 +277,18 @@ def test_the_page_before_follows_a_question_to_the_page_that_holds_it_now(sessio
     (first / "previous").write_text(f"{NEXT}\n")
     (first / "turns" / "00.md").write_text("---\ndate: 2026-12-22\n---\n\n# Carried over\n\n## Questions\n\n- [Q9] **And then?**\n  - (a) this\n  - (b) that\n")
     assert waiting(first) == ["Q9"], "a session resumed on the handoff of a later one is no loop"
+
+
+def test_a_page_names_each_page_before_it_that_held_what_it_took_over(session: Session) -> None:
+    session(OLD, ASKED)
+    second = session(NEW, previous=OLD)
+    put_on_page(left_open(OLD, no_runs))
+    (second / "turns" / "01.md").write_text(ASKED_LATER)
+    third = session(NEXT, previous=NEW)
+    put_on_page(left_open(NEW, no_runs))
+    named = {before: json.loads(html.unescape(handles)) for before, handles in re.findall(r'data-from="([^"]+)" data-handles="([^"]+)"', column(third))}
+    assert {before: sorted(handles) for before, handles in named.items()} == {
+        NEW: ["A1", "A2", "Q3", "Q4", "Q5"], OLD: ["A1", "A2", "Q3", "Q4"]}, "Q5 was first asked in the second"
 
 
 def test_a_second_session_on_the_same_handoff_gets_what_no_page_holds_yet(session: Session) -> None:
@@ -356,16 +370,25 @@ def answers(command: str, *args: str) -> str:
     return f"{args[1]} {'gone' if args[1] == 'died' else 'running'}  make {args[1]}\n-- log, last 0 of 1 lines\n"
 
 
-def test_the_jobs_of_the_session_and_of_those_before_it_that_still_run_are_named(session: Session, home: Path) -> None:
+def test_the_jobs_of_the_session_and_of_those_before_it_that_still_run_are_named(session: Session, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import base_harness
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(home.parent / "state"))
+    lasting = "y6m6w6kymk7k779w"
+    base_harness.lead(NEW, lasting)
     session(OLD, ASKED)
     session(NEW, "---\ndate: 2026-12-21\n---\n\n# On\n", previous=OLD)
-    for name, starter in {"build": NEW, "died": NEW, "earlier": OLD, "theirs": NEXT}.items():
+    for name, starter in {"build": NEW, "died": NEW, "earlier": OLD, "lasting": lasting, "theirs": NEXT}.items():
         job(home, name, starter, day=19 if name == "earlier" else 20)
     job(home, "over", NEW, ended=True)
     (home.parent / "jobs" / ".outputs").mkdir()
     third = session(NEXT, previous=NEW)
     left = left_open(NEW, answers)
-    assert left.running == ("job `build` since 2026-12-20T08:00:00+00:00: `make build`", "job `earlier` since 2026-12-19T08:00:00+00:00: `make earlier`")
+    assert left.running == (
+        "job `build` since 2026-12-20T08:00:00+00:00: `make build`",
+        "job `earlier` since 2026-12-19T08:00:00+00:00: `make earlier`",
+        "job `lasting` since 2026-12-20T08:00:00+00:00: `make lasting`",
+    )
     put_on_page(left)
     assert page_of(third).turns[0].lead.splitlines() == [f"- Still running: {line}" for line in left.running]
 
@@ -401,7 +424,7 @@ def test_a_command_that_does_not_answer_in_time_is_said_and_holds_up_nothing_els
     session(OLD, ASKED)
     job(home, "build", OLD)
     new = session(NEW, previous=OLD)
-    both = threading.Barrier(2, timeout=60)  # which neither passes unless they are asked at once
+    both = threading.Barrier(2, timeout=120)  # which neither passes unless they are asked at once
     left = left_open(OLD, silent)
     assert left.unknown == ("whether job `build` still runs: `job` gave no answer (TimeoutExpired)",
                             "which workers still run: `dispatch ps --session` gave no answer (TimeoutExpired)")

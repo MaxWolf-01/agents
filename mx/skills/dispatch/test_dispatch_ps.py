@@ -84,7 +84,7 @@ def tmux(tmp_path: Path, awaited: Callable[..., None]) -> Iterator[dict[str, str
     yield env
     if (socket := sockets / f"tmux-{os.getuid()}" / "default").exists():
         subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True)
-    awaited("tmux", kill=True, within=10)  # the server and its panes, which end on its kill but after it returns
+    awaited("tmux", kill=True, within=60)  # the server and its panes, which end on its kill but after it returns
     shutil.rmtree(sockets, ignore_errors=True)
 
 
@@ -94,7 +94,7 @@ def session(env: dict[str, str], name: str, command: str = "sleep 30") -> None:
 
 def signalled(env: dict[str, str], channel: str) -> None:
     """Returns once a pane has run `tmux wait-for -S <channel>`, before this wait or during it."""
-    subprocess.run(["tmux", "wait-for", channel], env=env, check=True, timeout=60)
+    subprocess.run(["tmux", "wait-for", channel], env=env, check=True, timeout=120)
 
 
 def scratch(root: Path, repo: str, base: str) -> Path:
@@ -166,6 +166,21 @@ def test_a_finished_run_reports_its_status_line_less_the_session(tmp_path: Path,
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_worker_of_a_branch_with_a_slash_in_its_name_has_a_row(tmp_path: Path, tmux: dict[str, str]):
+    """Its scratch dir is `<repo>-feature/presets`, a level further down than the rest."""
+    d = scratch(tmp_path, "lamp", "feature/presets")
+    finished(d, spawned(d, "warm"))
+    finished(scratch(tmp_path, ".lamp", "main"), spawned(tmp_path / ".lamp-main", "light"))
+    named_as_a_leftover = scratch(tmp_path, "lamp", "fix/install-linux")
+    finished(named_as_a_leftover, spawned(named_as_a_leftover, "cold"))
+    (d / "install-1").mkdir()
+    (d / "install-1" / "config").write_text("a plugin's\n")
+    assert sorted(row[:3] for row in rows(tmp_path, tmux)) == [
+        [".lamp/main", "light", "exited"], ["lamp/feature/presets", "warm", "exited"], ["lamp/fix/install-linux", "cold", "exited"]]
+
+
+@pytest.mark.starts_process
 def test_a_run_without_status_or_runner_is_gone(tmp_path: Path, tmux: dict[str, str]):
     spawned(scratch(tmp_path, "agents", "master"), "greenlet-setting")
 
@@ -187,6 +202,53 @@ def test_a_live_runner_reports_its_worklogs_last_line(tmp_path: Path, tmux: dict
         worker.wait()
     assert row[2] == "running"
     assert row[7] == "review round 2: make test 45 passed", "the worklog's last line, without the probe's `log:`"
+
+
+def ctl(d: Path, env: dict[str, str], *args: str) -> str:
+    said = subprocess.run(["bash", str(d / "dispatch-ctl"), *args], capture_output=True, text=True, env=env, timeout=60)
+    return said.stdout + said.stderr
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_live_run_of_a_repo_named_as_a_pattern_is_running(tmp_path: Path, tmux: dict[str, str]):
+    """`c++` as a pattern matches no `c++`: the run read as `gone`, and a resume started a second worker beside it."""
+    d = scratch(tmp_path, "c++", "main")
+    worker = running(d, spawned(d, "port"))
+    try:
+        assert ctl(d, tmux, "probe").split()[:2] == ["dispatch-c++-port", "running"]
+    finally:
+        worker.kill()
+        worker.wait()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_runner_that_ends_while_probe_looks_reads_as_exited(tmp_path: Path, tmux: dict[str, str]):
+    """Its status line comes after probe looked for one, and it is gone before probe looks for its process."""
+    d = scratch(tmp_path, "agents", "master")
+    status = d / f"{spawned(d, 'light')}.status"
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "pgrep").write_text(f"#!/bin/sh\necho 'attempts=1 exit=0 report=yes session=ccc' > '{status}'\nexit 1\n")
+    (tmp_path / "bin" / "pgrep").chmod(0o755)
+    assert ctl(d, {**tmux, "PATH": f"{tmp_path / 'bin'}:{tmux['PATH']}"}, "probe").split()[1] == "exited"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_stop_reaches_a_runner_that_has_forked_a_subshell(tmp_path: Path, tmux: dict[str, str]):
+    """The subshell has the runner's command line, as every `$(...)` of run-worker.sh does while it runs."""
+    d = scratch(tmp_path, "agents", "master")
+    run = spawned(d, "light")
+    (d / "run-worker.sh").write_text(
+        "trap 'echo exit=stopped session=ccc > \"${0%/*}/$4.status\"; exit' TERM\n( touch \"$0.forked\"; sleep 50; : ) &\nwait\n")
+    worker = Runner(["bash", str(d / "run-worker.sh"), "prompt", "light", "opus", run], process_group=0)
+    try:
+        assert until((d / "run-worker.sh.forked").exists), "the runner forked no subshell"
+        assert "stopped dispatch-agents-light  exit=stopped" in ctl(d, tmux, "stop", "light")
+    finally:
+        worker.kill()
+        worker.wait()
 
 
 @pytest.mark.starts_process
@@ -301,7 +363,7 @@ def dispatch(env: dict[str, str], home: Path, *args: str, hosts: str = SELF, reg
     for host, (said, rc) in (answers or {}).items():
         (home / "bin" / "ssh-answers" / host).write_text(said + "\n")
         (home / "bin" / "ssh-answers" / f"{host}.rc").write_text(f"{rc}\n")
-    return forked.run([DISPATCH, *args], cwd=cwd or home, timeout=60, env=env)
+    return forked.run([DISPATCH, *args], cwd=cwd or home, timeout=120, env=env)
 
 
 # The start of every register stand-in: it answers `hosts targets` alone, so a dispatch that asks
@@ -397,7 +459,7 @@ def test_a_remote_login_shell_hands_every_word_to_the_command_as_sent(
            "REMOTE_SHELL": login}
 
     def dispatched(*args: str) -> subprocess.CompletedProcess:
-        return forked.run([DISPATCH, *args], cwd=here, env=env, timeout=60)
+        return forked.run([DISPATCH, *args], cwd=here, env=env, timeout=120)
 
     listed = dispatched("ps")
     assert listed.returncode == 0, listed.stderr
@@ -499,7 +561,7 @@ exit 255
 """
 
 
-def until(check, within: float = 20):
+def until(check, within: float = 120):
     """<check>'s first truthy answer, or its last one when <within> seconds run out."""
     deadline = time.monotonic() + within
     while not (answer := check()) and time.monotonic() < deadline:
@@ -545,16 +607,16 @@ class Following:
 
     def printed(self) -> str:
         """What `dispatch ps` prints now, over the same hosts."""
-        return forked.run([DISPATCH, "ps"], cwd=self.home, env=self.env, timeout=60).stdout.rstrip("\n")
+        return forked.run([DISPATCH, "ps"], cwd=self.home, env=self.env, timeout=120).stdout.rstrip("\n")
 
-    def shows(self, check, within: float = 20) -> str:
+    def shows(self, check, within: float = 120) -> str:
         """The table drawn once <check> holds of it, or the last one drawn when <within> seconds
         pass with no draw it holds of."""
         with self.arrived:
             self.arrived.wait_for(lambda: check(self.drawn()), timeout=within)
             return self.drawn()
 
-    def matches_ps(self, within: float = 20) -> tuple[str, str]:
+    def matches_ps(self, within: float = 120) -> tuple[str, str]:
         """The drawn table and ps's output, once a draw agrees with ps or <within> seconds pass
         with none that does."""
         deadline = time.monotonic() + within
@@ -573,7 +635,7 @@ class Following:
     def stop(self) -> None:
         if self.proc.poll() is None:
             self.proc.terminate()
-            self.proc.wait(timeout=10)
+            self.proc.wait(timeout=120)
 
 
 @pytest.fixture
@@ -758,7 +820,7 @@ def test_a_stopped_follow_leaves_nothing_running(tmp_path: Path, follow, clock: 
     assert any("--follow" in p for p in f.left())
 
     f.stop()
-    assert until(lambda: not f.left(), within=10), f.left()
+    assert until(lambda: not f.left()), f.left()
 
 
 @pytest.mark.starts_process

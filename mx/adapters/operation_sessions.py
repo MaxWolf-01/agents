@@ -13,8 +13,9 @@ from operation_status import loaded_json, statuses
 from transcripts import loaded
 
 ADAPTER_DEFINES = (
-    "owns_line", "home", "homes", "recorded", "registry", "registered", "background", "title", "transcript_of", "resume",
+    "owns_line", "home", "homes", "recorded", "registry", "CLEARS_ENTRY", "registered", "background", "title", "transcript_of", "resume",
 )
+# CLEARS_ENTRY says whether a process takes its entry out of the registry as it ends, so that one left behind is of a process that was killed.
 
 # What a running session is doing: starting up, before it takes a prompt; a turn; something it started in the background
 # with its turn over; waiting on the user in its terminal; or nothing. One whose registry cannot tell the second from the
@@ -101,6 +102,14 @@ def runs(session: LiveSession) -> bool:
     return now is not None and session.began in ("", now)
 
 
+def dispatched(pid: int) -> bool:
+    """Whether the process is a dispatched worker's, as its environment says; False once it has ended."""
+    try:
+        return any(v.startswith(b"DISPATCH_WORKLOG=") for v in (proc(pid) / "environ").read_bytes().split(b"\0"))
+    except OSError:
+        return False
+
+
 def background_sessions(live: list[LiveSession]) -> list[tuple[str, BackgroundSession]]:
     """The sessions the base harnesses run in the background, beside the `live` ones, each with its base harness."""
     return [(adapter.name, session) for adapter in implementing("sessions") for session in adapter.background({s.pid for s in live})]
@@ -119,17 +128,26 @@ def placed(session: LiveSession) -> LiveSession:
     try:
         cwd = cwd or (proc(session.pid) / "cwd").readlink()
         if pane is None:
-            variables = (proc(session.pid) / "environ").read_bytes().split(b"\0")
-            pane = next((v.removeprefix(b"TMUX_PANE=").decode() for v in variables if v.startswith(b"TMUX_PANE=")), "")
+            pane = pane_started_in(session.pid)
     except OSError:  # it has ended, or is another user's
         pass
     return replace(session, cwd=cwd, pane=pane or "")
 
 
+def pane_started_in(pid: int) -> str:
+    """The tmux pane the process's environment names; empty outside tmux, and for a process that has ended or is another
+    user's."""
+    try:
+        variables = dict(v.partition(b"=")[::2] for v in (proc(pid) / "environ").read_bytes().split(b"\0"))
+    except OSError:
+        return ""
+    return variables.get(b"TMUX_PANE", b"").decode() if variables.get(b"TMUX") else ""
+
+
 def began(pid: int) -> str | None:
     """When the process started, which tells it from a later one given its pid; None once it has ended."""
     try:
-        return (proc(pid) / "stat").read_text().rpartition(")")[2].split()[19]
+        return (proc(pid) / "stat").read_text(errors="replace").rpartition(")")[2].split()[19]
     except OSError:
         return None
 

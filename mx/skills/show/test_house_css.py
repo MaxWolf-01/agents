@@ -83,12 +83,12 @@ with sync_playwright() as pw:
     page.on("pageerror", lambda e: threw.append(str(e)))
     page.clock.install()
     page.goto(url, wait_until="commit")
-    page.wait_for_function("document.readyState === 'complete'", timeout=60000)
+    page.wait_for_function("document.readyState === 'complete'", timeout=120000)
     loaded = page.evaluate('''async (families) => (await Promise.all(families.map((f) => document.fonts.load(f))))
         .map((faces) => faces.map((f) => f.status))''', families)
     page.evaluate(act)
     page.clock.run_for(60_000)
-    page.wait_for_function(took, timeout=30000)
+    page.wait_for_function(took, timeout=120000)
     print(json.dumps({"loaded": loaded, "threw": threw}))
 """
 

@@ -5,7 +5,7 @@ description: Shared vocabulary for designing deep modules. Use when the user wan
 
 # Codebase Design
 
-Design **deep modules**: a lot of behaviour behind a small interface, placed at a clean seam, testable through that interface. Use this language and these principles wherever code is designed or restructured.
+Design **deep modules**: a lot of behaviour behind a small interface, placed at a clean seam, testable through that interface.
 
 ## Glossary
 
@@ -15,9 +15,9 @@ Use these terms exactly, in place of the substitutes each entry's _Avoid_ names.
 
 **Interface**: everything a caller must know to use the module correctly: the type signature, but also invariants, ordering constraints, error modes, required configuration, and performance characteristics. _Avoid_: API, signature (too narrow; they refer only to the type-level surface).
 
-**Implementation**: the code inside a module. Distinct from **Adapter**: a thing can be a small adapter with a large implementation (a Postgres repo) or a large adapter with a small implementation (an in-memory fake). Reach for "adapter" when the seam is the topic; "implementation" otherwise.
+**Implementation**: the code inside a module. Distinct from **Adapter**, the word when the seam is the topic: a Postgres repo is a small adapter with a large implementation, an in-memory fake the reverse.
 
-**Depth**: leverage at the interface: the amount of behaviour a caller (or test) can exercise per unit of interface they have to learn. A module is **deep** when a large amount of behaviour sits behind a small interface, **shallow** when the interface is nearly as complex as the implementation. _Avoid_: Ousterhout's ratio of implementation lines to interface lines, which rewards padding the implementation.
+**Depth**: leverage at the interface: the amount of behaviour a caller (or test) can exercise per unit of interface they have to learn. A module is **shallow** when its interface is nearly as complex as its implementation. _Avoid_: Ousterhout's ratio of implementation lines to interface lines, which rewards padding the implementation.
 
 **Seam** _(Michael Feathers)_: a place where you can alter behaviour without editing in that place; the *location* at which a module's interface lives. Where to put the seam is its own design decision, distinct from what goes behind it. _Avoid_: boundary (overloaded with DDD's bounded context).
 
@@ -33,7 +33,7 @@ Use these terms exactly, in place of the substitutes each entry's _Avoid_ names.
 
 **Separation of concerns, with one-way dependencies**: each module does one job, and where two meet, one knows the other and never both. A recorder that knows nothing of the transcriber reading its files can be used, tested and replaced alone; a special case that needs both composes them from outside instead of adding an option to either. _Avoid_: "decoupled" alone, which does not say which way the dependency runs.
 
-**Adapter**: a concrete thing that satisfies an interface at a seam. Describes *role* (what slot it fills), not substance (what's inside).
+**Adapter**: a concrete thing that satisfies an interface at a seam.
 
 **Leverage**: what callers get from depth: more capability per unit of interface they learn.
 
@@ -42,11 +42,11 @@ Use these terms exactly, in place of the substitutes each entry's _Avoid_ names.
 ## Principles
 
 - **Depth is a property of the interface, not the implementation.** A deep module may be built from small, mockable, swappable parts kept out of its interface. Besides the **external seam** at its interface, a module may have **internal seams**, private to its implementation and used by its own tests; an internal seam stays out of the interface even when tests use it.
-- **Cut where interaction is weak.** A seam belongs where the traffic across it is sparse, slow and fits in a few values, and the traffic inside is dense and fast: what changes for the same reason sits on one side, what varies separately on two. The commit history measures it better than the import graph: files that change in the same commits interact. A seam that most changes cross is in the wrong place, however deep the modules on either side of it look.
+- **Cut where interaction is weak.** What changes for the same reason sits on one side, what varies separately on two. The commit history measures it better than the import graph: files that change in the same commits interact. A seam that most changes cross is in the wrong place, however deep the modules on either side of it look.
 - **The deletion test.** Imagine deleting the module. If complexity vanishes, it was a pass-through. If complexity reappears across N callers, it was earning its keep.
-- **The interface is the test surface.** Callers and tests cross the same seam. A test that wants to reach *past* the interface means the module is probably the wrong shape. Two shapes keep that true: dependencies are passed in, not constructed inside, and results are returned, not produced as side effects; with either broken, a test needs setup past the interface.
-- **Three questions before an interface is final**: can I reduce the number of methods? Can I simplify the parameters? Can I hide more complexity inside? Each "yes" is depth left on the table.
-- **One adapter means a hypothetical seam. Two adapters means a real one.** Introduce a seam only where something actually varies across it (typically production and test); a single-adapter seam is just indirection.
+- **The interface is the test surface.** Callers and tests cross the same seam. A test that wants to reach *past* the interface means the module is probably the wrong shape. Two shapes keep that true: dependencies are passed in, not constructed inside, and results are returned, not produced as side effects.
+- **Three questions before an interface is final**: can I reduce the number of methods? Can I simplify the parameters? Can I hide more complexity inside?
+- **One adapter means a hypothetical seam. Two adapters means a real one.** Introduce a seam only where something actually varies across it (typically production and test).
 
 ## Maxims
 
@@ -77,5 +77,5 @@ What each means here, beyond its name; **deep modules** is the rest of this page
 
 ## Going deeper
 
-- **Deepening a cluster given its dependencies**, in [DEEPENING.md](DEEPENING.md): dependency categories and replace-don't-layer testing.
+- **Deepening a cluster given its dependencies**, in [DEEPENING.md](DEEPENING.md).
 - **Exploring alternative interfaces**: spawn three or more subagents in parallel, each given the problem's constraints, its dependency categories ([DEEPENING.md](DEEPENING.md)), this skill's vocabulary and the glossary's, and one constraint of its own (the fewest entry points, the most flexibility, the commonest caller made trivial, ports and adapters across the seam), so the interfaces come back radically different; compare them on depth, locality and seam placement.

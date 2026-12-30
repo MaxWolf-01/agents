@@ -26,6 +26,9 @@ def registry(home: Path) -> Path:
     return home / "sessions"
 
 
+CLEARS_ENTRY = True
+
+
 def registered(home: Path) -> Iterator[LiveSession]:
     """Every entry of the registry, of a process that has ended too: one that was killed leaves its file."""
     for entry in registry_entries(home):
@@ -59,9 +62,10 @@ def seconds(milliseconds: object) -> float | None:
     return milliseconds / 1000 if isinstance(milliseconds, (int, float)) else None
 
 
-def pane_of(entry: dict) -> str:
-    """The pane in the entry's `<session>:@<window>.%<pane>`."""
-    return m[0] if (m := re.search(r"%\d+$", entry.get("tmux") or "")) else ""
+def pane_of(entry: dict) -> str | None:
+    """The pane in the entry's `<session>:@<window>.%<pane>`; None where it names none: the session is
+    outside tmux, or Claude Code left the pane out, as 2.1.358 does for some of many sessions started at once."""
+    return m[0] if (m := re.search(r"%\d+$", entry.get("tmux") or "")) else None
 
 
 def background(live: set[int]) -> list[BackgroundSession]:

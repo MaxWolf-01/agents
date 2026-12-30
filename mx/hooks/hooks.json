@@ -12,6 +12,11 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/live_hook.py",
             "async": true
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/hooks/room_hook.sh",
+            "timeout": 30
           }
         ]
       }
@@ -24,6 +29,15 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/write_hook.py",
             "timeout": 30
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/adapters/claude/claude_mail.sh",
+            "timeout": 10
           }
         ]
       }
@@ -119,7 +133,7 @@
         ]
       },
       {
-        "matcher": "clear|fork|compact|resume",
+        "matcher": "startup|clear|fork|compact|resume",
         "hooks": [
           {
             "type": "command",
@@ -174,6 +188,11 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/live_hook.py",
             "async": true
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/adapters/claude/claude_mail.sh",
+            "timeout": 10
           }
         ]
       }

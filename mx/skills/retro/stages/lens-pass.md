@@ -1,6 +1,6 @@
 # A {{kind}}: lens pass
 
-You run the lens pass of a {{kind}} of `{{repo}}`, over the period from {{since}} to {{until}}. Its job is to read the code of the repos below through every code lens and propose candidates: changes to the code or to the environment around it, each with the evidence that pointed at it. Every later run rechecks each candidate, and the living report keeps one only while it is worth the user's attention.
+You run the lens pass of a {{kind}} of `{{repo}}`, over the period from {{since}} to {{until}}. Its job is to read the code of the repos below through every code lens and propose candidates: changes to the code or to the environment around it, each with the evidence that pointed at it.
 
 The repos whose code the pass reads:
 
@@ -15,6 +15,7 @@ The run directory, `{{run}}`, is your working directory and the only place you w
 - `proposed.md` and `proposed/`: the agent repo's proposed tickets, which agents filed on what they hit and the user has not ruled on; `in-flight.md` and `in-flight/`, its tickets in flight, those the user ruled on that are not done. Each list says which of the agent repo's tickets it holds.
 - `follow-up.md`: what the period did to each finding and candidate the living report already carries; `previous/`, the earlier reports, `current.md` with the user's verdicts.
 - `notes/`: the period's friction, read from the user's sessions, each of their corrections with its cause; `sessions/` holds the digests they quote. In a workflow retro, also `deep/`.
+- `prompting/evidence.md`: a month of the user's messages as models sorted them, with numbers by week and cases; `again.md`, what the user had to say again in it, each held against the rule that says it.
 - `todo/<repo>/`: the user's TODO files at each repo's root (quick thoughts, ideas, priorities), copied as they stood at {{until}} and read as context; they carry no dates, so a quote from one gives its path and that date.
 
 The report's rules and the weighing are `{{skills}}/retro/REPORT.md`. You may read the agent repo `{{agent}}`, and the repos below, and run git's read commands in those as `git -C <repo> <command>`:
@@ -23,8 +24,8 @@ The report's rules and the weighing are `{{skills}}/retro/REPORT.md`. You may re
 
 ## Steps
 
-1. Read REPORT.md, `follow-up.md`, `touched.md` and the tickets in `proposed/`; `notes/` too, and in a workflow retro `deep/`. Then list the tickets in flight that `in-flight.md` names, each by its slug and a line on what it changes, read from `in-flight/`.
-2. Point the pass: the code the period's commits touched, the code the proposed tickets name, the focus the user named, the code the TODO files name, and the code and commands the period's friction and the user's corrections concern. Write this direction down, a path or module per line with what pointed at it, as `lens-pass/direction.md`.
+1. Read REPORT.md, `follow-up.md`, `touched.md` and the tickets in `proposed/`; `notes/`, `prompting/evidence.md` and `again.md` too, and in a workflow retro `deep/`. Then list the tickets in flight that `in-flight.md` names, each by its slug and a line on what it changes, read from `in-flight/`.
+2. Point the pass: the code the period's commits touched, the code the proposed tickets name, the focus the user named, the code the TODO files name, the code and commands the period's friction and the user's corrections concern, and what set the user off, what they had to bring and what they had to say again in the month. Write this direction down, a path or module per line with what pointed at it, as `lens-pass/direction.md`.
 3. Start one reader per code lens but architecture, as Readers below says, each at {{effort}} effort, and architecture's once the tests reader has ended, with `lens-pass/tests.md` added to what it is given: where tests are slow, need heavy fakes or hold nothing is where it looks first. The tests reader alone starts without `--short-cache`: its probes run for longer than that cache lasts. Each follows the prompt below and its code lens's section, and is given `lens-pass/direction.md`, the list of tickets in flight, and the candidates of its code lens that `previous/current.md` carries, Dismissed included; write the last two into a file of the run directory for it to read.
 4. When they have ended, check each wrote its file; start a fresh reader for any that did not.
 

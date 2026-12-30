@@ -19,9 +19,12 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import base_harness
+import claude_send
+import operation_hook
 
 RUNNING = "3ee16d82-d5b5-4b53-8601-7cc46fc4966f"
 ENDED = "a1f3c9e2-4b7d-4e21-9c35-7d2e8f1b6a04"
+HERE = {"pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": RUNNING}
 
 
 @pytest.fixture
@@ -138,17 +141,21 @@ def test_a_session_is_where_its_registry_says(profile: Path) -> None:
     register(profile, os.getpid(), RUNNING, cwd="/srv/ledger", tmux="ledger:@3.%17")
     (live,) = map(base_harness.placed, base_harness.live_sessions())
     assert (live.cwd, live.pane) == (Path("/srv/ledger"), "%17")
+    register(profile, os.getpid(), RUNNING, tmux="ledger:@3.%17")
+    (live,) = map(base_harness.placed, base_harness.live_sessions())
+    assert (live.cwd, live.pane) == (Path.cwd(), "%17"), "the directory its process is in, where the registry names none"
 
 
-@pytest.mark.starts_process
-def test_a_session_outside_tmux_has_no_pane_though_a_pane_started_it(profile: Path) -> None:
-    with subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={"PATH": os.environ["PATH"], "TMUX_PANE": "%21"}) as process:
-        process.stdin.write(b"up")
-        process.stdin.flush()
-        process.stdout.read(2)  # it has exec'd, so its environment is its own
-        register(profile, process.pid, RUNNING)
-        assert [base_harness.placed(s).pane for s in base_harness.live_sessions()] == [""]
-        process.stdin.close()
+@pytest.mark.parametrize("tmux, pane", [("", ""), ("TMUX=/tmp/tmux,1,0", "%21")], ids=["outside tmux, though a pane started it", "in tmux"])
+def test_a_session_whose_registry_names_no_pane_is_in_the_one_its_environment_names(
+        profile: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tmux: str, pane: str) -> None:
+    process = tmp_path / "proc" / "42"
+    process.mkdir(parents=True)
+    (process / "stat").write_text(f"42 (claude) S {' '.join(['0'] * 40)}")
+    (process / "environ").write_text(f"PATH=/bin\0{tmux}\0TMUX_PANE=%21\0")
+    monkeypatch.setattr(operation_hook, "PROC", tmp_path / "proc")
+    register(profile, 42, RUNNING, cwd="/srv/ledger")
+    assert [base_harness.placed(s).pane for s in base_harness.live_sessions()] == [pane]
 
 
 # Claude Code's own reading of a cross-session message, transcribed from its bundle (2.1.288, unchanged in 2.1.299):
@@ -178,28 +185,26 @@ def inbox(profile: Path, path: Path, read: Callable[[str], None], answer: bytes 
 
         taking = threading.Thread(target=take, daemon=True)
         taking.start()
-        register(profile, os.getpid(), RUNNING, messagingSocketPath=str(path))
+        register(profile, os.getpid(), RUNNING, status="idle", messagingSocketPath=str(path))
         try:
             yield
         finally:
             listening.shutdown(socket.SHUT_RDWR)
-            taking.join(timeout=5)
+            taking.join(timeout=120)
 
 
 def test_a_message_reaches_the_inbox_as_one_line_claude_code_reads_as_a_cross_session_message(profile: Path, tmp_path: Path) -> None:
     received: list[str] = []
     with inbox(profile, tmp_path / "inbox.sock", received.append):
-        (live,) = base_harness.live_sessions()
-
         @given(text=st.text())
         def holds(text: str) -> None:
-            base_harness.send(live, text, "hypervisor")
+            assert claude_send.wake(text, HERE, "m-1", sender="hypervisor") == (True, str(tmp_path / "inbox.sock"))
             line = received.pop()
             assert line.index("\n") == len(line) - 1
             sent = json.loads(line)
             assert (sent["type"], sent["priority"]) == ("user", "next"), "queued for the session's next turn, as Claude Code's own sends are"
             address, _, _, name, mode, _, body = ENVELOPE.fullmatch(sent["message"]["content"]).groups()
-            assert (address, name, body) == (None, "hypervisor", text)
+            assert (address, name, body) == (None, "hypervisor", f"{text}\n[mx-mail:m-1]"), "by whose mark the mailbox knows that it came"
             assert mode == "prompting", "so a session that prompts delivers it"
 
         holds()
@@ -211,22 +216,31 @@ def test_sending_ends_once_the_session_has_read_the_message(profile: Path, tmp_p
     early: list[bool] = []
     # The clock is how long a `send` that waits for nobody has to give itself away.
     with inbox(profile, tmp_path / "inbox.sock", lambda _: early.append(returned.wait(0.2)), answer):
-        base_harness.send(base_harness.live_sessions()[0], "ship it", "hypervisor")
+        claude_send.wake("ship it", HERE, "m-1", sender="hypervisor")
         returned.set()
     assert early == [False]
 
 
-def test_a_session_that_takes_no_message_says_why(profile: Path, tmp_path: Path) -> None:
-    register(profile, os.getpid(), RUNNING)
-    (live,) = base_harness.live_sessions()
-    with pytest.raises(base_harness.Unreachable, match="no inbox socket"):
-        base_harness.send(live, "ship it", "hypervisor")
-    register(profile, os.getpid(), RUNNING, messagingSocketPath=str(tmp_path / "gone.sock"))
-    with pytest.raises(base_harness.Unreachable, match="gone.sock"):
-        base_harness.send(live, "ship it", "hypervisor")
-    (profile / "sessions" / f"{os.getpid()}.json").unlink()
-    with pytest.raises(base_harness.Unreachable):
-        base_harness.send(live, "ship it", "hypervisor")
+def test_a_message_is_typed_where_no_inbox_takes_it_with_who_sent_it_and_a_jobs_is_always_typed(
+        profile: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    typed: list[str] = []
+    monkeypatch.setattr(claude_send.Terminal, "find", lambda *_: ("%7", {"status": "idle"}, ""))
+    monkeypatch.setattr(claude_send.Terminal, "wake", lambda _self, pane, text: typed.append(text) or (True, pane))
+    received: list[str] = []
+    with inbox(profile, tmp_path / "inbox.sock", received.append):
+        assert claude_send.wake("Job build ended.", HERE, "j-1") == (True, "%7")
+    for fields in ({}, {"messagingSocketPath": str(tmp_path / "gone.sock")}):
+        register(profile, os.getpid(), RUNNING, status="idle", **fields)
+        assert claude_send.wake("merged", HERE, "m-1", sender="hypervisor") == (True, "%7")
+    assert (typed, received) == (["Job build ended.", "[hypervisor] merged", "[hypervisor] merged"], [])
+
+
+def test_a_busy_sessions_inbox_is_given_nothing_that_its_next_step_brings(profile: Path, tmp_path: Path) -> None:
+    received: list[str] = []
+    with inbox(profile, tmp_path / "inbox.sock", received.append):
+        register(profile, os.getpid(), RUNNING, status="busy", messagingSocketPath=str(tmp_path / "inbox.sock"))
+        assert not claude_send.wake("merged", HERE, "m-1", sender="hypervisor", tmux=lambda *_, **__: subprocess.CompletedProcess([], 1, "", ""))[0]
+    assert received == []
 
 
 @settings(deadline=None)  # an example reads the trust Claude Code recorded
@@ -264,6 +278,11 @@ def test_a_directory_claude_code_was_never_trusted_in_may_hold_the_prompt(profil
     assert str(ledger) in base_harness.interactive("x", ledger, "").warning
     config.write_text(json.dumps({"projects": {str(tmp_path): {"hasTrustDialogAccepted": True}}}))
     assert base_harness.interactive("x", ledger, "").warning == "", "a directory below a trusted one is trusted"
+    ledger.mkdir()
+    monkeypatch.chdir(ledger)
+    assert base_harness.interactive("x", Path("."), "").warning == "", "the directory as the caller's shell names it"
+    (elsewhere := tmp_path.with_name("elsewhere")).symlink_to(ledger)
+    assert base_harness.interactive("x", elsewhere, "").warning == "", "Claude Code records where a link leads"
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(profile))
     assert "trust dialog" in base_harness.interactive("x", ledger, "").warning, "a profile named in the environment keeps a config of its own"
     config.rename(profile / ".claude.json")

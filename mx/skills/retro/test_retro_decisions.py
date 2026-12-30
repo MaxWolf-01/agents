@@ -1,6 +1,7 @@
 """Checks for what a retro's run decides (`retro_decisions.py`), each rule called with values: no check
 starts a process, reads a file or looks at the clock. The oracles are the retro's own tickets
-(retro-semi-automated, retro-runs-after-ten-merges, retro-take-ups-reach-a-worker-without-max) and
+(retro-semi-automated, retro-runs-after-ten-merges, a-retro-runs-at-most-every-three-days,
+retro-take-ups-reach-a-worker-without-max) and
 `retro_run.py --help`. That a run does what is decided here is test_retro_run.py's.
 Run: make test, or pytest on this file with tyro, pyyaml and markdown-it-py[linkify].
 """
@@ -9,7 +10,7 @@ import fnmatch
 import json
 import subprocess
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -27,14 +28,10 @@ TERMS = Terms(AGENTS, SINCE, FIRST, "", [], "base1")
 
 
 # ── whether it is due ────────────────────────────────────────────────────────
-# The ticket's rule (retro-runs-after-ten-merges): the count of merges, the starts of earlier runs and
-# the newest commit.
+# The tickets' rules: the count of merges and the newest commit (retro-runs-after-ten-merges), and the starts
+# of earlier runs (a-retro-runs-at-most-every-three-days).
 
 A_COMMIT = f"a commit at {stamp(FIRST)} in /repo (0123abc)"
-
-
-EAST = timezone(timedelta(hours=10))
-"""A host ten hours east of UTC, whose day starts at 14:00 UTC."""
 
 
 def test_a_gated_run_waits_for_its_number_of_merges() -> None:
@@ -45,28 +42,16 @@ def test_a_gated_run_waits_for_its_number_of_merges() -> None:
         f"10 merges into its trunks since {stamp(FIRST)}", "")
 
 
-def test_a_day_with_many_merges_starts_one_run() -> None:
-    ran = [FIRST + DAY]  # 12:00 on the host
-    assert decide.gate(10, 20, FIRST + DAY, FIRST + DAY + timedelta(hours=11), ran, A_COMMIT, EAST) == ("", (
-        f"due (20 merges into its trunks since {stamp(FIRST + DAY)}), "
-        f"but 1 run started today, the most it takes")), "13:00 UTC is the same host day as 02:00 UTC, 12:00 and 23:00 there"
-    assert decide.gate(10, 20, FIRST + DAY, FIRST + DAY + timedelta(hours=13), ran, A_COMMIT, EAST)[0], \
-        "15:00 UTC is the next host day, though the same UTC day"
-
-
-def test_no_more_than_three_gated_runs_start_in_any_seven_days() -> None:
-    starts, ran = [], []
-    for day in range(1, 9):
-        now = FIRST + day * DAY
-        due, held = decide.gate(1, 1, now - DAY, now, starts, A_COMMIT)
-        if due:
-            ran.append(day)
-            starts.append(now)
-        else:
-            last_held = held
-
-    assert ran == [1, 2, 3, 8], "day 8's seven days hold days 2 and 3 alone"
-    assert last_held.endswith("but 3 runs started in the 7 days to today, the most it takes")
+def test_a_due_run_is_held_until_three_days_after_the_last_start() -> None:
+    last = FIRST + DAY
+    ran = [FIRST - 5 * DAY, last]
+    assert decide.gate(10, 20, FIRST, last + 3 * DAY - timedelta(seconds=1), ran, A_COMMIT) == ("", (
+        "due (20 merges into its trunks since 2026-10-12T02:00:00Z), "
+        "but held until 2026-10-16T02:00:00Z, 3 days after its last start"))
+    assert decide.gate(10, 20, FIRST, last + 3 * DAY, ran, A_COMMIT) == (
+        "20 merges into its trunks since 2026-10-12T02:00:00Z", "")
+    assert decide.gate(10, 0, FIRST, FIRST + 14 * DAY, [FIRST + 13 * DAY], A_COMMIT) == ("", (
+        f"due (the 14-day backstop, with {A_COMMIT}), but held until 2026-10-28T02:00:00Z, 3 days after its last start"))
 
 
 def test_a_gated_run_with_a_commit_and_too_few_merges_is_due_fourteen_days_after_its_last_and_with_no_commit_never() -> None:
@@ -195,6 +180,7 @@ def test_a_stage_writes_in_its_run_directory_alone_and_runs_no_command_but_gits_
         assert refused(command, stage, within), command
     line = decide.launch(stage, RUN, decide.held(stage, RUN, within), PLACE, "first")
     assert line[line.index("--inherit") + 1] == "nothing"
+    assert "--unwaited" in line, "it waits out an outage, as the readers it waits on do"
 
 
 @pytest.mark.parametrize(("kind", "stage"), STAGES)
@@ -238,6 +224,14 @@ def test_read_fresh_reads_its_run_directory_alone_and_the_later_stages_the_repos
     repos = {WORKFLOW: [AGENTS, DOTFILES, AGENT, DOTFILES / "agent"], REPO: [DOTFILES, QUARTZ, DOTFILES / "agent"]}[kind]
     assert stage.fresh == (stage is kind.stages[0])
     assert asked(stage, KINDS[kind], "reads", reader=True) == [str(d) for d in ([RUN] if stage.fresh else [RUN, *repos, decide.HERE.parent])]
+
+
+@pytest.mark.parametrize("kind", [WORKFLOW, REPO], ids=lambda kind: kind.name)
+def test_read_fresh_runs_before_the_months_reading_and_is_told_of_none_of_it(kind: decide.Kind) -> None:
+    assert names(list(kind.stages[:2])) == ["read-fresh", "read-messages"]
+    template, readers = ((decide.HERE / "stages" / f"{name}.md").read_text() for name in ("read-fresh", "readers"))
+    prompt = decide.stage_prompt(kind.stages[0], template, readers, decide.prompt_values(kind, TERMS, RUN, AGENT, [AGENTS]))
+    assert "prompting/" not in prompt and "again.md" not in prompt
 
 
 def test_a_repo_retros_stages_reach_no_session_page_of_its_agent_repos_and_a_workflow_retros_do() -> None:
@@ -285,20 +279,20 @@ def names(stages: list[decide.Stage]) -> list[str]:
 
 
 def test_a_workflow_retro_runs_its_deep_dives_and_a_repo_retro_none() -> None:
-    assert names(decide.stages_to_run(WORKFLOW, False, {}.get, "", "")) == ["read-fresh", "follow-up", "go-deep", "lens-pass", "read-messages", "prompting", "synthesize"]
-    assert names(decide.stages_to_run(REPO, False, {}.get, "", "")) == ["read-fresh", "follow-up", "lens-pass", "read-messages", "prompting", "synthesize"]
+    assert names(decide.stages_to_run(WORKFLOW, False, {}.get, "", "")) == ["read-fresh", "read-messages", "follow-up", "go-deep", "lens-pass", "prompting", "synthesize"]
+    assert names(decide.stages_to_run(REPO, False, {}.get, "", "")) == ["read-fresh", "read-messages", "follow-up", "lens-pass", "prompting", "synthesize"]
 
 
 def test_every_stage_runs_on_its_own_model_unless_the_run_names_one() -> None:
     own, named = (decide.stages_to_run(WORKFLOW, False, {}.get, *given) for given in (("", ""), ("claude-sonnet-5-5", "medium")))
     assert [(s.model, s.effort) for s in own] == [(s.model, s.effort) for s in WORKFLOW.stages]
     assert {(s.model, s.effort) for s in named} == {("claude-sonnet-5-5", "medium")}
-    line = decide.launch(named[1], RUN, [], PLACE, "first")
+    line = decide.launch(named[-1], RUN, [], PLACE, "first")
     assert [line[line.index(flag) + 1] for flag in ("--model", "--effort")] == ["claude-sonnet-5-5", "medium"]
 
 
 WRITTEN = {"batches.json": '[{"name": "batch-01"}, {"name": "sample-01"}]',
-           **dict.fromkeys(("notes/batch-01.md", "notes/sample-01.md", "notes/git.md", "follow-up.md", "deep/leading-words.md",
+           **dict.fromkeys(("notes/batch-01.md", "notes/sample-01.md", "notes/git.md", "follow-up.md", "again.md", "deep/leading-words.md",
                             "deep/permissions.md", "lens-pass/architecture.md", "lens-pass/bloat.md", "lens-pass/tests.md",
                             "lens-pass/footguns.md", "lens-pass/escaped-defects.md", "prompting/patterns.md", "prompting/evidence.md", "report.md", "changes.md"), "written\n"),
            "prompting.json": "{}",
@@ -339,7 +333,7 @@ def test_a_stage_that_failed_reads_apart_from_one_that_left_out_a_file_and_one_w
     quoteless = "# R\n\nRun x\n\n## Findings and candidates\n\n### F1 A way of putting it\n\n- **Lens**: prompting\n- **Replay**: a reading\n"
     for stage, file in ((decide.PROMPTING, "prompting/patterns.md"), (synthesis, "report.md")):
         assert "F1 has fewer than two evidence lines" in decide.went_wrong(stage, 0, (WRITTEN | {file: quoteless}).get)
-    made_up = json.dumps({"does": [{"example": {"at": "2026-12-21T09:00:00Z", "session": "95b46b42", "text": "made up"}}]})
+    made_up = json.dumps({"does": [{"cases": [{"at": "2026-12-21T09:00:00Z", "session": "95b46b42", "text": "made up"}]}]})
     assert 'the page quotes "made up"' in decide.went_wrong(decide.READING, 0, (WRITTEN | {"prompting.json": made_up}).get)
 
 

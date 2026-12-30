@@ -4,9 +4,11 @@ transcript's lines.
 The shape is Claude Code's own: `type`, `timestamp`, and a `message` of content blocks and a `usage`, its tools by the
 names and fields Claude Code gives them. The session page reads its turns, steps and token counts from entries of that
 shape.
-An adapter adds what Claude Code says in wording of its own under a key of the shape's: `peers`, the messages other
-sessions sent in a prompt, each a `name`, empty where the sender gave none, and a `text`; and `classifier_allowed` on a
-tool's result whose call an automatic classifier judged and let run.
+An adapter adds what Claude Code says in wording of its own under a key of the shape's: `peers`, the messages in a prompt
+that the user did not send, each a `name`, empty where the sender gave none, a `text`, `session`, false where the
+sender is no session but a background task, a subagent or a job, and `failed`, true where it says that what it ran
+failed; `classifier_allowed` on a tool's result whose call an automatic classifier judged and let run; and `more` on one
+that goes on from the call's result before it, where any other stands for that.
 Only the standard library, since the live hook imports this on every tool call.
 """
 
@@ -23,6 +25,10 @@ BLOCK = 64 * 1024
 WRITES = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path"}
 SHELLS = {"Bash": "command"}
 
+# How a message of `mx/bin/job`'s opens, with the job's name.
+JOB_SAYS = re.compile(r"Job (\S+) (?:ended with exit|is still running|lost its runner)")
+JOB_FAILED = re.compile(r"Job \S+ (?:ended with exit (?!0\b)|lost its runner)")
+
 
 def parsed(lines: list[str]) -> list[dict]:
     """Each line's JSON; a line that is not JSON, as the one being written can be, is skipped."""
@@ -32,9 +38,25 @@ def parsed(lines: list[str]) -> list[dict]:
 def loaded(lines: Iterable[str | bytes]) -> Iterator[dict]:
     for line in lines:
         try:
-            yield json.loads(line)
+            entry = json.loads(line)
         except ValueError:
             continue
+        yield whole(entry) if ("\\ud" if isinstance(line, str) else b"\\ud") in line else entry
+
+
+HALVES = re.compile("[\ud800-\udfff]")
+
+
+def whole(value: object) -> object:
+    """What JSON gave, each half of a character in its strings made U+FFFD. JavaScript keeps an emoji as two halves, so a
+    text it cut between them ends on one, which JSON writes as an escape and Python cannot write to a file."""
+    if isinstance(value, str):
+        return HALVES.sub("\ufffd", value)
+    if isinstance(value, list):
+        return [whole(one) for one in value]
+    if isinstance(value, dict):
+        return {whole(key): whole(one) for key, one in value.items()}
+    return value
 
 
 def user_entry(at: str, content: object) -> dict:

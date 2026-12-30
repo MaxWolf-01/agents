@@ -7,14 +7,18 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 import urllib.parse
 from pathlib import Path
 
 import pytest
 
 from fakes import NO_COMMIT, SELF_STARTED, InProcess, diffview_page, page, served, ticket, ticket_text
+from fakes import recorded as recorded_as
 from hub_checks import NOVICE, ORCHESTRATOR, SPIKER, STRANGER, TREE, WORKER, epoch, line, said, titled, transcript_of, values, written
 from hub.disk import RETRY_FIRST
+from hub.kept import write_json
+from hub.owner import USER
 
 RETIRER = "ffffffff-0000-4000-8000-000000000006"
 LATECOMER = "cdcdcdcd-0000-4000-8000-000000000008"  # renders its session page late
@@ -421,6 +425,14 @@ def test_a_unit_says_why_its_sessions_jobs_could_not_be_read_over_those_last_rea
     assert (waits(waiting, NOVICE), waiting.view(NOVICE)["jobs_unread"]) == ([*RUNNING, ("late-build", "make late", False)], None)
 
 
+def test_a_job_listed_by_a_job_command_that_says_tty_and_not_waits_runs_unmarked(waiting: InProcess) -> None:
+    sources = waiting.hub.sources
+    lists = sources.listed_jobs
+    sources.listed_jobs = lambda: [{**{key: value for key, value in j.items() if key != "waits"}, "tty": True} for j in lists()]
+    waiting.job("late-build", NOVICE, waits=True, command="make late", started="2026-10-12T13:29:00+00:00")
+    assert (waits(waiting, NOVICE), waiting.view(NOVICE)["tty_job"]) == ([*RUNNING, ("late-build", "make late", False)], None)
+
+
 def test_a_cleared_session_waits_on_the_jobs_its_process_started_and_on_those_of_an_agent_spawned_for_it(waiting: InProcess) -> None:
     cleared = "c1ea4ed0-0000-4000-8000-00000000000b"
     waiting.opened(page(waiting.home / "notes/cleared.html"), cleared)
@@ -434,23 +446,67 @@ def releasable(w: InProcess, session: str) -> Path:
     return path.with_name(f"{session}.release.json")
 
 
-def test_a_session_moves_to_another_host_only_once_its_jobs_have_ended(waiting: InProcess) -> None:
+def test_a_session_moves_to_another_host_while_its_jobs_go_on_here(waiting: InProcess) -> None:
+    hub, release, mx = waiting.hub, releasable(waiting, NOVICE), waiting.hub.moves.front_end.base_harness
+    recorded_as(waiting.home, "k7m4xffffffffff2", NOVICE)
+    waiting.ended(NOVICE)
+    status, answer = hub.moves.release({"to": "laptop", "unit": NOVICE}, hub.units.units_as)
+    assert (status, [r["unit"] for r in answer["released"]], json.loads(release.read_text())["to"]) == (200, [NOVICE], "laptop")
+    assert {job for job, _, _ in RUNNING} <= {each["job"] for each in hub.sources.running_jobs(wait=True)}
+    assert mx.gone_to("k7m4xffffffffff2").at == f"{USER}@laptop"
+    assert ("keep", f"{USER}@laptop") in waiting.linked
+
+
+def test_a_move_whose_release_cannot_be_written_leaves_the_session_here(waiting: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    hub, release, mx = waiting.hub, releasable(waiting, NOVICE), waiting.hub.moves.front_end.base_harness
+    recorded_as(waiting.home, "k7m4xffffffffff2", NOVICE)
+    waiting.ended(NOVICE)
+    second = page(waiting.home / ".claude/projects/-second" / f"{NOVICE}.jsonl", release.with_name(f"{NOVICE}.jsonl").read_text())
+    writes = iter([write_json])
+
+    def write(path: Path, what: object) -> None:
+        next(writes, no_space)(path, what)
+
+    def no_space(*_: object) -> None:
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as broken, pytest.raises(OSError):
+        broken.setattr(sys.modules[type(hub.moves).__module__], "write_json", write)
+        hub.moves.release({"to": "laptop", "unit": NOVICE}, hub.units.units_as)
+    assert mx.is_here("k7m4xffffffffff2")
+    assert not release.exists() and not second.with_name(release.name).exists()
+
+
+def test_a_move_broken_off_before_its_release_was_written_leaves_the_session_here_once_it_is_resumed(
+        waiting: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    hub, release, mx = waiting.hub, releasable(waiting, NOVICE), waiting.hub.moves.front_end.base_harness
+    recorded_as(waiting.home, "k7m4xffffffffff2", NOVICE)
+    waiting.ended(NOVICE)
+    with monkeypatch.context() as broken, pytest.raises(KeyboardInterrupt):  # the hub is killed there
+        broken.setattr(sys.modules[type(hub.moves).__module__], "write_json", lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
+        hub.moves.release({"to": "laptop", "unit": NOVICE}, hub.units.units_as)
+    assert (mx.is_here("k7m4xffffffffff2"), release.exists()) == (False, False)
+    hub.moves.resumed(NOVICE)
+    assert mx.is_here("k7m4xffffffffff2")
+
+
+def test_a_session_mx_has_no_record_of_moves_only_once_its_jobs_have_ended(waiting: InProcess) -> None:
     hub, release = waiting.hub, releasable(waiting, NOVICE)
     status, answer = hub.moves.release({"to": "laptop", "unit": NOVICE}, hub.units.units_as)
-    assert (status, answer["error"], release.exists()) == (409, "jobs of its own still run on this host: backend-wait, make-1a2b3c, "
-                                                           "review-watch (runs until it is stopped), docs-survey", False)
+    assert (status, answer["error"], release.exists()) == (409, "jobs of its own still run on this host, and mx has no record of the session by which "
+        "its end would follow: backend-wait, make-1a2b3c, review-watch (runs until it is stopped), docs-survey", False)
     waiting.ended(NOVICE)
     for name in ("backend-wait", "make-1a2b3c", "docs-survey"):
         waiting.job(name, NOVICE, waits=False, ended=True)
     status, answer = hub.moves.release({"to": "laptop", "unit": NOVICE}, hub.units.units_as)
-    assert (status, answer["error"], release.exists()) == (
-        409, "a job of its own still runs on this host: review-watch (runs until it is stopped)", False), "one that ended too"
+    assert (status, answer["error"], release.exists()) == (409, "a job of its own still runs on this host, and mx has no record of the session by which "
+        "its end would follow: review-watch (runs until it is stopped)", False), "one that ended too"
     waiting.job("review-watch", NOVICE, waits=False, ended=True)
     status, answer = hub.moves.release({"to": "laptop", "unit": NOVICE}, hub.units.units_as)
     assert (status, [r["unit"] for r in answer["released"]], json.loads(release.read_text())["to"]) == (200, [NOVICE], "laptop")
 
 
-def test_a_session_whose_jobs_cannot_be_read_moves_nowhere(waiting: InProcess) -> None:
+def test_a_session_mx_has_no_record_of_whose_jobs_cannot_be_read_moves_nowhere(waiting: InProcess) -> None:
     def refused() -> list[dict]:
         raise ChildProcessError("job: broken")
 

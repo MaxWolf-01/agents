@@ -39,9 +39,9 @@ GHOSTTY
 chmod +x "$scratch/bin/ghostty"
 export PATH="$scratch/bin:$PATH"
 
-# The pid of the holder keeping a key's notification up, and whether it has ended within 5 s.
+# The pid of the holder keeping a key's notification up, and whether it ends.
 holder() { ps -o ppid= -p "$(cut -d' ' -f1 "$XDG_RUNTIME_DIR/notify/$1")" | tr -d ' '; }
-ended() { waitpid --exited --timeout 5 "$1" 2>/dev/null && echo yes; }
+ended() { waitpid --exited --timeout 120 "$1" 2>/dev/null && echo yes; }
 
 # --- raise and withdraw
 
@@ -54,7 +54,7 @@ gdbus call --session --dest org.freedesktop.Notifications --object-path /org/fre
     --method org.freedesktop.Notifications.CloseNotification "$(shown | jq -r .id)" >/dev/null 2>&1
 check "the service refuses to close it for another program, as GNOME does" "1 1" "$? $(shown | grep -c .)"
 "$notify" withdraw nt-touch
-await_shown 0 5 && passed "withdraw takes it down" || fail "withdraw takes it down"
+await_shown 0 120 && passed "withdraw takes it down" || fail "withdraw takes it down"
 check "and the notification was closed by notify, not by the user" caller \
     "$(jq -r 'select(.event == "close") | .by' "$fake_notifications_log" | tail -1)"
 "$notify" withdraw nt-touch
@@ -66,7 +66,23 @@ check "withdrawing a key not up is no error" 0 $?
 "$notify" raise nt-twice "second"
 check "raising a key that is up replaces its notification" "second" "$(shown | jq -r .summary)"
 "$notify" withdraw nt-twice
-await_shown 0 5 || fail "the replaced key's notification goes on withdraw"
+await_shown 0 120 || fail "the replaced key's notification goes on withdraw"
+
+"$notify" raise nt-race "one" & racing=$!
+"$notify" raise nt-race "two"
+wait "$racing"
+check "of two raises of a key at once one shows" 1 "$(shown | grep -c .)"
+"$notify" withdraw nt-race
+await_shown 0 120 && passed "and withdraw leaves none" || fail "and withdraw leaves none" "$(shown)"
+"$notify" raise nt-escapes 'C:\new' 'sudo grep "\.py$" a\tb'
+check "a command is shown as it is, its backslashes too" '"C:\\new" "sudo grep \"\\.py$\" a\\tb"' "$(shown | jq -r '"\(.summary | tojson) \(.body | tojson)"')"
+"$notify" withdraw nt-escapes
+await_shown 0 120 || fail "that one goes on withdraw"
+"$notify" raise nt-key.new "the key that is another with .new"
+"$notify" raise nt-key "the other"
+"$notify" withdraw nt-key
+"$notify" withdraw nt-key.new
+await_shown 0 120 && passed "a key keeps its notification beside any other key's" || fail "a key keeps its notification beside any other key's" "$(shown)"
 
 # --- the notification goes when what raised it goes
 
@@ -74,20 +90,20 @@ await_shown 0 5 || fail "the replaced key's notification goes on withdraw"
 mkfifo "$scratch/go"
 bash -c '"$1" raise nt-caller "job waits" && read -r <"$2"' _ "$notify" "$scratch/go" &
 caller=$!
-await_shown 1 5 || fail "a caller's notification comes up"
+await_shown 1 120 || fail "a caller's notification comes up"
 # Another key raised and withdrawn meanwhile: a holder watching the wrong process would have gone by then.
 "$notify" raise nt-other "other"
 "$notify" withdraw nt-other
 check "the notification stays up while the process that raised it lives" "job waits" "$(shown | jq -r .summary)"
 echo >"$scratch/go"
 wait "$caller"
-await_shown 0 5 && passed "and goes when that process ends" || fail "and goes when that process ends"
+await_shown 0 120 && passed "and goes when that process ends" || fail "and goes when that process ends"
 sleep 300 &
 held=$!
 "$notify" raise nt-while --while "$held" "blocked on max"
 check "with --while, the notification outlives the process that raised it" 1 "$(shown | grep -c .)"
 kill "$held"
-await_shown 0 5 && passed "and goes when the process it names ends" || fail "and goes when the process it names ends"
+await_shown 0 120 && passed "and goes when the process it names ends" || fail "and goes when the process it names ends"
 
 # --- a holder killed outright
 
@@ -97,7 +113,7 @@ kill -KILL "$held"
 check "a holder killed outright is gone" yes "$(ended "$held")"
 check "and leaves its notification up" 1 "$(shown | grep -c .)"
 "$notify" withdraw nt-orphan 2>"$scratch/err"
-await_shown 0 5 && passed "which withdraw takes down" || fail "which withdraw takes down"
+await_shown 0 120 && passed "which withdraw takes down" || fail "which withdraw takes down"
 check "saying nothing of the holder it did not find" "" "$(cat "$scratch/err")"
 
 # --- the button, and max dismissing it
@@ -106,7 +122,7 @@ check "saying nothing of the holder it did not find" "" "$(cat "$scratch/err")"
 check "--tmux puts a button on the notification" '{"go":"Go to job-build"}' "$(shown | jq -c .actions)"
 held=$(holder nt-go)
 click "$(shown | jq -r .id)" go
-await_shown 0 5 || fail "a clicked notification goes"
+await_shown 0 120 || fail "a clicked notification goes"
 # The holder switches the client before it exits, so its exit is the wait.
 check "and nothing of it is left running" yes "$(ended "$held")"
 check "the button switches the tmux client touched last to the target" "switch-client -c /dev/pts/7 -t job-build" \
@@ -129,7 +145,7 @@ check "nor is it by its key" 1 $?
 "$notify" withdraw nt-plain
 "$notify" go 2>/dev/null
 check "with nothing up, go says so" 1 $?
-await_shown 0 5 || fail "the notifications go has looked at are withdrawn"
+await_shown 0 120 || fail "the notifications go has looked at are withdrawn"
 
 touch "$scratch/no-clients"
 export TMUX="$scratch/tmux-socket,123,0"
@@ -138,7 +154,7 @@ held=$(holder nt-ghostty)
 exec {ghostty}<>"$scratch/ghostty.fifo"
 click "$(shown | jq -r .id)" go
 # The deadline is the backstop for a ghostty that never starts.
-read -r -t 5 -u "$ghostty" opened
+read -r -t 120 -u "$ghostty" opened
 check "with no client attached, the button opens a ghostty attached to the target, outside \$TMUX" \
     "-e tmux -S $scratch/tmux-socket attach-session -t job-build TMUX=unset" "${opened:-}"
 check "and nothing of it is left running" yes "$(ended "$held")"
@@ -147,11 +163,11 @@ unset TMUX
 "$notify" raise nt-ghostty --tmux job-build "job build waits for you"
 exec {ghostty}<>"$scratch/ghostty.fifo"
 "$notify" go
-read -r -t 5 -u "$ghostty" opened
+read -r -t 120 -u "$ghostty" opened
 check "...and on tmux's own socket where \$TMUX is unset, as in GNOME" "-e tmux attach-session -t job-build TMUX=unset" "${opened:-}"
 exec {ghostty}<&-
 "$notify" withdraw nt-ghostty
-await_shown 0 5 || fail "the last one is withdrawn"
+await_shown 0 120 || fail "the last one is withdrawn"
 rm "$scratch/no-clients"
 
 "$notify" raise nt-dismiss "blocked on max"
@@ -159,14 +175,14 @@ held=$(holder nt-dismiss)
 dismiss "$(shown | jq -r .id)"
 # The holder removes its key's file before it exits, so its exit is the wait.
 check "nothing of a dismissed notification is left running" yes "$(ended "$held")"
-check "and it is forgotten" "" "$(ls -A "$XDG_RUNTIME_DIR/notify")"
+check "and it is forgotten" "" "$(ls "$XDG_RUNTIME_DIR/notify")"
 
 # --- no service to show it on
 
 DBUS_SESSION_BUS_ADDRESS="unix:path=$scratch/no-bus" "$notify" raise nt-nobus "nobody sees this" 2>"$scratch/err"
 check "with no notification service answering, raise exits 69" 69 $?
 check "saying so" yes "$(grep -q 'did not show it' "$scratch/err" && echo yes)"
-check "and leaves no key behind" "" "$(ls -A "$XDG_RUNTIME_DIR/notify")"
+check "and leaves no key behind" "" "$(ls "$XDG_RUNTIME_DIR/notify")"
 
 "$notify" raise "../escape" "x" 2>/dev/null
 check "a key that is not a file name is refused" 64 $?

@@ -119,7 +119,7 @@ def pane(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
 @pytest.fixture(scope="module")
 def process() -> Iterator[subprocess.Popen]:
     """A process in the pane %7."""
-    started = subprocess.Popen(["sleep", "infinity"], env=os.environ | {"TMUX_PANE": "%7"})
+    started = subprocess.Popen(["sleep", "infinity"], env=os.environ | {"TMUX": "/tmp/tmux,1,0", "TMUX_PANE": "%7"})
     yield started
     started.kill()
     started.wait()
@@ -260,5 +260,5 @@ def test_a_message_to_a_closed_session_goes_into_the_pane_it_is_resumed_in(pane:
     (registry / f"{os.getpid()}.json").write_text(json.dumps(
         {"session": "s", "began": base_harness.began(os.getpid()), "state": "idle", "interactive": True, "changed": 1, "updated": 1}))
     closed = {"pid": 2**22 + 1, "started": "1", "session": "s", "alone": True}  # past the highest pid Linux gives
-    assert agy_send.deliver("Job build ended.", closed, 0, pane) == (base_harness.SENT, "%7")
+    assert agy_send.wake("Job build ended.", closed, "", pane) == (True, "%7")
     assert pane.sent == ["Job build ended."]

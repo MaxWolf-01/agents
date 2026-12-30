@@ -7,7 +7,8 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, wr
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { inbox } from "../src/inbox.ts";
+import { sessionOf } from "../src/config.ts";
+import { tell } from "./helpers.ts";
 import { parse } from "../src/hv-mail.ts";
 import { HV, hypervisorInbox, instant, jarvisInbox, type Mail, render, timeline } from "../src/mail.ts";
 
@@ -38,19 +39,22 @@ function jarvisWorkspace(): string {
 	return workspace;
 }
 
-/** The hypervisor's store, with Jarvis's two messages, the first read, and an orchestrator's report. */
-async function hypervisorStore(): Promise<string> {
+/** The hypervisor's store, with Jarvis's two messages, the first read and from before the hypervisor was a session of mx's, and an orchestrator's report. */
+function hypervisorStore(): string {
 	const store = mkdtempSync(path.join(dir, "store-"));
-	const box = inbox(store);
-	await box.post({ at: "2026-10-15T01:07:00.000Z", from: "jarvis", text: "Test from Jarvis. Nothing to do." });
-	await box.read({ from: "jarvis" });
-	await box.post({ at: "2026-10-15T08:30:00.000Z", from: "jarvis", text: "max asked me to tell you: the explore run can start." });
-	await box.post({ at: "2026-10-15T08:00:00.000Z", from: "agents:board-fix", text: "Board fix landed." });
+	const [read, unread] = [{ at: "2026-10-15T01:07:00.000Z", from: "jarvis", text: "Test from Jarvis. Nothing to do." }, { at: "2026-10-15T08:30:00.000Z", from: "jarvis", text: "max asked me to tell you: the explore run can start." }];
+	mkdirSync(path.join(store, "inbox", "read"), { recursive: true });
+	// The second was moved over, which leaves the old file read.
+	for (const [n, told] of [read, unread].entries()) writeFileSync(path.join(store, "inbox", "read", `${n}.json`), JSON.stringify(told));
+	tell(store, { ...unread, letter: true });
+	tell(store, { at: "2026-10-15T08:00:00.000Z", from: "agents:board-fix", text: "Board fix landed." });
+	tell(mkdtempSync(path.join(dir, "another-")), { from: "jarvis", text: "Not this one's." });
 	return store;
 }
 
 test("the hypervisor's inbox gives every message, read ones too, as sent to the hypervisor", async () => {
-	const mails = hypervisorInbox(await hypervisorStore());
+	const store = hypervisorStore();
+	const mails = hypervisorInbox(store, sessionOf(store));
 	const brief = mails.map((m) => [m.from, m.to, m.read]).sort();
 	assert.deepEqual(brief, [
 		["agents:board-fix", HV, false],
@@ -121,7 +125,7 @@ test("the command line takes the flags hv mail --help names and refuses others",
 
 test("hv mail prints both inboxes as one timeline, unread ones marked, and --json one message per line", async () => {
 	const workspace = jarvisWorkspace();
-	const store = await hypervisorStore();
+	const store = hypervisorStore();
 	const env = { ...process.env, HV_STORE: store, HV_JARVIS_WORKSPACE: workspace };
 	const hv = (...args: string[]) => execFileSync("node", [HV_MAIL, ...args], { env, encoding: "utf8" });
 	const lines = hv("--json")

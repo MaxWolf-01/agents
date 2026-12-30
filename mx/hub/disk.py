@@ -8,7 +8,9 @@ import itertools
 import math
 import os
 import select
+import shlex
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -94,11 +96,19 @@ class Memo:
         self.held: dict = {}
         self.stamps: dict[str, tuple | None] = {}
         """The stamp of each path a read of the hub asked for by its spelling, for that read alone."""
+        self.this_read: dict = {}
+        """Values shared across one read of the hub alone, never kept across reads."""
 
     def once(self, key, read):
         if key not in self.held:
             self.held[key] = read()
         return self.held[key]
+
+    def for_read(self, key, read):
+        """`read()`, once for this read of the hub alone, never kept for the next."""
+        if key not in self.this_read:
+            self.this_read[key] = read()
+        return self.this_read[key]
 
 
 class Shared(Memo):
@@ -122,6 +132,7 @@ class Shared(Memo):
         for held in (self.held, self.read_by, self.before, self.passing) if anew else ():
             held.clear()
         self.stamps.clear()
+        self.this_read.clear()
 
     def once(self, key, read):
         watch, looking = self.disk.watch, self.disk.looking
@@ -152,6 +163,7 @@ class Shared(Memo):
         value named there is read again here, and one that is what it was, as after a write that changes nothing it is
         read from, has nobody read again."""
         watch = self.disk.watch
+        self.this_read.clear()
         for key in self.passing.keys() & self.held.keys():
             self.before[key] = self.held.pop(key)
         again: set = set()
@@ -650,3 +662,22 @@ class Watch:
         waiting.register(notices.fd, select.POLLIN)
         waiting.register(self.disk.behind.wake, select.POLLIN)
         return bool(waiting.poll(math.ceil(timeout * 1000)))
+
+
+def refusal(command: str, run=subprocess.run) -> str | None:
+    """Runs a command that starts something and returns at once: why it did not, or None once it did."""
+    try:
+        ran = run(shlex.split(command), capture_output=True, text=True, timeout=ASK_WAIT, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return str(e)
+    return ran.stderr.strip()[-300:] if ran.returncode else None
+
+
+def still_runs(process: dict) -> bool:
+    """Whether the process a state file names, by its "pid" and "started", its start time in /proc, runs: neither gone, nor dead
+    and not yet reaped, nor another one under its pid."""
+    try:
+        said = Path(f"/proc/{process['pid']}/stat").read_text().rsplit(")", 1)[1].split()
+    except OSError:
+        return False
+    return said[0] != "Z" and said[19] == process["started"]

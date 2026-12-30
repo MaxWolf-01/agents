@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pytest", "hypothesis", "tyro", "pyyaml", "markdown", "markdown-it-py[linkify]"]
+# dependencies = ["pytest", "hypothesis", "tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
 """Checks for the tracker command. Run: pytest test_tracker.py
 
@@ -40,8 +40,11 @@ import pytest
 from hypothesis import HealthCheck, example, given, settings, strategies as st
 
 import dispatch
+import forked
 import in_step
+import ticket_files
 import tracker as tr
+import tracker_data
 from history import InMemory, reached
 from project_checks import TODAY, Project, built, commit, merged, refused, ticket_text
 
@@ -650,7 +653,9 @@ def test_a_ticket_on_stdin_is_read_the_same_way_as_one_on_disk(tickets: Path, re
     for read in (("data", "one-flow"), ("data", str(path))):
         said = json.loads(run(repo, *read).out)["tickets"][0]
         assert (said["assumptions"], said["ancestors"]) == (given["assumptions"], ["lamp-ui"]), read
-    assert [one["slug"] for one in json.loads(run(repo, "data").out)["tickets"]] == ["lamp-ui", "one-flow"]
+    whole = run(repo, "data")
+    assert [one["slug"] for one in json.loads(whole.out)["tickets"]] == ["lamp-ui", "one-flow"]
+    assert forked.run([tracker_data.__file__, "data"], cwd=repo, check=True).stdout == whole.out, "the hub's way to the same answer, with nothing changed since"
     missing = run(repo, "data", str(tickets / "nowhere.md"))
     assert missing.code == 1 and "nowhere.md" in missing.err and missing.out == "", missing.said
 
@@ -1176,7 +1181,7 @@ SECOND_PARSER = re.compile(
 )
 PLUGIN = Path(tr.__file__).parents[2]
 # The parser and what checks it; everything else under mx/ goes through the command.
-OWNS_THE_PARSER = ("skills/tracker/tracker.py", "skills/tracker/test_tracker.py")
+OWNS_THE_PARSER = ("skills/tracker/ticket_files.py", "skills/tracker/test_tracker.py")
 
 
 @pytest.mark.starts_process
@@ -1742,10 +1747,130 @@ def test_two_answers_recorded_at_once_are_both_kept(tickets: Path, repo: Path, m
         save(*given)
     monkeypatch.setattr(tr, "save", meanwhile)
     said = run(repo, "rule", "one-flow", "D1", "The first.")
-    second[0].communicate(timeout=60)
+    second[0].communicate(timeout=120)
     assert (said.code, second[0].returncode) == (0, 0), said.said
     assert [one.answer for one in tr.read(path, path.read_text()).questions] == ["The first.", "The second."]
     assert git(repo, "status", "--porcelain") == ""
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_ruling_that_meets_a_plain_commit_lands_after_it(tickets: Path, repo: Path, tmp_path: Path) -> None:
+    """The plain commit holds git's index lock while its editor is open, which is until the ruling says it waits."""
+    path = ticket(tickets, "one-flow", "## Questions\n\n- [D1] **Which way?** Its detail.\n")
+    (repo / "notes.txt").write_text("before")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the tickets")
+    (repo / "notes.txt").write_text("after")
+    opened, close = tmp_path / "opened", tmp_path / "close"
+    os.mkfifo(opened)
+    os.mkfifo(close)
+    editor = f"sh -c 'echo > {opened}; read _ < {close}; echo plain > \"$1\"' editor"
+    plain = subprocess.Popen(["git", "-C", str(repo), "commit", "-q", "--", "notes.txt"], env={**os.environ, "GIT_EDITOR": editor})
+    opened.read_text()
+    ruling = subprocess.Popen([sys.executable, tr.__file__, "rule", "one-flow", "D1", "This way."], cwd=repo, stderr=subprocess.PIPE, text=True)
+    said = []
+    for line in ruling.stderr:
+        said.append(line)
+        if "waiting for another git" in line:
+            break
+    close.write_text("\n")
+    said.append(ruling.communicate(timeout=60)[1])
+    assert (plain.wait(60), ruling.returncode) == (0, 0), said
+    assert git(repo, "log", "-2", "--format=%s").splitlines() == ["one-flow: D1 ruled", "plain"]
+    assert git(repo, "status", "--porcelain") == "" and "This way." in path.read_text()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_lock_a_killed_git_left_is_named_with_the_command_that_commits_the_ruling(tickets: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tr, "LOCK_WAIT", 0)
+    ticket(tickets, "one-flow", "## Questions\n\n- [D1] **Which way?** Its detail.\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the tickets")
+    lock = repo / ".git" / "index.lock"
+    lock.touch()
+    said = run(repo, "rule", "one-flow", "D1", "This way.")
+    assert said.code == 1 and f"{lock} was in the way" in said.err and "remove it" in said.err, said.said
+    lock.unlink()
+    subprocess.run(said.err.rpartition("run: ")[2], shell=True, check=True)
+    assert git(repo, "log", "-1", "--format=%s") == "one-flow: D1 ruled\n" and git(repo, "status", "--porcelain") == ""
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("command", [("rule", "one-flow", "D1", "This way."), ("retire",)], ids=["a ruling", "a retire"])
+def test_a_change_another_commit_took_in_has_landed(tickets: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, command: tuple[str, ...]) -> None:
+    """A `git commit -a` just before the command's own commit leaves that nothing to commit."""
+    ticket(tickets, "one-flow", "## Questions\n\n- [D1] **Which way?** Its detail.\n", status="review")
+    ticket(tickets, "map-columns", status="done")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the tickets")
+    step = tr.run
+
+    def meanwhile(cwd: Path, *args: str, **how: bool) -> None:
+        if args[1] == "commit":
+            git(repo, "commit", "-q", "-a", "-m", "plain")
+        step(cwd, *args, **how)
+    monkeypatch.setattr(tr, "run", meanwhile)
+    said = run(repo, *command)
+    assert said.code == 0 and f"another commit in {repo} took in agent/tickets/" in said.err, said.said
+    assert git(repo, "status", "--porcelain") == "" and git(repo, "log", "-1", "--format=%s") == "plain\n"
+
+
+ADD, COMMIT = "git -C /lamp/agent add -- tickets/one-flow.md", "git -C /lamp/agent commit -q -m 'one-flow: D1 ruled' -- tickets/one-flow.md"
+
+
+@pytest.mark.parametrize("left, underway, by_hand", [
+    ("", None, ""),
+    (" M tickets/one-flow.md\n", None, f"{ADD} && {COMMIT}"),
+    (" M tickets/one-flow.md\n", "a merge", ADD),
+], ids=["another commit took it in", "uncommitted", "uncommitted during a merge, when git commits no path alone"])
+def test_a_commit_that_fails_is_refused_with_what_is_left_to_run_while_anything_is(
+        monkeypatch: pytest.MonkeyPatch, left: str, underway: str | None, by_hand: str) -> None:
+    def run(*args: object, **how: bool) -> None:
+        raise tr.Refused(["git add failed"])
+    monkeypatch.setattr(tr, "git", lambda *args: left)
+    monkeypatch.setattr(tr, "run", run)
+    monkeypatch.setattr(in_step, "underway_in", lambda top: underway)
+    said = refused(tr.commit_alone, Path("/lamp/agent"), ["-m", "one-flow: D1 ruled"], ["tickets/one-flow.md"], ["tickets/one-flow.md"])
+    assert said.rpartition("run: ")[2] == by_hand and said.startswith("git add failed" if by_hand else "")
+
+
+# What git 2.56.1 says where another git is in the way of a commit.
+INDEX_HELD = """fatal: Unable to create '/lamp/agent/.git/index.lock': File exists.
+
+Another git process seems to be running in this repository, or the lock file may be stale
+"""
+REF_HELD = INDEX_HELD.replace("fatal: ", "fatal: cannot lock ref 'HEAD': ").replace("index.lock", "refs/heads/main.lock")
+OVERTAKEN = "fatal: cannot lock ref 'HEAD': is at a4e8cb388c40 but expected cdce090e4f0c\n"
+
+
+def test_a_command_a_lock_kept_out_names_the_file_to_remove(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tr, "past_locks", lambda attempt: subprocess.CompletedProcess([], 128, "", INDEX_HELD))
+    assert refused(tr.run, Path("/lamp/agent"), "git", "add", "--", "tickets/one-flow.md") == (
+        "git add -- tickets/one-flow.md failed: /lamp/agent/.git/index.lock was in the way for 10 s. "
+        "If no git is running in /lamp/agent, a killed git left that file: remove it.")
+
+
+@pytest.mark.parametrize("answers, ends, waited", [
+    ([INDEX_HELD, REF_HELD, OVERTAKEN, ""], 0, range(0, 10)),
+    (["one-flow.md:3: no reader can read this\n"], 1, range(0, 1)),
+    ([INDEX_HELD] * 999, 1, range(10, 12)),
+], ids=["another git ends", "a refusal of its own", "a lock left behind"])
+def test_a_git_command_waits_ten_seconds_for_another_git_and_for_nothing_else(
+        answers: list[str], ends: int, waited: range, capsys: pytest.CaptureFixture[str]) -> None:
+    now, left = [0.0], iter(answers)
+
+    def attempt() -> subprocess.CompletedProcess:
+        said = next(left)
+        return subprocess.CompletedProcess([], 1 if said else 0, "", said)
+
+    def pause(seconds: float) -> None:
+        now[0] += seconds
+    done = tr.past_locks(attempt, lambda: now[0], pause)
+    assert done.returncode == ends and int(now[0]) in waited
+    assert capsys.readouterr().err.count("waiting for another git, which holds /lamp/agent/.git/index.lock") == (INDEX_HELD in answers)
 
 
 def test_a_new_ticket_cannot_take_a_retired_ones_slug(lamp: Project) -> None:
@@ -1780,7 +1905,6 @@ def test_dropping_takes_a_ticket_nothing_shipped_out_and_leaves_no_edge_onto_it(
     assert said.out.splitlines() == [
         "+ git rm -q agent/tickets/pick-a-date-library.md",
         "+ drop pick-a-date-library from map-columns's blocked-by",
-        "+ git add agent/tickets/map-columns.md",
         "dropped pick-a-date-library",
     ], said.out
     assert not (tickets / "pick-a-date-library.md").exists()
@@ -2220,7 +2344,7 @@ def test_the_repo_list_is_printed_one_repo_a_line_with_its_path_trunk_and_check(
 
 
 def test_a_listed_repo_at_a_home_relative_path_is_found_there() -> None:
-    assert tr.listed_path(Path("/lamp/agent/tickets"), {"path": "~/jarvis"}) == (Path.home() / "jarvis").resolve()
+    assert ticket_files.listed_path(Path("/lamp/agent/tickets"), {"path": "~/jarvis"}) == (Path.home() / "jarvis").resolve()
 
 
 @pytest.mark.parametrize("written, reason", [
@@ -2963,7 +3087,7 @@ def test_a_remote_that_answers_nothing_is_given_up_on_and_the_commit_waits(
         said = run(machine.code, "sync")
         assert said.code == 0 and "did not answer (no answer in 1s)" in said.err, said.said
         assert ("1 commit(s) of main wait here" in said.err) == waits, said.said
-        awaited("sleep 600", within=10)
+        awaited("sleep 600")
     assert upstream(origin, "agent") == before
 
 

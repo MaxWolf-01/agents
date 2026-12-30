@@ -1,30 +1,22 @@
-"""A message to a Claude Code session: to its inbox, or to the address one of its commands was given."""
+"""A message to a Claude Code session: to its inbox socket, or waking an idle session in its tmux pane."""
 
 import json
 import os
 import socket
-import time
-from pathlib import Path
 
-from base_harness import LiveSession, Tmux, Unreachable, began, own_tmux
+from base_harness import Tmux, began, own_tmux
 from claude_hook import session_id
-from claude_sessions import registry
-from claude_type import Terminal, runs
-from typed_message import Place, ends, turn_ends, typed
+from claude_type import Terminal, processes
+from mailbox import MAIL_MARK, signed
 
 HOLDS = ("messagingSocketPath",)
 
+LETTERS = False
 INBOX_SECONDS = 5  # how long a session has to take a message
 
 
-def send(session: LiveSession, text: str, sender: str) -> None:
-    """Write the message to the session's inbox socket."""
-    try:
-        inbox = json.loads((registry(session.home) / f"{session.pid}.json").read_text()).get("messagingSocketPath")
-    except (OSError, ValueError):
-        inbox = None
-    if not inbox:
-        raise Unreachable("it has no inbox socket")
+def pushed(inbox: str, text: str, sender: str) -> bool:
+    """Whether a session took the message from its inbox socket."""
     try:
         with socket.socket(socket.AF_UNIX) as connection:
             connection.settimeout(INBOX_SECONDS)
@@ -33,8 +25,9 @@ def send(session: LiveSession, text: str, sender: str) -> None:
             connection.shutdown(socket.SHUT_WR)
             while connection.recv(4096):  # it closes the connection once it has read the message
                 pass
-    except OSError as error:
-        raise Unreachable(f"{inbox}: {error}") from error
+    except OSError:
+        return False
+    return True
 
 
 def framed(text: str, sender: str) -> str:
@@ -56,20 +49,23 @@ def address() -> dict:
     return {"pid": pid, "started": began(pid), "session": session_id(), "pane": os.environ.get("TMUX_PANE", "")}
 
 
-def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *, sender: str = "", subject: str = "",
-            returns: bool = True, hold: float = 0) -> tuple[int, str]:
-    """Type the message into the session's pane, as its user would: the one it is resumed in, where it was closed. Amid a
-    turn, Claude Code queues what is typed, and nothing takes it out of there."""
-    terminal, by = Terminal(tmux), time.monotonic() + deadline
-    turn_ends(address, min(hold, deadline))
-    return typed(terminal.quoted(text), lambda: place(terminal, address, returns, by), terminal, deadline, by)
+def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux, sender: str = "") -> tuple[bool, str]:
+    """Wake an idle Claude Code session once, without waiting: by its inbox socket where another's message has a `sender`,
+    which Claude Code then tells apart from what its user types, else by typing into its tmux pane.
 
-
-def place(terminal: Terminal, address: dict, returns: bool, by: float) -> Place:
-    """An entry has no status while Claude Code starts, when it loses the Enter of a prompt pasted into it."""
-    pane, entry, why = terminal.find(**address)
-    pid, known = address["pid"], bool(address["pid"] and address["session"])
-    closed = returns and known and (not runs(pid, address["started"]) or not pane and ends(pid, by))
-    if pane and str(entry.get("entrypoint", "")).startswith("sdk"):
-        pane, why = "", f"the session in tmux pane {pane} runs without a terminal to type into"
-    return Place(pane, why, closed and not pane, takes=not entry or entry.get("status") not in (None, "waiting"))
+    Returns `(True, pane)` when pasted, or `(False, why)` when the session is closed, busy, waiting on a dialog,
+    starting, outside tmux, or has a draft in its input box (the mailbox delivers at its next prompt or turn end).
+    """
+    entry = next((p for p in processes() if int(p["pid"]) == address["pid"]), {})
+    inbox = entry.get("messagingSocketPath")
+    if sender and inbox and entry.get("status") in ("idle", "shell") and pushed(inbox, f"{text}\n{MAIL_MARK.format(id=msg_id)}", sender):
+        return True, inbox
+    terminal = Terminal(tmux)
+    pane, entry, why = terminal.find(address["pid"], address.get("started"), address.get("session", ""), address.get("pane", ""))
+    if not pane:
+        return False, why
+    if str(entry.get("entrypoint", "")).startswith("sdk"):
+        return False, f"the session in tmux pane {pane} runs without a terminal to type into"
+    if entry and entry.get("status") not in ("idle", "shell"):
+        return False, f"the session in tmux pane {pane} is {entry.get('status') or 'starting'}"
+    return terminal.wake(pane, terminal.quoted(signed(text, sender)))

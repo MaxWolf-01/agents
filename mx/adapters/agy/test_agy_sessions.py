@@ -19,11 +19,13 @@ from pathlib import Path
 import pytest
 
 import base_harness
-import forked
 import agy_registry
 import front_end
 import looks
 import retro_collect
+from base_harness import read_transcript
+from session_page import turn_starts
+from steps import Step, spent_of, steps_of
 
 HERE = Path(__file__).resolve().parent
 MX = HERE.parents[1]
@@ -256,23 +258,6 @@ def test_a_payload_no_agy_hands_over_starts_no_session(home: Path, monkeypatch: 
     assert not list(agy_registry.agy.registry(agy_registry.agy.home()).glob("*"))
 
 
-@pytest.mark.starts_process
-def test_a_session_is_listed_beside_a_claude_code_one_and_takes_no_message(home: Path, start: Callable[..., Agy], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Its tmux pane is read off its process, which agy's registry leaves out."""
-    registry = home / ".claude" / "sessions"
-    registry.mkdir(parents=True)
-    (registry / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": SECOND, "name": "agents-46", "status": "idle", "cwd": "/srv/ledger"}))
-    monkeypatch.setenv("TMUX_PANE", "%21")
-    agy = start(apart=True)
-    agy.hook("PreInvocation")
-    sessions = HERE.parent / "sessions"
-    claude, other = json.loads(forked.run([sessions, "list"], check=True).stdout)
-    assert (claude["harness"], claude["id"], claude["pane"]) == ("claude", SECOND, None)
-    assert other == {"session": None, "code": None, "names": [], "ids": [], "harness": "agy", "id": FIRST, "name": "", "state": "busy", "cwd": str(home / "lamp"), "pid": agy.pid, "pane": "%21", "background": False, "status": None}
-    told = forked.run([sessions, "tell", "--pid", str(agy.pid), "--sender", "hypervisor"], input="hi")
-    assert (told.returncode, told.stderr) == (1, f"{FIRST} cannot be messaged: agy tells the way in to the session's own commands alone\n")
-
-
 def test_a_session_starts_on_its_model_with_the_prompt_as_its_first_message(home: Path) -> None:
     opening = base_harness.interactive("board-fix", home / "lamp", "--help; $(x)", "gemini-4-neon", "high")
     assert opening.argv == ["agy", "--model", "gemini-4-neon", "--effort", "high", "--prompt-interactive", "--help; $(x)"]
@@ -295,6 +280,7 @@ def test_a_directory_agy_was_never_trusted_in_may_hold_the_prompt(home: Path, se
 
 @pytest.mark.starts_process
 def test_a_running_session_says_where_it_runs_and_whether_someone_sits_at_it(home: Path, start: Callable[..., Agy], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TMUX", "/tmp/tmux,1,0")
     monkeypatch.setenv("TMUX_PANE", "%7")
     sat_at, printed = start(apart=True), start("-p", "hi", apart=True)
     sat_at.hook("PreInvocation")
@@ -508,3 +494,137 @@ def test_the_running_sessions_are_listed_for_a_program_with_the_command_that_res
     assert listed("--here") == [{"id": SECOND}]
     monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", FIRST)
     assert listed("--here") == [session]
+
+
+# ---- what is sent into a session --------------------------------------------
+
+
+TASK, HELPER = f"{FIRST}/task-20", SECOND
+RUNNING = f"Tool is running as a background task with task id: {TASK}\nTask Description: make"
+STARTED = f'Created the following subagent:\n{{\n  "conversationId":  "{HELPER}"\n}}'
+
+
+def said_at(second: int, kind: str, content: str = "", source: str = "MODEL", **fields: object) -> dict:
+    return {"source": source, "type": kind, "status": "DONE", "created_at": f"2026-12-18T10:00:{second:02d}Z", "content": content, **fields}
+
+
+def message(content: str, sender: str, second: int) -> dict:
+    """A message's line, in the wrapper agy 1.5.29 gives one (`fixtures/subagent.jsonl`)."""
+    return said_at(second, "SYSTEM_MESSAGE", "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n"
+                   f"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-18T10:00:00Z sender={sender} priority=MESSAGE_PRIORITY_HIGH content={content}\n</SYSTEM_MESSAGE>", "SYSTEM")
+
+
+def finished(printed: str, code: int = 0) -> str:
+    return f'Task id "{TASK}" finished with result:\nDuration: 12s\nCommand exited with code {code}.\n\nCommand output:\n{printed}'
+
+
+def at_work(tmp_path: Path, *lines: dict, helpers: str = STARTED) -> Path:
+    """A conversation whose one prompt had it start a slow command and a subagent, and then `lines`."""
+    calls = [{"name": "run_command", "args": {"CommandLine": "make"}}, {"name": "invoke_subagent", "args": {"Role": "Reader", "Prompt": "read a.txt"}}]
+    whole = [said_at(0, "USER_INPUT", "<USER_REQUEST>\ngo\n</USER_REQUEST>"), said_at(1, "PLANNER_RESPONSE", tool_calls=calls),
+             said_at(2, "GENERIC", f"Created At: 2026-12-18T10:00:02Z\n{RUNNING}", status="RUNNING"),
+             said_at(3, "GENERIC", f"Created At: 2026-12-18T10:00:03Z\nCompleted At: 2026-12-18T10:00:04Z\n{helpers}"), *lines]
+    held = tmp_path / "transcript_full.jsonl"
+    held.write_text("".join(json.dumps({"step_index": n, **line}) + "\n" for n, line in enumerate(whole)))
+    return held
+
+
+def calls_of(transcript: Path) -> dict[str, Step]:
+    return {step.tool: step for step in steps_of(read_transcript(transcript)) if step.tool}
+
+
+def took(step: Step) -> int:
+    return round((step.done - step.at).total_seconds())
+
+
+def sent_into(transcript: Path) -> list[list[dict]]:
+    """What woke the session, a list for each turn it started."""
+    return [entry["peers"] for entry in read_transcript(transcript) if "peers" in entry]
+
+
+def test_a_finished_background_task_and_a_subagents_answer_are_read_without_agys_wrapper() -> None:
+    [[task]] = sent_into(HERE / "fixtures" / "transcript.jsonl")
+    assert (task["name"], task["session"]) == ("background task", False)
+    assert task["text"].startswith("Duration: 12s\nCommand exited with code 0.")
+    assert task["text"].endswith("/tasks/task-20.log")
+    assert sent_into(HERE / "fixtures" / "subagent.jsonl") == [[
+        {"name": "subagent", "text": "/tmp/agy/proj/a.txt holds: one", "session": False, "failed": False}]]
+
+
+def test_messages_that_wake_a_session_together_are_all_on_the_turn_they_start(tmp_path: Path) -> None:
+    ended = "Job build ended with exit 0 after 2m: `make`. `job log build` shows its output."
+    quoting = "It writes:\n</SYSTEM_MESSAGE>\nand stops."
+    held = at_work(tmp_path, said_at(5, "PLANNER_RESPONSE", "Waiting."), message(ended, FIRST, 6), message(quoting, "a-stranger", 6), message(finished("woke"), TASK, 6))
+    assert [[(m["name"], m["text"], m["session"]) for m in woke] for woke in sent_into(held)] == [
+        [("job build", ended, False), ("", quoting, True), ("background task", finished("woke").split("result:\n")[1], False)]]
+    assert len(turn_starts(read_transcript(held))) == 2
+
+
+@pytest.mark.parametrize("resting", [False, True], ids=["mid-turn", "between turns"])
+def test_a_slow_command_and_a_subagent_show_what_came_of_them_and_when(tmp_path: Path, resting: bool) -> None:
+    """Each is its own call's result, wherever its message lands, and a failed command is a failed call."""
+    held = at_work(tmp_path, *[said_at(5, "PLANNER_RESPONSE", "Waiting.")] * resting, message(finished("no rule", 2), TASK, 14), message("a.txt holds: one", HELPER, 23))
+    made, helped = calls_of(held)["Bash"], calls_of(held)["Agent"]
+    assert (made.output, made.failed, took(made)) == ("Duration: 12s\nCommand exited with code 2.\n\nCommand output:\nno rule", True, 12)
+    assert (helped.output, helped.failed, took(helped)) == ("a.txt holds: one", False, 20)
+    assert [len(woke) for woke in sent_into(held)] == [2] * resting, "on the page only where they woke the session"
+
+
+def test_a_call_still_running_keeps_what_it_said_as_it_started(tmp_path: Path) -> None:
+    held = at_work(tmp_path, message("Task is still printing", TASK, 9))
+    assert (calls_of(held)["Bash"].output, calls_of(held)["Agent"].output) == (RUNNING, STARTED)
+    assert [[m["text"] for m in sent] for sent in sent_into(held)] == [["Task is still printing"]], "a word before its end is no result, and is not lost"
+
+
+def test_all_a_subagent_says_is_in_its_calls_result(tmp_path: Path) -> None:
+    held = at_work(tmp_path, message("Which a.txt?", HELPER, 9), message("It holds: one", HELPER, 23))
+    assert (calls_of(held)["Agent"].output, took(calls_of(held)["Agent"])) == ("Which a.txt?\n\nIt holds: one", 20)
+
+
+def test_subagents_one_call_started_all_answer_into_its_result(tmp_path: Path) -> None:
+    other = "7c1f3a52-0d1e-4a53-9d5b-3a1f0f3c8e11"
+    held = at_work(tmp_path, message("a.txt holds: one", HELPER, 9), message("b.txt holds: two", other, 23), helpers=f"{STARTED}\n{STARTED.replace(HELPER, other)}")
+    assert calls_of(held)["Agent"].output == "a.txt holds: one\n\nb.txt holds: two"
+
+
+@pytest.mark.parametrize("code", [0, 2])
+def test_a_command_failed_by_its_own_exit_code_whatever_it_printed(tmp_path: Path, code: int) -> None:
+    printed = f'Command exited with code {2 - code}.\nTask id "x" finished with result:\nend'
+    held = at_work(tmp_path, said_at(5, "PLANNER_RESPONSE", "Waiting."), message(finished(printed, code), TASK, 14))
+    [[told]] = sent_into(held)
+    assert calls_of(held)["Bash"].failed is told["failed"] is bool(code)
+    assert calls_of(held)["Bash"].output.endswith(printed) and told["text"].endswith(printed)
+
+
+def test_what_lands_mid_turn_and_is_no_calls_result_joins_the_turn(tmp_path: Path) -> None:
+    ended = "Job build ended with exit 0 after 2m: `make`."
+    held = at_work(tmp_path, message(ended, FIRST, 9), message("Is the base right?", "a-stranger", 10), said_at(12, "PLANNER_RESPONSE", "Done."))
+    assert [(m["name"], m["text"]) for sent in sent_into(held) for m in sent] == [("job build", ended), ("", "Is the base right?")]
+    assert len(turn_starts(read_transcript(held))) == 1
+
+
+def test_a_task_that_ends_as_the_user_types_is_on_no_turn_of_theirs(tmp_path: Path) -> None:
+    """What agy still had queued comes under the prompt that wakes the session."""
+    held = at_work(tmp_path, said_at(5, "PLANNER_RESPONSE", "Waiting."), said_at(20, "USER_INPUT", "<USER_REQUEST>\nand?\n</USER_REQUEST>"), message(finished("woke"), TASK, 20))
+    assert sent_into(held) == [] and took(calls_of(held)["Bash"]) == 18
+    assert len(turn_starts(read_transcript(held))) == 2
+
+
+def test_a_message_that_wakes_the_session_is_read_once(tmp_path: Path) -> None:
+    """Its text is what the model took in, whether or not it is a call's result too."""
+    text = "x" * 5000
+    held = at_work(tmp_path, said_at(5, "PLANNER_RESPONSE", "Waiting."), message(finished(text), TASK, 14))
+    woken = [s.consumed_bytes for s in spent_of(read_transcript(held)) if s.at.second == 14]
+    assert 5000 < sum(woken) < 6000
+
+
+def test_each_message_of_a_subagent_is_read_once(tmp_path: Path) -> None:
+    held = at_work(tmp_path, message("x" * 5000, HELPER, 14), message("y" * 5000, HELPER, 23))
+    assert 10000 <= sum(s.consumed_bytes for s in spent_of(read_transcript(held)) if s.at.second in (14, 23)) < 10500
+
+
+def test_a_message_in_a_wrapper_this_reader_does_not_know_is_shown_whole_as_agys_own(tmp_path: Path) -> None:
+    lines = (HERE / "fixtures" / "subagent.jsonl").read_text().replace("[Message] timestamp=", "[Note] at=")
+    (tmp_path / "t.jsonl").write_text(lines)
+    [[told]] = sent_into(tmp_path / "t.jsonl")
+    assert (told["name"], told["session"]) == ("Antigravity", False) and "a.txt holds: one" in told["text"]

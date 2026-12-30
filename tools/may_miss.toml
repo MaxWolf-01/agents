@@ -2,11 +2,11 @@
 # The decisions of the hub and of `hosts` are still coming under tests by calls.
 
 ["mx/bin/container-hub"]
-misses = 180
+misses = 177
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/loads.py"]
-misses = 7
+misses = 5
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/disk.py"]
@@ -14,7 +14,7 @@ misses = 39
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/kept.py"]
-misses = 31
+misses = 25
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/sources.py"]
@@ -26,15 +26,15 @@ misses = 7
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/owner.py"]
-misses = 54
+misses = 53
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/peers.py"]
-misses = 71
+misses = 59
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/panes.py"]
-misses = 99
+misses = 93
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/handoff.py"]
@@ -46,11 +46,11 @@ misses = 105
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/moves.py"]
-misses = 209
+misses = 203
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/queue.py"]
-misses = 56
+misses = 36
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/units.py"]
@@ -66,11 +66,11 @@ misses = 127
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/server.py"]
-misses = 499
+misses = 491
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/bin/hosts"]
-misses = 134
+misses = 125
 held_by = ["tests/hosts/*.test"]
 
 # What is left talks to git and to other hosts.

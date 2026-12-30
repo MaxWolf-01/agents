@@ -11,11 +11,13 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import base_harness
+import crossing
+import killed
 import looks
 from base_harness import Indexed, SessionState, Shows, claimed, drop_ended, for_model, implementing, session_homes
 from session_jobs import Held, session_jobs
 
-__all__ = ["Held", "Indexed", "SessionState", "drop_ended", "session_jobs"]
+__all__ = ["Held", "Indexed", "SessionState", "drop_ended", "killed", "session_jobs"]
 
 SHOWN = {adapter.name: adapter for adapter in implementing("show")}
 
