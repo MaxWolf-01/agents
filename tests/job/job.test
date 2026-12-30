@@ -226,7 +226,7 @@ listed=$(
 ended=$(cat "$JOB_STATE_DIR/jt-ok/status")
 check "probe lists the jobs that ended and those that are gone from their records, and starts no process for any" \
     "jt-ok done  $ended|jt-ok-reused done  $ended|jt-quiet gone  (runner died without a status line)|jt-quiet-reused gone  (runner died without a status line)|1 shell|" \
-    "$(paste -sd'|' <<<"$listed")|$(sed -n 's/^+* \([0-9]*\) .*/\1/p' "$scratch/trace" | sort -u | wc -l) shell|$(cat "$scratch/sought" 2>/dev/null)"
+    "$(LC_ALL=C sort <<<"$listed" | paste -sd'|')|$(sed -n 's/^+* \([0-9]*\) .*/\1/p' "$scratch/trace" | sort -u | wc -l) shell|$(cat "$scratch/sought" 2>/dev/null)"
 
 # --- a command that dies at once is a failed start, not a started job
 
