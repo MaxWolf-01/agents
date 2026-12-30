@@ -1788,14 +1788,14 @@ AGENT = tracker.TICKETS.parent  # the agent repo, from the repo root
 NAMES: ContextVar[Callable[[re.Match], qualified.Cited | None] | None] = ContextVar("NAMES", default=None)
 
 KEYS = [
-    ("j k", "next, previous turn, and each fold on the way"),
+    ("j k", "next, previous turn, and each fold on the way; past the last one, the turns of the context before, which Enter puts below"),
     ("Enter", "open or close the turn, or the fold in focus; o does it on a fold too"),
     ("o", "open or close every turn"),
     ("m", "open or close the rest of the turn: its details and the agent's notes"),
     ("g g", "the top turn"),
     ("G", "the last turn"),
     ("N", "the newest turn"),
-    ("t 0 7", "turn 07, by the number it shows"),
+    ("t 0 7", "turn 07, by the number it shows, an earlier context's too"),
     ("[ ]", "the previous, next item or fold of the tasks: the keys below act on it, and Enter or o opens and closes a fold; [ on the first takes the tasks to their top"),
     ("Enter", "on an item: open its card, where [ ] move between the cards and Esc goes back"),
     ("a b c", "on a question: pick that option"),
@@ -1814,7 +1814,7 @@ KEYS = [
     ("O", "the open log's next level: a line per stretch of work, a row per step, everything"),
     ("Tab", "hand the keys to the open log and back; there j k walk its lines, o Enter open one, g g G first, last"),
     ("y", "copy the turn's markdown, the newest turn's where none is picked"),
-    ("Y", "copy the whole session as markdown: every message and turn, oldest first"),
+    ("Y", "copy the session as markdown: every message and turn on the page, oldest first"),
     ("M", "the same, with each turn's times and tokens and each record's frontmatter"),
     ("e", "show or close the earlier sessions on this subject, where the title's line counts any: there j k walk them, Enter opens one's page, y copies one, i only the ids"),
     ("E", "copy every earlier session on this subject"),
@@ -1981,6 +1981,28 @@ class Linked:
 
 
 @dataclass(frozen=True)
+class Chapter:
+    """A context before the page's own, whose turns the page fetches from the context's page when asked for."""
+
+    directory: Path
+    title: str
+    turns: int
+    span: tuple[str, ...]  # the dates they fall on: one, or the first and the last; none with no turn
+
+
+def chapters_before(directory: Path) -> tuple[Chapter, ...]:
+    def read(before: Path) -> Chapter:
+        records = own_records(before)
+        dates = sorted({m[1] for path in records if (m := re.search(r"^date: *(\S+)", path.read_text(), re.M))})
+        return Chapter(before, title_of(before), len(records), ends_of(dates))
+    return tuple(read(before) for before in sessions_before(directory) if (before / PAGE).is_file())
+
+
+def ends_of(dates: list[str]) -> tuple[str, ...]:
+    return tuple(dates) if len(dates) < 2 else (dates[0], dates[-1])
+
+
+@dataclass(frozen=True)
 class View:
     """A session as its page shows it."""
 
@@ -1988,9 +2010,10 @@ class View:
     rows: tuple[Row, ...]  # newest first, each chat turn among the numbered ones by its time
     waiting: tuple[tuple[Turn, Question | TicketQuestion], ...]  # open_questions
     todos: tuple[tuple[Turn, ToDo], ...]  # open_todos
-    span: tuple[str, ...]  # the dates the turns fall on: one, or the first and the last; none with no turn
+    span: tuple[str, ...]  # as a chapter's, over every context's turns
     asked: tuple[Asked, ...] = ()  # what the user asked to understand something, in this context and those before it, the newest turn first
     behind: Behind = Behind()
+    before: tuple["Chapter", ...] = ()  # the contexts this one goes on from, the last one first
 
     @property
     def links(self) -> tuple[Linked, ...]:
@@ -2011,14 +2034,16 @@ def view(session: Session) -> View:
         Row(t, when(t), t is newest, "unwritten" if t.written is None else "unanswered" if hint else "",
             shown_links(t, session.root, session.directory) if isinstance(t, Turn) else (), session.spent.get(block_id(t)))
         for t, hint in zip(shown, hinted))
-    dates = sorted({r.when[:10] for r in rows})
+    before = chapters_before(session.directory)
+    dates = sorted({*(r.when[:10] for r in rows), *(day for c in before for day in c.span)})
     contexts = contexts_of(session.directory)
     return View(
         session=session,
         rows=rows,
         waiting=tuple(open_questions(session)),
         todos=tuple(open_todos(session)),
-        span=tuple(dates) if len(dates) < 2 else (dates[0], dates[-1]),
+        span=ends_of(dates),
+        before=before,
         asked=tuple(sorted(questions_of(contexts), key=lambda q: q.at, reverse=True)),
         behind=behind(contexts),
     )
@@ -2057,7 +2082,6 @@ def assemble(v: View, now: datetime) -> str:
     name = (f'<span class="sep">|</span><span class="name" id="session-name" title="the session\'s short name">{esc(session.name)}</span>'
             if session.name else "")
     copies = f"copy what the session is called; its context's id is {session.id}" if session.called else f"copy the session id: {session.id}"
-    turns = len(v.rows)
     held = account_name(session.directory)
     account = (f'<span class="sep">|</span><span class="account" id="session-account" title="the Claude Code account the session runs on">{esc(held)}</span>'
                if held else "")
@@ -2093,9 +2117,9 @@ def assemble(v: View, now: datetime) -> str:
 {meta_line(v, now)}
       </section>
       <section class="turns" aria-label="turns">
-        {body}
+        {body}{context_ends(v)}
       </section>
-    </div>{strip(v.rows)}
+    </div>{strip(v.rows, v.before)}
   </div>
   <div class="side">{tasks_column(v)}{column(v, now)}
   </div>
@@ -2167,7 +2191,7 @@ def spent_line(s: Spent) -> str:
 def meta_line(v: View, now: datetime) -> str:
     """The line under the title: how many turns, the dates they fall on, and when the page was
     rendered, each an icon and its value, what it is in its tooltip."""
-    turns = len(v.rows)
+    turns = len(v.rows) + sum(c.turns for c in v.before)
     today = bool(v.span) and v.span[-1] == f"{now:%Y-%m-%d}"
     items = [item("turns", f"{turns} turn{'s' * (turns != 1)}", str(turns))]
     if v.span:
@@ -2222,7 +2246,7 @@ def ago(then: datetime, now: datetime) -> str:
 def copy_session() -> str:
     """The last item of the meta line: the buttons that copy the whole session as markdown, as `Y` and `M` do,
     without its metadata and with it."""
-    plain = tip("Copy the session as markdown (Y)\nEvery message and every turn, oldest first.")
+    plain = tip("Copy the session as markdown (Y)\nEvery message and every turn the page shows, oldest first.")
     meta = tip("Copy it with its metadata (M)\nEach turn's times and tokens, and each record's frontmatter.")
     return ('<span class="m copy-session">'
             f'<button type="button" class="copy-all" data-source="session" aria-keyshortcuts="Y"{plain}>{COPY_ICON}markdown</button>'
@@ -2235,8 +2259,7 @@ def item(icon: str, says: str, value: str) -> str:
 
 
 def handoffs(session: Session) -> str:
-    """The links to the page of the session this one continued from, to each that continued from
-    it, and to the copy of the page of the session it forks, as their file URLs, which the hub routes
+    """The links to the page of each session that continued from this one, and to the copy of the page of the session it forks, as their file URLs, which the hub routes
     to their units: each an icon and the session's title where it has one, what kind of link it is
     in its tooltip. Nothing where none is there."""
     def line(icon: str, kind: str, other: str, page: Path, title: str, detail: str) -> str:
@@ -2245,9 +2268,7 @@ def handoffs(session: Session) -> str:
                 f'<a href="{esc(page.as_uri())}">{text}</a></span>')
     def handoff(icon: str, kind: str, other: str, detail: str) -> str:
         return line(icon, kind, other, session.others[other] / PAGE, session.titles.get(other, ""), detail)
-    lines = ([handoff("previous", "The session this one continues", session.previous, "It wrote the handoff this one picked up.\n")]
-             if session.previous else [])
-    lines += [handoff("following", "A session that continues this one", s, "It picked up a handoff this one wrote.\n") for s in session.following]
+    lines = [handoff("following", "A session that continues this one", s, "It picked up a handoff this one wrote.\n") for s in session.following]
     if fork := session.forked:
         title = fork.title or f"session {fork.session[:8]}"
         pulled = f" as pulled {fork.pulled.astimezone():%Y-%m-%d %H:%M}" if fork.pulled else ""
@@ -2256,12 +2277,29 @@ def handoffs(session: Session) -> str:
     return f'\n      <p class="handoffs" id="handoffs">{"".join(lines)}</p>' if lines else ""
 
 
-def strip(rows: tuple[Row, ...]) -> str:
+def context_ends(v: View) -> str:
+    """Where each context began, on the line of the turns: the handoff it began from, and the control that puts the turns of
+    the one before it below. page.js shows the first, and each other one once the turns above it are there."""
+    starts = [v.session.directory, *(c.directory for c in v.before)]
+    titles = [v.session.title, *(c.title for c in v.before)]
+    def end(n: int, c: Chapter) -> str:
+        page, handoff = c.directory / PAGE, starts[n] / HANDOFF
+        relative = urllib.parse.quote(os.path.relpath(page, v.session.directory))
+        began = f'<a href="{esc(handoff.as_uri())}">handoff</a>' if handoff.is_file() else ""
+        renamed = f'<span>before it: {inline(c.title, paths=False)}</span>' if c.title and c.title != titles[n] else ""
+        count = f"{c.turns} earlier turn{'s' * (c.turns != 1)}"
+        return (f'<div class="context-end" data-context="{esc(c.directory.name)}"{" hidden" * (n > 0)}><p class="stop v-meta"><span>fresh context</span>{began}{renamed}</p>'
+                f'<a class="earlier-turns" href="{esc(page.as_uri())}" data-page="{esc(relative)}">{ICONS["down"]}{count}<span class="v-meta">{" – ".join(c.span)}</span></a></div>')
+    return "".join(end(n, c) for n, c in enumerate(v.before))
+
+
+def strip(rows: tuple[Row, ...], before: tuple[Chapter, ...]) -> str:
     """The turns' scroll bar: a mark for each turn, in their order, which strip.js places at the turn's own height and
-    puts the questions on."""
+    puts the questions on, and at its foot the control that goes on to the context before."""
     marks = "".join(f'<a class="tick" href="#{block_id(r.turn)}" tabindex="-1" data-when="{esc(r.when)}"><span class="of">{"Chat" if isinstance(r.turn, Chat) else f"Turn {r.key}"}</span> '
                     f'<span class="hl">{esc(headline(r.turn))}</span></a>' for r in rows)
-    return f'\n    <nav class="strip" id="strip" aria-label="the turns, as their scroll bar"><span class="thumb"></span>{marks}</nav>' if rows else ""
+    more = f'<button type="button" class="strip-more" id="strip-more" aria-label="show the earlier turns">{ICONS["down"]}</button>' if before else ""
+    return f'\n    <nav class="strip" id="strip" aria-label="the turns, as their scroll bar"><span class="thumb"></span>{marks}</nav>{more}' if rows or before else ""
 
 
 def headline(t: Turn | Chat) -> str:
@@ -2271,14 +2309,13 @@ def headline(t: Turn | Chat) -> str:
 
 def column(v: View, now: datetime) -> str:
     """What the agent is doing now (`now_entry`), then what the turns link, sorted by what it is opened for, between the
-    links to the sessions that continued this one and the one it continued."""
+    links to the sessions that continued this one."""
     session = v.session
-    later = "".join(session_end(session, "next", s) for s in session.following)
-    earlier = session_end(session, "previous", session.previous) if session.previous else ""
+    later = "".join(session_end(session, s) for s in session.following)
     listed = "".join(link_group(name, [l for l in v.links if l.group == name]) for name in LINK_GROUPS)
     return f"""
   <aside class="column" id="{COLUMN}" aria-labelledby="column-title">
-    <div class="column-head"><h2 class="unseen" id="column-title">Links</h2><span class="grow"></span>{newest_control(v.rows)}<button type="button" class="ib fold" id="fold-links" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the links"{tip("Fold the links" + chr(10) + "The turns get the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{now_entry(session.plan, now)}{later}{listed or '<p class="v-meta">no turn links anything yet</p>'}{earlier}
+    <div class="column-head"><h2 class="unseen" id="column-title">Links</h2><span class="grow"></span>{newest_control(v.rows)}<button type="button" class="ib fold" id="fold-links" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the links"{tip("Fold the links" + chr(10) + "The turns get the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{now_entry(session.plan, now)}{later}{listed or '<p class="v-meta">no turn links anything yet</p>'}
   </aside>"""
 
 
@@ -2316,16 +2353,12 @@ def now_entry(plan: tuple[PlanStep, ...], now: datetime) -> str:
             f'<span class="now-line"></span>{between}</button>')
 
 
-CHEVRONS = {"next": "M3 8.5 7 4.5l4 4", "previous": "M3 5.5l4 4 4-4"}
-SESSION_ENDS = {"next": "Continued in", "previous": "Continues"}
-
-
-def session_end(session: Session, label: str, other: str) -> str:
-    """A link at an end of the column to the page of a session this one continued or was continued in."""
+def session_end(session: Session, other: str) -> str:
+    """A link at the head of the column to the page of a session this one was continued in."""
     title = session.titles.get(other) or other[:8]
-    return (f'\n    <a class="tl-end {label}" href="{esc((session.others[other] / PAGE).as_uri())}" title="{SESSION_ENDS[label]}: {esc(strip_tags(inline(title)))} · {esc(other)}">'
+    return (f'\n    <a class="tl-end next" href="{esc((session.others[other] / PAGE).as_uri())}" title="Continued in: {esc(strip_tags(inline(title)))} · {esc(other)}">'
             f'<svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" '
-            f'stroke-linejoin="round" aria-hidden="true"><path d="{CHEVRONS[label]}"/></svg>'
+            f'stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5 7 4.5l4 4"/></svg>'
             f'<span class="title">{esc(strip_tags(inline(title)))}</span></a>')
 
 

@@ -53,7 +53,7 @@ let follow = "cursor"
 const scrollTo = (top, how = behavior()) => { follow = "cursor"; pane.scrollTo({ top, behavior: how }) }
 const atTop = () => {
   const top = pane.getBoundingClientRect().top + MARGIN
-  return blocks.find((b) => boxOf(b).getBoundingClientRect().bottom > top + 1)
+  return blocks.find((b) => boxOf(b).getBoundingClientRect().bottom > top + 1) ?? blocks.at(-1)
 }
 const inView = () => {
   const p = pane.getBoundingClientRect()
@@ -78,7 +78,8 @@ const mark = () => {
   pane.querySelectorAll(".fold-head").forEach((h) => h.classList.toggle("at", h.parentElement === onFold || h.parentElement === onRun))
   ticks.forEach((t, n) => t.classList.toggle("cur", n === cur))
 }
-for (const d of runs) d.addEventListener("toggle", mark)
+const watchRuns = (some) => { for (const d of some) d.addEventListener("toggle", mark) }
+watchRuns(runs)
 const focusBlock = (i, how, fold = null) => {
   if (!blocks.length) return
   cur = Math.max(0, Math.min(blocks.length - 1, i))
@@ -120,7 +121,10 @@ const stand = (list) => {
 }
 const foldHere = () => { const list = walk(); return onFold ?? list[stand(list)]?.fold ?? null }
 const stepTo = (by) => {
-  const list = walk(), to = list[cur < 0 ? 0 : Math.max(0, Math.min(list.length - 1, stand(list) + by))]
+  const list = walk(), n = cur < 0 ? 0 : stand(list) + by, link = moreLink()
+  if (document.activeElement === link && by < 0) return focusBlock(cur)
+  if (link && n >= list.length) { follow = "cursor"; link.focus({ preventScroll: true }); return keepInView(pane, link) }
+  const to = list[Math.max(0, Math.min(list.length - 1, n))]
   if (!to) return
   if (!to.fold || to.fold.matches(".run")) return focusBlock(to.i, undefined, to.fold)
   cur = to.i
@@ -160,7 +164,8 @@ const clear = (turn) => {
 }
 // in the next frame: marking a table resizes its turn, which a browser logs as an error from inside an observer's callback
 const clearing = new ResizeObserver((sized) => requestAnimationFrame(() => new Set(sized.map((s) => s.target.closest(".turn"))).forEach(clear)))
-blocks.filter((b) => b.querySelector(TABLES)).forEach((b) => { clearing.observe(b); clearing.observe(b.querySelector(".rail")) })
+const watchTables = (some) => some.filter((b) => b.querySelector(TABLES)).forEach((b) => { clearing.observe(b); clearing.observe(b.querySelector(".rail")) })
+watchTables(blocks)
 
 // ---- no scrollbars: a fade at whichever edge of a pane has more to scroll to
 
@@ -788,7 +793,7 @@ views.forEach((b) => b.addEventListener("click", () => { setView(b.dataset.view)
 
 const reveal = (id, how) => {
   const el = id && document.getElementById(id)
-  if (!el) return
+  if (!el) return void seek(id, how)
   if (el.matches(".t-on a")) return el.click()  // its card is on the page it went on to
   if (dialog && dialog.contains(el) && el.matches(".card")) {
     if (loaded) openCard(rowOf(el.id))
@@ -813,6 +818,112 @@ document.addEventListener("click", (e) => {
   reveal(a.getAttribute("href").slice(1))
 })
 
+// ---- the contexts before this one: a context's turns come from its own page as the reader asks for them, and go below the last
+// The renderer wrote an element where each context began (`context_ends`), all but the newest's hidden until the turns
+// above it are here. A page opened as a file cannot read another, so there each is a link to that page.
+
+const ends = [...pane.querySelectorAll(".context-end")]
+const moreEnd = () => ends.find((e) => !e.hidden && e.querySelector(".earlier-turns"))
+const moreLink = () => moreEnd()?.querySelector(".earlier-turns")
+const joined = new Map()  // each context whose turns were fetched, to the ids of its elements that were taken here, each with its new one
+const SESSION_IDS = /^(t\d+|[qa]\d+|chat-.+)$/
+let extending = null
+const extend = () => (extending ??= moreEnd() ? fetchTurns(moreEnd()).finally(() => (extending = null)) : null) ?? Promise.resolve(null)
+// Answers the blocks it added, null where it could not.
+const fetchTurns = async (end) => {
+  const link = end.querySelector(".earlier-turns"), url = new URL(link.dataset.page, location.href)
+  link.setAttribute("aria-busy", "true")
+  let page
+  try {
+    const answer = await fetch(url)
+    if (!answer.ok) throw new Error(`${answer.status} ${answer.statusText}`)
+    page = new DOMParser().parseFromString(await answer.text(), "text/html")
+  } catch (e) {
+    link.removeAttribute("aria-busy")
+    say(`the earlier turns could not be read: ${e.message}`)
+    return null
+  }
+  const theirs = page.querySelector(".turns"), renamed = {}
+  theirs.querySelectorAll(".context-end").forEach((e) => e.remove())
+  // an item settled there has its card on that page, so what names it leads to it under its turn
+  theirs.querySelectorAll(".aq > a.k").forEach((a) => (a.parentElement.id ||= a.getAttribute("href").slice(1)))
+  for (const el of theirs.querySelectorAll("[id]")) if (document.getElementById(el.id)) {
+    renamed[el.id] = `${end.dataset.context.slice(0, 8)}-${el.id}`
+    el.id = renamed[el.id]
+  }
+  for (const el of theirs.querySelectorAll("[src], [href]")) for (const at of ["src", "href"]) {
+    const to = el.getAttribute(at)
+    if (to?.startsWith("#")) el.setAttribute(at, `#${renamed[to.slice(1)] ?? to.slice(1)}`)
+    else if (to) el.setAttribute(at, new URL(to, url).href)
+  }
+  const added = [...theirs.querySelectorAll("[data-block]")]
+  const calls = new URL(page.getElementById("now")?.dataset.src ?? "tool-calls.js", url).href
+  const was = Object.fromEntries(Object.entries(renamed).map(([old, id]) => [id, old])), records = JSON.parse(page.getElementById("sources").textContent)
+  for (const b of added) {
+    if (b.matches("details")) b.open = false
+    Object.assign(b.dataset, { calls, turn: was[b.id] ?? b.id })
+    sources[b.id] = records[b.dataset.turn]
+  }
+  for (const whole of ["session", "session-meta"]) sources[whole] = `${records[whole]}\n---\n\n${sources[whole]}`
+  joined.set(end.dataset.context, renamed)
+  end.after(...theirs.children)
+  link.remove()
+  const next = ends[ends.indexOf(end) + 1]
+  if (next) next.hidden = false
+  const folds = added.map(runOf).filter((run, n, all) => run && all.indexOf(run) === n)
+  blocks.push(...added)
+  turns.push(...added.filter((b) => b.matches("details.turn")))
+  runs.push(...folds)
+  const marks = added.map(tickOf)
+  ticks.push(...marks)
+  document.getElementById("strip").append(...marks)
+  watchRuns(folds)
+  watchTables(added)
+  added.forEach((b) => { tipTags(b); keepWritten(b) })
+  document.getElementById("strip-more").hidden = !moreLink()
+  dispatchEvent(new Event("turns"))
+  refade()
+  return added
+}
+// a turn's mark on the scroll bar, as the renderer writes one (`strip`)
+const tickOf = (b) => {
+  const part = (cls, text) => Object.assign(document.createElement("span"), { className: cls, textContent: text })
+  const tick = Object.assign(document.createElement("a"), { className: "tick", href: `#${b.id}`, tabIndex: -1 })
+  tick.dataset.when = b.dataset.at ? new Date(b.dataset.at).toLocaleString("sv").slice(0, 16) : ""
+  const says = b.matches("details") ? b.querySelector(".hl") : b.querySelector(".reply > *")
+  tick.append(part("of", b.matches("details") ? `Turn ${b.dataset.turn.slice(1)}` : "Chat"), " ", part("hl", says?.textContent.trim() ?? ""))
+  return tick
+}
+const lengthen = async () => {
+  const added = await extend()
+  if (added?.length) focusBlock(blocks.indexOf(added[0]))
+}
+// a turn or an item an earlier context holds, looked for one context after the other
+const seek = async (id, how) => {
+  while (SESSION_IDS.test(id) && !document.getElementById(id)) if (!(await extend())) return
+  if (document.getElementById(id)) reveal(id, how)
+}
+// a link to the page of an earlier context leads to its turns here
+const toContext = async (context, id) => {
+  while (!joined.has(context)) if (!(await extend())) return
+  const to = joined.get(context)[id] ?? id
+  if (to) return reveal(to)
+  const first = blocks.find((b) => ends.find((e) => e.dataset.context === context).compareDocumentPosition(b) & 4)
+  if (first) focusBlock(blocks.indexOf(first))
+}
+if (location.protocol !== "file:") addEventListener("click", (e) => {
+  const a = e.target.closest?.("a[href]")
+  if (!a || e.button || e.ctrlKey || e.metaKey || e.shiftKey) return
+  const [, context] = decodeURIComponent(new URL(a.href).pathname).match(/\/([^/]+)\/index\.html$/) ?? []
+  if (!ends.some((end) => end.dataset.context === context)) return
+  // ahead of the hub, which would open that page
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  if (a === moreLink()) lengthen()
+  else toContext(context, new URL(a.href).hash.slice(1))
+}, true)
+document.getElementById("strip-more")?.addEventListener("click", () => moreLink()?.click())
+
 // ---- the reader's place, kept across a reload
 // The hub reloads the page each time a turn renders. Before it unloads, the page saves the block at
 // the top of the pane and the offset into it, the open turns and the rest of what the reader set,
@@ -836,6 +947,8 @@ const placeInTurns = () => {
 const place = () => ({
   ...(pane.checkVisibility() ? placeInTurns() : left),
   newest: blocks.length ? blocks[0].id : null,
+  context: STAGED,
+  contexts: joined.size,
   turns: turns.map((t) => t.id),
   open: turns.filter((t) => t.open).map((t) => t.id),
   more: turns.filter((t) => moreOf(t)?.open).map((t) => t.id),
@@ -889,15 +1002,18 @@ let saved = null
 try { saved = JSON.parse(sessionStorage.getItem(KEY)) } catch {}
 seen = saved ? saved.seen : null
 const arrival = performance.getEntriesByType("navigation")[0]
-if (location.hash && (!arrival || arrival.type === "navigate")) reveal(location.hash.slice(1), "auto")
-else if (saved) restore(saved)
-reach()
+const arrive = () => {
+  if (location.hash && (!arrival || arrival.type === "navigate")) reveal(location.hash.slice(1), "auto")
+  else if (saved) restore(saved)
+  reach()
+}
+arrive()
 refade()
 
 // ---- a turn by its number: t, then the digits it shows
 
 let typed = null  // the digits typed after t, while a turn is being named
-const numbers = turns.map((t) => t.id.slice(1))
+const numbered = () => turns.filter((t) => /^t\d+$/.test(t.id)).map((t) => t.id.slice(1))
 const forms = (key) => [key, String(+key)]  // 07 is typed as 07 or as 7
 const goTo = (key) => {
   typed = null
@@ -907,15 +1023,20 @@ const goTo = (key) => {
   say(`turn ${key}`)
 }
 // a turn named by the digits so far, and whether a longer number still starts with them
-const named = () => numbers.find((k) => forms(k).includes(typed))
-const longer = () => numbers.some((k) => forms(k).some((f) => f.length > typed.length && f.startsWith(typed)))
+const named = () => numbered().find((k) => forms(k).includes(typed))
+const longer = () => numbered().some((k) => forms(k).some((f) => f.length > typed.length && f.startsWith(typed)))
+const notHere = () => {
+  if (moreLink() && +typed < Math.min(...numbered())) seek(`t${typed.padStart(2, "0")}`)
+  else say(`no turn ${typed}`)
+  typed = null
+}
 const byNumber = (e) => {
   if (/^[0-9]$/.test(e.key)) typed += e.key
   else if (e.key === "Backspace") typed = typed.slice(0, -1)
   else if (e.key === "Enter") {
     const key = named()
     if (key) goTo(key)
-    else { say(`no turn ${typed}`); typed = null }
+    else notHere()
     return true
   } else {
     typed = null
@@ -924,7 +1045,7 @@ const byNumber = (e) => {
   }
   const key = named()
   if (key && !longer()) goTo(key)
-  else if (!key && !longer()) { say(`no turn ${typed}`); typed = null }
+  else if (!key && !longer()) notHere()
   else say(`turn ${typed}…`, true)
   return true
 }
@@ -959,7 +1080,8 @@ document.addEventListener("scroll", hideTip, true)
 
 // A tag's preview is a tooltip too: the renderer writes it as the link's title, which the browser
 // would show in its own plain box, late.
-document.querySelectorAll("a.qualified[title]").forEach((a) => { a.dataset.tip = a.title; a.removeAttribute("title") })
+const tipTags = (within) => within.querySelectorAll("a.qualified[title]").forEach((a) => { a.dataset.tip = a.title; a.removeAttribute("title") })
+tipTags(document)
 
 // ---- copying
 
@@ -1083,7 +1205,9 @@ if (earlier) {
 // ---- copying
 
 // Each link's file:// URL as rendered, kept before the hub rewrites it to /f/ for http, so c still copies its path.
-const written = new Map([...document.querySelectorAll('a[href^="file:" i]')].map((a) => [a, a.href]))
+const written = new Map()
+const keepWritten = (within) => within.querySelectorAll('a[href^="file:" i]').forEach((a) => written.set(a, a.href))
+keepWritten(document)
 
 // c copies the link or code under the pointer, or the link Tab focused: a path written as code as the turn
 // shows it, `:line` and all, since a click opens the file and the browser's own copy gives its URL;
@@ -1172,7 +1296,7 @@ document.addEventListener("keydown", (e) => {
     case "G": focusBlock(blocks.length - 1); break
     case "N": toNewest(); break
     case "n": if (current() && !isPast(current()) && !isHead(current())) note(current()); else say("no item in focus: ] picks one"); break
-    case "t": if (numbers.length) { typed = ""; say("turn …", true) } break
+    case "t": if (numbered().length) { typed = ""; say("turn …", true) } break
     case "[": case "]": if (stops().length) { setView("tasks"); fold(false); focusRow(at < 0 ? 0 : at) } break
     case "A": if (pastList && !pastList.hidden) {
       // one the reader does not see is shown, open or not
@@ -1217,3 +1341,17 @@ document.addEventListener("keydown", (e) => {
   }
   e.preventDefault()
 })
+
+// ---- what a page with contexts before it opens on
+
+;(async () => {
+  // a context that has said nothing yet opens on the turns of the one before
+  const bare = !blocks.some((b) => b.id !== "t00"), same = saved?.context === STAGED
+  const wants = () => joined.size < Math.max(bare ? 1 : 0, same ? saved.contexts : 0)
+    || (saved && !same && !saved.caughtUp && saved.anchor && !document.getElementById(saved.anchor))
+  if (!wants()) return
+  while (wants()) if (!(await extend())) break
+  const first = turns.find((t) => t.id !== "t00")
+  if (bare && !saved && first) first.open = true
+  arrive()
+})()

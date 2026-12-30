@@ -70,7 +70,7 @@ from left_open import ASK_S, BIN, CARRIED, Ask, asked, left_open, line_of, put_o
 from live_hook import locked  # noqa: E402
 from session_dir import left_alone  # noqa: E402
 from session_page import (  # noqa: E402
-    HANDOFF, PAGE, PAGES, PREVIOUS, RecordError, account, goes_on_in, located, make_session_directory, pages_directory, predecessor, read_session,
+    HANDOFF, PAGE, PAGES, PREVIOUS, RecordError, account, draws_pages, goes_on_in, located, make_session_directory, pages_directory, predecessor, read_session,
     sessions_before, taken_over, title_of, took_over, went_on_from, write_page,
 )
 
@@ -124,12 +124,12 @@ def pick_up(handoff: Path, renders: Callable[..., object], starts: Callable[...,
     say(f"linked: {linked}")
     which, missing = recorded(text)
     say(f"recorded: {which}")
-    brought, record = brings(continues(text))
+    brought, _ = brings(continues(text))
     held = git(handoff, "rev-parse", "HEAD").stdout.strip()
     retired, failed = retire(handoff)
     say(f"retired: {retired}")
     reading = read_for_threads(handoff, held, continues(text), starts)  # after that commit: it commits tickets in the same repo
-    render_with(renders, record, before)
+    render_with(renders, before)
     # the status comes first: a tool that cuts a long output short keeps its start
     print(missing + brought + reading + text, end="" if text.endswith("\n") else "\n", flush=True)
     return failed
@@ -138,13 +138,15 @@ def pick_up(handoff: Path, renders: Callable[..., object], starts: Callable[...,
 def go_on_after(session: str, renders: Callable[..., object]) -> None:
     linked, before = link(session)
     say(f"linked: {linked}")
-    brought, record = brings(session)
-    render_with(renders, record, before)
+    brought, _ = brings(session)
+    render_with(renders, before)
     print(brought or f"The context before, {session}, left nothing open.\n", end="")
 
 
-def render_with(renders: Callable[..., object], record: Path | None, before: Path | None) -> None:
-    if pages := [d for d in (record and record.parents[1], before) if d]:
+def render_with(renders: Callable[..., object], before: Path | None) -> None:
+    """This session's page, there from now on rather than from its first turn's end, and the one before it."""
+    own = pages_directory(account(), session_id())
+    if pages := [*([own] if (own / PREVIOUS).is_file() and draws_pages(own) else []), *([before] if before else [])]:
         renders(*pages)
 
 

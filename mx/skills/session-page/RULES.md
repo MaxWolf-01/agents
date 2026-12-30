@@ -3,7 +3,7 @@
 This session answers on its **session page**, which the user reads in place of the terminal. A turn that delivers something (an answer, an artifact, a question, a to-do, a landing) leaves notes, from which a **narrator**, a model that reads the page and never your context, writes the turn record the user reads.
 Such a turn ends without a chat message: the Stop hook shows the record's headline, the page's link and what waits on the user in its place.
 
-`session-page` prints the directory the notes and records go in, and on its second line the paths of the next turn's notes and record, the tags its first new question and to-do take, and whether `session.md` is written yet.
+`session-page` prints the directory the notes and records go in, and on its second line the paths of the next turn's notes and record, the next free tags, and whether `session.md` is written yet.
 
 A turn that delivers something, in order:
 

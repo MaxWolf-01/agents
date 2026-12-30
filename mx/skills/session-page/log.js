@@ -61,11 +61,32 @@
     if (integrity) Object.assign(s, { integrity, crossOrigin: "anonymous" })
     document.head.append(s)
   })
+  // the steps of an earlier context's turns by the file they are in, each file read once; null where there is none
+  const earlier = new Map()
+  const loadEarlier = (src) => {
+    if (earlier.has(src)) return
+    earlier.set(src, null)
+    reads = reads.then(async () => {
+      const own = window.toolCalls
+      window.toolCalls = null
+      await script(src).catch(() => {})
+      for (const steps of Object.values(window.toolCalls ?? {})) for (const s of steps) if (s.images) s.images = s.images.map((image) => new URL(image, src).href)
+      earlier.set(src, window.toolCalls)
+      window.toolCalls = own
+      if (isOpen()) draw()
+    })
+  }
+  const stepsOf = (b) => {
+    if (!b.dataset.calls) return window.toolCalls?.[b.id]
+    loadEarlier(b.dataset.calls)
+    return earlier.get(b.dataset.calls)?.[b.dataset.turn]
+  }
+  let reads = Promise.resolve()  // one file after the other, since each sets the same `toolCalls`
   let loading = false, settled = false  // whether tool-calls.js was asked for, and whether it came or failed
   const load = () => {
     if (loading) return
     loading = true
-    script(nowRow.dataset.src).catch(() => {}).finally(() => { settled = true; if (isOpen() && shownFor !== LIVE) draw() })
+    reads = script(nowRow.dataset.src).catch(() => {}).finally(() => { settled = true; if (isOpen() && shownFor !== LIVE) draw() })
     script(HLJS, HLJS_SRI).then(() => panel.querySelectorAll("pre.code").forEach(colourOnSight), () => {})
   }
   // the turn under way's calls as the file has them now, null with none under way; no file is none either
@@ -262,7 +283,7 @@
     if (!same) { turned = new Set(); colours.clear() }
     shownFor = now
     panel.dataset.level = level
-    const steps = (shownFor === LIVE ? window.liveCalls.steps : window.toolCalls && shownFor && window.toolCalls[shownFor.id]) || []
+    const steps = (shownFor === LIVE ? window.liveCalls.steps : shownFor && stepsOf(shownFor)) || []
     shownSteps = steps
     const did = steps.filter((s) => s.kind !== "said")
     const first = did[0], last = did[did.length - 1]

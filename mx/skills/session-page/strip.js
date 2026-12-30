@@ -11,6 +11,8 @@
   const askedIn = (b) => asks.rows.filter((row) => row.dataset.turn === b.id)
   const scale = () => pane.scrollHeight / strip.clientHeight  // px of the turns to one of the bar
   let at = []  // each block's height in the bar, in px
+  const stops = ends.map((end) => ({ end, mark: Object.assign(document.createElement("span"), { className: "stop-mark" }) }))
+  strip.append(...stops.map((s) => s.mark))
 
   const place = () => {
     thumb.style.top = `${pane.scrollTop / scale()}px`
@@ -20,6 +22,10 @@
     if (!strip.checkVisibility()) return
     at = blocks.map((b) => offsetIn(boxOf(b)) / scale() + 5)
     ticks.forEach((t, n) => (t.style.top = `${at[n]}px`))
+    for (const { end, mark } of stops) {
+      mark.hidden = end.hidden
+      if (!end.hidden) mark.style.top = `${offsetIn(end) / scale() + 5}px`
+    }
     place()
   }
   const drawStates = () => blocks.forEach((b, n) => {
@@ -33,6 +39,7 @@
   for (const el of [pane, pane.querySelector(".turns")]) sizes.observe(el)
   pane.addEventListener("scroll", place, { passive: true })
   addEventListener("asks", drawStates)
+  addEventListener("turns", () => { drawStates(); draw() })
   drawStates()
 
   // ---- what lies under the pointer: a question's mark within its reach, else the turn that spans the height
@@ -45,7 +52,9 @@
   }
   const MOST = 3  // questions the card names
   const show = (e) => {
-    const n = under(e), t = ticks[n], rows = askedIn(blocks[n])
+    const n = under(e), t = ticks[n]
+    if (!t) return
+    const rows = askedIn(blocks[n])
     fly.innerHTML = `<span class="v-meta">${esc(t.querySelector(".of").textContent)} · ${esc(t.dataset.when)}</span>${esc(t.querySelector(".hl").textContent)}` +
       (rows.length ? rows.slice(0, MOST).map((row) => { const s = asks.stateOf(row); return `<div class="fly-ask" data-state="${s}"><span class="ask-state"></span><span><em>You asked. ${asks.MEANS[s][0]}</em>${esc(titleOf(row))}</span></div>` }).join("") +
         (rows.length > MOST ? `<div class="says">and ${rows.length - MOST} more</div>` : "") : `<div class="says">A line is a turn you asked no question in.</div>`)
