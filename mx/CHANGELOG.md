@@ -1,3 +1,18 @@
+## 1.8.0
+
+- On the board, `o` opens one more level of detail and `O` closes one
+  The levels are the row's group, its parent's row, the row and its comments; with no row in hand, the same for everything on show. `x`, `X`, `z`, Enter on a row and Escape folding it are gone, `g` alone goes to the top, and the keys and their card come from keys.js as on the other pages.
+- `o` opens one more level of detail and `O` closes one, on every page with a key list; in the hub `d` marks an item done
+  keys.js, which every page of the house takes its keys from, holds the pair, and a check refuses a page that uses these letters for anything else. diffview, the landscape, the retro's report, the talk page and the hub's list have it; `z`, `F` and "fold every file" are gone from diffview. max, 2026-12-27: "o for open and O for close"; 2026-12-30: yes to its going live (Q24).
+- The module that keeps work is real
+- A thread that a hand-off only points to in an older one gets its ticket
+  When a hand-off is picked up, the reader that files max's threads without a home also reads each older hand-off that one names, a retired one from git as it last stood, one step back. READER.md, the text that tells it what to look for, says so. On three real hand-offs of December it found the picture trial, which six hand-offs had only pointed to, in 12 of 12 readings, for about 5 cents each.
+- A middle click on the rail always opens its tab
+- The job mail test passes as any user
+- The hub tab in Firefox updates unseen
+- The order of max's list outlives a restart of the hub and a tracker that cannot be read
+  A hub that has just started had no answer from any tracker, listed their tickets and findings as none, and the hypervisor took them for gone and dropped its judgments of all of them: 338 on 2026-12-30. The hub now goes on from what the hub before it last listed until each tracker has answered or failed. A tracker that fails keeps its items, under a line that says since when. `tracked` in GET /api/hub says which trackers were read, and of what failed whose items it covers. The hypervisor drops a ticket's or finding's judgment only where its tracker was read and lacks it, and none on the word of an older hub, which does not say.
+
 ## 1.7.0
 
 - Two tests that were red on a loaded machine wait for what they depend on
