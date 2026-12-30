@@ -519,6 +519,7 @@ def skill_copy(toy: Path) -> Path:
     (skill / "tracker").symlink_to(SKILL.parent / "tracker")
     (skill / "model-runs").mkdir()
     shutil.copy(SKILL.parent / "model-runs" / "model-runs", skill / "model-runs" / "model-runs")
+    (skill / "model-runs" / "trial.py").symlink_to(SKILL.parent / "model-runs" / "trial.py")
     (toy.parent / "bin").mkdir(exist_ok=True)
     for command in ("job", "room"):
         (toy.parent / "bin" / command).symlink_to(SKILL.resolve().parents[1] / "bin" / command)
