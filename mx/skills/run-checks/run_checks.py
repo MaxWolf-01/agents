@@ -454,8 +454,8 @@ class Out:
     def ended(self, one: Tried, status: str) -> Run | None:
         if status in ("", on_host.GONE):
             self.failed[one.host] = f"the run on {one.host} was cut off, as by a reboot there"
-        elif one.now.phase != "runs" and status == str(REFUSED) and one.host == on_host.this_host():
-            say("this machine takes the check no longer, so it goes back")
+        elif one.now.phase != "runs" and status == str(REFUSED):
+            say(f"{one.host} takes the check no longer, so it goes back")
             self.drop(one)  # and may be tried again, should no other machine answer by then
         elif one.now.phase != "runs":
             self.failed[one.host] = f"{one.host} did not start it: {last_line(one.log)}"
@@ -538,12 +538,13 @@ class Out:
         # else, known or silent, could offer what they need. They are a few, and max ruled that they run there (2026-12-30).
         exempt = bool(self.upcoming.only) and not others
         now = want if self.patient else "at once"
-        machine, last_resort = chosen(machines, tried, now), False
-        if not machine and want == "any" and not chosen(machines, tried, "any") and here not in tried and len(others) == len(machines):
+        takes = [one for one in machines if one["target"] == here or not one["closed"]]  # `room may` answers for this one
+        machine, last_resort = chosen(takes, tried, now), False
+        if not machine and want == "any" and not chosen(takes, tried, "any") and here not in tried and len(others) == len(machines):
             machine, last_resort = self.this_machine(), True
         if machine and machine["target"] == here and not exempt and (why := refusal_here(self.asked.label)):
             self.say_once(why)
-            machines, machine = others, chosen(others, tried, now)
+            machines, machine = others, chosen([one for one in takes if one["target"] != here], tried, now)
         self.more = any(one["target"] not in tried for one in machines)
         if machine and last_resort:
             say("no other machine that could run it answers, so it goes to this one")

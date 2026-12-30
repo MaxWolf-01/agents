@@ -9,6 +9,7 @@ import os
 import select
 import signal
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -37,18 +38,6 @@ if [ "$1" = list ]; then
 fi
 while [ "$1" != -- ]; do [ "$1" != --as ] || as=$2; shift; done; shift
 [ ! -e ~/full ] || { echo "room: $as waits for room" >&2; cat ~/full; }
-exec "$@"
-"""
-# Room on a laptop that closes as a run comes up, and writes down each run it was asked for.
-CLOSING = """#!/usr/bin/env bash
-case $* in
-    "run --help") echo "[--may]"; exit ;;
-    list*) echo '{"spare": 20, "battery": false, "free": 20, "most": 30, "worker": null, "first_worker": null, "now": [], "next": []}'; exit ;;
-    may*) [ ! -e "$ASKED" ] || { echo "room: closed" >&2; exit 3; }; exit ;;
-esac
-options=$*; echo "ROOM_MAY=$ROOM_MAY ${options%% -- *}" >> "$ASKED"
-[[ $* != *--may* ]] || { echo "room: closed" >&2; exit 3; }
-while [ "$1" != -- ]; do shift; done; shift
 exec "$@"
 """
 TESTS = """import os, pytest
@@ -226,39 +215,55 @@ def test_a_landings_check_leaves_this_machine_only_with_the_dev_shell_that_bring
 
 
 @pytest.fixture
-def laptop(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """This machine as a laptop with `CLOSING` and a camera, neither of which the two others have. Holds the runs `room` was asked for."""
-    here = repo.parent / "home"
-    executable(repo.parent / "own/room", CLOSING)
+def laptop(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[str]]:
+    """This machine as a laptop that takes agents' work by word, with a camera, which neither of the two others has, and an
+    agent's shell on it. Gives the command that asks the real `room` something there, outside any heavy run this test is in."""
+    here, listed = repo.parent / "home", repo.parent / "room"
+    for made in (here, listed):
+        made.mkdir()
+    for name in ("lock", "by-word"):
+        (listed / name).touch()
     executable(repo.parent / "own/camera", "#!/bin/sh\n")
-    here.mkdir()
-    executable(repo.parent / "bin/ssh", SSH.replace("bin:$PATH", "bin:$THEIRS"))
-    for name, value in dict(HOME=here, PATH=f"{repo.parent}/own:{os.environ['PATH']}", THEIRS=os.environ["PATH"], ASKED=repo.parent / "asked", ROOM_MAY="1").items():
+    executable(repo.parent / "bin/ssh", SSH.replace("bin:$PATH", "bin:$THEIRS ROOM_DIR=/dev/null"))
+    for name, value in dict(HOME=here, PATH=f"{repo.parent}/own:{COMMAND.parent}:{os.environ['PATH']}", THEIRS=os.environ["PATH"], ROOM_DIR=listed, ROOM_MAY="1").items():
         monkeypatch.setenv(name, str(value))
-    return repo.parent / "asked"
+    return lambda *asked: ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "room", *asked]
 
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_a_landing_whose_check_this_machine_refuses_as_it_starts_is_not_red(repo: Path, laptop: Path) -> None:
-    said("git", "checkout", "-q", "-b", "feature", cwd=repo)
-    commit(repo, "new.txt", "new\n")
-    said("git", "checkout", "-q", "main", cwd=repo)
-    landed = subprocess.run([str(COMMAND.with_name("mq")), "merge", "feature", "--into", "main", "--check", "touch ran"], cwd=repo, input="it lands\n",
-                            capture_output=True, text=True, timeout=90)
-    assert landed.returncode == 1 and "room: closed" in landed.stderr and "gave no result" in landed.stderr, landed.stderr
-    (asked,) = laptop.read_text().splitlines()
-    assert "run --may --needs 4G" in asked and list((repo.parent / "home/.cache/mx-runs").iterdir()) == []
+@pytest.mark.user_systemd
+def test_a_check_that_waits_on_a_laptop_as_it_closes_gives_no_result_and_is_not_red(repo: Path, laptop: Callable[..., list[str]]) -> None:
+    if subprocess.run(laptop("open", "--until", time.strftime("%H:%M", time.localtime(time.time() + 3600)))).returncode == 3:
+        pytest.skip("this machine runs on battery")
+    fifo = repo.parent / "go"
+    os.mkfifo(fifo)
+    under_way = subprocess.Popen(laptop("run", "--needs", "0.1G", "--", "sh", "-c", f"echo up; cat {fifo}"), env=os.environ | {"ROOM_MAY": "0"}, stdout=subprocess.PIPE, text=True)
+    assert under_way.stdout.readline() == "up\n"
+    call = subprocess.Popen([str(COMMAND), "--here", "--needs", "mem=1G", "touch", str(repo.parent / "ran")], cwd=repo, stderr=subprocess.PIPE, text=True)
+    waited = next(line for line in call.stderr if "waits for room" in line)
+    subprocess.run(laptop("close"), check=True)
+    fifo.write_text("")
+    _, err = call.communicate(timeout=120)
+    assert under_way.wait(60) == 0 and "this machine takes one heavy run at a time" in waited
+    assert call.returncode == 125 and "takes the check no longer" in err and "is closed for agents' work while gpus or plain answers" in err, err
+    assert not (repo.parent / "ran").exists() and list((repo.parent / "home/.cache/mx-runs").iterdir()) == []
 
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_a_test_nothing_but_this_machine_can_run_starts_here_unasked(repo: Path, laptop: Path) -> None:
-    commit(repo, "test_t.py", TESTS.replace('needs("gpu")', 'needs("sh")').replace('os.environ["QUEUED"] == "1"', '"ROOM_MAY" not in os.environ').replace("(): pass", '(): assert "ROOM_MAY" not in os.environ', 1))
-    done = run(repo, "uv", "run", "--quiet", "--offline", "--with", "pytest", "pytest", "-q", "-p", "no:cacheprovider")
+@pytest.mark.user_systemd
+def test_on_a_closed_laptop_only_the_tests_nothing_else_can_run_start_and_as_a_heavy_run(repo: Path, laptop: Callable[..., list[str]]) -> None:
+    where = f"""(): open({str(repo.parent / "ran")!r}, "a").write(f"{{os.environ['HOME']}} {{os.environ.get('ROOM_MAY')}} {{open('/proc/self/cgroup').read()}}")"""
+    commit(repo, "test_t.py", TESTS.replace('needs("gpu")', 'needs("sh")').replace(':\n    assert os.environ["QUEUED"] == "1"', where[2:]).replace("(): pass", where))
+    checked = ("--needs", "mem=1G", "uv", "run", "--quiet", "--offline", "--with", "pytest", "pytest", "-q", "-p", "no:cacheprovider")
+    refused = run(repo, "--here", *checked)
+    assert refused.returncode == 125 and "is closed for agents' work while gpus or plain answers" in refused.stderr and not (repo.parent / "ran").exists(), refused.stderr
+    done = run(repo, *checked)
     assert done.returncode == 0 and "ran there: test_t.py::test_photo (needs camera)" in done.stderr, done.stderr
-    (asked,) = laptop.read_text().splitlines()
-    assert asked.startswith("ROOM_MAY=0 run --needs 4G --as ") and "the tests left" in asked
+    *others, photo = [line.split(" ", 2) for line in (repo.parent / "ran").read_text().splitlines()]
+    assert [(home, may) for home, may, _ in others] == [(str(repo.parent / "machines/plain"), "None")] * 2
+    assert photo[:2] == [str(repo.parent / "home"), "None"] and "/room-" in photo[2]
 
 
 @pytest.fixture

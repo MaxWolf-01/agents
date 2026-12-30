@@ -9,6 +9,7 @@ tests/hosts/readings.test.
 import io
 import json
 import sys
+import time
 
 import pytest
 
@@ -29,15 +30,20 @@ def entry(**said) -> dict:
 
 
 def r(target: str, *, account="personal", isolated=True, state="up", held=0, slots=6, offers=("x86_64",),
-      free=8388608, most=10485760, pressure=1.0, withholds=(), placement=None, slow_line=None, room=None):
+      free=8388608, most=10485760, pressure=1.0, withholds=(), placement=None, slow_line=None, room=None, runs=()):
     slow = hosts.SlowLine(*slow_line) if isinstance(slow_line, tuple) else slow_line
     return Reading(target, target.split("@")[1], account, isolated, state, held, slots, list(offers), free, most,
-                   pressure, list(withholds), placement, slow, [], room)
+                   pressure, list(withholds), placement, slow, list(runs), room)
 
 
-def keeps(*, worker=None, now=(), next=()) -> dict:
+def keeps(*, worker=None, now=(), next=(), **said) -> dict:
     """What `room list --json` says on a machine that keeps a list, of what `hosts` reads there."""
-    return {"worker": worker, "now": list(now), "next": list(next)}
+    return {"worker": worker, "now": list(now), "next": list(next), **said}
+
+
+def desk(*, until=None, runs=(), worker=None) -> Reading:
+    """A machine that takes agents' work only while it is open, here until <until>."""
+    return r("agent@desk", placement="last", runs=runs, room=keeps(worker=worker, by_word=True, open_until=until))
 
 
 # --- what a probe that did not end well reads as
@@ -217,7 +223,7 @@ def test_a_heavy_run_goes_where_it_starts_now_and_waits_on_the_laptop_on_battery
         return r(f"agent@{name}", room=keeps(worker="2 heavy runs wait here already", next=[{}] * waits) | {"spare": spare, "battery": battery}, **said)
 
     def order(*readings: Reading, heavy: int = 4) -> list[tuple[str, str | None]]:
-        return [(one.host, why) for one, why in hosts.takers(list(readings), "personal", (), False, heavy)]
+        return [(one.host, why or closed) for one, why, closed in hosts.takers(list(readings), "personal", (), False, heavy)]
 
     laptop, down = says("laptop", 9, battery=True, pressure=0), r("agent@off", state="unreachable")
     full, fuller = says("pc", 1.5, waits=1, pressure=50), says("xmg19", 0, waits=2, pressure=0)
@@ -227,6 +233,56 @@ def test_a_heavy_run_goes_where_it_starts_now_and_waits_on_the_laptop_on_battery
         ("laptop", "it runs on battery"), ("off", "unreachable")]
     assert hosts.place([laptop, full], "personal", (), heavy=4) == ([], WAITS)
     assert order(r("agent@old", room=keeps())) == [("old", None)], "one whose room says nothing of heavy runs is asked as for a worker"
+
+
+def test_a_heavy_run_goes_to_an_open_machine_beside_its_worker_and_to_a_closed_one_last() -> None:
+    def desk(until: int | None) -> Reading:
+        return r("agent@desk", runs=("dispatch-lamp-a",), room=keeps(worker=None, by_word=True, open_until=until, spare=8, battery=False))
+    full = r("agent@pc", room=keeps(next=[{}]) | {"spare": 0, "battery": False})
+
+    def order(*readings: Reading) -> list[tuple[str, str | None, str | None]]:
+        return [(one.host, why, closed) for one, why, closed in hosts.takers(list(readings), "personal", (), False, 4)]
+    assert order(full, desk(UNTIL)) == [("desk", None, None), ("pc", "0G is free for a heavy run, and it needs 4G", None)]
+    (_, first, _), (host, why, closed) = order(desk(None), full)
+    assert first and (host, why) == ("desk", None) and closed.startswith("closed for work while") and hosts.place([desk(None), full], "personal", (), heavy=4) == ([], WAITS)
+
+
+FULL = keeps(worker="2 heavy runs wait here already")
+UNTIL = 1798664400
+
+
+@pytest.mark.parametrize(("placed", "asks", "readings"), [
+    pytest.param([], "max@desk", [desk(), r("agent@pc", state="locked"), r("agent@xmg19", state="unreachable")], id="closed, while one other is locked"),
+    pytest.param([], "max@desk", [desk(), r("agent@pc", state="unreachable"), r("agent@xmg19", room=FULL)], id="closed, while one other answers"),
+    pytest.param([], "max@desk", [desk(), r("agent-hl@pc", account="helferline")], id="closed, while one answers that never could"),
+    pytest.param(["agent@desk"], "max@desk", [desk(), r("agent@pc", state="unreachable"), r("agent@xmg19", state="unreachable")], id="closed, once none answers"),
+    pytest.param([], "max@pc", [desk(), r("agent@pc", state="unreachable")], id="closed, asked from a machine that so answers itself"),
+    pytest.param(["agent@desk"], "max@desk", [desk(until=UNTIL), r("agent@pc", room=FULL)], id="open, while the others are full"),
+    pytest.param(["agent@pc", "agent@desk"], "max@desk", [desk(until=UNTIL), r("agent@pc", room=keeps())], id="open, after one that has room"),
+    pytest.param([], "max@desk", [desk(until=UNTIL), r("other@desk", account="x", runs=("dispatch-lamp-a",)), r("agent@pc", room=FULL)], id="open, with its one worker, another user's"),
+    pytest.param(["agent@desk"], "max@desk", [desk(until=UNTIL, runs=("dispatch-lamp-a",)), r("agent@pc", state="unreachable")], id="open, with one worker, once none answers"),
+    pytest.param([], "max@desk", [desk(until=UNTIL, worker="it runs on battery"), r("agent@pc", room=FULL)], id="open, without room"),
+])
+def test_a_machine_that_takes_work_by_word_takes_a_worker_while_open_or_while_no_other_answers(
+        monkeypatch: pytest.MonkeyPatch, placed: list[str], asks: str, readings: list[Reading]) -> None:
+    monkeypatch.setattr(hosts, "here", lambda: asks)
+    chosen, code = hosts.place(readings, "personal", ())
+    assert ([target for target, _ in chosen], code) == (placed, 0 if placed else WAITS)
+
+
+def test_opening_a_machine_runs_its_own_room_there_and_none_the_list_does_not_hold(
+        tmp_path, monkeypatch: pytest.MonkeyPatch, in_process) -> None:
+    (tmp_path / "machines.json").write_text(json.dumps([{"name": "desk", "workers": [{"user": "max"}, {"user": "agent"}]}, {"name": "pc", "workers": [{"user": "agent"}]}]))
+    monkeypatch.setattr(hosts, "MACHINES", tmp_path / "machines.json")
+    ran = []
+    monkeypatch.setattr(hosts.subprocess, "run", lambda command, **_: ran.append(command) or hosts.subprocess.CompletedProcess(command, 3))
+    monkeypatch.setattr(hosts, "here", lambda: "max@pc")
+    assert in_process(hosts.main, "open", "desk", "--until", "22:00").returncode == 3
+    monkeypatch.setattr(hosts, "here", lambda: "max@desk")
+    assert in_process(hosts.main, "close", "desk").returncode == 3
+    assert ran == [["ssh", *hosts.SSH_OPTS, "max@desk", "room", "open", "--until", "22:00"], ["room", "close"]]
+    refused = in_process(hosts.main, "open", "barn", "--until", "22:00")
+    assert refused.returncode == 2 and "no such host: barn (have: desk pc)" in refused.stderr and len(ran) == 2
 
 
 def test_with_no_machines_list_a_spawn_goes_to_this_machine_while_it_has_the_memory_and_what_is_asked() -> None:
@@ -271,9 +327,12 @@ def test_placer_readings_name_a_slow_line_cap_when_on_and_omit_it_otherwise() ->
     pytest.param(r("agent@pc", held=2, room=keeps()), "pc has room for a worker", id="room"),
     pytest.param(r("agent@pc", held=2, room=keeps(worker="2 heavy runs wait here already")),
                  "pc takes no worker: 2 heavy runs wait here already", id="no room"),
+    pytest.param(desk(), "desk has room for a worker; closed for work while another machine answers", id="closed"),
+    pytest.param(desk(until=UNTIL), "desk has room for a worker; open for work until 21:00", id="open"),
     pytest.param(r("agent@pc", state="unreachable"), "-", id="unreachable"),
 ])
-def test_the_placer_says_of_each_machine_whether_it_takes_a_worker(reading: Reading, says: str) -> None:
+def test_the_placer_says_of_each_machine_whether_it_takes_a_worker(monkeypatch: pytest.MonkeyPatch, reading: Reading, says: str) -> None:
+    monkeypatch.setattr(hosts.time, "localtime", time.gmtime)
     assert f"   {says}   cpu " in hosts.show([reading]).replace("unreachable ", "unreachable   ")
 
 
@@ -310,7 +369,7 @@ def test_a_placement_prints_the_hosts_that_take_the_spawn_or_why_none_does(monke
 
     assert placed("nix")[:2] == (0, "agent@box\tisolated\n")
     code, out, _ = placed("nix", as_json=True)
-    assert code == 0 and [(one["target"], one["offers"], one["refusal"]) for one in json.loads(out)] == [("agent@box", ["docker", "nix", "x86_64"], None)]
+    assert code == 0 and [(one["target"], one["offers"], one["refusal"], one["closed"]) for one in json.loads(out)] == [("agent@box", ["docker", "nix", "x86_64"], None, None)]
     code, out, said = placed("notify-send")
     assert (code, out) == (1, "") and "no host on account personal that offers notify-send" in said
     assert placed("a b")[0] == 2

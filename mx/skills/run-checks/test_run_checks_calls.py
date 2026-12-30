@@ -112,6 +112,8 @@ class Machines:
         self.in_shell = False
         self.may: Callable[[], int] | None = None
         """What `room may` exits with here; without it, `room` knows no such question."""
+        self.opens: dict[str, float] = {}
+        """From when a machine that takes work by word is open; closed, it takes it only while no other answers."""
         self.fails = 0  # `hosts place`'s exit where it is none of its answers
         self.reports: list[str] = []
         self.no_send: set[str] = set()
@@ -136,16 +138,20 @@ class Machines:
         since, until = self.away.get(host, (0, 0))
         return since <= self.at < until
 
+    def is_closed(self, host: str) -> bool:
+        return self.at < self.opens.get(host, 0) and not all(map(self.is_away, {HERE, *self.offers} - {host}))
+
     def hosts(self, *args: str) -> subprocess.CompletedProcess[str]:
         self.asked.append(args)
         if args[0] == "offers":
             return subprocess.CompletedProcess(args, 0 if self.here else 1, self.here, "" if self.here else "no such machine")
         needs = {need for need in args if need in ("gpu", "camera")}
         could = [dict(target=name, offers=offers, most_kb=32 * 1048576, state="unreachable" if self.is_away(name) else "up",
-                      refusal="unreachable" if self.is_away(name) else "0G is free" if self.at < self.room_from.get(name, 0) else None)
+                      refusal="unreachable" if self.is_away(name) else "0G is free" if self.at < self.room_from.get(name, 0) else None,
+                      closed="closed" if self.is_closed(name) else None)
                  for name, offers in self.offers.items() if needs <= set(offers)]
-        could.sort(key=lambda one: one["refusal"] is not None)
-        code = self.fails or (run_checks.UNPLACED if not could else run_checks.WAITS if could[0]["refusal"] else 0)
+        could.sort(key=lambda one: (one["refusal"] or one["closed"]) is not None)
+        code = self.fails or (run_checks.UNPLACED if not could else run_checks.WAITS if could[0]["refusal"] or could[0]["closed"] else 0)
         return subprocess.CompletedProcess(args, code, json.dumps(could), "none takes it\n" if code else "")
 
     def room(self, *args: str) -> subprocess.CompletedProcess[str]:
@@ -333,6 +339,7 @@ def test_the_tests_a_failed_run_left_go_to_this_machine_where_no_other_offers_wh
 
 def closed(machines: Machines) -> Callable[[], int]:
     """`room may` on a closed laptop, by the rule max set on 2026-12-30."""
+    machines.opens[HERE] = 1e6
     return lambda: 0 if all(map(machines.is_away, (PLAIN, GPUS))) else run_checks.REFUSED
 
 
@@ -382,11 +389,24 @@ def test_only_the_tests_no_other_machine_could_run_start_on_a_closed_laptop_unas
     needing = {"t.py::test_photo": ["camera"], "t.py::test_forward": ["gpu"], "t.py::test_film": ["camera", "gpu"]}
     left = "\n".join(json.dumps(dict(test=test, needs=needs, here=False)) for test, needs in needing.items())
     machines.offers[HERE], machines.may, machines.here = ["camera"], closed(machines), "camera"
+    machines.does = {PLAIN: [run_checks.STARTS, 1]}
     machines.reports = [left, json.dumps({"test": "t.py::test_photo", "ran": True}), json.dumps({"test": "t.py::test_forward", "ran": True})]
     code, said, _ = call("--needs", "mem=16G", "make", "test")
     assert [(run.host, run.exempt, run.only, run.memory) for run in machines.runs] == [
         (PLAIN, False, [], "16G"), (HERE, True, ["t.py::test_photo", "t.py::test_film"], ""), (GPUS, False, ["t.py::test_forward", "t.py::test_film"], "")]
     assert code == 1 and "ran nowhere: t.py::test_film (needs camera, gpu)" in said
+
+
+def test_a_closed_laptop_seen_from_another_machine_takes_a_check_once_it_is_open(machines: Machines, call) -> None:
+    machines.offers, machines.opens = {PLAIN: ["x86_64"], GPUS: ["gpu"]}, {GPUS: 1000}
+    code, _, _ = call("--needs", "gpu", "make", "test")
+    assert code == 0 and [run.host for run in machines.runs] == [GPUS] and 1000 <= machines.runs[0].at <= 1000 + run_checks.LOOK
+
+
+def test_a_machine_elsewhere_that_closes_as_a_check_comes_up_there_may_take_it_later(machines: Machines, call) -> None:
+    machines.does[PLAIN] = [f"{REFUSAL}\n", run_checks.REFUSED]
+    code, said, _ = call("make", "test")
+    assert code == 0 and [run.host for run in machines.runs] == [PLAIN, PLAIN] and f"{PLAIN} takes the check no longer" in said
 
 
 def test_a_test_a_silent_machine_may_offer_what_it_needs_for_is_no_exception(machines: Machines, call) -> None:

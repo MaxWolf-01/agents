@@ -27,7 +27,11 @@ max ruled the first, the fifth and the seventh on 2026-12-28, and that work star
 - A test suite and a build ask for room too, and this is enforced: what did not ask is held to a small share of memory by the kernel.
 - A run is heavy because its caller said so by asking. Nothing guesses it from a command.
 - Room is free memory. Load holds back only a heavy run beside another one, for the deadlines of their checks: on xmg19 ssh answered in under two seconds at a load of 175.
-- A check carries its commit with it and changes nothing else, so it may run twice and on any machine. One that waits for room starts on another machine that has it first, and one whose machine has been silent for three minutes starts on the next as well. The laptop takes one only while no other machine answers, but for the tests that nothing else offers what they need for (max, 2026-12-30).
+- A machine that someone sits at takes agents' work by word: a worker or a heavy run starts there while they have opened it, until a time, or while no other machine answers.
+  max ruled this for the laptop on 2026-12-30.
+- Whether a machine is open stands on that machine, beside its list of heavy runs, so it holds without pc, and whatever else needs to know asks there.
+  This is an agent's call of 2026-12-30, which max has not confirmed.
+- A check carries its commit with it and changes nothing else, so it may run twice and on any machine. One that waits for room starts on another machine that has it first, and one whose machine has been silent for three minutes starts on the next as well. It asks a machine that takes work by word as any heavy run does, but for the tests that no other machine offers what they need for: those start there though it is closed (max, 2026-12-30).
 - What a machine is told (an order, a hold) ends by itself unless it is told again, so a machine cut off from pc is held up by nothing.
 
 ## 3 Non-goals
@@ -47,9 +51,13 @@ max ruled the first, the fifth and the seventh on 2026-12-28, and that work star
 - **Slurm or Nomad:** both bring a queue and reservations, and want a server, an agent on each machine, and scores for an order that max gives in plain words.
 - **Holding a whole project:** simpler to name, and it also holds the other orchestrators that work in that project.
 - **systemd's own queue for a slice (`ConcurrencySoftMax`):** it counts units and nobody can reorder it.
+- **Whether the laptop is open written in the hypervisor's or the drain's prompt:** max changes it in plain words, and the queue and the laptop's shell cannot read it there.
+- **The laptop as the machine that is taken once every other is full:** nothing to open, and a night's full queue then slows the machine max works at.
 
 ## 5 Costs
 
+- While the laptop is closed, a session there asks every other machine over ssh before it is refused a heavy run, which takes seconds.
+- Whether another machine answers is one look, 5 seconds each, so both others stalling at once reads as none answering, and a heavy run starts on the closed laptop.
 - While pc is away, a move holds nothing back: three minutes after the laptop lost pc, a worker of its own that was held starts, and one that was to go first waits its turn.
 - An item handed to the queue by an mx from before the numbers starts without one, so a start of it that arrives after its target said no still runs beside its replacement.
 - While pc is away, each machine knows only its own workers. Two machines can then be asked for the same ticket, and each starts it.
@@ -67,3 +75,4 @@ max ruled the first, the fifth and the seventh on 2026-12-28, and that work star
 - 2026-12-29: each machine keeps and starts its own workers, where pc's queue held them all, so that work starts without pc.
 - 2026-12-30: a check that waits for room starts on another machine that has it, and one whose machine has been silent for three minutes starts on the next.
   The first version held every waiting heavy run to its machine, though a check needs nothing there but its commit.
+- 2026-12-30: the laptop takes a worker only by word, where it took one once every other machine was full.
