@@ -142,7 +142,7 @@ PYTEST = $(CONTAINED) $(UV_LIMITED) -n $(or $(FREE_JOBS),$(JOBS)) --dist $(DIST)
 # A test run fills the machine for minutes, so it asks for room first (mx/bin/room), and what runs contained in one asks for none.
 # Private, as what these depend on is light.
 # Never read from the environment, where a make that a recipe starts finds what the outer target needs.
-export ROOM_NEEDS = $(if $(filter test-full-path,$@),$(if $(NAMED),4G,8G),4G)
+export ROOM_NEEDS = $(if $(filter test-full-path,$@),8G,4G)
 export ROOM_AS = make $@
 export ROOM_OF = $(NAMED)
 test coverage test-full-path: private SHELL = $(CURDIR)/tools/heavy/sh
