@@ -100,12 +100,13 @@ from typing import Any
 # Where the scripts it stages are: beside this file as it was named, a link to it included.
 SKILL = Path(os.path.abspath(__file__)).parent
 ADAPTERS = SKILL.parents[1] / "adapters"
-sys.path[:0] = [str(SKILL.parent / "tracker"), str(ADAPTERS)]
+sys.path[:0] = [str(SKILL.parent / "tracker"), str(SKILL.parent / "model-runs"), str(ADAPTERS)]
 
 import base_harness  # noqa: E402
 import dispatch_steps as steps  # noqa: E402  what each command does, for this file to perform
 import landing  # noqa: E402
 import ticket_files  # noqa: E402  the repos a ticket lands in, as the tracker reads them
+import trial  # noqa: E402
 import tracker  # noqa: E402  the only reader and writer of ticket files; it runs here, never on a host
 from dispatch_table import backoff, fit, fleet_change, following, size, table, unanswered  # noqa: E402
 
@@ -301,6 +302,11 @@ def _(step: steps.Enter, shell: Shell) -> None:
 @act.register
 def _(step: steps.Installed, shell: Shell) -> bool:
     return shutil.which(step.command) is not None
+
+
+@act.register
+def _(step: steps.Tossed, shell: Shell) -> trial.Worked | None:
+    return trial.for_worker(step.ticket, step.picked, step.account, step.checkout)
 
 
 @act.register

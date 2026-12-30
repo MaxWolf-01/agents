@@ -79,6 +79,7 @@ Tell the user each call the build rests on that they may want to set: an answer 
 For each ticket in the wave:
 
 1. `pick-model <kind> --runs worker` names the worker's model and effort. Give it the spawn's `--account`, and `--model` only for one the user named or you have a reason for. Exit 3 is a wait: leave the ticket `open` and tell the user when the subscription resets. Where the run is not on the default, by your choice or `pick-model`'s, your status line says so and why.
+   Where the spawn then says that the ticket is under a trial (`trials`), nothing you show the user of it names its model, effort or skill text until that trial is ended.
 2. `dispatch claim <slug>`.
 3. `dispatch prompt <slug> < <file>`, the message under Worker contract.
 4. `dispatch ctl [--account <name>] [--needs <capability>]... spawn <slug> <model> --effort <level> [--kind <kind>] [--because <why>] [--cpu-weight <n>]`, model and effort always given. It hands the worker to the queue and returns; the worker starts from this checkout once a machine has room, so keep this branch out here until then (`queue` shows what it waits for).

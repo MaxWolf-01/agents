@@ -11,7 +11,7 @@ import os
 import re
 import shlex
 from collections.abc import Callable, Generator, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypeVar
@@ -20,6 +20,7 @@ import landing
 from dispatch_table import SSH_LOST, answered, host_row, last_lines, size, table, worker_named
 from history import Repo as History, commit_of, reached
 from landing import Died
+from trial import Worked
 
 T = TypeVar("T")
 # Every host's scratch dirs, relative to its home, as ssh and scp resolve it.
@@ -131,6 +132,16 @@ class Installed:
 @dataclass(frozen=True)
 class Stdin:
     pass
+
+
+@dataclass(frozen=True)
+class Tossed:
+    """What the trial on builds gives a ticket's worker, a `trial.Worked`, None where none runs for it (`trial.for_worker`)."""
+
+    ticket: str
+    picked: Mapping[str, str]
+    account: str
+    checkout: Path
 
 
 @dataclass(frozen=True)
@@ -357,7 +368,7 @@ def handed_to_the_queue(here: Here, asked: Ctl) -> Steps[bool]:
         raise Died(no_message(asked.name))
     env = {key: value for key in ("PATH", "DISPATCH_PERMISSION_MODE", "DISPATCH_EFFORT") if (value := here.caller.env.get(key))}
     env |= {"DISPATCH_RUNNER": here.caller.runner} if here.caller.runner else {}
-    env |= {SESSION: here.caller.session, QUEUED: here.base}
+    env |= {SESSION: here.caller.session, QUEUED: here.base, "DISPATCH_ACCOUNT": asked.account}
     setup = ("--setup-cmd", asked.setup) if asked.setup else ()
     rc = (yield Run(("queue", "add", session_of(here, asked.name), "--account", asked.account, *asked.needs, "--",
                      "env", *(f"{key}={value}" for key, value in env.items()),
@@ -392,7 +403,7 @@ def spawn(here: Here, host: str, asked: Ctl) -> Steps[int]:
             raise Died(f"{name} is not spawned: {candidate} did not take its ticket branches, as the lines above say")
         # Written before the spawn runs, so a failed one still says where to look.
         yield Edit(here.runs, lambda record: f"{record}{here.base}\t{name}\t{candidate}\n")
-        rc = yield from registered(here, candidate, "spawn", name, carried(here, candidate, "spawn", name, listed_prompt, [*asked.args, *repos]))
+        rc = yield from registered(here, candidate, "spawn", name, carried(here, candidate, "spawn", name, listed_prompt, [*asked.args, *repos], asked.account))
         if rc == FULL and (not host or QUEUED in here.caller.env):  # nothing started there, so the run's record must not send a later command to it
             yield from forget_run(here, name)
         return rc
@@ -432,12 +443,14 @@ def in_a_slot(host: str, asked: Ctl, attempt: Callable[[str], Steps[int]]) -> St
         yield Wait(SLOT_WAIT, "slot", f"no room on {where}; looking again in {SLOT_WAIT}s")
 
 
-def carried(here: Here, host: str, sub: str, name: str, listed_prompt: str, args: Sequence[str]) -> Steps[int]:
+def carried(here: Here, host: str, sub: str, name: str, listed_prompt: str, args: Sequence[str], account: str = "") -> Steps[int]:
     """The round's prompt, context and runner copied to <host> and `dispatch-ctl <args>` run on them;
     once it starts, its context is the one the next round's is compared with."""
     message = yield Read(here.prompts / f"prompt-{name}.md")
     if message is None:
         raise Died(no_message(name))
+    worked = yield from tried_on(here, host, sub, name, args, account)
+    args, tried = under(args, worked)
     env = [f"DISPATCH_HARNESS={(yield from harness_of(here, args[2]))}"]
     if sub == "resume":
         # The one no model names, which a run recorded without its base harness ran on.
@@ -462,10 +475,48 @@ def carried(here: Here, host: str, sub: str, name: str, listed_prompt: str, args
         # other ticket's runner; dispatch-ctl gets the name and finds it beside itself.
         yield from copy_to(here, host, {f"runner-{name}": Path(here.caller.runner)})
         env.append(f"DISPATCH_RUNNER=runner-{name}")
+    if worked:
+        env += tried
+        if worked.value and worked.changes.startswith("skills/"):
+            yield from copy_to(here, host, {f"skill-{name}": here.caller.skill.parents[1] / "trials" / worked.value})
     if rc := (yield from forward(here, host, args, env)):
         return rc
     yield Write(last, context)
+    if worked:
+        yield Say(f"{name} is under the trial {worked.trial}, which sets part of what its worker gets: until that is ended, tell the user of {name} neither the model, "
+                  "the effort nor the skill text it runs by")
     return 0
+
+
+def tried_on(here: Here, host: str, sub: str, name: str, args: Sequence[str], account: str) -> Steps[Worked | None]:
+    """What a trial gives the ticket's worker. It is settled at the spawn and kept beside the round's files, so that a resume
+    goes on as the round before did, the trial ended meanwhile or not."""
+    kept = here.prompts / "round" / f"tried-{name}.json"
+    if sub == "resume":
+        return Worked(**json.loads(held)) if (held := (yield Read(kept))) else None
+    listed = yield Run(("hosts", "targets", "--json"), "kept")
+    accounts = {one["target"]: one["account"] for one in json.loads(listed.out or "[]")} if listed.code == 0 else {}
+    effort = args[args.index("--effort") + 1] if "--effort" in args[:-1] else here.caller.env.get("DISPATCH_EFFORT") or "medium"
+    worked = yield Tossed(f"{here.repo} {name}", {"model": args[2], "effort": effort}, accounts.get(host) or account, here.root)
+    yield Write(kept, json.dumps(asdict(worked)) if worked else "")
+    return worked
+
+
+def under(args: Sequence[str], worked: Worked | None) -> tuple[list[str], list[str]]:
+    """dispatch-ctl's arguments as the trial has them, and what goes in its environment beside."""
+    args = list(args)
+    if worked is None:
+        return args, []
+    env = [f"DISPATCH_TRIED={worked.trial}={worked.side}"]
+    if worked.value and worked.changes == "model":
+        args[2] = worked.value
+    elif worked.value and worked.changes == "effort":
+        if "--effort" in args[:-1]:
+            del args[(at := args.index("--effort")):at + 2]
+        args += ["--effort", worked.value]
+    elif worked.value:
+        env.append(f"DISPATCH_SKILL_TEXT={worked.changes}")
+    return args, env
 
 
 def no_message(name: str) -> str:

@@ -26,6 +26,9 @@
 #                             resolves it on the host
 #   DISPATCH_CONTEXT          the file the worker reads its ticket's context and this round's
 #                             message from, which `dispatch-ctl` names; the worker inherits it
+#   DISPATCH_TRIED            the side of a trial the run is on, `<trial>=<side>`, for its line in the log; none unless set
+#   DISPATCH_SKILL_TEXT       the path in the mx install, `skills/<skill>/<file>`, in whose place the worker
+#                             reads skill-<slug> beside this script; none unless set
 #   MODEL_RUNS_LOG            where each attempt's line goes (model-runs, staged beside
 #                             this script); its own default unless set
 # What differs between base harnesses is in <harness>_worker.sh; this script is what they share.
@@ -97,6 +100,19 @@ for skill in "$plugin"/skills/*/; do
         find "$skill" -mindepth 1 -maxdepth 1 ! -name SKILL.md -exec ln -s {} "$view/skills/$name/" \;
     fi
 done
+
+# A trial's text of one skill's file. The worker is told of neither, so that nothing it writes says which it had.
+tried=${DISPATCH_TRIED:-} skill_text=${DISPATCH_SKILL_TEXT:-}
+unset DISPATCH_TRIED DISPATCH_SKILL_TEXT
+if [ -n "$skill_text" ]; then
+    [ -f "$here/skill-$slug" ] || refuse "no skill-$slug beside run-worker.sh, the text a trial gives $skill_text"
+    of=$(dirname "$skill_text")
+    if [ -L "$view/$of" ]; then
+        rm "$view/$of" && mkdir "$view/$of"
+        find "$plugin/$of" -mindepth 1 -maxdepth 1 -exec ln -s {} "$view/$of/" \;
+    fi
+    ln -sf "$here/skill-$slug" "$view/$skill_text"
+fi
 
 # Empty until the run names it, for a harness that picks a new conversation's id itself.
 session=${resume_session:-$(harness_new_session)}
@@ -195,7 +211,7 @@ early_stopped=
 for attempt in $(seq 1 $max_attempts); do
     unit=$run_id-a$attempt-$$
     logged=(bash "$model_runs" run --site worker --ticket "$slug" --mx "$plugin" --attempt "$attempt"
-        --kind "${DISPATCH_KIND:-make}" --because "$because")
+        --kind "${DISPATCH_KIND:-make}" --because "$because" ${tried:+--tried "$tried"})
     # A conversation that never got an id (cut off before the run named it) starts again.
     if [ "$attempt" -gt 1 ] && [ -n "$session" ]; then
         harness_attempt "$unit" resume "$resume"

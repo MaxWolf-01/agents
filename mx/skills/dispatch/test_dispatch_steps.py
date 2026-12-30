@@ -19,6 +19,7 @@ import landing
 from dispatch_checks import AGENT, FAR, LAMP, ME, World, a_repo, a_ticket
 from dispatch_steps import Done
 from history import InMemory
+from trial import Worked
 
 SLUG = "warm-preset"
 BRANCH = f"refs/heads/ticket/{SLUG}"
@@ -564,7 +565,7 @@ def test_a_spawn_without_a_host_is_handed_to_the_queue_with_what_starts_it_later
     assert world.play("ctl", "--account", "work", "--needs", "gpu", "--setup-cmd", "make it", "spawn", SLUG, "opus", "--kind", "make") == 0
     assert world.given[-1].command == (
         "queue", "add", f"dispatch-lamp-{SLUG}", "--account", "work", "--needs", "gpu", "--",
-        "env", "PATH=/bin", "DISPATCH_EFFORT=low", "DISPATCH_RUNNER=/w/runner", "DISPATCH_SESSION=s1", "DISPATCH_QUEUED=main",
+        "env", "PATH=/bin", "DISPATCH_EFFORT=low", "DISPATCH_RUNNER=/w/runner", "DISPATCH_SESSION=s1", "DISPATCH_QUEUED=main", "DISPATCH_ACCOUNT=work",
         "/mx/skills/dispatch/dispatch.py", "ctl", "--host", "{}", "--setup-cmd", "make it", "spawn", SLUG, "opus", "--kind", "make")
     assert (started(world), world.runs, world.waits) == ([], [], [])
 
@@ -638,6 +639,51 @@ def test_a_probe_names_the_workers_of_this_checkout_that_wait() -> None:
                                                                    waits("dispatch-lamp-c", at=Path("/w/lamp-2")), waits("dispatch-lamp-d", source=FAR)]})})
     assert world.play("ctl", "probe") == 0
     assert world.printed == ["queue  dispatch-lamp-a waits  (xmg19: it is full)", "queue  dispatch-lamp-b waits  (xmg19: it is full)"]
+
+
+# ---- a trial on builds -------------------------------------------------------------------------
+
+
+GIVEN = {
+    "the model": (Worked("small", "sonnet", "model", "claude-sonnet-5-6"), "DISPATCH_TRIED=small=sonnet", "claude-sonnet-5-6 --kind make --effort high"),
+    "the effort": (Worked("calm", "low", "effort", "low"), "DISPATCH_TRIED=calm=low", "opus --kind make --effort low"),
+    "a skill's text": (Worked("terse", "short", "skills/testing/SKILL.md", "terse/testing.md"), "DISPATCH_TRIED=terse=short DISPATCH_SKILL_TEXT=skills/testing/SKILL.md",
+                       "opus --kind make --effort high"),
+    "the default": (Worked("calm", "high", "effort", None), "DISPATCH_TRIED=calm=high", "opus --kind make --effort high"),
+}
+
+
+@pytest.mark.parametrize("worked, env, args", GIVEN.values(), ids=GIVEN)
+def test_what_a_trial_gives_a_worker_stays_with_the_ticket_through_its_resumes(worked: Worked, env: str, args: str) -> None:
+    world = spawning(worked=worked)
+    for name in ("code", "agent"):
+        world.held[FAR, name] = {f"ticket/{SLUG}": "base"}
+    asked = (SLUG, "opus", "--effort", "high", "--kind", "make")
+    copied = f"/mx/trials/terse/testing.md {FAR}:"
+
+    def held() -> None:
+        [line] = started(world)
+        assert env in line and sorted(line.partition(f"{SLUG} ")[2].replace(" --because comments", "").split()) == sorted(args.split())
+        assert any(copied in one for one in world.ran) == (worked.trial == "terse")
+        assert "under the trial" in world.said[-1] and worked.side not in world.said[-1].replace("terse", "").split()
+
+    assert world.play("ctl", "--host", FAR, "spawn", *asked) == 0
+    held()
+    assert (world.tossed[0].ticket, world.tossed[0].picked) == (f"lamp {SLUG}", {"model": "opus", "effort": "high"})
+    world.worked = None  # it was ended meanwhile
+    assert world.play("ctl", "resume", *asked, "--because", "comments") == 0
+    held()
+    assert len(world.tossed) == 1, "a resume tosses nothing"
+    assert world.play("ctl", "--host", FAR, "spawn", *asked) == 0
+    assert "DISPATCH_TRIED" not in started(world)[0], "one begun anew is under what runs now"
+
+
+def test_a_coin_is_tossed_for_the_account_the_host_works_on_else_for_the_spawns() -> None:
+    world = spawning(env={"DISPATCH_ACCOUNT": "work"})
+    world.answers["^hosts targets"] = json.dumps([{"target": FAR, "account": "personal"}, {"target": ME, "account": None}])
+    for host, account in ((FAR, "personal"), (ME, "work")):
+        assert world.play("ctl", "--host", host, "spawn", SLUG, "opus") == 0
+        assert (world.tossed[-1].account, world.tossed[-1].picked["effort"]) == (account, "medium")
 
 
 # ---- resume ----------------------------------------------------------------------------------

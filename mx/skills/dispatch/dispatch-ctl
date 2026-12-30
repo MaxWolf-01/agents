@@ -68,7 +68,9 @@ isolated=
 effort=${DISPATCH_EFFORT:-}
 # The number `queue` gave this start (`start-numbers`), none for a spawn past it.
 read -r start_by start_number start_settled <<< "${QUEUE_START:-}"
-unset QUEUE_START  # a tmux server this starts would hand it to every session after
+# What a trial gives this round, as `dispatch` sets it: `<trial>=<side>`, and the skill's text that skill-<slug> here replaces.
+tried=${DISPATCH_TRIED:-} skill_text=${DISPATCH_SKILL_TEXT:-}
+unset QUEUE_START DISPATCH_TRIED DISPATCH_SKILL_TEXT  # a tmux server this starts would hand them to every session after
 cpu_weight=100 kind= because=
 
 # Echoes a command that changes something before running it, so a step can be redone by hand.
@@ -416,6 +418,7 @@ spawn() {
     local line
     printf -v line '%q ' DISPATCH_HARNESS="$harness" DISPATCH_PERMISSION_MODE="$mode" DISPATCH_EFFORT="$effort" \
         DISPATCH_CPU_WEIGHT="$cpu_weight" DISPATCH_KIND="$kind" ${because:+DISPATCH_BECAUSE="$because"} DISPATCH_PLUGIN_DIR="$plugin_dir" DISPATCH_CONTEXT="$context" \
+        ${tried:+DISPATCH_TRIED="$tried"} ${skill_text:+DISPATCH_SKILL_TEXT="$skill_text"} \
         bash "$runner" "$prompt" "$slug" "$model" "$run_id" ${session_id:+"$session_id"}
     line=${own_env:+$own_env }${line% }
     [ -z "$start_by" ] || line="$(printf '%q ' bash "$here/start-numbers" begin "$start_by" "$start_number")&& $line"

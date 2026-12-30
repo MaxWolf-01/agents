@@ -1385,6 +1385,25 @@ def test_a_worker_lists_only_the_skills_worker_skills_names_and_reaches_every_fi
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_worker_under_a_trial_reads_its_text_and_is_told_of_no_trial(tmp_path: Path, runner: Path) -> None:
+    """The text stands where the skill's own did, the skill's other files beside it, and the run's line names the side."""
+    plugin = mx(tmp_path)
+    (plugin / "skills" / "testing").mkdir()
+    for name in ("SKILL.md", "DEEPER.md"):
+        (plugin / "skills" / "testing" / name).write_text(f"the installed {name}")
+    (plugin / "skills" / "dispatch" / "worker-skills").write_text("testing\n")
+    (runner / "skill-warm-preset").write_text("the text on trial")
+    viewed, seen = tmp_path / "viewed", tmp_path / "seen"
+    claude = VIEWING_CLAUDE.replace("OUT", str(viewed)).replace("#!/bin/sh\n", f"#!/bin/sh\nenv | grep -E 'TRIED|SKILL_TEXT' >> {seen}\n", 1)
+    log = tmp_path / "runs.jsonl"
+    run_worker(runner, claude=claude, DISPATCH_PLUGIN_DIR=str(plugin), DISPATCH_TRIED="terse=short", DISPATCH_SKILL_TEXT="skills/testing/SKILL.md", MODEL_RUNS_LOG=str(log))
+    assert "./skills/testing/SKILL.md: the text on trial" in viewed.read_text() and "./skills/testing/DEEPER.md" in viewed.read_text()
+    assert (plugin / "skills" / "testing" / "SKILL.md").read_text() == "the installed SKILL.md"
+    assert {json.dumps(json.loads(line)["tried"]) for line in log.read_text().splitlines()} == {'{"terse": "short"}'} and seen.read_text() == ""
+
+
+@pytest.mark.starts_process
 def test_a_runner_whose_install_names_no_worker_skills_starts_no_worker(tmp_path: Path, runner: Path) -> None:
     """Without the list the worker would load every skill or none, so the status line says the
     install is older than the dispatcher's instead."""
