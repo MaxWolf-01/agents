@@ -1349,14 +1349,16 @@ def minimized_pages_listed(w: World) -> None:
         w.handed()
         v.keyboard.press("Control+Alt+Shift+W")
         settles("...then the one before it", True, lambda: first in w.docked())
+    w.handed()
+    w.focus_session()
     answers = True
     for route in held:
         route.continue_()
     w.written()
     v.unroute("**/api/close")
+    w.hears(lambda: None)
+    check("the hub's word of the pages brought back leaves the keyboard where you went since", True, w.holds_session())
     laid_out = w.docked()
-    w.handed()
-    w.focus_session()
     v.keyboard.press("Control+Alt+w")
     w.fence()
     check("ctrl+alt+w with the keyboard in the session page minimizes nothing, the page being no tab",
