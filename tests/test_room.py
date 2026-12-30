@@ -7,6 +7,7 @@ on a list of their own.
 """
 
 import contextlib
+import fcntl
 import json
 import os
 import shlex
@@ -26,6 +27,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from check import BIN, bin_module
+from versions import of_version, the_one_before
 
 room = bin_module("room")
 Machine, Heavy, Order = room.Machine, room.Heavy, room.Order
@@ -547,6 +549,52 @@ def test_a_mark_goes_with_the_run_it_was_made_for(kept: Path) -> None:
     assert list(room.entries()) == [] and not room.kept_mark("a").exists()
 
 
+@contextlib.contextmanager
+def written(said: object, touched: float) -> Iterator[None]:
+    """An entry that holds this, of a run that lives, last touched then."""
+    path = room.listed("a")
+    path.write_text(said if isinstance(said, str) else json.dumps(said))
+    os.utime(path, (touched, touched))
+    with path.open() as entry:
+        fcntl.flock(entry, fcntl.LOCK_EX)
+        yield
+
+
+ENTRY = {"id": "a", "user": "agent", "label": "make test", "project": "lamp", "of": None, "needs": 12, "limit": 24.0, "processes": 12,
+         "asked": 0.0, "started": 1.0, "scope": "/a", "holds": 0}
+
+
+@pytest.mark.parametrize(("said", "called", "needs", "holds"), [
+    pytest.param(ENTRY | {"later": {"a": 1}}, "make test of lamp", 12, 8, id="a field it does not know"),
+    pytest.param({k: v for k, v in ENTRY.items() if k not in ("needs", "label")}, "a run of lamp", 0, 8, id="fields that are gone"),
+    pytest.param(ENTRY | {"needs": {"memory": 12}, "scope": ["/a"]}, "make test of lamp", 0, 0, id="fields of another kind"),
+    pytest.param({k: v for k, v in ENTRY.items() if k != "started"}, "make test of lamp", 12, 8, id="none that says whether it has started"),
+    pytest.param([ENTRY], "a run of a project it does not name", 0, 0, id="another shape"),
+    pytest.param("v2 make test", "a run of a project it does not name", 0, 0, id="no JSON"),
+])
+def test_a_run_whose_entry_is_not_read_whole_is_under_way_with_what_is_read_of_it(
+        kept: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable, said: object, called: str, needs: float, holds: float) -> None:
+    monkeypatch.setattr(room, "holds", lambda at: 8.0)
+    touched = int(time.time()) - 700
+    with written(said, touched):
+        [one] = json.loads(in_process(room.main, "list", "--json").stdout)["now"]
+        assert (f"{one['label']} of {one['project']}", one["needs"], one["holds"]) == (called, needs, holds)
+        assert one["since"] == (1 if isinstance(said, dict) and "started" in said else touched)
+        beside = replace(room.machine(), by_word=True)
+        assert room.turns(replace(beside, heavy=(*beside.heavy, heavy("b"))), time.time())[0] is None, "no second one starts where one goes at a time"
+
+
+def test_a_run_that_waits_with_a_field_of_a_newer_room_still_waits(kept: Path) -> None:
+    with written(ENTRY | {"started": None, "later": 1}, time.time()):
+        assert [run.id for run in room.machine().next] == ["a"]
+
+
+def test_two_runs_that_wait_do_not_wait_for_each_other_where_one_does_not_say_that_it_waits(kept: Path) -> None:
+    with written({k: v for k, v in ENTRY.items() if k not in ("started", "scope")} | {"asked": NOW}, time.time()):
+        here = room.machine()
+        assert room.turns(replace(here, heavy=(*here.heavy, heavy("mine")), by_word=True), NOW)[0] == "mine"
+
+
 def test_an_entry_holds_no_field_that_a_room_of_another_version_would_skip_it_for(kept: Path) -> None:
     with room.entered(heavy("a")):
         assert set(json.loads(room.listed("a").read_text())) == {
@@ -752,6 +800,24 @@ def test_a_heavy_run_is_listed_held_to_its_limit_and_asks_for_more_the_next_time
     assert needed("b a") == 0.5, "it has run"
     assert run("0.1G", "sh", "-c", 'x=inner; echo "${x} $$" | grep -c "^inner [0-9]"').stdout == "1\n", "systemd-run put its own words in"
     assert not list(Path(env["ROOM_DIR"]).glob("*.run"))
+
+
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+@pytest.mark.starts_process
+def test_two_versions_count_each_others_heavy_runs(env: dict[str, str], tmp_path: Path) -> None:
+    this, before = BIN / "room", of_version(the_one_before("mx/bin/room"), tmp_path / "before") / "bin/room"
+    after = tmp_path / "after"  # as this one, with a field more
+    text = this.read_text()
+    after.write_text(text.replace("    holds: float = 0  #", "    later: str = 'x'\n    holds: float = 0  #"))
+    after.chmod(0o755)
+    assert after.read_text() != text
+    for runs, lists in ((before, this), (this, before), (after, this)):
+        seen = subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", runs, "run", "--needs", "0.1G", "--as", "suite", "--", lists, "list", "--json"],
+                              env=env, capture_output=True, text=True, timeout=120, check=False)
+        assert seen.returncode == 0, seen
+        assert [(one["label"], one["of"], one["needs"]) for one in json.loads(seen.stdout)["now"]] == [("suite", "dispatch-lamp-warm", 0.1)], (runs, lists)
+        shutil.rmtree(tmp_path / "state")  # what it was measured to hold
 
 
 @pytest.mark.full_path
