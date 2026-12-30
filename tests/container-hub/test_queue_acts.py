@@ -13,11 +13,14 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+import keep
 from check import bin_module
 from fakes import InProcess, load, page
 from hub import acts
 from hub.kept import write_json
+from hub.owner import USER
 from hub.queue import signed
+from keep import Keep
 
 command = bin_module("container-hub")
 
@@ -79,7 +82,7 @@ def act(w: InProcess, key: str, name: str, **more) -> tuple[int, dict]:
 
 
 def index(w: InProcess) -> dict:
-    return {**w.hub.units.hub_view(), "life": w.hub.queue.life}
+    return {**w.hub.units.hub_view(), "life": w.hub.queue.life_answer()}
 
 
 def marks(w: InProcess) -> dict[str, dict]:
@@ -372,3 +375,43 @@ def test_after_any_acts_the_session_knows_done_from_not_done(w: InProcess, typed
     assert (typed[-1:] == ["A1: done"]) == (marks(w).get(TODO, {}).get("act") == "done")
     assert all(told != before for before, told in zip(typed, typed[1:]))
 
+
+def failed_five_times(kept: Keep, name: str) -> None:
+    kept.put(name, go=["job-end", "go"])
+    for _ in range(5):
+        kept.go(name, run=lambda work, fd: (1, "no pane takes it"))
+
+
+def test_work_set_aside_waits_on_him_from_this_machine_and_from_a_workers_until_he_takes_it_up(w: InProcess, typed: list[str]) -> None:
+    here, copied = Keep(w.home / keep.IN_A_HOME), w.home / ".local/share/session-copies/lamp"
+    there = Keep(w.home / "worker")
+    for name in ("agent", USER):
+        (copied / name / keep.IN_A_HOME).mkdir(parents=True)
+        (copied / f"{name}.pulled.json").write_text("{}")
+    failed_five_times(here, "job:build")
+    failed_five_times(there, "hv:wait")
+    there.store.copy(copied / "agent" / keep.IN_A_HOME / keep.COPY)
+    there.store.copy(copied / USER / keep.IN_A_HOME / keep.COPY)  # his own there, which the hub there lists
+    here.put("job:running", go=["job-end", "go"])
+
+    def listed() -> dict[str, dict]:
+        return {i["title"]: i for i in index(w)["life"]["items"] if i["source"] == "keep"}
+    assert listed().keys() == {"job:build", "hv:wait"}
+    assert "no pane takes it" in listed()["job:build"]["detail"] and "`keep again job:build`" in listed()["job:build"]["detail"]
+    assert "as agent on lamp" in listed()["hv:wait"]["detail"]
+
+    key = f"life/{listed()['job:build']['id']}"
+    assert (act(w, key, "let-go")[0], marks(w)[key]["act"]) == (200, "let-go")
+    here.again("job:build")
+    assert listed().keys() == {"hv:wait"} and marks(w) == {}
+
+
+def test_a_copy_of_kept_work_that_cannot_be_read_is_named_and_the_rest_still_listed(w: InProcess, typed: list[str]) -> None:
+    at = w.home / ".local/share/session-copies/lamp/agent" / keep.IN_A_HOME / keep.COPY
+    at.parent.mkdir(parents=True)
+    at.write_text("no database")
+    (w.home / ".local/share/session-copies/lamp/agent.pulled.json").write_text("{}")
+    failed_five_times(Keep(w.home / keep.IN_A_HOME), "job:build")
+    life = index(w)["life"]
+    assert "job:build" in [i["title"] for i in life["items"]]
+    assert [f["source"] for f in life["failed"]] == ["keep"] and "agent@lamp" in life["failed"][0]["why"]

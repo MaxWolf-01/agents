@@ -24,6 +24,8 @@ class Programs:
     handoff_hooks: Any
     """The handoff hooks, whose code finds the handoff a /clear picks up."""
     house_css: Any
+    keep: Any
+    """What keeps mx's work through a crash."""
     diffview: Any
     """diffview's own module, so a page served here saves through the same code; None where there is none beside the hub."""
     code: tuple[Path, ...]
@@ -37,7 +39,8 @@ def load_programs() -> Programs | None:
         return None
     house_css, = from_skills("show/house_css")
     page_reader, handoff_hooks = from_skills("session-page/session_page", "handoff/checkpoint")
-    return Programs(front_end, page_reader, handoff_hooks, house_css, load_diffview(), (BIN / "diffview", *adapters, *skill_code()))
+    keep, = from_skills("../keep/keep")
+    return Programs(front_end, page_reader, handoff_hooks, house_css, keep, load_diffview(), (BIN / "diffview", BIN.parent / "keep/keep.py", *adapters, *skill_code()))
 
 
 def load_adapters() -> tuple[Any, tuple[Path, ...]]:

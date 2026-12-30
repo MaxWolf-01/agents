@@ -1,14 +1,17 @@
-"""The queue of what waits on the user: its judgments, the ranking that writes them, the life items lifelog lists, and how an
-item is signed."""
+"""The queue of what waits on the user: its judgments, the ranking that writes them, the life items lifelog lists, the work `keep`
+set aside, and how an item is signed."""
 
 import json
+import os
 import re
+import sqlite3
 import subprocess
 import threading
 from pathlib import Path
 
 from .disk import Disk, refusal, still_runs
 from .kept import Kept
+from .owner import USER, Owner
 
 
 GRADES = range(4)
@@ -38,10 +41,10 @@ columns)."""
 
 
 class Queue:
-    """The judgments of what waits on the user, the ranking that writes them, and the life items."""
+    """The judgments of what waits on the user, the ranking that writes them, the life items, and the work that was set aside."""
 
-    def __init__(self, disk: Disk, kept: Kept, *, clock, judgments: Path | None, rank: str, lifelog: tuple[str, ...]):
-        self.disk, self.kept, self.clock = disk, kept, clock
+    def __init__(self, disk: Disk, kept: Kept, owner: Owner, *, keep, clock, judgments: Path | None, rank: str, lifelog: tuple[str, ...]):
+        self.disk, self.kept, self.owner, self.keep, self.clock = disk, kept, owner, keep, clock
         self.judgments_file = judgments
         """The file the judgments of the queue's items are read from (--judgments); None where this hub reads none."""
         self.rank_command = rank
@@ -95,10 +98,27 @@ class Queue:
 
     def life_answer(self) -> dict:
         """The life items as last listed, asking lifelog again in the background once they are LIFE_EVERY old: a read of the
-        hub never waits on it. Empty where this hub lists none."""
+        hub never waits on it. With them, the work that was set aside, as it is now."""
         if self.lifelog and (self.life["at"] is None or self.clock.time() - self.life["at"] > LIFE_EVERY) and self.life_asking.acquire(blocking=False):
             threading.Thread(target=self.refresh_life, daemon=True).start()
-        return dict(self.life)
+        return self.listed()
+
+    def listed(self) -> dict:
+        items, failed = self.set_aside()
+        return {**self.life, "items": [*self.life["items"], *items], "failed": [*self.life["failed"], *failed]}
+
+    def set_aside(self) -> tuple[list[dict], list[dict]]:
+        """What `keep` set aside, which goes on once the user says so, as items like a life item, and where it could not be read. This
+        machine's own is read as it stands, a worker's in the copy of its home; another machine's of the user's, its own hub lists."""
+        in_a_home, host = self.keep.IN_A_HOME, os.uname().nodename
+        places = [(host, USER, Path.home() / in_a_home), *((*of, home / in_a_home / self.keep.COPY) for *of, home in self.owner.workers_homes())]
+        items, failed = [], []
+        for host, user, at in places:
+            try:
+                items += [set_aside_item(host, user, work) for work in self.keep.set_aside(at)]
+            except (OSError, sqlite3.Error, self.keep.Damaged) as why:
+                failed.append({"source": "keep", "why": f"{user}@{host}: {why}"})
+        return items, failed
 
     def refresh_life(self) -> None:
         """Every source asked once, and the hub tabs told where what lifelog lists changed."""
@@ -151,6 +171,12 @@ class Queue:
 def signed(*parts) -> str:
     """An item as it stands, which a mark on it is kept with: the parts as JSON, a whole number without its point."""
     return json.dumps([int(p) if isinstance(p, float) and p.is_integer() else p for p in parts], ensure_ascii=False, separators=(",", ":"))
+
+
+def set_aside_item(host: str, user: str, work: dict) -> dict:
+    name, where = work["name"], f"on {host}" if user == USER else f"as {user} on {host}"
+    return {"id": f"keep:{user}@{host}/{name}", "source": "keep", "title": name, "due": None, "sig": signed(name, work["why"], work["fails"]),
+            "detail": f"{work['why']}. Set aside {where}: `keep again {name}` takes it up there, `keep done {name}` ends it."}
 
 
 def judged(j) -> bool:

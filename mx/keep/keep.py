@@ -343,12 +343,16 @@ def unfinished(db: sqlite3.Connection, prefix: str = "") -> list[dict]:
     return [parsed(*row) for row in rows]
 
 
-def set_aside(copy: Path) -> list[dict]:
-    """The work that is set aside in a copy, this machine's or one brought from another."""
-    if not copy.exists():
-        return []
-    with contextlib.closing(connected(copy, UNCHANGED)) as db:
-        return [work for work in unfinished(db) if work["aside"]]
+def set_aside(at: Path) -> list[dict]:
+    """The work that is set aside in a directory of `keep`'s, or in a copy brought from another machine."""
+    if at.is_dir():
+        works = Store(at).unfinished()
+    elif at.exists():
+        with contextlib.closing(connected(at, UNCHANGED)) as db:
+            works = unfinished(db)
+    else:
+        works = []
+    return [work for work in works if work["aside"]]
 
 
 # --- a piece of work, as values

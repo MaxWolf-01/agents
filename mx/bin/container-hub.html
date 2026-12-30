@@ -1417,7 +1417,9 @@ function merged(own, others) {
   // what each host keeps of the queue: the marks by the item's host and its id there, the life items with their host
   const every = [[home, own], ...others];
   const queue = Object.fromEntries(every.flatMap(([host, index]) => Object.entries(index.queue ?? {}).map(([id, m]) => [`${host}\u0000${id}`, m])));
-  const life = { items: every.flatMap(([host, index]) => (index.life?.items ?? []).map((l) => ({ ...l, host }))),
+  // a worker's home is copied to each of the user's machines, and what was set aside in it listed by the hub of each
+  const life = { items: every.flatMap(([host, index]) => (index.life?.items ?? []).map((l) => ({ ...l, host })))
+      .filter((l, n, all) => l.source !== "keep" || all.findIndex((other) => other.id === l.id) === n),
     failed: every.flatMap(([, index]) => index.life?.failed ?? []) };
   // a judgment is by the item's id alone: one host's file judges the items of every host
   const judged = Object.assign({}, ...every.map(([, index]) => index.judged?.items));
@@ -3622,7 +3624,7 @@ const Q = {
   later: null, // the item being put off: {id, times: what /api/later answers, input: its field for any other time, other: whether that is out, late: the time past its deadline said and not yet confirmed}
 };
 const KINDS = { question: "question", todo: "to do", life: "" };
-const LIFE_NAMES = { followup: "Jarvis", moodle: "Moodle", kusss: "KUSSS", primary: "calendar" };
+const LIFE_NAMES = { followup: "Jarvis", moodle: "Moodle", kusss: "KUSSS", primary: "calendar", keep: "set aside" };
 const lifeName = (source) => LIFE_NAMES[source] ?? source;
 
 // Where an item sits is [urgent, important], each 0 or 1: as the user placed it, else as its judgment grades it (0 to
@@ -3661,7 +3663,7 @@ function queueItems() {
   for (const l of read.life?.items ?? []) {
     if (l.at) continue; // an appointment is a time to be somewhere: appointments() lists it
     add(l.host, `life/${l.id}`, l.sig, { kind: "life", source: l.source, project: lifeName(l.source), context: lifeName(l.source),
-      title: escQ(l.title), detail: escQ(l.detail ?? ""), due: l.due ?? null, since: l.due ?? now() });
+      title: escQ(l.title), detail: escQ(l.detail ?? "").replace(/`([^`]+)`/g, "<code>$1</code>"), due: l.due ?? null, since: l.due ?? now() });
   }
   return out;
 }
@@ -3938,7 +3940,7 @@ function answerer(i, { after = () => {} } = {}) {
     Q.later?.id === i.id ? laterRow(i, after) : qel("div", { className: "q-acts" },
       can && qbutton("send", "send", "types what the field holds into the session's pane, and presses Enter", go, { cls: "solid", key: "ctrl+enter" }),
       can && qbutton("attach", "upload", "a file from this device, which goes into the field as the path the hub saved it under", () => picker.click()),
-      qbutton("done", "done", i.kind === "life" ? "off the list, what the field holds kept as a word on it; lifelog keeps it as pending"
+      qbutton("done", "done", i.kind === "life" ? `off the list, what the field holds kept as a word on it; ${i.source === "keep" ? "keep has it as set aside" : "lifelog keeps it as pending"}`
         : `tells the session: types "${i.handle}: done" and what the field holds after it`, done, { key: "o" }),
       qbutton("skip", "skip", "to the foot of the list, for this sitting", () => { after(i); skip(i); }, { key: "s" }),
       qbutton("later", "later", "off the list until a time you pick, or until it changes", () => openLater(i), { key: "l" }),
@@ -4058,7 +4060,7 @@ function whereFilter(all) {
 }
 
 const awayWords = (i) => (i.act === "later" ? `until ${atQ(i.until)}`
-  : `${AWAY[i.act]}${i.word ? `, ${i.word}` : ""}${i.act === "done" && i.kind === "life" ? "; still pending in lifelog" : ""}`);
+  : `${AWAY[i.act]}${i.word ? `, ${i.word}` : ""}${i.act === "done" && i.kind === "life" ? `; still ${i.source === "keep" ? "set aside in keep" : "pending in lifelog"}` : ""}`);
 function awayLine(all) {
   const away = all.filter((i) => i.away).sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || b.actedAt - a.actedAt);
   if (!away.length) return null;
@@ -4072,7 +4074,7 @@ function awayLine(all) {
 function failedLines() {
   const failed = read.life?.failed ?? [], judging = read.judgedFailed ?? [];
   return [failed.length ? qel("p", { className: "q-said bad", title: failed.map((f) => `${f.source}: ${f.why}`).join("\n") },
-    `lifelog listed nothing from ${failed.map((f) => lifeName(f.source)).join(", ")}`) : null,
+    `nothing could be listed from ${failed.map((f) => lifeName(f.source)).join(", ")}`) : null,
   judging.length ? qel("p", { className: "q-said bad", title: judging.join("\n") }, "some judgments could not be read") : null];
 }
 

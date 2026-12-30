@@ -754,7 +754,7 @@ class Hub:
                              start_wait=settings.start_wait)
         self.moves = Moves(self.kept, self.sources, self.pages, self.owner, self.peers, self.panes, self.starts,
                            front_end=programs.front_end, clock=clock, pull=settings.pull)
-        self.queue = Queue(self.disk, self.kept, clock=clock, judgments=settings.judgments, rank=settings.rank, lifelog=settings.lifelog)
+        self.queue = Queue(self.disk, self.kept, self.owner, keep=programs.keep, clock=clock, judgments=settings.judgments, rank=settings.rank, lifelog=settings.lifelog)
         self.units = Units(self.disk, self.kept, self.sources, self.pages, self.owner, self.panes, self.handoff, self.starts,
                            self.queue, front_end=programs.front_end, page_reader=programs.page_reader,
                            diffview=programs.diffview, clock=clock)
@@ -1167,7 +1167,7 @@ ROUTES = (
           GET /api/hub then shows. Answers {"ok"}; 409 {"error": why} where one is under way or this hub asks for none, 502
           where the command failed."""),
     Route("GET", "/api/hub", lambda h: (200, {**rail_index(view := h.hub.units.hub_view()), "accounts": h.hub.sources.account_names(view, *h.hub.sources.accounts()), "host": h.hub.sources.host, "peers": sorted(h.hub.peers.sockets),
-                                              "queue": h.hub.acts.marks_of({**view, "life": h.hub.queue.life}), "life": h.hub.queue.life_answer()}),
+                                              "queue": h.hub.acts.marks_of({**view, "life": (life := h.hub.queue.life_answer())}), "life": life}),
           doc="""{"units": [...], "usage": [...], "spender", "agent_hours", "accounts"}: the rail's index. Every unit, the numbered ones
           first in the rail's order, then the loose pages, then the ended, the latest turn first,
           then the dismissed, the latest used first, as /api/u/<key> has it but for its details:
@@ -1184,7 +1184,7 @@ ROUTES = (
           "queue", what the acts on what waits on the user left of it (POST /api/queue), by item id, as it holds now:
           {"sig", "at", "act"?, "until"?, "word"?, "place"?}, an item off the list under "later", "done" and "let-go";
           "life", the life items lifelog lists where this hub reads it
-          (--lifelog): {"items": [{"id", "source", "title", "detail", "at" or "due", "sig"}], "failed":
+          (--lifelog), and what `keep` set aside, of "source" "keep" and with "due" null: {"items": [{"id", "source", "title", "detail", "at" or "due", "sig"}], "failed":
           [{"source", "why"}], "at"}, "at" an appointment's start and "due" a deadline; "judged",
           the judgments of the queue's items --judgments holds: {"items": {id: {"urgent",
           "important", "why", "step"}}, "failed"}; "ranking", how the ranking that writes them stands, null where this hub can
