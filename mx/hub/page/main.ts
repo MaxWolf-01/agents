@@ -1868,6 +1868,11 @@ function onQueue(what, e) {
     drawQueue(true);
     return (Q.open ? overlay.querySelector(".qc") : queueRoot).focus();
   }
+  if (act === "unfold") {
+    const away = document.querySelector<HTMLDetailsElement>(Q.open ? "#queue-overlay .q-away" : ".q-away");
+    if (away) away.open = on; // which the redraw reads
+    return drawQueue(true);
+  }
   if (act === "back") {
     const i = on ? itemOf(on) : Queue.lastActed(queued, Q.last);
     if (!i) return note("nothing to take back");

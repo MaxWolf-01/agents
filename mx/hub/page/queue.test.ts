@@ -147,10 +147,22 @@ test("j and k move along the list and stop at its ends", () => {
 
 test("a key does of the item in hand what its button does", () => {
   const q = queue([session([ask("A1", { options: [{ letter: "b", text: "B" }] })])], JUDGED);
-  expect(["Enter", "g", "v", "x", "r", "o", "s", "l", "4", "0", "b"].map((k) => key(k, q))).toEqual([{ enter: id("A1") }, { pane: id("A1") }, { open: id("A1") }, { letGo: id("A1") }, { field: id("A1") }, { done: id("A1") }, { skip: id("A1") }, { later: id("A1") },
+  expect(["Enter", "g", "v", "x", "r", "d", "s", "l", "4", "0", "b"].map((k) => key(k, q))).toEqual([{ enter: id("A1") }, { pane: id("A1") }, { open: id("A1") }, { letGo: id("A1") }, { field: id("A1") }, { done: id("A1") }, { skip: id("A1") }, { later: id("A1") },
     { place: id("A1"), quadrant: 3 }, { place: id("A1"), quadrant: null }, { option: id("A1"), letter: "b" }]);
   const d = drawn(q);
   expect(["send", "upload", "done", "skip", "later", "switch in", "pane", "let go"].map((b) => click(d, "button.q-btn", b))).toEqual([{ send: id("A1") }, { upload: id("A1") }, { done: id("A1") }, { skip: id("A1") }, { later: id("A1") }, { enter: id("A1") }, { pane: id("A1") }, { letGo: id("A1") }]);
+});
+
+test("o and O unfold and fold what is off the list, and answer nothing", () => {
+  const q = queue(THREE, JUDGED);
+  expect([key("o", q), key("O", q), key("o", queue([])), key("o", q, true)]).toEqual([{ unfold: true }, { unfold: false }, { unfold: true }, "nothing"]);
+});
+
+test("an option lettered d is picked by d, which then never says done, nor while the session is at work", () => {
+  const four = ["a", "b", "c", "d"].map((letter) => ({ letter, text: letter }));
+  const [free, busy] = [session([ask("A1", { options: four })]), session([ask("A1", { options: four })], { state: "working" })].map((s) => queue([s], JUDGED));
+  expect([key("d", free!), key("d", busy!)]).toEqual([{ option: id("A1"), letter: "d" }, "nothing"]);
+  expect(texts(drawn(free!), "button.q-btn").filter((b) => b.startsWith("done"))).toEqual(["done"]);
 });
 
 test("p swaps the few to start now and the plan, n has what waits ranked and u takes the last act back, on an empty list too", () => {
@@ -160,13 +172,13 @@ test("p swaps the few to start now and the plan, n has what waits ranked and u t
 
 test("a key held down moves on and lets nothing go", () => {
   const q = queue(THREE, JUDGED);
-  expect([key("j", q, true), key("x", q, true), key("o", q, true), key("5", { ...q, later: TIMES }, true)]).toEqual([{ hand: id("Q2") }, "nothing", "nothing", "nothing"]);
+  expect([key("j", q, true), key("x", q, true), key("d", q, true), key("5", { ...q, later: TIMES }, true)]).toEqual([{ hand: id("Q2") }, "nothing", "nothing", "nothing"]);
 });
 
 test("a life item is done with the word in its field, and has no pane and takes no file", () => {
   const life = { items: [{ id: "f", source: "followup", title: "Reply", host: "pc" }], failed: [] };
   const only = queue([], read({ life, judged: { "life/f": judge(3, 3) } })), f = "pc\u0000life/f";
-  expect([key("o", only), Queue.entered(only.all[0]!), key("g", only), all(drawn(only), "button.solid"), all(drawn(only), "slot").map((s) => s.props.dataset)]).toEqual([{ done: f }, { done: f }, "nothing", [], [{ field: f }]]);
+  expect([key("d", only), Queue.entered(only.all[0]!), key("g", only), all(drawn(only), "button.solid"), all(drawn(only), "slot").map((s) => s.props.dataset)]).toEqual([{ done: f }, { done: f }, "nothing", [], [{ field: f }]]);
 });
 
 test("once one is answered or acted on the one after it is in hand, after the last the one before", () => {
@@ -191,7 +203,7 @@ test("what is off the list is counted by its act in either view, the next to com
   for (const view of ["next", "plan"] as const) {
     const d = drawn({ ...q, view, unfolded: view === "plan" });
     expect([texts(d, "details.q-away summary"), texts(d, "div.q-gone span.q"), click(d, "div.q-gone button"), all(d, "details.q-away")[0]!.props.open])
-      .toEqual([["1 put off, 2 done, 1 let go"], [" until Sat 09:00", " let go", " done, sent", " done; still pending in lifelog"], { back: id("A1") }, view === "plan"]);
+      .toEqual([["1 put off, 2 done, 1 let goo O"], [" until Sat 09:00", " let go", " done, sent", " done; still pending in lifelog"], { back: id("A1") }, view === "plan"]);
   }
   expect(all(drawn(queue(THREE)), "details.q-away")).toEqual([]);
 });

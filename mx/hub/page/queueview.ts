@@ -69,7 +69,7 @@ function answer(q: Queue, i: Item): Part {
       can && button("send", "send", "types what the field holds into the session's pane, and presses Enter", { send: i.id }, "solid", "ctrl+enter"),
       can && button("attach", "upload", "a file from this device, which goes into the field as the path the hub saved it under", { upload: i.id }),
       button("done", "done", life ? "off the list, what the field holds kept as a word on it; lifelog keeps it as pending"
-        : `tells the session: types "${answerOf(i, "done")}" and what the field holds after it`, { done: i.id }, "", "o"),
+        : `tells the session: types "${answerOf(i, "done")}" and what the field holds after it`, { done: i.id }, "", i.options?.some((o) => o.letter === "d") ? undefined : "d"),
       button("skip", "skip", "to the foot of the list, for this sitting", { skip: i.id }, "", "s"),
       button("later", "later", "off the list until a time you pick, or until it changes", { later: i.id }, "", "l"),
       !life && button("enter", "switch in", "into the session: its page, and its box to type in", { enter: i.id }, "", "enter"),
@@ -146,7 +146,7 @@ function awayLine(q: Queue): Part[] {
   const until = (i: Item) => i.until ?? Number.MAX_VALUE, away = q.all.filter((i) => i.away).sort((a, b) => until(a) - until(b) || b.actedAt - a.actedAt);
   const counts = Object.entries(AWAY).flatMap(([act, words]) => { const n = away.filter((i) => i.act === act).length; return n ? [`${n} ${words}`] : []; });
   return away.length ? [h<QueueDo>("details", { className: "q-away", open: q.unfolded },
-    h("summary", { className: "q", textContent: counts.join(", "), title: "off the list: each comes back at its time, or once it changes" }),
+    h("summary", { className: "q", title: "off the list: each comes back at its time, or once it changes" }, counts.join(", "), cap("o O")),
     ...away.map((i) => h<QueueDo>("div", { className: "q-gone" }, h("span", {}, h("span", { innerHTML: i.title }), h("span", { className: "q", textContent: ` ${awayWords(i, q.now)}` })),
       button("undo", "take back", "on the list again; a session told it is done is told it is not", { back: i.id }, "ghost"))))] : [];
 }
