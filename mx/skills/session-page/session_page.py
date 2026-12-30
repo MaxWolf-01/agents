@@ -1791,43 +1791,14 @@ AGENT = tracker.TICKETS.parent  # the agent repo, from the repo root
 # what a qualified tag names, in the agent repo of the page being rendered (`qualified.cites`)
 NAMES: ContextVar[Callable[[re.Match], qualified.Cited | None] | None] = ContextVar("NAMES", default=None)
 
-KEYS = [
-    ("j k", "next, previous turn, and each fold on the way; past the last one, the turns of the context before, which Enter puts below"),
-    ("Enter", "open or close the turn, or the fold in focus; o does it on a fold too"),
-    ("o", "open or close every turn"),
-    ("m", "open or close the rest of the turn: its details and the agent's notes"),
-    ("g g", "the top turn"),
-    ("G", "the last turn"),
-    ("N", "the newest turn"),
-    ("t 0 7", "turn 07, by the number it shows, an earlier context's too"),
-    ("[ ]", "the previous, next item or fold of the tasks: the keys below act on it, and Enter or o opens and closes a fold; [ on the first takes the tasks to their top"),
-    ("Enter", "on an item: open its card, where [ ] move between the cards and Esc goes back"),
-    ("a b c", "on a question: pick that option"),
-    ("d x", "on a to-do: done, dismissed"),
-    ("n", "a note on the item in focus, from anywhere, or the answer in words where there is no option; Enter keeps it, Esc drops the edit"),
-    ("w", "on an item: wait what, something is off with it, and the agent says it again; a note says what, where you know"),
-    ("u", "on an item: clear what is staged"),
-    ("A", "open or close the answered items, which are read-only, from anywhere"),
-    ("U", "what you asked: the first question, where j k walk them, Enter opens one, s marks it seen or pins it, w asks it again; those answered before the handoff are in the fold below them"),
-    ("q", "fold or show the tasks"),
-    ("Q", "fold or show the links"),
-    ("r", "review the batch, from anywhere on the page: Enter there sends it as one message, Esc goes back"),
-    ("1 to 9", "open the turn's nth artefact, or the open card's"),
-    ("l", "show or close the focused turn's log; where none is picked, the turn under way's, else the newest turn's; "
-          "with it open, k on the newest turn goes on to the turn under way's"),
-    ("O", "the open log's next level: a line per stretch of work, a row per step, everything"),
-    ("Tab", "hand the keys to the open log and back; there j k walk its lines, o Enter open one, g g G first, last"),
-    ("y", "copy the turn's markdown, the newest turn's where none is picked"),
-    ("Y", "copy the session as markdown: every message and turn on the page, oldest first"),
-    ("M", "the same, with each turn's times and tokens and each record's frontmatter"),
-    ("e", "show or close the earlier sessions on this subject, where the title's line counts any: there j k walk them, Enter opens one's page, y copies one, i only the ids"),
-    ("E", "copy every earlier session on this subject"),
-    ("c", "copy the link or code under the pointer"),
-    ("i", "day or night"),
-    ("I", "pick a colour scheme"),
-    ("?", "this list"),
-    ("Ctrl Alt", "held: each control's key, over it"),
-]
+# What `?` opens on, ahead of the keys (keys.js of the house style).
+ABOUT = """<template id="about">
+  <p>What one session with an agent did, turn by turn, the newest on top, beside what of it waits on you and what its turns link.</p>
+  <p>An answer you give an item is only staged: the review shows all you staged, and sends it to the session as one message.</p>
+  <details><summary>where it comes from</summary>
+    <p>The agent writes a record as each turn ends, and the page is drawn from the records again. The log is read from the session's transcript.</p>
+  </details>
+</template>"""
 
 
 def open_questions(session: Session) -> list[tuple[Turn, Question | TicketQuestion]]:
@@ -2097,12 +2068,12 @@ def assemble(v: View, now: datetime) -> str:
 <title>{esc(strip_tags(title))} · session page</title>
 <style>{house_css()}{(HERE / "page.css").read_text()}{(HERE / "log.css").read_text()}{(HERE / "asks.css").read_text()}{(HERE / "strip.css").read_text()}</style>
 <script>{SCRIPTS["schemes"].read_text()}</script>
+<script>{SCRIPTS["keys"].read_text()}</script>
 </head>
 <body>
 {GLYPHS}
-<header class="bar">
+<header class="bar" data-keys="below">
   <span class="v-meta where"><span title="the repo the session runs in">{esc(session.repo.name)}</span><span class="sep">/</span><button class="id" id="session-id" data-session="{esc(session.directory.name)}" data-copy="{esc(session.called or session.id)}" title="{esc(copies)}">{esc(session.called or session.id[:8])}</button>{name}{account}</span>{newest_control(v.rows)}
-  <button class="icon" id="keys" aria-label="keyboard shortcuts" aria-keyshortcuts="?"><kbd>?</kbd></button>
   <button class="icon" id="scheme" aria-label="colour scheme" aria-keyshortcuts="I">
     <svg class="sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
     <svg class="moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
@@ -2129,13 +2100,14 @@ def assemble(v: View, now: datetime) -> str:
   </div>
 </main>
 {card_dialog(v)}
-{help_dialog()}{earlier_list(session, now)}
+{ABOUT}{earlier_list(session, now)}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script type="application/json" id="sources">{sources(v)}</script>
 <script>{(HERE / "asks.js").read_text()}</script>
 <script>{(HERE / "page.js").read_text()}</script>
 <script>{(HERE / "strip.js").read_text()}</script>
 <script>{(HERE / "log.js").read_text()}</script>
+<script>{(HERE / "keys.js").read_text()}</script>
 </body>
 </html>
 """
@@ -2205,7 +2177,7 @@ def meta_line(v: View, now: datetime) -> str:
         items.append(copy_session())
     if v.session.earlier:
         items.append(earlier_control(len(v.session.earlier)))
-    return f'\n        <p class="v-meta meta" id="meta">{"".join(items)}</p>'
+    return f'\n        <p class="v-meta meta" id="meta" data-keys="below">{"".join(items)}</p>'
 
 
 def earlier_control(count: int) -> str:
@@ -2233,7 +2205,7 @@ def earlier_list(session: Session, now: datetime) -> str:
     return f"""
 <div class="earlier" id="earlier" role="dialog" aria-label="Earlier sessions on this subject" tabindex="-1" hidden>
   <ol>{"".join(map(entry, session.earlier))}</ol>
-  <div class="foot">{copy_button("all", every, "E", "Copy all of them (E)", "copy all")}{copy_button("ids", chr(10).join(e.id for e in session.earlier), "i", "Copy the session ids, one per line (i)", "only the ids")}</div>
+  <div class="foot" data-keys="below">{copy_button("all", every, "E", "Copy all of them (E)", "copy all")}{copy_button("ids", chr(10).join(e.id for e in session.earlier), "i", "Copy the session ids, one per line (i)", "only the ids")}</div>
 </div>"""
 
 
@@ -2319,7 +2291,7 @@ def column(v: View, now: datetime) -> str:
     listed = "".join(link_group(name, [l for l in v.links if l.group == name]) for name in LINK_GROUPS)
     return f"""
   <aside class="column" id="{COLUMN}" aria-labelledby="column-title">
-    <div class="column-head"><h2 class="unseen" id="column-title">Links</h2><span class="grow"></span>{newest_control(v.rows)}<button type="button" class="ib fold" id="fold-links" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the links"{tip("Fold the links" + chr(10) + "The turns get the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{now_entry(session.plan, now)}{later}{listed or '<p class="v-meta">no turn links anything yet</p>'}
+    <div class="column-head" data-keys="below"><h2 class="unseen" id="column-title">Links</h2><span class="grow"></span>{newest_control(v.rows)}<button type="button" class="ib fold" id="fold-links" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the links"{tip("Fold the links" + chr(10) + "The turns get the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{now_entry(session.plan, now)}{later}{listed or '<p class="v-meta">no turn links anything yet</p>'}
   </aside>"""
 
 
@@ -2481,8 +2453,9 @@ def tip(text: str) -> str:
 
 
 def button(icon: str, key: str, act: str, says: str, cls: str = "") -> str:
-    """A control of the tasks column: an icon, the key that does the same, and the tooltip that says both."""
-    return (f'<button type="button" class="ib {cls}" data-act="{act}" aria-keyshortcuts="{key}" '
+    """A control of the tasks column: an icon, the key that does the same where one does, and the tooltip that says both."""
+    shortcut = f'aria-keyshortcuts="{key}" ' if key else ""
+    return (f'<button type="button" class="ib {cls}" data-act="{act}" {shortcut}'
             f'aria-label="{esc(says.split(chr(10))[0])}"{tip(says)}>{ICONS[icon]}</button>')
 
 
@@ -2545,8 +2518,8 @@ def tasks_column(v: View) -> str:
             + answered_list(v.session) + asks_list(v))
     return f"""
     <section class="tasks" id="{QUESTIONS}" aria-labelledby="tasks-title" tabindex="-1">
-      <div class="t-head"><h2 class="unseen" id="tasks-title">Tasks</h2><span class="grow"></span>{button("play", "Enter", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "The keys are the same in there.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-tasks" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the tasks"{tip("Fold the tasks" + chr(10) + "The links get the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
-      <div class="t-list"><div class="t-sent" id="sent" hidden></div>{body}</div>
+      <div class="t-head" data-keys="below"><h2 class="unseen" id="tasks-title">Tasks</h2><span class="grow"></span>{button("play", "", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "] and o open the first by key.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-tasks" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the tasks"{tip("Fold the tasks" + chr(10) + "The links get the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
+      <div class="t-list" data-keys="below"><div class="t-sent" id="sent" hidden></div>{body}</div>
     </section>"""
 
 
@@ -2760,9 +2733,9 @@ def card(*, cls: str, anchor: str, handle: str, kind: str, rail: str, headline: 
     """One item as its card: its tag in the rail, its headline, where it came from, all
     of its context, and the keys that act on it. `handle` is what the batch names it by; `noted` is
     what n gives it, a note, or the answer itself where it offers no option to pick; `opens` is what
-    o opens; `out` is how it was answered, which opens the card and makes it read-only, as page.js makes one whose
+    p opens; `out` is how it was answered, which opens the card and makes it read-only, as page.js makes one whose
     answer was sent; `data`, the card's further `data-` attributes, which page.js reads."""
-    opening = card_key("o", opens) if opens else ""
+    opening = card_key("p", opens) if opens else ""
     answered = f'<p class="answer">{out.glance}</p>' + (f'<p class="v-meta">{out.where}</p>' if out.where else "") if out else ""
     attributes = "".join(f' data-{name}="{esc(value)}"' for name, value in {"handle": handle, "kind": kind, **(data or {})}.items())
     return f"""
@@ -2928,7 +2901,7 @@ def more(t: Turn) -> str:
     holds = " and ".join(["the details"] * bool(t.lead and t.details) + ["the agent's notes"] * bool(t.notes))
     return f"""{shown}
 <details class="said more">
-  <summary class="fold-head" aria-keyshortcuts="m"{tip("More" + chr(10) + holds[0].upper() + holds[1:] + ".")}>{FOLD_CHEVRON}<span class="v-meta who">more</span>{weight((t.details if t.lead else "") + t.notes, "v-meta count")}</summary>
+  <summary class="fold-head"{tip("More" + chr(10) + holds[0].upper() + holds[1:] + ".")}>{FOLD_CHEVRON}<span class="v-meta who">more</span>{weight((t.details if t.lead else "") + t.notes, "v-meta count")}</summary>
   <div class="said-text">{folded}</div>
 </details>"""
 
@@ -3131,18 +3104,6 @@ def asked_item(item: Question | TicketQuestion | ToDo, out: Outcome) -> str:
 def where(how: Settled, verb: str) -> str:
     """Where an item was answered: the turn whose record did it, or the user's own message."""
     return f'{verb} in your message' if how.turn is None else f'{verb} in <a href="#t{how.turn:02d}">turn {how.turn:02d}</a>'
-
-
-def help_dialog() -> str:
-    key = lambda k: '<span class="v-meta">to</span>' if k == "to" else f"<kbd>{esc(k)}</kbd>"
-    rows = "".join(f"<tr><td>{' '.join(map(key, combo.split()))}</td><td>{esc(what)}</td></tr>" for combo, what in KEYS)
-    return f"""<div class="help" id="help" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
-  <div class="card">
-    <p class="v-h3" id="help-title">Keys</p>
-    <table>{rows}</table>
-    <p class="v-meta">the same keys as diffview, where diffview has one</p>
-  </div>
-</div>"""
 
 
 # ---- markdown ---------------------------------------------------------------

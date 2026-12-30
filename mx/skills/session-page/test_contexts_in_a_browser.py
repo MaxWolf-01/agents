@@ -180,7 +180,7 @@ def test_a_reader_among_the_turns_stays_there_when_the_context_is_replaced_under
     one_session(first, second, third, fourth)
     rendered(fourth)
     out = drive(page, f"""
-for key in ("G", "Enter"):
+for key in ("G", "o"):
     page.keyboard.press(key)
 page.mouse.move(400, 500); page.mouse.wheel(0, 1000)
 page.wait_for_function("document.querySelector('.blk.cur')?.id === 't04'")

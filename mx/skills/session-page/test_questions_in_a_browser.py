@@ -216,7 +216,7 @@ settle()
 for key in ("U", "j", "j"):
     page.keyboard.press(key)
 out["head"] = at()
-page.keyboard.press("Enter"); page.keyboard.press("j"); page.keyboard.press("o"); settle()
+page.keyboard.press("o"); page.keyboard.press("j"); page.keyboard.press("o"); settle()
 out["opened"] = [at(), ask("lamp").locator(".ask-body").is_visible(), ask("lamp").locator(".ask-go").get_attribute("href"), shown()[2]]
 page.keyboard.press("w"); settle(); out["batch"] = page.evaluate("waitingBatch()")
 page.keyboard.press("s"); settle(); out["pinned"] = [at(), shown()[1][0], folded()]
@@ -275,12 +275,12 @@ at = lambda: page.evaluate("document.activeElement.closest('.ask')?.querySelecto
 settle()
 page.keyboard.press("U"); out["U"] = at()
 page.keyboard.press("j"); out["j"] = at()
-page.keyboard.press("k"); page.keyboard.press("Enter"); out["Enter"] = ask("lamp").get_attribute("open")
+page.keyboard.press("k"); page.keyboard.press("o"); out["o"] = ask("lamp").get_attribute("open")
 page.keyboard.press("s"); settle(); out["s"] = [at(), shown()[-1][0]]
 page.keyboard.press("w"); settle(); out["w"] = page.evaluate("waitingBatch()")
 page.keyboard.press("Escape"); out["Escape"] = at()
 """)
-    assert (out["U"], out["j"], out["Enter"]) == ("Is the lamp on?", "Who pays?", "")
+    assert (out["U"], out["j"], out["o"]) == ("Is the lamp on?", "Who pays?", "")
     assert out["s"] == ["Who pays?", "Is the lamp on?"], "the keys go on to the next one"
     assert "who pays?" in out["w"] and out["Escape"] is None
 
@@ -551,7 +551,7 @@ def test_with_the_focus_in_a_question_no_key_acts_on_the_task_the_keys_were_on()
 settle()
 page.keyboard.press("]")
 out["on the task"] = page.locator(".t-row.at").count()
-page.keyboard.press("U"); page.keyboard.press("Enter")
+page.keyboard.press("U"); page.keyboard.press("o")
 ask("lamp").locator(".ask-body [data-ask-act=again]").focus()
 page.keyboard.press("a")
 page.keyboard.press("Enter"); settle()
