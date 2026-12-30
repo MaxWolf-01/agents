@@ -1846,6 +1846,13 @@ REF_HELD = INDEX_HELD.replace("fatal: ", "fatal: cannot lock ref 'HEAD': ").repl
 OVERTAKEN = "fatal: cannot lock ref 'HEAD': is at a4e8cb388c40 but expected cdce090e4f0c\n"
 
 
+def test_a_command_a_lock_kept_out_names_the_file_to_remove(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tr, "past_locks", lambda attempt: subprocess.CompletedProcess([], 128, "", INDEX_HELD))
+    assert refused(tr.run, Path("/lamp/agent"), "git", "add", "--", "tickets/one-flow.md") == (
+        "git add -- tickets/one-flow.md failed: /lamp/agent/.git/index.lock was in the way for 10 s. "
+        "If no git is running in /lamp/agent, a killed git left that file: remove it.")
+
+
 @pytest.mark.parametrize("answers, ends, waited", [
     ([INDEX_HELD, REF_HELD, OVERTAKEN, ""], 0, range(0, 10)),
     (["one-flow.md:3: no reader can read this\n"], 1, range(0, 1)),
