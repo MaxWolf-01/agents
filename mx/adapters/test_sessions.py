@@ -244,3 +244,32 @@ def test_sessions_start_asks_pick_model_and_has_the_session_report_to_the_one_th
     assert "`sessions tell --to k7m4`" in tmux.opened[-1] and by == [(4242, "k7m4xyz")]
     assert run(*begins, stdin="fix it").stderr == "no kind x\n"
     assert run(*begins).stderr == "the first message, on stdin, is empty\n"
+
+
+def test_holds_skips_registry_scan_when_pane_owns_pid_or_live_pids_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    import operation_type
+
+    calls = 0
+
+    def fake_live() -> list[SimpleNamespace]:
+        nonlocal calls
+        calls += 1
+        return [SimpleNamespace(pid=200)]
+
+    monkeypatch.setattr(operation_type, "live_sessions", fake_live)
+    monkeypatch.setattr(operation_type, "parents", lambda pid: [200, 100])
+    tmux = lambda *_: SimpleNamespace(returncode=0, stdout="300\n")
+    assert base_harness.holds("%1", 300, tmux) is True
+    assert calls == 0  # pane_pid == pid: nothing lies between them
+
+    tmux_unrelated = lambda *_: SimpleNamespace(returncode=0, stdout="999\n")
+    assert base_harness.holds("%1", 300, tmux_unrelated) is False
+    assert calls == 0
+
+    tmux_parent = lambda *_: SimpleNamespace(returncode=0, stdout="100\n")
+    assert base_harness.holds("%1", 300, tmux_parent, live_pids={300}) is True
+    assert base_harness.holds("%1", 300, tmux_parent, live_pids={200, 300}) is False
+    assert calls == 0  # caller supplied live_pids
+
+    assert base_harness.holds("%1", 300, tmux_parent) is False
+    assert calls == 1  # falls back to live_sessions() when live_pids omitted and ancestors lie between
