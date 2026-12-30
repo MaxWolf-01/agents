@@ -1,0 +1,5 @@
+command = "./drain/retros --on zephylux --repos ~/.dotfiles/nix/home/repo-retros --run-log ~/.dotfiles/bin/run-log --unprompted ~/work ~/.claude-helferline"
+budgets = ["claude/personal"]
+minutes = 1440  # one takes an hour or two, and goes on after a night in which the laptop slept
+points = 3.5
+due = true
