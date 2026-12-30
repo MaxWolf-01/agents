@@ -282,6 +282,11 @@ _Avoid_: short form, short id, handle, number, code (bare, where source code cou
 What mx keeps of a session on the machine it runs on: its id, its code, its names, every context it has had, and which process goes on with it.
 _Avoid_: registry entry (a base harness's of a process), transcript
 
+**Session closed unexpectedly**:
+A session that ended without the user ending it, and has not gone on since: something killed it, or it failed.
+_Avoid_: killed session, dead session, crashed session, ended session (which counts one the user closed), lost session
+_In code_: `killed`
+
 **Pause**:
 The time from a session's last call of its model to the next, or to the end of its context.
 _Avoid_: idle time, gap, break

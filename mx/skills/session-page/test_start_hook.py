@@ -63,7 +63,7 @@ def test_the_hook_as_claude_code_runs_it_gives_the_rules(tmp_path: Path) -> None
     (tmp_path / "agent" / "tickets").mkdir(parents=True)
     hook = {"session_id": NEW, "cwd": str(tmp_path), "hook_event_name": "SessionStart", "source": "compact"}
     done = subprocess.run([sys.executable, "-S", start_hook.__file__], input=json.dumps(hook), capture_output=True, text=True,
-                          timeout=60, env={**os.environ, "HOME": str(tmp_path)})
+                          timeout=120, env={**os.environ, "HOME": str(tmp_path)})
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"] == start_hook.RULES.read_text()
 

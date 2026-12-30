@@ -575,7 +575,7 @@ def rounds(r: Rounds) -> None:
 
         hub.disk.watch.start()
         tab = queue.Queue()
-        hub.kept.seen_by[tab] = hub.units.view_digest()
+        hub.kept.seen_by[tab] = [hub.units.view_digest()]
         hub.kept.join(tab)
 
         def settle() -> int:

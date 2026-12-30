@@ -198,7 +198,7 @@ with sync_playwright() as pw:
     # and a loaded host can take that long to draw the reloaded board: what it says once it has
     # heard from that board is the answer. One that never hears from it is orphaned by the end.
     try:
-        win.wait_for_function("heardSinceReload > 0 && document.documentElement.dataset.orphan === ''", timeout=30_000)
+        win.wait_for_function("heardSinceReload > 0 && document.documentElement.dataset.orphan === ''")
     except TimeoutError:
         pass
     out["after_reload"] = {"orphan": win.evaluate("document.documentElement.dataset.orphan"),
@@ -207,7 +207,7 @@ with sync_playwright() as pw:
 
     # the board gone: a window that says so rather than one that looks live
     page.close()
-    win.wait_for_function("document.documentElement.dataset.orphan === '1'", timeout=10_000)
+    win.wait_for_function("document.documentElement.dataset.orphan === '1'")
     out["orphan_says"] = win.inner_text(".gorphan")
     out["errors"] = errors
     browser.close()

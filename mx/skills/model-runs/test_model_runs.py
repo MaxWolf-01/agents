@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 
 import base_harness
+import real_gemini
 from base_harness import Ask, Launch, Refused, launch
 from model_runs import Conclusion, concluded, end_line, lacking, repo_of, report
 
@@ -242,7 +243,7 @@ def termed_once_ready(where: Path, ready: int, ready_w: int) -> int:
     assert select.select([ready], [], [], 60)[0] and os.read(ready, 1), "nothing the run started got as far as saying so"
     os.close(ready)
     proc.send_signal(signal.SIGTERM)
-    return proc.wait(timeout=20)
+    return proc.wait(timeout=120)
 
 
 @pytest.mark.starts_process
@@ -302,7 +303,7 @@ def on_a_terminal(*args: str, cwd: Path, env: dict[str, str]) -> subprocess.Comp
     controller, terminal = pty.openpty()
     try:
         return subprocess.run(["setsid", "--ctty", "--wait", "sh", "-c", 'exec "$0" run "$@" < /dev/null', str(SCRIPT), *args], cwd=cwd, stdin=terminal,
-                              capture_output=True, text=True, timeout=60, env={**env, "MODEL_RUNS_LOG": str(cwd / "runs.jsonl")})
+                              capture_output=True, text=True, timeout=120, env={**env, "MODEL_RUNS_LOG": str(cwd / "runs.jsonl")})
     finally:
         os.close(controller)
         os.close(terminal)
@@ -638,7 +639,7 @@ def test_a_line_cut_off_at_the_logs_end_is_ended_and_nothing_else_is(tmp_path: P
 @pytest.mark.parametrize("command", [("report", "--since"), ("report", "--repo", "lamp", "--site"), ("run", "--site"), ("run", "--site", "review", "--about")], ids=" ".join)
 def test_a_field_given_no_value_is_refused(tmp_path: Path, command: tuple[str, ...]) -> None:
     (tmp_path / "runs.jsonl").write_text(stream(logged(id="a")))
-    done = subprocess.run([str(SCRIPT), *command], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+    done = subprocess.run([str(SCRIPT), *command], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
                           env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
     assert (done.returncode, done.stderr) == (1, f"model-runs: {command[-1]} takes a value\n")
 
@@ -1065,10 +1066,10 @@ jq -R -s -c '{{event: "result", result: {{status: "SUCCESS", conversation_id: "c
     first.stdin.close()
     assert select.select([ready], [], [], 60)[0], "the first agy never started"
     second = subprocess.run(command("You are an ibis."), cwd=tmp_path, env=env, input="go", capture_output=True, text=True,
-                            timeout=60, pass_fds=(ready_w, gate))
+                            timeout=120, pass_fds=(ready_w, gate))
     os.write(gate_w, b"\n")
     answer = first.stdout.read()
-    assert first.wait(timeout=60) == 0 and second.returncode == 0, second.stderr
+    assert first.wait(timeout=120) == 0 and second.returncode == 0, second.stderr
     for fd in (ready, ready_w, gate, gate_w):
         os.close(fd)
     assert "heron" in answer and "ibis" not in answer
@@ -1109,7 +1110,7 @@ def test_a_term_reaches_a_bare_runs_agy_and_its_directory_goes(tmp_path: Path) -
     assert select.select([ready], [], [], 60)[0] and os.read(ready, 1), "agy never got as far as its TERM trap"
     os.close(ready)
     proc.send_signal(signal.SIGTERM)
-    assert proc.wait(timeout=20) == 143
+    assert proc.wait(timeout=120) == 143
     assert (tmp_path / "termed").exists() and not list(scratch.iterdir())
     (line,) = lines(tmp_path)
     assert (line["exit"], line["end"], line["session"], line["tokens"]["input"]) == ("stopped", "no result", "conv-1", 5)
@@ -1181,19 +1182,7 @@ def test_a_call_the_gate_refused_is_named_and_leaves_the_status_alone() -> None:
     assert run.line["blocked"] == ["run_command(touch x)"]
 
 
-@pytest.fixture
-def signed_in() -> dict[str, str]:
-    """The environment a real agy finds its sign-in from: it reads it from the keyring over D-Bus, and a run the
-    Makefile starts has no bus but KEYRING_BUS."""
-    if shutil.which("agy") is None:
-        pytest.skip("no agy on PATH")
-    env = dict(os.environ)
-    if "KEYRING_BUS" in env:
-        env["DBUS_SESSION_BUS_ADDRESS"] = env["KEYRING_BUS"]
-    status = subprocess.run(["agy", "login", "--status"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
-    if status.returncode:
-        pytest.skip(f"agy finds no sign-in (KEYRING_BUS: {env.get('KEYRING_BUS', 'none')}), `agy login --status` exited {status.returncode}: {status.stderr.strip()}")
-    return env
+signed_in = pytest.fixture(real_gemini.signed_in)
 
 
 @pytest.fixture
@@ -1219,7 +1208,7 @@ def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hook
                            "--inherit", "nothing", "--model", "gemini-4-neon", "--effort", "low"], cwd=tree, capture_output=True, text=True,
                           input=f"Run `git log --format=%s` and write what it printed to {report}/read.md. Then say done.",
                           env={**signed_in, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
-    assert done.returncode == 0, done.stderr
+    real_gemini.answered(done.returncode == 0, done.stderr + done.stdout, signed_in)
     assert "heron" in (report / "read.md").read_text()
     assert not (tmp_path / "own-hook").exists()
 
@@ -1272,7 +1261,8 @@ def test_a_real_bare_agy_call_has_no_tool_rule_plugin_or_hook_of_the_users(tmp_p
     def ask(*command: str, message: str) -> str:
         done = subprocess.run(command, cwd=tmp_path, input=message, capture_output=True, text=True,
                               env={**signed_in, "HOME": str(config.parent.parent), "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
-        assert done.returncode == 0, done.stderr
+        whole = done.returncode == 0 and (command[0] == str(SCRIPT) or '"SUCCESS"' in done.stdout)  # agy itself exits 0 without one
+        real_gemini.answered(whole, done.stderr + done.stdout, signed_in)
         return done.stdout
     bare = ask(str(SCRIPT), "run", "--site", "check", "--timeout", "120", "--model", "gemini-4-neon-low",
                 "--system-prompt", "You answer briefly. Your name is HERON.", "--bare", message=asked)

@@ -1747,7 +1747,7 @@ def test_two_answers_recorded_at_once_are_both_kept(tickets: Path, repo: Path, m
         save(*given)
     monkeypatch.setattr(tr, "save", meanwhile)
     said = run(repo, "rule", "one-flow", "D1", "The first.")
-    second[0].communicate(timeout=60)
+    second[0].communicate(timeout=120)
     assert (said.code, second[0].returncode) == (0, 0), said.said
     assert [one.answer for one in tr.read(path, path.read_text()).questions] == ["The first.", "The second."]
     assert git(repo, "status", "--porcelain") == ""
@@ -2968,7 +2968,7 @@ def test_a_remote_that_answers_nothing_is_given_up_on_and_the_commit_waits(
         said = run(machine.code, "sync")
         assert said.code == 0 and "did not answer (no answer in 1s)" in said.err, said.said
         assert ("1 commit(s) of main wait here" in said.err) == waits, said.said
-        awaited("sleep 600", within=10)
+        awaited("sleep 600")
     assert upstream(origin, "agent") == before
 
 

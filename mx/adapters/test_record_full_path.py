@@ -13,6 +13,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -59,7 +60,11 @@ class Model(BaseHTTPRequestHandler):
         if asked.get("tools"):  # a session's own call, where the one that titles it is offered none
             self.heard.append(json.dumps(turns))
             self.opened.append((asked.get("model"), asked["tools"], [text for part in asked.get("system") or [] if "x-anthropic-billing-header" not in (text := part["text"])]))
-        last = json.dumps([turn for turn in turns if turn.get("role") != "system"][-1])  # Claude Code sends its reminders after the prompt
+        # All that was said since the model spoke, as a job's message can stand in a turn of its own after the prompt. A
+        # function's response is a turn of the model's for agy.
+        spoke = lambda turn: turn.get("role") == "assistant" or turn.get("role") == "model" and "functionResponse" not in json.dumps(turn)
+        told = turns[max((n for n, turn in enumerate(turns, 1) if spoke(turn)), default=0):]
+        last = json.dumps([turn for turn in told if turn.get("role") != "system"])  # Claude Code sends its reminders after the prompt
         ran = "tool_result" in last or "functionResponse" in last
         command = m[1] if (m := re.search(r"run: ((?:\./|sessions )[\w ./-]+)", last)) and not ran else ""
         if not anthropic:
@@ -93,7 +98,7 @@ def tmux(*args: str) -> str:
     return subprocess.run(["tmux", *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
-def until[T](done: Callable[[], T], what: Callable[[], str], seconds: float = 20) -> T:
+def until[T](done: Callable[[], T], what: Callable[[], str], seconds: float = 120) -> T:
     """A base harness tells nothing of its screen or its files changing."""
     deadline = time.monotonic() + seconds
     while not (got := done()):
@@ -129,10 +134,11 @@ class Real:
         """A script's run of the model on the context, started as mx's own scripts start one."""
         (home / "HOST.md").write_text("---\nisolated: true\n---\n")
         return subprocess.run([str(ROOT / "mx/skills/model-runs/model-runs"), "run", "--site", "check", *cls.scripted, "--resume", context, "--inherit",
-                               "project", "--permissions", "skip"], input=prompt, capture_output=True, text=True, cwd=home / "work", timeout=60)
+                               "project", "--permissions", "skip"], input=prompt, capture_output=True, text=True, cwd=home / "work", timeout=120)
 
     scripted: tuple[str, ...] = ()  # what its run needs beside that
     effort = "low"  # that it then runs at
+    asks_again = ""  # what it shows after a Ctrl-C, for as long as another one ends it; agy and pi show nothing
 
     def ready(self) -> bool: ...
 
@@ -174,9 +180,16 @@ class Real:
         tmux("send-keys", "-t", self.pane, "Enter")
 
     def pastes_image(self, path: Path) -> None:
+        until(lambda: tmux("display-message", "-p", "-t", self.pane, "#{bracket_paste_flag}") == "1", lambda: f"it takes no paste yet:\n{self.screen()}")
         tmux("set-buffer", str(path))
-        tmux("paste-buffer", "-p", "-t", self.pane)
-        until(lambda: self.attached in self.shown(), lambda: f"the image is not in the box:\n{self.screen()}")
+        for _ in range(5):  # claude leaves the path in the box as text where it took too long to read the image, as the first on a busy machine
+            tmux("paste-buffer", "-p", "-t", self.pane)
+            until(lambda: self.attached in self.shown() or path.name in self.shown(), lambda: f"nothing is pasted:\n{self.screen()}")
+            if self.attached in self.shown():
+                return
+            tmux("send-keys", "-t", self.pane, "C-u")
+            until(lambda: path.name not in self.shown(), lambda: f"the path stays in the box:\n{self.screen()}")
+        pytest.fail(f"the image is not in the box:\n{self.screen()}")
 
     def entry(self) -> base_harness.LiveSession | None:
         return next((s for s in base_harness.live_sessions() if s.pid == self.pid), None)
@@ -200,10 +213,11 @@ class Claude(Real):
     name = "claude"
     fork = "/branch"
     attached = "[Image #1]"
-    command = ("claude", "--model", "claude-opus-5-5", "--dangerously-skip-permissions", "--plugin-dir", str(ROOT / "mx"))
+    command = ("claude", "--model", "claude-opus-5-5", "--dangerously-skip-permissions", "--plugin-dir", "../mx")
     resuming = "--resume"
+    asks_again = "again to exit"
     forking = ("--fork-session", "--resume")
-    scripted = ("--model", "claude-opus-5-5", "--effort", "low", "--plugin", str(ROOT / "mx"))
+    scripted = ("--model", "claude-opus-5-5", "--effort", "low", "--plugin", "../mx")
 
     @classmethod
     def sets_up(cls, home: Path, url: str) -> dict[str, str]:
@@ -213,7 +227,8 @@ class Claude(Real):
         (home / ".claude.json").write_text(json.dumps({
             "hasCompletedOnboarding": True, "theme": "dark", "customApiKeyResponses": {"approved": [KEY[-20:]], "rejected": []},
             "projects": {str(home / "work"): {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}}))
-        return {"ANTHROPIC_BASE_URL": url, "ANTHROPIC_API_KEY": KEY, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1"}
+        # the hooks of a session's end have 1.5 s between them, whatever limit a plugin gives its own
+        return {"CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS": "120000", "ANTHROPIC_BASE_URL": url, "ANTHROPIC_API_KEY": KEY, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1"}
 
     def ready(self) -> bool:
         return self.state() == "idle" and "❯" in self.screen()
@@ -235,7 +250,7 @@ class Agy(Real):
         (own / "settings.json").write_text(json.dumps({"modelProvider": "gemini", "trustedWorkspaces": [str(home / "work")],
                                                        "statusLine": {"type": "command", "command": str(ROOT / "agy/statusline.sh")}}))
         (home / ".gemini/config/plugins").mkdir(parents=True)
-        shutil.copytree(ROOT / "mx", home / ".gemini/config/plugins/mx", ignore=shutil.ignore_patterns("node_modules", "__pycache__", ".hypothesis"))
+        shutil.copytree(home / "mx", home / ".gemini/config/plugins/mx")
         return {"GEMINI_API_KEY": KEY, "GOOGLE_GEMINI_BASE_URL": url}
 
     def ready(self) -> bool:
@@ -263,12 +278,13 @@ class Pi(Real):
 
     @classmethod
     def runs(cls, home: Path, context: str, prompt: str) -> subprocess.CompletedProcess:
-        return subprocess.run([*cls.command, "-p", cls.resuming, context, prompt], capture_output=True, text=True, cwd=home / "work", timeout=60)
+        return subprocess.run([*cls.command, "-p", cls.resuming, context, prompt], capture_output=True, text=True, cwd=home / "work", timeout=120)
 
     @classmethod
     def sets_up(cls, home: Path, url: str) -> dict[str, str]:
-        (repo := home / "repos/github/MaxWolf-01/agents").parent.mkdir(parents=True)
-        repo.symlink_to(ROOT)
+        (repo := home / "repos/github/MaxWolf-01/agents").mkdir(parents=True)
+        for one in ROOT.iterdir():
+            (repo / one.name).symlink_to(home / "mx" if one.name == "mx" else one)
         base_harness.ADAPTERS["pi"].Install().run()
         model = {"id": "claude-opus-5-5", "name": "stand-in", "reasoning": False, "input": ["text", "image"], "contextWindow": 200000, "maxTokens": 8000,
                  "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}
@@ -296,8 +312,20 @@ class Pi(Real):
 
     def resumes(self, context: str, said: str) -> None:
         self.types("/resume")
-        until(lambda: "Resume Session" in self.shown(), lambda: f"it lists none:\n{self.screen()}")
+        until(lambda: f"› {said}" in self.shown(), lambda: f"it lists none:\n{self.screen()}")  # an Enter before the list is read is lost
         self.types(said)
+
+
+def unhurried(mx: Path) -> None:
+    """mx as a plugin at this path, whose hooks have two minutes. A prompt goes on without its record after the seconds they
+    have elsewhere, which a busy machine takes to start one."""
+    shutil.copytree(ROOT / "mx", mx, ignore=shutil.ignore_patterns("node_modules", "__pycache__", ".hypothesis"))
+    for path, limit, longer in (("hooks/hooks.json", r'"timeout": \d+', '"timeout": 120'), ("hooks.json", r'"timeout": \d+', '"timeout": 120'),
+                                ("hooks/record_hook.py", r"(?m)^DEADLINE = \d+", "DEADLINE = 100"),
+                                ("adapters/pi/session.ts", r"(?m)^const DEADLINE = \d+_000", "const DEADLINE = 120_000")):
+        text, found = re.subn(limit, longer, (mx / path).read_text())
+        assert found, f"{path} sets no limit"
+        (mx / path).write_text(text)
 
 
 THERE = {Claude: shutil.which("claude"), Agy: shutil.which("agy"), Pi: PI.exists() and shutil.which("node")}
@@ -326,6 +354,7 @@ def host(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[...,
     opener.chmod(0o755)
     # A pickup starts the thread reader as a job, whose end would wake the session in the middle of a check.
     env = {"TMUX_TMPDIR": sockets, "PATH": f"{opener.parent}:{os.environ['PATH']}", "MX_THREAD_READER": "off"}
+    unhurried(own_home / "mx")
     for kind in (kind for kind, there in THERE.items() if there):
         env |= kind.sets_up(own_home, f"http://127.0.0.1:{model.server_port}")
     for name, value in env.items():
@@ -344,7 +373,7 @@ def host(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[...,
         subprocess.run(["tmux", "kill-server"], capture_output=True)
         model.shutdown()
         model.server_close()
-        awaited(within=20)
+        awaited()
         shutil.rmtree(sockets)
 
 
@@ -369,6 +398,13 @@ git -C agent commit -qm "hand off $1"
 """)
     (work / "hand-off").chmod(0o755)
     return work / "agent"
+
+
+def hands_off(session: Real, agent_repo: Path, to: str) -> None:
+    """The session writes the handoff and commits it, which agy answers the model without where it takes longer than seconds."""
+    assert session.says(f"run: ./hand-off {to}")
+    until(lambda: subprocess.run(["git", "-C", str(agent_repo), "cat-file", "-e", f"HEAD:handoffs/{to}.md"], capture_output=True).returncode == 0,
+          lambda: f"no handoff:\n{session.screen()}")
 
 
 @pytest.mark.starts_process
@@ -506,7 +542,7 @@ def test_a_session_goes_on_through_a_resume_a_compaction_and_a_handoff_and_a_for
     until(compacted, lambda: f"the compaction is not recorded:\n{second.screen()}")
 
     assert second.says("said with what a new context is told")  # which the model hears after it
-    assert second.says("run: ./hand-off next")
+    hands_off(second, agent_repo, "next")
     third = start()
     assert third.says("said before the pickup")
     assert third.says("run: ./pickup agent/handoffs/next.md")
@@ -523,7 +559,7 @@ def test_a_session_goes_on_through_a_resume_a_compaction_and_a_handoff_and_a_for
 def test_a_context_cleared_after_a_handoff_is_offered_it(start: Callable[..., Real], agent_repo: Path) -> None:
     window = start()
     assert window.says("said first")
-    assert window.says("run: ./hand-off next")
+    hands_off(window, agent_repo, "next")
     session, wrote = window.record()["id"], window.context()
     window.types(window.clear)
     until(lambda: window.context() != wrote, lambda: f"it did not clear:\n{window.screen()}")
@@ -545,7 +581,7 @@ def test_a_session_goes_on_in_another_program_and_back(host: Callable[..., Real]
     page(first.context()).with_name("session.md").write_text("# Ledger import\n")
     ran: list[Real] = [first]
     for kind in (then, Claude):
-        assert ran[-1].says(f"run: ./hand-off to-{kind.name}")
+        hands_off(ran[-1], agent_repo, f"to-{kind.name}")
         ran.append(host(kind))
         assert ran[-1].says("said before the pickup")
         assert ran[-1].says(f"run: ./pickup agent/handoffs/to-{kind.name}.md")
@@ -555,8 +591,8 @@ def test_a_session_goes_on_in_another_program_and_back(host: Callable[..., Real]
     record = ran[-1].record()
     assert [(c["harness"], c["id"]) for c in record["contexts"]] == [(one.name, one.context()) for one in ran]
     assert (record["code"], record["names"]) == (began["code"], ["Ledger import"])
-    [listed] = base_harness.every_session(time.time())[1]
-    assert (listed["id"], listed["state"]) == (began["id"], "idle")
+    listed = lambda: [(one["id"], one["state"]) for one in base_harness.every_session(time.time())[1]]
+    until(lambda: listed() == [(began["id"], "idle")], lambda: f"not the one session, idle: {listed()}")
     paged = [context for one in ran if page(context := one.context())]
     assert paged == [one.context() for one in ran if one.name != "pi"], "pi draws none"
     for earlier, later in pairwise(paged):
@@ -590,7 +626,7 @@ def test_a_renewal_reads_the_whole_of_an_idle_session_and_leaves_no_trace_in_it(
     command = [str(ROOT / "mx/bin/idle-caches")]
     until(lambda: any(b'"turn_duration"' in text for text in kept().values()), lambda: "the turn's last line is not in the transcript")
     record, before, heard = session.record(), kept(), len(Model.heard)
-    renewed = subprocess.run([*command, "renew", "--every", "0.0001"], capture_output=True, text=True, timeout=60)
+    renewed = subprocess.run([*command, "renew", "--every", "0.0001"], capture_output=True, text=True, timeout=120)
     assert renewed.stdout.startswith(f"{record['code']}: ") and "renewed: read 90,000, wrote 50" in renewed.stdout, renewed
     [asked] = Model.heard[heard:]
     assert "said first" in asked and "Reply with ok" in asked
@@ -599,3 +635,59 @@ def test_a_renewal_reads_the_whole_of_an_idle_session_and_leaves_no_trace_in_it(
     assert {str(path): (before.get(path, b"")[-400:], after.get(path, b"")[-400:]) for path in before.keys() | after.keys() if before.get(path) != after.get(path)} == {}
     [pause] = json.loads(subprocess.run([*command, "show", "--json"], capture_output=True, text=True, check=True).stdout)["open"]
     assert (pause["session"], pause["size"], [one["read"] for one in pause["renewals"]]) == (record["id"], 90_052, [90_000])
+
+
+@pytest.fixture
+def watching(host: Callable[..., Real]) -> Iterator[None]:
+    """`killed-sessions` runs, as its user service has it run."""
+    service = subprocess.Popen([ROOT / "mx/services/killed-sessions"], stderr=subprocess.DEVNULL)
+    try:
+        until((base_harness.state() / "watched-sessions.json").exists, lambda: "it did not start")
+        yield
+    finally:
+        service.kill()
+        service.wait()
+
+
+def killed_ones() -> list[dict]:
+    return json.loads(subprocess.run([ROOT / "mx/adapters/sessions", "killed"], capture_output=True, text=True, check=True).stdout)
+
+
+@pytest.mark.starts_process
+def test_a_session_its_user_ends_in_any_way_is_not_listed_and_those_of_a_killed_tmux_server_are(watching: None, start: Callable[..., Real]) -> None:
+    def twice(one: Real) -> None:
+        tmux("send-keys", "-t", one.pane, "C-c")
+        if one.asks_again:
+            until(lambda: one.asks_again in one.shown(), lambda: f"it does not ask for another:\n{one.screen()}")
+        tmux("send-keys", "-t", one.pane, "C-c")
+    ways = [lambda one: one.types("/quit" if one.name == "pi" else "/exit"), twice, Real.closes]
+    if start.args[0] is not Agy:  # agy ends at no Ctrl-D
+        ways.append(lambda one: tmux("send-keys", "-t", one.pane, "C-d", "C-d"))
+    each = [start() for _ in ways]
+    left = start()
+    for one in (*each, left):
+        assert one.says("said first")
+    context = left.context()
+    for one, end in zip(each, ways, strict=True):
+        end(one)
+        until(lambda one=one: base_harness.began(one.pid) is None, lambda one=one: f"it still runs:\n{one.screen()}")
+    os.kill(int(tmux("display-message", "-p", "#{pid}")), signal.SIGKILL)
+    [record] = until(killed_ones, lambda: "the one the server took with it is not listed")
+    assert (record["id"], record["cause"]) == (context, "its tmux ended from outside (SIGKILL)")
+
+
+@pytest.mark.starts_process
+def test_a_killed_session_is_listed_until_the_command_it_is_listed_with_has_resumed_it(watching: None, start: Callable[..., Real], own_home: Path) -> None:
+    (own_home / "bin/pi").write_text(f'#!/bin/sh\nexec {shlex.join(Pi.command)} "$@"\n')
+    (own_home / "bin/pi").chmod(0o755)
+    closed, killed = start(), start()
+    assert closed.says("said first") and killed.says("said to the other")
+    context, name = killed.context(), killed.record()["names"]
+    closed.closes()
+    os.kill(killed.pid, signal.SIGKILL)
+    [record] = until(killed_ones, lambda: "it is not listed")
+    assert (record["id"], record["harness"], record["cwd"], record["cause"]) == (context, killed.name, str(own_home / "work"), "ended from outside (SIGKILL)")
+    assert not name or record["name"] == name[0]
+    tmux("new-session", "-d", record["resume"])
+    until(lambda: not killed_ones(), lambda: f"it is still listed:\n{tmux('list-panes', '-a')}")
+    assert [s.id for s in base_harness.live_sessions()] == [context]

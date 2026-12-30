@@ -40,12 +40,12 @@ def plan_of(account: str) -> str:
     return "gemini"
 
 
-def reported() -> str:
-    """What agy says of its use."""
+def reported(env: dict[str, str] | None = None) -> str:
+    """What agy says of its use, asked in `env` where that is not this process's own."""
     if not shutil.which("agy"):
         raise Unread("agy is not on PATH")
     try:
-        done = subprocess.run(["agy", "usage", "--json"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=USAGE_WITHIN, check=False)
+        done = subprocess.run(["agy", "usage", "--json"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=USAGE_WITHIN, check=False)
     except subprocess.TimeoutExpired:
         raise Unread(f"`agy usage` did not answer within {USAGE_WITHIN} s") from None
     if done.returncode:

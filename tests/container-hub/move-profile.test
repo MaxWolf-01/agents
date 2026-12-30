@@ -39,7 +39,7 @@ project.mkdir()
 
 
 def request(method: str, path: str, body=None, headers: dict | None = None):
-    status, _, said = fakes.request(PORT, method, path, body, headers, timeout=60)
+    status, _, said = fakes.request(PORT, method, path, body, headers)
     return status, said
 
 

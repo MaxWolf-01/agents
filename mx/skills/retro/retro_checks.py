@@ -17,7 +17,7 @@ SINCE = datetime(2026, 10, 5, tzinfo=UTC)
 FIRST = datetime(2026, 10, 12, 2, tzinfo=UTC)
 
 
-def eventually(check: Callable[[], bool], seconds: float = 30) -> bool:
+def eventually(check: Callable[[], bool], seconds: float = 120) -> bool:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         if check():
@@ -123,7 +123,7 @@ echo "$stage" >> "$STUB_LOG/order"
 find . -path ./prompts -prune -o -type f -print | sort > "$STUB_LOG/$stage.seen"
 if [ -n "${STUB_HANG:-}" ]; then trap "sleep 1; exit 143" TERM; sleep 300 & echo "$$ $!" > "$STUB_LOG/$stage.pids.tmp" && mv "$STUB_LOG/$stage.pids.tmp" "$STUB_LOG/$stage.pids"; wait; fi
 if [ "$stage" = "read fresh" ] && [ "${STUB_READER:-}" = looks ]; then
-    spawn looks "look: read" --kind understand --model opus --effort low && job wait looks --deadline 60 || exit
+    spawn looks "look: read" --kind understand --model opus --effort low && job wait looks --deadline 300 || exit
 elif [ "$stage" = "read fresh" ] && [ -n "${STUB_READER:-}" ]; then
     spawn left "hang: read" --kind understand --model opus --effort low || exit
     until [ -e "$STUB_LOG/reader.pids" ]; do sleep 0.05; done

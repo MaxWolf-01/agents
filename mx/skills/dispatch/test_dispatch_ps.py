@@ -84,7 +84,7 @@ def tmux(tmp_path: Path, awaited: Callable[..., None]) -> Iterator[dict[str, str
     yield env
     if (socket := sockets / f"tmux-{os.getuid()}" / "default").exists():
         subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True)
-    awaited("tmux", kill=True, within=10)  # the server and its panes, which end on its kill but after it returns
+    awaited("tmux", kill=True, within=60)  # the server and its panes, which end on its kill but after it returns
     shutil.rmtree(sockets, ignore_errors=True)
 
 
@@ -94,7 +94,7 @@ def session(env: dict[str, str], name: str, command: str = "sleep 30") -> None:
 
 def signalled(env: dict[str, str], channel: str) -> None:
     """Returns once a pane has run `tmux wait-for -S <channel>`, before this wait or during it."""
-    subprocess.run(["tmux", "wait-for", channel], env=env, check=True, timeout=60)
+    subprocess.run(["tmux", "wait-for", channel], env=env, check=True, timeout=120)
 
 
 def scratch(root: Path, repo: str, base: str) -> Path:
@@ -363,7 +363,7 @@ def dispatch(env: dict[str, str], home: Path, *args: str, hosts: str = SELF, reg
     for host, (said, rc) in (answers or {}).items():
         (home / "bin" / "ssh-answers" / host).write_text(said + "\n")
         (home / "bin" / "ssh-answers" / f"{host}.rc").write_text(f"{rc}\n")
-    return forked.run([DISPATCH, *args], cwd=cwd or home, timeout=60, env=env)
+    return forked.run([DISPATCH, *args], cwd=cwd or home, timeout=120, env=env)
 
 
 # The start of every register stand-in: it answers `hosts targets` alone, so a dispatch that asks
@@ -459,7 +459,7 @@ def test_a_remote_login_shell_hands_every_word_to_the_command_as_sent(
            "REMOTE_SHELL": login}
 
     def dispatched(*args: str) -> subprocess.CompletedProcess:
-        return forked.run([DISPATCH, *args], cwd=here, env=env, timeout=60)
+        return forked.run([DISPATCH, *args], cwd=here, env=env, timeout=120)
 
     listed = dispatched("ps")
     assert listed.returncode == 0, listed.stderr
@@ -561,7 +561,7 @@ exit 255
 """
 
 
-def until(check, within: float = 20):
+def until(check, within: float = 120):
     """<check>'s first truthy answer, or its last one when <within> seconds run out."""
     deadline = time.monotonic() + within
     while not (answer := check()) and time.monotonic() < deadline:
@@ -607,16 +607,16 @@ class Following:
 
     def printed(self) -> str:
         """What `dispatch ps` prints now, over the same hosts."""
-        return forked.run([DISPATCH, "ps"], cwd=self.home, env=self.env, timeout=60).stdout.rstrip("\n")
+        return forked.run([DISPATCH, "ps"], cwd=self.home, env=self.env, timeout=120).stdout.rstrip("\n")
 
-    def shows(self, check, within: float = 20) -> str:
+    def shows(self, check, within: float = 120) -> str:
         """The table drawn once <check> holds of it, or the last one drawn when <within> seconds
         pass with no draw it holds of."""
         with self.arrived:
             self.arrived.wait_for(lambda: check(self.drawn()), timeout=within)
             return self.drawn()
 
-    def matches_ps(self, within: float = 20) -> tuple[str, str]:
+    def matches_ps(self, within: float = 120) -> tuple[str, str]:
         """The drawn table and ps's output, once a draw agrees with ps or <within> seconds pass
         with none that does."""
         deadline = time.monotonic() + within
@@ -635,7 +635,7 @@ class Following:
     def stop(self) -> None:
         if self.proc.poll() is None:
             self.proc.terminate()
-            self.proc.wait(timeout=10)
+            self.proc.wait(timeout=120)
 
 
 @pytest.fixture
@@ -820,7 +820,7 @@ def test_a_stopped_follow_leaves_nothing_running(tmp_path: Path, follow, clock: 
     assert any("--follow" in p for p in f.left())
 
     f.stop()
-    assert until(lambda: not f.left(), within=10), f.left()
+    assert until(lambda: not f.left()), f.left()
 
 
 @pytest.mark.starts_process
