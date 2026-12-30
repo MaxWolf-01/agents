@@ -36,7 +36,7 @@ class Install:
         for name in ("settings.json", "commands", "output-styles", *(["mcp.json"] if home == default() else [])):
             link(home / name, source / name)
         import_into(home / "CLAUDE.md", [source / "CLAUDE.md", *also])
-        for skill in (skill for directory in skills for skill in sorted(directory.glob("*/"))):
+        for skill in (skill for directory in skills for skill in sorted(directory.glob("[!.]*/"))):
             link(home / "skills" / skill.name, skill)
         return home
 
@@ -57,7 +57,12 @@ def import_into(at: Path, files: list[Path]) -> None:
     if at.is_symlink():
         say(f"{tilde(at)} no longer links to {tilde(at.readlink())}")
         at.unlink()
-    write(at, with_lines(at.read_text() if at.is_file() else "", [f"@{tilde(file)}" for file in files]))
+    write(at, with_lines(at.read_text() if at.is_file() else "", [imported(file) for file in files]))
+
+
+def imported(file: Path) -> str:
+    """The line that imports the file. Claude Code ends an import at a space with no backslash before it."""
+    return "@" + tilde(file).replace(" ", r"\ ")
 
 
 def claude(home: Path, *arguments: str, read: bool = False) -> str:

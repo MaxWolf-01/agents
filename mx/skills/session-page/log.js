@@ -50,8 +50,9 @@
   const guess = (text) => Math.ceil((text.length - (text.match(/[\ud800-\udbff][\udc00-\udfff]/g)?.length ?? 0)) / 4)
   const about = (text) => `≈${guess(text).toLocaleString("en")} tokens`
   const amount = (glyph, count) => `<span class="amount"><svg class="glyph" aria-hidden="true"><use href="#g-${glyph}"/></svg>${count}</span>`
-  const took = (s) => (s == null ? "" : s < 1 ? "<1s" : s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`
-    : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`)
+  // rounded before it is split, or 119.7 s would be 1m 60s
+  const took = (s) => (s == null ? "" : s < 1 ? "<1s" : spell(Math.round(s)))
+  const spell = (s) => (s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`)
 
   // ---- loading, once, at the first opening: the steps, and the highlighter, which nothing waits for
 

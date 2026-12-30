@@ -1,11 +1,13 @@
 """What the form that starts a session offers, and which base harness a start goes to."""
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from fakes import InProcess, page
+from hub import moves
 
 TO_HIGH = ["low", "medium", "high"]
 
@@ -18,12 +20,12 @@ def launched(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
     def launch(session: str, project: Path, adapter, command: str, prompt: str, ask: str, prompted: bool) -> tuple[int, dict]:
         starts.append((adapter.name, command, "" if prompted else prompt))
         return 200, {"unit": session, "pane": "%1"}
-    monkeypatch.setattr(w.hub, "launch", launch)
+    monkeypatch.setattr(w.hub.starts, "launch", launch)
     return starts
 
 
 def test_the_form_offers_each_base_harness_with_what_it_takes(w: InProcess) -> None:
-    claude, agy = json.loads(json.dumps(w.hub.start_form()))["harnesses"]
+    claude, agy = json.loads(json.dumps(w.hub.starts.start_form()))["harnesses"]
     assert [(h["id"], h["name"], h["accounts"]) for h in (claude, agy)] == [
         ("claude", "Claude Code", True), ("agy", "Antigravity", False)]
     assert claude["models"] == [{"name": m, "efforts": [*TO_HIGH, "xhigh", "max"]} for m in ("fable", "opus", "sonnet", "haiku")]
@@ -43,7 +45,7 @@ def test_the_form_offers_each_base_harness_with_what_it_takes(w: InProcess) -> N
 ])
 def test_a_start_goes_to_the_base_harness_picked_else_to_the_one_its_model_runs_on(
         w: InProcess, launched: list[tuple], picked: dict, command: str) -> None:
-    code, answer = w.hub.start({"project": str(w.home), "prompt": "go", **picked})
+    code, answer = w.hub.starts.start({"project": str(w.home), "prompt": "go", **picked})
     assert code == 200, answer
     [(harness, ran, typed)] = launched
     assert (harness, typed) == (("agy", "") if command.startswith("agy") else ("claude", "go"))
@@ -51,8 +53,8 @@ def test_a_start_goes_to_the_base_harness_picked_else_to_the_one_its_model_runs_
 
 
 def test_a_start_is_remembered_with_its_base_harness_for_the_host_and_the_project(w: InProcess, launched: list[tuple]) -> None:
-    w.hub.start({"project": str(w.home), "harness": "agy", "model": "claude-opus-5-5", "effort": "low", "mode": "plan", "prompt": "go"})
-    form = w.hub.start_form()
+    w.hub.starts.start({"project": str(w.home), "harness": "agy", "model": "claude-opus-5-5", "effort": "low", "mode": "plan", "prompt": "go"})
+    form = w.hub.starts.start_form()
     picked = {"harness": "agy", "account": str(w.home / ".local/state/mx"), "model": "claude-opus-5-5", "effort": "low", "mode": "plan"}
     assert form["last"] == picked
     assert [{**p["last"], "at": None} for p in form["projects"]] == [{**picked, "at": None}]
@@ -61,9 +63,9 @@ def test_a_start_is_remembered_with_its_base_harness_for_the_host_and_the_projec
 @pytest.mark.parametrize("model, harness", [("gemini-4-neon", "agy"), ("opus", "claude"), ("", "claude")])
 def test_a_start_remembered_without_a_base_harness_ran_on_the_one_of_its_model(w: InProcess, model: str, harness: str) -> None:
     kept = {"account": "/a", "model": model, "effort": "", "mode": ""}
-    page(w.hub.STATE / "last-start.json", json.dumps(kept))
-    page(w.hub.STATE / "project-starts.json", json.dumps({str(w.home): {**kept, "at": 1}}))
-    form = w.hub.start_form()
+    page(w.hub.kept.state / "last-start.json", json.dumps(kept))
+    page(w.hub.kept.state / "project-starts.json", json.dumps({str(w.home): {**kept, "at": 1}}))
+    form = w.hub.starts.start_form()
     assert [form["last"]["harness"], form["projects"][0]["last"]["harness"]] == [harness] * 2
 
 
@@ -75,5 +77,13 @@ def test_a_start_remembered_without_a_base_harness_ran_on_the_one_of_its_model(w
     ({"harness": "agy", "model": "claude-opus-5-5", "prompt": ""}, "Antigravity makes a session at its first prompt, so a start on it takes one"),
 ])
 def test_a_start_its_base_harness_does_not_take_is_refused(w: InProcess, launched: list[tuple], picked: dict, why: str) -> None:
-    assert w.hub.start({"project": str(w.home), "prompt": "go", **picked}) == (400, {"error": why})
+    assert w.hub.starts.start({"project": str(w.home), "prompt": "go", **picked}) == (400, {"error": why})
     assert launched == []
+
+
+def test_a_host_names_its_free_slots_only_while_its_workers_take_them(w: InProcess, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ROOM_DIR", str(tmp_path))
+    monkeypatch.setattr(moves.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, "2 6\n"))
+    assert w.hub.moves.targets()["slots"] == {"held": 2, "slots": 6}
+    (tmp_path / "lock").touch()  # the machine keeps the list of heavy runs
+    assert w.hub.moves.targets()["slots"] is None, "its workers ask for room instead, and none holds a slot"

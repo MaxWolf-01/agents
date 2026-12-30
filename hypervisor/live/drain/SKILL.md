@@ -1,0 +1,19 @@
+---
+name: drain
+description: "The drain: the loop that spends what is left of each subscription's week on background jobs, by the plan you write. Use when max speaks of the drain, its jobs or what runs unattended."
+---
+
+# The drain
+
+The drain is a loop that runs background jobs out of what is left of each subscription's week: its budgets, each with a rate, a cap and a pause that max sets. `drain/jobs/` in the agents repo holds the jobs, each a command that does one item at a time. You decide what it spends its budgets on, by writing its plan; it starts and paces the items itself, within his limits.
+
+It wakes you when max changed his prompt or a limit, and when a budget that is open has nothing left to do. `drain status` shows his prompt, his limits, what each budget does and why, each job with what it has left and what an item costs, and the plan. `drain plan '<json>' --who=hypervisor --why='<one line>'` replaces the whole plan: per budget its jobs, best first, `{"<budget>": [{"job": "<name>", "items": 5}, {"job": "<name>"}]}`; a budget left out runs nothing. Look, and write a plan where the one that stands no longer fits, by these:
+
+- **His prompt is the ruling.** It says in his words what matters to him now, as "mostly videos, but finish the pictures first" or "something for the train tomorrow". Read it for what he is after, and plan the jobs that serve it, best first. Where it names work no job does, plan what there is, and tell him which job is missing.
+- **The limits say how much there is.** What a budget has until its cap, at its rate until the reset, over what one item costs is how many items it can do. Where the first job alone would take all of that and his words want several, give each an `items` that shares it out by his words, and end the list with one that has none, so the budget does not run dry.
+- **A job runs only on the budgets it lists**, since some of what it reads must not go to every provider.
+- **With no prompt**, plan the jobs with something new left before the ones with only older items.
+- A plan stands until you write another, also while you are off. You never change his limits or his prompt. If they contradict each other, or would leave a job he named undone, tell him so in a line.
+- Where a budget is dry and no job fits it, leave the plan and end the turn; you are told once a plan. A job that was set aside, with its error, is one to tell him of.
+
+Put in `--why` what of his words or the numbers made the plan what it is: he reads it in the drain's log. The plan itself needs no message to him.

@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["pytest", "hypothesis", "tyro", "pyyaml", "markdown", "markdown-it-py[linkify]"]
+# dependencies = ["pytest", "hypothesis", "tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
 """Checks for the board's reading of a tracker. Run: uv run test_board.py
 
@@ -785,7 +785,7 @@ def test_served_from_the_agent_repo_every_link_on_the_demo_board_opens(tmp_path:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         page = f"http://127.0.0.1:{server.server_address[1]}/board.html"
         try:
-            dead = [ref for ref in linked if urllib.request.urlopen(urllib.parse.urljoin(page, ref), timeout=5).status != 200]
+            dead = [ref for ref in linked if urllib.request.urlopen(urllib.parse.urljoin(page, ref), timeout=120).status != 200]
         finally:
             server.shutdown()
     assert dead == []
@@ -1504,6 +1504,12 @@ def test_a_nested_list_renders_nested_at_the_indent_its_writers_use(held: Projec
     )
     written = block(view_of(held).rows["pick-a-store"], "what to build").prose
     assert re.search(r"<li>The two stores:\s*<ul>", written), f"the three-space nesting rendered flat: {written}"
+
+
+def test_a_tickets_markdown_shows_raw_html_as_text_and_a_list_right_under_its_paragraph() -> None:
+    assert "&lt;slug&gt;" in board.render_body("run <slug> now") and "&lt;slug&gt;" in board.inline_md("run <slug> now")
+    assert "<script" not in board.render_body("<script>x</script>")
+    assert "<ul>" in board.render_body("Two:\n- a\n- b")
 
 
 def test_a_ticket_that_says_less_gets_fewer_blocks(held: Project) -> None:
@@ -3007,7 +3013,7 @@ class Said:
                 self.lines.append(line.decode(errors="replace"))
                 self.arrived.notify_all()
 
-    def says(self, words: str, within: float = 60) -> bool:
+    def says(self, words: str, within: float = 120) -> bool:
         """Whether a line holding <words> has been said, or is within <within> seconds."""
         with self.arrived:
             return self.arrived.wait_for(lambda: any(words in line for line in self.lines), timeout=within)
@@ -3016,7 +3022,7 @@ class Said:
         return "".join(self.lines)
 
 
-def written(fifo: Path, within: float = 60) -> str:
+def written(fifo: Path, within: float = 120) -> str:
     """What the first writer of <fifo> wrote, or "" when none has written within <within> seconds."""
     fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
     try:

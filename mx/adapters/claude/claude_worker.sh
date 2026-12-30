@@ -5,8 +5,8 @@
 # The permission mode of a worker whose spawn names none.
 harness_mode() { if [ -n "$isolated" ]; then echo bypassPermissions; else echo auto; fi; }
 
-# Prints why this host cannot run the worker, and fails; harness_mx fails where there is no claude.
-harness_ready() { :; }
+# Prints why this host cannot run the worker, and fails.
+harness_ready() { command -v claude > /dev/null || { echo "no claude on PATH"; return 1; }; }
 
 # What the runner's environment needs of this base harness's own, as assignments: the profile.
 harness_env() { echo "CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; }
@@ -46,6 +46,7 @@ harness_prepare() {
         --effort "$effort"
         --inherit project
         --plugin "$view"
+        --unwaited
         --append-system-prompt "$(cat "$prompt_file")
 
 The Read tool reads a whole file in one call with \`allow_large: true\`.
@@ -63,7 +64,6 @@ $asking_rule"
 # A new conversation's id, chosen here.
 harness_new_session() { cat /proc/sys/kernel/random/uuid; }
 
-# claude -p retries a transient API error itself (~13 requests over ~13 min) before it exits nonzero.
 # By id, never --continue: --continue means the newest conversation in this directory, which stops
 # being this worker's the moment anything else runs claude here (someone attaching to try something).
 harness_attempt() { # <unit> start <message-file> | <unit> resume <text>

@@ -13,14 +13,14 @@ The project's kind decides what a run reads and which stages it runs. The agents
 the mx plugin, gets the workflow retro: it reads every session of every profile on this
 host (`base_harness.recording_homes`), their permission data, and the git of the agents repo and of the
 repos `retro/repos` lists in its agent repo, one path per line; its lens pass reads the agents
-repo's code; it runs read-fresh, follow-up, go-deep, the lens pass, read-messages, prompting and synthesize. Any other project
+repo's code; it runs read-fresh, read-messages, follow-up, go-deep, the lens pass, prompting and synthesize. Any other project
 gets a repo retro: it reads the commits, tickets and code of the project's repo and of every repo
 its `agent/repos.toml` lists but one with `retro = false` and one with an agent repo of its own,
 which its own tracker's retro reads, and the sessions of every profile that worked in those repos
-(`retro_collect.Worked`); it runs read-fresh, follow-up, the lens pass, read-messages, prompting and synthesize. A run's
+(`retro_collect.Worked`); it runs read-fresh, read-messages, follow-up, the lens pass, prompting and synthesize. A run's
 stages log in as the profile the environment names, as every session started here does; with --place, as the worker user's own
 account, on a worker host (`placed.py`). Both kinds also read
-max's TODO files at the root of each repo whose git they read, as `retro_collect.py`'s docstring says.
+the user's TODO files at the root of each repo whose git they read, as `retro_collect.py`'s docstring says.
 
 A run's period starts where the last run committed to the report ended, or at --since; a
 repo retro's first run, given no --since, takes the eight weeks before it (--first-weeks). Everything a run writes
@@ -29,9 +29,9 @@ repo: what collect gathered, each stage's prompt, notes and output, and the new 
 of a run is a line of `<data>/<repo>/runs.log`.
 
 The stages run one after another, each a model run that may write only in the run directory, but for read-messages:
-a script, `read_messages.py`, which has models without tools sort max's messages of the last month.
+a script, `read_messages.py`, which has models without tools sort the user's messages of the last month.
 The lens pass runs a repo's tests against probes it writes there, through `probe.py`, which sandboxes them.
-Prompting puts messages of max's to a model again, worded another way, through `replay.py`.
+Prompting puts messages of the user's to a model again, worded another way, through `replay.py`.
 The first, read-fresh, may read nothing outside it either, and runs before the earlier reports are
 copied into it, under `previous/`. A repo retro's stages read sessions as the digests in the run
 directory alone: they may not read the session pages in its agent repos, and run no git command
@@ -40,14 +40,14 @@ with `job wait`, held to what the stage itself may do. They end with their stage
 the run and the output of each.
 
 The commit's body is the why of each change synthesis made, its `changes.md`. The commit holds the report, its page, `report.html` beside it, which `report_page.py` builds from it,
-what its part on how max prompts draws, `prompting.json`, his quoted messages among it,
-and the comments max saved on the page, `report.html.state.json`, alone, and leaves whatever else is
+what its part on how the user prompts draws, `prompting.json`, their quoted messages among it,
+and the comments the user saved on the page, `report.html.state.json`, alone, and leaves whatever else is
 staged in the agent repo staged. It is not made, and the report stays in the run directory, when the
 agent repo is in the middle of a git operation, when the report or its page has
 changes of its own there, or when the report was committed to while the run ran. Nothing is pushed.
 
 Just before it, the run files a ticket, `open`, with `tracker new` in the agent repo, for each entry
-a comment of max's took up, as synthesis's `take-ups.json` lists them; a ticket the tracker refuses
+a comment of the user's took up, as synthesis's `take-ups.json` lists them; a ticket the tracker refuses
 leaves the report uncommitted, and a ticket already filed for the same entry and comment, by an
 attempt that did not commit, stays as it is. Once committed, the run pings the hypervisor with `hv
 tell --ping`, its `hv` the agents repo's `hypervisor/hv` beside this mx, or the one on PATH where
@@ -122,7 +122,7 @@ SKIPPED = 3  # the exit status of an --after-merges run that was not due, or was
 UNTOLD = 4  # the exit status of a run that committed and filed take-ups the hypervisor could not be told of
 PAGE_PATH = f"{qualified.RETRO}/report.html"
 CHARTS_PATH = f"{qualified.RETRO}/{prompting.CHARTS}"
-COMMENTS_PATH = f"{qualified.RETRO}/report.html.state.json"  # the container hub writes it as max comments on the page
+COMMENTS_PATH = f"{qualified.RETRO}/report.html.state.json"  # the container hub writes it as the user comments on the page
 TRACKER = HERE.parent / "tracker" / "tracker.py"
 # The hypervisor's command, which a run tells of the tickets it filed: the agents repo's own, beside the mx this
 # file is in, since the nightly units' PATH lacks the `~/bin` that links to it; `hv` on PATH for an installed plugin copy.
@@ -507,7 +507,7 @@ def write_previous(run: Path, agent: Path, runs: list[tuple[str, datetime]], see
 
 
 def saved_comments(agent: Path) -> dict | None:
-    """What the container hub saved of max's comments on the page, None where he made none."""
+    """What the container hub saved of the user's comments on the page, None where they made none."""
     saved = agent / COMMENTS_PATH
     return json.loads(saved.read_text()) if saved.is_file() else None
 
@@ -544,7 +544,7 @@ def commit_report(agent: Path, run: Path, terms: Terms, kind: Kind) -> str:
     return ""
 
 
-# ── max's take-ups ───────────────────────────────────────────────────────────
+# ── the user's take-ups ──────────────────────────────────────────────────────
 
 
 def file_take_ups(agent: Path, run: Path, until: datetime) -> str:
@@ -618,7 +618,7 @@ class Args:
     repo: tyro.conf.Positional[Path]
     """The project the retro is for, whose agent repo at `agent/` holds its tracker and the report: the agents repo, which holds the mx plugin, for the workflow retro; any other for a repo retro, which reads every repo its `agent/repos.toml` lists beside it but one with `retro = false` or an agent repo of its own."""
     focus: str = ""
-    """What max names for this run to look at: a pattern ("the tests are overbuilt"), which becomes one of a workflow retro's deep-dives, or a module or pain point, which directs the lens pass."""
+    """What the user names for this run to look at: a pattern ("the tests are overbuilt"), which becomes one of a workflow retro's deep-dives, or a module or pain point, which directs the lens pass."""
     since: str = ""
     """The period's start, an ISO date or time, UTC where it names no offset; by default the end of the last run committed to the report, and for a repo retro's first run `--first-weeks` before its end. A run after a gap reads the whole gap, since the last report."""
     first_weeks: int = FIRST_WEEKS
@@ -630,13 +630,13 @@ class Args:
     homes: list[Path] = field(default_factory=recording_homes)
     """The directories a base harness keeps a profile's sessions under, whose sessions the workflow retro reads every one of and a repo retro those worked in its repos; by default every one on this host that holds a session. Without --place the stages log in as the profile the environment names, whichever these are, so a retro of another profile's sessions is started with that profile in its environment too, as `workflow-retro` starts one."""
     unprompted: list[Path] = field(default_factory=lambda: [Path(p) for p in os.environ.get("RETRO_UNPROMPTED", "").split(":") if p])
-    """Directories whose sessions the part on how max prompts leaves out, since that part commits his messages: a project, a directory of projects, or one of --homes. By default those RETRO_UNPROMPTED names, `:` between them. The rest of the retro reads these sessions as any other."""
+    """Directories whose sessions the part on how the user prompts leaves out, since that part commits their messages: a project, a directory of projects, or one of --homes. By default those RETRO_UNPROMPTED names, `:` between them. The rest of the retro reads these sessions as any other."""
     after_merges: int = 0
     """Skip the run, exiting 3, unless it is due and not held, as above; due once its trunks took this many merges since the period's start. 0 runs it regardless."""
     resume: Path | None = None
     """An earlier run's directory: the run keeps its period, focus and seed, and picks up at the first stage that left out a file it owes."""
     model: str = ""
-    """The model every stage of this run runs on, in place of each stage's own (`Stage.model`, in the stage table of `retro_decisions.py`); a try on a cheaper model is `--model claude-sonnet-5-5`. The models that sort max's messages, which `read_messages.py` names, stay."""
+    """The model every stage of this run runs on, in place of each stage's own (`Stage.model`, in the stage table of `retro_decisions.py`); a try on a cheaper model is `--model claude-sonnet-5-5`. The models that sort the user's messages, which `read_messages.py` names, stay."""
     place: str | None = None
     """Run the stages on a worker host that `hosts place` names for this account, with collect and the commit here. The host holds the digests, and a clone of each repo the stages read, for as long as they run, and keeps a copy of each repo for the next run (`placed.py`). This host may sleep or shut down meanwhile: the next run given --place brings back the stages an earlier one left there and commits their report, and starts none of its own."""
     send_at_most: int = SEND_AT_MOST

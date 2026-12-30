@@ -6,7 +6,6 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { Inbox } from "./inbox.ts";
 import { run } from "./run.ts";
 
 /** How the laptop reaches the mailbox: the ssh host and the key whose forced command it is. */
@@ -32,11 +31,11 @@ export async function tellJarvis(config: JarvisConfig, message: string): Promise
 }
 
 /**
- * Moves every message Jarvis left the hypervisor from its outbox into `inbox`, oldest first, each from `jarvis` and
- * sent when Jarvis wrote it, and only then deletes them on the VPS: a run that stops in between leaves them to arrive
+ * Moves every message Jarvis left the hypervisor from its outbox to `leave`, oldest first, each with
+ * when Jarvis wrote it, and only then deletes them on the VPS: a run that stops in between leaves them to arrive
  * again, never lost. Returns how many arrived.
  */
-export async function fetchFromJarvis(config: JarvisConfig, inbox: Inbox): Promise<number> {
+export async function fetchFromJarvis(config: JarvisConfig, leave: (message: { at: string; text: string }) => Promise<void>): Promise<number> {
 	const messages = (await mailbox(config, ["fetch"]))
 		.split("\n")
 		.filter(Boolean)
@@ -44,7 +43,7 @@ export async function fetchFromJarvis(config: JarvisConfig, inbox: Inbox): Promi
 			const [name, mtime, text] = line.split(" ");
 			return { name, at: new Date(Number(mtime) * 1000).toISOString(), text: Buffer.from(text ?? "", "base64").toString("utf8").trim() };
 		});
-	for (const { at, text } of messages) if (text) await inbox.post({ at, from: JARVIS, text });
+	for (const { at, text } of messages) if (text) await leave({ at, text });
 	if (messages.length) await mailbox(config, ["delete", ...messages.map((m) => m.name)]);
 	return messages.length;
 }

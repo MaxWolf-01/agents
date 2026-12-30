@@ -2,8 +2,11 @@
 stream-json events `model-runs` reads."""
 
 import json
+import os
 import re
 import shlex
+import shutil
+import sys
 from pathlib import Path
 
 from base_harness import NOT_ANSWERED, Ask, Launch, Reading, Refused, isolated
@@ -11,8 +14,8 @@ from base_harness import NOT_ANSWERED, Ask, Launch, Reading, Refused, isolated
 HOLDS = ("--dangerously-skip-permissions",)
 HERE = Path(__file__).resolve().parent
 FLAGS = {"model": "--model", "effort": "--effort", "agent": "--agent", "resume": "--conversation"}
-# The needs another need's flags, the agent file or the gate carry, or that change what a run costs and nothing else.
-CARRIED = ("bare", "system-prompt", "inherit", "writes", "command", "apart", "short-cache")
+# The needs another need's flags, the agent file or the gate carry, or that agy has no setting for and runs the same without.
+CARRIED = ("bare", "system-prompt", "inherit", "writes", "command", "apart", "short-cache", "unwaited")
 # agy's default permission mode runs a command outside its sandbox without asking, so each run is held in one of these
 # ways, with what it may then inherit. Its rules and settings are the user's in every project.
 HELD = {"bare": ("",), "writes": ("nothing",), "permissions": ("project", "user")}
@@ -40,8 +43,27 @@ def launch(ask: Ask) -> Launch:
             flags += ["--settings", json.dumps(gated_directory(ask))]
         flags += ["--agent", "run", "--disable-slash-commands"]
         env, cwd = {"HOME": str(ask.scratch / "home")}, ask.scratch / "work"
+    else:
+        env = {"PATH": plain_bash_path(ask.scratch), "MODEL_RUNS_LOG": None}
     return Launch(["agy", *flags, "--input-format", "stream-json", "--output-format", "stream-json"], env, cwd,
                   lambda prompt: json.dumps({"event": "user", "message": {"content": prompt}}) + "\n")
+
+
+def plain_bash_path(scratch: Path) -> str:
+    """agy 1.6.2 ignores SIGHUP itself and hands that disposition to the `bash` its shell tool starts; a wrapper first on
+    PATH removes itself from PATH and execs the real `bash` with SIGHUP back at its default."""
+    path = os.environ.get("PATH", "")
+    bash = shutil.which("bash", path=path) or "bash"
+    bin_dir = scratch / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    wrapper = bin_dir / "bash"
+    wrapper.write_text(
+        f"#!/bin/sh\n"
+        f"PATH=${{PATH#{shlex.quote(f'{bin_dir}:')}}}\n"
+        f'exec env --default-signal=HUP {shlex.quote(bash)} "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    return f"{bin_dir}:{path}"
 
 
 def own_directory(ask: Ask, prompt: str = "", tools: str = "") -> None:
@@ -80,7 +102,7 @@ Give one command per call, with no pipe, chain, redirection or `cd`. Each runs i
                   "read_file, write_file, edit_file, run_command")
     rules = ask.scratch / "rules.json"
     rules.write_text(json.dumps({"writes": str(writes), "cwd": str(Path.cwd()), "home": str(Path.home()), "commands": commands}))
-    gate = shlex.join(["timeout", "20", "python3", str(HERE / "agy_gate.py"), str(rules)])
+    gate = shlex.join(["timeout", "20", sys.executable, str(HERE / "agy_gate.py"), str(rules)])
     failed = shlex.quote(json.dumps({"decision": "deny", "reason": "the gate failed"}))
     config = ask.scratch / "home" / ".gemini" / "config"
     config.mkdir()

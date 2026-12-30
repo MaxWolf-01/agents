@@ -16,7 +16,7 @@
 #                 worktree, or beside it as <name>-<slug> where that is empty. Exit 1: no mx plugin here, the setup failed (its tail
 #                 printed), the run still runs, a listed repo this spawn
 #                 drops carries work, or another session has the name;
-#                 3: every slot held (`host-slots`).
+#                 3: no room for a worker now (`room`).
 # wait <slug> [--stall SECS] [--deadline SECS]
 #                 prints the run's probe line at its end. Exit 0 exited, 1
 #                 gone, 2 worklog silent for --stall, 5 --deadline passed; the
@@ -34,9 +34,9 @@
 #                 the status line and the worklog's last lines, default 20.
 # cleanup <slug> [--force]
 #                 kills its session and the worker's `job`s, removes the ticket's
-#                 worktrees and bare-repo branches, forgets the run. Exit 1,
-#                 nothing touched: a repo no spawn cut or an uncommitted
-#                 change in the worktree; --force deletes them.
+#                 worktrees and bare-repo branches, forgets the run. Exit 1:
+#                 git could not delete the worktree; or, untouched, one
+#                 with a stray repo or change; --force deletes them.
 # init, bare, resume-options
 #                 `dispatch`'s own.
 # A host needs git, tmux and jq; spawn also uv and the model's base harness
@@ -66,6 +66,9 @@ case $runner in /*) ;; *) runner=$here/$runner ;; esac
 isolated=
 [ "$(sed -n '2,/^---$/s/^isolated: *//p' "$HOME/HOST.md" 2> /dev/null | head -1)" != true ] || isolated=1
 effort=${DISPATCH_EFFORT:-}
+# The number `queue` gave this start (`start-numbers`), none for a spawn past it.
+read -r start_by start_number start_settled <<< "${QUEUE_START:-}"
+unset QUEUE_START  # a tmux server this starts would hand it to every session after
 cpu_weight=100 kind= because=
 
 # Echoes a command that changes something before running it, so a step can be redone by hand.
@@ -110,14 +113,21 @@ current_run() {
     run_runner=${run_runner:-$runner}
 }
 
-# The runner's pid for a run, anchored on the runner's own command line.
-runner_pid() { pgrep -f "^bash $2 .* $1( |$)"; } # <run> <runner>
+# The runner's pid for a run, anchored on the runner's own command line; the oldest, as a subshell the runner forks has
+# that command line too. A repo's name can hold what a pattern reads as more than itself, as c++ does.
+runner_pid() { # <run> <runner>
+    local run runner
+    { read -r runner; read -r run; } < <(printf '%s\n' "$2" "$1" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
+    pgrep -of "^bash $runner .* $run( |$)"
+}
 
 # The status file is the runner's last write, so it alone marks a finished run; the pane's
 # process is the runner whether the worker lives or not.
 run_state() { # <run> <runner> → exited | running | gone
     [ -f "$here/$1.status" ] && { echo exited; return; }
     runner_pid "$1" "$2" >/dev/null && { echo running; return; }
+    # Looked for again: a runner that ended since the first look wrote it before it went.
+    [ -f "$here/$1.status" ] && { echo exited; return; }
     echo gone
 }
 
@@ -156,7 +166,7 @@ load_worker() { # <harness>
 }
 
 # init <repo> <base> [git-dir] [worktrees-dir] [agent-dir] [agent-base]: writes config, creates
-# the bare repos, installs the commit hook and `job`. The dirs default to this
+# the bare repos, installs the commit hook, `job` and `room`. The dirs default to this
 # host's ~/repos/dispatch; agent-base is the agent repo's own base branch.
 init() {
     repo=$1 base=$2
@@ -179,31 +189,39 @@ init() {
     elif ! cmp -s "$here/pre-commit" "$hooks/pre-commit"; then
         echo "init: $hooks/pre-commit is not the tracker's, so a worker's report is checked first at the import" >&2
     fi
-    # For the shells on this host; dispatch-ctl runs the staged one. A `job` installed elsewhere may be
-    # read-only and stays. Compared with -ef, since PATH may spell the directory otherwise. Renamed into
-    # place whole, so a concurrent `init` or a `job` starting meanwhile never meets half a file.
-    installed_job=$HOME/.local/bin/job
-    found_job=$(command -v job || echo "$installed_job")
-    if [ "$found_job" = "$installed_job" ] || [ "$found_job" -ef "$installed_job" ]; then
-        run mkdir -p "$(dirname "$installed_job")"
-        part=$(mktemp "$installed_job.XXXXXX")
-        if ! { run install -m 755 "$here/job" "$part" && run mv "$part" "$installed_job"; }; then
-            rm -f "$part"
-            die "could not install job at $installed_job"
-        fi
-    fi
+    install_staged job
+    install_staged room
     echo "initialised $here  base=$base  git=$git_dir  agent=$agent_dir@$agent_base  worktrees=$worktrees"
 }
 
+# Puts a staged command where the shells on this host find it; dispatch-ctl runs the staged one. One installed elsewhere may be
+# read-only and stays. Compared with -ef, since PATH may spell the directory otherwise. Renamed into place whole, so a concurrent
+# `init` or one starting meanwhile never meets half a file.
+install_staged() { # <command>
+    local at=$HOME/.local/bin/$1 found part
+    found=$(command -v "$1" || echo "$at")
+    [ "$found" = "$at" ] || [ "$found" -ef "$at" ] || return 0
+    run mkdir -p "$(dirname "$at")"
+    part=$(mktemp "$at.XXXXXX")
+    if ! { run install -m 755 "$here/$1" "$part" && run mv "$part" "$at"; }; then
+        rm -f "$part"
+        die "could not install $1 at $at"
+    fi
+}
+
+# Goes on from what an earlier spawn, dead before its setup was through, did of it.
 checkout() {
-    worktree_on "$git_dir" "$worktree" "$base" || exit 1
-    worktree_on "$agent_dir" "$agent_worktree" "$agent_base" || exit 1
+    local found=
+    [ ! -d "$worktree" ] || found=1
+    cut_whole "$git_dir" "$worktree" || worktree_on "$git_dir" "$worktree" "$base" || exit 1
+    cut_whole "$agent_dir" "$agent_worktree" || worktree_on "$agent_dir" "$agent_worktree" "$agent_base" || exit 1
     # Before the setup, which may build what a nested repo holds.
-    cut_listed || { remove_worktrees; die "could not cut $branch in a listed repo of $slug"; }
+    # A tree that stood before this spawn stays where a step fails: somebody may have made it by hand.
+    cut_listed || { [ -n "$found" ] || remove_worktrees; die "could not cut $branch in a listed repo of $slug"; }
     if ! set_up; then
-        # Unwound, so the next spawn sets up afresh rather than reusing a tree never set up.
-        remove_worktrees
-        die "setup command failed in $worktree; the log above is its tail"
+        # Unwound, so the next spawn cuts the tree from the base as it is then, a fix of the setup in it.
+        [ -n "$found" ] || remove_worktrees
+        die "$slug is not spawned: the lines above say what its setup lacks"
     fi
     deletable > "$set_up_record"
 }
@@ -230,13 +248,27 @@ drop_branch() { # <git dir>
 cut_listed() {
     [ -f "$repos_record" ] || return 0
     while IFS=$'\t' read -r -u 3 _ dir from at; do
-        cut_at "$dir" "$at" || worktree_on "$dir" "$at" "$from" || return 1
+        cut_whole "$dir" "$at" || worktree_on "$dir" "$at" "$from" || return 1
     done 3< "$repos_record"
 }
 
 # Whether <worktree> is a worktree of <git dir>; a directory there may be a submodule's or hold
 # files the code repo tracks. git records a worktree by its real path.
 cut_at() { git -C "$1" worktree list --porcelain 2> /dev/null | grep -qxF "worktree $(realpath -m "$2")"; } # <git dir> <worktree>
+
+# Whether <worktree> is one of <git dir>, every file in it. git knows a worktree before its files are written, so one that a
+# spawn died over in the middle of that lacks some, and is locked: they are written then. One with a change of another kind
+# stays as it is.
+cut_whole() { # <git dir> <worktree>
+    cut_at "$1" "$2" || return 1
+    [ ! -f "$set_up_record" ] || return 0
+    local changes
+    changes=$(git -C "$2" status --porcelain -uno)
+    [ -n "$changes" ] && ! grep -qv '^\(D \| D\) ' <<< "$changes" || return 0
+    git -C "$1" worktree unlock "$2" 2> /dev/null
+    rm -f "$(git -C "$2" rev-parse --path-format=absolute --git-path index.lock)"
+    run git -C "$2" reset -q --hard
+}
 
 # The bare repo a listed repo has on this host, when the orchestrator names none.
 bare_of() { echo "$(dirname "$git_dir")/$repo-$1.git"; } # <name>
@@ -253,7 +285,7 @@ bare() {
 # the new record drops. Refuses, changing nothing, when a dropped one holds an uncommitted change
 # or a commit its base lacks.
 relist() {
-    local part n dir from at kept= held=
+    local part n dir from at changed made kept= held=
     part=$(mktemp "$repos_record.XXXXXX")
     set -- "${repos_given[@]}"
     while [ $# -gt 0 ]; do
@@ -266,7 +298,8 @@ relist() {
     if [ -f "$repos_record" ]; then
         while IFS=$'\t' read -r -u 3 n dir from at; do
             grep -qxF -- "$at" <<< "$kept" || ! cut_at "$dir" "$at" ||
-                { [ -z "$(git -C "$at" status --porcelain)" ] && [ -z "$(git -C "$dir" rev-list -1 "$from..$branch" 2>/dev/null)" ]; } ||
+                # A read that fails, as one of a base that is gone does, says nothing of what is there, so it counts as work.
+                { changed=$(git -C "$at" status --porcelain) && made=$(git -C "$dir" rev-list -1 "$from..$branch") && [ -z "$changed$made" ]; } ||
                 held+=" $n"
         done 3< "$repos_record"
         if [ -n "$held" ]; then
@@ -291,12 +324,14 @@ set_up() {
     elif grep -qs '^install:' "$worktree/Makefile"; then
         setup="make install" from="the default for a Makefile with install: $none"
     else
-        die "no setup command for $worktree (no \`setup\` file here, no flake.nix, no make install); the project needs one before it can be dispatched"
+        echo "dispatch-ctl: no setup command for $worktree (no \`setup\` file here, no flake.nix, no make install); the project needs one before it can be dispatched" >&2
+        return 1
     fi
     echo "dispatch-ctl: setup from $from" >&2
     echo "+ (cd $worktree && $setup) > $here/$name.install.log 2>&1" >&2
     (cd "$worktree" && bash -c "$setup") > "$here/$name.install.log" 2>&1 && return 0
     tail -20 "$here/$name.install.log" >&2
+    echo "dispatch-ctl: setup command failed in $worktree; the log above is its tail" >&2
     return 1
 }
 
@@ -331,11 +366,16 @@ take_options() {
 spawn() {
     take_options "$@"; set -- "${positional[@]}"
     load; names "$1"
+    [ -z "$start_by" ] || "$here/start-numbers" take "$start_by" "$start_number" "$start_settled" $$ || die "$name is not started"
     model=$2 session_id=${3:-}
     [ -f "$prompt" ] || die "no prompt at $prompt"
     [ -f "$context" ] || die "no context at $context; \`dispatch ctl\` stages one with every spawn and resume"
     # Checked here: typed into the pane, a missing runner fails where nobody reads it.
     [ -f "$runner" ] || die "no runner at $runner; \`dispatch ctl\` copies DISPATCH_RUNNER here on a spawn or resume"
+    local tool
+    for tool in git tmux jq uv pgrep; do
+        command -v "$tool" > /dev/null || die "no $tool on PATH here, which a worker needs; \`mx-check\` says what else is missing"
+    done
     use_harness "$model"
     current_run "$name"
     if [ -n "$run_id" ] && [ "$(run_state "$run_id" "$run_runner")" = running ]; then
@@ -350,7 +390,8 @@ spawn() {
     [ -n "${resuming:-}" ] || relist
     # A worker that outlived its runner would share the worktree with this one.
     [ -z "$run_id" ] || stop_scopes "$run_id"
-    if [ -d "$worktree" ]; then
+    # Its record is written once the setup is through, so with none, and no run, the tree is one a spawn died over.
+    if [ -d "$worktree" ] && { [ -f "$set_up_record" ] || [ -n "$run_id" ]; }; then
         cut_listed || die "could not cut $branch in a listed repo of $slug"
     else
         checkout
@@ -366,11 +407,19 @@ spawn() {
 
     # A shell the runner is typed into, so the session outlives the worker and keeps its scrollback.
     if ! find_session; then
-        run tmux new-session -d -s "$name" -c "$worktree" -P -F "#{pane_id} $session_place" > "$session_record" && find_session ||
+        # tmux reads a format in the directory; where it finds no such directory it starts the pane in the home, without a word.
+        run tmux new-session -d -s "$name" -c "${worktree//\#/##}" -P -F "#{pane_id} $session_place" > "$session_record" && find_session ||
             die "could not start the tmux session $name"
     fi
     # The pane has the tmux server's environment, not ours, so what the worker needs goes on the line.
-    run tmux -S "$own_socket" send-keys -t "$own_pane" -l "${own_env:+$own_env }DISPATCH_HARNESS=$harness DISPATCH_PERMISSION_MODE=$mode DISPATCH_EFFORT=$effort DISPATCH_CPU_WEIGHT=$cpu_weight DISPATCH_KIND=$kind${because:+ DISPATCH_BECAUSE=$because} DISPATCH_PLUGIN_DIR=$plugin_dir DISPATCH_CONTEXT=$context bash $runner $prompt $slug $model $run_id $session_id" &&
+    # Quoted, as the pane's shell reads it again: zsh runs nothing at all for `opus[1m]`, a pattern no file matches.
+    local line
+    printf -v line '%q ' DISPATCH_HARNESS="$harness" DISPATCH_PERMISSION_MODE="$mode" DISPATCH_EFFORT="$effort" \
+        DISPATCH_CPU_WEIGHT="$cpu_weight" DISPATCH_KIND="$kind" ${because:+DISPATCH_BECAUSE="$because"} DISPATCH_PLUGIN_DIR="$plugin_dir" DISPATCH_CONTEXT="$context" \
+        bash "$runner" "$prompt" "$slug" "$model" "$run_id" ${session_id:+"$session_id"}
+    line=${own_env:+$own_env }${line% }
+    [ -z "$start_by" ] || line="$(printf '%q ' bash "$here/start-numbers" begin "$start_by" "$start_number")&& $line"
+    run tmux -S "$own_socket" send-keys -t "$own_pane" -l "$line" &&
         run tmux -S "$own_socket" send-keys -t "$own_pane" Enter ||
         die "could not type into the pane the spawn made in $name; where that pane is closed, close the session, then spawn or resume again"
 
@@ -379,6 +428,8 @@ spawn() {
     timeout 15 tmux -S "$own_socket" wait-for "$run_id"
     if [ ! -f "$here/$run_id.log" ]; then
         tmux -S "$own_socket" capture-pane -p -J -t "$own_pane" -S -15 >&2
+        # A shell still starting would read the line later, and run a worker no manifest names: ^C drops what is typed.
+        tmux -S "$own_socket" send-keys -t "$own_pane" C-c
         die "no $here/$run_id.log after 15s; the pane's last lines are above"
     fi
 
@@ -387,14 +438,21 @@ spawn() {
     echo "spawned $name  run=$run_id  model=$model  effort=$effort  $harness=${version:-?}  mx=${plugin_dir##*/}"
 }
 
-# A machine runs at most as many workers as its slots, whichever of its worker users runs them, and
-# `host-slots` holds them: a spawn holds its slot until its runner starts, and the runner holds it
-# from then until the run ends, across its retries and whatever harness it runs. A host without
-# `host-slots` counts none.
+# Whether a machine has room for one more worker is `room`'s to say, where the machine keeps its list. One that keeps
+# none runs at most as many workers as its slots, whichever of its worker users runs them, and `host-slots` holds
+# them: a spawn holds its slot until its runner starts, and the runner holds it from then until the run ends, across
+# its retries and whatever harness it runs. A host without `host-slots` counts none.
 slotted=
 
-# Takes one of the machine's slots for this spawn, or exits 3 with none free.
+# Asks this machine for room for the worker, or takes one of its slots, or exits 3 with none.
 take_slot() {
+    "$here/room" admit "$name"
+    case $? in
+        0) return ;;
+        3) exit 3 ;;
+        4) ;;
+        *) die "\`room admit\` failed, so nothing says whether this machine has room" ;;
+    esac
     command -v host-slots > /dev/null 2>&1 || return 0
     host-slots take $$ dispatch-ctl
     case $? in
@@ -408,7 +466,7 @@ take_slot() {
 hand_slot() {
     local pid
     [ -n "$slotted" ] || return 0
-    pid=$(runner_pid "$run_id" "$runner" | head -1)
+    pid=$(runner_pid "$run_id" "$runner")
     [ -n "$pid" ] && host-slots hand $$ "$pid" "$run_id" ||
         echo "dispatch-ctl: the slot did not pass to $run_id's runner, so its run goes uncounted" >&2
 }
@@ -582,6 +640,7 @@ move each out of the worktree, or commit it and \`dispatch fetch $slug\`, then c
     # A subshell, so a host with no `job` still loses its worktrees.
     ( remove_jobs )
     remove_worktrees
+    [ ${#undeleted[@]} = 0 ] || die "${undeleted[*]} could not be deleted whole, as the lines above say; once what holds it is out of the way, \`dispatch ctl cleanup $slug --force\` deletes it"
     echo "cleaned $name"
 }
 
@@ -640,9 +699,20 @@ remove_jobs() {
 # Removes a listed repo's worktree where this host cut it, and its branch (`drop_branch`); with no
 # worktree the branch was never in this run, and stays.
 drop_listed() { # <git dir> <worktree>
-    cut_at "$1" "$2" || return 0
-    run git -C "$1" worktree remove --force "$2"
+    # Beside the worktree nothing but this puts one there, so what git no longer knows is what it could not delete before.
+    cut_at "$1" "$2" || [[ $2 != "$worktree"/* && -d $2 ]] || return 0
+    remove_tree "$1" "$2"
     drop_branch "$1"
+}
+
+# Removes a worktree of <git dir>, and keeps in `undeleted` one that stays. What a build leaves in directories nobody may
+# write to, as Go's module cache is, git cannot delete. git forgets a worktree whose files it could not all delete, and then
+# takes it for none; one it still knows it refused, as it does a locked one.
+undeleted=()
+remove_tree() { # <git dir> <worktree>
+    find "$2" -type d ! -perm -u=rwx -exec chmod u+rwx {} + 2> /dev/null
+    run git -C "$1" worktree remove --force "$2" || cut_at "$1" "$2" || run rm -rf "$2"
+    [ ! -e "$2" ] || undeleted+=("$2")
 }
 
 # Removes the ticket's worktrees and branches (`drop_branch`), nested ones first; the bare repos
@@ -651,12 +721,12 @@ drop_listed() { # <git dir> <worktree>
 remove_worktrees() {
     if [ -f "$repos_record" ]; then
         while IFS=$'\t' read -r -u 3 _ dir _ at; do drop_listed "$dir" "$at"; done 3< "$repos_record"
-        run rm "$repos_record"
+        [ ${#undeleted[@]} != 0 ] || run rm "$repos_record"  # else the next cleanup knows of them by it
     fi
     rm -f "$set_up_record"
-    [ -d "$agent_worktree" ] && run git -C "$agent_dir" worktree remove --force "$agent_worktree"
+    [ -d "$agent_worktree" ] && remove_tree "$agent_dir" "$agent_worktree"
     drop_branch "$agent_dir"
-    [ -d "$worktree" ] && run git -C "$git_dir" worktree remove --force "$worktree"
+    [ -d "$worktree" ] && remove_tree "$git_dir" "$worktree"
     drop_branch "$git_dir"
 }
 

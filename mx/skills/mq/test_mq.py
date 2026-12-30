@@ -2,6 +2,7 @@
 
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
@@ -102,6 +103,69 @@ def test_a_red_check_leaves_the_target_where_it_was_and_gives_the_checks_tail(re
     result = json.loads(run.stdout)
     assert (result["outcome"], result["tail"]) == ("red", "resolved")
     assert result["reason"].endswith(": base.txt, feature.txt, moved feature.txt")
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_conflict_in_a_file_whose_name_is_no_text_is_a_conflict(repo: Path) -> None:
+    name = os.fsdecode(b"caf\xe9.txt")
+    for at in ("feature", "master"):
+        git(repo, "checkout", "-q", "-B", at, "master")
+        (repo / name).write_text(at)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", at)
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--check", "true", "--json")
+
+    assert run.returncode == 3, run.stderr
+    assert [os.fsencode(path) for path in json.loads(run.stdout)["conflicts"]] == [b"caf\xe9.txt"]
+
+
+def test_a_target_named_beside_others_in_one_rule_is_a_target_and_a_variable_is_none(tmp_path: Path) -> None:
+    (tmp_path / "Makefile").write_text("lint check: deps\n\t@echo test: x\ninstall :: deps\ntest:=no\nsetup := a:b\nall::=x\n")
+    assert mq.make_targets(tmp_path) == {"lint", "check", "install"}
+    assert mq.default_check(tmp_path) == "make check"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_check_that_leaves_a_directory_nobody_may_write_to_changes_no_outcome_and_leaves_no_worktree(repo: Path) -> None:
+    tip = branch(repo, "feature", "feature.txt")
+    leaves = "mkdir -p cache/module && touch cache/module/file && chmod 555 cache/module"
+    git(repo, "worktree", "add", str(repo.parent / "unmounted"), "-b", "elsewhere")
+    (repo.parent / "unmounted").rename(repo.parent / "away")
+
+    red = queue(repo, "merge", "feature", "--into", "master", "--check", f"{leaves}; exit 1")
+    assert red.returncode == 4, red.stderr
+    landed = queue(repo, "merge", "feature", "--into", "master", "--check", leaves)
+    assert landed.returncode == 0, landed.stderr
+    assert git(repo, "rev-parse", "master^2") == tip and landed.stdout.strip() == git(repo, "rev-parse", "master")
+    assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 2, "mq's own went, and the one out of reach stays"
+    assert not list((repo.parent / "scratch").glob("mq-*/"))
+
+
+def test_a_scratch_git_cannot_remove_is_deleted_past_closed_directories_and_what_stays_is_said(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(mq, "git", lambda *args, **kwargs: SimpleNamespace(returncode=1))
+    held = tmp_path / "held"
+
+    def scratch_with_a_closed_directory() -> Path:
+        closed = held / "mq-1" / "tree" / "module"
+        closed.mkdir(parents=True)
+        (closed / "file").touch()
+        (closed.parent / "link").symlink_to(tmp_path)
+        closed.chmod(0o555)
+        return held / "mq-1"
+
+    scratch = scratch_with_a_closed_directory()
+    mq.discard(scratch / "tree", scratch)
+    assert not scratch.exists() and capsys.readouterr().err == ""
+
+    scratch = scratch_with_a_closed_directory()
+    held.chmod(0o555)
+    mq.discard(scratch / "tree", scratch)
+    held.chmod(0o755)
+    assert scratch.exists() and f"{scratch} could not be deleted whole" in capsys.readouterr().err
 
 
 @pytest.mark.starts_process
@@ -485,6 +549,7 @@ def test_a_killed_callers_request_holds_nobody_up(repo: Path, tmp_path: Path) ->
     os.mkfifo(held)
 
     killed = start(repo, "merge", "killed", "--into", "master", "--check", f"exec cat {gate} > {held}")
+    until(killed, "checking")
     with open(held) as held_open_by_the_check:
         os.killpg(killed.pid, signal.SIGKILL)
         finish(killed)
@@ -562,10 +627,14 @@ def test_a_stopped_check_takes_the_request_it_made_in_another_repo_with_it(repo:
     os.mkfifo(held)
 
     run = start(repo, "merge", "feature", "--into", "master", "--check",
-                f"cd {tmp_path}/another && echo m | {SCRIPT} merge origin/feature --into master --check 'exec cat {gate} > {held}'")
-    with open(held):  # opens once the inner check runs
-        run.send_signal(signal.SIGTERM)
-        assert finish(run) == 143
+                f"cd {tmp_path}/another && echo m | {SCRIPT} merge origin/feature --into master --check 'echo > {held}; exec cat {gate}'")
+    inner_check_runs, call_ended = os.open(held, os.O_RDONLY | os.O_NONBLOCK), os.pidfd_open(run.pid)
+    first, _, _ = select.select([inner_check_runs, call_ended], [], [])
+    os.close(inner_check_runs)
+    os.close(call_ended)
+    assert first == [inner_check_runs], run.stderr.read()
+    run.send_signal(signal.SIGTERM)
+    assert finish(run) == 143
 
     for one in (repo, tmp_path / "another"):
         assert git(one, "worktree", "list", "--porcelain").count("worktree ") == 1
@@ -696,10 +765,12 @@ def start(repo: Path, *args: str) -> subprocess.Popen[str]:
 
 def until(run: subprocess.Popen[str], word: str) -> str:
     """The first line of the run's stderr holding the word; the run saying it is the event the test waits on."""
+    said = []
     for line in run.stderr:
         if word in line:
             return line
-    raise AssertionError(f"the run ended without saying {word!r}")
+        said.append(line)
+    raise AssertionError(f"the run ended without saying {word!r}: {''.join(said)}")
 
 
 def finish(run: subprocess.Popen[str]) -> int:

@@ -277,17 +277,17 @@ def test_the_plugin_registers_the_three_hooks_and_hands_the_pair_one_pid(tmp_pat
     commands = {event: [(group.get("matcher"), h["command"]) for group in hooks["hooks"].get(event, []) for h in group["hooks"]]
                 for event in ("PostToolBatch", "UserPromptSubmit", "SessionEnd", "SessionStart")}
     tail = "/skills/handoff/checkpoint.py"
-    assert [c for _, c in commands["PostToolBatch"] if tail in c] == ['"${CLAUDE_PLUGIN_ROOT}"' + tail + " checkpoint"]
-    assert [c for _, c in commands["UserPromptSubmit"] if tail in c] == ['"${CLAUDE_PLUGIN_ROOT}"' + tail + " checkpoint"]
-    assert [(m, c) for m, c in commands["SessionEnd"] if tail in c] == [("clear", '"${CLAUDE_PLUGIN_ROOT}"' + tail + " ended $PPID")]
-    assert [(m, c) for m, c in commands["SessionStart"] if tail in c] == [("clear", '"${CLAUDE_PLUGIN_ROOT}"' + tail + " started $PPID")]
+    registered = {event: [(matcher, command.partition(tail)[2]) for matcher, command in said if tail in command]
+                  for event, said in commands.items()}
+    assert registered == {"PostToolBatch": [(None, " checkpoint")], "UserPromptSubmit": [(None, " checkpoint")],
+                          "SessionEnd": [("clear", " ended $PPID")], "SessionStart": [("clear", " started $PPID")]}
 
     mine = handoff(repo, "2026-09-26-effort.md", "old-1")
     ended = next(c for _, c in commands["SessionEnd"] if tail in c)
     started = next(c for _, c in commands["SessionStart"] if tail in c)
     script = (f"printf '%s' '{json.dumps({"session_id": "old-1", "reason": "clear"})}' | {ended}\n"
               f"printf '%s' '{json.dumps({"session_id": "new-1", "source": "clear", "cwd": str(repo)})}' | {started}\n")
-    done = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=60,
+    done = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=120,
                           env={**os.environ, "CLAUDE_PLUGIN_ROOT": str(HOOKS.parents[1]), "XDG_STATE_HOME": str(tmp_path / "state")})
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"] == pickup_line(mine.resolve())

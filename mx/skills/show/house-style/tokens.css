@@ -275,3 +275,17 @@
     color: var(--muted);
   }
 }
+
+/* Scrollbars: a thin rounded bar and nothing behind it, darker while the pointer is over what it scrolls. An element with a
+   scrollbar-width or scrollbar-color of its own gets the browser's instead, track and arrows included; `none` hides it. */
+:root { --bar: color-mix(in srgb, var(--muted) 38%, transparent); --bar-held: color-mix(in srgb, var(--muted) 75%, transparent); }
+@supports selector(::-webkit-scrollbar) {
+  ::-webkit-scrollbar { width: 11px; height: 11px; background: none; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: none; }
+  ::-webkit-scrollbar-button { display: none; }
+  ::-webkit-scrollbar-thumb { min-height: 2.5rem; min-width: 2.5rem; border: 3px solid transparent; border-radius: 99px; background: var(--bar) content-box; }
+  ::-webkit-scrollbar-thumb:is(:hover, :active) { border-width: 2px; background-color: var(--bar-held); }
+}
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--bar) transparent; }
+}

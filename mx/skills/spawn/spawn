@@ -38,6 +38,7 @@ Exit codes: 0 started; 1 not started, stderr says why (the job's own refusal inc
 Examples:
 
     spawn docs-survey 'Survey how the docs describe X.' --kind understand --model opus --effort medium
+    spawn api-review 'Review the API.' --kind check --model claude-opus-5-6 --effort low --account work --cwd ~/repos/api
     spawn --fork page-build 'Build the page we discussed.' --kind make --model opus --effort medium
     spawn --continue docs-survey 'Now check Y as well.' --because comments --kind understand --model opus --effort medium
     job wait docs-survey --deadline 1800
@@ -60,7 +61,7 @@ import tyro
 HERE = Path(__file__).resolve().parent
 MX = HERE.parent.parent
 sys.path.insert(0, str(MX / "adapters"))
-from base_harness import address, isolated, session_id, to_fork  # noqa: E402
+from base_harness import Refused, address, environment, isolated, running, session_id, to_fork  # noqa: E402
 
 NAME = re.compile(r"[A-Za-z0-9._-]+")
 # The worker contract's blocks every spawned agent shares; the rest of it is a dispatched worker's alone.
@@ -94,6 +95,8 @@ class Args:
     """The directory the subagent runs in."""
     base: Literal["claude", "pi"] = "claude"
     """The base harness. pi's adapter starts no sessions yet."""
+    account: str = ""
+    """The account it runs on, as `pick-model` names it; the environment's if not given. --continue keeps the run's own."""
     json: bool = False
     """Print what started as JSON."""
 
@@ -110,13 +113,22 @@ def main(args: Args) -> int:
         return refuse("SPAWN_NEEDS holds the subagent, which starts afresh in the caller's directory: --cwd, --agent, --fork and --continue are not taken")
     if args.continue_ and args.because == "first":
         return refuse("--continue goes on from an earlier run: say why with --because")
+    if args.account and (args.fork or args.continue_):
+        return refuse("--account is for a session that starts afresh: a fork stays on the caller's, and --continue on the one NAME runs on")
+    runs = Path(os.environ.get("SPAWN_STATE_DIR") or Path.home() / ".local/state/spawn") / args.name
+    before = latest(runs)
+    account = kept.read_text() if args.continue_ and before and (kept := before / "account").is_file() else args.account
+    try:
+        env = environment(running(args.model), account)
+    except Refused as why:
+        return refuse(str(why))
     caller = session_id()
     if args.fork and not to_fork(args.model):
         return refuse(f"--fork needs the caller's session on the base harness {args.model} runs on, and this shell is in none")
-    runs = Path(os.environ.get("SPAWN_STATE_DIR") or Path.home() / ".local/state/spawn") / args.name
-    before = latest(runs)
     if args.continue_ and not (before and (before / "session").is_file()):
         return refuse(f"no run of {args.name} to continue under {runs}")
+    if not shutil.which("job"):
+        return refuse("no `job` on PATH, which mx has in its bin/")
 
     run = runs / str(int(before.name) + 1 if before else 1)
     run.mkdir(parents=True)
@@ -131,13 +143,14 @@ def main(args: Args) -> int:
         session = str(uuid.uuid4())
         which = ["--session", session]
     (run / "session").write_text(session + "\n")
+    (run / "account").write_text(account)
     (run / "message").write_text(f"{args.task}\n\nYour report goes to {report}.\n")
     (run / "prompt.md").write_text((HERE / "prompt.md").read_text() + ("" if held is not None else shared_prompt()))
     needs = [*which, "--model", args.model, "--effort", args.effort, *limits(held, run, isolated()),
-             "--no-subagents", "--apart", "--append-system-prompt-file", str(run / "prompt.md"),
+             "--no-subagents", "--apart", "--unwaited", "--append-system-prompt-file", str(run / "prompt.md"),
              *(["--agent", args.agent] if args.agent else []), *(["--short-cache"] if args.short_cache else [])]
     origin = os.environ.get("MX_ORIGIN_SESSION") or address()
-    (run / "run").write_text(launch(run, needs, origin, args.kind, args.because))
+    (run / "run").write_text(launch(run, needs, origin, args.kind, args.because, env))
     (run / "run").chmod(0o755)
 
     started = subprocess.run(["job", "run", args.name, "--cwd", str(args.cwd.resolve()),
@@ -179,7 +192,7 @@ def shared_prompt() -> str:
     return "\n".join(["", *(b.group(0) for b in blocks), asking.group(0)])
 
 
-def launch(run: Path, needs: list[str], origin: str, kind: str, because: str) -> str:
+def launch(run: Path, needs: list[str], origin: str, kind: str, because: str, env: dict[str, str | None]) -> str:
     """The script the job runs: the model run, then the line saying where the report is. bash reads a braced group whole
     before it runs any of it, so a held subagent, which may write beside this file, changes nothing outside its limits."""
     report = shlex.quote(str(run / "report.md"))
@@ -187,6 +200,7 @@ def launch(run: Path, needs: list[str], origin: str, kind: str, because: str) ->
         "#!/usr/bin/env bash",
         "{",
         f"export MX_SPAWNED=1{f' MX_ORIGIN_SESSION={shlex.quote(origin)}' if origin else ''}",
+        *(f"unset {name}" if value is None else f"export {name}={shlex.quote(value)}" for name, value in env.items()),
         f"{shlex.quote(str(MX / 'skills/model-runs/model-runs'))} run --site spawn --kind {kind} --because {because} {shlex.join(needs)} "
         f"< {shlex.quote(str(run / 'message'))}",
         "rc=$?",

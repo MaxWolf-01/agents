@@ -1,15 +1,16 @@
 // What waits on max: the container hub's queue of the sessions' open questions and to-dos and of his life items, which the
 // hypervisor judges. The hub (dotfiles, bin/container-hub, whose --help gives its API) lists the items at `/api/hub`, tells
 // over an event stream when they change, and shows each at the place a judgment gives it. The judgments are one file
-// in the store, which this module alone writes and the hub reads (its --judgments).
+// in the store, which this module alone writes, in the hypervisor's process and in `hv judge`'s, and the hub reads (its --judgments); beside it, in another, the hub reads
+// when the last ranking was and when the next one is due.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Inbox } from "./inbox.ts";
-import { age } from "./time.ts";
+import { by } from "./inbox.ts";
+import { age, formatLocal } from "./time.ts";
 
 /** Where the hub listens. */
 export interface HubConfig {
@@ -51,39 +52,113 @@ export interface Item {
 	/** Epoch seconds: when it was asked, and by when it has to be done. */
 	since?: number;
 	due?: number;
+	/** What it leans on, its page first. */
+	links: { text: string; href: string }[];
+	/** Where an answer goes: the asking session's unit, on the peer that has it, and the item's handle there; and where that session works, on which tickets. None for a life item. */
+	asked?: { unit: string; handle: string; peer?: string; dir?: string; tickets: string[] };
+	/** The quadrant max put it in himself: urgent and important, each 0 or 1. */
+	placed?: [number, number];
 	version: string;
 	/** The judgment of the item as it stands; none where nothing judged it, or it changed since. */
 	judged?: Held;
 	/** When, in epoch milliseconds, that judgment has to be looked at again (`LOOK_AGAIN_MS`). */
 	lapses?: number;
+	/** What took it off his list for now, in words; none while it is on it. */
+	away?: string;
+	/** Until when, in epoch seconds, he skipped it: it comes after the others. */
+	skipped?: number;
 }
 
-/** What waits on max now, and the hosts whose items are missing since their hub does not answer. */
+/** One of his sessions that has not ended, as its hub shows it. */
+export interface Session {
+	/** The hub's key of it. */
+	unit: string;
+	/** What he calls it by; "" where mx keeps no record of it. */
+	code: string;
+	title: string;
+	short: string;
+	project: string;
+	/** "waiting" is held up in its own window, by what `stuck` says. */
+	state: string;
+	stuck: string;
+	/** The headline of its last turn. */
+	said: string;
+	/** Whether a run of its turn, or a job it waits for, is under way. */
+	working: boolean;
+	jobs: number;
+	/** Epoch seconds. */
+	last: number;
+	asks: Pick<Ask, "handle" | "kind" | "headline" | "detail">[];
+	tickets: string[];
+	/** How full its context is, in percent. */
+	used?: number;
+	dir?: string;
+	/** Where its session page lies if it has one, as a file:// address on its host. */
+	page?: string;
+	peer?: string;
+}
+
+/** What waits on max now, what is off his list until its time or until it changes, his sessions, and the hosts whose items are missing since their hub does not answer. */
 export interface Queue {
 	items: Item[];
+	away: Item[];
+	sessions: Session[];
 	peers: string[];
 	silent: string[];
 }
 
 /** The judgments' file in the store, which the hub is started with (dotfiles, nix/home/hosts/zephyrus.nix). */
 const JUDGMENTS = "judgments.json";
+/** The file beside it that says how the ranking stands. */
+const RANKING = "ranking.json";
 const READ_MS = 30_000;
 /** How long a stream that ended, or a hub that does not answer, is left before the next try, since nothing here is told when a relayed host's hub is back. */
 const RETRY_MS = 30_000;
-/** The least time between two pings, so sessions that ask one after another cost one turn. */
-const GAP_MS = 10 * 60_000;
+/** The least time from one ranking to the next that a change brings: under the hour the prompt cache lives, so that the next one still reads it. */
+const EVERY_MS = 50 * 60_000;
 /** With at least this much time left to its deadline, an item is judged again once half of that time is gone. */
 const LOOK_AGAIN_MS = 24 * 3_600_000;
-/** The hub's events after which its items may differ: the stream opened, a session's page or the life items changed, a peer is back. */
-const CHANGES = new Set(["code", "disk", "life", "reached"]);
+/** The hub's events after which its items may differ: the stream opened, a session's page, the life items or max's acts on the items changed, a peer is back. */
+const CHANGES = new Set(["code", "disk", "life", "queue", "reached"]);
+
+/** What max's act left of an item, as the hub keeps it. */
+export interface Mark {
+	act?: string;
+	/** Epoch seconds. */
+	until?: number;
+	word?: string;
+	place?: [number, number];
+}
 
 /** The hub's answer to `/api/hub`, as far as the queue is read from it. */
 interface HubIndex {
-	units: { unit: string; session: string | null; project?: string; title: string; asks?: Ask[] }[];
+	units: Unit[];
 	life?: { items: { id: string; source: string; title: string; detail?: string; at?: number; due?: number }[] };
-	queue?: Record<string, { sig: string; dismissed?: boolean }>;
+	queue?: Record<string, Mark>;
 	peers?: string[];
 	unreachable?: unknown;
+}
+interface Unit {
+	unit: string;
+	session: string | null;
+	resume?: string;
+	worked_on?: string[];
+	project?: string;
+	title: string;
+	asks?: Ask[];
+	state?: string;
+	dismissed?: boolean;
+	short?: string;
+	called?: string;
+	status_line?: string;
+	last?: number;
+	waiting_for?: string | null;
+	tty_job?: unknown;
+	runs?: unknown[];
+	background?: { watcher?: boolean }[];
+	context?: { used_percentage?: number } | null;
+	/** Its account's directory, under which its session page lies. */
+	account?: string;
 }
 interface Ask {
 	handle: string;
@@ -94,6 +169,7 @@ interface Ask {
 	recap: string;
 	unblocks?: string;
 	options: { letter: string; text: string }[];
+	links?: { text: string; href: string }[];
 }
 
 /** Everything that waits on max: this host's items and those of the hosts its hub relays, each with its judgment. */
@@ -101,10 +177,11 @@ export async function waiting(config: HubConfig, store: string): Promise<Queue> 
 	const own = await get(config, "/api/hub");
 	const peers = own.peers ?? [];
 	const theirs = await Promise.all(peers.map((peer) => get(config, `${relayed(peer)}/api/hub`).catch(() => undefined)));
-	const answered = theirs.filter((index) => index !== undefined && !index.unreachable) as HubIndex[];
+	const answered = theirs.flatMap((index, i) => (index && !index.unreachable ? [{ index, peer: peers[i] }] : []));
 	const held = judgments(store);
-	const items = [own, ...answered].flatMap(itemsOf).map((item) => (held[item.id]?.of === item.version ? { ...item, judged: held[item.id], lapses: lapse(item, held[item.id]) } : item));
-	return { items, peers, silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable) };
+	const sessions = [sessionsOf(own), ...answered.map(({ index, peer }) => sessionsOf(index, peer))].flat();
+	const all = [itemsOf(own), ...answered.map(({ index, peer }) => itemsOf(index, peer))].flat().map((item) => (held[item.id]?.of === item.version ? { ...item, judged: held[item.id], lapses: lapse(item, held[item.id]) } : item));
+	return { items: all.filter((item) => !item.away), away: all.filter((item) => item.away), sessions, peers, silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable) };
 }
 
 /** Whether the hypervisor has to judge `item`: nothing did as it stands, or its deadline has come much closer since. */
@@ -116,26 +193,55 @@ function lapse(item: Item, judged: Held): number | undefined {
 	return left >= LOOK_AGAIN_MS ? at + left / 2 : undefined;
 }
 
+/** An item as it stands, in few signs: what `hv waiting` shows of its version, and a judgment of it names. */
+export const stamp = (item: Item) => item.version.slice(0, 8);
+
+/** A judgment as it is given: of which item, and `of` its `stamp` as it was read. */
+export type Given = { id: string; of: string } & Judgment;
+
 /**
- * Judges the items of `queue` that `given` names. `read` holds the version of each item the hypervisor last read: one
- * that changed since, or that it never read, stays not judged. Returns the ids given of those, and of what waits no longer.
- * Reads and writes the file in one go, so two calls in one turn keep each other's judgments.
+ * Judges the items of `queue` that `given` names. One that changed since it was read stays not judged. Returns the ids
+ * given of those, and of what waits no longer. `wait` waits a moment for another process that writes the judgments.
  */
-export function judge(store: string, queue: Queue, given: ({ id: string } & Judgment)[], read: ReadonlyMap<string, string>, now: number): { gone: string[]; changed: string[] } {
+export function judge(store: string, queue: Queue, given: Given[], now: number, wait?: () => void): { gone: string[]; changed: string[] } {
 	const items = new Map(queue.items.map((item) => [item.id, item]));
 	const gone = given.map(({ id }) => id).filter((id) => !items.has(id));
-	const changed = given.map(({ id }) => id).filter((id) => items.has(id) && items.get(id)!.version !== read.get(id));
+	const changed = given.filter(({ id, of }) => items.has(id) && stamp(items.get(id)!) !== of).map(({ id }) => id);
 	const judged = given
 		.filter(({ id }) => !gone.includes(id) && !changed.includes(id))
 		.map(({ id, urgent, important, why, step }) => [id, { urgent, important, why: line(why), step: line(step), at: new Date(now).toISOString(), of: items.get(id)!.version }] as const);
-	write(store, { ...standing(store, queue), ...Object.fromEntries(judged) });
+	rewrite(store, (held) => ({ ...standing(held, queue), ...Object.fromEntries(judged) }), wait);
 	return { gone, changed };
 }
 
-/** The judgments that still hold: those of an item that waits as it was judged, and of one a silent host may still have. */
-function standing(store: string, queue: Queue): Record<string, Held> {
-	const versions = new Map(queue.items.map((item) => [item.id, item.version]));
-	return Object.fromEntries(Object.entries(judgments(store)).filter(([id, { of }]) => (versions.has(id) ? versions.get(id) === of : queue.silent.length > 0)));
+/** The judgments that still hold: those of an item that waits as it was judged, or will again, and of one a silent host may still have. */
+function standing(held: Record<string, Held>, queue: Queue): Record<string, Held> {
+	const versions = new Map([...queue.items, ...queue.away].map((item) => [item.id, item.version]));
+	return Object.fromEntries(Object.entries(held).filter(([id, { of }]) => (versions.has(id) ? versions.get(id) === of : queue.silent.length > 0)));
+}
+
+/** How often, and how long apart, the file's writer is waited for: it holds it for one read and one write, so after some 2 s it was killed at it. */
+const WAITS = 400;
+const pause = (): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+
+/** Writes the judgments anew from what they are, no other process writing meanwhile. */
+function rewrite(store: string, change: (held: Record<string, Held>) => Record<string, Held>, wait = pause): void {
+	mkdirSync(store, { recursive: true });
+	const writing = path.join(store, `${JUDGMENTS}.writing`);
+	for (let waited = 0; ; waited++, wait()) {
+		try {
+			writeFileSync(writing, "", { flag: "wx" });
+			break;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			if (waited >= WAITS) rmSync(writing, { force: true });
+		}
+	}
+	try {
+		replace(store, JUDGMENTS, change(judgments(store)));
+	} finally {
+		rmSync(writing, { force: true });
+	}
 }
 
 /** A timer: runs `then` after `ms`, unless the function it returns is called first. Keeps no process running. */
@@ -146,72 +252,155 @@ const after: After = (ms, then) => {
 	return () => clearTimeout(timer);
 };
 
+/** How the ranking stands, as the hub reads it from `ranking.json` (`container-hub --help`, --rank). Times are epoch seconds. */
+interface Ranking {
+	/** The hypervisor's process, and its start time in /proc: with either gone, nothing ranks. */
+	pid: number;
+	started: string;
+	/** When the last ranking began; null before the first. */
+	last: number | null;
+	/** When the next one is due; null where nothing came since the last. */
+	next: number | null;
+	running: boolean;
+	/** Seconds from one ranking to the next, at least. */
+	every: number;
+}
+
+/** What the hypervisor's turns tell the ranking. */
+export interface Ranker {
+	/** A turn began that max asked a ranking of (`hv rank`). */
+	taken(): void;
+	/** The turn ended; where it `broke` off, what it left to judge is due again. */
+	settled(broke: boolean): void;
+	stop(): void;
+}
+
 /**
  * Follows the hub's event stream, and those of the hosts it relays. A judgment whose item changed or went leaves the file,
- * and a ping in `inbox` says when something is there to judge, at most one every `GAP_MS`, for each item once until it is
- * judged or changes. A hub that does not run is tried again every `retry` ms; any other failure goes to `failed`.
+ * and `ask` starts the turn of a ranking when something is there to judge, at most one every `EVERY_MS`, across starts too, for
+ * each item once until it is judged or changes. Where `ask` returns false no turn started, and the next look asks again.
+ * A ranking max asked for (`hv rank`) counts as one. A hub that does not run is tried again every `retry` ms; any other failure goes to `failed`.
  */
-export function watchQueue(config: HubConfig, store: string, inbox: Inbox, failed: (error: unknown) => void, given: { clock?: () => number; after?: After; retry?: number } = {}) {
+export function watchQueue(config: HubConfig, store: string, ask: (text: string) => boolean, failed: (error: unknown) => void, given: { clock?: () => number; after?: After; retry?: number } = {}): Ranker {
 	const { clock, after: timer, retry } = { clock: Date.now, after, retry: RETRY_MS, ...given };
 	const stopping = new AbortController();
 	const { signal } = stopping;
+	const seconds = (ms: number) => (Number.isFinite(ms) ? ms / 1000 : null);
+	/** What there is to judge, as the last look saw it. */
+	let toJudge: string[] = [];
+	/** What of it a ranking was given: it brings no other until it changes. */
+	const ranked = new Set<string>();
+	let last = -Infinity;
+	try {
+		last = (kept<Partial<Ranking>>(store, RANKING).last ?? -Infinity) * 1000;
+	} catch (error) {
+		failed(error);
+	}
+	/** When the next is due; Infinity where nothing came since the last. */
+	let due = Infinity;
+	let running = false;
+	let cancel = () => {};
+	let told = "";
+	const tell = () => {
+		const now: Ranking = { pid: process.pid, started: startedAt(), last: seconds(last), next: seconds(due), running, every: EVERY_MS / 1000 };
+		const text = JSON.stringify(now);
+		if (text === told) return;
+		try {
+			replace(store, RANKING, now);
+			told = text;
+		} catch (error) {
+			failed(error);
+		}
+	};
+	const taken = () => {
+		last = clock();
+		due = Infinity;
+		running = true;
+		for (const key of toJudge) ranked.add(key);
+		tell();
+	};
+
+	const look = followQueue(
+		config,
+		store,
+		(queue) => {
+			const held = judgments(store);
+			if (Object.keys(standing(held, queue)).length < Object.keys(held).length) rewrite(store, (held) => standing(held, queue));
+
+			const now = clock();
+			// What he skipped is set aside for this sitting, so it brings no ranking until that is over.
+			const unjudged = queue.items.filter((item) => open(item, now) && item.skipped === undefined);
+			toJudge = unjudged.map((item) => [item.id, item.version, item.judged?.at].join(" "));
+			// One that is due stays due since the same moment, or each look would write another one down, which the hub tells on as a change to look at.
+			due = toJudge.some((key) => !ranked.has(key)) ? Math.min(due, Math.max(now, last + EVERY_MS)) : Infinity;
+			if (due <= now && !running && ask(`${unjudged.length} of ${queue.items.length} to judge, ${by("ranking")}.`)) taken();
+			tell();
+			const next = Math.min(due > now ? due : Infinity, ...queue.items.flatMap((item) => (item.lapses !== undefined && item.lapses > now ? [item.lapses] : [])));
+			cancel();
+			cancel = Number.isFinite(next) ? timer(next - now, look) : () => {};
+		},
+		(error) => ["ENOENT", "ECONNREFUSED"].includes((error as NodeJS.ErrnoException).code ?? "") || failed(error),
+		signal,
+		retry,
+	);
+	tell();
+	return {
+		taken,
+		settled(broke) {
+			if (!running) return;
+			running = false;
+			if (broke) ranked.clear();
+			tell();
+			look();
+		},
+		stop() {
+			stopping.abort();
+			cancel();
+		},
+	};
+}
+
+/** This process's start time in /proc, which tells it from a later one of the same pid. */
+const startedAt = () => readFileSync("/proc/self/stat", "utf8").split(") ").at(-1)!.split(" ")[19]!;
+
+/**
+ * Follows the queue over the hub's event stream and those of the hosts it relays, until `signal` ends it: hands it to
+ * `now` as a stream opens and after each change, once more after the look under way however many changes come meanwhile.
+ * A stream that ends is tried again every `retry` ms. What it answers with looks at once.
+ */
+export function followQueue(config: HubConfig, store: string, now: (queue: Queue) => void | Promise<void>, failed: (error: unknown) => void, signal: AbortSignal, retry = RETRY_MS): () => void {
 	const followed = new Set<string>();
-	const announced = new Set<string>();
 	let looking = false;
 	let again = false;
-	let pinged = -Infinity;
-	let cancel = () => {};
-
+	const report = (error: unknown) => void (signal.aborted || failed(error));
 	const look = async () => {
-		const queue = await waiting(config, store);
-		if (signal.aborted) return;
-		for (const peer of queue.peers) follow(`${relayed(peer)}/events`);
-		const held = judgments(store);
-		const kept = standing(store, queue);
-		if (Object.keys(kept).length < Object.keys(held).length) write(store, kept);
-
-		const now = clock();
-		const unjudged = queue.items.filter((item) => open(item, now));
-		const key = (item: Item) => [item.id, item.version, item.judged?.at].join(" ");
-		const news = () => unjudged.some((item) => !announced.has(key(item)));
-		if (news() && now >= pinged + GAP_MS) {
-			await inbox.post({ at: new Date(now).toISOString(), from: "what waits on max", text: `${unjudged.length} of ${queue.items.length} to judge.`, ping: true });
-			pinged = now;
-			for (const item of unjudged) announced.add(key(item));
-		}
-		const next = Math.min(news() ? pinged + GAP_MS : Infinity, ...queue.items.flatMap((item) => (item.lapses !== undefined && item.lapses > now ? [item.lapses] : [])));
-		cancel();
-		cancel = Number.isFinite(next) ? timer(next - now, () => void changed()) : () => {};
-	};
-	/** Looks once more after the look under way, however many changes come meanwhile. */
-	const changed = async () => {
 		again = true;
 		if (looking) return;
 		looking = true;
 		while (again && !signal.aborted) {
 			again = false;
-			await look().catch(report);
+			await waiting(config, store)
+				.then((queue) => {
+					if (signal.aborted) return;
+					for (const peer of queue.peers) follow(`${relayed(peer)}/events`);
+					return now(queue);
+				})
+				.catch(report);
 		}
 		looking = false;
-	};
-	const report = (error: unknown) => {
-		if (!signal.aborted && !["ENOENT", "ECONNREFUSED"].includes((error as NodeJS.ErrnoException).code ?? "")) failed(error);
 	};
 	const follow = (stream: string) => {
 		if (followed.has(stream)) return;
 		followed.add(stream);
 		void (async () => {
 			while (!signal.aborted) {
-				await listen(config, stream, (type) => CHANGES.has(type) && void changed(), signal).catch(report);
+				await listen(config, stream, (type) => CHANGES.has(type) && void look(), signal).catch(report);
 				await sleep(retry, undefined, { signal, ref: false }).catch(() => {});
 			}
 		})();
 	};
 	follow("/events");
-	return () => {
-		stopping.abort();
-		cancel();
-	};
+	return () => void look();
 }
 
 /** The item as the hypervisor reads it in the list, or `whole`, with all it rests on. */
@@ -236,15 +425,13 @@ export function shownItem(item: Item, now: number, whole = false): string {
 /** How much of an item's words the list shows. */
 const LISTED = 400;
 
-/** What waits on max on one host, less what he dismissed. An appointment is a time to be somewhere, which the hub ranks nowhere. */
-function itemsOf(index: HubIndex): Item[] {
+/** What waits on max on one host, on his list or off it. An appointment is a time to be somewhere, which the hub ranks nowhere. */
+function itemsOf(index: HubIndex, peer?: string): Item[] {
 	const asked = index.units
 		.filter((unit) => unit.session)
 		.flatMap((unit) =>
-			(unit.asks ?? []).map((ask) => ({
-				// How the hub tab signs an item, under which it keeps max's mark on it (queueItems in bin/container-hub.html).
-				signed: JSON.stringify([ask.headline, ask.options.map((o) => o.letter), ask.written]),
-				...versioned({
+			(unit.asks ?? []).map((ask) =>
+				versioned({
 					id: `${unit.unit}/${ask.handle}`,
 					kind: ask.kind,
 					from: [unit.project, plain(unit.title)].filter(Boolean).join(", "),
@@ -254,17 +441,52 @@ function itemsOf(index: HubIndex): Item[] {
 					options: ask.options.map((o) => `(${o.letter}) ${plain(o.text)}`),
 					unblocks: plain(ask.unblocks ?? ""),
 					since: ask.written || undefined,
+					links: (ask.links ?? []).map(({ text, href }) => ({ text: plain(text), href })),
+					asked: { unit: unit.unit, handle: ask.handle, ...dirOf(unit), tickets: unit.worked_on ?? [], ...(peer === undefined ? {} : { peer }) },
 				}),
-			})),
+			),
 		);
 	const life = (index.life?.items ?? [])
 		.filter((item) => !item.at)
-		.map((item) => ({
-			signed: JSON.stringify([item.title, item.due]),
-			...versioned({ id: `life/${item.id}`, kind: "life" as const, from: item.source, title: item.title, detail: item.detail ?? "", recap: "", options: [], unblocks: "", due: item.due ?? undefined }),
-		}));
-	return [...asked, ...life].filter(({ id, signed }) => !(index.queue?.[id]?.dismissed && index.queue[id].sig === signed)).map(({ signed, ...item }) => item);
+		.map((item) => versioned({ id: `life/${item.id}`, kind: "life" as const, from: item.source, title: item.title, detail: item.detail ?? "", recap: "", options: [], unblocks: "", due: item.due ?? undefined, links: [] }));
+	return [...asked, ...life].map((item) => {
+		const mark = index.queue?.[item.id];
+		return { ...item, away: awayBy(mark), ...(mark?.act === "skip" ? { skipped: mark.until } : {}), ...(mark?.place ? { placed: mark.place } : {}) };
+	});
 }
+
+/** What takes an item off max's list, in words, from the mark the hub keeps of his act on it. */
+function awayBy(mark?: Mark): string | undefined {
+	if (mark?.act === "later") return `put off until ${formatLocal(new Date(mark.until! * 1000))}`;
+	if (mark?.act === "done") return mark.word ? `done: ${mark.word}` : "done";
+	return mark?.act === "let-go" ? "let go" : undefined;
+}
+
+/** The sessions that run on one host, less those he put aside. */
+function sessionsOf(index: HubIndex, peer?: string): Session[] {
+	return index.units
+		.filter((unit) => unit.session && unit.state !== undefined && unit.state !== "ended" && !unit.dismissed)
+		.map((unit) => ({
+			unit: unit.unit,
+			code: unit.called ?? "",
+			title: plain(unit.title),
+			short: unit.short ?? "",
+			project: unit.project ?? "",
+			state: unit.tty_job ? "waiting" : unit.state!,
+			stuck: unit.tty_job ? "a job of its own waits on what he types into it" : (unit.waiting_for ?? ""),
+			said: plain(unit.status_line ?? ""),
+			working: Boolean(unit.runs?.length || unit.background?.some(({ watcher }) => !watcher)),
+			jobs: unit.background?.length ?? 0,
+			last: unit.last ?? 0,
+			asks: (unit.asks ?? []).map(({ handle, kind, headline, detail }) => ({ handle, kind, headline: plain(headline), detail: plain(detail) })),
+			tickets: unit.worked_on ?? [],
+			...(unit.context?.used_percentage === undefined ? {} : { used: unit.context.used_percentage }),
+			...dirOf(unit),
+			...(unit.account ? { page: `file://${unit.account}/session-pages/${unit.session}/index.html` } : {}),
+			...(peer === undefined ? {} : { peer }),
+		}));
+}
+const dirOf = ({ resume }: Unit) => ({ dir: /^cd (.+?) && /.exec(resume ?? "")?.[1] });
 
 /** `item` with its version: a digest of what a judgment of it rests on, so not of when its record was written. */
 function versioned(item: Omit<Item, "version" | "judged">): Item {
@@ -273,25 +495,28 @@ function versioned(item: Omit<Item, "version" | "judged">): Item {
 }
 
 /** The store's judgments by item id; none before the first. */
-function judgments(store: string): Record<string, Held> {
+const judgments = (store: string) => kept<Record<string, Held>>(store, JUDGMENTS);
+
+/** What the store's file `name` holds; an empty object before it is first written. */
+function kept<T extends object>(store: string, name: string): T {
 	try {
-		return JSON.parse(readFileSync(path.join(store, JUDGMENTS), "utf8"));
+		return JSON.parse(readFileSync(path.join(store, name), "utf8"));
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return {} as T;
 		throw error;
 	}
 }
 
-/** Replaces the store's judgments whole, so the hub never reads half of them. */
-function write(store: string, held: Record<string, Held>) {
+/** Replaces the store's file `name` whole, so the hub never reads half of it. */
+function replace(store: string, name: string, held: object) {
 	mkdirSync(store, { recursive: true });
-	const file = path.join(store, JUDGMENTS);
+	const file = path.join(store, name);
 	writeFileSync(`${file}.tmp`, `${JSON.stringify(held, null, 2)}\n`);
 	renameSync(`${file}.tmp`, file);
 }
 
 /** The path under which the hub relays `peer`'s own. */
-const relayed = (peer: string) => `/h/${encodeURIComponent(peer)}`;
+export const relayed = (peer: string) => `/h/${encodeURIComponent(peer)}`;
 
 /** The hub's JSON answer to a GET of `address`. */
 function get(config: HubConfig, address: string): Promise<HubIndex> {
@@ -337,7 +562,7 @@ function listen(config: HubConfig, address: string, heard: (type: string) => voi
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#x27": "'", "#39": "'" };
 
 /** The hub's HTML as the text it shows, a block's end a line's. */
-function plain(html: string): string {
+export function plain(html: string): string {
 	return html
 		.replace(/<\/(p|li|tr|h\d|div|pre|blockquote)>|<br\s*\/?>/g, "\n")
 		.replace(/<\/t[dh]>/g, " ")

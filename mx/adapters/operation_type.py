@@ -69,6 +69,7 @@ class Typist:
 
     def __init__(self, tmux: Tmux = own_tmux) -> None:
         self.tmux = tmux
+        self.inserted = False  # whether tmux was told to paste a text, which may then be in the input box
 
     def screen(self, pane: str) -> str:
         return self.tmux("capture-pane", "-p", "-t", pane).stdout
@@ -86,6 +87,7 @@ class Typist:
         import secrets  # here, since the live hook never needs it
         buffer = f"mx-typing-{secrets.token_hex(4)}"
         for args, given in [(("load-buffer", "-b", buffer, "-"), text), (("paste-buffer", "-p", "-d", "-b", buffer, "-t", pane), None)]:
+            self.inserted |= args[0] == "paste-buffer"
             if (run := self.tmux(*args, given=given)).returncode != 0:
                 self.tmux("delete-buffer", "-b", buffer)
                 return f"tmux {args[0]} into {pane}: {run.stderr.strip()}"

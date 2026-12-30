@@ -220,7 +220,7 @@ const isHead = (row) => row.matches(".fold-head")
 const cardOf = (row) => (row && row.dataset.card ? document.getElementById(row.dataset.card) : null)
 const hub = (() => { try { return parent !== window && parent.hubWaiting && parent.hubWaiting.holds(window) ? parent.hubWaiting : null } catch { return null } })()
 const stagedKey = (session) => "session-page:staged:" + session
-const STAGED = stagedKey(document.getElementById("session-id").dataset.copy)
+const STAGED = stagedKey(document.getElementById("session-id").dataset.session)
 // staged: each item's answer by its handle, {pick, act, note}; sent: when each item went in a batch,
 // which keeps it off the tasks until a turn that ended after the send is on the page; said: what each
 // sent item was staged with, for its answered row
@@ -252,18 +252,30 @@ const words = () => (hub ? hub.words(window) : "").trim()
 
 let saving = Promise.resolve()
 let changes = 0
-// Each save waits for the one before it, so the hub keeps the newest.
+// Each save waits for the one before it, so the hub keeps the newest. Answers whether this one was kept.
 const persist = () => {
   changes++
+  // a save replaces all the hub keeps, so one made without having read that would lose it
+  if (hub && !readable) {
+    say("not kept: what you staged before could not be read. Reload the page to stage on top of it")
+    return Promise.resolve(false)
+  }
   const doc = JSON.parse(JSON.stringify(state))
   if (!hub) {
-    try { localStorage.setItem(STAGED, JSON.stringify(doc)) } catch (e) { say(`not kept: this browser's storage refused it (${e.name})`) }
-    return
+    try { localStorage.setItem(STAGED, JSON.stringify(doc)) } catch (e) { say(`not kept: this browser's storage refused it (${e.name})`); return Promise.resolve(false) }
+    return Promise.resolve(true)
   }
-  saving = saving.then(() => hub.save(window, doc)).then((r) => { if (!r.ok) say(`not kept: ${r.error}`) }, () => say("not kept: the hub tab did not answer"))
+  return (saving = saving.then(() => hub.save(window, doc))
+    .then((r) => { if (!r.ok) say(`not kept: ${r.error}`); return r.ok }, () => { say("not kept: the hub tab did not answer"); return false }))
+}
+// Whether what was staged is still being read, which says so: an answer taken before it is in would replace all of it.
+const reading = () => {
+  if (!loaded) say("what you staged is still being read")
+  return !loaded
 }
 // `redraw` false leaves the row as it is, for the note field typed into
 const stage = (h, patch, redraw = true) => {
+  if (reading()) return
   const s = { ...st(h), ...patch }
   Object.keys(s).forEach((k) => { if (!s[k]) delete s[k] })
   if (Object.keys(s).length) state.staged[h] = s
@@ -281,12 +293,27 @@ const waitWhat = (h) => stage(h, { pick: null, act: st(h).act === WAIT ? null : 
 // ended after its send, since that turn says whether it settled.
 const ended = [...document.querySelectorAll("[data-block][data-at]")].map((b) => Date.parse(b.dataset.at))
 const adopt = (doc) => {
-  if (!doc) return Promise.resolve()
+  if (doc) take(doc)
+  return passOn().then(fetchBrought)
+}
+const take = (doc) => {
   const sent = Object.fromEntries(Object.entries(doc.sent || {}).filter(([h, t]) => handles.has(h) && !ended.some((e) => e > t)))
   state = { staged: doc.staged || {}, sent,
             said: Object.fromEntries(Object.entries(doc.said || {}).filter(([h]) => sent[h])), earlier: doc.earlier || [] }
-  return passOn()
 }
+// What another session's page has staged, and staging there.
+const stagedOf = async (session) => {
+  const r = hub ? await hub.stagedOf(window, session) : { ok: true, staged: JSON.parse(localStorage.getItem(stagedKey(session)) || "null") }
+  if (!r.ok) throw new Error(r.error)
+  return { staged: {}, sent: {}, said: {}, ...r.staged }
+}
+const stageOn = async (session, doc) => {
+  if (!hub) return localStorage.setItem(stagedKey(session), JSON.stringify(doc))
+  const r = await hub.stageOn(window, session, doc)
+  if (!r.ok) throw new Error(r.error)
+}
+// The items came or went: the tasks and the hub's count show it.
+const restage = () => { if (loaded) { draw(); if (hub) hub.restaged(window) } }
 // What was staged here on an item a later session took over (the renderer's `went_on`) is staged on the page that holds
 // the item now, which sends it to that session; what is staged or sent there already is the newer.
 const passOn = async () => {
@@ -294,17 +321,39 @@ const passOn = async () => {
     const went = [...to.querySelectorAll("[data-handle]")].map((a) => a.dataset.handle).filter(goes), session = to.dataset.to
     if (!went.length) continue
     try {
-      const theirs = hub ? await hub.stagedOf(window, session) : { ok: true, staged: JSON.parse(localStorage.getItem(stagedKey(session)) || "null") }
-      if (!theirs.ok) throw new Error(theirs.error)
-      const doc = { staged: {}, sent: {}, said: {}, ...theirs.staged }
+      const doc = await stagedOf(session)
       for (const h of went) if (!doc.sent[h] && !doc.staged[h]) doc.staged[h] = st(h)
-      const kept = hub ? await hub.stageOn(window, session, doc) : localStorage.setItem(stagedKey(session), JSON.stringify(doc))
-      if (kept && !kept.ok) throw new Error(kept.error)
+      await stageOn(session, doc)
     } catch (e) { say(`${went.join(", ")} still staged here: ${e.message}`); continue }
     for (const h of went) delete state.staged[h]
     persist()
-    if (loaded) { draw(); if (hub) hub.restaged(window) }
+    restage()
     say(`${went.join(", ")}: staged on the page ${went.length > 1 ? "they" : "it"} went on to`)
+  }
+}
+// What was staged on an earlier session's page on an item this one took over (the renderer's `brought`) is staged here:
+// the hub closes that page as its session ends, before it could pass anything on. What is staged or sent here already
+// is the newer, and the older leaves that page all the same, or it would come back once the newer is cleared here.
+// It leaves only once what it brought is kept here.
+const fetchBrought = async () => {
+  for (const from of waiting.querySelectorAll(".t-from")) {
+    const session = from.dataset.from, wanted = JSON.parse(from.dataset.handles).filter((h) => handles.has(h))
+    if (!wanted.length) continue
+    try {
+      const doc = await stagedOf(session), there = wanted.filter((h) => doc.staged[h])
+      if (!there.length) continue
+      const came = there.filter((h) => !state.sent[h] && !goes(h))
+      for (const h of came) state.staged[h] = doc.staged[h]
+      for (const h of there) delete doc.staged[h]
+      if (came.length) {
+        restage()
+        if (!(await persist())) continue
+      }
+      await stageOn(session, doc)
+    } catch (e) {
+      // a session whose unit the hub let go of has nothing left to bring
+      if (!e.message.startsWith("no unit")) say(`what was staged on the page before may not all be here: ${e.message}`)
+    }
   }
 }
 const read = !waiting ? Promise.resolve()
@@ -326,6 +375,7 @@ window.waitingChanged = () => {
   const asked = ++changes
   return read.then(() => saving).then(() => hub.load(window)).then((r) => {
     if (!r.ok || asked !== changes) return
+    readable = true
     const typed = noting !== null ? st(noting).note : null, row = current()
     adopt(r.staged || { staged: {}, sent: {} })
     // an open card stays open where the other browser sent its item, read-only from then on, and an answered row keeps the keys
@@ -491,6 +541,7 @@ const fold = (on = !waiting.classList.contains("folded")) => {
 
 // a note on the row, in a field under it, or in the open card's
 const note = (row) => {
+  if (reading()) return
   const h = row.dataset.handle, c = open && cardOf(row)
   noting = h
   before = st(h).note || ""
@@ -634,7 +685,6 @@ const bandKey = (key) => {
     if (link) link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: key === "O" }))
     return true
   }
-  if (!loaded && /^[a-z]$/.test(key)) { say("what you staged is still being read"); return true }
   if (kind === "past") {
     if (!"dxnwu".includes(key) && !(row.dataset.options || "").includes(key)) return false
     say(`${h} is answered: its card is read-only`)
@@ -762,6 +812,7 @@ const place = () => {
     card: open && current() ? current().dataset.card : null,
     pastOpen: !!pastList && pastList.open,
     rests: rests.filter((d) => d.open).map((d) => d.id),
+    folds: rests.map((d) => d.id),
     folded: !!waiting && waiting.classList.contains("folded"),
     timelineFolded: !!column && column.classList.contains("folded"),
     earlier: !!earlier && !earlier.hidden && entryAt,
@@ -782,7 +833,8 @@ const restore = (s) => {
   mark()
   if (waiting) { pending = s.card; fold(!!s.folded) }
   if (pastList) pastList.open = !!s.pastOpen
-  rests.forEach((d) => { d.open = (s.rests || []).includes(d.id) })
+  // a fold the save did not know stays as rendered
+  rests.forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })
   if (foldTimelineButton) foldTimeline(!!s.timelineFolded)
   const anchor = s.anchor && document.getElementById(s.anchor)
   const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(anchor) + s.into; reach() }
@@ -989,20 +1041,10 @@ if (earlier) {
   if (saved && Number.isInteger(saved.earlier)) showEarlier(true, true)
 }
 
-// ---- the links to files, on a page served over http
+// ---- copying
 
-// The browser refuses a file:// link on a page it got over the network. The hub serves the file at /f/<path>, under the
-// /h/<host> a relayed page came by. The hub tab, which `wcCatch` tells, follows file:// links itself.
-const inHubTab = (() => { try { return !!top.wcCatch } catch { return false } })()
-const written = new Map()  // each link pointed at the hub, with the file:// URL the renderer wrote
-if (location.protocol !== "file:" && !inHubTab) {
-  const relay = location.pathname.match(/^\/h\/[^/]+(?=\/)/)?.[0] ?? ""
-  for (const a of document.querySelectorAll('a[href^="file:"]')) {
-    const url = new URL(a.href)
-    written.set(a, url)
-    a.href = `${relay}/f${url.pathname}${url.search}${url.hash}`
-  }
-}
+// Each link's file:// URL as rendered, kept before the hub rewrites it to /f/ for http, so c still copies its path.
+const written = new Map([...document.querySelectorAll('a[href^="file:" i]')].map((a) => [a, a.href]))
 
 // c copies the link or code under the pointer, or the link Tab focused: a path written as code as the turn
 // shows it, `:line` and all, since a click opens the file and the browser's own copy gives its URL;
@@ -1013,7 +1055,7 @@ const LINK = "a.path, a[href]:not([href^='#'])"
 const copyable = (el) => el && el.closest ? el.closest(LINK) || el.closest("pre, code") : null
 const copyText = (el) => {
   if (!el.matches("a") || el.matches(".path")) return el.textContent.replace(/\n$/, "")
-  const url = written.get(el) ?? new URL(el.href)
+  const url = new URL(written.get(el) ?? el.href)
   return url.protocol === "file:" ? decodeURIComponent(url.pathname) : el.href
 }
 const copyableAt = () => copyable([...document.querySelectorAll(":hover")].at(-1)) || copyable(document.activeElement)

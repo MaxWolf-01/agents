@@ -156,12 +156,13 @@ function parse(args: Args, argv: readonly string[]): { values: Record<string, un
       else take(key, field, flagName, () => !!hit);
     } else {
       // `-vq` is `-v -q`; the last letter may take a value, attached (`-n3`) or next (`-n 3`).
-      for (let at = 1; at < token.length; at++) {
-        const [key, field] = lettered.get(token[at]!) ?? [];
-        if (!key || !field) unknown.push(`unknown flag -${token[at]}${token.length > 2 ? ` in ${token}` : ""}`);
-        else if (field.kind === "flag") take(key, field, `-${token[at]}`, () => true);
+      const letters = [...token];
+      for (let at = 1; at < letters.length; at++) {
+        const [key, field] = lettered.get(letters[at]!) ?? [];
+        if (!key || !field) unknown.push(`unknown flag -${letters[at]}${letters.length > 2 ? ` in ${token}` : ""}`);
+        else if (field.kind === "flag") take(key, field, `-${letters[at]}`, () => true);
         else {
-          valued(key, field, `-${token[at]}`, token.slice(at + 1).replace(/^=/, "") || undefined, next);
+          valued(key, field, `-${letters[at]}`, letters.slice(at + 1).join("").replace(/^=/, "") || undefined, next);
           break;
         }
       }

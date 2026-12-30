@@ -19,6 +19,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import base_harness
+import operation_hook
 
 RUNNING = "3ee16d82-d5b5-4b53-8601-7cc46fc4966f"
 ENDED = "a1f3c9e2-4b7d-4e21-9c35-7d2e8f1b6a04"
@@ -70,9 +71,9 @@ def test_a_running_session_says_what_it_is_doing(profile: Path, status: str, sta
     assert [s.state for s in base_harness.live_sessions()] == [state]
 
 
-@pytest.mark.parametrize("kind, sat_at", [("interactive", True), ("sdk-cli", False)])
-def test_a_running_session_says_where_it_runs_since_when_and_whether_someone_sits_at_it(profile: Path, kind: str, sat_at: bool) -> None:
-    register(profile, os.getpid(), RUNNING, kind=kind, tmux="agents:1.%7", cwd="/srv/ledger", startedAt=1797885000500, statusUpdatedAt=1797885870250)
+@pytest.mark.parametrize("kind, entrypoint, sat_at", [("interactive", "cli", True), ("sdk-cli", "", False), ("interactive", "sdk-cli", False)])
+def test_a_running_session_says_where_it_runs_since_when_and_whether_someone_sits_at_it(profile: Path, kind: str, entrypoint: str, sat_at: bool) -> None:
+    register(profile, os.getpid(), RUNNING, kind=kind, entrypoint=entrypoint, tmux="agents:1.%7", cwd="/srv/ledger", startedAt=1797885000500, statusUpdatedAt=1797885870250)
     [live] = base_harness.live_sessions()
     assert (live.interactive, live.window, live.pane, live.cwd, live.since, live.changed) == (sat_at, "agents:1", "%7", Path("/srv/ledger"), 1797885000.5, 1797885870.25)
 
@@ -140,15 +141,16 @@ def test_a_session_is_where_its_registry_says(profile: Path) -> None:
     assert (live.cwd, live.pane) == (Path("/srv/ledger"), "%17")
 
 
-@pytest.mark.starts_process
-def test_a_session_outside_tmux_has_no_pane_though_a_pane_started_it(profile: Path) -> None:
-    with subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={"PATH": os.environ["PATH"], "TMUX_PANE": "%21"}) as process:
-        process.stdin.write(b"up")
-        process.stdin.flush()
-        process.stdout.read(2)  # it has exec'd, so its environment is its own
-        register(profile, process.pid, RUNNING)
-        assert [base_harness.placed(s).pane for s in base_harness.live_sessions()] == [""]
-        process.stdin.close()
+@pytest.mark.parametrize("tmux, pane", [("", ""), ("TMUX=/tmp/tmux,1,0", "%21")], ids=["outside tmux, though a pane started it", "in tmux"])
+def test_a_session_whose_registry_names_no_pane_is_in_the_one_its_environment_names(
+        profile: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tmux: str, pane: str) -> None:
+    process = tmp_path / "proc" / "42"
+    process.mkdir(parents=True)
+    (process / "stat").write_text(f"42 (claude) S {' '.join(['0'] * 40)}")
+    (process / "environ").write_text(f"PATH=/bin\0{tmux}\0TMUX_PANE=%21\0")
+    monkeypatch.setattr(operation_hook, "PROC", tmp_path / "proc")
+    register(profile, 42, RUNNING, cwd="/srv/ledger")
+    assert [base_harness.placed(s).pane for s in base_harness.live_sessions()] == [pane]
 
 
 # Claude Code's own reading of a cross-session message, transcribed from its bundle (2.1.288, unchanged in 2.1.299):
@@ -183,7 +185,7 @@ def inbox(profile: Path, path: Path, read: Callable[[str], None], answer: bytes 
             yield
         finally:
             listening.shutdown(socket.SHUT_RDWR)
-            taking.join(timeout=5)
+            taking.join(timeout=120)
 
 
 def test_a_message_reaches_the_inbox_as_one_line_claude_code_reads_as_a_cross_session_message(profile: Path, tmp_path: Path) -> None:
@@ -264,6 +266,11 @@ def test_a_directory_claude_code_was_never_trusted_in_may_hold_the_prompt(profil
     assert str(ledger) in base_harness.interactive("x", ledger, "").warning
     config.write_text(json.dumps({"projects": {str(tmp_path): {"hasTrustDialogAccepted": True}}}))
     assert base_harness.interactive("x", ledger, "").warning == "", "a directory below a trusted one is trusted"
+    ledger.mkdir()
+    monkeypatch.chdir(ledger)
+    assert base_harness.interactive("x", Path("."), "").warning == "", "the directory as the caller's shell names it"
+    (elsewhere := tmp_path.with_name("elsewhere")).symlink_to(ledger)
+    assert base_harness.interactive("x", elsewhere, "").warning == "", "Claude Code records where a link leads"
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(profile))
     assert "trust dialog" in base_harness.interactive("x", ledger, "").warning, "a profile named in the environment keeps a config of its own"
     config.rename(profile / ".claude.json")

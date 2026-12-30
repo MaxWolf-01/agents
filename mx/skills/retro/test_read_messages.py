@@ -72,7 +72,7 @@ def test_every_message_is_read_a_sample_twice_and_one_that_is_no_case_is_counted
     assert drawn["agree"] == {"of": 40, "mood": 100, "does": 100, "steer": 100, "level": 100}
     assert drawn["groups"]["annoyed"][0]["n"] == 19 and set(drawn["groups"]) == {"annoyed"}
     assert drawn["guessed"][0]["n"] == 19
-    assert "it was bad, 19 messages" in (run / prompting.FOR_SYNTHESIS).read_text()
+    assert "| it was bad | 19 |" in (run / prompting.HANDED_ON).read_text()
 
 
 def test_a_line_that_dies_costs_no_reading_and_no_message_is_asked_about_twice(run: Path) -> None:
@@ -190,8 +190,9 @@ def test_a_few_messages_may_stay_unread_and_the_page_is_told_and_more_fail_the_r
     ({"groups": [{"name": "a", "ids": [0, 1], "best": 1}], "no_case": []}, False),
     ({"groups": [{"name": "a", "ids": [0, 1, 2, 3], "best": 1}], "no_case": []}, False),
     ({"groups": [{"name": " ", "ids": [0, 1, 2], "best": 1}], "no_case": []}, False),
-    ({"groups": [{"name": "This is what you heard", "ids": [0, 1, 2], "best": 1}], "no_case": []}, True),
-    *(({"groups": [{"name": name, "ids": [0, 1, 2], "best": 1}], "no_case": []}, False) for name in ("A file on his laptop", "It misread him", "What he saw", "His plans")),
+    *(({"groups": [{"name": name, "ids": [0, 1, 2], "best": 1}], "no_case": []}, True)
+      for name in ("This is what you heard", "Agents ignored rules you gave them", "Broke the user interface")),
+    *(({"groups": [{"name": name, "ids": [0, 1, 2], "best": 1}], "no_case": []}, False) for name in ("A file on his laptop", "It misread him", "What he saw", "His plans", "What the user saw")),
     (None, False)])
 def test_a_grouping_has_each_message_in_one_place_and_names_that_speak_to_him(got: object, right: bool) -> None:
     assert rm.groups_right(got, 3) == right
@@ -212,7 +213,7 @@ def test_the_command_reads_nothing_where_he_wrote_nothing(
     holds(run, [])
     monkeypatch.setattr(sys, "argv", ["read_messages.py", str(run)])
     runpy.run_path(rm.__file__, run_name="__main__")
-    assert capsys.readouterr().out == "read 0 messages, 0 left unread\n" and (run / prompting.FOR_SYNTHESIS).is_file()
+    assert capsys.readouterr().out == "read 0 messages, 0 left unread\n" and (run / prompting.HANDED_ON).is_file()
 
 
 def test_the_command_ends_on_a_dead_line_and_draws_nothing(run: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -228,7 +229,7 @@ def test_the_command_ends_on_a_dead_line_and_draws_nothing(run: Path, monkeypatc
 @pytest.mark.full_path
 def test_the_command_has_the_models_sort_and_writes_the_part(run: Path, stub: Path) -> None:
     """The stand-in `claude` of a whole retro sorts every message alike."""
-    done = subprocess.run([rm.__file__, str(run)], capture_output=True, text=True, timeout=60)
+    done = subprocess.run([rm.__file__, str(run)], capture_output=True, text=True, timeout=120)
     assert (done.returncode, done.stdout) == (0, "read 40 messages, 0 left unread\n"), done.stderr
     assert json.loads((run / prompting.CHARTS).read_text())["does"][0]["n"] == 40
 

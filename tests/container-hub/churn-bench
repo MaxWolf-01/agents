@@ -59,7 +59,6 @@ Examples:
 import cProfile
 import gzip
 import http.client
-import importlib.util
 import io
 import json
 import os
@@ -76,8 +75,8 @@ import time
 import urllib.parse
 from contextlib import contextmanager
 from dataclasses import dataclass
-from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from types import SimpleNamespace
 
 import tyro
 
@@ -251,9 +250,8 @@ def build(b: Build) -> None:
 
     # each session: a transcript, a session page whose column links two pages of its tickets, and its unit
     hub = fakes.load(fakes.Clock(time.time()), (b.world / "state").resolve())
-    hub.STATE.mkdir()
     origins = ("http://127.0.0.1:18377",)
-    hub.URL = origins[0]
+    hub.serving.url = origins[0]
     pages = home / ".claude" / "session-pages"
     for i in range(b.sessions):
         s = sid(i)
@@ -274,7 +272,7 @@ def build(b: Build) -> None:
         fakes.page(home / ".claude" / "projects" / f"-{repo}" / f"{s}.jsonl", "".join(json.dumps(x) + "\n" for x in lines)
                    + said * ((b.long_kb if i < b.long else b.short_kb) * 1000 // len(said)) + "".join(json.dumps(x) + "\n" for x in ends))
         for p in (d / "index.html", *shown):
-            hub.open_page({"target": str(p), "session": s}, origins, from_page=False)
+            hub.serving.open_page({"target": str(p), "session": s}, origins, from_page=False)
     (b.world / "world.json").write_text(json.dumps({"agent": str(agent), "base": git(agent, "rev-parse", "HEAD").strip(),
                                                     "sessions": b.sessions, "slugs": slugs}))
     print(f"built {b.world}: {b.sessions} units, {b.commits} commits, pack "
@@ -516,18 +514,20 @@ def profile(p: Profile) -> None:
     with staged(world, p.live) as (scratch, env, meta):
         os.environ.clear()
         os.environ.update(env)
-        hub = loaded(p.hub, scratch, "container_hub")
-        hub.WATCH.start()
-        keys = sorted(hub.unit_names())[:: max(1, len(hub.unit_names()) // 20)]
+        hub = loaded(p.hub, scratch)
+        from hub.serving import gzipped_json
+        from hub.units import rail_index
+
+        hub.disk.watch.start()
+        keys = sorted(hub.kept.unit_names())[:: max(1, len(hub.kept.unit_names()) // 20)]
 
         def whole():
-            hub.WATCH.whole = True
-            return hub.hub_read()
+            hub.disk.watch.whole = True
+            return hub.units.hub_read()
 
-        zipped = getattr(hub, "gzipped_json", lambda body: gzip.compress(body, 6, mtime=0))  # as the hub's send() gzips it
-        served = lambda: zipped(json.dumps({**hub.rail_index(hub.hub_view()), "host": "bench", "peers": []}).encode())
-        reads = {"cold": whole, "whole": whole, "rest": hub.hub_read, "served": served,
-                 "unit": lambda: [hub.unit_read(urllib.parse.unquote(k.removesuffix(".json"))) for k in keys]}
+        served = lambda: gzipped_json(json.dumps({**rail_index(hub.units.hub_view()), "host": "bench", "peers": []}).encode())
+        reads = {"cold": whole, "whole": whole, "rest": hub.units.hub_read, "served": served,
+                 "unit": lambda: [hub.units.unit_read(urllib.parse.unquote(k.removesuffix(".json"))) for k in keys]}
         found = {}
         for name, read in reads.items():
             times = []
@@ -551,14 +551,20 @@ def profile(p: Profile) -> None:
         print(json.dumps({"hub": str(p.hub), "reads": found}))
 
 
-def loaded(path: Path, scratch: Path, name: str):
-    """The hub at `path` as a module of this process, on the staged world's state."""
-    loader = SourceFileLoader(name, str(path.resolve()))
-    hub = sys.modules[name] = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
-    sys.dont_write_bytecode = True
-    loader.exec_module(hub)
-    hub.STATE, hub.URL, hub.TMUX_SOCKET = (scratch / "state").resolve(), "http://127.0.0.1:18377", scratch / "no-tmux.sock"
-    return hub
+def loaded(path: Path, scratch: Path):
+    """The hub at `path`, made in this process from its own modules, on the staged world's state."""
+    import fakes  # noqa: E402  (staged put it on the path)
+
+    if not (path.resolve().parent.parent / "hub").is_dir():
+        sys.exit(f"{path} is no hub in modules, which alone is made in this process; `run` and `tab` time any")
+    for name in [name for name in sys.modules if name.partition(".")[0] == "hub"]:
+        del sys.modules[name]
+    sys.path.insert(0, str(path.resolve().parent.parent))
+    from hub.loads import load_programs
+    from hub.server import Hub, Settings
+
+    settings = Settings(**{**fakes.SETTINGS, "state": (scratch / "state").resolve(), "copies": scratch / "copies", "tmux_socket": scratch / "no-tmux.sock"})
+    return Hub(settings, load_programs(), SimpleNamespace(files=(), changed=lambda: False))
 
 
 def rounds(r: Rounds) -> None:
@@ -569,26 +575,29 @@ def rounds(r: Rounds) -> None:
         os.environ.update(env)
         import fakes  # noqa: E402  (staged put it on the path)
 
-        hub, home, agent = loaded(r.hub, scratch, "container_hub"), Path(env["HOME"]), Path(meta["agent"])
-        hub.WATCH.start()
+        hub, home, agent = loaded(r.hub, scratch), Path(env["HOME"]), Path(meta["agent"])
+        from hub.serving import gzipped_json
+        from hub.units import rail_index
+
+        hub.disk.watch.start()
         tab = queue.Queue()
-        hub.seen_by[tab] = hub.view_digest()
-        hub.join(tab)
+        hub.kept.seen_by[tab] = [hub.units.view_digest()]
+        hub.kept.join(tab)
 
         def settle() -> int:
             """Rounds, as watch_step makes them but without its waits, until nothing is left to read or to be answered."""
             made = 0
             while True:
-                with hub.reading:
-                    hub.WATCH.drain()
-                if hub.WATCH.due() is not None:
-                    waits = hub.WATCH.dirty | set()
+                with hub.disk.reading:
+                    hub.disk.watch.drain()
+                if hub.disk.watch.due() is not None:
+                    waits = hub.disk.watch.dirty | set()
                     hub.watch_round(frozenset())
                     made += 1
                     if made > 50:
                         sys.exit(f"the watch never settles: round after round reads {sorted(map(str, waits))[:5]}")
-                elif hub.BEHIND.asking:
-                    hub.BEHIND.settled()
+                elif hub.disk.behind.asking:
+                    hub.disk.behind.settled()
                 else:
                     return made
 
@@ -633,10 +642,9 @@ def rounds(r: Rounds) -> None:
             git(agent, "commit", "-q", "-m", f"round {n}", "-m", f"Session: {sid(n % r.live)}", env=env)
 
         # a read of every unit comes before the changes, since after them it would mend what a round had missed
-        changes = {"idle": lambda n: None, "whole": lambda n: setattr(hub.WATCH, "whole", True), "statusline": statusline, "transcript": lambda n: grown(sid(n % r.live), said), "step": step,
+        changes = {"idle": lambda n: None, "whole": lambda n: setattr(hub.disk.watch, "whole", True), "statusline": statusline, "transcript": lambda n: grown(sid(n % r.live), said), "step": step,
                    "steps10": lambda n: [step(10 * n + i) for i in range(10)],
                    "state": lambda n: state(sid(n % r.live), ("busy", "idle")[n // r.live % 2]), "turn": turn, "ticket": ticket, "commit": commit}
-        zipped = getattr(hub, "gzipped_json", lambda body: gzip.compress(body, 6, mtime=0))
         children = lambda: sum(os.times()[2:4])
         found = {}
         for name, change in changes.items():
@@ -650,7 +658,7 @@ def rounds(r: Rounds) -> None:
                 times.append(time.process_time() - cpu)
                 asked.append(children() - child)
                 cpu = time.process_time()
-                zipped(json.dumps({**hub.rail_index(hub.hub_view()), "host": "bench", "peers": []}).encode())
+                gzipped_json(json.dumps({**rail_index(hub.units.hub_view()), "host": "bench", "peers": []}).encode())
                 answers.append(time.process_time() - cpu)
             ms = lambda seconds: round(1000 * seconds, 2)
             found[name] = {"cpu": {"median": ms(statistics.median(times)), "min": ms(min(times)), "p90": ms(sorted(times)[int(0.9 * len(times))])},
@@ -664,15 +672,15 @@ def rounds(r: Rounds) -> None:
                     profiler.runcall(settle)
                 pstats.Stats(profiler, stream=stats).sort_stats("tottime").print_stats(r.top)
                 print(f"== {name}, {r.times} changes{stats.getvalue()}", file=sys.stderr)
-        units = compared(hub, loaded(r.hub, scratch, "container_hub_anew"))
+        units = compared(hub, loaded(r.hub, scratch))
     print(json.dumps({"hub": str(r.hub), "units": units, "live": r.live, "changes": found}))
 
 
 def compared(hub, anew) -> int:
     """How many units the hub holds, each as the hub started anew on the same disk has it; ends the run where one is not."""
-    anew.hub_read()  # which asks every child process at once, rather than waiting on each in turn
-    anew.BEHIND.settled()
-    held, fresh = ({u["unit"]: u for u in json.loads(json.dumps(h.hub_read()[0]))["units"]} for h in (hub, anew))
+    anew.units.hub_read()  # which asks every child process at once, rather than waiting on each in turn
+    anew.disk.behind.settled()
+    held, fresh = ({u["unit"]: u for u in json.loads(json.dumps(h.units.hub_read()[0]))["units"]} for h in (hub, anew))
     if wrong := sorted(k for k in held.keys() | fresh.keys() if held.get(k) != fresh.get(k)):
         k = wrong[0]
         differ = [f for f in fresh[k] if held[k].get(f) != fresh[k][f]] if k in held and k in fresh else "the unit"
@@ -687,7 +695,7 @@ def sampled(hub, served, agent: Path, meta: dict, env: dict, p: "Profile") -> di
     import collections
     import queue
 
-    hub.join(tab := queue.Queue())
+    hub.kept.join(tab := queue.Queue())
     stop, me, busy, slow = threading.Event(), threading.get_ident(), threading.Event(), collections.Counter()
     samples: list = []
 

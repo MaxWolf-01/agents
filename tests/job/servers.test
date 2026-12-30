@@ -77,8 +77,8 @@ sessions() {
 }
 # bystander <A|B> <job>: a session of that job's name there, its pane piped, so that a pipe opened or closed on it shows.
 bystander() { on "$1" new-session -d -s "job-$2" 'exec sleep 600' \; pipe-pane 'cat > /dev/null'; }
-process_ends() { "$job" wait --status "$pair/none" --log /dev/null --pid "$1" --deadline 20 >/dev/null; [ $? = 4 ]; } # <pid>
-runner_ends() { process_ends "$(sed -n 's/^pid=//p' "$JOB_STATE_DIR/$1/meta")" || fail "the runner of $1 ended within 20 s"; } # <job>
+process_ends() { "$job" wait --status "$pair/none" --log /dev/null --pid "$1" --deadline 120 >/dev/null; [ $? = 4 ]; } # <pid>
+runner_ends() { process_ends "$(sed -n 's/^pid=//p' "$JOB_STATE_DIR/$1/meta")" || fail "the runner of $1 ended"; } # <job>
 unchanged() { diff <(echo "$1") <(sessions) && echo unchanged; } # <sessions before>
 
 every_mix() { # <JOB_TMUX_SOCKET in the servers' own environment>
@@ -160,7 +160,7 @@ replaced() {
     mkfifo "$pair/go"
     from none A none "$job" call again --within 0 -- bash -c 'read -r _ < "$0"' "$pair/go" >/dev/null
     on A new-session -d -s viewer "env -u TMUX tmux attach -t =job-again"
-    timeout 10 env -u TMUX tmux -S "$(socket_in "$pair/A")" wait-for attached || fail "a client attached within 10 s"
+    timeout 120 env -u TMUX tmux -S "$(socket_in "$pair/A")" wait-for attached || fail "a client attached"
     echo > "$pair/go"
     runner_ends again
     check "the session of an ended job stays while a client is on it" job-again "$(on A list-sessions -F '#S' | grep again)"

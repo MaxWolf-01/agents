@@ -6,6 +6,7 @@ and finish() ends the file. What the runner makes of the exit code and the skip 
 """
 
 import argparse
+import errno
 import importlib.util
 import os
 import shutil
@@ -35,23 +36,55 @@ def check(what: str, expected, actual) -> None:
         fail(what, f"expected: {expected!r}\nactual:   {actual!r}")
 
 
-def settles(what: str, expected, read: Callable[[], object], within: float = 30) -> None:
+PATIENCE = 120
+"""Seconds a wait lasts for what never comes, and no measure of how fast it should come: beside other test runs, what takes a
+second alone has taken twenty. The hub's own look at everything (mx/hub/server.py, BACKSTOP) comes later than this, so it cannot
+stand in for an event that was missed; a tab opening a silent stream anew (container-hub-streams.js, 45 s) comes sooner."""
+
+
+browsers: list = []
+"""A session with each browser running that chromium() launched."""
+
+
+def pause() -> None:
+    """The moment between two looks at what is waited for. Playwright runs the test's handlers, of a route or of an event,
+    only inside a call of it, so each browser gets one."""
+    time.sleep(0.05)
+    for session in browsers:
+        session.send("Browser.getVersion")
+
+
+def settles(what: str, expected, read: Callable[[], object], within: float = PATIENCE) -> None:
     """check() on what read() returns once it equals expected, or at the deadline: for a page or a process that
     gets there a moment after the action that moves it."""
     deadline = time.monotonic() + within
     while (actual := read()) != expected and time.monotonic() < deadline:
-        time.sleep(0.05)
+        pause()
     check(what, expected, actual)
 
 
-def until(read: Callable[[], object], what: str, within: float = 30):
+def until(read: Callable[[], object], what: str, within: float = PATIENCE):
     """What read() returns once it is truthy; a scenario that never gets there stops, saying what it waited for."""
     deadline = time.monotonic() + within
     while not (got := read()):
         if time.monotonic() > deadline:
             raise RuntimeError(f"gave up waiting for {what}")
-        time.sleep(0.05)
+        pause()
     return got
+
+
+def let_on(fifo: Path) -> None:
+    """Lets what reads a line from the fifo go on, once it has come to read: a plain open waits for ever for one that never comes."""
+    def reader() -> int | None:
+        try:
+            return os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+        except OSError as e:
+            if e.errno != errno.ENXIO:
+                raise
+            return None
+    to = until(reader, f"something to read {fifo}")
+    os.write(to, b"\n")
+    os.close(to)
 
 
 def passed(what: str) -> None:
@@ -163,11 +196,24 @@ def chromium(playwright, **launch):
 
     exe = os.environ.get("CHROMIUM") or shutil.which("chromium")
     try:
-        return playwright.chromium.launch(executable_path=exe, **launch)
+        browser = playwright.chromium.launch(executable_path=exe, **launch)
     except Error as e:
         if exe or "Executable doesn't exist" not in str(e):
             raise
         raise Skip("no Chromium: `playwright install chromium-headless-shell` fetches Playwright's, $CHROMIUM names one, or one is on PATH") from None
+    browsers.append(session := browser.new_browser_cdp_session())
+    browser.on("disconnected", lambda _: browsers.remove(session))
+    return browser
+
+
+def intercept(tab, url, handler, **how) -> None:
+    """Playwright's route() on a tab that is up, in force as this returns: a busy tab goes on sending past a route for a
+    while after route() has returned."""
+    tab.route(url, handler, **how)
+    probe, caught = "**/is-a-route-in-force", []
+    tab.route(probe, lambda route: (caught.append(route), route.fulfill()))
+    until(lambda: caught or tab.evaluate("fetch('/is-a-route-in-force').then(() => null, () => null)"), "the tab's requests to go through its routes")
+    tab.unroute(probe)
 
 
 def nix(*args: str) -> str:

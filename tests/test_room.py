@@ -1,0 +1,445 @@
+"""`room`: when something heavy may start on a machine, what a reader is told meanwhile, and what the kernel does to a run that never
+asked. What a worker relies on: its suite starts once there is room, in its turn, ends with the worker, and a command that took
+too much says how to ask.
+
+The rule is held by calls on a machine as data; the oracle is the ticket's page. The checks at the end drive the user's systemd,
+on a list of their own.
+"""
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from check import BIN, bin_module
+
+room = bin_module("room")
+Machine, Heavy, Order = room.Machine, room.Heavy, room.Order
+NOW = 1_800_000_000.0
+# xmg19: its users may hold 22G together, of which an eighth, 2.75G, stays free.
+XMG19 = Machine(most=22, free=20, running=3, threads=12)
+
+
+def heavy(id: str, *, needs: float = 4, asked: float = NOW - 60, started: float | None = None, holds: float = 0, of: str = "", processes: int = 12) -> Heavy:
+    return Heavy(id, "agent", "make test", "lamp", of or f"dispatch-lamp-{id}", needs, 2 * needs, processes, asked, started, "", holds)
+
+
+def on(machine: Machine = XMG19, *runs: Heavy, first: tuple[str, ...] = (), held: dict[str, str] | None = None, **given: object) -> Machine:
+    return replace(machine, heavy=runs, orders={"agent": Order(first, held or {})}, **given)
+
+
+# --- whether there is room
+
+
+@pytest.mark.parametrize(("why", "here", "needs", "processes"), [
+    pytest.param(None, on(free=6.75), 4, 12, id="what it needs is free, and an eighth beside it"),
+    pytest.param("3.9G is free for it, and it needs 4G", on(free=6.65), 4, 12, id="the eighth would be touched"),
+    pytest.param(None, on(running=200), 4, 12, id="alone, a heavy run starts at any load"),
+    pytest.param(None, on(XMG19, heavy("a", started=NOW - 600, holds=4), running=12), 4, 12, id="a second one at two processes a thread"),
+    pytest.param("13 processes want the 12 threads already", on(XMG19, heavy("a", started=NOW - 600, holds=4), running=13), 4, 12, id="a second one past that"),
+    pytest.param(None, on(XMG19, heavy("a", started=NOW - 600, holds=4), running=200), 0.6, 0, id="a light thing at any load"),
+    pytest.param("work here waits for memory 26 % of the time", on(waits_for_memory=26), 0.6, 0, id="memory is waited for"),
+    pytest.param("3.2G is free for it, and it needs 4G", on(XMG19, heavy("a", started=NOW - 30, holds=1), free=9), 4, 12, id="one just started counts with what it asked for"),
+    pytest.param(None, on(XMG19, heavy("a", started=NOW - 130, holds=1), free=9), 4, 12, id="from two minutes on, with what it holds"),
+    pytest.param("3.4G is free for it, and it needs 4G", on(free=7.35, workers=(NOW - 10, NOW - 20)), 4, 12, id="so does a worker that just started"),
+])
+def test_there_is_room_where_memory_is_free_and_a_heavy_run_beside_another_leaves_threads(why: str | None, here: Machine, needs: float, processes: int) -> None:
+    assert room.no_room(here, NOW, needs, processes) == why
+
+
+# --- whose turn it is
+
+
+def test_heavy_runs_start_in_the_order_they_asked() -> None:
+    here = on(XMG19, heavy("late", asked=NOW - 10), heavy("early", asked=NOW - 90))
+    assert room.turns(here, NOW) == ("early", {"late": "after the one before it"})
+
+
+def test_one_that_finds_no_room_lets_a_smaller_one_past() -> None:
+    here = on(XMG19, heavy("large", needs=8, asked=NOW - 90), heavy("small", needs=2), free=7)
+    assert room.turns(here, NOW) == ("small", {"large": "4.2G is free for it, and it needs 8G"})
+
+
+def test_one_put_first_goes_before_an_earlier_one_and_lets_nobody_past() -> None:
+    runs = heavy("early", needs=2, asked=NOW - 90), heavy("release", needs=8)
+    order = {"first": ("dispatch-lamp-release",)}
+    assert room.turns(on(XMG19, *runs, **order), NOW)[0] == "release"
+    assert room.turns(on(XMG19, *runs, **order, free=7), NOW) == (None, {
+        "release": "4.2G is free for it, and it needs 8G", "early": "make test of lamp-release goes first"})
+
+
+def test_a_held_one_waits_and_lets_the_others_past() -> None:
+    here = on(XMG19, heavy("hub", asked=NOW - 90), heavy("other"), held={"dispatch-lamp-hub": "the training is over"})
+    assert room.turns(here, NOW) == ("other", {"hub": "held until the training is over"})
+
+
+def test_an_order_holds_the_runs_of_the_user_who_gave_it_alone() -> None:
+    here = replace(on(XMG19, heavy("hub")), orders={"agent-hl": Order((), {"dispatch-lamp-hub": "for ever"})})
+    assert room.turns(here, NOW)[0] == "hub"
+
+
+@given(st.lists(st.tuples(st.floats(0.5, 12), st.floats(0, 3600)), max_size=6), st.floats(0, 22), st.integers(0, 60), st.data())
+def test_what_starts_leaves_the_eighth_free_and_everything_else_has_a_reason(asks: list, free: float, running: int, data: st.DataObject) -> None:
+    runs = [heavy(str(i), needs=needs, asked=NOW - ago) for i, (needs, ago) in enumerate(asks)]
+    ids = [f"dispatch-lamp-{i}" for i in range(len(runs))]
+    held = dict.fromkeys(data.draw(st.sets(st.sampled_from(ids))) if ids else (), "later")
+    here = on(XMG19, *runs, held=held, free=free, running=running)
+    starts, why = room.turns(here, NOW)
+    assert set(why) | ({starts} - {None}) == {run.id for run in runs} and starts not in why
+    if starts:
+        assert free - runs[int(starts)].needs >= 22 / 8 and f"dispatch-lamp-{starts}" not in held
+
+
+# --- whether a worker may start
+
+
+@pytest.mark.parametrize(("why", "here"), [
+    pytest.param(None, on(XMG19, heavy("a")), id="while one heavy run waits"),
+    pytest.param("2 heavy runs wait here already", on(XMG19, heavy("a"), heavy("b")), id="behind two it could not be moved any more"),
+    pytest.param(None, on(XMG19, heavy("a"), heavy("b"), held={"dispatch-lamp-a": "x"}), id="a held one is no line"),
+    pytest.param("make test of lamp-a goes first", on(XMG19, heavy("a"), first=("dispatch-lamp-a",)), id="one that is first waits"),
+    pytest.param(None, on(XMG19, heavy("a"), heavy("b"), first=("dispatch-lamp-new",)), id="one that is first waits behind no line"),
+    pytest.param("make test of lamp-a goes first", on(XMG19, heavy("a"), first=("dispatch-lamp-new", "dispatch-lamp-a")), id="but behind a run that is first"),
+    pytest.param("held until noon", on(held={"dispatch-lamp-new": "noon"}), id="it is held itself"),
+    pytest.param(None, replace(on(), orders={"agent-hl": Order((), {"dispatch-lamp-new": "noon"})}), id="another user's order holds it not"),
+    pytest.param("it runs on battery", on(battery=True), id="on battery"),
+    pytest.param("0.2G is free for it, and it needs 0.6G", on(free=3), id="no memory"),
+])
+def test_a_worker_starts_where_there_is_room_and_no_line(monkeypatch: pytest.MonkeyPatch, why: str | None, here: Machine) -> None:
+    monkeypatch.setattr(room.getpass, "getuser", lambda: "agent")
+    assert room.no_worker(here, NOW, "dispatch-lamp-new") == why
+
+
+# --- what a run needs
+
+
+@pytest.mark.parametrize(("needs", "last"), [
+    pytest.param(4, [], id="the number beside its command, before any run"),
+    pytest.param(3.5, [1.2, 3.1, 2.0], id="then the most its last runs held and a tenth, in half GiB"),
+    pytest.param(19.25, [40], id="never more than the machine can give"),
+])
+def test_what_a_run_needs_is_corrected_by_what_its_last_runs_held(needs: float, last: list[float]) -> None:
+    assert room.needs_now(4, last, 22) == needs
+
+
+@pytest.fixture
+def kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A machine's list in <tmp_path>/room, the runs measured there beside it, and the machine it stands on read as XMG19."""
+    monkeypatch.setattr(room, "DIR", tmp_path / "room")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    (tmp_path / "room").mkdir()
+    (tmp_path / "room/lock").touch()
+    monkeypatch.setattr(room, "memory", lambda: (22, 20))
+    monkeypatch.setattr(room, "wanting", lambda: 3)
+    monkeypatch.setattr(room, "pressure", lambda of: 0)
+    monkeypatch.setattr(room.time, "sleep", lambda seconds: pytest.fail("waited"))
+    return tmp_path / "room"
+
+
+def test_only_the_last_five_runs_of_the_same_command_count(kept: Path) -> None:
+    for held in (9, 1, 1, 2, 1, 1):
+        room.remember("lamp: make test", held)
+    room.remember("barn: make test", 7)
+    asked = lambda project: room.asked_for(room.Run(), ["make", "test"], XMG19, project)  # noqa: E731
+    assert [(run.needs, run.limit) for run in (asked("lamp"), asked("barn"), asked("new"))] == [(2.5, 8), (8, 16), (4, 8)]
+
+
+@pytest.mark.parametrize(("needs", "says"), [("4", "--needs takes GiB, as in 4G, not 4"), ("20G", "never has more than 19.2G for one run")])
+def test_a_run_that_could_never_start_is_refused(kept: Path, capsys: pytest.CaptureFixture, needs: str, says: str) -> None:
+    with pytest.raises(SystemExit) as refused:
+        room.asked_for(room.Run(needs), ["true"], XMG19, "lamp")
+    assert refused.value.code == 2 and says in capsys.readouterr().err
+
+
+def test_a_runs_scope_is_bound_to_the_workers_and_to_no_login() -> None:
+    run = heavy("a")
+    user = Path("/sys/fs/cgroup/user.slice/user-1002.slice")
+    assert "--property=BindsTo=dispatch-lamp-a-a1-7.scope" in room.in_scope(run, user / "user@1002.service/app.slice/dispatch-lamp-a-a1-7.scope", ["true"])
+    assert not any("BindsTo" in word for word in room.in_scope(run, user / "session-4.scope", ["true"])), "a login's is the system's, which the user's manager does not know"
+
+
+def test_the_worker_a_run_belongs_to_is_named_as_its_session() -> None:
+    assert room.worker({"MX_RUN": "dispatch-agents-the-hub-in-modules-1798419208"}) == "dispatch-agents-the-hub-in-modules"
+    assert room.worker({"MX_RUN": "/w/lamp"}) is None and room.worker({}) is None
+
+
+def test_a_command_meets_its_callers_environment_and_not_uvs() -> None:
+    env = {"PATH": "/uv/env/bin:/usr/bin", "VIRTUAL_ENV": "/uv/env", "UV": "/bin/uv", "HOME": "/h"}
+    room.leave_own_environment(env)
+    assert env == {"PATH": "/usr/bin", "HOME": "/h"}
+
+
+# --- the list, and the commands on it
+
+
+def test_a_run_is_listed_while_its_process_holds_it_and_gone_once_none_does(kept: Path) -> None:
+    run = replace(heavy("a"), user=room.getpass.getuser())
+    with room.entered(run):
+        assert list(room.entries()) == [run]
+        left = room.listed("a").read_bytes()
+    assert list(room.entries()) == []
+    room.listed("a").write_bytes(left)
+    assert list(room.entries()) == [] and not room.listed("a").exists(), "one whose process died without a word"
+
+
+def test_a_run_that_waits_and_looks_no_more_holds_up_nobody(kept: Path) -> None:
+    now = time.time()
+    with room.entered(heavy("a")) as waits, room.entered(heavy("b", started=now)) as runs:
+        for entry in (waits, runs):
+            os.utime(entry, (now - room.GONE - 1,) * 2)
+        assert [one.id for one in room.entries()] == ["b"]
+        os.utime(waits)
+        assert {one.id for one in room.entries()} == {"a", "b"}
+
+
+def test_a_run_waits_for_its_turn_says_what_for_and_starts(kept: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    free = iter([3, 4, 4, 20])
+    monkeypatch.setattr(room, "memory", lambda: (22, next(free)))
+    waited = []
+    monkeypatch.setattr(room.time, "sleep", waited.append)
+    mine = room.asked_for(room.Run(), ["make", "test"], XMG19, "lamp")
+    with room.entered(mine) as entry:
+        room.wait_for_room(mine, entry)
+        assert [run.started is not None for run in room.entries()] == [True]
+    said = capsys.readouterr().err.splitlines()
+    assert len(waited) == 3 and len(said) == 2, "one line as it begins to wait, one as it starts"
+    assert said[0] == "room: make test waits for room: 0.2G is free for it, and it needs 4G. `room list` shows what runs heavy here and what comes next."
+    assert said[1].startswith("room: make test starts, after ")
+
+
+def test_a_run_that_finds_room_at_once_says_nothing(kept: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    monkeypatch.setattr(room, "memory", lambda: (22, 20))
+    mine = room.asked_for(room.Run(), ["make", "test"], XMG19, "lamp")
+    with room.entered(mine) as entry:
+        room.wait_for_room(mine, entry)
+    assert capsys.readouterr().err == ""
+
+
+def test_the_list_says_what_runs_heavy_what_comes_next_and_why(kept: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable) -> None:
+    now = time.time()
+    monkeypatch.setattr(room, "entries", lambda: iter([
+        heavy("hub", started=now - 180, holds=3.2), heavy("far", asked=now - 60, needs=30), replace(heavy("mine", asked=now - 30), of=None)]))
+    text = in_process(room.main, "list").stdout
+    assert text.splitlines()[1:] == [
+        "  heavy now   make test of lamp-hub, for 3 min, 3.2G held of 4G asked for",
+        "  heavy next  make test of lamp-far, for 60 s: 17.2G is free for it, and it needs 30G",
+        "  heavy next  make test of lamp, for 30 s: it starts",
+        "  no worker starts: 2 heavy runs wait here already"]
+    said = json.loads(in_process(room.main, "list", "--json").stdout)
+    assert [(run["of"], run["holds"]) for run in said["now"]] == [("dispatch-lamp-hub", 3.2)]
+    assert [run["why"] for run in said["next"]] == ["17.2G is free for it, and it needs 30G", "it starts"]
+    assert (said["worker"], said["most"], said["order"]) == ("2 heavy runs wait here already", 22, {"first": [], "held": {}})
+
+
+def test_a_worker_is_let_in_counts_as_young_and_a_held_one_is_not(kept: Path, in_process: Callable) -> None:
+    old = kept / f"{room.getpass.getuser()}.old.start"
+    old.touch()
+    os.utime(old, (1, 1))
+    assert in_process(room.main, "admit", "dispatch-lamp-a").returncode == 0
+    assert len(room.machine().workers) == 1 and not old.exists()
+    assert in_process(room.main, "order", stdin='{"held": {"dispatch-lamp-b": "the training is over"}}').returncode == 0
+    refused = in_process(room.main, "admit", "dispatch-lamp-b")
+    assert refused.returncode == 3 and refused.stderr.endswith("held until the training is over\n")
+    assert json.loads(in_process(room.main, "list", "--json").stdout)["order"] == {"first": [], "held": {"dispatch-lamp-b": "the training is over"}}
+    # Nobody gave it again.
+    given = next(room.DIR.glob("*.order"))
+    os.utime(given, (time.time() - room.ORDER_LASTS - 1,) * 2)
+    assert in_process(room.main, "admit", "dispatch-lamp-b").returncode == 0
+
+
+@pytest.mark.parametrize("command", [["list"], ["admit", "dispatch-lamp-a"], ["order"]])
+def test_a_machine_without_a_list_says_so(command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable) -> None:
+    monkeypatch.setattr(room, "DIR", tmp_path)
+    assert in_process(room.main, *command, stdin="{}").returncode == 4
+
+
+def test_run_needs_a_command(in_process: Callable) -> None:
+    assert in_process(room.main, "run", "--needs", "4G").returncode == 2
+
+
+def test_run_hands_on_what_stands_behind_the_dashes(monkeypatch: pytest.MonkeyPatch, in_process: Callable) -> None:
+    monkeypatch.setattr(room, "heavy", lambda asked, command: 7 if (asked.label, command) == ("a", ["make", "--", "-n"]) else 1)
+    assert in_process(room.main, "run", "--as", "a", "--", "make", "--", "-n").returncode == 7
+
+
+# --- what is read off the kernel
+
+
+@pytest.fixture
+def kernel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Path]:
+    """A cgroup of <files>, which this process is in."""
+    def cgroup(name: str, **files: str) -> Path:
+        at = tmp_path / name
+        at.mkdir(parents=True, exist_ok=True)
+        for file, text in files.items():
+            (at / file.replace("_", ".", 1)).write_text(f"{text}\n")
+        monkeypatch.setattr(room, "own_cgroup", lambda: at)
+        return at
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    (tmp_path / "run").mkdir()
+    return cgroup
+
+
+def test_how_to_ask_is_said_once_for_each_time_the_kernel_ended_something(kernel: Callable[..., Path], in_process: Callable) -> None:
+    kernel("tmux-spawn-1.scope", memory_max=str(3 * 2**30))
+    (at := room.own_cgroup() / "memory.events.local").write_text("oom 0\noom_kill 0\n")
+    assert in_process(room.main, "over").stdout == ""
+    at.write_text("oom 2\noom_kill 2\n")
+    assert in_process(room.main, "over").stdout == (
+        "room: the kernel ended 2 processes here: a command that did not ask for room may hold 3.0G. Ask for it: `room run --needs 5G -- <command>` "
+        "waits until this machine has that much free, and `room list` shows what it waits behind.\n")
+    assert in_process(room.main, "over").stdout == ""
+    at.write_text("oom 3\noom_kill 3\n")
+    assert "ended a process here" in in_process(room.main, "over").stdout
+
+
+@pytest.mark.parametrize(("name", "limit", "events"), [
+    ("room-1.scope", str(2**30), "oom 1\noom_kill 1"), ("dispatch-a.scope", "max", "oom 1\noom_kill 1"), ("dispatch-a.scope", str(2**30), "oom 0\noom_kill 1")],
+    ids=["a heavy run says it itself", "no limit of its own", "it was the limit of all users that was reached"])
+def test_nothing_is_said_where_asking_would_not_have_helped(name: str, limit: str, events: str, kernel: Callable[..., Path], in_process: Callable) -> None:
+    (kernel(name, memory_max=limit) / "memory.events.local").write_text(events)
+    assert in_process(room.main, "over").stdout == ""
+
+
+def test_what_a_cgroup_holds_leaves_out_file_cache(kernel: Callable[..., Path]) -> None:
+    at = kernel("a.scope", memory_current=str(5 * 2**30), memory_stat=f"anon 1\ninactive_file {2**30}\nactive_file {2**30}")
+    assert room.holds(at) == 3
+    assert room.holds(at / "gone") == room.holds(None) == room.killed(at / "gone") == 0 and room.limit_of(at / "gone") is None
+
+
+def test_the_memory_of_a_machine_is_what_its_users_may_hold_less_what_is_kept_for_max(kernel: Callable[..., Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    def slice(name: str, held: int, **files: str) -> Path:
+        return kernel(name, memory_current=str(held), memory_stat="inactive_file 0\nactive_file 0", **files)
+    users = slice("user.slice", 2**29, memory_max=str(2**30))
+    slice("user.slice/user-1002.slice", 2**28, memory_low="max")
+    monkeypatch.setattr(room, "USERS", users)
+    for held, left in ((0, 0.25), (2**27, 0.375), (2**28, 0.5), (2**29, 0.5)):  # what max holds, of the quarter kept for max
+        slice("user.slice/user-1000.slice", held, memory_low=str(2**28))
+        assert room.memory() == (0.75, left)
+    monkeypatch.setattr(room, "USERS", users / "none")
+    most, free = room.memory()
+    assert most > free > 0
+
+
+def test_a_machine_is_read_whole(kept: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.undo()
+    monkeypatch.setattr(room, "DIR", kept)
+    monkeypatch.setattr(room.time, "sleep", lambda seconds: None)
+    (kept / "agent.order").write_text("not json")
+    here = room.machine()
+    assert here.threads >= 1 and here.running >= 0 and 0 <= here.waits_for_memory <= 100 and here.battery in (True, False) and here.orders == {}
+    assert room.pressure("nothing") == 0 and room.own_cgroup().is_relative_to("/sys/fs/cgroup")
+
+
+# --- on the real thing
+
+
+def systemd() -> bool:
+    return bool(shutil.which("systemd-run")) and subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "true"], capture_output=True).returncode == 0
+
+
+ALLOCATE = "held = [bytearray(1 << 20) for _ in range({})]"
+
+
+@pytest.fixture
+def env(tmp_path: Path) -> Iterator[dict[str, str]]:
+    if not systemd():
+        pytest.skip("no user systemd manager here")
+    (tmp_path / "room").mkdir()
+    (tmp_path / "room/lock").touch()
+    (tmp_path / "run").mkdir()
+    # Without the secrets, as a failing test prints what it holds.
+    yield {**{k: v for k, v in os.environ.items() if "TOKEN" not in k}, "ROOM_DIR": str(tmp_path / "room"),
+           "XDG_STATE_HOME": str(tmp_path / "state"), "PATH": f"{BIN}:{os.environ['PATH']}", "MX_RUN": "dispatch-lamp-warm-1790000000"}
+
+
+def limited(limit: str, *command: str) -> list[str]:
+    """The command as it runs on a machine that limits what did not ask."""
+    return ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--property=MemoryMax={limit}", "--property=MemorySwapMax=0",
+            "--property=MemorySwapMax=0", "--property=OOMPolicy=continue", "--", *command]
+
+
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+@pytest.mark.starts_process
+def test_a_heavy_run_is_listed_held_to_its_limit_and_asks_for_more_the_next_time(env: dict[str, str]) -> None:
+    def run(needs: str, *command: str) -> subprocess.CompletedProcess:
+        # In a scope of its own, as this may run inside a heavy run, where asking is over.
+        return subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--", "room", "run", "--needs", needs, "--as", "suite", "--", *command], env=env, capture_output=True, text=True, timeout=120)
+    # `room run` inside it is in it already, and waits for nothing.
+    seen = run("0.1G", "sh", "-c", "room list --json; room run --needs 9999G -- cat /proc/self/cgroup; exit 7")
+    listed, cgroup = seen.stdout.splitlines()
+    assert seen.returncode == 7 and "/room.slice/room-" in cgroup
+    assert [(one["label"], one["of"]) for one in json.loads(listed)["now"]] == [("suite", "dispatch-lamp-warm")]
+    over = run("0.1G", "python3", "-c", ALLOCATE.format(2000))
+    assert over.returncode == 128 + signal.SIGKILL and "room: the kernel ended 1 of its processes: it took more than 1G. Its next run asks for 1.5G" in over.stderr
+    assert run("0.1G", "nosuch").returncode == 127
+    assert run("0.1G", "sh", "-c", 'x=inner; echo "${x} $$" | grep -c "^inner [0-9]"').stdout == "1\n", "systemd-run put its own words in"
+    assert not list(Path(env["ROOM_DIR"]).glob("*.run"))
+
+
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+@pytest.mark.starts_process
+def test_a_heavy_run_ends_with_the_worker_that_started_it(env: dict[str, str], tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "up")
+    unit = f"dispatch-roomtest-{os.getpid()}.scope"
+    worker = subprocess.Popen(["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={unit}", "--",
+                               "room", "run", "--needs", "0.1G", "--", "sh", "-c", f"cat /proc/self/cgroup > {tmp_path}/up; exec sleep 600"], env=env)
+    # Its own parent is the scope it was asked from, which is empty from then on but for uv.
+    scope = (tmp_path / "up").read_text().rpartition("/")[2].strip()
+    subprocess.run(["systemctl", "--user", "stop", unit], check=True)
+    worker.wait(120)
+    assert subprocess.run(["systemctl", "--user", "is-active", scope], capture_output=True, text=True).stdout.strip() == "inactive"
+
+
+@pytest.mark.parametrize(("said", "answer"), [("room: the kernel ended a process here\n", "room: the kernel ended a process here"), ("", None)])
+def test_the_hook_hands_its_agent_what_room_says_of_its_cgroup(
+        monkeypatch: pytest.MonkeyPatch, in_process: Callable, said: str, answer: str | None) -> None:
+    hook = bin_module("room_told.py", "room_told", BIN.parent / "hooks")
+    monkeypatch.setattr(hook.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, said))
+    event = {"hook_event_name": "PostToolBatch", "session_id": "s", "transcript_path": "/dev/null", "cwd": "/", "tool_calls": []}
+    out = in_process(hook.main, stdin=json.dumps(event)).stdout
+    assert (json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else None) == answer
+
+
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+@pytest.mark.starts_process
+def test_a_job_and_an_agents_shell_that_did_not_ask_end_and_are_told_how(
+        env: dict[str, str], tmp_path: Path, request: pytest.FixtureRequest) -> None:
+    # Short, as a socket's path holds 107 characters.
+    sockets = tempfile.TemporaryDirectory(dir="/tmp")
+    request.addfinalizer(sockets.cleanup)
+    # Without a bus tmux leaves its pane in this cgroup, which stands for the one a machine limits.
+    held = env | {"TMUX_TMPDIR": sockets.name, "XDG_RUNTIME_DIR": str(tmp_path / "run"), "JOB_STATE_DIR": str(tmp_path / "jobs")}
+    for gone in ("TMUX", "JOB_TMUX_SOCKET", "CLAUDE_CODE_SESSION_ID"):
+        held.pop(gone, None)
+    greedy = ALLOCATE.format(1000)
+    script = (f"export DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null; job call big --no-window -- python3 -c '{greedy}'; printf '\\n== %s\\n' $?; "
+              f"python3 -c '{greedy}'; {BIN.parent}/hooks/room_hook.sh < {tmp_path}/payload; {BIN.parent}/hooks/room_hook.sh < {tmp_path}/payload")
+    (tmp_path / "payload").write_text(json.dumps({"hook_event_name": "PostToolBatch", "session_id": "s", "transcript_path": "/dev/null", "cwd": "/", "tool_calls": []}))
+    done = subprocess.run([*limited("400M", "env", *(f"{k}={held[k]}" for k in ("XDG_RUNTIME_DIR",)), "bash", "-c", script)],
+                          env=held | {"XDG_RUNTIME_DIR": os.environ["XDG_RUNTIME_DIR"]}, capture_output=True, text=True, timeout=240)
+    job, ended, shell = done.stdout.partition("\n== 137\n")
+    says = "a command that did not ask for room may hold 0.4G. Ask for it: `room run --needs 4G -- <command>`"
+    assert ended and says in job, done.stdout + done.stderr
+    told = shell.strip().splitlines()
+    assert len(told) == 1 and says in json.loads(told[0])["hookSpecificOutput"]["additionalContext"], done.stdout + done.stderr
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_without_a_list_a_heavy_run_is_its_command(tmp_path: Path) -> None:
+    done = subprocess.run([BIN / "room", "run", "--", "sh", "-c", "echo ran; exit 3"], env=os.environ | {"ROOM_DIR": str(tmp_path)}, capture_output=True, text=True)
+    assert (done.returncode, done.stdout, done.stderr) == (3, "ran\n", "")

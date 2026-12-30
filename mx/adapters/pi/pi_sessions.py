@@ -29,6 +29,9 @@ def registry(home: Path) -> Path:
     return home / "running"
 
 
+CLEARS_ENTRY = True
+
+
 def registered(home: Path) -> Iterator[LiveSession]:
     for path in sorted(globbed(registry(home), "*.json")):
         looked(path)

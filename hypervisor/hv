@@ -1,53 +1,192 @@
 #!/usr/bin/env bash
 # Starts the hypervisor, pi's TUI with the hypervisor's extension, in the window `hv` of the tmux
-# session `hypervisor`, and takes you there. The session may hold other windows; only the window `hv` counts as the
-# hypervisor running, so a session left without it gets the window anew. Its memory is the profile $HV_PROFILE (default `hv`); each start
+# session `hypervisor`, and takes you there. The session may hold other windows; only pi in the window `hv` counts as the
+# hypervisor running, so a window left with a shell, as tmux-resurrect leaves it after a reboot, gets pi anew. Its memory is the profile $HV_PROFILE (default `hv`); each start
 # is a new pi session on it, since the memory, not pi's transcript, carries the conversation.
 #
 # Everything lives under $HV_STORE (default ~/.local/share/hypervisor): the profiles in optchat/, pi's own settings and
 # sessions in optchat-pi/, and the extension's files, which extension/src/live.ts lists.
-# pi signs in from the anthropic entry of optchat-pi/auth.json. While max's personal account has a
-# setup-token in his secrets, each start writes it there and keeps the file's other providers; while it has none, pi
+# pi signs in from the anthropic entry of optchat-pi/auth.json. While the account it runs on has a
+# setup-token in max's secrets, each start writes it there and keeps the file's other providers; while it has none, pi
 # keeps whatever the file holds.
+# `hv account` prints the account it runs on, personal unless set; `hv account <name>` sets it, and starts the hypervisor
+# again on it where it runs.
 #
 # A profile only pi-optchat has written is copied to `<profile>.before-memtree` beside it before the start.
 # `hv explore N [direction] [options]` runs explore steps in the TUI, starting it when it does not run (`hv explore --help`).
-# `hv tell [--ping] <message>` leaves the hypervisor a message; orchestrators run it to report back (`hv tell --help`). A ping
-# reaches it only while it runs, so `hv tell --ping` starts it, in its window, when it does not run, and takes nobody there.
+# To mx it is a session as any other: `sessions tell --to hypervisor` reaches it, and with `--wake` runs `hv start`, which
+# starts it in its window and takes nobody there. `hv tell [--ping]` is that for a script (`hv tell --help`).
+# `hv rank` has it rank what waits on max now, starting it when it does not run (`hv rank --help`).
+# `hv waiting`, `hv judge`, `hv say` and `hv jarvis` are what it works by itself, beside mx's own commands (each takes --help).
 # `hv fetch` brings Jarvis's messages to the hypervisor into its inbox; a timer runs it (`hv fetch --help`).
+# `hv talk` opens a talk by voice about what waits on max (`hv talk --help`); OpenAI's key comes from his secrets unless $OPENAI_API_KEY is set.
 # `hv mail` prints what the hypervisor and Jarvis sent each other, as one timeline (`hv mail --help`).
 set -euo pipefail
 case ${1:-} in -h|--help) awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/,""); print}' "$0"; exit 0 ;; esac
 
 here=$(dirname "$(readlink -f "$0")")
 extension=$here/extension
-store=${HV_STORE:-$HOME/.local/share/hypervisor}
+store=$(realpath -ms "${HV_STORE:-$HOME/.local/share/hypervisor}") # spelled one way, since the id below is made from it
 profile=${HV_PROFILE:-hv}
 memory=$store/optchat/profiles/$profile
-token_file=$HOME/.dotfiles/secrets/creds/env/claude-personal.env
+account=$(cat "$store/account" 2>/dev/null) || account=personal
+creds=$HOME/.dotfiles/secrets/creds/env
+export PI_CODING_AGENT_DIR=$store/optchat-pi
+# The id mx knows it by, as extension/src/config.ts works it out.
+session=hypervisor-$(printf %s "$memory" | sha256sum | head -c 12)
 
-running() { tmux has-session -t =hypervisor:=hv 2>/dev/null; }
+# The pane pi runs in, as `<pane id> <pid>`; nothing where it does not run. Told by what a pane was started with: one
+# that tmux-resurrect brought back was started with a shell, and max may split the window beside pi.
+pi_pane() { tmux list-panes -t =hypervisor:=hv -F '#{pane_id} #{pane_pid} #{pane_start_command}' 2>/dev/null | awk '/pi-coding-agent/ {print $1, $2; exit}'; }
+running() { [[ -n $(pi_pane) ]]; }
+
+# pi's sign-in on account $1, from max's secrets. Exits 1 where the file cannot be read, and returns 1 where the account has no token.
+sign_in() {
+	local token_file=$creds/claude-$1.env token until
+	[[ -f $token_file ]] || return 1
+	token=$(sops decrypt --extract '["CLAUDE_CODE_OAUTH_TOKEN"]' "$token_file") &&
+		until=$(sops decrypt --extract '["CLAUDE__VALID_UNTIL"]' "$token_file") ||
+		{ echo "hv: could not read CLAUDE_CODE_OAUTH_TOKEN and CLAUDE__VALID_UNTIL from $token_file; sops says why above" >&2; exit 1; }
+	[[ -n $token ]] || return 1
+	mkdir -p "$PI_CODING_AGENT_DIR"
+	# The entry's shape is Jarvis's `make auth`'s. The token reaches node through the environment, never a command line.
+	TOK=$token UNTIL=$until AUTH=$PI_CODING_AGENT_DIR/auth.json node -e '
+		const fs = require("node:fs"), { TOK, UNTIL, AUTH } = process.env, expires = Date.parse(UNTIL);
+		if (Number.isNaN(expires)) { console.error(`hv: expected the expiry date of the token as CLAUDE__VALID_UNTIL in ${process.argv[1]}`); process.exit(1); }
+		const auth = fs.existsSync(AUTH) ? JSON.parse(fs.readFileSync(AUTH, "utf8")) : {};
+		auth.anthropic = { type: "oauth", access: TOK, refresh: "", expires };
+		fs.writeFileSync(`${AUTH}.tmp`, `${JSON.stringify(auth, null, 2)}\n`, { mode: 0o600 });
+		fs.renameSync(`${AUTH}.tmp`, AUTH);
+	' "$token_file" || exit 1
+}
+
+# Leaves the hypervisor the message on stdin, as `sessions tell` does, whose --wake and --sender it takes.
+# Where mx has no record of it, as before its first start on this version, the store's old inbox takes the message, which that
+# start empties (extension/src/inbox.ts) and an older version still running reads.
+tell() {
+	local ids=${XDG_STATE_HOME:-$HOME/.local/state}/mx/sessions/ids
+	if [[ -e $ids/$session ]]; then
+		HV_STORE=$store "$here/../mx/adapters/sessions" tell --to "$session" "$@"
+		return
+	fi
+	local ping=false from= name
+	while [[ $# -gt 0 ]]; do
+		case $1 in
+		--wake) ping=true; shift ;;
+		--sender) from=$2; shift 2 ;;
+		esac
+	done
+	[[ -n $from || -z ${TMUX_PANE:-} ]] || from=$(tmux display-message -p -t "$TMUX_PANE" '#{session_name}:#{window_name}' 2>/dev/null)
+	name=$(printf '%015d-%s' "$(date +%s%3N)" "$$").json
+	mkdir -p "$store/inbox"
+	jq -Rs --arg at "$(date -u +%FT%T.%3NZ)" --arg from "${from:-$PWD}" --argjson ping "$ping" '{$at, $from, text: sub("\\s+$"; ""), $ping}' >"$store/inbox/.$name"
+	mv "$store/inbox/.$name" "$store/inbox/$name"
+	echo "Left for the hypervisor."
+	! $ping || running || "$here/hv" start
+}
 
 detached=
-if [[ ${1:-} == tell ]]; then
-	shift
-	HV_STORE=$store node "$extension/src/hv-tell.ts" "$@" || exit
-	if [[ ${1:-} != --ping ]] || running; then exit 0; fi
+again= # the pane pi has just ended in, to start it again there
+if [[ ${1:-} == account ]]; then
+	if [[ $# -eq 1 ]]; then echo "$account"; exit 0; fi
+	case $2 in
+	-h | --help) echo "usage: hv account [name]   print the account the hypervisor runs on, or set it: one of $(cd "$creds" 2>/dev/null && ls claude-*.env | sed 's/^claude-//; s/\.env$//' | paste -sd ' '). It starts again on it where it runs."; exit 0 ;;
+	esac
+	if [[ $# -ne 2 || ! $2 =~ ^[a-z][a-z0-9-]*$ ]] || ! sign_in "$2"; then
+		echo "hv: ${*:2} has no sign-in in $creds; hv account --help names the accounts" >&2
+		exit 2
+	fi
+	account=$2
+	echo "$account" >"$store/account"
+	read -r again pid < <(pi_pane) || exit 0
+	# Else the pane closes with pi, and the window with its last pane.
+	tmux set-option -p -t "$again" remain-on-exit on
+	# pi lets go of its memory as it ends, and the next one cannot open it before.
+	kill -TERM "$pid"
+	timeout 30 tail --pid="$pid" -f /dev/null || { tmux set-option -pu -t "$again" remain-on-exit; echo "hv: the hypervisor (process $pid) did not end within 30 s, so it still runs as before; end it and run hv" >&2; exit 1; }
 	detached=1
 	set --
 fi
-if [[ ${1:-} == fetch ]]; then
+if [[ ${1:-} == tell ]]; then
 	shift
-	HV_STORE=$store exec node "$extension/src/hv-fetch.ts" "$@"
+	options=()
+	while [[ ${1:-} == --* || ${1:-} == -h ]]; do
+		case $1 in
+		--ping) options+=(--wake); shift ;;
+		--sender) options+=(--sender "${2:?hv tell: --sender needs a name}"); shift 2 ;;
+		*)
+			cat <<-EOF
+				usage: hv tell [--ping] [--sender NAME] <message>...   (or the message on stdin)
+
+				Leaves the hypervisor a message, as sessions tell --to hypervisor does: what happened, and where max should look. It
+				waits in its inbox until it opens it. With --ping it reaches it at once, starting a turn, and the hypervisor too where it
+				does not run, in its tmux window and taking nobody there: for what needs max, or what the hypervisor asked for.
+				It is from the session it is sent in, else from the tmux window or the directory, unless --sender names another.
+			EOF
+			[[ $1 == --help || $1 == -h ]]
+			exit
+			;;
+		esac
+	done
+	message=$*
+	[[ -n $message || -t 0 ]] || message=$(cat)
+	[[ -n ${message//[[:space:]]/} ]] || { echo "hv tell: the message is empty; hv tell --help" >&2; exit 2; }
+	tell "${options[@]}" <<<"$message"
+	exit
 fi
-if [[ ${1:-} == mail ]]; then
+if [[ ${1:-} == rank ]]; then
+	if [[ $# -gt 1 ]]; then
+		cat <<-EOF
+			usage: hv rank
+
+			Has the hypervisor rank what waits on max now, whether or not anything came since the last ranking, and starts it, in its
+			tmux window and taking nobody there, when it does not run. The next ranking a change brings then waits its time from this
+			one. The container hub's rank button runs it (container-hub --rank).
+
+			It refuses to start the hypervisor where no tmux server runs: one started here would come up before the saved sessions do,
+			and would end with whatever ran this command.
+		EOF
+		[[ $2 == --help || $2 == -h ]]
+		exit
+	fi
+	if ! running && ! tmux list-sessions >/dev/null 2>&1; then
+		echo "hv: the hypervisor does not run, and no tmux server does to start it in; open a terminal with tmux first" >&2
+		exit 1
+	fi
+	tell --wake --sender "what waits on max" <<<"max wants it ranked now, by your skill ranking."
+	exit
+fi
+if [[ ${1:-} =~ ^(fetch|mail|waiting|judge|say|jarvis)$ ]]; then
+	command=$1
 	shift
-	HV_STORE=$store exec node "$extension/src/hv-mail.ts" "$@"
+	HV_STORE=$store HV_PROFILE=$profile exec node "$extension/src/hv-$command.ts" "$@"
+fi
+if [[ ${1:-} == talk ]]; then
+	shift
+	[[ -d $extension/node_modules/ws ]] || npm ci --prefix "$extension" --no-audit --no-fund
+	export HV_STORE=$store HV_PROFILE=$profile
+	talk=(node "$extension/src/hv-talk.ts" "$@")
+	if [[ ${1:-} =~ ^(--help|-h)$ ]]; then exec "${talk[@]}"; fi
+	mkdir -p "$PI_CODING_AGENT_DIR"
+	sign_in "$account" || true
+	# The key of the voice he named, where it is not OpenAI's.
+	case " $* " in
+		*" --voice gemini "* | *" --voice=gemini "*) [[ -n ${GEMINI_API_KEY:-} ]] || talk=(with-secrets gemini "${talk[@]}") ;;
+		*" --voice cascade "* | *" --voice=cascade "*) [[ -n ${ELEVENLABS_API_KEY:-} ]] || talk=(with-secrets elevenlabs "${talk[@]}") ;;
+	esac
+	[[ -n ${OPENAI_API_KEY:-} ]] || talk=(with-secrets openai-jarvis-voice "${talk[@]}")
+	exec "${talk[@]}"
+fi
+
+if [[ ${1:-} == start && $# -eq 1 ]]; then
+	! running || exit 0
+	detached=1
+	set --
 fi
 
 # Anything else would start the TUI, which a typo, or a timer running a subcommand this hv lacks, must not.
 if [[ $# -gt 0 && $1 != explore ]]; then
-	echo "hv: no command $1; hv alone starts the hypervisor or attaches to it, beside hv tell, hv fetch, hv mail and hv explore (each takes --help)" >&2
+	echo "hv: no command $1; hv alone starts the hypervisor or attaches to it, beside hv start, hv account, hv tell, hv rank, hv waiting, hv judge, hv say, hv jarvis, hv talk, hv fetch, hv mail and hv explore (each takes --help)" >&2
 	exit 2
 fi
 
@@ -56,24 +195,9 @@ if [[ ${1:-} == explore && ${2:-} =~ ^(--found|--help|-h)$ ]]; then
 fi
 
 [[ -d $extension/node_modules/memtree ]] || npm ci --prefix "$extension" --no-audit --no-fund
-export HV_STORE=$store PI_CODING_AGENT_DIR=$store/optchat-pi HV_PROFILE=$profile
+export HV_STORE=$store HV_PROFILE=$profile
 mkdir -p "$PI_CODING_AGENT_DIR"
-# The entry's shape is Jarvis's `make auth`'s. The token reaches node through the environment, never a command line.
-if [[ -f $token_file ]]; then
-	token=$(sops decrypt --extract '["CLAUDE_CODE_OAUTH_TOKEN"]' "$token_file") &&
-		until=$(sops decrypt --extract '["CLAUDE__VALID_UNTIL"]' "$token_file") ||
-		{ echo "hv: could not read CLAUDE_CODE_OAUTH_TOKEN and CLAUDE__VALID_UNTIL from $token_file; sops says why above" >&2; exit 1; }
-	if [[ -n $token ]]; then
-		TOK=$token UNTIL=$until AUTH=$PI_CODING_AGENT_DIR/auth.json node -e '
-			const fs = require("node:fs"), { TOK, UNTIL, AUTH } = process.env, expires = Date.parse(UNTIL);
-			if (Number.isNaN(expires)) { console.error(`hv: expected the expiry date of the token as CLAUDE__VALID_UNTIL in ${process.argv[1]}`); process.exit(1); }
-			const auth = fs.existsSync(AUTH) ? JSON.parse(fs.readFileSync(AUTH, "utf8")) : {};
-			auth.anthropic = { type: "oauth", access: TOK, refresh: "", expires };
-			fs.writeFileSync(`${AUTH}.tmp`, `${JSON.stringify(auth, null, 2)}\n`, { mode: 0o600 });
-			fs.renameSync(`${AUTH}.tmp`, AUTH);
-		' "$token_file"
-	fi
-fi
+sign_in "$account" || true
 
 # memtree writes batch.json as it opens a memory, so a log without one is as pi-optchat left it.
 if [[ -d $memory/main && ! -e $memory/batch.json && ! -e $memory.before-memtree ]] && ! running; then
@@ -84,13 +208,17 @@ if [[ -d $memory/main && ! -e $memory/batch.json && ! -e $memory.before-memtree 
 fi
 
 pi=(node "$extension/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
-	--model anthropic/claude-opus-5-6 --thinking medium
+	--model anthropic/claude-opus-5-6 --thinking high
 	--no-extensions --no-builtin-tools --no-skills --no-context-files --no-prompt-templates
 	-e "$extension/src/live.ts")
 
 env=(-e "HV_STORE=$HV_STORE" -e "PI_CODING_AGENT_DIR=$PI_CODING_AGENT_DIR" -e "HV_PROFILE=$HV_PROFILE" -e PI_CACHE_RETENTION=long)
 
-if tmux has-session -t =hypervisor 2>/dev/null; then
+if [[ -n $again ]]; then
+	start=(tmux respawn-pane -k -t "$again" -c "$HOME" "${env[@]}" "${pi[@]}")
+elif tmux has-session -t =hypervisor:=hv 2>/dev/null; then
+	start=(tmux respawn-window -k -t =hypervisor:=hv -c "$HOME" "${env[@]}" "${pi[@]}")
+elif tmux has-session -t =hypervisor 2>/dev/null; then
 	start=(tmux new-window -d -t =hypervisor: -n hv -c "$HOME" "${env[@]}" "${pi[@]}")
 else
 	start=(tmux new-session -d -s hypervisor -n hv -c "$HOME" "${env[@]}" "${pi[@]}")
@@ -101,7 +229,10 @@ if [[ ${1:-} == explore ]]; then
 	exec node "$extension/src/hv-explore.ts" "$@" -- "${start[@]}"
 fi
 
-if ! running; then
+if [[ -n $again ]]; then
+	"${start[@]}"
+	tmux set-option -pu -t "$again" remain-on-exit
+elif ! running; then
 	"${start[@]}"
 fi
 [[ -z $detached ]] || exit 0

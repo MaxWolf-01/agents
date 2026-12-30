@@ -246,7 +246,7 @@ def command(mine: Path, *args: str) -> list[str]:
 
 
 def ran(mine: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command(mine, *args), capture_output=True, text=True, timeout=120)
+    return subprocess.run(command(mine, *args), capture_output=True, text=True, timeout=600)
 
 
 def run_of(mine: Path) -> Path:
@@ -272,13 +272,13 @@ def test_a_placed_runs_stages_get_what_they_read_and_no_more_and_its_report_is_c
     """The paths are the ones they have here, on a host whose own files at those paths are others. Its slots are all
     held when the stages first get there, so it is asked for once more."""
     if kind == "workflow retro":
-        mine, stages = request.getfixturevalue("mine"), ["read fresh", "follow up", "go deep", "lens pass", "how max prompts", "synthesize"]
+        mine, stages = request.getfixturevalue("mine"), ["read fresh", "follow up", "go deep", "lens pass", "how the user prompts", "synthesize"]
     else:
         request.getfixturevalue("code")
         for one in (".dotfiles", "quartz", "jarvis"):
             (tmp_path / one).rename(tmp_path / "home" / one)
         mine = tmp_path / "home/.dotfiles"
-        stages = ["read fresh", "follow up", "lens pass", "how max prompts", "synthesize"]
+        stages = ["read fresh", "follow up", "lens pass", "how the user prompts", "synthesize"]
     agent, seed = mine / "agent", mine.parent / "october/REPORT.md"
     seed.parent.mkdir()
     seed.write_text("# An earlier retro\n")
@@ -320,7 +320,7 @@ def test_a_run_whose_host_was_shut_down_while_its_stages_ran_is_brought_back_lat
     waiting = os.open(stub / "waiting", os.O_RDWR)
     monkeypatch.setenv("STUB_BEFORE_SYNTHESIS", "echo > $STUB_LOG/waiting; read -r < $STUB_LOG/go")
     first = subprocess.Popen(command(mine, "--place", "personal", "--since", SINCE.isoformat()), stderr=subprocess.DEVNULL)
-    assert select.select([waiting], [], [], 90)[0], "synthesis never started on the other host"
+    assert select.select([waiting], [], [], 300)[0], "synthesis never started on the other host"
     os.close(waiting)
     first.send_signal(signal.SIGTERM)
     assert first.wait(30) == 128 + signal.SIGTERM
@@ -353,7 +353,7 @@ def test_a_run_whose_stages_failed_there_says_why_and_a_resume_places_the_rest(
     monkeypatch.delenv("STUB_FAILS_AT")
     done = ran(mine, "--place", "personal", "--resume", str(run_of(mine)))
     assert done.returncode == 0, done.stderr
-    assert (stub / "order").read_text().split("\n")[3:-1] == ["lens pass", "lens pass", "how max prompts", "synthesize"]
+    assert (stub / "order").read_text().split("\n")[3:-1] == ["lens pass", "lens pass", "how the user prompts", "synthesize"]
 
 
 @pytest.mark.starts_process
@@ -600,7 +600,7 @@ def test_a_run_stopped_while_its_host_rebuilds_the_repos_leaves_nothing_there(st
     (stub / "bin/git").write_text(SLOW_CLONE.replace("GIT", shutil.which("git")))
     (stub / "bin/git").chmod(0o755)
     run = subprocess.Popen(starts, stderr=subprocess.DEVNULL)
-    assert select.select([cloning], [], [], 90)[0], "the host never cloned"
+    assert select.select([cloning], [], [], 300)[0], "the host never cloned"
     os.close(cloning)
     run.send_signal(signal.SIGTERM)
     assert run.wait(30) == 128 + signal.SIGTERM

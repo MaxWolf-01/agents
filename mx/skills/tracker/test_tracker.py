@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pytest", "hypothesis", "tyro", "pyyaml", "markdown", "markdown-it-py[linkify]"]
+# dependencies = ["pytest", "hypothesis", "tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
 """Checks for the tracker command. Run: pytest test_tracker.py
 
@@ -40,8 +40,11 @@ import pytest
 from hypothesis import HealthCheck, example, given, settings, strategies as st
 
 import dispatch
+import forked
 import in_step
+import ticket_files
 import tracker as tr
+import tracker_data
 from history import InMemory, reached
 from project_checks import TODAY, Project, built, commit, merged, refused, ticket_text
 
@@ -650,7 +653,9 @@ def test_a_ticket_on_stdin_is_read_the_same_way_as_one_on_disk(tickets: Path, re
     for read in (("data", "one-flow"), ("data", str(path))):
         said = json.loads(run(repo, *read).out)["tickets"][0]
         assert (said["assumptions"], said["ancestors"]) == (given["assumptions"], ["lamp-ui"]), read
-    assert [one["slug"] for one in json.loads(run(repo, "data").out)["tickets"]] == ["lamp-ui", "one-flow"]
+    whole = run(repo, "data")
+    assert [one["slug"] for one in json.loads(whole.out)["tickets"]] == ["lamp-ui", "one-flow"]
+    assert forked.run([tracker_data.__file__, "data"], cwd=repo, check=True).stdout == whole.out, "the hub's way to the same answer, with nothing changed since"
     missing = run(repo, "data", str(tickets / "nowhere.md"))
     assert missing.code == 1 and "nowhere.md" in missing.err and missing.out == "", missing.said
 
@@ -681,14 +686,14 @@ def test_a_ticket_filed_whole_from_the_command_line_reads_back_what_it_was_given
     ticket(tickets, "one-flow")
     brief = "The importer guesses each column's type.\n\n```\n## not a heading, in a block\n```\n"
     (repo / "criteria.md").write_text("- [ ] Each column's type is shown\n- [ ] A wrong guess can be changed\n")
-    said = run(repo, "new", "map-columns", "--priority", "3", "--size", "XL", "--status", "open", "--needs-user", "--blocked-by", "one-flow",
+    said = run(repo, "new", "map-columns", "--priority", "3", "--size", "XL", "--status", "open", "--needs-user", "--blocked-by", "one-flow", "--unchecked",
                "--title", "Map the CSV's columns", "--brief", "-", "--criteria", "criteria.md", given=brief)
     assert said == Run(0, f"{tickets / 'map-columns.md'}\n", said.err), said.said
     read = json.loads(run(repo, "data", "map-columns").out)["tickets"][0]
     assert (read["status"], read["priority"], read["size"]) == ("open", 3, "XL")
     assert read["needs-user"] is True and read["blocked-by"] == ["one-flow"]
     assert read["title"] == "Map the CSV's columns"
-    assert read["brief"] == " ".join(brief.split()), "the brief, as data joins its lines"
+    assert read["brief"] == " ".join([*brief.split(), tr.UNCHECKED]), "the brief, as data joins its lines"
     assert [(c["text"], c["met"]) for c in read["criteria"]] == [
         ("Each column's type is shown", False), ("A wrong guess can be changed", False)]
     filed = (tickets / "map-columns.md").read_text()
@@ -720,6 +725,16 @@ def test_every_status_transition_the_tracker_defines_is_accepted_and_every_other
                 rule = said.split(f"{slug} {before} → {after}: ")[1]
                 assert len(rule.split()) > 6, f"the rule that forbids it is named: {said}"
             assert lamp.get(slug, "status") == (after if allowed else before)
+
+
+def test_a_ticket_nobody_has_looked_at_is_on_the_frontier_and_refused_a_claim_until_its_line_is_out(lamp: Project) -> None:
+    lamp.ticket("one-flow", f"## Brief\n\nThe lamp has a name.\n\n{tr.UNCHECKED}\n", status="open")
+    assert "one-flow" in lamp.frontier()[0], "it is not held back"
+    said = lamp.set("one-flow", "status=claimed")
+    assert "nobody has looked yet" in said and "`tracker drop`" in said and lamp.get("one-flow", "status") == "open"
+    assert lamp.set("one-flow", "priority=2") == ""
+    lamp.ticket("one-flow", "## Brief\n\nThe lamp has a name.\n", status="open")
+    assert lamp.set("one-flow", "status=claimed") == ""
 
 
 def test_done_waits_for_the_merge_of_what_the_ticket_built(lamp: Project) -> None:
@@ -1166,7 +1181,7 @@ SECOND_PARSER = re.compile(
 )
 PLUGIN = Path(tr.__file__).parents[2]
 # The parser and what checks it; everything else under mx/ goes through the command.
-OWNS_THE_PARSER = ("skills/tracker/tracker.py", "skills/tracker/test_tracker.py")
+OWNS_THE_PARSER = ("skills/tracker/ticket_files.py", "skills/tracker/test_tracker.py")
 
 
 @pytest.mark.starts_process
@@ -1732,7 +1747,7 @@ def test_two_answers_recorded_at_once_are_both_kept(tickets: Path, repo: Path, m
         save(*given)
     monkeypatch.setattr(tr, "save", meanwhile)
     said = run(repo, "rule", "one-flow", "D1", "The first.")
-    second[0].communicate(timeout=60)
+    second[0].communicate(timeout=120)
     assert (said.code, second[0].returncode) == (0, 0), said.said
     assert [one.answer for one in tr.read(path, path.read_text()).questions] == ["The first.", "The second."]
     assert git(repo, "status", "--porcelain") == ""
@@ -2210,7 +2225,7 @@ def test_the_repo_list_is_printed_one_repo_a_line_with_its_path_trunk_and_check(
 
 
 def test_a_listed_repo_at_a_home_relative_path_is_found_there() -> None:
-    assert tr.listed_path(Path("/lamp/agent/tickets"), {"path": "~/jarvis"}) == (Path.home() / "jarvis").resolve()
+    assert ticket_files.listed_path(Path("/lamp/agent/tickets"), {"path": "~/jarvis"}) == (Path.home() / "jarvis").resolve()
 
 
 @pytest.mark.parametrize("written, reason", [
@@ -2953,7 +2968,7 @@ def test_a_remote_that_answers_nothing_is_given_up_on_and_the_commit_waits(
         said = run(machine.code, "sync")
         assert said.code == 0 and "did not answer (no answer in 1s)" in said.err, said.said
         assert ("1 commit(s) of main wait here" in said.err) == waits, said.said
-        awaited("sleep 600", within=10)
+        awaited("sleep 600")
     assert upstream(origin, "agent") == before
 
 

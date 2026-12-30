@@ -42,6 +42,9 @@ def script(name: str) -> ModuleType:
 
 status_line, agy_registry = script("status-line"), script("agy/agy_registry.py")
 
+HOOK_HAS = 120
+"""Seconds the record's hook has, where the 4 it ships with (record_hook.py, DEADLINE) are not what a check is about: past them it keeps no record."""
+
 
 @dataclass(frozen=True)
 class Said:
@@ -120,7 +123,7 @@ class Harness:
             does()
         return said.getvalue()
 
-    def hook(self, given: dict, deadline: float = 4) -> dict:
+    def hook(self, given: dict, deadline: float = HOOK_HAS) -> dict:
         return json.loads(self.calls(lambda: record_hook.main(deadline), given) or "{}")
 
     def picks_up(self, wrote: str) -> str:
@@ -146,7 +149,7 @@ class Harness:
     def variables(self) -> dict[str, str]: ...
     def pages(self) -> Path: ...
     def opens(self, context: str) -> None: ...
-    def say(self, text: str = "go on", deadline: float = 4) -> Said: ...
+    def say(self, text: str = "go on", deadline: float = HOOK_HAS) -> Said: ...
     def ends_turn(self) -> None: ...
     def clear(self) -> Said: ...
     def fork(self) -> None: ...
@@ -186,9 +189,9 @@ class Claude(Harness):
     def registers(self, status: str) -> None:
         entry = self.pages() / "sessions" / f"{self.pid}.json"
         entry.parent.mkdir(parents=True, exist_ok=True)
-        entry.write_text(json.dumps({"pid": self.pid, "sessionId": self.context, "status": status, "procStart": self.began, "kind": "interactive"}))
+        entry.write_text(json.dumps({"pid": self.pid, "sessionId": self.context, "status": status, "procStart": self.began, "kind": "interactive", "cwd": str(self.machine.cwd)}))
 
-    def event(self, event: str, matched: str = "", deadline: float = 4, **fields: object) -> Said:
+    def event(self, event: str, matched: str = "", deadline: float = HOOK_HAS, **fields: object) -> Said:
         manifest = json.loads((MX / "hooks" / "hooks.json").read_text())["hooks"][event]
         assert any("record_hook" in h["command"] for group in manifest if re.fullmatch(group.get("matcher") or ".*", matched) for h in group["hooks"])
         given = {"hook_event_name": event, "session_id": self.context, "cwd": str(self.machine.cwd), "transcript_path": str(self.transcript())}
@@ -196,7 +199,7 @@ class Claude(Harness):
         assert not said.get("reason") or said["decision"] == "block"
         return Said(said.get("reason", ""), said.get("systemMessage", ""), said.get("hookSpecificOutput", {}).get("additionalContext", ""))
 
-    def say(self, text: str = "go on", deadline: float = 4) -> Said:
+    def say(self, text: str = "go on", deadline: float = HOOK_HAS) -> Said:
         said = self.event("UserPromptSubmit", prompt=text, deadline=deadline)
         if not said.refused:
             lines(self.transcript(), {"type": "user", "message": {"role": "user", "content": text}})
@@ -262,7 +265,7 @@ class Agy(Harness):
         (held := self.proc / "fd" / "9").unlink(missing_ok=True)
         held.symlink_to(self.own() / "presence" / f"{context}.lock")
 
-    def event(self, event: str, deadline: float = 4, **fields: object) -> dict:
+    def event(self, event: str, deadline: float = HOOK_HAS, **fields: object) -> dict:
         manifest = json.loads((MX / "hooks.json").read_text())
         assert all("record_hook" in hook["command"] for hook in manifest["session-record"][event])
         given = {"hookEventName": event, "conversationId": self.context, "rootConversationId": self.context, "cwd": str(self.machine.cwd),
@@ -271,7 +274,7 @@ class Agy(Harness):
             self.calls(agy_registry.main, given)
         return self.hook(given, deadline)
 
-    def say(self, text: str = "go on", deadline: float = 4) -> Said:
+    def say(self, text: str = "go on", deadline: float = HOOK_HAS) -> Said:
         lines(self.transcript(), step("USER_INPUT", text, self.steps))
         said = self.event("PreInvocation", lastUserInput=text, deadline=deadline)
         shown = "".join(s["errorMessage"]["userMessage"] for s in said.get("injectSteps", []) if "errorMessage" in s)
@@ -340,11 +343,11 @@ class Pi(Harness):
         base_harness.write_whole(self.pages() / "running" / f"{self.pid}.json", {
             "session": self.context, "state": state, "changed": time.time(), "cwd": str(self.machine.cwd), "began": self.began, "mode": "tui"})
 
-    def event(self, event: str, deadline: float = 4, **fields: object) -> Said:
+    def event(self, event: str, deadline: float = HOOK_HAS, **fields: object) -> Said:
         said = self.hook({"pi_event": event, "session": self.context, "transcript": "", "cwd": str(self.machine.cwd)} | self.about | fields, deadline)
         return Said(said.get("refuse", ""), said.get("shown", ""), said.get("context", ""))
 
-    def say(self, text: str = "go on", deadline: float = 4) -> Said:
+    def say(self, text: str = "go on", deadline: float = HOOK_HAS) -> Said:
         said = self.event("input", prompt=text, deadline=deadline, **self.came)
         if not said.refused:
             self.came = {}

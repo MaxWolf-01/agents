@@ -21,6 +21,9 @@ questions, to-dos and plan steps its page holds open, its jobs that still run, a
 seen end (`left_open.py`). A page this session links from takes them over, unless a record of its own already uses one of
 their tags, and is rendered with them at once. No host but this machine is asked for any of it.
 
+A job then reads that session for the threads the user raised in it that have no home, and files a ticket for each
+(`thread_reader.py`), once for a session whichever of its handoffs is picked up first. MX_THREAD_READER=off turns it off.
+
 What it did is said on stderr, before the handoff, with the command that shows the handoff again
 from git. Exits 1, saying why and having done nothing, where the file is no handoff directly under
 an `agent/handoffs/`, or one never committed or edited since; and where git refuses the removal or
@@ -33,6 +36,7 @@ Examples:
     pickup.py --preview 46944b2a-c996-4889-b308-48c1d884a675
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -50,13 +54,24 @@ import yaml
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "session-page"), str(Path(__file__).resolve().parents[2] / "adapters")]
 import session_log  # noqa: E402
 from base_harness import called, picked_up, session_id, transcript_of, within  # noqa: E402
-from left_open import CARRIED, Ask, asked, left_open, line_of, put_on_page, said  # noqa: E402
+import found_threads  # noqa: E402
+from left_open import ASK_S, BIN, CARRIED, Ask, asked, left_open, line_of, put_on_page, said  # noqa: E402
 from live_hook import locked  # noqa: E402
 from session_dir import left_alone  # noqa: E402
 from session_page import (  # noqa: E402
-    PAGE, PAGES, PREVIOUS, RecordError, account, goes_on_in, make_session_directory, read_session, taken_over, took_over,
-    went_on_from, write_page,
+    PAGE, PAGES, PREVIOUS, RecordError, account, goes_on_in, located, make_session_directory, pages_directory, predecessor, read_session,
+    taken_over, took_over, went_on_from, write_page,
 )
+
+
+READER = Path(__file__).resolve().with_name("thread_reader.py")
+READER_OFF = "MX_THREAD_READER"
+READING = """# Threads without a home
+
+The job `{name}` reads what the user typed in the context before for threads that have no home, and files a ticket for each.
+It takes about half a minute and holds nothing up. Once its end reaches you, do what `job log {name} all` says.
+
+"""
 
 
 @dataclass
@@ -79,11 +94,12 @@ def main() -> None:
         sys.exit("pickup.py takes a handoff, or --preview with a session's id")
     if args.preview:
         return preview(args.preview)
-    sys.exit(1 if pick_up(args.handoff.resolve(), start_render) else 0)
+    sys.exit(1 if pick_up(args.handoff.resolve(), start_render, start_job) else 0)
 
 
-def pick_up(handoff: Path, renders: Callable[..., object]) -> bool:
-    """Whether git refused to remove the handoff. `renders` renders the pages in the directories it is given."""
+def pick_up(handoff: Path, renders: Callable[..., object], starts: Callable[..., str]) -> bool:
+    """Whether git refused to remove the handoff. `renders` renders the pages in the directories it is given; `starts` starts
+    a job, by its name and command, and says why where it did not."""
     if handoff.parent.parts[-2:] != ("agent", "handoffs") or not handoff.is_file():
         sys.exit(f"{handoff} is no file directly under an agent/handoffs/ directory")
     if refused := uncommitted(handoff):
@@ -93,12 +109,14 @@ def pick_up(handoff: Path, renders: Callable[..., object]) -> bool:
     say(f"linked: {linked}")
     say(f"recorded: {recorded(text)}")
     brought, record = brings(text)
-    if pages := [d for d in (record and record.parents[1], before) if d]:
-        renders(*pages)
+    held = git(handoff, "rev-parse", "HEAD").stdout.strip()
     retired, failed = retire(handoff)
     say(f"retired: {retired}")
+    reading = read_for_threads(handoff, held, continues(text), starts)  # after that commit: it commits tickets in the same repo
+    if pages := [d for d in (record and record.parents[1], before) if d]:
+        renders(*pages)
     # the status comes first: a tool that cuts a long output short keeps its start
-    print(brought + text, end="" if text.endswith("\n") else "\n", flush=True)
+    print(brought + reading + text, end="" if text.endswith("\n") else "\n", flush=True)
     return failed
 
 
@@ -127,6 +145,39 @@ def brings(text: str, ask: Ask = asked) -> tuple[str, Path | None]:
         return "", None
     record = put_on_page(left)
     return f"{told}\n" if (told := said(left, str(record or ""))) else "", record
+
+
+def read_for_threads(handoff: Path, held: str, before: str, starts: Callable[..., str]) -> str:
+    """Have the session `before`, whose handoff this one picks up, read for the user's threads without a home; what this
+    session is told of it."""
+    own = session_id()
+    if not before or not own or predecessor(pages_directory(account(), own)) != before:
+        return ""
+    if os.environ.get(READER_OFF) == "off":
+        say("threads: not looked for: switched off")
+        return ""
+    if (directory := located(pages_directory(account(), own), before)) is None:
+        say(f"threads: not looked for: session {before} has no page here")
+        return ""
+    try:
+        (directory / found_threads.THREADS).touch(exist_ok=False)
+    except FileExistsError:
+        say("threads: looked for already, at an earlier pickup from the same session")
+        return ""
+    name = f"threads-of-{before[:8]}"
+    if why := starts(name, str(READER), str(directory), str(handoff.parents[1]), held, f"handoffs/{handoff.name}"):
+        found_threads.write(directory, [], failed=why)
+        say(f"threads: not looked for: {why}")
+        return ""
+    return READING.format(name=name)
+
+
+def start_job(name: str, *command: str) -> str:
+    try:
+        done = subprocess.run([str(BIN / "job"), "run", name, "--", *command], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=ASK_S)
+    except subprocess.TimeoutExpired:
+        return f"`job run {name}` did not return within {ASK_S} s"
+    return f"`job run {name}` failed: {done.stderr.strip()[-300:]}" if done.returncode else ""
 
 
 def say(line: str) -> None:

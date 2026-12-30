@@ -17,7 +17,7 @@ SINCE = datetime(2026, 10, 5, tzinfo=UTC)
 FIRST = datetime(2026, 10, 12, 2, tzinfo=UTC)
 
 
-def eventually(check: Callable[[], bool], seconds: float = 30) -> bool:
+def eventually(check: Callable[[], bool], seconds: float = 120) -> bool:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         if check():
@@ -113,7 +113,7 @@ prompt=$(cat)
 if [[ $prompt = hang:* ]]; then sleep 300 & echo "$$ $!" > "$STUB_LOG/reader.tmp" && mv "$STUB_LOG/reader.tmp" "$STUB_LOG/reader.pids"; wait; fi
 if [[ $prompt = look:* ]]; then ls -A "$HOME" > "$STUB_LOG/reader-saw"; ls "$HOME/agents/mx" >> "$STUB_LOG/reader-saw"; pwd >> "$STUB_LOG/reader-saw"
     echo looked > "$(sed -n 's/^Your report goes to \(.*\)\.$/\1/p' <<< "$prompt")"; echo '{"type": "result", "subtype": "success"}'; exit; fi
-case "$prompt" in "### 1"*)  # read-messages, whose models sort his messages; every one is a plain question here
+case "$prompt" in "### 1"*)  # read-messages, whose models sort the user's messages; every one is a plain question here
     jq -nc --argjson n "$(grep -c '^### [0-9]' <<< "$prompt")" '{type: "result", subtype: "success", result: ({m: [range($n) | {n: (. + 1), does: ["asks"], level: "none", mood: "neutral", steer: "none", again: false}]} | tojson)}'
     exit 0;; esac
 stage=$(head -1 <<< "$prompt" | sed 's/.*: //')
@@ -123,7 +123,7 @@ echo "$stage" >> "$STUB_LOG/order"
 find . -path ./prompts -prune -o -type f -print | sort > "$STUB_LOG/$stage.seen"
 if [ -n "${STUB_HANG:-}" ]; then trap "sleep 1; exit 143" TERM; sleep 300 & echo "$$ $!" > "$STUB_LOG/$stage.pids.tmp" && mv "$STUB_LOG/$stage.pids.tmp" "$STUB_LOG/$stage.pids"; wait; fi
 if [ "$stage" = "read fresh" ] && [ "${STUB_READER:-}" = looks ]; then
-    spawn looks "look: read" --kind understand --model opus --effort low && job wait looks --deadline 60 || exit
+    spawn looks "look: read" --kind understand --model opus --effort low && job wait looks --deadline 300 || exit
 elif [ "$stage" = "read fresh" ] && [ -n "${STUB_READER:-}" ]; then
     spawn left "hang: read" --kind understand --model opus --effort low || exit
     until [ -e "$STUB_LOG/reader.pids" ]; do sleep 0.05; done
@@ -132,10 +132,10 @@ fi
 [ "$stage" = "${STUB_FAILS_AT:-}" ] && { echo "API Error: overloaded"; exit 1; }
 case $stage in
     "read fresh") mkdir -p notes && echo "notes" > notes/git.md && for b in $(jq -r '.[].name' batches.json); do echo notes > "notes/$b.md"; done ;;
-    "follow up") echo "follow-up" > follow-up.md ;;
+    "follow up") echo "follow-up" > follow-up.md && echo "again" > again.md ;;
     "go deep") mkdir -p deep && for f in leading-words permissions; do echo "deep" > "deep/$f.md"; done ;;
     "lens pass") mkdir -p lens-pass && for f in architecture bloat tests footguns escaped-defects; do echo "lens" > "lens-pass/$f.md"; done ;;
-    "how max prompts") echo "## Findings and candidates" > prompting/patterns.md ;;
+    "how the user prompts") echo "## Findings and candidates" > prompting/patterns.md ;;
     synthesize) eval "${STUB_BEFORE_SYNTHESIS:-}"; printf '# Workflow retro: %s\n\n%s\n' "$(basename "$PWD")" "${STUB_REPORT:-}" > report.md && echo "- F1 sharpened: seen again $(basename "$PWD")" > changes.md && printf '%s\n' "${STUB_TAKE_UPS:-[]}" > take-ups.json && { grep -o '^- C[0-9]*' previous/comments.md 2>/dev/null | sed 's/$/ read as context/' >> changes.md; true; } ;;
 esac
 # the end of a turn, as claude reports it

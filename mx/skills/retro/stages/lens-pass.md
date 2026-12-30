@@ -1,6 +1,6 @@
 # A {{kind}}: lens pass
 
-You run the lens pass of a {{kind}} of `{{repo}}`, over the period from {{since}} to {{until}}. Its job is to read the code of the repos below through every code lens and propose candidates: changes to the code or to the environment around it, each with the evidence that pointed at it. Every later run rechecks each candidate, and the living report keeps one only while it is worth max's attention.
+You run the lens pass of a {{kind}} of `{{repo}}`, over the period from {{since}} to {{until}}. Its job is to read the code of the repos below through every code lens and propose candidates: changes to the code or to the environment around it, each with the evidence that pointed at it. Every later run rechecks each candidate, and the living report keeps one only while it is worth the user's attention.
 
 The repos whose code the pass reads:
 
@@ -12,10 +12,11 @@ The run directory, `{{run}}`, is your working directory and the only place you w
 
 - `touched.md`: per repo, the files the period's commits touched, most-touched first.
 - `git/<repo>.md`: the period's commits with their messages, its reverts, and the agent repo's tickets filed, ruled and dropped, and its worker reports.
-- `proposed.md` and `proposed/`: the agent repo's proposed tickets, which agents filed on what they hit and max has not ruled on; `in-flight.md` and `in-flight/`, its tickets in flight, those max ruled on that are not done. Each list says which of the agent repo's tickets it holds.
-- `follow-up.md`: what the period did to each finding and candidate the living report already carries; `previous/`, the earlier reports, `current.md` with max's verdicts.
-- `notes/`: the period's friction, read from max's sessions, each of his corrections with its cause; `sessions/` holds the digests they quote. In a workflow retro, also `deep/`.
-- `todo/<repo>/`: max's TODO files at each repo's root (quick thoughts, ideas, priorities), copied as they stood at {{until}} and read as context; they carry no dates, so a quote from one gives its path and that date.
+- `proposed.md` and `proposed/`: the agent repo's proposed tickets, which agents filed on what they hit and the user has not ruled on; `in-flight.md` and `in-flight/`, its tickets in flight, those the user ruled on that are not done. Each list says which of the agent repo's tickets it holds.
+- `follow-up.md`: what the period did to each finding and candidate the living report already carries; `previous/`, the earlier reports, `current.md` with the user's verdicts.
+- `notes/`: the period's friction, read from the user's sessions, each of their corrections with its cause; `sessions/` holds the digests they quote. In a workflow retro, also `deep/`.
+- `prompting/evidence.md`: a month of the user's messages as models sorted them, with numbers by week and cases; `again.md`, what the user had to say again in it, each held against the rule that says it.
+- `todo/<repo>/`: the user's TODO files at each repo's root (quick thoughts, ideas, priorities), copied as they stood at {{until}} and read as context; they carry no dates, so a quote from one gives its path and that date.
 
 The report's rules and the weighing are `{{skills}}/retro/REPORT.md`. You may read the agent repo `{{agent}}`, and the repos below, and run git's read commands in those as `git -C <repo> <command>`:
 
@@ -23,8 +24,8 @@ The report's rules and the weighing are `{{skills}}/retro/REPORT.md`. You may re
 
 ## Steps
 
-1. Read REPORT.md, `follow-up.md`, `touched.md` and the tickets in `proposed/`; `notes/` too, and in a workflow retro `deep/`. Then list the tickets in flight that `in-flight.md` names, each by its slug and a line on what it changes, read from `in-flight/`.
-2. Point the pass: the code the period's commits touched, the code the proposed tickets name, the focus max named, the code his TODO files name, and the code and commands the period's friction and max's corrections concern. Write this direction down, a path or module per line with what pointed at it, as `lens-pass/direction.md`.
+1. Read REPORT.md, `follow-up.md`, `touched.md` and the tickets in `proposed/`; `notes/`, `prompting/evidence.md` and `again.md` too, and in a workflow retro `deep/`. Then list the tickets in flight that `in-flight.md` names, each by its slug and a line on what it changes, read from `in-flight/`.
+2. Point the pass: the code the period's commits touched, the code the proposed tickets name, the focus the user named, the code the TODO files name, the code and commands the period's friction and the user's corrections concern, and what set the user off, what they had to bring and what they had to say again in the month. Write this direction down, a path or module per line with what pointed at it, as `lens-pass/direction.md`.
 3. Start one reader per code lens but architecture, as Readers below says, each at {{effort}} effort, and architecture's once the tests reader has ended, with `lens-pass/tests.md` added to what it is given: where tests are slow, need heavy fakes or hold nothing is where it looks first. The tests reader alone starts without `--short-cache`: its probes run for longer than that cache lasts. Each follows the prompt below and its code lens's section, and is given `lens-pass/direction.md`, the list of tickets in flight, and the candidates of its code lens that `previous/current.md` carries, Dismissed included; write the last two into a file of the run directory for it to read.
 4. When they have ended, check each wrote its file; start a fresh reader for any that did not.
 
@@ -35,11 +36,11 @@ The stage is done when `lens-pass/` holds `architecture.md`, `bloat.md`, `tests.
 
 You read the code of the repos named above through one code lens, starting from the direction you were given and following what you find past it. A candidate is a change the code or its environment should get. Each carries:
 
-- **Files**, and the **Problem**: what in the code produces it, by path and line, and its evidence, the commits, tickets or reports that show it, each with its short sha or slug and absolute date, and the friction or corrections of max's that pointed at it, quoted with their source and date.
+- **Files**, and the **Problem**: what in the code produces it, by path and line, and its evidence, the commits, tickets or reports that show it, each with its short sha or slug and absolute date, and the friction or corrections of the user's that pointed at it, quoted with their source and date.
 - **Proposal**: a deletion or a narrowing first; one that adds a mechanism names the recurrence behind it and what keeping it costs.
 - **Weighing**, as REPORT.md's weighing says.
 - **In flight**: the ticket in flight that already takes it up, where one does. The candidate then cites that ticket, and proposes nothing beside it.
-- **Standing**: the id of the candidate in `previous/current.md` it is, where it is one, so it is rechecked under that id. One max dismissed comes back only on evidence dated after his verdict, which it names.
+- **Standing**: the id of the candidate in `previous/current.md` it is, where it is one, so it is rechecked under that id. One the user dismissed comes back only on evidence dated after their verdict, which it names.
 
 Write `{{run}}/lens-pass/<code lens>.md`: the candidates in the order of REPORT.md's weighing, then a line on where you looked. A code lens that finds nothing gets that line alone. Name the file's path in your report.
 
@@ -87,4 +88,4 @@ Both sides. A pattern that makes a bug easy: a call whose misuse looks like its 
 
 ### escaped defects
 
-Bugs found after they merged: fix commits, reverts, tickets filed against a defect, worker reports naming one; and the mistakes max corrected in the period's sessions, from `notes/`. For each, the defect, the commit that brought it in (`git log`, `git blame`), the cheapest stage that could have caught it (a type, a lint, a test, a line of the reviewer's rules, a render check) and why that stage missed it. A class of defect that recurs gets a proposal, and the first question is whether a shape of the code would have made the class impossible to write, the first rung of the agents repo's `PRINCIPLES.md` #1: one way to do the task, one owner for each piece of state, internals a caller cannot reach, a list derived rather than kept in sync by hand, a type that cannot hold the invalid state. Where a shape would, it is the proposal. Where none would, the class gets the check, and the proposal names the past commit it would have failed on: one that brought a defect of the class in, read with `git show`, on which the check as proposed goes red. A class whose mistakes max corrected before any reached a commit has no commit to name, and gets no check from this lens.
+Bugs found after they merged: fix commits, reverts, tickets filed against a defect, worker reports naming one; and the mistakes the user corrected in the period's sessions, from `notes/`. For each, the defect, the commit that brought it in (`git log`, `git blame`), the cheapest stage that could have caught it (a type, a lint, a test, a line of the reviewer's rules, a render check) and why that stage missed it. A class of defect that recurs gets a proposal, and the first question is whether a shape of the code would have made the class impossible to write, the first rung of the agents repo's `PRINCIPLES.md` #1: one way to do the task, one owner for each piece of state, internals a caller cannot reach, a list derived rather than kept in sync by hand, a type that cannot hold the invalid state. Where a shape would, it is the proposal. Where none would, the class gets the check, and the proposal names the past commit it would have failed on: one that brought a defect of the class in, read with `git show`, on which the check as proposed goes red. A class whose mistakes the user corrected before any reached a commit has no commit to name, and gets no check from this lens.

@@ -257,11 +257,15 @@ def test_a_payload_no_agy_hands_over_starts_no_session(home: Path, monkeypatch: 
 
 
 @pytest.mark.starts_process
-def test_a_session_is_listed_beside_a_claude_code_one_and_takes_no_message(home: Path, start: Callable[..., Agy], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_session_is_listed_beside_a_claude_code_one_and_takes_no_message(
+        home: Path, start: Callable[..., Agy], monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> None:
     """Its tmux pane is read off its process, which agy's registry leaves out."""
     registry = home / ".claude" / "sessions"
     registry.mkdir(parents=True)
-    (registry / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": SECOND, "name": "agents-46", "status": "idle", "cwd": "/srv/ledger"}))
+    outside = subprocess.Popen(["cat"], stdin=subprocess.PIPE, env={"PATH": os.environ["PATH"]})
+    request.addfinalizer(lambda: outside.communicate())
+    (registry / f"{outside.pid}.json").write_text(json.dumps({"pid": outside.pid, "sessionId": SECOND, "name": "agents-46", "status": "idle", "cwd": "/srv/ledger"}))
+    monkeypatch.setenv("TMUX", "/tmp/tmux,1,0")
     monkeypatch.setenv("TMUX_PANE", "%21")
     agy = start(apart=True)
     agy.hook("PreInvocation")
@@ -295,6 +299,7 @@ def test_a_directory_agy_was_never_trusted_in_may_hold_the_prompt(home: Path, se
 
 @pytest.mark.starts_process
 def test_a_running_session_says_where_it_runs_and_whether_someone_sits_at_it(home: Path, start: Callable[..., Agy], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TMUX", "/tmp/tmux,1,0")
     monkeypatch.setenv("TMUX_PANE", "%7")
     sat_at, printed = start(apart=True), start("-p", "hi", apart=True)
     sat_at.hook("PreInvocation")
@@ -343,6 +348,20 @@ def test_a_front_end_finds_every_session_but_a_subagents(home: Path) -> None:
     assert agy.transcripts(place) == {FIRST: [transcript]}
     assert agy.transcripts(place) is agy.transcripts(place)
     assert front_end.written(FIRST) == [transcript]
+
+
+def test_a_sessions_replies_are_its_own_and_its_subagents_by_the_name_of_the_model(home: Path) -> None:
+    transcript, beside, under = conversation(home, FIRST), conversation(home, SECOND, parent=FIRST), conversation(home, "third", parent=SECOND)
+    said = lambda step, **more: json.dumps({"step_index": step, "type": "PLANNER_RESPONSE", "created_at": "2026-12-18T09:53:31Z",
+                                            "model": "gemini-4-neon-low", **more}) + "\n"
+    transcript.write_text(said(2, input_tokens=15655, cache_read_tokens=0, output_tokens=359) + said(4, content="no tokens told"))
+    beside.write_text(said(1, model="gemini-4-carbon", input_tokens=10, cache_read_tokens=20, output_tokens=30))
+    under.write_text(said(3, input_tokens=1, output_tokens=2))
+    at = 1797587611  # 2026-12-18T09:53:31Z
+    own, theirs = [(f"{SECOND}/1", at, "gemini-4-carbon", 10, 20, 30)], [("third/3", at, "gemini-4-neon", 1, 0, 2)]
+    of = lambda path: [(r.id, round(r.at), r.model, r.input, r.cache_read, r.output) for r in front_end.of(path).replies(path)]
+    assert of(transcript) == [(f"{FIRST}/2", at, "gemini-4-neon", 15655, 0, 359), *own, *theirs]
+    assert of(beside) == [*own, *theirs]
 
 
 def test_a_front_end_is_told_when_a_session_was_last_prompted(home: Path) -> None:

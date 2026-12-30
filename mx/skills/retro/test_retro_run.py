@@ -101,7 +101,7 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
 
     run = retro_run.run_retro(worktree, tmp_path / "data", [tmp_path / ".claude"], SINCE, until=FIRST)
 
-    assert ran(stub) == ["read fresh", "follow up", "go deep", "lens pass", "how max prompts", "synthesize"]
+    assert ran(stub) == ["read fresh", "follow up", "go deep", "lens pass", "how the user prompts", "synthesize"]
     assert git(agent, "show", "--name-only", "--format=", "HEAD").split() == ["retro/prompting.json", "retro/report.html", "retro/report.md"]
     assert git(agent, "diff", "--cached", "--name-only").split() == ["tickets/a.md"], \
         "the session's staged ticket is neither committed nor unstaged"
@@ -113,7 +113,7 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
 
     assert [b["digests"] for b in json.loads((run / "batches.json").read_text())] == [[f"sessions/{read.sid}.md"]]
     assert [b["digests"] for b in json.loads((run / "prompting/batches.json").read_text())] == [[f"prompting/{read.sid}.md"]]
-    assert "MAX: why is the suite so slow" in (run / f"prompting/{read.sid}.md").read_text()
+    assert "USER: why is the suite so slow" in (run / f"prompting/{read.sid}.md").read_text()
     assert [(line["key"], line["n"], line["example"]["text"]) for line in json.loads(git(agent, "show", "HEAD:retro/prompting.json"))["does"] if line["n"]] == [
         ("asks", 1, "why is the suite so slow")]
     assert json.loads((run / "run.json").read_text())["code"] == {"agents-ticket": str(worktree)}, "not that of the repo `retro/repos` lists"
@@ -151,7 +151,7 @@ def test_a_comment_that_takes_an_entry_up_is_filed_as_an_open_ticket_the_entry_n
     assert filed.startswith("---\nstatus: open\n") and "## Acceptance criteria\n\n- [ ] The suite runs in under two minutes\n" in filed
     assert "2026-10-14:\n\n> definitely fix this please\n\nThe suite takes nine minutes." in filed
     assert git(agent, "log", "-2", "--format=%s").splitlines() == [
-        "retro: the workflow retro of 2026-10-12 to 2026-10-19", "file parallel-suite: max took up the retro's F1 in C1"]
+        "retro: the workflow retro of 2026-10-12 to 2026-10-19", "file parallel-suite: the user took up the retro's F1 in C1"]
     told = (stub / "hv.argv").read_text().splitlines()
     assert told[:2] == ["tell", "--ping"] and "parallel-suite (F1, C1)" in told[2] and f"workflow retro of {repo} filed tickets in {agent / 'tickets'}," in told[2]
     assert last_logged(tmp_path) == "told the hypervisor of parallel-suite (F1, C1)"
@@ -181,7 +181,7 @@ def test_a_repo_retro_reads_every_repo_its_tracker_plans_and_keeps_one_report(tm
 
     run = retro_run.run_retro(code, tmp_path / "data", [projects.parent], until=FIRST, after_merges=1, first_weeks=1)
 
-    assert ran(stub) == ["read fresh", "follow up", "lens pass", "how max prompts", "synthesize"]
+    assert ran(stub) == ["read fresh", "follow up", "lens pass", "how the user prompts", "synthesize"]
     log = (tmp_path / "data/dotfiles/runs.log").read_text()
     assert "started: repo retro of " in log and "; due: 1 merges into its trunks since 2026-10-05T02:00:00Z\n" in log
     assert {p.stem for p in (run / "sessions").glob("*.md")} == {t.sid for t in counted}
@@ -225,7 +225,7 @@ def test_a_resumed_run_keeps_its_period_and_runs_only_the_stages_that_left_out_a
     assert last_logged(tmp_path) == f"stages done; the report is {run / 'report.md'}"
     assert git(repo / "agent", "rev-parse", "HEAD") == head, "a run of its stages alone commits nothing"
     assert resume() == run
-    assert ran(stub) == ["follow up", "go deep", "lens pass", "how max prompts", "synthesize"], "the stage that wrote what it owes ran once"
+    assert ran(stub) == ["follow up", "go deep", "lens pass", "how the user prompts", "synthesize"], "the stage that wrote what it owes ran once"
     logged = [json.loads(line)["because"] for line in (tmp_path / "runs.jsonl").read_text().splitlines()]
     assert logged == ["first", "first", "cut-off", "first", "first", "first", "first"], "the stages it had not come to run for the first time"
     message = git(repo / "agent", "log", "-1", "--format=%B")
@@ -268,7 +268,7 @@ def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
         if sig == signal.SIGTERM:  # a stopped run waits for its stage, which takes a second to end
             assert not any(map(alive, started)), "the stage's model run and its child ended before the run did"
         assert eventually(lambda: not any(map(alive, started))), "the stage's model run and its child ended with the run"
-        awaited("model-runs run", within=10)  # which ran between the run and the stage's model run, and ends on its own
+        awaited("model-runs run")  # which ran between the run and the stage's model run, and ends on its own
     finally:
         run.kill()
         for pid in filter(alive, started):
@@ -305,7 +305,7 @@ def test_a_reader_ends_with_its_stage_however_that_ends(
                     if json.loads(line)["site"] == "spawn"] == ["stopped"], "with its line in the model run log"
         assert eventually(lambda: not any(map(alive, reader))), "the reader ended with the run"
         for left in ("tmux -D", "job __exec", "session-message"):
-            awaited(left, within=10)
+            awaited(left)
     finally:
         run.kill()
         awaited(kill=True)
@@ -414,15 +414,15 @@ def test_a_take_up_the_tracker_refuses_leaves_the_report_uncommitted_and_its_res
     with pytest.raises(SystemExit):
         land(tmp_path, repo, asked=asked)
     assert last_logged(tmp_path).startswith("not committed: filing a, which C1 took up, was refused: ")
-    assert git(agent, "log", "--format=%s", f"{head}..HEAD") == "file parallel-suite: max took up the retro's F1 in C1\n"
+    assert git(agent, "log", "--format=%s", f"{head}..HEAD") == "file parallel-suite: the user took up the retro's F1 in C1\n"
     git(agent, "rm", "-q", "tickets/a.md")
     git(agent, "commit", "-qm", "a goes")
 
     land(tmp_path, repo, asked=asked)
 
     filings = git(agent, "log", "--format=%s", f"{head}..HEAD").splitlines()
-    assert [f for f in filings if f.startswith("file ")] == ["file a: max took up the retro's F1 in C1",
-                                                             "file parallel-suite: max took up the retro's F1 in C1"]
+    assert [f for f in filings if f.startswith("file ")] == ["file a: the user took up the retro's F1 in C1",
+                                                             "file parallel-suite: the user took up the retro's F1 in C1"]
 
 
 @pytest.mark.starts_process

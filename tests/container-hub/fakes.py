@@ -1,11 +1,8 @@
-"""The container hub's module, loaded in a test's process, the clock it reads there, and the world it reads: a scratch
-HOME of repos, tickets, sessions and pages.
+"""A container hub made in a test's process, the clock it reads there, and the world it reads: a scratch HOME of repos,
+tickets, sessions and pages.
 
-mx/bin/container-hub reads the wall clock through its `time` module, and a test hands it a Clock instead. HOME the
-module reads once, as it loads, so a test moves HOME before it loads one. The rest that main() sets from its flags
-before it serves, the test sets as it needs: `load` sets the state directory, and a test that types into tmux sets
-TMUX_SOCKET and CLEAR_WAIT. A module loaded anew on the same state is the hub restarted, as far as what it keeps on
-disk goes: main()'s own start-up (each unit's opened pages served again) runs only in a hub process.
+A hub reads HOME once, as it is made, so a test moves HOME before it makes one.
+One made anew on the same state is the hub restarted, as far as what it keeps on disk goes: the script's own start-up (each unit's opened pages served again) runs only in a hub process.
 """
 
 import atexit
@@ -33,26 +30,25 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
-from check import BIN, bin_module, uv_homes  # tests/ is on sys.path in every test that imports this
+from check import BIN, PATIENCE, uv_homes  # tests/ is on sys.path in every test that imports this
 
 MX = BIN.parent
 ADAPTERS = str(MX / "adapters")
-sys.path.insert(0, ADAPTERS)
+sys.path[:0] = [ADAPTERS, str(MX)]
 import base_harness  # noqa: E402
 import operation_record  # noqa: E402
 
 READER = MX / "skills/session-page/session_page.py"
 """The session page's reader, which the hub loads."""
 
-LOADS = itertools.count()
-
 
 def compiled_once(compile_source):
-    """A loader's source_to_code, compiled once per source text. A test loads the hub anew for every restart it
-    plays, and the hub loads diffview and mx's adapters as it does: compiled every time, that was most of
+    """A loader's source_to_code, compiled once per source text. A test makes the hub anew for every restart it
+    plays, and each hub loads diffview and mx's adapters: compiled every time, that was most of
     a property's run. The hub writes no bytecode, so nothing else would keep them."""
     codes = {}
 
@@ -67,6 +63,7 @@ def compiled_once(compile_source):
 
 if TYPE_CHECKING:
     import forked
+    from hub import server
 
 importlib.machinery.SourceFileLoader.source_to_code = compiled_once(importlib.machinery.SourceFileLoader.source_to_code)
 
@@ -91,15 +88,24 @@ class Clock:
         return getattr(time, name)
 
 
-def load(clock: Clock, state: Path):
-    """mx/bin/container-hub as a module of its own, on its clock, keeping its units under `state`. Its reads wait on the
-    child processes they ask (BEHIND.waits), since a check reads right after the write it checks; latency.test's do
-    not. It counts no agent hours, which a clock moved on would ask for at every hour."""
-    module = bin_module("container-hub", f"container_hub_{next(LOADS)}")
-    module.time, module.STATE = clock, state
-    module.BEHIND.waits = True
-    module.read_agent_hours = lambda: None
-    return module
+SETTINGS = {"url": "http://127.0.0.1:18377", "tailnet": "", "host": "", "peers": {}, "tmux_socket": None,
+            "clear_wait": 30.0, "start_wait": 30.0, "keepalive": 15.0, "pull": "", "agent_hours": "", "sort_purposes": "", "judgments": None, "rank": "",
+            "lifelog": (), "review": False}
+
+
+def load(clock: Clock, state: Path, **settings) -> "server.Hub":
+    """A hub on `clock`, keeping its units under `state`, made from these settings over a hub's that reaches no peer and pulls nothing.
+    Its reads wait on the child processes they ask (Behind.waits), since a check reads right after the write it checks; latency.test's do not.
+    It counts no agent hours, which a clock moved on would ask for at every hour."""
+    from hub.loads import load_programs
+    from hub.server import Hub, Settings  # which a check that starts a hub's process alone has no packages for
+
+    hub = Hub(Settings(**{**SETTINGS, "copies": Path.home() / ".local/share/session-copies", **settings, "state": state}),
+              load_programs(), SimpleNamespace(files=(), changed=lambda: False), clock)
+    hub.disk.behind.waits = True
+    weakref.finalize(hub.disk.behind, os.close, hub.disk.behind.wake)
+    hub.sources.read_agent_hours = lambda: None
+    return hub
 
 
 def ticket_text(slug: str, status: str = "open", parent: str | None = None, title: str | None = None,
@@ -126,16 +132,28 @@ def moved(home: Path, **extra: str) -> dict[str, str]:
     return {**env, "HOME": str(home), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "PATH": f"{BIN}:{env['PATH']}", **extra}
 
 
+@cache
+def outside_tmux() -> int:
+    """The pid of a process no pane started, wherever this test runs."""
+    held.append(subprocess.Popen(["cat"], stdin=subprocess.PIPE, env={"PATH": os.environ["PATH"]}))
+    return held[-1].pid
+
+
+held = []
+"""Processes that end with the test, which holds their stdin."""
+
+
 def scrubbed(home: Path, **extra: str) -> dict[str, str]:
     """`moved`, for what starts the scripts under it, each by uv."""
     return {**moved(home), **{k: v for k, v in uv_dirs().items() if v}, **extra}
 
 
 def own_bin(plugin: Path, *names: str) -> Path:
-    """A bin/ of its own at `plugin`, holding these scripts of mx/bin/ to edit, with mx's adapters and skills beside it."""
+    """A bin/ of its own at `plugin`, holding these scripts of mx/bin/ to edit, with mx's adapters, skills and the hub's modules beside it."""
     (plugin / "bin").mkdir(parents=True)
     (plugin / "adapters").symlink_to(ADAPTERS)
     (plugin / "skills").symlink_to(MX / "skills")
+    shutil.copytree(MX / "hub", plugin / "hub", ignore=shutil.ignore_patterns("__pycache__"))
     for name in names:
         shutil.copy2(BIN / name, plugin / "bin" / name)
     return plugin / "bin"
@@ -168,6 +186,26 @@ class Job:
         return lines
 
 
+STARTS = "start 'it now'"
+"""A command an option of the hub's names, as a shell would split it."""
+
+
+def never(*_, **__) -> None:
+    raise AssertionError("the command was run")
+
+
+def ends(status: int, stderr: str = "") -> Callable:
+    """A run of the command STARTS that ends so, once it was asked for as an option names it."""
+    def run(args: list[str], **_) -> subprocess.CompletedProcess:
+        assert args == ["start", "it now"]
+        return subprocess.CompletedProcess(args, status, "", stderr)
+    return run
+
+
+def cannot(*_, **__) -> None:
+    raise FileNotFoundError("no such command")
+
+
 def started(pid: int | str = "self") -> str:
     """When the process started, as Claude Code's registry records it: /proc/<pid>/stat's starttime field."""
     return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
@@ -183,7 +221,7 @@ def newer_mx(home: Path) -> Path:
     """An mx installed under `home`, newer than any release, each of whose files a hub might take for its own fails or
     says otherwise."""
     newer = home / ".claude/plugins/cache/market/mx/99.0.0"
-    for script in ("skills/tracker/tracker.py", "bin/tracker"):
+    for script in ("skills/tracker/tracker.py", "skills/tracker/tracker_data.py", "bin/tracker"):
         page(newer / script, "#!/bin/sh\nexit 1\n").chmod(0o755)
     for module in ("session-page/session_page.py", "handoff/checkpoint.py"):
         page(newer / "skills" / module, "raise RuntimeError('the installed mx')\n")
@@ -191,11 +229,14 @@ def newer_mx(home: Path) -> Path:
     return newer
 
 
+USER_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "container-hub"
+
+
 def with_trellis(home: Path) -> None:
     """The trellis of this user's own cache under `home`, so a hub there fetches only what no hub of this user has yet,
     and what it fetches stays for the next run."""
-    version = re.search(r'TRELLIS_VERSION = "(.+)"', (BIN / "container-hub").read_text())[1]
-    cached = (Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "container-hub" / f"trellis-{version}").resolve()
+    version = re.search(r'TRELLIS_VERSION = "(.+)"', (MX / "hub/serving.py").read_text())[1]
+    cached = (USER_CACHE / f"trellis-{version}").resolve()
     cached.mkdir(parents=True, exist_ok=True)
     (home / ".cache/container-hub").mkdir(parents=True, exist_ok=True)
     link = home / ".cache/container-hub" / cached.name
@@ -227,15 +268,15 @@ def kept_status(home: Path, session: str, account: Path | str, at: float, contex
 
 
 def recorded(home: Path, session: str, *contexts: str, names: tuple[str, ...] = (), given_up: str = "", code: str = "",
-             harness: str = "claude", pid: int = 0, pane: str = "", moved_to: str = "") -> None:
+             harness: str = "claude", pid: int = 0, pane: str = "", moved_to: str = "", started_by: str = "") -> None:
     """mx's record of a session under `home`: of these contexts, the newest last and that one of `harness`, and joined at
     a pickup by a session of the id `given_up`; called by the start of its id that is `code`, or by the first four signs;
-    held by the process `pid` in `pane` where one is given, and on the machine it was `moved_to`."""
+    held by the process `pid` in `pane` where one is given, on the machine it was `moved_to`, and `started_by` the session of that id."""
     held = {"pid": pid, "began": started(pid), "pane": pane, "context": contexts[-1], "last": 0.0} if pid else None
     with patch.object(operation_record, "records", lambda: home / base_harness.IN_A_HOME):
         base_harness.save(base_harness.DEFAULTS | {"id": session, "code": code or session[:4], "names": [*names], "contexts": [
             {"id": context, "harness": harness if context == contexts[-1] else "claude", "since": 0, "why": "new"} for context in contexts],
-            "held": held, "machine": {"host": moved_to, "moves": int(bool(moved_to))}})
+            "held": held, "machine": {"host": moved_to, "moves": int(bool(moved_to))}, "started_by": started_by})
         if given_up:
             base_harness.lead(given_up, session)
             base_harness.give(given_up[:4], given_up)
@@ -275,7 +316,6 @@ is too deep."""
 RUN = Path(tempfile.mkdtemp(prefix="hub.", dir=SHORT_TMP))
 """Every world's scratch directory, gone when the test ends; a world's HOME holds the hub's default socket."""
 atexit.register(shutil.rmtree, RUN, ignore_errors=True)
-WORLDS: list["World"] = []
 
 
 def hub_process(argv: list[str], env: dict[str, str], stderr) -> "subprocess.Popen | forked.Started":
@@ -302,7 +342,7 @@ class Hub:
 
     def start(self) -> None:
         self.proc = hub_process(self.argv, self.env, self.log.open("a"))
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and self.proc.poll() is None:
             try:
                 with socket.socket(socket.AF_UNIX) as s:
@@ -315,7 +355,7 @@ class Hub:
     def stop(self) -> None:
         os.killpg(self.proc.pid, signal.SIGKILL)  # `uv run` leads the group; the server is its child
         self.proc.wait()
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline:
             try:
                 os.killpg(self.proc.pid, 0)
@@ -399,13 +439,13 @@ class Proxy:
     sends on each connection open at that moment reaches nobody, the connection held open, as a stream stalls behind
     something between that stops passing its bytes. While it holds, so does each event stream opened since, which then
     never opens; once it lets go, a connection made after passes through. A request names the hub's address in place
-    of the proxy's, since the hub answers no Host but its own. The hub closes every connection after one answer, so a
+    of the proxy's, since the hub answers no Host but its own, and a stream's head the proxy's again. The hub closes every connection after one answer, so a
     connection's first request is its only one."""
 
     def __init__(self, to: int):
         self.to, self.server = to, socket.create_server(("127.0.0.1", 0))
         self.origin = f"http://127.0.0.1:{self.server.getsockname()[1]}"
-        self.named = (self.origin.removeprefix("http://").encode(), f"127.0.0.1:{to}".encode())
+        self.ports = f":{self.server.getsockname()[1]}".encode(), f":{to}".encode()
         self.conns, self.streams_opened, self.holding, self.refusing, self.refused = [], 0, False, None, 0
         threading.Thread(target=self.accept, daemon=True).start()
 
@@ -433,8 +473,11 @@ class Proxy:
                         conn["client"].sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                         break
                 if src == "client":
-                    data = data.replace(*self.named)
+                    for name in (b"127.0.0.1", b"localhost"):
+                        data = data.replace(*(name + port for port in self.ports))
                 else:
+                    if self.stream(conn):
+                        data = data.replace(*(b"Access-Control-Allow-Origin: http://127.0.0.1" + port for port in reversed(self.ports)))
                     conn["keepalives"] += data.count(b"event: keepalive")
                     conn["events"] += data.count(b"data: ") - data.count(b'data: {"type": "keepalive"}')
                 if not (src == "hub" and conn["swallowed"]):
@@ -480,7 +523,7 @@ class Unix(http.client.HTTPConnection):
     """HTTP to a hub over its socket, as a local tool speaks to it."""
 
     def __init__(self, path: Path):
-        super().__init__("hub", timeout=30)
+        super().__init__("hub", timeout=PATIENCE)
         self.path_ = path
 
     def connect(self):
@@ -488,7 +531,7 @@ class Unix(http.client.HTTPConnection):
         self.sock.connect(str(self.path_))
 
 
-def request(to: int | Path, method: str, path: str, body=None, headers: dict | None = None, timeout: float = 60,
+def request(to: int | Path, method: str, path: str, body=None, headers: dict | None = None, timeout: float = PATIENCE,
             raw: bool = False):
     """(status, headers, body as JSON where it parses, or as it came over the wire where `raw`) of a request to a hub:
     at its port on 127.0.0.1, as a browser reaches it, or at its socket, as a local tool does. A body of bytes goes as
@@ -527,9 +570,9 @@ TURN_END = {"type": "system", "subtype": "turn_duration", "durationMs": 1000}
 
 
 class World:
-    """A HOME of its own, under which the hub's module is loaded, on a clock that reads an hour ahead of the wall
+    """A HOME of its own, under which a hub is made, on a clock that reads an hour ahead of the wall
     clock, so a file the test writes without pinning its time was written before anything the hub stamps with its
-    clock. The module runs in this process, so what it runs (git, tracker, tmux, diffview) gets the world's
+    clock. The hub runs in this process, so what it runs (git, tracker, tmux, diffview) gets the world's
     environment: making a world moves this process into it.
 
     Every tmux call, the hub's and the test's, goes through a tmux that passes on, where the world has a server, only
@@ -573,18 +616,14 @@ exit 1
         self.clock = Clock(self.t0)
         self.commits = itertools.count(int(self.t0) - 100_000, 10)
         """When each fixture commit is made: ten seconds after the one before, so their order never rests on the wall clock."""
-        (state := (self.scratch / "state").resolve()).mkdir()
-        self.hub = self.loaded(state)
-        WORLDS.append(self)
+        self.hub = self.loaded((self.scratch / "state").resolve())
 
     def environment(self) -> dict[str, str]:
         return scrubbed(self.home, TMPDIR=str(self.temp))
 
-    def loaded(self, state: Path):
-        """The hub's module on `state`: the hub restarted, where it has run there before."""
-        hub = load(self.clock, state)
-        hub.TMUX_SOCKET, hub.URL = self.tmux_socket, self.origins[0]
-        return hub
+    def loaded(self, state: Path, **settings) -> "server.Hub":
+        """A hub on `state`: the hub restarted, where it has run there before."""
+        return load(self.clock, state, **{"tmux_socket": self.tmux_socket, "url": self.origins[0], **settings})
 
     def refused(self) -> str:
         """Every tmux call that named no server of the world's."""
@@ -646,6 +685,13 @@ exit 1
         gone.wait()
         self.registered(session, pid=gone.pid, started=None, **extra)
 
+    def killed(self, session: str, at: float | None = None, cause: str = "ended from outside (SIGKILL)", harness: str = "claude", cwd: Path | None = None) -> None:
+        """The session as mx/services/killed-sessions writes it down once it is killed."""
+        path = self.home / ".local/state/mx/killed" / f"{session}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"id": session, "harness": harness, "home": str(self.home / ".claude"), "cwd": str(cwd or self.home),
+                                    "name": session[:4], "at": at or self.clock.now, "cause": cause}))
+
     def statusline(self, session: str, at: float, config_dir: Path | str | None = None, context: tuple | None = None,
                    seven_day: tuple | None = None, effort: str = "", limits_at: float | None = None) -> None:
         """What the statusline keeps of a render under an account; a session with no answer yet has no limits."""
@@ -678,14 +724,14 @@ exit 1
 
     def opened(self, target, session: str | None = None, **body) -> dict:
         """What the hub answers an agent that opens a page, as container-hub open asks it."""
-        return self.hub.open_page({"target": str(target), **({"session": session} if session else {}), **body}, self.origins, from_page=False)[1]
+        return self.hub.serving.open_page({"target": str(target), **({"session": session} if session else {}), **body}, self.origins, from_page=False)[1]
 
     def clicked(self, target, unit: str, **body) -> dict:
         """What the hub answers the hub tab for a link clicked in a page of the unit."""
-        return self.hub.open_page({"target": str(target), "unit": unit, "by": "user", **body}, self.origins, from_page=True)[1]
+        return self.hub.serving.open_page({"target": str(target), "unit": unit, "by": "user", **body}, self.origins, from_page=True)[1]
 
     def rail(self) -> list[dict]:
-        return self.hub.hub_view()["units"]
+        return self.hub.units.hub_view()["units"]
 
     def view(self, key: str) -> dict | None:
         """A unit as the hub tab reads it (/api/u/<key>), None once it is gone."""
@@ -774,11 +820,10 @@ class InProcess(World):
     def environment(self) -> dict[str, str]:
         return moved(self.home, TMPDIR=str(self.temp))
 
-    def loaded(self, state: Path):
-        hub = super().loaded(state)
-        hub.git, hub.tracker_data, hub.run_diffview, hub.dispatched = self.answers, tracker_data, self.diffview, self.workers.__contains__
-        hub.listed_jobs = lambda: listed_jobs(hub.JOB_STATE)
-        weakref.finalize(hub.BEHIND, os.close, hub.BEHIND.wake)
+    def loaded(self, state: Path, **settings) -> "server.Hub":
+        hub = super().loaded(state, **settings)
+        hub.sources.git, hub.sources.tracker_data, hub.serving.run_diffview, hub.sources.dispatched = self.answers, tracker_data, self.diffview, self.workers.__contains__
+        hub.sources.listed_jobs = lambda: listed_jobs(hub.sources.job_state)
         return hub
 
     def init(self, repo: Path) -> None:
@@ -813,7 +858,7 @@ def diffview_page(root: Path, *paths: str) -> str:
 
 def tracker_data(agent: Path) -> dict:
     """What `tracker data` prints in an agent directory's repo, by the tracker's own rules."""
-    import tracker as tr  # on the path of the Python tests alone
+    import ticket_files as tr  # on the path of the Python tests alone
 
     root = (agent / "tickets").resolve()
     if not root.is_dir():
@@ -843,8 +888,9 @@ def listed_jobs(jobs: Path) -> list[dict]:
 @contextmanager
 def process_kept() -> Iterator[None]:
     """What a world changes of this process, as it was once this ends: the environment, the import path, and the modules under
-    mx/ the hub loads, each a set of its own, which another test of this process may hold."""
-    under_mx = lambda: {name for name, module in list(sys.modules.items()) if (getattr(module, "__file__", None) or "").startswith(f"{MX}{os.sep}")}
+    mx/ each hub loads a set of its own of, which another test of this process may hold: the hub's own are every hub's."""
+    under_mx = lambda: {name for name, module in list(sys.modules.items()) if name.partition(".")[0] != "hub"
+                        and (getattr(module, "__file__", None) or "").startswith(f"{MX}{os.sep}")}
     env, path, temp, writes = dict(os.environ), sys.path[:], tempfile.tempdir, sys.dont_write_bytecode
     modules = {name: sys.modules.pop(name) for name in under_mx()}
     try:
@@ -863,15 +909,15 @@ class Reads(list):
     """The keys of the units the hub reads while this is entered, and what the disk watch had heard (`heard`) at each
     read of the hub: None where it read every unit."""
 
-    def __init__(self, module):
+    def __init__(self, hub: "server.Hub"):
         super().__init__()
-        self.module, self.heard = module, []
+        self.hub, self.heard = hub, []
 
     def __enter__(self) -> "Reads":
-        self.kept_view, self.read_changed = self.module.kept_view, self.module.read_changed
-        self.module.kept_view = lambda key, *rest: (self.append(key), self.kept_view(key, *rest))[1]
-        self.module.read_changed = lambda heard: (self.heard.append(heard), self.read_changed(heard))[1]
+        self.kept_view, self.read_changed = self.hub.units.kept_view, self.hub.units.read_changed
+        self.hub.units.kept_view = lambda key, *rest: (self.append(key), self.kept_view(key, *rest))[1]
+        self.hub.units.read_changed = lambda heard: (self.heard.append(heard), self.read_changed(heard))[1]
         return self
 
     def __exit__(self, *_) -> None:
-        self.module.kept_view, self.module.read_changed = self.kept_view, self.read_changed
+        self.hub.units.kept_view, self.hub.units.read_changed = self.kept_view, self.read_changed
