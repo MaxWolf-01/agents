@@ -1,5 +1,5 @@
-"""The queue of what waits on the user: what the hub tab marked of its items, their judgments, and the life items lifelog
-lists."""
+"""The queue of what waits on the user: its judgments, the ranking that writes them, the life items lifelog lists, and how an
+item is signed."""
 
 import json
 import re
@@ -7,13 +7,9 @@ import subprocess
 import threading
 from pathlib import Path
 
-from .disk import Disk
-from .kept import Kept, read_json, write_json
-from .peers import RELAY
+from .disk import Disk, refusal, still_runs
+from .kept import Kept
 
-
-QUEUE_KEPT = 60 * 86400
-"""Seconds a mark on an item of the queue is kept: one on an item that has gone since is let go after it."""
 
 GRADES = range(4)
 """An item's urgency and importance, each a grade: 0 not at all, 1 a little, 2 much, 3 most."""
@@ -42,12 +38,14 @@ columns)."""
 
 
 class Queue:
-    """The user's marks on what waits on them, its judgments, and the life items."""
+    """The judgments of what waits on the user, the ranking that writes them, and the life items."""
 
-    def __init__(self, disk: Disk, kept: Kept, *, clock, judgments: Path | None, lifelog: tuple[str, ...]):
+    def __init__(self, disk: Disk, kept: Kept, *, clock, judgments: Path | None, rank: str, lifelog: tuple[str, ...]):
         self.disk, self.kept, self.clock = disk, kept, clock
         self.judgments_file = judgments
         """The file the judgments of the queue's items are read from (--judgments); None where this hub reads none."""
+        self.rank_command = rank
+        """The command that has what waits ranked now (--rank)."""
         self.lifelog = lifelog
         """The command that runs lifelog, which `sql --json <query>` follows; none where this hub lists no life items (--lifelog)."""
         self.life = {"items": [], "failed": [], "at": None}
@@ -55,49 +53,6 @@ class Queue:
         self.life_asking = threading.Lock()
         self.life_changed = lambda: None
         """Called once lifelog lists something else."""
-
-    def queue_file(self) -> Path:
-        return self.kept.state / "queue.json"
-
-    def queue_marks(self) -> dict[str, dict]:
-        """What the user marked of the queue's items, by the item's id as the hub tab names it: {"sig", "at", "dismissed"?,
-        "place"?}. "sig" is the item as it stood when marked, by which the tab lets the mark lapse once the item changes."""
-        marks = read_json(self.queue_file())
-        return marks if isinstance(marks, dict) else {}
-
-    def queue_mark(self, body: dict) -> tuple[int, dict]:
-        """The user dismissed an item of the queue, or took it back, or placed it in a quadrant of the matrix ([urgent,
-        important]), or put it back where its judgment places it: what a body leaves out stays as it was."""
-        item, sig = body.get("id"), body.get("sig")
-        if not isinstance(item, str) or not item or not isinstance(sig, str):
-            return 400, {"error": "a mark names its item's id and sig"}
-        place = body.get("place")
-        if "place" in body and place is not None and not (isinstance(place, list) and len(place) == 2 and set(place) <= {0, 1}):
-            return 400, {"error": f"no place {place!r}: a quadrant is [urgent, important], each 0 or 1"}
-        with self.kept.lock:
-            marks = {k: m for k, m in self.queue_marks().items() if m.get("at", 0) > self.clock.time() - QUEUE_KEPT}
-            mark = {k: v for k, v in marks.get(item, {}).items() if k in ("dismissed", "place")} if marks.get(item, {}).get("sig") == sig else {}
-            if "dismissed" in body:
-                mark["dismissed"] = bool(body["dismissed"])
-            if "place" in body:
-                mark["place"] = place
-            mark = {k: v for k, v in mark.items() if v}
-            if mark:
-                marks[item] = {"sig": sig, "at": self.clock.time(), **mark}
-            else:
-                marks.pop(item, None)
-            write_json(self.queue_file(), marks)
-        self.kept.broadcast({"type": "queue"})
-        return 200, {"ok": True, "queue": marks}
-
-    def review_marks(self, host: str) -> dict[str, dict]:
-        """The marks a review hub keeps of a peer's items, by the ids the peer gives them."""
-        return {k.removeprefix(f"{RELAY}{host}/"): m for k, m in self.queue_marks().items() if k.startswith(f"{RELAY}{host}/")}
-
-    def review_mark(self, host: str, body: dict) -> tuple[int, dict]:
-        """A mark on a peer's item, kept by a review hub as its own, answered as the peer would answer it."""
-        code, said = self.queue_mark({**body, "id": f"{RELAY}{host}/{body.get('id')}"} if isinstance(body.get("id"), str) and body["id"] else body)
-        return (code, {**said, "queue": self.review_marks(host)}) if code == 200 else (code, said)
 
     def judgments(self) -> dict:
         """The judgments --judgments holds, by item id: {"urgent", "important", "why", "step"}, the two grades of GRADES,
@@ -115,6 +70,28 @@ class Queue:
                  for k, j in held.items() if judged(j)}
         unread = sorted(held.keys() - items.keys())
         return {"items": items, "failed": f"{self.judgments_file}: no grades of 0 to 3 in {', '.join(unread)}" if unread else None}
+
+    def ranking(self) -> dict | None:
+        """How the ranking stands, as `ranking.json` beside --judgments has it, and whether what ranks still runs ("on");
+        None where this hub can ask for none."""
+        if not self.rank_command or self.judgments_file is None:
+            return None
+        path = self.judgments_file.with_name("ranking.json")
+        try:
+            kept = json.loads(path.read_text()) if self.disk.stamp(path) else {}
+        except (OSError, ValueError):
+            kept = {}
+        on = bool(kept) and still_runs(kept)
+        return {"on": on, "running": on and kept["running"], **{k: kept.get(k) for k in ("pid", "last", "next", "every")}}
+
+    def rank(self, run=subprocess.run) -> tuple[int, dict]:
+        """Have what waits ranked now, which starts what ranks where it is off."""
+        if (ranking := self.ranking()) is None:
+            return 409, {"error": "this hub asks for no ranking: it has no --rank, or no --judgments"}
+        if ranking["running"]:
+            return 409, {"error": "a ranking is under way"}
+        why = refusal(self.rank_command, run)
+        return (200, {"ok": True}) if why is None else (502, {"error": why})
 
     def life_answer(self) -> dict:
         """The life items as last listed, asking lifelog again in the background once they are LIFE_EVERY old: a read of the
@@ -150,10 +127,12 @@ class Queue:
 
     def life_items(self, source: str, rows: list[dict]) -> list[dict]:
         """A source's rows as the queue's items: {"id", "source", "title", "detail", "at"} for an appointment, where the
-        user has to be at a time, and "due" in its stead for what has to be done by one."""
+        user has to be at a time, and "due" in its stead for what has to be done by one,
+        with the item's "sig" (signed)."""
         if source == "calendar":
             return [item for r in rows if (item := self.calendar_item(r))]
-        return [{"id": f"{source}:{r['title']}", "source": source, "title": r["title"], "detail": "", "due": r.get("due")} for r in rows]
+        return [{"id": f"{source}:{r['title']}", "source": source, "title": r["title"], "detail": "", "due": r.get("due"),
+                 "sig": signed(r["title"], r.get("due"))} for r in rows]
 
     def calendar_item(self, r: dict) -> dict | None:
         """A calendar event as an appointment or a deadline, None where it is nothing the user is to act on: a left-out
@@ -163,10 +142,15 @@ class Queue:
             return None
         item = {"id": f"calendar:{feed}:{title}:{start:.0f}", "source": feed, "title": title, "detail": f"{feed} calendar"}
         if feed in DEADLINE_FEEDS and re.search(r"\bcloses\s*$|\bdue\b", title, re.I):
-            return {**item, "due": start}
+            return {**item, "due": start, "sig": signed(title, start)}
         if feed in DEADLINE_FEEDS and re.search(r"\bopens\s*$", title, re.I) or start > self.clock.time() + APPOINTMENTS_AHEAD:
             return None
         return {**item, "at": start}
+
+
+def signed(*parts) -> str:
+    """An item as it stands, which a mark on it is kept with: the parts as JSON, a whole number without its point."""
+    return json.dumps([int(p) if isinstance(p, float) and p.is_integer() else p for p in parts], ensure_ascii=False, separators=(",", ":"))
 
 
 def judged(j) -> bool:

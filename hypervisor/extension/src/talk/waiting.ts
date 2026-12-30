@@ -8,13 +8,10 @@ import type { Waiting } from "./core.ts";
 /** How much of what an item rests on the voice is given. */
 const RECAP = 1500;
 
-/** An item that is due sooner than this has a reason to come up, though he put it off. */
-const DUE_MS = 24 * 3_600_000;
-
-/** The queue as a talk takes it at `now`, the most important first. `pageOf` is where a browser finds a link of an item. */
+/** The queue as a talk takes it at `now`, the most important first and what he skipped last. `pageOf` is where a browser finds a link of an item. */
 export function toTell(queue: Queue, pageOf: (href: string, peer?: string) => string, now: number): Waiting[] {
 	const sessions = new Map(queue.sessions.map((session) => [session.unit, session]));
-	return queue.items.toSorted((a, b) => rank(a) - rank(b) || score(b) - score(a) || (a.since ?? 0) - (b.since ?? 0)).map((item) => told(item, pageOf, now, item.asked && sessions.get(item.asked.unit)));
+	return queue.items.toSorted((a, b) => (a.skipped ?? 0) - (b.skipped ?? 0) || rank(a) - rank(b) || score(b) - score(a) || (a.since ?? 0) - (b.since ?? 0)).map((item) => told(item, pageOf, now, item.asked && sessions.get(item.asked.unit)));
 }
 
 /** The hub's quadrants in its reading order, by his own placing before the judgment; what nothing placed comes last. */
@@ -27,8 +24,7 @@ function rank(item: Item): number {
 const score = (item: Item) => (item.judged ? item.judged.urgent + item.judged.important : 0);
 
 function told(item: Item, pageOf: (href: string, peer?: string) => string, now: number, session?: Session): Waiting {
-	const { id } = item;
-	const version = `${item.version}${item.due !== undefined && item.due * 1000 < now + DUE_MS ? " due" : ""}`;
+	const { id, version } = item;
 	const ago = (at: number) => `${age(now - at * 1000)} ago`;
 	const minor = rank(item) === 3 || (rank(item) === 4 && item.kind === "life");
 	const link = item.links[0];

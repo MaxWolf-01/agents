@@ -269,7 +269,7 @@ def test_no_path_a_tool_call_names_costs_the_reading(tmp_path_factory: pytest.Te
 def test_a_character_cut_in_half_costs_no_reading(home: Path, machine: Machine) -> None:
     said(home, *LAMP_TALK, (5, "user", "the lamp \ud83d"))
     read(home)
-    assert "USER: the lamp ?" in machine.given and len(machine.filed) == 1
+    assert "USER: the lamp \ufffd" in machine.given and len(machine.filed) == 1
 
 
 def test_a_tracker_that_cannot_be_read_is_said_and_costs_no_other(home: Path, machine: Machine) -> None:

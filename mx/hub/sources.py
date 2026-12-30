@@ -12,7 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .loads import BIN, SKILLS
-from .disk import ASK_WAIT, Disk, Memo
+from .disk import ASK_WAIT, Disk, Memo, refusal, still_runs
 
 
 @dataclass
@@ -72,7 +72,7 @@ class Sources:
         """An agent directory's root of its tracker, which does not move."""
         self.bin = BIN
         """Where the commands the hub runs are, `job` and `diffview`."""
-        self.tracker = SKILLS / "tracker" / "tracker.py"
+        self.tracker = SKILLS / "tracker" / "tracker_data.py"
         self.home = Path.home().resolve()
         self.job_state = Path(os.environ.get("JOB_STATE_DIR") or self.home / ".local" / "state" / "jobs")
         self.statuslines = self.front_end.base_harness.statuses()
@@ -368,24 +368,16 @@ class Sources:
             state = {}
         if not state and not self.sort_command:
             return None
-        if running := state.get("running"):
-            try:
-                said = Path(f"/proc/{running['pid']}/stat").read_text().rsplit(")", 1)[1].split()
-            except OSError:
-                said = None
-            running = running if said and said[0] != "Z" and said[19] == running["started"] else None  # Z: dead, and not yet reaped
-        return {"result": state.get("result"), "failed": state.get("failed"), "running": running, "can_sort": bool(self.sort_command)}
+        running = state.get("running")
+        return {"result": state.get("result"), "failed": state.get("failed"), "running": running if running and still_runs(running) else None, "can_sort": bool(self.sort_command)}
 
     def sort_purposes(self, run=subprocess.run) -> tuple[int, dict]:
         if not self.sort_command:
             return 409, {"error": f"{self.host} sorts no hours by purpose: its hub has no --sort-purposes"}
         if (state := self.purposes_state()) and state["running"]:
             return 409, {"error": "a sorting is under way"}
-        try:
-            ran = run(shlex.split(self.sort_command), capture_output=True, text=True, timeout=ASK_WAIT, check=False)
-        except (OSError, subprocess.TimeoutExpired) as e:
-            return 502, {"error": f"the sorting did not start: {e}"}
-        return (502, {"error": f"the sorting did not start: {ran.stderr.strip()[-300:]}"}) if ran.returncode else (200, {"ok": True})
+        why = refusal(self.sort_command, run)
+        return (200, {"ok": True}) if why is None else (502, {"error": f"the sorting did not start: {why}"})
 
     def agent_hours(self, before: dict | None) -> dict | None:
         """What --agent-hours says, None without one and where no agent worked in the last 7 days. Asked again
@@ -422,10 +414,12 @@ class Sources:
         """Whether a directory is one of this host's accounts, however it is spelled."""
         return account_of(path) in (account_of(a) for a in self.accounts())
 
-    def called(self, session: str | None, records: Path | None = None) -> str:
-        """The code of the session a context is of, in this host's records or the given ones; "" where they have none."""
-        record = session and self.front_end.base_harness.by_context(session, records)
-        return record["code"] if record else ""
+    def recorded(self, session: str | None, records: Path | None = None) -> dict[str, str]:
+        """What this host's records, or the given ones, say of the session a context is of: the code it is called by, and
+        what the session that started it is called; "" for what they do not have."""
+        base_harness = self.front_end.base_harness
+        record = session and base_harness.by_context(session, records)
+        return {"called": record["code"], "started_by": base_harness.started_by(record, records)} if record else {"called": "", "started_by": ""}
 
     def dispatched(self, pid: int) -> bool:
         """A dispatched worker's process: it stays on the mx its run started with, and its environment says it is one."""

@@ -1,3 +1,80 @@
+## 1.2.16
+
+- The check of what a cleanup leaves counts jobs alone
+  `job` keeps its lock files in `.starting` beside the jobs since af40a1ac, and the check took that folder for a job left behind, so it failed in every whole run since. A fix to one line of a test; no product code changes. Checked on xmg19: the check itself passes.
+- Every later stage of the retro reads the whole month of the user's messages
+  A retro now sorts the past month of the user's messages near the start of a run, right after its fresh reading of the period, where it did so after most stages had finished. The file it hands on holds every reading by week, with example messages and how often two readings by models agreed, where it held two lists of groups. The stages that pick, trace or weigh read it: follow-up, go-deep, the lens pass, prompting and synthesis. Follow-up also writes `again.md`, which holds each thing the user had to say again against the rules already written, and says whether the rule does not hold, is not read where the agent acts, was written since, or is missing. The fresh reading gets none of it, and a test holds that.
+
+## 1.2.15
+
+- Each machine starts the workers asked for on it, also while pc is away
+  Every machine keeps the workers asked for on it and makes their starts itself; pc keeps only the order across all of them. After three minutes without an answer from pc a machine goes through its own in the order they came, and once pc answers, what has not started stands in its one list again. A start has a number that its target takes once, and a target that said a start was not made refuses it from then on, however late it arrives, also after a reboot or a power cut.
+
+## 1.2.14
+
+- A machine that hangs no longer holds up the hub's own pages, and its place menu keeps the keyboard
+  The hub tab opens its event streams at the port's other name (localhost for 127.0.0.1), which has six connections of its own, and what it asks of a peer by itself goes one request at a time and is given up within seconds. A click on this host's page took 5 to 15 s while a peer hung, and takes 0.07 s now. The chip that opens the place menu keeps the keyboard when it is drawn anew, so esc closes the menu.
+- What waits on the user is ranked every 50 minutes at most, and at once by a button
+  Changes of the queue are gathered: the first after a ranking waits until 50 minutes after that one began, and nothing runs where nothing changed. A button in the hub, with the key `n`, ranks at once and shows how long until the next ranking; what came since the last one is marked as not ranked yet. Where the hypervisor is off, the rail says so and a press starts it. The hub reads how the ranking stands from `ranking.json` beside the judgments, which the hypervisor writes. The button needs the hub's new `--rank`.
+- The skills show, dispatch and tracker, shorter
+  An agent that dispatches a ticket without children reads 37% less, one that files or rules on a ticket 27% less, a worker 12% less and one that builds a page 8% less. Each rule is said once, what a command's --help says stays there, and what only a ticket with children needs moves to dispatch's TREE.md. Three things fd4a640b had left red in `make check` are repaired: the README's figures are rendered again, how-a-ui-behaves.html shows the scrollbar rule, and what mq's scratch leaves behind is tested in the fast suite.
+- A command reaches its shell as written
+  `systemd-run --scope` puts in words of its own environment for a `${x}` or `$$` in the command it is given. Since 9e992413 every Bash call of every agent on the laptop goes that way, so a shell's own variables came out empty: `rm -rf "${dir}/build"` ran as `rm -rf "/build"`. `job` under JOB_SLICE, `room run`, a worker's runner and the retro's sandbox now pass `--expand-environment=no`; a check of `job` and one of `room` fail without it.
+- What waits on the user is skipped, put off, done or taken back, by a press, a key or a word
+  Each act is one call of the hub's (`POST /api/queue`, `container-hub act`), kept in one record on the machine where the item waits; a peer's item is acted on there. What is put off is gone from every list until its time or until it changes, and a time past its deadline is said before it is taken. "Done" is typed with its word into the session that asked, and the act is refused where that fails.
+- The README's images are drawn from the house tokens as they are
+  The four README figures are rendered again, since the thin scrollbars changed the tokens they link and `make check` refused every tree for it.
+- The hub draws the open work as a map, and the evening's fixes
+  The hub gains a landscape page, a map of all unfinished tickets and open sessions with related work placed close together; it shows what has gone quiet or waits on max, and which tickets are worth most for an hour of his time. Fixes in the background tools: starting one job name twice at once runs a single job, cleanup reports worktrees it could not delete, an unresponsive host counts as unreachable after 30 seconds, ticket boards show raw HTML as text, and dependencies move up. Every page of the house style has thin scrollbars with nothing behind them, and the show skill carries that rule.
+- The tracker reads only the tickets that changed
+- Test runs leave no script environments
+- Unattended runs wait out an outage
+- The check of half a character expects U+FFFD
+  The reader of transcripts makes half a character U+FFFD since 09fe4a1f; one check of the handoff's thread reader still expected a question mark.
+- The adapters hold a read-only run to reading, and lose no message to a slow tmux
+  11 bugs of the code between mx and each base harness, each with its check. A run held to `--reads` alone could write and edit files, the cold reader among them; one tmux answer slower than 10 s lost a job's message to its agent; one dropped connection ended the reading of every plan's quota; a prompt that opens with a dash failed a worker's resume; and a process whose name is no UTF-8 broke the lookup of the session above it.
+- The session page and its hooks lose nothing an agent or the user wrote
+  17 bugs, each with its check. A click on a page still loading no longer replaces the answers staged before it; a session's records reach the agent repo's history whatever its `show/` holds; half an emoji, a line separator of Unicode's or a cut-off log line ends no page; a full disk leaves each file whole or as it was; code in any fence hides no section; and the hook against `pkill -f` lets its own advice through and catches `--full`.
+
+## 1.2.13
+
+- A hung lock never outlasts its limit
+  The time limit on work with mx's session records repeats its alarm until one is heard, and ends the block by an exception no read under it catches. A prompt or a pickup could hang by it as the release did.
+- A job runs under its caller's memory and CPU ceiling
+  `JOB_SLICE`, which the dotfiles' claude-shell sets on the laptop, puts each job's command in a systemd slice. tests/job/job.test on xmg19: 184 checks green, none red, when it landed; its last ones were still running. max, 2026-12-29: skip the suite for this kind of merge.
+- The hypervisor has a shell
+  It has pi's bash tool as every pi session of mx's has it: a call past 30 s becomes a job, whose end starts a turn and is told at the next start where the hypervisor was off. Small things it does itself, `lifelog` and git logs among them; code, tickets, docs and work max wants to watch still go to a session. Its commands carry none of what its own pi signs in with. ADR 0007 replaces 0004.
+- Work waits in one queue, and each machine says whether it has room
+  `room` holds each machine's list of heavy runs: a suite or a build asks for memory through `room run`, waits until it is free and is ended at its limit, and `make test`, `check`, `coverage` and `test-full-path` ask by themselves. `queue` holds the workers of every machine that have not started; `dispatch ctl spawn` hands a worker to it, and `queue first`, `hold`, `only` and `go` change the order. `hosts` shows both. A hook tells an agent how to ask where the kernel ended a command that did not. ADR 0006 has the reasons.
+- fix(adapters): a session in a tmux pane is found there though Claude Code's registry names none
+  Claude Code sometimes leaves a session's tmux pane out of its registry entry, as when many sessions start at once. mx took such a session for one outside tmux, so the hub gave it no input box, an Enter it lost was not pressed again, and a message to it once resumed found no pane. The pane is now read from the environment of the session's process where the entry names none; a process outside tmux still has none.
+- Answers staged before a hand-off are staged on the new session's page
+  What max staged on a session page and had not sent is now on the page of the session that took the handoff over. Before, only the old page could pass it on, and the hub closes that page as its session ends, so the answers stayed behind under the ended session. The new page fetches them from the pages that held the item before, however many hand-offs ago, past sessions that draw no page. An answer already given on the new page wins, and the older one goes. With no hub, staging is kept under the context's id in place of the session's code.
+
+## 1.2.12
+
+- Claude reviews from a Gemini worker write their report
+- No fast test waits out a retry
+- A link to another session's page goes there at once
+  In the hub tab, a click on a link to another session, such as a handoff's successor, opens that session immediately where the tab already holds it. Before, the tab first read all the host's sessions again, over 20 s on a busy host, showed nothing meanwhile, and held up every other link clicked. A session the tab does not hold yet still waits for that read; the rail's log says so, and other links keep working. A link that resolves late no longer takes the user away from where they have gone since.
+- Help texts say the user
+- A page's links to files open outside the hub tab too
+  A link to a file on a markdown page or a session page, written as a file:// address, did nothing where the page was open in a browser tab of its own, since a browser refuses such an address on a page it got over http. Every page the hub serves now points these links at the hub's own copy of the file there, under the host's prefix for a page of another machine; in the hub tab they work as before. One place does it for all pages, and the session page's own version of it is gone.
+- The hub in modules
+- mx installs on somebody else's machine
+  `mx-check`, new, names the tools a machine lacks and what each is for, and installs nothing. Without uv the hooks do nothing and a session's start says so once, where every prompt showed errors. With no machines list, `hosts` places a worker on this machine; dispatch names a missing git, tmux, jq, uv, pgrep or claude; `review` and `model-runs` run on uv's Python where there is no `python3`; `pick-model` gives its reason for not knowing the quota once. The README's "On your machine" says how to take the setup, the plugin alone or the clone with `mx/adapters/install`, how `agent/` is kept, and what in it fits max alone. The tracker and dispatch skills say "standing instructions" where they named Claude Code's CLAUDE.md, which Gemini and pi do not have. `tests/test_stranger_install.py` runs the README's steps in an empty Debian up to a dispatched worker, against a stand-in for the model's API.
+- A held Claude run writes where its --writes reaches through a symlink
+  Claude Code matches a write against the real path, so a rule naming only a symlinked path refused it. On an Antigravity worker home is a folder of links, so both code-review subagents of the first two agy-built tickets were refused their reports. The write and hide rules of a held Claude run now name the real path beside the given one; a model-runs check holds it, and a live Haiku run wrote through the link with the fix and was refused without it. The merge's check leaves out the two live agy runs, which Gemini's five-hour quota refused.
+- The thread reader sees the question beside each answer
+  At a pickup it now reads the turn records of the session's page whole, with the question or to-do under each line of max's that answers one, where it had only the last 1,200 characters the agent wrote. On 17 of his sessions, read twice each, it finds 15 of 16 known lost threads instead of 11, with 5 needless instead of 4, for about 2 cents more a pickup. More effort and opening files did no better and are not in it.
+- Skills say the user
+- An Antigravity worker's shell is a plain one
+- The tmux skill is gone, and `job --help` is where a long run is explained
+  The skill that taught agents to run long commands is removed; `job`, which it described, stays as it was. AGENTS.md asks for `job --help` before the first `job run` and names what is there: a message only on failure, an earlier reminder, a server, a prompt for max. Three facts that stood only in the skill moved: a driven terminal program gets a tmux server of its own and a session no message reaches waits with `job wait` (AGENTS.md), and one unlock reaches one command, a pane is read through `job log`, and `job` works alone on a host without mx (`job --help`). The skills that pointed to it name `job`.
+- The panel on agents' time shows dollars beside the hours
+  One switch, hours | dollars, redraws the same weeks and roles by what their tokens cost at list price, split by what the tokens did. Beside each role stands what an agent hour of it cost, and a click on a role in dollars lists its jobs, the dearest first. The prices, their source and day, and that max pays by subscription stand behind `?`. A hub whose `agent-hours` says no dollars draws the panel as before.
+- A renewal runs on its session's login
+
 ## 1.2.11
 
 - A pickup in the sessions' checks starts no thread reader
