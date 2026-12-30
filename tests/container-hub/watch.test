@@ -268,6 +268,18 @@ try:
     ranker.wait()
     check("...and its process gone, that it is off", (["disk"], False, False), ranking())
 
+    # what records the killed sessions, on a host that has a unit for it
+    recorder = sleeper()
+    fakes.page(w.home / ".local/state/mx/watched-sessions.json", json.dumps({"pid": recorder.pid, "started": fakes.started(recorder.pid)}))
+    fakes.page(w.home / ".config/systemd/user/killed-sessions.service", "[Service]\n")
+    w.hub.disk.watch.whole = True
+    watched.until_told()
+    watched.settled()
+    recorder.kill()
+    recorder.wait()
+    check("the end of what records the killed sessions tells the tab they are missed", (["disk"], True),
+          ([e["type"] for e in watched.until_told()], w.hub.units.hub_view()["kills_missed"]))
+
     watched.settled()
     with fakes.Reads(w.hub) as read:
         stop, lines = threading.Event(), [fakes.transcript(READER, alpha).splitlines()[0] + "\n"]
