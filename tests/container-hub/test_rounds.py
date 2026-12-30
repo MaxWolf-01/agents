@@ -435,3 +435,19 @@ def test_a_first_read_shares_citations_per_repo_and_never_rereads_the_registry_p
     assert len(view["units"]) == len(sids)
     assert all(len(u["asks"]) == 1 for u in view["units"])
     assert (cites_calls[0], reg_calls[0]) == (1, 0)
+
+
+def test_an_ended_sessions_open_cards_render_only_once_it_resumes(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ended sessions show no `asks`, so their cards are not rendered until the session runs again."""
+    alpha = w.repo("alpha", [("map-columns", None, ONE)])
+    d = w.home / ".claude" / PAGES / ONE
+    page(d / "agent-repo", f"{alpha / 'agent'}\n")
+    page(d / "session.md", f"---\nsession: {ONE}\n---\n\n# Ended\n")
+    w.turn_record(d, 1, "Waiting on Q1", questions=("Q1",), at=w.clock.tick())
+    w.opened(page(d / "index.html"), ONE)
+    asks_calls = [0]
+    real_asks = w.hub.units.asks
+    monkeypatch.setattr(w.hub.units, "asks", lambda *a, **k: (asks_calls.__setitem__(0, asks_calls[0] + 1), real_asks(*a, **k))[1])
+    assert w.view(ONE)["asks"] == [] and asks_calls[0] == 0
+    w.registered(ONE, cwd=alpha)
+    assert len(w.view(ONE)["asks"]) == 1 and asks_calls[0] == 1

@@ -951,7 +951,10 @@ def test_following_index_matches_unindexed_handoffs_and_checks_each_previous_onc
             cache[resolved] = session_page.following_in(resolved)
         return cache[resolved]
 
-    token = session_page.FOLLOWING.set((lambda place, sid: index(place)[0].get(sid, ""), lambda place, sid: index(place)[1].get(sid, ())))
+    token = session_page.FOLLOWING.set(session_page.Following(
+        before=lambda place, sid: index(place)[0].get(sid, ""),
+        after=lambda place, sid: index(place)[1].get(sid, ()),
+    ))
     try:
         actual = handoffs_of(chain, transcript)
     finally:

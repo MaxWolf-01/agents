@@ -91,10 +91,19 @@ CARRIED_ITEM = re.compile(r"^- \[([^\]]+)\]", re.M)  # the handle a question or 
 # was read, and the session it named. `successors` asks every session beside the one being read
 # for its `previous`, so without it a process reading N sessions reads each of those files N times.
 PREVIOUS_READ: dict[str, tuple[tuple[int, ...], str]] = {}
-# Per-place lookups `(predecessor_of, successors_of)` backed by `following_in`, set by a caller
-# that reads many sessions so each directory's `previous` is read once per place rather than once
-# per session read.
-FOLLOWING: ContextVar[tuple[Callable[[Path, str], str], Callable[[Path, str], tuple[str, ...]]] | None] = ContextVar("FOLLOWING", default=None)
+
+
+@dataclass(frozen=True)
+class Following:
+    """Per-place lookups used when reading many sessions in one pass: each directory's `previous` is
+    scanned once per place (`following_in`), and `places` resolves a session's neighbourhoods once."""
+
+    before: Callable[[Path, str], str]
+    after: Callable[[Path, str], tuple[str, ...]]
+    places: Callable[[Path], list[Path]] | None = None
+
+
+FOLLOWING: ContextVar[Following | None] = ContextVar("FOLLOWING", default=None)
 # A `previous` changed less than this long ago is read every time rather than remembered: a rewrite
 # within one tick of the filesystem's clock can leave its size and times as they were. Two seconds
 # is FAT's tick, the coarsest a local filesystem keeps; a network filesystem whose server's clock
@@ -452,7 +461,7 @@ def sessions_before(directory: Path) -> Iterator[Path]:
     """The directories of the sessions `directory`'s goes on from, over handoffs, the last one first; that of one which has
     none here is where it would be beside the one it handed over to."""
     following, passed = FOLLOWING.get(), {directory.name}
-    while (named := following[0](directory.parent, directory.name) if following is not None else predecessor(directory)) and named not in passed:
+    while (named := following.before(directory.parent, directory.name) if following is not None else predecessor(directory)) and named not in passed:
         passed.add(named)
         yield (directory := kept_in(directory, named))
 
@@ -525,9 +534,10 @@ def successors(directory: Path) -> dict[str, Path]:
     (`neighbourhoods`), whether or not they hold a page yet: one handoff split into several has
     several."""
     found, following = {}, FOLLOWING.get()
-    for place in reversed(neighbourhoods(directory)):  # the nearest place wins for a session found twice
+    places = following.places(directory) if following and following.places else neighbourhoods(directory)
+    for place in reversed(places):  # the nearest place wins for a session found twice
         if following is not None:
-            named = following[1](place, directory.name)
+            named = following.after(place, directory.name)
         elif place.is_dir():
             # by os's own calls on strings: this runs once for every session beside each one read
             with os.scandir(place) as entries:

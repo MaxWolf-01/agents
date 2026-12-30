@@ -213,7 +213,7 @@ class Units:
                                    else {"status": "gone", "title": s, "diff": []})} for s in slugs]
         state = None if not session else self.sources.shown_state(entry, memo) if entry else "ended"
         last = self.last_turn(session_page, entry, memo)
-        said = self.page_says(session_page.parent if session_page and session_page.is_file() else None, memo)
+        said = self.page_says(session_page.parent if session_page and session_page.is_file() else None, memo, with_asks=state in LIVE_STATES)
         title = ((records and session_title(records)) or (session and self.sources.transcript_read(session, memo).title) or (entry or {}).get("name")
                  or (f"session {session[:8]}" if session else "loose pages"))
         board = tracker.agent / "board.html" if tracker else None
@@ -288,11 +288,19 @@ class Units:
             times.append(entry["changed"])
         return max(times, default=0)
 
-    def place_following(self, place: Path, memo: Memo) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
-        """Who follows whom directly under `place`, read in one pass and kept until a session directory or a `previous`
-        file there changes."""
-        resolved = place.resolve()
+    def resolve_path(self, path: Path, memo: Memo) -> Path:
+        return memo.for_read(("resolve", path), path.resolve)
 
+    def neighbourhoods_of(self, directory: Path, memo: Memo) -> list[Path]:
+        """`page_reader.neighbourhoods(directory)`, caching `homes()` and `Path.resolve()` for this read."""
+        agent = self.page_reader.agent_repo_of(directory)
+        home_pages = memo.for_read("page_homes", lambda: tuple(place / self.page_reader.PAGES for place in self.page_reader.homes()))
+        places = [directory.parent, *home_pages, *([agent / self.page_reader.SESSIONS.name] if agent else [])]
+        return list({self.resolve_path(place, memo): place for place in places}.values())
+
+    def place_following(self, resolved: Path, memo: Memo) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+        """Who follows whom directly under `resolved`, read in one pass and kept until a session directory or a
+        `previous` file there changes."""
         def read() -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
             self.disk.looked(resolved, "*")
             return self.page_reader.following_in(resolved, self.disk.looked)
@@ -300,33 +308,35 @@ class Units:
         return memo.once(("following", resolved), read)
 
     def following_index(self, memo: Memo):
-        """Per-place `(predecessor_of, successors_of)` backed by `place_following`, the successors keyed per session so a
-        successor coming or going reads only the session it followed again."""
-        def before(place: Path, sid: str) -> str:
-            return self.place_following(place, memo)[0].get(sid, "")
-
-        def after(place: Path, sid: str) -> tuple[str, ...]:
-            resolved = place.resolve()
-            return memo.once(("following", resolved, sid), lambda: self.place_following(resolved, memo)[1].get(sid, ()))
-
-        return before, after
+        """Per-place `Following` lookups backed by `place_following` and per-read resolved neighbourhoods."""
+        return self.page_reader.Following(
+            before=lambda place, sid: self.place_following(self.resolve_path(place, memo), memo)[0].get(sid, ""),
+            after=lambda place, sid: self.place_following(self.resolve_path(place, memo), memo)[1].get(sid, ()),
+            places=lambda directory: self.neighbourhoods_of(directory, memo),
+        )
 
     def session_following(self, directory: Path, memo: Memo) -> tuple:
-        """Who goes on from `directory`'s session and the stamp of each successor's `turns/00.md` (`CARRIED`)."""
-        self.disk.looked(directory / self.page_reader.AGENT_REPO)
-        token = self.page_reader.FOLLOWING.set(self.following_index(memo))
-        try:
-            after = self.page_reader.goes_on_in(directory)
-        finally:
-            self.page_reader.FOLLOWING.reset(token)
-        return tuple((name, str(there), self.disk.stamp(there / "turns" / self.page_reader.CARRIED)) for name, there in sorted(after.items()))
+        """Who goes on from `directory`'s session and the stamp of each successor's `turns/00.md` (`CARRIED`).
+        A shared reader of its own per session directory, so a successor coming or going reads only the session it
+        followed again, and warm reads pay one dict lookup."""
+        def read() -> tuple:
+            self.disk.looked(directory / self.page_reader.AGENT_REPO)
+            token = self.page_reader.FOLLOWING.set(self.following_index(memo))
+            try:
+                after = self.page_reader.goes_on_in(directory)
+            finally:
+                self.page_reader.FOLLOWING.reset(token)
+            return tuple((name, str(there), self.disk.stamp(there / "turns" / self.page_reader.CARRIED)) for name, there in sorted(after.items()))
 
-    def page_says(self, directory: Path | None, memo: Memo | None = None) -> dict:
+        return memo.once(("following-of", directory), read)
+
+    def page_says(self, directory: Path | None, memo: Memo | None = None, *, with_asks: bool = True) -> dict:
         """What a session's page directory says it needs: how many questions and to-dos are open, by the reader's own rule, when
         the newest turn record was written, and the status line, the newest turn's headline: a turn record's H1, or
         the first line of a chat turn's reply. A record's time is its file's, which the transcript would only confirm
         at the cost of reading all of it. Read again only once a record, or the session.md the reader also reads and may
-        refuse, or the page or its successors have changed."""
+        refuse, or the page or its successors have changed; without `with_asks`, open cards are rendered only once the
+        session can take an answer."""
         if not directory:
             return NOTHING_SAID
         memo = Memo() if memo is None else memo
@@ -337,10 +347,10 @@ class Units:
         following = self.session_following(directory, memo)
         signature = (self.disk.stamp(directory / "session.md"), self.disk.stamp(directory / "index.html"),
                      *((p.name, st.st_mtime_ns, st.st_size) for p, st in records.items()), following)
-        if (hit := self.page_said.get(directory)) and hit[0] == signature:
+        if (hit := self.page_said.get(directory)) and hit[0] == signature and (not with_asks or hit[1]["asks"] is not None):
             return hit[1]
         written = lambda t: datetime.fromtimestamp(records[t.path].st_mtime, UTC) if t.path in records else None
-        resolve_tickets = lambda tickets: memo.for_read(("resolver", tickets.resolve()), lambda: self.page_reader.qualified.resolver(tickets))
+        resolve_tickets = lambda tickets: memo.for_read(("resolver", self.resolve_path(tickets, memo)), lambda: self.page_reader.qualified.resolver(tickets))
         token = self.page_reader.FOLLOWING.set(self.following_index(memo))
         try:
             session = self.page_reader.read_session(directory, Path(os.devnull), registered={}, resolve_tickets=resolve_tickets)
@@ -353,7 +363,8 @@ class Units:
         else:
             questions = self.page_reader.open_questions(session)
             todos = self.page_reader.open_todos(session)
-            said = {"questions": len(questions), "todos": len(todos), "asks": self.asks(session, questions, todos, memo),
+            said = {"questions": len(questions), "todos": len(todos),
+                    "asks": self.asks(session, questions, todos, memo) if with_asks else None,
                     "recorded": max((t.written.timestamp() for t in turns if t.written), default=0),
                     "status_line": "" if not newest else self.plain(first_line(newest[0].reply) if isinstance(newest[0], self.page_reader.Chat)
                                                                else newest[0].headline)}
@@ -371,7 +382,7 @@ class Units:
         if not questions and not todos:
             return []
         memo = Memo() if memo is None else memo
-        agent = (session.root / self.page_reader.AGENT).resolve()
+        agent = self.resolve_path(session.root / self.page_reader.AGENT, memo)
         cites = memo.for_read(("cites", agent), lambda: self.page_reader.qualified.cites(agent))
         def one(turn, item, kind: str) -> dict:
             links = [{"text": self.page_reader.strip_tags(self.page_reader.inline(link.text, paths=False)).strip() or link.path,
