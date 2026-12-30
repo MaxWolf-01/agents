@@ -18,7 +18,7 @@ THREADS = "threads.json"  # in the directory of the session whose threads they a
 @dataclass(frozen=True)
 class Thread:
     title: str
-    words: str  # the user's own
+    words: str  # the user's own, or an older handoff's, which `note` then says
     ticket: str = ""  # the path of the ticket filed for it; empty where none was
     note: str = ""  # its priority and the reason for it, or why no ticket was filed
     left: str = ""  # what the commit says that took the ticket out of its tracker; empty while it is there
