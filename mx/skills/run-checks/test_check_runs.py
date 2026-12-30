@@ -5,7 +5,8 @@ import json
 
 import pytest
 
-from check_runs import NO_RESULT, Next, Run, Needing, held_to, next_run, offered, reported, summary, verdict
+from check_runs import (NO_RESULT, SILENT, Needing, Next, Run, Try, beaten, chosen, held_to, next_run, next_silence, offered, reported,
+                        summary, verdict, wanted)
 
 FORWARD, VM, SHELL = Needing("t.py::forward", ("gpu",)), Needing("t.py::vm", ("kvm",)), Needing("t.py::shell", ("claude-shell",))
 
@@ -64,3 +65,27 @@ def test_a_report_counts_a_test_two_pytests_of_the_command_collected_once() -> N
              dict(test=SHELL.id, ran=True), dict(test="t.py::other", ran=True)]
     assert reported("".join(json.dumps(line) + "\n" for line in lines * 2), [SHELL]) == dict(
         here=(VM,), left=(FORWARD,), ran=(SHELL.id,), skipped=(("t.py::own", "why"),))
+
+
+# --- the machines a run is tried on
+
+
+def test_another_machine_is_wanted_while_none_that_answers_runs_it_and_at_once_while_one_only_waits() -> None:
+    waits, runs = Try("a", "waits"), Try("b", "runs")
+    lost = Try("c", "runs", silent=0)
+    assert wanted([], 0) == wanted([lost], SILENT) == "any"
+    assert wanted([waits], 0) == wanted([waits, lost], SILENT) == "at once"
+    assert wanted([lost], SILENT - 1) is wanted([waits, runs], 0) is wanted([waits, Try("d", "sent")], 0) is None
+    assert next_silence([lost, waits], 50) == SILENT - 50 and next_silence([lost], SILENT) is next_silence([runs], 0) is None
+
+
+def test_a_run_starts_on_the_best_machine_that_is_up_and_new_to_it_and_beside_a_waiting_one_only_with_room() -> None:
+    down, full, free = (dict(target=name, state=state, refusal=refusal) for name, state, refusal in (("a", "unreachable", "down"), ("b", "up", "no room"), ("c", "up", None)))
+    assert chosen([down, full, free], (), "any") == full and chosen([down, full, free], (), "at once") == free
+    assert chosen([down, full, free], ("b", "c"), "any") is None
+
+
+def test_the_start_on_a_machine_that_answers_beats_every_machine_that_has_not_started() -> None:
+    waits, runs, also = Try("a", "waits"), Try("b", "runs"), Try("c", "runs", silent=0)
+    assert beaten([waits, runs, also], SILENT) == [waits]
+    assert beaten([waits, also], SILENT) == beaten([waits], 0) == []

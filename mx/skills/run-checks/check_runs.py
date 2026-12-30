@@ -1,12 +1,17 @@
-"""What `run-checks` decides: which run comes next, given the ones that ended, and what they say together."""
+"""What `run-checks` decides: which run comes next, given the ones that ended, on which machines it is tried, and what the runs
+say together."""
 
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 NO_RESULT = 125  # `run-checks`' exit where no run gave the command's own, as `env` and `timeout` exit for a failure of theirs
+
+SILENT = 120  # seconds without a line after which another machine starts the run: with the 45 to 60 ssh takes to notice, ADR 0006's three minutes
+HEAVY = 4  # the GiB a run asks its machine for where its needs name none, as `room run` does
 
 
 @dataclass(frozen=True)
@@ -68,6 +73,51 @@ def next_run(needs: Sequence[str], runs: Sequence[Run]) -> Next | None:
     refused = [set(run.only[0].needs) for run in runs if not run.host]
     left = tuple(test for test in runs[0].left if test.id not in settled and not any(needs <= set(test.needs) for needs in refused))
     return Next(tuple(sorted({*needs, *left[0].needs})), left) if left else None
+
+
+# ---- the machines a run is tried on ------------------------------------------
+
+
+@dataclass(frozen=True)
+class Try:
+    """A run on one machine, as far as it is known here."""
+
+    host: str
+    phase: Literal["sent", "waits", "runs"]
+    """The commit is on its way there, the machine has yet to find room for it, or the command runs."""
+
+    silent: float | None = None
+    """Since when its machine has not answered."""
+
+
+def lives(one: Try, now: float) -> bool:
+    return one.silent is None or now - one.silent < SILENT
+
+
+def wanted(tries: Sequence[Try], now: float) -> Literal["any", "at once"] | None:
+    """What other machine the run is to be tried on: any, where none that answers has it; one that starts it at once, where it
+    only waits; none, where it runs or is on its way."""
+    phases = {one.phase for one in tries if lives(one, now)}
+    return "any" if not phases else "at once" if phases == {"waits"} else None
+
+
+def chosen(machines: Sequence[dict], tried: Collection[str], want: Literal["any", "at once"]) -> dict | None:
+    """The first of `machines`, the readings `hosts place --json` gives best first, that is up and was not tried."""
+    return next((one for one in machines if one["target"] not in tried and one["state"] == "up" and (want == "any" or not one["refusal"])), None)
+
+
+def beaten(tries: Sequence[Try], now: float) -> list[Try]:
+    """Those to end once the command runs on a machine that answers: every one it has not started on. Two on which it runs both
+    go on, and the first to end gives the result."""
+    return [one for one in tries if one.phase != "runs"] if any(one.phase == "runs" and lives(one, now) for one in tries) else []
+
+
+def next_silence(tries: Sequence[Try], now: float) -> float | None:
+    """The seconds until the next of `tries` counts as silent."""
+    return min((SILENT - (now - one.silent) for one in tries if one.silent is not None and lives(one, now)), default=None)
+
+
+# ---- what a run is told, and what the runs say --------------------------------
 
 
 def offered(needs: Sequence[str], offers: Sequence[str], most_gb: int | None) -> list[str]:

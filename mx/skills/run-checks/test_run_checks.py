@@ -27,6 +27,16 @@ ROOT = Path(__file__).resolve().parents[3]
 SHELL = """{ inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
   outputs = { nixpkgs, ... }: { devShells = nixpkgs.lib.mapAttrs (_: pkgs: { default = pkgs.mkShellNoCC { packages = [ pkgs.hello ]; }; }) nixpkgs.legacyPackages; }; }
 """
+# Room on a machine, whose home holds a pipe named `full` while it has none.
+ROOM = """#!/usr/bin/env bash
+if [ "$1" = list ]; then
+    [ -e ~/full ] && spare=0 || spare=20
+    echo '{"spare": '$spare', "battery": false, "free": 20, "most": 30, "worker": null, "first_worker": null, "now": [], "next": []}'; exit
+fi
+while [ "$1" != -- ]; do [ "$1" != --as ] || as=$2; shift; done; shift
+[ ! -e ~/full ] || { echo "room: $as waits for room" >&2; cat ~/full; }
+exec "$@"
+"""
 TESTS = """import os, pytest
 
 @pytest.mark.needs("gpu")
@@ -103,7 +113,7 @@ def test_a_command_runs_on_the_commit_there_and_its_status_output_and_files_are_
     assert (repo / "made/file").read_text() == "it\n"
     assert "1 uncommitted changes here are not in" in done.stderr and "left no never on agent@plain" in done.stderr
     log = next((repo.parent / "state/run-checks").glob("*/1.log"))
-    assert log.read_text() == done.stdout and f"exited 7, its output in {log}" in done.stderr
+    assert log.read_text().endswith(done.stdout) and f"exited 7, its output in {log}" in done.stderr
     assert left_on(repo, "plain") == [] and not Path((repo / "made/tmp").read_text().strip()).exists()
     assert [path.name for path in (repo.parent / "machines/plain/.cache/mx-kept").glob("*.git")] == [f"{str(repo).replace('/', '%')}.git"]
 
@@ -135,7 +145,6 @@ def test_a_test_runs_on_the_machine_that_has_what_it_needs_and_one_no_machine_ha
     said("git", "rm", "-q", "test_t.py", cwd=repo)
     commit(repo, "test_t.py", TESTS.replace('needs("camera")', 'needs("sh")'))
     assert run(repo, *pytest_there).returncode == 0
-    assert run(repo, "--needs", "camera", "true").returncode == 125
 
 
 @pytest.mark.starts_process
@@ -166,20 +175,28 @@ def test_what_a_run_prints_reaches_a_reader_slower_than_it_whatever_ssh_does_to_
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-@pytest.mark.parametrize("others", ["full", "gone once placed"])
-def test_a_command_that_waits_for_no_machine_runs_here_whatever_slots_are_held(repo: Path, monkeypatch: pytest.MonkeyPatch, others: str) -> None:
+def test_a_command_whose_machines_cannot_be_sent_it_runs_here(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     here = repo.parent / "home"
     here.mkdir()
     monkeypatch.setenv("HOME", str(here))
-    executable(repo.parent / "bin/host-slots", '#!/bin/sh\n[ "$1" = count ] && echo 4 4\nexit 3\n')
-    if others == "full":
-        for name in ("plain", "gpus"):
-            executable(repo.parent / f"machines/{name}/bin/host-slots", '#!/bin/sh\n[ "$1" = count ] && echo 4 4\nexit 3\n')
-    else:
-        executable(repo.parent / "bin/ssh", SSH.replace("case $*", 'case $* in *receive-pack*) echo "no route" >&2; exit 255 ;; esac\ncase $*', 1))
-    done = run(repo, "--or-here", "sh", "-c", "pwd; exit 4")
+    executable(repo.parent / "bin/ssh", SSH.replace("case $*", 'case $* in *receive-pack*) echo "no route" >&2; exit 255 ;; esac\ncase $*', 1))
+    done = run(repo, "sh", "-c", "pwd; exit 4")
     assert done.returncode == 4 and str(here / ".cache/mx-runs") in done.stdout, done.stderr
-    assert "looking again" not in done.stderr and left_on(repo, "plain") == []
+    assert left_on(repo, "plain") == left_on(repo, "gpus") == []
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_command_that_waits_for_room_on_one_machine_starts_on_another_that_has_room_first(repo: Path) -> None:
+    for name in ("plain", "gpus"):
+        os.mkfifo(repo.parent / f"machines/{name}/full")
+        executable(repo.parent / f"machines/{name}/bin/room", ROOM)
+    call = subprocess.Popen([str(COMMAND), "--as", "the check", "sh", "-c", "pwd; exit 4"], cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    waited = next(line for line in call.stderr if "waits for room" in line)
+    (repo.parent / "machines/gpus/full").unlink()
+    out, err = call.communicate(timeout=90)
+    assert waited == "room: the check waits for room\n" and call.returncode == 4, err
+    assert "machines/gpus/" in out and left_on(repo, "plain") == left_on(repo, "gpus") == []
 
 
 @pytest.mark.starts_process
@@ -207,8 +224,11 @@ def test_a_landings_check_leaves_this_machine_only_with_the_dev_shell_that_bring
 @pytest.mark.full_path
 def test_a_sessions_repo_goes_to_its_own_accounts_worker_alone(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DISPATCH_ACCOUNT", "work")
-    done = run(repo, "true")
-    assert done.returncode == 125 and "no host on account work" in done.stderr, done.stderr
+    monkeypatch.setenv("HOME", str(repo.parent / "home"))
+    (repo.parent / "home").mkdir()
+    done = run(repo, "pwd")
+    assert done.returncode == 0 and str(repo.parent / "home/.cache/mx-runs") in done.stdout, done.stderr
+    assert not list((repo.parent / "machines").glob("*/.cache"))
 
 
 @pytest.fixture
@@ -256,66 +276,49 @@ def test_a_run_outlasts_the_line_and_the_call_and_its_result_is_the_one_runs(rep
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_a_run_cut_off_there_gives_no_result_and_the_same_call_starts_it_anew(repo: Path, held) -> None:
+def test_a_run_cut_off_there_starts_on_another_machine(repo: Path, held) -> None:
     call, go = held()
     tree = next((repo.parent / "machines/plain/.cache/mx-runs").iterdir())
     scratch = Path((tree / "stop").read_text().split()[-1])
     assert scratch.is_dir()
     os.killpg(int((tree / "pid").read_text()), signal.SIGKILL)
-    _, err = call.communicate(timeout=60)
-    assert call.returncode == 125 and "was cut off" in err and left_on(repo, "plain") == [] and not scratch.exists()
-    call, go = held()
+    assert call.stdout.readline().startswith("started")
     go.write_text("the end\n")
-    assert call.wait(60) == 3
+    out, err = call.communicate(timeout=60)
+    assert (call.returncode, out) == (3, "the end\n") and "agent@plain was cut off" in err and "goes to agent@gpus" in err
+    assert left_on(repo, "plain") == left_on(repo, "gpus") == [] and not scratch.exists()
 
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_a_machine_whose_last_slot_went_meanwhile_is_asked_again(repo: Path) -> None:
-    executable(repo.parent / "machines/plain/bin/host-slots",
-               '#!/bin/sh\n[ "$1" = count ] && echo 0 4 && exit\n[ -e "$HOME/asked" ] || { touch "$HOME/asked"; exit 3; }\n')
-    done = run(repo, "sh", "-c", "exit 4")
-    assert done.returncode == 4 and "had no slot after all" in done.stderr and left_on(repo, "plain") == []
-
-
-@pytest.mark.starts_process
-@pytest.mark.full_path
-def test_a_call_that_is_stopped_ends_its_run_there(repo: Path, held) -> None:
+@pytest.mark.parametrize("answers", [True, False])
+def test_a_stopped_call_ends_its_run_there_now_or_once_the_machine_answers(repo: Path, held, answers: bool) -> None:
     call, _ = held()
-    call.stderr.close()  # as whoever stops it may, having gone themselves
-    call.send_signal(signal.SIGTERM)
-    os.killpg(call.pid, signal.SIGTERM)
-    call.wait(60)
-    assert left_on(repo, "plain") == []
-    assert not list((repo.parent / "state/run-checks").glob("*/state.json"))
-
-
-@pytest.mark.starts_process
-@pytest.mark.full_path
-def test_a_call_stopped_while_its_machine_is_out_of_reach_keeps_hold_of_the_run(repo: Path, held) -> None:
-    call, go = held()
     ssh = repo.parent / "bin/ssh"
     works = ssh.read_text()
-    ssh.write_text("#!/bin/sh\nexit 255\n")
-    os.killpg(int((repo.parent / "machines/follows").read_text().split()[-1]), signal.SIGKILL)
-    for line in call.stderr:
-        if "no connection" in line:
-            break
-    os.killpg(call.pid, signal.SIGINT)
-    _, err = call.communicate(timeout=60)
-    assert "the run goes on there" in err
-    ssh.write_text(works)
-    call, _ = held()
-    go.write_text("the end\n")
-    assert call.wait(60) == 3 and (repo.parent / "runs").read_text() == "run\n"
+    if not answers:
+        executable(ssh, "#!/bin/sh\nexit 255\n")
+        os.killpg(int((repo.parent / "machines/follows").read_text().split()[-1]), signal.SIGKILL)
+        next(line for line in call.stderr if "no connection" in line)
+    call.stderr.close()  # as whoever stops it may, having gone themselves
+    os.killpg(call.pid, signal.SIGTERM)
+    call.wait(60)
+    assert not list((repo.parent / "state/run-checks").glob("*/state.json"))
+    if not answers:
+        assert len(left_on(repo, "plain")) == 1
+        executable(ssh, works)
+        subprocess.run([str(COMMAND), "__end-what-is-left"], check=True, timeout=60)
+        with open(repo.parent / "state/run-checks/left.lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # held by the process the call left, until it is done
+    assert left_on(repo, "plain") == []
 
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
 def test_where_no_list_names_machines_the_command_runs_on_this_one(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("MACHINES_FILE", str(tmp_path / "none.json"))
+    monkeypatch.delenv("MACHINES_FILE")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     (tmp_path / "home").mkdir()
     done = run(repo, "--needs", "sh", "sh", "-c", "pwd; exit 4")
     assert done.returncode == 4 and str(tmp_path / "home/.cache/mx-runs") in done.stdout, done.stderr
-    assert run(repo, "--needs", "camera", "true").returncode == 125

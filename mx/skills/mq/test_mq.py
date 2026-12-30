@@ -772,10 +772,9 @@ def test_a_check_is_judged_by_its_exit(status: int, held_to: int, says: str) -> 
     assert mq.said_by(status, held_to) == says
 
 
-@pytest.mark.parametrize(("in_shell", "merge", "commit"), [(True, "--or-here", "--needs mem=16G"), (False, "--here", "--here --needs mem=16G")])
-def test_a_check_leaves_this_machine_only_where_the_repos_dev_shell_brings_its_tools(in_shell: bool, merge: str, commit: str) -> None:
-    assert mq.machine_for(mq.Merge("feature", "master"), in_shell) == merge.split()
-    assert mq.machine_for(mq.Commit("master", "make release-commit", needs=("mem=16G",)), in_shell) == commit.split()
+def test_a_check_leaves_this_machine_only_where_the_repos_dev_shell_brings_its_tools() -> None:
+    assert mq.machine_for((), in_shell=True) == [] and mq.machine_for((), in_shell=False) == ["--here"]
+    assert mq.machine_for(("mem=16G",), in_shell=True) == ["--needs", "mem=16G"]
 
 
 @pytest.mark.parametrize(("line", "says"), [

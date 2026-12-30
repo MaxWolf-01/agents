@@ -5,9 +5,11 @@ import fcntl
 import os
 import shlex
 import subprocess
+import threading
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -27,7 +29,7 @@ class Commands:
         self.prints, self.given = prints or {}, []
         monkeypatch.setattr(on_host, "ran", self.ran)
 
-    def ran(self, step: str, command: Sequence[str], check: bool = True, given: str = "", env: dict[str, str] | None = None) -> str:
+    def ran(self, step: str, command: Sequence[str], check: bool = True, given: str = "", env: dict[str, str] | None = None, quiet: bool = False) -> str:
         self.given.append((step, list(command), given))
         return next((said for word, said in self.prints.items() if word in f"{step} {' '.join(command)}"), "")
 
@@ -85,13 +87,13 @@ def test_a_bare_repos_home_is_itself(monkeypatch: pytest.MonkeyPatch) -> None:
     assert on_host.home_of(Path("/srv/r.git")) == Path("/srv/r.git")
 
 
-@pytest.mark.parametrize("slot", [True, False])
-def test_a_run_takes_a_slot_of_its_machine_unless_it_is_told_not_to(monkeypatch: pytest.MonkeyPatch, slot: bool) -> None:
+@pytest.mark.parametrize("as_worker", [True, False])
+def test_a_run_that_counts_as_a_worker_asks_its_machine_to_admit_it(monkeypatch: pytest.MonkeyPatch, as_worker: bool) -> None:
     commands = Commands(monkeypatch)
-    on_host.start("u@box", "t", "echo it", "a word", slot=slot)
+    on_host.start("u@box", "t", "echo it", "a word", as_worker=as_worker)
     assert commands.fed("write script") == ["echo it"]
     (run,) = commands.fed("start the run")
-    assert ("host-slots take" in run) == slot
+    assert ("room admit" in run) == as_worker
 
 
 def test_a_run_is_removed_only_where_its_host_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -114,11 +116,13 @@ def test_another_host_is_reached_over_ssh_and_this_one_without(monkeypatch: pyte
 
 
 def test_a_step_that_fails_ends_the_call_by_its_name_and_reason(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
-    done = subprocess.CompletedProcess([], 1, "out", "one\n\ntwo\n")
-    monkeypatch.setattr(on_host.subprocess, "run", lambda *_, **__: done)
+    done = Mock(returncode=1, stderr="one\n\ntwo\n")
+    done.communicate = lambda given: ("out", done.stderr)
+    monkeypatch.setattr(on_host, "begun", lambda *_, **__: done)
     with pytest.raises(SystemExit, match="could not send it: one; two"):
         on_host.ran("send it", ["git"])
     assert on_host.ran("send it", ["git"], check=False) == "out" and capsys.readouterr().err == "one\n\ntwo\n"
+    assert on_host.ran("send it", ["git"], check=False, quiet=True) == "out" and capsys.readouterr().err == ""
     done.stderr = ""
     with pytest.raises(SystemExit, match="could not send it: exited 1"):
         on_host.ran("send it", ["git"])
@@ -215,3 +219,22 @@ def test_a_wait_goes_on_where_the_log_stops_and_answers_how_the_run_ended(
         assert on_host.wait("u@box", "t", log, shown.append) == ends
         log.seek(0)
         assert log.read() == b"".join(shown) == printed
+
+
+def test_a_host_answers_once_its_home_is_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    commands = Commands(monkeypatch, {"reach u@box": "yes\n"})
+    assert on_host.answers("u@box")
+    commands.prints = {}
+    assert not on_host.answers("u@box")
+
+
+def test_a_call_that_hangs_up_ends_what_it_started_and_starts_nothing_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    ended = []
+    monkeypatch.setattr(on_host, "HUNG_UP", threading.Event())
+    monkeypatch.setattr(on_host, "STARTED", set())
+    monkeypatch.setattr(on_host.subprocess, "Popen", lambda command, **_: Mock(kill=lambda: ended.append(command)))
+    on_host.begun(["ssh", "a"])
+    on_host.hang_up()
+    assert ended == [["ssh", "a"]]
+    with pytest.raises(SystemExit, match="the call is over"):
+        on_host.begun(["ssh", "b"])

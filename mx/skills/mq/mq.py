@@ -7,7 +7,7 @@
 
 Each target branch has one queue. Requests into one target land one at a time, in the order they were queued; requests into different targets run at the same time. A call queues its request, says on stderr at once whether it is running or at which position it waits and behind what, says so again when its turn comes, and returns when the request has landed or been refused. A call that is killed gives up its place. `status` lists the queues without joining one.
 
-In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. The commit is then checked by `run-checks` (`run-checks --help`), in a fresh clone of it on the machine that is best at that moment, this one among them, or on this one where the repo does not say what the check uses: a setup command installs the project's environment there, and the check runs after it. A setup that changes a tracked file, as one that rewrites a lockfile does, makes the request red before the check runs, each changed path in the reason; ignored and untracked files do not count. A repo says it with the dev shell of its `flake.nix`, which brings the tools: both commands run in it, on any machine that has nix. A repo without one is checked here until it has one, since nobody has said what its check uses. `commit --needs` adds what no flake brings, as memory or a GPU. A merge does not wait for another machine to do what this one can: where none that offers these is free or answers, it is checked here. A commit's check waits up to an hour for one to be free. The check `true` sends nothing anywhere. Every command mq runs on this machine gets the caller's environment, less what `uv run` set for mq's own Python, so a project's tools find the project's environment and never mq's. A green check moves the target from that tip to the new commit. A setup, check or build still running at --deadline is stopped with its process group, which is killed where that does not end it, and its request is refused; a process it moved to a session of its own, as a daemon does, runs on. Nothing a request runs on this machine can use the queues of its repo: any mq call made on them, `status` included, is refused. A tip that moved in the meantime sends the request round again on the new tip.
+In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. The commit is then checked by `run-checks` (`run-checks --help`), in a fresh clone of it on the machine that is best at that moment, this one among them, or on this one where the repo does not say what the check uses: a setup command installs the project's environment there, and the check runs after it. A setup that changes a tracked file, as one that rewrites a lockfile does, makes the request red before the check runs, each changed path in the reason; ignored and untracked files do not count. A repo says it with the dev shell of its `flake.nix`, which brings the tools: both commands run in it, on any machine that has nix. A repo without one is checked here until it has one, since nobody has said what its check uses. `commit --needs` adds what no flake brings, as memory or a GPU. It starts on the first of them that has room for it, and on this one where no other answers. The check `true` sends nothing anywhere. Every command mq runs on this machine gets the caller's environment, less what `uv run` set for mq's own Python, so a project's tools find the project's environment and never mq's. A green check moves the target from that tip to the new commit. A setup, check or build still running at --deadline is stopped with its process group, which is killed where that does not end it, and its request is refused; a process it moved to a session of its own, as a daemon does, runs on. Nothing a request runs on this machine can use the queues of its repo: any mq call made on them, `status` included, is refused. A tip that moved in the meantime sends the request round again on the new tip.
 
 Every checkout that has the target out follows it to the new commit and keeps its uncommitted changes. A checkout with an uncommitted change to a file the new commits also changed is not touched: its HEAD is detached at the old tip, and `git checkout <target>` there catches it up once that change is out of the way.
 
@@ -95,7 +95,7 @@ fi
 exec timeout --kill-after=30 "$deadline" sh -c "$check"
 """
 FINDS_WITHIN = 2 * 3600
-"""Seconds beyond the deadline run-checks has: an hour for a machine to be free and one for it to answer."""
+"""Seconds run-checks has for a machine to have room and to answer, beside those for the setup and the check, each of which may run twice where a machine is lost."""
 GRACE = 30
 """Seconds a stopped check or build has to end before it is killed. An mq it runs in another repo gets a part of them for its own check, and ends only once `move_branch.move` is done: killed before that, it leaves that repo's checkouts behind their branch."""
 RUNS_FOR = "MX_MQ_RUNS_FOR"
@@ -188,7 +188,7 @@ def main(args: "Merge | Commit | Status") -> int:
             what, candidate = args.branch, merging(args.branch, args.into, sys.stdin.read())
         else:
             what, candidate = args.build, building(args.build, args.into, args.deadline)
-        result = land(args.into, what, candidate, args.check, args.setup, args.deadline, lambda tree: machine_for(args, on_host.has_dev_shell(tree, "HEAD")))
+        result = land(args.into, what, candidate, args.check, args.setup, args.deadline, lambda tree: machine_for(getattr(args, "needs", ()), on_host.has_dev_shell(tree, "HEAD")))
     except Outcome as refusal:
         result = refusal
     report(result)
@@ -199,10 +199,9 @@ def main(args: "Merge | Commit | Status") -> int:
     return EXIT[result.outcome]
 
 
-def machine_for(args: "Merge | Commit", in_shell: bool) -> list[str]:
+def machine_for(needs: tuple[str, ...], in_shell: bool) -> list[str]:
     """What tells `run-checks` where the check may go; `in_shell`, the repo's dev shell brings its tools."""
-    where = ["--here"] if not in_shell else ["--or-here"] if isinstance(args, Merge) else []
-    return [*where, *(word for need in getattr(args, "needs", ()) for word in ("--needs", need))]
+    return [*([] if in_shell else ["--here"]), *(word for need in needs for word in ("--needs", need))]
 
 
 def stop(number: int, _: object) -> None:
@@ -333,8 +332,8 @@ def discard(tree: Path, scratch: Path) -> None:
 def failed_check(commit: str, tree: Path, log: Path, setup: str, check: str, deadline: int, machine: list[str]) -> str:
     """Which of the commit's setup and check failed on the machine they ran on, and how; empty where both passed. What
     `run-checks` itself says, the tests it ran elsewhere among it, goes to this call's stderr."""
-    asked = shlex.join([RUN_CHECKS, *machine, "--commit", commit, "bash", "-c", SET_UP_AND_CHECK, "mq", str(deadline), commit, setup, check])
-    failed = failure(asked, tree, log, 2 * deadline + FINDS_WITHIN, held_to=deadline, errors_apart=True)
+    asked = shlex.join([RUN_CHECKS, *machine, "--as", check, "--commit", commit, "bash", "-c", SET_UP_AND_CHECK, "mq", str(deadline), commit, setup, check])
+    failed = failure(asked, tree, log, 4 * deadline + FINDS_WITHIN, held_to=deadline, errors_apart=True)
     if failed and (said := re.search(rf"^{re.escape(SETUP_SAYS.format(commit))} (exited|changed) (.*)$", log.read_text(errors="replace"), re.M)):
         how = f"changed tracked files, which would land without the change: {said[2]}" if said[1] == "changed" else overdue(deadline) if int(said[2]) in RAN_OUT else "failed"
         return f"`{setup}` {how}"

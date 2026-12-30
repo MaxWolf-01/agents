@@ -10,7 +10,7 @@ is damaged or outdated costs a bigger send and changes nothing. `send` replaces 
 sent for KEPT_DAYS goes with the next run there. `~/.cache/mx-kept/` is open to its user alone.
 
 **A run** has a tree, a directory under `~/.cache/mx-runs/` that `make` makes and `remove` removes. `start` runs a script
-in it, detached, holding one of the machine's slots (`host-slots`) and a lock on the tree for as long as it runs. The caller
+in it, detached, holding a lock on the tree for as long as it runs. The caller
 follows it with `wait` and may sleep, lose the network or be killed meanwhile: the tree's name is all a later `wait`
 needs. A tree nobody removed goes with the first run there after IDLE_DAYS."""
 
@@ -22,6 +22,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterable, MutableMapping, Sequence
 from dataclasses import dataclass
@@ -35,7 +36,7 @@ IDLE_DAYS = 7
 GIVE_UP = 3600  # seconds without an answer from a host, on a clock that stands still while this machine sleeps
 CONNECTED = 60  # a connection that held this long before it dropped was an answer
 RETRY = 30  # seconds at most between two tries to reach a host that does not answer; the first come sooner
-FULL, GONE = "full", "gone"  # how a run ended that had no slot, and one whose tree is not there
+FULL, GONE = "full", "gone"  # how a run ended that its machine had no room for, and one whose tree is not there
 SSH = ("ssh", "-oBatchMode=yes", "-oConnectTimeout=10", "-oServerAliveInterval=15", "-oServerAliveCountMax=3")
 
 # What tells one run from another at the end of a tree's name; the name before it may end in a digit of its own, as `web-2` beside `web`.
@@ -108,10 +109,11 @@ done
 rm -rf repos
 flock 8
 find ~/{KEPT} -mindepth 1 -maxdepth 1 -name '*.git' -mtime +{KEPT_DAYS} -exec rm -rf -- {{}} +"""
-SLOT = """if command -v host-slots > /dev/null; then
-    host-slots take $$ "$0"
-    [ $? = 3 ] && { echo full > status; exit; }
-fi
+# A run that counts as a worker asks its machine as dispatch's do: for room, or, where it keeps no list, for a slot.
+ADMITTED = """asked=4
+if command -v room > /dev/null; then room admit "$(basename "$PWD")"; asked=$?; fi
+if [ $asked != 0 ] && [ $asked != 3 ] && command -v host-slots > /dev/null; then host-slots take $$ "$0"; asked=$?; fi
+[ $asked != 3 ] || { echo full > status; exit; }
 """
 RUN = """#!/usr/bin/env bash
 cd "$(dirname "$0")" || exit
@@ -249,29 +251,31 @@ def write(host: str, tree: str, path: str, text: str) -> None:
     on(host, f"write {path}", f'cd ~/{RUNS}/"$1" && mkdir -p "$(dirname "$2")" && cat > "$2"', tree, path, given=text)
 
 
-def start(host: str, tree: str, script: str, *args: str, slot: bool = True) -> None:
-    """Run the bash `script` in the tree, detached; without a `slot`, on a machine however many of its slots are held."""
+def start(host: str, tree: str, script: str, *args: str, as_worker: bool = True) -> None:
+    """Run the bash `script` in the tree, detached; `as_worker`, only where the machine has room for one more worker."""
     write(host, tree, "script", script)
-    on(host, "start the run", START, tree, *args, given=RUN % (SLOT if slot else ""))
+    on(host, "start the run", START, tree, *args, given=RUN % (ADMITTED if as_worker else ""))
 
 
 def wait(host: str, tree: str, log: BinaryIO, show: Callable[[bytes], object] = lambda new: None) -> str | None:
-    """Follow the run until it has ended, `log` holding what it printed, continued where it stops, and `show` given each
-    new piece. The run's exit status; FULL where the machine had no slot after all, GONE where it no longer holds the
-    tree, empty where the run was cut off, and None once the host has not answered for GIVE_UP."""
+    """`followed`, over as many connections as that takes; None once the host has not answered for GIVE_UP."""
+    return answer_of(lambda: followed(host, tree, log, show))
+
+
+def followed(host: str, tree: str, log: BinaryIO, show: Callable[[bytes], object] = lambda new: None) -> str | None:
+    """Follow the run over one connection until it has ended, `log` holding what it printed, continued where it stops, and
+    `show` given each new piece. The run's exit status; FULL where the machine had no room after all, GONE where it no
+    longer holds the tree, empty where the run was cut off, and None where the connection did not last."""
     def mirror(new: bytes) -> None:
         log.write(new)
         log.flush()
         show(new)
 
-    def ask() -> str | None:
-        log.seek(0, os.SEEK_END)
-        status: list[bytes] = []
-        if heard(reaching(host, FOLLOW, tree, str(log.tell() + 1)), mirror) or heard(reaching(host, STATUS, tree), status.append):
-            return None
-        return b"".join(status).decode().strip()
-
-    return answer_of(ask)
+    log.seek(0, os.SEEK_END)
+    status: list[bytes] = []
+    if heard(reaching(host, FOLLOW, tree, str(log.tell() + 1)), mirror) or heard(reaching(host, STATUS, tree), status.append):
+        return None
+    return b"".join(status).decode().strip()
 
 
 def heard(command: Sequence[str], hear: Callable[[bytes], object]) -> int:
@@ -279,7 +283,7 @@ def heard(command: Sequence[str], hear: Callable[[bytes], object]) -> int:
     has ended: ssh makes the stderr it is given non-blocking for everyone who holds it, this process's stdout among them
     where the two are one pipe."""
     with tempfile.TemporaryFile() as errors:
-        running = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors)
+        running = begun(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors)
         try:
             while new := os.read(running.stdout.fileno(), 65536):
                 hear(new)
@@ -289,6 +293,7 @@ def heard(command: Sequence[str], hear: Callable[[bytes], object]) -> int:
         finally:
             running.stdout.close()
             running.wait()
+            STARTED.discard(running)
         errors.seek(0)
         sys.stderr.write(errors.read().decode(errors="replace"))
         sys.stderr.flush()
@@ -318,6 +323,11 @@ def remove(host: str, tree: str) -> bool:
 
 
 # ---- a host -----------------------------------------------------------------
+
+
+def answers(host: str) -> bool:
+    """Whether the host answers, its home open."""
+    return "yes" in ran(f"reach {host}", reaching(host, '[ -d "$HOME" ] && echo yes'), check=False, quiet=True)
 
 
 def leave_uvs_environment(env: MutableMapping[str, str]) -> None:
@@ -355,10 +365,44 @@ def copy(step: str, *args: str) -> str:
 
 
 def ran(step: str, command: Sequence[str], check: bool = True, given: str = "", env: dict[str, str] | None = None, quiet: bool = False) -> str:
-    done = subprocess.run(command, input=given, capture_output=True, text=True, env=env)
+    running = begun(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    try:
+        done = subprocess.CompletedProcess(command, 0, *running.communicate(given))
+        done.returncode = running.returncode
+    except BaseException:
+        running.kill()
+        running.communicate()
+        raise
+    finally:
+        STARTED.discard(running)
     if check and done.returncode:
         said = "; ".join(line for line in done.stderr.splitlines() if line.strip())  # so the log's last line holds the step and the reason
         sys.exit(f"could not {step}: {said or f'exited {done.returncode}'}")
     if not quiet:
         sys.stderr.write(done.stderr)
     return done.stdout
+
+
+# ---- every process started here, so that a caller with several at work can end them all -----
+
+
+STARTED: set[subprocess.Popen] = set()
+STARTING = threading.Lock()
+HUNG_UP = threading.Event()
+
+
+def begun(command: Sequence[str], **how: object) -> subprocess.Popen:
+    with STARTING:
+        if HUNG_UP.is_set():
+            sys.exit("the call is over")
+        running = subprocess.Popen(command, **how)
+        STARTED.add(running)
+    return running
+
+
+def hang_up() -> None:
+    """End every connection and start no other; what runs on a host goes on there."""
+    with STARTING:
+        HUNG_UP.set()
+        for running in STARTED:
+            running.kill()

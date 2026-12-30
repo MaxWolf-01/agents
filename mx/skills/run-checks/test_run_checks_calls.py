@@ -6,36 +6,112 @@ import json
 import os
 import signal
 import subprocess
+import sys
+import threading
+from collections import deque
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from queue import Empty
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import pytest
 
 import on_host
 import run_checks
+from check_runs import SILENT
 
 COMMIT = "c0ffee" * 6
 PLAIN, GPUS, HERE = "agent@plain", "agent@gpus", "me@here"
 GPU_TEST = json.dumps({"test": "t.py::test_forward", "needs": ["gpu"], "here": False})
 
 
-class Machines:
-    """The machines `hosts` lists, and what became of the runs they were given."""
+class Called(NamedTuple):
+    """What a call made of it: its exit status, its stderr and its stdout."""
 
-    def __init__(self, repo: Path) -> None:
-        self.repo = repo
-        self.free = {PLAIN: ["x86_64"], GPUS: ["gpu"]}
-        self.none_free = run_checks.WAITS  # `hosts place`'s exit where none of them takes a run
-        self.listed = True
+    code: int
+    said: str
+    out: str
+
+
+class Clock:
+    """Time that passes only once every thread waits for it: `get`, the call's own wait for news, moves it on to what comes next."""
+
+    def __init__(self) -> None:
+        self.now, self.running, self.sleepers, self.over = 1e9, 0, {}, False
+        self.moved = threading.Condition()
+
+    def sleep(self, seconds: float) -> None:
+        me = threading.get_ident()
+        with self.moved:
+            if me == threading.main_thread().ident:
+                self.now += seconds
+                return
+            self.sleepers[me] = self.now + seconds
+            self.running -= 1
+            self.moved.notify_all()
+            self.moved.wait_for(lambda: self.over or me not in self.sleepers)
+        if self.over:
+            sys.exit("the test is over")
+
+    def thread(self, target: Callable[[], None], daemon: bool) -> SimpleNamespace:
+        def run() -> None:
+            try:
+                target()
+            finally:
+                with self.moved:
+                    self.running -= 1
+                    self.moved.notify_all()
+
+        def start() -> None:
+            with self.moved:
+                self.running += 1
+            threading.Thread(target=run, daemon=daemon).start()
+        return SimpleNamespace(start=start)
+
+    def queue(self) -> SimpleNamespace:
+        news: deque = deque()
+
+        def get(timeout: float | None) -> object:
+            until = float("inf") if timeout is None else self.now + max(0, timeout)
+            with self.moved:
+                while True:
+                    assert self.moved.wait_for(lambda: self.running == 0, 30), "a machine never came to rest"
+                    if news:
+                        said = news.popleft()
+                        if isinstance(said, BaseException):
+                            raise said
+                        return said
+                    wakes = min(self.sleepers, key=self.sleepers.__getitem__, default=None)
+                    if wakes is None or self.sleepers[wakes] > until:
+                        assert until < float("inf"), "the call waits for nothing"
+                        self.now = until
+                        raise Empty
+                    self.now = max(self.now, self.sleepers.pop(wakes))
+                    self.running += 1
+                    self.moved.notify_all()
+        return SimpleNamespace(get=get, put=news.append)
+
+
+class Machines:
+    """The machines `hosts` lists, and what becomes of the runs they are given."""
+
+    def __init__(self, repo: Path, clock: Clock) -> None:
+        self.repo, self.clock = repo, clock
+        self.offers = {PLAIN: ["x86_64"], GPUS: ["gpu"]}
+        """Those that are listed, best first."""
+        self.room_from: dict[str, float] = {}
+        """The seconds from the start on which each has room; the others have it all along."""
+        self.away: dict[str, tuple[float, float]] = {}
+        """From when to when one does not answer."""
+        self.does: dict[str, list] = {}
+        """What the runs on each do, one after the other: seconds that pass, what is printed, an exit status."""
         self.here = "x86_64 nix mem=8G"
         self.dirty = ""
         self.in_shell = False
-        self.ends: list[str | None | BaseException] = []
-        """How each `wait` ends, "0" once these are used up."""
+        self.fails = 0  # `hosts place`'s exit where it is none of its answers
         self.reports: list[str] = []
-        self.unreachable: set[str] = set()
-        self.answers_removal = True
+        self.no_send: set[str] = set()
         self.made = {"out.xml": "file", "shots": "directory"}
         self.trees: list[tuple[str, str]] = []
         """Those not removed yet."""
@@ -43,105 +119,142 @@ class Machines:
         self.brought: list[str] = []
         self.asked: list[tuple[str, ...]] = []
 
+    @property
+    def at(self) -> float:
+        return self.clock.now - 1e9
+
+    def is_away(self, host: str) -> bool:
+        since, until = self.away.get(host, (0, 0))
+        return since <= self.at < until
+
     def hosts(self, *args: str) -> subprocess.CompletedProcess[str]:
         self.asked.append(args)
-
-        def answer(code: int, out: str = "", err: str = "") -> subprocess.CompletedProcess[str]:
-            return subprocess.CompletedProcess(args, code, out, err)
-
         if args[0] == "offers":
-            return answer(0, self.here) if self.here else answer(1, err="no such machine")
-        if not self.listed:
-            return answer(run_checks.NO_LIST)
-        needs = [need for need in args if need == "gpu"]
-        taking = [{"target": name, "offers": offers, "most_kb": 4 * 1048576} for name, offers in self.free.items() if set(needs) <= set(offers)]
-        return answer(0, json.dumps(taking)) if taking else answer(self.none_free, err="none takes it\n")
+            return subprocess.CompletedProcess(args, 0 if self.here else 1, self.here, "" if self.here else "no such machine")
+        needs = {need for need in args if need in ("gpu", "camera")}
+        could = [dict(target=name, offers=offers, most_kb=4 * 1048576, state="unreachable" if self.is_away(name) else "up",
+                      refusal="unreachable" if self.is_away(name) else "0G is free" if self.at < self.room_from.get(name, 0) else None)
+                 for name, offers in self.offers.items() if needs <= set(offers)]
+        could.sort(key=lambda one: one["refusal"] is not None)
+        code = self.fails or (run_checks.UNPLACED if not could else run_checks.WAITS if could[0]["refusal"] else 0)
+        return subprocess.CompletedProcess(args, code, json.dumps(could), "none takes it\n" if code else "")
 
     def git(self, repo: Path, *args: str) -> str:
         return {"--porcelain": self.dirty, "--local-env-vars": "", "--show-toplevel": str(self.repo), "--verify": COMMIT}[args[1]]
 
     def make(self, host: str, tree: str) -> None:
-        if host in self.unreachable:
+        if host in self.no_send:
             raise SystemExit(f"could not make the tree on {host}: no route")
         self.trees.append((host, tree))
 
-    def start(self, host: str, tree: str, script: str, memory: str, eta: str, offers: str, *command: str, slot: bool) -> None:
-        self.runs.append(SimpleNamespace(host=host, memory=memory, eta=eta, offers=offers.split(), command=command, slot=slot))
+    def start(self, host: str, tree: str, script: str, memory: str, eta: str, label: str, worker: str, offers: str, starts: str, at: str,
+              *command: str, as_worker: bool) -> None:
+        self.runs.append(SimpleNamespace(host=host, memory=memory, eta=eta, label=label, worker=worker, offers=offers.split(), command=command, at=self.at))
 
-    def wait(self, host: str, tree: str, log, show: Callable[[bytes], object]) -> str | None:
-        log.write(b"it ran\n")
-        show(b"it ran\n")
-        end = self.ends.pop(0) if self.ends else "0"
-        if isinstance(end, BaseException):
-            raise end
-        return end
+    def followed(self, host: str, tree: str, log, show: Callable[[bytes], object]) -> str | None:
+        while True:
+            if self.is_away(host):
+                return None
+            does = self.does.setdefault(host, [])
+            step = does.pop(0) if does else None
+            if step is None:
+                self.does[host] = [run_checks.STARTS, "it ran\n", 0]
+            elif isinstance(step, float):
+                left = min(step, self.away.get(host, (float("inf"), 0))[0] - self.at)
+                self.clock.sleep(left if left > 0 else step)
+                if 0 < left < step:
+                    does.insert(0, step - left)
+            elif isinstance(step, BaseException):
+                raise step
+            elif isinstance(step, int) or step in ("", on_host.GONE):
+                return str(step)
+            else:
+                log.write(step.encode())
+                log.flush()
+                show(step.encode())
 
     def on(self, host: str, step: str, script: str, *args: str) -> str:
         if step.startswith("look for"):
-            return self.made.get(args[0].rpartition("/src/")[2], "none") + "\n"
+            return self.made.get(args[0].partition(f"/{self.repo.name}/")[2], "none") + "\n"
         return self.reports.pop(0) if self.reports else ""
 
     def copy(self, step: str, *args: str) -> None:
         self.brought.append(args[-1])
 
     def remove(self, host: str, tree: str) -> bool:
-        if self.answers_removal:
+        if not self.is_away(host):
             self.trees = [one for one in self.trees if one != (host, tree)]
-        return self.answers_removal
+        return not self.is_away(host)
+
+    @property
+    def left(self) -> list[str]:
+        """The hosts on which a run is still to be ended."""
+        return [path.read_text() for path in (self.repo / "state/left").glob("*")]
 
 
 @pytest.fixture
 def machines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Machines]:
-    stand_in = Machines(tmp_path)
-    for name in ("git", "make", "start", "wait", "on", "copy", "remove"):
+    clock = Clock()
+    stand_in = Machines(tmp_path, clock)
+    for name in ("git", "make", "start", "followed", "on", "copy", "remove"):
         monkeypatch.setattr(on_host, name, getattr(stand_in, name))
-    monkeypatch.setattr(on_host, "home_of", lambda top: top)
-    monkeypatch.setattr(on_host, "has_dev_shell", lambda top, commit: stand_in.in_shell)
-    monkeypatch.setattr(on_host, "lacking", lambda host, tree, sent: [1_500_000])
-    monkeypatch.setattr(on_host, "send", lambda *_: None)
-    monkeypatch.setattr(on_host, "write", lambda *_: None)
-    monkeypatch.setattr(on_host, "this_host", lambda: HERE)
-    monkeypatch.setattr(on_host, "leave_uvs_environment", lambda env: None)
+    for name, value in dict(home_of=lambda top: top, has_dev_shell=lambda top, commit: stand_in.in_shell, lacking=lambda host, tree, sent: [1_500_000],
+                            send=lambda *_: None, write=lambda *_: None, this_host=lambda: HERE, leave_uvs_environment=lambda env: None,
+                            answers=lambda host: not stand_in.is_away(host), hang_up=lambda: None).items():
+        monkeypatch.setattr(on_host, name, value)
     monkeypatch.setattr(run_checks, "hosts", stand_in.hosts)
     monkeypatch.setattr(run_checks, "STATE", tmp_path / "state")
-    now = [1e9]
-    monkeypatch.setattr(run_checks, "time", SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0], time_ns=lambda: int(now[0] * 1e9),
-                                                            sleep=lambda seconds: now.__setitem__(0, now[0] + seconds)))
+    monkeypatch.setattr(run_checks, "LEFT", tmp_path / "state/left")
+    monkeypatch.setattr(run_checks, "have_ended_what_is_left", lambda: None)
+    monkeypatch.setattr(run_checks, "time", SimpleNamespace(time=lambda: clock.now, monotonic=lambda: clock.now, sleep=clock.sleep))
+    monkeypatch.setattr(run_checks, "threading", SimpleNamespace(Thread=clock.thread, Lock=threading.Lock))
+    monkeypatch.setattr(run_checks, "SimpleQueue", clock.queue)
     handlers = {one: signal.getsignal(one) for one in (signal.SIGINT, signal.SIGTERM)}
     yield stand_in
+    with clock.moved:
+        clock.over = True
+        clock.moved.notify_all()
     for one, handler in handlers.items():
         signal.signal(one, handler)
 
 
 @pytest.fixture
-def call(machines: Machines, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> Callable[..., tuple[int, str]]:
-    def one(*args: str) -> tuple[int, str]:
-        """The exit status, and what it said on stderr."""
+def call(machines: Machines, monkeypatch: pytest.MonkeyPatch, capsysbinary: pytest.CaptureFixture) -> Callable[..., Called]:
+    def one(*args: str) -> Called:
         monkeypatch.setattr("sys.argv", ["run-checks", *args])
         with pytest.raises(SystemExit) as done:
             try:
                 run_checks.ended(run_checks.main())
             except SystemExit as refused:
                 run_checks.ended(refused.code)
-        return done.value.code or 0, capsys.readouterr().err
+        out, err = capsysbinary.readouterr()
+        return Called(done.value.code or 0, err.decode(), out.decode())
 
     return one
 
 
-def test_a_command_runs_on_the_machine_placed_for_it_and_leaves_nothing_but_its_log(machines: Machines, call) -> None:
-    machines.ends, machines.dirty = ["3"], " M a\n M b\n"
-    code, said = call("--needs", "mem=2G", "--bring", "out.xml", "--bring", "shots/", "--bring=never", "make", "check")
-    assert code == 3
+def test_a_command_runs_on_the_machine_placed_for_it_and_leaves_nothing_but_its_log(machines: Machines, call, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MX_RUN", "dispatch-lamp-hub-179")
+    machines.does[PLAIN], machines.dirty = [run_checks.STARTS + "it ran\n", 3], " M a\n M b\n"
+    code, said, out = call("--needs", "mem=2G", "--bring", "out.xml", "--bring", "shots/", "--bring=never", "make", "check")
+    assert (code, out) == (3, "it ran\n")
     (run,) = machines.runs
-    assert (run.host, run.memory, run.command, run.slot) == (PLAIN, "2G", ("make", "check"), True)
+    assert (run.host, run.memory, run.command, run.label, run.worker) == (PLAIN, "2G", ("make", "check"), "make check", "dispatch-lamp-hub-179")
     assert machines.brought == [str(machines.repo / "out.xml"), f"{machines.repo / 'shots'}/"] and "left no never on agent@plain" in said
     assert "2 uncommitted changes here are not in c0ffeec0ffee" in said and "sending 1.5 MB" in said
     assert machines.trees == [] and sorted(path.name for path in (machines.repo / "state").glob("*/*")) == ["1.log", "lock"]
 
 
+def test_a_command_runs_in_its_commits_dev_shell_on_a_machine_with_nix(machines: Machines, call) -> None:
+    machines.in_shell = True
+    call("--as", "check", "make", "check")
+    assert machines.runs[0].command == (*run_checks.DEV_SHELL, "make", "check") and machines.runs[0].label == "check"
+    assert machines.asked[0][-2:] == ("--needs", "nix")
+
+
 def test_a_test_the_first_machine_lacks_something_for_runs_on_one_that_has_it(machines: Machines, call) -> None:
     machines.reports = [GPU_TEST, json.dumps({"test": "t.py::test_forward", "ran": True})]
-    code, said = call("--bring", "out.xml", "--eta", "5m", "make", "test")
+    code, said, _ = call("--bring", "out.xml", "--eta", "5m", "make", "test")
     assert code == 0, said
     assert [(run.host, run.eta, "gpu" in run.offers) for run in machines.runs] == [(PLAIN, "", False), (GPUS, "5m", True)]
     assert machines.brought == [str(machines.repo / "out.xml"), str(machines.repo / "out.xml.2")]
@@ -149,76 +262,133 @@ def test_a_test_the_first_machine_lacks_something_for_runs_on_one_that_has_it(ma
 
 
 def test_a_test_no_machine_takes_fails_the_call_by_name(machines: Machines, call) -> None:
-    machines.reports, machines.none_free = [GPU_TEST], run_checks.UNPLACED
-    del machines.free[GPUS]
-    code, said = call("make", "test")
+    machines.reports = [GPU_TEST]
+    del machines.offers[GPUS]
+    code, said, _ = call("make", "test")
     assert code == 1 and "ran nowhere: t.py::test_forward (needs gpu)" in said
 
 
-def test_a_call_waits_an_hour_for_a_machine_to_be_free(machines: Machines, call) -> None:
-    machines.free = {}
-    code, said = call("make", "test")
-    assert code == 125 and "none takes it" in said
-    assert 60 <= sum(args[0] == "place" for args in machines.asked) <= 62
+def test_a_call_that_failed_waits_for_no_room_for_the_tests_it_left(machines: Machines, call) -> None:
+    machines.reports, machines.does[PLAIN], machines.room_from = [GPU_TEST], [run_checks.STARTS, 2], {GPUS: 60}
+    code, said, _ = call("make", "test")
+    assert (code, machines.at) == (2, 0) and "ran nowhere: t.py::test_forward (needs gpu)" in said
 
 
-def test_a_call_that_waits_for_no_machine_runs_here_without_a_slot(machines: Machines, call) -> None:
-    machines.free = {}
-    code, said = call("--or-here", "make", "test")
-    assert code == 0 and [(run.host, run.slot) for run in machines.runs] == [(HERE, False)] and "so it runs on this one" in said
-    assert sum(args[0] == "place" for args in machines.asked) == 1
+# --- a machine that goes silent, dies, or has no room
 
-    machines.here = "x86_64"
-    code, said = call("--or-here", "--needs", "gpu", "make", "test")
-    assert code == 125 and "this machine does not offer gpu" in said, "where this one cannot, it waits as any call"
+
+def test_a_run_whose_machine_goes_silent_starts_on_another_and_the_first_result_counts(machines: Machines, call) -> None:
+    machines.does = {PLAIN: [run_checks.STARTS, "plain began\n", 600.0, "plain ended\n", 1], GPUS: [run_checks.STARTS, "gpus began\n", 60.0, "gpus ended\n", 0]}
+    machines.away = {PLAIN: (50, 1e6)}
+    code, said, out = call("--bring", "out.xml", "make", "test")
+    assert code == 0 and [(run.host, run.at) for run in machines.runs] == [(PLAIN, 0), (GPUS, 50 + SILENT)]
+    assert machines.at == 50 + SILENT + 60
+    assert out == "plain began\ngpus began\ngpus ended\n" and "what follows is what agent@gpus prints, in place of agent@plain" in said
+    assert len(machines.brought) == 1 and [host for host, _ in machines.trees] == machines.left == [PLAIN]
+
+
+def test_a_line_that_comes_back_in_time_costs_nothing(machines: Machines, call) -> None:
+    machines.does, machines.away = {PLAIN: [run_checks.STARTS, 300.0, "it ran\n", 4]}, {PLAIN: (50, 50 + SILENT - 40)}
+    code, _, out = call("make", "test")
+    assert (code, out, [run.host for run in machines.runs], machines.trees, machines.left) == (4, "it ran\n", [PLAIN], [], [])
+
+
+def test_a_silent_run_that_answers_again_may_still_give_the_result(machines: Machines, call) -> None:
+    machines.does = {PLAIN: [run_checks.STARTS, "plain began\n", 300.0, "plain ended\n", 1], GPUS: [run_checks.STARTS, "gpus began\n", 900.0, 0]}
+    machines.away = {PLAIN: (50, 50 + SILENT + 60)}
+    code, said, out = call("make", "test")
+    assert code == 1 and out == "plain began\ngpus began\nplain ended\n" and "agent@plain ran everything and exited 1" in said
+    assert machines.trees == machines.left == []
+
+
+def test_a_run_whose_machine_dies_starts_on_this_one_where_no_other_answers(machines: Machines, call) -> None:
+    machines.does, machines.away = {PLAIN: [run_checks.STARTS, 600.0]}, {PLAIN: (50, 1e6), GPUS: (0, 1e6)}
+    code, said, _ = call("make", "test")
+    assert code == 0 and [(run.host, run.at) for run in machines.runs] == [(PLAIN, 0), (HERE, 50 + SILENT)]
+    assert "no other machine that could run it answers, so it goes to this one" in said
+
+
+@pytest.mark.parametrize("end", ["", on_host.GONE])
+def test_a_run_that_was_cut_off_starts_on_another_machine_at_once(machines: Machines, call, end: str) -> None:
+    machines.does = {PLAIN: [run_checks.STARTS, 20.0, end], GPUS: [run_checks.STARTS, 3]}
+    code, said, _ = call("make", "test")
+    assert code == 3 and [(run.host, run.at) for run in machines.runs] == [(PLAIN, 0), (GPUS, 20)] and "agent@plain was cut off" in said
+    assert machines.trees == []
+
+
+def test_a_call_whose_run_every_machine_loses_says_why_and_ends(machines: Machines, call) -> None:
+    machines.no_send, machines.here = {PLAIN}, "x86_64"
+    machines.does = {GPUS: ["room: it needs 30G, and this machine never has more than 8G for one run\n", 2], HERE: [run_checks.STARTS, ""]}
+    code, said, _ = call("make", "test")
+    assert code == 125 and "no route" in said and "agent@gpus did not start it: room: it needs 30G" in said and "me@here was cut off" in said
+    assert machines.trees == [] and not list((machines.repo / "state").glob("*/state.json"))
+
+
+def test_a_run_that_waits_for_room_starts_on_the_machine_that_has_it_first(machines: Machines, call) -> None:
+    machines.room_from = {PLAIN: 2880, GPUS: 95}
+    machines.does = {PLAIN: ["room: make test waits for room\n", 2880.0, run_checks.STARTS, 1]}
+    code, said, out = call("make", "test")
+    assert (code, out) == (0, "it ran\n") and [(run.host, run.at) for run in machines.runs] == [(PLAIN, 0), (GPUS, 120)]
+    assert machines.trees == machines.left == [] and "and waits there: 0G is free" in said and "room: make test waits for room" in said
+
+
+def test_a_machine_that_finds_room_after_all_keeps_the_run_from_the_others(machines: Machines, call) -> None:
+    machines.room_from = {PLAIN: 1e6, GPUS: 60}
+    machines.does = {PLAIN: [70.0, run_checks.STARTS, 100.0, 5], GPUS: ["room: it waits here too\n", 1000.0]}
+    code, _, _ = call("make", "test")
+    assert code == 5 and machines.at == 170 and machines.trees == []
+
+
+def test_where_no_machine_can_run_it_one_is_waited_for_for_an_hour(machines: Machines, call) -> None:
+    machines.away = {GPUS: (0, 1e6)}
+    code, said, _ = call("--needs", "gpu", "make", "test")
+    assert code == 125 and "none takes it" in said and 3600 <= machines.at <= 3600 + 2 * run_checks.LOOK
+    machines.away = {GPUS: (0, machines.at + 600)}
+    assert call("--needs", "gpu", "make", "test").code == 0
+
+
+def test_a_run_no_other_machine_can_take_over_is_kept_for_the_same_call_again(machines: Machines, call) -> None:
+    machines.does, machines.away = {GPUS: [run_checks.STARTS, "it began\n", 600.0, "it ended\n", 0]}, {GPUS: (50, 5000)}
+    code, said, _ = call("--needs", "gpu", "make", "test")
+    assert code == 125 and "has not answered for 60 minutes" in said and len(machines.trees) == 1 and not machines.left
+    code, said, out = call("--needs", "gpu", "make", "test")
+    assert code == 0 and "going on with the run on agent@gpus" in said and len(machines.runs) == 1 and machines.trees == []
+    assert out == "it began\nit ended\n"
 
 
 def test_a_call_for_this_machine_asks_for_no_other_but_for_the_tests_it_lacks_something_for(machines: Machines, call) -> None:
     machines.reports = [GPU_TEST, json.dumps({"test": "t.py::test_forward", "ran": True})]
-    code, said = call("--here", "make", "test")
+    code, said, _ = call("--here", "make", "test")
     assert code == 0, said
-    assert [(run.host, run.slot) for run in machines.runs] == [(HERE, False), (GPUS, True)]
-    assert [args[0] for args in machines.asked].index("offers") < [args[0] for args in machines.asked].index("place")
-
-    code, said = call("--here", "--needs", "gpu", "make", "test")
+    assert [run.host for run in machines.runs] == [HERE, GPUS]
+    code, said, _ = call("--here", "--needs", "gpu", "make", "test")
     assert code == 125 and "this machine does not offer gpu" in said and len(machines.runs) == 2
 
 
-def test_a_machine_lost_as_the_repo_is_sent_fails_the_call_or_leaves_it_to_this_one(machines: Machines, call) -> None:
-    machines.unreachable = {PLAIN}
-    code, said = call("make", "test")
-    assert code == 125 and "no route" in said and machines.trees == []
-    code, said = call("--or-here", "make", "test")
-    assert code == 0 and [run.host for run in machines.runs] == [HERE] and "no route; running on this machine instead" in said
+@pytest.mark.parametrize(("answers", "says", "left"), [(True, "stopped, and the run with it", []), (False, "agent@plain does not answer, and the run there is ended once it does", [PLAIN])])
+def test_a_stopped_call_ends_its_run_now_or_once_its_machine_answers(machines: Machines, call, monkeypatch: pytest.MonkeyPatch, answers: bool, says: str, left: list[str]) -> None:
+    machines.does = {PLAIN: [run_checks.STARTS, 60.0, "x\n"]}
+    machines.away = {} if answers else {PLAIN: (30, 1e6)}
+    monkeypatch.setattr(run_checks, "show", lambda new: None)
+
+    def stopped(tries: object, now: float) -> None:
+        if now - 1e9 >= 60 or (not answers and now - 1e9 >= 30):
+            raise run_checks.Stopped(signal.SIGTERM)
+
+    monkeypatch.setattr(run_checks, "next_silence", stopped)
+    code, said, _ = call("make", "test")
+    assert code == 128 + signal.SIGTERM and says in said and [host for host, _ in machines.trees] == machines.left == left
+    assert not list((machines.repo / "state").glob("*/state.json"))
 
 
-def test_a_machine_that_went_silent_keeps_its_run_for_the_same_call_again(machines: Machines, call) -> None:
-    machines.ends = [None]
-    code, said = call("make", "test")
-    assert code == 125 and "has not answered for 60 minutes" in said and len(machines.trees) == 1
-    code, said = call("make", "test")
-    assert code == 0 and "going on with the run on agent@plain" in said and len(machines.runs) == 1 and machines.trees == []
-
-
-@pytest.mark.parametrize("end", ["", on_host.GONE])
-def test_a_run_cut_off_there_gives_no_result_and_starts_anew(machines: Machines, call, end: str) -> None:
-    machines.ends = [end]
-    code, said = call("make", "test")
-    assert code == 125 and "was cut off" in said and machines.trees == []
-    assert call("make", "test")[0] == 0 and len(machines.runs) == 2
-
-
-def test_a_machine_whose_last_slot_went_is_followed_by_another(machines: Machines, call) -> None:
-    machines.ends = [on_host.FULL, "4"]
-    code, said = call("make", "test")
-    assert code == 4 and "had no slot after all" in said and len(machines.runs) == 2
-
-
-@pytest.mark.parametrize(("answers", "says", "left"), [(True, "stopped, and the run with it", 0), (False, "does not answer and the run goes on there", 1)])
-def test_a_stopped_call_ends_its_run_where_it_can(machines: Machines, call, answers: bool, says: str, left: int) -> None:
-    machines.ends, machines.answers_removal = [run_checks.Stopped(signal.SIGTERM)], answers
-    code, said = call("make", "test")
-    assert code == 128 + signal.SIGTERM and says in said and len(machines.trees) == left
+def test_what_is_left_on_a_silent_machine_is_ended_once_it_answers_and_forgotten_after_a_week(machines: Machines) -> None:
+    machines.trees = [(PLAIN, "t1"), (GPUS, "t2")]
+    machines.away = {PLAIN: (0, 4000), GPUS: (0, 1e9)}
+    for host, tree in machines.trees:
+        run_checks.leave(host, tree)
+        os.utime(run_checks.LEFT / tree, (1e9, 1e9))
+    assert run_checks.end_what_is_left() == 0
+    assert machines.trees == [(GPUS, "t2")] and machines.left == [] and 7 * 86400 < machines.at < 7 * 86400 + 2 * run_checks.REST
 
 
 def test_a_signal_stops_the_call_once_and_a_second_one_is_ignored(machines: Machines) -> None:
@@ -232,7 +402,7 @@ def test_the_same_call_twice_at_once_is_refused(machines: Machines, call) -> Non
     (lock,) = (machines.repo / "state").glob("*/lock")
     with lock.open() as other:
         fcntl.flock(other, fcntl.LOCK_EX)
-        code, said = call("make", "test")
+        code, said, _ = call("make", "test")
     assert code == 125 and "another call is waiting" in said
 
 
@@ -247,31 +417,23 @@ def test_a_log_goes_after_thirty_days_and_not_while_its_run_is_out(machines: Mac
     assert {"old", "old-and-out", "young"} & {path.name for path in (machines.repo / "state").iterdir()} == {"old-and-out", "young"}
 
 
-def test_without_a_machines_list_this_machine_is_the_only_one(machines: Machines, call) -> None:
-    machines.listed = False
-    assert call("--needs", "nix", "--needs", "mem=8G", "make", "test")[0] == 0
-    assert [(run.host, run.slot, run.offers) for run in machines.runs] == [(HERE, True, ["x86_64", "nix", "mem=8G"])]
-    code, said = call("--needs", "mem=9G", "make", "test")
-    assert code == 125 and "does not offer mem=9G" in said
-    machines.here = ""
-    assert "`hosts offers` failed: no such machine" in call("make", "test")[1]
-
-
 def test_a_placement_that_fails_is_no_full_machine(machines: Machines, call) -> None:
-    machines.free, machines.none_free = {}, 70
-    code, said = call("--or-here", "make", "test")
+    machines.fails = 70
+    code, said, _ = call("make", "test")
     assert code == 125 and "`hosts place` failed: none takes it" in said
+    machines.fails, machines.offers, machines.here = 0, {}, ""
+    assert "`hosts offers` failed: no such machine" in call("make", "test").said
 
 
 @pytest.mark.parametrize(("args", "why"), [((), "a command to run comes after the options"), (("--bring", "../x", "make"), "a path inside the repo"),
                                            (("--bring", "/x", "make"), "a path inside the repo")])
 def test_a_call_that_names_no_command_or_a_path_outside_is_refused(call, args: tuple[str, ...], why: str) -> None:
-    code, said = call(*args)
+    code, said, _ = call(*args)
     assert code == 125 and why in said
 
 
 @pytest.mark.parametrize(("words", "options", "command"), [
-    ("--needs gpu make check", "--needs gpu", "make check"), ("--needs=gpu --or-here make -k", "--needs=gpu --or-here", "make -k"),
+    ("--needs gpu make check", "--needs gpu", "make check"), ("--needs=gpu --here make -k", "--needs=gpu --here", "make -k"),
     ("--eta 5m -- --odd x", "--eta 5m", "--odd x"), ("--help", "--help", "")])
 def test_the_options_end_at_the_commands_first_word(words: str, options: str, command: str) -> None:
     assert run_checks.split(words.split()) == (options.split(), command.split())
