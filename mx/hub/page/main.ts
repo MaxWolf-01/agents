@@ -4068,6 +4068,7 @@ async function heard(ev, host = home) {
   if (ev.type === "visit") return layOver(ev.unit.includes("/") ? hostOf(ev.unit) : null, ev);
   const inLayout = !!ws?.view(vid(ev.unit, ev.id));
   const own = pending.has(ownOpens.get(vid(ev.unit, ev.id))); // asked before the read, which may hold it and end its wait
+  const was = current; // a unit you go to during the read keeps the page you then have in front
   await refresh(Events.changedBy(ev), host);
   if (!ws) return; // the workspace starts on what is read by then
   const hidden = hiddenAccounts.has(read.units.find((u) => u.unit === ev.unit)?.account);
@@ -4078,7 +4079,7 @@ async function heard(ev, host = home) {
   const m = state.members.find((x) => x.group === ev.unit && x.mid === ev.id) ?? await memberOf(ev.unit, ev.id);
   if (!m) return apply();
   if (m.kind === "session") return render(); // its sidebar's, never the layout's; drawSession reloads it once rewritten
-  const does = Events.arrival(ev, m, { current, title: titleOf(m), of: unit(m.group)?.title ?? m.group, own, inLayout, phone: phone() });
+  const does = Events.arrival(ev, m, { current: current === was ? current : null, title: titleOf(m), of: unit(m.group)?.title ?? m.group, own, inLayout, phone: phone() });
   apply({ select: does.front ? m.id : undefined });
   const v = ws.view(m.id);
   if (v && does.reload) reloadWhenFree(v.element.querySelector("iframe"));
