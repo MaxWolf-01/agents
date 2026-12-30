@@ -1417,9 +1417,12 @@ function merged(own, others) {
   // what each host keeps of the queue: the marks by the item's host and its id there, the life items with their host
   const every = [[home, own], ...others];
   const queue = Object.fromEntries(every.flatMap(([host, index]) => Object.entries(index.queue ?? {}).map(([id, m]) => [`${host}\u0000${id}`, m])));
-  // a worker's home is copied to each of the user's machines, and what was set aside in it listed by the hub of each
-  const life = { items: every.flatMap(([host, index]) => (index.life?.items ?? []).map((l) => ({ ...l, host })))
-      .filter((l, n, all) => l.source !== "keep" || all.findIndex((other) => other.id === l.id) === n),
+  // A worker's home is copied to each of the user's machines, and what was set aside in it listed by the hub of each: once
+  // here, by the host that keeps an act on it, where one does.
+  const listed = every.flatMap(([host, index]) => (index.life?.items ?? []).map((l) => ({ ...l, host })));
+  const actedOn = (l) => queue[`${l.host}\u0000life/${l.id}`]?.sig === l.sig;
+  const oneOf = (l) => { const twins = listed.filter((other) => other.id === l.id); return twins.find(actedOn) ?? twins[0]; };
+  const life = { items: listed.filter((l) => l.source !== "keep" || oneOf(l) === l),
     failed: every.flatMap(([, index]) => index.life?.failed ?? []) };
   // a judgment is by the item's id alone: one host's file judges the items of every host
   const judged = Object.assign({}, ...every.map(([, index]) => index.judged?.items));

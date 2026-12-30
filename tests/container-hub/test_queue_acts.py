@@ -20,6 +20,7 @@ from hub import acts
 from hub.kept import write_json
 from hub.owner import USER
 from hub.queue import signed
+from hub.units import disk_event
 from keep import Keep
 
 command = bin_module("container-hub")
@@ -404,14 +405,34 @@ def test_work_set_aside_waits_on_him_from_this_machine_and_from_a_workers_until_
     assert (act(w, key, "let-go")[0], marks(w)[key]["act"]) == (200, "let-go")
     here.again("job:build")
     assert listed().keys() == {"hv:wait"} and marks(w) == {}
+    w.clock.tick(60)
+    failed_five_times(here, "job:build")
+    assert listed().keys() == {"job:build", "hv:wait"} and marks(w) == {}, "what was let go is not what failed anew"
 
 
-def test_a_copy_of_kept_work_that_cannot_be_read_is_named_and_the_rest_still_listed(w: InProcess, typed: list[str]) -> None:
+def with_a_record_of_another_shape(at: Path) -> None:
+    other = keep.Store(at.parent / "other")
+    other.using(lambda db: keep.write(db, "work", "job:a", {}), alone=True)
+    other.copy(at)
+
+
+@pytest.mark.parametrize("spoil", [lambda at: at.write_text("no database"), with_a_record_of_another_shape], ids=["no database", "another shape"])
+def test_a_copy_of_kept_work_that_cannot_be_read_is_named_and_the_rest_still_listed(w: InProcess, typed: list[str], spoil: Callable) -> None:
     at = w.home / ".local/share/session-copies/lamp/agent" / keep.IN_A_HOME / keep.COPY
     at.parent.mkdir(parents=True)
-    at.write_text("no database")
+    spoil(at)
     (w.home / ".local/share/session-copies/lamp/agent.pulled.json").write_text("{}")
     failed_five_times(Keep(w.home / keep.IN_A_HOME), "job:build")
     life = index(w)["life"]
     assert "job:build" in [i["title"] for i in life["items"]]
     assert [f["source"] for f in life["failed"]] == ["keep"] and "agent@lamp" in life["failed"][0]["why"]
+
+
+def test_a_tab_is_told_once_work_is_set_aside(w: InProcess, typed: list[str]) -> None:
+    kept = Keep(w.home / keep.IN_A_HOME)
+    kept.put("job:build", go=["job-end", "go"])
+    before = w.hub.units.view_digest()
+    kept.put("job:other", go=["job-end", "go"])
+    assert disk_event([before], w.hub.units.view_digest()) is None, "work that goes on is no news"
+    failed_five_times(kept, "job:build")
+    assert disk_event([before], w.hub.units.view_digest())["type"] == "disk"

@@ -6793,6 +6793,33 @@ def work_that_was_set_aside_waits_on_him(w: World) -> None:
 
 
 @scenario
+def work_that_two_machines_list_stands_once(w: World) -> None:
+    """A worker's home is copied to each of his machines, whose hubs both list what was set aside in it."""
+    v, peer = w.view, fakes.Hub(w.scratch, "pc", "--url", "http://pc.invalid")
+    item = {"id": "keep:agent@lamp/job:build", "source": "keep", "title": "job:build", "detail": "", "due": None, "sig": "s"}
+    acts = {"laptop": {}, "pc": {}}
+
+    def lists(host: str) -> Callable:
+        read = w.api("/api/hub" if host == "laptop" else f"/h/{host}/api/hub")
+        return lambda route: route.fulfill(json=read | {"life": {"items": [item], "failed": [], "at": 0}, "queue": acts[host]})
+    try:
+        peer.start()
+        w.kill_hub()
+        w.hub_args += ["--host", "laptop", "--peer", f"pc={peer.socket}"]
+        w.start_hub()
+        intercept(v, "**/api/hub", lists("laptop"))
+        intercept(v, "**/h/pc/api/hub", lists("pc"))
+        by = lambda: v.evaluate("window.wc && [wc.state.hosts?.filter((h) => !h.unreachable).length, wc.state.life?.items.map((l) => l.host)]")
+        for host in (None, "pc", "laptop"):
+            acts |= {"laptop": {}, "pc": {}} | ({host: {f"life/{item['id']}": {"sig": "s", "act": "done", "at": time.time()}}} if host else {})
+            v.reload()
+            settles(f"what {host or 'neither'} keeps an act on is there once", [2, [host or "laptop"]], by)
+    finally:
+        if peer.proc and peer.proc.poll() is None:
+            peer.stop()
+
+
+@scenario
 def a_time_past_the_deadline_asks_first(w: World) -> None:
     v, sent = w.view, []
     due = time.time() + 2 * 86400

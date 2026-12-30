@@ -2,7 +2,6 @@
 set aside, and how an item is signed."""
 
 import json
-import os
 import re
 import subprocess
 import threading
@@ -109,13 +108,15 @@ class Queue:
     def set_aside(self) -> tuple[list[dict], list[dict]]:
         """What `keep` set aside, which goes on once the user says so, as items like a life item, and where it could not be read. This
         machine's own is read as it stands, a worker's in the copy of its home; another machine's of the user's, its own hub lists."""
-        in_a_home, host = self.keep.IN_A_HOME, os.uname().nodename
+        in_a_home, host = self.keep.IN_A_HOME, self.owner.sources.host
         places = [(host, USER, Path.home() / in_a_home), *((*of, home / in_a_home / self.keep.COPY) for *of, home in self.owner.workers_homes())]
         items, failed = [], []
         for host, user, at in places:
+            for file in self.keep.stands_in(at):
+                self.disk.looked(file)
             try:
-                items += [set_aside_item(host, user, work) for work in self.keep.set_aside(at)]
-            except (OSError, *self.keep.FAILS_BY) as why:
+                items += [set_aside_item(host, user, work, self.keep.ways_on(work)) for work in self.keep.set_aside(at)]
+            except (OSError, ValueError, KeyError, TypeError, *self.keep.FAILS_BY) as why:  # a worker's home holds what the worker put there
                 failed.append({"source": "keep", "why": f"{user}@{host}: {why}"})
         return items, failed
 
@@ -172,10 +173,10 @@ def signed(*parts) -> str:
     return json.dumps([int(p) if isinstance(p, float) and p.is_integer() else p for p in parts], ensure_ascii=False, separators=(",", ":"))
 
 
-def set_aside_item(host: str, user: str, work: dict) -> dict:
+def set_aside_item(host: str, user: str, work: dict, ways_on: str) -> dict:
     name, where = work["name"], f"on {host}" if user == USER else f"as {user} on {host}"
-    return {"id": f"keep:{user}@{host}/{name}", "source": "keep", "title": name, "due": None, "sig": signed(name, work["why"], work["fails"]),
-            "detail": f"{work['why']}. Set aside {where}: `keep again {name}` takes it up there, `keep done {name}` ends it."}
+    return {"id": f"keep:{user}@{host}/{name}", "source": "keep", "title": name, "due": None, "sig": signed(name, work["aside"]),
+            "detail": f"{work['why']}. Set aside {where}, where {ways_on}"}
 
 
 def judged(j) -> bool:

@@ -39,7 +39,7 @@ def load_programs() -> Programs | None:
         return None
     house_css, = from_skills("show/house_css")
     page_reader, handoff_hooks = from_skills("session-page/session_page", "handoff/checkpoint")
-    keep, = from_skills("../keep/keep")
+    keep = load_keep()
     return Programs(front_end, page_reader, handoff_hooks, house_css, keep, load_diffview(), (BIN / "diffview", BIN.parent / "keep/keep.py", *adapters, *skill_code()))
 
 
@@ -80,6 +80,14 @@ def from_skills(*names: str) -> tuple[Any, ...]:
         return tuple(importlib.import_module(Path(name).name) for name in names)
     finally:
         sys.path[:] = path
+
+
+def load_keep() -> Any:
+    sys.path.insert(0, str(BIN.parent / "keep"))
+    try:
+        return importlib.import_module("keep")
+    finally:
+        sys.path.pop(0)
 
 
 def skill_code() -> tuple[Path, ...]:
