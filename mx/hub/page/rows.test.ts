@@ -147,10 +147,11 @@ test("under the numbered stand the silent hosts' sessions, the loose pages, the 
 const AT = NOW - 600, died = (key: string, over: Partial<Placed> = {}) => unit(key, { state: "ended", killed: { at: AT, cause: "out of memory" }, resume: "opus", ...over });
 
 test("those that closed unexpectedly stand in a list of their own, the last first, one pinned, set aside or off the list among them, and in no other", () => {
-  const units = [died("p", { number: 1, place: 1, killed: { at: AT - 5, cause: "x" } }), died("a"), died("s", { dismissed: true, unlisted: true, killed: { at: AT + 5, cause: "y" } }), unit("e", { state: "ended" })];
+  const units = [died("p", { number: 1, place: 1, killed: { at: AT - 5, cause: "x" } }), died("a"), died("s", { dismissed: true, killed: { at: AT + 5, cause: "y" } }),
+    died("o", { dismissed: true, unlisted: true, killed: { at: AT + 9, cause: "z" } }), unit("e", { state: "ended" })];
   const r = rail({ units });
-  expect([order(killed(r)), order(listed(r)), order(besides(r))]).toEqual([["# closed unexpectedly", "s", "a", "p"], ["p"], ["# ended", "e"]]);
-  expect([order(killed(rail({ units, folded: new Set(["killed"]) }))), killed(rail({ units: units.slice(3) }))]).toEqual([["# closed unexpectedly3"], []]);
+  expect([order(killed(r)), order(listed(r)), order(besides(r))]).toEqual([["# closed unexpectedly", "o", "s", "a", "p"], ["p"], ["# ended", "e"]]);
+  expect([order(killed(rail({ units, folded: new Set(["killed"]) }))), killed(rail({ units: units.slice(4) }))]).toEqual([["# closed unexpectedly4"], []]);
 });
 
 test("...each saying when and of what, a click on it or its button resuming it, and one that takes it off as read", () => {
