@@ -20,26 +20,26 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-from .loads import Programs
-from .disk import (
+from .mx_programs import Programs
+from .disk_watch import (
     Disk, GONE, IN_CLOSE_WRITE, IN_DELETE, IN_DELETE_SELF, IN_IGNORED, IN_MOVED_TO, IN_MOVE_SELF, IN_Q_OVERFLOW, Inotify,
 )
-from .kept import Kept, REVIEW_SAYS
-from .sources import Sources
+from .hub_state import Kept, REVIEW_SAYS
+from .session.facts import Sources
 from .pages import Pages, STAND_IN, expanded
-from .owner import Owner
-from .peers import Peers, RELAY, SILENT_STREAM, SLOW_STREAM, kept_read, relayed_location, silent
-from .panes import DROP_LIMIT, Panes
-from .handoff import Handoff
-from .starts import Starts
-from .moves import Moves
-from .queue import Queue
-from .acts import Acts, later_times
+from .session.ownership import Owner
+from .other_hubs import Peers, RELAY, SILENT_STREAM, SLOW_STREAM, kept_read, relayed_location, silent
+from .session.panes import DROP_LIMIT, Panes
+from .session.handoff import Handoff
+from .session.start import Starts
+from .session.transfer import Moves
+from .user_queue.ranking import Queue
+from .user_queue.actions import Acts, later_times
 from .units import Units, disk_event, rail_index
-from .search import Search
+from .session.search import Search
 from .reports import Reports
 from .landscape import Landscape
-from .serving import (
+from .file_responses import (
     FONTS, MARKDOWN_SUFFIXES, Serving, TEXT, TOKENS, TRELLIS, TRELLIS_PATH, TRELLIS_VERSION, after_body, banner,
     content_type, copy_banner, fork_line, gzipped_json, house_font, html_type, listing, markdown_page, renders_with,
     review_badge, stream_headers, takes_gzip, unreachable_page, with_links_caught,
@@ -1048,7 +1048,7 @@ ROUTES = (
           doc="""{"unit", "staged"?, "by"?}, from the hub tab with its X-Hub-Token: what the user staged on
           the items of the unit's session page, kept in --state until they send it or clear it. With
           "staged" (an object, or null to drop it) answers {"ok"}; without, {"staged"}, null where
-          none is kept."""),
+          none is kept. It outlives the unit, for the page of the session that goes on from this one."""),
     Route("POST", "/api/draft", lambda h: h.hub.kept.under_way("draft", str, h.json()), token=True,
           doc="""{"unit", "draft"?, "by"?}, as /api/staged, for the words in the unit's box: a string, or
           null or "" to drop them. /events tells of a change to either as {"type": "under-way",

@@ -11,8 +11,8 @@ import pytest
 
 from fakes import InProcess, World, page, process_kept
 from hub_checks import ORCHESTRATOR
-from hub.sources import git_env
-from hub.serving import TOKENS, admits_hub, content_type, house_font, listing, markdown_page, renders_with, stream_headers, unreachable_page
+from hub.session.facts import git_env
+from hub.file_responses import TOKENS, admits_hub, content_type, house_font, listing, markdown_page, renders_with, stream_headers, unreachable_page
 
 PAGES = ["chart.png", "clip.mp4", "diagram.svg", "notes.md", "other.html", "pages", "talk.ogg"]
 LOADS = {"style": ["style.css"], "script": ["app.js", "app.mjs"], "image": ["chart.png", "diagram.svg"],

@@ -375,6 +375,14 @@ test("hv writes max's personal account's setup-token as pi's anthropic entry, ke
 		assert.match(locked.ran.stderr, /^hv: could not read CLAUDE_CODE_OAUTH_TOKEN and CLAUDE__VALID_UNTIL from .*claude-personal\.env/m);
 		assert.equal(locked.started, undefined, "no session starts on a token hv could not read");
 		assert.equal(locked.written, piLogin);
+
+		// In the place of one that runs, it starts all the same, on the sign-in that one had.
+		const pi = path.join(at, "pi.calls");
+		writeFileSync(path.join(bin, "node"), `#!/bin/sh\nprintf '%s\\n' "$@" > "${pi}"\n`, { mode: 0o755 });
+		const inPlace = spawnSync(path.resolve(import.meta.dirname, "../../hv"), ["start", "--here"], { env: { PATH: `${bin}:${process.env.PATH}`, HOME: at, HV_STORE: path.join(at, "store"), SOPS_AGE_KEY_FILE: path.join(at, "no-such-key") }, encoding: "utf8" });
+		assert.equal(inPlace.status, 0, inPlace.stderr);
+		assert.match(readFileSync(pi, "utf8"), /pi-coding-agent/);
+		assert.equal(readFileSync(auth, "utf8"), piLogin);
 	} finally {
 		rmSync(at, { recursive: true, force: true });
 	}

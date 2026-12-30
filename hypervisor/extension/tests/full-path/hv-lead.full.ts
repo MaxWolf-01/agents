@@ -47,3 +47,20 @@ test("the hypervisor starts only where the lead is, and ends once it goes", { ti
 	assert.deepEqual([refused.status, runs()], [1, false]);
 	assert.match(refused.stderr, /laptop leads, so this runs there/);
 });
+
+test("code that changed starts in the place of the hypervisor that runs only where this machine leads, and is not tried elsewhere", { timeout: 120_000 }, () => {
+	// A pane that counts as the running hypervisor, as its own does while the new code starts in it.
+	assert.equal(run("tmux", "new-session", "-d", "-s", "hypervisor", "-n", "hv", "sleep 600 # pi-coding-agent").status, 0);
+	hears(2, "laptop");
+	assert.equal(runs(), true);
+	for (const given of [["start", "--here"], ["start", "--here", "--help"]]) {
+		const refused = run(HV, ...given);
+		assert.deepEqual([refused.status, refused.stdout], [1, ""], given.join(" "));
+		assert.match(refused.stderr, /laptop leads, so this runs there/);
+	}
+	assert.equal(run(path.join(ROOT, "mx/skills/dispatch/lead-number"), "3", hostname(), "laptop").status, 0);
+	writeFileSync(path.join(lead, "began"), "3");
+	const tried = run(HV, "start", "--here", "--help");
+	assert.equal(tried.status, 0, tried.stderr);
+	assert.doesNotMatch(tried.stderr, /Failed to load extension/);
+});

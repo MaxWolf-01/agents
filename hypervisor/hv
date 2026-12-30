@@ -14,6 +14,9 @@
 # `hv account` prints the account it runs on, personal unless set; `hv account <name>` sets it, and starts the hypervisor
 # again on it where it runs.
 #
+# Once its code, this script included, changed on disk, it starts again by itself, in its own window, as soon as no turn runs
+# and nothing stands in its input box (extension/src/newcode.ts). Where that code does not start, it says so and runs on as it is.
+#
 # A profile only pi-optchat has written is copied to `<profile>.before-memtree` beside it before the start.
 # `hv explore N [direction] [options]` runs explore steps in the TUI, starting it when it does not run (`hv explore --help`).
 # To mx it is a session as any other: `sessions tell --to hypervisor` reaches it, and with `--wake` runs `hv start`, which
@@ -196,14 +199,19 @@ if [[ ${1:-} == talk ]]; then
 	exec "${talk[@]}"
 fi
 
-if [[ ${1:-} == start && $# -eq 1 ]]; then
+# `hv start --here [pi's options]` runs pi in the place of the process that asks, which is how the running one takes on new code.
+in_place=
+if [[ ${1:-} == start && ${2:-} == --here ]]; then
+	in_place=1
+	shift 2
+elif [[ ${1:-} == start && $# -eq 1 ]]; then
 	! running || exit 0
 	detached=1
 	set --
 fi
 
 # Anything else would start the TUI, which a typo, or a timer running a subcommand this hv lacks, must not.
-if [[ $# -gt 0 && $1 != explore ]]; then
+if [[ -z $in_place && $# -gt 0 && $1 != explore ]]; then
 	echo "hv: no command $1; hv alone starts the hypervisor or attaches to it, beside hv start, hv stop, hv account, hv tell, hv rank, hv waiting, hv judge, hv matters, hv say, hv jarvis, hv talk, hv fetch, hv mail and hv explore (each takes --help)" >&2
 	exit 2
 fi
@@ -212,12 +220,15 @@ if [[ ${1:-} == explore && ${2:-} =~ ^(--found|--help|-h)$ ]]; then
 	HV_STORE=$store exec node "$extension/src/hv-explore.ts" "$2"
 fi
 
-running || "$here/../bin/lead" _may || exit 1
+# In place it asks though its pane still counts as running. A try of new code asks too, so that where that fails, what runs goes on.
+{ [[ -z $in_place ]] && running; } || "$here/../bin/lead" _may || exit 1
 
-[[ -d $extension/node_modules/memtree ]] || npm ci --prefix "$extension" --no-audit --no-fund
+# A try of new code (`--here --help`) installs nothing, since an install may be what it was tried for.
+[[ -n $in_place && $# -gt 0 || -d $extension/node_modules/memtree ]] || npm ci --prefix "$extension" --no-audit --no-fund
 export HV_STORE=$store HV_PROFILE=$profile
 mkdir -p "$PI_CODING_AGENT_DIR"
-sign_in "$account" || true
+# In a shell of its own where it runs already: its sign-in is there, and a secret that cannot be read is not to end it.
+if [[ -z $in_place ]]; then sign_in "$account" || true; elif [[ $# -eq 0 ]]; then (sign_in "$account") || true; fi
 
 # memtree writes batch.json as it opens a memory, so a log without one is as pi-optchat left it.
 if [[ -d $memory/main && ! -e $memory/batch.json && ! -e $memory.before-memtree ]] && ! running; then
@@ -232,7 +243,9 @@ pi=(node "$extension/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cl
 	--no-extensions --no-builtin-tools --no-skills --no-context-files --no-prompt-templates
 	-e "$extension/src/live.ts")
 
-env=(-e "HV_STORE=$HV_STORE" -e "PI_CODING_AGENT_DIR=$PI_CODING_AGENT_DIR" -e "HV_PROFILE=$HV_PROFILE" -e PI_CACHE_RETENTION=long)
+env=("HV_STORE=$HV_STORE" "PI_CODING_AGENT_DIR=$PI_CODING_AGENT_DIR" "HV_PROFILE=$HV_PROFILE" PI_CACHE_RETENTION=long)
+[[ -z $in_place ]] || exec env "${env[@]}" "${pi[@]}" "$@"
+mapfile -t env < <(printf -- '-e\n%s\n' "${env[@]}")
 
 if [[ -n $again ]]; then
 	start=(tmux respawn-pane -k -t "$again" -c "$HOME" "${env[@]}" "${pi[@]}")

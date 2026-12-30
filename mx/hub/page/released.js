@@ -1,4 +1,4 @@
-// translated from f1bd303b2c43af16a92fd2ae70049e084e87b8d146db5f1e770177755df9c0c4
+// translated from f2c8a6bb4aff2dbefed3a73863c023cad1b834e2a62293588da732ce755ad8d5
 // mx/hub/page/main.ts
 import { createWorkspace, createDocument, layout as L } from "__TRELLIS__/index.js";
 
