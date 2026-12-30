@@ -36,7 +36,7 @@ export function treeSections(s: Source, generated: string): { heading: El<Copies
 
 // ---- the history
 
-export type HistoryDo = "close" | { unfold: string } | { select: string } | { file: string; si: number; short: string; path: string };
+export type HistoryDo = "close" | "unfold" | { select: string } | { file: string; si: number; short: string; path: string };
 const commitDay = (iso: string): string => new Date(iso).toLocaleDateString("en", { weekday: "short", month: "short", day: "numeric" });
 const commitTime = (iso: string): string => (iso ? new Date(iso).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : "");
 const count = (cls: "adds" | "dels", sign: string, n: number): El<never> => h("span", { className: cls + (n ? "" : " zero") }, sign + n);
@@ -63,7 +63,7 @@ export function history(sources: readonly Source[]): El<HistoryDo>[] {
 function commitRow(c: Commit, si: number, max: number): El<HistoryDo> {
   const id = `${si}:${c.short}`;
   return h<HistoryDo>("div", { className: `hc${c.short === "worktree" ? " wt" : ""}`, dataset: { id }, do: { select: id } }, ...kept<Child<HistoryDo>>([
-    h<HistoryDo>("div", { className: "hc-head" }, c.body ? h<HistoryDo>("button", { className: "fold", title: "show the whole commit message", do: { unfold: id } }) : h("span", { className: "fold" }),
+    h<HistoryDo>("div", { className: "hc-head" }, c.body ? h<HistoryDo>("button", { className: "fold", title: "show the whole commit message", do: "unfold" }) : h("span", { className: "fold" }),
       h("span", { className: "sha" }, c.short), h("span", { className: "subj", title: c.subject }, c.subject), h("span", { className: "when", title: c.date }, commitTime(c.date))),
     c.body && h("div", { className: "hc-body" }, c.body),
     h<HistoryDo>("div", { className: "hc-files" }, ...c.files.map((f) => {

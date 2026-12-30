@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Comment, StateFile } from "./data.ts";
 import { remark } from "./fixtures.ts";
-import { merged, reviewOf } from "./review.ts";
+import { fileOf, merged, reviewOf } from "./review.ts";
 
 const at = (comments: Comment[], over: StateFile = {}) => reviewOf({ comments, nextId: Math.max(0, ...comments.map((c) => c.id)) + 1, ...over });
 const said = (landed: ReturnType<typeof at>, mine: ReturnType<typeof at>, theirs: ReturnType<typeof at>) => {
@@ -25,6 +25,7 @@ test("a comment deleted on either side is gone", () => {
 test("an edit stands over the file's text, takes the rest from it, and is dropped, with a word, where the other page deleted the comment", () => {
   const mine = remark(1, { text: "edited" });
   expect(said(at([one]), at([mine]), at([remark(1, { text: "theirs" })])).now).toEqual([[1, "edited"]]);
+  expect(merged(at([one]), at([remark(1, { text: "edited" })]), at([remark(1, { text: "one", hi: 2 })])).review.comments[0]).toMatchObject({ text: "edited", hi: 2 });
   expect(said(at([one]), at([mine]), at([]))).toEqual({ now: [], says: "your edit of C1 was dropped: another page deleted it", next: 2 });
   expect(said(at([one]), at([one]), at([remark(1, { text: "theirs" })])).now).toEqual([[1, "theirs"]]);
 });
@@ -44,4 +45,8 @@ test("the page's own comments stay the same objects, so an editor open on one is
   const mine = at([one, remark(2, { text: "mine" })]), [first, second] = mine.comments;
   const { review } = merged(at([one]), mine, at([remark(1, { text: "theirs" }), two]));
   expect([review.comments[0] === first, review.comments[2] === second, first!.text, second!.id]).toEqual([true, true, "theirs", 3]);
+});
+test("a review goes into its file whole, without the viewed marks an old file has", () => {
+  const review = { comments: [one], nextId: 2, verdict: [[1, false]] as [number, boolean][], seen: [[2, "text"]] as [number, string][] };
+  expect(fileOf(reviewOf({ ...review, viewed: ["0:b.txt"] }))).toEqual(review);
 });

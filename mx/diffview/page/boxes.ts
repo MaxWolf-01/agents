@@ -9,7 +9,7 @@ import { button } from "./parts.ts";
 
 /** What a click in a box does; `arrive` is one on the box itself. */
 export type BoxDo = { arrive: Ann } | { reply: PlacedNote } | { see: PlacedNote } | { resolve: Comment } | { edit: Comment } | { ask: Ann }
-  | { remove: Comment } | { keep: true } | { select: Set<string>; comment: Comment };
+  | { remove: Comment } | { keep: true } | { select: Set<string>; comment?: Comment };
 export interface Shown {
   r: Reviewed;
   /** The page takes comments. */
@@ -37,17 +37,17 @@ function commentBox(a: Ann & { kind: "comment" }, f: FileDiff | undefined, { top
     h("div", { className: "cref" }, commentRef(r, c, a.fileKey, f, orphan)),
     h("div", { className: "ctext" }, c.text),
     h<BoxDo>("div", { className: "cbtns", dataset: { keys: "below" } }, ...kept([
-      elsewhere && toCommits(r, c, ids),
+      elsewhere && toCommits(r, c, ids, { comment: c }),
       saves && (resolved ? button<BoxDo>("resolve", "back", "unresolve", "open it again (r)", { resolve: c })
         : button<BoxDo>("resolve", "check", "resolve", "dealt with: fold it away and leave it out of the copy (r)", { resolve: c })),
       saves && !orphan && !elsewhere && button<BoxDo>("edit", "edit", "edit", "edit this comment (e)", { edit: c }),
       saves && button<BoxDo>("delete", "trash", "delete", "delete this comment (Backspace); it asks first, and u brings it back", { ask: a })])));
 }
-/** The way back to the commits a comment was written on, disabled once they are gone from the history. */
-function toCommits(r: Reviewed, c: Comment, ids: readonly string[]): El<BoxDo> {
+/** The way back to the commits a comment was written on, and `then` to the comment, disabled once they are gone from the history. */
+function toCommits(r: Reviewed, c: Comment, ids: readonly string[], then: { comment?: Comment } = {}): El<BoxDo> {
   const select = runSelection(lensOf(c.fileKey, r.many)!, ids);
   return button<BoxDo>("", "commit", "show those commits", select ? "the page as it was when this was written" : "those commits are no longer in the history",
-    { select: select ?? new Set(), comment: c }, !select);
+    { select: select ?? new Set(), ...then }, !select);
 }
 /** What stands beside a comment's buttons before it is deleted. */
 export const question = (c: Comment): El<BoxDo> => h<BoxDo>("span", { className: "ask" }, "delete this comment?",
@@ -55,7 +55,7 @@ export const question = (c: Comment): El<BoxDo> => h<BoxDo>("span", { className:
   h<BoxDo>("button", { className: "btn keep", do: { keep: true } }, "keep", h("kbd", {}, "esc")));
 
 /** The comments written on commits, on files the full diff does not show, over the cards. */
-export const straysBox = (strays: readonly Comment[], { r, ids }: Shown): El<BoxDo> =>
+export const straysBox = (strays: readonly Comment[], { r, ids }: Pick<Shown, "r" | "ids">): El<BoxDo> =>
   h<BoxDo>("div", { className: "strays" }, h("div", { className: "label" }, "comments on files the full diff does not show"), ...strays.map((c) =>
     h<BoxDo>("div", { className: "cbox file", dataset: { ann: annKey("comment", c.id) } },
       h("div", { className: "cref" }, `C${c.id} · ${lensOf(c.fileKey, r.many)!.path} · ${writtenOn(c, r.many)}`),

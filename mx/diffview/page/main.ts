@@ -201,7 +201,7 @@ function copyText(t, onDone) {
 Object.assign(window, { commentsMarkdown, diffText });   // what the message above names
 /* the button pressed copies its text, and says so for a moment */
 function copyFrom({ copy }: { copy: string }, e: MouseEvent) {
-  const btn = e.currentTarget as HTMLElement, words = btn.lastChild as Text, was = words.data;
+  const btn = e.currentTarget as HTMLElement, words = btn.lastChild as Text, was = btn.dataset.says ??= words.data;   // pressed again, it shows "copied" already
   copyText(copy, () => { words.data = "copied"; setTimeout(() => words.data = was, 1200); });
 }
 
@@ -493,7 +493,7 @@ function setViewed(key, on) {
   changeReading(r => on ? r.viewed.add(key) : r.viewed.delete(key));
   showViewed();
 }
-/* the viewed marks as S holds them, on every card and tree row that shows otherwise: this tab's own
+/* the viewed marks, on every card and tree row that shows otherwise: this tab's own
    tick, or another tab's picked up from the reading state */
 function showViewed() {
   keepingPlace(() => {
@@ -654,7 +654,7 @@ function onBox(does: Boxes.BoxDo, e: MouseEvent) {
   else if ("ask" in does) askDelete(does.ask);
   else if ("remove" in does) deleteComment(does.remove);
   else if ("keep" in does) unask();
-  else setLens(does.select, () => gotoAnn(Anns.threads(reviewed(), does.comment.fileKey).find((t) => t.kind === "comment" && t.obj.id === does.comment.id)));
+  else setLens(does.select, () => { const c = does.comment; if (c) gotoAnn(Anns.threads(reviewed(), c.fileKey).find((t) => t.kind === "comment" && t.obj.id === c.id)); });
 }
 function placeWhole() {
   document.querySelector(".whole").replaceChildren(...Anns.threads(reviewed(), WHOLE).map((a) => boxOf(a)));
@@ -1210,7 +1210,7 @@ function renderHistory() {
 function onHistory(does: Sections.HistoryDo, e: MouseEvent) {
   const ctrl = e.ctrlKey || e.metaKey;
   if (does === "close") return toggleHistory(false);
-  if ("unfold" in does) { e.stopPropagation(); (e.currentTarget as Element).closest(".hc").classList.toggle("open"); return; }
+  if (does === "unfold") { e.stopPropagation(); (e.currentTarget as Element).closest(".hc").classList.toggle("open"); return; }
   if ("select" in does) {
     const { selected, anchor } = Lens.clicked(HIST_IDS, LENS, histAnchor, does.select, { ctrl, shift: e.shiftKey });
     histAnchor = anchor;
@@ -1318,7 +1318,7 @@ function render() {
   }
   main.append(div({ className: "whole" }));
   const r = reviewed(), strays = LENS.size ? [] : Anns.strays(r, RANGE.all);
-  if (strays.length) main.append(mount(Boxes.straysBox(strays, { r, saves: SERVED, ids: HIST_IDS }), onBox));
+  if (strays.length) main.append(mount(Boxes.straysBox(strays, { r, ids: HIST_IDS }), onBox));
   if (!VIEW.all.length) main.append(div({ className: "summary pending", textContent: Sections.nothingHere(LENS.size > 0) }));
   const unfoldOrCopy = (does, e) => does === "unfold" ? e.currentTarget.closest(".item").classList.toggle("open") : copyFrom(does, e);
   VIEW.sources.forEach((s, si) => {

@@ -11,7 +11,7 @@ test("an overlaid view needs both versions on screen, or the card is 2-up", () =
   expect([I.viewIn(both, "swipe"), I.viewIn(image(undefined, v()), "swipe"), I.viewIn(image(v({ broken: true }), v()), "difference"), I.viewIn(image(v({ src: undefined! }), v()), "swipe")]).toEqual(["swipe", "2-up", "2-up", "2-up"]);
 });
 test("the views are picked by digit, and l goes round them", () => {
-  expect([I.VIEW_NAMES.map(I.viewKey), I.nextView("2-up"), I.nextView("difference")]).toEqual([[1, 2, 3, 4], "swipe", "2-up"]);
+  expect([[I.viewKey("2-up"), I.viewKey("swipe"), I.viewKey("onion skin"), I.viewKey("difference")], I.nextView("2-up"), I.nextView("difference")]).toEqual([[1, 2, 3, 4], "swipe", "2-up"]);
 });
 test("the slider goes from one end to the other, and where there is none it says why", () => {
   expect([I.slid(both, "swipe", 50, 10), I.slid(both, "onion skin", 95, 10), I.slid(both, "swipe", 50, -100)]).toEqual([60, 100, 0]);

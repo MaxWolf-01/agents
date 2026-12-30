@@ -57,10 +57,10 @@ export function viewOf<S extends Source>(sources: S[], keyOf: (s: S, si: number,
 export const sums = (files: readonly Pick<FileDiff, "adds" | "dels">[]): { adds: number; dels: number } =>
   ({ adds: files.reduce((n, f) => n + f.adds, 0), dels: files.reduce((n, f) => n + f.dels, 0) });
 
-/** How wide a churn bar of `room` pixels is, beside the most changed file, and how much of it is additions, in percent. */
-export function churn(adds: number, dels: number, max: number, room = 52): { width: number; adds: string; dels: string } {
+/** How wide a churn bar is, in pixels, beside the most changed file, and how much of it is additions, in percent. */
+export function churn(adds: number, dels: number, max: number): { width: number; adds: string; dels: string } {
   const total = adds + dels || 1, w = Math.max(0.08, Math.sqrt(total / max)), part = (n: number) => (100 * n / total).toFixed(1);
-  return { width: Math.round(room * Math.min(1, w)), adds: part(adds), dels: part(dels) };
+  return { width: Math.round(52 * Math.min(1, w)), adds: part(adds), dels: part(dels) };
 }
 
 /** Its directory with the slash after it, empty for a file at the root. */

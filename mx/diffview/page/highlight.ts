@@ -1,6 +1,6 @@
 // A line of code as markup: highlighted, and its changed words marked.
 import type { Span } from "./linediff.ts";
-import { esc } from "./markdown.ts";
+import { escaped } from "../../hub/page/view.ts";
 
 /** Of highlight.js, what the page uses. */
 export interface Highlighter {
@@ -37,7 +37,7 @@ export function highlighted(hljs: Highlighter | undefined, text: string, lang: s
   if (text && hljs && lang && hljs.getLanguage(lang)) {
     try { return hljs.highlight(text, { language: lang, ignoreIllegals: true }).value; } catch (e) {}
   }
-  return esc(text);
+  return escaped(text);
 }
 /** The markup with these parts of its text in <mark>, inside the highlighter's own elements: in each stretch of text between two tags, the first
  * part that reaches into it. */

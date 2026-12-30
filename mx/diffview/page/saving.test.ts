@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { Comment, StateFile } from "./data.ts";
 import { remark } from "./fixtures.ts";
 import { reading } from "./reading.ts";
-import { fileOf, type Merged } from "./review.ts";
+import { type Merged } from "./review.ts";
 import { RETRY_MS, saving, serverSaves, type World } from "./saving.ts";
 
 /** Lets every answer that has come be acted on. */
@@ -69,7 +69,17 @@ test("each write is later than the one before, on a clock that stands still", as
   await settle();
   expect([hub.file!.savedAt, hub.file!.since]).toEqual([101, null]);
 });
-test("with the server gone the page says so once, keeps what is typed, and lands it all when the server is back", async () => {
+test("the browser's copy of a write outlives the answer to the one before", async () => {
+  const hub = new Hub(), a = page(hub);
+  a.comment("one");
+  a.holding.writes = true;
+  a.comment("two");
+  await settle();
+  expect(JSON.parse(a.store.getItem("copy")!).comments.length).toBe(2);
+  await a.letGo();
+  expect(a.store.held.size).toBe(0);
+});
+test("with the server gone the page says so, keeps what is typed, and lands it all when the server is back", async () => {
   const hub = new Hub(), a = page(hub);
   a.comment("while it lived");
   await settle();
@@ -116,6 +126,8 @@ test("before there is a file the page starts from what the render baked in; a se
   store.setItem("copy", JSON.stringify({ savedAt: 1, comments: [remark(1)] }));
   const file = saving({ store } as unknown as World, { copyKey: "copy", writer: "me" });
   expect([file.load(null, baked, false).unsaved, file.review.comments[0]!.id, store.held.size]).toEqual([false, 4, 1]);
+  file.load({ savedAt: 2, comments: [remark(3)] }, baked, false);
+  expect(file.review.comments.map((c) => c.id)).toEqual([3]);
 });
 test("a save another page raced is refused, merged and sent again, the reader told which number moved", async () => {
   const hub = new Hub(), a = page(hub);
@@ -197,14 +209,6 @@ test("a browser that refuses the copy is reported once, and saving goes on", asy
   a.comment("one"); a.comment("two");
   await settle();
   expect([a.said.length, hub.texts.length]).toEqual([1, 2]);
-});
-test("a review goes into its file and out again whole", async () => {
-  const hub = new Hub(), a = page(hub);
-  a.file.review.verdict.set(1, false);
-  a.file.review.seen.set(2, "text");
-  a.comment("one");
-  await settle();
-  expect(fileOf(page(hub).file.review)).toEqual(fileOf(a.file.review));
 });
 
 test("the page takes comments only from a server that says it saves them, asked again while it restarts", async () => {

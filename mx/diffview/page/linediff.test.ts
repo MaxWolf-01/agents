@@ -23,7 +23,7 @@ test("changes whose context touches are one hunk", () => {
 test("within a block of changes the removals come first", () => {
   expect(shape(["a", "b", "c"], ["x", "y", "c"], 0)).toEqual([[1, 1, "-a|-b|+x|+y"]]);
 });
-test("whatever the two versions, the hunks turn the one into the other, number their lines right, and change no line both have in place", () => {
+test("whatever the two versions, the hunks turn the one into the other and number their lines right", () => {
   for (let seed = 1; seed <= 200; seed++) {
     const draw = draws(seed), some = () => Array.from({ length: draw(12) }, () => "abc"[draw(3)]!), a = some(), b = some(), hunks = diffHunks(a, b, draw(4));
     expect(applyHunks(a, hunks)).toEqual(b);

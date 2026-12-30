@@ -1,7 +1,7 @@
 // The little markdown a note, a summary or a notes file is written in, as markup; whatever else they hold comes out as the characters typed.
+import { escaped } from "../../hub/page/view.ts";
 
-export const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const spans = (s: string): string => esc(s).trim()
+const spans = (s: string): string => escaped(s).trim()
   .replace(/`([^`]+)`/g, "<code>$1</code>")
   .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
   .replace(/(^|\s)\*([^*\n]+)\*(?=[\s.,;:)]|$)/g, "$1<i>$2</i>");
@@ -21,7 +21,7 @@ export function blocks(text: string): string {
     const [all, fence, code, marks, heading, head, rows] = m;
     words(m.index);
     at = m.index + all.length;
-    if (fence) out.push(`<pre>${esc(code!)}</pre>`);
+    if (fence) out.push(`<pre>${escaped(code!)}</pre>`);
     else if (marks) { const tag = `h${Math.min(marks.length + 2, 5)}`; out.push(`<${tag}>${spans(heading!)}</${tag}>`); }
     else out.push(`<div class="table"><table><thead>${row(head!, "th")}</thead><tbody>${rows!.split("\n").slice(1).map((r) => row(r, "td")).join("")}</tbody></table></div>`);
   }

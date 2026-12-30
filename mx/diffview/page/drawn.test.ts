@@ -48,8 +48,8 @@ test("the editor says what the comment is on, and offers to delete only one that
   expect([all(fresh, "div.cbox")[0]!.props.dataset, all(old, ".cbox")[0]!.props.dataset!.existingId]).toEqual([{ editing: "1", fileKey: "0:b.txt", hi: 0, side: "new", start: 2, end: 3, re: 4 }, 7]);
 });
 test("the comments of files the full diff leaves out stand with the way back to their commits", () => {
-  const c = remark(2, { fileKey: "@aaa:gone.txt" }), el = Boxes.straysBox([c], { r: reviewed(view, [], [c]), saves: true, ids: ["0:aaa"] });
-  expect([texts(el, ".cref"), texts(el, "button")]).toEqual([["C2 · gone.txt · written on commit aaa, at new L3"], ["show those commits"]]);
+  const c = remark(2, { fileKey: "@aaa:gone.txt" }), el = Boxes.straysBox([c], { r: reviewed(view, [], [c]), ids: ["0:aaa"] });
+  expect([texts(el, ".cref"), texts(el, "button"), click(el, "button")]).toEqual([["C2 · gone.txt · written on commit aaa, at new L3"], ["show those commits"], { select: new Set(["0:aaa"]) }]);
 });
 test("a comment is deleted by the button of the question alone", () => {
   const c = remark(1), asked = page(Boxes.question(c));
@@ -128,7 +128,7 @@ test("the history lists each commit under its day with the files it changed; a c
   const days = [commit("aaa", [file("d/a", { adds: 10 })], { body: "b" }), commit("bbb", [file("b"), file("c", { oldPath: "o", adds: 0 })]), commit("worktree", [], { date: "2026-03-03T09:05:00+00:00" })];
   const sources = [source([], { commits: days })], el = page(...S.history(sources));
   expect([texts(el, ".label"), texts(el, ".hist-day"), texts(el, ".hc .when"), texts(el, ".hc-p"), texts(el, ".hc.wt .sha")]).toEqual([["3 commits, oldest first"], ["Mon, Mar 2", "Tue, Mar 3"], ["10:00", "10:00", "09:05"], ["d/a", "b", "c"], ["worktree"]]);
-  expect([click(el, ".hc", "aaa"), click(el, ".hc-file", "b"), click(el, "button.fold"), all(el, ".hc-file")[2]!.props.title]).toEqual([{ select: "0:aaa" }, { file: "0:bbb", si: 0, short: "bbb", path: "b" }, { unfold: "0:aaa" }, "o → c"]);
+  expect([click(el, ".hc", "aaa"), click(el, ".hc-file", "b"), click(el, "button.fold"), all(el, ".hc-file")[2]!.props.title]).toEqual([{ select: "0:aaa" }, { file: "0:bbb", si: 0, short: "bbb", path: "b" }, "unfold", "o → c"]);
   expect([S.widest(sources, "adds"), S.widest([], "dels"), all(el, ".adds.zero").length]).toEqual([3, 2, 1]);
 });
 test("the banners say why nothing is saved, and the command that changes that", () => {

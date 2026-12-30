@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { FileDiff, Texts } from "./data.ts";
+import { expandAbove } from "./hunks.ts";
 import { commit, edited, file, lines, numbers, source } from "./fixtures.ts";
 import { clicked, fileIn, fromHash, hashOf, historyIds, lensOf, lensView, runSelection, stepped } from "./lens.ts";
 
@@ -103,5 +104,6 @@ test("the history's commits are named source by source", () => {
   expect(historyIds([source([], { commits: [commit("a", []), commit("b", [])] }), source([]), source([], { commits: [commit("c", [])] })])).toEqual(["0:a", "0:b", "2:c"]);
 });
 test("a context opened in one commit's file numbers its lines as that commit left them", () => {
-  expect(numbers(shown(forked(), "l1").all[0]!.f, 0, "new")).toEqual([22, 23, 24, 25, 26, 27, 28]);
+  const h = forked(), { f } = shown(h, "l1").all[0]!;
+  expect([expandAbove(f, 0, 3, h.texts), numbers(f, 0, "new")[0], f.hunks[0]!.lines[1]![3]]).toEqual([3, 19, "n 20 main"]);
 });

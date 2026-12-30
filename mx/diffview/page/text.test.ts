@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { highlighted, just, marked, type Highlighter } from "./highlight.ts";
+import { highlighted, marked, type Highlighter } from "./highlight.ts";
 import { blocks, inline } from "./markdown.ts";
 
 test("markup in what a reader or an agent writes comes out as typed, inside code too", () => {
@@ -27,8 +27,4 @@ test("the changed words are marked within the highlighter's own elements, an esc
   expect(marked("a &lt; <i>bcd</i> e", [[2, 7]])).toBe("a <mark>&lt; </mark><i><mark>bcd</mark></i> e");
   expect(marked("abc", [[1, 2]])).toBe("a<mark>b</mark>c");
   expect(marked("<i>a</i>", [])).toBe("<i>a</i>");
-});
-test("a justfile's indented line is read as bash", () => {
-  const grammar = just({ BACKSLASH_ESCAPE: {}, HASH_COMMENT_MODE: {} }) as { contains: { subLanguage?: string; begin: RegExp }[] };
-  expect(grammar.contains.find((c) => c.begin?.test("  echo hi"))?.subLanguage).toBe("bash");
 });

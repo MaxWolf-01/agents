@@ -22,6 +22,7 @@ Examples:
 import base64
 import contextlib
 import functools
+import http.server
 import json
 import os
 import queue
@@ -183,6 +184,13 @@ class Watcher:
             if word in line:
                 return True
         return False
+
+    def until(self, word: str) -> list[str]:
+        """The lines printed up to the next that holds the word."""
+        said = []
+        while not said or word not in said[-1]:
+            said.append(self.lines.get(timeout=PATIENCE))
+        return said
 
     def stop(self) -> None:
         self.proc.terminate()
@@ -346,6 +354,10 @@ def fold(w: World) -> None:
     page.locator('.fcard[data-key="0:c/z.txt"] .fhead input').check()
     directory("c/").first.click(); directory("c/").first.click()
     check("unfolding shows the cards as the page loads them: a viewed file stays collapsed", ["c/z.txt"], collapsed())
+    page.locator('.tree-file[data-key="0:b.txt"]').click()
+    page.keyboard.press(" ")
+    check("Space marks the file viewed, folds it, and goes on to the next", (True, "c/d.txt"),
+          ("b.txt" in collapsed() and page.locator('.fcard.viewed[data-key="0:b.txt"]').count() == 1, focused(page)))
     directory("n/").click()
     page.keyboard.press("O"); page.keyboard.press("O")
     check("opening all files unfolds every directory", ([], []), (collapsed(), closed()))
@@ -778,6 +790,62 @@ def from_disk(w: World) -> None:
 
 
 @scenario
+def from_a_file_server(w: World) -> None:
+    """In a browser for how the page finds out where it is: a server that saves nothing, as a directory published with `tailscale serve` is, answers
+    for the state file all the same, which the page shows, read-only."""
+    repo, root, browser = threes(w.root), w.root, w.browser
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+    static = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(root)))
+    threading.Thread(target=static.serve_forever, daemon=True).start()
+    out = root / "static.html"
+    state = Path(f"{out}.state.json")
+    try:
+        url = f"http://127.0.0.1:{static.server_address[1]}/{out.name}"
+        page = review(browser, repo, out, {"notes": []}, [remark(1, "in the render")], url=url)
+        state.write_text(json.dumps({"savedAt": 2, "nextId": 3, "comments": [remark(1, "in the render"), remark(2, "saved after it")]}))
+        page.reload()
+        page.wait_for_selector("tbody.hunk")
+        check("it says the server does not save, with no command to run", (True, 0),
+              ("does not save" in page.locator(".readonly").inner_text(), page.locator(".readonly code").count()))
+        check("and shows what the file beside it holds, not only what the render baked in", ["in the render", "saved after it"],
+              page.locator(".cbox .ctext").all_inner_texts())
+        page.keyboard.press("j")
+        page.keyboard.press("c")
+        check("c opens no editor, and says why", (0, True),
+              (page.locator(".cbox[data-editing]").count(), "does not save" in page.locator("#toast").inner_text()))
+        page.close()
+    finally:
+        static.shutdown()
+        static.server_close()
+
+
+@scenario
+def from_a_release(w: World) -> None:
+    """In a browser because it runs what a release carries: an mx installed from one, on a machine without bun, renders a page whose script runs."""
+    mx, tools = w.root / "installed/mx", w.root / "tools"
+    shutil.copytree(DIFFVIEW.parents[1], mx, symlinks=True, ignore=shutil.ignore_patterns("__pycache__", "node_modules"))
+    released = "import sys; sys.path.insert(0, sys.argv[1]); from hub import translation as t; t.release(t.DIFFVIEW, lambda page: t.translated(page, lambda: sys.argv[2]))"
+    bun = shutil.which("bun") or str(DIFFVIEW.parents[2] / "node_modules/.bin/bun")
+    subprocess.run([sys.executable, "-c", released, str(mx), bun], check=True, capture_output=True)
+    tools.mkdir()
+    for tool in ("bash", "env", "git", "python3", "uv"):
+        (tools / tool).symlink_to(shutil.which(tool))
+    out = w.root / "released.html"
+    subprocess.run([str(mx / "bin/diffview"), f"{w.repo}@base..", "--no-auto-summary", "-o", str(out)], check=True, capture_output=True,
+                   env={**os.environ, "PATH": str(tools)})
+    page = w.browser.new_page()
+    page.goto(f"file://{out}")
+    page.wait_for_selector("tbody.hunk")
+    page.keyboard.press("j")
+    check("the page is drawn and answers a key", ["a.txt", 0], focus_at(page))
+    page.close()
+
+
+@scenario
 def gap(w: World) -> None:
     """In a browser for a height on screen: a gap opened all the way joins its two hunks: the lower one's header becomes a hairline, not a row that
     reads as more folded lines."""
@@ -910,7 +978,13 @@ def offer(w: World) -> None:
     out.write_text(re.sub(r'"size": \{"files"[^}]*\}, ', "", out.read_text(), count=1))
     (repo / "a.txt").write_text("uno\n")   # as many lines as before
     page = w.browser.new_page()
+    sidecar = Path(f"{out}.summary.json")
+    sidecar.write_text(json.dumps({"summary": "", "error": "logged out", "for": {"files": 1, "adds": 1, "dels": 81}}))
     page.goto(served(out))
+    page.wait_for_selector(".summary .rewrite")
+    check("a failure from before the page was opened is said, and can be tried again", True, "logged out" in page.locator(".summary").inner_text())
+    sidecar.unlink()
+    page.reload()
     page.click(".summary button:has-text('write one')")
     page.wait_for_function("document.querySelector('.summary').innerText.includes('no longer give')")
     check("where the sources have moved on the page says so", True, "render it again" in page.locator(".summary").inner_text())
@@ -977,6 +1051,9 @@ def outage(w: World) -> None:
     comment("typed while it was gone", 21)
     page.wait_for_selector(".savefail")
     check("the next save raises the warning, with the restart command", f"diffview --serve {out}", page.locator(".savefail code").first.inner_text())
+    with page.expect_event("requestfailed", lambda r: r.method == "POST"):   # tried again
+        pass
+    check("and once, however often it is tried again", 1, page.locator(".savefail").count())
     start_hub(pages)
     settles("a restarted server gets what was typed meanwhile, and the warning clears", (["saved while the server lived", "typed while it was gone"], 0),
             lambda: (on_disk(), page.locator(".savefail").count()))
@@ -1127,7 +1204,7 @@ def quiet(w: World) -> None:
     out = pages / "quiet.html"
     subprocess.run([str(DIFFVIEW), f"{repo}@base..HEAD", "-o", str(out)], check=True, capture_output=True,
                    env={**HUB_ENV, "PATH": f"{shim}:{os.environ['PATH']}"})
-    page = browser.new_page()
+    page = browser.new_page(permissions=["clipboard-read", "clipboard-write"])
     failed: list[str] = []
     reads: list[str] = []
     page.on("request", lambda r: reads.append(r.url) if r.url.endswith(".state.json") and r.method == "GET" else None)
@@ -1146,11 +1223,16 @@ def quiet(w: World) -> None:
     until(summary_landed, "the summary to land on the page")
     until(lambda: reads, "the look a page makes once its stream has opened")
     answered(page)
+    title = page.locator(".top h1 .root-copy")
+    says = title.inner_text()
+    title.click(); title.click()
+    until(lambda: title.inner_text() == "copied", "the title to say it copied")
     before = len(reads)
     page.clock.run_for(60_000)
     answered(page)
     check("the summary lands into the page that waited for it, and nothing along the way failed",
           ("a summary worth the wait", []), (page.locator(".summary").inner_text(), failed))
+    check("the title pressed twice says what it said again", says, title.inner_text())
     check("in a minute of nothing changing the page fetches its file not once", 0, len(reads) - before)
     page.evaluate("dispatchEvent(new Event('focus'))")
     settles("a tab coming to the front fetches it at once", before + 1, lambda: len(reads))
@@ -1316,6 +1398,15 @@ def images(w: World) -> None:
     check("a comment on an image stands above it", 1, card("shot.png").locator(".fbody > .cbox.file + .imgblock").count())
     page.close()
 
+    # a zoomed page has more screen pixels per CSS pixel
+    zoomed = browser.new_page(viewport={"width": 1280, "height": 1600}, device_scale_factor=2)
+    zoomed.goto(f"{base}/{out.name}")
+    zoomed.locator('.tree-file[data-key="0:added.png"]').click()
+    drawing = zoomed.locator('.fcard[data-key="0:added.png"] .imgside.new img')
+    settles("an image keeps its CSS size on a zoomed page, so it scales with the text", 120,
+            lambda: round(drawing.evaluate("img => img.getBoundingClientRect().width")))
+    zoomed.close()
+
 
 @scenario
 def a_review_page(w: World) -> None:
@@ -1474,9 +1565,11 @@ def a_watch_on_an_empty_diff(w: World) -> None:
         check("an untracked file regenerates the page", True, w.printed("regenerated"))
         page = out.read_text()
         check("and is on it as an added file", True, '"path": "c.txt"' in page and '"status": "added"' in page)
-        check("a nested repository is neither shown nor an error", True, '"path": "nested' not in page and not w.printed("error", seconds=3))
+        (repo / "d.txt").write_text("fresher\n")
+        said = w.until("regenerated")
+        check("a nested repository is neither shown nor an error", (False, []), ('"path": "nested' in out.read_text(), [line for line in said if "error" in line]))
         status = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True).stdout
-        check("the viewer left the index alone", "?? c.txt\n?? nested/\n", status)
+        check("the viewer left the index alone", "?? c.txt\n?? d.txt\n?? nested/\n", status)
     finally:
         w.stop()
         (repo / "c.txt").unlink(missing_ok=True)
