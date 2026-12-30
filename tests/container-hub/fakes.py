@@ -97,7 +97,7 @@ def load(clock: Clock, state: Path, **settings) -> "server.Hub":
     """A hub on `clock`, keeping its units under `state`, made from these settings over a hub's that reaches no peer and pulls nothing.
     Its reads wait on the child processes they ask (Behind.waits), since a check reads right after the write it checks; latency.test's do not.
     It counts no agent hours, which a clock moved on would ask for at every hour."""
-    from hub.loads import load_programs
+    from hub.mx_programs import load_programs
     from hub.server import Hub, Settings  # which a check that starts a hub's process alone has no packages for
 
     hub = Hub(Settings(**{**SETTINGS, "copies": Path.home() / ".local/share/session-copies", **settings, "state": state}),
@@ -235,7 +235,7 @@ USER_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / 
 def with_trellis(home: Path) -> None:
     """The trellis of this user's own cache under `home`, so a hub there fetches only what no hub of this user has yet,
     and what it fetches stays for the next run."""
-    version = re.search(r'TRELLIS_VERSION = "(.+)"', (MX / "hub/serving.py").read_text())[1]
+    version = re.search(r'TRELLIS_VERSION = "(.+)"', (MX / "hub/file_responses.py").read_text())[1]
     cached = (USER_CACHE / f"trellis-{version}").resolve()
     cached.mkdir(parents=True, exist_ok=True)
     (home / ".cache/container-hub").mkdir(parents=True, exist_ok=True)
@@ -282,14 +282,14 @@ def recorded(home: Path, session: str, *contexts: str, names: tuple[str, ...] = 
             base_harness.give(given_up[:4], given_up)
 
 
-def job(home: Path, name: str, session: str | None, tty: bool = True, pid: int | None = None,
+def job(home: Path, name: str, session: str | None, waits: str | bool = True, pid: int | None = None,
         started: str = "2026-11-01T09:00:00+00:00", command: str = "sudo apt-get install -y pcscd", ended: bool = False,
         origin: str = "", origin_agent: tuple[int, str] | None = None, agent: tuple[int, str] | None = None, call: bool = False, returned: bool = False, as_: str = "",
         until_stopped: bool = False) -> Path:
     """A job as `job` leaves it in the job state directory under `home`: the meta its runner writes on entry (`cmd_exec`
     in mx/bin/job, whose shape this copies), its note of the open run, naming
     the session that started it (none where `session` is None), the one its starter was spawned for (`origin`), the pid
-    and start of the process each ran in (`agent`, `origin_agent`; without the second, `origin` is a bare id), and whether it runs `--tty` and `--until-stopped`; the status line it
+    and start of the process each ran in (`agent`, `origin_agent`; without the second, `origin` is a bare id), whether it runs `--until-stopped`, and since when it `waits` on the user (True: since its start); the status line it
     writes on exit where the job has `ended`; and the claim a `call` makes once it has `returned` without its job.
     Its runner is this test's own process unless `pid` names another."""
     d = home / ".local/state/jobs" / name
@@ -298,7 +298,7 @@ def job(home: Path, name: str, session: str | None, tty: bool = True, pid: int |
     if returned:
         (d / "claim").mkdir(parents=True, exist_ok=True)
     page(d.parent / ".open" / f"id-{name}.{name}", "")
-    page(d / "meta", f"pid={pid or os.getpid()}\nborn={born(pid or os.getpid())}\nid=id-{name}\nstarted={started}\ncwd={home}\nawake=0\ntty={int(tty)}\nuntil_stopped={int(until_stopped)}\n"
+    page(d / "meta", f"pid={pid or os.getpid()}\nborn={born(pid or os.getpid())}\nid=id-{name}\nstarted={started}\ncwd={home}\nawake=0\nwaits={started if waits is True else waits or ''}\nasks={'typed' if waits else ''}\nuntil_stopped={int(until_stopped)}\n"
                      f"session={session or ''}\nagent={address(session, agent) if agent else ''}\nunknown=\n"
                      f"origin={address(origin, origin_agent) if origin_agent else origin}\ncall={int(call)}\nas={as_}\ncmd={command}\n")
     if ended:
@@ -708,7 +708,7 @@ exit 1
         frontmatter's `answered` and `superseded` each a mapping of question and to-do tags."""
         path = session_dir / "turns" / f"{number:02d}.md"
         tables = "".join(f"{name}:\n" + "".join(f"  {tag}: {value}\n" for tag, value in table.items()) for name, table in front.items())
-        asked = "\n## Questions\n\n" + "".join(f"- [{q}] **Which way, {q}?** A call only the user can make.\n  - (a) this way *my pick*\n  - (b) that way\n"
+        asked = "\n## Questions\n\n" + "".join(f"- [{q}] **Which way, {q}?** A call only the user can make.\n  - (a) this way *my pick*\n  - (b) that way\n  - Why: it is shorter\n"
                                                     for q in questions) if questions else ""
         listed = "\n## To do\n\n" + "".join(f"- [{a}] **Do {a}** outside the session.\n" for a in todos) if todos else ""
         page(path, f"---\ndate: 2026-10-07\n{tables}---\n\n# {headline}\n{asked}{listed}")
@@ -883,9 +883,9 @@ def listed_jobs(jobs: Path) -> list[dict]:
         ended = (meta.parent / "status").exists() or not Path(f"/proc/{pid}").exists() or said.get("born") != born(pid)
         if ended or said["call"] == "1" and not (meta.parent / "claim").exists():
             continue
-        listed.append({"job": meta.parent.name, "pid": pid, "tty": said["tty"] == "1", "until_stopped": said["until_stopped"] == "1", "agent": said["agent"] and json.loads(said["agent"]),
+        listed.append({"job": meta.parent.name, "pid": pid, "until_stopped": said["until_stopped"] == "1", "agent": said["agent"] and json.loads(said["agent"]),
                        "origin": said["origin"] and (json.loads(said["origin"]) if said["origin"].startswith("{") else {"session": said["origin"]}),
-                       "command": command.removesuffix("\n"), **{key: said[key] for key in ("started", "session", "as")}})
+                       "command": command.removesuffix("\n"), **{key: said[key] for key in ("started", "waits", "session", "as")}})
     return listed
 
 

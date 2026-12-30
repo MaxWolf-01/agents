@@ -1,4 +1,4 @@
-// translated from eb9527ee73408ed2d8fa190c527ccf5918c435456a76d81612aa0e3004895722
+// translated from f2c8a6bb4aff2dbefed3a73863c023cad1b834e2a62293588da732ce755ad8d5
 // mx/hub/page/main.ts
 import { createWorkspace, createDocument, layout as L } from "__TRELLIS__/index.js";
 
@@ -8,6 +8,8 @@ var hostOf = (net, U) => peerOf(U) ?? net.home;
 var keyOf = (U) => U?.includes("/") ? U.slice(U.indexOf("/") + 1) : U;
 var keyIn = (net, host, key) => host === net.home || key == null ? key : `${host}/${key}`;
 var base = (net, host) => !host || host === net.home ? "" : `/h/${encodeURIComponent(host)}`;
+var addressOf = (U) => U === null ? "/" : `/u/${U.split("/").map(encodeURIComponent).join("/")}`;
+var unitAt = (path) => path.startsWith("/u/") ? decodeURIComponent(path.slice(3)) : null;
 function hostIn(net, url) {
   const named = String(url).replace(net.origin, "").match(/^\/h\/([^/?#]+)\//)?.[1];
   const host = named === undefined ? null : decodeURIComponent(named);
@@ -269,6 +271,7 @@ var pinKey = (units, current, n, at) => n > 5 ? { note: "the places are 1 to 5" 
 var MIN = 60;
 var HOUR = 3600;
 var DAY = 86400;
+var UNDATED = Number.MAX_VALUE;
 var LIFE_NAMES = { followup: "Jarvis", moodle: "Moodle", kusss: "KUSSS", primary: "calendar" };
 var lifeName = (source) => LIFE_NAMES[source] ?? source;
 var QUADRANTS = [
@@ -286,6 +289,7 @@ function items(units, read, marking, now) {
     const id = `${host}\x00${local}`, kept = marking.get(id)?.mark ?? read.queue[id], mark = kept && kept.sig === sig ? kept : {};
     const judgment = read.judged[local] ?? null, act = (mark.until ?? Infinity) <= now ? undefined : mark.act;
     return {
+      tracked: false,
       ...of,
       id,
       host,
@@ -297,6 +301,7 @@ function items(units, read, marking, now) {
       word: mark.word,
       actedAt: mark.at ?? now,
       away: !!act && act in AWAY,
+      left: !mark.place && (judgment ? !!judgment.left && judgment.important < 3 : !!of.tracked),
       skipped: act === "skip" ? mark.until ?? Infinity : 0,
       placed: !!mark.place,
       place: mark.place ?? graded(judgment),
@@ -304,15 +309,32 @@ function items(units, read, marking, now) {
     };
   };
   const asked = units.filter((u) => u.session && !u.unreachable && ["idle", "busy", "waiting"].includes(u.state)).flatMap((u) => (u.asks ?? []).map((a) => item(u.host, `${keyOf(u.unit)}/${a.handle}`, a.sig, { ...a, title: a.headline, u, project: u.project || "no project", context: u.title, since: a.written || u.last || u.started || now })));
-  return [...asked, ...read.life.items.filter((l) => !l.at).map((l) => item(l.host, `life/${l.id}`, l.sig ?? "", { kind: "life", source: l.source, project: lifeName(l.source), context: lifeName(l.source), title: escaped(l.title), detail: escaped(l.detail ?? ""), due: l.due ?? null, since: l.due ?? now }))];
+  const handles = new Set(asked.map((i) => i.handle));
+  return [
+    ...asked,
+    ...read.life.items.filter((l) => !l.at).map((l) => item(l.host, `life/${l.id}`, l.sig ?? "", { kind: "life", source: l.source, project: lifeName(l.source), context: lifeName(l.source), title: escaped(l.title), detail: escaped(l.detail ?? ""), due: l.due ?? null, since: l.due ?? UNDATED })),
+    ...once(read).filter((t) => !t.asks.length || !t.asks.every((handle) => handles.has(handle))).map((t) => item(t.host, t.id, t.sig, { tracked: true, kind: t.kind, project: t.of, context: t.of, says: t.says, title: escaped(t.title), detail: escaped(t.detail), recap: t.options.map((o) => `<p>${escaped(o)}</p>`).join(""), links: t.links, since: 0 }))
+  ];
+}
+function once(read) {
+  const marked = (t) => !!read.queue[`${t.host}\x00${t.id}`], held = new Map;
+  for (const t of read.tracked.items) {
+    const was = held.get(t.id);
+    if (!was || marked(t) && !marked(was))
+      held.set(t.id, t);
+  }
+  return [...held.values()];
 }
 var appointments = (read, now) => read.life.items.filter((l) => l.at && l.at > now - 15 * MIN).sort((a, b) => a.at - b.at);
 var foot = (a, b) => a.skipped === b.skipped ? 0 : a.skipped - b.skipped;
-var heldTo = (all, project) => all.some((i) => !i.away && i.project === project) ? project : "";
+var stands = (i) => !i.away && !i.left;
+var heldTo = (all, project) => all.some((i) => stands(i) && i.project === project) ? project : "";
 var waiting = (all, project) => {
   const held = heldTo(all, project);
-  return all.filter((i) => !i.away && (!held || i.project === held)).sort((a, b) => quadrantOf(a.place) - quadrantOf(b.place) || foot(a, b) || b.score - a.score || a.since - b.since);
+  return all.filter((i) => stands(i) && (!held || i.project === held)).sort((a, b) => quadrantOf(a.place) - quadrantOf(b.place) || foot(a, b) || worth(a, b));
 };
+var worth = (a, b) => b.score - a.score || +a.tracked - +b.tracked || a.since - b.since;
+var leftOut = (all) => all.filter((i) => i.left && !i.away && i.judgment).sort((a, b) => quadrantOf(a.place) - quadrantOf(b.place) || worth(a, b));
 var unranked = (list) => list.filter((i) => !i.judgment).length;
 var nextOf = (list) => list.filter((i) => quadrantOf(i.place) < 3).sort(foot).slice(0, NEXT_FEW);
 function marked(i, kept, act, { past_deadline, ...more }, now) {
@@ -339,8 +361,8 @@ var after = (list, id) => {
 };
 var answerOf = (i, words) => `${i.handle}: ${words}`;
 var wordOf = (i, draft) => (draft.startsWith(answerOf(i, "")) ? draft.slice(answerOf(i, "").length) : draft).trim();
-var typeable = (i) => i.kind !== "life" && i.u?.state === "idle";
-var entered = (i) => i.kind === "life" ? { done: i.id } : typeable(i) ? { send: i.id } : null;
+var typeable = (i) => i.u?.state === "idle";
+var entered = (i) => !i.u ? { done: i.id } : typeable(i) ? { send: i.id } : null;
 var pastDeadline = (i, until, now) => !!i.due && i.due > now && until > i.due;
 var likely = (i, times, now) => [2, 1, 0].find((n) => {
   const until = times[n]?.until;
@@ -364,7 +386,7 @@ function queueKey(key, { list, hand, view, later = null, repeat = false }) {
     k: () => move(-1),
     ArrowUp: () => move(-1),
     Enter: () => own(({ id }) => ({ enter: id })),
-    g: () => own((x) => x.kind === "life" ? null : { pane: x.id }),
+    g: () => own((x) => x.u ? { pane: x.id } : null),
     v: () => own(({ id }) => ({ open: id })),
     x: () => own(({ id }) => ({ letGo: id })),
     u: () => ({ back: null }),
@@ -390,7 +412,7 @@ var agoWords = (t, now) => {
   return s < HOUR ? `${Math.max(1, Math.round(s / MIN))} min` : s < 48 * HOUR ? `${Math.round(s / HOUR)} h` : `${Math.round(s / DAY)} d`;
 };
 var untilWords = (t, now) => t < now ? `${agoWords(t, now)} ago` : `in ${agoWords(now, t)}`;
-var whenWords = (i, now) => i.kind !== "life" ? `waiting ${agoWords(i.since, now)}` : !i.due ? "" : i.due < now ? `overdue ${agoWords(i.due, now)}` : `due ${untilWords(i.due, now)}`;
+var whenWords = (i, now) => i.tracked ? i.says : i.kind !== "life" ? `waiting ${agoWords(i.since, now)}` : !i.due ? "" : i.due < now ? `overdue ${agoWords(i.due, now)}` : `due ${untilWords(i.due, now)}`;
 var dayTime = (t, now) => {
   return `${sameDay(t, now) ? "today" : new Date(t * 1000).toLocaleDateString([], { weekday: "short" })} ${clock(t * 1000)}`;
 };
@@ -402,7 +424,7 @@ var stopWords = (t, now) => {
   const days = (t - now) / DAY;
   return days < 2 ? clock(t * 1000) : new Date(t * 1000).toLocaleDateString([], days < 6 ? { weekday: "short" } : { day: "numeric", month: "short" });
 };
-var awayWords = (i, now) => i.act === "later" ? `until ${atWords(i.until, now)}` : `${AWAY[i.act]}${i.word ? `, ${i.word}` : ""}${i.act === "done" && i.kind === "life" ? "; still pending in lifelog" : ""}`;
+var awayWords = (i, now) => i.act === "later" ? `until ${atWords(i.until, now)}` : `${AWAY[i.act]}${i.word ? `, ${i.word}` : ""}${i.act === "done" && i.kind === "life" ? "; still pending in lifelog" : i.tracked && i.word ? "; the next ranking carries it out" : ""}`;
 var gradeWords = (i) => i.placed ? `placed here by you; 0 puts it where ${i.judgment ? "its judgment has it" : "it was, not ranked yet"}` : i.judgment ? `urgent ${i.judgment.urgent} of 3, important ${i.judgment.important} of 3${i.judgment.why ? `: ${i.judgment.why}` : ""}` : "not ranked yet: 1 to 4 places it";
 
 // mx/hub/page/icons.ts
@@ -488,6 +510,7 @@ var ring = (full) => h("svg", { className: "i q-ring", viewBox: "0 0 16 16", "ar
 var offShown = (r, asked, now) => !r || r.on ? null : asking(r, asked, now) ? { starts: true, title: "", parts: [h("span", { textContent: "hypervisor starts" })] } : { starts: false, title: "nothing is ranked while it is off; a press starts it in its tmux window, and it ranks", parts: [h("span", { textContent: "hypervisor off" }), h("b", {}, icon(QUEUE_ICONS.start, "i"), "start")] };
 
 // mx/hub/page/queueview.ts
+var FOLDS = ["left", "away"];
 var listOf = (q) => {
   const list = waiting(q.all, q.project);
   return q.view === "plan" ? list : nextOf(list);
@@ -501,21 +524,22 @@ var line = (textContent, className = "q-said", title) => h("p", { className, tex
 var glyph = (name) => icon(QUEUE_ICONS[name], "i");
 var button = (name, label, title, does, className = "", key) => h("button", { className: `q-btn ${className}`, title, do: does }, glyph(name), ...label ? [h("span", { textContent: label })] : [], ...key ? [cap(key)] : []);
 function markOf(q, i) {
-  const drawn = i.u ? mark(i.u, q.current) : h("span", { className: "mark", dataset: { life: i.source } });
+  const drawn = i.u ? mark(i.u, q.current) : h("span", { className: "mark", dataset: { life: i.source ?? i.kind } });
   return { ...drawn, props: { ...drawn.props, className: "mark q-mark" } };
 }
 var judged = (i) => i.judgment ? kept([
   i.judgment.why && line(i.judgment.why, "q-why"),
   i.judgment.step && h("p", { className: "q-step", title: "the first small step into it" }, h("span", {}, glyph("step")), i.judgment.step)
 ]) : [line(i.placed ? "placed by you, not ranked yet" : "not ranked yet", "q-why unjudged")];
-var KINDS = { question: "question", todo: "to do" };
+var KINDS = { question: "question", todo: "to do", ticket: "ticket" };
+var meta = (q, i) => kept([i.kind === "life" ? i.context : i.project, KINDS[i.kind], whenWords(i, q.now)]).join(" · ");
 var head = (q, i) => [
-  line(kept([i.kind === "life" ? i.context : i.project, KINDS[i.kind], whenWords(i, q.now)]).join(" · "), "q"),
+  line(meta(q, i), "q"),
   h("h3", { className: "q-head", innerHTML: i.title }),
   ...judged(i)
 ];
 function answer(q, i) {
-  const can = typeable(i), life = i.kind === "life", sent = q.sent.get(i.id), failed = q.failed.get(i.id);
+  const can = typeable(i), sent = q.sent.get(i.id), failed = q.failed.get(i.id);
   return h("div", { className: "q-answer" }, ...kept([
     i.detail && h("p", { className: "q-detail", innerHTML: i.detail }),
     i.recap && h("div", { className: "q-recap prose", innerHTML: i.recap }),
@@ -524,21 +548,22 @@ function answer(q, i) {
       className: "q-opt",
       do: { option: i.id, letter: o.letter },
       title: `puts "${answerOf(i, o.letter)}" in the field, for your words after it; ctrl+enter sends it`
-    }, h("b", { textContent: o.letter }), h("span", { innerHTML: o.text })))),
+    }, h("b", { textContent: o.letter }), h("span", {}, h("span", { innerHTML: o.text }), ...o.pick ? [h("span", { className: "q-pick", textContent: "my pick" })] : [])))),
+    i.pick && h("div", { className: "q-would", innerHTML: i.pick }),
     h("slot", { dataset: { field: i.id } }),
     can && h("slot", { dataset: { files: i.id } }),
-    !can && !life && line("The session is at work: it takes an answer once its turn ends."),
+    !can && i.u && line("The session is at work: it takes an answer once its turn ends."),
     sent && line(`sent ${q.now - sent.at < 60 ? "just now" : `${agoWords(sent.at, q.now)} ago`}: ${sent.text}`),
     failed && line(failed, "q-said bad"),
     ...q.later?.id === i.id ? times(q.later, i, q.now) : [h("div", { className: "q-acts" }, ...kept([
       can && button("send", "send", "types what the field holds into the session's pane, and presses Enter", { send: i.id }, "solid", "ctrl+enter"),
       can && button("attach", "upload", "a file from this device, which goes into the field as the path the hub saved it under", { upload: i.id }),
-      button("done", "done", life ? "off the list, what the field holds kept as a word on it; lifelog keeps it as pending" : `tells the session: types "${answerOf(i, "done")}" and what the field holds after it`, { done: i.id }, "", "o"),
+      button("done", "done", i.kind === "life" ? "off the list, what the field holds kept as a word on it; lifelog keeps it as pending" : i.tracked ? "off the list; what the field holds is your word on it, which the hypervisor carries out at its next ranking" : `tells the session: types "${answerOf(i, "done")}" and what the field holds after it`, { done: i.id }, "", "o"),
       button("skip", "skip", "to the foot of the list, for this sitting", { skip: i.id }, "", "s"),
       button("later", "later", "off the list until a time you pick, or until it changes", { later: i.id }, "", "l"),
-      !life && button("enter", "switch in", "into the session: its page, and its box to type in", { enter: i.id }, "", "enter"),
-      !life && button("pane", "pane", "moves your terminal to the session's tmux pane", { pane: i.id }, "ghost", "g"),
-      button("x", "let go", `off the list until it changes${life ? "" : "; the session is not told"}`, { letGo: i.id }, "ghost", "x")
+      i.u && button("enter", "switch in", "into the session: its page, and its box to type in", { enter: i.id }, "", "enter"),
+      i.u && button("pane", "pane", "moves your terminal to the session's tmux pane", { pane: i.id }, "ghost", "g"),
+      button("x", "let go", `off the list until it changes${i.u ? "; the session is not told" : ""}`, { letGo: i.id }, "ghost", "x")
     ]))]
   ]));
 }
@@ -558,9 +583,11 @@ function times({ times, other, late }, i, now) {
     late && h("p", { className: "q-said bad", role: "alert" }, `${atWords(late, now)} is after its deadline, ${atWords(i.due, now)}. `, button("later", "put off all the same", "off the list until then, past its deadline", { putOff: i.id, until: late }, "", "enter"))
   ]);
 }
-function unread({ life, judgedFailed }) {
+function unread({ life, tracked, judgedFailed }) {
   return kept([
     life.failed.length && line(`lifelog listed nothing from ${life.failed.map((f) => lifeName(f.source)).join(", ")}`, "q-said bad", life.failed.map((f) => `${f.source}: ${f.why}`).join(`
+`)),
+    tracked.failed.length && line(`not read: ${tracked.failed.map((f) => f.source).join(", ")}`, "q-said bad", tracked.failed.map((f) => f.why).join(`
 `)),
     judgedFailed.length && line("some judgments could not be read", "q-said bad", judgedFailed.join(`
 `))
@@ -582,6 +609,7 @@ function nextView(q) {
     ...ahead.length ? [h("div", { className: "q-appts" }, ...ahead.map((a) => h("span", { className: "q-appt", title: `${a.detail}, ${untilWords(a.at, q.now)}` }, h("b", { className: "v-num", textContent: dayTime(a.at, q.now) }), h("span", { textContent: a.title }))))] : [],
     ...unread(q.read),
     next.length ? h("div", { className: "q-cards" }, ...next.map(card)) : line(list.length ? "Nothing ranked is worth starting now. The plan holds the rest: place an item there to bring it here." : "Nothing waits on you.", "q-empty"),
+    ...leftLine(q),
     ...awayLine(q)
   ];
 }
@@ -592,8 +620,13 @@ function planView(q) {
   return [
     top(q, "plan", `${list.length} wait on you${without ? `, ${without} not ranked yet` : ""}`, button("next", "next", "the few to start now, each with why and its first step", { view: "next" }, "", "p")),
     ...unread(q.read),
-    h("div", { className: "qd-body" }, h("div", {}, h("div", { className: "qd-grid" }, ...QUADRANTS.map(({ name, hint }, n) => held("qd-q", String(n), `${hint}. Drag an item here, or ${n + 1} moves the highlighted one`, name, String(n + 1), list.filter((i) => quadrantOf(i.place) === n)))), ...unplaced.length ? [held("qd-unjudged", "", "what came since the last ranking: 1 to 4 places the highlighted one", "not ranked yet", null, unplaced)] : []), h("div", { className: "q-hand" }, ...hand ? [...head(q, hand), answer(q, hand)] : [line("Nothing waits on you.", "q-empty")], ...awayLine(q)))
+    h("div", { className: "qd-body" }, h("div", {}, h("div", { className: "qd-grid" }, ...QUADRANTS.map(({ name, hint }, n) => held("qd-q", String(n), `${hint}. Drag an item here, or ${n + 1} moves the highlighted one`, name, String(n + 1), list.filter((i) => quadrantOf(i.place) === n)))), ...unplaced.length ? [held("qd-unjudged", "", "what came since the last ranking: 1 to 4 places the highlighted one", "not ranked yet", null, unplaced)] : []), h("div", { className: "q-hand" }, ...hand ? [...head(q, hand), answer(q, hand)] : [line("Nothing waits on you.", "q-empty")], ...leftLine(q), ...awayLine(q)))
   ];
+}
+var fold = (q, name, says, title, rows) => h("details", { className: "q-away", open: q.unfolded.has(name), dataset: { fold: name } }, h("summary", { className: "q", textContent: says, title }), ...rows);
+function leftLine(q) {
+  const judged = leftOut(q.all), unjudged = q.all.filter((i) => i.left && !i.away).length - judged.length;
+  return judged.length || unjudged ? [fold(q, "left", kept([judged.length && `${judged.length} left out`, unjudged && `${unjudged} more not ranked yet`]).join(", "), "worth less of your time than what the list holds, by the last ranking", judged.map((i) => h("div", { className: "q-gone", dataset: { id: i.id } }, h("span", { title: gradeWords(i) }, i.links?.[0] ? h("a", { href: q.url(i.links[0].href, i.host), target: "_blank", rel: "noopener", innerHTML: i.title }) : h("span", { innerHTML: i.title }), h("span", { className: "q", textContent: ` ${meta(q, i)}` }), ...i.judgment.why ? [h("span", { className: "q-why", textContent: i.judgment.why })] : []), button("enter", "put on the list", "among what is important and not urgent, where it stays until you place it anew or it changes", { place: i.id, quadrant: 1 }, "ghost"))))] : [];
 }
 function awayLine(q) {
   const until = (i) => i.until ?? Number.MAX_VALUE, away = q.all.filter((i) => i.away).sort((a, b) => until(a) - until(b) || b.actedAt - a.actedAt);
@@ -601,10 +634,10 @@ function awayLine(q) {
     const n = away.filter((i) => i.act === act).length;
     return n ? [`${n} ${words}`] : [];
   });
-  return away.length ? [h("details", { className: "q-away", open: q.unfolded }, h("summary", { className: "q", textContent: counts.join(", "), title: "off the list: each comes back at its time, or once it changes" }), ...away.map((i) => h("div", { className: "q-gone" }, h("span", {}, h("span", { innerHTML: i.title }), h("span", { className: "q", textContent: ` ${awayWords(i, q.now)}` })), button("undo", "take back", "on the list again; a session told it is done is told it is not", { back: i.id }, "ghost"))))] : [];
+  return away.length ? [fold(q, "away", counts.join(", "), "off the list: each comes back at its time, or once it changes", away.map((i) => h("div", { className: "q-gone" }, h("span", {}, h("span", { innerHTML: i.title }), h("span", { className: "q", textContent: ` ${awayWords(i, q.now)}` })), button("undo", "take back", "on the list again; a session told it is done is told it is not", { back: i.id }, "ghost"))))] : [];
 }
 function filter(q) {
-  const live = q.all.filter((i) => !i.away), held = heldTo(q.all, q.project), projects = [...new Set(live.map((i) => i.project))].sort();
+  const live = q.all.filter(stands), held = heldTo(q.all, q.project), projects = [...new Set(live.map((i) => i.project))].sort();
   return projects.length < 2 ? [] : [h("div", { className: "q-where" }, ...projects.map((p) => {
     const on = held === p;
     return h("button", { className: `q-pill${on ? " on" : ""}`, title: on ? "every project and source again" : `only what ${p} holds`, do: { project: on ? "" : p } }, p, h("span", { className: "n", textContent: ` ${live.filter((i) => i.project === p).length}` }));
@@ -627,6 +660,7 @@ var shownOf = (q) => JSON.stringify([
   q.all.map((i) => [i.id, i.sig, i.act, i.until, i.word, i.place, i.judgment, i.u?.state]),
   appointments(q.read, q.now).map((a) => a.id),
   q.read.life.failed,
+  q.read.tracked.failed,
   q.read.judgedFailed,
   q.read.ranking,
   q.asked,
@@ -885,7 +919,7 @@ function asideActs(u) {
   const act = (name, words, does, ...children) => iconButton(name, u.unreachable ? `${words}: not while its host does not answer` : words, does, { ariaDisabled: String(!!u.unreachable) }, ...children);
   return h("span", { className: "aside-acts" }, act("back", `bring it back (ctrl+alt+d in it)${resumable(u) ? `: ${resumeTitle(u)}` : u.state === "ended" ? ", among the ended" : ", into the numbers"}`, { back: u.unit }), u.unlisted ? act("relist", "put it back on the list of those set aside (ctrl+alt+shift+d in it)", { list: u.unit, listed: true }, "put back") : act("unlist", "take it off this list (ctrl+alt+shift+d in it): its page and transcript stay, and the search still finds it", { list: u.unit, listed: false }));
 }
-var nav = (props, marked, title, badged, cap, said) => h("button", props, marked, span2("name", title), h("span", { className: "badges" }, ...badged), cap, h("span", { className: "icons" }, ...said));
+var nav = (to, props, marked, title, badged, cap, said) => h(to === null ? "button" : "a", { ...props, ...to !== null && { href: addressOf(to) } }, marked, span2("name", title), h("span", { className: "badges" }, ...badged), cap, h("span", { className: "icons" }, ...said));
 var resumeButton = (u) => h("button", { className: "resume", textContent: "resume", title: resumeTitle(u), do: { resume: u.unit } });
 function unitRow(r, u, search) {
   const key = !!u.number && u.number < 10, arrived = r.arrived.get(u.unit), looks = kept(["unit", !u.number && "quiet", u.unlisted && "unlisted", arrived !== undefined && "landed"]);
@@ -898,7 +932,7 @@ function unitRow(r, u, search) {
       title: "kill every tmux pane this session runs in, its shell too; a second click confirms (ctrl+alt+x)"
     })
   ]);
-  return h("div", { className: looks.join(" "), dataset: { unit: u.unit }, ...arrived !== undefined && { style: `animation-delay: ${-arrived}ms` } }, nav({
+  return h("div", { className: looks.join(" "), dataset: { unit: u.unit }, ...arrived !== undefined && { style: `animation-delay: ${-arrived}ms` } }, nav(u.unit, {
     className: kept(["nav", u.unit === r.current && "current", search?.picked && "picked"]).join(" "),
     dataset: u.session ? { session: u.session } : { loose: "" },
     do: search ? { pick: u.unit } : { go: u.unit }
@@ -908,7 +942,7 @@ var START_PHASES = { asked: "asking the hub to start it", environment: "loading 
 function startRow(r, s) {
   const landed = r.units.some((u) => u.unit === s.unit), prompt = s.prompt.trim();
   const act = (className, words, title, does) => h("button", { type: "button", className, title, do: does }, icon(ACT_ICONS[className]), h("span", { textContent: words }));
-  return h("div", { className: `unit starting${s.error ? " failed" : ""}`, dataset: { ask: s.ask } }, nav({ className: "nav", ...landed && { do: { go: s.unit } }, title: kept([
+  return h("div", { className: `unit starting${s.error ? " failed" : ""}`, dataset: { ask: s.ask } }, nav(landed ? s.unit : null, { className: "nav", ...landed && { do: { go: s.unit } }, title: kept([
     s.error ? `failed start: ${s.error}` : "starting",
     kept([s.shown, s.host !== r.home && `on ${s.host}`, s.harness, s.profile, s.model, s.effort, s.mode]).join(" · "),
     prompt && `first prompt: ${prompt}`,
@@ -929,7 +963,7 @@ function section(r, id, label, rows, count = rows.length) {
 }
 function killedRow(r, u) {
   const resumes = resumable(u);
-  return h("div", { className: "unit quiet died", dataset: { unit: u.unit } }, nav({
+  return h("div", { className: "unit quiet died", dataset: { unit: u.unit } }, nav(u.unit, {
     className: `nav${u.unit === r.current ? " current" : ""}`,
     dataset: { session: u.session },
     do: resumes ? { resume: u.unit } : { go: u.unit },
@@ -2112,7 +2146,7 @@ var panelsOf = (doc, U) => {
   const n = nodeOf(doc, U);
   return n ? panelsIn(n) : [];
 };
-function unitAt(doc, id) {
+function unitAt2(doc, id) {
   if (!id || id === "root")
     return null;
   const n = find2(doc.root, id.startsWith("range:") ? JSON.parse(id.slice(6))[0] : id);
@@ -2196,6 +2230,10 @@ function nearestTo(gone, panels) {
 }
 
 // mx/hub/page/opening.ts
+function starts(path, kept, last) {
+  const named = unitAt(path);
+  return { asked: kept && kept.unit === named ? null : named, current: named ?? (kept ? kept.unit : last) };
+}
 var waits = (t, units) => {
   const peer = peerOf(t.current);
   return !!peer && t.peers.includes(peer) && !t.settled.has(peer) && !(units.some((u) => u.unit === t.current) && t.held.has(t.current));
@@ -2326,8 +2364,8 @@ var WAITING = "/#waiting";
 function within3(net, href, U) {
   if (href === net.origin + WAITING)
     return { waiting: true };
-  const { host, target } = targetOf(net, href, U), key = target.match(/^\/u\/([^/?#]+)$/)?.[1];
-  return key ? { go: keyIn(net, host, decodeURIComponent(key)) } : null;
+  const { host, target } = targetOf(net, href, U), key = /[?#]/.test(target) ? null : unitAt(target), peer = peerOf(key);
+  return key ? { go: peer && net.peers.includes(peer) ? key : keyIn(net, host, key) } : null;
 }
 var opened = (r, U, phone) => r.board ? { board: r.board } : r.unit && r.unit !== U ? { go: r.unit } : r.copy ? { copy: r.copy } : r.error ? { note: `not opened: ${r.error}` } : phone && r.id && r.unit ? { over: r.id, of: r.unit } : r.tab ? { tab: true } : null;
 var follows = (held, from, current) => current !== from ? null : held ? "now" : "once read";
@@ -2487,6 +2525,7 @@ function merged2(net, own, others) {
     accounts: Object.assign({}, ...others.map(([, i]) => i.accounts), own.accounts),
     queue: Object.fromEntries(every.flatMap(([host, i]) => Object.entries(i.queue ?? {}).map(([id, m]) => [`${host}\x00${id}`, m]))),
     life: { items: every.flatMap(([host, i]) => (i.life?.items ?? []).map((l) => ({ ...l, host }))), failed: every.flatMap(([, i]) => i.life?.failed ?? []) },
+    tracked: { items: every.flatMap(([host, i]) => (i.tracked?.items ?? []).map((t) => ({ ...t, host }))), failed: every.flatMap(([, i]) => i.tracked?.failed ?? []) },
     judged: Object.assign({}, ...every.map(([, i]) => i.judged?.items)),
     ranking: every.flatMap(([host, i]) => i.ranking && !i.unreachable ? [{ ...i.ranking, host }] : [])[0] ?? null,
     killsMissed: every.filter(([, i]) => i.kills_missed && !i.unreachable).map(([host]) => host),
@@ -2547,12 +2586,14 @@ var late = new Set;
 var silentHosts = () => unanswered().filter((h) => peerReads.has(h.host) || late.has(h.host));
 var ws = null;
 var codeDue = false;
-var read = { units: [], usage: [], hosts: [], queue: {}, life: { items: [], failed: [] }, judged: {}, judgedFailed: [], ranking: null, killsMissed: [] };
+var read = { units: [], usage: [], hosts: [], queue: {}, life: { items: [], failed: [] }, tracked: { items: [], failed: [] }, judged: {}, judgedFailed: [], ranking: null, killsMissed: [] };
 var ownRead = null;
 var details = new Map;
 var state = { units: [], members: [] };
-var asked = location.pathname.startsWith("/u/") ? decodeURIComponent(location.pathname.slice(3)) : null;
-var current = asked ?? localStorage.getItem("hub:current") ?? null;
+var kept2 = history.state;
+var waitingAsked = `${location.pathname}${location.hash}` === WAITING;
+var { asked, current: startsIn } = starts(location.pathname, kept2, localStorage.getItem("hub:current"));
+var current = startsIn;
 var hiddenAccounts = new Set(JSON.parse(localStorage.getItem("hub:accounts:hidden") || "[]"));
 var over = localStorage.getItem("hub:over") ?? "";
 var endedUnfolded = false;
@@ -2806,8 +2847,10 @@ function derive() {
   renumber(state);
   if (unit(current)?.needs_you?.unseen && !unit(current).unreachable)
     visit(current);
-  if (begun && current && !unit(current))
+  if (begun && current && !unit(current) && !unit(foundUnit)) {
+    record("replaceState", { ...step(), unit: null });
     enter(null);
+  }
 }
 var accounts = () => [...new Set([...(read.usage ?? []).map((a) => a.account), ...read.units.map((u) => u.account).filter(Boolean)])].sort();
 function toggleAccount(account) {
@@ -2856,7 +2899,7 @@ function spec(before, select) {
   }));
   return tree && toSpec(tree);
 }
-var unitAt2 = (id) => unitAt(ws.getDocument(), id);
+var unitAt3 = (id) => unitAt2(ws.getDocument(), id);
 var taking = null;
 function takeKeyboard(box) {
   taking = box;
@@ -2978,14 +3021,12 @@ var visit = (key, at = now()) => unit(key)?.unreachable || unit(key)?.found || l
   if (u)
     Object.assign(u, visitedAt(u, at));
 }, "visit", { unit: key });
+var step = () => ({ screen, unit: current, page: paged, queue: phone() && Q.open });
+var record = (how, to = step()) => history[how](to, "", addressOf(to.unit));
 function enter(U) {
   if (U === current)
     return;
-  if (!begun) {
-    begun = true;
-    if (asked)
-      history.replaceState(null, "", "/");
-  }
+  begun = true;
   restore(false);
   const board = boardOf();
   handed2 = null;
@@ -2993,6 +3034,8 @@ function enter(U) {
     visit(current);
   const left = current;
   current = U;
+  if (!phone() && history.state?.unit !== U)
+    record("pushState");
   if (U)
     localStorage.setItem("hub:current", U);
   else
@@ -3328,7 +3371,7 @@ addEventListener("pointerdown", () => acted++, true);
 function onKey(e) {
   acted++;
   document.body.classList.toggle("keys-held", e.ctrlKey && e.altKey);
-  if (e.repeat && e.key === "Enter" && e.target.closest?.(e.view === window ? "button" : ".hub-place button"))
+  if (e.repeat && e.key === "Enter" && e.target.closest?.(e.view === window ? "button, a.nav" : ".hub-place button"))
     e.preventDefault();
   const { does, unlooks, ...then } = pressed(e, pinning);
   pinning = then.pinning;
@@ -3380,7 +3423,7 @@ function close(id) {
     }, "close", { unit: member.group, id: member.mid });
   apply();
   const U = view.params.group;
-  const near = r && nearestTo(r, panelsOnScreen().filter((x) => unitAt2(x.id) === U));
+  const near = r && nearestTo(r, panelsOnScreen().filter((x) => unitAt3(x.id) === U));
   if (near)
     ws.focus(near);
   else if (U === current)
@@ -3930,7 +3973,7 @@ var types = {
 var pressing = null;
 var railDue = false;
 $("rail").addEventListener("pointerdown", (e) => {
-  pressing = e.button === 0 ? "pointer" : null;
+  pressing = e.button <= 1 ? "pointer" : null;
 }, true);
 $("rail").addEventListener("keydown", (e) => {
   if (e.key === " " && e.target.closest("button"))
@@ -3947,7 +3990,7 @@ var released = () => pressing && setTimeout(() => {
 for (const type of ["pointerup", "pointercancel", "blur"])
   addEventListener(type, released);
 addEventListener("keyup", (e) => e.key === " " && released(), true);
-addEventListener("pointermove", (e) => e.buttons & 1 || pressing === "key" || released(), true);
+addEventListener("pointermove", (e) => e.buttons & 5 || pressing === "key" || released(), true);
 function render() {
   drawConn();
   if (!ws)
@@ -4007,7 +4050,7 @@ var railNow = () => ({
   units: state.units,
   current,
   view: railView,
-  starts: [...starts.values()],
+  starts: [...starts2.values()],
   folded,
   endedUnfolded,
   leaving: new Set(leaving.keys()),
@@ -4018,7 +4061,7 @@ var railNow = () => ({
 });
 var drawnRows = (rows) => rows.map((row) => mount(row, onRail));
 $("rail").addEventListener("animationend", (e) => arrivals.delete(e.target.dataset?.unit));
-function fold(id) {
+function fold2(id) {
   if (!folded.delete(id))
     folded.add(id);
   localStorage.setItem("hub:folded", JSON.stringify([...folded]));
@@ -4037,20 +4080,23 @@ var RAIL_ACTS = {
   back: (U) => doAside(broughtBack(unit(U))),
   list: (U, { listed: listed2 }) => doAside(listed(unit(U), listed2)),
   copy: (value, _, e) => copy(value, window, e.currentTarget),
-  fold,
+  fold: fold2,
   ended: () => {
     endedUnfolded = !endedUnfolded;
     render();
   },
-  again: (id) => startAgain(starts.get(id)),
+  again: (id) => startAgain(starts2.get(id)),
   dismiss: (id) => {
-    starts.delete(id);
+    starts2.delete(id);
     render();
     mayReloadTab();
   },
   move: ([from, to]) => moveHost(from, to)
 };
 function onRail(what, e) {
+  if (e.currentTarget.closest("a") && (e.ctrlKey || e.metaKey || e.shiftKey))
+    return;
+  e.preventDefault();
   const [[act, on]] = Object.entries(what);
   if (["copy", "pin", "back", "list"].includes(act))
     e.stopPropagation();
@@ -4269,6 +4315,8 @@ function goHome() {
   if (over)
     showOver("");
   enter(null);
+  if (phone())
+    showScreen("rail");
   if ($("work").contains(document.activeElement))
     document.activeElement.blur();
 }
@@ -4358,7 +4406,7 @@ var Q = {
   fields: new Map,
   asked: null,
   marking: new Map,
-  unfolded: false,
+  unfolded: new Set,
   later: null
 };
 var queued = [];
@@ -4420,7 +4468,7 @@ function fieldOf(i) {
     className: "q-field",
     rows: 2,
     spellcheck: true,
-    placeholder: i.kind === "question" ? i.options?.length ? "a letter picks an option, or your own words" : "your answer" : "how it went"
+    placeholder: i.kind === "question" ? i.options?.length ? "a letter picks an option, or your own words" : "your answer" : i.tracked ? "your word on it" : "how it went"
   });
   field.addEventListener("input", () => Q.drafts.set(i.id, field.value));
   field.addEventListener("keydown", (e) => {
@@ -4443,7 +4491,7 @@ function fieldOf(i) {
     said.hidden = false;
     said.classList.toggle("bad", refused);
   });
-  if (i.kind !== "life")
+  if (i.u)
     takesFiles(field, attach);
   const picker = Object.assign(document.createElement("input"), { type: "file", multiple: true, hidden: true, onchange: () => {
     if (picker.files.length)
@@ -4521,8 +4569,8 @@ var QUEUE_ACTS = {
   send: (i, _, root) => sendOn(i, fieldOf(i).field.value, root),
   upload: (i) => fieldOf(i).picker.click(),
   enter: (i) => {
-    if (i.kind === "life")
-      return note(`${plain(i.title)}: a life item has no session`);
+    if (!i.u)
+      return note(`${plain(i.title)}: no session asks it`);
     closeQueue({ stepped: true });
     frameUnit(i.u.unit);
   },
@@ -4700,7 +4748,7 @@ function openQueue({ stepped = false } = {}) {
   Q.from = document.activeElement;
   Q.open = true;
   if (phone() && !stepped)
-    history.pushState(step(), "");
+    record("pushState");
   drawQueue(true);
   overlay.querySelector(".qc")?.focus();
 }
@@ -4746,7 +4794,11 @@ function drawQueue(force = false) {
   if (!force && shown === queueDrawn)
     return;
   queueDrawn = shown;
-  Q.unfolded = (overlay.querySelector(".q-away") ?? document.querySelector(".q-away"))?.open ?? Q.unfolded;
+  for (const name of FOLDS) {
+    const fold = [overlay, document].flatMap((within) => [...within.querySelectorAll(`details[data-fold=${name}]`)])[0];
+    if (fold)
+      Q.unfolded[fold.open ? "add" : "delete"](name);
+  }
   const inside = Q.open && overlay.contains(focus) ? () => overlay.querySelector(".qc") : queueRoot.contains(focus) ? () => queueRoot : null;
   if (atHomeQueue)
     drawQueueIn(queueRoot);
@@ -4879,21 +4931,27 @@ var indexed = () => {
   const listed = new Set(state.units.map((u) => u.unit));
   return [...indexes.values()].flatMap((i) => i.sessions).filter((s) => !listed.has(s.unit) && !hiddenAccounts.has(s.account)).sort((a, b) => b.last - a.last);
 };
-async function goFound(s) {
-  if (unit(s.unit))
-    return frameUnit(s.unit);
-  let r;
+async function seek(U, wanted = () => true) {
+  const host = hostOf2(U), short = keyOf(U).slice(0, 8);
+  let got;
   try {
-    r = await ask(s.host, `${base2(s.host)}/api/u/${encodeURIComponent(s.session)}`);
+    const r = await ask(host, `${base2(host)}/api/u/${encodeURIComponent(keyOf(U))}`);
+    if (!r.ok)
+      return `${host} shows no session ${short} (${r.status})`;
+    got = hosted2(host, await r.json());
   } catch {
-    return note(`the hub did not answer for session ${s.short}`);
+    return `the hub did not answer for session ${short}`;
   }
-  if (!r.ok)
-    return note(`${s.host} shows no session ${s.short} (${r.status})`);
-  details.set(s.unit, hosted2(s.host, await r.json()));
-  foundUnit = s.unit;
+  if (!wanted())
+    return null;
+  details.set(U, got);
+  foundUnit = U;
   derive();
-  frameUnit(s.unit);
+  return null;
+}
+async function goFound({ unit: U }) {
+  const why = unit(U) ? null : await seek(U);
+  why ? note(why) : frameUnit(U);
 }
 var goTo = (u) => u.indexed ? goFound(u) : frameUnit(u.unit);
 var picked2 = null;
@@ -5789,7 +5847,7 @@ function launchAt({ phase, ask, unit }) {
   for (const box of boxes.values())
     if (ask && box.launch?.ask === ask)
       box.how.textContent = `${box.launch.doing}: ${words}`;
-  const s = ask && starts.get(ask);
+  const s = ask && starts2.get(ask);
   if (!s || s.error)
     return;
   Object.assign(s, { phase, unit: keyIn2(s.host, unit) });
@@ -6238,13 +6296,13 @@ async function startSession() {
   if ("refused" in held)
     return say(held.refused, true);
   const id = held.start.ask, host = held.start.host;
-  starts.set(id, held.start);
+  starts2.set(id, held.start);
   $("starter").open = false;
   $("start-prompt").value = "";
   render();
-  const answer = await post(host, "/api/start", held.body), s = answered2(starts.get(id) ?? held.start, answer);
-  if (starts.has(id) || s.error)
-    starts.set(id, s);
+  const answer = await post(host, "/api/start", held.body), s = answered2(starts2.get(id) ?? held.start, answer);
+  if (starts2.has(id) || s.error)
+    starts2.set(id, s);
   await refresh([], host);
   const account = accountShown(s, read.units, hiddenAccounts);
   if (account)
@@ -6254,22 +6312,22 @@ async function startSession() {
   render();
   mayReloadTab();
 }
-var starts = new Map;
+var starts2 = new Map;
 var arrivals = new Map;
 function keepPrompt(s) {
   if (s.unit && read.units.some((u) => u.unit === s.unit)) {
     const box = boxOf(s.unit);
     box.area.value = belowTyped(box.area.value, s.prompt);
     keepDraft(box, 0);
-    if (starts.has(s.ask))
-      starts.set(s.ask, { ...s, kept: "its first prompt is in the session's box" });
+    if (starts2.has(s.ask))
+      starts2.set(s.ask, { ...s, kept: "its first prompt is in the session's box" });
   }
 }
 function landStarts() {
-  for (const [ask, s] of starts) {
+  for (const [ask, s] of starts2) {
     if (s.error || !unit(s.unit))
       continue;
-    starts.delete(ask);
+    starts2.delete(ask);
     arrivals.set(s.unit, performance.now());
   }
 }
@@ -6279,7 +6337,7 @@ async function startAgain(s) {
   await offering.asked.get(s.host);
   const { prompt, stays } = promptAgain($("start-prompt").value, s);
   if (!stays)
-    starts.delete(s.ask);
+    starts2.delete(s.ask);
   offering.at = null;
   toForm(again(start, s));
   if (start.taken)
@@ -6407,7 +6465,6 @@ addEventListener("keydown", (e) => {
 });
 var screen = null;
 var paged = null;
-var step = () => ({ screen, unit: current, page: paged, queue: Q.open });
 function showScreen(to) {
   if (!screen)
     return;
@@ -6420,25 +6477,39 @@ function showScreen(to) {
   const moved = screen !== to || paged || history.state?.unit !== current;
   screen = to;
   paged = null;
-  moved ? history.pushState(step(), "") : history.replaceState(step(), "");
+  record(moved ? "pushState" : "replaceState");
   drawPhone();
 }
 function openOnPhone(U, url, title) {
   if (refuses2(new URL(url, location.href).href))
     return openAsTab(url);
   paged = { unit: U, url, title };
-  history.pushState(step(), "");
+  record("pushState");
   drawPhone();
 }
-addEventListener("popstate", (e) => {
-  if (!phone())
-    return;
-  const was = e.state ?? {};
-  if (Q.open !== !!was.queue)
+addEventListener("popstate", async (e) => {
+  if (!e.state || !begun)
+    return location.reload();
+  const was = e.state, U = was.unit, here = () => history.state?.unit === U;
+  if (Q.open !== was.queue)
     was.queue ? openQueue({ stepped: true }) : closeQueue({ stepped: true });
-  if (was.unit && was.unit !== current && unit(was.unit)) {
-    enter(was.unit);
-    if (!unit(was.unit).number)
+  if (U && !unit(U)) {
+    const why = await seek(U, here);
+    if (!here())
+      return;
+    if (!unit(U)) {
+      note(why ?? `session ${keyOf(U).slice(0, 8)} is hidden on the rail`);
+      screen = was.screen ? "rail" : null;
+      paged = null;
+      record("replaceState", { ...step(), unit: null });
+      return goHome();
+    }
+  }
+  if (!phone())
+    return U ? frameUnit(U) : goHome();
+  if (U && U !== current) {
+    enter(U);
+    if (!unit(U).number)
       apply();
   }
   screen = was.screen ?? "rail";
@@ -6512,7 +6583,7 @@ function stepPage(by) {
   if (!next)
     return;
   paged = { unit: paged.unit, url: next.url, title: pageTitle2(paged.unit, next) };
-  history.replaceState(step(), "");
+  record("replaceState");
   drawPhone();
 }
 for (const b of $("tabs").querySelectorAll("[data-screen]"))
@@ -6522,8 +6593,8 @@ $("page").querySelector(".shut").onclick = () => history.back();
 $("page").querySelector(".back").onclick = () => stepPage(-1);
 $("page").querySelector(".next").onclick = () => stepPage(1);
 function startPhone(arrived) {
-  const steps = startsAt(history.state, current, !!asked, arrived ? { unit: arrived.group, url: arrived.url, title: titleOf(arrived) } : null);
-  steps.forEach((to, i) => history[i ? "pushState" : "replaceState"](to, ""));
+  const steps = startsAt(kept2, current, !!asked, arrived ? { unit: arrived.group, url: arrived.url, title: titleOf(arrived) } : null);
+  steps.forEach((to, i) => record(i ? "pushState" : "replaceState", to));
   ({ screen, page: paged } = steps.at(-1));
   drawPhone();
 }
@@ -6531,9 +6602,10 @@ PHONE.addEventListener("change", () => {
   if (phone()) {
     if (!screen)
       screen = current ? "session" : "rail";
-    history.replaceState(step(), "");
+    record("replaceState");
   } else {
     paged = null;
+    record("replaceState");
     drawPaged();
     loadShown();
     apply();
@@ -6606,15 +6678,16 @@ ws.on("navigate", (framed) => {
   if (leftMaximized())
     restore(false);
   if (!framed || framed === "root")
-    return enter(unitAt2(ws.getDocument().root?.id) === current ? current : null);
-  const U = unitAt2(framed);
+    return enter(unitAt3(ws.getDocument().root?.id) === current ? current : null);
+  const U = unitAt3(framed);
   if (U)
     enter(U);
   render();
 });
 var HAD_KEYBOARD = "hub:had-keyboard";
 addEventListener("pagehide", () => sessionStorage.setItem(HAD_KEYBOARD, ws.getSnapshot().focusedView ?? ""));
-function begin() {
+var seeking = false;
+function begin(sought = false) {
   if (begun)
     return;
   const tab = {
@@ -6628,7 +6701,17 @@ function begin() {
     had: sessionStorage.getItem(HAD_KEYBOARD),
     moved: waitedAt !== null && waitedAt !== acted
   };
-  if (waits(tab, state.units)) {
+  const waits2 = waits(tab, state.units);
+  if (!waits2 && !seeking && !sought && current && location.pathname !== "/" && !read.units.some((u) => u.unit === current)) {
+    seeking = true;
+    seek(current, () => !begun).then((why) => {
+      seeking = false;
+      if (why)
+        note(why);
+      begin(true);
+    });
+  }
+  if (waits2 || seeking) {
     if (phone())
       screen = "rail";
     waitedAt ??= acted;
@@ -6642,10 +6725,9 @@ function begin() {
     localStorage.removeItem("hub:current");
   current = at;
   apply();
-  if (enters) {
-    history.replaceState(null, "", "/");
+  record("replaceState");
+  if (enters)
     current = null;
-  }
   if (at && tab.moved) {
     enter(at);
     frameCurrent();
@@ -6655,10 +6737,8 @@ function begin() {
     ws.focus(front);
   if (phone())
     tab.moved ? drawPhone() : startPhone(arrived);
-  if (`${location.pathname}${location.hash}` === WAITING) {
-    history.replaceState(history.state, "", "/");
+  if (waitingAsked)
     openQueue();
-  }
 }
 if (answered3)
   begin();
@@ -6714,7 +6794,7 @@ function reloadTabWouldLose() {
     reply: document.activeElement?.matches(".reply textarea") ? document.activeElement.value : "",
     answers: queueItems().map((i) => Q.drafts.get(i.id)),
     form: { open: $("starter").open, prompt: $("start-prompt").value },
-    starts: [...starts.values()],
+    starts: [...starts2.values()],
     changes: [...pending],
     frames
   });

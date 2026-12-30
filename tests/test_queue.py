@@ -29,15 +29,15 @@ LAMP = f"{HERE}:/w/lamp"  # the checkout `item` is asked for in
 
 
 def reads(target: str, *, room: str | None = None, runs: tuple[str, ...] = (), state: str = "up", account: str | None = "personal",
-          offers: tuple[str, ...] = (), pressure: float = 1, **said: object):
+          offers: tuple[str, ...] = (), pressure: float = 1, harnesses: dict[str, str | None] | None = None, **said: object):
     """A machine as `hosts` reads it; <room> is why it takes no worker now."""
     listed = {"worker": room, "first_worker": room, "now": [], "next": [], "running": 6, "threads": 12, "most": 24.0, "free": 14.0, "order": NO_ORDER, **said}
     return hosts.Reading(target, target.split("@")[1], account, True, state, None, None, list(offers), None, None, pressure, [], None, None,
-                         list(runs), listed if state == "up" else None)
+                         list(runs), listed if state == "up" else None, harnesses or {})
 
 
-def item(name: str, *, needs: tuple[str, ...] = (), source: str = HERE, at: str = "/w/lamp", command: tuple[str, ...] = ("start", "{}"), asked: float = 1000):
-    return queue.Item(f"dispatch-lamp-{name}", asked, source, at, "", "personal", needs, command, ("/mx/bin/queue",))
+def item(name: str, *, needs: tuple[str, ...] = (), source: str = HERE, at: str = "/w/lamp", command: tuple[str, ...] = ("start", "{}"), asked: float = 1000, harness: str = ""):
+    return queue.Item(f"dispatch-lamp-{name}", asked, source, at, "", "personal", needs, command, ("/mx/bin/queue",), harness)
 
 
 def waiting(*items, **moves) -> object:
@@ -83,6 +83,21 @@ def test_a_worker_no_machine_could_ever_take_is_told_from_one_that_waits() -> No
     never, waits = item("a", needs=("gpu",)), item("b", needs=("gpu",))
     assert queue.turns(waiting(never), [PC, XMG]).never == (never,)
     assert queue.turns(waiting(waits), [PC, reads("agent@xmg19", state="unreachable")]).never == ()
+
+
+NOT_ISOLATED, SIGNED_OUT = "~/HOST.md does not say isolated: true", "agy is not signed in"
+NO_AGY, AGY = {"agy": SIGNED_OUT, "claude": None}, {"agy": None, "claude": None}
+
+
+@pytest.mark.parametrize("moves", [{}, {"first": ("dispatch-lamp-a",)}], ids=["in its turn", "going first"])
+def test_a_worker_waits_for_a_machine_that_can_run_its_base_harness_and_keeps_no_other_from_the_rest(moves: dict) -> None:
+    gemini, opus = item("a", harness="agy"), item("b", harness="claude")
+    full, signed_out = reads("agent@pc", room="it is full", harnesses=AGY), reads("agent@xmg19", harnesses=NO_AGY)
+    now = queue.turns(waiting(gemini, opus, **moves), [full, signed_out])
+    assert now.start == (opus, "agent@xmg19") and now.why[A] == f"pc: it is full; xmg19: {SIGNED_OUT}"
+    assert queue.turns(waiting(gemini, **moves), [reads("agent@pc", pressure=9, harnesses=AGY), signed_out]).start == (gemini, "agent@pc")
+    lost = queue.turns(waiting(gemini, **moves), [signed_out])
+    assert (lost.start, lost.never, lost.why[A]) == (None, (), f"xmg19: {SIGNED_OUT}"), "a login that is gone may come back"
 
 
 # --- in what order, once it was moved
@@ -222,7 +237,7 @@ def test_a_worker_no_machine_could_take_leaves_with_what_it_lacked(home: Path, m
     machines([XMG])
     queue.one_look()
     assert queue.Wait("a").run([]) == 1
-    assert capsys.readouterr().out == "no machine could ever take lamp-a: none on account personal offers gpu\n"
+    assert capsys.readouterr().out == "lamp-a left the queue: no machine could ever take it: none on account personal offers gpu\n"
 
 
 @pytest.mark.parametrize(("said", "starts_now", "left_waiting"), [
@@ -264,7 +279,8 @@ def test_each_start_has_a_higher_number_and_says_which_are_settled(home: Path, m
 # --- the commands
 
 
-def test_a_worker_is_added_once_and_dropped_by_the_end_of_its_name(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_worker_is_added_once_and_dropped_by_the_end_of_its_name(home: Path, machines: Callable, capsys: pytest.CaptureFixture[str]) -> None:
+    machines([reads("agent@xmg19", offers=("gpu",))])
     add = queue.Add("dispatch-lamp-hub", needs=("gpu",))
     assert add.run(["start", "{}"]) == 0 and capsys.readouterr().out == "lamp-hub is number 1 in the queue; `queue` shows what it waits for\n"
     assert add.run(["start", "{}"]) == 1 and len(queue.load().waiting) == 1
@@ -273,6 +289,22 @@ def test_a_worker_is_added_once_and_dropped_by_the_end_of_its_name(home: Path, c
     assert queue.Wait("hub").run([]) == 1 and capsys.readouterr().out == "lamp-hub was taken out of the queue\n"
     assert queue.Wait("nosuch").run([]) == queue.Wait("hub", now=True).run([]) == 3
     assert add.run(["start", "{}"]) == 0, "one that left may come back"
+
+
+@pytest.mark.parametrize(("asked", "readings", "says"), [
+    pytest.param({"harness": "agy"}, [reads("agent@xmg19", harnesses=NO_AGY), reads(HERE, account=None, harnesses={"agy": NOT_ISOLATED})],
+                 f"no machine can run a worker on agy: agent@xmg19: {SIGNED_OUT}; {HERE}: {NOT_ISOLATED}", id="its model runs nowhere"),
+    pytest.param({"needs": ("gpu",)}, [XMG], "no machine could ever take it: none on account personal offers gpu", id="what it needs is nowhere"),
+    pytest.param({"account": "work"}, [XMG], "no machine runs workers on account work (have: helferline personal)", id="its account is no machine's"),
+    pytest.param({"harness": "agy"}, [reads("agent@xmg19", harnesses=NO_AGY), reads("agent@pc", state="unreachable")], None, id="one that is away may run it"),
+])
+def test_a_worker_no_machine_takes_is_refused_as_it_is_asked_for(
+        listed: Callable, machines: Callable, capsys: pytest.CaptureFixture[str], asked: dict, readings: list, says: str | None) -> None:
+    listed(workers=[{"user": "agent", "account": "personal"}, {"user": "hl", "account": "helferline"}, {"user": "max", "account": None}])
+    machines(readings)
+    code = queue.Add("dispatch-lamp-hub", **asked).run(["start", "{}"])
+    assert (code, capsys.readouterr().err) == ((1, f"queue: lamp-hub is not taken: {says}\n") if says else (0, ""))
+    assert [(one.name, one.harness) for one in queue.load().waiting] == ([] if says else [("dispatch-lamp-hub", "agy")])
 
 
 def test_one_that_starts_is_not_dropped_and_a_name_that_fits_two_is_refused(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -430,17 +462,17 @@ def test_a_checkout_that_asked_for_nothing_yet_is_held_by_its_full_name(home: Pa
 def test_the_order_is_given_again_while_a_start_takes_long(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
     put(item("a"), item("b"))
     machines([RUNS_C := reads("agent@xmg19", runs=(C,))])
-    told, twice = [], threading.Event()
+    told, heard = [], threading.Event()
 
     def tell(target: str, order: dict) -> None:
         told.append(order["held"])
-        if len(told) == 3:
-            twice.set()
+        if sum(C in held for held in told) == 2:
+            heard.set()
 
     def slow(one, target: str, number: str, lock: int) -> tuple[int, str]:
         assert queue.Hold(("c",), until="07:30").run([]) == 0
         assert queue.First(("a",)).run([]) == 0
-        assert twice.wait(120)
+        assert heard.wait(120), "the hold made meanwhile was not told again and again"
         return 0, ""
     monkeypatch.setattr(queue, "tell", tell)
     monkeypatch.setattr(queue, "LOOK", 0.01)
@@ -476,7 +508,7 @@ def test_a_queue_written_while_one_held_every_worker_is_read_on(home: Path) -> N
     put(item("a"), item("b"))
     said = json.loads((home / "queue/state.json").read_text())
     old = {key: said[key] for key in ("ended", "first", "only", "seen")} | {
-        "held": {B: A}, "starting": [A, "agent@xmg19"], "waiting": [{key: value for key, value in one.items() if key != "by"} for one in said["waiting"]]}
+        "held": {B: A}, "starting": [A, "agent@xmg19"], "waiting": [{key: value for key, value in one.items() if key not in ("by", "harness")} for one in said["waiting"]]}
     (home / "queue/state.json").write_text(json.dumps(old))
     now = queue.load()
     assert now.waiting == (replace(item("a"), by=()), replace(item("b"), by=())) and now.held == {B: A} and now.starting == {A: queue.Start("agent@xmg19", item("a").asked)}
@@ -575,6 +607,23 @@ def test_the_command_acts_on_the_queues_machine_and_goes_there_from_any_other(
     assert in_process(queue.main, "wait", "a").returncode == 3 and len(went) == 2, "one that came over ssh goes no further"
 
 
+@pytest.mark.parametrize(("keeper", "code", "out", "err"), [
+    ((1, "", "Traceback\nKeyError: 'line'\n"), 0, "lamp-a started\n", "queue: faraway, which keeps the order, fails: KeyError: 'line'\n"),
+    ((127, "", "env: /mx/bin/queue: No such file or directory\n"), 0, "lamp-a started\n",
+     "queue: faraway, which keeps the order, fails: env: /mx/bin/queue: No such file or directory\n"),
+    ((255, "", "ssh: no route\n"), 0, "lamp-a started\n", ""),
+    ((1, "lamp-a did not start\n", ""), 1, "lamp-a did not start\n", ""),
+], ids=["it dies", "it has no queue", "it is silent", "it says that the start failed"])
+def test_a_wait_for_one_that_left_here_is_answered_here_where_the_keeper_fails(
+        listed: Callable, monkeypatch: pytest.MonkeyPatch, in_process: Callable, keeper: tuple[int, str, str], code: int, out: str, err: str) -> None:
+    listed(name="faraway", ssh="faraway")
+    put(item("a"))
+    queue.leave(A, queue.Ended(time.time(), 0, "lamp-a started"))
+    monkeypatch.setattr(queue.subprocess, "run", lambda words, **_: subprocess.CompletedProcess(words, *keeper))
+    done = in_process(queue.main, "wait", "a")
+    assert (done.returncode, done.stdout, done.stderr) == (code, out, err)
+
+
 def test_a_worker_is_started_with_the_ssh_agent_it_was_asked_for_with_while_that_is_there(home: Path) -> None:
     a = item("a", command=("start", "{}", "a b", "chmod +x {} +"))
     (home / "agent").touch()
@@ -666,8 +715,12 @@ def test_a_move_nobody_carries_out_says_so(home: Path, machines: Callable, monke
 
 def test_the_machines_are_read_as_hosts_reads_them(listed: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
     listed(workers=[{"user": "agent", "account": "personal"}])
-    monkeypatch.setattr(hosts, "probe", lambda entry: hosts.Answer({}))
-    assert [(r.target, r.state) for r in queue.look()] == [(f"agent@{os.uname().nodename}", "unreachable")]
+    asked, agent = [], f"agent@{os.uname().nodename}"
+    monkeypatch.setattr(hosts, "probe", lambda entry, path: asked.append(path) or hosts.Answer({}))
+    assert [(r.target, r.state) for r in queue.look()] == [(agent, "unreachable")]
+    put(replace(item("a", source=agent), by=("env", "PATH=/its/bin", "/mx/bin/queue")))
+    queue.look()
+    assert asked == ["", "/its/bin"], "a worker that starts where it was asked for has the PATH it was asked for with"
 
 
 @pytest.mark.full_path
@@ -793,30 +846,44 @@ echo "{\\"worker\\": null, \\"first_worker\\": null, \\"now\\": [], \\"next\\": 
 """
 
 
+ME = HERE.partition("@")[0]
+STARTS = ("--", "sh", "-c", 'echo "$0 $(uname -n) $PWD" >> started', "{}")
+
+
+class TwoMachines:
+    """A keeper and a laptop on this machine, each with the `queue` it is given."""
+
+    def __init__(self, at: Path, keeper: Path, laptop: Path) -> None:
+        self.at, self.queues = at, {"keeper": keeper, "laptop": laptop}
+        # `hosts` asks each base harness there whether it is signed in, which no worker here needs.
+        for name, text in (("ssh", SSH), ("on", ON), ("room", ROOM), ("claude", "#!/bin/sh\nexit 1\n"), ("agy", "#!/bin/sh\nexit 1\n")):
+            (at / name).write_text(text)
+            (at / name).chmod(0o755)
+        self.listed = [{"name": "keeper", "ssh": "keeper", "queue": str(keeper), "workers": [{"user": "agent", "account": "personal"}]},
+                       {"name": "laptop", "ssh": "laptop", "workers": [{"user": ME, "account": None, "placement": "last"}]}]
+        (at / "machines.json").write_text(json.dumps(self.listed))
+        self.env = {**{k: v for k, v in os.environ.items() if "TOKEN" not in k}, "PATH": f"{at}:{os.environ['PATH']}", "SCRATCH": str(at),
+                    "MACHINES_FILE": str(at / "machines.json"),
+                    "BARE": ":".join([str(at), *(one for one in os.environ["PATH"].split(":") if not (Path(one) / "uv").exists())])}
+        (at / "lamp").mkdir()
+
+    def words(self, machine: str, *args: str) -> list:
+        return [self.at / "on", machine, self.queues[machine], *args]
+
+    def on(self, machine: str, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(self.words(machine, *args), cwd=self.at / "lamp", env=self.env, capture_output=True, text=True, timeout=120)
+
+
 @pytest.mark.full_path
 @pytest.mark.starts_process
 def test_a_laptop_has_its_worker_started_in_the_keepers_order_and_by_itself_once_the_keeper_is_gone(tmp_path: Path) -> None:
     """Through the commands, two machines of this one: what is asked for on the laptop starts there, in its directory, by the command
     given, whichever of the two says when, and a wait begun before hears of it at once."""
-    for name, text in (("ssh", SSH), ("on", ON), ("room", ROOM)):
-        (tmp_path / name).write_text(text)
-        (tmp_path / name).chmod(0o755)
-    me = HERE.partition("@")[0]
-    machines = [{"name": "keeper", "ssh": "keeper", "queue": str(BIN / "queue"), "workers": [{"user": "agent", "account": "personal"}]},
-                {"name": "laptop", "ssh": "laptop", "workers": [{"user": me, "account": None, "placement": "last"}]}]
-    (tmp_path / "machines.json").write_text(json.dumps(machines))
-    env = {**{k: v for k, v in os.environ.items() if "TOKEN" not in k}, "PATH": f"{tmp_path}:{os.environ['PATH']}", "SCRATCH": str(tmp_path),
-           "MACHINES_FILE": str(tmp_path / "machines.json"),
-           "BARE": ":".join([str(tmp_path), *(one for one in os.environ["PATH"].split(":") if not (Path(one) / "uv").exists())])}
-    (tmp_path / "lamp").mkdir()
-
-    def on(machine: str, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run([tmp_path / "on", machine, BIN / "queue", *args], cwd=tmp_path / "lamp", env=env, capture_output=True, text=True, timeout=120)
-
-    starts = ("--", "sh", "-c", 'echo "$0 $(uname -n) $PWD" >> started', "{}")
-    added = on("laptop", "add", "dispatch-lamp-hub", *starts)
+    two = TwoMachines(tmp_path, BIN / "queue", BIN / "queue")
+    on, env = two.on, two.env
+    added = on("laptop", "add", "dispatch-lamp-hub", *STARTS)
     assert added.returncode == 0 and "lamp-hub is number 1 in the queue" in added.stdout and "nothing starts it" in added.stderr, added
-    waits = subprocess.Popen([tmp_path / "on", "laptop", BIN / "queue", "wait", "hub", "--deadline", "120"], env=env, stdout=subprocess.PIPE, text=True)
+    waits = subprocess.Popen(two.words("laptop", "wait", "hub", "--deadline", "120"), env=env, stdout=subprocess.PIPE, text=True)
     assert "first  lamp-hub" in on("laptop", "first", "hub").stdout, "a move is the keeper's, from any machine"
     seen = on("laptop")
     assert "lamp-hub" in seen.stdout and "keeper, which keeps the order, last answered at" in seen.stdout, seen
@@ -828,20 +895,69 @@ def test_a_laptop_has_its_worker_started_in_the_keepers_order_and_by_itself_once
     assert orders == [{"first": ["dispatch-lamp-hub"], "held": {}}, NO_ORDER], "told as it waits, and told again once it is over"
 
     (tmp_path / "keeper.gone").touch()
-    added = on("laptop", "add", "dispatch-lamp-menu", *starts)
+    added = on("laptop", "add", "dispatch-lamp-menu", *STARTS)
     assert added.returncode == 0 and "keeper, which keeps the order, does not answer, so this machine starts it itself from " in added.stdout, added
     assert on("laptop", "first", "menu").returncode == 255
     state = json.loads((tmp_path / "laptop/state.json").read_text())
     state["line"]["away"] -= queue.ALONE
     (tmp_path / "laptop/state.json").write_text(json.dumps(state))
-    runs = subprocess.Popen([tmp_path / "on", "laptop", BIN / "queue", "run"], env=env, stderr=subprocess.PIPE, text=True)
-    assert on("laptop", "wait", "menu", "--deadline", "120").stdout.startswith(f"lamp-menu started on {me}@laptop")
+    runs = subprocess.Popen(two.words("laptop", "run"), env=env, stderr=subprocess.PIPE, text=True)
+    assert on("laptop", "wait", "menu", "--deadline", "120").stdout.startswith(f"lamp-menu started on {ME}@laptop")
     (tmp_path / "keeper.gone").unlink()
     on("laptop")  # which the keeper answers, so the service has nothing left to do
     assert runs.wait(timeout=120) == 0, runs.stderr.read()
     runs.stderr.close()
-    assert (tmp_path / "lamp/started").read_text().splitlines()[1:] == [f"{me}@laptop laptop {tmp_path / 'lamp'}"]
-    assert on("keeper", "wait", "menu").stdout.startswith(f"lamp-menu started on {me}@laptop")
+    assert (tmp_path / "lamp/started").read_text().splitlines()[1:] == [f"{ME}@laptop laptop {tmp_path / 'lamp'}"]
+    assert on("keeper", "wait", "menu").stdout.startswith(f"lamp-menu started on {ME}@laptop")
 
-    (tmp_path / "machines.json").write_text(json.dumps(machines[1:]))
+    (tmp_path / "machines.json").write_text(json.dumps(two.listed[1:]))
     assert on("laptop").returncode == 4
+
+
+RELEASED_1_4 = "80103bb7"  # the last release whose queue dies on a field it does not know, and knows no `harness`
+
+
+def told_by_git(*args: str) -> str:
+    return subprocess.run(["git", "-C", BIN, *args], capture_output=True, text=True, check=True).stdout
+
+
+def the_one_before() -> str:
+    """The newest commit on master's own line whose queue is not this one's."""
+    line = told_by_git("log", "--first-parent", "--format=%H", told_by_git("merge-base", "HEAD", "master").strip(), "--", "queue").split()
+    return next(one for one in line if told_by_git("show", f"{one}:./queue") != (BIN / "queue").read_text())
+
+
+def of_version(commit: str, at: Path) -> Path:
+    """The `queue` of a commit, with all of mx it was released with."""
+    at.mkdir()
+    packed = subprocess.run(["git", "-C", BIN.parents[1], "archive", commit, "mx"], capture_output=True, check=True)
+    subprocess.run(["tar", "-x", "-C", at], input=packed.stdout, check=True)
+    return at / "mx/bin/queue"
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+@pytest.mark.parametrize(("version", "older"), [("the one before", "keeper"), ("the one before", "laptop"), (RELEASED_1_4, "laptop")])
+def test_two_versions_order_and_start_a_worker_between_them(tmp_path: Path, version: str, older: str) -> None:
+    old = of_version(the_one_before() if version == "the one before" else version, tmp_path / "old")
+    two = TwoMachines(tmp_path, **{"keeper": BIN / "queue", "laptop": BIN / "queue", older: old})
+    two.on("keeper", "add", "dispatch-lamp-menu", *STARTS)
+    added = two.on("laptop", "add", "dispatch-lamp-hub", *STARTS)
+    assert "lamp-hub is number 2 in the queue" in added.stdout, added
+    assert [one["name"] for one in json.loads(two.on("laptop", "--json").stdout)["waiting"]] == ["dispatch-lamp-menu", "dispatch-lamp-hub"], "the keeper's list"
+    ran = two.on("keeper", "run")
+    assert ran.returncode == 0 and (tmp_path / "lamp/started").read_text().splitlines() == [
+        f"agent@keeper {machine} {tmp_path / 'lamp'}" for machine in ("keeper", "laptop")], ran
+    for machine in ("keeper", "laptop"):
+        assert two.on(machine, "wait", "hub").stdout.startswith("lamp-hub started on agent@keeper")
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_worker_waits_for_a_keeper_too_old_to_take_it(tmp_path: Path) -> None:
+    two = TwoMachines(tmp_path, of_version(RELEASED_1_4, tmp_path / "old"), BIN / "queue")
+    died = "TypeError: Item.__init__() got an unexpected keyword argument 'harness'"
+    added = two.on("laptop", "add", "dispatch-lamp-hub", *STARTS)
+    assert added.returncode == 0 and f"takes it; now it fails at that: {died}" in added.stdout, added
+    seen = json.loads(two.on("laptop", "--json").stdout)
+    assert seen["keeper"]["failed"] == died and [one["name"] for one in seen["waiting"]] == ["dispatch-lamp-hub"]

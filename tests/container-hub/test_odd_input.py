@@ -16,8 +16,8 @@ import fakes
 from check import bin_module
 from fakes import InProcess, page
 from hub_checks import ORCHESTRATOR, STRANGER, note_of
-from hub.owner import RELEASE, USER
-from hub.serving import admits_hub, content_type, framing_refusal, html_type, markdown_page
+from hub.session.ownership import RELEASE, USER
+from hub.file_responses import admits_hub, content_type, framing_refusal, html_type, markdown_page
 
 
 def pages_of(w: InProcess, session: str) -> Path:
@@ -122,7 +122,7 @@ def test_open_loads_no_module_of_the_hub_it_does_not_need(monkeypatch: pytest.Mo
         monkeypatch.delitem(sys.modules, name)
     monkeypatch.setattr(sys, "argv", ["container-hub", "open", "x"])
     bin_module("container-hub", "container_hub_open")
-    assert of_the_hub() == {"hub", "hub.loads", "hub.unix_http"}
+    assert of_the_hub() == {"hub", "hub.mx_programs", "hub.unix_http"}
     for name in of_the_hub():
         del sys.modules[name]
 

@@ -38,7 +38,7 @@ export const silent = (host: string, slow?: boolean): string => `${host} ${slow 
 export const notAnswering = (host: string, { at, slow }: Unreachable): string => `${silent(host, slow)}${at ? `; as read at ${dayClock(at * 1000)}` : ""}`;
 
 const waitsWords = (job: { job: string; command: string }) => `job ${job.job} waits for you: ${job.command}`;
-/** Where its status line goes on the rail: what you are to type into its own `job run --tty` job comes first. */
+/** Where its status line goes on the rail: a job of its own that waits on you comes first. */
 export const saidLine = (u: Placed): string | null => (u.tty_job ? waitsWords(u.tty_job) : u.status_line);
 /** Its running jobs, runs and watchers apart (container-hub's docstring defines both). */
 export const runs = (u?: Placed | null): Background[] => (u?.background ?? []).filter((r) => !r.watcher);
@@ -99,7 +99,7 @@ export function stateShown(u: Placed | undefined | null, current: string | null)
 }
 
 /** Its state as a mark: a ring idle, turning while it works, filled where it needs you or waits on a run, red while it is blocked in its
- * terminal, two rings where it is ready to hand off, and the purple dot alone, whatever else holds, where a --tty job waits on you. Nothing
+ * terminal, two rings where it is ready to hand off, and the purple dot alone, whatever else holds, where a job of its own waits on you. Nothing
  * for an ended session. */
 export function mark(u: Placed | null | undefined, current: string | null): El<never> {
   if (!u?.state || u.state === "ended") return h("span", { className: "mark" });

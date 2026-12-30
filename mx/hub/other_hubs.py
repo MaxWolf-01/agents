@@ -16,7 +16,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from .unix_http import PeerConnection
-from .kept import Kept, read_json, write_json
+from .hub_state import Kept, read_json, write_json
 
 
 RELAY = "/h/"

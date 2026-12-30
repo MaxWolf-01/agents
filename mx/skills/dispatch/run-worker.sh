@@ -98,6 +98,23 @@ for skill in "$plugin"/skills/*/; do
     fi
 done
 
+# A trial's text of one skill's file. The worker is told of neither, so that nothing it writes says which it had.
+tried= skill_text=
+if [ -s "$here/tried-$slug" ]; then
+    tried=$(jq -er '"\(.trial)=\(.side)"' "$here/tried-$slug") &&
+        skill_text=$(jq -r 'select(.value and (.changes | startswith("skills/"))).changes' "$here/tried-$slug") ||
+        refuse "tried-$slug beside run-worker.sh does not say which side of a trial the run is on"
+fi
+if [ -n "$skill_text" ]; then
+    [ -f "$here/skill-$slug" ] || refuse "no skill-$slug beside run-worker.sh, the text a trial gives $skill_text"
+    of=$(dirname "$skill_text")
+    if [ -L "$view/$of" ]; then
+        rm "$view/$of" && mkdir "$view/$of"
+        find "$plugin/$of" -mindepth 1 -maxdepth 1 -exec ln -s {} "$view/$of/" \;
+    fi
+    ln -sf "$here/skill-$slug" "$view/$skill_text"
+fi
+
 # Empty until the run names it, for a harness that picks a new conversation's id itself.
 session=${resume_session:-$(harness_new_session)}
 [ -z "$session" ] || echo "$session" > "$here/$run_id.session"
@@ -195,7 +212,7 @@ early_stopped=
 for attempt in $(seq 1 $max_attempts); do
     unit=$run_id-a$attempt-$$
     logged=(bash "$model_runs" run --site worker --ticket "$slug" --mx "$plugin" --attempt "$attempt"
-        --kind "${DISPATCH_KIND:-make}" --because "$because")
+        --kind "${DISPATCH_KIND:-make}" --because "$because" ${tried:+--tried "$tried"})
     # A conversation that never got an id (cut off before the run named it) starts again.
     if [ "$attempt" -gt 1 ] && [ -n "$session" ]; then
         harness_attempt "$unit" resume "$resume"

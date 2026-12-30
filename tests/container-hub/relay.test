@@ -37,7 +37,7 @@ SESSION = "aaaaaaaa-0000-4000-8000-000000000001"
 ASKS = "---\ndate: 2026-12-17\n---\n\n# One call\n\n## Questions\n\n- [Q1] **Which way?** One.\n  - (a) this\n  - (b) that\n"
 SCRATCH = Path(tempfile.mkdtemp(prefix="relay.", dir=fakes.RUN))
 PORT = free_port()
-READ_WAIT = float(re.search(r"^READ_WAIT = (.+)", (fakes.MX / "hub/peers.py").read_text(), re.M)[1])  # what comes sooner waited on no host that says nothing
+READ_WAIT = float(re.search(r"^READ_WAIT = (.+)", (fakes.MX / "hub/other_hubs.py").read_text(), re.M)[1])  # what comes sooner waited on no host that says nothing
 ORIGIN = f"http://127.0.0.1:{PORT}"
 
 

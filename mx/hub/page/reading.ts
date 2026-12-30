@@ -1,11 +1,11 @@
 // The hosts' indexes made into the one the tab draws.
-import type { Counted, Details, Index, Judgment, Life, LifeItem, Mark, Member, Numbers, Ranking, Row, Stale, Unreachable, Usage } from "./contract.ts";
+import type { Counted, Details, Index, Judgment, Life, LifeItem, Mark, Member, Numbers, Ranking, Row, Stale, Tracked, TrackedItem, Unreachable, Usage } from "./contract.ts";
 import { hostOf, hosted, peerOf, type Net } from "./hosts.ts";
 
 /** A unit of the index as the tab has it: keyed and addressed by its host, unreachable where that host does not answer. */
 export type Hosted = Row & { host: string; unreachable?: Unreachable | null };
 
-export interface Whole extends Omit<Index, "units" | "queue" | "life" | "judged" | "ranking" | "kills_missed" | "agent_hours"> {
+export interface Whole extends Omit<Index, "units" | "queue" | "life" | "tracked" | "judged" | "ranking" | "kills_missed" | "agent_hours"> {
   units: Hosted[];
   /** With the host that counted them. */
   agent_hours?: Counted | null;
@@ -13,6 +13,7 @@ export interface Whole extends Omit<Index, "units" | "queue" | "life" | "judged"
   /** The marks by the item's host and its id there. */
   queue: Record<string, Mark>;
   life: { items: (LifeItem & { host: string })[]; failed: Life["failed"] };
+  tracked: { items: (TrackedItem & { host: string })[]; failed: Tracked["failed"] };
   judged: Record<string, Judgment>;
   judgedFailed: string[];
   ranking: (Ranking & { host: string }) | null;
@@ -100,6 +101,7 @@ export function merged(net: Net, own: Index, others: [host: string, index: Index
     accounts: Object.assign({}, ...others.map(([, i]) => i.accounts), own.accounts),
     queue: Object.fromEntries(every.flatMap(([host, i]) => Object.entries(i.queue ?? {}).map(([id, m]) => [`${host}\u0000${id}`, m]))),
     life: { items: every.flatMap(([host, i]) => (i.life?.items ?? []).map((l) => ({ ...l, host }))), failed: every.flatMap(([, i]) => i.life?.failed ?? []) },
+    tracked: { items: every.flatMap(([host, i]) => (i.tracked?.items ?? []).map((t) => ({ ...t, host }))), failed: every.flatMap(([, i]) => i.tracked?.failed ?? []) },
     // a judgment is by the item's id alone: one host's file judges the items of every host
     judged: Object.assign({}, ...every.map(([, i]) => i.judged?.items)),
     // what ranks it runs on one host too, which is asked only while it answers

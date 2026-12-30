@@ -13,7 +13,7 @@ const VOICE = "JBFqnCBsd6RMkjVDRZzb";
 const USD = { heardSecond: 0.22 / 3600, spokenChar: 0.04 / 1000, tokenIn: 0.1 / 1e6, tokenOut: 0.5 / 1e6 };
 /** What the model says where nothing is to be said. */
 const SILENT = "-";
-/** From how many words he counts as speaking over the voice: one is often the game's. */
+/** From how many words he counts as speaking over the voice: one is often the room's. */
 const OVER = 2;
 /** How long after its last word a sentence that is not finished counts as none. */
 const UNSAID_MS = 2500;

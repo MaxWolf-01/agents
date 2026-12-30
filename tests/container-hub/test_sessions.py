@@ -11,7 +11,7 @@ import fakes
 from check import bin_module
 from fakes import InProcess, page, recorded, served
 from hub_checks import NOVICE, ORCHESTRATOR, SPIKER, TREE, WORKER, line, titled, transcript_of, values, written
-from hub.owner import USER
+from hub.session.ownership import USER
 
 # --- every session running on the host is a unit from its start
 

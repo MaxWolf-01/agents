@@ -1,10 +1,10 @@
 """The critic: a model call that reads one question the notes put to the user, before the user does, and names the
-answers missing from it. CRITIC.md is its system prompt.
+options to take out of it, a better pick than the marked one, and the answers missing from it. CRITIC.md is its system prompt.
 
-It sees the question, what it rests on and the text of its artefacts, and nothing of the session. Its answers go into
-the notes under HEADING (`section`), where the session weighs them before the record is written.
-Whether a question gets a critic is a trial (model-runs/trial.py) whose coin its session and tag fix (`tossed`), so that
-the answers to questions that had one can be held against the answers to those that had none (critic_report.py).
+It sees the question, what it rests on, the text of its artefacts and what the user said in the session, and nothing
+else of it. What it names goes into the notes under HEADING (`section`), where the session weighs it before the record
+is written: a critic that sees a question alone may be wrong on a fact, so it takes no option out unseen.
+Whether a question gets a critic is the trial `critic` (model-runs/trial.py), whose coin its session and tag fix (`tossed`).
 """
 
 import re
@@ -23,17 +23,22 @@ EFFORT = "medium"  # what the study ran at: agent/prototypes/which-of-maxs-answe
 TIMEOUT_S = 15  # with model_call.GRACE_S, the 20 seconds more a turn may take for it
 ANSWERS = 5
 ARTEFACT_CHARS = 20_000  # of one artefact
+SAID_CHARS = 40_000  # of the user's messages, the newest
+MESSAGE_CHARS = 8_000  # of one of them, from its start, so that a pasted log leaves room for the others
 
-TRIAL, WITH, WITHOUT = "critic", "with", "without"
 KINDS = ("design", "permission", "fact")  # of a question, which RULES.md tells apart
-HEADING = "## Answers a critic found missing"
+HEADING = "## What a critic would change"
+DROP = re.compile(r"drop \(([a-z])\)")
+DROPPED = re.compile(rf"^  - {DROP.pattern}", re.M)
 ITEM = re.compile(r"- (Q\d+), asked with ((?:\([a-z]\) ?)+)$")
 WEIGHED = "- Weighed:"
 TO_WEIGH = (
-    "A critic that saw only the question and its artefacts named answers missing from it. They are material, and you know the work: "
-    "put one in place of a weaker option, ask something else under the same tag, decide it yourself and take the question out, or let "
-    f"it stand. The question ends with no more options than it had. After `{WEIGHED[2:]}` say what you took, which options went, in "
-    "their words, and why."
+    "A critic that saw only the question, its artefacts and the user's messages named options to take out and answers missing. You know "
+    "the work: take out each option it would drop, unless it is wrong on a fact, and weigh each answer: put it in place of a weaker "
+    "option, ask something else under the same tag, decide it yourself and take the question out, or let it stand. Where one option is "
+    f"left there is no question. The question ends with no more options than it had. After `{WEIGHED[2:]}` say what you took, which options went, "
+    "in their words, and why, and name each `(letter)` the critic would drop. "
+    "Where it names a better pick than yours and is right, move your mark and its `Why:`."
 )
 
 
@@ -50,28 +55,26 @@ class Weighed:
     """A question the critic answered, as the notes hold it."""
 
     options: int  # how many it was asked with
+    drops: tuple[str, ...]  # the letters the critic would take out
     account: str  # what the session took, what it dropped and why; empty until it has said
 
 
-def tossed(session: str, tag: str) -> bool:
-    """Whether the coin gives this question a critic."""
-    return trial.heads(f"{session} {tag}")
+def tossed(session: str, tag: str, where: Path) -> trial.Toss:
+    """Whether the question, asked of the work at `where`, gets a critic."""
+    return trial.toss("critic", f"{session} {tag}", False, where)
 
 
-def on(read: bool) -> dict:
-    """What the log's line on a question the coin decided says of its side."""
-    return trial.on(TRIAL, WITH if read else WITHOUT)
-
-
-def missing(question: str, artefacts: dict[str, Path]) -> list[str]:
-    """The answers missing from `question`, as the notes write it, with its artefacts by the path it names them under.
-    Raises one of `model_call.FAILED` where none came."""
+def read(question: str, artefacts: dict[str, Path], messages: list[str]) -> list[str]:
+    """What to take out of `question`, as the notes write it, then the answers missing from it, given its artefacts by the
+    path it names them under and what the user said, oldest first. Raises one of `model_call.FAILED` where nothing came."""
     shown = [f'<artefact path="{name}">\n{text}\n</artefact>' for name, path in artefacts.items() if (text := text_of(path))]
-    said = model_call.answer(INSTRUCTIONS.read_text(), "\n\n".join([f"<question>\n{question}\n</question>", *shown]),
+    theirs = "\n\n".join(m[:MESSAGE_CHARS] for m in messages)[-SAID_CHARS:]
+    said = model_call.answer(INSTRUCTIONS.read_text(), "\n\n".join([f"<said>\n{theirs}\n</said>", f"<question>\n{question}\n</question>", *shown]),
                              site="critic", effort=EFFORT, timeout_s=TIMEOUT_S)
-    if not (answers := [" ".join(item.split()) for item in re.split(r"^- ", said, flags=re.M)[1:]]):
-        raise RuntimeError(f"the critic listed no answer: {said.strip()[:300]}")
-    return answers[:ANSWERS]
+    if not (items := [" ".join(item.split()) for item in re.split(r"^- ", said, flags=re.M)[1:]]):
+        raise RuntimeError(f"the critic listed nothing: {said.strip()[:300]}")
+    drops = [item for item in items if DROP.match(item)]
+    return drops + [item for item in items if item not in drops][:ANSWERS]
 
 
 def text_of(path: Path) -> str:
@@ -107,4 +110,8 @@ def weighed_in(notes: str) -> dict[str, Weighed]:
             options[tag], held[tag] = item.group(2).count("("), []
         elif tag:
             held[tag].append(line)
-    return {tag: Weighed(n, " ".join("\n".join(held[tag]).partition(WEIGHED)[2].split())) for tag, n in options.items()}
+    weighed = {}
+    for tag, n in options.items():
+        named, _, account = "\n".join(held[tag]).partition(WEIGHED)
+        weighed[tag] = Weighed(n, tuple(DROPPED.findall(named)), " ".join(account.split()))
+    return weighed

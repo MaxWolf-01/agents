@@ -43,6 +43,8 @@ def make_meta(
         f"started={started}",
         f"cwd={job_dir}",
         "awake=0",
+        "waits=",
+        "asks=",
         "tty=0",
         "until_stopped=0",
         f"only_failure={only_failure}",

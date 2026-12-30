@@ -8,10 +8,10 @@ import subprocess
 import threading
 from pathlib import Path
 
-from .disk import Memo
-from .kept import Kept, LOOSE, REVIEW_SAYS, key_path
-from .sources import REGISTRY, RUNNING, Sources
-from .owner import Owner
+from ..disk_watch import Memo
+from ..hub_state import Kept, LOOSE, REVIEW_SAYS, key_path
+from .facts import REGISTRY, RUNNING, Sources
+from .ownership import Owner
 
 
 DROP_LIMIT = 200 * 2**20

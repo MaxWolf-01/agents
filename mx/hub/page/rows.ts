@@ -5,6 +5,7 @@ import type { Unreachable } from "./contract.ts";
 import { ACT_ICONS, icon, RAIL_ICONS } from "./icons.ts";
 import { contextUse } from "./limits.ts";
 import { pickedIn, type Findable } from "./finding.ts";
+import { addressOf } from "./hosts.ts";
 import { fresh, keepsPin, viewGroup, type Placed, type View } from "./rail.ts";
 import type { Whole } from "./reading.ts";
 import { copyWords, forkedWords, forkTitle, killedWords, mark, notAnswering, paneRefusal, readyToHandOff, releasedWords, resumable, resumeTitle, runs, saidLine, unreadJobs } from "./sessions.ts";
@@ -124,8 +125,9 @@ function asideActs(u: Placed): Row {
       : act("unlist", "take it off this list (ctrl+alt+shift+d in it): its page and transcript stay, and the search still finds it", { list: u.unit, listed: false }));
 }
 
-const nav = (props: Props<RailDo>, marked: Row, title: string, badged: Row[], cap: Row, said: Row[]): Row =>
-  h("button", props, marked, span("name", title), h("span", { className: "badges" }, ...badged), cap, h("span", { className: "icons" }, ...said));
+/** A row's entry: a link to `to`, or a button where there is no unit to link. */
+const nav = (to: string | null, props: Props<RailDo>, marked: Row, title: string, badged: Row[], cap: Row, said: Row[]): Row =>
+  h(to === null ? "button" : "a", { ...props, ...(to !== null && { href: addressOf(to) }) }, marked, span("name", title), h("span", { className: "badges" }, ...badged), cap, h("span", { className: "icons" }, ...said));
 
 const resumeButton = (u: Placed): Row => h("button", { className: "resume", textContent: "resume", title: resumeTitle(u), do: { resume: u.unit } });
 
@@ -140,7 +142,7 @@ export function unitRow(r: Rail, u: Placed, search?: { picked: boolean }): Row {
   ]);
   // drawn anew mid-wash, it goes on where it was
   return h("div", { className: looks.join(" "), dataset: { unit: u.unit }, ...(arrived !== undefined && { style: `animation-delay: ${-arrived}ms` }) },
-    nav({ className: kept(["nav", u.unit === r.current && "current", search?.picked && "picked"]).join(" "), dataset: u.session ? { session: u.session } : { loose: "" },
+    nav(u.unit, { className: kept(["nav", u.unit === r.current && "current", search?.picked && "picked"]).join(" "), dataset: u.session ? { session: u.session } : { loose: "" },
       do: search ? { pick: u.unit } : { go: u.unit } }, mark(u, r.current), u.title, badges(r, u),
     h("kbd", { className: "cap", ...(key && { textContent: u.number!, title: `ctrl+alt+${u.number}` }) }), facts(r, u)),
     ...(tools.length ? [h("span", { className: "tools" }, ...tools)] : []),
@@ -161,7 +163,7 @@ function startRow(r: Rail, s: Start): Row {
   const act = (className: "again" | "close", words: string, title: string, does: RailDo) =>
     h("button", { type: "button", className, title, do: does }, icon(ACT_ICONS[className]), h("span", { textContent: words }));
   return h("div", { className: `unit starting${s.error ? " failed" : ""}`, dataset: { ask: s.ask } },
-    nav({ className: "nav", ...(landed && { do: { go: s.unit! } }), title: kept([s.error ? `failed start: ${s.error}` : "starting",
+    nav(landed ? s.unit : null, { className: "nav", ...(landed && { do: { go: s.unit! } }), title: kept([s.error ? `failed start: ${s.error}` : "starting",
       kept([s.shown, s.host !== r.home && `on ${s.host}`, s.harness, s.profile, s.model, s.effort, s.mode]).join(" · "), prompt && `first prompt: ${prompt}`, s.kept]).join("\n") },
     h("span", { className: "mark", dataset: { state: s.error ? "failed" : "starting" } }), s.title || prompt.split("\n")[0] || `new session in ${s.shown}`, [],
     // a reason's first clause, before its advice; the whole is in the row's tooltip
@@ -183,7 +185,7 @@ function section(r: Rail, id: string, label: string, rows: Row[], count = rows.l
 function killedRow(r: Rail, u: Placed): Row {
   const resumes = resumable(u);
   return h("div", { className: "unit quiet died", dataset: { unit: u.unit } },
-    nav({ className: `nav${u.unit === r.current ? " current" : ""}`, dataset: { session: u.session! }, do: resumes ? { resume: u.unit } : { go: u.unit },
+    nav(u.unit, { className: `nav${u.unit === r.current ? " current" : ""}`, dataset: { session: u.session! }, do: resumes ? { resume: u.unit } : { go: u.unit },
       ...(resumes && { title: "a click resumes it in a new tmux window" }) },
     h("span", { className: "mark" }), u.title, [span("when", dayClock(u.killed!.at * 1000))], h("kbd", { className: "cap" }), [span("cause", u.killed!.cause)]),
     h("span", { className: "died-acts" }, ...(resumes ? [resumeButton(u)] : []),

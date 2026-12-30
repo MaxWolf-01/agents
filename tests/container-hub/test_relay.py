@@ -13,7 +13,7 @@ import time
 import pytest
 
 from fakes import InProcess
-from hub import peers as hub_peers
+from hub import other_hubs
 
 
 class Peer:
@@ -53,7 +53,7 @@ def test_a_browser_that_holds_a_page_the_relay_does_not_is_told_it_is_unchanged(
 
 def test_the_relay_lets_go_of_the_page_looked_at_longest_ago_first(w: InProcess, peer: Peer, monkeypatch: pytest.MonkeyPatch) -> None:
     peer.pages["/c"] = b"third"
-    monkeypatch.setattr(hub_peers, "ANSWERS_HOLD", 2 * len(gzip.compress(b"first")))  # each of the three as long
+    monkeypatch.setattr(other_hubs, "ANSWERS_HOLD", 2 * len(gzip.compress(b"first")))  # each of the three as long
     for target in ("/a", "/b", "/a", "/c", "/a", "/b"):
         w.hub.peers.peer_get("laptop", target, {}, 1)
     assert peer.brought == ["/a", "/b", "/c", "/b"]
@@ -61,7 +61,7 @@ def test_the_relay_lets_go_of_the_page_looked_at_longest_ago_first(w: InProcess,
 
 def test_a_page_too_large_to_keep_costs_none_of_those_kept(w: InProcess, peer: Peer, monkeypatch: pytest.MonkeyPatch) -> None:
     peer.pages["/b"] = bytes(range(256))
-    monkeypatch.setattr(hub_peers, "ANSWERS_HOLD", 100)
+    monkeypatch.setattr(other_hubs, "ANSWERS_HOLD", 100)
     for target in ("/a", "/b", "/a"):
         w.hub.peers.peer_get("laptop", target, {}, 1)
     assert peer.brought == ["/a", "/b"]
@@ -227,10 +227,10 @@ def test_relay_kept_answer_serves_copies_review_marks_and_write_refreshes(
 
     # ask_after_write + posted_units + drain_relay helpers.
     asked.clear()
-    assert hub_peers.posted_units(b'{"unit": "u1"}') == ("u1",)
-    assert hub_peers.posted_units(b"not-json") == ()
-    assert hub_peers.posted_units(None) == ()
-    hub.peers.ask_after_write("laptop", hub_peers.posted_units(b'{"unit": "u1"}'), {"X": "1"})
+    assert other_hubs.posted_units(b'{"unit": "u1"}') == ("u1",)
+    assert other_hubs.posted_units(b"not-json") == ()
+    assert other_hubs.posted_units(None) == ()
+    hub.peers.ask_after_write("laptop", other_hubs.posted_units(b'{"unit": "u1"}'), {"X": "1"})
     assert asked == [("laptop", "/api/hub", True), ("laptop", "/api/u/u1", True)]
 
     q: queue.Queue = queue.Queue()
@@ -238,7 +238,7 @@ def test_relay_kept_answer_serves_copies_review_marks_and_write_refreshes(
     try:
         q.put({"type": "fresh", "read_at": 1250.0})
         os.eventfd_write(wake, 1)
-        framed = hub_peers.drain_relay(q, wake)
+        framed = other_hubs.drain_relay(q, wake)
         assert framed == b'data: {"type": "fresh", "read_at": 1250.0}\n\n'
     finally:
         os.close(wake)

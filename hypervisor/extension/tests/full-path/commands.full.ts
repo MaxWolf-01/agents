@@ -14,7 +14,7 @@ import { standInHub } from "../stand-in-hub.ts";
 const HV = path.resolve(import.meta.dirname, "../../../hv");
 const MAILBOX = path.resolve(import.meta.dirname, "../../../jarvis-mailbox");
 
-test("hv lists what waits, judges it, speaks in the talk, and carries messages to and from Jarvis", { timeout: 120_000 }, async (t) => {
+test("hv lists what waits, judges it, keeps what he says matters, speaks in the talk, and carries messages to and from Jarvis", { timeout: 120_000 }, async (t) => {
 	const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-commands-")));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const [home, bin, workspace] = ["home", "bin", "workspace"].map((name) => path.join(dir, name)) as [string, string, string];
@@ -41,6 +41,11 @@ test("hv lists what waits, judges it, speaks in the talk, and carries messages t
 	assert.deepEqual([refused.code, refused.out], [1, ""]);
 	assert.match(refused.err, /^hv judge: nothing is judged: .* lacks a fitting urgent/);
 	assert.equal((await hv(["judge", "x"])).code, 2);
+
+	mkdirSync(path.join(home, ".local/share/hypervisor-inputs"), { recursive: true });
+	writeFileSync(path.join(home, ".local/share/hypervisor-inputs/1.txt"), "Morning. The thesis comes first this week.");
+	assert.match((await hv(["matters", "keep"], "The thesis comes first this week.\n")).out, /^Kept: 1\. /);
+	assert.match((await hv(["waiting"])).out, /matters to him now.*\n1\. .*"The thesis comes first this week\."/);
 
 	assert.deepEqual([(await hv(["say", id, "I could not."])).code, (await hv(["say"])).code], [1, 2]);
 	const words: Words = new EventEmitter();

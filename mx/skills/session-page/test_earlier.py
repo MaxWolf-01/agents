@@ -448,7 +448,7 @@ ASKED = """
   - (b) Leave it
   - Recap: a new kernel waits
 """
-NOTES = "- the kernel is old\n\n## Questions\n\n- [Q4] may I reboot the pump's controller\n  - Kind: permission\n  - (a) now\n  - (b) never\n"
+NOTES = "- the kernel is old\n\n## Questions\n\n- [Q4] may I reboot the pump's controller\n  - Kind: permission\n  - Matters: yes, the pump stops\n  - (a) now\n  - (b) never\n  - Why: none, the hour is the user's to know\n"
 
 
 @pytest.fixture
@@ -575,8 +575,8 @@ def test_the_turn_waits_for_the_critic_and_the_look_at_once(held, models, narrat
 
     monkeypatch.setattr(earlier, "ask", look)
     monkeypatch.setattr(model_call, "answer", answer)
-    monkeypatch.setattr(critic, "tossed", lambda session, tag: True)
-    told = narrated(NOTES + "- [Q5] where the pump stands\n  - Kind: design\n  - (a) in the shed\n  - (b) outside\n", how="", status=3)
+    monkeypatch.setattr(critic, "tossed", lambda session, tag, where: critic.trial.Toss(True, {"critic": "with"}))
+    told = narrated(NOTES + "- [Q5] where the pump stands\n  - Kind: design\n  - Matters: little\n  - (a) in the shed\n  - (b) outside\n  - Why: none, the ground is the user's to know\n", how="", status=3)
     for part in ("a third way", "which kernel?", "Q4 asks for a permission"):
         assert part in told
 

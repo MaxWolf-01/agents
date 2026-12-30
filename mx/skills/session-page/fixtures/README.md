@@ -7,7 +7,7 @@ are `agent/prototypes/session-page/sample/`'s, with five changes: the prototype'
 are written from the repo root, `session.md`'s `spec:` went with the spec page it named,
 `04.md`'s third link, the one to the record itself, went with it, having no repo-root form,
 `session.md`'s `## Brief` went, since the page shows none, and every option's `*my pick*` went,
-since a record written now marks no option as the agent's. The
+so that a test that needs a mark writes its own. The
 sample's `NN.you.md` files are not here either: the user's messages come from the transcript.
 
 `transcript.jsonl` is that session's own, trimmed from the 12 MB Claude Code wrote at

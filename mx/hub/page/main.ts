@@ -95,14 +95,15 @@ const silentHosts = () => unanswered().filter((h) => peerReads.has(h.host) || la
 
 let ws = null;
 let codeDue = false; // a tab that runs other code than the hub serves now; read by mayReloadTab, which a change the hub answers while the tab first reads it calls
-let read: Whole = { units: [], usage: [], hosts: [], queue: {}, life: { items: [], failed: [] }, judged: {}, judgedFailed: [], ranking: null, killsMissed: [] }; // the hub's last index (/api/hub), every account's units in it
+let read: Whole = { units: [], usage: [], hosts: [], queue: {}, life: { items: [], failed: [] }, tracked: { items: [], failed: [] }, judged: {}, judgedFailed: [], ranking: null, killsMissed: [] }; // the hub's last index (/api/hub), every account's units in it
 let ownRead = null; // this hub's own part of it, as /api/hub answered it, the numbers told since laid over it
 const details = new Map(); // /api/u/<key> of each unit the tab lays out: its pages and members, which the index leaves out
 let state: Pick<Shown, "units" | "members"> = { units: [], members: [] }; // those answers as the tab shows them: the shown accounts', with the user's changes
-// The unit you are in, by its session, so a reorder of the rail never moves you; null on the homepage. An address
-// at a unit (/u/<key>, the Stop hook's link) puts you there.
-const asked = location.pathname.startsWith("/u/") ? decodeURIComponent(location.pathname.slice(3)) : null;
-let current = asked ?? localStorage.getItem("hub:current") ?? null;
+// The unit you are in, by its session, so a reorder of the rail never moves you; null on the homepage. The tab's address
+// names it (record), and puts you there (Opening.starts).
+const kept = history.state as Phone.Step | null, waitingAsked = `${location.pathname}${location.hash}` === Links.WAITING;
+const { asked, current: startsIn } = Opening.starts(location.pathname, kept, localStorage.getItem("hub:current"));
+let current = startsIn;
 // The accounts hidden from the rail, by their directories: this browser profile's alone. An account the hub comes to know
 // later shows until it is hidden.
 const hiddenAccounts = new Set<string>(JSON.parse(localStorage.getItem("hub:accounts:hidden") || "[]"));
@@ -379,7 +380,11 @@ function derive() {
   // a turn record written in the unit you are in is one you see as it lands; unvisited, it would number the unit 1
   if (unit(current)?.needs_you?.unseen && !unit(current).unreachable) visit(current);
   // the unit you are in gone (its tree retired, its pages deleted, its account hidden): the homepage
-  if (begun && current && !unit(current) && !(read.hosts ?? []).some((h) => h.host === hostOf(current) && h.stale && h.stale.at == null)) enter(null); // before, begin() says why
+  // but not while a session sought is about to take its place, or its host has not been read yet
+  if (begun && current && !unit(current) && !unit(foundUnit) && !(read.hosts ?? []).some((h) => h.host === hostOf(current) && h.stale && h.stale.at == null)) { // before, begin() says why
+    record("replaceState", { ...step(), unit: null });
+    enter(null);
+  }
 }
 
 // Every account the hub knows: those the statusline has numbers of, and those a unit's session runs under.
@@ -559,20 +564,23 @@ const visit = (key, at = now()) => unit(key)?.unreachable || unit(key)?.found ||
   if (u) Object.assign(u, visitedAt(u, at));
 }, "visit", { unit: key });
 
+// The steps of the browser's history, each with the address of the unit it was in. At phone width a screen is a step too
+// (showScreen); a step already at the unit, as one the browser went back to is, is not taken again.
+const step = (): Phone.Step => ({ screen, unit: current, page: paged, queue: phone() && Q.open });
+const record = (how: "pushState" | "replaceState", to = step()) => history[how](to, "", Hosts.addressOf(to.unit));
+
 function enter(U) {
   if (U === current) return;
   readingFound = null;
   for (const s of starts.values()) if (s.frame) s.frame = false;
-  if (!begun) { // before the tab could start in a peer's unit (begin)
-    begun = true;
-    if (asked) history.replaceState(null, "", "/");
-  }
+  begun = true; // before the tab could start in a peer's unit (begin)
   restore(false); // whoever moves you frames where you go
   const board = boardOf();
   handed = null; // the board follows you to the unit's own tree
   if (current && unit(current)) visit(current);
   const left = current;
   current = U;
+  if (!phone() && history.state?.unit !== U) record("pushState");
   if (U) localStorage.setItem("hub:current", U);
   else localStorage.removeItem("hub:current");
   if (foundUnit && foundUnit !== U) { foundUnit = null; derive(); } // a session no unit holds leaves the tab with you
@@ -862,7 +870,7 @@ function onKey(e) {
   acted++;
   document.body.classList.toggle("keys-held", e.ctrlKey && e.altKey);
   // Enter held on a button of the hub's presses it once: its repeats would confirm what the first asked about
-  if (e.repeat && e.key === "Enter" && e.target.closest?.(e.view === window ? "button" : ".hub-place button")) e.preventDefault();
+  if (e.repeat && e.key === "Enter" && e.target.closest?.(e.view === window ? "button, a.nav" : ".hub-place button")) e.preventDefault();
   const { does, unlooks, ...then } = Keys.pressed(e, pinning);
   pinning = then.pinning;
   if (unlooks) unlook();
@@ -1056,6 +1064,7 @@ function wireKeys(iframe, view) {
   try { doc = iframe.contentDocument; } catch { return; }
   if (!doc || keyed.has(doc)) return;
   keyed.add(doc);
+  if (!blank(iframe)) doc.addEventListener("DOMContentLoaded", () => shownOnceDrawn(iframe));
   for (const type of ["keydown", "pointerdown"]) doc.addEventListener(type, (e) => { if (e.isTrusted) gestured.set(doc, Date.now()); }, true);
   doc.addEventListener("keydown", (e) => {
     // Trellis hands the keyboard over a frame after a focus, so a key pressed right after going to another unit lands
@@ -1070,6 +1079,67 @@ function wireKeys(iframe, view) {
   }, true);
   doc.addEventListener("keyup", keysHeld, true);
   doc.addEventListener("pointerup", released, true); // a press on the rail let go over the page
+  if (HOLDS) iframe.contentWindow.navigation.addEventListener("navigate", (e) => {
+    // heard twice where the frame's empty document handed its window, and this listener, to the page
+    if (e.navigationType !== "reload" || e.defaultPrevented || reloading.has(iframe) || !uncovered(iframe)) return;
+    e.preventDefault();
+    reloadHeld(iframe);
+  });
+}
+
+// ---- a document loading anew under the picture of the one before it. A browser shows an empty frame, or an empty tab,
+// from the old document's end until the new one is drawn, so a view transition holds its picture of the tab in front
+// meanwhile (container-hub.html styles it, and ends it after a while at the latest).
+
+const HOLDS = "startViewTransition" in document && "navigation" in window;
+const HOLDS_TAB = "onpagereveal" in window; // from one document to the next, which Firefox has not
+const painted = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+// A new frame is white in either scheme until its page's styles are in, so it stays transparent until the page is drawn;
+// but for a page on another origin, which tells of nothing before its last image is in.
+const undrawn = (iframe, url) => {
+  if (new URL(url, location.href).origin !== location.origin) return;
+  iframe.classList.add("undrawn");
+  iframe.addEventListener("load", () => blank(iframe) || shownOnceDrawn(iframe));
+};
+const shownOnceDrawn = (iframe) => painted().then(() => {
+  iframe.classList.remove("undrawn");
+  tabDrawn();
+});
+// What of it is in the window: [left, top, right, bottom], null where nothing is.
+const partInSight = (el) => {
+  const r = el.getBoundingClientRect(), part = [Math.max(r.left, 0), Math.max(r.top, 0), Math.min(r.right, innerWidth), Math.min(r.bottom, innerHeight)];
+  return !document.hidden && el.checkVisibility({ visibilityProperty: true }) && part[0] < part[2] && part[1] < part[3] ? part : null;
+};
+// What lies over a frame, the queue or the board, would stand still with the picture in front of it.
+const uncovered = (iframe) => {
+  const part = partInSight(iframe), along = (from, to) => [0.05, 0.5, 0.95].map((share) => from + share * (to - from));
+  return !!part && along(part[0], part[2]).every((x) => along(part[1], part[3]).every((y) => document.elementFromPoint(x, y) === iframe));
+};
+const reloading = new Set(); // the frames whose reload is this one's own
+let holding: Promise<unknown> = Promise.resolve(); // a document has one view transition at a time
+function reloadHeld(iframe) {
+  holding = holding.then(async () => {
+    const held = document.startViewTransition();
+    await held.ready.catch(() => {}); // none for a tab gone out of sight
+    if (!iframe.isConnected) return held.skipTransition();
+    if (waitsToReload(iframe)) return held.skipTransition(); // typed into while it waited its turn
+    const r = iframe.getBoundingClientRect();
+    document.documentElement.style.setProperty("--held", `inset(${r.top}px ${innerWidth - r.right}px ${innerHeight - r.bottom}px ${r.left}px)`);
+    document.documentElement.style.setProperty("--held-for", "1.5s"); // a page may load for ever; the tab, slower to draw, has longer
+    const load = new Promise((done) => iframe.addEventListener("load", done, { once: true }));
+    reloading.add(iframe);
+    iframe.contentWindow.location.reload();
+    await Promise.race([load.then(painted), held.finished]);
+    reloading.delete(iframe);
+    held.skipTransition();
+  }).catch(() => {});
+}
+// The tab's own, which the head of the page (container-hub.html) was handed as the tab replaced the one before.
+function tabDrawn() {
+  if (!window.tabHeld || !begun && !starting() || [...loading.keys(), ...document.querySelectorAll("iframe.undrawn")].some(partInSight)) return;
+  const held = window.tabHeld;
+  window.tabHeld = null;
+  painted().then(() => held.skipTransition());
 }
 
 // Every page the hub serves calls this from its first script (container-hub puts the call there), since the page
@@ -1386,6 +1456,7 @@ function loaded(frame) {
   inLane.get(frame)?.leave();
   inLane.delete(frame);
   if (loading.delete(frame)) loadShown();
+  tabDrawn();
 }
 const blank = (iframe) => { try { return iframe.contentDocument?.URL === "about:blank"; } catch { return false; } };
 
@@ -1393,6 +1464,7 @@ function frame(element, view, { onClose }: { onClose?: () => boolean } = {}) {
   const pane = document.createElement("div");
   pane.className = "pane";
   const iframe = document.createElement("iframe");
+  undrawn(iframe, view.params.url);
   unloaded.set(iframe, view);
   framed.set(iframe, view);
   iframe.addEventListener("load", () => {
@@ -1427,9 +1499,9 @@ const types = {
 // ---- the rail: every unit
 
 // A press on the rail holds the rail's redraw until the click it makes has landed, which a row drawn anew under the pointer
-// would never hear. So does Space on a button of it, which acts as the key is let go.
+// would never hear, the middle button's too. So does Space on a button of it, which acts as the key is let go.
 let pressing: "pointer" | "key" | null = null, railDue = false;
-$("rail").addEventListener("pointerdown", (e) => { pressing = e.button === 0 ? "pointer" : null; }, true);
+$("rail").addEventListener("pointerdown", (e) => { pressing = e.button <= 1 ? "pointer" : null; }, true);
 $("rail").addEventListener("keydown", (e) => { if (e.key === " " && e.target.closest("button")) pressing = "key"; }, true);
 addEventListener("click", () => { pressing = null; }, true);
 const released = () => pressing && setTimeout(() => { // after the click
@@ -1438,7 +1510,7 @@ const released = () => pressing && setTimeout(() => { // after the click
 });
 for (const type of ["pointerup", "pointercancel", "blur"]) addEventListener(type, released);
 addEventListener("keyup", (e) => e.key === " " && released(), true);
-addEventListener("pointermove", (e) => (e.buttons & 1) || pressing === "key" || released(), true); // let go where no event of it came here
+addEventListener("pointermove", (e) => (e.buttons & 5) || pressing === "key" || released(), true); // let go where no event of it came here
 
 let staleSince = new Map<string, number>();
 let staleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1510,6 +1582,8 @@ const RAIL_ACTS: Record<NameOf<Rows.RailDo>, (on: any, what: any, e: any) => unk
   dismiss: (id) => { starts.delete(id); render(); mayReloadTab(); }, move: ([from, to]) => moveHost(from, to),
 };
 function onRail(what, e) {
+  if (e.currentTarget.closest("a") && (e.ctrlKey || e.metaKey || e.shiftKey)) return; // a tab or window of its own, which the browser opens
+  e.preventDefault(); // a row is a link, whose click goes to its session in this tab
   const [[act, on]] = Object.entries<any>(what);
   if (["copy", "pin", "back", "list"].includes(act)) e.stopPropagation(); // the row it sits in stays put
   RAIL_ACTS[act](on, what, e);
@@ -1701,6 +1775,7 @@ const atHome = () => !current && !floats();
 function goHome() {
   if (over) showOver("");
   enter(null);
+  if (phone()) showScreen("rail");
   if ($("work").contains(document.activeElement)) document.activeElement.blur(); // a page out of sight takes no keys
 }
 
@@ -1762,7 +1837,7 @@ const Q: { from?: any; view: Queueview.Queue["view"]; [state: string]: any } = {
   fields: new Map(), // item id → its field, drawn again as the same element, since a file being saved goes into it
   asked: null, // a ranking asked for (Ranking.Asked), until it begins
   marking: new Map() as ReadonlyMap<string, Queue.Marking>, // item id → the mark made here
-  unfolded: false, // whether what is off the list is unfolded
+  unfolded: new Set<Queueview.Fold>(),
   later: null, // the item being put off (Queue.Later), with `input`, its field for any other time, and `read`, settled once its times are read
 };
 let queued = []; // the items as the last render built them, which the home's entry and the queue's draw read
@@ -1815,7 +1890,7 @@ async function sendTo(i, words) {
 function fieldOf(i) {
   if (Q.fields.has(i.id)) return Q.fields.get(i.id);
   const field = Object.assign(document.createElement("textarea"), { className: "q-field", rows: 2, spellcheck: true,
-    placeholder: i.kind === "question" ? (i.options?.length ? "a letter picks an option, or your own words" : "your answer") : "how it went" });
+    placeholder: i.kind === "question" ? (i.options?.length ? "a letter picks an option, or your own words" : "your answer") : i.tracked ? "your word on it" : "how it went" });
   field.addEventListener("input", () => Q.drafts.set(i.id, field.value));
   field.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); const does = !e.repeat && itemOf(i.id) && Queue.entered(itemOf(i.id)); if (does) onQueue(does, e); }
@@ -1827,7 +1902,7 @@ function fieldOf(i) {
     said.hidden = false;
     said.classList.toggle("bad", refused);
   });
-  if (i.kind !== "life") takesFiles(field, attach);
+  if (i.u) takesFiles(field, attach);
   const picker = Object.assign(document.createElement("input"), { type: "file", multiple: true, hidden: true, onchange: () => {
     if (picker.files.length) attach([...picker.files]);
     picker.value = ""; // the same file picked again is a change too
@@ -1886,7 +1961,7 @@ const QUEUE_ACTS: Record<Exclude<NameOf<Queue.QueueDo>, "close" | "project" | "v
   send: (i, _, root) => sendOn(i, fieldOf(i).field.value, root),
   upload: (i) => fieldOf(i).picker.click(),
   enter: (i) => {
-    if (i.kind === "life") return note(`${plain(i.title)}: a life item has no session`);
+    if (!i.u) return note(`${plain(i.title)}: no session asks it`);
     closeQueue({ stepped: true }); // so a phone's back gesture comes back to the list
     frameUnit(i.u.unit);
   },
@@ -2015,7 +2090,7 @@ function toggleQueue() { Q.open ? closeQueue() : openQueue(); }
 function openQueue({ stepped = false } = {}) {
   Q.from = document.activeElement;
   Q.open = true;
-  if (phone() && !stepped) history.pushState(step(), "");
+  if (phone() && !stepped) record("pushState");
   drawQueue(true);
   overlay.querySelector(".qc")?.focus();
 }
@@ -2060,7 +2135,10 @@ function drawQueue(force = false) {
   const atHomeQueue = atHome() && homeProject === Queueview.QUEUE && queueRoot.isConnected, shown = `${Queueview.shownOf(queueNow())}${Q.open}${atHomeQueue}`;
   if (!force && shown === queueDrawn) return;
   queueDrawn = shown;
-  Q.unfolded = (overlay.querySelector(".q-away") ?? document.querySelector<HTMLDetailsElement>(".q-away"))?.open ?? Q.unfolded;
+  for (const name of Queueview.FOLDS) {
+    const fold = [overlay, document].flatMap((within) => [...within.querySelectorAll<HTMLDetailsElement>(`details[data-fold=${name}]`)])[0];
+    if (fold) Q.unfolded[fold.open ? "add" : "delete"](name);
+  }
   // the keyboard stays with the list it was in, whatever of it was redrawn
   const inside = Q.open && overlay.contains(focus) ? () => overlay.querySelector(".qc") : queueRoot.contains(focus) ? () => queueRoot : null;
   if (atHomeQueue) drawQueueIn(queueRoot);
@@ -2173,25 +2251,32 @@ const indexed = () => {
   return [...indexes.values()].flatMap((i) => i.sessions).filter((s) => !listed.has(s.unit) && !hiddenAccounts.has(s.account))
     .sort((a, b) => b.last - a.last);
 };
-let readingFound: any = null; // a session picked from search whose host answered 503 reading, retried on fresh or disk
-async function goFound(s) {
-  if (unit(s.unit)) return frameUnit(s.unit);
-  readingFound = null;
-  let r;
+let readingFound: { unit: string; host: string; short: string } | null = null; // a session picked from search whose host answered 503 reading, retried on fresh or disk
+// A session no unit holds, brought into the tab, or why it is not.
+async function seek(U, wanted = () => true, retry = false): Promise<string | null> {
+  const host = hostOf(U), short = keyOf(U).slice(0, 8);
+  let got;
   try {
-    r = await ask(s.host, `${base(s.host)}/api/u/${encodeURIComponent(s.session)}`);
+    const r = await ask(host, `${base(host)}/api/u/${encodeURIComponent(keyOf(U))}`);
+    if (r.status === 503) {
+      if (retry && wanted()) readingFound = { unit: U, host, short };
+      return `reading session ${short} on ${host}…`;
+    }
+    if (!r.ok) return `${host} shows no session ${short} (${r.status})`;
+    got = hosted(host, await r.json());
   } catch {
-    return note(`the hub did not answer for session ${s.short}`);
+    return `the hub did not answer for session ${short}`;
   }
-  if (r.status === 503) {
-    readingFound = s;
-    return note(`reading session ${s.short} on ${s.host}…`);
-  }
-  if (!r.ok) return note(`${s.host} shows no session ${s.short} (${r.status})`);
-  details.set(s.unit, hosted(s.host, await r.json()));
-  foundUnit = s.unit;
+  if (!wanted()) return null;
+  details.set(U, got);
+  foundUnit = U;
   derive();
-  frameUnit(s.unit);
+  return null;
+}
+async function goFound({ unit: U }) {
+  readingFound = null;
+  const why = unit(U) ? null : await seek(U, () => true, true);
+  why ? note(why) : frameUnit(U);
 }
 const goTo = (u) => (u.indexed ? goFound(u) : frameUnit(u.unit));
 
@@ -2263,7 +2348,7 @@ function markSessionPage(doc, U) {
   const listed = Pages.unlinked(net(), u.pages), section = doc.getElementById("hub-unlinked");
   if (section?.dataset.listed !== listed?.props.dataset.listed) {
     section?.remove();
-    // above the link to the session this one continued, which closes the timeline
+    // above the link to the session this one continued, which closes the column
     if (listed) column.insertBefore(mount(listed), column.querySelector(":scope > .tl-end.previous"));
   }
   const marks = Pages.marksOf(u, state.members);
@@ -2404,6 +2489,7 @@ function drawSession() {
     const view = { id: null, title: `session · ${u.title}`, element, params: { url: u.session_page.url, group: u.unit, kind: "session" },
       written: u.session_page.written, setBadge() {} };
     framed.set(iframe, view);
+    undrawn(iframe, view.params.url);
     loadIn(iframe, view); // the desk's other units wait on it too
     iframe.addEventListener("load", () => {
       if (blank(iframe)) return; // as mount has it
@@ -3644,11 +3730,8 @@ addEventListener("keydown", (e) => {
 // in the bar at the bottom; a page opens over all three. The workspace stays laid out out of sight, as the hub's state
 // has it. Each move is a step of the browser's history, so the phone's back gesture steps back through them.
 
-let screen = null; // "rail", "session" or "pages"; null until the tab is at phone width
-let paged = null; // the page over the screens: { unit, url, title }
-
-// The step of history the phone is at, which the back gesture comes back to.
-const step = () => ({ screen, unit: current, page: paged, queue: Q.open });
+let screen: Phone.Screen | null = null; // null until the tab is at phone width
+let paged: Phone.Paged | null = null; // the page over the screens
 
 function showScreen(to) {
   if (!screen) return; // the tab is starting, and startPhone says where
@@ -3660,7 +3743,7 @@ function showScreen(to) {
   const moved = screen !== to || paged || history.state?.unit !== current;
   screen = to;
   paged = null;
-  moved ? history.pushState(step(), "") : history.replaceState(step(), "");
+  record(moved ? "pushState" : "replaceState");
   drawPhone();
 }
 
@@ -3668,17 +3751,30 @@ function showScreen(to) {
 function openOnPhone(U, url, title) {
   if (refuses(new URL(url, location.href).href)) return openAsTab(url);
   paged = { unit: U, url, title };
-  history.pushState(step(), "");
+  record("pushState");
   drawPhone();
 }
 
-addEventListener("popstate", (e) => {
-  if (!phone()) return;
-  const was = e.state ?? {};
-  if (Q.open !== !!was.queue) was.queue ? openQueue({ stepped: true }) : closeQueue({ stepped: true });
-  if (was.unit && was.unit !== current && unit(was.unit)) {
-    enter(was.unit);
-    if (!unit(was.unit).number) apply();
+addEventListener("popstate", async (e) => {
+  // an address typed that differs in its fragment alone, which the browser loads nothing for, or a step taken before the tab started
+  if (!e.state || !begun) return location.reload();
+  const was: Phone.Step = e.state, U = was.unit, here = () => history.state?.unit === U;
+  if (Q.open !== was.queue) was.queue ? openQueue({ stepped: true }) : closeQueue({ stepped: true });
+  if (U && !unit(U)) {
+    const why = await seek(U, here);
+    if (!here()) return; // you went on meanwhile
+    if (!unit(U)) { // gone, or its account hidden
+      note(why ?? `session ${keyOf(U).slice(0, 8)} is hidden on the rail`);
+      screen = was.screen ? "rail" : null;
+      paged = null;
+      record("replaceState", { ...step(), unit: null });
+      return goHome();
+    }
+  }
+  if (!phone()) return U ? frameUnit(U) : goHome();
+  if (U && U !== current) {
+    enter(U);
+    if (!unit(U).number) apply();
   }
   screen = was.screen ?? "rail";
   paged = was.page ?? null;
@@ -3735,6 +3831,7 @@ function drawPaged() {
     // a view of no panel, as a session page's frame is: what wire() and applyZoom read of one
     const view = { id: null, title: paged.title, element: holder, params: { url: paged.url, group: paged.unit, kind: "page" }, setBadge() {} };
     framed.set(iframe, view);
+    undrawn(iframe, paged.url);
     iframe.addEventListener("load", () => wire(iframe, view));
     was ? was.replaceWith(iframe) : holder.append(iframe);
     wireKeys(iframe, view);
@@ -3750,7 +3847,7 @@ function stepPage(by) {
   const next = Phone.pageBeside(location.href, unit(paged.unit)?.pages, paged.url, by);
   if (!next) return;
   paged = { unit: paged.unit, url: next.url, title: pageTitle(paged.unit, next) };
-  history.replaceState(step(), "");
+  record("replaceState");
   drawPhone();
 }
 
@@ -3761,8 +3858,8 @@ $("page").querySelector(".back").onclick = () => stepPage(-1);
 $("page").querySelector(".next").onclick = () => stepPage(1);
 
 function startPhone(arrived) {
-  const steps = Phone.startsAt(history.state, current, !!asked, arrived ? { unit: arrived.group, url: arrived.url, title: titleOf(arrived) } : null);
-  steps.forEach((to, i) => history[i ? "pushState" : "replaceState"](to, ""));
+  const steps = Phone.startsAt(kept, current, !!asked, arrived ? { unit: arrived.group, url: arrived.url, title: titleOf(arrived) } : null);
+  steps.forEach((to, i) => record(i ? "pushState" : "replaceState", to));
   ({ screen, page: paged } = steps.at(-1));
   drawPhone();
 }
@@ -3771,9 +3868,10 @@ function startPhone(arrived) {
 PHONE.addEventListener("change", () => {
   if (phone()) {
     if (!screen) screen = current ? "session" : "rail";
-    history.replaceState(step(), "");
+    record("replaceState");
   } else {
     paged = null;
+    record("replaceState"); // back at its first step, the rail, the phone was in a unit the step does not name
     drawPaged(); // the page over the screens goes, rather than run on out of sight
     loadShown();
     apply();
@@ -3858,15 +3956,27 @@ const HAD_KEYBOARD = "hub:had-keyboard";
 addEventListener("pagehide", () => sessionStorage.setItem(HAD_KEYBOARD, ws.getSnapshot().focusedView ?? ""));
 // Where the tab starts, once the hub has answered a read: a tab reloaded while the hub restarts reads nothing at first,
 // and starts on the first read that answers (refresh), in the unit it was in. In a peer's, it starts once the peer has
-// answered for that unit, or in the unit you go to before that; the rail is there meanwhile.
-function begin() {
+// answered for that unit, or in the unit you go to before that; the rail is there meanwhile. So it is while the address's
+// session, which no unit holds, is sought.
+let seeking = false;
+function begin(sought = false) {
   if (begun) return;
   const tab = { asked, fragment: location.hash.slice(1), current, peers, settled, held: details, phone: phone(), had: sessionStorage.getItem(HAD_KEYBOARD),
     moved: waitedAt !== null && waitedAt !== acted };
-  if (Opening.waits(tab, state.units)) {
+  const waits = Opening.waits(tab, state.units);
+  if (!waits && !seeking && !sought && current && location.pathname !== "/" && !read.units.some((u) => u.unit === current)) {
+    seeking = true;
+    seek(current, () => !begun).then((why) => {
+      seeking = false;
+      if (why) note(why);
+      begin(true);
+    });
+  }
+  if (waits || seeking) {
     if (phone()) screen = "rail";
     waitedAt ??= acted;
-    return apply();
+    apply();
+    return tabDrawn();
   }
   begun = true;
   const { note: why, at, enters, arrived, front } = Opening.opens(tab, read.units, state.units, state.members);
@@ -3874,18 +3984,14 @@ function begin() {
   if (!at) localStorage.removeItem("hub:current");
   current = at;
   apply();
-  if (enters) {
-    history.replaceState(null, "", "/"); // the hub's root, so a reload stays where you are then
-    current = null;
-  }
+  record("replaceState");
+  if (enters) current = null;
   if (at && tab.moved) { enter(at); frameCurrent(); }
   else if (at) frameUnit(at);
   if (front && ws.view(front)) ws.focus(front);
   if (phone()) tab.moved ? drawPhone() : startPhone(arrived);
-  if (`${location.pathname}${location.hash}` === Links.WAITING) {
-    history.replaceState(history.state, "", "/"); // a reload stays where you are then
-    openQueue();
-  }
+  if (waitingAsked) openQueue();
+  painted().then(tabDrawn); // trellis mounts the pages meanwhile
 }
 if (answered) begin();
 
@@ -3893,6 +3999,7 @@ if (answered) begin();
 // reloaded once that answer is no, which the page says by calling pageFree, as a key or a click in it may end what it
 // would lose.
 const waiting = new Set<any>(); // the frames whose reload waits on pageFree, one each however often reopened meanwhile
+const waitsToReload = (iframe) => !!iframe.contentWindow.reloadWouldLose?.() && !!waiting.add(iframe);
 function reloadWhenFree(iframe) {
   if (!iframe?.isConnected) return waiting.delete(iframe);
   let w;
@@ -3900,7 +4007,7 @@ function reloadWhenFree(iframe) {
     w = iframe.contentWindow;
     // still on about:blank, its page not in yet: a reload now would cancel that load, so it waits for it
     if (w.location.href === "about:blank") return iframe.addEventListener("load", () => reloadWhenFree(iframe), { once: true });
-    if (w.reloadWouldLose?.()) return waiting.add(iframe);
+    if (waitsToReload(iframe)) return;
   } catch {
     return waiting.delete(iframe); // a page that cannot be asked is left as it is
   }
@@ -3927,7 +4034,10 @@ function newCode(ev, host?) {
 // start form closed, a start landed or its row dismissed, the hub answering a change or taking an answer of the queue's, or
 // a frame's pageFree.
 function mayReloadTab() {
-  if (codeDue && !reloadTabWouldLose()) location.reload();
+  if (!codeDue || reloadTabWouldLose()) return;
+  // no reload carries a view transition; the fragment left out, since with one this would load nothing
+  if (HOLDS_TAB) location.replace(location.pathname + location.search);
+  else location.reload();
 }
 for (const type of ["input", "focusout"]) document.addEventListener(type, () => setTimeout(mayReloadTab), true); // once the focus has moved
 $("starter").addEventListener("toggle", mayReloadTab);
