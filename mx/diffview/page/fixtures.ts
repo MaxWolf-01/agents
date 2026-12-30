@@ -17,7 +17,8 @@ export const untouched = (path: string, text: string[], from: number, to: number
   hunks: [{ os: from, ns: from, header: "", lines: text.slice(from - 1, to).map((t, i): Line => [0, null, from + i, t]) }] });
 export const source = (files: FileDiff[], over: Partial<Source> = {}): Source => ({ label: "repo", kind: "git", detail: "base..HEAD", root: "/repo", spec: "/repo@1..2", files, commits: null, ...over });
 export const full = (...sources: Source[]): View => viewOf(sources, (_, si, path) => `${si}:${path}`);
-export const commit = (short: string, files: FileDiff[], over: Partial<Commit> = {}): Commit => ({ short, author: "a", date: "2026-03-02T10:00:00+00:00", subject: `subject of ${short}`, body: "",
+/** Its date names no zone, so it is 10:00 wherever the test runs. */
+export const commit = (short: string, files: FileDiff[], over: Partial<Commit> = {}): Commit => ({ short, author: "a", date: "2026-03-02T10:00:00", subject: `subject of ${short}`, body: "",
   files: files.map((f) => ({ blobs: ["", `${short}:${f.path}`], ...f })), ...over });
 
 export const remark = (id: number, over: Partial<Comment> = {}): Comment => ({ id, fileKey: "0:b.txt", hi: 0, side: "new", start: 3, end: 3, text: `comment ${id}`, excerpt: ["+ three"], ...over });

@@ -828,6 +828,8 @@ class InProcess(World):
         hub = super().loaded(state, **settings)
         hub.sources.git, hub.sources.tracker_data, hub.serving.run_diffview, hub.sources.dispatched = self.answers, tracker_data, self.diffview, self.workers.__contains__
         hub.sources.listed_jobs = lambda: listed_jobs(hub.sources.job_state)
+        if hub.programs.diffview:
+            hub.programs.diffview.page_script = lambda: SimpleNamespace(read=lambda: b"")
         hub.moves.front_end.crossing.started = lambda *args: self.linked.append(args)
         return hub
 

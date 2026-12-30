@@ -125,7 +125,7 @@ test("a run is headed by its commits: one in full, several by subject, each with
   expect([texts(two, ".line .t"), texts(two, ".src-hdr .dim"), click(two, ".has-body"), all(two, ".has-body").length]).toEqual([["subject of aaa", "subject of bbb"], ["2 commits, as one diff"], "unfold", 1]);
 });
 test("the history lists each commit under its day with the files it changed; a click selects the commit, or shows its file", () => {
-  const days = [commit("aaa", [file("d/a", { adds: 10 })], { body: "b" }), commit("bbb", [file("b"), file("c", { oldPath: "o", adds: 0 })]), commit("worktree", [], { date: "2026-03-03T09:05:00+00:00" })];
+  const days = [commit("aaa", [file("d/a", { adds: 10 })], { body: "b" }), commit("bbb", [file("b"), file("c", { oldPath: "o", adds: 0 })]), commit("worktree", [], { date: "2026-03-03T09:05:00" })];
   const sources = [source([], { commits: days })], el = page(...S.history(sources));
   expect([texts(el, ".label"), texts(el, ".hist-day"), texts(el, ".hc .when"), texts(el, ".hc-p"), texts(el, ".hc.wt .sha")]).toEqual([["3 commits, oldest first"], ["Mon, Mar 2", "Tue, Mar 3"], ["10:00", "10:00", "09:05"], ["d/a", "b", "c"], ["worktree"]]);
   expect([click(el, ".hc", "aaa"), click(el, ".hc-file", "b"), click(el, "button.fold"), all(el, ".hc-file")[2]!.props.title]).toEqual([{ select: "0:aaa" }, { file: "0:bbb", si: 0, short: "bbb", path: "b" }, "unfold", "o → c"]);
