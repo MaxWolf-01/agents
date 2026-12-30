@@ -1580,7 +1580,6 @@ def sessions_beyond_the_two(w: World) -> None:
     check("...pressed while the tab still goes where a click before it led, too", f"{w.origin}/u/{unit}", tab.value.url)
     tab.value.close()
     v.bring_to_front()
-    w.registered(unit, time.time(), "busy")
     settles("(at work again)", "busy", state)
     name(unit).click(button="right")
     w.registered(unit, time.time(), "idle")
