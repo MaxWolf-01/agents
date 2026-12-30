@@ -74,11 +74,11 @@ class Desk:
         return self.w.view(session)["handoff"]
 
     def press(self, offer: str, session: str = ORCHESTRATOR) -> tuple[int, dict]:
-        return self.hub.handoff.hand_off({"unit": session, **self.box(session), "offer": offer})
+        return self.hub.session.handoff.hand_off({"unit": session, **self.box(session), "offer": offer})
 
     def looks(self) -> bool:
         """The hub looks at what it keeps, as it does once it hears of a change."""
-        return self.hub.handoff.carry_round(self.hub.at_work)
+        return self.hub.session.handoff.carry_round(self.hub.at_work)
 
 
 @pytest.fixture
@@ -173,7 +173,7 @@ def test_a_hand_off_the_box_showed_at_work_is_kept_though_the_turn_has_ended_sin
     desk.says(now - 40)
     box = desk.box()
     desk.runs("idle")
-    assert desk.hub.handoff.hand_off({"unit": ORCHESTRATOR, **box, "working": True}) == (200, {"kept": True})
+    assert desk.hub.session.handoff.hand_off({"unit": ORCHESTRATOR, **box, "working": True}) == (200, {"kept": True})
     assert (desk.looks(), desk.terminal.sent) == (False, [])
 
 
@@ -259,7 +259,7 @@ def test_a_kept_hand_off_whose_record_cannot_be_written_is_tried_again(desk: Des
     desk.runs("idle")
     desk.terminal.draft = "half a thou"
     with desk.patch.context() as full:
-        full.setattr("hub.handoff.write_json", lambda *_: (_ for _ in ()).throw(OSError("No space left on device")))
+        full.setattr("hub.session.handoff.write_json", lambda *_: (_ for _ in ()).throw(OSError("No space left on device")))
         assert desk.looks() is True
     desk.terminal.draft = ""
     assert (desk.looks(), desk.terminal.sent[0]) == (False, "/clear")
@@ -289,5 +289,5 @@ def test_a_kept_hand_off_that_tmux_took_nothing_of_is_tried_again(desk: Desk) ->
 
 def test_a_hand_off_is_kept_and_taken_back_while_another_session_is_handed_off(desk: Desk) -> None:
     desk.commits_handoff(desk.w.clock.now - 50)
-    with desk.hub.handoff.handing_off:
+    with desk.hub.session.handoff.handing_off:
         assert (desk.press("hand-off")[0], desk.press("take-back")[0]) == (200, 200)
