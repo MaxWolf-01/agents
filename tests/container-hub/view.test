@@ -3546,7 +3546,7 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
 
         sess_frame = w.frame_at(suffix(pages["session"]))
         view = lambda name: sess_frame.is_visible("#views") and sess_frame.click(f"#views [data-view={name}]")
-        view("timeline")
+        view("links")
         sess_frame.click("#artefacts a.artefact")
         check(f"{host} in hub tab session artefact link opens the file", f"{host} artefact",
               opened_frame(suffix(pages["artefact"])).locator("h1").inner_text())

@@ -15,7 +15,8 @@ It leaves alone a session nobody reads the page of: DISPATCH_WORKLOG set (a disp
 a print-mode session (`base_harness.print_mode`).
 
 A render that ends the session's first turn starts the look for earlier sessions on its subject (earlier.py), a
-process of its own that the turn does not wait for.
+process of its own that the turn does not wait for. Every render starts another, for the questions the user asked
+(find_questions.py).
 
 A render opens no artefact: the page lists what the turn linked under it, and the user opens
 each from there. The page itself opens in the browser, through `xdg-open`, only where no container
@@ -286,13 +287,22 @@ def open_in_browser(target: str) -> str:
 
 def look_back(directory: Path, transcript: Path) -> subprocess.Popen:
     """Start the look for earlier sessions on the subject of the session whose directory is `directory`."""
-    return subprocess.Popen([sys.executable, str(Path(__file__).with_name("earlier.py")), str(directory), str(transcript)],
+    return started("earlier.py", directory, transcript)
+
+
+def find_questions(directory: Path, transcript: Path) -> subprocess.Popen:
+    """Start the finder of the user's questions on the session whose directory is `directory`."""
+    return started("find_questions.py", directory, transcript)
+
+
+def started(script: str, *given: Path) -> subprocess.Popen:
+    return subprocess.Popen([sys.executable, str(Path(__file__).with_name(script)), *map(str, given)],
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
-def end_turn(hook: dict, opens: Callable[[str], str], looks: Callable[[Path, Path], object]) -> None:
+def end_turn(hook: dict, opens: Callable[[str], str], looks: Callable[[Path, Path], object], finds: Callable[[Path, Path], object]) -> None:
     """Decide on the turn the hook JSON describes and apply it: `opens` puts a page in front of the user and says what
-    came of that, `looks` starts the look for earlier sessions."""
+    came of that, `looks` starts the look for earlier sessions, `finds` the finder of the user's questions."""
     event = read(hook)
     if not left_alone():
         carry_earlier_records(event.cwd, event.session)
@@ -322,6 +332,7 @@ def end_turn(hook: dict, opens: Callable[[str], str], looks: Callable[[Path, Pat
             write_page(session, datetime.now(), before=serve_links)
         if len(own_records(directory)) == 1 and not (directory / EARLIER).exists():
             looks(directory, event.transcript)
+        finds(directory, event.transcript)
         opened = ("not opened: the hub shows it" if unit
                   else opens(str(directory / PAGE)) if first else "not reopened: no hub answers")
         session_log.log(event.session, opened=opened, page=str(directory / PAGE), **came)
@@ -338,7 +349,7 @@ def end_turn(hook: dict, opens: Callable[[str], str], looks: Callable[[Path, Pat
 
 
 def main() -> None:
-    end_turn(json.load(sys.stdin), open_in_browser, look_back)
+    end_turn(json.load(sys.stdin), open_in_browser, look_back, find_questions)
 
 
 if __name__ == "__main__":

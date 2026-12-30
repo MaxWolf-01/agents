@@ -34,6 +34,7 @@ def attended(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(earlier, "ask", unreachable)
     monkeypatch.setattr(earlier, "LOGS", tmp_path / "earlier-sessions")
     monkeypatch.setattr(live_hook, "ask_now_line", lambda *_: None)
+    monkeypatch.setenv("MX_QUESTION_FINDER", "off")  # for a hook a check starts as a process
     monkeypatch.setattr(session_log, "LOG", tmp_path / "session-page.jsonl")
     monkeypatch.setattr(reading_store, "STORE", tmp_path / "kept" / "kept.sqlite")
     return session_log.LOG

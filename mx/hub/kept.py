@@ -154,9 +154,10 @@ class Kept:
         Every tab is told of a change, and reads it under its token: the event carries no words, since any page the hub
         serves can read the stream."""
         key = str(body["unit"])
-        if key == LOOSE or self.load(key) is None:
-            return 404, {"error": f"no unit {key}"}
         path = self.under_way_file(kind, key)
+        # what was staged outlives its unit: the session that goes on from this one brings it along
+        if key == LOOSE or self.load(key) is None and not path.exists():
+            return 404, {"error": f"no unit {key}"}
         if kind not in body:
             return 200, {kind: read_json(path)}
         if body[kind] is None or body[kind] == "":
