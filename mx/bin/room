@@ -17,8 +17,8 @@ its last five runs held, and a tenth more.
 The list is a directory, /run/room (ROOM_DIR names another), which the machine's config makes with a file `lock` in it.
 On a machine without one nothing waits: `room run` runs its command as it is.
 
-ROOM_WAITS, in the environment of a run, names a FIFO that tells its reader of the wait: a run that waits writes a line there
-and holds it open until it starts or ends. The command does not get the variable.
+ROOM_WAITS, in the environment of a run, names FIFOs, one a line, that tell their readers of the wait: a run that waits writes
+a line to each and holds it open until it starts or ends. The command does not get the variable.
 
 Examples:
 
@@ -29,6 +29,7 @@ Examples:
 """
 
 import contextlib
+import errno
 import fcntl
 import getpass
 import json
@@ -64,7 +65,7 @@ LAST = 5  # runs that say what the next one needs
 GONE = 60  # seconds without a look, after which a run that waits, stopped by a Ctrl-Z say, holds up nobody
 LOOK = 5  # seconds between two looks at the machine: nothing tells when memory comes free
 SAMPLE = 2  # seconds between two readings of what a run holds: the kernel's own peak counts file cache, which it takes back when it wants
-WAITS = "ROOM_WAITS"  # in the environment: the FIFO whose reader is told of a wait
+WAITS = "ROOM_WAITS"  # in the environment: the FIFOs whose readers are told of a wait
 UNIT = "room-"  # what the scope of a heavy run is named by
 
 
@@ -336,12 +337,12 @@ def unasked(ended: int, limit: float) -> str:
 
 def heavy(asked: Run, command: list[str]) -> int:  # pragma: no cover: becomes the command; test_a_heavy_run_* hold it
     leave_own_environment(os.environ)
-    tells = os.environ.pop(WAITS, "")
+    fifos = os.environ.pop(WAITS, "").splitlines()
     if not kept() or own_cgroup().name.startswith(UNIT):
         return become(command)
     mine = asked_for(asked, command, machine(), project_here())
     with entered(mine) as entry:
-        wait_for_room(mine, entry, tells)
+        wait_for_room(mine, entry, fifos)
         # Its own process goes into the scope and keeps the entry's lock, so nothing is on the list that does not run.
         os.set_inheritable(entry, True)
         inside = [sys.executable, os.path.realpath(__file__), "__started", str(entry), *command]
@@ -411,8 +412,8 @@ def become(command: list[str]) -> NoReturn:  # pragma: no cover: becomes the com
         sys.exit(127 if isinstance(failed, FileNotFoundError) else 126)
 
 
-def wait_for_room(mine: Heavy, entry: int, tells: str = "") -> None:
-    said, told = None, None
+def wait_for_room(mine: Heavy, entry: int, fifos: Sequence[str]) -> None:
+    said, held_open = None, []
     while True:
         with locked(fcntl.LOCK_EX):
             os.utime(entry)
@@ -423,23 +424,26 @@ def wait_for_room(mine: Heavy, entry: int, tells: str = "") -> None:
         if (reason := why.get(mine.id, "")) != said:
             if said is None:
                 print(f"room: {mine.label} waits for room: {reason}. `room list` shows what runs heavy here and what comes next.", file=sys.stderr, flush=True)
-                told = tell(tells)
+                held_open = told_of_a_wait(fifos)
             said = reason
         time.sleep(LOOK)
-    if told is not None:
-        os.close(told)
+    for fifo in held_open:
+        os.close(fifo)
     if said is not None:
         print(f"room: {mine.label} starts, after {span(time.time() - mine.asked)}", file=sys.stderr, flush=True)
 
 
-def tell(tells: str) -> int | None:
-    """The FIFO, open and with a line in it; None where none is named or nobody reads it. The kernel closes it for a run that is killed."""
-    try:
-        fifo = os.open(tells, os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC)
-        os.write(fifo, b"waits\n")
-    except OSError:
-        return None
-    return fifo
+def told_of_a_wait(fifos: Sequence[str]) -> list[int]:
+    """Those of the FIFOs that somebody reads, open and with a line in each. The kernel closes them for a run that is killed."""
+    held_open = []
+    for path in fifos:
+        try:
+            held_open.append(os.open(path, os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC))
+            os.write(held_open[-1], b"waits\n")
+        except OSError as failed:
+            if failed.errno not in (errno.ENXIO, errno.EPIPE):  # nobody reads it
+                print(f"room: {path}, named in {WAITS}, is not told of the wait: {failed.strerror}", file=sys.stderr, flush=True)
+    return held_open
 
 
 def leave_own_environment(env: MutableMapping[str, str]) -> None:

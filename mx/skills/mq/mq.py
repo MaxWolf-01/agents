@@ -28,7 +28,7 @@ Exit codes:
 JSON schema (merge and commit, --json), on stdout for every outcome but a usage error:
 
     {"outcome": "landed|conflict|red|refused", "target": "str", "commit": "the landed commit, or null",
-     "reason": "str, empty for landed", "conflicts": ["path"], "tail": "the failed command's last lines",
+     "reason": "str, empty for landed", "conflicts": ["path"], "tail": "the last lines of the command that failed or was stopped",
      "log": "the whole output of the setup or check that failed or was stopped, a path, or null", "followed": ["checkout"],
      "left": [{"checkout": "path", "at": "the old tip its HEAD is detached at", "why": "str"}]}
 
@@ -79,7 +79,7 @@ GRACE = 30
 RUNS_FOR = "MX_MQ_RUNS_FOR"
 """In the environment of everything a request runs: the git directory of each repo whose queue waits for it, one a line."""
 ROOM_WAITS = "ROOM_WAITS"
-"""In the environment of each command a request runs: the FIFO a `room run` in it holds open while it waits (`room --help`)."""
+"""In the environment of each command a request runs: the FIFOs a `room run` in it holds open while it waits (`room --help`), one a line: this mq's, then those of each mq whose check runs this one."""
 
 
 @dataclass
@@ -475,11 +475,11 @@ def failure(command: str, tree: Path, log: Path, deadline: float, room_wait: flo
         # Held back until the `try` that ends the command, since a signal before it would leave the command running.
         unheld = signal.pthread_sigmask(signal.SIG_BLOCK, move_branch.ENDINGS)
         process = subprocess.Popen(command, shell=True, cwd=tree, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
-                                   env={**os.environ, ROOM_WAITS: str(waits)},
+                                   env={**os.environ, ROOM_WAITS: "\n".join(filter(None, [str(waits), os.environ.get(ROOM_WAITS)]))},
                                    preexec_fn=lambda: let_through(unheld))
         try:
             signal.pthread_sigmask(signal.SIG_SETMASK, unheld)
-            overran = past_a_limit(process.pid, waits, deadline, room_wait)
+            overran = past_a_limit(command, process.pid, waits, deadline, room_wait)
             if not overran:
                 return Failure("failed") if process.wait() else None
             end(process)
@@ -489,7 +489,7 @@ def failure(command: str, tree: Path, log: Path, deadline: float, room_wait: flo
             raise
 
 
-def past_a_limit(pid: int, waits: Path, deadline: float, room_wait: float) -> Failure | None:
+def past_a_limit(command: str, pid: int, waits: Path, deadline: float, room_wait: float) -> Failure | None:
     """Which limit the command reached, None once it has ended. Its time counts towards `room_wait` while a `room run` holds the FIFO open, else towards `deadline`."""
     ran = waited = 0.0
     waiting = False
@@ -504,7 +504,7 @@ def past_a_limit(pid: int, waits: Path, deadline: float, room_wait: float) -> Fa
                 waited += took
             else:
                 ran += took
-            if waited >= room_wait:
+            if waiting and waited >= room_wait:
                 return Failure(f"had waited {room_wait} s for room on this machine (--room-wait) and was stopped, though nothing in it is known to have failed; "
                                "`room list` shows what runs heavy here", "refused")
             if ran >= deadline:
@@ -514,9 +514,10 @@ def past_a_limit(pid: int, waits: Path, deadline: float, room_wait: float) -> Fa
             except BlockingIOError:  # held open, with no new line in it
                 continue
             if held and not waiting:
-                say(f"it waits for room on this machine, {room_wait - waited:.0f} s more at most, and its deadline stands still; `room list` shows what it waits behind")
-            elif waiting and not held:
-                say(f"it has room and runs on, after {waited:.0f} s of waiting in all")
+                say(f"`{command}` waits for room on this machine, {room_wait - waited:.0f} s more at most, and its deadline stands still; `room list` shows what it waits behind")
+            if waiting and not held:
+                say(f"`{command}` has room and runs on, after {waited:.0f} s of waiting in all")
+            if not held:
                 # Once its writers are gone a FIFO reads as ended until it is opened anew; the old one stays open until then, which keeps a line written in between.
                 fifo, old = reading(waits), fifo
                 os.close(old)
