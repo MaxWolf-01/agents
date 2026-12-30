@@ -772,6 +772,12 @@ def test_the_time_a_check_waits_for_room_counts_towards_a_limit_of_its_own(
     assert f"{room_wait - 40} s more at most" in said[2]
 
 
+def test_a_process_gone_before_it_is_waited_for_has_ended() -> None:
+    above_every_pid = 2**22  # the kernel's PID_MAX_LIMIT
+
+    assert mq.ended(above_every_pid, within=60)
+
+
 def time_stands_in(where: Path, monkeypatch: pytest.MonkeyPatch, takes: float) -> None:
     """The deadline is reached once the command says it is `ready`, and stopped, it is done after `takes` seconds, by which its `gate` opens. No time passes in between."""
     for name in ("ready", "gate", "never"):
