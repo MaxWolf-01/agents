@@ -148,11 +148,13 @@ def may() -> int:
 def take_the_lead(off: bool) -> list[str]:
     """Gives this machine the lead; what to tell of it."""
     machines = hosts.machines()
-    leading.ask_around(machines, here())
-    if leading.standing(machines, here()) in ("leads", "nobody said"):
-        leading.was_said()
-        return [f"{here()} leads already", *(start_hypervisor() if leading.heard().number else [])]
+    unheard = {name: why for name, why in leading.ask_around(machines, here()).items() if why is not None}
     known = leading.heard()
+    if known.number and leading.standing(machines, here()) in ("leads", "nobody said"):
+        leading.was_said()
+        return [f"{here()} leads already", *start_hypervisor()]
+    if not known.number and not off:
+        ask_of_hypervisors(unheard)
     lead = known if known.name == here() else Lead(known.number + 1, here(), leading.leader(machines)["name"])
     found = the_state(lead, known, off)
     holder = found.holder
@@ -169,7 +171,8 @@ def take_the_lead(off: bool) -> list[str]:
     stamp = f"before-lead-{lead.number}-{int(time.time())}"
     if holder != here() and copied_at(holder):
         said += install(copy_of(holder), stamp, holder)
-    ran = holder if before else hypervisor_of_before_the_first_move(lead, holder)
+    ran, of_the_hypervisor = (holder, []) if before else hypervisor_of_before_the_first_move(lead, holder)
+    said += of_the_hypervisor
     if ran != here() and copied_at(ran):
         said += install_hypervisor(copy_of(ran), stamp)
     leading.begin(lead)
@@ -260,10 +263,18 @@ def end(what: str, command: Path, word: str) -> None:
         fail(f"{what} on {here()} did not end: {why}", 1)
 
 
-def confirmed(holder: str, why: str) -> bool:
+def ask_of_hypervisors(unheard: Mapping[str, str]) -> None:
+    """Before the first move a hypervisor may run on a machine that does not lead. Asked before anything has changed."""
+    for entry in hosts.machines():
+        name = entry["name"]
+        if entry.get("queue") and name in unheard and entry != leading.leader(hosts.machines()) and not confirmed(name, unheard[name], "a hypervisor there goes on beside the one here"):
+            fail(f"Nothing has changed. If {name} is off, `lead {here()} --off` goes on without it", 1)
+
+
+def confirmed(holder: str, why: str, then: str = "both lead") -> bool:
     at = copied_at(holder)
     copy = f"The newest copy of its state here was made {ago(at)}" if at else "There is no copy of its state here"
-    print(f"{holder} does not answer: {why}\n{copy}. If {holder} still runs, both lead until one of the others reaches it.", file=sys.stderr)
+    print(f"{holder} does not answer: {why}\n{copy}. If {holder} still runs, {then} until one of the others reaches it.", file=sys.stderr)
     if not sys.stdin.isatty():
         return False
     print(f"Is {holder} off? [y/N] ", end="", file=sys.stderr, flush=True)
@@ -298,13 +309,33 @@ def install(copy: Path, stamp: str, holder: str) -> list[str]:
     return [line for part in (leading.DRAIN, *leading.DRAIN_KEEPS) if (copy / part).exists() for line in put_in_place(copy / part, Path.home() / part, stamp)]
 
 
-def hypervisor_of_before_the_first_move(lead: Lead, holder: str) -> str:
-    """The machine whose hypervisor wrote last: until the first move it runs where it is set up, which need not be the machine that led."""
+def hypervisor_of_before_the_first_move(lead: Lead, holder: str) -> tuple[str, list[str]]:
+    """The machine whose hypervisor wrote last, and what to tell of it: until the first move it runs where it is set up, which need not be the machine that led."""
+    silent = []
     for entry in hosts.machines():
-        if entry.get("queue") and entry["name"] not in (here(), holder) and ask_to_let_go(entry, lead).holds:
-            refresh(entry)
+        if entry.get("queue") and entry["name"] not in (here(), holder):
+            if ask_to_let_go(entry, lead).holds:
+                refresh(entry)
+            else:
+                silent.append(entry["name"])
     stores = {one["name"]: (Path.home() if one["name"] == here() else copy_of(one["name"])) / leading.HYPERVISOR for one in hosts.machines() if one.get("queue") and (one["name"] == here() or copied_at(one["name"]))}
-    return max([here(), *stores], key=lambda name: last_written(stores[name]))
+    ran = max([here(), *stores], key=lambda name: last_written(stores[name]))
+    said = [] if ran in (here(), holder, *silent) else [f"the hypervisor ran on {ran}, which has let go, and goes on from what it remembered there: nothing is missing"]
+    return ran, [*said, *(unseen_hypervisor(name, ran) for name in silent)]
+
+
+def unseen_hypervisor(name: str, ran: str) -> str:
+    """What is not known of the hypervisor on a machine that does not answer."""
+    at = copied_at(name)
+    if name == ran:
+        goes_on = f"the hypervisor goes on from the copy of what it remembered on {name}, of {clock(at)}, made {ago(at)}, and what it has remembered since is missing"
+    elif not at:
+        goes_on = f"there is no copy here of what a hypervisor on {name} remembers, so that is missing"
+    elif last_written(copy_of(name) / leading.HYPERVISOR):
+        goes_on = f"the hypervisor on {name} had written nothing newer than what this one goes on from when it was last copied, {ago(at)}, and what it has remembered since is missing"
+    else:
+        goes_on = f"no hypervisor had run on {name} when it was last copied, {ago(at)}"
+    return f"{name} does not answer: {goes_on}. If {name} still runs, a hypervisor there goes on beside the one here until one of the others reaches it"
 
 
 def install_hypervisor(copy: Path, stamp: str) -> list[str]:

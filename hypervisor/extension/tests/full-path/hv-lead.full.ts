@@ -35,13 +35,13 @@ test("the hypervisor starts only where the lead is, and ends once it goes", { ti
 	const alone = run(HV, "start");
 	assert.equal(alone.status, 4);
 	assert.match(alone.stderr, /no other machine has answered since/);
-	assert.equal(run(path.join(ROOT, "bin/lead"), hostname()).status, 0); // he says so
+	assert.equal(run(path.join(ROOT, "bin/lead"), hostname(), "--off").status, 0); // he says so
 	run(HV, "start");
 	assert.ok(await until(() => /memory: \d+ messages/.test(screen())), screen());
 	assert.deepEqual([run(HV, "stop").status, runs()], [0, false]);
 	run(HV, "start");
 	assert.ok(await until(() => /memory: \d+ messages/.test(screen())), screen());
-	hears(1, "laptop");
+	hears(2, "laptop");
 	assert.ok(await until(() => !runs()), "it ends");
 	const refused = run(HV, "start");
 	assert.deepEqual([refused.status, runs()], [3, false]);
@@ -49,12 +49,12 @@ test("the hypervisor starts only where the lead is, and ends once it goes", { ti
 });
 
 test("a lead that moves as the hypervisor starts finds it ended before it opened its memory", { timeout: 120_000 }, async () => {
-	assert.equal(run(path.join(ROOT, "mx/skills/dispatch/lead-number"), "2", hostname(), "laptop").status, 0);
-	writeFileSync(path.join(lead, "began"), "2");
+	assert.equal(run(path.join(ROOT, "mx/skills/dispatch/lead-number"), "3", hostname(), "laptop").status, 0);
+	writeFileSync(path.join(lead, "began"), "3");
 	const memory = path.join(store, "optchat/profiles/hv");
 	rmSync(memory, { recursive: true });
 	const node = path.join(bin, "node");
-	writeFileSync(node, `#!/bin/sh\n"${path.join(ROOT, "mx/skills/dispatch/lead-number")}" 3 laptop - >"${dir}/moved"\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+	writeFileSync(node, `#!/bin/sh\n"${path.join(ROOT, "mx/skills/dispatch/lead-number")}" 4 laptop - >"${dir}/moved"\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
 	try {
 		assert.equal(run(HV, "start").status, 0, "it led as it was asked");
 		assert.ok(await until(() => existsSync(path.join(dir, "moved")) && !runs(), 60_000), screen());
@@ -79,15 +79,15 @@ test("a stop that comes while pi ends for new code keeps the new one off", () =>
 test("code that changed starts in the place of the hypervisor that runs only where this machine leads, and is not tried elsewhere", { timeout: 120_000 }, () => {
 	// A pane that counts as the running hypervisor, as its own does while the new code starts in it.
 	assert.equal(run("tmux", "new-session", "-d", "-s", "hypervisor", "-n", "hv", "sleep 600 # pi-coding-agent").status, 0);
-	hears(4, "laptop");
+	hears(5, "laptop");
 	assert.equal(runs(), true);
 	for (const given of [["start", "--here"], ["start", "--here", "--help"]]) {
 		const refused = run(HV, ...given);
 		assert.deepEqual([refused.status, refused.stdout], [3, ""], given.join(" "));
 		assert.match(refused.stderr, /laptop leads, so this runs there/);
 	}
-	assert.equal(run(path.join(ROOT, "mx/skills/dispatch/lead-number"), "5", hostname(), "laptop").status, 0);
-	writeFileSync(path.join(lead, "began"), "5");
+	assert.equal(run(path.join(ROOT, "mx/skills/dispatch/lead-number"), "6", hostname(), "laptop").status, 0);
+	writeFileSync(path.join(lead, "began"), "6");
 	const tried = run(HV, "start", "--here", "--help");
 	assert.equal(tried.status, 0, tried.stderr);
 	assert.doesNotMatch(tried.stderr, /Failed to load extension/);

@@ -116,6 +116,61 @@ def test_a_hypervisor_that_ran_on_the_laptop_already_keeps_its_memory_at_the_fir
     assert fleet.memory(LAPTOP).read_text() == "written since\n" and fleet.hypervisors == {"laptop"}
 
 
+@pytest.fixture
+def before_any_move(fleet: Fleet) -> Fleet:
+    """The hypervisor runs on the laptop, and pc leads by default."""
+    fleet.hypervisors = {"laptop"}
+    fleet.remembers(LAPTOP, "written since")
+    os.utime(fleet.memory(PC), (1, 1))
+    return fleet
+
+
+def test_lead_pc_before_any_move_brings_the_hypervisor_from_the_laptop(before_any_move: Fleet) -> None:
+    fleet = before_any_move
+    said = fleet.lead(PC)
+    assert (fleet.hypervisors, fleet.memory(PC).read_text()) == ({"pc"}, "written since\n"), said
+    assert "the hypervisor ran on laptop, which has let go" in said
+    assert fleet.leaders() == ["pc"] and fleet.waits(PC) == ["x", "a"] and held_first(fleet, PC) == ("dispatch-lamp-x",)
+    assert fleet.lead(PC) == "pc leads already\nthe hypervisor runs"
+
+
+def test_a_pc_that_booted_and_heard_nobody_takes_the_first_lead_once_he_says_the_laptop_is_off(before_any_move: Fleet) -> None:
+    fleet = before_any_move
+    fleet.copies("laptop")
+    fleet.now += 7200
+    fleet.boots_up("pc")
+    fleet.cut(("pc", "laptop"), ("pc", "xmg19"))
+    with pytest.raises(SystemExit):
+        fleet.lead(PC)
+    asked = fleet.failed_with.getvalue()
+    assert "made 2 hours ago. If laptop still runs, a hypervisor there goes on beside the one here" in asked and "Nothing has changed" in asked
+    with fleet.as_(PC):
+        assert leading.heard().number == 0 and queue.standing() == "nobody said"
+    said = fleet.lead(PC, off=True)
+    assert "goes on from the copy of what it remembered on laptop" in said and "made 2 hours ago" in said
+    assert fleet.leaders() == ["pc"] and fleet.hypervisors == {"pc", "laptop"} and fleet.memory(PC).read_text() == "written since\n"
+    fleet.cut()
+    looks(fleet, 1)
+    assert fleet.hypervisors == {"pc"}
+
+
+@pytest.mark.parametrize(("copied", "says"), [
+    (None, "there is no copy here of what a hypervisor on laptop remembers"),
+    ("no hypervisor", "no hypervisor had run on laptop when it was last copied, 60 s ago"),
+    ("an older one", "had written nothing newer than what this one goes on from when it was last copied, 60 s ago")])
+def test_what_is_not_known_of_a_silent_machines_hypervisor_is_said_at_the_first_move(fleet: Fleet, copied: str | None, says: str) -> None:
+    if copied == "an older one":
+        fleet.remembers(LAPTOP, "long ago")
+        os.utime(fleet.memory(LAPTOP), (1, 1))
+    if copied:
+        fleet.copies("laptop")
+    fleet.now += 60
+    fleet.goes_down("laptop")
+    said = fleet.lead(PC, off=True)
+    assert "laptop does not answer: " in said and says in said and "If laptop still runs, a hypervisor there goes on" in said
+    assert fleet.memory(PC).read_text() == "as pc knew it\n" and fleet.hypervisors == {"pc"}
+
+
 # --- the cases of agent/research/48
 
 

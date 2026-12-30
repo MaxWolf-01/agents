@@ -36,6 +36,8 @@ The rest is an agent's call of the same day, which max has not confirmed.
 - **What waits on a dead machine stays listed**, and starts there once it is back, since its checkout is there.
 - **Before the first move nothing is different**: the first machine in the list with a `queue` leads, and the hypervisor and the drain run where they are set up, once another machine has answered since the boot.
   The first move finds the hypervisor by the memory that was written last.
+  Naming the machine that leads by default is that first move.
+  A machine that does not answer then is asked about as a silent leader is, since the hypervisor may run there.
 
 ## 3 Non-goals
 
