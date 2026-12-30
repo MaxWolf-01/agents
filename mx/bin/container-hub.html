@@ -24,7 +24,7 @@
   @view-transition { navigation: auto; }
   ::view-transition { pointer-events: none; }
   ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
-  ::view-transition-old(root) { animation: held 1.5s; mix-blend-mode: normal; z-index: 1; clip-path: var(--held, none); }
+  ::view-transition-old(root) { animation: held var(--held-for, 4s); mix-blend-mode: normal; z-index: 1; clip-path: var(--held, none); }
   @keyframes held { from { opacity: 1; } to { opacity: 1; } }
   iframe.undrawn { opacity: 0; }
 

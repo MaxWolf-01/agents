@@ -1090,6 +1090,7 @@ function reloadHeld(iframe) {
     if (waitsToReload(iframe)) return held.skipTransition(); // typed into while it waited its turn
     const r = iframe.getBoundingClientRect();
     document.documentElement.style.setProperty("--held", `inset(${r.top}px ${innerWidth - r.right}px ${innerHeight - r.bottom}px ${r.left}px)`);
+    document.documentElement.style.setProperty("--held-for", "1.5s"); // a page may load for ever; the tab, slower to draw, has longer
     const load = new Promise((done) => iframe.addEventListener("load", done, { once: true }));
     reloading.add(iframe);
     iframe.contentWindow.location.reload();

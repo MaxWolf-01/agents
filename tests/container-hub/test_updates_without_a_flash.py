@@ -64,7 +64,7 @@ with sync_playwright() as pw:
         if update == "itself":
             tab.evaluate(f"{FRAMES['desk']}.contentWindow.location.reload()")
         tab.wait_for_function(" && ".join([SHOWN, *(f"!{frame}.contentWindow.old" for frame in frames)]) if frames else f"!window.old && window.wc && {SHOWN}")
-        # let go before the second and a half it lasts at most
+        # let go by the tab, before it ends of itself
         tab.wait_for_function("!document.getAnimations().some((a) => a.effect.pseudoElement?.startsWith('::view-transition'))", timeout=1200)
         tab.evaluate("(async () => { for (let n = 0; n < 10; n++) await new Promise(requestAnimationFrame) })()")
         says([tab.evaluate(f"{frame}.contentWindow.scrollY") for frame in frames])
