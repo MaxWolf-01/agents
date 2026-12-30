@@ -1,0 +1,2 @@
+command = "~/.dotfiles/bin/with-secrets scholar-inbox ./drain/read-public papers"
+budgets = ["agy/gemini"]
