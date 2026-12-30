@@ -1,0 +1,269 @@
+"""`keep` cut at every change it makes to the disk, killed at random, copied while it is written, and as its programs and its watch run it.
+Run: make test-full-path TESTS=mx/keep/test_keep_full_path.py"""
+
+import contextlib
+import json
+import os
+import re
+import select
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+
+import cut_checks
+from keep import COPY, UNCHANGED, Keep, connected, looked_through, unfinished
+
+HERE = Path(__file__).resolve().parent
+KEEP = HERE.parent / "bin/keep"
+pytestmark = [pytest.mark.full_path]
+PATIENCE = 60  # seconds a check waits for what is to come at once
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Two machines, as the cases know them, and a home."""
+    for machine in cut_checks.MACHINES:
+        (tmp_path / machine).mkdir()
+    for name, value in {"WORLD": tmp_path, "HOME": tmp_path, "KEEP_DIR": tmp_path / "keep", "KEEP_WAITS": "0.2 0.4",
+                        "PATH": f"{KEEP.parent}:{HERE}/cases:{os.environ['PATH']}"}.items():
+        monkeypatch.setenv(name, str(value))
+    return tmp_path
+
+
+def run(command: str, **how: object) -> subprocess.CompletedProcess:
+    return subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=PATIENCE, **how)
+
+
+class Signals:
+    """What a program under test says, a line each, waited for and not looked for."""
+
+    def __init__(self, at: Path):
+        self.at = at
+        os.mkfifo(at)
+        self.fd = os.open(at, os.O_RDWR | os.O_NONBLOCK)
+
+    def next(self, within: float = PATIENCE) -> str:
+        assert select.select([self.fd], [], [], within)[0], f"nothing was said within {within} s"
+        return os.read(self.fd, 4096).decode().strip()
+
+
+@pytest.fixture
+def signals(world: Path) -> Iterator[Signals]:
+    one = Signals(world / "signals")
+    yield one
+    os.close(one.fd)
+
+
+@pytest.fixture
+def watch(world: Path) -> Iterator[Callable[[], subprocess.Popen]]:
+    begun = []
+
+    def start() -> subprocess.Popen:
+        begun.append(subprocess.Popen([KEEP, "watch"], stderr=subprocess.PIPE, text=True))
+        return begun[-1]
+    yield start
+    for one in begun:
+        one.kill()
+        one.wait()
+        one.stderr.close()
+
+
+# --- each cut, and random kills
+
+needs_strace = pytest.mark.skipif(not shutil.which("strace") or not shutil.which("bun"), reason="the cases are recorded by strace, and one runs on bun")
+
+
+@needs_strace
+@pytest.mark.starts_process
+@pytest.mark.parametrize("case", ["job-end", "hv-wait", "calls", "damaged"])
+def test_no_kill_and_no_power_cut_loses_or_doubles_anything(case: str) -> None:
+    reports = cut_checks.check([case])
+    assert cut_checks.wrongs(reports) == [] and len(reports[0]["results"]) > 1000
+
+
+@needs_strace
+@pytest.mark.starts_process
+@pytest.mark.parametrize("case", ["job-end", "hv-wait"])
+def test_no_power_cut_after_a_kill_loses_or_doubles_anything(case: str) -> None:
+    reports = cut_checks.check([case], twice=True)
+    assert cut_checks.wrongs(reports) == [] and len(reports[0]["results"]) > 1000
+
+
+@needs_strace
+@pytest.mark.starts_process
+def test_the_cuts_find_a_database_that_forces_too_little() -> None:
+    [report] = cut_checks.check(["calls-normal"])
+    assert any(one["wrong"] for one in report["results"])
+
+
+@pytest.mark.starts_process
+def test_processes_killed_at_random_lose_and_double_nothing() -> None:
+    assert cut_checks.live(jobs=20, seconds=10) == []
+
+
+# --- single failures, which no cut of a whole machine shows
+
+
+@pytest.mark.starts_process
+def test_a_command_that_was_killed_is_told_as_cut_off_and_not_run_again(world: Path) -> None:
+    run("on pc job-end run a s@laptop 'echo ran >> $WORLD/effects; kill -KILL $$'")
+    time.sleep(0.5)  # past the first of KEEP_WAITS
+    run("on pc keep go; on laptop session s")
+    assert (world / "effects").read_text() == "ran\n" and json.loads((world / "laptop/s.jsonl").read_text())["body"] == "Job a: cut off"
+
+
+@pytest.mark.skipif(not shutil.which("bun"), reason="the case runs on bun")
+@pytest.mark.starts_process
+def test_a_wait_whose_command_was_killed_is_not_over_and_is_taken_up_again(world: Path) -> None:
+    run("on pc hv-wait.ts on b 'merge it' bash -c '[ -e $WORLD/second ] || { touch $WORLD/second; kill -KILL $$; }; echo ended'")
+    assert "wait:b  put off" in run("on pc keep go").stdout and run("on pc keep list mail:").stdout == "nothing unfinished\n"
+    time.sleep(0.5)
+    run("on pc keep go; on pc session hypervisor")
+    assert json.loads((world / "pc/hypervisor.jsonl").read_text())["body"] == "ended Your note: merge it"
+
+
+@pytest.mark.starts_process
+def test_a_step_that_was_cut_off_is_done_once_its_caller_has_looked(world: Path) -> None:
+    program = world / "program"
+    program.write_text('#!/bin/sh\nkeep step "$1" one --seen "cat $WORLD/happened" -- sh -c "echo ran >> $WORLD/effects; echo it > $WORLD/happened; kill -KILL \\$\\$" > "$WORLD/gave"\n')
+    program.chmod(0o755)
+    run(f"keep put a:1 --go {program}")
+    assert run("keep go a:1").stdout == "a:1  set aside\n"
+    assert run("keep again a:1 && keep go a:1").stdout == "a:1  ended\n"
+    assert (world / "effects").read_text() == "ran\n" and (world / "gave").read_text() == "it\n"
+
+
+# --- a filter that is slow
+
+
+@pytest.mark.starts_process
+def test_a_filter_that_hangs_holds_up_nobody_and_one_that_fails_changes_nothing(world: Path, signals: Signals) -> None:
+    run("keep change n -- echo 1")
+    hangs = subprocess.Popen(["keep", "change", "n", "--", "sh", "-c", f"cat; echo waits > {signals.at}; read -r _ < {world}/never"], stdout=subprocess.DEVNULL, start_new_session=True)
+    os.mkfifo(world / "never")
+    try:
+        assert signals.next() == "waits"
+        assert run("keep put a:1 && keep change other -- echo 2 && keep change n -- jq '. + 1' && keep done a:1 && keep list").stdout == "new\n2\n2\nnothing unfinished\n"
+        assert hangs.poll() is None
+    finally:
+        os.killpg(hangs.pid, signal.SIGKILL)
+        hangs.wait()
+    assert run("keep change n -- sh -c 'echo 9; exit 4'").returncode == 4 and run("keep state n").stdout == "2\n"
+
+
+# --- copies
+
+
+@pytest.mark.starts_process
+def test_every_copy_made_while_others_write_opens_and_is_whole(world: Path) -> None:
+    kept = Keep(world / "keep")
+    for n in range(300):
+        kept.put(f"b:{n}", "x" * 300)
+    writes = f"import sys; sys.path.insert(0, {str(HERE)!r}); from keep import Keep; k = Keep()\nfor n in range(10**6): k.put(f'a:{{sys.argv[1]}}:{{n}}', 'x' * 300); k.done(f'a:{{sys.argv[1]}}:{{n}}') if n % 2 else None"
+    writers = [subprocess.Popen([sys.executable, "-c", writes, str(n)]) for n in range(2)]
+    try:
+        grew = []
+        for n in range(60):
+            before = {work["name"] for work in kept.store.unfinished()}
+            copy = kept.store.copy(world / f"copy{n}")
+            throughout = before & {work["name"] for work in kept.store.unfinished()}
+            with contextlib.closing(connected(copy, UNCHANGED)) as db:
+                looked_through(db)
+                found = {work["name"] for work in unfinished(db)}
+            assert throughout <= found, f"copy {n}"
+            grew.append(len(found))
+    finally:
+        for one in writers:
+            one.kill()
+            one.wait()
+    assert grew[-1] > grew[0], "nothing was written meanwhile"
+
+
+# --- the watch
+
+
+@pytest.mark.starts_process
+def test_the_watch_goes_on_with_what_is_new_due_or_cut_off_and_sleeps_meanwhile(world: Path, signals: Signals, watch: Callable) -> None:
+    said = lambda word: shlex.quote(f"sh -c 'echo {word} > {signals.at}'")
+    run(f"keep put before:1 --go {said('before')}")
+    one = watch()
+    assert signals.next() == "before", "what waited as it started"
+    run(f"keep put new:1 --go {said('new')}")
+    assert signals.next() == "new"
+    due = time.time() + 1
+    run(f"keep put due:1 --due @{due} --go {said('due')}")
+    assert signals.next() == "due" and time.time() >= due
+    program = world / "cut"
+    program.write_text(f"#!/bin/sh\necho $PPID $$ > {signals.at}\n[ -e {world}/second ] || {{ touch {world}/second; exec sleep 600; }}\n")
+    program.chmod(0o755)
+    run(f"keep put cut:1 --go {program}")
+    for pid in signals.next().split():
+        os.kill(int(pid), signal.SIGKILL)
+    assert signals.next(), "it was started again"
+    until = time.monotonic() + PATIENCE
+    while run("keep list; ls $KEEP_DIR").stdout.split("\n")[0] != "nothing unfinished" or not (world / "keep" / COPY).exists():
+        assert time.monotonic() < until
+    time.sleep(1)  # what the last end set going is through
+    before = Path(f"/proc/{one.pid}/stat").read_text().split()[13:15], re.findall(r"voluntary_ctxt_switches:\s+(\d+)", Path(f"/proc/{one.pid}/status").read_text())
+    time.sleep(2)
+    assert before == (Path(f"/proc/{one.pid}/stat").read_text().split()[13:15], re.findall(r"voluntary_ctxt_switches:\s+(\d+)", Path(f"/proc/{one.pid}/status").read_text())), \
+        "with nothing to do it never woke"
+
+
+@pytest.mark.starts_process
+def test_there_is_one_watch_and_it_outlives_a_program_that_leaves_a_process_behind(world: Path, signals: Signals, watch: Callable) -> None:
+    one = watch()
+    run(f"keep put left:1 --go \"bash -c 'sleep 600 & echo \\$! > {signals.at}; exit 75'\"")
+    left = int(signals.next())
+    try:
+        until = time.monotonic() + PATIENCE
+        while run("keep show left:1 --json | jq .off").stdout != "1\n":
+            assert time.monotonic() < until, "its program never ended"
+        second = watch()
+        assert second.wait(PATIENCE) == 1 and "another watch runs here" in second.stderr.read() and one.poll() is None
+        assert "left:1  running" in run("keep list left:").stdout, "what was left behind holds it"
+    finally:
+        os.kill(left, signal.SIGKILL)
+
+
+# --- as the plugin brings it
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("language", ["bash", "python3", "bun", "node"])
+def test_each_language_uses_it_with_nothing_but_the_plugin_and_itself(tmp_path: Path, language: str) -> None:
+    if not shutil.which(language):
+        pytest.skip(f"no {language} here")
+    plugin, tools = tmp_path / "plugin", tmp_path / "tools"
+    (plugin / "bin").mkdir(parents=True)
+    shutil.copy(KEEP, plugin / "bin")
+    shutil.copytree(HERE, plugin / "keep", ignore=shutil.ignore_patterns("test_*", "cases", "*checks*", "__pycache__"))
+    tools.mkdir()
+    for tool in {"bash", "env", "python3", language}:
+        (tools / tool).symlink_to(shutil.which(tool))
+    program = tmp_path / {"bash": "a.sh", "python3": "a.py"}.get(language, "a.ts")
+    program.write_text({
+        "bash": '[ "${1-}" = go ] || { keep put a:1 --go "bash $0 go"; exec keep go a:1; }\nkeep step a:1 greet -- bash -c "echo hello"',
+        "python3": f"import sys; sys.path.insert(0, '{plugin}/keep')\nfrom keep import Keep\nkeep = Keep(); print('new' if keep.put('a:1') else 'known')\n"
+                   "with keep.work('a:1') as work:\n    print(work.step('greet', lambda: 'hello')); work.done()\nprint('a:1  ended')",
+    }.get(language, f"import {{ hold, put }} from '{plugin}/keep/keep.ts'; import {{ spawnSync }} from 'node:child_process';\n"
+                    "if (process.argv[2] === 'go') console.log(hold(process.argv[3]!).step('greet', () => 'hello'));\n"
+                    "else { console.log(put('a:1', { go: [process.execPath, process.argv[1]!, 'go'] }) ? 'new' : 'known'); process.stdout.write(spawnSync('keep', ['go', 'a:1']).stdout); }"))
+    done = subprocess.run([tools / language, program], env={"HOME": str(tmp_path), "PATH": f"{plugin}/bin:{tools}"}, capture_output=True, text=True, timeout=PATIENCE)
+    assert done.stdout == "new\nhello\na:1  ended\n", done.stderr
+    assert (tmp_path / ".local/state/mx/keep/1/keep.db").exists()
+
+
+@pytest.mark.skipif(not shutil.which("bun"), reason="keep.ts runs on bun or node")
+@pytest.mark.starts_process
+def test_a_step_that_throws_in_typescript_is_tried_again(world: Path) -> None:
+    (world / "throws.ts").write_text(f"import {{ hold }} from '{HERE}/keep.ts';\nhold(process.argv[2]!).step('a', () => {{ throw new Error('offline'); }});\n")
+    run(f"keep put t:1 --go 'bun {world}/throws.ts'")
+    assert run("keep go t:1").stdout == "t:1  put off\n" and run("keep show t:1 --json | jq -c .steps").stdout == "{}\n"

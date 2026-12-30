@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""What a session's hook does with its mail: each message goes into the transcript once.
+
+    session <session>
+"""
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from keep import Keep
+
+kept, transcript = Keep(), Path(os.environ["KEEP_DIR"]).parent / f"{sys.argv[1]}.jsonl"
+
+
+def lines() -> list[dict]:
+    return [json.loads(line) for line in transcript.read_text().splitlines() if line.endswith("}")] if transcript.exists() else []
+
+
+def show(message: dict) -> str:
+    with transcript.open("a+b") as file:
+        # A power cut can leave half a line; the next one starts on its own.
+        file.seek(0, os.SEEK_END)
+        torn = file.tell() and (file.seek(-1, os.SEEK_END), file.read())[1] != b"\n"
+        file.write(b"\n" * bool(torn) + json.dumps({"id": message["name"], "body": message["about"]["body"]}).encode() + b"\n")
+    return "shown"
+
+
+for message in kept.unfinished(f"mail:{sys.argv[1]}:"):
+    with kept.work(message["name"]) as mail:
+        if mail:
+            # The harness that writes a transcript does not force it to the disk, and once the mail is done it is all there is.
+            mail.step("shown", lambda: show(message), files=[transcript], seen=lambda: "shown" if message["name"] in [line["id"] for line in lines()] else None)
+            mail.done()
