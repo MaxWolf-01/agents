@@ -397,15 +397,9 @@ class Handoff:
         if not offer or "path" not in offer:
             return None
         self.committed_at(Path(offer["path"]))  # a commit of it is heard while the session is at work too
-        if offer["offer"] != "hand-off" or offer["behind"] or not self.says_it_goes_on(Path(offer["path"])):
+        if offer["offer"] != "hand-off" or offer["behind"] or not self.handoff_hooks.goes_on_here(Path(offer["path"]).read_text(errors="replace")):
             return None
         return None if self.sources.dispatched(int(entry["pid"])) or self.owner.elsewhere_refusal(entry["session"]) else offer
-
-    def says_it_goes_on(self, handoff: Path) -> bool:
-        try:
-            return self.handoff_hooks.goes_on_here(handoff.read_text(errors="replace"))
-        except OSError:  # picked up since it was found
-            return False
 
     def carried_out(self, entry: dict, offer: dict, record: dict) -> bool:
         """Carry out a kept hand-off, and tell the tabs of the session it started; whether it was refused with nothing

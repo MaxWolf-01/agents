@@ -13,7 +13,7 @@ import pytest
 
 import fakes
 from fakes import InProcess, page, started
-from hub_checks import NOVICE, ORCHESTRATOR, TREE, WORKER, prompted, transcript_of, written
+from hub_checks import NOVICE, ORCHESTRATOR, TREE, WORKER, line, prompted, transcript_of, written
 
 HANDOFF = "handoffs/2026-12-30-columns.md"
 BESIDE = os.getppid()
@@ -335,6 +335,14 @@ def test_any_other_handoff_waits_for_a_press(desk: Desk, why: str) -> None:
     desk.commits_handoff(desk.w.clock.now - 40, goes_on=why == "a dispatched worker's")
     desk.runs("idle")
     assert (desk.renews(), desk.box()["offer"], "kept" in desk.box()) == ([], "hand-off", False)
+
+
+def test_a_session_outside_any_project_goes_on_from_a_handoff_it_wrote_in_one(desk: Desk) -> None:
+    now = desk.w.clock.now
+    desk.commits_handoff(now - 40, goes_on=True)
+    written(transcript_of(desk.w, ORCHESTRATOR), line(type="assistant", message={"content": [{"type": "tool_use", "name": "Write", "input": {"file_path": str(desk.handoff)}}]}))
+    desk.w.registered(ORCHESTRATOR, "idle", pid=desk.pid, started=started(desk.pid), file="the-process", tmux="columns:@0.%7", cwd=desk.w.home)
+    assert desk.renews()[:1] == ["/clear"]
 
 
 def test_a_message_sent_after_the_handoff_was_committed_keeps_the_context_until_the_handoff_has_it(desk: Desk) -> None:

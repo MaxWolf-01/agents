@@ -315,7 +315,7 @@ def test_after_clear_the_fresh_session_of_the_same_process_is_handed_the_pickup_
 
 
 @pytest.mark.starts_process
-def test_the_plugin_registers_the_hooks_and_hands_the_pair_one_pid(tmp_path: Path, repo: Path) -> None:
+def test_the_plugin_registers_the_three_hooks_and_hands_the_pair_one_pid(tmp_path: Path, repo: Path) -> None:
     """What hooks.json says, and what its commands do run from one shell, which is what Claude
     Code is to the two /clear hooks: the pid they pass is the same, so the pair meets."""
     hooks = json.loads(HOOKS.read_text())
