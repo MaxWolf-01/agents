@@ -1963,12 +1963,12 @@ class View:
     behind: Behind = Behind()
 
     @property
-    def links(self) -> tuple["Linked", ...]:
+    def links(self) -> tuple[Linked, ...]:
         """What the turns link, the newest turn's first, each once, as the newest turn that links it names it."""
         found: dict[str, Linked] = {}
         for r in self.rows:
-            for shown in r.links:
-                found.setdefault(shown.artefact or file_part(shown.href), Linked(shown, r.turn))
+            for s in r.links:
+                found.setdefault(s.artefact or file_part(s.href), Linked(s, r.turn))
         return tuple(found.values())
 
 
@@ -2257,7 +2257,7 @@ def column(v: View, now: datetime) -> str:
 LINK_GROUPS = {"pages": (8, "more", "more"), "outside": (5, "more", "more"), "files": (0, "file", "files"), "tickets": (0, "ticket", "tickets")}
 
 
-def link_group(name: str, items: "list[Linked]") -> str:
+def link_group(name: str, items: list[Linked]) -> str:
     most, one, many = LINK_GROUPS[name]
     rows = lambda some: f'<ul>{"".join(map(link_row, some))}</ul>'
     rest = items[most:]
@@ -2267,7 +2267,7 @@ def link_group(name: str, items: "list[Linked]") -> str:
     return f'\n    <section class="linked {name}">{rows(items[:most]) if items[:most] else ""}{folded}</section>' if items else ""
 
 
-def link_row(l: "Linked") -> str:
+def link_row(l: Linked) -> str:
     host = urllib.parse.urlsplit(l.shown.link.path).hostname if l.group == "outside" else ""
     where = f' <span class="host">{esc(host.removeprefix("www."))}</span>' if host else ""
     return (f'<li>{type_icon(l.shown.link.path)}<span class="name">{artefact(l.shown, "artefact")}{where}</span>'

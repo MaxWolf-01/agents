@@ -9,17 +9,16 @@
   document.body.append(fly)
   const RANK = ["fresh", "none", "read"]  // of several questions in a turn, whose state its mark shows
   const askedIn = (b) => asks.rows.filter((row) => row.dataset.turn === b.id)
+  const scale = () => pane.scrollHeight / strip.clientHeight  // px of the turns to one of the bar
   let at = []  // each block's height in the bar, in px
 
   const place = () => {
-    const whole = Math.max(1, pane.scrollHeight)
-    thumb.style.top = `${(pane.scrollTop / whole) * 100}%`
-    thumb.style.height = `${(pane.clientHeight / whole) * 100}%`
+    thumb.style.top = `${pane.scrollTop / scale()}px`
+    thumb.style.height = `${pane.clientHeight / scale()}px`
   }
   const draw = () => {
     if (!strip.checkVisibility()) return
-    const scale = strip.clientHeight / Math.max(1, pane.scrollHeight)
-    at = blocks.map((b) => offsetIn(boxOf(b)) * scale + 5)
+    at = blocks.map((b) => offsetIn(boxOf(b)) / scale() + 5)
     ticks.forEach((t, n) => (t.style.top = `${at[n]}px`))
     place()
   }
@@ -30,9 +29,7 @@
     t.setAttribute("aria-label", [`${t.textContent}.`, ...rows.map((row) => `You asked: ${titleOf(row)} ${asks.MEANS[asks.stateOf(row)][0]}.`)].join(" "))
   })
   const titleOf = (row) => row.querySelector(".ask-q").textContent
-  let waits = false
-  const redraw = () => { if (!waits) { waits = true; requestAnimationFrame(() => { waits = false; draw() }) } }
-  const sizes = new ResizeObserver(redraw)
+  const sizes = new ResizeObserver(draw)
   for (const el of [pane, pane.querySelector(".turns")]) sizes.observe(el)
   pane.addEventListener("scroll", place, { passive: true })
   addEventListener("asks", drawStates)
@@ -61,7 +58,6 @@
   // ---- a click and a drag
 
   let held = null  // the press under way: where it began, the scroll it moves from, and whether it has become a drag
-  const scale = () => pane.scrollHeight / strip.clientHeight
   strip.addEventListener("pointerdown", (e) => {
     if (e.button) return
     strip.setPointerCapture(e.pointerId)

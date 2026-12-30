@@ -77,6 +77,7 @@ def test_a_question_is_kept_with_the_lines_that_answer_it_and_the_turn_it_was_as
     find(here, asks("Why is the pump loud?", "bearing"))
     [q] = questions_of([here.directory])
     assert (q.title, q.words, q.answer, q.place.turn, q.answered) == ("Why is the pump loud?", "why is the pump loud?", "- Q1 The bearing is worn.", "t01", q.place)
+    assert find(here) == [], "a turn read already is not read again"
 
 
 def test_a_later_turn_answers_a_question_left_open_even_one_the_user_said_nothing_in(find: Callable) -> None:
@@ -206,10 +207,10 @@ def test_a_file_cut_short_is_found_anew(find: Callable) -> None:
 
 def test_an_answer_in_two_places_is_two_passages(find: Callable) -> None:
     here = Context(FIRST)
-    here.turn("why is it loud?", "The bearing is worn.", "", "Lunch was good.", "", "It scrapes the housing.")
+    here.turn("why is it loud?", "The bearing is worn.", "So it hums.", "", "Lunch was good.", "", "It scrapes the housing.")
     find(here, lambda prompt: json.dumps({"asked": [{"title": "Why is it loud?", "words": "why is it loud?", "answer":
-                                                    lines_with(prompt, "scrapes") + lines_with(prompt, "worn")}], "answered": []}))
-    assert told(here) == {"Why is it loud?": ("The bearing is worn.\n\nIt scrapes the housing.", "t01")}
+                                                    lines_with(prompt, "scrapes") + lines_with(prompt, "hums") + lines_with(prompt, "worn")}], "answered": []}))
+    assert told(here) == {"Why is it loud?": ("The bearing is worn.\nSo it hums.\n\nIt scrapes the housing.", "t01")}
 
 
 def test_an_answer_that_comes_again_later_leaves_the_first_in_place(find: Callable) -> None:

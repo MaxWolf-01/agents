@@ -33,7 +33,7 @@ import model_call  # noqa: E402
 import session_log  # noqa: E402
 from base_harness import transcript_of  # noqa: E402
 from live_hook import locked  # noqa: E402
-from questions import QUESTIONS_FOUND, Asked, Found, behind, dumped, questions_of, read, unread, with_failure, with_turn  # noqa: E402
+from questions import QUESTIONS_FOUND, Asked, behind, dumped, questions_of, read, unread, with_failure, with_turn  # noqa: E402
 from session_page import (  # noqa: E402
     FRONTMATTER, Chat, RecordError, Turn, block_id, contexts_of, in_order, read_session, write_page, write_whole,
 )
