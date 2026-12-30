@@ -18,7 +18,8 @@ no room beside it, or beside the sessions and the workers, later ones go on past
 What a run needs is the number beside its command (--needs) until it has run here: from then on it is the most memory
 its last five runs held, and a tenth more. A run held to some files (--of) is known by those files. Where just these have not run
 here yet, it needs the least that is known to be enough: --needs, what a run with all of them in it needs, the whole command's
-among those, or what several that have them all between them need together. It never needs less than a run of some of them.
+among those, or what several that have them all between them need together. It never needs less than a run of some of them. A --needs
+above what this machine ever has free counts for it as all that the machine can give one run.
 
 The list is a directory which the machine's config makes with a file `lock` in it: /run/room, else `room` in the user's
 runtime directory; ROOM_DIR names another. On a machine without one nothing waits: `room run` runs its command as it is.
@@ -105,7 +106,7 @@ class Run:
 
     Says on stderr what it waits for. The command gets this one's stdin, output and environment, and its exit status is
     this one's. The kernel ends processes of a run that takes more than twice what it needs, and the next run then asks
-    for that much. Inside a heavy run it only runs its command. Exit 2: it needs more than this machine ever has free. Exit 3, with
+    for that much. Inside a heavy run it only runs its command. Exit 2: it needs more than this machine ever has free, and no --of holds it to some files. Exit 3, with
     --may: `room may` says no.
     """
 
@@ -573,9 +574,11 @@ def asked_for(asked: Run, command: Sequence[str], here: Machine, project: str) -
         die(f"--needs takes GiB, as in 4G, not {asked.needs}")
     beside = float(size[1])
     most = most_for_one(here)
+    label, files = called_as(asked, command), files_of(asked)
+    if files:
+        beside = min(beside, most)
     if beside > most:
         die(f"it needs {beside:g}G, and {os.uname().nodename} never has more than {most:.1f}G for one run")
-    label, files = called_as(asked, command), files_of(asked)
     needs = needs_for(files, beside, measured_of(f"{project}: {label}"), most)
     if files:
         label += f" of {next(iter(files)) if len(files) == 1 else f'{len(files)} files'}"

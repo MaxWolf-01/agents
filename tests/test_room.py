@@ -448,6 +448,18 @@ def test_a_run_of_some_files_asks_for_what_those_files_need(kept: Path, files: s
     assert room.asked_for(room.Run("9G", "make test", of=files), ["sh"], XMG19, "lamp").needs == needs
 
 
+@pytest.mark.parametrize(("ran", "needs"), [({}, 7), ({"a": 2}, 2.5)], ids=["not measured", "measured"])
+def test_a_run_of_some_files_is_not_refused_for_what_the_whole_command_needs(kept: Path, capsys: pytest.CaptureFixture, ran: dict[str, float], needs: float) -> None:
+    pc = on(share=room.Share("agentwork.slice", 7))
+    for of, held in ran.items():
+        room.remember(room.key_of("lamp: make test", frozenset({of})), held)
+    mine = room.asked_for(room.Run("8G", "make test", of="a"), ["sh"], pc, "lamp")
+    assert (mine.needs, mine.limit) == (needs, 7)
+    with pytest.raises(SystemExit):
+        room.asked_for(room.Run("8G", "make test"), ["sh"], pc, "lamp")
+    assert "never has more than 7.0G for one run" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(("files", "label"), [("tests/a.py", "make test of tests/a.py"), ("a b", "make test of 2 files")])
 def test_the_list_says_how_many_files_a_run_is_held_to(kept: Path, files: str, label: str) -> None:
     assert room.asked_for(room.Run(label="make test", of=files), ["sh"], XMG19, "lamp").label == label
@@ -952,6 +964,11 @@ def test_make_asks_for_a_suite_by_the_files_it_names_and_from_within_another_tar
     (tmp_path / "sh").write_text('#!/bin/sh\necho "$ROOM_NEEDS|$ROOM_AS|$ROOM_OF"\n')
     (tmp_path / "sh").chmod(0o755)
     light = [word for name in ("packages", "browsers", "node_modules", "hypervisor/extension/node_modules") for word in ("-o", name)]
-    suite = shlex.join(["make", "-s", *light, "test-full-path", "TESTS=b.py a.py", f"SHELL={tmp_path}/sh"])
-    done = subprocess.run(["make", "-s", f"--eval=outer: ; @env -u MAKEFLAGS {suite}", "outer"], cwd=BIN.parent.parent, capture_output=True, text=True, timeout=120)
-    assert done.stdout.splitlines()[-1:] == ["8G|make test-full-path|b.py a.py"], done.stderr
+
+    def asked(*named: str) -> str:
+        suite = shlex.join(["make", "-s", *light, "test-full-path", *named, f"SHELL={tmp_path}/sh"])
+        done = subprocess.run(["make", "-s", f"--eval=outer: ; @env -u MAKEFLAGS {suite}", "outer"], cwd=BIN.parent.parent, capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0, done.stderr
+        return done.stdout.splitlines()[-1]
+    assert asked("TESTS=b.py a.py") == "8G|make test-full-path|b.py a.py"
+    assert asked() == "8G|make test-full-path|"
