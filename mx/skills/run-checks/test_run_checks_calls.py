@@ -141,7 +141,7 @@ class Machines:
         if args[0] == "offers":
             return subprocess.CompletedProcess(args, 0 if self.here else 1, self.here, "" if self.here else "no such machine")
         needs = {need for need in args if need in ("gpu", "camera")}
-        could = [dict(target=name, offers=offers, most_kb=4 * 1048576, state="unreachable" if self.is_away(name) else "up",
+        could = [dict(target=name, offers=offers, most_kb=32 * 1048576, state="unreachable" if self.is_away(name) else "up",
                       refusal="unreachable" if self.is_away(name) else "0G is free" if self.at < self.room_from.get(name, 0) else None)
                  for name, offers in self.offers.items() if needs <= set(offers)]
         could.sort(key=lambda one: one["refusal"] is not None)
