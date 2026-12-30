@@ -4176,6 +4176,7 @@ def what_waits_is_ranked_on_a_press(w: World) -> None:
     settles("off again before it ranked, it says so again at once", "hypervisor off start", off)
     v.reload()
     v.wait_for_function("window.wc && wc.state.units.some((u) => u.asks?.length)")
+    v.evaluate("document.activeElement.blur()")  # a key sent into a session page still loading goes nowhere
     v.keyboard.press("Control+Alt+0")
     v.click("#home .queue-entry")
     settles("the queue's button says it too", ["off", "rank", "hypervisor off", None], button)
