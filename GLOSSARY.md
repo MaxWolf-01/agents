@@ -260,6 +260,25 @@ _In code_: `make test-full-path`, `@pytest.mark.full_path`
 An explanation carried by an artefact the reader looks at, built for their understanding of a thing rather than as proof of it.
 _Avoid_: demo (the user's word for a show of the built thing's own output)
 
+### Kept work
+
+**Kept work**:
+A piece of work a program must finish once and only once, whatever crashes meanwhile. It has a name, taken once.
+_In code_: `keep`
+_Avoid_: job (a command run in the background), task, queue item
+
+**Step**:
+A part of kept work that is done once and whose result is remembered.
+_Avoid_: stage, checkpoint
+
+**Cut off**:
+Stopped in the middle by a kill, a crash or a power cut, so that nobody knows whether the step it was in happened.
+_Avoid_: failed (which is known)
+
+**Set aside**:
+Kept work that does not go on until the user says so.
+_Avoid_: dead letter, blocked, put off (which goes on by itself)
+
 ### Sessions
 
 **Session**:

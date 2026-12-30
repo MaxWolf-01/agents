@@ -6768,6 +6768,31 @@ def done_that_did_not_arrive_is_back_in_hand(w: World) -> None:
 
 
 @scenario
+def work_that_was_set_aside_waits_on_him(w: World) -> None:
+    """What `keep` gave up on is in his list, with the command that takes it up."""
+    v = w.view
+
+    def keep(*asked: str) -> None:
+        subprocess.run([BIN / "keep", *asked], env=w.env | {"KEEP_WAITS": "0"}, check=True, capture_output=True, timeout=PATIENCE)
+    keep("put", "job:build", "--go", "false")
+    for _ in range(5):
+        keep("go", "job:build")
+    [item] = w.api("/api/hub")["life"]["items"]
+    (w.scratch / "judgments.json").write_text(json.dumps({f"life/{item['id']}": {"urgent": 3, "important": 3, "why": "", "step": ""}}))
+    v.reload()
+    v.wait_for_function("window.wc && wc.state.life?.items.length")
+    v.evaluate("document.activeElement.blur()")
+    v.keyboard.press("Control+Alt+Space")
+    settles("it is in hand", "job:build", lambda: in_hand(w))
+    if to := os.environ.get("LOOK"):
+        v.screenshot(path=to)
+    check("...with the command that takes it up and the one that ends it", ["keep again job:build", "keep done job:build"],
+          v.locator("#queue-overlay .q-detail code").all_text_contents())
+    v.keyboard.press("o")
+    settles("marked done, it is said to be set aside still", ["job:build done; still set aside in keep"], lambda: v.evaluate(OFF_LIST))
+
+
+@scenario
 def a_time_past_the_deadline_asks_first(w: World) -> None:
     v, sent = w.view, []
     due = time.time() + 2 * 86400

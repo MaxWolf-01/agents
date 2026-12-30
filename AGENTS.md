@@ -4,6 +4,7 @@ This is my coding agent setup (mainly claude code).
 
 `mx/bin/` holds the commands agents call, `mx/services/` what only a timer or a service runs, and the root `bin/` what only max's machines need, outside the plugin.
 `mx/hub/` is what `mx/bin/container-hub` is made of: modules in the order `mx/test_hub_modules.py` holds, each importing only from those above it.
+`mx/keep/` is where a program under `mx/` keeps what a crash must not lose, instead of files of its own: `keep --help`, `keep.py` from Python, `keep.ts` from TypeScript (ADR 0008).
 `mx/landscape/` draws the hub's landscape page, as a command the hub runs in a process of its own.
 A script under `mx/` takes what it needs of a machine as an option, a variable or a config file, never from the dotfiles.
 
