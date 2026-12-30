@@ -12,7 +12,7 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from queue import Empty
-from types import SimpleNamespace
+from types import FrameType, SimpleNamespace
 from typing import NamedTuple
 
 import pytest
@@ -112,10 +112,14 @@ class Machines:
         self.fails = 0  # `hosts place`'s exit where it is none of its answers
         self.reports: list[str] = []
         self.no_send: set[str] = set()
+        self.drops = ""
+        """The step at which the line drops, once and for a minute."""
         self.made = {"out.xml": "file", "shots": "directory"}
         self.trees: list[tuple[str, str]] = []
         """Those not removed yet."""
         self.runs: list[SimpleNamespace] = []
+        self.ended: dict[str, str] = {}
+        """How the run in each tree ended."""
         self.brought: list[str] = []
         self.asked: list[tuple[str, ...]] = []
 
@@ -140,9 +144,11 @@ class Machines:
         return subprocess.CompletedProcess(args, code, json.dumps(could), "none takes it\n" if code else "")
 
     def git(self, repo: Path, *args: str) -> str:
-        return {"--porcelain": self.dirty, "--local-env-vars": "", "--show-toplevel": str(self.repo), "--verify": COMMIT}[args[1]]
+        return {"--porcelain": self.dirty, "--local-env-vars": "GIT_DIR\nGIT_CONFIG_COUNT", "--show-toplevel": str(self.repo), "--verify": COMMIT}[args[1]]
 
     def make(self, host: str, tree: str) -> None:
+        if self.drops == "make":
+            self.drop(host)
         if host in self.no_send:
             raise SystemExit(f"could not make the tree on {host}: no route")
         self.trees.append((host, tree))
@@ -155,6 +161,8 @@ class Machines:
         while True:
             if self.is_away(host):
                 return None
+            if tree in self.ended:
+                return self.ended[tree]
             does = self.does.setdefault(host, [])
             step = does.pop(0) if does else None
             if step is None:
@@ -167,18 +175,26 @@ class Machines:
             elif isinstance(step, BaseException):
                 raise step
             elif isinstance(step, int) or step in ("", on_host.GONE):
-                return str(step)
+                self.ended[tree] = str(step)
             else:
                 log.write(step.encode())
                 log.flush()
                 show(step.encode())
 
     def on(self, host: str, step: str, script: str, *args: str) -> str:
+        if step == self.drops:
+            self.drop(host)
         if step.startswith("look for"):
             return self.made.get(args[0].partition(f"/{self.repo.name}/")[2], "none") + "\n"
         return self.reports.pop(0) if self.reports else ""
 
+    def drop(self, host: str) -> None:
+        step, self.drops, self.away = self.drops, "", {host: (self.at, self.at + 60)}
+        raise SystemExit(f"could not {step} on {host}: the line dropped")
+
     def copy(self, step: str, *args: str) -> None:
+        if step == self.drops:
+            self.drop(PLAIN)
         self.brought.append(args[-1])
 
     def remove(self, host: str, tree: str) -> bool:
@@ -209,7 +225,7 @@ def machines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Machin
     monkeypatch.setattr(run_checks, "LEFT", tmp_path / "state/left")
     monkeypatch.setattr(run_checks, "have_ended_what_is_left", lambda: None)
     monkeypatch.setattr(run_checks, "time", SimpleNamespace(time=lambda: clock.now, monotonic=lambda: clock.now, sleep=clock.sleep))
-    monkeypatch.setattr(run_checks, "threading", SimpleNamespace(Thread=clock.thread, Lock=threading.Lock))
+    monkeypatch.setattr(run_checks, "threading", SimpleNamespace(Thread=clock.thread, RLock=threading.RLock))
     monkeypatch.setattr(run_checks, "SimpleQueue", clock.queue)
     handlers = {one: signal.getsignal(one) for one in (signal.SIGINT, signal.SIGTERM)}
     yield stand_in
@@ -333,6 +349,106 @@ def test_a_call_whose_run_every_machine_loses_says_why_and_ends(machines: Machin
     assert machines.trees == [] and not list((machines.repo / "state").glob("*/state.json"))
 
 
+def test_each_try_of_a_run_has_a_log_of_its_own(machines: Machines, call) -> None:
+    machines.room_from = {PLAIN: 1e6, GPUS: 60}
+    machines.does = {PLAIN: [5000.0], GPUS: [run_checks.STARTS, "gpus began\n", 400.0, "gpus goes on\n", 2000.0, 1],
+                     HERE: [run_checks.STARTS, "here began\n", 600.0, "here ended\n", 0]}
+    machines.away = {PLAIN: (100, 1e6), GPUS: (100, 100 + SILENT + 60)}
+    code, _, out = call("make", "test")
+    assert [run.host for run in machines.runs] == [PLAIN, GPUS, HERE]
+    assert (code, out) == (0, "gpus began\nhere began\nhere ended\n")
+    assert len(list((machines.repo / "state").glob("*/*.log"))) == 3
+
+
+def test_a_run_lost_after_more_than_an_hour_waits_an_hour_for_the_next_machine(machines: Machines, call) -> None:
+    machines.offers["agent@other"] = ["gpu"]
+    machines.does = {GPUS: [run_checks.STARTS, 4000.0, ""]}
+    machines.away = {"agent@other": (3000, 4300)}
+    code, said, _ = call("--needs", "gpu", "make", "test")
+    assert (code, [run.host for run in machines.runs]) == (0, [GPUS, "agent@other"]), said
+
+
+@pytest.mark.parametrize("step", ["read the run's report", "look for out.xml", "bring out.xml from agent@plain"])
+def test_a_line_that_drops_once_the_run_has_ended_costs_its_result_nothing(machines: Machines, call, step: str) -> None:
+    machines.does[PLAIN], machines.drops = [run_checks.STARTS, "it ran\n", 50.0, 4], step
+    code, said, out = call("--bring", "out.xml", "make", "test")
+    assert (code, out, [run.host for run in machines.runs], machines.trees, len(machines.brought)) == (4, "it ran\n", [PLAIN], [], 1), said
+
+
+def test_a_silent_run_is_left_to_be_ended_as_soon_as_another_machine_has_it(machines: Machines, call, monkeypatch: pytest.MonkeyPatch) -> None:
+    machines.room_from, machines.away = {PLAIN: 1e6, GPUS: 160}, {PLAIN: (50, 1e6)}
+    machines.does = {PLAIN: [5000.0], GPUS: ["room: it waits\n", 60.0, run_checks.STARTS, 3000.0, 0]}
+    asked: list[float] = []
+    monkeypatch.setattr(run_checks, "have_ended_what_is_left", lambda: asked.append(machines.at) if machines.left else None)
+    assert call("make", "test").code == 0 and machines.at > 3000 and asked[0] < 400
+
+
+def test_a_call_killed_while_it_ends_a_run_leaves_it_to_be_ended(machines: Machines, call, monkeypatch: pytest.MonkeyPatch) -> None:
+    tries: list[str] = []
+
+    def killed(host: str, tree: str) -> bool:
+        tries.append(tree)
+        assert len(tries) == 1, "the run is ended by one at a time"
+        assert not run_checks.ended_later(run_checks.LEFT / tree)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as here:
+        here.setattr(on_host, "remove", killed)
+        with pytest.raises(KeyboardInterrupt):
+            call("make", "test")
+    assert machines.left == [PLAIN]
+    run_checks.end_what_is_left()
+    assert machines.left == machines.trees == []
+
+
+def test_a_file_that_cannot_be_brought_leaves_the_result_as_it_is(machines: Machines, call, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(on_host, "copy", lambda step, *args: sys.exit(f"could not {step}: no rsync there"))
+    code, said, _ = call("--bring", "out.xml", "make", "test")
+    assert (code, [run.host for run in machines.runs]) == (0, [PLAIN]) and "no rsync there" in said
+
+
+def test_the_only_machine_is_tried_again_after_a_line_that_drops_as_the_commit_is_sent(machines: Machines, call) -> None:
+    machines.drops = "make"
+    code, said, _ = call("--needs", "gpu", "make", "test")
+    assert (code, [run.host for run in machines.runs]) == (0, [GPUS]) and machines.at < 120 and "may be tried again" in said
+
+
+def test_an_error_while_a_run_is_followed_is_no_silence(machines: Machines, call) -> None:
+    machines.does[PLAIN] = [run_checks.STARTS, OSError("no space left on this disk")]
+    code, said, _ = call("make", "test")
+    assert (code, [run.host for run in machines.runs]) == (0, [PLAIN, GPUS]) and "no space left on this disk" in said
+
+
+def test_a_stop_that_comes_at_any_line_forgets_no_tree_and_ends(machines: Machines, call) -> None:
+    """The scene goes through a silent machine, another one's try and the first one's return. Each line is stopped at as it is first met."""
+    met: set[tuple[str, int]] = set()
+    measuring = sys.gettrace()
+
+    def stopped_at_a_new_line(frame: FrameType, event: str, _: object) -> Callable | None:
+        at = (frame.f_code.co_name, frame.f_lineno)
+        if event == "line" and at not in met and signal.getsignal(signal.SIGTERM) is run_checks.stop:
+            met.add(at)
+            sys.settrace(None)
+            run_checks.stop(signal.SIGTERM, None)
+        return stopped_at_a_new_line
+
+    while True:
+        before, machines.trees = len(met), []
+        machines.does = {PLAIN: [run_checks.STARTS, 300.0, 1], GPUS: [run_checks.STARTS, 900.0, 0]}
+        machines.away = {PLAIN: (machines.at + 50, machines.at + 50 + SILENT + 60)}
+        sys.settrace(lambda frame, *_: stopped_at_a_new_line if frame.f_code.co_filename == run_checks.__file__ else None)
+        try:
+            code = call("--bring", "out.xml", "make", "test").code
+        finally:
+            sys.settrace(measuring)
+        if len(met) == before:
+            break
+        left = {path.name for path in (machines.repo / "state/left").glob("*")}
+        assert code == 128 + signal.SIGTERM and not list((machines.repo / "state").glob("*/state.json")), max(met)
+        assert {tree for _, tree in machines.trees} <= left
+    assert len(met) > 100
+
+
 def test_a_run_that_waits_for_room_starts_on_the_machine_that_has_it_first(machines: Machines, call) -> None:
     machines.room_from = {PLAIN: 2880, GPUS: 95}
     machines.does = {PLAIN: ["room: make test waits for room\n", 2880.0, run_checks.STARTS, 1]}
@@ -351,7 +467,7 @@ def test_a_machine_that_finds_room_after_all_keeps_the_run_from_the_others(machi
 def test_where_no_machine_can_run_it_one_is_waited_for_for_an_hour(machines: Machines, call) -> None:
     machines.away = {GPUS: (0, 1e6)}
     code, said, _ = call("--needs", "gpu", "make", "test")
-    assert code == 125 and "none takes it" in said and 3600 <= machines.at <= 3600 + 2 * run_checks.LOOK
+    assert code == 125 and "none takes it" in said and said.count("this machine does not offer gpu") == 1 and 3600 <= machines.at <= 3600 + 2 * run_checks.LOOK
     machines.away = {GPUS: (0, machines.at + 600)}
     assert call("--needs", "gpu", "make", "test").code == 0
 
@@ -376,6 +492,43 @@ def test_a_stop_before_the_call_goes_on_with_a_kept_run_ends_that_run(machines: 
     assert call("--needs", "gpu", "make", "test").code == 128 + signal.SIGINT and machines.left == [GPUS]
 
 
+def test_a_call_killed_in_its_second_run_goes_on_with_that_one_alone(machines: Machines, call) -> None:
+    machines.reports = [GPU_TEST, json.dumps({"test": "t.py::test_forward", "ran": True})]
+    machines.does[GPUS], machines.away = [run_checks.STARTS, 9000.0, 0], {GPUS: (50, 5000)}
+    assert call("make", "test").code == 125
+    code, said, _ = call("make", "test")
+    assert (code, [run.host for run in machines.runs]) == (0, [PLAIN, GPUS]) and "ran there: t.py::test_forward (needs gpu)" in said
+
+
+def test_a_call_killed_with_the_run_on_two_machines_follows_both_again(machines: Machines, call, monkeypatch: pytest.MonkeyPatch) -> None:
+    machines.does = {PLAIN: [run_checks.STARTS, 9000.0, 1], GPUS: [run_checks.STARTS, 900.0, 0]}
+    machines.away = {PLAIN: (50, 400)}
+    with monkeypatch.context() as power_cut:
+        power_cut.setattr(run_checks, "next_silence", lambda *_: 1 / 0 if machines.at > 450 else 20)
+        with pytest.raises(ZeroDivisionError):
+            call("make", "test")
+    machines.does = {PLAIN: [9000.0, 1], GPUS: [300.0, 0]}
+    code, said, _ = call("make", "test")
+    assert (code, [run.host for run in machines.runs]) == (0, [PLAIN, GPUS]) and machines.trees == machines.left == [], said
+    assert "going on with the run on agent@plain" in said and "going on with the run on agent@gpus" in said
+
+
+def test_a_run_whose_report_cannot_be_read_gives_no_result(machines: Machines, call, monkeypatch: pytest.MonkeyPatch) -> None:
+    def on(host: str, step: str, *_: str) -> str:
+        sys.exit(f"could not {step}: no such file") if host == PLAIN else None
+        return ""
+
+    monkeypatch.setattr(on_host, "on", on)
+    code, said, _ = call("make", "test")
+    assert (code, [run.host for run in machines.runs]) == (0, [PLAIN, GPUS]) and "no such file; its run is over" in said
+
+
+def test_a_call_from_a_git_hook_reads_the_repo_it_is_in(machines: Machines, call, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GIT_DIR", "/another/.git")
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "0")
+    assert call("make", "test").code == 0 and "GIT_DIR" not in os.environ and "GIT_CONFIG_COUNT" in os.environ
+
+
 def test_a_tree_a_killed_call_had_not_filled_yet_is_removed_by_the_next(machines: Machines, call, monkeypatch: pytest.MonkeyPatch) -> None:
     with monkeypatch.context() as power_cut:
         power_cut.setattr(run_checks, "next_silence", lambda *_: 1 / 0)
@@ -389,7 +542,7 @@ def test_a_tree_a_killed_call_had_not_filled_yet_is_removed_by_the_next(machines
 
 
 def test_a_machine_beaten_before_its_tree_was_made_gets_none(machines: Machines, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(run_checks, "threading", SimpleNamespace(Thread=lambda **_: SimpleNamespace(start=lambda: None), Lock=threading.Lock))
+    monkeypatch.setattr(run_checks, "threading", SimpleNamespace(Thread=lambda **_: SimpleNamespace(start=lambda: None), RLock=threading.RLock))
     news: list = []
     kept = {"host": PLAIN, "tree": "t", "sent": False, "log": str(tmp_path / "log")}
     one = run_checks.Tried(None, tmp_path, None, None, kept, SimpleNamespace(put=news.append))
@@ -440,6 +593,14 @@ def test_what_is_left_on_a_silent_machine_is_ended_once_it_answers_and_forgotten
     assert machines.trees == [(GPUS, "t2")] and machines.left == [] and 7 * 86400 < machines.at < 7 * 86400 + 2 * run_checks.REST
 
 
+def test_what_is_left_is_ended_by_one_process_at_a_time(machines: Machines) -> None:
+    run_checks.leave(PLAIN, "t1")
+    with open(run_checks.STATE / "left.lock", "a") as lock:
+        assert run_checks.taken(lock)
+        assert run_checks.end_what_is_left() == 0 and machines.left == [PLAIN]
+    assert run_checks.ended_later(run_checks.LEFT / "one another process has ended since")
+
+
 def test_a_signal_stops_the_call_once_and_a_second_one_is_ignored(machines: Machines) -> None:
     with pytest.raises(run_checks.Stopped):
         run_checks.stop(signal.SIGTERM, None)
@@ -475,7 +636,8 @@ def test_a_placement_that_fails_is_no_full_machine(machines: Machines, call) -> 
 
 
 @pytest.mark.parametrize(("args", "why"), [((), "a command to run comes after the options"), (("--bring", "../x", "make"), "a path inside the repo"),
-                                           (("--bring", "/x", "make"), "a path inside the repo")])
+                                           (("--bring", "/x", "make"), "a path inside the repo"), (("--nope", "x", "make"), "--nope"),
+                                           (("--here", "--needs", "mem=12", "make"), "mem=<N>G, not mem=12")])
 def test_a_call_that_names_no_command_or_a_path_outside_is_refused(call, args: tuple[str, ...], why: str) -> None:
     code, said, _ = call(*args)
     assert code == 125 and why in said

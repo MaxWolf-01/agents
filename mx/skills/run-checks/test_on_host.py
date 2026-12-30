@@ -202,6 +202,24 @@ def test_a_run_is_removed_once_everything_it_started_has_ended(tmp_path: Path, m
     assert not Path(f"/proc/{child}").exists() and not (tmp_path / ".cache/mx-runs/t").exists()
 
 
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_run_waits_in_a_home_that_is_locked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home, host = tmp_path / "home", on_host.this_host()
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    on_host.make(host, "t")
+    on_host.start(host, "t", "echo done; exit 3", as_worker=False)
+    with open(tmp_path / "log", "w+b") as log:
+        assert on_host.followed(host, "t", log) == "3"
+        home.rename(tmp_path / "locked")
+        assert not on_host.answers(host) and on_host.followed(host, "t", log) is None and not on_host.remove(host, "t")
+        (tmp_path / "locked").rename(home)
+        assert on_host.answers(host) and on_host.followed(host, "t", log) == "3" and on_host.remove(host, "t")
+        log.seek(0)
+        assert log.read() == b"done\n"
+
+
 def commit(repo: Path, message: str) -> str:
     git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", message)
     return git(repo, "rev-parse", "HEAD")
@@ -215,7 +233,7 @@ def git(at: Path, *args: str) -> str:
 def test_a_wait_goes_on_where_the_log_stops_and_answers_how_the_run_ended(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, says: bytes, ends: str) -> None:
     """The line drops twice, once while the run prints and once as it is asked how it ended."""
-    printed, shown = b"one\ntwo\nthree\n", []
+    printed = b"one\ntwo\nthree\n"
     drops = iter([True, False, True, False, False])
 
     def heard(command: Sequence[str], hear: Callable[[bytes], object]) -> int:
@@ -231,9 +249,9 @@ def test_a_wait_goes_on_where_the_log_stops_and_answers_how_the_run_ended(
     monkeypatch.setattr(on_host, "heard", heard)
     monkeypatch.setattr(on_host, "answer_of", lambda ask: next(answer for answer in iter(ask, object()) if answer is not None))
     with open(tmp_path / "log", "w+b") as log:
-        assert on_host.wait("u@box", "t", log, shown.append) == ends
+        assert on_host.wait("u@box", "t", log) == ends
         log.seek(0)
-        assert log.read() == b"".join(shown) == printed
+        assert log.read() == printed
 
 
 def test_a_host_answers_once_its_home_is_open(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -253,6 +271,17 @@ def test_a_call_that_hangs_up_ends_what_it_started_and_starts_nothing_more(monke
     assert ended == [["ssh", "a"]]
     with pytest.raises(SystemExit, match="the call is over"):
         on_host.begun(["ssh", "b"])
+
+
+def test_a_call_that_hangs_up_ends_every_connection_though_each_is_forgotten_as_it_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(on_host, "HUNG_UP", threading.Event())
+    monkeypatch.setattr(on_host, "STARTED", started := set())
+    for _ in range(3):
+        one = Mock()
+        one.kill = lambda one=one: started.discard(one)
+        started.add(one)
+    on_host.hang_up()
+    assert not started
 
 
 def test_a_repo_has_a_dev_shell_where_the_commits_flake_names_one(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -42,8 +42,9 @@ SSH = ("ssh", "-oBatchMode=yes", "-oConnectTimeout=10", "-oServerAliveInterval=1
 # What tells one run from another at the end of a tree's name; the name before it may end in a digit of its own, as `web-2` beside `web`.
 DATED = "[0-9]" * 4 + "-[0-9][0-9]-[0-9][0-9]T" + "[0-9]" * 6 + "Z"
 
+TAKEN_OVER = f"[ ! -d ~/.cache/retro-kept ] || [ -e ~/{KEPT} ] || mv ~/.cache/retro-kept ~/{KEPT}  # its name until mx 1.3"
 MAKE = f"""mkdir -p ~/.cache && cd ~/.cache || exit
-[ ! -d retro-kept ] || [ -e ~/{KEPT} ] || mv retro-kept ~/{KEPT}  # its name until mx 1.3
+{TAKEN_OVER}
 mkdir -p -m 700 ~/{RUNS} ~/{KEPT} && cd ~/{RUNS} || exit
 find . -mindepth 1 -maxdepth 1 -mtime +{IDLE_DAYS} | while read -r idle; do
     (exec 8>> "$idle/lock"; flock -n 8 && rm -rf -- "$idle")
@@ -67,7 +68,8 @@ WRITES = f"""{GIT_THERE}
 cd ~/{RUNS}/"$1" && exec 7> writing && flock 7 && echo $$ > writing || exit"""
 # Reads lines of a bare repo, a copy and the objects to take from it, both paths in the home; prints lines of a bare repo
 # and an object it then holds, with everything it reaches: git refuses a ref whose history is cut off in a shallow copy.
-FILL = fr"""mkdir -p -m 700 ~/{KEPT}; exec 8> ~/{KEPT}/lock && flock -s 8 || exit
+FILL = fr"""{TAKEN_OVER}
+mkdir -p -m 700 ~/{KEPT}; exec 8> ~/{KEPT}/lock && flock -s 8 || exit
 while IFS=$'\t' read -r bare copy objects; do
     refspecs=(); for object in $objects; do refspecs+=("$object:refs/held/$object"); done
     git --git-dir="$HOME/$bare" fetch --quiet --no-tags "$HOME/$copy" "${{refspecs[@]}}" < /dev/null ||
@@ -260,9 +262,9 @@ def start(host: str, tree: str, script: str, *args: str, as_worker: bool = True)
     on(host, "start the run", START, tree, *args, given=RUN % (ADMITTED if as_worker else ""))
 
 
-def wait(host: str, tree: str, log: BinaryIO, show: Callable[[bytes], object] = lambda new: None) -> str | None:
+def wait(host: str, tree: str, log: BinaryIO) -> str | None:
     """`followed`, over as many connections as that takes; None once the host has not answered for GIVE_UP."""
-    return answer_of(lambda: followed(host, tree, log, show))
+    return answer_of(lambda: followed(host, tree, log))
 
 
 def followed(host: str, tree: str, log: BinaryIO, show: Callable[[bytes], object] = lambda new: None) -> str | None:
@@ -389,7 +391,7 @@ def ran(step: str, command: Sequence[str], check: bool = True, given: str = "", 
 
 
 STARTED: set[subprocess.Popen] = set()
-STARTING = threading.Lock()
+STARTING = threading.RLock()  # taken again by `hang_up` where a signal came while this thread held it
 HUNG_UP = threading.Event()
 
 
@@ -406,5 +408,5 @@ def hang_up() -> None:
     """End every connection and start no other; what runs on a host goes on there."""
     with STARTING:
         HUNG_UP.set()
-        for running in STARTED:
+        for running in list(STARTED):  # which other threads take theirs from meanwhile
             running.kill()
