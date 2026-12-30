@@ -11,11 +11,11 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .disk import ASK_WAIT, Disk, Memo, NONE_YET
-from .kept import Kept, LOOSE, key_path, read_json, write_json
-from .sources import RUNNING, Sources, said_command
-from .pages import Pages
-from .owner import Owner
+from ..disk_watch import ASK_WAIT, Disk, Memo, NONE_YET
+from ..hub_state import Kept, LOOSE, key_path, read_json, write_json
+from .facts import RUNNING, Sources, said_command
+from ..pages import Pages
+from .ownership import Owner
 from .panes import Panes
 
 

@@ -7,7 +7,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from .sources import Sources
+from .session.facts import Sources
 
 
 REPORT_DAYS = 14

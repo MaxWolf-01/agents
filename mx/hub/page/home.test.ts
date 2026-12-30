@@ -6,7 +6,7 @@ import { QUEUE } from "./queueview.ts";
 import { text, type El } from "./view.ts";
 
 const NOW = +new Date(2026, 11, 28, 15) / 1000, HOUR = 3600, DAY = 86400;
-const life = (items: { id: string; source: string; title: string; host: string }[] = []) => ({ queue: {}, life: { items, failed: [] }, judged: {}, judgedFailed: [], ranking: null });
+const life = (items: { id: string; source: string; title: string; host: string }[] = []) => ({ queue: {}, life: { items, failed: [] }, tracked: { items: [], failed: [] }, judged: {}, judgedFailed: [], ranking: null });
 const home = (over: Partial<Home> = {}): Home => ({ units: [], picked: null, whole: false, numbers: false, queue: { all: [], read: life(), project: "" }, reports: null, hours: null,
   silent: [], names: {}, targets: new Map(), now: NOW, ...over });
 const a = unit("a", { repo: "alpha", last: NOW - 2 * HOUR, first: NOW - 2 * HOUR }), b = unit("b", { repo: "alpha", last: NOW - HOUR, first: NOW - 2 * DAY });

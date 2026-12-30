@@ -206,21 +206,23 @@ def test_a_unit_set_aside_lets_its_place_go_and_pinning_it_brings_it_back(four: 
     assert held() == (False, 3)
 
 
-# --- a session with a `job run --tty` job of its own running waits on the user
+# --- a session with a job of its own that waits on the user does too
 
 
-def test_a_session_waits_on_the_user_for_its_oldest_running_tty_job(four: InProcess) -> None:
+def test_a_session_waits_on_the_user_for_the_job_that_asked_first(four: InProcess) -> None:
     four.registered(WORKER, "busy")
     four.registered(SPIKER, "waiting", waiting_for="permission prompt")
-    # The one that waited longest is neither the first made nor the last, and its start, in another offset as
-    # `date -Iseconds` writes it, sorts last as text.
-    four.job("apt", WORKER, started="2026-11-01T09:05:00+00:00")
-    four.job("unlock", WORKER, command="unlock --at 5", started="2026-11-01T10:00:00+01:00")
-    four.job("pin", WORKER, started="2026-11-01T09:02:00+00:00")
+    # The one that waited longest is neither the first made nor the last, nor the first started, and the time it asked,
+    # in another offset as `date -Iseconds` writes it, sorts last as text.
+    four.job("apt", WORKER, waits="2026-11-01T09:05:00+00:00", started="2026-11-01T08:00:00+00:00")
+    four.job("unlock", WORKER, command="unlock --at 5", waits="2026-11-01T10:00:00+01:00", started="2026-11-01T08:30:00+00:00")
+    four.job("pin", WORKER, waits="2026-11-01T09:02:00+00:00", started="2026-11-01T08:10:00+00:00")
     assert four.view(WORKER)["tty_job"] == {"job": "unlock", "command": "unlock --at 5", "at": datetime(2026, 11, 1, 9, 0, tzinfo=UTC).timestamp()}
     assert [unit for unit, _ in numbered(four)] == [WORKER, SPIKER, ORCHESTRATOR, STRANGER], "beside the session blocked in its terminal"
-    for name in ("apt", "unlock", "pin"):
-        four.job(name, WORKER, ended=True)
+    four.job("unlock", WORKER, waits=False)
+    four.job("pin", WORKER, waits=False)
+    assert four.view(WORKER)["tty_job"]["job"] == "apt", "one that was answered runs on and waits no more"
+    four.job("apt", WORKER, ended=True)
     assert four.view(WORKER)["tty_job"] is None
     assert [unit for unit, _ in numbered(four)] == [SPIKER, WORKER, ORCHESTRATOR, STRANGER]
 
@@ -229,8 +231,7 @@ def test_no_other_job_waits_on_the_user(w: InProcess) -> None:
     for session in (STRANGER, NOVICE):
         w.opened(note_of(w, session), session)
     w.registered(STRANGER)
-    w.job("build", STRANGER, tty=False, command="make")
-    w.job("script", STRANGER, tty=False, command="bash -c 'echo one\ntty=1\n'")
+    w.job("build", STRANGER, waits=False, command="make")
     w.job("done", STRANGER, ended=True)
     w.job("killed", STRANGER, pid=fakes.NO_PROCESS)
     w.job("ownerless", None)
@@ -322,6 +323,8 @@ def test_a_question_a_later_session_took_over_needs_the_user_there_alone(asker: 
     os.utime(asker.kept / "index.html", (w.clock.tick(),) * 2)
     assert asker.needs() is None
     assert w.view(STRANGER)["needs_you"]["questions"] == 1
+    (after / "previous").unlink()
+    assert asker.needs() == (1, 0, False), "once the successor goes, the question waits on this session again"
 
 
 def test_a_session_that_comes_to_need_the_user_keeps_its_place(asker: Asker) -> None:

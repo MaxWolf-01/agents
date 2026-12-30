@@ -13,9 +13,9 @@ import pytest
 
 import fakes
 from fakes import InProcess, page
-from hub.disk import RETRY_FIRST
+from hub.disk_watch import RETRY_FIRST
 from hub.pages import PAGES
-from hub.owner import FORK_RECORD
+from hub.session.ownership import FORK_RECORD
 
 ONE = "aaaaaaaa-0000-4000-8000-000000000001"
 OTHER = "bbbbbbbb-0000-4000-8000-000000000002"
@@ -283,7 +283,7 @@ def test_a_job_list_that_fails_again_for_the_same_reason_is_asked_again_at_its_n
         raise ChildProcessError("job: broken")
 
     lists, w.hub.sources.listed_jobs = w.hub.sources.listed_jobs, refuses
-    w.job("late-build", ONE, tty=False, command="make late")
+    w.job("late-build", ONE, waits=False, command="make late")
     settled(w)
     w.clock.tick(RETRY_FIRST)
     settled(w)
@@ -321,3 +321,161 @@ def test_the_command_that_resumes_an_antigravity_session_follows_what_its_status
         runs_on(effort)
         settled(w)
         assert w.view(session)["resume"].endswith(f"--effort {effort}")
+
+
+def test_a_first_read_checks_each_sessions_previous_a_fixed_number_of_times(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """a-first-read-grows-with-the-sessions-not-their-square: reading N sessions on a fresh hub
+    checks each session's `previous` a fixed number of times, not N times per session."""
+    def count_first_read(n: int) -> tuple[int, dict[str, dict]]:
+        base = tmp_path / f"n{n}"
+        base.mkdir()
+        with fakes.process_kept():
+            w = InProcess(base)
+            monkeypatch.setenv("HOME", str(w.home))
+            alpha = w.repo("alpha", [("map-columns", None, ONE)])
+            sids = [f"{i:08x}-0000-4000-8000-{i:012x}" for i in range(1, n + 1)]
+            for i, sid in enumerate(sids):
+                d = w.home / ".claude" / PAGES / sid
+                page(d / "agent-repo", f"{alpha / 'agent'}\n")
+                page(d / "session.md", f"---\nsession: {sid}\n---\n\n# Session {i}\n")
+                if i == 0:
+                    w.turn_record(d, 1, "Which way", questions=("Q1",), at=w.clock.tick())
+                elif i == 1:
+                    page(d / "previous", f"{sids[0]}\n")
+                    w.turn_record(d, 0, "Carried", questions=("Q1",), at=w.clock.tick())
+                else:
+                    w.turn_record(d, 1, f"Turn {i}", at=w.clock.tick())
+                w.opened(page(d / "index.html"), sid)
+                w.registered(sid, cwd=alpha)
+            hub = w.loaded(w.hub.kept.state)
+            assert hub.disk.watch.start()
+            try:
+                calls: list = []
+                real_predecessor = hub.units.page_reader.predecessor
+                monkeypatch.setattr(hub.units.page_reader, "predecessor", lambda d: (calls.append(d), real_predecessor(d))[1])
+                view, _ = hub.units.hub_read()
+                by_unit = {u["unit"]: u for u in view["units"]}
+                return len(calls), by_unit
+            finally:
+                hub.disk.watch.off("the test is done")
+
+    small_n, large_n = 10, 40
+    small_calls, small_units = count_first_read(small_n)
+    large_calls, large_units = count_first_read(large_n)
+    first_id = f"{1:08x}-0000-4000-8000-{1:012x}"
+    second_id = f"{2:08x}-0000-4000-8000-{2:012x}"
+    assert small_units[first_id]["needs_you"]["questions"] == 0 and small_units[second_id]["needs_you"]["questions"] == 1
+    assert large_units[first_id]["needs_you"]["questions"] == 0 and large_units[second_id]["needs_you"]["questions"] == 1
+    assert small_calls == small_n and large_calls == large_n
+
+
+def test_a_session_shows_a_successor_coming_and_going(w: InProcess, agent: Path) -> None:
+    """A session that gets a successor, and one whose successor goes, show it without re-reading unrelated units."""
+    for sid, headline, questions in ((ONE, "Open question", ("Q1",)), (OTHER, "Other work", ())):
+        d = w.home / ".claude" / PAGES / sid
+        page(d / "agent-repo", f"{agent}\n")
+        page(d / "session.md", f"---\nsession: {sid}\n---\n\n# {headline}\n")
+        w.turn_record(d, 1, headline, questions=questions, at=w.clock.tick())
+        w.opened(page(d / "index.html"), sid)
+    w.hub.kept.mark("visit", {"unit": ONE})
+    w.clock.tick()
+    settled(w)
+    assert w.view(ONE)["needs_you"] == {"questions": 1, "todos": 0, "unseen": False}
+    [ask] = w.view(ONE)["asks"]
+    assert ([(o["letter"], o["pick"]) for o in ask["options"]], "I would take a: it is shorter" in ask["pick"]) == ([("a", True), ("b", False)], True)
+
+    succ_id = "cccccccc-0000-4000-8000-000000000003"
+    succ = w.home / ".claude" / PAGES / succ_id
+    page(succ / "agent-repo", f"{agent}\n")
+    page(succ / "previous", f"{ONE}\n")
+    w.turn_record(succ, 0, "Carried", questions=("Q1",), at=w.clock.tick())
+    page(succ / "index.html")
+    assert units_read(w) == {ONE}
+    assert w.view(ONE)["needs_you"] is None and w.view(ONE)["asks"] == []
+
+    shutil.rmtree(succ)
+    assert units_read(w) == {ONE}
+    assert w.view(ONE)["needs_you"] == {"questions": 1, "todos": 0, "unseen": False}
+
+    other_dir = w.home / ".claude" / PAGES / OTHER
+    page(other_dir / "previous", f"{ONE}\n")
+    w.turn_record(other_dir, 0, "Carried", questions=("Q1",), at=w.clock.tick())
+    assert ONE in units_read(w)
+    assert w.view(ONE)["needs_you"] is None
+
+    (other_dir / "previous").unlink()
+    assert units_read(w) == {ONE, OTHER}
+    assert w.view(ONE)["needs_you"] == {"questions": 1, "todos": 0, "unseen": False}
+
+    assert str(other_dir) in w.hub.disk.watch.wds
+    (w.home / ".claude/sessions" / f"{OTHER[:8]}.json").unlink()
+    w.hub.kept.state_file(OTHER).unlink()
+    settled(w)
+    assert str(other_dir) not in w.hub.disk.watch.wds
+
+
+def test_a_successor_in_a_new_profile_directory_updates_the_session_it_followed(w: InProcess, agent: Path) -> None:
+    """A successor appearing under a newly created profile directory dirties the session it followed."""
+    for sid, headline, questions in ((ONE, "First unit", ()), (OTHER, "Open question", ("Q1",))):
+        d = w.home / ".claude" / PAGES / sid
+        page(d / "agent-repo", f"{agent}\n")
+        page(d / "session.md", f"---\nsession: {sid}\n---\n\n# {headline}\n")
+        w.turn_record(d, 1, headline, questions=questions, at=w.clock.tick())
+        w.opened(page(d / "index.html"), sid)
+    w.hub.kept.mark("visit", {"unit": OTHER})
+    w.clock.tick()
+    settled(w)
+    assert w.view(OTHER)["needs_you"] == {"questions": 1, "todos": 0, "unseen": False}
+
+    work = w.home / ".claude-work"
+    succ = work / PAGES / "cccccccc-0000-4000-8000-000000000004"
+    page(succ / "agent-repo", f"{agent}\n")
+    page(succ / "previous", f"{OTHER}\n")
+    w.turn_record(succ, 0, "Carried", questions=("Q1",), at=w.clock.tick())
+    page(succ / "index.html")
+    (work / "sessions").mkdir(parents=True)
+    assert units_read(w) == {OTHER}
+    assert w.view(OTHER)["needs_you"] is None
+
+
+def test_a_first_read_shares_citations_per_repo_and_never_rereads_the_registry_per_page(
+    w: InProcess, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """a-first-read-grows-with-the-sessions-not-their-square: reading many sessions with open
+    questions in one agent repo builds `qualified.cites` once per repo and never calls
+    `registered_names` per page."""
+    alpha = w.repo("alpha", [("map-columns", None, ONE)])
+    sids = [f"{i:08x}-0000-4000-8000-{i:012x}" for i in range(1, 7)]
+    for i, sid in enumerate(sids):
+        d = w.home / ".claude" / PAGES / sid
+        page(d / "agent-repo", f"{alpha / 'agent'}\n")
+        page(d / "session.md", f"---\nsession: {sid}\n---\n\n# Session {i}\n")
+        w.turn_record(d, 1, f"About map-columns D1 in session {i}", questions=("Q1",), at=w.clock.tick())
+        w.opened(page(d / "index.html"), sid)
+        w.registered(sid, cwd=alpha)
+    hub = w.loaded(w.hub.kept.state)
+    cites_calls, reg_calls = [], []
+    real_cites = hub.units.page_reader.qualified.cites
+    real_reg = hub.units.page_reader.registered_names
+    monkeypatch.setattr(hub.units.page_reader.qualified, "cites", lambda a: (cites_calls.append(a), real_cites(a))[1])
+    monkeypatch.setattr(hub.units.page_reader, "registered_names", lambda: (reg_calls.append(None), real_reg())[1])
+    view, _ = hub.units.hub_read()
+    assert len(view["units"]) == len(sids)
+    assert all(len(u["asks"]) == 1 for u in view["units"])
+    assert (len(cites_calls), len(reg_calls)) == (1, 0)
+
+
+def test_an_ended_sessions_open_cards_render_only_once_it_resumes(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ended sessions show no `asks`, so their cards are not rendered until the session runs again."""
+    alpha = w.repo("alpha", [("map-columns", None, ONE)])
+    d = w.home / ".claude" / PAGES / ONE
+    page(d / "agent-repo", f"{alpha / 'agent'}\n")
+    page(d / "session.md", f"---\nsession: {ONE}\n---\n\n# Ended\n")
+    w.turn_record(d, 1, "Waiting on Q1", questions=("Q1",), at=w.clock.tick())
+    w.opened(page(d / "index.html"), ONE)
+    asks_calls = []
+    real_asks = w.hub.units.asks
+    monkeypatch.setattr(w.hub.units, "asks", lambda *a, **k: (asks_calls.append(None), real_asks(*a, **k))[1])
+    assert w.view(ONE)["asks"] == [] and not asks_calls
+    w.registered(ONE, cwd=alpha)
+    assert len(w.view(ONE)["asks"]) == 1 and len(asks_calls) == 1

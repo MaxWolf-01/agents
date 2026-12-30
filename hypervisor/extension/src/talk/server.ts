@@ -1,7 +1,7 @@
 // The talk's page and its end of the sound: one page at a time, on a port of this machine. The page holds no key, and
 // is told none.
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import http from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import type { Screen, Talk } from "./run.ts";
@@ -18,6 +18,7 @@ const FILES: Record<string, [file: string, type: string]> = {
 	"/sample.ogg": ["sample.ogg", "audio/ogg"],
 	"/keys.js": [`${HOUSE}/house-style/keys.js`, "text/javascript; charset=utf-8"],
 	"/tokens.css": [`${HOUSE}/house-style/tokens.css`, "text/css; charset=utf-8"],
+	...Object.fromEntries(readdirSync(new URL(`${HOUSE}/house-style/schemes`, import.meta.url)).map((name) => [`/schemes/${name}`, [`${HOUSE}/house-style/schemes/${name}`, "text/css; charset=utf-8"] as [string, string]])),
 	"/fonts.css": [`${HOUSE}/fonts/fonts.css`, "text/css; charset=utf-8"],
 	...Object.fromEntries(FONTS.map((name) => [`/${name}.woff2`, [`${HOUSE}/fonts/${name}.woff2`, "font/woff2"] as [string, string]])),
 };
@@ -81,6 +82,7 @@ export async function serve({ port, at = [], past, begin, log = () => {} }: Serv
 		const screen: Screen = {
 			state: (view) => void send({ type: "state", view }),
 			show: (shown) => void send({ type: "show", ...shown }),
+			unheard: () => void send({ type: "unheard" }),
 			hangup() {
 				heard = undefined;
 				send({ type: "hangup" });

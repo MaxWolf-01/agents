@@ -23,6 +23,8 @@ Kinds, by severity:
 - clipped: a box with overflow hidden cuts an HTML text off, by an ellipsis or plainly
   (reported, never fatal: a truncated title is sometimes the design). Its --json cutters
   tell the box meant to truncate from one that was not.
+- scrolls: with --one-screen, a page taller than one screen of --width by 900 pixels, or a
+  box on it that scrolls down.
 - unmeasurable: the page never finished loading or never stopped moving, so nothing on it was
   measured.
 
@@ -51,7 +53,7 @@ clip is read as a rectangle, and text the page makes inert, or a modal dialog le
 hidden. The paint-over check asks only inside the window, and a pair that meets outside it keeps
 its finding.
 
-Exit codes: 0 nothing found, 1 an escape or an overlap, 2 a page that never loaded or stopped moving,
+Exit codes: 0 nothing found, 1 an escape, an overlap or a page past its one screen, 2 a page that never loaded or stopped moving,
 3 the run itself failed, a usage error among them. A page that could not be measured outranks a
 finding, so a run holding both exits 2.
 
@@ -59,6 +61,7 @@ Examples:
 
     render-lint figure.html
     render-lint app.html --narrow              # also at 150% zoom and at 700px
+    render-lint options.html --one-screen      # what a question links: all of it seen at once
     render-lint page.html?theme=night#row-3    # a query and a fragment go on the address
     render-lint figure.html --crops /tmp/lint  # a PNG per finding, to look at
     render-lint board.html --cache ~/.cache/mx/page-cache  # the CDN answered from disk after the first run
@@ -103,6 +106,11 @@ STILL = r"""
 # Readings that have to agree before a page counts as at rest: three, so the quiet window is two
 # settle intervals of the page's clock wide.
 AGREE = 3
+# How far the box that scrolls furthest down does.
+INNER = """() => Math.max(0, ...[...document.body.querySelectorAll("*")]
+  .filter((e) => e.clientHeight && e.checkVisibility({ visibilityProperty: true }) && ["auto", "scroll"].includes(getComputedStyle(e).overflowY))
+  .map((e) => e.scrollHeight - e.clientHeight))"""
+SCREEN = 900  # pixels high
 # Seconds between looks at the requests still in flight, and at what the browser has yet to render,
 # while a page waits on them.
 REQUEST_POLL = 0.05
@@ -432,6 +440,8 @@ class Args:
     narrow: bool = False
     """Also measure each page at width/1.5 (the window at 150% zoom) and at 700px, in the same tab,
     narrowest last; a width not narrower than --width is skipped."""
+    one_screen: bool = False
+    """Fail a page that is taller than one screen at --width, for a page that has to be taken in at once."""
     pad: float = 6.0
     """Clearance in pixels an SVG text needs from its rect's edge before it counts as tight."""
     settle: float = 0.25
@@ -448,7 +458,7 @@ class Args:
     (page_cache.py says how). A copy is never refreshed, so a page linking an address whose content
     moves is measured against the day it was first fetched."""
     json: bool = False
-    """Emit findings as a JSON array. Schema: [{"file": str, "width": int, "kind": "escapes"|"overlap"|"tight"|"clipped"|"unmeasurable", "where": str, "el": str, "text": str, "by": float, "box": {"x","y","w","h"}, "crop": str|null}], `crop` null without --crops and for a finding past the page's edge, and a clipped finding adds "cutters": [str], every box that cuts off what the boxes inside it left showing."""
+    """Emit findings as a JSON array. Schema: [{"file": str, "width": int, "kind": "escapes"|"overlap"|"tight"|"clipped"|"scrolls"|"unmeasurable", "where": str, "el": str, "text": str, "by": float, "box": {"x","y","w","h"}, "crop": str|null}], `crop` null without --crops and for a finding past the page's edge, and a clipped finding adds "cutters": [str], every box that cuts off what the boxes inside it left showing."""
 
 
 def chromium(args: Args) -> list[dict]:  # pragma: no cover: drives Chromium, which test_render_lint.py's checks run
@@ -461,7 +471,7 @@ def chromium(args: Args) -> list[dict]:  # pragma: no cover: drives Chromium, wh
                                      args=[f"--mx-run={os.environ.get('MX_RUN') or os.getcwd()}"])
         # One context, a tab per address: a fresh document and window each time, and whatever the
         # pages fetch in common, a graph engine among them, fetched once.
-        context = browser.new_context(viewport={"width": args.width, "height": 900})
+        context = browser.new_context(viewport={"width": args.width, "height": SCREEN})
         for spec in args.files:
             page = context.new_page()
             page.clock.install()
@@ -510,6 +520,9 @@ def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
             found.append(unmeasurable(width, restless))
             continue
         here = page.evaluate(MEASURE, args.pad)
+        if args.one_screen and width == args.width and (over := max(page.viewport_size["height"] - SCREEN, page.evaluate(INNER))) > 0:
+            here.append({"kind": "scrolls", "where": "page", "el": "", "by": over, "text": f"past one screen of {width}x{SCREEN}",
+                         "box": {"x": 0, "y": SCREEN, "w": width, "h": over}})
         for f in [f for f in here if same(f) not in made]:
             f["width"] = width
             if args.crops:

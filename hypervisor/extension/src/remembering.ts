@@ -24,6 +24,8 @@ export interface Remembering {
 	tools: ToolDefinition[];
 	/** Saves a report and starts a turn on it, or hands it to the turn that runs. `false` where it was not saved. */
 	report(text: string): boolean;
+	/** Whether a report is saved that no turn has read yet, of which pi may not know. */
+	owes(): boolean;
 }
 
 /** How a report of `Remembering.report` shows in pi. */
@@ -250,6 +252,8 @@ export function remembering(pi: ExtensionAPI, { dir, opening, status }: { dir: s
 		return { cancel: true };
 	});
 	return {
+		// With a fault no turn reads any until the next start.
+		owes: () => open !== undefined && !open.fault && open.reports.unread().length > 0,
 		tools: memoryTools(() => held().memory),
 		async typed(text, images, queued) {
 			const o = open;

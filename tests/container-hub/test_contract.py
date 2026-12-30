@@ -8,11 +8,12 @@ from types import SimpleNamespace
 import pytest
 
 from fakes import MX, InProcess, page
-from hub.owner import USER
+from hub.session.ownership import USER
 from hub.server import ROUTES
 from hub.units import rail_index
 from hub_checks import ORCHESTRATOR, SPIKER, note_of, titled
 
+PROPOSER = "acacacac-0000-4000-8000-000000000003"
 TSC = MX.parent / "node_modules" / ".bin" / "tsc"
 
 
@@ -32,6 +33,11 @@ def test_the_hubs_answers_are_what_the_contract_says(w: InProcess) -> None:
     page(w.home / "logs/runs/retro.jsonl", json.dumps({"ts": "2026-12-20T10:00:00+01:00", "unit": "retro", "outcome": "ok", "page": str(page(w.home / "retro.html")),
                                                        "headline": {"open tickets": 3}}) + "\n")
     w.hub.queue.judgments_file, w.hub.queue.rank_command = w.home / "hv/judgments.json", "true"
+    page(w.home / "hv/judgments.json", json.dumps({"ticket/app:idea": {"urgent": 1, "important": 1, "why": "", "step": "", "left": True}}))
+    app = w.repo("app", [("idea", None, PROPOSER)])
+    page(app / "agent/board.html")
+    page(app / "agent/tickets/idea.md", "---\nstatus: proposed\npriority: 2\nsize: S\n---\n\n# An idea\n\n## Brief\n\nAn idea.\n\n## Questions\n\n- [D1] **Is it wanted?** Say.\n")
+    w.registered(PROPOSER, "idle", cwd=app)
     page(w.home / "hv/ranking.json", json.dumps({"pid": 1, "started": "1", "last": 1000, "next": None, "running": False, "every": 3000}))
     said = {"Index": rail_index(w.hub.units.hub_view()), "Details": w.hub.units.unit_read(ORCHESTRATOR),
             "Reports": w.hub.reports.reports_answer(), "StartOffer": w.hub.starts.start_form(), "Targets": w.hub.moves.targets()}
@@ -43,6 +49,7 @@ def test_the_hubs_answers_are_what_the_contract_says(w: InProcess) -> None:
     listed = w.hub.queue.life_items("followup", [{"title": "Pay the rent", "due": None}])
     from_copy = w.hub.units.with_copies("pc", None, f"/api/u/{gone}")
     assert from_copy and said["Index"]["ranking"] and any(u["killed"] for u in said["Index"]["units"]) and said["Details"]["members"] and said["Details"]["asks"]
+    assert [t["asks"] for t in said["Index"]["tracked"]["items"]] == [["idea D1"]] and said["Index"]["judged"]["items"]["ticket/app:idea"]["left"]
     assert said["Reports"]["reports"] and said["StartOffer"]["harnesses"]
     project = w.scratch / "contract"
     project.mkdir()

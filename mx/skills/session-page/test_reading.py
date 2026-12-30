@@ -314,8 +314,10 @@ def test_a_message_another_session_sent_is_on_its_turn_under_that_sessions_name(
     t = tmp_path / "t.jsonl"
     t.write_text(transcript.read_text() + "".join(json.dumps(e) + "\n" for e in entries))
     page = view_of(worked_example, t)
-    assert {row.key: [(s.name, s.text) for s in row.turn.sent] for row in page.rows if row.turn.sent} == {
+    assert {row.key: [(s.who, s.text) for s in row.turn.sent] for row in page.rows if row.turn.sent} == {
         "03": [("agents-d2", "merged, the tree is yours"), ("another session", "me too")], "04": [("agents-d2", "ruled good to ship, dispatch both")]}
+    copied = session_page.conversation(page, metadata=False)
+    assert "**Session agents-d2**\n\nmerged, the tree is yours" in copied and "**Another session**\n\nme too" in copied
     said = messages_of(page)
     assert {key: [m[: len(s)] for m, s in zip(said[key], start)] for key, start in SAMPLE.items()} == SAMPLE
     assert {key: len(m) for key, m in said.items()} == {key: len(start) for key, start in SAMPLE.items()}
@@ -701,12 +703,12 @@ def test_session_page_prints_where_the_next_record_goes(
 
 
 def test_the_turns_carry_no_heading_and_the_column_heading_no_rule(worked_example: Path, transcript: Path) -> None:
-    """Pins the format: the turns open on the first turn, and the timeline's heading is the column's
+    """Pins the format: the turns open on the first turn, and the links' heading is the column's
     first element."""
     page = render_session(worked_example, transcript, now=NOW)
     turns = re.search(r'<section class="turns"[^>]*>(.*?)<(?:details|article)', page, re.S).group(1)
     assert turns.strip() == ""
-    assert re.search(r'<aside class="column"[^>]*>\s*<div class="column-head"><h2 [^>]*id="column-title">Timeline</h2>', page)
+    assert re.search(r'<aside class="column"[^>]*>\s*<div class="column-head"><h2 [^>]*id="column-title">', page)
 
 
 def did(at: str, *blocks: dict) -> str:
@@ -925,6 +927,42 @@ def test_sessions_read_in_one_process_read_each_previous_once(
     }
     reads = Counter(p for p in opened if p.endswith(f"/{session_page.PREVIOUS}"))
     assert set(reads.values()) == {1} and len(reads) == len(chain) - 1
+
+
+def test_following_index_matches_unindexed_handoffs_and_checks_each_previous_once(
+    chain: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One pass per place (`following_in`) gives every session the same handoff links as scanning per
+    session, ignores non-directories and self-links, and checks each directory's `previous` once."""
+    transcript = tmp_path / "t.jsonl"
+    expected = handoffs_of(chain, transcript)
+    (chain[CHAIN[0]].parent / "stray-file").write_text("not a session\n")
+    self_loop = chain[CHAIN[0]].parent / "self-loop"
+    self_loop.mkdir()
+    (self_loop / session_page.PREVIOUS).write_text("self-loop\n")
+
+    checked: list[str] = []
+    real_predecessor = session_page.predecessor
+    monkeypatch.setattr(session_page, "predecessor", lambda d: (checked.append(os.fspath(d)), real_predecessor(d))[1])
+
+    cache: dict[Path, tuple[dict[str, str], dict[str, tuple[str, ...]]]] = {}
+
+    def index(place: Path) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+        resolved = place.resolve()
+        if resolved not in cache:
+            cache[resolved] = session_page.following_in(resolved)
+        return cache[resolved]
+
+    token = session_page.FOLLOWING.set(session_page.Following(
+        before=lambda place, sid: index(place)[0].get(sid, ""),
+        after=lambda place, sid: index(place)[1].get(sid, ()),
+    ))
+    try:
+        actual = handoffs_of(chain, transcript)
+    finally:
+        session_page.FOLLOWING.reset(token)
+    assert actual == expected
+    assert Counter(checked) == {os.fspath(d): 1 for d in [*chain.values(), self_loop]}
 
 
 def rewritten(chain: dict[str, Path]) -> Path:

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from agy import LOG, about, agy_directory, conversation_of, home
 from base_harness import loaded_json
-from transcripts import call_entry, user_entry
+from transcripts import JOB_FAILED, JOB_SAYS, call_entry, user_entry
 
 HOLDS = ("PLANNER_RESPONSE", "USER_INPUT", "step_index", "run_command", "read_file", "invoke_subagent")
 
@@ -23,12 +23,23 @@ AGY_TOOLS = {
 }
 # The subtype of the entry that stands where a hook sent an Antigravity turn back, which Claude Code marks nowhere.
 SENT_BACK = "sent_back"
+# A message in the wrapper Antigravity gives it: its sender's id, its text.
+MESSAGE = re.compile(r"<SYSTEM_MESSAGE>\n\[Message\] timestamp=\S+ sender=(\S+) priority=\S+ content=(.*)\n</SYSTEM_MESSAGE>", re.S)
+# What the first result of a call that goes on without its turn names the task or the subagents by, each the sender of
+# the messages that bring the rest.
+STARTED = {"Bash": re.compile(r"Tool is running as a background task with task id: (\S+)"), "Agent": re.compile(r'"conversationId":\s*"([^"]+)"')}
+# How a background task's last message opens, and what it says of a command that failed, above what the command printed.
+FINISHED = re.compile(r'\ATask id "[^"]*" finished with result:\n')
+FAILED = re.compile(r"^Command exited with code (?!0\.)", re.M)
 # What a tool's result opens with in an Antigravity transcript; a call still running has no second line.
 AGY_HEADER = re.compile(r"Created At: .*\n(?:Completed At: (.*)\n)?")
 
 
 def owns_line(line: dict) -> bool:
     return "step_index" in line
+
+
+LINE_BY_LINE = False
 
 
 def entries(lines: Iterable[dict], transcript: Path) -> list[dict]:
@@ -41,15 +52,22 @@ def entries(lines: Iterable[dict], transcript: Path) -> list[dict]:
 
 def translated(lines: Iterable[dict]) -> list[dict]:
     """An Antigravity transcript's lines as entries. Its results name no call: they follow the reply that made the
-    calls, in the calls' order. A call is dated from its result, which holds when it began."""
+    calls, in the calls' order. A call is dated from its result, which holds when it began. One that goes on in the
+    background gets another result from each message that brings what came of it.
+    A message that lands while the session rests starts a turn, as do those that land with it; one that lands mid-turn
+    joins the turn, unless a call's result holds it."""
     entries: list[dict] = []
     open_calls: list[dict] = []  # the last reply's calls with no result yet
+    started: dict[str, str] = {}  # the call each task and subagent came of, by the id it sends under
+    answered: set[str] = set()  # those of the calls a message has brought something of
+    woke: dict = {}  # the entry of the message that started this turn, until the first reply
     resting = False  # whether the last reply ended its turn
     for line in lines:
         kind, at, text = line["type"], agy_time(line, line["created_at"]), line.get("content") or ""
         if kind == "USER_INPUT":
             if not (typed := agy_request(text)).startswith("/compact"):  # agy answers that one itself
                 entries.append(user_entry(at, typed))
+                resting, woke = False, {}
         elif kind == "PLANNER_RESPONSE":
             entries.append({"type": "assistant", "timestamp": at, "message": {"usage": usage(line), "content": [
                 *([{"type": "thinking", "thinking": line["thinking"]}] if line.get("thinking") else []),
@@ -57,18 +75,35 @@ def translated(lines: Iterable[dict]) -> list[dict]:
             named = [(f"{line['step_index']}.{i}", *from_agy_tool(c["name"], c.get("args") or {})) for i, c in enumerate(line.get("tool_calls") or [])]
             open_calls = [call_entry(tool, given, at, key) for key, tool, given in named]
             entries += open_calls
-            resting = not open_calls
+            resting, woke = not open_calls, {}
         elif kind == "GENERIC" and open_calls:
             call, *open_calls = open_calls
             call["timestamp"] = at
             header = AGY_HEADER.match(text)
+            made = call["message"]["content"][0]
+            if names := STARTED.get(made["name"]):
+                started |= dict.fromkeys(names.findall(text), made["id"])
             done = agy_time(line, header[1]) if header and header[1] else at
-            entries.append(user_entry(done, [{"type": "tool_result", "tool_use_id": call["message"]["content"][0]["id"],
-                                              "content": text[header.end():] if header else text,
-                                              "is_error": line["status"] in ("ERROR", "INVALID", "CANCELED")}]))
-        elif kind == "SYSTEM_MESSAGE" and line["source"] == "SYSTEM" and resting:  # a finished task's, which starts a turn
-            entries.append(user_entry(at, text) | {"origin": {"kind": "task"}})
-            resting = False
+            entries.append(result_entry(done, made["id"], text[header.end():] if header else text, line["status"] in ("ERROR", "INVALID", "CANCELED")))
+        elif kind == "SYSTEM_MESSAGE" and line["source"] == "SYSTEM":
+            sender, said, wrapper = message(text)
+            failed = bool(FAILED.search(said.split("\nCommand output:\n")[0]) if FINISHED.match(said) else JOB_FAILED.match(said))
+            brought = brings(sender, said, started)
+            if brought:
+                made = started[sender]
+                entries.append(result_entry(at, made, brought, failed) | {"more": made in answered})
+                answered.add(made)
+            name = sender_name(sender, said, started)
+            sent_in = {"name": name, "text": FINISHED.sub("", said), "session": not name, "failed": failed}
+            if resting:
+                # its text is counted once, with the call's result where that holds it
+                woke = user_entry(at, wrapper if brought else text) | {"peers": [sent_in]}
+                entries.append(woke)
+                resting = False
+            elif woke:
+                woke["peers"].append(sent_in)
+            elif not brought:
+                entries.append({"type": "attachment", "timestamp": at, "attachment": {"type": "queued_command", "prompt": text}, "peers": [sent_in]})
         elif kind == "SYSTEM_MESSAGE" and "injected by a PostInvocation hook" in text:
             entries.append({"type": "system", "subtype": SENT_BACK, "timestamp": at})
     return entries
@@ -84,6 +119,37 @@ def agy_request(text: str) -> str:
     """What the user typed, without what Antigravity adds under it."""
     typed = re.search(r"<USER_REQUEST>\n(.*?)\n</USER_REQUEST>", text, re.S)
     return typed[1] if typed else text
+
+
+def message(text: str) -> tuple[str, str, str]:
+    """The sender's id and the text of a message Antigravity gave the session, and how agy introduces it: no sender and
+    the whole of it, where its wrapper is another agy version's."""
+    found = MESSAGE.search(text)
+    return (found[1], found[2].strip(), text[:found.start(2)]) if found else ("", text, "")
+
+
+def brings(sender: str, said: str, started: dict[str, str]) -> str:
+    """What a message adds to the result of the call its sender came of: a finished task's output, or what a subagent
+    says. Nothing where it is of no call the transcript holds, a job's, or a task's word before its end."""
+    if sender not in started or JOB_SAYS.match(said):
+        return ""
+    return said if "/task-" not in sender else said[end.end():] if (end := FINISHED.match(said)) else ""
+
+
+def sender_name(sender: str, said: str, started: dict[str, str]) -> str:
+    """Who sent a message, as `peers` names them. agy gives an id alone: a background task's is
+    `<conversation>/task-<n>`, any other is a conversation's."""
+    if not sender:
+        return "Antigravity"
+    if job := JOB_SAYS.match(said):
+        return f"job {job[1]}"
+    if "/task-" in sender:
+        return "background task"
+    return "subagent" if sender in started else ""
+
+
+def result_entry(at: str, call: str, content: str, failed: bool) -> dict:
+    return user_entry(at, [{"type": "tool_result", "tool_use_id": call, "content": content, "is_error": failed}])
 
 
 def usage(line: dict) -> dict | None:

@@ -36,9 +36,10 @@ class Tab:
 
     def __init__(self, found: dict[int, list[dict]] | None = None, tall: int = 900, scrolled: int = 0,
                  moving: tuple[int, ...] = (), settling: float = 0, slow: bool = False, pending: bool = False,
-                 undrawn: float = 0) -> None:
+                 undrawn: float = 0, inner: int = 0) -> None:
         self.found, self.tall, self.scrolled, self.moving = found or {}, tall, scrolled, moving
         self.slow, self.pending, self.settling, self.undrawn = slow, pending, settling, undrawn
+        self.inner = inner  # how far a box on it scrolls down
         self.resized = 0.0
         self.viewport_size: dict = {}
         self.now, self.real, self.ticks = 0.0, 0.0, 0
@@ -78,6 +79,8 @@ class Tab:
             return None
         if script == render_lint.UNRENDERED:
             return int(self.real < self.undrawn)
+        if script == render_lint.INNER:
+            return self.inner
         if script == "document.documentElement.scrollWidth":
             return width
         if script == "document.documentElement.scrollHeight":
@@ -138,6 +141,12 @@ def test_a_narrower_width_that_is_not_narrower_than_the_given_one_is_skipped():
     tab = Tab()
     lint(tab, width=600, narrow=True)
     assert widths_read(tab) == [600, 400]
+
+
+def test_a_page_past_one_screen_fails_only_where_it_has_to_be_taken_in_at_once():
+    assert [(f["kind"], f["by"]) for f in lint(Tab(tall=1300), one_screen=True, narrow=True)] == [("scrolls", 400)]
+    assert [f["by"] for f in lint(Tab(inner=250), one_screen=True)] == [250]
+    assert lint(Tab(tall=900), one_screen=True) == [] and lint(Tab(tall=1300)) == []
 
 
 def test_a_query_and_a_fragment_go_on_the_address(tmp_path):
@@ -238,9 +247,10 @@ def found_in(*kinds: str) -> list[dict]:
     ((), 0),
     (("tight", "clipped"), 0),
     (("escapes",), 1),
+    (("scrolls",), 1),
     (("clipped", "overlap"), 1),
     (("overlap", "unmeasurable"), 2),
-], ids=["nothing found", "only soft findings", "an escape", "an overlap", "a page that could not be measured outranks a finding"])
+], ids=["nothing found", "only soft findings", "an escape", "a page past its one screen", "an overlap", "a page that could not be measured outranks a finding"])
 def test_the_exit_code_says_the_worst_of_what_was_found(kinds, code):
     assert main(Args(files=[Path("page.html")]), lambda args: found_in(*kinds)) == code
 

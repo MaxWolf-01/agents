@@ -9,6 +9,7 @@ tests/hosts/readings.test.
 import io
 import json
 import sys
+import time
 
 import pytest
 
@@ -29,15 +30,20 @@ def entry(**said) -> dict:
 
 
 def r(target: str, *, account="personal", isolated=True, state="up", held=0, slots=6, offers=("x86_64",),
-      free=8388608, most=10485760, pressure=1.0, withholds=(), placement=None, slow_line=None, room=None):
+      free=8388608, most=10485760, pressure=1.0, withholds=(), placement=None, slow_line=None, room=None, runs=(), harnesses=None):
     slow = hosts.SlowLine(*slow_line) if isinstance(slow_line, tuple) else slow_line
     return Reading(target, target.split("@")[1], account, isolated, state, held, slots, list(offers), free, most,
-                   pressure, list(withholds), placement, slow, [], room)
+                   pressure, list(withholds), placement, slow, list(runs), room, harnesses or {})
 
 
-def keeps(*, worker=None, now=(), next=()) -> dict:
+def keeps(*, worker=None, now=(), next=(), **said) -> dict:
     """What `room list --json` says on a machine that keeps a list, of what `hosts` reads there."""
-    return {"worker": worker, "now": list(now), "next": list(next)}
+    return {"worker": worker, "now": list(now), "next": list(next), **said}
+
+
+def desk(*, until=None, runs=(), worker=None) -> Reading:
+    """A machine that takes agents' work only while it is open, here until <until>."""
+    return r("agent@desk", placement="last", runs=runs, room=keeps(worker=worker, by_word=True, open_until=until))
 
 
 # --- what a probe that did not end well reads as
@@ -126,7 +132,7 @@ def test_json_names_each_field_of_a_reading() -> None:
     assert json.dumps(hosts.row(reading, "A box."), separators=(",", ":")) == (
         '{"target":"agent@box","host":"box","account":"personal","isolated":true,"state":"up","slots_held":1,"slots":6,'
         '"offers":["gpu","x86_64"],"free_kb":9000000,"most_kb":16000000,"cpu_pressure":2.5,"withholds":["docker"],"placement":"last",'
-        '"slow_line":{"cap_kbit":720,"line_kbit":800},"runs":[],"room":null,"description":"A box."}')
+        '"slow_line":{"cap_kbit":720,"line_kbit":800},"runs":[],"room":null,"harnesses":{},"description":"A box."}')
 
 
 # --- placing a spawn
@@ -211,6 +217,44 @@ def test_a_spawn_no_host_takes_now_waits_or_is_never_placed(
     assert hosts.place(readings, account, needs) == ([], code)
 
 
+FULL = keeps(worker="2 heavy runs wait here already")
+UNTIL = 1798664400
+
+
+@pytest.mark.parametrize(("placed", "asks", "readings"), [
+    pytest.param([], "max@desk", [desk(), r("agent@pc", state="locked"), r("agent@xmg19", state="unreachable")], id="closed, while one other is locked"),
+    pytest.param([], "max@desk", [desk(), r("agent@pc", state="unreachable"), r("agent@xmg19", room=FULL)], id="closed, while one other answers"),
+    pytest.param([], "max@desk", [desk(), r("agent-hl@pc", account="helferline")], id="closed, while one answers that never could"),
+    pytest.param(["agent@desk"], "max@desk", [desk(), r("agent@pc", state="unreachable"), r("agent@xmg19", state="unreachable")], id="closed, once none answers"),
+    pytest.param([], "max@pc", [desk(), r("agent@pc", state="unreachable")], id="closed, asked from a machine that so answers itself"),
+    pytest.param(["agent@desk"], "max@desk", [desk(until=UNTIL), r("agent@pc", room=FULL)], id="open, while the others are full"),
+    pytest.param(["agent@pc", "agent@desk"], "max@desk", [desk(until=UNTIL), r("agent@pc", room=keeps())], id="open, after one that has room"),
+    pytest.param([], "max@desk", [desk(until=UNTIL), r("other@desk", account="x", runs=("dispatch-lamp-a",)), r("agent@pc", room=FULL)], id="open, with its one worker, another user's"),
+    pytest.param(["agent@desk"], "max@desk", [desk(until=UNTIL, runs=("dispatch-lamp-a",)), r("agent@pc", state="unreachable")], id="open, with one worker, once none answers"),
+    pytest.param([], "max@desk", [desk(until=UNTIL, worker="it runs on battery"), r("agent@pc", room=FULL)], id="open, without room"),
+])
+def test_a_machine_that_takes_work_by_word_takes_a_worker_while_open_or_while_no_other_answers(
+        monkeypatch: pytest.MonkeyPatch, placed: list[str], asks: str, readings: list[Reading]) -> None:
+    monkeypatch.setattr(hosts, "here", lambda: asks)
+    chosen, code = hosts.place(readings, "personal", ())
+    assert ([target for target, _ in chosen], code) == (placed, 0 if placed else WAITS)
+
+
+def test_opening_a_machine_runs_its_own_room_there_and_none_the_list_does_not_hold(
+        tmp_path, monkeypatch: pytest.MonkeyPatch, in_process) -> None:
+    (tmp_path / "machines.json").write_text(json.dumps([{"name": "desk", "workers": [{"user": "max"}, {"user": "agent"}]}, {"name": "pc", "workers": [{"user": "agent"}]}]))
+    monkeypatch.setattr(hosts, "MACHINES", tmp_path / "machines.json")
+    ran = []
+    monkeypatch.setattr(hosts.subprocess, "run", lambda command, **_: ran.append(command) or hosts.subprocess.CompletedProcess(command, 3))
+    monkeypatch.setattr(hosts, "here", lambda: "max@pc")
+    assert in_process(hosts.main, "open", "desk", "--until", "22:00").returncode == 3
+    monkeypatch.setattr(hosts, "here", lambda: "max@desk")
+    assert in_process(hosts.main, "close", "desk").returncode == 3
+    assert ran == [["ssh", *hosts.SSH_OPTS, "max@desk", "room", "open", "--until", "22:00"], ["room", "close"]]
+    refused = in_process(hosts.main, "open", "barn", "--until", "22:00")
+    assert refused.returncode == 2 and "no such host: barn (have: desk pc)" in refused.stderr and len(ran) == 2
+
+
 def test_with_no_machines_list_a_spawn_goes_to_this_machine_while_it_has_the_memory_and_what_is_asked() -> None:
     def alone(**said) -> Reading:
         return r(hosts.here(), account=None, isolated=None, held=None, slots=None, pressure=None, **said)
@@ -229,6 +273,43 @@ def test_with_no_machines_list_the_list_is_this_machine_unless_one_was_named(
     with pytest.raises(SystemExit):
         hosts.worker_entries()
     assert f"no machines list at {tmp_path / 'machines.json'}" in capsys.readouterr().err
+
+
+SIGNED_OUT = "agy is not signed in"
+
+
+def test_a_spawn_goes_only_where_its_base_harness_can_run_and_waits_for_one_nobody_can_ask() -> None:
+    cannot, can = r("agent@xmg19", harnesses={"agy": SIGNED_OUT, "claude": None}), r("agent@pc", pressure=9, harnesses={"agy": None, "claude": None})
+    assert hosts.place([cannot, can], "personal", (), "agy") == ([("agent@pc", True)], 0)
+    assert [target for target, _ in hosts.place([cannot, can], "personal", (), "claude")[0]] == ["agent@xmg19", "agent@pc"]
+    assert [hosts.place([cannot, r("agent@pc", state=state)], "personal", (), "agy") for state in ("unreachable", "locked")] == [([], WAITS)] * 2
+    slow = r("agent@pc", harnesses={"agy": hosts.UNSAID})
+    assert hosts.place([cannot, slow], "personal", (), "agy") == ([], WAITS), "a slow answer is no refusal"
+    assert hosts.place([cannot], "personal", (), "agy") == ([], NEVER) == hosts.place([can], "personal", (), "pi")
+
+
+def test_what_each_base_harness_lacks_there_is_read_of_a_host_that_is_up() -> None:
+    lines = ("arch=x86_64", f"harness=agy|{SIGNED_OUT}", "harness=claude|")
+    assert hosts.reading(entry(), answer(*lines)).harnesses == {"agy": SIGNED_OUT, "claude": None}
+    assert hosts.reading(entry(), answer("locked=1", *lines)).harnesses == {}
+
+
+def test_place_refuses_an_account_no_entry_names_and_says_what_no_host_can_run(tmp_path, monkeypatch: pytest.MonkeyPatch, in_process) -> None:
+    listed = [{"name": "pc", "workers": [{"user": "agent", "account": "personal"}, {"user": "hl", "account": "helferline"}]},
+              {"name": "desk", "workers": [{"user": "max", "account": None}]}]
+    (tmp_path / "machines.json").write_text(json.dumps(listed))
+    monkeypatch.setattr(hosts, "MACHINES", tmp_path / "machines.json")
+    monkeypatch.setattr(hosts, "here", lambda: "max@desk")
+    monkeypatch.setattr(hosts, "probe", lambda *_: pytest.fail("asked a machine"))
+    refused = in_process(hosts.main, "place", "work")
+    assert (refused.returncode, refused.stdout, refused.stderr) == (1, "", "hosts: no machine runs workers on account work (have: helferline personal)\n")
+    monkeypatch.setattr(hosts, "probe", lambda *_: answer("held=0", "slots=6", f"harness=agy|{SIGNED_OUT}"))
+    nowhere = in_process(hosts.main, "place", "personal", "--harness", "agy")
+    assert f"0 of 6 slots held on pc   cpu -% waiting   - free for workers   offers -   no worker on agy: {SIGNED_OUT}\n" in nowhere.stderr
+    assert nowhere.returncode == 1 and nowhere.stderr.endswith(
+        f"no host on account personal can run a worker on agy: agent@pc: {SIGNED_OUT}; max@desk: {SIGNED_OUT}\n")
+    (tmp_path / "machines.json").write_text(json.dumps(listed[1:]))
+    assert "no machine runs workers on account" not in in_process(hosts.main, "place", "work").stderr, "a list that names no account has none to hold a spawn to"
 
 
 def test_each_host_comes_with_whether_it_is_isolated_and_one_whose_entry_does_not_say_is_not() -> None:
@@ -253,9 +334,12 @@ def test_placer_readings_name_a_slow_line_cap_when_on_and_omit_it_otherwise() ->
     pytest.param(r("agent@pc", held=2, room=keeps()), "pc has room for a worker", id="room"),
     pytest.param(r("agent@pc", held=2, room=keeps(worker="2 heavy runs wait here already")),
                  "pc takes no worker: 2 heavy runs wait here already", id="no room"),
+    pytest.param(desk(), "desk has room for a worker; closed for work while another machine answers", id="closed"),
+    pytest.param(desk(until=UNTIL), "desk has room for a worker; open for work until 21:00", id="open"),
     pytest.param(r("agent@pc", state="unreachable"), "-", id="unreachable"),
 ])
-def test_the_placer_says_of_each_machine_whether_it_takes_a_worker(reading: Reading, says: str) -> None:
+def test_the_placer_says_of_each_machine_whether_it_takes_a_worker(monkeypatch: pytest.MonkeyPatch, reading: Reading, says: str) -> None:
+    monkeypatch.setattr(hosts.time, "localtime", time.gmtime)
     assert f"   {says}   cpu " in hosts.show([reading]).replace("unreachable ", "unreachable   ")
 
 

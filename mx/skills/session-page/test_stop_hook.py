@@ -50,7 +50,7 @@ from stop_hook import decide
 
 @pytest.mark.starts_process
 def test_the_hooks_load_with_no_tyro_which_their_headers_do_not_name() -> None:
-    loads = 'import sys; sys.modules["tyro"] = None; import stop_hook, write_hook, answer_hook, live_hook, session_page, earlier'
+    loads = 'import sys; sys.modules["tyro"] = None; import stop_hook, write_hook, answer_hook, live_hook, session_page, earlier, find_questions'
     done = subprocess.run([sys.executable, "-c", loads], cwd=Path(stop_hook.__file__).parent, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
 
@@ -83,7 +83,13 @@ def looked_back() -> list[tuple[Path, Path, bool]]:
 
 
 @pytest.fixture
-def run(opened: list[str], looked_back: list) -> Callable[[dict], None]:
+def searched() -> list[tuple[Path, Path]]:
+    """Each start of the finder of the user's questions: its session's directory and transcript."""
+    return []
+
+
+@pytest.fixture
+def run(opened: list[str], looked_back: list, searched: list) -> Callable[[dict], None]:
     """End the turn of the hook JSON given."""
 
     def opens(page: str) -> str:
@@ -91,7 +97,8 @@ def run(opened: list[str], looked_back: list) -> Callable[[dict], None]:
         return "started a browser"
 
     return lambda hook: stop_hook.end_turn(
-        hook, opens, lambda directory, said: looked_back.append((directory, said, (directory / PAGE).exists())))
+        hook, opens, lambda directory, said: looked_back.append((directory, said, (directory / PAGE).exists())),
+        lambda *asked: searched.append(asked))
 
 
 def shown(capsys: pytest.CaptureFixture) -> str:
@@ -220,6 +227,17 @@ def test_the_end_of_a_sessions_first_turn_alone_starts_the_look_for_earlier_sess
     (directory / EARLIER).touch()  # as the look leaves it from its start
     run(payload(directory, said))
     assert len(looked_back) == 1
+
+
+def test_every_turn_that_reaches_the_page_has_its_questions_looked_for_and_one_sent_back_has_not(
+    worked_example: Path, transcript: Path, run: Callable[[dict], None], searched: list,
+) -> None:
+    run(payload(worked_example, transcript))
+    run(payload(worked_example, transcript))
+    assert searched == [(worked_example, transcript)] * 2
+    (worked_example / "turns" / "04.md").write_text(UNPARSEABLE["no headline"][1])
+    run(payload(worked_example, transcript))
+    assert len(searched) == 2
 
 
 def test_a_session_of_several_turns_starts_no_look(worked_example: Path, transcript: Path, run: Callable[[dict], None], looked_back: list) -> None:
@@ -1078,7 +1096,7 @@ def test_a_turn_that_ends_on_a_chat_reply_and_wrote_no_record_gets_the_reply_as_
     said = turns_on(page)[chat.stem]
     assert said.startswith("chat "), "a chat turn shows chat where a record shows its number"
     head = re.search(r'<div class="chat-head">.*?</summary>', elements(page, chat.stem)[chat.stem], re.S).group(0)
-    assert text_of(head).startswith(f"you {SPOKEN_AFTER['message']['content']}")
+    assert 'class="said you"' in head and SPOKEN_AFTER["message"]["content"] in text_of(head)
     assert [anchor for anchor, turn in elements(page, r"t\d+").items() if re.match(r"<details\b[^>]*\bopen\b", turn)] == ["t04"]
 
 
@@ -1458,7 +1476,7 @@ def handed_over(first_turn: tuple[Path, Path], run: Callable[[dict], None], caps
 
 
 def links_to(page: Path) -> list[str]:
-    """The sessions a page links to, each once: the line under its title and an end of its timeline both link it."""
+    """The sessions a page links to, each once: the line under its title and an end of its links both link it."""
     return list(dict.fromkeys(re.findall(r'href="file://[^"]*/([^"/]+)/index\.html"', page.read_text())))
 
 

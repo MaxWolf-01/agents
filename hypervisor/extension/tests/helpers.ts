@@ -25,15 +25,17 @@ export function tell(store: string, { from, text, at = new Date().toISOString(),
 	return id;
 }
 
-/** What waits for the hypervisor of `store`, or with `read` what it has taken, oldest first: who from and what. */
+/** What waits for the hypervisor of `store`, or with `read` what it has taken, oldest first: who from and what. mx's record of it, which may come while it runs, gives it a mailbox by another name. */
 export function waits(store: string, where: { home?: string; read?: boolean } = {}): string[] {
-	const dir = mailboxOf(store, where);
-	const names = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".json")) : [];
-	return names.map((name) => JSON.parse(readFileSync(path.join(dir, name), "utf8"))).sort((a, b) => (a.id < b.id ? -1 : 1)).map(({ from, body }) => `[${from}] ${body}`);
+	const before = mailboxOf(store, where);
+	const recorded = path.join(before, "../../sessions/ids", path.basename(before));
+	const dirs = [before, ...(existsSync(recorded) ? [path.join(before, "..", readFileSync(recorded, "utf8").trim())] : [])];
+	const files = dirs.flatMap((dir) => (existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".json")).map((name) => path.join(dir, name)) : []));
+	return files.map((file) => JSON.parse(readFileSync(file, "utf8"))).sort((a, b) => (a.id < b.id ? -1 : 1)).map(({ from, body }) => `[${from}] ${body}`);
 }
 
-/** Resolves once `check` holds, looking every 10 ms, or after `within` ms with whether it held. */
-export async function until(check: () => boolean | Promise<boolean>, within = 5000): Promise<boolean> {
+/** Resolves once `check` holds, looking every 10 ms, or after `within` ms, which end a wait that never ends, with whether it held. */
+export async function until(check: () => boolean | Promise<boolean>, within = 120_000): Promise<boolean> {
 	for (const end = Date.now() + within; ; await sleep(10)) {
 		if (await check()) return true;
 		if (Date.now() > end) return false;

@@ -1,14 +1,22 @@
 // Where a tab opens: at the unit its address or its last visit names, once the host that holds the unit has answered.
 import type { Index } from "./contract.ts";
-import { peerOf } from "./hosts.ts";
+import { peerOf, unitAt } from "./hosts.ts";
 import { shown, type Page } from "./pages.ts";
+import type { Step } from "./phone.ts";
 import type { Placed } from "./rail.ts";
 
+/** Where a load of the tab at this path starts: `kept` is the step of the browser's history it is at, null for an address come to, and `last`
+ * the unit this browser was last in, whichever tab was. */
+export function starts(path: string, kept: Pick<Step, "unit"> | null, last: string | null): Pick<Tab, "asked" | "current"> {
+  const named = unitAt(path);
+  return { asked: kept && kept.unit === named ? null : named, current: named ?? (kept ? kept.unit : last) };
+}
+
 export interface Tab {
-  /** The unit the tab's address names, null for an address at none; and the page of it the fragment names. */
+  /** The unit you came to by the tab's address, null for an address at none and at a reload; and the page of it the fragment names. */
   asked: string | null;
   fragment: string;
-  /** The unit it opens at: `asked`, else the one it was last in. */
+  /** The unit it opens at. */
   current: string | null;
   peers: readonly string[];
   /** The peers read whole once, and the units whose details the tab holds. */

@@ -5,7 +5,7 @@ Hi, I'm max, aka the user.
 
 - Don't ask me to do things that you could do yourself.
     - Where a step needs me, I do just that (e.g. touch the yubikey, add a secret to our sops, ...) and you drive the rest (`job run --tty`, `/mx:walkthrough`).
-    - Call `notify` (`notify --help`) iff something is blocked on me and needs me soon, never for news; a `job run --tty` notifies by itself.
+    - Call `notify` (`notify --help`) iff something is blocked on me and needs me soon, never for news; a `job` whose command asks for me notifies by itself.
 
 - Explain your decisions clearly. I'm learning. Don't assume I know better. Assume you need to teach me (and make me actually learn and understand fundamental concepts, even when I delegate). 
 - I don't read any messages you send mid-turn -- I only read the session page (which your turn's last message is part of).
@@ -152,7 +152,7 @@ Make anything you run more than once, or whose flags are worth varying, a CLI: a
 
 Read the repo's Makefile or justfile before dev work: it carries the project's commands (checks, tests, servers).
 
-Read any website that isn't paywalled or gated as clean markdown with `curl defuddle.md/<url>`, rather than with raw curl or the webfetch tool, whose summary suits a very long noisy page and almost nothing else.
+Read any web page as clean markdown with `yoink read <url>`, rather than with raw curl or the webfetch tool, whose summary suits a very long noisy page and almost nothing else.
 
 If you find a tool that would help you accomplish your task more efficiently / effectively isn't installed, you have several options:
 - Python tools: `uv run --with package command` (or `uvx package@latest`), the preferred way where the right tool exists on PyPI.

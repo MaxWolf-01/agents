@@ -21,6 +21,10 @@ export const keyOf = <K extends Key>(U: K): K | string => (U?.includes("/") ? U.
 export const keyIn = <K extends Key>(net: Net, host: string, key: K): K | string => (host === net.home || key == null ? key : `${host}/${key}`);
 export const base = (net: Net, host: string | null | undefined): string => (!host || host === net.home ? "" : `/h/${encodeURIComponent(host)}`);
 
+/** The address the hub tab has while you are in the unit, the homepage's where you are in none, and the unit an address names. */
+export const addressOf = (U: string | null): string => (U === null ? "/" : `/u/${U.split("/").map(encodeURIComponent).join("/")}`);
+export const unitAt = (path: string): string | null => (path.startsWith("/u/") ? decodeURIComponent(path.slice(3)) : null);
+
 /** The peer an address of this hub's is under, or null. */
 export function hostIn(net: Net, url: unknown): string | null {
   const named = String(url).replace(net.origin, "").match(/^\/h\/([^/?#]+)\//)?.[1];

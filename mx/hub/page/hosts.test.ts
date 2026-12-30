@@ -1,10 +1,15 @@
 import { expect, test } from "bun:test";
 import { row, NET } from "./fixtures.ts";
-import { base, hosted, hostIn, hostOf, keyIn, keyOf, outgoing, toHost, under } from "./hosts.ts";
+import { addressOf, base, hosted, hostIn, hostOf, keyIn, keyOf, outgoing, toHost, under, unitAt } from "./hosts.ts";
 
 test("a unit of this host keeps its key, a peer's is keyed under its host and back", () => {
   expect([keyIn(NET, "pc", "s1"), keyIn(NET, "laptop", "s1"), keyIn(NET, "laptop", null)]).toEqual(["s1", "laptop/s1", null]);
   expect([keyOf("laptop/s1"), keyOf("s1"), hostOf(NET, "laptop/s1"), hostOf(NET, "s1"), hostOf(NET, null)]).toEqual(["s1", "s1", "laptop", "pc", "pc"]);
+});
+
+test("a unit has an address of its own, a peer's under its host, and the homepage the hub's root", () => {
+  expect(["s1", "laptop/s1", "a b/s1", null].map(addressOf)).toEqual(["/u/s1", "/u/laptop/s1", "/u/a%20b/s1", "/"]);
+  expect(["/u/s1", "/u/laptop/s1", "/u/a%20b/s1", "/", "/landscape"].map(unitAt)).toEqual(["s1", "laptop/s1", "a b/s1", null, null]);
 });
 
 test("a peer's address goes through its relay and back, whole or from the root, and any other stays as it is", () => {

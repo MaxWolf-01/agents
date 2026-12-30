@@ -1,7 +1,7 @@
-// The tool-call log: a drawer over the right side, the tasks and the timeline both, showing what the
+// The tool-call log: a drawer over the right side, the tasks and the links both, showing what the
 // focused turn did (page.js marks that turn's block .cur); with none focused, the turn under way's,
 // else the newest turn's; k on the newest turn goes on to the turn under way. l opens and closes
-// it, a turn's button opens it on that turn, and Esc closes it. While a turn is under way, the top of the timeline
+// it, a turn's button opens it on that turn, and Esc closes it. While a turn is under way, the top of the links
 // says what the agent is doing (#now), and a click there opens the log on that turn.
 // The log shows a turn at one of three levels, one choice for the whole log: a line per stretch of work,
 // named by what the agent said before it; a row per step under each; or everything, each step's
@@ -166,7 +166,7 @@
   panel.setAttribute("aria-label", "the log")
   document.body.append(panel)
   // its left edge is the tasks' left edge, whatever width they have (folded, the narrow layout's single
-  // column), so it covers the tasks and the timeline whole; where they are hidden (a phone, on the turns), the window
+  // column), so it covers the tasks and the links whole; where they are hidden (a phone, on the turns), the window
   const tasks = document.querySelector(".tasks")
   const place = () => (panel.style.left = `${tasks ? tasks.getBoundingClientRect().left : 0}px`)
   if (tasks) new ResizeObserver(place).observe(tasks)
@@ -177,14 +177,14 @@
   let toLive = false, cursorWas
   const target = () => (window.liveCalls && (toLive || !cursor()) ? LIVE : focused())
   const LIVE = "live"
-  // a turn as the timeline has it: its number and headline, or `chat` and its reply's first line; the one under way by the
+  // a turn by its number and headline, or `chat` and its reply's first line; the one under way by the
   // now line, which drawNow writes
   const label = (b) => {
     if (b === LIVE) return '<span class="now-line"></span>'
     if (!b) return "no turn yet"
     return `<span class="v-num">${b.matches("details.turn") ? b.id.slice(1) : "chat"}</span> ${esc(gist(b))}`
   }
-  const gist = (b) => group(b).querySelector(".hl").textContent
+  const gist = (b) => ticks[blocks.indexOf(b)].querySelector(".hl").textContent
   let shownFor = null
 
   // what a step wrote and read, as the model sees it: a thought or a call's request written, and the call's result read
@@ -352,11 +352,10 @@
   // a click anywhere else hands the keys back to the turns
   document.addEventListener("mousedown", (e) => { if (keyed && !panel.contains(e.target)) steer(false) })
 
-  // ---- what the agent does now, at the top of the timeline: the model's line (now_line.py) while it is a current one,
+  // ---- what the agent does now, at the top of the links: the model's line (now_line.py) while it is a current one,
   // else the newest step in the words the log has for it
 
-  // on a phone, the width at which page.css shows one view at a time, the timeline is below the tasks, so its first
-  // entry stands over both
+  // on a phone, the width at which page.css shows one view at a time, it stands over the tasks too
   const side = document.querySelector(".side"), phone = matchMedia("(max-width: 44rem)")
   const placeNow = () => (phone.matches ? side.prepend(nowRow) : columnHead.after(nowRow))
   placeNow()
@@ -432,6 +431,8 @@
     toLive = false
     isOpen() ? draw() : toggle(true)
   })
+  // on a phone, which has no Esc, the way out of the log: a view's name, or the bar's control to the newest turn
+  document.querySelectorAll("#views, .bar .newest").forEach((el) => el.addEventListener("click", () => toggle(false)))
   nowRow.addEventListener("click", () => { toLive = !!window.liveCalls; isOpen() ? draw() : toggle(true) })
   poll()
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll() })

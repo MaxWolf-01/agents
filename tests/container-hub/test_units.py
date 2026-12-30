@@ -16,9 +16,9 @@ import pytest
 from fakes import NO_COMMIT, SELF_STARTED, InProcess, diffview_page, page, served, ticket, ticket_text
 from fakes import recorded as recorded_as
 from hub_checks import NOVICE, ORCHESTRATOR, SPIKER, STRANGER, TREE, WORKER, epoch, line, said, titled, transcript_of, values, written
-from hub.disk import RETRY_FIRST
-from hub.kept import write_json
-from hub.owner import USER
+from hub.disk_watch import RETRY_FIRST
+from hub.hub_state import write_json
+from hub.session.ownership import USER
 
 RETIRER = "ffffffff-0000-4000-8000-000000000006"
 LATECOMER = "cdcdcdcd-0000-4000-8000-000000000008"  # renders its session page late
@@ -384,11 +384,11 @@ def waiting(w: InProcess) -> InProcess:
     """NOVICE's session, idle, with three jobs of its own that run, and one of an agent spawned for it."""
     w.opened(page(w.home / "notes/scratch.html"), NOVICE)
     w.registered(NOVICE)
-    w.job("backend-wait", NOVICE, tty=False, command="gh pr checks --watch", agent=(os.getpid(), SELF_STARTED), started="2026-10-12T15:25:00+02:00")
-    w.job("review-watch", NOVICE, tty=False, command="diffview a..b --watch --open", until_stopped=True, started="2026-10-12T13:27:00+00:00")
-    w.job("make-1a2b3c", NOVICE, tty=False, command="bash -c 'eval make test'", as_="make test", call=True, returned=True,
+    w.job("backend-wait", NOVICE, waits=False, command="gh pr checks --watch", agent=(os.getpid(), SELF_STARTED), started="2026-10-12T15:25:00+02:00")
+    w.job("review-watch", NOVICE, waits=False, command="diffview a..b --watch --open", until_stopped=True, started="2026-10-12T13:27:00+00:00")
+    w.job("make-1a2b3c", NOVICE, waits=False, command="bash -c 'eval make test'", as_="make test", call=True, returned=True,
           started="2026-10-12T13:26:00+00:00")
-    w.job("docs-survey", "5ba5ba5b-0000-4000-8000-00000000000a", tty=False, origin=NOVICE, origin_agent=(os.getpid(), SELF_STARTED), command="make docs", as_="subagent docs",
+    w.job("docs-survey", "5ba5ba5b-0000-4000-8000-00000000000a", waits=False, origin=NOVICE, origin_agent=(os.getpid(), SELF_STARTED), command="make docs", as_="subagent docs",
           started="2026-10-12T13:28:00+00:00")
     return w
 
@@ -399,14 +399,14 @@ RUNNING = [("backend-wait", "gh pr checks --watch", False), ("make-1a2b3c", "mak
 
 
 def test_an_idle_session_waits_on_each_of_its_jobs_that_still_run(waiting: InProcess) -> None:
-    waiting.job("ls-4d5e6f", NOVICE, tty=False, command="ls", call=True)  # which has not returned
-    waiting.job("old-build", NOVICE, tty=False, command="make old", ended=True)
-    waiting.job("strangers", STRANGER, tty=False, command="make strange")
+    waiting.job("ls-4d5e6f", NOVICE, waits=False, command="ls", call=True)  # which has not returned
+    waiting.job("old-build", NOVICE, waits=False, command="make old", ended=True)
+    waiting.job("strangers", STRANGER, waits=False, command="make strange")
     written(transcript_of(waiting, NOVICE), line(type="assistant", timestamp="2026-10-12T13:20:00.000Z", message={"role": "assistant", "content": [
         {"type": "tool_use", "id": "toolu_bg", "name": "Bash", "input": {"command": "make test", "run_in_background": True}}]}))
     assert (waiting.view(NOVICE)["state"], waits(waiting, NOVICE)) == ("idle", RUNNING)
     assert waiting.view(NOVICE)["background"][0]["at"] == epoch("2026-10-12T13:25:00+00:00")
-    waiting.job("make-1a2b3c", NOVICE, tty=False, ended=True)
+    waiting.job("make-1a2b3c", NOVICE, waits=False, ended=True)
     assert waits(waiting, NOVICE) == [RUNNING[0], *RUNNING[2:]]
 
 
@@ -418,11 +418,19 @@ def test_a_unit_says_why_its_sessions_jobs_could_not_be_read_over_those_last_rea
         raise ChildProcessError("job: running: sed and perl have to be on PATH")
 
     lists, hub.sources.listed_jobs = hub.sources.listed_jobs, refused
-    waiting.job("late-build", NOVICE, tty=False, command="make late", started="2026-10-12T13:29:00+00:00")
+    waiting.job("late-build", NOVICE, waits=False, command="make late", started="2026-10-12T13:29:00+00:00")
     assert (waits(waiting, NOVICE), waiting.view(NOVICE)["jobs_unread"]) == (RUNNING, "job: running: sed and perl have to be on PATH")
     hub.sources.listed_jobs = lists
     waiting.clock.tick(RETRY_FIRST)
     assert (waits(waiting, NOVICE), waiting.view(NOVICE)["jobs_unread"]) == ([*RUNNING, ("late-build", "make late", False)], None)
+
+
+def test_a_job_listed_by_a_job_command_that_says_tty_and_not_waits_runs_unmarked(waiting: InProcess) -> None:
+    sources = waiting.hub.sources
+    lists = sources.listed_jobs
+    sources.listed_jobs = lambda: [{**{key: value for key, value in j.items() if key != "waits"}, "tty": True} for j in lists()]
+    waiting.job("late-build", NOVICE, waits=True, command="make late", started="2026-10-12T13:29:00+00:00")
+    assert (waits(waiting, NOVICE), waiting.view(NOVICE)["tty_job"]) == ([*RUNNING, ("late-build", "make late", False)], None)
 
 
 def test_a_cleared_session_waits_on_the_jobs_its_process_started_and_on_those_of_an_agent_spawned_for_it(waiting: InProcess) -> None:
@@ -489,11 +497,11 @@ def test_a_session_mx_has_no_record_of_moves_only_once_its_jobs_have_ended(waiti
         "its end would follow: backend-wait, make-1a2b3c, review-watch (runs until it is stopped), docs-survey", False)
     waiting.ended(NOVICE)
     for name in ("backend-wait", "make-1a2b3c", "docs-survey"):
-        waiting.job(name, NOVICE, tty=False, ended=True)
+        waiting.job(name, NOVICE, waits=False, ended=True)
     status, answer = hub.moves.release({"to": "laptop", "unit": NOVICE}, hub.units.units_as)
     assert (status, answer["error"], release.exists()) == (409, "a job of its own still runs on this host, and mx has no record of the session by which "
         "its end would follow: review-watch (runs until it is stopped)", False), "one that ended too"
-    waiting.job("review-watch", NOVICE, tty=False, ended=True)
+    waiting.job("review-watch", NOVICE, waits=False, ended=True)
     status, answer = hub.moves.release({"to": "laptop", "unit": NOVICE}, hub.units.units_as)
     assert (status, [r["unit"] for r in answer["released"]], json.loads(release.read_text())["to"]) == (200, [NOVICE], "laptop")
 

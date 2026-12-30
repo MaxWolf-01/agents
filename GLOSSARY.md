@@ -76,7 +76,7 @@ The status of a ticket an agent filed that nobody has promoted yet: off the fron
 _Avoid_: backlog, suggested, draft ticket, idea
 
 **Triage**:
-A pass the user starts over the proposed tickets: grouped by shared cause, each is dropped, merged, or promoted to open, and only the design calls go to the user.
+A pass over the proposed tickets that groups them by shared cause and drops, merges or promotes each to open, leaving only the design calls to the user.
 _Avoid_: grooming, backlog review
 
 **Review**:
@@ -201,6 +201,16 @@ _Avoid_: heavy job, check (which is any check)
 Whether a machine can take one more heavy run or worker now, by its own word.
 _Avoid_: slot, capacity
 
+**By word**:
+How a machine that someone sits at takes agents' work: only while the user has opened it, or while no other machine answers.
+_In code_: `by-word`, `by_word`
+_Avoid_: last resort, manual, opt-in
+
+**Open machine**:
+A machine that takes work by word and takes it now because the user said so; any other time it is a closed one.
+_In code_: `open_until`
+_Avoid_: open (bare; a ticket is open too), available, unlocked (a machine whose home is encrypted is unlocked)
+
 **Worker queue**:
 The workers of every machine that have not started yet, in the order they start.
 _In code_: `queue`
@@ -318,6 +328,11 @@ _Avoid_: context budget, token budget
 The one page a session's answers live on, and where the user sees what waits on them and where the work stands.
 _Avoid_: session artifact, transcript, notebook, log
 
+**Question of understanding**:
+A question the user asks a session in order to understand something, as against one that asks for work or answers the session's own.
+_Avoid_: user question, open question
+_In code_: `Asked`, `asks`
+
 **Turn notes**:
 What a session hands over of one turn for its page: the facts, the user's calls with their options, the to-dos and the artefacts, in no reader's words yet.
 _Avoid_: draft, summary, report
@@ -374,7 +389,16 @@ _Avoid_: prompting score, prompting tip
 
 **Replay**:
 Messages of the user's put to a model again, as typed and worded another way, to see whether the first reply changes.
-_Avoid_: simulation, A/B test (a coin on live work)
+_Avoid_: simulation, trial (a coin on live work)
+
+**Trial**:
+A change to the workflow tried on the user's own work: a coin puts each question, page or build on the default or on an option, and what became of them is compared.
+_Avoid_: A/B test, experiment
+_In code_: `mx/trials/`, `trial.py`
+
+**Trial side**:
+What a trial gives a thing: its default or one of its options.
+_Avoid_: arm, variant, bucket, group
 
 **Living report**:
 A retro's one report for its tracker, which each run rewrites whole from the last few, so the newest holds what the earlier runs found.

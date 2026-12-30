@@ -47,7 +47,9 @@ export interface Ask {
   detail: string;
   recap: string;
   unblocks: string;
-  options: { letter: string; text: string }[];
+  options: { letter: string; text: string; pick?: boolean }[];
+  /** What the session would take and why, as HTML; "" where it says nothing of it, absent from a host whose hub is older. */
+  pick?: string;
   links: { text: string; href: string }[];
 }
 
@@ -240,6 +242,29 @@ export interface Judgment {
   important: number;
   why?: string;
   step?: string;
+  /** The queue leaves its item out. */
+  left?: boolean;
+}
+/** A ticket, or a finding of a retro, that waits on the user. */
+export interface TrackedItem {
+  id: string;
+  kind: "ticket" | "finding";
+  /** The repo whose tracker holds it. */
+  of: string;
+  title: string;
+  detail: string;
+  /** How it stands there. */
+  says: string;
+  options: string[];
+  /** The handles a session asks its open questions under. */
+  asks: string[];
+  unblocks: string;
+  links: Ask["links"];
+  sig: string;
+}
+export interface Tracked {
+  items: TrackedItem[];
+  failed: { source: string; why: string }[];
 }
 
 /** What a numbers event lays over an index. */
@@ -259,6 +284,7 @@ export interface Index extends Numbers {
   /** The marks, by the item's id on this host. */
   queue?: Record<string, Mark>;
   life?: Life;
+  tracked?: Tracked;
   judged?: { items: Record<string, Judgment>; failed?: string | null };
   /** Null where this hub can ask for none. */
   ranking?: Ranking | null;

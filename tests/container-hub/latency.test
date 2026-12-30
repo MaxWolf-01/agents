@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (a hub in this process, and the world it reads)
 from check import check, finish, until  # noqa: E402
-from hub.disk import RETRY_FIRST  # noqa: E402
+from hub.disk_watch import RETRY_FIRST  # noqa: E402
 
 READER = "aaaaaaaa-0000-4000-8000-000000000001"  # an orchestrator with a page open, its process this one
 TRIAGE = "bbbbbbbb-0000-4000-8000-000000000002"  # a session committing in the same agent repo

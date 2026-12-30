@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { row, unit } from "./fixtures.ts";
-import { opens, waits, type Tab } from "./opening.ts";
+import { opens, starts, waits, type Tab } from "./opening.ts";
 import type { Page } from "./pages.ts";
 
 const page = (group: string, mid: string, over: Partial<Page> = {}): Page => ({ id: `${group}~${mid}`, mid, group, url: `/f/${mid}.html`, path: null, tracker: null, ticket: null,
@@ -9,6 +9,13 @@ const tab = (over: Partial<Tab> = {}): Tab => ({ asked: null, fragment: "", curr
 const at = (U: string, over: Partial<Tab> = {}) => tab({ asked: U, current: U, ...over });
 const UNITS = [unit("a", { title: "Import" }), unit("b")], PAGES = [page("a", "plan"), page("a", "shut", { closed: true }), page("b", "map")];
 const opened = (t: Tab, read = UNITS) => opens(t, read, UNITS, PAGES);
+
+test("a tab starts in the unit its address names, come to by it or in it still after a reload; at the root in the one last entered, unless it was at home there", () => {
+  expect(starts("/u/laptop/a", null, "b")).toEqual({ asked: "laptop/a", current: "laptop/a" });
+  expect(starts("/u/a", { unit: "a" }, "b")).toEqual({ asked: null, current: "a" });
+  expect(starts("/", null, "b")).toEqual({ asked: null, current: "b" });
+  expect(starts("/", { unit: null }, "b")).toEqual({ asked: null, current: null });
+});
 
 test("a tab at a peer's unit waits for the peer, unless it can draw the unit already or the peer has answered", () => {
   const theirs = at("laptop/x"), units = [unit("laptop/x")], held = new Map([["laptop/x", {}]]);

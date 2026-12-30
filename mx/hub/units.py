@@ -15,18 +15,18 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .disk import Disk, Memo
-from .kept import Kept, LOOSE, write_whole
-from .sources import JOBS, RUNNING, Sources, Tracker, account_of, context_use, said_command, usage
+from .disk_watch import Disk, Memo
+from .hub_state import Kept, LOOSE, write_whole
+from .session.facts import JOBS, RUNNING, Sources, Tracker, account_of, context_use, epoch_of, said_command, usage
 from .pages import (
     Page, Pages, STAND_IN, agent_of, may_be_diffview, member_id, page_records, session_member, session_title, stand_in,
     stand_in_url, title_of,
 )
-from .owner import Owner, copy_mark, copy_page
-from .panes import Panes, in_panes
-from .handoff import Handoff
-from .starts import Starts
-from .queue import Queue, signed
+from .session.ownership import Owner, copy_mark, copy_page
+from .session.panes import Panes, in_panes
+from .session.handoff import Handoff
+from .session.start import Starts
+from .user_queue.ranking import Queue, signed
 
 
 NOTHING_SAID = {"questions": 0, "todos": 0, "recorded": 0, "status_line": "", "asks": []}
@@ -60,10 +60,10 @@ KEPT_UNIT = {
 """Fields a kept unit's row must carry, and the types they take, for the rail and its digest to hold."""
 
 REGISTRY, KILLED, RECORDER, STATUSLINES, UNITS = ("registry",), ("killed",), ("recorder",), ("statusline",), ("units",)
-SPENDER, HOURS, PURPOSES, JUDGED, RANKING, PLANS = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("ranking",), ("plans",)
+SPENDER, HOURS, PURPOSES, JUDGED, RANKING, PLANS, TRACKED = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("ranking",), ("plans",), ("tracked",)
 """The readers that are no unit, beside JOBS: the session registry, the sessions that closed unexpectedly and what records them, the statusline inputs and the names of the units'
 state files, which the units share, the quota spender's state, the agent hours, what they were for, the queue's
-judgments, how the ranking that writes them stands and the declared plans. Every other reader of a read of the hub is a unit, by its key."""
+judgments, how the ranking that writes them stands, the declared plans and what waits in the trackers. Every other reader of a read of the hub is a unit, by its key."""
 
 
 class Units:
@@ -74,7 +74,7 @@ class Units:
         self.disk, self.kept, self.sources, self.pages, self.owner = disk, kept, sources, pages, owner
         self.panes, self.handoff, self.starts, self.queue = panes, handoff, starts, queue
         self.front_end, self.page_reader, self.diffview, self.clock = front_end, page_reader, diffview, clock
-        self.page_said: dict[Path, tuple[tuple, dict]] = {}
+        self.page_said: dict[Path, tuple[tuple, bool, dict]] = {}
         self.common: dict = {}
         """What the last read found of what the units share: the running sessions (`live`), the statusline inputs (`inputs`)
         and the context use they give (`contexts`), and the names of the units' state files (`names`)."""
@@ -213,7 +213,7 @@ class Units:
                                    else {"status": "gone", "title": s, "diff": []})} for s in slugs]
         state = None if not session else self.sources.shown_state(entry, memo) if entry else "ended"
         last = self.last_turn(session_page, entry, memo)
-        said = self.page_says(session_page.parent if session_page and session_page.is_file() else None)
+        said = self.page_says(session_page.parent if session_page and session_page.is_file() else None, memo, with_asks=state in LIVE_STATES)
         title = ((records and session_title(records)) or (session and self.sources.transcript_read(session, memo).title) or (entry or {}).get("name")
                  or (f"session {session[:8]}" if session else "loose pages"))
         board = tracker.agent / "board.html" if tracker else None
@@ -288,25 +288,63 @@ class Units:
             times.append(entry["changed"])
         return max(times, default=0)
 
-    def page_says(self, directory: Path | None) -> dict:
+    def resolve_path(self, path: Path, memo: Memo) -> Path:
+        return memo.for_read(("resolve", path), path.resolve)
+
+    def place_following(self, resolved: Path, memo: Memo) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+        """Who follows whom directly under `resolved`, read in one pass and kept until a session directory or a `previous` file there changes."""
+        def read() -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+            self.disk.looked(resolved, "*")
+            return self.page_reader.following_in(resolved, self.disk.looked)
+
+        return memo.once(("following", resolved), read)
+
+    def following_index(self, memo: Memo):
+        """Per-place `Following` lookups backed by `place_following`, shared profile homes, and per-read path resolution."""
+        return self.page_reader.Following(
+            before=lambda place, sid: self.place_following(self.resolve_path(place, memo), memo)[0].get(sid, ""),
+            after=lambda place, sid: self.place_following(self.resolve_path(place, memo), memo)[1].get(sid, ()),
+            homes=lambda: memo.once("page_homes", lambda: tuple(self.front_end.base_harness.homes())),
+            resolve=lambda path: self.resolve_path(path, memo),
+        )
+
+    def session_following(self, directory: Path, memo: Memo) -> tuple:
+        """Who goes on from `directory`'s session and the stamp of each successor's `turns/00.md` (`CARRIED`).
+        A shared reader of its own per session directory, so a successor coming or going reads only the session it followed again, and warm reads pay one dict lookup."""
+        def read() -> tuple:
+            self.disk.looked(directory / self.page_reader.AGENT_REPO)
+            token = self.page_reader.FOLLOWING.set(self.following_index(memo))
+            try:
+                after = self.page_reader.goes_on_in(directory)
+            finally:
+                self.page_reader.FOLLOWING.reset(token)
+            return tuple((name, str(there), self.disk.stamp(there / "turns" / self.page_reader.CARRIED)) for name, there in sorted(after.items()))
+
+        return memo.once(("following-of", directory), read)
+
+    def page_says(self, directory: Path | None, memo: Memo, *, with_asks: bool = True) -> dict:
         """What a session's page directory says it needs: how many questions and to-dos are open, by the reader's own rule, when
         the newest turn record was written, and the status line, the newest turn's headline: a turn record's H1, or
         the first line of a chat turn's reply. A record's time is its file's, which the transcript would only confirm
         at the cost of reading all of it. Read again only once a record, or the session.md the reader also reads and may
-        refuse, has changed, or the page was rendered: what a later session took over is read from that session's records, and
-        its pickup renders this page."""
+        refuse, or the page or its successors have changed; without `with_asks`, open cards are rendered only once the
+        session can take an answer."""
         if not directory:
             return NOTHING_SAID
         try:
             records = {p: p.stat() for p in sorted((directory / "turns").glob("*.md"))}
         except OSError:  # one gone between the glob and the stat: read at the next look
-            return self.page_said.get(directory, ((), NOTHING_SAID))[1]
-        signature = (self.disk.stamp(directory / "session.md"), self.disk.stamp(directory / "index.html"), *((p.name, st.st_mtime_ns, st.st_size) for p, st in records.items()))
-        if (hit := self.page_said.get(directory)) and hit[0] == signature:
-            return hit[1]
+            return self.page_said.get(directory, ((), True, NOTHING_SAID))[2]
+        following = self.session_following(directory, memo)
+        signature = (self.disk.stamp(directory / "session.md"), self.disk.stamp(directory / "index.html"),
+                     *((p.name, st.st_mtime_ns, st.st_size) for p, st in records.items()), following)
+        if (hit := self.page_said.get(directory)) and hit[0] == signature and (not with_asks or hit[1]):
+            return hit[2]
         written = lambda t: datetime.fromtimestamp(records[t.path].st_mtime, UTC) if t.path in records else None
+        resolve_tickets = lambda tickets: memo.for_read(("resolver", self.resolve_path(tickets, memo)), lambda: self.page_reader.qualified.resolver(tickets))
+        token = self.page_reader.FOLLOWING.set(self.following_index(memo))
         try:
-            session = self.page_reader.read_session(directory, Path(os.devnull))
+            session = self.page_reader.read_session(directory, Path(os.devnull), registered={}, resolve_tickets=resolve_tickets)
             session = replace(session, turns=tuple(replace(t, written=written(t)) for t in session.turns))
             turns = list(session.turns)
             newest = self.page_reader.in_order(turns, list(session.chats))[-1:]
@@ -316,19 +354,26 @@ class Units:
         else:
             questions = self.page_reader.open_questions(session)
             todos = self.page_reader.open_todos(session)
-            said = {"questions": len(questions), "todos": len(todos), "asks": self.asks(session, questions, todos),
+            said = {"questions": len(questions), "todos": len(todos),
+                    "asks": self.asks(session, questions, todos, memo) if with_asks else [],
                     "recorded": max((t.written.timestamp() for t in turns if t.written), default=0),
                     "status_line": "" if not newest else self.plain(first_line(newest[0].reply) if isinstance(newest[0], self.page_reader.Chat)
                                                                else newest[0].headline)}
-        self.page_said[directory] = signature, said
+        finally:
+            self.page_reader.FOLLOWING.reset(token)
+        self.page_said[directory] = signature, with_asks, said
         return said
 
-    def asks(self, session, questions: list, todos: list) -> list[dict]:
+    def asks(self, session, questions: list, todos: list, memo: Memo) -> list[dict]:
         """The open questions and to-dos as the session page's cards hold them, rendered by its own reader as it renders the
         page, so that a link resolves from the session's repo root: each one's handle, its kind, its headline, detail,
-        recap and what an answer unblocks as HTML, a question's options, and the artefacts it leans on as the page links
+        recap and what an answer unblocks as HTML, a question's options and what the session would take, and the artefacts it leans on as the page links
         them. Where the record asking it was written, by its file's time, is when it last changed. One of a
         kind without a field has it empty."""
+        if not questions and not todos:
+            return []
+        agent = self.resolve_path(session.root / self.page_reader.AGENT, memo)
+        cites = memo.for_read(("cites", agent), lambda: self.page_reader.qualified.cites(agent))
         def one(turn, item, kind: str) -> dict:
             links = [{"text": self.page_reader.strip_tags(self.page_reader.inline(link.text, paths=False)).strip() or link.path,
                       "href": self.page_reader.href(link.path, session.root, session.directory)} for link in getattr(item, "links", ())]
@@ -342,13 +387,14 @@ class Units:
                     "sig": signed(headline, [o.letter for o in getattr(item, "options", ())], written), "detail": self.page_reader.inline(detail),
                     "recap": self.page_reader.block(item.recap) if getattr(item, "recap", "") else "",
                     "unblocks": self.page_reader.inline(getattr(item, "unblocks", "")),
-                    "options": [{"letter": o.letter, "text": self.page_reader.inline(o.text)} for o in getattr(item, "options", ())],
+                    "options": [{"letter": o.letter, "text": self.page_reader.inline(o.text), "pick": o.pick} for o in getattr(item, "options", ())],
+                    "pick": self.page_reader.pick_line(item) if getattr(item, "options", ()) else "",
                     "links": links}
 
         def rendered() -> list[dict]:
             self.page_reader.ROOT.set(session.root)
             self.page_reader.DIRECTORY.set(session.directory)
-            self.page_reader.NAMES.set(self.page_reader.qualified.cites(session.root / self.page_reader.AGENT))
+            self.page_reader.NAMES.set(cites)
             return [one(t, q, "question") for t, q in questions] + [one(t, d, "todo") for t, d in todos]
 
         return contextvars.copy_context().run(rendered)
@@ -661,6 +707,9 @@ class Units:
             if row:
                 units.append(dict(row))
                 details[key] = digest
+        agents = sorted({Path(urllib.parse.unquote(u["board"].removeprefix("/f"))).parent for u in units if u["board"]})
+        if heard is None or TRACKED in heard or agents != self.common.get("agents"):
+            self.common.update(agents=agents, tracked=self.disk.watch.read(TRACKED, lambda: self.queue.tracked({a: t for a in agents if (t := self.sources.tracker_of(a, memo))})))
         gone = (self.views.keys() | self.rows.keys() | self.unlisted.keys()) - set(keys)
         if heard is None and not part:  # and what units shared that none reads any more, and the answers none asked for
             gone |= memo.unused()
@@ -672,11 +721,17 @@ class Units:
             self.unlisted.pop(key, None)
             self.disk.watch.drop(key)
             self.disk.watch.drop(("shared", (key, "trackers")))
+        if gone:
+            for reader in [r for r, users in self.disk.watch.users.items()
+                           if not users and type(r) is tuple and r[0] == "shared"
+                           and type(r[1]) is tuple and r[1][0] == "following-of"]:
+                self.disk.watch.drop(reader)
+                self.page_said.pop(reader[1][1], None)
         self.disk.watch.settled()
         limits = [{**row, **self.common["plans"].get(row["account"], {})} for row in usage(self.common["inputs"])]
         return {"units": rail_order(units), "usage": limits, "spender": self.common["spender"],
                 "agent_hours": (hours := self.common["agent_hours"]) and hours | {"purposes": self.common["purposes"]},
-                "judged": self.common["judged"], "ranking": self.common["ranking"], "kills_missed": self.common["recorder"]["missed"]}, details
+                "tracked": self.common["tracked"], "judged": self.common["judged"], "ranking": self.common["ranking"], "kills_missed": self.common["recorder"]["missed"]}, details
 
     def unit_row(self, key: str, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]], memo: Memo) -> tuple[dict | None, str | None]:
         """A unit as rows holds it."""
@@ -708,9 +763,9 @@ class Units:
         on disk, so it is never kept."""
         s = view["session"]
         own = jobs.get(s, []) if s in live else []
-        waiting = next((j for j in own if j["tty"]), None)
+        waiting = min((j for j in own if j.get("waits")), key=lambda j: epoch_of(j["waits"]), default=None)
         return {**view, **self.sources.recorded(s), "context": contexts.get(s) if s in live else None,
-                "tty_job": waiting and {"job": waiting["job"], "command": said_command(waiting), "at": waiting["at"]},
+                "tty_job": waiting and {"job": waiting["job"], "command": said_command(waiting), "at": epoch_of(waiting["waits"])},
                 "background": [{"what": j["job"], "command": said_command(j), "at": j["at"],
                                 "watcher": j["until_stopped"]} for j in own],
                 "jobs_unread": unread if s in live else None,
@@ -787,13 +842,18 @@ class Units:
         if not self.disk.is_dir(directory):
             return None
         at = self.disk.stamp(page)
+        prev = self.disk.stamp(os.path.join(directory, self.page_reader.PREVIOUS))
+        if prev is not None:
+            place = ("following", self.resolve_path(Path(directory).parent, memo))
+            if (held := memo.held.get(place)) is not None and os.path.basename(directory) not in held[0]:
+                self.disk.watch.dirty.add(("shared", place))
         self.disk.looked(turns, "*.md")
         try:
             # in the order the directory lists them, which moves only once an entry is added or removed
             records = tuple((e.name, self.disk.stamp(e.path)) for e in os.scandir(turns) if e.name.endswith(".md"))
         except OSError:
             records = ()
-        return at, self.disk.stamp(md), records, self.links_in(page, at, memo)
+        return at, self.disk.stamp(md), prev, records, self.links_in(page, at, memo), self.session_following(Path(directory), memo) if at is not None else ()
 
     def links_in(self, page: str, at: tuple | None, memo: Memo) -> tuple:
         """What the pages a session page links add to its unit's view beside their addresses: whether each is a
@@ -911,7 +971,7 @@ class Units:
         self.row_digests = held = {u["unit"]: self.row_digest(u) for u in view["units"]}
         numbers = {"usage": view["usage"], "spender": view.get("spender"), "agent_hours": view.get("agent_hours"),
                    "accounts": self.sources.account_names(view), "rows": {key: rows for key, (_, _, rows) in held.items()}}
-        index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("judged"), view.get("ranking"), view.get("kills_missed")]
+        index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("tracked"), view.get("judged"), view.get("ranking"), view.get("kills_missed")]
         return {"index": hashlib.sha1(json.dumps(index, sort_keys=True).encode()).hexdigest(), "numbers": numbers, "units": details}
 
     def row_digest(self, unit: dict) -> tuple[dict, str, dict]:
@@ -947,8 +1007,8 @@ def rail_order(units: list[dict]) -> list[dict]:
 
 
 def rises(unit: dict) -> bool:
-    """Whether a unit rises to the top of the unpinned list: its session blocked in its terminal, or a `--tty` job of
-    its own waiting on what you type into it."""
+    """Whether a unit rises to the top of the unpinned list: its session blocked in its terminal, or a job of its own
+    waiting on you."""
     return unit["state"] == "waiting" or bool(unit["tty_job"])
 
 

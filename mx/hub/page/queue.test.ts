@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { Ask, Judgment, LaterTime, Mark } from "./contract.ts";
+import type { Ask, Judgment, LaterTime, Mark, TrackedItem } from "./contract.ts";
 import { all, click, texts, unit } from "./fixtures.ts";
 import type { Placed } from "./rail.ts";
 import * as Queue from "./queue.ts";
@@ -10,9 +10,9 @@ const NOW = 1_800_000_000, HOUR = 3600;
 const ask = (handle: string, over: Partial<Ask> = {}): Ask => ({ handle, kind: handle[0] === "A" ? "todo" : "question", written: NOW - 2 * HOUR, headline: `${handle}?`, sig: `${handle} as signed`, detail: "", recap: "", unblocks: "", options: [], links: [], ...over });
 const session = (asks: Ask[], over: Partial<Placed> = {}) => unit("s", { title: "The picker", asks, ...over });
 const judge = (urgent: number, important: number, over: Partial<Judgment> = {}): Judgment => ({ urgent, important, ...over });
-const read = (over: Partial<Shown["read"]> = {}): Shown["read"] => ({ queue: {}, life: { items: [], failed: [] }, judged: {}, judgedFailed: [], ranking: null, ...over });
+const read = (over: Partial<Shown["read"]> = {}): Shown["read"] => ({ queue: {}, life: { items: [], failed: [] }, tracked: { items: [], failed: [] }, judged: {}, judgedFailed: [], ranking: null, ...over });
 const queue = (units: Placed[], r = read(), over: Partial<Shown> = {}): Shown => ({ all: Queue.items(units, r, new Map(), NOW), read: r, view: "next", project: "", hand: null, sent: new Map(), failed: new Map(),
-  asked: null, later: null, unfolded: false, current: null, now: NOW, url: (href, host) => `served:${host}:${href}`, ...over });
+  asked: null, later: null, unfolded: new Set(), current: null, now: NOW, url: (href, host) => `served:${host}:${href}`, ...over });
 const drawn = (q: Shown) => h("div", {}, ...queueView(q));
 const heads = (q: Shown, inside = "div") => texts(drawn(q), `${inside} ${q.view === "plan" ? "span.q-title" : "h3.q-head"}`);
 const key = (k: string, q: Shown, repeat = false) => Queue.queueKey(k, { list: listOf(q), hand: inHand(q)?.id ?? null, view: q.view, later: q.later, repeat });
@@ -37,6 +37,12 @@ test("what is graded 2 or 3 is urgent, or important, each quadrant its own", () 
 test("within a quadrant the higher graded comes first, then the one waiting longest", () => {
   const judged = { "s/Q1": judge(2, 2), "s/Q2": judge(3, 3), "s/Q3": judge(2, 2) }, asks = [ask("Q1", { written: 20 }), ask("Q2", { written: 30 }), ask("Q3", { written: 10 })];
   expect(heads(queue([session(asks)], read({ judged })))).toEqual(["Q2?", "Q3?", "Q1?"]);
+});
+
+test("of things graded alike one of your life stands by when it is due, one that nothing dates last", () => {
+  const life = (id: string, due?: number) => ({ id, source: "followup", title: id, host: "pc", ...(due && { due }) }), items = [life("some day"), life("tomorrow", NOW + 24 * HOUR), life("overdue", NOW - 3 * HOUR)];
+  const q = queue([session([ask("Q1")])], read({ life: { items, failed: [] }, judged: Object.fromEntries(["s/Q1", ...items.map((l) => `life/${l.id}`)].map((x) => [x, judge(3, 3)])) }), { view: "plan" });
+  expect(heads(q)).toEqual(["overdue", "Q1?", "tomorrow", "some day"]);
 });
 
 test("a peer's item is judged by the judgments this host's hub reads", () => {
@@ -119,12 +125,68 @@ test("an appointment shows at its time, apart from the items, and a life item no
   expect(texts(row, "span.q-title").concat(texts(row, "span.q-meta"))).toEqual(["Reply <now>", "Jarvis · overdue 2 h"]);
 });
 
+// ---- what the trackers hold
+
+const tracked = (id: string, over: Partial<TrackedItem & { host: string }> = {}) => ({ id, kind: id.split("/")[0] as TrackedItem["kind"], of: "alpha", title: id.split(":")[1]!, detail: "", says: "proposed, priority 2", options: [], asks: [], unblocks: "",
+  links: [{ text: "its file", href: `file:///${id}` }], sig: id, host: "pc", ...over });
+const RETRY = "ticket/alpha:retry", BLUE = "finding/alpha:F9";
+const holding = (items: ReturnType<typeof tracked>[], over: Partial<Shown["read"]> = {}) => read({ tracked: { items, failed: [] }, ...over });
+const folds = (q: Shown) => texts(drawn(q), "details[data-fold=left] summary");
+
+test("a ticket the last ranking left on the list is an item of it, its words as text, with no act that needs a session", () => {
+  const q = queue([], holding([tracked(RETRY, { title: "A <b> tag", detail: "Lost & <found>.", options: ["(a) <yes>"] })], { judged: { [RETRY]: judge(2, 2, { why: "You asked for it." }) } })), d = drawn(q), i = `pc\u0000${RETRY}`;
+  expect([heads(q), texts(d, "p.q"), texts(d, "p.q-detail"), texts(d, "div.q-recap"), all(d, "span.mark")[0]!.props.dataset])
+    .toEqual([["A <b> tag"], ["1 to start now", "alpha · ticket · proposed, priority 2"], ["Lost & <found>."], ["(a) <yes>"], { life: "ticket" }]);
+  expect([texts(d, "div.q-acts button.q-btn"), texts(d, "p.q-said"), all(d, "slot").map((s) => s.props.dataset)]).toEqual([["doneo", "skips", "laterl", "let gox"], [], [{ field: i }]]);
+  expect([Queue.entered(q.all[0]!), key("g", q), key("o", q)]).toEqual([{ done: i }, "nothing", { done: i }]);
+});
+
+test("what the ranking left out is folded under the list, the highest first, with why, its file and a way onto the list, and what nothing ranked is counted alone", () => {
+  const items = ["ticket/alpha:low", BLUE, RETRY, "ticket/alpha:new"].map((x) => tracked(x));
+  const q = queue(THREE, holding(items, { judged: { ...JUDGED.judged, "ticket/alpha:low": judge(0, 1, { left: true }), [BLUE]: judge(1, 2, { left: true, why: "Nothing waits on it." }), [RETRY]: judge(3, 3) } }));
+  for (const view of ["next", "plan"] as const) {
+    const d = drawn({ ...q, view, unfolded: new Set(view === "plan" ? ["left"] : []) });
+    expect([texts(d, "details summary"), all(d, "details")[0]!.props.open, texts(d, "div.q-gone a"), texts(d, "div.q-gone span.q-why"), all(d, "div.q-gone a")[0]!.props.href, click(d, "div.q-gone button")])
+      .toEqual([["2 left out, 1 more not ranked yet"], view === "plan", ["F9", "low"], ["Nothing waits on it."], `served:pc:file:///${BLUE}`, { place: `pc\u0000${BLUE}`, quadrant: 1 }]);
+  }
+  expect([heads({ ...q, view: "plan" }), queueEntry(q, false).map(text)[0]]).toEqual([["Q1?", "retry", "Q2?", "A1?"], "waiting on you3 now · 4"]);
+});
+
+test("what is graded most important stands though the judgments leave it out, and so does what you placed", () => {
+  const judged = { [RETRY]: judge(0, 3, { left: true }), [BLUE]: judge(0, 1, { left: true }) }, items = [tracked(RETRY), tracked(BLUE)];
+  const q = queue([], holding(items, { judged })), placed = queue([], holding(items, { judged, queue: { [`pc\u0000${BLUE}`]: { sig: BLUE, place: [0, 1] } } }));
+  expect([heads(q), folds(q), heads(placed), folds(placed)]).toEqual([["retry"], ["1 left out"], ["retry", "F9"], []]);
+});
+
+test("a tracker two hosts read gives each thing once, as the host has it that keeps your mark, and none whose every question a session asks", () => {
+  const of = (host: string) => [tracked(RETRY, { host }), tracked("ticket/alpha:asked", { host, asks: ["Q1"] }), tracked("ticket/alpha:half", { host, asks: ["Q1", "Q7"] })];
+  const got = (queue_: Record<string, Mark>) => queue(THREE, holding([...of("pc"), ...of("laptop")], { queue: queue_ })).all.filter((i) => i.tracked).map((i) => i.id.replace("\u0000", " "));
+  expect([got({}), got({ [`laptop\u0000${RETRY}`]: { sig: RETRY, act: "skip", until: NOW + 9 } })]).toEqual([[`pc ${RETRY}`, "pc ticket/alpha:half"], [`laptop ${RETRY}`, "pc ticket/alpha:half"]]);
+});
+
+test("your word on what a tracker holds is said to be carried out by the next ranking", () => {
+  const q = queue([], holding([tracked(RETRY)], { queue: { [`pc\u0000${RETRY}`]: { sig: RETRY, act: "done", word: "build it", at: 5 } } }));
+  expect([texts(drawn(q), "details[data-fold=away] span.q"), folds(q)]).toEqual([[" done, build it; the next ranking carries it out"], []]);
+});
+
+test("a tracker that could not be read is named, and a project that holds only what is left out is none to pick", () => {
+  const q = queue(THREE, { ...holding([tracked(BLUE, { of: "beta" })]), tracked: { items: [tracked(BLUE, { of: "beta" })], failed: [{ source: "gamma", why: "no such file" }] } }, { view: "plan" });
+  expect([texts(drawn(q), "p.bad"), all(drawn(q), "button.q-pill"), heads({ ...q, project: "beta" }).length]).toEqual([["not read: gamma"], [], 3]);
+  expect(shownOf(q) === shownOf({ ...q, read: { ...q.read, tracked: { ...q.read.tracked, failed: [] } } })).toBe(false);
+});
+
 // ---- the item in hand
 
 test("the item in hand shows its recap and what it leans on, linked where the hub serves it", () => {
   const q1 = ask("Q1", { recap: "<p>One voice &amp; no more.</p>", links: [{ text: "the layouts", href: "agent/x.html" }], options: [{ letter: "a", text: "A list" }, { letter: "b", text: "A grid" }] });
   const d = drawn(queue([session([q1])], JUDGED));
   expect([texts(d, "div.q-recap"), all(d, "div.q-links a")[0]!.props.href, click(d, "button.q-opt", "A grid")]).toEqual([["One voice & no more."], "served:pc:agent/x.html", { option: id("Q1"), letter: "b" }]);
+});
+
+test("the item in hand marks the option its session would take, with why under the options", () => {
+  const q1 = ask("Q1", { options: [{ letter: "a", text: "A list", pick: true }, { letter: "b", text: "A grid" }], pick: "<p>I would take a: it <em>scans</em>.</p>" });
+  const d = drawn(queue([session([q1])], JUDGED));
+  expect([texts(d, "button.q-opt").map((t) => t.includes("my pick")), texts(d, "div.q-would")]).toEqual([[true, false], ["I would take a: it scans."]]);
 });
 
 test("a session at work takes no answer, and says so, its field there for a word on what is done", () => {
@@ -189,7 +251,7 @@ test("what is off the list is counted by its act in either view, the next to com
   const marks: Record<string, Mark> = { [id("Q1")]: { sig: "Q1 as signed", act: "done", word: "sent", at: 5 }, [id("Q2")]: { sig: "Q2 as signed", act: "let-go", at: 9 }, [id("A1")]: { sig: "A1 as signed", act: "later", until: NOW + 25 * HOUR, at: 1 }, "pc\u0000life/f": { sig: "f", act: "done", at: 2 } };
   const q = queue(THREE, { ...JUDGED, life, queue: marks });
   for (const view of ["next", "plan"] as const) {
-    const d = drawn({ ...q, view, unfolded: view === "plan" });
+    const d = drawn({ ...q, view, unfolded: new Set(view === "plan" ? ["away"] : []) });
     expect([texts(d, "details.q-away summary"), texts(d, "div.q-gone span.q"), click(d, "div.q-gone button"), all(d, "details.q-away")[0]!.props.open])
       .toEqual([["1 put off, 2 done, 1 let go"], [" until Sat 09:00", " let go", " done, sent", " done; still pending in lifelog"], { back: id("A1") }, view === "plan"]);
   }
