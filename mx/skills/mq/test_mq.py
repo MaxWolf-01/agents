@@ -548,6 +548,7 @@ def test_a_killed_callers_request_holds_nobody_up(repo: Path, tmp_path: Path) ->
     os.mkfifo(held)
 
     killed = start(repo, "merge", "killed", "--into", "master", "--check", f"exec cat {gate} > {held}")
+    until(killed, "checking")
     with open(held) as held_open_by_the_check:
         os.killpg(killed.pid, signal.SIGKILL)
         finish(killed)
@@ -759,10 +760,12 @@ def start(repo: Path, *args: str) -> subprocess.Popen[str]:
 
 def until(run: subprocess.Popen[str], word: str) -> str:
     """The first line of the run's stderr holding the word; the run saying it is the event the test waits on."""
+    said = []
     for line in run.stderr:
         if word in line:
             return line
-    raise AssertionError(f"the run ended without saying {word!r}")
+        said.append(line)
+    raise AssertionError(f"the run ended without saying {word!r}: {''.join(said)}")
 
 
 def finish(run: subprocess.Popen[str]) -> int:
