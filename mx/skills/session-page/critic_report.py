@@ -23,6 +23,7 @@ JSON schema (--json):
 Examples:
 
     critic-report
+    critic-report --since 2027-01-01
     critic-report --json | jq '.questions[] | select(.critic and .picked == "other") | .typed'
 """
 
@@ -71,19 +72,25 @@ class Answer:
 def main() -> None:
     import tyro
 
-    says = "Print the counts and every answer read as one JSON object."
+    def command(
+        since: Annotated[str, tyro.conf.arg(metavar="YYYY-MM-DD")] = "",
+        json: Annotated[bool, tyro.conf.FlagCreatePairsOff] = False,
+    ) -> tuple[str, bool]:
+        """
+        Args:
+            since: Count the questions whose coin was tossed on or after this day, in UTC, as after a change to what the critic does.
+            json: Print the counts and every answer read as one JSON object.
+        """
+        return since, json
 
-    def command(json: Annotated[bool, tyro.conf.FlagCreatePairsOff, tyro.conf.arg(help=says)] = False) -> bool:
-        return json
-
-    as_json = tyro.cli(command, description=__doc__)
-    report = compared()
+    since, as_json = tyro.cli(command, description=__doc__)
+    report = compared(since)
     print(json.dumps(report, ensure_ascii=False, indent=1) if as_json else told(report))
 
 
-def compared() -> dict:
-    """The report, as the JSON schema has it."""
-    lines = session_log.entries()
+def compared(since: str = "") -> dict:
+    """The report on the questions tossed since a day, as the JSON schema has it."""
+    lines = [e for e in session_log.entries() if e["ts"] >= since]
     tosses = {(e["session_id"], e["question"]): e for e in lines if side(e)}
     now = {(e["session_id"], e["question"]): e["now"] for e in lines if e.get("critic") == "weighed"}
     left = dict.fromkeys(("withdrawn", "asked_again", "unanswered", "unread"), 0)

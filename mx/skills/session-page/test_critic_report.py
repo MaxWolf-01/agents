@@ -84,6 +84,17 @@ def test_answers_are_counted_on_the_side_the_coin_put_their_question(session: Pa
     assert sorted(reader) == ["a better way has to exist", "neither, yes", "wait what"], "an answer that names its option needs no model"
 
 
+def test_a_day_counts_the_questions_tossed_from_then_on(session: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A critic that changed on a day is read apart from the one before it."""
+    tossed("Q1", "ran", session, said=["x"])
+    tossed("Q3", "not run", session, why="coin")
+    lines = session_log.LOG.read_text().splitlines()
+    session_log.LOG.write_text("\n".join([json.dumps(json.loads(lines[0]) | {"ts": "2026-12-30T23:59:59+00:00"}),
+                                          json.dumps(json.loads(lines[1]) | {"ts": "2026-12-31T00:00:00+00:00"})]) + "\n")
+    assert [compared(since)["with"]["answered"] for since in ("", "2026-12-30", "2026-12-31")] == [1, 1, 0]
+    assert compared("2026-12-31")["without"]["answered"] == 1
+
+
 def test_what_this_machine_cannot_read_is_counted_and_left_out(session: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     tossed("Q2", "ran", session, said=["x"])
     session_log.log("gone", critic="ran", question="Q1", notes=str(session.parent / "gone" / "notes" / "01.md"), said=["x"])
