@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { type TestContext, test } from "node:test";
 import { live } from "../src/live.ts";
-import { digest, followCode, importedFrom, ownCode } from "../src/newcode.ts";
+import { digest, followCode, ownCode } from "../src/newcode.ts";
 import { tell, until, waits } from "./helpers.ts";
 import { load } from "./properties/stand-in.ts";
 
@@ -118,5 +118,4 @@ test("the hypervisor's code is live.ts, hv, what npm installed and each file imp
 	assert.deepEqual(files.filter((file) => /\/(hv-\w+|talk\/.*)\.ts$/.test(file)), []);
 	const relative = files.filter((file) => file.endsWith(".ts")).flatMap((file) => [...readFileSync(file, "utf8").matchAll(/from "(\..*?)"/g)].map(([, name]) => path.resolve(path.dirname(file), name!)));
 	assert.deepEqual(relative.filter((file) => !files.includes(file)), []);
-	assert.deepEqual(importedFrom("/nowhere.ts"), ["/nowhere.ts"]);
 });

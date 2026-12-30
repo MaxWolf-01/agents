@@ -27,7 +27,7 @@ export interface Code {
 }
 
 /** `entry` and every file it imports by a relative path, and those import, in turn. */
-export function importedFrom(entry: string): string[] {
+function importedFrom(entry: string): string[] {
 	const found = new Set([entry]);
 	for (const file of found) for (const [, name] of read(file).matchAll(/^(?:import|export|\}).*?["'](\.{1,2}\/[^"']+)["'];?$/gm)) found.add(path.resolve(path.dirname(file), name!));
 	return [...found];

@@ -234,7 +234,7 @@ test("a message from max while the run waits for his turn ends it before its fir
 	assert.ok(!requests.some((r) => said(r).some((text) => /^Explore/.test(text))), "no step was sent");
 });
 
-test("a turn that a message of max's begins before pi has settled the step's is not the step's", async () => {
+test("a turn that a message of max's begins before pi has settled the step's is not the step's, and the run is under way until its end", async () => {
 	const store = fixture("overtaken").store;
 	type Handler = (event: object) => unknown;
 	const handlers = new Map<string, Handler[]>();
@@ -245,6 +245,7 @@ test("a turn that a message of max's begins before pi has settled the step's is 
 		async sendUserMessage(text: string) {
 			fire("agent_start");
 			await new Promise(setImmediate);
+			under.push(runs());
 			fire("agent_end", { messages: [says("user", text), says("assistant", "the step's finding")] });
 			fire("input", { source: "interactive", text: "max here" });
 			fire("agent_end", { messages: [says("user", "max here"), says("assistant", "the reply to max")] });
@@ -253,10 +254,12 @@ test("a turn that a message of max's begins before pi has settled the step's is 
 		registerCommand: (_name: string, { handler }: { handler: (args: string, ctx: object) => void }) => (explores = handler),
 	};
 	let explores!: (args: string, ctx: object) => void;
-	exploring(pi as never, { store, usage: path.join(store, "usage.jsonl") });
+	const under: boolean[] = [];
+	const runs = exploring(pi as never, { store, usage: path.join(store, "usage.jsonl") }, () => under.push(runs()));
 	await new Promise<void>((ended) => explores("3", { isIdle: () => true, ui: { notify: (note: string) => note.startsWith("explore run ended") && ended() } }));
 	const [step, end] = await journal("overtaken");
 	assert.deepEqual([(step as { finding: string }).finding, (end as { ended: string }).ended], ["the step's finding", "a message from max"]);
+	assert.deepEqual(under, [true, false], "a run is under way until it has ended");
 });
 
 test("a step that fails stops the run, and says so", async () => {
