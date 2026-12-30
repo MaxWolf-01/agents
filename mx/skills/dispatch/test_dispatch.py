@@ -4760,6 +4760,22 @@ def test_a_start_that_was_given_up_or_made_before_starts_no_worker(toy: Path, st
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+def test_a_start_is_numbered_by_the_python_uv_has_where_the_machines_own_is_older(toy: Path, staged: Path) -> None:
+    older = toy.parent / "older"
+    older.mkdir()
+    (older / "python3").write_text("#!/bin/sh\nexit 1\n")
+    (older / "python3").chmod(0o755)
+    managed = subprocess.run(["uv", "python", "dir"], capture_output=True, text=True, check=True).stdout.strip()
+    env = environment(toy, QUEUE_START="max@laptop 9 9", UV_PYTHON_INSTALL_DIR=managed)
+    env["PATH"] = f"{older}:{env['PATH']}"
+    made = spawn(toy, staged, "warm-preset", "Work it.\n", env=env)
+    assert made.returncode == 0, made.stderr
+    waited(toy)
+    assert start_numbers(staged, environment(toy), "ask", "max@laptop", "9", "9", NAME_OF_NONE, "0") == "answer=started\n"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
 def test_a_start_given_up_while_its_pane_had_yet_to_read_the_line_starts_no_worker(toy: Path, staged: Path) -> None:
     slow, starts, ran = (toy.parent / name for name in ("slow-shell", "starts", "ran"))
     os.mkfifo(starts)

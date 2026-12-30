@@ -364,7 +364,8 @@ spawn() {
     take_options "$@"; set -- "${positional[@]}"
     load; names "$1"
     local python
-    python=$(type -P python3 || uv python find '>=3.11' 2> /dev/null) || die "no python3 on PATH here, and none that uv has installed"
+    { python=$(type -P python3) && "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))'; } || python=$(uv python find '>=3.11' 2> /dev/null) ||
+        die "no python3 of 3.11 or later on PATH here, and none that uv has installed"
     [ -z "$start_by" ] || "$python" "$here/start-numbers" take "$start_by" "$start_number" "$start_settled" $$ || die "$name is not started"
     model=$2 session_id=${3:-}
     [ -f "$prompt" ] || die "no prompt at $prompt"
