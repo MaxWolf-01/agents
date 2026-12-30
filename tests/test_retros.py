@@ -16,6 +16,7 @@ from check import bin_module, uv_homes
 
 ROOT = Path(__file__).resolve().parent.parent
 retros = bin_module("retros", where=ROOT / "drain")
+BROKEN = object()  # a repo whose check fails
 STAMP = "2026-10-19T01:30:00Z 2026-10-19T000000Z "
 
 
@@ -35,9 +36,11 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
             host.logged.append(command[1:])
             return SimpleNamespace(returncode=0)
         assert command[2:] == ["--after-merges", "10", "--check"]
-        said = host.due.get(Path(command[1]).name, 3)
-        code = said if isinstance(said, int) else 0
-        return SimpleNamespace(returncode=code, stdout=f"{said if code == 0 else 'not due'}\n", stderr=f"no trunk in {command[1]}\n" if code == 1 else "")
+        said = host.due.get(Path(command[1]).name)
+        if said is BROKEN:
+            return SimpleNamespace(returncode=1, stdout="", stderr=f"no trunk in {command[1]}\n")
+        why = {"due": bool(said), "starts": bool(said) and "held" not in said, "why": said or "4 of 10 merges"}
+        return SimpleNamespace(returncode=0, stdout=json.dumps(why) + "\n", stderr="")
 
     class Popen:
         def __init__(self, command: list[str], env: dict, **_: object):
@@ -67,14 +70,16 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
 
 
 def test_each_due_retro_is_counted_with_why_and_one_whose_check_fails_is_named(host) -> None:
-    host.due = {"agents": "the 14-day backstop", "yapit": "12 merges", ".dotfiles": 1}
+    host.due = {"agents": "the 14-day backstop", "yapit": "12 merges", ".dotfiles": BROKEN}
     assert host.call(left=True) == (0, [{"new": 2, "backfill": 0, "waiting": [
-        "the workflow retro: the 14-day backstop", "the retro of yapit: 12 merges",
-        f"whether the retro of dotfiles is due is not known: no trunk in {host.home}/.dotfiles"]}])
+        "the workflow retro: the 14-day backstop", f"whether the retro of dotfiles is due is not known: no trunk in {host.home}/.dotfiles",
+        "the retro of yapit: 12 merges"]}])
+    host.due = {"yapit": "due (12 merges), but held until Friday"}
+    assert host.call(left=True) == (0, [{"new": 0, "backfill": 0, "waiting": ["the retro of yapit: due (12 merges), but held until Friday"]}])
 
 
 def test_one_runs_the_first_that_is_due_on_the_users_own_login_and_logs_its_page(host) -> None:
-    host.due = {"agents": 1, ".dotfiles": "12 merges", "yapit": "11 merges"}
+    host.due = {"agents": BROKEN, ".dotfiles": "12 merges", "yapit": "11 merges"}
     assert host.call(one=True, unprompted=[Path("/w")]) == (0, [{"item": "dotfiles", "title": "the retro of dotfiles"}] * 2)
     [(command, env)] = host.ran
     assert command == [f"{host.home}/.dotfiles", "--after-merges", "10", "--unprompted", "/w"]
@@ -87,6 +92,8 @@ def test_a_retro_that_fails_is_a_failed_item_with_its_last_words(host) -> None:
     assert host.call(one=True) == (1, [{"item": "agents", "title": "the workflow retro"},
                                        {"item": "agents", "title": "the workflow retro", "error": "failed: lens-pass exited 1"}])
     assert host.logged == [["workflow-retro", "fail", "--reason", "failed: lens-pass exited 1"]]
+    host.ends = {"agents": (1, "no earlier run of this retro: pass --since\n")}
+    assert host.call(one=True)[1][-1]["error"] == "no earlier run of this retro: pass --since"
     host.ends = {"agents": (137, "")}
     assert host.call(one=True)[1][-1]["error"] == "the retro exited 137 and printed nothing"
 
@@ -138,7 +145,7 @@ def test_a_count_on_another_machine_is_its_own_or_says_that_it_does_not_answer(h
     host.job = (0, json.dumps(count), "")
     assert host.call(left=True, on="there") == (0, [count])
     host.job = (69, "", "job: there is out of reach")
-    assert host.call(left=True, on="there") == (0, [{"new": 0, "backfill": 0, "waiting": ["which retros are due is not known: there does not answer"]}])
+    assert host.call(left=True, on="there") == (4, [])
     host.job = (64, "", "job: no machine 'there'")
     assert host.call(left=True, on="there") == ("retros: job: no machine 'there'", [])
     host.job = (0, "job retros-left is still running after 100s", "")
@@ -164,8 +171,9 @@ def machines(tmp_path: Path):
     retro = here / "agents/mx/bin/retro"
     retro.unlink()
     retro.write_text(f"""#!/usr/bin/env bash
-[ "$(basename "$1")" = yapit ] || exit 3
-case " $* " in *" --check "*) echo "12 merges"; exit ;; esac
+yapit=$([ "$(basename "$1")" = yapit ] && echo true || echo false)
+case " $* " in *" --check "*) echo '{{"due": '$yapit', "starts": '$yapit', "why": "12 merges"}}'; exit ;; esac
+
 trap 'echo "{STAMP}stopped: SIGTERM"; exit 143' TERM
 echo x > {tmp_path}/under-way
 cat {tmp_path}/go > /dev/null & wait $!
@@ -220,5 +228,13 @@ def test_a_retro_runs_on_another_machine_and_a_stop_here_ends_it_there(machines,
     awaited("drain/retros")
     assert [(e["outcome"], e["reason"]) for e in machines.logged()][1:] == [("fail", "stopped: SIGTERM")]
 
+    one = machines.start("--one")
+    (machines.home / "under-way").read_text()
+    subprocess.run(["pkill", "-KILL", "-f", f"^[^ ]*python[^ ]* [^ ]*agents/drain/retros --one --budget claude/personal --repos {machines.home}/list"], check=True)
+    assert one.wait(120) not in (0, 3), "its end is not known, which is a failure"
+    assert json.loads(machines.start("--left").communicate(timeout=120)[0])["waiting"][0] == "a retro runs, and one runs at a time"
+    (machines.home / "go").write_text("")
+    awaited("bin/retro")
+
     (machines.home / "down").touch()
-    assert "does not answer" in machines.start("--left").communicate(timeout=120)[0]
+    assert "does not answer" in machines.start("--left").communicate(timeout=120)[1]

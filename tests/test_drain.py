@@ -1221,6 +1221,9 @@ def test_an_item_that_does_not_fit_under_the_cap_waits_and_the_next_job_goes_on(
     assert says_of(own, "claude/personal").startswith("at its cap: an item of retros, ")
     read(89.5, budget="claude/personal")
     assert says_of(own, "claude/personal") == "retros is next" and retros_of(own)["held"] == {"claude/personal": None}
+    put("start", run="a", budget="claude/personal", job="retros", entry=None)
+    put("left", job="retros", budget="claude/personal", new=0, backfill=0)
+    assert says_of(own, "claude/personal") == "at its cap: an item of videos, about 1.0 points, does not fit beside 89.5 used and 3.5 running, of 93"
 
 
 def test_what_is_due_says_what_it_waits_for_where_the_plan_puts_it_last_or_leaves_it_out(own) -> None:
@@ -1229,13 +1232,14 @@ def test_what_is_due_says_what_it_waits_for_where_the_plan_puts_it_last_or_leave
     own.says("set", "claude/personal", "--rate", "1000")
     read(10, budget="claude/personal")
     put("left", job="retros", budget="claude/personal", **DUE)
-    for plan, why in (([{"job": "videos"}, {"job": "retros"}], "videos goes first"), ([{"job": "videos"}], "the plan leaves it out")):
+    for plan, why in (([{"job": "videos"}, {"job": "retros"}], "videos goes first"), ([{"job": "videos"}], "the plan has no turn for it"),
+                      ([{"job": "retros", "items": 1}], None)):
         own.says("plan", json.dumps({"claude/personal": plan}))
+        if why is None:  # its one turn is over
+            put("start", run="one", budget="claude/personal", job="retros", entry=0)
+            put("end", run="one", outcome="done", item="yapit", title="the retro of yapit", error=None)
+            why = "the plan has no turn for it"
         assert f"  the retro of dotfiles: 12 merges into its trunks\n  held on claude/personal: {why}\n" in own.says("status")
-    own.says("set", "claude/personal", "--rate", "1000000000")
-    own.says("plan", json.dumps({"claude/personal": [{"job": "videos"}, {"job": "retros"}]}))
-    put("start", run="a", budget="claude/personal", job="videos", entry=0)
-    assert retros_of(own)["held"] == {"claude/personal": "the first item of videos shows what one costs"}
 
 
 def test_what_falls_due_is_counted_and_shown_as_held_while_the_rate_is_0_and_starts_once_there_is_one(desktop: Desktop) -> None:
@@ -1251,6 +1255,28 @@ def test_what_falls_due_is_counted_and_shown_as_held_while_the_rate_is_0_and_sta
     desktop.stand.run(lambda: bool(runs) and "12 merges" not in own.says("status"))
     assert desktop.stand.now < 1_800_010_000 + drain.IDLE_POLL, "its end has it counted again"
     assert [e["job"] for e in desktop.log("start")][0] == "retros"
+
+
+def test_what_was_due_stays_in_the_status_while_the_machine_it_is_on_does_not_answer(desktop: Desktop) -> None:
+    desktop.own.job("retros", RETROS)
+    answers = iter([(0, json.dumps(DUE), "")])
+    desktop.answers["left"] = lambda command: next(answers, (4, "", "the laptop does not answer"))
+    desktop.stand.run(lambda: desktop.stand.now > 1_800_020_000)
+    assert "  the retro of dotfiles: 12 merges into its trunks\n  held on claude/personal: off: its rate is 0\n" in desktop.own.says("status")
+    assert len(desktop.log("left")) == 2, "the same silence is one line"
+    desktop.own.says("set", "claude/personal", "--rate", "1000")
+    read(10, budget="claude/personal")
+    assert "  held on claude/personal: the laptop does not answer\n" in desktop.own.says("status")
+
+
+def test_the_first_item_of_a_job_keeps_no_other_job_waiting(own) -> None:
+    own.job("retros", RETROS)
+    own.job("videos", 'command = "true"\nbudgets = ["claude/personal"]\n')
+    own.says("set", "claude/personal", "--rate", "1000000000")
+    put("left", job="retros", budget="claude/personal", **DUE)
+    put("start", run="a", budget="claude/personal", job="retros", entry=None)
+    read(10, budget="claude/personal")
+    assert says_of(own, "claude/personal") == "videos is next"
 
 
 def test_a_machine_that_has_nothing_to_start_now_leaves_what_was_due_in_the_status(own) -> None:

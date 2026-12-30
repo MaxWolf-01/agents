@@ -11,9 +11,10 @@ One runs at a time.
 
 A retro reads the sessions and commits into the repos of the machine it runs on. With --on that is another machine: the same
 call is made there as a job (`job --help`), from this repo at the same place under the home directory, which outlives a
-lost connection. While that machine does not answer, nothing is left to do.
+lost connection. While that machine does not answer, `--left` exits 4 and `--one` 3.
 
-`--left` prints {"new": n, "backfill": 0, "waiting": [str]}, `waiting` being each due retro with why it is, or why that is not known.
+`--left` prints {"new": n, "backfill": 0, "waiting": [str]}: how many would start now, and each that is due, with why it is and what
+holds it back, or why that is not known.
 A retro that ran is a line in the job run log, by `COMMAND JOB ok|fail --reason TEXT [--page REPORT]` for the COMMAND --run-log names:
 JOB is workflow-retro, or repo-retro-<the repo's directory without a leading dot>.
 
@@ -42,8 +43,9 @@ JOB = REPO / "mx/bin/job"
 LOCK = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "retro/drain.lock"
 MERGES = 10
 LEFT_WITHIN = 100  # seconds, inside the 120 the drain gives a count
-NOTHING = 3  # the exit code the drain knows, and `retro`'s for a run that was not due
-STILL_RUNS, DIED, OUT_OF_REACH = 64, 4, 69  # `job call`'s
+NOTHING, OFFLINE = 3, 4  # exit codes the drain knows; `retro` exits 3 too for a run that was not due
+# `job call`'s: it refuses, as it does while a retro whose caller was killed still runs; the job's runner died; no answer.
+REFUSED, DIED, OUT_OF_REACH = 64, 4, 69
 
 
 @dataclass
@@ -57,7 +59,7 @@ class Args:
     unprompted: list[Path] = field(default_factory=list)
     """`retro --unprompted`: directories whose sessions the part on how the user prompts leaves out."""
     on: str = ""
-    """The machine whose retros these are, as `job run --on` takes it; this one where it is left out."""
+    """The machine whose retros these are, as `job run --on` takes it, and where the paths given here are; this one where it is left out."""
     left: bool = False
     """Count the retros that are due."""
     one: bool = False
@@ -102,28 +104,31 @@ def listed(repos: Path) -> list[Retro]:
 
 
 def left_here(retros: list[Retro]) -> None:
-    due, unknown = {}, []
+    ready, waiting = 0, []
     for retro in retros:
         try:
-            if why := why_due(retro):
-                due[retro] = why
+            said = checked(retro)
         except Failed as e:
-            unknown.append(f"whether {retro.title} is due is not known: {e}")
-    waiting = [f"{retro.title}: {why}" for retro, why in due.items()]
+            waiting.append(f"whether {retro.title} is due is not known: {e}")
+            continue
+        ready += said["starts"]
+        if said["due"]:
+            waiting.append(f"{retro.title}: {said['why']}")
     with LOCK.open("a+") as lock:
-        free = claimed(lock)
-    print(json.dumps({"new": len(due) if free else 0, "backfill": 0, "waiting": [*([] if free else ["a retro runs, and one runs at a time"]), *waiting, *unknown]}))
+        if not claimed(lock):
+            ready, waiting = 0, ["a retro runs, and one runs at a time", *waiting]
+    print(json.dumps({"new": ready, "backfill": 0, "waiting": waiting}))
 
 
 def one_here(retros: list[Retro], args: Args) -> None:
     with LOCK.open("a+") as lock:
         for retro in retros if claimed(lock) else []:
             try:
-                due = why_due(retro)
+                starts = checked(retro)["starts"]
             except Failed as e:
-                due = ""
+                starts = False
                 print(f"retros: {retro.title}: {e}", file=sys.stderr)
-            if due:
+            if starts:
                 run(retro, args, lock.fileno())
                 return
     sys.exit(NOTHING)
@@ -142,12 +147,12 @@ def claimed(lock: IO[str]) -> bool:
         return False
 
 
-def why_due(retro: Retro) -> str:
-    """Why the retro would run now, empty where it would not."""
+def checked(retro: Retro) -> dict:
+    """What `retro --check` says of it."""
     asked = subprocess.run([str(RETRO), str(retro.repo), "--after-merges", str(MERGES), "--check"], capture_output=True, text=True)
-    if asked.returncode not in (0, NOTHING):
+    if asked.returncode:
         raise Failed(last_line(asked.stderr) or f"`retro --check` exited {asked.returncode}")
-    return asked.stdout.strip() if asked.returncode == 0 else ""
+    return json.loads(asked.stdout)
 
 
 def run(retro: Retro, args: Args, held: int) -> None:
@@ -182,8 +187,9 @@ def last_line(said: str) -> str:
 def left_there(args: Args, aside: list[str]) -> None:
     code, said, error = call("retros-left", ["--within", str(LEFT_WITHIN)], "--left", args, aside)
     if code == OUT_OF_REACH:
-        said = {"new": 0, "backfill": 0, "waiting": [f"which retros are due is not known: {args.on} does not answer"]}
-    elif code or not said:
+        print(f"{args.on} does not answer", file=sys.stderr)
+        sys.exit(OFFLINE)
+    if code or not said:
         sys.exit(f"retros: {error or f'no count from {args.on}'}")
     print(json.dumps(said))
 
@@ -192,7 +198,7 @@ def one_there(args: Args, aside: list[str]) -> None:
     # A stop reaches `job call` as well, which has to live until it has passed the stop on.
     signal.signal(signal.SIGTERM, lambda *_: None)
     code, said, error = call("retros", ["--no-window"], "--one", args, aside)
-    if code in (NOTHING, STILL_RUNS, OUT_OF_REACH):
+    if code in (NOTHING, REFUSED, OUT_OF_REACH):
         print(f"retros: {error}", file=sys.stderr)
         sys.exit(NOTHING)
     print(json.dumps(said))

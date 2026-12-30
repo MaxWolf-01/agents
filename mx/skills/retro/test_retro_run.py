@@ -527,10 +527,11 @@ def test_a_verdict_written_into_the_report_is_never_overwritten(tmp_path: Path, 
 @pytest.mark.starts_process
 def test_a_gated_repo_retro_counts_the_merges_into_the_trunk_of_every_repo_its_tracker_plans_and_its_runs_hold_it(
         tmp_path: Path, stub: Path, code: Path, capsys: pytest.CaptureFixture) -> None:
-    def checked(needed: int) -> tuple[int, str]:
+    def checked(needed: int) -> dict:
         with pytest.raises(SystemExit) as ended:
             retro_run.run_retro(code, tmp_path / "data", [], SINCE, until=FIRST, after_merges=needed, check=True)
-        return ended.value.code, capsys.readouterr().out
+        assert not ended.value.code
+        return json.loads(capsys.readouterr().out)
 
     def gated(needed: int) -> str:
         with pytest.raises(SystemExit) as skipped:
@@ -538,13 +539,16 @@ def test_a_gated_repo_retro_counts_the_merges_into_the_trunk_of_every_repo_its_t
         assert skipped.value.code == retro_run.SKIPPED
         return last_logged(tmp_path, "dotfiles")
 
-    assert checked(1) == (0, "1 merges into its trunks since 2026-10-05T00:00:00Z\n")
-    assert checked(2) == (3, "1 of 2 merges into its trunks since 2026-10-05T00:00:00Z, and its 14-day backstop falls due at 2026-10-19T00:00:00Z\n")
+    assert checked(1) == {"due": True, "starts": True, "why": "1 merges into its trunks since 2026-10-05T00:00:00Z"}
+    assert checked(2) == {
+        "due": False, "starts": False, "why": "1 of 2 merges into its trunks since 2026-10-05T00:00:00Z, and its 14-day backstop falls due at 2026-10-19T00:00:00Z"}
     assert not (tmp_path / "data/dotfiles/runs.log").exists(), "a check leaves no line"
     assert gated(2) == "skipped: 1 of 2 merges into its trunks since 2026-10-05T00:00:00Z, and its 14-day backstop falls due at 2026-10-19T00:00:00Z"
     with (tmp_path / "data/dotfiles/runs.log").open("a") as log:
         log.write(f"2026-10-12T02:00:00Z {dirname(FIRST)} started: repo retro of {code}\n")
     assert gated(1).endswith("but held until 2026-10-15T02:00:00Z, 3 days after its last start")
+    held = checked(1)
+    assert (held["due"], held["starts"]) == (True, False) and "but held until 2026-10-15T02:00:00Z" in held["why"]
     assert ran(stub) == []
 
 

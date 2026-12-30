@@ -65,7 +65,7 @@ since it and one of its repos has a commit on any branch since. A run that is du
 until {apart} days after the project's last start in its log.
 Resuming a run is no new start.
 A run not due, or held, logs why it skipped and exits 3, having run no stage. With --check nothing runs and nothing is
-logged: it prints why the run is due and exits 0, or why it would skip and exits 3.
+logged: it prints {{"due": bool, "starts": bool, "why": str}}, a run that is due and held having "starts" false.
 
 A run that ended without its commit, once collect had finished, is resumed with --resume and its
 directory: it keeps the run's repo, period, focus and seed, picks up at the first stage that left
@@ -196,13 +196,15 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
 
     def gated() -> tuple[str, str]:
         return gate(after_merges, retro_collect.merges(code_of(kind, repos), terms.since, trunks), terms.since, terms.until,
-                    started(log.path.read_text() if log.path.is_file() else ""), retro_collect.latest_commit(repos, terms.since))
+                    starts, retro_collect.latest_commit(repos, terms.since))
 
+    starts = started(log.path.read_text() if log.path.is_file() else "")
     if check:
         retro_collect.refuse_unless_git(repos)
         due, held = gated()
-        print(due or held)
-        sys.exit(SKIPPED if held else 0)
+        starts = []  # which alone hold a run that is due
+        print(json.dumps({"due": bool(gated()[0]), "starts": not held, "why": due or held}))
+        sys.exit()
     where = "the check whether it is due"
     try:
         retro_collect.refuse_unless_git(repos)
@@ -636,7 +638,7 @@ class Args:
     data: Path = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "retro"
     """The retro's data directory, outside every git repo."""
     homes: list[Path] = field(default_factory=recording_homes)
-    """The directories a base harness keeps a profile's sessions under, whose sessions the workflow retro reads every one of and a repo retro those worked in its repos; by default every one on this host that holds a session. Without --place the stages log in as the profile the environment names, whichever these are, so a retro of another profile's sessions is started with that profile in its environment too, as `workflow-retro` starts one."""
+    """The directories a base harness keeps a profile's sessions under, whose sessions the workflow retro reads every one of and a repo retro those worked in its repos; by default every one on this host that holds a session. Without --place the stages log in as the profile the environment names, whichever these are, so a retro of another profile's sessions is started with that profile in its environment too."""
     unprompted: list[Path] = field(default_factory=lambda: [Path(p) for p in os.environ.get("RETRO_UNPROMPTED", "").split(":") if p])
     """Directories whose sessions the part on how the user prompts leaves out, since that part commits their messages: a project, a directory of projects, or one of --homes. By default those RETRO_UNPROMPTED names, `:` between them. The rest of the retro reads these sessions as any other."""
     after_merges: int = 0

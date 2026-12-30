@@ -23,6 +23,7 @@ A job is a file drain/jobs/<name>.toml:
     <command> --one --budget B     does one item, the newest new one first, and prints {"item": id, "title": str}
 
 An item starts only where all it costs fits under `until`; until it does it waits, and the next job goes on.
+With `due`, a `--left` that exits 4 leaves what was waiting in the status, with what it wrote on stderr as what holds it.
 `--one` exits 3 when nothing is left, 4 when the connection is gone, and any other code but 0 when the item failed;
 it prints the item then too, so three failures set that item aside. $DRAIN_ASIDE holds the job's items set aside, a
 JSON list of ids to pass over, for both calls. Three failures that name no item, or five items set aside in a row, set the whole job
@@ -38,7 +39,7 @@ Everything is one line of $DRAIN_DIR/log.jsonl (default ~/.local/state/drain), w
     start   {"run", "budget", "job", "entry": its place in the plan | null}
     end     {"run", "outcome": "done"|"nothing"|"offline"|"failed"|"stopped"|"lost", "item", "title", "error"}
     reading {"read_at": when the meter was asked, "budgets": {budget: {"used", "resets_at", "five_hour": {"used", "resets_at"} | null} | {"error": str}}}
-    left    {"job", "budget", "new", "backfill", "waiting"?} or {"job", "budget", "error"}
+    left    {"job", "budget", "new", "backfill", "waiting"?, "away"?: why it was not counted anew} or {"job", "budget", "error"}
     held    {"budget", "by": what keeps its next item from starting, "since": from when on}
     retry   {"job", "item": str|null}
     told    {"about": "change"|"dry", "upto": lines of the log it covers, "budgets": [str], "said": str}
@@ -56,7 +57,7 @@ every command here but `run` and `meter` runs there, from this repo at the same 
      "budgets": {budget: {"rate", "until", "paused", "every_week", "used", "resets_at", "five_hour", "read_at", "error",
                           "burn": points in the hour before the last reading, "items": [{"run", "job", "since"}], "says",
                           "last_week": {"used", "held": {by: hours of its last day}} | null}},
-     "jobs": {job: {"budgets": [str], "cost": {budget: points an item}, "left": {budget: {"new", "backfill", "waiting"?}|{"error"}|null},
+     "jobs": {job: {"budgets": [str], "cost": {budget: points an item}, "left": {budget: {"new", "backfill", "waiting"?, "away"?: why it was not counted anew}|{"error"}|null},
                     "held": {budget: why its next item does not start now, or null}, for a job with `due`,
                     "done": int, "aside": str|null}},
      "aside": [{"job", "item", "error"}]}
@@ -478,7 +479,7 @@ class State:
                 ran.pop(run.run, None)
         key, item = (run.budget, run.job), e.get("item")
         if e["outcome"] == "nothing":
-            self.left[key] = {**({"waiting": was["waiting"]} if "waiting" in (was := self.left.get(key) or {}) else {}), "new": 0, "backfill": 0}
+            self.left[key] = {k: v for k, v in (self.left.get(key) or {}).items() if k in ("waiting", "away")} | {"new": 0, "backfill": 0}
             return
         if e["outcome"] != "done":
             self.left[key] = None  # its item is there to do again
@@ -530,7 +531,7 @@ class State:
         self.shut = e["shut"]
 
     def on_left(self, e: dict) -> None:
-        self.left[e["budget"], e["job"]] = {k: e[k] for k in ("new", "backfill", "waiting", "error") if k in e}
+        self.left[e["budget"], e["job"]] = {k: e[k] for k in ("new", "backfill", "waiting", "away", "error") if k in e}
 
     def on_held(self, e: dict) -> None:
         self.held[e["budget"]].append((e["since"], e["by"]))
@@ -593,12 +594,12 @@ class State:
         mean = max(sum(lasted) / len(lasted), 1e-3)
         return points_a_second(shown)[job] * mean + UNSEEN[budget] / max(seconds / mean, 1)
 
-    def expected(self, budget: str, job: "Job | None", name: str, sure: bool = False) -> float:
-        """The cost of an item of the job `name`, by what its file says where the meter has shown none."""
-        if (budget, name, sure) not in self.costs:
-            self.costs[budget, name, sure] = self.cost(budget, name, sure)
-        cost = self.costs[budget, name, sure]
-        return cost if cost is not None else job.points if job else GUESS
+    def expected(self, budget: str, job: str, guess: float, sure: bool = False) -> float:
+        """`cost`, or the guess where the meter has shown none."""
+        if (budget, job, sure) not in self.costs:
+            self.costs[budget, job, sure] = self.cost(budget, job, sure)
+        cost = self.costs[budget, job, sure]
+        return guess if cost is None else cost
 
     def set_aside(self, job: str) -> list[str]:
         return [item for name, item in self.aside if name == job and item is not None]
@@ -740,27 +741,31 @@ def left_on(state: State, budget: str, job: str) -> str:
     return "some" if count is None or count["new"] + count["backfill"] > 0 else "none"
 
 
-def decide(state: State, jobs: dict[str, Job], budget: str, now: float) -> Start | Wait:
+def decide(state: State, jobs: dict[str, Job], budget: str, now: float, only: str | None = None) -> Start | Wait:
+    """What starts on the budget now, or why nothing does; with `only`, as if no other job had anything left."""
     if shut := closed(state, budget, now):
         return shut
     running, limits, reading = state.on(budget), state.limits[budget], state.readings[budget]
     if len(running) >= AT_ONCE:
         return Wait(f"{AT_ONCE} items run, the most at once", "the most items at once")
     found, broken = candidates(state, jobs, budget, now)
+    found = [s for s in found if only in (None, s.job)]
     if not found and broken:
         return Wait(f"{', '.join(broken)} cannot count what is left", "a job that cannot count")
     if not found:
         return Wait("nothing is left to do", "no work", dry=not running)
     # What ran since the reading may not be in it yet, so all of it counts as still to come.
-    cost = lambda name, sure=True: state.expected(budget, jobs.get(name), name, sure)
+    cost = lambda name, sure=True: state.expected(budget, name, jobs[name].points if name in jobs else GUESS, sure)
     coming = sum(cost(r.job) for r in [*running, *(r for r in state.ended if r.budget == budget)])
-    start = next((s for s in found if reading["used"] + coming + cost(s.job) <= limits.until), None)
-    if start is None:
+    fits = [s for s in found if reading["used"] + coming + cost(s.job) <= limits.until]
+    if not fits:
         job = found[0].job
         return Wait(f"at its cap: an item of {job}, about {cost(job):.1f} points, does not fit beside {reading['used']:.1f} used and {coming:.1f} running, "
                     f"of {limits.until:g}", "the cap")
-    if state.cost(budget, start.job) is None and any(r.job == start.job for r in [*running, *state.ended] if r.budget == budget):
-        return Wait(f"the first item of {start.job} shows what one costs", "the first item of a job")
+    # The first item of a job shows what one costs, and the next job goes on beside it.
+    unmetered = {r.job for r in [*running, *state.ended] if r.budget == budget and state.cost(budget, r.job) is None}
+    if not (start := next((s for s in fits if s.job not in unmetered), None)):
+        return Wait(f"the first item of {fits[0].job} shows what one costs", "the first item of a job")
     # One that began at a time to come began before the clock was set back, and paces nothing.
     began = [r for r in [*running, *([state.paced[budget]] if budget in state.paced else [])] if r.since <= now]
     last = max(began, key=lambda r: r.since, default=None)
@@ -774,14 +779,15 @@ def holds(state: State, jobs: dict[str, Job], budget: str, name: str, now: float
     """Why the job's next item does not start on the budget now, None where it does."""
     if shut := closed(state, budget, now):
         return shut.why
-    if state.plan is not None and all(entry["job"] != name for entry in state.plan.get(budget, [])):
-        return "the plan leaves it out"
-    # What it alone would wait for, whatever goes on without it.
-    alone = decide(state, {name: jobs[name]}, budget, now)
-    if isinstance(alone, Wait):
-        return alone.why
-    if isinstance(found := decide(state, jobs, budget, now), Wait):
-        return found.why
+    if away := (state.left.get((budget, name)) or {}).get("away"):
+        return away
+    if (name, None) in state.aside:
+        return "it is set aside"
+    if state.plan is not None and left_on(state, budget, name) == "some" and all(s.job != name for s in candidates(state, jobs, budget, now)[0]):
+        return "the plan has no turn for it"
+    for only in (name, None):
+        if isinstance(found := decide(state, jobs, budget, now, only), Wait):
+            return found.why
     return state.shut if found.job == name else f"{found.job} goes first"
 
 
@@ -1243,6 +1249,7 @@ class Loop:
                 key = ("left", budget, name)
                 if key in self.probes:
                     continue
+                # What falls due does so over days, and counting it may ask another machine.
                 asked = self.asked.get(key, 0.0)
                 ended = jobs[name].due and any(r.job == name and r.ended > asked for r in state.ended)
                 if not ended and (due := asked + (IDLE_POLL if jobs[name].due else LEFT_EVERY)) > now:
@@ -1255,6 +1262,7 @@ class Loop:
     def counted(self, budget: str, name: str) -> Callable:
         def answer(code, out, error, asked) -> None:
             if code == 4:
+                self.unheard(budget, name, error)
                 return
             try:
                 said = json.loads(out) if code == 0 else {}
@@ -1268,6 +1276,15 @@ class Loop:
                     log.append("left", "loop", job=name, budget=budget, **count)
 
         return answer
+
+
+    def unheard(self, budget: str, name: str, error: str) -> None:
+        """What a job with `due` had waiting still waits while the connection is gone."""
+        with self.log as log:
+            was = log.state.left.get((budget, name)) or {}
+            count = {"new": 0, "backfill": 0, "waiting": was.get("waiting", []), "away": error[-500:] or "no connection"}
+            if load_jobs()[0][name].due and was != count:
+                log.append("left", "loop", job=name, budget=budget, **count)
 
 
 def load_jobs() -> tuple[dict[str, Job], list[str]]:
@@ -1424,7 +1441,7 @@ def described(s: dict) -> str:
         lines.append(f"job {name}: {j['done']} done" + "".join(f"; {x}" for x in (costs, left) if x))
         for b, c in j["left"].items():
             lines += [f"  {one}" for one in (c or {}).get("waiting", [])]
-            if c and c.get("new", 0) + c.get("backfill", 0) and (held := j.get("held", {}).get(b)):
+            if c and (c.get("new", 0) + c.get("backfill", 0) or "away" in c) and (held := j.get("held", {}).get(b)):
                 lines.append(f"  held on {b}: {held}")
         if j["aside"]:
             lines.append(f"  set aside: {j['aside']}; `drain retry {name}` tries it again")
