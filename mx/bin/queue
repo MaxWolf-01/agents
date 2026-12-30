@@ -781,7 +781,7 @@ def taken_in(state: State, source: str, waiting: Sequence[Item], ended: Mapping[
         how = state.ended.get(one.name)
         if other := others.get(one.name):
             refused[one.name] = f"{called(one.name)} waits already, asked for on {other.source}"
-        elif how and how.asked == one.asked and how.code != 0:  # dropped here, or no machine could ever take it
+        elif how and out_of_it(one, how):
             refused[one.name] = how.said
     now = state
     for name, how in ended.items():
@@ -795,10 +795,16 @@ def taken_in(state: State, source: str, waiting: Sequence[Item], ended: Mapping[
     return now, refused
 
 
+def out_of_it(one: Item, how: Ended) -> bool:
+    """Whether the machine that leads dropped this very worker, or found that no machine could ever take it."""
+    return how.asked == one.asked and how.code != 0
+
+
 def taken_over(own: State, led: State, here: str) -> State:
     """The state of a machine that leads from now on: the order and the moves of the one that led, <led>, and of the workers what
-    each machine says of its own, this one of those asked for <here>."""
-    mine = tuple(one for one in own.waiting if one.source == here)
+    each machine says of its own, this one of those asked for <here> that the one that led has not dropped since."""
+    mine = tuple(one for one in own.waiting if one.source == here
+                 and not (one.name in led.ended and out_of_it(one, led.ended[one.name]) and one.name not in own.starting))
     names = {one.name for one in mine}
     ended = dict(own.ended)
     for name, how in led.ended.items():

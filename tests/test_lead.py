@@ -220,6 +220,17 @@ def test_two_that_cannot_reach_each_other_lead_until_a_third_reaches_both(fleet:
     assert [one["first"] for one in kept] == [["dispatch-lamp-x"]], "the moves it made alone are kept beside"
 
 
+def test_a_worker_the_old_leader_dropped_does_not_come_back_with_the_lead(fleet: Fleet) -> None:
+    with fleet.as_(PC):
+        assert queue.Drop("dispatch-lamp-x").run([]) == 0
+    assert fleet.waits(LAPTOP) == ["x"], "which has not looked since"
+    fleet.lead(LAPTOP)
+    assert fleet.waits(LAPTOP) == ["a"]
+    fleet.full = set()
+    looks(fleet)
+    assert [name for name, *_ in fleet.runs] == ["dispatch-lamp-a"]
+
+
 def test_a_disk_put_back_to_before_the_move_does_not_lead_beside_the_new_leader(fleet: Fleet) -> None:
     fleet.full = {PC, "agent@pc", LAPTOP}
     shutil.copytree(fleet.dir / "pc", fleet.dir / "backup")
