@@ -277,8 +277,8 @@ export interface Ranker {
 /**
  * Follows the hub's event stream, and those of the hosts it relays. A judgment whose item changed or went leaves the file,
  * and `ask` starts the turn of a ranking when something is there to judge, at most one every `EVERY_MS`, across starts too, for
- * each item once until it is judged or changes. Where `ask` returns false no turn started, and the next look asks again. A ranking max asked for (`hv rank`) counts as one. A hub that does not run
- * is tried again every `retry` ms; any other failure goes to `failed`.
+ * each item once until it is judged or changes. Where `ask` returns false no turn started, and the next look asks again.
+ * A ranking max asked for (`hv rank`) counts as one. A hub that does not run is tried again every `retry` ms; any other failure goes to `failed`.
  */
 export function watchQueue(config: HubConfig, store: string, ask: (text: string) => boolean, failed: (error: unknown) => void, given: { clock?: () => number; after?: After; retry?: number } = {}): Ranker {
 	const { clock, after: timer, retry } = { clock: Date.now, after, retry: RETRY_MS, ...given };

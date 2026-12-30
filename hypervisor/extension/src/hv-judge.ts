@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { type Given, type HubConfig, hubOf, judge, open, waiting } from "./queue.ts";
 import { command, said } from "./said.ts";
 
-export const USAGE = `usage: hv judge < judgments.json
+const USAGE = `usage: hv judge < judgments.json
 
 Places things that wait on max in his hub's queue, which shows them in the order the grades give, each with its why and its
 step. A judgment replaces the item's earlier one. Prints what is still to judge, and what was not taken since it changed after

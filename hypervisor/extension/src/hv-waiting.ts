@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { type HubConfig, hubOf, open, shownItem, stamp, waiting } from "./queue.ts";
 import { command } from "./said.ts";
 
-export const USAGE = `usage: hv waiting [id]
+const USAGE = `usage: hv waiting [id]
 
 What waits on max, in his hub's queue: the open questions and to-dos of his sessions and the things of his life with a
 deadline. Without an id, everything, what is to judge first, each with its id, what an answer unblocks as the session that asks
