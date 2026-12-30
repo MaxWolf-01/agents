@@ -1029,6 +1029,7 @@ function wireKeys(iframe, view) {
   try { doc = iframe.contentDocument; } catch { return; }
   if (!doc || keyed.has(doc)) return;
   keyed.add(doc);
+  if (!blank(iframe)) doc.addEventListener("DOMContentLoaded", () => shownOnceDrawn(iframe));
   for (const type of ["keydown", "pointerdown"]) doc.addEventListener(type, (e) => { if (e.isTrusted) gestured.set(doc, Date.now()); }, true);
   doc.addEventListener("keydown", (e) => {
     // Trellis hands the keyboard over a frame after a focus, so a key pressed right after going to another unit lands
@@ -1043,6 +1044,58 @@ function wireKeys(iframe, view) {
   }, true);
   doc.addEventListener("keyup", keysHeld, true);
   doc.addEventListener("pointerup", released, true); // a press on the rail let go over the page
+  if (HOLDS) iframe.contentWindow.navigation.addEventListener("navigate", (e) => {
+    // heard twice where the frame's empty document handed its window, and this listener, to the page
+    if (e.navigationType !== "reload" || e.defaultPrevented || reloading.has(iframe) || !inSight(iframe)) return;
+    e.preventDefault();
+    reloadHeld(iframe);
+  });
+}
+
+// ---- a document loading anew under the picture of the one before it. A browser shows an empty frame, or an empty tab,
+// from the old document's end until the new one is drawn, so a view transition holds its picture of the tab in front
+// meanwhile (container-hub.html styles it, and ends it after a while at the latest).
+
+const HOLDS = "startViewTransition" in document && "navigation" in window;
+const HOLDS_TAB = "onpagereveal" in window; // from one document to the next, which Firefox 159 has not
+const painted = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+// A new frame is white in either scheme until its page's styles are in, so it stays transparent until the page is drawn.
+const undrawn = (iframe) => {
+  iframe.classList.add("undrawn");
+  iframe.addEventListener("load", () => blank(iframe) || shownOnceDrawn(iframe)); // the one notice of a page on another origin
+};
+const shownOnceDrawn = (iframe) => painted().then(() => iframe.classList.remove("undrawn"));
+const inSight = (iframe) => {
+  const r = iframe.getBoundingClientRect();
+  return !document.hidden && iframe.checkVisibility({ visibilityProperty: true }) && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+};
+const reloading = new Set(); // the frames whose reload is this one's own
+let holding: Promise<unknown> = Promise.resolve(); // a document has one view transition at a time
+function reloadHeld(iframe) {
+  holding = holding.then(async () => {
+    const held = document.startViewTransition();
+    await held.ready.catch(() => {}); // none for a tab gone out of sight
+    if (!iframe.isConnected) return held.skipTransition();
+    if (iframe.contentWindow.reloadWouldLose?.()) { // typed into while it waited its turn
+      waiting.add(iframe);
+      return held.skipTransition();
+    }
+    const r = iframe.getBoundingClientRect();
+    document.documentElement.style.setProperty("--held", `inset(${r.top}px ${innerWidth - r.right}px ${innerHeight - r.bottom}px ${r.left}px)`);
+    const load = new Promise((done) => iframe.addEventListener("load", done, { once: true }));
+    reloading.add(iframe);
+    iframe.contentWindow.location.reload();
+    await Promise.race([load.then(painted), held.finished]);
+    reloading.delete(iframe);
+    held.skipTransition();
+  }).catch(() => {});
+}
+// The tab's own, which the head of the page (container-hub.html) was handed as the tab replaced the one before.
+function tabDrawn() {
+  if (!window.tabHeld || [...loading.keys()].some(inSight)) return;
+  const held = window.tabHeld;
+  window.tabHeld = null;
+  painted().then(() => held.skipTransition());
 }
 
 // Every page the hub serves calls this from its first script (container-hub puts the call there), since the page
@@ -1348,6 +1401,7 @@ function loaded(frame) {
   inLane.get(frame)?.leave();
   inLane.delete(frame);
   if (loading.delete(frame)) loadShown();
+  if (begun) tabDrawn();
 }
 const blank = (iframe) => { try { return iframe.contentDocument?.URL === "about:blank"; } catch { return false; } };
 
@@ -1355,6 +1409,7 @@ function frame(element, view, { onClose }: { onClose?: () => boolean } = {}) {
   const pane = document.createElement("div");
   pane.className = "pane";
   const iframe = document.createElement("iframe");
+  undrawn(iframe);
   unloaded.set(iframe, view);
   framed.set(iframe, view);
   iframe.addEventListener("load", () => {
@@ -2360,6 +2415,7 @@ function drawSession() {
     const view = { id: null, title: `session · ${u.title}`, element, params: { url: u.session_page.url, group: u.unit, kind: "session" },
       written: u.session_page.written, setBadge() {} };
     framed.set(iframe, view);
+    undrawn(iframe);
     loadIn(iframe, view); // the desk's other units wait on it too
     iframe.addEventListener("load", () => {
       if (blank(iframe)) return; // as mount has it
@@ -3645,6 +3701,7 @@ function drawPaged() {
     // a view of no panel, as a session page's frame is: what wire() and applyZoom read of one
     const view = { id: null, title: paged.title, element: holder, params: { url: paged.url, group: paged.unit, kind: "page" }, setBadge() {} };
     framed.set(iframe, view);
+    undrawn(iframe);
     iframe.addEventListener("load", () => wire(iframe, view));
     was ? was.replaceWith(iframe) : holder.append(iframe);
     wireKeys(iframe, view);
@@ -3788,7 +3845,8 @@ function begin(sought = false) {
   if (waits || seeking) {
     if (phone()) screen = "rail";
     waitedAt ??= acted;
-    return apply();
+    apply();
+    return tabDrawn();
   }
   begun = true;
   const { note: why, at, enters, arrived, front } = Opening.opens(tab, read.units, state.units, state.members);
@@ -3803,6 +3861,7 @@ function begin(sought = false) {
   if (front && ws.view(front)) ws.focus(front);
   if (phone()) tab.moved ? drawPhone() : startPhone(arrived);
   if (waitingAsked) openQueue();
+  tabDrawn();
 }
 if (answered) begin();
 
@@ -3844,7 +3903,10 @@ function newCode(ev, host?) {
 // start form closed, a start landed or its row dismissed, the hub answering a change or taking an answer of the queue's, or
 // a frame's pageFree.
 function mayReloadTab() {
-  if (codeDue && !reloadTabWouldLose()) location.reload();
+  if (!codeDue || reloadTabWouldLose()) return;
+  // no reload carries a view transition; the fragment left out, since with one this would load nothing
+  if (HOLDS_TAB) location.replace(location.pathname + location.search);
+  else location.reload();
 }
 for (const type of ["input", "focusout"]) document.addEventListener(type, () => setTimeout(mayReloadTab), true); // once the focus has moved
 $("starter").addEventListener("toggle", mayReloadTab);
