@@ -99,11 +99,10 @@ let ownRead = null; // this hub's own part of it, as /api/hub answered it, the n
 const details = new Map(); // /api/u/<key> of each unit the tab lays out: its pages and members, which the index leaves out
 let state: Pick<Shown, "units" | "members"> = { units: [], members: [] }; // those answers as the tab shows them: the shown accounts', with the user's changes
 // The unit you are in, by its session, so a reorder of the rail never moves you; null on the homepage. The tab's address
-// names it (record), and puts you there: `asked` where you came by the address, null where the tab was in the unit
-// already, as at a reload. The hub's root opens at the unit this browser was last in.
-const kept = history.state as Phone.Step | null, named = Hosts.unitAt(location.pathname), waitingAsked = `${location.pathname}${location.hash}` === Links.WAITING;
-const asked = kept && kept.unit === named ? null : named;
-let current = named ?? (kept ? kept.unit : localStorage.getItem("hub:current"));
+// names it (record), and puts you there (Opening.starts).
+const kept = history.state as Phone.Step | null, waitingAsked = `${location.pathname}${location.hash}` === Links.WAITING;
+const { asked, current: startsIn } = Opening.starts(location.pathname, kept, localStorage.getItem("hub:current"));
+let current = startsIn;
 // The accounts hidden from the rail, by their directories: this browser profile's alone. An account the hub comes to know
 // later shows until it is hidden.
 const hiddenAccounts = new Set<string>(JSON.parse(localStorage.getItem("hub:accounts:hidden") || "[]"));
@@ -355,7 +354,8 @@ function derive() {
   // a turn record written in the unit you are in is one you see as it lands; unvisited, it would number the unit 1
   if (unit(current)?.needs_you?.unseen && !unit(current).unreachable) visit(current);
   // the unit you are in gone (its tree retired, its pages deleted, its account hidden): the homepage
-  if (begun && current && !unit(current)) { // before, begin() says why
+  // but not while a session sought is about to take its place
+  if (begun && current && !unit(current) && !unit(foundUnit)) { // before, begin() says why
     record("replaceState", { ...step(), unit: null });
     enter(null);
   }
@@ -1652,6 +1652,7 @@ const atHome = () => !current && !floats();
 function goHome() {
   if (over) showOver("");
   enter(null);
+  if (phone()) showScreen("rail");
   if ($("work").contains(document.activeElement)) document.activeElement.blur(); // a page out of sight takes no keys
 }
 
@@ -3575,7 +3576,9 @@ addEventListener("popstate", async (e) => {
     if (!here()) return; // you went on meanwhile
     if (!unit(U)) { // gone, or its account hidden
       note(why ?? `session ${keyOf(U).slice(0, 8)} is hidden on the rail`);
-      record("replaceState", { ...was, unit: null });
+      screen = was.screen ? "rail" : null;
+      paged = null;
+      record("replaceState", { ...step(), unit: null });
       return goHome();
     }
   }
@@ -3678,6 +3681,7 @@ PHONE.addEventListener("change", () => {
     record("replaceState");
   } else {
     paged = null;
+    record("replaceState"); // back at its first step, the rail, the phone was in a unit the step does not name
     drawPaged(); // the page over the screens goes, rather than run on out of sight
     loadShown();
     apply();
@@ -3764,17 +3768,21 @@ addEventListener("pagehide", () => sessionStorage.setItem(HAD_KEYBOARD, ws.getSn
 // and starts on the first read that answers (refresh), in the unit it was in. In a peer's, it starts once the peer has
 // answered for that unit, or in the unit you go to before that; the rail is there meanwhile. So it is while the address's
 // session, which no unit holds, is sought.
-let sought: "under way" | "done" | null = null;
-function begin() {
+let seeking = false;
+function begin(sought = false) {
   if (begun) return;
   const tab = { asked, fragment: location.hash.slice(1), current, peers, settled, held: details, phone: phone(), had: sessionStorage.getItem(HAD_KEYBOARD),
     moved: waitedAt !== null && waitedAt !== acted };
   const waits = Opening.waits(tab, state.units);
-  if (!waits && !sought && named && !read.units.some((u) => u.unit === named)) {
-    sought = "under way";
-    seek(named, () => !begun).then(() => { sought = "done"; begin(); });
+  if (!waits && !seeking && !sought && current && location.pathname !== "/" && !read.units.some((u) => u.unit === current)) {
+    seeking = true;
+    seek(current, () => !begun).then((why) => {
+      seeking = false;
+      if (why) note(why);
+      begin(true);
+    });
   }
-  if (waits || sought === "under way") {
+  if (waits || seeking) {
     if (phone()) screen = "rail";
     waitedAt ??= acted;
     return apply();
