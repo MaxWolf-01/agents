@@ -63,8 +63,9 @@ def reported(report: str, only: Sequence[Needing]) -> dict:
 
 def next_run(needs: Sequence[str], runs: Sequence[Run]) -> Next | None:
     """The run that is still to come: the first, for the command on a machine that offers `needs`, then one for the tests
-    left, on a machine that offers what the first of them needs. Each test is a run's first once, so they end; where no
-    machine took a run, none is asked for what its first test needed again."""
+    left, on a machine that offers what the first of them needs. The memory `needs` name is what every test together takes, so
+    the few that are left ask for no more of it than a run that names none. Each test is a run's first once, so they end;
+    where no machine took a run, none is asked for what its first test needed again."""
     if not runs:
         return Next(tuple(sorted(set(needs))))
     if not runs[0].host:
@@ -72,7 +73,7 @@ def next_run(needs: Sequence[str], runs: Sequence[Run]) -> Next | None:
     settled = {name for run in runs for name in (*run.ran, *(name for name, _ in run.skipped), *(test.id for test in run.only[:1]))}
     refused = [set(run.only[0].needs) for run in runs if not run.host]
     left = tuple(test for test in runs[0].left if test.id not in settled and not any(needs <= set(test.needs) for needs in refused))
-    return Next(tuple(sorted({*needs, *left[0].needs})), left) if left else None
+    return Next(tuple(sorted({*(need for need in needs if held_to([need]) <= HEAVY), *left[0].needs})), left) if left else None
 
 
 # ---- the machines a run is tried on ------------------------------------------

@@ -14,7 +14,9 @@ FORWARD, VM, SHELL = Needing("t.py::forward", ("gpu",)), Needing("t.py::vm", ("k
 def test_the_tests_a_machine_left_run_where_the_first_of_them_can_until_each_had_its_turn() -> None:
     assert next_run(["mem=8G"], []) == Next(("mem=8G",))
     first = Run("agent@pc", left=(FORWARD, VM, SHELL))
-    assert next_run(["mem=8G"], [first]) == Next(("gpu", "mem=8G"), (FORWARD, VM, SHELL))
+    assert next_run(["mem=8G", "nix"], [first]) == Next(("gpu", "nix"), (FORWARD, VM, SHELL)), "8G is what every test together takes"
+    assert next_run(["mem=2G"], [first]).needs == ("gpu", "mem=2G")
+    assert next_run(["mem=16G"], [Run("agent@pc", left=(Needing("t.py::big", ("mem=12G",)),))]).needs == ("mem=12G",)
     took_two = Run("agent@xmg19", only=(FORWARD, VM, SHELL), left=(SHELL,), ran=(FORWARD.id, VM.id))
     assert next_run([], [first, took_two]) == Next(("claude-shell",), (SHELL,))
     assert next_run([], [first, took_two, Run("", only=(SHELL,))]) is None
