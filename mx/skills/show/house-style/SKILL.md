@@ -62,7 +62,7 @@ What `tokens.css` derives from those, and no scheme sets:
 
 A colour the page needs besides these is a mix of them.
 
-The reader picks a scheme on the card behind the sun or moon, which every page built on this has (`PARTS.md`): [`schemes.js`](schemes.js) draws it, keeps the pick for the page's kind, and reads `?theme=day|night`, so a screenshot can pin a half of the day.
+The reader picks a scheme on the card behind the sun or moon, which every page built on this has (`PARTS.md`): [`schemes.js`](schemes.js) draws it, keeps the pick for every page of the origin (a diff's apart, for diffs alone), and reads `?theme=day|night`, so a screenshot can pin a half of the day.
 
 **To add a scheme**, write its file beside the others, import it in `tokens.css`, and run `mx/test_house_schemes.py`, which refuses one that breaks any of this:
 

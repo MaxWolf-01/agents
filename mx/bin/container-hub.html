@@ -1,5 +1,5 @@
 <!doctype html>
-<html data-kind="hub">
+<html>
 <!-- The hub tab, served by container-hub at / and /u/<unit>: every unit's pages as trellis panels, a unit
      per orchestrator session, switched between on the rail, kept in step with the hub; with no unit selected, the
      homepage. -->
@@ -7048,8 +7048,7 @@ for (const zoomer of document.querySelectorAll(".zoomer")) {
   drawSideZoom(name);
 }
 
-// ---- the scheme: schemes.js here and in each page of the house, which follows the tab by day and by night until it has a
-// pick of its own. A page rendered before mx had schemes.js pins day or night at its load, so the tab brings it along.
+// ---- the scheme: schemes.js here and in each page of the house, which share one pick, a diff's apart. A page rendered before mx had schemes.js pins day or night at its load, so the tab brings it along.
 function themePage(doc) {
   if (doc?.documentElement && !doc.defaultView?.flipScheme) doc.documentElement.dataset.theme = document.documentElement.dataset.theme;
 }

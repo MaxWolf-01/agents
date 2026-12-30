@@ -109,9 +109,9 @@ has a bar, else in a row over the page. Each browser profile keeps its own zooms
 session page shows the session page over the workspace's width too.
 
 The sun or moon at the rail's foot (ctrl+alt+shift+i) opens a card of the house's colour schemes, for the hub tab as for
-every page of the house: a pick is kept for its kind of page (the hub, the diffs, the session pages, the boards, the
-reports) in each browser profile, until the card's button uses it on every page. A page in the tab with no pick of day
-or night follows the tab, as does its prefers-color-scheme; the tab with none follows the system. A page rendered by an
+every page of the house: a pick on any of them, the tab included, is kept for them all in each browser profile, but for
+one on a diff, which is the diffs' alone. A diff with no pick of day or night follows the tab, as does a page's
+prefers-color-scheme; the tab with none follows the system. A page rendered by an
 mx that had no schemes gets the tab's `data-theme="day|night"` on its root, at its load and at every switch.
 
 A page on another origin (a running app, a local server) is framed in its pane where it allows framing, and the hub

@@ -1717,11 +1717,11 @@ def sidebar_zoom(w: World) -> None:
 
 @scenario
 def scheme_card(w: World) -> None:
-    """hub-scheme-card: the card at the rail's foot switches the tab by day and by night, and every page in it that has no
-    pick of its own; a pick made on a page in the tab is kept from the tab, for every page of its kind, over a reload."""
+    """hub-scheme-card: the card at the rail's foot switches the tab by day and by night, and every page in it; a pick
+    made on a page in the tab is the tab's too, over a reload."""
     v = w.view
     v.emulate_media(color_scheme="null")  # an emulated scheme reaches into every frame, over the tab's
-    w.page(f"sessions/{ORCHESTRATOR}/index.html", f"""<!doctype html><html data-kind="session-page"><style>{house_tokens()}
+    w.page(f"sessions/{ORCHESTRATOR}/index.html", f"""<!doctype html><html><style>{house_tokens()}
         body {{ background: var(--ground); color: var(--body) }}</style><script>{SCRIPTS["schemes"].read_text()}</script>
         <button id="scheme">scheme</button><h1>session</h1>""")
     w.enter()
@@ -1738,7 +1738,7 @@ def scheme_card(w: World) -> None:
     settles("a page rendered before there were schemes has the tab's day", "day", reading(lambda: old.get_attribute("data-theme")))
     v.click(sample("Soot", "night"))
     settles("...and its night from the switch on", "night", reading(lambda: old.get_attribute("data-theme")))
-    settles("a pick is the tab's, its session page following it by night in the house", ["night soot", "night house"], reading(worn))
+    settles("a pick is the tab's and its session page's", ["night soot"] * 2, reading(worn))
     v.keyboard.press("Escape")
     v.keyboard.press("Control+Alt+Shift+I")
     settles("ctrl+alt+shift+i opens the card, the keyboard on the scheme worn", "Soot, by night",
@@ -1749,10 +1749,10 @@ def scheme_card(w: World) -> None:
     page.locator(sample("Slate", "night")).hover()
     settles("on the session page's own card a scheme shows on it alone", ["night soot", "night slate"], reading(worn))
     page.locator(sample("House", "day")).click()
-    settles("...and its pick of day holds against the tab's night", ["night soot", "day house"], reading(worn))
+    settles("...and its pick of day is the tab's too", ["day house"] * 2, reading(worn))
     kept = w.fresh_tab(f"window.wc && {SIDEBAR_PAGE}?.contentDocument?.readyState === 'complete'")
     kept.emulate_media(color_scheme="null")
-    settles("a reloaded hub tab keeps both", ["night soot", "day house"], reading(lambda: worn(kept)))
+    settles("a reloaded hub tab keeps it", ["day house"] * 2, reading(lambda: worn(kept)))
     kept.close()
 
 

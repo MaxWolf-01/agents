@@ -1,4 +1,4 @@
-"""The house style's schemes.js in Chromium and Firefox: pages of two kinds and one that frames them, served from one
+"""The house style's schemes.js in Chromium and Firefox: a diff, which keeps a pick of its own, pages that share one, and one that frames both, served from one
 origin, and one opened as a file. The browsers are conftest.py's. Run: make test-full-path TESTS=mx/skills/show/test_schemes.py.
 """
 
@@ -14,7 +14,7 @@ import house_css
 
 pytestmark = pytest.mark.full_path
 
-PAGE = """<!doctype html><html data-kind="%s"><title>herbarium</title>
+PAGE = """<!doctype html><html%s><title>herbarium</title>
 <link rel="stylesheet" href="house-style/tokens.css"><script src="house-style/schemes.js"></script>
 <script>window.worn = () => { const { theme, day, night } = document.documentElement.dataset; return `${theme}: ${theme === "day" ? day : night}` }
 const first = worn(), changes = []; addEventListener("schemechange", () => changes.push(worn()))</script>
@@ -73,8 +73,8 @@ with sync_playwright() as pw:
         return report.evaluate("document.activeElement.ariaLabel ?? document.activeElement.className")
     seen["arrowed"] = [arrow("Up"), worn(report)]
     seen["across"] = [arrow("Left"), arrow("Right"), arrow("Right"), arrow("Right")]
-    seen["down"] = [arrow("Down"), arrow("Right"), arrow("Down"), worn(report), arrow("Down")]
-    seen["back up"] = [arrow("Up"), arrow("Up"), arrow("Up")]
+    seen["down"] = [arrow("Down"), arrow("Right"), arrow("Down"), worn(report)]
+    seen["back up"] = [arrow("Up"), arrow("Up")]
     seen["after a move across"] = [arrow("Left"), arrow("Down"), arrow("Up")]
     arrow("Down")
     report.keyboard.press("Shift+Tab")
@@ -95,18 +95,18 @@ with sync_playwright() as pw:
     report.keyboard.press("i")
     seen["i again"] = worn(report)
 
-    report.keyboard.press("I")
-    every = report.locator(".scheme-card .every")
-    seen["the button says"] = every.inner_text()
-    away(report)
-    every.click()
-    seen["then"] = every.inner_text()
-    diff.bring_to_front()  # a page behind another draws no frame, which the wait goes by
-    diff.wait_for_function("worn() === 'night: slate'")
-    seen["on every page"] = [worn(diff), worn(report), worn(opened(f"{origin}/other.html"))]
-    report.bring_to_front()
-    report.click(sample("House", "day"))
-    seen["a pick after it"] = [worn(report), worn(diff), every.inner_text()]
+    other = opened(f"{origin}/other.html")
+    seen["on the other pages"] = [worn(other), worn(diff)]
+    other.click("#scheme")
+    other.click(sample("House", "day"))
+    report.bring_to_front()  # a page behind another draws no frame, which the wait goes by
+    report.wait_for_function("worn() === 'day: house'")
+    seen["a pick there"] = [worn(report), worn(diff)]
+
+    other.evaluate("localStorage['scheme:report'] = JSON.stringify({ night: 'soot' })")
+    other.bring_to_front()
+    other.click(sample("Slate"))
+    seen["what an earlier page kept for its kind"] = other.evaluate("localStorage['scheme:report'] ?? null")
 
     pinned = opened(f"{origin}/diff.html?theme=day")
     seen["?theme="] = worn(pinned)
@@ -133,11 +133,12 @@ with sync_playwright() as pw:
     second = hub.frame_locator("iframe").nth(1)
     second.locator("#scheme").click()
     second.locator(sample("Soot")).click()
-    seen["a night picked by night in a frame"] = [framed()[2], worn(opened(f"{origin}/report.html"))]
+    settle("night: soot", "day: house", "night: soot")
+    seen["a pick in a frame"] = [framed(), worn(opened(f"{origin}/other.html"))]
     hub.bring_to_front()
-    second.locator(".every").click()
-    settle("night: soot", "night: soot", "night: soot")
-    seen["used on every page from a frame"] = [framed(), worn(opened(f"{origin}/other.html"))]
+    second.locator(sample("House", "day")).click()
+    settle("day: house", "day: house", "day: house")
+    seen["the system's own half, picked in a frame"] = hub.evaluate("JSON.parse(localStorage.scheme).mode ?? null")
 
     file = opened((Path(root) / "diff.html").as_uri())
     file.click("#scheme")
@@ -162,8 +163,8 @@ def test_a_scheme_is_shown_picked_kept_and_followed(browser, playwright, tmp_pat
     shutil.copytree(house_css.TOKENS.parent, house)
     frames = '<iframe src="diff.html" width="600" height="400"></iframe><iframe src="report.html" width="600" height="400"></iframe>'
     for kind, inside in (("diff", ""), ("report", ""), ("other", ""), ("hub", frames)):
-        (tmp_path / f"{kind}.html").write_text(PAGE % (kind, inside))
-    (tmp_path / "alone.html").write_text(house_css.filled(PAGE % ("diff", ""), house_css.house_tokens()))
+        (tmp_path / f"{kind}.html").write_text(PAGE % (' data-kind="diff"' if kind == "diff" else "", inside))
+    (tmp_path / "alone.html").write_text(house_css.filled(PAGE % ("", ""), house_css.house_tokens()))
     done = subprocess.run([*command, browser, str(tmp_path)], input=PROBE, capture_output=True, text=True, timeout=600, env=env)
     assert done.returncode == 0, done.stderr[-3000:]
     seen = json.loads(done.stdout)
@@ -174,15 +175,15 @@ def test_a_scheme_is_shown_picked_kept_and_followed(browser, playwright, tmp_pat
     assert seen["sample's ground"] == "rgb(11, 11, 11)", "a sample wears its own scheme on a page that wears another"
     assert seen["under the pointer"] == ["night: slate", "rgb(11, 15, 20)"]
     assert seen["pointer gone"] == "day: house"
-    assert seen["clicked"] == ["night: soot", "day: house"], "a pick is its kind of page's alone"
+    assert seen["clicked"] == ["night: soot", "day: house"], "a diff's pick is the diffs' alone"
     assert seen["a second click on the button"] == 0
     assert seen["reloaded"] == ["night: soot", ["night: soot"]], "worn from the first, with no other before it"
 
     assert seen["opened by key, the keyboard is on"] == "House, by day"
     assert seen["arrowed"] == ["House, by night", "night: house"]
     assert seen["across"] == ["House, by night", "Slate, by night", "Soot, by night", "Soot, by night"], "a row has two ends"
-    assert seen["down"] == ["House, by day", "House, by day", "every", "day: house", "every"], "the shorter row's last, then the button, and no further"
-    assert seen["back up"] == ["House, by day", "Soot, by night", "Soot, by night"], "the column the way down left"
+    assert seen["down"] == ["House, by day", "House, by day", "House, by day", "day: house"], "the shorter row's last, and no further"
+    assert seen["back up"] == ["Soot, by night", "Soot, by night"], "the column the way down left"
     assert seen["after a move across"] == ["Slate, by night", "House, by day", "Slate, by night"]
     assert seen["after a tab"] == "Soot, by night"
     assert seen["escaped"] == ["day: house", 0]
@@ -190,17 +191,17 @@ def test_a_scheme_is_shown_picked_kept_and_followed(browser, playwright, tmp_pat
     assert seen["i"] == "day: house", "and the system's own half of the day is no pick, so the page follows the system from it"
     assert seen["i again"] == "night: slate"
 
-    assert (seen["the button says"], seen["then"]) == ("Use Slate on every page", "Slate is on every page")
-    assert seen["on every page"] == ["night: slate"] * 3
-    assert seen["a pick after it"] == ["day: house", "night: slate", "Use House on every page"]
+    assert seen["on the other pages"] == ["night: slate", "night: soot"], "one pick for all but the diffs"
+    assert seen["a pick there"] == ["day: house", "night: soot"]
+    assert seen["what an earlier page kept for its kind"] is None, "or that page would go on wearing it"
     assert seen["?theme="] == "day: house"
 
     assert seen["frames follow their page"] == ["night: house"] * 3
     assert seen["but for one with a pick"] == ["night: house", "day: house", "night: house"]
     assert seen["reloaded in its frame"] == [["night: house", "day: house", "night: house"], ["day: house"]]
 
-    assert seen["a night picked by night in a frame"] == ["night: soot"] * 2, "the pick holds outside the frame, where the system has day"
-    assert seen["used on every page from a frame"] == [["night: soot"] * 3, "night: soot"]
+    assert seen["a pick in a frame"] == [["night: soot", "day: house", "night: soot"], "night: soot"], "it is the framing page's too, and holds outside"
+    assert seen["the system's own half, picked in a frame"] is None, "so all of them follow the system again"
     assert seen["as a file"][0] == "day: house"
     assert {"House, by night", "House, by day"} <= set(seen["as a file"][1])
     assert seen["alone, as a file"] == ["night: soot", "day: house"], "kept while the page is open"
@@ -244,13 +245,14 @@ with sync_playwright() as pw:
         page.keyboard.press("i")
         did += [worn(), threw]
         seen[path] = did
+        page.evaluate("localStorage.clear()")
         page.close()
 print(json.dumps(seen))
 """
 
 
 @pytest.mark.starts_process
-def test_every_page_has_the_card_and_keeps_a_pick_of_its_own(playwright, tmp_path, board):
+def test_every_page_has_the_card_and_keeps_a_pick(playwright, tmp_path, board):
     import report_page
     import session_page
 
@@ -268,7 +270,6 @@ def test_every_page_has_the_card_and_keeps_a_pick_of_its_own(playwright, tmp_pat
     done = subprocess.run([*command, str(tmp_path), *paths], input=REAL, capture_output=True, text=True, timeout=600, env=env)
     assert done.returncode == 0, done.stderr[-3000:]
     house, slate, soot = ["day", "house", "rgb(244, 228, 205)"], ["night", "slate", "rgb(11, 15, 20)"], ["night", "soot", "rgb(11, 11, 11)"]
-    # each page begins in the house, so no page before it left its pick on it
     assert json.loads(done.stdout) == {path: [house, slate, soot, 0, house, []] for path in paths}
 
 
