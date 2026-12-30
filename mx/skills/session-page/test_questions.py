@@ -94,3 +94,10 @@ def test_a_question_outlives_the_record_of_its_turn() -> None:
     here.found(2)
     (here.directory / "turns" / "01.md").unlink()
     assert list(rows(here.render().read_text())) == ["Why is the pump loud?"]
+
+
+def test_an_answer_to_a_question_of_a_context_that_is_gone_stands_nowhere() -> None:
+    here = Context(SECOND, before=FIRST)
+    here.turn("go on", "The bearing is worn.")
+    here.found(1, ("Who pays?", ""), answers={f"{FIRST}/t01.1": "The bearing is worn."})
+    assert list(rows(here.render().read_text())) == ["Who pays?"]
