@@ -839,16 +839,12 @@ def test_the_watcher_notices_the_project_moving_under_a_tracker_that_did_not(tra
 # ---- what the root holds --------------------------------------------------
 
 
-@pytest.mark.starts_process
-def test_markdown_at_the_tracker_root_that_no_reader_can_read_is_named_beside_the_rows(
-    repo: Path, tracker: Path, tmp_path: Path,
-) -> None:
+def test_markdown_at_the_tracker_root_that_no_reader_can_read_is_named_beside_the_rows(held: Project) -> None:
     """The tracker root holds tickets and nothing else: a note left beside them is named where it
     sits, rather than rendered as half a row."""
-    (tracker / "needs-human.md").write_text("# Needs human\n\n- rule on loose-idea :: built while proposed\n")
-    out = tmp_path / "out" / "board.html"
-    board.main(board.Args(tickets_root=tracker, out=out, open=False, watch=False))
-    page = out.read_text()
+    held.texts[at("second")] = ticket_text("second", "open")
+    held.texts[at("needs-human")] = "# Needs human\n\n- rule on loose-idea :: built while proposed\n"
+    page = render_page(Reading("demo", shown(held), "", READ_AT, unread=board.unread_of(held.tracker, refused(held), ROOT / "agent")), stamp="s", stamp_src="s.js")
     assert "agent/tickets/needs-human.md:1</a> no frontmatter" in page and 'data-slug="second"' in page
     assert 'data-slug="needs-human"' not in page
 
@@ -1200,7 +1196,7 @@ def test_a_build_in_flight_is_on_the_board_from_the_trackers_own_directory(tmp_p
 
 
 @pytest.mark.starts_process
-def test_the_board_renders_the_agent_repo_its_project_holds(tmp_path: Path, path_with: Callable[..., Path]) -> None:
+def test_the_board_renders_the_agent_repo_its_project_holds(tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch) -> None:
     """A project is a code repo with its `agent/` a repo of its own inside it: `board` run anywhere
     in the code repo renders that tracker, names the page after the code repo, and reads its commit
     log from there, while the tickets and the sessions that wrote them come from the agent repo.
@@ -1226,6 +1222,10 @@ def test_the_board_renders_the_agent_repo_its_project_holds(tmp_path: Path, path
     assert "<title>board — lamp</title>" in page, "the project's name is the code repo's, on the browser's tab"
     assert "the importer reads a bank export" in page, "and its log is the code repo's"
     assert "map-columns: filed" not in page, "not the agent repo's, which is the tickets' own history"
+
+    fail(monkeypatch, "git is gone")
+    with pytest.raises(SystemExit, match="^board: git is gone"):
+        board.main(board.Args(tickets_root=tickets, out=out, open=False, watch=False))
 
 
 @pytest.mark.starts_process
