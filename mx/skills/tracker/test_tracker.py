@@ -661,11 +661,11 @@ def test_a_ticket_on_stdin_is_read_the_same_way_as_one_on_disk(tickets: Path, re
 
 
 @pytest.mark.starts_process
-def test_a_ticket_the_rules_refuse_is_refused_by_every_read_and_not_just_the_check(tickets: Path, repo: Path) -> None:
+def test_a_ticket_the_rules_refuse_is_refused_by_every_read_of_it_and_by_the_frontier_and_left_out_by_data(tickets: Path, repo: Path) -> None:
     path = ticket(tickets, "one-flow", "## Comments\n\n- A1 no anchor here.\n")
-    for read in (("data",), ("data", "one-flow"), ("data", str(path)), ("context", "one-flow"), ("frontier",)):
+    for *read, code in (("data", 0), ("data", "one-flow", 1), ("data", str(path), 1), ("context", "one-flow", 1), ("frontier", 1)):
         said = run(repo, *read)
-        assert said.code == 1, read
+        assert said.code == code, read
         assert f"one-flow.md:{line_of(path, 'A1 no anchor')}:" in said.err, (read, said.said)
 
 
