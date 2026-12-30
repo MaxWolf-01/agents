@@ -269,12 +269,10 @@ def land(target: str, what: str, candidate: Candidate, check: str, setup: str, d
                 must("clean", "-q", "-fd", cwd=tree)
                 candidate(tree, scratch, tip)
                 new = must("rev-parse", "HEAD", cwd=tree)
-                command = check or default_check(tree)
+                command = as_it_may_run(check or default_check(tree), target)
                 if not command:
                     say(f"{target} has no check (no --check, no Makefile check or test target), so this lands unchecked")
                 else:
-                    if os.environ.get("ROOM_MAY") == "1" and command != "true":
-                        command = as_heavy_run(command, target)
                     for doing, step, log in (("setting up", setup or default_setup(tree), scratch / "setup.log"), ("checking", command, scratch / "check.log")):
                         if not step:
                             continue
@@ -456,8 +454,10 @@ def running_for() -> list[str]:
     return list(filter(None, os.environ.get(RUNS_FOR, "").split("\n")))
 
 
-def as_heavy_run(check: str, target: str) -> str:
-    """The check as a heavy run of this machine; refuses the request where it takes none of an agent's now."""
+def as_it_may_run(check: str, target: str) -> str:
+    """The check, as a heavy run of this machine where the environment asks for that; refuses the request where the machine takes none now."""
+    if os.environ.get("ROOM_MAY") != "1" or check in ("", "true"):
+        return check
     asked = subprocess.run([ROOM, "may", "--as", check], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     if asked.returncode:
         raise Outcome("refused", target, reason=f"its check, `{check}`, may not run on this machine now", tail=asked.stderr.strip())
