@@ -10,11 +10,11 @@
 // Each message max types is saved as a numbered file and reaches the hypervisor with that file's path under it, so it passes a
 // message on by path. `/explore` runs explore steps on the same memory (`exploring.ts`).
 
-// First, as its LOADED says.
+// Imported first, so that a file which changes later in the start counts as changed.
 import { type Code, followCode, ownCode } from "./newcode.ts";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createLocalBashOperations, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { handsOver, type Message } from "../../../mx/adapters/pi/inbox.ts";
 import { keepsRecord } from "../../../mx/adapters/pi/session.ts";
 import { type Config, fromEnvironment, memoryOf, sessionOf } from "./config.ts";
@@ -42,16 +42,42 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; clock
 	const session = sessionOf(config.store, name);
 	const itself = config.store === path.join(config.home, ".local/share/hypervisor") && name === "hv";
 	return (pi) => {
-		/** From when a message comes until the turn it starts has settled: pi counts as idle until that turn runs. */
+		/** From when max sends a message until the turn it starts has settled: pi counts as idle until that turn runs. */
 		let coming = false;
+		/** How many of the commands max runs with `!` have not ended, which pi counts as idle and ends with itself. */
+		let commands = 0;
 		let following: ReturnType<typeof followCode> | undefined;
+		let unheard: (() => void) | undefined;
 		/** pi is about to end for the code on disk: what comes waits for the next start. */
 		let leaving = false;
 		pi.on("input", ({ source }) => {
 			coming ||= source !== "extension";
 		});
+		/** No turn comes of the message. */
+		const refused = () => {
+			coming = false;
+			following?.look();
+		};
+		// First, since a message may come while the rest of the settling is done.
+		pi.on("agent_settled", () => void (coming = false));
+		pi.on("user_bash", () => {
+			const local = createLocalBashOperations();
+			return {
+				operations: {
+					async exec(...given) {
+						commands++;
+						try {
+							return await local.exec(...given);
+						} finally {
+							commands--;
+							following?.look();
+						}
+					},
+				},
+			};
+		});
 		// Before memory's own handlers, so that a prompt mx refuses is in no memory.
-		keepsRecord(pi, { session, title: itself ? "hypervisor" : `hypervisor of ${profile}`, start: ["env", `HV_STORE=${config.store}`, `HV_PROFILE=${name}`, HV, "start"] });
+		keepsRecord(pi, { session, title: itself ? "hypervisor" : `hypervisor of ${profile}`, start: ["env", `HV_STORE=${config.store}`, `HV_PROFILE=${name}`, HV, "start"], refused });
 		let waiting: ReturnType<typeof handsOver> | undefined;
 		let emptied: (() => void) | undefined;
 		const tools = [shell(pi, session), ...exploreTools(config).filter((tool) => tool.name === "read")];
@@ -84,14 +110,14 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; clock
 			const saved = await save(config.home, text);
 			const opening = time.opening();
 			const typed = `${opening}\n\n${saved}`;
-			const refused = await memory.typed(typed, event.images ?? [], event.streamingBehavior !== undefined);
-			if (refused === undefined) {
+			const why = await memory.typed(typed, event.images ?? [], event.streamingBehavior !== undefined);
+			if (why === undefined) {
 				showed(opening);
 				return { action: "transform", text: typed };
 			}
-			coming = false;
-			ctx.ui.notify(refused, "error");
+			ctx.ui.notify(why, "error");
 			ctx.ui.setEditorText(event.text);
+			refused();
 			return { action: "handled" };
 		});
 		// Every turn, max's or the harness's, is the hypervisor's last turn while it runs and once it ended.
@@ -113,7 +139,6 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; clock
 			if (leaving) return false;
 			const taken = memory.report([time.opening(), ...came].join("\n"));
 			if (taken) time.shown();
-			coming ||= taken;
 			return taken;
 		};
 		const keep = (messages: Message[]) => {
@@ -134,7 +159,7 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; clock
 			waiting ??= handsOver(session, keep, failed("inbox.jsonl"));
 			following ??= config.code && followCode(
 				config.code,
-				() => !coming && ctx.isIdle() && !ctx.hasPendingMessages() && !explores() && !ctx.ui.getEditorText().trim(),
+				() => !coming && !commands && !memory.owes() && ctx.isIdle() && !ctx.hasPendingMessages() && !explores() && !ctx.ui.getEditorText().trim(),
 				() => {
 					leaving = true;
 					ctx.shutdown();
@@ -144,9 +169,13 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; clock
 					failed("code.jsonl")(error);
 				},
 			);
+			// A draft he deletes brings no turn.
+			unheard ??= following && ctx.ui.onTerminalInput(() => void setImmediate(() => ctx.ui.getEditorText().trim() || following?.look()));
 		});
 		pi.on("agent_settled", () => waiting?.look());
 		pi.on("session_shutdown", () => {
+			unheard?.();
+			unheard = undefined;
 			following?.stop();
 			following = undefined;
 			ranker?.stop();
@@ -158,10 +187,7 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; clock
 		});
 		const explores = exploring(pi, { store: config.store, usage: path.join(profile, "usage.jsonl"), open }, () => following?.look());
 		// Last, once all that a turn's end does is done.
-		pi.on("agent_settled", () => {
-			coming = false;
-			following?.look();
-		});
+		pi.on("agent_settled", () => following?.look());
 	};
 }
 

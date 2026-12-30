@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, watch } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { oneAtATime } from "./again.ts";
 
 const HV = fileURLToPath(new URL("../../hv", import.meta.url));
 const ENTRY = fileURLToPath(new URL("live.ts", import.meta.url));
@@ -61,49 +62,42 @@ export const ownCode = (env: NodeJS.ProcessEnv): Code => ({
 export function followCode(code: Code, free: () => boolean, leave: () => void, failed: (error: unknown) => void): { look(): void; stop(): void } {
 	const now = () => digest(code.files());
 	const { runs } = code;
-	let [starts, refused] = [runs, runs];
-	let [looking, again, over] = [false, false, false];
+	/** The code on disk that was tried last and starts, and that which does not. */
+	let starts = runs;
+	let refused = runs;
+	let stopped = false;
 	const looks = async () => {
 		const found = now();
 		if (found === runs || found === refused) return;
 		if (found !== starts) {
 			const why = await code.fails();
-			if (now() !== found) return void (again = true);
+			if (now() !== found) return look();
 			if (why) {
 				refused = found;
 				return failed(new Error(`staying on the code that runs, since the one on disk does not start: ${why}`));
 			}
 			starts = found;
 		}
-		if (over || !free()) return;
+		if (stopped || !free()) return;
 		stop();
 		code.again();
 		leave();
 	};
-	const look = async () => {
-		again = true;
-		if (looking) return;
-		looking = true;
-		while (again && !over) {
-			again = false;
-			await looks().catch(failed);
-		}
-		looking = false;
-	};
+	const look = oneAtATime(() => looks().catch(failed), () => stopped);
 	const watchers = [...new Set(code.files().map((file) => path.dirname(file)))].flatMap((dir) => {
 		try {
-			return [watch(dir, { persistent: false }, () => void look()).on("error", failed)];
+			return [watch(dir, { persistent: false }, look).on("error", failed)];
 		} catch (error) {
 			failed(error);
 			return [];
 		}
 	});
 	const stop = () => {
-		over = true;
+		stopped = true;
 		for (const watcher of watchers) watcher.close();
 	};
-	void look();
-	return { look: () => void look(), stop };
+	look();
+	return { look, stop };
 }
 
 /** A file's text; "" where it is not there. */

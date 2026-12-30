@@ -20,9 +20,12 @@ const realTmux = execFileSync("sh", ["-c", "command -v tmux"], { encoding: "utf8
 writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\nexec "${realTmux}" -L "${path.basename(dir)}" -f /dev/null "$@"\n`, { mode: 0o755 });
 
 const asked = Promise.withResolvers<void>();
-/** How long the model takes to answer: several times what a try of new code takes, so that code changed meanwhile was tried by the end. */
-const ANSWERS_MS = 20_000;
-const anthropic = await standInAnthropic(() => (asked.resolve(), { text: "answered whole", delay: ANSWERS_MS }));
+const answer = Promise.withResolvers<void>();
+const anthropic = await standInAnthropic(async () => {
+	asked.resolve();
+	await answer.promise;
+	return { text: "answered whole" };
+});
 writeFileSync(path.join(store, "optchat-pi/models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: anthropic.url } } }));
 writeFileSync(path.join(store, "optchat-pi/auth.json"), JSON.stringify({ anthropic: { type: "oauth", access: "stand-in", refresh: "", expires: Date.parse("2099-01-01") } }));
 
@@ -32,8 +35,9 @@ const run = (command: string, ...args: string[]) => execFileSync(command, args, 
 const pane = () => run("tmux", "list-panes", "-t", "=hypervisor:=hv", "-F", "#{pane_id} #{pane_pid}");
 const screen = () => run("tmux", "capture-pane", "-p", "-J", "-t", pane().split(" ")[0]!);
 const live = path.join(repo, "hypervisor/extension/src/live.ts");
-/** Adds to live.ts a line that writes `mark` once a start runs it. */
-const change = (mark: string) => appendFileSync(live, `\nif (!process.argv.includes("--help")) (await import("node:fs")).writeFileSync(${JSON.stringify(path.join(dir, mark))}, String(process.pid));\n`);
+/** Adds to live.ts a line that writes the process's pid to the file `mark` once a start runs it, and to `mark`.tried as a try of it ends. */
+const change = (mark: string) =>
+	appendFileSync(live, `\nconst mark = (await import("node:fs")).writeFileSync;\nif (process.argv.includes("--help")) process.on("exit", () => mark(${JSON.stringify(path.join(dir, `${mark}.tried`))}, ""));\nelse mark(${JSON.stringify(path.join(dir, mark))}, String(process.pid));\n`);
 const log = () => execFileSync("sh", ["-c", `cat "${store}"/optchat/profiles/hv/main/* 2>/dev/null || true`], { encoding: "utf8" });
 
 after(async () => {
@@ -44,24 +48,32 @@ after(async () => {
 	rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); // pi writes until it has ended
 });
 
-test("code changed in the middle of a turn runs once the turn has its answer, in the same window and process, with its memory open; code that does not load leaves it running", { timeout: 180_000 }, async () => {
+test("code changed in the middle of a turn runs once the turn has its answer, in the same window and process, with its memory open; code that does not load leaves it running, and a draft holds new code back until it is gone", { timeout: 180_000 }, async () => {
 	run(path.join(repo, "hypervisor/hv"), "tell", "--ping", "hello");
 	await asked.promise;
 	const before = pane();
 	change("second");
+	assert.ok(await until(() => existsSync(path.join(dir, "second.tried")), 60_000), screen());
+	answer.resolve();
 	assert.ok(await until(() => existsSync(path.join(dir, "second")), 60_000), screen());
 	assert.equal(pane(), before);
 	assert.equal(readFileSync(path.join(dir, "second"), "utf8"), before.split(" ")[1]);
 	assert.ok(await until(() => /memory: \d+ messages/.test(screen()), 60_000), screen());
 	assert.doesNotMatch(screen(), /memory did not open/);
 	assert.match(log(), /answered whole/);
+	assert.doesNotMatch(log(), /You stopped before you had answered/);
 
 	const whole = readFileSync(live, "utf8");
 	appendFileSync(live, "\nthis is no TypeScript(\n");
 	assert.ok(await until(() => existsSync(path.join(store, "code.jsonl")), 60_000), screen());
 	assert.equal(pane(), before);
-	writeFileSync(live, whole);
-	change("third");
+	const keys = (...given: string[]) => run("tmux", "send-keys", "-t", before.split(" ")[0]!, ...given);
+	keys("wait");
+	assert.ok(await until(() => /^wait/m.test(screen()), 60_000), screen());
+	writeFileSync(live, whole.replace("second.tried", "third.tried").replace(JSON.stringify(path.join(dir, "second")), JSON.stringify(path.join(dir, "third"))));
+	assert.ok(await until(() => existsSync(path.join(dir, "third.tried")), 60_000), screen());
+	assert.equal(existsSync(path.join(dir, "third")), false, "what max is typing holds it back");
+	keys("BSpace", "BSpace", "BSpace", "BSpace");
 	assert.ok(await until(() => existsSync(path.join(dir, "third")), 60_000), screen());
 	assert.equal(pane(), before);
 });

@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import http from "node:http";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { oneAtATime } from "./again.ts";
 import { by } from "./inbox.ts";
 import { age, formatLocal } from "./time.ts";
 
@@ -453,37 +454,30 @@ const startedAt = () => readFileSync("/proc/self/stat", "utf8").split(") ").at(-
  */
 export function followQueue(config: HubConfig, store: string, now: (queue: Queue) => void | Promise<void>, failed: (error: unknown) => void, signal: AbortSignal, retry = RETRY_MS): () => void {
 	const followed = new Set<string>();
-	let looking = false;
-	let again = false;
 	const report = (error: unknown) => void (signal.aborted || failed(error));
-	const look = async () => {
-		again = true;
-		if (looking) return;
-		looking = true;
-		while (again && !signal.aborted) {
-			again = false;
-			await waiting(config, store)
+	const look = oneAtATime(
+		() =>
+			waiting(config, store)
 				.then((queue) => {
 					if (signal.aborted) return;
 					for (const peer of queue.peers) follow(`${relayed(peer)}/events`);
 					return now(queue);
 				})
-				.catch(report);
-		}
-		looking = false;
-	};
+				.catch(report),
+		() => signal.aborted,
+	);
 	const follow = (stream: string) => {
 		if (followed.has(stream)) return;
 		followed.add(stream);
 		void (async () => {
 			while (!signal.aborted) {
-				await listen(config, stream, (type) => CHANGES.has(type) && void look(), signal).catch(report);
+				await listen(config, stream, (type) => CHANGES.has(type) && look(), signal).catch(report);
 				await sleep(retry, undefined, { signal, ref: false }).catch(() => {});
 			}
 		})();
 	};
 	follow("/events");
-	return () => void look();
+	return look;
 }
 
 /** The item as the hypervisor reads it in the list, or `whole`, with all it rests on. */

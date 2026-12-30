@@ -134,7 +134,7 @@ function current(week: Week | undefined, now: number): Week | undefined {
 	return week && week.resets > now ? week : undefined;
 }
 
-/** Registers `/explore` with pi. What it answers with says whether a run is under way, between two of its steps too; `over` is called after each. */
+/** Registers `/explore` with pi. What it answers with says whether a run is under way, between two of its steps too; `over` is called once a run has ended. */
 export function exploring(pi: ExtensionAPI, config: RunConfig, over = () => {}): () => boolean {
 	/** The week as this process's replies last gave it. */
 	let replied: Week | undefined;

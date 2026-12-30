@@ -173,6 +173,7 @@ test("a judgment of a kind this process does not know, or that a hub does not li
 	await hub.start();
 	await hub.waiting();
 	await hub.judge(judgment(NOTICE), judgment(KEY));
+	assert.deepEqual([hub.file()[NOTICE]!.kind, hub.file()[KEY]!.kind], ["question", "todo"], "by which an older process will leave a new kind's");
 	const newer = { [`letter/${SESSION}`]: { urgent: 1, important: 2, why: "It is new.", step: "Read it.", at: "2026-12-30T13:53:00Z", of: "0123456789abcdef", kind: "letter", left: true, shade: "blue" } };
 	const older = { [TICKET]: { urgent: 1, important: 1, why: "Small.", step: "Read it.", at: "2026-12-30T13:53:00Z", of: "0123456789abcdef" } };
 	writeFileSync(path.join(hub.store, "judgments.json"), JSON.stringify({ ...hub.file(), ...newer, ...older }));

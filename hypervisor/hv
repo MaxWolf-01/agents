@@ -13,7 +13,7 @@
 # again on it where it runs.
 #
 # Once its code, this script included, changed on disk, it starts again by itself, in its own window, as soon as no turn runs
-# and nothing stands in its input box (extension/src/newcode.ts). Code that does not start it leaves, and says so.
+# and nothing stands in its input box (extension/src/newcode.ts). Where that code does not start, it says so and runs on as it is.
 #
 # A profile only pi-optchat has written is copied to `<profile>.before-memtree` beside it before the start.
 # `hv explore N [direction] [options]` runs explore steps in the TUI, starting it when it does not run (`hv explore --help`).
@@ -208,7 +208,8 @@ if [[ ${1:-} == explore && ${2:-} =~ ^(--found|--help|-h)$ ]]; then
 	HV_STORE=$store exec node "$extension/src/hv-explore.ts" "$2"
 fi
 
-[[ -d $extension/node_modules/memtree ]] || npm ci --prefix "$extension" --no-audit --no-fund
+# A try of new code (`--here --help`) installs nothing, since an install may be what it was tried for.
+[[ -n $in_place && $# -gt 0 || -d $extension/node_modules/memtree ]] || npm ci --prefix "$extension" --no-audit --no-fund
 export HV_STORE=$store HV_PROFILE=$profile
 mkdir -p "$PI_CODING_AGENT_DIR"
 # In a shell of its own where it runs already: its sign-in is there, and a secret that cannot be read is not to end it.

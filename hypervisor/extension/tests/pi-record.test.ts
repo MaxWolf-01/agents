@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { beforeEach, test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import extension from "../../../mx/adapters/pi/session.ts";
+import extension, { keepsRecord } from "../../../mx/adapters/pi/session.ts";
 
 const RECORDS = path.join(homedir(), ".local", "state", "mx", "sessions");
 process.env.TMPDIR = homedir(); // where the hook notes whom it has told
@@ -15,9 +15,11 @@ const MESSAGE = { type: "message" };
 beforeEach(() => rmSync(RECORDS, { recursive: true, force: true }));
 
 /** A pi with the extension loaded, a session open whose file holds `entries`, and what its user sees. */
-function pi(session: string, { entries = [], parentSession, hasUI = true }: { entries?: object[]; parentSession?: string; hasUI?: boolean } = {}) {
+function pi(session: string, { entries = [], parentSession, hasUI = true, refused }: { entries?: object[]; parentSession?: string; hasUI?: boolean; refused?: () => void } = {}) {
 	const handlers: Record<string, (event: object, ctx: object) => unknown> = {};
-	extension({ on: (event: string, does: (event: object, ctx: object) => unknown) => (handlers[event] = does) } as unknown as ExtensionAPI);
+	const api = { on: (event: string, does: (event: object, ctx: object) => unknown) => (handlers[event] = does) } as unknown as ExtensionAPI;
+	if (refused) keepsRecord(api, { session, title: "", start: [], refused });
+	else extension(api);
 	const seen = { shown: [] as string[], box: "", footer: undefined as string | undefined };
 	const ctx = {
 		mode: "tui", hasUI, cwd: homedir(), model: { id: "a-model" }, thinkingLevel: "low", isIdle: () => true, getContextUsage: () => undefined,
@@ -73,6 +75,17 @@ test("a refused prompt comes back above what was typed since, and its images go 
 	await resumed.on("session_start", { reason: "resume" });
 	assert.deepEqual(await resumed.on("input", { text: "look at them", images: ["two"] }), { action: "transform", text: "look at them", images: ["one", "two"] });
 	assert.equal(await resumed.on("input", { text: "again" }), undefined);
+});
+
+test("a lasting session hears that its prompt was refused, and of no other", async () => {
+	const refused: string[] = [];
+	const window = pi("s-6", { refused: () => refused.push(window.seen.box) });
+	await window.on("input", { text: "first" });
+	const { letGo } = heldElsewhere("s-6");
+	assert.deepEqual(refused, []);
+	await window.on("input", { text: "look at it" });
+	assert.deepEqual(refused, ["look at it"], "once it is back in the box");
+	letGo();
 });
 
 test("a refused run in print mode ends, and is promised no next message", async (t) => {
