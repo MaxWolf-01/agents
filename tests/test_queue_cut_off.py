@@ -578,7 +578,7 @@ def test_a_start_in_doubt_on_a_silent_machine_holds_no_numbers_on_another(fleet:
     fleet.looks(LAPTOP)
     for _ in range(6):
         fleet.add(LAPTOP, "y")
-        while "y" in fleet.waits(LAPTOP):
+        for _ in range(2):  # the first y starts at the second look
             fleet.now += queue.LOOK
             fleet.looks(LAPTOP)
     assert fleet.why(LAPTOP) == {"x": "it may have started on agent@xmg19, which does not answer"}
