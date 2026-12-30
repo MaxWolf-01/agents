@@ -1,0 +1,2 @@
+command = "./drain/read-public reviews"
+budgets = ["agy/gemini"]
