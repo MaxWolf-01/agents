@@ -84,6 +84,8 @@ test("readMail orders oldest first, skips held and expired messages, and clearMa
 	expect(readMail([dir], new Set(["first"]), now).map(({ id }) => id)).toEqual(["second"]);
 	clearMail([dir], false, new Set(["first"]));
 	expect(readdirSync(dir).length).toBe(4);
+	clearMail([dir], true, new Set(["first"]), path.join(dir, "no-transcript"));
+	expect(readdirSync(dir).length).toBe(4); // the transcript could not be put on the disk
 	clearMail([dir], true, new Set(["first"]));
 	expect(readMail([dir], new Set(), now).map(({ id }) => id)).toEqual(["second"]);
 });

@@ -226,6 +226,25 @@ def test_a_crash_between_any_two_delivery_steps_loses_and_doubles_nothing(
 # ---- reboot, killed tmux server, and running job recovery (AC 2) -------------
 
 
+@pytest.mark.parametrize("disk", ["works", "fails"])
+def test_a_message_goes_only_once_the_transcript_that_holds_it_is_on_the_disk(
+        own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, disk: str) -> None:
+    """A power cut takes what the kernel has not written yet, and the mailbox forces its own delete to the disk."""
+    transcript, waits = tmp_path / "t.jsonl", mailbox.deposit(SESSION, msg("m-1", about="job:m-1", sender="job m", body="done", at=1005.0))
+    transcript.write_text("[mx-mail:m-1]\n")
+    synced, sync = [], mailbox.os.fsync
+
+    def fsync(fd: int) -> None:
+        if os.path.samestat(os.fstat(fd), transcript.stat()):
+            synced.append(waits.exists())
+            if disk == "fails":
+                raise OSError("Input/output error")
+        sync(fd)
+    monkeypatch.setattr(mailbox.os, "fsync", fsync)
+    left = mailbox.clear_delivered([mailbox.mail_dir(SESSION)], [transcript])
+    assert synced == [True] and waits.exists() == (disk == "fails") == bool(left)
+
+
 def test_reboot_and_killed_tmux_server_distinguish_cut_off_from_written_end(
     own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

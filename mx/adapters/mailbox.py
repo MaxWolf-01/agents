@@ -330,19 +330,19 @@ def transcripts_of_session(current_transcript: Path | None, record: dict | None)
 
 
 def seen_in_transcripts(transcripts: Iterable[Path], ids: Iterable[str]) -> set[str]:
-    """The subset of `ids` already recorded in any of `transcripts`."""
+    """The subset of `ids` already recorded in any of `transcripts`, on the disk: whoever hears that one is may delete its message."""
     wanted = set(ids)
     if not wanted:
         return set()
     found: set[str] = set()
     for path in transcripts:
-        try:
-            data = path.read_bytes()
-        except OSError:
-            continue
-        for mid in list(wanted - found):
-            if MAIL_MARK.format(id=mid).encode() in data or (f'"{mid}"'.encode() in data and b'"mx-message"' in data):
-                found.add(mid)
+        with contextlib.suppress(OSError), path.open("rb") as file:
+            data = file.read()
+            here = {mid for mid in wanted - found
+                    if MAIL_MARK.format(id=mid).encode() in data or (f'"{mid}"'.encode() in data and b'"mx-message"' in data)}
+            if here:
+                os.fsync(file.fileno())  # the base harness leaves that to the kernel, which may take half a minute
+            found |= here
         if found == wanted:
             break
     return found

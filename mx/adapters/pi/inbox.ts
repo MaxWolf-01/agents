@@ -8,7 +8,7 @@
 // While pi works, the message goes in at the end of a turn, as an entry pi writes at once: Escape empties the queue that
 // `pi.sendMessage` puts it in.
 
-import { existsSync, type FSWatcher, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, watch } from "node:fs";
+import { closeSync, existsSync, type FSWatcher, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, watch } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -31,7 +31,7 @@ const AGAIN = 1000;
 /** What a session is given of a message in its mailbox (or legacy `pi-inbox/`). */
 export type Message = { id: string; body: string; about?: string; from?: string; subject?: string; at?: number; wake?: boolean };
 /** A session in the process that holds it: whether a resume would find what it holds, and which messages those are. */
-export type Holder = { session: string; context?: string; pid: string; began: string; durable: boolean; held: Set<string> };
+export type Holder = { session: string; context?: string; pid: string; began: string; durable: boolean; file?: string; held: Set<string> };
 
 export function readsInbox(pi: ExtensionAPI) {
 	const { stateDir, mailRoot, legacyInbox } = places();
@@ -60,7 +60,7 @@ export function readsInbox(pi: ExtensionAPI) {
 				for (const match of entry.content.matchAll(MAIL_MARK_RE)) if (match[1]) held.add(match[1]);
 			}
 		}
-		return { ...own, session, context: contextId, durable: !file || existsSync(file), held };
+		return { ...own, session, context: contextId, durable: !file || existsSync(file), file, held };
 	};
 
 	const closeWatchers = () => {
@@ -99,7 +99,7 @@ export function readsInbox(pi: ExtensionAPI) {
 
 	const clearAll = (current: ExtensionContext) => {
 		const h = holder(current);
-		clearMail(mailboxesFor(stateDir, h.session, h.context), h.durable, h.held);
+		clearMail(mailboxesFor(stateDir, h.session, h.context), h.durable, h.held, h.file);
 		if (existsSync(legacyInbox)) clearLegacy(legacyInbox, { ...h, session: h.context ?? h.session });
 	};
 
@@ -110,7 +110,7 @@ export function readsInbox(pi: ExtensionAPI) {
 	const unread = (current: ExtensionContext) => {
 		const h = holder(current);
 		const folders = mailboxesFor(stateDir, h.session, h.context);
-		clearMail(folders, h.durable, h.held);
+		clearMail(folders, h.durable, h.held, h.file);
 		if (existsSync(legacyInbox)) clearLegacy(legacyInbox, { ...h, session: h.context ?? h.session });
 		if (isStopped(mailRoot)) return { message: undefined, triggerTurn: false, later: false };
 		const messages = readMail(folders, h.held);
@@ -310,9 +310,10 @@ export function readMail(folders: string[], held: Set<string>, nowSecs = Date.no
 	return found;
 }
 
-/** Removes mailbox files whose message id stands in `held`, once the session transcript is durable. */
-export function clearMail(folders: string[], durable: boolean, held: Set<string>): void {
+/** Removes mailbox files whose message id stands in `held`, once the session transcript is durable, and `file`, which is that transcript, on the disk. */
+export function clearMail(folders: string[], durable: boolean, held: Set<string>, file?: string): void {
 	if (!durable || !held.size) return;
+	let safe = !file;
 	for (const folder of folders) {
 		let names: string[];
 		try {
@@ -326,6 +327,7 @@ export function clearMail(folders: string[], durable: boolean, held: Set<string>
 			const full = path.join(folder, name);
 			const msg = loadMessage(full);
 			if (msg && held.has(msg.id)) {
+				if (!safe && !(safe = synced(file!))) return;
 				rmSync(full, { force: true });
 				changed = true;
 			}
@@ -335,6 +337,21 @@ export function clearMail(folders: string[], durable: boolean, held: Set<string>
 				rmdirSync(folder);
 			} catch {}
 		}
+	}
+}
+
+/** Whether what the file holds is on the disk now, which pi leaves to the kernel. */
+function synced(file: string): boolean {
+	try {
+		const fd = openSync(file, "r");
+		try {
+			fsyncSync(fd);
+		} finally {
+			closeSync(fd);
+		}
+		return true;
+	} catch {
+		return false;
 	}
 }
 
