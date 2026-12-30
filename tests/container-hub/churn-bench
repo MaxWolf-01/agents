@@ -330,7 +330,7 @@ GROWS = ("projects", "session-pages")
 
 
 @contextmanager
-def staged(world: Path, live: int):
+def staged(world: Path, live: int, link: bool = False):
     """The world as a hub starts on it: a fresh copy of its state, the big agent repo at its built commit, the
     transcripts and session pages as built, and the first `live` sessions running, every one with a statusline file. Yields the copy's directory, the hub's environment
     and what `build` recorded."""
@@ -341,12 +341,13 @@ def staged(world: Path, live: int):
     home, agent = world / "home", Path(meta["agent"])
     scratch, built = world / "run", world / "built"
     shutil.rmtree(scratch, ignore_errors=True)
+    copy = os.link if link else shutil.copy2
     if not built.exists():
         for grows in GROWS:
-            shutil.copytree(home / ".claude" / grows, built / grows)
+            shutil.copytree(home / ".claude" / grows, built / grows, copy_function=copy)
     for grows in GROWS:  # which `rounds` writes in
         shutil.rmtree(home / ".claude" / grows)
-        shutil.copytree(built / grows, home / ".claude" / grows)
+        shutil.copytree(built / grows, home / ".claude" / grows, copy_function=copy)
     shutil.copytree(world / "state", scratch / "state", symlinks=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "MX_", "GIT_", "XDG_", "CONTAINER_HUB", "TMUX", "JOB_", "DISPATCH_"))}
     env.update(HOME=str(home), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")

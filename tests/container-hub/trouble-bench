@@ -365,6 +365,18 @@ def effective_tabs(args: "Args") -> int:
     return args.tabs if args.tabs > 0 else (4 if args.short else 10)
 
 
+def effective_rounds(args: "Args") -> int:
+    return args.rounds if args.rounds > 0 else (2 if args.short else 3)
+
+
+def detach_hardlink(path: Path) -> None:
+    """Replace a hardlinked file with a private copy before mutating it in place."""
+    if path.stat().st_nlink > 1:
+        tmp = path.with_name(f".{path.name}.priv")
+        shutil.copyfile(path, tmp)
+        tmp.replace(path)
+
+
 def check_available_memory(limit_spec: str, available: int | None = None) -> None:
     """Refuse to start when the machine has less than `limit_spec` plus 1 GB available."""
     limit_bytes = parse_bytes(limit_spec)
@@ -1269,7 +1281,8 @@ def change_code(bed: Bed) -> None:
 
 @trouble("the hub's code changes five times in a row", away=True)
 def code(bed: Bed) -> Iterator[Going]:
-    with behind(*[lambda: change_code(bed)] * 5) as going:
+    restarts = 3 if bed.args.short else 5
+    with behind(*[lambda: change_code(bed)] * restarts) as going:
         yield going
 
 
@@ -1402,6 +1415,8 @@ def writing(bed: Bed) -> Iterator[None]:
     transcripts = {p.stem: p for p in (bed.home / ".claude/projects").glob("*/*.jsonl")}
     stop = threading.Event()
     count = min(40, max(1, bed.live - 1))
+    for i in range(1, count + 1):
+        detach_hardlink(transcripts[churn.sid(i)])
 
     def write(i: int) -> None:
         session = churn.sid(i)
@@ -1532,7 +1547,7 @@ def under(bed: Bed, name: str, rounds: int) -> tuple[Row, str]:
         try:
             time.sleep(1)
             cpu, start = bed.cgroup.cpu("hub"), time.monotonic()
-            time.sleep(12)
+            time.sleep(6 if bed.args.short else 12)
             row.rest = (bed.cgroup.cpu("hub") - cpu) / (time.monotonic() - start)
         finally:
             for prober in bed.probers.values():
@@ -1556,7 +1571,8 @@ def under(bed: Bed, name: str, rounds: int) -> tuple[Row, str]:
                         row.stopped = reason
                         break
                     spent = time.monotonic() - start
-                    if spent > TOO_LONG or n >= rounds and spent >= LASTS and not any(on() for on in going if on):
+                    min_secs = 6.0 if bed.args.short else LASTS
+                    if spent > TOO_LONG or n >= rounds and spent >= min_secs and not any(on() for on in going if on):
                         break
             except Exception as e:  # kept from the troubles, each of which then ends as it does
                 row.stopped = f"the work: {type(e).__name__}: {e}"
@@ -1595,7 +1611,7 @@ def apart(args: "Args", names: list[str]) -> list[Row]:
     run = subprocess.run([*inside, sys.executable, __file__, "--json", "--world", str(args.world), "--commit", args.commit,
                           "--cores", str(args.cores), "--memory", effective_memory(args), "--sessions", str(args.sessions),
                           "--live", str(args.live), "--long-kb", str(args.long_kb), "--short-kb", str(args.short_kb),
-                          "--tabs", str(effective_tabs(args)), "--rounds", str(args.rounds), "--only", *names],
+                          "--tabs", str(effective_tabs(args)), "--rounds", str(effective_rounds(args)), "--only", *names],
                          env={**os.environ, OFFLINE: "1", "UV_OFFLINE": "1"}, stdout=subprocess.PIPE, text=True)
     if not run.stdout:
         return [judged(Row(name, stopped=f"the run apart ended with {run.returncode}"), False) for name in names]
@@ -1652,8 +1668,8 @@ class Args:
     """KB per short transcript (the rest)."""
     tabs: int = 0
     """Hub tabs open throughout; defaults to 4 under --short and 10 otherwise."""
-    rounds: int = 3
-    """How often each act is done under each trouble, at least."""
+    rounds: int = 0
+    """How often each act is done under each trouble, at least; defaults to 2 under --short and 3 otherwise."""
     json: bool = False
     """Print JSON instead of the table."""
     plain: bool = False
@@ -1688,7 +1704,7 @@ def run(args: Args, above: Path, began: float) -> tuple[list[Row], str, str, lis
         if here:
             cgroup = Cgroup(above)
             try:
-                with churn.staged(world, 0) as (scratch, env, _):
+                with churn.staged(world, 0, link=True) as (scratch, env, _):
                     try:
                         bed = Bed(args, cgroup, scratch, env, args.world / "mx")
                     except Stopped as e:
@@ -1699,13 +1715,14 @@ def run(args: Args, above: Path, began: float) -> tuple[list[Row], str, str, lis
                         save(called, stopped)
                     else:
                         try:
+                            rounds = effective_rounds(args)
                             for name in here:
                                 if reason := bed.machine_status(immediate_mem=True):
                                     stopped = reason
                                     print(f"trouble-bench: stopping early before {name}: {reason}", file=sys.stderr, flush=True)
                                     save(called, stopped)
                                     break
-                                row, machine_reason = under(bed, name, args.rounds)
+                                row, machine_reason = under(bed, name, rounds)
                                 rows.append(row)
                                 save(called, machine_reason)
                                 if OFFLINE not in os.environ:

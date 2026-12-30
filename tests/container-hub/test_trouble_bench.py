@@ -297,3 +297,22 @@ def test_machine_full_stops_on_sustained_memory_shortage_or_foreign_crowding() -
     assert stopped_clean.marks["log"] == "untold"
     stopped_with_err = tb.judged(tb.Row(name="calm", stopped=mem_reason, log=["hub error"]), away=False, machine_stopped=True)
     assert stopped_with_err.marks["log"] == "broke"
+
+
+def test_effective_rounds_and_detach_hardlink_protects_original(tmp_path: Path) -> None:
+    assert tb.effective_rounds(tb.Args(short=True)) == 2
+    assert tb.effective_rounds(tb.Args(short=False)) == 3
+    assert tb.effective_rounds(tb.Args(short=True, rounds=5)) == 5
+
+    built = tmp_path / "built.jsonl"
+    staged = tmp_path / "staged.jsonl"
+    built.write_text("line1\n")
+    staged.hardlink_to(built)
+    assert built.stat().st_nlink == 2
+
+    tb.detach_hardlink(staged)
+    with staged.open("a") as f:
+        f.write("line2\n")
+    assert built.read_text() == "line1\n"
+    assert staged.read_text() == "line1\nline2\n"
+    assert staged.stat().st_nlink == 1
