@@ -140,7 +140,7 @@ class Place:
 
     account: Annotated[Positional[str], arg(metavar="ACCOUNT")]
     """The account the spawn runs on."""
-    needs: Annotated[tuple[str, ...], UseAppendAction, arg(metavar="CAPABILITY")] = ()
+    needs: Annotated[tuple[str, ...], UseAppendAction, arg(metavar="NEED")] = ()
     """A capability the spawn needs: a word, or mem=<N>G."""
     heavy: Annotated[int, arg(metavar="GIB")] = 0
     """Place a heavy run that needs this much memory, and no worker."""
@@ -161,12 +161,13 @@ class Place:
             print(json.dumps([asdict(r) | {"refusal": why} for r, why in takers(*asked)]))
         else:
             print("".join(f"{target}\t{'isolated' if isolated else 'not isolated'}\n" for target, isolated in chosen), end="")
+        asked_for = "a heavy run" if self.heavy else "a worker"
         offering = f" that offers {' '.join(self.needs)}" if self.needs else ""
         if code == 3:
-            print(f"hosts: no host on account {self.account}{offering} can take a worker now; "
+            print(f"hosts: no host on account {self.account}{offering} can take {asked_for} now; "
                   "the readings above say why", file=sys.stderr)
         elif code == 1:
-            print(f"hosts: no host on account {self.account}{offering} takes workers; the readings above say why",
+            print(f"hosts: no host on account {self.account}{offering} ever could take {asked_for}; the readings above say why",
                   file=sys.stderr)
         sys.exit(code)
 

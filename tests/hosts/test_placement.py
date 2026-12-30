@@ -313,8 +313,10 @@ def test_a_placement_prints_the_hosts_that_take_the_spawn_or_why_none_does(monke
     assert code == 0 and [(one["target"], one["offers"], one["refusal"]) for one in json.loads(out)] == [("agent@box", ["docker", "nix", "x86_64"], None)]
     code, out, said = placed("notify-send")
     assert (code, out) == (1, "") and "no host on account personal that offers notify-send" in said
-    monkeypatch.setattr(hosts, "probe", lambda said, needs=(): answer(*UP, "held=6"))
     assert placed("a b")[0] == 2
+    monkeypatch.setattr(hosts, "probe", lambda said, needs=(): answer("held=6", *UP[1:]))
+    code, _, said = placed()
+    assert code == 3 and "no host on account personal can take a worker now" in said
 
 
 def test_a_machine_offers_what_is_read_off_it_and_what_its_entry_says(tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
