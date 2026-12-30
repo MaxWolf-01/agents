@@ -203,10 +203,10 @@ def test_agentapi_respects_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_deliver_for_closed_or_unattended_agy_session(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", FIRST)
     addr = base_harness.address()
-    assert base_harness.deliver(END, addr, 5) == (SENT, f"the mailbox of session {FIRST}")
+    assert base_harness.deliver(END, addr) == (SENT, f"the mailbox of session {FIRST}")
     assert len(mailbox.list_messages([mailbox.mail_dir(FIRST)])) == 1
     unattended = json.dumps({"base": "agy", "unattended": True, **CLOSED})
-    assert base_harness.deliver(END, unattended, 5)[0] == NO_WAY
+    assert base_harness.deliver(END, unattended)[0] == NO_WAY
 
 
 def test_send_raises_unreachable_for_agy(own_home: Path) -> None:

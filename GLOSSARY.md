@@ -288,7 +288,7 @@ _Avoid_: inbox, queue
 _In code_: `mailbox`, `mail/<session id>`
 
 **Machine link**:
-The connection two machines hold while either has something for a session on the other.
+The connection two machines hold while a session on one waits for something from the other.
 _Avoid_: tunnel, sync
 _In code_: `link.py`, `crossing.py`
 

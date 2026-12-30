@@ -351,7 +351,9 @@ function removeHeld(full: string, held: Set<string>): void {
 	if (!held.has(loadMessage(aside)?.id ?? "")) {
 		try {
 			linkSync(aside, full);
-		} catch {} // a newer one has come
+		} catch (why) {
+			if ((why as NodeJS.ErrnoException).code !== "EEXIST") return; // else a newer one has come
+		}
 	}
 	rmSync(aside, { force: true });
 }

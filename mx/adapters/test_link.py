@@ -6,6 +6,7 @@ Run: make test TESTS=mx/adapters/test_link.py
 
 import contextlib
 import io
+import itertools
 import json
 import os
 import runpy
@@ -25,8 +26,9 @@ import job_mail
 import link
 import mailbox
 import operation_send
+import record_hook
 from crossing_checks import CI, LAP, PC, World, silent, world_of
-from mailbox_checks import CONTEXT, DEAD_PID, SESSION
+from mailbox_checks import CONTEXT, DEAD_PID, SESSION, msg
 
 select_real = link.select.select
 
@@ -177,6 +179,19 @@ def test_a_machine_out_of_reach_is_told_after_ten_minutes_and_then_tried_seldom(
     assert clock.pauses[-3:] == [300, 300, 300]
     assert [w for w in world.woken if "silent" in w[-1]] == [(LAP, "wake", SESSION, f"{id}:remind:silent")]
     assert world[LAP].reads() == [id]
+
+
+def test_a_machine_not_heard_from_for_thirty_days_is_given_up_by_the_link_that_waits_for_it(
+        world: World, clock: Clock, dials: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.asks(LAP, PC, "build")
+    days = itertools.count()
+    monkeypatch.setattr(link.time, "time", lambda: time.time() + clock.now)
+    clock.during = lambda: setattr(clock, "now", 86400 * next(days))
+    dials(lambda: failed(255, NO_ROUTE))
+    with world[LAP].here():
+        link.main(["keep", PC])
+        assert crossing.owed() == {}
+    assert next(days) - 1 == 30
 
 
 def taken_over(world: World) -> dict:
@@ -549,6 +564,16 @@ def test_mail_again_for_a_session_elsewhere_and_a_message_for_one_start_a_link(w
         assert (code, f"kept here until {LAP}" in said, world.woken[1:]) == (0, True, [(PC, "keep", LAP)])
     world.talks(LAP, PC)
     assert len(world[LAP].reads()) == 2
+
+
+def test_a_hook_wakes_a_session_mx_has_no_record_of(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    agent = {"base": "claude", "pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": "no-record", "pane": "%7"}
+    mailbox.deposit("no-record", msg("j-1", about="job:j-1"))
+    woken: list[str] = []
+    monkeypatch.setattr(base_harness.ADAPTERS["claude"], "wake", lambda text, addr, mid="": (woken.append(mid) or True, "%7"))
+    monkeypatch.setattr(crossing, "started", lambda *args: link.main(list(args)))
+    record_hook.wake_other("no-record", agent, msg("j-1", about="job:j-1"))
+    assert woken == ["j-1"]
 
 
 def test_a_link_that_waits_is_dialled_again_but_not_by_what_starts_only_links_nobody_holds(world: World) -> None:

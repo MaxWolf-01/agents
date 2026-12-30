@@ -80,7 +80,7 @@ def alone() -> Iterator[None]:
 def wake_other(session_id: str, agent: dict | None, msg: dict) -> None:
     """In a process of its own, since typing into a session can take longer than a prompt may wait."""
     with alone():
-        crossing.started("wake", session_id, msg["id"])
+        crossing.started("wake", session_id, msg["id"], json.dumps(agent))
 
 
 def kept(event) -> dict[str, str]:

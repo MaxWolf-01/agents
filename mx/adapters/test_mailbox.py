@@ -501,15 +501,34 @@ def test_a_job_that_ran_for_months_is_told_as_cut_off(own_home: Path, tmp_path: 
     assert [m["subject"] for m in mailbox.sweep_jobs(tmp_path / "jobs", current_boot=BOOT_B)] == ["Job long was cut off"]
 
 
-def test_a_run_that_moves_to_prev_as_a_sweep_reads_it_is_told_by_the_next_as_it_ended(
+def test_a_run_whose_name_a_new_one_takes_as_a_sweep_reads_it_is_told_by_the_next_and_the_new_one_is_not(
         own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    jobs = tmp_path / "jobs"
-    make_meta(jobs / "build/prev", started=mailbox.iso(time.time() - 20))
-    reason = mailbox.cut_off_reason
+    jobs, due = tmp_path / "jobs", mailbox.job_needs_delivery
+    make_meta(jobs / "build", job_id="old", started=mailbox.iso(time.time() - 20))
+    (jobs / "build/status").write_text(f"exit=0 ended={mailbox.iso(time.time())} secs=9\n")
+
+    def as_another_takes_the_name(run: Path, *rest: object, **how: object) -> object:
+        said = due(run, *rest, **how)
+        if not (jobs / "build/prev").exists():
+            (jobs / "build/prev").mkdir()
+            for name in ("meta", "status"):
+                (jobs / "build" / name).rename(jobs / "build/prev" / name)
+            make_meta(jobs / "build", job_id="new", pid=os.getpid(), born=f"{BOOT_B} {base_harness.began(os.getpid())}")
+        return said
+
+    monkeypatch.setattr(mailbox, "job_needs_delivery", as_another_takes_the_name)
+    assert [[m["id"] for m in mailbox.sweep_jobs(jobs, current_boot=BOOT_B)] for _ in range(2)] == [[], ["old"]]
+    assert not (jobs / "build/mailed").exists()
+
+
+def test_a_status_that_comes_as_a_sweep_takes_a_run_for_cut_off_is_the_one_told(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    jobs, reason = tmp_path / "jobs", mailbox.cut_off_reason
+    make_meta(jobs / "build", started=mailbox.iso(time.time() - 20))
 
     def as_the_status_follows(*of: object) -> str:
-        (jobs / "build/prev/status").write_text(f"exit=0 ended={mailbox.iso(time.time())} secs=9\n")
+        (jobs / "build/status").write_text(f"exit=0 ended={mailbox.iso(time.time())} secs=9\n")
         return reason(*of)
+
     monkeypatch.setattr(mailbox, "cut_off_reason", as_the_status_follows)
     assert [[m["subject"] for m in mailbox.sweep_jobs(jobs, current_boot=BOOT_B)] for _ in range(2)] == [[], ["Job build ended with exit 0"]]
 

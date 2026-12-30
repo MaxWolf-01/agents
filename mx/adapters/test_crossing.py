@@ -4,6 +4,7 @@ between them that break anywhere.
 Run: make test TESTS=mx/adapters/test_crossing.py
 """
 
+import itertools
 import json
 import os
 import runpy
@@ -37,18 +38,40 @@ def world(tmp_path: Path) -> Iterator[World]:
 
 
 STEPS = st.lists(st.tuples(st.sampled_from(["run", "run", "end", "end", "kill", "power", "say", "say", "say", "talk", "talk", "cut", "give", "give", "take", "take",
-                                            "read", "shown", "silent", "sweep", "remind", "stop", "start"]), st.integers(0, 5), st.integers(0, 5)), min_size=25, max_size=60)
+                                            "read", "shown", "silent", "sweep", "remind", "stop", "start", "turn", "die", "die"]), st.integers(0, 5), st.integers(0, 5)), min_size=25, max_size=60)
 
 
 @settings(deadline=None, max_examples=int(os.environ.get("CROSSINGS", 60)))
 @given(STEPS)
 def test_each_end_reaches_the_session_once_whatever_breaks_and_one_machine_has_it(steps: list[tuple[str, int, int]]) -> None:
-    with tempfile.TemporaryDirectory() as root, world_of(Path(root), LAP, PC, CI) as world:
+    with tempfile.TemporaryDirectory() as root, world_of(Path(root), LAP, PC, CI) as world, pytest.MonkeyPatch.context() as mp:
         names = list(world.machines)
         running: list[tuple[str, str, str]] = []  # machine, job, id
         ended: list[tuple[str, str, str, str]] = []  # and its status, nothing where it was cut off
         read: list[str] = []
         shown: dict[str, str] = {}  # the status line of each, by the job's id
+        printed: dict[str, str] = {}  # those of them that no transcript holds yet, each as `job` prints it
+        lives, processes = {}, itertools.count(1)  # when the session's process began, by its machine
+
+        def reader(at: str) -> dict:
+            return {"pid": 1, "began": lives.setdefault(at, str(next(processes)))}
+
+        def dies(at: str) -> None:
+            lives.pop(at, None)
+            for id in printed:
+                shown.pop(id, None)
+            printed.clear()
+
+        def ends_turn(at: str) -> None:
+            with transcript.open("a") as file:
+                file.writelines(json.dumps(text) + "\n" for text in printed.values())
+            printed.clear()
+            with world[at].here():
+                crossing.settle_shown(SESSION, (1, lives.get(at, "")), transcript)
+
+        (transcript := Path(root) / "transcript.jsonl").touch()  # it goes where the session goes
+        mp.setattr(mailbox, "session_transcripts", lambda *_: [transcript])
+        mp.setattr(crossing, "began", lambda pid: lives.get(machine()) if pid == 1 else base_harness.began(pid))
         giving: tuple[str, str] | None = None
         for step, x, y in steps:
             [holder] = world.holders() or [""]
@@ -63,6 +86,8 @@ def test_each_end_reaches_the_session_once_whatever_breaks_and_one_machine_has_i
                     ended.append((at, job, id, status))
                 case "power":
                     world[at := names[x % 3]].loses_power()
+                    if at == holder:
+                        dies(at)
                     ended += [(*job, "") for job in running if job[0] == at]
                     running = [job for job in running if job[0] != at]
                 case "say":
@@ -73,6 +98,7 @@ def test_each_end_reaches_the_session_once_whatever_breaks_and_one_machine_has_i
                     world.cut(*world.pairs()[x % 3])
                 case "give" if holder and names[x % 3] != holder:
                     giving = (holder, names[x % 3])
+                    dies(holder)
                     world.gives(*giving)
                 case "take" if giving:
                     world.takes(giving[1], giving[0])
@@ -88,10 +114,14 @@ def test_each_end_reaches_the_session_once_whatever_breaks_and_one_machine_has_i
                         mailbox.deposit(SESSION, msg(f"{id}:remind:{len(read)}-{y}", about=f"job:{id}", sender=f"job {job}", subject="still running"))
                 case "shown" if (whole := [e for e in ended if e[3]]) and holder:
                     at, job, id, status = whole[x % len(whole)]
-                    if id not in read:
-                        shown[id] = status
+                    if new := id not in read and json.dumps(status)[1:-1] not in transcript.read_text():
+                        shown[id], printed[id] = status, f"{job} done on {at}  make\n{status}"
                     with world[holder].here():
-                        crossing.shown(SESSION, at, [job, "done"], status)
+                        crossing.shown(SESSION, at, [job, "done"], status, reader(holder) if new else None)
+                case "turn" if holder:
+                    ends_turn(holder)
+                case "die" if holder:
+                    dies(holder)
                 case "silent" if holder:
                     with world[holder].here():
                         crossing.tell_silent(names[x % 3], lambda *_: None)
@@ -113,6 +143,7 @@ def test_each_end_reaches_the_session_once_whatever_breaks_and_one_machine_has_i
                 mailbox.sweep_jobs()
         world.talks()
         [holder] = world.holders()
+        ends_turn(holder)
         read += world[holder].reads()
         world.talks()
         assert Counter(id for id in read if not mailbox.is_reminder(id)) == Counter(e[2] for e in ended if e[2] not in shown)
@@ -359,9 +390,9 @@ def test_an_end_shown_on_the_screen_is_not_told(world: World) -> None:
 def test_an_end_printed_to_a_process_that_died_before_its_transcript_held_it_is_told_after_all(
         world: World, monkeypatch: pytest.MonkeyPatch, at: str, told_first: bool) -> None:
     """A power cut or a kill takes what the base harness had not written yet, and `job` marks an end as told as it prints it."""
-    ids = {job: world[LAP].runs_job(job) if at == LAP else world.asks(LAP, at, job) for job in ("lost", "held", "turn", "lives")}
+    ids = {job: world[LAP].runs_job(job) if at == LAP else world.asks(LAP, at, job) for job in ("lost", "removed", "held", "turn", "lives")}
     transcript = world.root / "transcript.jsonl"
-    transcript.write_text(json.dumps({"stdout": f"held done on {at}  make\n{STATUS}\n-- log"}) + "\n")
+    transcript.write_text("".join(json.dumps({"stdout": f"{job} done on {at}  make\n{STATUS}\n-- log"}) + "\n" for job in ("held", "turn")))
     monkeypatch.setattr(mailbox, "session_transcripts", lambda *_: [transcript])
     me, dead = (os.getpid(), base_harness.began(os.getpid())), (DEAD_PID, "1")
 
@@ -375,13 +406,14 @@ def test_an_end_printed_to_a_process_that_died_before_its_transcript_held_it_is_
     if told_first:
         tells()
     with world[LAP].here():
-        for job, (pid, began) in {"lost": dead, "held": dead, "turn": me}.items():
+        for job, (pid, began) in {"lost": dead, "removed": dead, "held": dead, "turn": me, "lives": me}.items():
             crossing.shown(SESSION, at, ["done", job], STATUS, {"pid": pid, "began": began})
-        crossing.settle_shown(SESSION, me, transcript)  # the turn that printed it is over
-        crossing.shown(SESSION, at, ["done", "lives"], STATUS, {"pid": me[0], "began": me[1]})
-        crossing.settle_shown()
+    with world[at].here():
+        shutil.rmtree(mailbox.jobs_root() / "removed") if at == LAP or told_first else None
+    with world[LAP].here():
+        crossing.settle_shown(SESSION, me, transcript)  # the turn that printed them is over, and "lives" not written yet
     tells()
-    assert world[LAP].reads() == [ids["lost"]]
+    assert sorted(world[LAP].reads()) == sorted([ids["lost"], ids["removed"]])
     with world[LAP].here():
         monkeypatch.setattr(crossing, "began", lambda _: None)
         crossing.settle_shown()
@@ -436,12 +468,13 @@ def test_what_was_told_long_ago_is_forgotten(world: World) -> None:
         crossing.shown(SESSION, PC, ["build"], STATUS)
         crossing.forget_old(time.time())
         assert len(crossing.marks()) == 1
-        later = time.time() + mailbox.MAIL_TTL + 60
-        for path in crossing.awaited_root().iterdir():
-            os.utime(path, (later, later))  # PC has just answered, where the job still runs
-        crossing.forget_old(later)
-        assert (crossing.marks(), len(crossing.owed()[PC].claims), len(crossing.owed()[PC].awaited)) == ([], 0, 1)
-        crossing.forget_old(later + mailbox.MAIL_TTL + 60)
+        long_ago = time.time() - mailbox.MAIL_TTL - 60
+        for path in (*crossing.awaited_root().iterdir(), *crossing.shown_root().glob("[!.]*"), *(operation_record.records() / "claims").iterdir()):
+            os.utime(path, (long_ago, long_ago))
+        crossing.heard(PC)
+        crossing.forget_old(time.time())
+        assert (crossing.marks(), len(crossing.owed()[PC].claims), len(crossing.owed()[PC].awaited)) == ([], 1, 1)
+        crossing.forget_old(time.time() + mailbox.MAIL_TTL + 60)
         assert crossing.owed() == {}, "it is not dialled for good"
 
 

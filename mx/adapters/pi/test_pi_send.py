@@ -24,7 +24,7 @@ def to(pid: int, unattended: bool = False, terminal: bool = True, started: str =
 
 @pytest.mark.parametrize("pid, unattended", [(os.getpid(), False), (os.getpid(), True), (ENDED, False)], ids=["open", "open and unattended", "closed"])
 def test_a_message_is_left_whole_in_the_sessions_mailbox(own_home: Path, pid: int, unattended: bool) -> None:
-    said = base_harness.deliver(MESSAGE, to(pid, unattended), 0, "job build", "Job build ended with exit 0")
+    said = base_harness.deliver(MESSAGE, to(pid, unattended), "job build", "Job build ended with exit 0")
     assert said == (SENT, "the mailbox of session s")
     [(path, message)] = mailbox.list_messages([mailbox.mail_dir("s")])
     assert path.name == f"about-job%3A{message['id']}.json"
@@ -37,7 +37,7 @@ def test_a_message_is_left_whole_in_the_sessions_mailbox(own_home: Path, pid: in
     (to(ENDED, unattended=True), "nobody resumes"), (to(os.getpid(), unattended=True, started="7"), "nobody resumes"), (to(os.getpid(), terminal=False), "without a terminal"),
 ], ids=["an unattended session that ended", "one whose pid is another process's now", "a pi without a terminal"])
 def test_a_message_nobody_would_read_is_left_nowhere(own_home: Path, address: str, why: str) -> None:
-    code, said = base_harness.deliver(MESSAGE, address, 60)
+    code, said = base_harness.deliver(MESSAGE, address)
     assert code == NO_WAY and why in said
     assert not mailbox.mail_dir("s").exists()
 

@@ -11,6 +11,7 @@ So each machine keeps what it owes another, in files:
     links/shown/<digest>         the end of a job that a session was shown: {"session", "machine", "jobs", "status"}, `jobs` being
                                  the words before the status line, the job's name among them; with "reader" and "mail" for as
                                  long as a crash could take it from the session (`settle_shown`)
+    links/heard/<machine>        empty, and as old as the last word from that machine
     sessions/claims/             that this machine has a session, which another is still to hear (`operation_record.claim`), and what
                                  the session is told should that one not answer (`out_of_reach.py`)
 
@@ -101,7 +102,7 @@ def drop(job_id: str) -> None:
 
 
 def marks() -> list[dict]:
-    """Every end of a job elsewhere that a session was shown, each with the name of its file as its `id`."""
+    """Every end of a job that a session was shown, each with the name of its file as its `id`."""
     return [said | {"id": path.name} for path in sorted(shown_root().glob("[!.]*")) if (said := loaded(path))]
 
 
@@ -136,16 +137,19 @@ def shown(session: str, on: str, jobs: list[str], status: str, reader: dict | No
     mark = shown_root() / hashlib.sha256(json.dumps(said).encode()).hexdigest()
     with mailbox.locked_dir(shown_root()):
         before = loaded(mark)
+        ended = [(run, mailbox.job_id_for(job, meta), job, meta) for job, run in runs_ended(on, jobs, status) if (meta := mailbox.parse_meta(run / "meta"))]
         elsewhere = [entry["id"] for entry in awaited() if entry["job"] in jobs and (entry["machine"], entry["status"]) == (on, status)]
         if reader and (not before or "reader" in before):
             came = [msg for _, msg in mailbox.list_messages(mailbox.kept_for(session))
                     if mailbox.job_id_of(msg["id"]) in elsewhere and not mailbox.is_reminder(msg["id"])]
-            said |= {"reader": reader, "mail": [*(before or {}).get("mail", ()), *came]}
+            # Its directory may be gone by the time the message is wanted.
+            here = [mailbox.job_end_message(job, meta, status, id, (run / "status").stat().st_mtime) for run, id, job, meta in ended]
+            said |= {"reader": reader, "mail": [*(before or {}).get("mail", ()), *came, *filter(None, here)]}
         if "reader" in said or outlasts(said):
             mailbox.write_atomic(mark, json.dumps(said))
-        for job, run in runs_ended(on, jobs, status):
+        for run, id, *_ in ended:
             mailbox.write_atomic(run / "told", "told\n")
-            mailbox.remove_job_mail(session, mailbox.job_id_for(job, mailbox.parse_meta(run / "meta") or {}), context)
+            mailbox.remove_job_mail(session, id, context)
         for id in elsewhere:
             mailbox.remove_job_mail(session, id)
 
@@ -172,14 +176,14 @@ def settle_shown(session: str = "", ended: tuple[int, str] | None = None, transc
             if not (reader := end.get("reader")):
                 continue
             process = (reader["pid"], reader["began"])
-            if process == ended and mailbox.resolve_session(end["session"]) == session:
-                safe = bool(transcript) and synced(transcript)
-                if not safe:
-                    continue
-            elif began(process[0]) == process[1]:
+            turn_over = process == ended and mailbox.resolve_session(end["session"]) == session
+            lives = began(process[0]) == process[1]
+            if lives and not turn_over:
                 continue
-            else:
-                safe = any(tells(transcript, end) and synced(transcript) for transcript in mailbox.session_transcripts(end["session"]))
+            transcripts = [transcript] if turn_over and transcript else mailbox.session_transcripts(end["session"])
+            safe = any(tells(path, end) and synced(path) for path in transcripts)
+            if lives and not safe:
+                continue  # until a later turn's end, or its own
             mark = shown_root() / end["id"]
             if safe and outlasts(end):
                 mailbox.write_atomic(mark, json.dumps({name: end[name] for name in ("session", "machine", "jobs", "status")}))
@@ -187,8 +191,6 @@ def settle_shown(session: str = "", ended: tuple[int, str] | None = None, transc
             if not safe:
                 for msg in end["mail"]:
                     mailbox.deposit(end["session"], msg)
-                for job, run in runs_ended(end["machine"], end["jobs"], end["status"]):
-                    mailbox.reopen(job, run)
             mark.unlink(missing_ok=True)
 
 
@@ -212,7 +214,7 @@ def tells(transcript: Path, end: dict) -> bool:
     status = " ".join(end["status"].split()[:3]).encode()  # what stands behind may hold a sign that JSON escapes
     words = {job.encode() for job in end["jobs"]}
     return any(words <= set(re.split(rb'[\s"]+', line)) for found in re.finditer(re.escape(status), data)
-               for line in data[max(0, found.start() - 4000):found.start()].split(b"\\n")[-2:])
+               for line in data[:found.start()].rsplit(b"\\n", 2)[-2:])
 
 
 STATUS = re.compile(r"^(?P<head>.*?)(?P<status>exit=\d+ ended=.*)$")
@@ -230,21 +232,32 @@ def shown_in(session: str, text: str, reader: dict | None = None) -> None:
 
 
 def forget_old(now: float) -> None:
-    """Drop what was told so long ago that no machine can still have it to send, and what is owed to one that has not
-    answered for as long, whose own mail has expired too."""
-    for root in (awaited_root(), shown_root(), records() / "claims"):
-        for path in root.glob("*") if root.is_dir() else ():
-            with contextlib.suppress(OSError):
-                if now - path.stat().st_mtime > mailbox.MAIL_TTL:
-                    path.unlink()
-
-
-def answered(peer: str) -> None:
-    """That the machine has just answered, from when `forget_old` counts what is owed to it."""
-    paths = [awaited_root() / f"{entry['id']}.json" for entry in awaited() if entry["machine"] == peer]
-    for path in (*paths, *(records() / "claims").glob(f"*:{peer}.json")):
+    """Drop what was told so long ago that no machine can still have it to send, and what is owed to one that was not heard
+    from for as long, whose own mail has expired too."""
+    owed_to = {awaited_root() / f"{entry['id']}.json": entry["machine"] for entry in awaited() if entry["state"] == "waits"}
+    owed_to |= {path: path.stem.partition(":")[2] for path in (records() / "claims").glob("*.json")}
+    for path in (*awaited_root().glob("*"), *shown_root().glob("*"), *(records() / "claims").glob("*")):
         with contextlib.suppress(OSError):
-            os.utime(path)
+            since = max(changed(path), changed(heard_file(owed_to[path])) if path in owed_to else 0)
+            if now - since > mailbox.MAIL_TTL:
+                path.unlink()
+
+
+def heard_file(peer: str) -> Path:
+    """Changed whenever that machine is heard from."""
+    return state() / "links" / "heard" / peer
+
+
+def heard(peer: str) -> None:
+    heard_file(peer).parent.mkdir(parents=True, exist_ok=True)
+    heard_file(peer).touch()
+
+
+def changed(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0
 
 
 # ---- what is owed --------------------------------------------------------------
@@ -302,7 +315,7 @@ def running_for_others() -> list[dict]:
 
 def start_links(peers: set[str] | None = None, unheld: bool = False) -> None:
     """Have a link held to each machine something is owed to, or to those of `peers`. One that waits to dial again dials
-    now, but where only an `unheld` link is to be started."""
+    now, but where only an `unheld` link is to be started, as at a prompt: a silent machine is not dialled at each."""
     if mailbox.is_stopped():
         return
     settle_shown()

@@ -28,7 +28,7 @@ import mailbox
 import operation_record
 import record_hook
 from mailbox_checks import jobs_read, make_meta, make_record, notes_open
-from record_checks import HARNESSES, Agy, Claude, Harness, Machine, Pi, script
+from record_checks import HARNESSES, Agy, Claude, Harness, Machine, Pi, lines, script
 
 sessions = script("sessions")
 
@@ -1095,7 +1095,7 @@ def test_record_hook_delivers_mail_on_prompt_and_turn_end_and_sweeps_for_pi_and_
     )
     notes_open(jobs, "other-cut", "j-other")
     woken: list[str] = []
-    def fails_to_start(_what: str, sid: str, _mid: str) -> None:
+    def fails_to_start(_what: str, sid: str, *_: str) -> None:
         woken.append(sid)
         raise RuntimeError("no process could be started")
     here.patch.setattr(record_hook.crossing, "started", fails_to_start)
@@ -1115,3 +1115,33 @@ def test_record_hook_delivers_mail_on_prompt_and_turn_end_and_sweeps_for_pi_and_
     })
     off_said = off_claude.say("ping")
     assert "Job test ended." in off_said.told and "[mx-mail:j-off]" in off_said.told
+
+
+@pytest.mark.parametrize("kind", HARNESSES)
+@pytest.mark.parametrize("dies", ["before the turn ends", "after it"])
+def test_an_end_printed_to_a_session_that_dies_is_told_once_it_is_resumed_but_where_its_transcript_has_it(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: type[Harness], dies: str) -> None:
+    machine, jobs = Machine("desk", tmp_path / "desk" / "home", monkeypatch), tmp_path / "jobs"
+    machine.sits()
+    monkeypatch.setenv("JOB_STATE_DIR", str(jobs))
+    process = machine.start(kind)
+    process.turn()
+    process.say("wait for build")
+    address = process.calls(lambda: print(base_harness.address())).strip()
+    session, now = base_harness.by_context(process.context)["id"], time.time()
+    make_meta(jobs / "build", job_id="j-1", session=session, started=mailbox.iso(now - 9), agent=json.loads(address))
+    (jobs / "build/status").write_text(status := f"exit=3 ended={mailbox.iso(now)} secs=9\n")
+    process.calls(lambda: script("session-message").mark_shown(jobs / "build", address, "j-1", False))
+    if dies == "after it":
+        at = tmp_path / "pi.jsonl" if kind is Pi else process.transcript()
+        lines(at, {"stdout": f"done build  {status}"})
+        if kind is Pi:
+            process.about["transcript"] = str(at)
+        process.ends_turn()
+    process.killed()
+    again = machine.start(kind)
+    again.resume(process.context)
+    if again.say("continue").refused:  # agy tells no hook of a resume
+        again.say("continue")
+    waits = [m["id"] for _, m in mailbox.list_messages(mailbox.mailboxes_for(session))]
+    assert waits == ([] if dies == "after it" else ["j-1"])

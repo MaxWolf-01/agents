@@ -41,7 +41,7 @@ max ruled on 2026-12-26 that a message goes straight between the two machines, w
   Behind a copy of more than five minutes the pickup prints it.
   Behind a newer one only the link finds out that nothing answers, and after ten seconds of that has the session told.
 - **An end that `job` printed to the session is not told again**, and which ends those were goes with the session when it moves.
-  That holds once the session's transcript has the output on the disk, as it does by the end of the turn.
+  That holds once the session's transcript has the output on the disk, which is looked up as a turn ends.
   Until then the message is kept, and where the session's process is gone and no transcript of the session holds the end, it is told after all.
 
 ## 3 Non-goals
