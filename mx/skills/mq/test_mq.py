@@ -7,6 +7,7 @@ import shutil
 import signal
 import subprocess
 import sys
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -819,6 +820,7 @@ def queue(repo: Path, *args: str, message: str = "a merge\n", real: bool = False
 def start(repo: Path, *args: str) -> subprocess.Popen[str]:
     """A call left running, in a process group of its own: the script runs under `uv run`, so the group is the call.
     A shell's background job, as a test run can be, passes SIGINT on ignored."""
+    make_mqs_environment()
     run = subprocess.Popen([str(SCRIPT), *args], cwd=repo, env=env(repo), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                            start_new_session=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
     STARTED.append(run)
@@ -827,12 +829,20 @@ def start(repo: Path, *args: str) -> subprocess.Popen[str]:
     return run
 
 
+@cache
+def make_mqs_environment() -> None:
+    """uv locks a script's environment in TMPDIR, which each repo here has its own of, so two calls would make it at once and one start without a Python."""
+    subprocess.run([SCRIPT, "--help"], env=ENV, stdout=subprocess.DEVNULL, check=True)
+
+
 def until(run: subprocess.Popen[str], word: str) -> str:
     """The first line of the run's stderr holding the word; the run saying it is the event the test waits on."""
+    said = []
     for line in run.stderr:
         if word in line:
             return line
-    raise AssertionError(f"the run ended without saying {word!r}")
+        said.append(line)
+    raise AssertionError(f"the run ended without saying {word!r}, exited {run.wait()} and said: {''.join(said)}")
 
 
 def finish(run: subprocess.Popen[str]) -> int:
