@@ -49,9 +49,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (a hub in this process, its clock, and the world it reads)
 from check import BIN, PATIENCE, bin_module, check, finish, free_port, let_on, named, needs, run_scenario, scenario, settles, skipped, until  # noqa: E402
 from fakes import GZIP, READER, page, served, ticket  # noqa: E402
-from hub.owner import USER  # noqa: E402
-from hub.serving import TRELLIS_VERSION  # noqa: E402
-from hub.starts import BUSY  # noqa: E402
+from hub.session.ownership import USER  # noqa: E402
+from hub.file_responses import TRELLIS_VERSION  # noqa: E402
+from hub.session.start import BUSY  # noqa: E402
 from hub.units import KEEP_EVERY  # noqa: E402
 
 needs("tmux")

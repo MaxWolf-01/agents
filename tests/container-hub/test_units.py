@@ -16,9 +16,9 @@ import pytest
 from fakes import NO_COMMIT, SELF_STARTED, InProcess, diffview_page, page, served, ticket, ticket_text
 from fakes import recorded as recorded_as
 from hub_checks import NOVICE, ORCHESTRATOR, SPIKER, STRANGER, TREE, WORKER, epoch, line, said, titled, transcript_of, values, written
-from hub.disk import RETRY_FIRST
-from hub.kept import write_json
-from hub.owner import USER
+from hub.disk_watch import RETRY_FIRST
+from hub.hub_state import write_json
+from hub.session.ownership import USER
 
 RETIRER = "ffffffff-0000-4000-8000-000000000006"
 LATECOMER = "cdcdcdcd-0000-4000-8000-000000000008"  # renders its session page late

@@ -12,7 +12,7 @@ import urllib.parse
 import weakref
 from pathlib import Path
 
-from .disk import Disk
+from .disk_watch import Disk
 
 
 LOOSE = "loose"
