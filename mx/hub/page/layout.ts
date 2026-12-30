@@ -35,7 +35,7 @@ const paneOf = (m: Pick<Page, "lane">): Pane => (m.lane === "code" ? "right" : "
 /** The units in the layout: every numbered one, and the one you are in. They stack in the order they first appeared, so the rail reordering
  * moves no page. */
 export const laidOut = <U extends Pick<Row, "number" | "unit" | "first">>(units: readonly U[], current: string | null): U[] =>
-  units.filter((u) => u.number || u.unit === current).sort((a, b) => a.first - b.first);
+  units.filter((u) => u.number || u.unit === current).sort((a, b) => a.first - b.first || (a.unit < b.unit ? -1 : a.unit > b.unit ? 1 : 0));
 
 const leaves = (n: Node): string[] => (n.kind === "panel" ? n.views : n.children.flatMap(leaves));
 const panelsIn = (n: Node): Panel[] => (n.kind === "panel" ? [n] : n.children.flatMap(panelsIn));

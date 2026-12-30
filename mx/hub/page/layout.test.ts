@@ -123,3 +123,10 @@ test("a layout's signature stays put when only rail fields move, and changes whe
   expect(sig({ top: { over: "board", id: "b1", url: "/b" } })).not.toBe(base);
   expect(sig({ units: [u1] })).not.toBe(base);
 });
+
+test("reordering the rail moves no unit in the layout, even when units share the same first time", () => {
+  const u1 = unit("a", { number: 1, first: 100 }), u2 = unit("b", { number: 2, first: 100 }), u3 = unit("c", { number: 3, first: 100 });
+  const before = laidOut([u1, u2, u3], "a").map((u) => u.unit);
+  const after = laidOut([u3, u1, u2], "a").map((u) => u.unit);
+  expect(after).toEqual(before);
+});
