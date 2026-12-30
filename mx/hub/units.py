@@ -556,7 +556,7 @@ class Units:
         same, quiet = state == row["state"], status not in RUNNING  # quiet: no run of its own is left, which no transcript need say
         return {**row, **self.in_registry(row["session"], entry, row["repo"]), "state": state, "killed": None if entry else row.get("killed"),
                 "account": entry["account"] if entry else row["account"],
-                "needs_you": row["needs_you"] if same else None, "handoff": row["handoff"] if same else None,
+                "needs_you": row["needs_you"] if same else None, "handoff": row["handoff"] if entry else None,
                 "asks": row["asks"] if entry else [], "context": row["context"] if entry else None, "tty_job": row["tty_job"] if entry else None,
                 "background": [] if quiet else row["background"],
                 "runs": [] if not entry else self.panes.still_runs(entry, Memo()) if quiet else row["runs"]}

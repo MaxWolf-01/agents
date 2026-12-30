@@ -21,6 +21,10 @@ def asked(w: fakes.World) -> dict:
     w.committed(agent, "map-columns", other, "review")
     fakes.page(agent / "show/csv-import/plan.md", "# plan\n")
     w.commit(agent, f"a plan\n\nSession: {one}", "show/csv-import/plan.md")
+    handoff, committed = fakes.page(agent / "handoffs/on.md", "# on\n"), []
+    for change in (lambda: None, lambda: w.commit(agent, "hand on", "handoffs/on.md"), lambda: handoff.write_text("# edited\n")):
+        change()
+        committed.append(w.hub.handoff.asked_committed(agent, "handoffs/on.md") is not None)
     loose = fakes.page(code / "loose.txt", "in no commit\n")
     tracker = w.hub.sources.read_tracker(agent)
     _, by_session = w.hub.sources.read_log(agent, agent / ".git")
@@ -47,6 +51,7 @@ def asked(w: fakes.World) -> dict:
     fakes.page(w.home / ".local/state/jobs/g-of-an-older-job/meta", f"pid={os.getpid()}\nstarted=2026-11-01T08:00:00Z\ncwd=/\nawake=0\ncmd=true\n")
 
     answers = {
+        "handoff": committed, "handoffs": [found and found.relative_to(w.home.resolve()) for found in map(w.hub.handoff.found_handoffs, (code, w.home))],
         "jobs": w.hub.sources.listed_jobs(),
         "root": tracker.root.relative_to(w.home.resolve()), "tickets": tracker.tickets, "log": by_session,
         "served": [w.hub.serving.serving(path) for path in (code / "notes.txt", loose)],
@@ -70,6 +75,7 @@ def test_git_the_tracker_and_diffview_answer_the_hub_as_their_stand_ins_do(tmp_p
     assert stood_in == real
     assert [job["job"] for job in real["jobs"]] == ["a-wait", "b-call", "b-of-a-spawned-agent", "f-ownerless"]
     assert real["log"] == {SESSIONS[0]: ["csv-import", "map-columns"], SESSIONS[1]: ["map-columns", "csv-import"]}
+    assert real["handoff"] == [False, True, False]
     assert (real["served"], real["diffs"]) == (["whole", None], [(True, 200), (False, 502)])
 
 

@@ -617,13 +617,16 @@ unasked = lambda body: {k: v for k, v in body.items() if k != "ask"}
 class Pane:
     """ANSWERING, a session in a tmux pane of the world's own server, the tab in its unit with the keyboard in its
     input box. The session's program stands in for Claude Code: it asks for bracketed paste, and records every byte
-    typed into its pane. ANSWERING's session page lists its one page."""
+    typed into its pane. With `draws`, it shows an empty input box until something is typed, and again after each Enter.
+    ANSWERING's session page lists its one page."""
 
-    def __init__(self, w: World):
+    def __init__(self, w: World, draws: bool = False):
         self.w = w
         self.received, recorder = w.scratch / "received", w.scratch / "recorder.py"
+        box = "\x1b[2J\x1b[H" + "─" * 40 + "\r\n❯ \r\n" + "─" * 40 if draws else ""
         recorder.write_text("import os, sys, tty\ntty.setraw(0)\nos.write(1, b'\\x1b[?2004h')\nout = open(sys.argv[1], 'ab', buffering=0)\n"
-                            "while data := os.read(0, 4096):\n    out.write(data)\n")
+                            f"box = {box!r}.encode()\nos.write(1, box)\n"
+                            "while data := os.read(0, 4096):\n    out.write(data)\n    if box:\n        os.write(1, box if data.endswith(b'\\r') else b'\\x1b[2J')\n")
         # no config: the user's own would load plugins whose tmux calls name no socket
         w.tmux("-f", "/dev/null", "new-session", "-d", "-s", "answering", "-x", "100", "-y", "20",
                f"exec {sys.executable} {recorder} {self.received}")
@@ -2564,6 +2567,35 @@ def the_session_box(w: World) -> None:
     v.keyboard.press("Control+Alt+r")
     settles("...and again as tall as it is empty, the caret in view", (True, True), lambda: (near(natural), v.evaluate(
         f"((a) => a.scrollTop + a.clientHeight >= a.scrollHeight - parseFloat(getComputedStyle(a).paddingBottom) - parseFloat(getComputedStyle(a).lineHeight) / 2)({area})")))
+
+
+@scenario
+def a_hand_off_pressed_at_work(w: World) -> None:
+    """Through the hub's own thread, which the disk's notices wake, a real pane and the hub's events to where the tab ends
+    up. What the box shows is held by mx/hub/page/box.test.ts, when a kept hand-off is due by test_handoff.py."""
+    v, p = w.view, Pane(w, draws=True)
+    offer = v.locator("#session-box .reply .handoff")
+    buttons = offer.locator("button").all_inner_texts
+    handoff = fakes.page(w.agent / "handoffs/2026-12-30-unit-1.md", f"---\nsession: {ANSWERING}\n---\n\n# Unit 1, handed on\n")
+    w.git(w.agent, "add", "handoffs")
+    w.git(w.agent, "commit", "-q", "-m", "handoff", at=int(time.time()))
+    p.in_pane("busy")
+    settles("a session at work is offered to hand off", ("working", ["hand off"]), lambda: (p.says()[0], buttons()))
+    offer.locator("button").click()
+    settles("...a press keeps the hand-off, and the box says what it waits for", (["hands off once its turn has ended"], ["take back"]),
+            lambda: (offer.locator("span").all_inner_texts(), buttons()))
+    offer.locator("button").click()
+    settles("...until it is taken back", ["hand off"], buttons)
+    offer.locator("button").click()
+    settles("...and kept again", ["take back"], buttons)
+    check("...with nothing typed", b"", p.arrived())
+    p.in_pane("idle")
+    until(lambda: b"/clear" in p.arrived(), "the /clear once the turn has ended")
+    handed = session_id(0x21)
+    w.registered(handed, w.t0 - 301, "idle", pid=p.pid, started=p.started, tmux=p.target)
+    (w.home / ".claude/sessions" / f"{ANSWERING[:8]}.json").unlink()
+    settles("the session is handed off, and the tab goes along", handed, w.current)
+    settles("...having typed the line that picks the handoff up", True, lambda: b"Continue from " + str(handoff.resolve()).encode() in p.arrived())
 
 
 @scenario

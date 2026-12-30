@@ -103,6 +103,7 @@ let state: Pick<Shown, "units" | "members"> = { units: [], members: [] }; // tho
 const kept = history.state as Phone.Step | null, waitingAsked = `${location.pathname}${location.hash}` === Links.WAITING;
 const { asked, current: startsIn } = Opening.starts(location.pathname, kept, localStorage.getItem("hub:current"));
 let current = startsIn;
+let goneUnit = null; // the unit that went while you were in it, which left you on the homepage
 // The accounts hidden from the rail, by their directories: this browser profile's alone. An account the hub comes to know
 // later shows until it is hidden.
 const hiddenAccounts = new Set<string>(JSON.parse(localStorage.getItem("hub:accounts:hidden") || "[]"));
@@ -362,6 +363,7 @@ function derive() {
   // the unit you are in gone (its tree retired, its pages deleted, its account hidden): the homepage
   // but not while a session sought is about to take its place
   if (begun && current && !unit(current) && !unit(foundUnit)) { // before, begin() says why
+    goneUnit = current;
     record("replaceState", { ...step(), unit: null });
     enter(null);
   }
@@ -2589,7 +2591,7 @@ function actButton(className, words, title) {
 
 // Drawn again only when the offer changes, or a click asked to be confirmed.
 function showOffer(box, u) {
-  const offer = Box.offerKey(u), confirming = box.confirming?.offer === offer && performance.now() < box.confirming.until, shows = `${offer} ${confirming}`;
+  const offer = Box.offerKey(u), confirming = box.confirming?.offer === offer && performance.now() < box.confirming.until, shows = Box.offerShows(u, confirming);
   box.offer.hidden = !Box.offerOf(u);
   if (box.offer.dataset.shows === shows) return;
   box.offer.dataset.shows = shows;
@@ -2619,12 +2621,16 @@ async function requested(box, text, host, path, body, doing = null) {
 }
 
 async function handOff(box, { path, at, behind, unheard }: Partial<Handoff>, offer) {
-  const answer = await requested(box, offer === "hand-off" ? "handing off: /clear, then the new session picks up the handoff" : `asking the session to ${offer} its handoff`,
-    hostOf(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard });
+  const answer = await requested(box, Box.askingWords(offer, unit(box.unit)),
+    hostOf(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard, working: Box.working(unit(box.unit)) });
   if (!answer) return;
   const { to, said: came, refused } = Box.handed(answer, offer);
   if (!to) {
-    if (!refused) return said(box, came);
+    if (!refused) {
+      if (came) said(box, came);
+      await refresh([], hostOf(box.unit));
+      return showBox(box, unit(box.unit));
+    }
     const refusal = refuse(box, came.text, null);
     await refresh([], hostOf(box.unit));
     if (box.held === refusal) refusal.offer = Box.offerKey(unit(box.unit));
@@ -4060,6 +4066,8 @@ async function heard(ev, host = home) {
   if (!ws) return; // the workspace starts on what is read by then
   const hidden = hiddenAccounts.has(read.units.find((u) => u.unit === ev.unit)?.account);
   if (ev.type === "board") return Events.boardOpens(ev, hidden) ? openBoard(ev.url, ev.unit, false) : render();
+  const along = Events.alongTo(ev, current, goneUnit);
+  if (along) return frameUnit(along);
   if (ev.type !== "added" && ev.type !== "reopened") return apply();
   const m = state.members.find((x) => x.group === ev.unit && x.mid === ev.id) ?? await memberOf(ev.unit, ev.id);
   if (!m) return apply();

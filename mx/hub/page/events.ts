@@ -6,18 +6,23 @@ export interface Told {
   type: string;
   id?: string;
   unit?: string;
+  /** The unit a session was handed off to. */
+  to?: string;
   units?: string[];
   url?: string;
   by?: string;
   [more: string]: unknown;
 }
 /** A peer's event, as this tab keys and addresses it. */
-export const toldBy = (net: Net, host: string, ev: Told): Told => ({ ...ev, ...(ev.unit && { unit: keyIn(net, host, ev.unit) }),
+export const toldBy = (net: Net, host: string, ev: Told): Told => ({ ...ev, ...(ev.unit && { unit: keyIn(net, host, ev.unit) }), ...(ev.to && { to: keyIn(net, host, ev.to) }),
   ...(ev.units && { units: ev.units.map((k) => keyIn(net, host, k)) }), ...(ev.url && { url: under(net, host, ev.url) }) });
 /** An event for the pages in the tab's frames alone, which changes nothing of the hub's index. */
 export const forPages = (ev: Told): boolean => ["page", "landscape", "landscape-view"].includes(ev.type);
 /** The units whose details an event may have changed though the index names no other version of them. */
 export const changedBy = (ev: Told): string[] => ev.units ?? (["added", "reopened", "listed", "close"].includes(ev.type) && ev.unit ? [ev.unit] : []);
+
+/** The session the tab goes along to as a kept hand-off is carried out: where you are in the one it was of, or were until its unit went (`gone`). */
+export const alongTo = (ev: Told, current: string | null, gone: string | null): string | null => (ev.type === "handed-off" && ev.unit === (current ?? gone) ? ev.to! : null);
 
 /** Whether a board handed to the hub opens over the tab: your own click has been answered already, and a hidden account's agent puts nothing over it. */
 export const boardOpens = (ev: Told, hidden: boolean): boolean => ev.by !== "user" && !hidden;
