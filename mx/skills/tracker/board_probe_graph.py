@@ -5,7 +5,7 @@
 """What the graph does once a browser runs it, which is the only place it does anything: the side
 column's preview, the same graph at full size over the board, and the same again in a window of its
 own. Every move a reader makes is made here, and what the board did with it is read off the board:
-the two keys and the buttons that do the same, Escape's order, a click on the preview and on a node
+the two keys and the buttons that do the same, Escape closing the overlay alone, a click on the preview and on a node
 in it, a drag that pans and the click it ends with, the switch in each view, a node clicked in each
 full size view, the board re-rendering under the window, and the board going away."""
 
@@ -101,13 +101,15 @@ with sync_playwright() as pw:
         over["open_after_close"] = page.is_visible("#gfull")
     out["overlay"] = over
 
-    # the two keys, and Escape taking the overlay before the open row
+    # the two keys, and Escape closing the overlay and leaving the row in hand
+    IN_HAND = "document.querySelector('.ticket.kcur')?.id ?? null"
+    before = page.evaluate(IN_HAND)
     page.keyboard.press("f")
     page.wait_for_selector("#gfull " + PAINTED)
     keys = {"f_opened": page.is_visible("#gfull")}
     page.keyboard.press("Escape")
     keys["esc_closed"] = not page.is_visible("#gfull")
-    keys["row_still_open"] = page.evaluate(f"!!document.getElementById('{ROW}')?.open")
+    keys["in_hand"] = [before, page.evaluate(IN_HAND)]
     out["keys"] = keys
 
     # the buttons that do what the two keys do, clicked: the preview's `full` and `window`, and
