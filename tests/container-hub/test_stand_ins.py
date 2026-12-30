@@ -51,7 +51,7 @@ def asked(w: fakes.World) -> dict:
     fakes.page(w.home / ".local/state/jobs/g-of-an-older-job/meta", f"pid={os.getpid()}\nstarted=2026-11-01T08:00:00Z\ncwd=/\nawake=0\ncmd=true\n")
 
     answers = {
-        "handoff": committed,
+        "handoff": committed, "handoffs": [found and found.relative_to(w.home.resolve()) for found in map(w.hub.handoff.found_handoffs, (code, w.home))],
         "jobs": w.hub.sources.listed_jobs(),
         "root": tracker.root.relative_to(w.home.resolve()), "tickets": tracker.tickets, "log": by_session,
         "served": [w.hub.serving.serving(path) for path in (code / "notes.txt", loose)],

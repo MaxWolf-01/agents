@@ -816,7 +816,7 @@ class Git:
 
 
 class InProcess(World):
-    """A World whose hub starts no process: git, `tracker data`, diffview, `job running` and what /proc says of a session's
+    """A World whose hub starts no process: git, `tracker data` and `tracker root`, diffview, `job running` and what /proc says of a session's
     process are answered in this one. So a session's process is this test's own, a dispatched worker's the one that started it
     (`worker`), and an ended one no process at all."""
 
@@ -834,6 +834,7 @@ class InProcess(World):
     def loaded(self, state: Path, **settings) -> "server.Hub":
         hub = super().loaded(state, **settings)
         hub.sources.git, hub.sources.tracker_data, hub.serving.run_diffview, hub.sources.dispatched = self.answers, tracker_data, self.diffview, self.workers.__contains__
+        hub.handoff.found_handoffs = found_handoffs
         hub.sources.listed_jobs = lambda: listed_jobs(hub.sources.job_state)
         hub.moves.front_end.crossing.started = lambda *args: self.linked.append(args)
         return hub
@@ -866,6 +867,12 @@ def diffview_page(root: Path, *paths: str) -> str:
     """As much of a diffview page as the hub reads: the files it shows of the repo at `root`."""
     data = {"sources": [{"kind": "git", "root": str(root), "files": [{"path": path} for path in paths]}]}
     return f"<!doctype html><script>const DATA = {json.dumps(data)};</script>"
+
+
+def found_handoffs(cwd: str) -> Path | None:
+    """Where the handoffs of a working directory go, as `tracker root` finds the agent repo it is in or beneath."""
+    agent = next((d / "agent" for d in (Path(cwd), *Path(cwd).parents) if (d / "agent/tickets").is_dir()), None)
+    return agent and agent.resolve() / "handoffs"
 
 
 def tracker_data(agent: Path) -> dict:
