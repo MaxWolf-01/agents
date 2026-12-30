@@ -439,6 +439,21 @@ def test_the_turns_run_newest_first_with_only_the_newest_open(worked_example: Pa
     assert [row.key for row in rows if row.open] == ["04"]
 
 
+@pytest.mark.parametrize(("reply", "line"), [
+    ("**First, about today, not about code:** it went well.\n\nMore.", "First, about today, not about code: it went well."),
+    ("**What holds now,\nand since when:** all of it.", "What holds now,"),
+    ("- `make check` is *green*\n- so are the tests", "make check is green"),
+    ("2 * 3 * 4 is 24", "2 * 3 * 4 is 24"),
+    ("```\n**kept** as code\n```\n\nThe rest.", "**kept** as code"),
+])
+def test_a_chat_turns_line_in_the_timeline_is_its_first_words_without_markdown(worked_example: Path, transcript: Path, reply: str, line: str) -> None:
+    at = datetime(2026, 9, 23, 2, 0, tzinfo=UTC)
+    chat = chat_path(worked_example / "turns", at)
+    chat.write_text(chat_record(reply, at))
+    row = f"tl-{chat.stem}"
+    assert text_of(elements(render_session(worked_example, transcript, now=NOW), row)[row]) == line
+
+
 @pytest.mark.parametrize(("zone", "days"), [("America/Los_Angeles", "2026-09-22 – 2026-09-23"), ("Asia/Tokyo", "2026-09-23")])
 def test_the_page_shows_each_turns_date_the_count_and_span_and_where_no_message_of_yours_is(
     worked_example: Path, transcript: Path, tmp_path: Path, clock_in: Callable[[str], None], zone: str, days: str

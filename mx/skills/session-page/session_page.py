@@ -2197,12 +2197,21 @@ def folded_chats(rows: list[Row]) -> str:
 
 def chat_group(r: Row) -> str:
     """A chat turn in the timeline: its reply's first line, quiet, with no number."""
-    first = next((line for line in r.turn.reply.splitlines() if line.strip()), "")
-    text = esc(strip_tags(inline(first.strip().lstrip("#-*> ").strip())))
+    text = esc(first_line(r.turn.reply))
     return f"""
     <section class="group chat" id="tl-{r.key}">
       <span class="turn-ref"></span><div class="tl"><a class="hl" href="#{r.key}" tabindex="-1" title="{text}">{text}</a></div>
     </section>"""
+
+
+def first_line(markdown: str) -> str:
+    """The first line of text a markdown document shows, its markup gone: what a mark opens there may close lines later."""
+    for token in MARKDOWN.parse(markdown, {"paths": False}):
+        shown = token.content if token.type in ("fence", "code_block") else "".join(
+            "\n" if t.type in ("softbreak", "hardbreak") else t.content for t in token.children or ())
+        if shown.strip():
+            return shown.strip().splitlines()[0]
+    return ""
 
 
 def timeline_row(r: Row) -> str:
