@@ -350,12 +350,12 @@ def test_a_first_read_checks_each_sessions_previous_a_fixed_number_of_times(tmp_
             hub = w.loaded(w.hub.kept.state)
             assert hub.disk.watch.start()
             try:
-                counts = [0]
+                calls: list = []
                 real_predecessor = hub.units.page_reader.predecessor
-                monkeypatch.setattr(hub.units.page_reader, "predecessor", lambda d: (counts.__setitem__(0, counts[0] + 1), real_predecessor(d))[1])
+                monkeypatch.setattr(hub.units.page_reader, "predecessor", lambda d: (calls.append(d), real_predecessor(d))[1])
                 view, _ = hub.units.hub_read()
                 by_unit = {u["unit"]: u for u in view["units"]}
-                return counts[0], by_unit
+                return len(calls), by_unit
             finally:
                 hub.disk.watch.off("the test is done")
 
@@ -406,6 +406,30 @@ def test_a_session_shows_a_successor_coming_and_going(w: InProcess, agent: Path)
     assert w.view(ONE)["needs_you"] == {"questions": 1, "todos": 0, "unseen": False}
 
 
+def test_a_successor_in_a_new_profile_directory_updates_the_session_it_followed(w: InProcess, agent: Path) -> None:
+    """A successor appearing under a newly created profile directory dirties the session it followed."""
+    for sid, headline, questions in ((ONE, "First unit", ()), (OTHER, "Open question", ("Q1",))):
+        d = w.home / ".claude" / PAGES / sid
+        page(d / "agent-repo", f"{agent}\n")
+        page(d / "session.md", f"---\nsession: {sid}\n---\n\n# {headline}\n")
+        w.turn_record(d, 1, headline, questions=questions, at=w.clock.tick())
+        w.opened(page(d / "index.html"), sid)
+    w.hub.kept.mark("visit", {"unit": OTHER})
+    w.clock.tick()
+    settled(w)
+    assert w.view(OTHER)["needs_you"] == {"questions": 1, "todos": 0, "unseen": False}
+
+    work = w.home / ".claude-work"
+    succ = work / PAGES / "cccccccc-0000-4000-8000-000000000004"
+    page(succ / "agent-repo", f"{agent}\n")
+    page(succ / "previous", f"{OTHER}\n")
+    w.turn_record(succ, 0, "Carried", questions=("Q1",), at=w.clock.tick())
+    page(succ / "index.html")
+    (work / "sessions").mkdir(parents=True)
+    assert units_read(w) == {OTHER}
+    assert w.view(OTHER)["needs_you"] is None
+
+
 def test_a_first_read_shares_citations_per_repo_and_never_rereads_the_registry_per_page(
     w: InProcess, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -422,15 +446,15 @@ def test_a_first_read_shares_citations_per_repo_and_never_rereads_the_registry_p
         w.opened(page(d / "index.html"), sid)
         w.registered(sid, cwd=alpha)
     hub = w.loaded(w.hub.kept.state)
-    cites_calls, reg_calls = [0], [0]
+    cites_calls, reg_calls = [], []
     real_cites = hub.units.page_reader.qualified.cites
     real_reg = hub.units.page_reader.registered_names
-    monkeypatch.setattr(hub.units.page_reader.qualified, "cites", lambda a: (cites_calls.__setitem__(0, cites_calls[0] + 1), real_cites(a))[1])
-    monkeypatch.setattr(hub.units.page_reader, "registered_names", lambda: (reg_calls.__setitem__(0, reg_calls[0] + 1), real_reg())[1])
+    monkeypatch.setattr(hub.units.page_reader.qualified, "cites", lambda a: (cites_calls.append(a), real_cites(a))[1])
+    monkeypatch.setattr(hub.units.page_reader, "registered_names", lambda: (reg_calls.append(None), real_reg())[1])
     view, _ = hub.units.hub_read()
     assert len(view["units"]) == len(sids)
     assert all(len(u["asks"]) == 1 for u in view["units"])
-    assert (cites_calls[0], reg_calls[0]) == (1, 0)
+    assert (len(cites_calls), len(reg_calls)) == (1, 0)
 
 
 def test_an_ended_sessions_open_cards_render_only_once_it_resumes(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -441,9 +465,9 @@ def test_an_ended_sessions_open_cards_render_only_once_it_resumes(w: InProcess, 
     page(d / "session.md", f"---\nsession: {ONE}\n---\n\n# Ended\n")
     w.turn_record(d, 1, "Waiting on Q1", questions=("Q1",), at=w.clock.tick())
     w.opened(page(d / "index.html"), ONE)
-    asks_calls = [0]
+    asks_calls = []
     real_asks = w.hub.units.asks
-    monkeypatch.setattr(w.hub.units, "asks", lambda *a, **k: (asks_calls.__setitem__(0, asks_calls[0] + 1), real_asks(*a, **k))[1])
-    assert w.view(ONE)["asks"] == [] and asks_calls[0] == 0
+    monkeypatch.setattr(w.hub.units, "asks", lambda *a, **k: (asks_calls.append(None), real_asks(*a, **k))[1])
+    assert w.view(ONE)["asks"] == [] and not asks_calls
     w.registered(ONE, cwd=alpha)
-    assert len(w.view(ONE)["asks"]) == 1 and asks_calls[0] == 1
+    assert len(w.view(ONE)["asks"]) == 1 and len(asks_calls) == 1

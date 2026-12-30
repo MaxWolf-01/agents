@@ -74,7 +74,7 @@ class Units:
         self.disk, self.kept, self.sources, self.pages, self.owner = disk, kept, sources, pages, owner
         self.panes, self.handoff, self.starts, self.queue = panes, handoff, starts, queue
         self.front_end, self.page_reader, self.diffview, self.clock = front_end, page_reader, diffview, clock
-        self.page_said: dict[Path, tuple[tuple, dict]] = {}
+        self.page_said: dict[Path, tuple[tuple, bool, dict]] = {}
         self.common: dict = {}
         """What the last read found of what the units share: the running sessions (`live`), the statusline inputs (`inputs`)
         and the context use they give (`contexts`), and the names of the units' state files (`names`)."""
@@ -227,7 +227,7 @@ class Units:
                 "pinned": data.get("pinned"), "started": data.get("started") or 0, "prompted": prompted,
                 "first": min((m["first"] for m in kept), default=0), "visited": data.get("visited") or 0,
                 "status_line": said["status_line"], "needs_you": needs_you(state, said, data.get("visited") or 0),
-                "asks": (said["asks"] or []) if state in LIVE_STATES else [],
+                "asks": said["asks"] if state in LIVE_STATES else [],
                 "refused": list(self.sources.transcript_read(session, memo).refused) if session else [],
                 "runs": self.panes.still_runs(entry, memo) if entry else [],
                 "resume": self.front_end.resume_line(session, self.sources.transcripts_of(session, memo)) if session else "", "tickets": tickets, "pages": pages, "members": members,
@@ -300,11 +300,11 @@ class Units:
         return memo.once(("following", resolved), read)
 
     def following_index(self, memo: Memo):
-        """Per-place `Following` lookups backed by `place_following` and per-read cached homes and path resolution."""
+        """Per-place `Following` lookups backed by `place_following`, shared profile homes, and per-read path resolution."""
         return self.page_reader.Following(
             before=lambda place, sid: self.place_following(self.resolve_path(place, memo), memo)[0].get(sid, ""),
             after=lambda place, sid: self.place_following(self.resolve_path(place, memo), memo)[1].get(sid, ()),
-            homes=lambda: memo.for_read("page_homes", lambda: tuple(self.page_reader.homes())),
+            homes=lambda: memo.once("page_homes", lambda: tuple(self.front_end.base_harness.homes())),
             resolve=lambda path: self.resolve_path(path, memo),
         )
 
@@ -334,12 +334,12 @@ class Units:
         try:
             records = {p: p.stat() for p in sorted((directory / "turns").glob("*.md"))}
         except OSError:  # one gone between the glob and the stat: read at the next look
-            return self.page_said.get(directory, ((), NOTHING_SAID))[1]
+            return self.page_said.get(directory, ((), True, NOTHING_SAID))[2]
         following = self.session_following(directory, memo)
         signature = (self.disk.stamp(directory / "session.md"), self.disk.stamp(directory / "index.html"),
                      *((p.name, st.st_mtime_ns, st.st_size) for p, st in records.items()), following)
-        if (hit := self.page_said.get(directory)) and hit[0] == signature and (not with_asks or hit[1]["asks"] is not None):
-            return hit[1]
+        if (hit := self.page_said.get(directory)) and hit[0] == signature and (not with_asks or hit[1]):
+            return hit[2]
         written = lambda t: datetime.fromtimestamp(records[t.path].st_mtime, UTC) if t.path in records else None
         resolve_tickets = lambda tickets: memo.for_read(("resolver", self.resolve_path(tickets, memo)), lambda: self.page_reader.qualified.resolver(tickets))
         token = self.page_reader.FOLLOWING.set(self.following_index(memo))
@@ -355,13 +355,13 @@ class Units:
             questions = self.page_reader.open_questions(session)
             todos = self.page_reader.open_todos(session)
             said = {"questions": len(questions), "todos": len(todos),
-                    "asks": self.asks(session, questions, todos, memo) if with_asks else None,
+                    "asks": self.asks(session, questions, todos, memo) if with_asks else [],
                     "recorded": max((t.written.timestamp() for t in turns if t.written), default=0),
                     "status_line": "" if not newest else self.plain(first_line(newest[0].reply) if isinstance(newest[0], self.page_reader.Chat)
                                                                else newest[0].headline)}
         finally:
             self.page_reader.FOLLOWING.reset(token)
-        self.page_said[directory] = signature, said
+        self.page_said[directory] = signature, with_asks, said
         return said
 
     def asks(self, session, questions: list, todos: list, memo: Memo) -> list[dict]:
