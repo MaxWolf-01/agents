@@ -3358,11 +3358,12 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
         tab.value.close()
 
         sess_frame = w.frame_at(suffix(pages["session"]))
+        view = lambda name: sess_frame.is_visible("#views") and sess_frame.click(f"#views [data-view={name}]")
+        view("timeline")
         sess_frame.click("#artefacts a.artefact")
         check(f"{host} in hub tab session artefact link opens the file", f"{host} artefact",
               opened_frame(suffix(pages["artefact"])).locator("h1").inner_text())
-        if sess_frame.evaluate("document.body.dataset.view !== 'turns'"):
-            sess_frame.click("#view-toggle")
+        view("turns")
         sess_frame.click("#turns-pane a.path")
         check(f"{host} in hub tab session inline path link opens the file", f"{host} inline",
               opened_frame(suffix(pages["inline"])).locator("h1").inner_text())
@@ -3370,8 +3371,7 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
         sess_frame.click("a.earlier-line")
         check(f"{host} in hub tab session earlier link opens the file", f"{host} earlier",
               opened_frame(suffix(pages["earlier"])).locator("h1").inner_text())
-        if sess_frame.evaluate("document.body.dataset.view !== 'tasks'"):
-            sess_frame.click("#view-toggle")
+        view("tasks")
         sess_frame.click(".t-row[data-handle=Q1] .t-h")
         sess_frame.click("#card-dialog .links a")
         check(f"{host} in hub tab session question link opens the file", f"{host} question",
