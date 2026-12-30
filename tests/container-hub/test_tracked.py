@@ -139,3 +139,8 @@ def test_an_employers_tracker_stays_out_and_one_that_cannot_be_read_is_named(w: 
     page(agent / "tickets/torn.md", "no ticket")
     w.hub.disk.watch.whole = True
     assert [f["source"] for f in w.hub.units.hub_view()["tracked"]["failed"]] == ["the tickets of app"]
+    (agent / "tickets/torn.md").unlink()
+    page(agent / "retro/report.md").write_bytes(b"### F9 \xff")
+    w.hub.disk.watch.whole = True
+    shown = w.hub.units.hub_view()["tracked"]
+    assert ([i["id"] for i in shown["items"]], [f["source"] for f in shown["failed"]]) == (["ticket/app:retry-uploads"], ["the retro's report of app"])

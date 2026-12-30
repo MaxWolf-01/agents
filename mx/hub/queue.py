@@ -65,8 +65,8 @@ class Queue:
 
     def judgments(self) -> dict:
         """The judgments --judgments holds, by item id: {"urgent", "important", "why", "step", "left"}, the two grades of GRADES,
-        a line on why the item sits there, the first small step to start it with, and whether it was left out of the queue. "failed" says why the file, or an
-        entry of it, was not read; an item with no judgment is unjudged."""
+        a line on why the item sits there, the first small step to start it with, and whether the queue leaves it out. "failed" says why the
+        file, or an entry of it, was not read; an item with no judgment is unjudged."""
         if self.judgments_file is None or self.disk.stamp(self.judgments_file) is None:
             return {"items": {}, "failed": None}
         try:
@@ -121,7 +121,10 @@ class Queue:
             items += [self.ticket_item(tracker, t) for t in tracker.waits]
             report = tracker.agent / "retro" / "report.md"
             if self.disk.is_file(report):
-                items += self.finding_items(tracker, report)
+                try:
+                    items += self.finding_items(tracker, report)
+                except (OSError, ValueError) as e:
+                    failed.append({"source": f"the retro's report of {agent.parent.name}", "why": str(e)})
         return {"items": items, "failed": failed}
 
     def ticket_item(self, tracker: Tracker, t: dict) -> dict:
