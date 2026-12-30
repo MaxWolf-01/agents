@@ -269,7 +269,8 @@ export function submitted(f: Form, prompt: string, ask: string): { start: Start;
     body: { project, harness, account: profile?.dir ?? "", model, effort, mode, prompt, ask } };
 }
 /** A start as its host's hub answered it. */
-export const answered = (s: Start, answer: { ok: boolean; unit?: string; pane?: string; error?: string }): Start => ({ ...s, unit: answer.unit ?? s.unit,
+export const answered = (s: Start, answer: { ok: boolean; unit?: string; pane?: string; error?: string; at?: number }): Start => ({ ...s, unit: answer.unit ?? s.unit,
+  ...(answer.at != null && { at: answer.at }),
   error: answer.ok ? null : answer.unit ? answer.error! : answer.pane ? `started, unconfirmed: ${answer.error}` : `not started: ${answer.error}` });
 /** The hidden account a start ran under, which is shown again: you just picked it. */
 export const accountShown = (s: Pick<Start, "unit">, units: readonly { unit: string; account: string | null }[], hidden: ReadonlySet<string>): string | null => {
@@ -281,7 +282,7 @@ export const shouldWait = (unitPresent: boolean, at: number | null, readAt: numb
   !unitPresent || (at != null && readAt !== null && readAt < at);
 
 /** Whether a start row gives way to its unit now, unhiding its account where asked, and whether to frame it
- * (only if the user stayed where they asked from). */
+ * (only if the user stayed where they asked from); `gone` is true once a read beginning at or after `at` lacks the unit. */
 export function landingStart(
   s: Pick<Start, "unit" | "host" | "error" | "at" | "frame" | "from" | "unhide">,
   rawUnits: readonly { unit: string; account: string | null }[],
@@ -289,13 +290,14 @@ export function landingStart(
   readAt: number | null,
   hidden: ReadonlySet<string>,
   current: string | null,
-): { land: boolean; unhide: string | null; frame: boolean } {
-  if (s.error || !s.unit) return { land: false, unhide: null, frame: false };
+): { land: boolean; gone: boolean; unhide: string | null; frame: boolean } {
+  if (s.error || !s.unit) return { land: false, gone: false, unhide: null, frame: false };
   const raw = rawUnits.find((u) => u.unit === s.unit);
-  if (!raw || (s.at != null && typeof readAt === "number" && readAt < s.at)) return { land: false, unhide: null, frame: false };
+  if (!raw) return { land: false, gone: s.at != null && typeof readAt === "number" && readAt >= s.at, unhide: null, frame: false };
+  if (s.at != null && typeof readAt === "number" && readAt < s.at) return { land: false, gone: false, unhide: null, frame: false };
   const unhide = s.unhide && raw.account && hidden.has(raw.account) ? raw.account : null;
-  if (!unhide && !shownUnits.some((u) => u.unit === s.unit)) return { land: false, unhide: null, frame: false };
-  return { land: true, unhide, frame: !!s.frame && current === s.from };
+  if (!unhide && !shownUnits.some((u) => u.unit === s.unit)) return { land: false, gone: false, unhide: null, frame: false };
+  return { land: true, gone: false, unhide, frame: !!s.frame && current === s.from };
 }
 
 /** The form as a failed start had it. */

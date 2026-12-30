@@ -39,7 +39,7 @@ import * as Events from "./events.ts";
 import { fitted as fittedIn, isStep, percent, scaledAbout, sizeOf, stepped } from "./zoom.ts";
 import { mount } from "./mount.ts";
 import { ago as agoAt } from "./times.ts";
-import { type Shown, type Whole, acceptIndex, freshened, lacks, letGo, merged, NOT_READ, overtaken, overtakenClose, readingRetry, settledBy, shownOf, unreadHost, vid, visitedAt, withNumbers } from "./reading.ts";
+import { type Shown, type Whole, freshened, lacks, letGo, merged, NOT_READ, overtaken, overtakenClose, readingRetry, settledBy, shownOf, unreadHost, vid, visitedAt, withNumbers } from "./reading.ts";
 
 const RESTART = "__RESTART__"; // the hub writes in the command that brings it back
 const CODE = "__CODE__"; // the version of the code this tab runs, as the hub names it (newCode)
@@ -259,7 +259,7 @@ async function ownIndex() {
   } catch {
     return false; // the hub is down: the status line says so, and the tab reads again once it is back
   }
-  ownRead = acceptIndex(ownRead, withTold(null, own, since));
+  ownRead = withTold(null, own, since);
   home = own.host ?? "";
   peers = own.peers ?? [];
   for (const host of peers) if (!peerStreams.has(host)) {
@@ -281,7 +281,7 @@ async function peerIndex(host) {
   try {
     const r = await ask(host, `${base(host)}/api/hub`), got = await r.json();
     if (r.ok) heardPeer(host, got.heard_at);
-    peerReads.set(host, acceptIndex(peerReads.get(host), r.ok ? withTold(host, got, since) : { units: [], usage: [], unreachable: got.unreachable ?? { at: null, why: got.error } }));
+    peerReads.set(host, r.ok ? withTold(host, got, since) : { units: [], usage: [], unreachable: got.unreachable ?? { at: null, why: got.error } });
     return true;
   } catch {
     return false; // this hub is down: the status line says so
@@ -295,8 +295,14 @@ const heldOf = (host) => peerReads.get(host) ?? NOT_READ;
 // time the unit was visited at, whose row the tab works out as the hub does. The numbers a stream told last are kept,
 // for a read of its host that started before they were told and answered after, which holds the ones they replaced.
 const told = new Map();
+const freshTold = new Map();
 let tellings = 0;
-const withTold = (stream, index, since) => (told.get(stream)?.at > since && !index.unreachable ? withNumbers(index, told.get(stream).ev) : index);
+const withTold = (stream, index, since) => {
+  if (index.unreachable) return index;
+  let out = told.get(stream)?.at > since ? withNumbers(index, told.get(stream).ev) : index;
+  if (freshTold.get(stream)?.at > since) out = freshened(out, freshTold.get(stream).ev);
+  return out;
+};
 function layOver(stream, ev) {
   const index = stream === null ? ownRead : peerReads.get(stream);
   if (ev.type === "numbers") told.set(stream, { ev, at: ++tellings });
@@ -741,7 +747,7 @@ function route(href, U, win = window, el = null) {
   if (over === "landscape" && framed.get(win.frameElement)?.params.kind === over) showOver(""); // which would cover what opens
   if (within && "go" in within) return frameUnit(within.go);
   const { host, target } = Links.targetOf(net(), href, U);
-  const from = current;
+  const from = current, askedAt = now();
   // After what the tab sent before it, and before what it sends next, so a page minimized and its link clicked at once
   // stays open. What it sends next waits while the hub asks another origin whether it may be framed.
   inTurn(host, () => ask(host, `${base(host)}/api/open`, { method: "POST", headers: { "Content-Type": "application/json" },
@@ -758,7 +764,7 @@ function route(href, U, win = window, el = null) {
       if ("go" in does) {
         const when = Links.follows(!!unit(does.go), from, current);
         if (!when) return;
-        if (!waitForUnit(does.go, { frame: true, from })) {
+        if (!waitForUnit(does.go, { at: r.at ?? askedAt, frame: true, from })) {
           note(`session ${keyOf(does.go).slice(0, 8)} opens once the hub has read it`);
           refresh([], hostOf(does.go)); // what the tab sends next does not wait for it
         }
@@ -2590,7 +2596,7 @@ async function handOff(box, { path, at, behind, unheard }: Partial<Handoff>, off
     focusBox();
     if (came) refuse(boxOf(to), came.text);
   };
-  waitForUnit(to, { title: unit(box.unit)?.title ?? "", project: unit(box.unit)?.project ?? "", frame: true, from, onLand: finish });
+  waitForUnit(to, { title: unit(box.unit)?.title ?? "", project: unit(box.unit)?.project ?? "", at: answer.at ?? null, frame: true, from, onLand: finish });
 }
 
 // A refused hand-off stays said until the next click, or until what the box offers changes from what it offered
@@ -3099,7 +3105,7 @@ async function forkIn(box, pulled = null) {
   }
   if (!answer.ok) return said(box, Box.forkedSaid(answer));
   await refresh();
-  waitForUnit(answer.unit, { title: u.title, project: u.project ?? "", frame: true, from });
+  waitForUnit(answer.unit, { title: u.title, project: u.project ?? "", at: answer.at ?? null, frame: true, from });
   note(`forked ${u.title} onto ${home} in tmux pane ${answer.pane}${answer.said ? `; ${answer.said}` : ""}`);
 }
 
@@ -3267,7 +3273,7 @@ async function moveIn(box, to) {
   if (answer.ok) await Promise.all([refresh([], u.host), refresh([], to)]);
   const stopped = Box.movedSaid(answer, to);
   if (stopped) return said(box, stopped);
-  waitForUnit(keyIn(to, u.session), { title: u.title, project: u.project ?? "", frame: true, from });
+  waitForUnit(keyIn(to, u.session), { title: u.title, project: u.project ?? "", at: answer.at ?? null, frame: true, from });
   note(`moved ${u.title} to ${to}; resume it there from its row`);
 }
 async function resumeOn(box, to) {
@@ -3494,12 +3500,20 @@ function keepPrompt(s) {
     if (starts.has(s.ask)) starts.set(s.ask, { ...s, kept: "its first prompt is in the session's box" });
   }
 }
-// A start whose session the rail lists gives way to it; one that failed stays until dismissed.
+// A start whose session the rail lists gives way to it; one whose read caught up without it goes; one that failed stays until dismissed.
 function landStarts() {
-  let unhid = false;
+  let unhid = false, changed = false;
   for (const [ask, s] of starts) {
     const res = Start.landingStart(s, read.units, state.units, hostReadAt(s.host), hiddenAccounts, current);
+    if (res.gone) {
+      starts.delete(ask);
+      startCallbacks.delete(ask);
+      note(`the hub shows no such session (${keyOf(s.unit).slice(0, 8)})`);
+      changed = true;
+      continue;
+    }
     if (!res.land) continue;
+    changed = true;
     if (res.unhide) {
       hiddenAccounts.delete(res.unhide);
       localStorage.setItem("hub:accounts:hidden", JSON.stringify([...hiddenAccounts]));
@@ -3515,6 +3529,7 @@ function landStarts() {
     }
   }
   if (unhid) { derive(); queueMicrotask(() => apply()); }
+  return changed;
 }
 // The form again, as a failed start had it.
 async function startAgain(s) {
@@ -4010,15 +4025,25 @@ function retryReading(host) {
 }
 function freshen(peer, ev) {
   const host = peer ?? home;
+  freshTold.set(peer, { ev, at: ++tellings });
   const index = peer ? peerReads.get(peer) : ownRead;
   if (peer) heardPeer(peer, ev.heard_at ?? ev.read_at);
   if (index && !index.unreachable) {
+    const wasUnread = !!index.stale && index.stale.at == null;
     const changed = freshened(index, ev);
     if (peer) peerReads.set(peer, changed);
     else ownRead = changed;
-    for (const p of [...pending]) if (settledBy(p, peer, changed)) pending.delete(p);
+    let settledAny = false;
+    for (const p of [...pending]) if (settledBy(p, peer, changed)) { pending.delete(p); settledAny = true; }
     for (const [U, d] of details) if (peerOf(U) === peer && d.stale) details.set(U, { ...d, stale: ev.stale ?? null });
-    if (ownRead) { merge(); peer ? draw() : render(); }
+    const nowUnread = !!changed.stale && changed.stale.at == null;
+    if (ownRead) {
+      const h = read?.hosts?.find((x) => x.host === host);
+      if (h) { h.stale = changed.stale ?? null; h.read_at = changed.read_at ?? null; }
+      const startChanged = [...starts.values()].some((s) => s.host === host) && landStarts();
+      if (settledAny || wasUnread !== nowUnread || startChanged) { merge(); peer ? draw() : render(); }
+      else drawStale();
+    }
   }
   retryReading(host);
 }

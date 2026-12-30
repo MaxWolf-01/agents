@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { index, NET, row } from "./fixtures.ts";
-import { acceptIndex, freshened, lacks, letGo, merged, NOT_READ, overtaken, overtakenClose, readingRetry, settledBy, shownOf, unreadHost, visitedAt, withNumbers } from "./reading.ts";
+import { freshened, lacks, letGo, merged, NOT_READ, overtaken, overtakenClose, readingRetry, settledBy, shownOf, unreadHost, visitedAt, withNumbers } from "./reading.ts";
 
 const both = (own: object, theirs: object) => merged(NET, index([], own), [["laptop", index([], theirs)]]);
 
@@ -87,27 +87,12 @@ test("a visit the hub tells of takes the place of this tab's own of that unit on
   expect(overtakenClose([closed, change("close", "a", "m2"), change("close", "b", "m1")], "a", "m1")).toEqual([closed]);
 });
 
-test("an older read_at never overwrites a newer one, nor a stale read a fresh one of the same time", () => {
-  const fresh = index([row("a")], { read_at: 100 });
-  const staleSame = index([row("a")], { read_at: 100, stale: { at: 100 } });
-  const older = index([row("a")], { read_at: 90 });
-  const newerStale = index([row("a")], { read_at: 110, stale: { at: 110 } });
-  const empty = index([], { read_at: null, stale: { at: null } });
-  const gone = index([], { unreachable: { at: 100, why: "gone" } });
-  expect(acceptIndex(fresh, older)).toBe(fresh);
-  expect(acceptIndex(fresh, staleSame)).toBe(fresh);
-  expect(acceptIndex(fresh, empty)).toBe(fresh);
-  expect(acceptIndex(staleSame, fresh)).toBe(fresh);
-  expect(acceptIndex(fresh, newerStale)).toBe(newerStale);
-  expect(acceptIndex(fresh, gone)).toBe(gone);
-  expect(acceptIndex(gone, older)).toBe(older);
-});
-
-test("a fresh event advances read_at without regressing and updates stale", () => {
+test("a fresh event updates read_at (including after a clock step back) and stale", () => {
   const cur = index([row("a")], { read_at: 100, stale: { at: 100 } });
   expect(freshened(cur, { read_at: 105 })).toEqual({ ...cur, read_at: 105, stale: null });
-  expect(freshened(cur, { read_at: 90 })).toEqual({ ...cur, read_at: 100, stale: null });
+  expect(freshened(cur, { read_at: 90 })).toEqual({ ...cur, read_at: 90, stale: null });
   expect(freshened(cur, { read_at: 105, stale: { at: 102 } })).toEqual({ ...cur, read_at: 105, stale: { at: 102 } });
+  expect(freshened(cur, {})).toEqual({ ...cur, read_at: 100, stale: null });
 });
 
 test("a local change stays laid over stale reads until read_at reaches its hub time, or until refused", () => {

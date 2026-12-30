@@ -39,20 +39,9 @@ export const visitedAt = (u: Pick<Row, "agent_opened_at" | "needs_you">, at: num
 export const unreadHost = (h: Pick<Whole["hosts"][number], "unreachable" | "stale">): boolean =>
   !!h.unreachable || (!!h.stale && h.stale.at == null);
 
-/** Never regress to an older read_at, nor overwrite a fresh read with a stale one of the same read_at. */
-export function acceptIndex(prev: Index | undefined | null, next: Index): Index {
-  if (!prev || prev.unreachable || next.unreachable) return next;
-  if (prev.read_at != null && next.read_at == null) return prev;
-  if (typeof prev.read_at === "number" && typeof next.read_at === "number") {
-    if (next.read_at < prev.read_at) return prev;
-    if (next.read_at === prev.read_at && next.stale && !prev.stale) return prev;
-  }
-  return next;
-}
-
-/** Apply a `fresh` event to an index, advancing read_at without regressing and updating stale. */
+/** Apply a `fresh` event to an index, updating read_at (including after a clock step back) and stale. */
 export function freshened(index: Index, ev: { read_at?: number | null; stale?: Stale | null }): Index {
-  const nextAt = typeof ev.read_at === "number" && (typeof index.read_at !== "number" || ev.read_at >= index.read_at) ? ev.read_at : index.read_at;
+  const nextAt = typeof ev.read_at === "number" ? ev.read_at : index.read_at;
   return { ...index, stale: ev.stale ?? null, ...(nextAt != null && { read_at: nextAt }) };
 }
 

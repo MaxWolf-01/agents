@@ -264,18 +264,24 @@ test("shouldWait holds a unit until present and caught up to its action's hub ti
   expect(S.shouldWait(true, 105, null)).toBe(false);
 });
 
-test("landingStart waits for read_at >= at, unhides hidden accounts when asked, and frames only if the user stayed at from", () => {
+test("landingStart waits for read_at >= at, ends the wait when a newer read lacks the unit, unhides hidden accounts when asked, and frames only if the user stayed at from", () => {
   const raw = [{ unit: "u1", account: "work" }];
   const shown = [{ unit: "u1" }];
   const base = { unit: "u1", host: "pc", error: null, at: 100, frame: true, from: "u0", unhide: false };
   // Stale read_at < at: does not land yet
-  expect(S.landingStart(base, raw, shown, 95, new Set(), "u0")).toEqual({ land: false, unhide: null, frame: false });
+  expect(S.landingStart(base, raw, shown, 95, new Set(), "u0")).toEqual({ land: false, gone: false, unhide: null, frame: false });
   // Caught up and user still at `from`: lands and frames
-  expect(S.landingStart(base, raw, shown, 100, new Set(), "u0")).toEqual({ land: true, unhide: null, frame: true });
+  expect(S.landingStart(base, raw, shown, 100, new Set(), "u0")).toEqual({ land: true, gone: false, unhide: null, frame: true });
   // User moved to another unit meanwhile: lands without pulling them back
-  expect(S.landingStart(base, raw, shown, 100, new Set(), "u2")).toEqual({ land: true, unhide: null, frame: false });
+  expect(S.landingStart(base, raw, shown, 100, new Set(), "u2")).toEqual({ land: true, gone: false, unhide: null, frame: false });
   // Start under a hidden account with unhide: unhides and lands even before shownUnits has it
-  expect(S.landingStart({ ...base, unhide: true, frame: false }, raw, [], 100, new Set(["work"]), "u0")).toEqual({ land: true, unhide: "work", frame: false });
-  // Failed start never lands
-  expect(S.landingStart({ ...base, error: "failed" }, raw, shown, 100, new Set(), "u0")).toEqual({ land: false, unhide: null, frame: false });
+  expect(S.landingStart({ ...base, unhide: true, frame: false }, raw, [], 100, new Set(["work"]), "u0")).toEqual({ land: true, gone: false, unhide: "work", frame: false });
+  // Missing from a read older than at, or before any read: keeps waiting
+  expect(S.landingStart(base, [], [], 95, new Set(), "u0")).toEqual({ land: false, gone: false, unhide: null, frame: false });
+  expect(S.landingStart(base, [], [], null, new Set(), "u0")).toEqual({ land: false, gone: false, unhide: null, frame: false });
+  expect(S.landingStart({ ...base, at: null }, [], [], 100, new Set(), "u0")).toEqual({ land: false, gone: false, unhide: null, frame: false });
+  // Missing from a read that began at or after at: the wait ends
+  expect(S.landingStart(base, [], [], 100, new Set(), "u0")).toEqual({ land: false, gone: true, unhide: null, frame: false });
+  // Failed start never lands or goes away on its own
+  expect(S.landingStart({ ...base, error: "failed" }, [], [], 100, new Set(), "u0")).toEqual({ land: false, gone: false, unhide: null, frame: false });
 });
