@@ -201,6 +201,15 @@ _Avoid_: heavy job, check (which is any check)
 Whether a machine can take one more heavy run or worker now, by its own word.
 _Avoid_: slot, capacity
 
+**By word**:
+How a machine that someone sits at takes agents' work: only while the user has opened it, or while no other machine answers.
+_In code_: `by-word`, `by_word`
+_Avoid_: last resort, manual, opt-in
+
+**Open / closed**:
+Whether a machine that takes work by word takes it now because the user said so: open until a time they named, closed from then on, by their word or on battery.
+_Avoid_: available, enabled, unlocked (a machine whose home is encrypted is unlocked)
+
 **Worker queue**:
 The workers of every machine that have not started yet, in the order they start.
 _In code_: `queue`
