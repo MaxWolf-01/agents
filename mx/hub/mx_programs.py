@@ -24,8 +24,8 @@ class Programs:
     handoff_hooks: Any
     """The handoff hooks, whose code finds the handoff a /clear picks up."""
     house_css: Any
-    keep: Any
-    """What keeps mx's work through a crash."""
+    unfinished: Any
+    """mx's work that a crash must not lose."""
     employers: Any
     """What is of an employer's, which the queue leaves out of what the trackers hold."""
     report_page: Any
@@ -44,7 +44,7 @@ def load_programs() -> Programs | None:
     house_css, = from_skills("show/house_css")
     page_reader, handoff_hooks = from_skills("session-page/session_page", "handoff/checkpoint")
     employers, report_page = from_skills("handoff/employers", "retro/report_page")
-    return Programs(front_end, page_reader, handoff_hooks, house_css, load_keep(), employers, report_page, load_diffview(), (BIN / "diffview", BIN.parent / "keep/keep.py", *adapters, *skill_code()))
+    return Programs(front_end, page_reader, handoff_hooks, house_css, load_unfinished(), employers, report_page, load_diffview(), (BIN / "diffview", BIN.parent / "unfinished/unfinished.py", *adapters, *skill_code()))
 
 
 def load_adapters() -> tuple[Any, tuple[Path, ...]]:
@@ -86,10 +86,10 @@ def from_skills(*names: str) -> tuple[Any, ...]:
         sys.path[:] = path
 
 
-def load_keep() -> Any:
-    sys.path.insert(0, str(BIN.parent / "keep"))
+def load_unfinished() -> Any:
+    sys.path.insert(0, str(BIN.parent / "unfinished"))
     try:
-        return importlib.import_module("keep")
+        return importlib.import_module("unfinished")
     finally:
         sys.path.pop(0)
 

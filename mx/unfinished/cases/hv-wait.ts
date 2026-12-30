@@ -4,10 +4,10 @@
  *
  *   hv-wait.ts timer <id> <seconds> <note>
  *   hv-wait.ts on <id> <note> <command> [<args>...]
- *   hv-wait.ts go wait:<id>      what `keep` runs, once it is due and after every crash
+ *   hv-wait.ts go wait:<id>      what `unfinished` runs, once it is due and after every crash
  */
 import { spawnSync } from "node:child_process";
-import { hold, put } from "../keep.ts";
+import { hold, put } from "../unfinished.ts";
 
 const [verb, name = "", ...rest] = process.argv.slice(2);
 const go = ["hv-wait.ts", "go"];

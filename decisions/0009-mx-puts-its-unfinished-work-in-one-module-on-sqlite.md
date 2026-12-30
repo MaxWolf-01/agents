@@ -1,8 +1,8 @@
-# 9. mx keeps its work in one module, on SQLite
+# 9. mx puts its unfinished work in one module, on SQLite
 
 Date: 2026-12-30
 
-What a program of mx's must not lose in a crash (work it has begun, messages, its own state) goes through one module, `mx/keep/keep.py`, into one SQLite database per user and machine.
+What a program of mx's must not lose in a crash (work it has begun, messages, its own state) goes through one module, `mx/unfinished/unfinished.py`, into one SQLite database per user and machine.
 
 ## 1 Problem
 
@@ -14,14 +14,14 @@ max ruled on 2026-12-30 that it is SQLite "only if it's the better choice, right
 
 ## 2 Decision
 
-- One implementation, in Python with nothing but its standard library, which the other languages call as the command `keep`.
+- One implementation, in Python with nothing but its standard library, which the other languages call as the command `unfinished`.
 - One database, with a rollback journal that is emptied at each commit, and `synchronous=FULL`.
 - Every record carries a checksum, and a database that is damaged is replaced by what can be read of it and of the last copy.
 - The table has no index: a changed byte in one hid records from every lookup, and SQLite said nothing.
   A lookup that finds nothing, and every list, looks through the whole database before it answers.
 - A copy is made by SQLite's own backup.
   Nothing else copies the database: a backup, and another machine, take that copy.
-- One service per user and machine, `keep watch`, starts again what nobody holds, and makes the copy.
+- One service per user and machine, `unfinished watch`, starts again what nobody holds, and makes the copy.
   It starts a program with the `PATH` of whoever asked for the work, since a service has one of its own.
 - The service runs from the newest mx: `mx/adapters/install` puts it there, and a session's hook moves it where Claude Code updated mx by itself.
 - What failed five times with no step finished between, and what was cut off in a step nobody can judge, is set aside and stands in the hub's list.

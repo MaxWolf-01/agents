@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cuts two programs that work through `keep`, and every call of it, at each change they make to the disk, and says what was lost or done twice.
+"""Cuts two programs that work through `unfinished`, and every call of it, at each change they make to the disk, and says what was lost or done twice.
 
     cut_checks.py cuts [<case>...]
                                 one real run is recorded by strace; the disk is rebuilt as it stood at each system call that
@@ -38,21 +38,21 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import keep as module  # noqa: E402
-from keep import Keep, Work  # noqa: E402
+import unfinished as module  # noqa: E402
+from unfinished import Unfinished, Work  # noqa: E402
 
 START = 1_800_000_000
 MACHINES = ("pc", "laptop")
 MEMORY = "/dev/shm" if Path("/dev/shm").is_dir() else None  # what is cut is rebuilt from the calls, so no fsync has to reach a disk
 WORKERS = max(2, (os.cpu_count() or 4) - 2)
 PROGRAMS = {
-    "job-end": """keep() { command keep "$@" || return; [ "$1" != put ] || echo "$2" >> "$WORLD/returned"; }; export -f keep
+    "job-end": """unfinished() { command unfinished "$@" || return; [ "$1" != put ] || echo "$2" >> "$WORLD/returned"; }; export -f unfinished
                   on pc job-end run build y4t9@laptop 'echo ran >> "$WORLD/effects"'
                   on laptop session y4t9""",
     "hv-wait": """on pc hv-wait.ts timer lunch 3600 'look at the queue'; echo wait:lunch >> "$WORLD/returned"
                   on pc hv-wait.ts on build 'merge it' echo 'Job build ended: exit 0.'; echo wait:build >> "$WORLD/returned"
-                  on pc keep go
-                  KEEP_NOW=$((KEEP_NOW + 3700)) on pc keep go
+                  on pc unfinished go
+                  UNFINISHED_NOW=$((UNFINISHED_NOW + 3700)) on pc unfinished go
                   on pc session hypervisor""",
 }
 CALLS = ("calls", "damaged", "calls-normal")
@@ -61,13 +61,13 @@ CHANGES = "openat,write,pwrite64,writev,pwritev,ftruncate,fallocate,fsync,fdatas
 
 
 def environment(world: Path, now: float | None = START) -> dict:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KEEP_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("UNFINISHED_")}
     return {**env, "WORLD": str(world), "PATH": f"{HERE.parent}/bin:{HERE}/cases:{env['PATH']}",
-            **({"KEEP_NOW": str(now)} if now else {})}
+            **({"UNFINISHED_NOW": str(now)} if now else {})}
 
 
 def new_world() -> Path:
-    world = Path(tempfile.mkdtemp(prefix="keep-", dir=MEMORY))
+    world = Path(tempfile.mkdtemp(prefix="unfinished-", dir=MEMORY))
     for machine in MACHINES:
         (world / machine).mkdir()
     return world
@@ -296,7 +296,7 @@ def recovered(world: Path, case: str, say=lambda *_: None) -> dict:
     works = every(world)
     for hours in range(0, 40, 3):
         env = environment(world, START + hours * 3600)
-        commands = [["on", name, "keep", "go"] for name, work in works if work["go"]] + [["on", machine, "session", session]]
+        commands = [["on", name, "unfinished", "go"] for name, work in works if work["go"]] + [["on", machine, "session", session]]
         for command in [one for i, one in enumerate(commands) if one not in commands[:i]]:
             done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=120)
             errors += done.stderr.strip().splitlines()[-1:] if done.returncode else []
@@ -315,7 +315,7 @@ def every(world: Path) -> list[tuple[str, dict]]:
     works = []
     for machine in MACHINES:
         try:
-            works += [(machine, work) for work in Keep(world / machine / "keep").unfinished()]
+            works += [(machine, work) for work in Unfinished(world / machine / "unfinished").all()]
         except Exception as why:
             works.append((machine, {"name": f"the store of {machine}", "stands": "set aside", "why": repr(why), "go": []}))
     return works
@@ -343,25 +343,25 @@ def wrong(case: str, came: dict, must: set[str]) -> str | None:
 
 
 def calls(case: str) -> None:
-    """After each call that has returned, a line of $WORLD/returned with all that is kept."""
+    """After each call that has returned, a line of $WORLD/returned with all that is there."""
     if case == "calls-normal":
         durable = module.connected
         module.connected = lambda *args: (db := durable(*args), db.execute("PRAGMA synchronous = NORMAL"))[0]
-    keep = Keep()
-    os.environ["KEEP_WORK"] = "a:1"
-    held = Work(keep, "a:1")
+    unfinished = Unfinished()
+    os.environ["UNFINISHED_WORK"] = "a:1"
+    held = Work(unfinished, "a:1")
     count = lambda old: {"highest": old["highest"] + 1 if old else 1}
-    ruined = lambda: zeroed(keep.store.number_file(), 0)
-    steps = [lambda: keep.put("a:1", {"n": 1}, ["true"]), lambda: keep.put("a:2", None, ["true"], START + 60), lambda: keep.change("numbers", count),
-             lambda: held.begin("one"), lambda: held.end("one", "gave"), lambda: keep.change("numbers", count),
-             lambda: keep.put("a:3", {"body": "x" * 9000}), lambda: keep.done("a:1"), lambda: keep.put("a:1"), lambda: keep.done("a:3"), lambda: keep.done("a:2")]
+    ruined = lambda: zeroed(unfinished.store.number_file(), 0)
+    steps = [lambda: unfinished.put("a:1", {"n": 1}, ["true"]), lambda: unfinished.put("a:2", None, ["true"], START + 60), lambda: unfinished.change("numbers", count),
+             lambda: held.begin("one"), lambda: held.end("one", "gave"), lambda: unfinished.change("numbers", count),
+             lambda: unfinished.put("a:3", {"body": "x" * 9000}), lambda: unfinished.done("a:1"), lambda: unfinished.put("a:1"), lambda: unfinished.done("a:3"), lambda: unfinished.done("a:2")]
     if case == "damaged":
-        steps = [lambda: keep.put("a:1", {"n": 1}), lambda: keep.put("a:2", {"body": "x" * 9000}), lambda: keep.change("numbers", count), keep.store.copy, ruined,
-                 lambda: keep.put("a:3"), lambda: keep.change("numbers", count), lambda: keep.done("a:1"), keep.store.copy, ruined, lambda: keep.done("a:2")]
+        steps = [lambda: unfinished.put("a:1", {"n": 1}), lambda: unfinished.put("a:2", {"body": "x" * 9000}), lambda: unfinished.change("numbers", count), unfinished.store.copy, ruined,
+                 lambda: unfinished.put("a:3"), lambda: unfinished.change("numbers", count), lambda: unfinished.done("a:1"), unfinished.store.copy, ruined, lambda: unfinished.done("a:2")]
     with open(Path(os.environ["WORLD"]) / "returned", "a") as file:
         for call in steps:
             call()
-            file.write(json.dumps(kept(keep) if call is not ruined else None) + "\n")
+            file.write(json.dumps(all_there(unfinished) if call is not ruined else None) + "\n")
             file.flush()
 
 
@@ -371,9 +371,9 @@ def zeroed(file: Path, block: int) -> None:
         whole.write(bytes(4096))
 
 
-def kept(keep: Keep) -> dict:
-    return {**{name: keep.show(name) for name in ("a:1", "a:2", "a:3")}, "numbers": keep.state("numbers"),
-            "unfinished": sorted(work["name"] for work in keep.unfinished("a:"))}
+def all_there(unfinished: Unfinished) -> dict:
+    return {**{name: unfinished.show(name) for name in ("a:1", "a:2", "a:3")}, "numbers": unfinished.state("numbers"),
+            "unfinished": sorted(work["name"] for work in unfinished.all("a:"))}
 
 
 def judged_calls(world: Path, snapshots: list[dict | None]) -> str | None:
@@ -383,8 +383,8 @@ def judged_calls(world: Path, snapshots: list[dict | None]) -> str | None:
         known.append(one or known[-1])
     try:
         with open(os.devnull, "w") as nowhere, contextlib.redirect_stderr(nowhere):
-            found = json.loads(json.dumps(kept(Keep(world / "pc/keep"))))
-            Keep(world / "pc/keep").put("b:1")
+            found = json.loads(json.dumps(all_there(Unfinished(world / "pc/unfinished"))))
+            Unfinished(world / "pc/unfinished").put("b:1")
     except Exception as why:
         return f"unreadable: {type(why).__name__}: {why}".replace(str(world), "")
     if found in known[returned:returned + 2]:
@@ -411,7 +411,7 @@ def after_a_kill(case: str) -> tuple[dict, list[tuple]]:
 
 def tried(one: tuple) -> dict:
     case, n, what, there, needed, snapshots = one
-    os.environ["KEEP_NOW"] = str(START)
+    os.environ["UNFINISHED_NOW"] = str(START)
     world = written(rebuilt(there))
     try:
         if case in CALLS:
@@ -425,15 +425,15 @@ def tried(one: tuple) -> dict:
 def opened(one: tuple) -> str:
     """The disk as whoever opens it first finds it, SQLite having undone what was cut off in its middle. The programs go on alike from two that
     are one here, so they do from one of them."""
-    os.environ["KEEP_NOW"] = str(START)
+    os.environ["UNFINISHED_NOW"] = str(START)
     world = written(rebuilt(one[3]))
     try:
-        found = {str(file.relative_to(world)): file.read_bytes().hex() for file in world.rglob("*") if file.is_file() and "/keep/" not in str(file)}
+        found = {str(file.relative_to(world)): file.read_bytes().hex() for file in world.rglob("*") if file.is_file() and "/unfinished/" not in str(file)}
         for machine in MACHINES:
-            at = world / machine / "keep"
+            at = world / machine / "unfinished"
             found[machine] = [sorted(one.name for one in at.iterdir()), sorted(at.glob("*/placed")) != []] if at.exists() else None
             if at.exists():
-                found[f"{machine} keeps"] = Keep(at).store.using(lambda db: db.execute("SELECT kind, name, record FROM kept ORDER BY kind, name").fetchall())
+                found[f"{machine} has"] = Unfinished(at).store.using(lambda db: db.execute("SELECT kind, name, record FROM records ORDER BY kind, name").fetchall())
         return json.dumps([found, sorted(one[4])])
     finally:
         shutil.rmtree(world)
@@ -484,8 +484,8 @@ def shown(case: str, n: int, power: str | None) -> None:
     world = written(rebuilt([op for i, op in enumerate(done) if i not in lost]))
     env = environment(world)
     for machine in MACHINES:
-        print(f"\n\033[1m{machine}\033[0m $ keep list")
-        subprocess.run(["on", machine, "keep", "list"], env=env)
+        print(f"\n\033[1m{machine}\033[0m $ unfinished list")
+        subprocess.run(["on", machine, "unfinished", "list"], env=env)
 
     def say(hours: int, command: list[str], done: subprocess.CompletedProcess) -> None:
         if done.stdout.strip() or done.returncode:
@@ -498,7 +498,7 @@ def shown(case: str, n: int, power: str | None) -> None:
 def live(jobs: int, seconds: float) -> list[str]:
     """What was lost or done twice."""
     world, draw = new_world(), random.Random()
-    env = {**environment(world, None), "KEEP_WAITS": "0.3 0.5 1"}
+    env = {**environment(world, None), "UNFINISHED_WAITS": "0.3 0.5 1"}
     watches: dict[str, subprocess.Popen] = {}
     bad: list[str] = []
 
@@ -507,7 +507,7 @@ def live(jobs: int, seconds: float) -> list[str]:
             if machine in watches and watches[machine].poll() not in (None, -signal.SIGKILL):
                 bad.append(f"a watch ended by itself, exit {watches[machine].poll()}")
             if machine not in watches or watches[machine].poll() is not None:
-                watches[machine] = subprocess.Popen(["on", machine, "keep", "watch"], env=env, start_new_session=True, stderr=subprocess.DEVNULL)
+                watches[machine] = subprocess.Popen(["on", machine, "unfinished", "watch"], env=env, start_new_session=True, stderr=subprocess.DEVNULL)
 
     def ours() -> list[int]:
         found = []
@@ -543,11 +543,11 @@ def live(jobs: int, seconds: float) -> list[str]:
         for machine, one in works:
             if one["stands"] == "set aside":
                 asides += 1
-                subprocess.run(["on", machine, "keep", "again", one["name"]], env=env)
+                subprocess.run(["on", machine, "unfinished", "again", one["name"]], env=env)
         if not works:
             break
         time.sleep(0.5)
-    known = json.loads(subprocess.run(["on", "pc", "python3", "-c", f"import sys, json; sys.path.insert(0, '{HERE}'); from keep import Keep; k = Keep(); "
+    known = json.loads(subprocess.run(["on", "pc", "python3", "-c", f"import sys, json; sys.path.insert(0, '{HERE}'); from unfinished import Unfinished; k = Unfinished(); "
                                        f"print(json.dumps([n for n in range({jobs}) if k.show(f'job:j{{n}}')]))"], env=env, capture_output=True, text=True).stdout)
     ran = Counter((world / "effects").read_text().split())
     transcript = (world / "laptop/y4t9.jsonl").read_text().splitlines()

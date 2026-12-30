@@ -1,4 +1,4 @@
-// What waits on you: one item per question or to-do of every host's sessions, per life item, what lifelog lists or `keep` set aside, and per ticket and retro finding that
+// What waits on you: one item per question or to-do of every host's sessions, per life item, what lifelog lists or `unfinished` has set aside, and per ticket and retro finding that
 // waits on you in the trackers the hubs read. A judgment, which the hub reads,
 // grades each item; what the acts left of one (skipped, put off, done, let go, placed by hand) its host keeps, whose POST /api/queue says what
 // each does and how long it holds.
@@ -61,10 +61,10 @@ export interface Item {
 }
 type Read = Pick<Whole, "queue" | "life" | "tracked" | "judged">;
 
-const LIFE_NAMES: Record<string, string> = { followup: "Jarvis", moodle: "Moodle", kusss: "KUSSS", primary: "calendar", keep: "set aside" };
+const LIFE_NAMES: Record<string, string> = { followup: "Jarvis", moodle: "Moodle", kusss: "KUSSS", primary: "calendar", unfinished: "set aside" };
 export const lifeName = (source: string): string => LIFE_NAMES[source] ?? source;
 /** What a life item that is marked done still is, where it comes from. */
-export const stillIs = (i: Item): string => (i.source === "keep" ? "set aside in keep" : "pending in lifelog");
+export const stillIs = (i: Item): string => (i.source === "unfinished" ? "set aside" : "pending in lifelog");
 
 /** Where an item sits is [urgent, important], each 0 or 1: as you placed it, else as its judgment grades it, 2 and 3 being urgent, or
  * important; none where nothing judged it. The quadrants are in the matrix's reading order, and the next view takes its few from the first three. */
@@ -92,8 +92,8 @@ export function items(units: readonly Placed[], read: Read, marking: ReadonlyMap
     item(u.host, `${keyOf(u.unit)}/${a.handle}`, a.sig,
       { ...a, title: a.headline, u, project: u.project || "no project", context: u.title, since: a.written || u.last || u.started || now })));
   const handles = new Set(asked.map((i) => i.handle));
-  const life = read.life.items.filter((l) => !l.at), aside = life.filter((l) => l.source === "keep"); // a worker's home is copied to each of your machines
-  return [...asked, ...[...life.filter((l) => l.source !== "keep"), ...once(aside, (l) => read.queue[`${l.host}\u0000life/${l.id}`]?.sig === l.sig)].map((l) => item(l.host, `life/${l.id}`, l.sig ?? "",
+  const life = read.life.items.filter((l) => !l.at), aside = life.filter((l) => l.source === "unfinished"); // a worker's home is copied to each of your machines
+  return [...asked, ...[...life.filter((l) => l.source !== "unfinished"), ...once(aside, (l) => read.queue[`${l.host}\u0000life/${l.id}`]?.sig === l.sig)].map((l) => item(l.host, `life/${l.id}`, l.sig ?? "",
     { kind: "life", source: l.source, project: lifeName(l.source), context: lifeName(l.source), title: escaped(l.title), detail: escaped(l.detail ?? "").replace(/`([^`]+)`/g, "<code>$1</code>"), due: l.due ?? null, since: l.due ?? UNDATED })),
   ...once(read.tracked.items, (t) => !!read.queue[`${t.host}\u0000${t.id}`]).filter((t) => !t.asks.length || !t.asks.every((handle) => handles.has(handle))).map((t) => item(t.host, t.id, t.sig,
     { tracked: true, kind: t.kind, project: t.of, context: t.of, says: t.says, title: escaped(t.title), detail: escaped(t.detail), recap: t.options.map((o) => `<p>${escaped(o)}</p>`).join(""), links: t.links, since: 0 }))];

@@ -15,7 +15,7 @@ ask <by> <number> <settled> <name> <age>
 
 <by> is the user@host that asks, and <settled> the number below which it asks about none any more.
 
-A spawn runs the copy staged beside dispatch-ctl, with `keep.py` beside it; `queue` sends both with each question.
+A spawn runs the copy staged beside dispatch-ctl, with `unfinished.py` beside it; `queue` sends both with each question.
 """
 
 import contextlib
@@ -28,10 +28,10 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 try:
-    from keep import Keep, on_disk, process
+    from unfinished import Unfinished, on_disk, process
 except ImportError:  # pragma: no cover: neither staged nor sent, but run in mx itself, as test_one_of_an_older_mx_* does
-    sys.path.append(str(Path(__file__).resolve().parents[2] / "keep"))
-    from keep import Keep, on_disk, process
+    sys.path.append(str(Path(__file__).resolve().parents[2] / "unfinished"))
+    from unfinished import Unfinished, on_disk, process
 
 # What is known of the starts one machine asks for: {"highest": the highest number that was taken, asked about or settled,
 # "took": {number: {"process": what took it, "begun": bool}}}, the starts taken and not settled. Every number up to the highest that is not
@@ -98,7 +98,7 @@ def spawns() -> Iterator[tuple[str, str]]:
 
 # --- as an mx up to 1.2.16 keeps them: in ~/.local/state/mx/starts/<by> alone, the highest number and then a line for each start,
 # `<number> <process> taken|begun`. One such may make a start that this one is asked about, or ask about one that this one made, so the
-# file is read with what `keep` has and written with it.
+# file is read with what `unfinished` has and written with it.
 
 
 def in_file(file: Path) -> dict:
@@ -112,26 +112,26 @@ def for_file(known: dict) -> str:
     return "\n".join([str(known["highest"]), *(f"{one} {how['process']} {'begun' if how['begun'] else 'taken'}" for one, how in known["took"].items())]) + "\n"
 
 
-def merged(kept: dict, file: dict) -> dict:
+def merged(stored: dict, file: dict) -> dict:
     """What either knows: a number that one of them refuses is refused, and one that has begun in one of them has begun."""
     took = {}
-    for number in kept["took"] | file["took"]:
-        said = [one["took"].get(number) for one in (kept, file) if int(number) <= one["highest"]]
+    for number in stored["took"] | file["took"]:
+        said = [one["took"].get(number) for one in (stored, file) if int(number) <= one["highest"]]
         if all(said):
             took[number] = {"process": said[-1]["process"], "begun": any(how["begun"] for how in said)}
-    return {"highest": max(kept["highest"], file["highest"]), "took": took}
+    return {"highest": max(stored["highest"], file["highest"]), "took": took}
 
 
 def changed(by: str, how: Callable[[dict], tuple[dict, object]]) -> object:
     """`how` makes of what is known what is known from then on, and what is answered: once it is on the disk."""
-    at, keep = Path.home() / ".local/state/mx/starts", Keep()
+    at, unfinished = Path.home() / ".local/state/mx/starts", Unfinished()
     at.mkdir(parents=True, exist_ok=True)
     with open(at / "lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        known, answer = how(merged(keep.state(f"starts:{by}") or NONE, in_file(at / by)))
+        known, answer = how(merged(unfinished.state(f"starts:{by}") or NONE, in_file(at / by)))
         (part := at / f".{by}.new").write_text(for_file(known))
         on_disk(part)
-        keep.change(f"starts:{by}", lambda _: known)
+        unfinished.change(f"starts:{by}", lambda _: known)
         part.replace(at / by)
         on_disk(at)
     return answer

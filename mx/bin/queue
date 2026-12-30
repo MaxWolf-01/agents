@@ -914,7 +914,7 @@ def became(name: str, begun: Start, settled: int) -> str | None:
 def ask(target: str, start: Sequence[str]) -> str | None:  # pragma: no cover: starts ssh; test_a_start_leaves_* holds it
     """What `start-numbers ask` says on <target>, by this machine's copy of it and of the module it works by: the mx there may be older."""
     mx = Path(__file__).resolve().parents[1]
-    program = (f"import sys, types\nsys.modules['keep'] = keep = types.ModuleType('keep')\nexec({(mx / 'keep/keep.py').read_text()!r}, vars(keep))\n"
+    program = (f"import sys, types\nsys.modules['unfinished'] = unfinished = types.ModuleType('unfinished')\nexec({(mx / 'unfinished/unfinished.py').read_text()!r}, vars(unfinished))\n"
                f"{(mx / 'skills/dispatch/start-numbers').read_text()}")
     # Isolated, so that no file of the directory it lands in is taken for a module.
     script = f"""exec "$(type -P python3 || uv python find '>=3.11')" -I - ask "$@" << 'START_NUMBERS'\n{program}\nSTART_NUMBERS\n"""

@@ -1,41 +1,42 @@
-"""Work that has to survive a crash, an outage and a reboot, kept in one place for every program of mx's.
+"""Work that has to survive a crash, an outage and a reboot, in one place for every program of mx's.
 
 A piece of work has a name, `<program>:<id>`, and says what goes on with it (--go). It is on the disk when `put` returns, and it is
-unfinished until its program exits 0 or somebody says `done`. `keep watch`, one a machine, starts the program again for whatever
+unfinished until its program exits 0 or somebody says `done`. `unfinished watch`, one a machine, starts the program again for whatever
 nobody holds: after a crash, after a boot, and when it is due.
 
-    keep put <name> [--about JSON] [--due SECS|@EPOCH] [--go "PROGRAM ARGS"]
-                          new work. A name is taken once, so a put can be repeated: it prints `new`, or `known` where it changed
-                          nothing, also after the work has ended. Without --go it is a message, which waits until its receiver says
-                          `done`. A finished name is known for 30 days.
-    keep go [<name>]      runs `PROGRAM ARGS <name>`, with what the work is about in $KEEP_ABOUT, and holds the work meanwhile; without
-                          a name, all that can go on now. The program's exit says how it went: 0, the work is done; 75, not now, try
-                          later, as often as it takes; any other, it failed. Five failures with no step finished between them set the
-                          work aside.
-    keep step <name> <step> [--again | --seen CMD] [--file PATH] -- COMMAND
-                          for the program that `go` runs. Runs COMMAND once and prints what it printed; a finished step prints that
-                          again and runs nothing. A step that was cut off in its middle may have happened: with --again it is run
-                          again, with --seen CMD answers (exit 0 and the step's output, or not 0 where it has not happened), and with
-                          neither `step` exits 97 and runs nothing. It exits 97 as well where COMMAND is killed.
-                          --file, once for each, names a file that COMMAND writes: it is forced to the disk before the step counts as
-                          finished. Without it a power cut can keep the step and take the file.
-                          For a step that is no command: --begin before it, then --gave TEXT, or --failed where it can be done again.
-    keep done <name>      ends it: the receiver has the message, or nobody wants the work any more. Exits 1 if it had ended.
-    keep again <name> [--cut]
-                          takes up what was set aside; --cut lets its cut-off step run again.
-    keep list [PREFIX] [--json] [--plain]
-                          all unfinished work on this machine, whose ever it is. A step that has begun and not ended has a `…`.
-    keep show <name> [--json] [--plain]
-                          one piece of work or one state, finished or not, by its name or any part of it. Where several match it lists
-                          them and exits 1.
-    keep change <state> -- FILTER
-                          gives FILTER the state as JSON (null at first) and keeps what it prints, whole, or nothing where it fails,
-                          whose exit it then has. Nothing waits for FILTER: where another changed the state meanwhile, FILTER is run
-                          again on what that one left.
-    keep state <state>    prints it as JSON.
-    keep copy [FILE]      a whole copy, made while others write, over FILE or over the machine's own, `copy.db`. `keep watch` makes that
-                          one ten minutes after the last where anything changed. A backup takes a copy and never the live file.
-    keep watch            the service.
+    unfinished put <name> [--about JSON] [--due SECS|@EPOCH] [--go "PROGRAM ARGS"]
+                              new work. A name is taken once, so a put can be repeated: it prints `new`, or `known` where it changed
+                              nothing, also after the work has ended. Without --go it is a message, which waits until its receiver says
+                              `done`. A finished name is known for 30 days.
+    unfinished go [<name>]    runs `PROGRAM ARGS <name>`, with what the work is about in $UNFINISHED_ABOUT, and holds the work meanwhile;
+                              without a name, all that can go on now. The program's exit says how it went: 0, the work is done; 75, not
+                              now, try later, as often as it takes; any other, it failed. Five failures with no step finished between them
+                              set the work aside.
+    unfinished step <name> <step> [--again | --seen CMD] [--file PATH] -- COMMAND
+                              for the program that `go` runs. Runs COMMAND once and prints what it printed; a finished step prints that
+                              again and runs nothing. A step that was cut off in its middle may have happened: with --again it is run
+                              again, with --seen CMD answers (exit 0 and the step's output, or not 0 where it has not happened), and with
+                              neither `step` exits 97 and runs nothing. It exits 97 as well where COMMAND is killed.
+                              --file, once for each, names a file that COMMAND writes: it is forced to the disk before the step counts as
+                              finished. Without it a power cut can keep the step and take the file.
+                              For a step that is no command: --begin before it, then --gave TEXT, or --failed where it can be done again.
+    unfinished done <name>    ends it: the receiver has the message, or nobody wants the work any more. Exits 1 if it had ended.
+    unfinished again <name> [--cut]
+                              takes up what was set aside; --cut lets its cut-off step run again.
+    unfinished list [PREFIX] [--json] [--plain]
+                              all unfinished work on this machine, whose ever it is. A step that has begun and not ended has a `…`.
+    unfinished show <name> [--json] [--plain]
+                              one piece of work or one state, finished or not, by its name or any part of it. Where several match it lists
+                              them and exits 1.
+    unfinished change <state> -- FILTER
+                              gives FILTER the state as JSON (null at first) and stores what it prints, whole, or nothing where it fails,
+                              whose exit it then has. Nothing waits for FILTER: where another changed the state meanwhile, FILTER is run
+                              again on what that one left.
+    unfinished state <state>  prints it as JSON.
+    unfinished copy [FILE]    a whole copy, made while others write, over FILE or over the machine's own, `copy.db`.
+                              `unfinished watch` makes that one ten minutes after the last where anything changed. A backup takes a copy
+                              and never the live file.
+    unfinished watch          the service.
 
 JSON schemas. list: [WORK]. show: WORK, or {"name", "state": JSON} of a state.
 
@@ -43,17 +44,17 @@ JSON schemas. list: [WORK]. show: WORK, or {"name", "state": JSON} of a state.
             "asked", "due": epoch|null, "steps": {step: {"began", "again", "ended", "gave"}}, "fails", "off", "aside": epoch|null,
             "path": the PATH it was asked for with, "why": str|null, "ended": epoch|null, "by": {"pid", "born"}|null}
 
-A database that is damaged is noticed by whatever reads it next. What can be read of it is kept, the rest comes from the last copy, the
-damaged file stays beside the new one, and a piece of work named `keep:damaged-…` that is set aside says so.
+A database that is damaged is noticed by whatever reads it next. What can be read of it is saved, the rest comes from the last copy, the
+damaged file stays beside the new one, and a piece of work named `unfinished:damaged-…` that is set aside says so.
 
-$KEEP_DIR is where it is kept (default ~/.local/state/mx/keep).
+$UNFINISHED_DIR is where all this is (default ~/.local/state/mx/unfinished).
 
 Examples:
 
-    keep put job:build --go "job-end go" --about '{"tell": "rkft"}'
-    keep show build
-    keep change starts -- jq '.highest += 1'
-    keep copy /mnt/backup/keep.db
+    unfinished put job:build --go "job-end go" --about '{"tell": "rkft"}'
+    unfinished show build
+    unfinished change starts -- jq '.highest += 1'
+    unfinished copy /mnt/backup/unfinished.db
 """
 
 import contextlib
@@ -77,19 +78,19 @@ from pathlib import Path
 from typing import NamedTuple, TypeVar
 from urllib.parse import quote
 
-# $KEEP_WAITS and $KEEP_NOW, a clock that stands still, are the checks'.
+# $UNFINISHED_WAITS and $UNFINISHED_NOW, a clock that stands still, are the checks'.
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9@._:+-]{0,180}")
-WAITS = tuple(map(float, os.environ.get("KEEP_WAITS", "60 300 1800 7200").split()))  # seconds until the next try, the last of them from then on
+WAITS = tuple(map(float, os.environ.get("UNFINISHED_WAITS", "60 300 1800 7200").split()))  # seconds until the next try, the last of them from then on
 FAILS = 5  # with no step finished between them, before work is set aside
 AT_ONCE = 8  # programs a watch runs side by side
 RECHECK = 30  # seconds: nothing tells that the last child of a holder that died has let go
-KEPT = 30 * 86400  # seconds a finished name is remembered, so that a second put of it is known
+REMEMBERED = 30 * 86400  # seconds a finished name is remembered, so that a second put of it is known
 COPY_EVERY = 600  # seconds between two copies, and so what a damaged database can cost at most
 GAP = 10_000  # rows in turn that cannot be read before the end of a damaged table is taken to be reached
 NOT_NOW = 75  # sysexits.h, EX_TEMPFAIL
 CUT = 97  # none that a command of mx's exits with
 COPY = "copy.db"
-IN_A_HOME = Path(".local/state/mx/keep")
+IN_A_HOME = Path(".local/state/mx/unfinished")
 F_OFD_GETLK, F_OFD_SETLK, TFD_TIMER_CANCEL_ON_SET = 36, 37, 2  # Linux's, which the Pythons uv installs do not name
 UNCHANGED = "mode=ro&immutable=1"  # how a copy is opened, which nobody writes to
 T = TypeVar("T")
@@ -107,7 +108,7 @@ FAILS_BY = (sqlite3.Error, Damaged, UnicodeDecodeError)  # the last where SQLite
 
 
 def now() -> float:
-    return float(os.environ.get("KEEP_NOW") or time.time())
+    return float(os.environ.get("UNFINISHED_NOW") or time.time())
 
 
 def on_disk(at: Path) -> None:
@@ -121,7 +122,7 @@ def on_disk(at: Path) -> None:
 # --- the store: `change` changes one record, which is on the disk when it returns
 
 # No index, which damage could make hide a record (ADR 0009).
-SCHEMA = "CREATE TABLE kept(id INTEGER PRIMARY KEY, kind TEXT, name TEXT, ended REAL, sum INTEGER, record TEXT)"
+SCHEMA = "CREATE TABLE records(id INTEGER PRIMARY KEY, kind TEXT, name TEXT, ended REAL, sum INTEGER, record TEXT)"
 ROW = "kind, name, ended, sum, record"
 
 
@@ -147,8 +148,8 @@ def write(db: sqlite3.Connection, kind: str, name: str, record: dict, new: bool 
     text = json.dumps(record, ensure_ascii=False)
     row = (kind, name, record.get("ended"), summed(kind, name, record.get("ended"), text), text)
     if new:
-        db.execute(f"INSERT INTO kept({ROW}) VALUES (?, ?, ?, ?, ?)", row)
-    elif db.execute(f"UPDATE kept SET ({ROW}) = (?, ?, ?, ?, ?) WHERE kind = ? AND name = ?", (*row, kind, name)).rowcount != 1:
+        db.execute(f"INSERT INTO records({ROW}) VALUES (?, ?, ?, ?, ?)", row)
+    elif db.execute(f"UPDATE records SET ({ROW}) = (?, ?, ?, ?, ?) WHERE kind = ? AND name = ?", (*row, kind, name)).rowcount != 1:
         raise Damaged(f"{name} is not there once")
 
 
@@ -182,7 +183,7 @@ def readable(db: sqlite3.Connection) -> Iterator[tuple[str, str, dict]]:
     at = missed = 0
     while missed < GAP:
         try:
-            row = db.execute(f"SELECT id, {ROW} FROM kept WHERE id >= ? ORDER BY id LIMIT 1", (at,)).fetchone()
+            row = db.execute(f"SELECT id, {ROW} FROM records WHERE id >= ? ORDER BY id LIMIT 1", (at,)).fetchone()
             if row is None:
                 return
             yield row[1], row[2], parsed(*row[1:])
@@ -195,12 +196,12 @@ def looked_through(db: sqlite3.Connection) -> None:
     """Raises where any of it is damaged. What nobody finds, or what stands in no list, is what a damaged record may hide."""
     if (said := db.execute("PRAGMA integrity_check(1)").fetchone()[0]) != "ok":
         raise Damaged(said)
-    for row in db.execute(f"SELECT {ROW} FROM kept"):
+    for row in db.execute(f"SELECT {ROW} FROM records"):
         as_written(*row)
 
 
 class Store:
-    """One database, `<number>/keep.db`, of which the highest number counts: one is made whole beside the last and then given its number.
+    """One database, `<number>/unfinished.db`, of which the highest number counts: one is made whole beside the last and then given its number.
     Everybody holds `lock` for as long as a transaction takes, together to read and alone to write, so nobody writes to one that is
     being replaced."""
 
@@ -232,11 +233,11 @@ class Store:
         """The kind and the name of each record that has this in its name, the unfinished first."""
         def those(db: sqlite3.Connection) -> list[tuple[str, str]]:
             looked_through(db)
-            return db.execute("SELECT kind, name FROM kept WHERE instr(name, ?) ORDER BY ended, name", (part,)).fetchall()
+            return db.execute("SELECT kind, name FROM records WHERE instr(name, ?) ORDER BY ended, name", (part,)).fetchall()
         return self.using(those)
 
     def forget(self, before: float) -> None:
-        self.using(lambda db: db.execute("DELETE FROM kept WHERE ended < ?", (before,)), alone=True)
+        self.using(lambda db: db.execute("DELETE FROM records WHERE ended < ?", (before,)), alone=True)
 
     def copy(self, to: Path | None = None) -> Path:
         """A copy by SQLite's own backup, looked through before it takes the place of the one before."""
@@ -272,7 +273,7 @@ class Store:
             return 0
         return None if last.st_mtime_ns == self.number_file().stat().st_mtime_ns else last.st_ctime + COPY_EVERY
 
-    # --- how it is kept
+    # --- how it is stored
 
     @contextlib.contextmanager
     def locked(self, alone: bool) -> Iterator[None]:
@@ -287,7 +288,7 @@ class Store:
         return max((int(one.name) for one in self.at.iterdir() if one.name.isdigit()), default=0)
 
     def number_file(self) -> Path:
-        return self.at / str(self.number()) / "keep.db"
+        return self.at / str(self.number()) / "unfinished.db"
 
     def using(self, how: Callable[[sqlite3.Connection], T], alone: bool = False) -> T:
         """What `how` gives, which is called again on a new database where this one turns out to be damaged."""
@@ -327,19 +328,19 @@ class Store:
         part = self.at / "part"
         shutil.rmtree(part, ignore_errors=True)
         part.mkdir()
-        with contextlib.closing(connected(part / "keep.db", "mode=rwc")) as db:
+        with contextlib.closing(connected(part / "unfinished.db", "mode=rwc")) as db:
             db.execute(SCHEMA)
             db.execute("BEGIN")
-            saved = {(kind, name): record for kind, name, record in self.rows_of(self.at / str(was) / "keep.db")} if was else {}
+            saved = {(kind, name): record for kind, name, record in self.rows_of(self.at / str(was) / "unfinished.db")} if was else {}
             copied = {(kind, name): record for kind, name, record in self.rows_of(self.at / COPY, UNCHANGED) if (kind, name) not in saved}
             for (kind, name), record in {**{key: from_a_copy(key[0], one) for key, one in copied.items()}, **saved}.items():
                 write(db, kind, name, record)
             if was:
                 said = (f"the database was damaged ({why}): {len(saved)} records were read from it and {len(copied)} are as the last copy had them, "
                         f"{self.copied_at()}. What was written after that and is not among those read is lost. The damaged one is in {self.at / str(was)}")
-                name = f"keep:damaged-{was}"
+                name = f"unfinished:damaged-{was}"
                 write(db, "work", name, {**fresh(name, None, [], None), "aside": now(), "why": said})
-                print(f"keep: {said}", file=sys.stderr)
+                print(f"unfinished: {said}", file=sys.stderr)
             db.execute("COMMIT")
         on_disk(part)
         part.rename(self.at / str(was + 1))
@@ -359,7 +360,7 @@ class Store:
 
 
 def read(db: sqlite3.Connection, kind: str, name: str) -> dict | None:
-    if row := db.execute(f"SELECT {ROW} FROM kept WHERE kind = ? AND name = ?", (kind, name)).fetchone():
+    if row := db.execute(f"SELECT {ROW} FROM records WHERE kind = ? AND name = ?", (kind, name)).fetchone():
         return parsed(*row)
     looked_through(db)
     return None
@@ -367,7 +368,7 @@ def read(db: sqlite3.Connection, kind: str, name: str) -> dict | None:
 
 def unfinished(db: sqlite3.Connection, prefix: str = "") -> list[dict]:
     looked_through(db)
-    rows = db.execute(f"SELECT {ROW} FROM kept WHERE kind = 'work' AND ended IS NULL AND substr(name, 1, ?) = ? ORDER BY name", (len(prefix), prefix))
+    rows = db.execute(f"SELECT {ROW} FROM records WHERE kind = 'work' AND ended IS NULL AND substr(name, 1, ?) = ? ORDER BY name", (len(prefix), prefix))
     return [parsed(*row) for row in rows]
 
 
@@ -380,7 +381,7 @@ def stands_in(at: Path) -> list[Path]:
 
 
 def set_aside(at: Path) -> list[dict]:
-    """The work that is set aside in a directory of `keep`'s, or in a copy brought from another machine."""
+    """The work that is set aside in the directory of `unfinished`, or in a copy brought from another machine."""
     if at.is_dir():
         works = Store(at).unfinished()
     elif at.exists():
@@ -438,8 +439,8 @@ def left(work: dict, code: int, said: str) -> dict:
 def ways_on(work: dict) -> str:
     """How work that is set aside goes on, for the one who has to say so."""
     name = work["name"]
-    again = f"`keep again {name} --cut` runs `{step}` once more" if (step := unknown(work)) else f"`keep again {name}` takes it up"
-    return f"{again}, `keep done {name}` ends it."
+    again = f"`unfinished again {name} --cut` runs `{step}` once more" if (step := unknown(work)) else f"`unfinished again {name}` takes it up"
+    return f"{again}, `unfinished done {name}` ends it."
 
 
 def stands(work: dict, held: bool) -> str:
@@ -483,7 +484,7 @@ class Next(NamedTuple):
 
 
 def next_of(works: list[dict], running: dict[str, int], rests: dict[str, float], lives: Callable[[dict], bool]) -> Next:
-    """`running` has the pid of each `keep go` this watch started, `rests` until when what could not even note its failure is left alone,
+    """`running` has the pid of each `unfinished go` this watch started, `rests` until when what could not even note its failure is left alone,
     and `lives` says whether the process a work names as its holder is there."""
     can = [work["name"] for work in works if work["go"] and work["stands"] in ("ready", "cut off") and work["name"] not in running and work["name"] not in rests]
     held = [work for work in works if work["stands"] == "running" and work["name"] not in running]
@@ -497,10 +498,10 @@ def next_of(works: list[dict], running: dict[str, int], rests: dict[str, float],
 # --- the module
 
 
-class Keep:
+class Unfinished:
     def __init__(self, at: Path | None = None):
         # Not by $XDG_STATE_HOME, which a login over ssh and a service of the same user need not both have.
-        self.at = at or Path(os.environ.get("KEEP_DIR") or Path.home() / IN_A_HOME)
+        self.at = at or Path(os.environ.get("UNFINISHED_DIR") or Path.home() / IN_A_HOME)
         self.store = Store(self.at)
 
     def put(self, name: str, about: object = None, go: list[str] | tuple = (), due: float | None = None) -> bool:
@@ -528,7 +529,7 @@ class Keep:
     def show(self, name: str) -> dict | None:
         return self.store.read("work", name)
 
-    def unfinished(self, prefix: str = "") -> list[dict]:
+    def all(self, prefix: str = "") -> list[dict]:
         return [self.standing(work) for work in self.store.unfinished(prefix)]
 
     def standing(self, work: dict) -> dict:
@@ -565,7 +566,7 @@ class Keep:
     @contextlib.contextmanager
     def work(self, name: str) -> Iterator["Work | None"]:
         """The work to do steps of, or None where another has it or it has ended. A program that `go` runs has it already."""
-        if os.environ.get("KEEP_WORK") == name:
+        if os.environ.get("UNFINISHED_WORK") == name:
             yield Work(self, name)
         elif (fd := self.lock(name)) is None:
             yield None
@@ -605,16 +606,16 @@ class Keep:
         """Makes the copy that is due, and says when the next is."""
         due = self.store.copy_due()
         if due is not None and due <= time.time():
-            self.store.forget(now() - KEPT)
+            self.store.forget(now() - REMEMBERED)
             self.store.copy()
             due = self.store.copy_due()
         return [] if due is None else [due]
 
     def watch(self) -> None:  # pragma: no cover: starts processes and waits on them; test_the_watch_* hold it, and its decisions are next_of's
         if (_lock := self.lock("watch")) is None:
-            raise SystemExit("keep: another watch runs here")
+            raise SystemExit("unfinished: another watch runs here")
         if sys.version_info < (3, 13):
-            raise SystemExit(f"keep: the watch needs Python 3.13, and the python3 on its PATH is {sys.version.split()[0]}")
+            raise SystemExit(f"unfinished: the watch needs Python 3.13, and the python3 on its PATH is {sys.version.split()[0]}")
         with contextlib.suppress(FileExistsError):
             os.mkfifo(self.at / "poke")
         poke = os.open(self.at / "poke", os.O_RDWR | os.O_NONBLOCK)
@@ -636,7 +637,7 @@ class Keep:
                     if child.returncode:
                         rests[name] = now() + WAITS[0]
             rests = {name: until for name, until in rests.items() if until > now()}
-            works, wake = self.unfinished(), self.copy_in_time()
+            works, wake = self.all(), self.copy_in_time()
             for name in next_of(works, {name: child.pid for name, child in running.items()}, rests, lives).start:
                 running[name] = subprocess.Popen([command(), "go", name], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
             then = next_of(works, {name: child.pid for name, child in running.items()}, rests, lives)
@@ -665,11 +666,11 @@ def ready() -> None:  # pragma: no cover: test_the_service_* hold it
 
 
 def command() -> Path:  # pragma: no cover: what a watch and a `go` start; test_the_watch_* hold it
-    return Path(__file__).resolve().parents[1] / "bin/keep"
+    return Path(__file__).resolve().parents[1] / "bin/unfinished"
 
 
-def ran(work: dict, fd: int) -> tuple[int, str]:  # pragma: no cover: runs the program; test_keep_full_path.py holds it
-    env = {**os.environ, "KEEP_WORK": work["name"], "KEEP_FD": str(fd), "KEEP_ABOUT": json.dumps(work["about"], ensure_ascii=False),
+def ran(work: dict, fd: int) -> tuple[int, str]:  # pragma: no cover: runs the program; test_unfinished_full_path.py holds it
+    env = {**os.environ, "UNFINISHED_WORK": work["name"], "UNFINISHED_FD": str(fd), "UNFINISHED_ABOUT": json.dumps(work["about"], ensure_ascii=False),
            "PATH": f"{command().parent}:{work['path']}"}
     with tempfile.TemporaryFile() as err:  # not a pipe, which a server it leaves behind would keep open
         try:
@@ -684,16 +685,16 @@ def ran(work: dict, fd: int) -> tuple[int, str]:  # pragma: no cover: runs the p
 class Work:
     """A piece of work that this process, or the `go` above it, holds."""
 
-    def __init__(self, keep: Keep, name: str):
-        self.keep, self.name = keep, name
+    def __init__(self, unfinished: Unfinished, name: str):
+        self.unfinished, self.name = unfinished, name
 
     @property
     def about(self) -> object:
-        return self.keep.show(self.name)["about"]
+        return self.unfinished.show(self.name)["about"]
 
     def begin(self, step: str, again: bool = False) -> tuple[bool, object]:
         """Whether the step is finished, and what it gave. Otherwise it has begun, unless it was cut off: CutOff."""
-        one = self.keep.show(self.name)["steps"].get(step)
+        one = self.unfinished.show(self.name)["steps"].get(step)
         if one and "ended" in one:
             return True, one["gave"]
         if one and not again:
@@ -705,7 +706,7 @@ class Work:
         for file in files:
             on_disk(file)
             on_disk(file.absolute().parent)
-        one = self.keep.show(self.name)["steps"].get(step) or {"began": now(), "again": False}
+        one = self.unfinished.show(self.name)["steps"].get(step) or {"began": now(), "again": False}
         self._step(step, {**one, "ended": now(), "gave": gave}, fails=0, off=0, why=None)
         return gave
 
@@ -736,13 +737,13 @@ class Work:
         self._step(step, None)
 
     def done(self) -> None:
-        self.keep.done(self.name)
+        self.unfinished.done(self.name)
 
     def _step(self, step: str, one: dict | None, **also: object) -> None:
         def how(work: dict) -> dict:
             steps = {name: was for name, was in work["steps"].items() if name != step}
             return {**work, **also, "steps": {**steps, step: one} if one else steps}
-        self.keep._change("work", self.name, how)
+        self.unfinished._change("work", self.name, how)
 
 
 # --- the command
@@ -790,15 +791,15 @@ def shown(work: dict, paint: Callable[[str, str], str]) -> str:
             ("tries", (work["fails"] or work["off"]) and f"failed {work['fails']} times, put off {work['off']} times"),
             ("about", work["about"] is not None and text(work["about"])),
             *((f"step {name}", f"{when(one['began'])}, " + (f"finished, gave {text(one['gave'])}" if "ended" in one else "not finished")) for name, one in work["steps"].items())]
-    ways = {"set aside": ways_on(work), "message": f"`keep done {work['name']}` ends it.",
-            "ended": ""}.get(work["stands"], f"`keep go {work['name']}` goes on with it now, `keep done {work['name']}` ends it.")
+    ways = {"set aside": ways_on(work), "message": f"`unfinished done {work['name']}` ends it.",
+            "ended": ""}.get(work["stands"], f"`unfinished go {work['name']}` goes on with it now, `unfinished done {work['name']}` ends it.")
     return "\n".join([f"{paint(ACCENT, work['name'])}  {paint(COLOURS.get(work['stands'], DIM), said_of(work))}",
                       *(f"  {paint(DIM, label.ljust(8))} {value}" for label, value in rows if value), *([ways] if ways else [])])
 
 
 def arguments() -> "argparse.ArgumentParser":
     import argparse
-    parser = argparse.ArgumentParser(prog="keep", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, usage="keep <command> ...")
+    parser = argparse.ArgumentParser(prog="unfinished", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, usage="unfinished <command> ...")
     commands = parser.add_subparsers(dest="verb", required=True, metavar="command", help=argparse.SUPPRESS)
 
     def verb(name: str, *words: str, **flags: dict) -> None:
@@ -830,43 +831,43 @@ def main(args: list[str]) -> int:
     args, after = (args[:args.index("--")], args[args.index("--") + 1:]) if "--" in args else (args, [])
     given = arguments().parse_args(args)
     try:
-        return did(Keep(), given, after)
+        return did(Unfinished(), given, after)
     except ValueError as why:
-        raise SystemExit(f"keep: {why}") from None
+        raise SystemExit(f"unfinished: {why}") from None
 
 
-def did(keep: Keep, given: "argparse.Namespace", after: list[str]) -> int:
+def did(unfinished: Unfinished, given: "argparse.Namespace", after: list[str]) -> int:
     match given.verb:
         case "put":
-            print("new" if keep.put(given.name, given.about, given.go, given.due) else "known")
+            print("new" if unfinished.put(given.name, given.about, given.go, given.due) else "known")
         case "go" if given.name:
-            print(f"{given.name}  {keep.go(given.name)}")
+            print(f"{given.name}  {unfinished.go(given.name)}")
         case "go":  # pragma: no cover: starts a process for each; the cases of cut_checks.py go on by it
-            ready = [work["name"] for work in keep.unfinished() if work["stands"] in ("ready", "cut off")]
+            ready = [work["name"] for work in unfinished.all() if work["stands"] in ("ready", "cut off")]
             children = [subprocess.Popen([command(), "go", name], start_new_session=True) for name in ready]
             return max([child.wait() for child in children], default=0)
         case "step":
-            return step(keep, given, after)
+            return step(unfinished, given, after)
         case "done":
-            return 0 if keep.done(given.name) else 1
+            return 0 if unfinished.done(given.name) else 1
         case "again":
-            if not keep.again(given.name, given.cut):
-                raise SystemExit(f"keep: no unfinished work {given.name}; `keep list` shows what there is")
+            if not unfinished.again(given.name, given.cut):
+                raise SystemExit(f"unfinished: no unfinished work {given.name}; `unfinished list` shows what there is")
         case "list":
-            works = keep.unfinished(given.prefix or "")
+            works = unfinished.all(given.prefix or "")
             print(json.dumps(works, ensure_ascii=False) if given.json else listed(works, painter(given.plain)) if works else "nothing unfinished")
-            if any(work["go"] for work in works) and not keep.is_held("watch"):
-                print("keep: no `keep watch` runs here, so none of it goes on by itself", file=sys.stderr)
+            if any(work["go"] for work in works) and not unfinished.is_held("watch"):
+                print("unfinished: no `unfinished watch` runs here, so none of it goes on by itself", file=sys.stderr)
         case "show":
-            return show(keep.find(given.name), given)
+            return show(unfinished.find(given.name), given)
         case "change":
-            print(json.dumps(keep.change(given.state, lambda old: filtered(old, after)), ensure_ascii=False))
+            print(json.dumps(unfinished.change(given.state, lambda old: filtered(old, after)), ensure_ascii=False))
         case "state":
-            print(json.dumps(keep.state(given.state), ensure_ascii=False))
+            print(json.dumps(unfinished.state(given.state), ensure_ascii=False))
         case "copy":
-            print(keep.store.copy(Path(given.file) if given.file else None))
+            print(unfinished.store.copy(Path(given.file) if given.file else None))
         case "watch":  # pragma: no cover: runs until it is killed
-            keep.watch()
+            unfinished.watch()
     return 0
 
 
@@ -875,9 +876,9 @@ def show(found: list[dict], given: "argparse.Namespace") -> int:
         print(json.dumps(found[0], ensure_ascii=False) if given.json else shown(found[0], painter(given.plain)))
         return 0
     if not found:
-        print(f"keep: nothing kept here has {given.name} in its name; `keep list` shows what is unfinished", file=sys.stderr)
+        print(f"unfinished: nothing here has {given.name} in its name; `unfinished list` shows what is unfinished", file=sys.stderr)
     else:
-        print(f"keep: {len(found)} have {given.name} in their names; `keep show` takes any of them", file=sys.stderr)
+        print(f"unfinished: {len(found)} have {given.name} in their names; `unfinished show` takes any of them", file=sys.stderr)
         print(json.dumps(found, ensure_ascii=False) if given.json else listed(found, painter(given.plain)))
     return 1
 
@@ -889,13 +890,13 @@ def filtered(old: object, by: list[str]) -> object:  # pragma: no cover: runs th
     return json.loads(out.stdout)
 
 
-def step(keep: Keep, given: "argparse.Namespace", after: list[str]) -> int:
-    if os.environ.get("KEEP_WORK") != given.name:
-        raise SystemExit(f"keep: {given.name} is not held here; `keep go {given.name}` runs its program")
-    work = Work(keep, given.name)
+def step(unfinished: Unfinished, given: "argparse.Namespace", after: list[str]) -> int:
+    if os.environ.get("UNFINISHED_WORK") != given.name:
+        raise SystemExit(f"unfinished: {given.name} is not held here; `unfinished go {given.name}` runs its program")
+    work = Work(unfinished, given.name)
 
     def ran() -> str:  # pragma: no cover: runs the step's command; the cases of cut_checks.py do
-        done = subprocess.run(after, stdout=subprocess.PIPE, text=True, pass_fds=[int(os.environ["KEEP_FD"])])
+        done = subprocess.run(after, stdout=subprocess.PIPE, text=True, pass_fds=[int(os.environ["UNFINISHED_FD"])])
         if done.returncode < 0:  # killed in its middle
             raise CutOff(given.step)
         done.check_returncode()
@@ -916,7 +917,7 @@ def step(keep: Keep, given: "argparse.Namespace", after: list[str]) -> int:
         elif gave := work.step(given.step, ran, again=given.again, seen=seen if given.seen else None, files=given.file):
             print(gave)
     except CutOff:
-        print(f"keep: `{given.step}` of {given.name} was cut off, and whether it happened is not known", file=sys.stderr)
+        print(f"unfinished: `{given.step}` of {given.name} was cut off, and whether it happened is not known", file=sys.stderr)
         return CUT
     except subprocess.CalledProcessError as failed:
         return failed.returncode

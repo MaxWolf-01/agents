@@ -9,13 +9,13 @@ The instructions, settings and status line are links into ~/repos/github/MaxWolf
 at once. The plugin is the version on GitHub. A second run changes nothing but a plugin with a newer version. A file
 of the user's own where a link goes is moved to ~/.local/state/mx/replaced/.
 
-With the plugin comes the service mx-keep.service of the user's systemd: `keep watch` of the newest mx here, started anew.
+With the plugin comes the service unfinished-work.service of the user's systemd: `unfinished watch` of the newest mx here, started anew.
 
 `install plugin` updates mx alone, in every base harness this machine has or in those named. JSON schema (plugin --json):
 
     {"installed": {"HOME": "VERSION"}, "failed": {"HOME": "WHY"}}
 
-HOME is the directory in ~ the base harness keeps its files in, and in `failed` also mx-keep.service. Exit 1 where anything failed.
+HOME is the directory in ~ the base harness keeps its files in, and in `failed` also unfinished-work.service. Exit 1 where anything failed.
 
 Examples:
 
@@ -38,7 +38,7 @@ import tyro
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from base_harness import installers, mx_installed, plugin_updates  # noqa: E402
 from installing import Failed  # noqa: E402
-import keep_service  # noqa: E402
+import unfinished_service  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -74,14 +74,14 @@ def main() -> int:
     except Failed as why:
         print(f"install: {why}", file=sys.stderr)
         return 1
-    failed |= keep_service.put_in_place(mx_installed())
+    failed |= unfinished_service.put_in_place(mx_installed())
     if isinstance(chosen, Plugin) and chosen.json:
         print(json.dumps({"installed": installed, "failed": failed}))
     else:
         for home, version in installed.items():
             print(f"{coloured(32, 'ok')}      ~/{home}  mx {version}")
         for home, why in failed.items():
-            print(f"{coloured(31, 'failed')}  {home if home == keep_service.UNIT else f'~/{home}'}  {why}")
+            print(f"{coloured(31, 'failed')}  {home if home == unfinished_service.UNIT else f'~/{home}'}  {why}")
     return 1 if failed else 0
 
 

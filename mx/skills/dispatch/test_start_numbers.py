@@ -1,4 +1,4 @@
-"""What `start-numbers` answers for a number, by calls, and beside the one of an mx from before `keep`, which knows its file alone. That it
+"""What `start-numbers` answers for a number, by calls, and beside the one of an mx from before `unfinished`, which knows its file alone. That it
 answers as the queue's simulation has it is held by tests/test_queue_cut_off.py. Run: pytest test_start_numbers.py"""
 
 import os
@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).resolve().parent / "start-numbers"
-BEFORE_KEEP = "17e0a230"  # the last commit whose start-numbers keeps a file alone
+BEFORE_UNFINISHED = "17e0a230"  # the last commit whose start-numbers keeps a file alone
 loader = SourceFileLoader("start_numbers", str(SCRIPT))
 numbers = module_from_spec(spec_from_loader("start_numbers", loader))
 loader.exec_module(numbers)
@@ -22,7 +22,7 @@ ME, GONE = str(os.getpid()), "4194305"  # above the kernel's highest pid
 @pytest.fixture(autouse=True)
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.delenv("KEEP_DIR", raising=False)
+    monkeypatch.delenv("UNFINISHED_DIR", raising=False)
     return tmp_path
 
 
@@ -82,7 +82,7 @@ def test_a_home_that_is_locked_answers_nothing(home: Path, monkeypatch: pytest.M
     assert numbers.main("ask", BY, "1", "0", NAME, "60") == 1 and capsys.readouterr().out == "" and not (home / "locked").exists()
 
 
-@pytest.mark.parametrize(("kept", "file", "both"), [
+@pytest.mark.parametrize(("stored", "file", "both"), [
     ("5 5:a", "4", "5 5:a"),  # taken, and cut off before the file had it
     ("4", "5 5:a", "5 5:a"),  # taken by the other
     ("5 5:a", "5", "5"),  # given up by the other
@@ -91,11 +91,11 @@ def test_a_home_that_is_locked_answers_nothing(home: Path, monkeypatch: pytest.M
     ("5 5:a", "5 5:a!", "5 5:a!"),  # begun by the other
     ("0", "0", "0"),
 ])
-def test_what_either_of_the_two_places_refuses_or_has_begun_holds(kept: str, file: str, both: str) -> None:
+def test_what_either_of_the_two_places_refuses_or_has_begun_holds(stored: str, file: str, both: str) -> None:
     def known(text: str) -> dict:
         highest, *took = text.split()
         return {"highest": int(highest), "took": {one.partition(":")[0]: {"process": one.partition(":")[2].rstrip("!"), "begun": one.endswith("!")} for one in took}}
-    assert numbers.merged(known(kept), known(file)) == known(both)
+    assert numbers.merged(known(stored), known(file)) == known(both)
 
 
 @pytest.mark.full_path
@@ -103,7 +103,7 @@ def test_what_either_of_the_two_places_refuses_or_has_begun_holds(kept: str, fil
 def test_one_of_an_older_mx_and_this_one_say_the_same_whichever_is_asked(home: Path) -> None:
     """A start is made by the mx of the machine it was asked for on, and asked about by the mx of the one that keeps the queue."""
     older = home / "older"
-    older.write_text(subprocess.run(["git", "show", f"{BEFORE_KEEP}:mx/skills/dispatch/start-numbers"], cwd=SCRIPT.parent, capture_output=True, text=True, check=True).stdout)
+    older.write_text(subprocess.run(["git", "show", f"{BEFORE_UNFINISHED}:mx/skills/dispatch/start-numbers"], cwd=SCRIPT.parent, capture_output=True, text=True, check=True).stdout)
     draw, alone, answers = random.Random(4), home / "alone", set()
     alone.mkdir()
     last = 1

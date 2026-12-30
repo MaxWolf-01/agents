@@ -193,7 +193,7 @@ export interface Unreachable {
   slow?: boolean;
 }
 
-/** What lifelog lists: something to do, or, with an `at`, an appointment. And the work `keep` set aside. */
+/** What lifelog lists: something to do, or, with an `at`, an appointment. And the work `unfinished` has set aside. */
 export interface LifeItem {
   id: string;
   source: string;

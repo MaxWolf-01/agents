@@ -755,7 +755,7 @@ class Hub:
                              start_wait=settings.start_wait)
         self.moves = Moves(self.kept, self.sources, self.pages, self.owner, self.peers, self.panes, self.starts,
                            front_end=programs.front_end, clock=clock, pull=settings.pull)
-        self.queue = Queue(self.disk, self.kept, self.owner, keep=programs.keep, clock=clock, judgments=settings.judgments, rank=settings.rank, lifelog=settings.lifelog,
+        self.queue = Queue(self.disk, self.kept, self.owner, unfinished=programs.unfinished, clock=clock, judgments=settings.judgments, rank=settings.rank, lifelog=settings.lifelog,
                            employers=programs.employers, report_page=programs.report_page)
         self.units = Units(self.disk, self.kept, self.sources, self.pages, self.owner, self.panes, self.handoff, self.starts,
                            self.queue, front_end=programs.front_end, page_reader=programs.page_reader,
@@ -1192,7 +1192,7 @@ ROUTES = (
           "queue", what the acts on what waits on the user left of it (POST /api/queue), by item id, as it holds now:
           {"sig", "at", "act"?, "until"?, "word"?, "place"?}, an item off the list under "later", "done" and "let-go";
           "life", the life items lifelog lists where this hub reads it
-          (--lifelog), and what `keep` set aside, of "source" "keep" and with "due" null: {"items": [{"id", "source", "title", "detail", "at" or "due", "sig"}], "failed":
+          (--lifelog), and what `unfinished` has set aside, of "source" "unfinished" and with "due" null: {"items": [{"id", "source", "title", "detail", "at" or "due", "sig"}], "failed":
           [{"source", "why"}], "at"}, "at" an appointment's start and "due" a deadline; "tracked", what waits on the
           user in the trackers whose board a unit shows, an employer's left out: {"items": [{"id", "kind": "ticket" or
           "finding", "of": the repo, "title", "detail", "says", "options": what it asks, "asks": the handles a session asks

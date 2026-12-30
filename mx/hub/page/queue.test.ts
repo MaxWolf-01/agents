@@ -247,18 +247,18 @@ test("the word on what is done is what the field holds, without the handle an op
 });
 
 test("work that was set aside is in the list with the commands that go on with it, and marked done it is said to be set aside still", () => {
-  const life = { items: [{ id: "keep:max@pc/job:a", source: "keep", title: "job:a", detail: "exit 1 <x>. Set aside on pc, where `keep again job:a` takes it up, `keep done job:a` ends it.", due: null, sig: "s", host: "pc" }], failed: [{ source: "keep", why: "damaged" }] };
-  const over = { life, judged: { "life/keep:max@pc/job:a": judge(3, 3) } }, d = drawn(queue([], read(over)));
+  const life = { items: [{ id: "unfinished:max@pc/job:a", source: "unfinished", title: "job:a", detail: "exit 1 <x>. Set aside on pc, where `unfinished again job:a` takes it up, `unfinished done job:a` ends it.", due: null, sig: "s", host: "pc" }], failed: [{ source: "unfinished", why: "damaged" }] };
+  const over = { life, judged: { "life/unfinished:max@pc/job:a": judge(3, 3) } }, d = drawn(queue([], read(over)));
   expect([texts(d, "h3.q-head"), all(d, "p.q-detail")[0]!.props.innerHTML, texts(d, "p.bad"), all(d, "button.q-btn").filter((b) => text(b).includes("done"))[0]!.props.title]).toEqual([["job:a"],
-    "exit 1 &lt;x&gt;. Set aside on pc, where <code>keep again job:a</code> takes it up, <code>keep done job:a</code> ends it.", ["nothing could be listed from set aside"], "off the list, what the field holds kept as a word on it; it is still set aside in keep"]);
-  const done = queue([], read({ ...over, queue: { "pc\u0000life/keep:max@pc/job:a": { sig: "s", act: "done", at: 1 } } }));
-  expect(texts(drawn(done), "div.q-gone span.q")).toEqual([" done; still set aside in keep"]);
+    "exit 1 &lt;x&gt;. Set aside on pc, where <code>unfinished again job:a</code> takes it up, <code>unfinished done job:a</code> ends it.", ["nothing could be listed from set aside"], "off the list, what the field holds kept as a word on it; it is still set aside"]);
+  const done = queue([], read({ ...over, queue: { "pc\u0000life/unfinished:max@pc/job:a": { sig: "s", act: "done", at: 1 } } }));
+  expect(texts(drawn(done), "div.q-gone span.q")).toEqual([" done; still set aside"]);
 });
 
 test("work set aside that two of your machines tell of is there once, as the one has it that keeps a mark made on it as it stands", () => {
-  const twin = (host: string) => ({ id: "keep:w@worker/job:a", source: "keep", title: "job:a", due: null, sig: "s", host });
+  const twin = (host: string) => ({ id: "unfinished:w@worker/job:a", source: "unfinished", title: "job:a", due: null, sig: "s", host });
   const hosts = (marks: Record<string, string>) => queue([], read({ life: { items: [twin("pc"), twin("laptop")], failed: [] },
-    queue: Object.fromEntries(Object.entries(marks).map(([host, sig]) => [`${host}\u0000life/keep:w@worker/job:a`, { sig, act: "done", at: 1 }])) })).all.map((i) => [i.host, i.act]);
+    queue: Object.fromEntries(Object.entries(marks).map(([host, sig]) => [`${host}\u0000life/unfinished:w@worker/job:a`, { sig, act: "done", at: 1 }])) })).all.map((i) => [i.host, i.act]);
   expect([hosts({}), hosts({ laptop: "s" }), hosts({ pc: "s" }), hosts({ laptop: "older" })]).toEqual([[["pc", undefined]], [["laptop", "done"]], [["pc", "done"]], [["pc", undefined]]]);
 });
 

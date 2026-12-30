@@ -13,7 +13,7 @@ Per session, this keeps the version it last ran from in the plugin's data direct
 (`base_harness.plugin_data`), at `sessions/<session id>`, one line, which the container hub also
 reads as the version the session has loaded. Where the version it runs from now differs, it tells
 the agent which versions it moved across and the CHANGELOG.md entries of those versions, and the user the
-move in one line. The service of `keep` moves along. A session's start records its version and says nothing. A prompt with no
+move in one line. The service of `unfinished` moves along. A session's start records its version and says nothing. A prompt with no
 record yet comes from a session that started before this hook existed and has since been moved
 onto it; the agent hears that much, without entries, since the version it came from is unknown.
 """
@@ -28,7 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters"))
 
 from base_harness import plugin_data, read  # noqa: E402
-import keep_service  # noqa: E402
+import unfinished_service  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SHOWN = 20  # changelog lines the agent reads at most; the rest stay in CHANGELOG.md
@@ -87,7 +87,7 @@ def main(root: Path = ROOT) -> None:
         tmp = record.with_name(f".{record.name}.tmp")
         tmp.write_text(now + "\n")
         tmp.replace(record)
-        keep_service.follow(now, root)
+        unfinished_service.follow(now, root)
     else:
         record.touch()  # a record's age is how long its session has not run, which pruning goes by
     if before == now or (before is None and started):

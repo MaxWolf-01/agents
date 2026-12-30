@@ -3,4 +3,4 @@
 # file `off` in it does not answer.
 machine=$1; shift
 [ ! -e "$WORLD/$machine/off" ] || { echo "ssh: connect to host $machine: No route to host" >&2; exit 255; }
-KEEP_DIR=$WORLD/$machine/keep exec "$@"
+UNFINISHED_DIR=$WORLD/$machine/unfinished exec "$@"

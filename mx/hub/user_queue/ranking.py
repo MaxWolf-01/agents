@@ -1,4 +1,4 @@
-"""The queue of what waits on the user: its judgments, the ranking that writes them, the life items lifelog lists, the work `keep` set aside, what waits in
+"""The queue of what waits on the user: its judgments, the ranking that writes them, the life items lifelog lists, the work `unfinished` has set aside, what waits in
 the trackers, and how an item is signed."""
 
 import json
@@ -48,9 +48,9 @@ UNTAKEN = ("live", "back")
 class Queue:
     """The judgments of what waits on the user, the ranking that writes them, the life items, and the work that was set aside."""
 
-    def __init__(self, disk: Disk, kept: Kept, owner: Owner, *, keep, clock, judgments: Path | None, rank: str, lifelog: tuple[str, ...],
+    def __init__(self, disk: Disk, kept: Kept, owner: Owner, *, unfinished, clock, judgments: Path | None, rank: str, lifelog: tuple[str, ...],
                  employers, report_page):
-        self.disk, self.kept, self.owner, self.keep, self.clock = disk, kept, owner, keep, clock
+        self.disk, self.kept, self.owner, self.unfinished, self.clock = disk, kept, owner, unfinished, clock
         self.judgments_file = judgments
         """The file the judgments of the queue's items are read from (--judgments); None where this hub reads none."""
         self.rank_command = rank
@@ -156,18 +156,18 @@ class Queue:
         return {**self.life, "items": [*self.life["items"], *items], "failed": [*self.life["failed"], *failed]}
 
     def set_aside(self) -> tuple[list[dict], list[dict]]:
-        """What `keep` set aside, which goes on once the user says so, as items like a life item, and where it could not be read. This
+        """What `unfinished` has set aside, which goes on once the user says so, as items like a life item, and where it could not be read. This
         machine's own is read as it stands, a worker's in the copy of its home; another machine's of the user's, its own hub lists."""
-        in_a_home, host = self.keep.IN_A_HOME, self.owner.sources.host
-        places = [(host, USER, Path.home() / in_a_home), *((*of, home / in_a_home / self.keep.COPY) for *of, home in self.owner.workers_homes())]
+        in_a_home, host = self.unfinished.IN_A_HOME, self.owner.sources.host
+        places = [(host, USER, Path.home() / in_a_home), *((*of, home / in_a_home / self.unfinished.COPY) for *of, home in self.owner.workers_homes())]
         items, failed = [], []
         for host, user, at in places:
-            for file in self.keep.stands_in(at):
+            for file in self.unfinished.stands_in(at):
                 self.disk.looked(file)
             try:
-                items += [set_aside_item(host, user, work, self.keep.ways_on(work)) for work in self.keep.set_aside(at)]
-            except (OSError, ValueError, KeyError, TypeError, *self.keep.FAILS_BY) as why:  # a worker's home holds what the worker put there
-                failed.append({"source": "keep", "why": f"{user}@{host}: {why}"})
+                items += [set_aside_item(host, user, work, self.unfinished.ways_on(work)) for work in self.unfinished.set_aside(at)]
+            except (OSError, ValueError, KeyError, TypeError, *self.unfinished.FAILS_BY) as why:  # a worker's home holds what the worker put there
+                failed.append({"source": "unfinished", "why": f"{user}@{host}: {why}"})
         return items, failed
 
     def refresh_life(self) -> None:
@@ -225,7 +225,7 @@ def signed(*parts) -> str:
 
 def set_aside_item(host: str, user: str, work: dict, ways_on: str) -> dict:
     name, where = work["name"], f"on {host}" if user == USER else f"as {user} on {host}"
-    return {"id": f"keep:{user}@{host}/{name}", "source": "keep", "title": name, "due": None, "sig": signed(name, work["aside"]),
+    return {"id": f"unfinished:{user}@{host}/{name}", "source": "unfinished", "title": name, "due": None, "sig": signed(name, work["aside"]),
             "detail": f"{work['why']}. Set aside {where}, where {ways_on}"}
 
 

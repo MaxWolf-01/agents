@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import forked
-import keep_service
+import unfinished_service
 from base_harness import ADAPTERS, mx_installed, plugin_updates
 from installing import Failed
 
@@ -460,54 +460,54 @@ def test_an_agy_that_leaves_the_old_plugin_is_an_error(machine: Machine) -> None
 # ---- the service -------------------------------------------------------------
 
 
-def with_keep(plugin: Path) -> Path:
+def with_unfinished(plugin: Path) -> Path:
     (plugin / "bin").mkdir(parents=True)
-    program(plugin / "bin/keep")
+    program(plugin / "bin/unfinished")
     return plugin
 
 
-def test_the_service_runs_the_newest_mx_that_has_keep(tmp_path: Path) -> None:
-    old, new, none = with_keep(tmp_path / "old"), with_keep(tmp_path / "new"), tmp_path / "none"
-    assert keep_service.newest([("1.9.3", old), ("1.10.0", new), ("2.0.0", none)]) == ("1.10.0", new)
-    assert keep_service.newest([("2.0.0", none)]) is None
+def test_the_service_runs_the_newest_mx_that_has_unfinished(tmp_path: Path) -> None:
+    old, new, none = with_unfinished(tmp_path / "old"), with_unfinished(tmp_path / "new"), tmp_path / "none"
+    assert unfinished_service.newest([("1.9.3", old), ("1.10.0", new), ("2.0.0", none)]) == ("1.10.0", new)
+    assert unfinished_service.newest([("2.0.0", none)]) is None
 
 
 def test_the_service_moves_with_the_mx_and_starts_anew(home: Path) -> None:
     program(home.parent / "bin/systemctl")
     asked = []
     for version in ("1.0.2", "1.0.3"):
-        plugin = with_keep(home / version)
-        assert keep_service.put_in_place([(version, plugin)], ask=lambda *command: asked.append(command[2:])) == {}
-        assert f"ExecStart={plugin}/bin/keep watch\n" in unit(home)
-    assert asked == [("daemon-reload",), ("enable", "--quiet", "mx-keep.service"), ("restart", "mx-keep.service")] * 2
+        plugin = with_unfinished(home / version)
+        assert unfinished_service.put_in_place([(version, plugin)], ask=lambda *command: asked.append(command[2:])) == {}
+        assert f"ExecStart={plugin}/bin/unfinished watch\n" in unit(home)
+    assert asked == [("daemon-reload",), ("enable", "--quiet", "unfinished-work.service"), ("restart", "unfinished-work.service")] * 2
 
 
 def unit(home: Path) -> str:
-    return (home / ".config/systemd/user/mx-keep.service").read_text()
+    return (home / ".config/systemd/user/unfinished-work.service").read_text()
 
 
 def test_the_service_follows_an_mx_that_claude_code_put_beside_its_own(home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
-    old, new, elsewhere = with_keep(home / "cache/1.0.9"), with_keep(home / "cache/1.0.10"), with_keep(home / "checkout/1.0.11")
-    keep_service.follow("1.0.10", new)
+    old, new, elsewhere = with_unfinished(home / "cache/1.0.9"), with_unfinished(home / "cache/1.0.10"), with_unfinished(home / "checkout/1.0.11")
+    unfinished_service.follow("1.0.10", new)
     assert not (home / ".config").exists(), "only `install` puts it in place"
     program(home.parent / "bin/systemctl")
-    keep_service.put_in_place([("1.0.9", old)], ask=lambda *_: None)
+    unfinished_service.put_in_place([("1.0.9", old)], ask=lambda *_: None)
 
     def put(found: list) -> dict[str, str]:
         moved.extend(found)
-        return {"mx-keep.service": "exited 1"}
+        return {"unfinished-work.service": "exited 1"}
     moved = []
-    monkeypatch.setattr(keep_service, "put_in_place", put)
+    monkeypatch.setattr(unfinished_service, "put_in_place", put)
     for version, plugin in (("1.0.9", old), ("1.0.11", elsewhere), ("1.0.10", new)):
-        keep_service.follow(version, plugin)
+        unfinished_service.follow(version, plugin)
     assert moved == [("1.0.10", new)] and "exited 1" in capsys.readouterr().err
 
 
 def test_a_user_whose_services_end_with_the_login_is_told(home: Path, capsys: pytest.CaptureFixture) -> None:
     program(home.parent / "bin/systemctl")
-    plugin = with_keep(home / "mx")
+    plugin = with_unfinished(home / "mx")
     for there in (home / "no", home):
-        keep_service.put_in_place([("1.0.9", plugin)], ask=lambda *_: None, lingers=there)
+        unfinished_service.put_in_place([("1.0.9", plugin)], ask=lambda *_: None, lingers=there)
     assert capsys.readouterr().err.count("enable-linger") == 1
 
 
@@ -516,13 +516,13 @@ def test_a_service_that_does_not_start_is_a_failure_by_its_name(home: Path) -> N
 
     def refused(*command: str) -> None:
         raise Failed("exited 1")
-    assert keep_service.put_in_place([("1.0.2", with_keep(home / "mx"))], ask=refused) == {"mx-keep.service": "exited 1"}
+    assert unfinished_service.put_in_place([("1.0.2", with_unfinished(home / "mx"))], ask=refused) == {"unfinished-work.service": "exited 1"}
 
 
 def test_a_machine_that_cannot_have_the_service_is_told_why(home: Path, capsys: pytest.CaptureFixture) -> None:
-    assert keep_service.put_in_place([("1.0.2", with_keep(home / "mx"))]) == {} and "no systemd here" in capsys.readouterr().err
+    assert unfinished_service.put_in_place([("1.0.2", with_unfinished(home / "mx"))]) == {} and "no systemd here" in capsys.readouterr().err
     program(home.parent / "bin/systemctl")
-    assert keep_service.put_in_place([("1.0.2", home / "older")]) == {} and "the mx here has no `keep`" in capsys.readouterr().err
+    assert unfinished_service.put_in_place([("1.0.2", home / "older")]) == {} and "the mx here has no `unfinished`" in capsys.readouterr().err
     assert not (home / ".config/systemd").exists()
 
 
@@ -542,9 +542,9 @@ def test_a_home_whose_base_harness_is_gone_keeps_no_other_mx_from_being_found(ho
 @pytest.mark.starts_process
 def test_an_update_brings_the_service_along(machine: Machine) -> None:
     program(machine.bin / "systemctl", SYSTEMCTL)
-    plugin = with_keep(machine.home / ".claude/plugins/1.0.2")
+    plugin = with_unfinished(machine.home / ".claude/plugins/1.0.2")
     done = machine.install("plugin", "claude", "--json", SYSTEMCTL_FAILS="restart")
-    assert f"ExecStart={plugin}/bin/keep watch\n" in (machine.home / ".config/systemd/user/mx-keep.service").read_text()
-    assert (machine.home / "systemctl.log").read_text().splitlines()[-1] == "--user restart mx-keep.service"
+    assert f"ExecStart={plugin}/bin/unfinished watch\n" in (machine.home / ".config/systemd/user/unfinished-work.service").read_text()
+    assert (machine.home / "systemctl.log").read_text().splitlines()[-1] == "--user restart unfinished-work.service"
     assert done.returncode == 1 and json.loads(done.stdout) == {
-        "installed": {".claude": "1.0.2"}, "failed": {"mx-keep.service": "`systemctl --user restart mx-keep.service` exited 1"}}
+        "installed": {".claude": "1.0.2"}, "failed": {"unfinished-work.service": "`systemctl --user restart unfinished-work.service` exited 1"}}

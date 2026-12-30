@@ -1,4 +1,4 @@
-"""The service `keep watch` of this machine, run from the newest mx it has."""
+"""The service `unfinished watch` of this machine, run from the newest mx it has."""
 
 import getpass
 import re
@@ -8,17 +8,17 @@ from pathlib import Path
 
 from installing import Failed, run, say, write
 
-UNIT = "mx-keep.service"
+UNIT = "unfinished-work.service"
 LINGER = Path("/var/lib/systemd/linger")  # a file for each user whose services run without a login: loginctl(1)
 
 
 def unit(version: str, plugin: Path) -> str:
     return f"""[Unit]
-Description=keep watch, of mx {version}
+Description=unfinished watch, of mx {version}
 
 [Service]
 Type=notify
-ExecStart={plugin}/bin/keep watch
+ExecStart={plugin}/bin/unfinished watch
 Restart=always
 RestartSec=10
 # What the watch has started goes on without it.
@@ -35,7 +35,7 @@ def unit_file() -> Path:
 
 def follow(version: str, plugin: Path) -> None:
     """Moves the service to an mx that Claude Code has put beside the one it runs from, by its own update and not by `install`."""
-    if unit_file().is_file() and (on := re.search(r"^ExecStart=(.*)/bin/keep watch$", unit_file().read_text(), re.MULTILINE)):
+    if unit_file().is_file() and (on := re.search(r"^ExecStart=(.*)/bin/unfinished watch$", unit_file().read_text(), re.MULTILINE)):
         runs = Path(on[1])
         if runs.parent == plugin.parent and runs != plugin and newest([(runs.name, runs), (version, plugin)]) == (version, plugin):
             for name, why in put_in_place([(version, plugin)]).items():
@@ -43,7 +43,7 @@ def follow(version: str, plugin: Path) -> None:
 
 
 def newest(found: list[tuple[str, Path]]) -> tuple[str, Path] | None:
-    return max((mx for mx in found if (mx[1] / "bin/keep").is_file()), key=lambda mx: [int(part) for part in re.findall(r"\d+", mx[0])], default=None)
+    return max((mx for mx in found if (mx[1] / "bin/unfinished").is_file()), key=lambda mx: [int(part) for part in re.findall(r"\d+", mx[0])], default=None)
 
 
 def put_in_place(found: list[tuple[str, Path]], ask: Callable = run, lingers: Path | None = None) -> dict[str, str]:
@@ -52,7 +52,7 @@ def put_in_place(found: list[tuple[str, Path]], ask: Callable = run, lingers: Pa
     if not shutil.which("systemctl"):
         say(f"no systemd here, so no {UNIT}: nothing starts again what a crash cuts off")
     elif not (mx := newest(found)):
-        say(f"the mx here has no `keep`, so no {UNIT}")
+        say(f"the mx here has no `unfinished`, so no {UNIT}")
     else:
         write(unit_file(), unit(*mx))
         if not (lingers or LINGER / getpass.getuser()).exists():

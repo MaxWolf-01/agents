@@ -15,5 +15,5 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["mx/cli", "mx/job", "mx/keep", "tools"]
+  "include": ["mx/cli", "mx/job", "mx/unfinished", "tools"]
 }
