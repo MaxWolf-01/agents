@@ -598,7 +598,7 @@ class Units:
                 details[key] = digest
         agents = sorted({Path(urllib.parse.unquote(u["board"].removeprefix("/f"))).parent for u in units if u["board"]})
         if heard is None or TRACKED in heard or agents != self.common.get("agents"):
-            self.common.update(agents=agents, tracked=self.disk.watch.read(TRACKED, lambda: self.queue.tracked({a: self.sources.tracker_of(a, memo) for a in agents})))
+            self.common.update(agents=agents, tracked=self.disk.watch.read(TRACKED, lambda: self.queue.tracked({a: t for a in agents if (t := self.sources.tracker_of(a, memo))})))
         gone = (self.views.keys() | self.rows.keys() | self.unlisted.keys()) - set(keys)
         if heard is None and not part:  # and what units shared that none reads any more, and the answers none asked for
             gone |= memo.unused()

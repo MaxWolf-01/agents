@@ -103,9 +103,8 @@ class Queue:
         why = refusal(self.rank_command, run)
         return (200, {"ok": True}) if why is None else (502, {"error": why})
 
-    def tracked(self, trackers: dict[Path, Tracker | None]) -> dict:
-        """What waits on the user in these trackers, by their agent directories, one not read yet None: {"items", "failed"}, as GET
-        /api/hub documents them."""
+    def tracked(self, trackers: dict[Path, Tracker]) -> dict:
+        """What waits on the user in these trackers, by their agent directories: {"items", "failed"}, as GET /api/hub documents them."""
         try:
             them = self.employers.employers()
         except ValueError as e:
@@ -116,8 +115,6 @@ class Queue:
                 continue
             if why := self.disk.behind.failure(("tracker", agent)):
                 failed.append({"source": f"the tickets of {agent.parent.name}", "why": why})
-            if tracker is None:
-                continue
             items += [self.ticket_item(tracker, t) for t in tracker.waits]
             report = tracker.agent / "retro" / "report.md"
             if self.disk.is_file(report):
