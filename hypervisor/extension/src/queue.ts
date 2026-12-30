@@ -125,7 +125,7 @@ export interface Queue {
 export interface Unread {
 	/** What it is called. */
 	source: string;
-	/** What the ids of its items begin with. */
+	/** What the ids of its items begin with, each on a colon or a slash, or an item's whole id. */
 	ids: string[];
 	/** When it was last read, in epoch seconds. Its items as of then are still listed. Null if it was never read; absent from an older hub, which lists no life items of a failed source. */
 	read?: number | null;
@@ -314,7 +314,7 @@ export function judge(store: string, queue: Queue, given: Given[], now: number, 
 function standing(held: Record<string, Held>, queue: Queue): Record<string, Held> {
 	const versions = new Map([...queue.items, ...queue.away].map((item) => [item.id, item.version]));
 	const seen = (kind: string) => !queue.silent.length && KINDS.some((known) => known === kind && !queue.untold.includes(known));
-	const unread = (id: string) => queue.unread.some(({ ids }) => ids.some((start) => id.startsWith(start)));
+	const unread = (id: string) => queue.unread.some(({ ids }) => ids.some((start) => (/[:/]$/.test(start) ? id.startsWith(start) : id === start)));
 	return Object.fromEntries(Object.entries(held).filter(([id, { of, kind }]) => (versions.has(id) ? versions.get(id) === of : !seen(kind ?? kindIn(id)) || unread(id))));
 }
 

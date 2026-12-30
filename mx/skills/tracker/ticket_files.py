@@ -13,7 +13,7 @@ import threading
 import tomllib
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Callable, Iterable, Iterator, Literal, Sequence, get_args
+from typing import Callable, Container, Iterable, Iterator, Literal, Sequence, get_args
 
 import yaml
 
@@ -309,13 +309,29 @@ def git_common_dir(top: Path) -> Path:
 # Every rule a ticket file is held to, each refusal naming the rule that refused it.
 
 
-def refusals_of(ticket: Ticket, tracker: Tracker) -> list[Refusal]:
+def unread_in(tickets: Iterable[Ticket], tracker: Tracker) -> dict[str, list[Refusal]]:
+    """Those of `tickets` that do not read, by slug, each with what it is refused for. A ticket that cites
+    a property which one refused for more than its citations does not state is not refused for that: what
+    that one meant to state is not known."""
+    refused = [one for one in tickets if refusals_of(one, tracker)]
+    broken = {one.slug for one in refused if refusals_of(one, tracker, tracker.tickets)}
+    return {one.slug: said for one in refused if (said := refusals_of(one, tracker, broken))}
+
+
+def as_unread(ticket: Ticket, refusals: Sequence[Refusal]) -> dict:
+    """What `data` says of a ticket that does not read."""
+    return {"slug": ticket.slug, "path": str(ticket.path), "parent": ticket.parent,
+            "refusals": [{"line": one.line, "what": one.what} for one in refusals]}
+
+
+def refusals_of(ticket: Ticket, tracker: Tracker, unstated: Container[str] = ()) -> list[Refusal]:
     """What `ticket` says that no reader can read: what its own text refuses, its frontmatter, its
-    layout, and every reference in it that names no ticket or property."""
+    layout, and every reference in it that names no ticket or property. A property of one of the tickets
+    `unstated` is taken as stated."""
     found = list(ticket.refusals)
     found += frontmatter_refusals(ticket)
     found += layout_refusals(ticket, tracker)
-    found += reference_refusals(ticket, tracker)
+    found += reference_refusals(ticket, tracker, unstated)
     return sorted(found, key=lambda refusal: (str(refusal.path), refusal.line, refusal.what))
 
 
@@ -417,9 +433,9 @@ def layout_refusals(ticket: Ticket, tracker: Tracker) -> list[Refusal]:
     return []
 
 
-def reference_refusals(ticket: Ticket, tracker: Tracker) -> list[Refusal]:
+def reference_refusals(ticket: Ticket, tracker: Tracker, unstated: Container[str] = ()) -> list[Refusal]:
     """Every reference in the ticket resolves: its parent, what blocks it, and every property it
-    cites through its ancestry."""
+    cites through its ancestry, but for one of the tickets `unstated`."""
     found = []
     for key, ref in refs_of(ticket):
         if unreadable_ref(ref) is None and str(ref) not in tracker.tickets \
@@ -431,7 +447,7 @@ def reference_refusals(ticket: Ticket, tracker: Tracker) -> list[Refusal]:
         slug, _, number = ref.partition("#")
         if slug not in tracker.tickets:
             found.append(Refusal(ticket.path, line, f"`{ref}` names no ticket at {tracker.root / f'{slug}.md'}"))
-        elif number not in {one.id for one in tracker.tickets[slug].properties}:
+        elif slug not in unstated and number not in {one.id for one in tracker.tickets[slug].properties}:
             found.append(Refusal(ticket.path, line, f"`{ref}` names no property; {slug} states {', '.join(one.id for one in tracker.tickets[slug].properties) or 'none'}"))
     found += repo_refusals(ticket, tracker)
     for slug, claimed in tracker.collisions.items():

@@ -40,10 +40,11 @@ def slots(now: float, at: Iterable[float]) -> list[int]:
 
 def tickets_of(agent: Path, read: board.tracker.Tracker, log: str, now: float) -> list[dict]:
     """Every unfinished ticket of the tracker in `agent`; `log` is its history, as HISTORY has git print it."""
+    board.ticket_files.refuse([refusal for one in read.tickets.values() for refusal in board.ticket_files.refusals_of(one, read)])
     repo = repo_of(agent)
     born, worked = history(log)
     out = []
-    for t in board.tickets_of(read, board.Beside({}, set(), {}), agent, opened=False):
+    for t in board.tickets_of(read, (), board.Beside({}, set(), {}), agent, opened=False):
         if t.status == "done":
             continue
         beside = (("what it made", agent / "show" / t.slug / "index.html"), ("the code", agent / "diffviews" / f"{t.slug}.html"), ("the ticket", t.path))

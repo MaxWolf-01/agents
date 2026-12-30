@@ -58,9 +58,8 @@ def asked(w: fakes.World) -> dict:
         "diffs": [rendered(f"{tips[0]}..{end}") for end in (tips[1], fakes.NO_COMMIT)],
     }
     (agent / "tickets/half-written.md").write_text("no frontmatter yet\n")
-    with pytest.raises(Exception, match="half-written"):
-        w.hub.sources.read_tracker(agent)
-    return answers
+    torn = w.hub.sources.read_tracker(agent)
+    return {**answers, "beside a torn ticket": sorted(torn.tickets), "unread": {slug: why.replace(str(w.home.resolve()), "~") for slug, why in torn.unread.items()}}
 
 
 @pytest.mark.full_path

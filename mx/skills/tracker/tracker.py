@@ -10,7 +10,8 @@ A repo's `agent/` is a git repo of its own, the agent repo, inside the repo it p
 is its `tickets`, read in its main checkout, which is where every ticket file is written. The
 ticket's body stays prose an agent writes in the file, and `check` is what holds it to the format:
 it runs over the staged files from the commit hook, and every read below refuses the same way,
-naming the file and the line.
+naming the file and the line, but for `data` over the whole tracker, which gives the tickets that
+read and names the others.
 
 Examples:
 
@@ -206,7 +207,11 @@ def data(source: Annotated[str, tyro.conf.Positional] = "", called: str = "") ->
           "assumptions": [{"id": int, "path": "str", "line": int|null, "text": "str", "at": int}],
           "resolved": ["str"], "properties": [{"id": "str", "text": "str", "line": int}],
           "criteria": [{"met": bool, "text": "str", "cites": ["str"], "line": int}],
-          "children": ["str"], "ancestors": ["str"]}]}
+          "children": ["str"], "ancestors": ["str"]}],
+         "unread": [{"slug": "str", "path": "str", "parent": "str|null", "refusals": [{"line": int, "what": "str"}]}]}
+
+    `unread`, which the whole tracker alone has, holds the tickets the rules refuse, each with why; stderr names them too.
+    The `children`, `ancestors` and `blocked-by` of a ticket that reads name them as any other, so a ticket with one of them among its ancestors or blockers hangs on something unread.
 
     A ticket on stdin is read alone: its own text is held to every rule, and the references it
     makes to other tickets are nobody's to resolve, since the tracker it came from is not here.

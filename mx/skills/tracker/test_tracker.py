@@ -354,9 +354,9 @@ def test_a_byte_that_is_no_utf_8_is_refused_at_its_line_and_survives_a_write(tic
     path.write_bytes(path.read_bytes() + b"A caf\xe9.\n")
     git(repo, "add", "-A")
     refusal = f"{path}:{len(path.read_bytes().splitlines())}: this line holds a byte that is no UTF-8"
-    for reader in (["check"], ["check", str(path)], ["data"], ["data", str(path)]):
+    for reader, code in ((["check"], 1), (["check", str(path)], 1), (["data"], 0), (["data", str(path)], 1)):
         said = run(repo, *reader)
-        assert said.code == 1 and refusal in said.said, said.said
+        assert said.code == code and refusal in said.said, said.said
     assert run(repo, "set", "one-flow", "priority=2").code == 0
     assert path.read_bytes().endswith(b"A caf\xe9.\n") and b"priority: 2" in path.read_bytes()
 
@@ -662,10 +662,11 @@ def test_a_ticket_on_stdin_is_read_the_same_way_as_one_on_disk(tickets: Path, re
 
 @pytest.mark.starts_process
 def test_a_ticket_the_rules_refuse_is_refused_by_every_read_and_not_just_the_check(tickets: Path, repo: Path) -> None:
+    """`data` over the whole tracker names it as the others do, and succeeds, for the tickets that read."""
     path = ticket(tickets, "one-flow", "## Comments\n\n- A1 no anchor here.\n")
-    for read in (("data",), ("data", "one-flow"), ("data", str(path)), ("context", "one-flow"), ("frontier",)):
+    for *read, code in (("data", 0), ("data", "one-flow", 1), ("data", str(path), 1), ("context", "one-flow", 1), ("frontier", 1)):
         said = run(repo, *read)
-        assert said.code == 1, read
+        assert said.code == code, read
         assert f"one-flow.md:{line_of(path, 'A1 no anchor')}:" in said.err, (read, said.said)
 
 

@@ -23,7 +23,10 @@ class Tracker:
     """`agent/tickets` in the repo's main checkout, whichever worktree asked."""
     tickets: dict[str, dict]
     waits: list[dict]
-    """The tickets that wait on the user, a proposed one or one with an open question, whole, each with the slugs of the unfinished ones it holds up ("holds")."""
+    """The tickets that wait on the user, a proposed one or one with an open question, whole, each with the slugs of the unfinished ones it holds up ("holds") and
+    of the unread ones it hangs on, its ancestors and what blocks it ("hangs_on")."""
+    unread: dict[str, str]
+    """Why each ticket that does not read does not, by its slug, a `<file>:<line>: <reason>` per line. `tickets` holds them too, their status "unread"."""
 
     @property
     def agent(self) -> Path:
@@ -140,11 +143,15 @@ class Sources:
         root = Path(data["root"]).resolve()
         tickets = {t["slug"]: {"status": t["status"], "parent": t.get("parent"), "title": t.get("title") or t["slug"],
                                "diff": t.get("diff") or []} for t in data["tickets"]}
+        # a ticket missing from `tickets` is one that is gone, which would retire the units on its tree
+        tickets |= {t["slug"]: {"status": "unread", "parent": t["parent"], "title": t["slug"], "diff": []} for t in data["unread"]}
+        unread = {t["slug"]: "\n".join(f"{t['path']}:{r['line']}: {r['what']}" for r in t["refusals"]) for t in data["unread"]}
         self.roots[agent] = root
         unfinished = [t for t in data["tickets"] if t["status"] != "done"]
-        waits = [{**t, "questions": asked, "holds": [o["slug"] for o in unfinished if t["slug"] in o["blocked-by"]]} for t in unfinished
+        waits = [{**t, "questions": asked, "holds": [o["slug"] for o in unfinished if t["slug"] in o["blocked-by"]],
+                  "hangs_on": [slug for slug in dict.fromkeys([*t["ancestors"], *t["blocked-by"]]) if slug in unread]} for t in unfinished
                  if (asked := [q for q in t["questions"] if q["ruled"] is None]) or t["status"] == "proposed"]
-        return Tracker(root, tickets, waits)
+        return Tracker(root, tickets, waits, unread)
 
     def tracker_of(self, agent: Path, memo: Memo) -> Tracker | None:
         """tracker_at, once per `memo`."""

@@ -155,7 +155,7 @@ def test_an_employers_tracker_stays_out_and_one_that_cannot_be_read_is_named(w: 
         assert shown() == (["ticket/app:retry-uploads"], ["the trackers"]), "what was listed as his own stays"
         profiles.unlink()
         page(agent / "tickets/torn.md", "no ticket")
-        assert shown()[1] == ["the tracker of app"]
+        assert shown() == (["ticket/app:retry-uploads"], ["the ticket torn of app"])
         (agent / "tickets/torn.md").unlink()
         page(agent / "retro/report.md").write_bytes(b"### F9 \xff")
         assert shown() == (["ticket/app:retry-uploads"], ["the retro's report of app"])
@@ -297,16 +297,58 @@ def test_a_hub_that_no_other_was_before_lists_no_trackers_until_they_answered(w:
         assert (ids(now), now["read"], failed(now)) == ([], [], [(APP, None)]), "one that fails keeps no other off the list"
 
 
-def test_a_tracker_failing_while_the_hub_runs_says_the_time_it_was_last_read_and_only_its_own_items_stay(w: InProcess, agent: Path, kept: float) -> None:
+def test_a_ticket_that_does_not_read_is_named_in_one_line_and_hides_no_other(w: InProcess, agent: Path) -> None:
+    said = lambda: w.hub.units.hub_view()["tracked"]
+    for slug in ("retry-uploads", "retry-uploads-twice", "ask-him"):
+        filed(w, agent, slug)
+    said()
+    since = w.clock.now
+    filed(w, agent, "retry-uploads", status="opne")
+    filed(w, agent, "lamp-ui", status="done", more="parent: jarvis-architecture-review\n")
+    filed(w, agent, "a-child", more="parent: lamp-ui\n")
+    filed(w, agent, "a-grandchild", more="parent: a-child\nblocked-by: [retry-uploads]\n")
+    (agent / "tickets/retry-uploads-twice.md").unlink()
+    now = said()
+    w.clock.tick(60)
+    [one] = said()["failed"]
+    assert (one["source"], one["ids"], one["read"]) == ("the tickets lamp-ui, retry-uploads of app", ["ticket/app:lamp-ui", "ticket/app:retry-uploads"], since)
+    assert [line.partition(" ")[0] for line in one["why"].splitlines()] == [f"{agent}/tickets/lamp-ui.md:5:", f"{agent}/tickets/retry-uploads.md:2:"]
+    assert (sorted(ids(now)), now["read"]) == (["ticket/app:a-child", "ticket/app:a-grandchild", "ticket/app:ask-him", "ticket/app:retry-uploads"], ["app"]), (
+        "the one that was listed stays as it was, and one that is gone goes")
+    says = {item["id"]: item["says"].partition("size S")[2] for item in now["items"]}
+    assert (says["ticket/app:a-child"], says["ticket/app:ask-him"]) == (", hangs on lamp-ui, which cannot be read", "")
+    assert says["ticket/app:a-grandchild"] == ", hangs on lamp-ui, retry-uploads, which cannot be read"
+    filed(w, agent, "retry-uploads", status="claimed")
+    assert [(f["ids"], f["read"]) for f in said()["failed"]] == [(["ticket/app:lamp-ui"], None)], "it was never listed"
+    (agent / "tickets/lamp-ui.md").unlink()
+    for slug in ("a-child", "a-grandchild"):
+        (agent / f"tickets/{slug}.md").unlink()
+    assert (ids(said()), said()["failed"]) == (["ticket/app:ask-him"], [])
+
+
+def test_a_unit_stays_on_its_tree_while_the_ticket_does_not_read(w: InProcess, agent: Path) -> None:
+    tree = lambda: [(u["tree"], [t["status"] for t in u["tickets"]]) for u in w.rail()]
+    before = tree()
+    assert before[0][0] == "one-retry"
+    filed(w, agent, "retries")
+    filed(w, agent, "one-retry", status="opne", more="parent: retries\n")
+    assert tree() == [("retries", ["unread"])], "its parent's, which its file still names"
+
+
+def test_a_tracker_failing_while_the_hub_runs_says_the_time_it_was_last_read_and_only_its_own_items_stay(
+    w: InProcess, agent: Path, kept: float, monkeypatch: pytest.MonkeyPatch) -> None:
     said = lambda: w.hub.units.hub_view()["tracked"]
     assert (ids(said()), said()["read"], said()["failed"]) == (BOTH, ["app"], [])
-    torn = page(agent / "tickets/torn.md", "no ticket")
+    real = w.hub.sources.tracker_data
+    monkeypatch.setattr(w.hub.sources, "tracker_data", refuses)
+    changed = page(agent / "tickets/changed.md", TICKET.format(status="open", priority=2, more="", questions=""))
     since = w.clock.now
     assert (ids(said()), said()["read"], failed(said())) == (BOTH, [], [(["ticket/app:"], since)])
     w.clock.tick(60)
     page(agent / "retro/report.md").write_bytes(b"### F9 \xff")
     assert (ids(said()), failed(said())) == (BOTH, [(["ticket/app:"], since), (["finding/app:"], w.clock.now)])
-    torn.unlink()
+    monkeypatch.setattr(w.hub.sources, "tracker_data", real)
+    changed.unlink()
     (agent / "tickets/retry-uploads.md").unlink()
     (agent / "retro/report.md").unlink()
     assert (said()["items"], said()["read"], said()["failed"]) == ([], ["app"], [])
@@ -332,8 +374,8 @@ def test_another_failure_over_one_moves_no_time_it_was_last_read_nor_does_a_star
         assert failed(now) == [(APP, since)]
 
 
-def torn_state(w: InProcess) -> None:
-    state = w.hub.kept.state_file(ORCHESTRATOR)
+def torn_state(w: InProcess, session: str = ORCHESTRATOR) -> None:
+    state = w.hub.kept.state_file(session)
     held = json.loads(state.read_text())
     state.write_text(json.dumps({**held, "members": [*held["members"], 3]}))
 
@@ -347,6 +389,27 @@ def test_a_unit_that_cannot_be_listed_takes_no_tracker_with_it(w: InProcess, kep
             now = said()
             said.answered()
         assert (ids(now), now["failed"][0]["ids"]) == (BOTH, sorted(APP)), "nor in a hub that starts with it"
+
+
+def test_a_ticket_that_does_not_read_is_named_once_and_goes_once_mended_while_another_unit_cannot_be_listed(w: InProcess, agent: Path) -> None:
+    other = "cdcdcdcd-0000-4000-8000-000000000002"
+    code = w.repo("other", [("some-ticket", None, other)])
+    page(code / "agent/board.html")
+    w.registered(other, "idle", cwd=code)
+    filed(w, agent, "retry-uploads")
+    w.rail()
+    said = lambda: w.hub.units.hub_view()["tracked"]
+    said()
+    torn_state(w, other)
+    filed(w, agent, "retry-uploads", status="opne")
+    said()
+    w.rail()
+    assert [f["source"] for f in said()["failed"] if "ticket/app:retry-uploads" in f["ids"]] == ["the ticket retry-uploads of app"]
+    filed(w, agent, "retry-uploads", status="claimed")
+    said()
+    now = said()
+    assert "ticket/app:retry-uploads" not in [*ids(now), *(start for f in now["failed"] for start in f["ids"])]
+    assert [f["source"] for f in now["failed"]] == ["what a session that cannot be listed shows"]
 
 
 def test_a_tracker_that_is_no_ones_any_more_goes_with_its_items(w: InProcess, kept: float) -> None:

@@ -17,17 +17,16 @@ import ticket_files
 from history import commit_of
 from tracker_data import Kept, data_of, keep, loaded, read_again
 from project_checks import Project, commit, ticket_text
-from ticket_files import Refused, Tracker, as_data, refusals_of
+from ticket_files import Tracker, as_data, as_unread, refusals_of, unread_in
 
 SLUGS = ("lamp-ui", "map-columns", "one-flow", "warm-preset")
 
 
 def read_whole(project: Project) -> str:
     tracker = project.tracker
-    found = [refusal for ticket in tracker.tickets.values() for refusal in refusals_of(ticket, tracker)]
-    if found:
-        return "\n".join(map(str, found))
-    return json.dumps({"root": str(tracker.root), "tickets": [as_data(one, tracker) for one in tracker.tickets.values()]}, indent=2)
+    unread = unread_in(tracker.tickets.values(), tracker)
+    return json.dumps({"root": str(tracker.root), "tickets": [as_data(one, tracker) for slug, one in tracker.tickets.items() if slug not in unread],
+                       "unread": [as_unread(tracker.tickets[slug], said) for slug, said in unread.items()]}, indent=2)
 
 
 def without_tickets(project: Project) -> Tracker:
@@ -35,12 +34,9 @@ def without_tickets(project: Project) -> Tracker:
 
 
 def read_on(project: Project, before: Kept) -> tuple[str, Kept]:
-    """What is printed or refused, and what the next read starts from."""
-    try:
-        now = read_again(without_tickets(project), dict(sorted(project.texts.items())), before)
-    except Refused as no:
-        return str(no), before
-    return data_of(project.tickets, now.entries), now
+    """What is printed, and what the next read starts from."""
+    now = read_again(without_tickets(project), dict(sorted(project.texts.items())), before)
+    return data_of(project.tickets, now), before if now.unread else now
 
 
 # ---- what happens to a tracker between two reads ----------------------------
@@ -139,12 +135,16 @@ HAPPENED = st.one_of(written(), written(), renamed(), removed(), removed(), st.j
 @example(happened=[Project.committed])
 @example(happened=[lambda lamp: lamp.ticket("lamp-ui"), lambda lamp: lamp.ticket("one-flow", parent="lamp-ui"),
                    lambda lamp: lamp.ticket("lamp-ui", parent="one-flow")]).via("a cycle, closed by one edit")
-def test_a_read_on_from_the_last_prints_and_refuses_what_a_read_of_every_ticket_does(happened: list[Callable[[Project], object]]) -> None:
+def test_a_read_on_from_the_last_prints_what_a_read_of_every_ticket_does(happened: list[Callable[[Project], object]]) -> None:
     project, before = Project(), Kept()
     for step in happened:
         step(project)
         said, before = read_on(project, before)
         assert said == read_whole(project)
+        given, tracker = json.loads(said), project.tracker
+        refused = {slug for slug, one in tracker.tickets.items() if any("property" not in no.what for no in refusals_of(one, tracker))}
+        assert refused <= {one["slug"] for one in given["unread"]}
+        assert sorted(one["slug"] for one in [*given["tickets"], *given["unread"]]) == sorted(tracker.tickets)
 
 
 # ---- what each change has read again ----------------------------------------
@@ -195,7 +195,50 @@ def test_a_blocker_taken_out_again_while_open_is_no_retired_one_any_more(waiting
     lamp, before = waiting
     commit(lamp.agent, "filed anew", {"tickets/map-columns.md": ticket_text("map-columns")})
     commit(lamp.agent, "dropped", {"tickets/map-columns.md": None})
-    assert "`blocked-by: map-columns` names no ticket" in read_on(lamp, before)[0]
+    assert unread(lamp, before) == {"one-flow": [(5, "`blocked-by: map-columns` names no ticket at /lamp/agent/tickets/map-columns.md")]}
+
+
+# ---- a ticket that does not read ---------------------------------------------
+
+
+def unread(project: Project, before: Kept = Kept()) -> dict[str, list[tuple[int, str]]]:
+    return {one["slug"]: [(said["line"], said["what"]) for said in one["refusals"]] for one in json.loads(read_on(project, before)[0])["unread"]}
+
+
+def given_by(project: Project) -> dict[str, dict]:
+    return {one["slug"]: one for one in json.loads(read_on(project, Kept())[0])["tickets"]}
+
+
+def test_a_ticket_that_does_not_read_is_named_beside_the_others_which_still_name_it(lamp: Project) -> None:
+    """jarvis-vault, 2026-12-30: finished tickets naming a parent in another repo's tracker hid a build in review and an open ticket."""
+    lamp.ticket("lamp-ui", status="done", parent="jarvis-architecture-review")
+    lamp.ticket("map-columns", status="review", parent="lamp-ui")
+    lamp.ticket("one-flow", **{"blocked-by": "[lamp-ui]"})
+    lamp.ticket("warm-preset")
+    found = given_by(lamp)
+    assert unread(lamp) == {"lamp-ui": [(5, "`parent: jarvis-architecture-review` names no ticket at /lamp/agent/tickets/jarvis-architecture-review.md")]}
+    assert sorted(found) == ["map-columns", "one-flow", "warm-preset"]
+    assert (found["map-columns"]["ancestors"], found["one-flow"]["blocked-by"]) == (["lamp-ui"], ["lamp-ui"])
+
+
+def test_a_ticket_whose_frontmatter_is_torn_leaves_every_other_given(lamp: Project) -> None:
+    lamp.ticket("map-columns", parent="lamp-ui")
+    lamp.texts[file(lamp, "lamp-ui")] = "---\nstatus: [open\ndiff: 7\n---\n"
+    assert list(given_by(lamp)) == ["map-columns"] and [line for line, _ in unread(lamp)["lamp-ui"]][0] == 1
+
+
+def test_a_property_an_unread_ticket_does_not_state_hides_no_ticket_that_cites_it(lamp: Project) -> None:
+    lamp.ticket("lamp-ui", "## Properties\n\n- It holds, and says no id.\n")
+    lamp.ticket("map-columns", "## Acceptance criteria\n\n- [ ] `lamp-ui#P1` holds.\n")
+    lamp.ticket("warm-preset", "## Acceptance criteria\n\n- [ ] `map-columns#P1` holds.\n")
+    assert sorted(unread(lamp)) == ["lamp-ui", "warm-preset"], "map-columns reads, and states no P1"
+
+
+def test_whoever_takes_the_tickets_alone_is_told_which_were_left_out(lamp: Project) -> None:
+    lamp.ticket("lamp-ui", status="opne")
+    now = read_again(without_tickets(lamp), lamp.texts, Kept())
+    first, *lines = tracker_data.left_out(now).splitlines()
+    assert "1 ticket left out" in first and [line.partition(" is ")[0] for line in lines] == ["/lamp/agent/tickets/lamp-ui.md:2: `status: opne`"]
 
 
 # ---- the file ---------------------------------------------------------------
@@ -206,7 +249,7 @@ def test_a_read_kept_in_a_file_comes_back_for_the_same_reader_alone(waiting: tup
     at, by = tmp_path / "tracker-data", tracker_data.reader(lamp.tracker)
     assert loaded(at, by) == Kept(), "nothing was kept yet"
     keep(at, by, kept)
-    assert data_of(lamp.tickets, loaded(at, by).entries) == read_whole(lamp) and loaded(at, by) == kept
+    assert data_of(lamp.tickets, loaded(at, by)) == read_whole(lamp) and loaded(at, by) == kept
     assert loaded(at, tracker_data.reader(replace(lamp.tracker, root=Path("/elsewhere")))) == Kept(), "another tracker"
     lamp.lists("Backend", "../backend")
     assert loaded(at, tracker_data.reader(lamp.tracker)) == Kept(), "another repo list"
@@ -247,4 +290,7 @@ def test_the_script_prints_what_tracker_data_does_and_reads_a_ticket_changed_sin
     path = lamp.ticket("one-flow", status="claimed")
     path.write_text(lamp.texts[path])
     assert said("tracker_data.py", "data") == said("tracker.py", "data") == read_whole(lamp) + "\n"
+    path.write_text(torn := lamp.texts[path].replace("status: claimed", "status: opne"))
+    lamp.texts[path] = torn
+    assert said("tracker_data.py", "data") == said("tracker_data.py", "data") == read_whole(lamp) + "\n", "the second read starts from none that holds what does not read"
     assert "tracker_data.py data" in said("tracker_data.py", "--help")

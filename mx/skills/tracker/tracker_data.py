@@ -28,8 +28,8 @@ import yaml
 import history  # beside this script
 import ticket_files  # beside this script
 from ticket_files import (  # beside this script
-    Property, Ticket, Tracker, answered, git_at, listing_text, name_in, own_data, read, refs_of, refusals_of, refuse, relatives, text_at,
-    tracker_root, tried,
+    Property, Refusal, Ticket, Tracker, answered, as_unread, git_at, listing_text, name_in, own_data, read, refs_of, refusals_of, relatives,
+    text_at, tracker_root, tried, unread_in,
 )
 
 KEPT = "tracker-data"
@@ -45,9 +45,11 @@ def print_data() -> int:
 
     before = loaded(file, reader(tracker)) if file else Kept()
     now = read_again(tracker, {path: text_at(path) for path in sorted(root.glob("*.md"))}, before)
-    if file and now != before:
+    if file and now != before and not now.unread:
         keep(file, reader(tracker), now)
-    print(data_of(root, now.entries))
+    print(data_of(root, now))
+    if now.unread:
+        print(left_out(now), file=sys.stderr)
     return 0
 
 
@@ -68,17 +70,18 @@ class Entry:
 
 @dataclass(frozen=True)
 class Kept:
-    """A read of a whole tracker whose every ticket the rules took."""
+    """A read of a whole tracker. The next one reads on only from one whose every ticket the rules took."""
 
     tip: str = ""  # the agent repo's commit it was read at
     entries: Mapping[str, Entry] = field(default_factory=dict)
+    unread: tuple[tuple[Ticket, list[Refusal]], ...] = ()  # the tickets that do not read, whose entries are what others name
 
 
 # ---- the read --------------------------------------------------------------
 
 
 def read_again(tracker: Tracker, texts: Mapping[Path, str], before: Kept) -> Kept:
-    """The tracker whose ticket files are `texts`, read on from `before`; refused as a read of every ticket is.
+    """The tracker whose ticket files are `texts`, read on from `before`, what does not read told as a read of every ticket tells it.
 
     `tracker` holds everything but the tickets.
     """
@@ -95,10 +98,11 @@ def read_again(tracker: Tracker, texts: Mapping[Path, str], before: Kept) -> Kep
     other = no_longer_the_same(tracker, before)
     checked = [changed.get(path.stem) or read(path, text) for path, text in texts.items()
                if path.stem in changed or not other.isdisjoint(entries[path.stem].names)]
-    if (found := [refusal for ticket in checked for refusal in refusals_of(ticket, tracker)]) and before.entries:
-        return read_again(tracker, texts, Kept())  # a refusal names every ticket a cycle holds, the unchanged ones too
-    refuse(found)
-    return Kept(tracker.tip, {slug: replace(one, shown=shown(changed[slug])) if slug in changed else one for slug, one in entries.items()})
+    if before.entries and any(refusals_of(ticket, tracker) for ticket in checked):
+        return read_again(tracker, texts, Kept())  # every ticket a cycle holds is refused, the unchanged ones too
+    unread = {} if before.entries else unread_in(checked, tracker)
+    return Kept(tracker.tip, {slug: replace(one, shown=shown(changed[slug])) if slug in changed and slug not in unread else one for slug, one in entries.items()},
+                tuple((changed[slug], said) for slug, said in unread.items()))
 
 
 def entry_of(ticket: Ticket, digest: str) -> Entry:
@@ -130,12 +134,19 @@ def ids(entry: Entry) -> list[str]:
 # ---- what is printed -------------------------------------------------------
 
 
-def data_of(root: Path, entries: Mapping[str, Entry]) -> str:
+def data_of(root: Path, now: Kept) -> str:
     """The text `json.dumps` with an indent of 2 gives the whole of what `data` prints."""
-    tracker = Tracker(root, entries, {}, {})
-    tickets = [one.shown + "," + indented(relatives(slug, tracker), 4).removeprefix("{") for slug, one in entries.items()]
+    tracker, unread = Tracker(root, now.entries, {}, {}), {ticket.slug for ticket, _ in now.unread}
+    tickets = [one.shown + "," + indented(relatives(slug, tracker), 4).removeprefix("{") for slug, one in now.entries.items() if slug not in unread]
     listed = "[\n    " + ",\n    ".join(tickets) + "\n  ]" if tickets else "[]"
-    return f'{{\n  "root": {json.dumps(str(root))},\n  "tickets": {listed}\n}}'
+    told = indented([as_unread(ticket, said) for ticket, said in now.unread], 2)
+    return f'{{\n  "root": {json.dumps(str(root))},\n  "tickets": {listed},\n  "unread": {told}\n}}'
+
+
+def left_out(now: Kept) -> str:
+    """The tickets that do not read, for whoever takes the `tickets` alone out of what is printed."""
+    count = f"{len(now.unread)} ticket{'s' if len(now.unread) > 1 else ''}"
+    return "\n".join([f"tracker: {count} left out of `tickets`, under `unread` instead:", *(str(one) for _, said in now.unread for one in said)])
 
 
 def shown(ticket: Ticket) -> str:

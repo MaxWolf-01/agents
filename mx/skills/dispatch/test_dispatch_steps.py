@@ -1396,6 +1396,16 @@ def test_a_sweep_the_tracker_refuses_retires_nothing_and_a_run_it_refuses_stops_
     assert world.said == ["tracker refused repos"] and world.runs == [("main", "dim-preset", FAR)]
 
 
+def test_a_ticket_that_does_not_read_is_not_taken_for_one_that_is_gone() -> None:
+    read = {"root": "/", "tickets": [a_ticket("dim-preset")], "unread": [{"slug": SLUG, "path": f"/{SLUG}.md", "parent": None, "refusals": [{"line": 2, "what": "no"}]}]}
+    world = swept(World(tracker={"data": json.dumps(read)}), "code", "agent")
+    world.play("ctl", "probe")
+    assert world.said == ["the tracker did not read, so no run of a done ticket was retired"] and len(world.runs) == 1
+    with pytest.raises(steps.Died, match=f"needs every ticket to read, .*{SLUG}"):
+        next(given := steps.tracked())
+        given.send(json.dumps(read))
+
+
 def test_a_ticket_retired_from_under_an_open_parent_is_swept_by_that_parents_branch() -> None:
     """The whole tracker no longer has it, and `tracker data` finds it in history."""
     world = swept(World([a_ticket(SLUG), a_ticket("dim-preset")], answers={"cat .*/repos-": "jarvis\t/x\n"}), "code", "agent")
