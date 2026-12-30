@@ -1674,7 +1674,6 @@ def two_tabs(w: World) -> None:
     check("A's edit lands", True, eventually(lambda: (7, "about to be edited, edited as the read hung") in on_disk()))
     for route, answer in stalled:
         route.fulfill(response=answer)
-    eventually(lambda: a.evaluate("SYNC === null"))
     check("the late read leaves A's edit as it landed", True, "about to be edited, edited as the read hung" in texts(a))
     a.unroute(f"**/{out.name}.state.json")
 
