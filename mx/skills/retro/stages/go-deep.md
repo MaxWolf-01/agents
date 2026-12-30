@@ -39,7 +39,7 @@ The file: the pattern in a sentence; how often and where, with quotes, each with
 
 Write `{{run}}/deep/leading-words.md`.
 
-`{{skills}}/retro/LEADING-WORDS.md` holds the retro's leading words and the user's questions, which the readers of stage 2 were not given. Search the whole period for what each word names and for each question's answer, in the data the question names: read every file in `notes/`, and search the digests in `sessions/`, the older sample's in `sample/` and the records in `git/` for their signs, reading the passages a search finds rather than every digest whole. A word or a question is a lead, never a quota: report what the period shows and leave out one it does not show.
+`{{skills}}/retro/LEADING-WORDS.md` holds the retro's leading words and the user's questions, which the readers of stage 2 were not given. Search the whole period for what each word names and for each question's answer, in the data the question names: read every file in `notes/`, and search the digests in `sessions/`, the older sample's in `sample/` and the records in `git/` for their signs, reading the passages a search finds rather than every digest whole.
 
 The file: a section per word and per question the period shows, a question's under its number and its text, each instance with what happened, a quote with its source and absolute date, and its cause where you can tell; whether the older sample shows it too; and, last, what recurs across words and questions. Name the file's path in your report.
 
@@ -47,7 +47,7 @@ The file: a section per word and per question the period shows, a question's und
 
 Write `{{run}}/deep/permissions.md`.
 
-Read `{{skills}}/retro/PERMISSIONS.md`: the permission data, the two directions the policy errs in, and where a remedy goes. Then:
+Read `{{skills}}/retro/PERMISSIONS.md`. Then:
 
 1. Find the period's steps asked about needlessly and steps taken wrongly. Read every ask before a step and every `! DENIED` line in `sessions/`, each with the turns around it, so what the user did next is in view; then the steps the user's next turn stopped, undid or corrected, and the incidents, found in what the user said after them.
 2. Group them by what the agent lacked: a look it did not take, a fact no look shows, or a line of the policy it read wrongly. Word a remedy per group. Done when every event you found is in a group, or named as one a single remedy would overfit to.

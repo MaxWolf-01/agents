@@ -1,7 +1,7 @@
 /* The tool-call log (log.js): a drawer over the tasks and the timeline, from the tasks' left edge, which
    log.js sets. */
 
-.log { position: fixed; z-index: 40; top: var(--bar); left: 0; right: 0; bottom: 0; display: none; flex-direction: column; box-sizing: border-box;
+.log { position: fixed; z-index: 40; top: calc(var(--bar) + var(--views)); left: 0; right: 0; bottom: 0; display: none; flex-direction: column; box-sizing: border-box;
   background: var(--over); color: var(--body); border-left: 1px solid var(--edge);
   font: 400 0.8rem/1.45 var(--font-mono); }
 .log.open { display: flex; }

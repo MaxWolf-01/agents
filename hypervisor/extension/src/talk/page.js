@@ -85,7 +85,7 @@ function connect() {
 	socket.onmessage = ({ data }) => {
 		if (typeof data !== "string") return playing?.play(data);
 		const message = JSON.parse(data);
-		({ offer, accept, stream, hush: () => playing?.hush(), hangup, state: ({ view }) => draw(view), show, over })[message.type]?.(message);
+		({ offer, accept, stream, hush: () => playing?.hush(), hangup, state: ({ view }) => draw(view), show, over, unheard })[message.type]?.(message);
 	};
 }
 const tell = (message) => socket?.readyState === WebSocket.OPEN && socket.send(JSON.stringify(message));
@@ -106,6 +106,11 @@ function stop() {
 	const last = socket;
 	socket = undefined;
 	last?.close();
+}
+
+/** He said so aloud. A click on the button lets a sound out that the browser had kept back. */
+function unheard() {
+	refused("You said that you hear nothing. Turn up this computer's sound, or choose where it comes out, then click.");
 }
 
 function over({ view }) {
@@ -250,15 +255,19 @@ function hush() {
 	$("try").querySelector("span").textContent = "try the loudness";
 }
 
+const CLOCK = "M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z";
+const QUESTION = "M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z";
 const ICONS = {
-	held: "M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
-	asks: "M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
-	sending: "M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
+	held: CLOCK,
+	asks: QUESTION,
+	sending: CLOCK,
 	sent: "M20 6 9 17l-5-5",
 	back: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
+	placing: CLOCK,
+	whom: QUESTION,
 	unsent: "M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z",
 };
-const FATES = { asks: "waits for your yes", back: "taken back", unsent: "did not arrive" };
+const FATES = { placing: "whom it is for is being looked at", whom: "say whom it is for", asks: "waits for your yes", back: "taken back", unsent: "did not arrive" };
 
 const make = (tag, props, ...inside) => {
 	const node = Object.assign(document.createElement(tag), props);

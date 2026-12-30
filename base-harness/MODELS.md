@@ -20,7 +20,6 @@ To change a default, edit its line in `mx/skills/pick-model/kinds.toml` in the a
 
 ## Effort
 
-Effort is how much a model thinks.
 On Opus 5.6 thinking is always on, and lowering the effort cuts it more reliably than a prompt asking for less.
 Its effort barely moves the result on agentic coding (FrontierCode 2.0: 56% at `low`, `medium` and `high`, 58% at `xhigh`), and still does on research and judgment (WANDR deep research: 70% at `low`, 72.5% at `high`, 76% at `max`).
 Neon's effort moves it everywhere: on Artificial Analysis's index it scores 39 at `low`, 50 at `medium` and 57 at `high`, where Opus 5.6 has 59 at `low`.

@@ -62,7 +62,7 @@ svg { flex: none; width: 1.125rem; height: 1.125rem; fill: none; stroke: current
 #answers li { display: grid; grid-template-columns: 1.125rem minmax(0, 1fr); gap: 0 0.75rem; }
 #answers svg { margin-top: 0.3rem; color: var(--muted); }
 #answers p { color: var(--muted); }
-#answers .asks svg, #answers .asks .fate { color: var(--accent); }
+#answers :is(.asks, .whom) :is(svg, .fate) { color: var(--accent); }
 #answers .unsent svg, #answers .unsent .fate { color: var(--accent-2); }
 #lines { display: grid; align-content: start; gap: 0.5rem; padding-top: 1rem; border-top: 1px solid var(--edge); }
 #lines:empty { display: none; }

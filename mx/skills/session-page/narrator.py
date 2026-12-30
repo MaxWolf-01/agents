@@ -214,7 +214,7 @@ def page_so_far(session: Session, notes: Path, transcript: Path) -> str:
     earlier = in_order([t for t in session.turns if t.number < number], list(session.chats))
     parts = [f"<title>{session.title}</title>"]
     for t in earlier:
-        parts += messages(t.messages, [(s.name, s.text) for s in t.sent])
+        parts += messages(t.messages, [(s.who, s.text) for s in t.sent])
         if isinstance(t, Chat):
             parts.append(fenced("reply", t.reply))
             continue
@@ -229,7 +229,7 @@ def page_so_far(session: Session, notes: Path, transcript: Path) -> str:
 
 
 def since(earlier: list[Turn | Chat], transcript: Path) -> tuple[list[str], list[tuple[str, str]]]:
-    """What the user and other sessions said in the turns after the newest of the `earlier` records, which is what the
+    """What the user and others said in the turns after the newest of the `earlier` records, which is what the
     page will show above the record now written (`session_page.bucket`)."""
     entries = read_transcript(transcript)
     starts = sorted(turn_starts(entries))
@@ -238,7 +238,7 @@ def since(earlier: list[Turn | Chat], transcript: Path) -> tuple[list[str], list
     def later(at: datetime) -> bool:
         return newest is None or turn_of(starts, at) > turn_of(starts, newest)
 
-    return [m for at, m in said(entries) if later(at)], [(s.name, s.text) for at, s in sent(entries) if later(at)]
+    return [m for at, m in said(entries) if later(at)], [(s.who, s.text) for at, s in sent(entries) if later(at)]
 
 
 def messages(said_: tuple[str, ...] | list[str], sent_: list[tuple[str, str]]) -> list[str]:

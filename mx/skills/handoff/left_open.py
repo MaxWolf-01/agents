@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from base_harness import entries_from_the_start, homes, session_id, transcript_of
+from base_harness import entries_from_the_start, homes, led, records, session_id, transcript_of
 from narrator import LINK_TARGET
 from session_page import (
     CARRIED, FRONTMATTER, LEAD, PAGE, STAMP, URL, Question, RecordError, Session, TicketQuestion, ToDo, account, file_part, local_file,
@@ -36,7 +36,12 @@ Ask = Callable[..., str]  # a command of mx's by its name and arguments, answere
 
 def asked(command: str, *args: str) -> str:
     return subprocess.run([str(BIN / command), *args], capture_output=True, text=True, errors="replace", timeout=ASK_S,
-                          stdin=subprocess.DEVNULL, check=True).stdout
+                          stdin=subprocess.DEVNULL, check=True, env={**os.environ, "JOB_STATE_DIR": str(job_state())}).stdout
+
+
+def job_state() -> Path:
+    """Where this machine's jobs are. `job` asks no other machine for them where it is told so."""
+    return Path(os.environ.get("JOB_STATE_DIR") or Path.home() / ".local/state/jobs")
 
 
 @dataclass(frozen=True)
@@ -109,12 +114,13 @@ Runs = tuple[list[str], list[str]]  # what runs, and what could not be learned o
 def jobs_of(sessions: Iterable[str]) -> list[Path]:
     """The meta of each job the sessions started that has written no status line (`job --help` says what a job's directory
     holds)."""
-    state = Path(os.environ.get("JOB_STATE_DIR") or Path.home() / ".local/state/jobs")
+    state = job_state()
     # by os's own calls on strings: a machine keeps thousands of ended jobs
     names = os.listdir(state) if state.is_dir() else []
     unended = [state / name / "meta" for name in sorted(names)
                if not os.path.exists(f"{state}/{name}/status") and os.path.exists(f"{state}/{name}/meta")]
-    return [meta for meta in unended if told(meta, "session") in set(sessions)]
+    wanted = {id for s in sessions for id in (s, led(records(), s))}
+    return [meta for meta in unended if told(meta, "session") in wanted]
 
 
 def told(meta: Path, key: str) -> str:

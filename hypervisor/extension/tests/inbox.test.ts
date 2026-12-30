@@ -1,7 +1,7 @@
 // What waits for the hypervisor, as it is told of it, and what waited in the inbox its store had before it was a session of mx's.
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -10,12 +10,14 @@ import { handsOver, type Message } from "../../../mx/adapters/pi/inbox.ts";
 import { delivered, emptiesOldInbox, statusLine } from "../src/inbox.ts";
 import { sessionOf } from "../src/config.ts";
 import { hypervisorInbox } from "../src/mail.ts";
-import { inboxOf, tell } from "./helpers.ts";
+import { mailboxOf, tell } from "./helpers.ts";
 
 const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-inbox-")));
 after(() => rmSync(dir, { recursive: true, force: true }));
+/** When the messages that are handed over were sent, not so long ago that they had run out. */
+const START = Date.now() - 86_400_000;
 const NOW = Date.parse("2026-12-20T10:00:00Z");
-const letter = (from: string, body: string, minutes: number): Message => ({ id: `${NOW - minutes * 60_000}000000-ab12`, from, body, wake: false });
+const letter = (from: string, body: string, minutes: number): Message => ({ id: "ab12", from, body, at: NOW / 1000 - minutes * 60, letter: true });
 
 test("a message names its sender and when it was sent, in max's zone", () => {
 	assert.equal(delivered(letter("k7m4 (board)", "merged", 60)), "[k7m4 (board)] (sent Sun, 20 Dec 2026, 10:00 CET) merged");
@@ -52,11 +54,11 @@ test("what waited in the store's own inbox reaches the hypervisor once, a ping t
 });
 
 test("every message that is to wake the hypervisor is handed over exactly once, oldest first, however often it was refused, and a letter never", () => {
+	let runs = 0;
 	const step = fc.oneof(fc.record({ minute: fc.nat(999), letter: fc.boolean() }), fc.constantFrom("takes" as const, "refuses" as const, "fails" as const));
 	fc.assert(
 		fc.property(fc.array(step, { maxLength: 20 }), (steps) => {
-			rmSync(inboxOf(), { recursive: true, force: true });
-			const store = path.join(dir, "any");
+			const store = path.join(dir, `any-${runs++}`);
 			/** What waits, by its id, which begins with when it was sent. */
 			let [wakes, letters]: [string[], string[]] = [[], []];
 			const taken: string[] = [];
@@ -69,7 +71,7 @@ test("every message that is to wake the hypervisor is handed over exactly once, 
 			}, () => {});
 			for (const one of steps) {
 				if (typeof one === "object") {
-					const id = tell(store, { from: "k7m4", text: "x", at: new Date(NOW + one.minute * 60_000).toISOString(), letter: one.letter });
+					const id = tell(store, { from: "k7m4", text: "x", at: new Date(START + one.minute * 60_000).toISOString(), letter: one.letter });
 					if (one.letter) letters = [...letters, id].sort();
 					else wakes = [...wakes, id].sort();
 					continue;
@@ -82,7 +84,8 @@ test("every message that is to wake the hypervisor is handed over exactly once, 
 			}
 			box.stop();
 			assert.equal(new Set(taken).size, taken.length);
-			assert.deepEqual(readdirSync(path.join(inboxOf(), "read")).map((name) => name.split("@")[3]!.replace(".json", "")).sort(), taken.sort());
+			const kept = mailboxOf(store, { read: true });
+			assert.deepEqual(existsSync(kept) ? readdirSync(kept).sort() : [], taken.map((id) => `msg-${id}.json`).sort());
 		}),
 		{ numRuns: 100 },
 	);

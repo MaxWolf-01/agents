@@ -6,7 +6,7 @@ argument-hint: "What the next session does first"
 
 A handoff is the conversation compacted into one file a fresh session goes on from, read by the user before anything replaces it. `<base directory>` is this skill's directory.
 
-Write it without asking first, since the user's read is the check. A context checkpoint, a message sent once per mark, says when:
+Write it without asking first. A context checkpoint, a message sent once per mark, says when:
 
 - the first: write it at the next phase boundary and tell the user it is there.
 - the second: write it now and tell the user to `/clear`.

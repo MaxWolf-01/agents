@@ -80,7 +80,7 @@ test("the hypervisor's bash runs in max's environment without its own sign-in, a
 	process.kill(Number(pid), "SIGTERM");
 	assert.ok(await until(() => { try { process.kill(Number(pid), 0); return false; } catch { return true; } }, 30_000), "pi ended");
 	writeFileSync(path.join(home, "second"), "");
-	assert.ok(await until(() => readdirSync(path.join(home, ".local/state/mx/pi-inbox")).filter((name) => name.endsWith(".json")).length === 1, 30_000), "the end waits for the hypervisor");
+	assert.ok(await until(() => readdirSync(path.join(home, ".local/state/mx/mail"), { recursive: true }).filter((name) => String(name).endsWith(".json")).length === 1, 30_000), "the end waits for the hypervisor");
 	const before = record();
 	assert.deepEqual([before.names, before.contexts.length], [["hypervisor"], 1]);
 	assert.match(sessions("back again", "tell", "--to", "hypervisor", "--wake", "--sender", "a timer"), /hypervisor/);

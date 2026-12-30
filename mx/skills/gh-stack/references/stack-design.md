@@ -1,18 +1,9 @@
 # Designing a stack
 
-## Contents
-
-- [Plan the layers before writing code](#plan-the-layers-before-writing-code)
-- [Branch naming](#branch-naming)
-- [Staging changes deliberately](#staging-changes-deliberately)
-- [When to add a layer](#when-to-add-a-layer)
-- [One stack, one story](#one-stack-one-story)
-
 ## Plan the layers before writing code
 
 A stack is a dependency chain: what a layer depends on lives in the same branch or a lower one.
-Plan that order up front, since there is no non-interactive in-place reorder and fixing the order
-means `unstack` and `init` again.
+Plan that order up front, since fixing it means `unstack` and `init` again.
 
 ```
 (main) <- todo-app/models <- todo-app/api <- todo-app/frontend <- todo-app/integration

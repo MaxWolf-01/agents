@@ -536,7 +536,7 @@ def test_a_gated_repo_retro_counts_the_merges_into_the_trunk_of_every_repo_its_t
     assert gated(2) == "skipped: 1 of 2 merges into its trunks since 2026-10-05T00:00:00Z, and its 14-day backstop falls due at 2026-10-19T00:00:00Z"
     with (tmp_path / "data/dotfiles/runs.log").open("a") as log:
         log.write(f"2026-10-12T02:00:00Z {dirname(FIRST)} started: repo retro of {code}\n")
-    assert gated(1).endswith("but 1 run started today, the most it takes")
+    assert gated(1).endswith("but held until 2026-10-15T02:00:00Z, 3 days after its last start")
     assert ran(stub) == []
 
 

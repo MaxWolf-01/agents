@@ -29,7 +29,7 @@ if __name__ == "__main__":
 
 ## Pattern 2b: union subcommands (static multi-command tools)
 
-For subcommands known when the types are defined, dispatched on type alone.
+For subcommands known when the types are defined.
 
 **Limitation:** Python collapses `Union[X]` to `X`, so this needs 2+ variants; a single subcommand uses Pattern 2a.
 
@@ -112,19 +112,15 @@ class Put:
 - Without `help_behavior_hint`, `--help` prints `(default: )`.
 - The flag takes words up to the next flag. It leaves one for a required positional only when that word is the last on the line: `--image page.html` and `page.html --image` parse, `--image page.html --title T` reads `page.html` as the image and fails on the missing positional.
 
-## Useful features reference
+## The rest of tyro.conf
 
 | Feature | Usage | When |
 |---|---|---|
-| Positional args | `Annotated[str, tyro.conf.Positional]` | Natural positional CLI args (paths, names) |
 | Variadic positional | `Annotated[list[str], tyro.conf.Positional]` | Multiple positional args (`script.py a b c`) |
 | Short aliases | `Annotated[str, tyro.conf.arg(aliases=["-v"])]` | Common flags that deserve short forms |
-| Custom arg config | `tyro.conf.arg(name=, help=, metavar=, aliases=)` | Fine-grained control over a single argument |
-| Choices | `Literal["a", "b", "c"]` | Constrained string values |
+| Custom arg config | `tyro.conf.arg(name=, help=, metavar=, aliases=)` | A single argument's name, help or placeholder |
 | Enum choices | `MyEnum` (name-based) or `tyro.conf.EnumChoicesFromValues[MyEnum]` (value-based) | When enum objects are needed downstream |
-| Omit prefixes | `tyro.cli(Args, config=(tyro.conf.OmitArgPrefixes,))` | Single flat dataclass, avoid `--args.field` |
 | Repeat flags | `tyro.conf.UseAppendAction[list[str]]` | `--tag foo --tag bar` instead of `--tag foo bar` |
 | Subcommand defaults | `tyro.conf.subcommand(name="x", default=X())` | Pre-filled subcommand defaults |
-| Cascade args | `config=(tyro.conf.CascadeSubcommandArgs,)` | Flexible arg ordering with subcommands |
 | Suppress field | `field: tyro.conf.Suppress[int] = 42` | Hide internal fields from CLI entirely |
 | Fixed field | `field: tyro.conf.Fixed[int] = 42` | Show in help but don't allow override |
