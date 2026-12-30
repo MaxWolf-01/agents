@@ -31,7 +31,7 @@ const AGAIN = 1000;
 /** What a session is given of a message in its mailbox (or legacy `pi-inbox/`). */
 export type Message = { id: string; body: string; about?: string; from?: string; subject?: string; at?: number; wake?: boolean };
 /** A session in the process that holds it: whether a resume would find what it holds, and which messages those are. */
-export type Holder = { session: string; context?: string; pid: string; began: string; durable: boolean; file?: string; held: Set<string> };
+export type Holder = { session: string; context?: string; pid: string; began: string; durable: boolean; file?: string | undefined; held: Set<string> };
 
 export function readsInbox(pi: ExtensionAPI) {
 	const { stateDir, mailRoot, legacyInbox } = places();
