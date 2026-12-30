@@ -1291,7 +1291,7 @@ def the_rail(w: World) -> None:
     colour = lambda name: v.evaluate("""(name) => { const s = document.createElement("span"); s.style.color = `var(${name})`; document.body.append(s);
         const c = getComputedStyle(s).color; s.remove(); return c; }""", name)
     v.locator("#units .fold").click()
-    settles("a --tty job waiting on you is a purple dot", colour("--tty-job"), lambda: row(ORCHESTRATOR).locator(".mark").evaluate("m => getComputedStyle(m).backgroundColor"))
+    settles("a job waiting on you is a purple dot", colour("--tty-job"), lambda: row(ORCHESTRATOR).locator(".mark").evaluate("m => getComputedStyle(m).backgroundColor"))
     check("...a colour no other mark uses", False, colour("--tty-job") in [colour(c) for c in ("--accent", "--accent-2", "--alarm", "--muted")])
 
     # what the profile keeps

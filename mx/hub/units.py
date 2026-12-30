@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .disk import Disk, Memo
 from .kept import Kept, LOOSE, write_whole
-from .sources import JOBS, RUNNING, Sources, Tracker, account_of, context_use, said_command, usage
+from .sources import JOBS, RUNNING, Sources, Tracker, account_of, context_use, epoch_of, said_command, usage
 from .pages import (
     Page, Pages, STAND_IN, agent_of, may_be_diffview, member_id, page_records, session_member, session_title, stand_in,
     stand_in_url, title_of,
@@ -759,9 +759,9 @@ class Units:
         on disk, so it is never kept."""
         s = view["session"]
         own = jobs.get(s, []) if s in live else []
-        waiting = next((j for j in own if j["tty"]), None)
+        waiting = min((j for j in own if j.get("waits")), key=lambda j: epoch_of(j["waits"]), default=None)
         return {**view, **self.sources.recorded(s), "context": contexts.get(s) if s in live else None,
-                "tty_job": waiting and {"job": waiting["job"], "command": said_command(waiting), "at": waiting["at"]},
+                "tty_job": waiting and {"job": waiting["job"], "command": said_command(waiting), "at": epoch_of(waiting["waits"])},
                 "background": [{"what": j["job"], "command": said_command(j), "at": j["at"],
                                 "watcher": j["until_stopped"]} for j in own],
                 "jobs_unread": unread if s in live else None,
@@ -1003,8 +1003,8 @@ def rail_order(units: list[dict]) -> list[dict]:
 
 
 def rises(unit: dict) -> bool:
-    """Whether a unit rises to the top of the unpinned list: its session blocked in its terminal, or a `--tty` job of
-    its own waiting on what you type into it."""
+    """Whether a unit rises to the top of the unpinned list: its session blocked in its terminal, or a job of its own
+    waiting on you."""
     return unit["state"] == "waiting" or bool(unit["tty_job"])
 
 

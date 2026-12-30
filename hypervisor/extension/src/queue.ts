@@ -473,7 +473,7 @@ function sessionsOf(index: HubIndex, peer?: string): Session[] {
 			short: unit.short ?? "",
 			project: unit.project ?? "",
 			state: unit.tty_job ? "waiting" : unit.state!,
-			stuck: unit.tty_job ? "a job of its own waits on what he types into it" : (unit.waiting_for ?? ""),
+			stuck: unit.tty_job ? "a job of its own waits on him" : (unit.waiting_for ?? ""),
 			said: plain(unit.status_line ?? ""),
 			working: Boolean(unit.runs?.length || unit.background?.some(({ watcher }) => !watcher)),
 			jobs: unit.background?.length ?? 0,

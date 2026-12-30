@@ -98,7 +98,7 @@ test("a turn record unseen fills no mark of the unit you are in", () => {
   expect([marks(u), marks(u, "a")]).toEqual([["needs"], []]);
 });
 
-test("a --tty job waiting on you draws its mark alone, whatever else the session waits for, which its words still say", () => {
+test("a job waiting on you draws its mark alone, whatever else the session waits for, which its words still say", () => {
   const u = { tty_job: { job: "apt", command: "sudo apt-get install -y pcscd", at: 0 }, needs_you: { questions: 1, todos: 0, unseen: false } };
   const line = "job apt waits for you: sudo apt-get install -y pcscd";
   expect([marks(u), marks({ ...u, state: "waiting" }), says(u), saidLine(unit("a", u)), texts(row(u), "span.tty")])

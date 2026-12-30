@@ -760,7 +760,7 @@ def test_restarted_sessions_with_reboot_cut_off_jobs_begin_no_turn_until_next_pr
         jdir.mkdir(parents=True)
         (jdir / "meta").write_text(
             f"pid={dead_pid}\nborn=boot-before-restart 10\nid=jid-reb-{k.name}\nstarted={started}\n"
-            f"cwd={work}\nawake=0\ntty=0\nuntil_stopped=0\nonly_failure=0\nsession={sid}\n"
+            f"cwd={work}\nawake=0\nwaits=\nasks=\ntty=0\nuntil_stopped=0\nonly_failure=0\nsession={sid}\n"
             f"agent={json.dumps({'base': k.name, 'pid': dead_pid, 'started': '1', 'session': ctx, 'pane': ''})}\n"
             "unknown=\norigin=\ncall=0\nas=\ncmd=sleep 300\n"
         )
