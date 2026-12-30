@@ -326,9 +326,8 @@ COMMANDS = {"run": Run, "set": Set, "prompt": Prompt, "plan": Plan, "status": St
 
 def main() -> None:
     args = sys.argv[1:] or ["status"]
-    if (host := elsewhere()) and args[0] not in ("-h", "--help", "meter", "_item"):
-        if args[0] not in ("run", "_let-go"):
-            go_to(host, args)
+    if args[0] not in ("-h", "--help", "meter", "run", "_item", "_let-go") and (host := elsewhere()):
+        go_to(host, args)
     if args[0] == "_let-go":
         let_go()
         return
@@ -990,7 +989,8 @@ class Loop:
                     die("a loop runs already; `drain status` shows what it does")
                 select.select([], [], [], 0.05)
         self.meter = shlex.split(os.environ.get("DRAIN_METER") or shlex.join([sys.executable, __file__, "meter"]))
-        self.teller = shlex.split(os.environ.get("DRAIN_TELL") if os.environ.get("DRAIN_TELL") and not (lead and leading.heard().number) else shlex.join([str(REPO / "bin/hv"), "tell", "--ping"]))
+        beside = lead and leading.heard().number  # the hypervisor, which runs elsewhere until the lead has moved
+        self.teller = shlex.split(not beside and os.environ.get("DRAIN_TELL") or shlex.join([str(REPO / "bin/hv"), "tell", "--ping"]))
         self.room = shlex.split(os.environ.get("DRAIN_ROOM") or shlex.join([str(REPO / "mx/bin/room"), "may", "--json"]))
         self.log = Log()
         self.selector = selectors.DefaultSelector()

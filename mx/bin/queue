@@ -396,7 +396,7 @@ def main() -> None:
         # One that left here may wait there again, asked for on another machine since.
         left_here = isinstance(asked, Wait) and known(asked.name, load().ended)
         code = there(keeper, args, quiet=bool(left_here))
-        if code == leading.REFUSED:
+        if code == leading.REFUSED and elsewhere() != keeper:
             continue  # another machine leads since
         if not (left_here and code in (3, NO_SSH)):
             sys.exit(code)
@@ -620,7 +620,7 @@ class State:
     seen: Mapping[str, str] = field(default_factory=dict)  # where each worker a move names last ran, as a user@host
     writes: int = 0  # how often it was written, which orders what happened here where a clock may be set back
     number: int = 0  # that of the last start made here
-    booted: "Booted" = field(default_factory=lambda: Booted())
+    booted: Booted = Booted()
     deaf: tuple[str, ...] = ()  # on the keeper: the machines it could not reach at its last look, of those whose workers wait
     line: Line = Line()
     doubts: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # each worker that may have started before this disk was put back, and where that is not known yet
