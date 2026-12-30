@@ -395,9 +395,10 @@ def main() -> None:
     while (keeper := elsewhere()) and for_the_keeper(asked):
         # One that left here may wait there again, asked for on another machine since.
         left_here = isinstance(asked, Wait) and known(asked.name, load().ended)
+        under = leading.heard()
         code = there(keeper, args, quiet=bool(left_here))
-        if code == leading.REFUSED and elsewhere() != keeper:
-            continue  # another machine leads since
+        if code == leading.REFUSED and leading.heard() != under:
+            continue  # the lead has moved since
         if not (left_here and code in (3, NO_SSH)):
             sys.exit(code)
         break
@@ -455,7 +456,7 @@ def there(keeper: Mapping, args: Sequence[str], quiet: bool = False) -> int:
     words = [*SSH, keeper["ssh"], shlex.join(leading.numbered(leading.heard(), on_keeper(keeper, args)))]
     if quiet:
         done = subprocess.run(words, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
-        if refused(done.returncode, done.stdout):
+        if refused(done.returncode, done.stderr):
             return leading.REFUSED
         print(done.stdout, end="")
         if done.stdout or done.returncode in (0, 3, 5, NO_SSH):  # a worker whose start failed is an exit 1 that says so
@@ -503,7 +504,7 @@ def over_ssh(to: str, words: Sequence[str], given: str = "", within: float = 60,
     if done.returncode not in (0, NO_SSH, leading.REFUSED):
         print(done.stderr.rstrip(), file=sys.stderr)
         return done.returncode, last_said(done.stderr, done.returncode)
-    return done.returncode, done.stdout
+    return done.returncode, done.stderr if done.returncode == leading.REFUSED else done.stdout
 
 
 def last_said(stderr: str, code: int) -> str:
@@ -1238,7 +1239,9 @@ def changing() -> Iterator[Change]:
 
 def load(path: Path | None = None, sender: str = "") -> State:
     """The state here, or at <path> the copy of the one of <sender>, another machine, whose version may know more."""
-    known = lambda kind, said: without_unknown(said, FIELDS[kind], sender) if sender else said  # noqa: E731
+    def known(kind: type, said: Mapping) -> Mapping:
+        return without_unknown(said, FIELDS[kind], sender) if sender else said
+
     try:
         said = json.loads((path or DIR / "state.json").read_text())
     except FileNotFoundError:
@@ -1246,8 +1249,17 @@ def load(path: Path | None = None, sender: str = "") -> State:
     if not isinstance(said["starting"], dict):  # as mx wrote it up to 2026-12-29, when one queue held every worker: [name, user@host] or null
         begun = dict([said["starting"]] if said["starting"] else [])
         said |= {"starting": {one["name"]: {"on": begun[one["name"]], "at": one["asked"]} for one in said["waiting"] if one["name"] in begun}, "deaf": [], "line": {}}
-    return State(**{**known(State, said), "waiting": tuple(item_from(known(Item, one)) for one in said["waiting"]), "first": tuple(said["first"]), "deaf": tuple(said["deaf"]), "doubts": {name: tuple(where) for name, where in said.get("doubts", {}).items()}, "line": Line(**known(Line, said["line"])), "booted": Booted(**known(Booted, said.get("booted", {}))),
-                    "starting": {name: Start(**known(Start, begun)) for name, begun in said["starting"].items()}, "ended": {name: Ended(**known(Ended, how)) for name, how in said["ended"].items()}})
+    return State(**{
+        **known(State, said),
+        "waiting": tuple(item_from(known(Item, one)) for one in said["waiting"]),
+        "first": tuple(said["first"]),
+        "deaf": tuple(said["deaf"]),
+        "doubts": {name: tuple(where) for name, where in said.get("doubts", {}).items()},
+        "line": Line(**known(Line, said["line"])),
+        "booted": Booted(**known(Booted, said.get("booted", {}))),
+        "starting": {name: Start(**known(Start, begun)) for name, begun in said["starting"].items()},
+        "ended": {name: Ended(**known(Ended, how)) for name, how in said["ended"].items()},
+    })
 
 
 def item_from(said: Mapping) -> Item:

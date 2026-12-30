@@ -353,8 +353,9 @@ COMMANDS = {"run": Run, "set": Set, "prompt": Prompt, "plan": Plan, "status": St
 def main() -> None:
     args = sys.argv[1:] or ["status"]
     while args[0] not in ("-h", "--help", "meter", "run", "_item", "_let-go") and (host := elsewhere()):
+        under = leading.heard()
         code = there(host, args)
-        if code != leading.REFUSED or elsewhere() == host:
+        if code != leading.REFUSED or leading.heard() == under:
             sys.exit(code)
     if args[0] == "_let-go":
         let_go()

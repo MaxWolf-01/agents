@@ -629,15 +629,16 @@ def test_a_wait_for_one_that_left_here_is_answered_here_where_the_keeper_fails(
     assert (done.returncode, done.stdout, done.stderr) == (code, out, err)
 
 
+@pytest.mark.parametrize("then", ["attic", "faraway"])
 @pytest.mark.parametrize("left_here", [True, False])
-def test_a_command_that_an_old_leader_refuses_goes_to_the_new_one(listed: Callable, monkeypatch: pytest.MonkeyPatch, in_process: Callable, left_here: bool) -> None:
+def test_a_command_refused_under_a_lead_that_is_over_goes_to_the_machine_that_leads_now(listed: Callable, monkeypatch: pytest.MonkeyPatch, in_process: Callable, left_here: bool, then: str) -> None:
     listed(name="faraway", ssh="faraway")
     hosts.MACHINES.write_text(json.dumps([*json.loads(hosts.MACHINES.read_text()), {"name": "attic", "ssh": "attic", "queue": "/mx/bin/queue"}]))
     if left_here:
         put(item("a"))
         queue.leave(A, queue.Ended(time.time(), 0, "lamp-a started"))
     monkeypatch.setattr(queue.leading, "hear", lambda lead: queue.leading.write("heard", " ".join(lead.words)))
-    monkeypatch.setattr(queue, "ask_around", lambda: queue.leading.hear(queue.leading.Lead(4, "attic", "faraway")))
+    monkeypatch.setattr(queue, "ask_around", lambda: queue.leading.hear(queue.leading.Lead(4, then, "faraway")))
     queue.leading.hear(queue.leading.Lead(3, "faraway", "attic"))
     went, under = [], []
 
@@ -645,11 +646,11 @@ def test_a_command_that_an_old_leader_refuses_goes_to_the_new_one(listed: Callab
         went.append(words[-2])
         order = shlex.split(words[-1])
         under.append(order[order.index("--") - 3:order.index("--")])
-        return subprocess.CompletedProcess(words, *((94, "lead=4 attic faraway\n", "") if went[-1] == "faraway" else (0, "from attic\n", "")))
+        return subprocess.CompletedProcess(words, *((94, "", f"lead=4 {then} faraway\n") if len(went) == 1 else (0, "from attic\n", "")))
     monkeypatch.setattr(queue.subprocess, "run", answers)
     monkeypatch.setattr(queue.subprocess, "call", lambda words: answers(words).returncode)
-    assert in_process(queue.main, "wait", "a").returncode == 0 and went == ["faraway", "attic"]
-    assert under == [["3", "faraway", "attic"], ["4", "attic", "faraway"]], "the lead it orders under"
+    assert in_process(queue.main, "wait", "a").returncode == 0 and went == ["faraway", then]
+    assert under == [["3", "faraway", "attic"], ["4", then, "faraway"]], "the lead it orders under"
 
 
 def test_a_worker_in_doubt_starts_once_each_machine_has_said_that_it_did_not_start_there(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch) -> None:

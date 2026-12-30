@@ -222,13 +222,14 @@ _In code_: `keeper`
 _Avoid_: server, master, the queue's machine
 
 **Lead**:
-Being the one machine that orders the others' work and holds what there is only one of.
+Being the one machine that orders the others' work and holds the state that only one may have.
 That machine is the leader.
 _In code_: `lead`, `leading`
 _Avoid_: role, primary, master, leader election (the user moves it)
 
 **Lead number**:
-What a move of the lead is known by, higher than that of any move its machine had heard of: it tells the machine that leads from one that led.
+The number a move of the lead gets, higher than any the new leader had heard of.
+By it a machine tells the leader from one that led before.
 _In code_: `lead-number`
 _Avoid_: epoch, term, version
 

@@ -5,7 +5,7 @@
 #
 # Takes in the lead it is told of where that is higher than what is kept here, and prints `lead=<number> <machine> <before>`, the
 # highest. With a command, which is an order of the machine that lead names: runs it in place of this, or, where a higher
-# lead was heard of, prints that and exits 94 without running it.
+# lead was heard of, says that on stderr and exits 94 without running it.
 #
 # <before> is the machine that led until then, `-` for none. Of two leads with one number, as two commands typed on either side of a
 # cut line make them, the machine whose name sorts last has it, everywhere.
@@ -32,5 +32,5 @@ if [ "${4:-}" = -- ] && [ "$number $name" = "$1 $2" ]; then
     shift 4
     exec "$@"
 fi
+[ "${4:-}" != -- ] || { echo "lead=$number $name $before" >&2; exit 94; }
 echo "lead=$number $name $before"
-[ "${4:-}" != -- ] || exit 94

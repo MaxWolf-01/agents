@@ -537,7 +537,8 @@ def test_the_number_is_kept_as_the_simulation_has_it(tmp_path: Path) -> None:
         known, order = max(known, said), draw.random() < 0.5
         done = subprocess.run([leading.SCRIPT, *said.words, *(["--", "echo", "ran"] if order else [])], env=os.environ | {"LEAD_DIR": str(tmp_path)}, capture_output=True, text=True)
         runs = order and (known.number, known.name) == (said.number, said.name)
-        assert (done.returncode, done.stdout) == ((0, "ran\n") if runs else (leading.REFUSED if order else 0, f"lead={' '.join(known.words)}\n")), done.stderr
+        lead_is = f"lead={' '.join(known.words)}\n"
+        assert (done.returncode, done.stdout, done.stderr) == ((0, "ran\n", "") if runs else (leading.REFUSED, "", lead_is) if order else (0, lead_is, ""))
         assert leading.heard(tmp_path) == known
         ran += runs
     assert 20 < ran < 130

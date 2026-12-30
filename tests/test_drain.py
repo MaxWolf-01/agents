@@ -1392,7 +1392,7 @@ def test_once_the_lead_has_moved_the_drain_is_where_it_is(own) -> None:
     assert drain.elsewhere() is None and drain.may_run(), "whatever the file of before the first move says"
 
 
-def test_a_command_an_old_leader_refuses_goes_to_the_new_one(own) -> None:
+def test_a_command_refused_under_a_lead_that_is_over_goes_to_the_machine_that_leads_now(own) -> None:
     own.monkeypatch.setattr(drain.Path, "home", lambda: DRAIN.parents[1])
     leads(own, "laptop", 2)
     went = []
@@ -1402,10 +1402,11 @@ def test_a_command_an_old_leader_refuses_goes_to_the_new_one(own) -> None:
         went.append(order[order.index("--") - 3:order.index("--")])
         return drain.leading.REFUSED
 
+    moves = iter([("laptop", 3), (os.uname().nodename, 4)])
     own.monkeypatch.setattr(drain.subprocess, "call", call)
-    own.monkeypatch.setattr(drain.leading, "ask_around", lambda *_: leads(own, os.uname().nodename, 3))
+    own.monkeypatch.setattr(drain.leading, "ask_around", lambda *_: leads(own, *next(moves)))
     assert own.says("prompt") == "none\n", "that one is this machine"
-    assert went == [["2", "laptop", "pc"]]
+    assert went == [["2", "laptop", "pc"], ["3", "laptop", "pc"]]
 
 
 def test_a_command_broken_off_on_another_host_ends_quietly(own) -> None:
