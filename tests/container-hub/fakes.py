@@ -594,7 +594,7 @@ exit 1
         gone.wait()
         self.registered(session, pid=gone.pid, started=None, **extra)
 
-    def killed(self, session: str, at: float | None = None, cause: str = "SIGKILL", harness: str = "claude", cwd: Path | None = None) -> None:
+    def killed(self, session: str, at: float | None = None, cause: str = "ended from outside (SIGKILL)", harness: str = "claude", cwd: Path | None = None) -> None:
         """The session as mx/services/killed-sessions writes it down once it is killed."""
         path = self.home / ".local/state/mx/killed" / f"{session}.json"
         path.parent.mkdir(parents=True, exist_ok=True)

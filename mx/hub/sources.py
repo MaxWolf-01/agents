@@ -238,16 +238,16 @@ class Sources:
         return found
 
     def killed_sessions(self, memo: Memo) -> dict[str, dict]:
-        """The killed sessions of this host that a front end shows, by their ids."""
+        """The sessions of this host that closed unexpectedly, that a front end shows, by their ids."""
         return memo.once("killed", lambda: {record["id"]: record for record in self.front_end.killed.killed_sessions() if record["harness"] in self.front_end.SHOWN})
 
     def death(self, session: str, memo: Memo) -> dict | None:
-        """What a killed session's unit shows of its end: a reader of its own, so that a death has that session's unit read again alone."""
+        """What the unit of a session that closed unexpectedly shows of its end: a reader of its own, so that a death has that session's unit read again alone."""
         record = memo.once(("killed", session), lambda: self.killed_sessions(memo).get(session))
         return record and {"at": record["at"], "cause": record["cause"], "seen": record.get("seen", False)}
 
     def recorder(self) -> dict:
-        """The service that writes the killed sessions down: "missed", whether they go unrecorded though this host has a unit for
+        """The service that writes down the sessions that close unexpectedly: "missed", whether they go unrecorded though this host has a unit for
         it, and "pid", its process while it runs."""
         pid = self.front_end.killed.watched_by()
         return {"missed": pid is None and self.front_end.killed.installed(), "pid": pid}

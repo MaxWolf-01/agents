@@ -48,12 +48,12 @@ def test_a_killed_session_shows_when_it_died_and_of_what_until_it_is_resumed(w: 
     assert w.view(ORCHESTRATOR)["killed"] is None
     w.ended(ORCHESTRATOR)
     assert w.view(ORCHESTRATOR) is None, "it opened no page"
-    w.killed(ORCHESTRATOR, at=w.clock.now - 60, cause="the kernel ran out of memory", cwd=alpha)
+    w.killed(ORCHESTRATOR, at=w.clock.now - 60, cause="the machine ran out of memory", cwd=alpha)
     unit = w.view(ORCHESTRATOR)
-    assert values(unit, "state", "number", "killed") == ("ended", None, {"at": w.clock.now - 60, "cause": "the kernel ran out of memory", "seen": False})
+    assert values(unit, "state", "number", "killed") == ("ended", None, {"at": w.clock.now - 60, "cause": "the machine ran out of memory", "seen": False})
     assert unit["members"][0]["tracker"] == str(alpha / "agent/tickets"), "under the tracker of the repo it worked in"
-    w.killed(ORCHESTRATOR, cause="SIGKILL")
-    assert w.view(ORCHESTRATOR)["killed"]["cause"] == "SIGKILL"
+    w.killed(ORCHESTRATOR, cause="exited with error 3")
+    assert w.view(ORCHESTRATOR)["killed"]["cause"] == "exited with error 3"
     w.registered(ORCHESTRATOR, cwd=alpha)  # before the service has heard of it
     assert values(w.view(ORCHESTRATOR), "state", "killed") == ("idle", None)
 

@@ -53,7 +53,7 @@ it holds: what the statusline's numbers and a visit change, and nothing else of 
 
 REGISTRY, KILLED, RECORDER, STATUSLINES, UNITS = ("registry",), ("killed",), ("recorder",), ("statusline",), ("units",)
 SPENDER, HOURS, PURPOSES, JUDGED, RANKING, PLANS = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("ranking",), ("plans",)
-"""The readers that are no unit, beside JOBS: the session registry, the killed sessions and what records them, the statusline inputs and the names of the units'
+"""The readers that are no unit, beside JOBS: the session registry, the sessions that closed unexpectedly and what records them, the statusline inputs and the names of the units'
 state files, which the units share, the quota spender's state, the agent hours, what they were for, the queue's
 judgments, how the ranking that writes them stands and the declared plans. Every other reader of a read of the hub is a unit, by its key."""
 

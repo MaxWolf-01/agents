@@ -17,7 +17,8 @@
     --size-body: 15px;
     --alarm: var(--red);
     --slow: var(--yellow); /* a peer that answers too slowly */
-    --unseen-end: var(--orange); /* a session that ended unexpectedly since the user last looked */
+    /* a session that closed unexpectedly since the user last looked: by day the house's orange at the full chroma its hues have half of */
+    --unseen-end: light-dark(oklch(from var(--orange) calc(l * 1.2) calc(c * 2) h), var(--orange));
     --tty-job: var(--purple); /* a job waiting on what you type into it, and nothing else */
   }
 
@@ -211,11 +212,8 @@
   .unit .ic.tty { color: var(--tty-job); }
   .unit .ic.blocked { color: var(--alarm); }
   .unit .ic.runs { color: var(--accent-2); }
-  .unit .died.unseen { color: var(--unseen-end); }
   #jobs-unread { padding: 4px 9px; font: 11px/1.45 var(--font-mono); color: var(--alarm); overflow-wrap: anywhere; white-space: pre-line; }
-  #kills-missed { padding: 4px 9px; font: 11px/1.45 var(--font-mono); color: var(--accent-2); overflow-wrap: anywhere; }
-  #kills-missed code { font: inherit; user-select: all; }
-  #jobs-unread:empty, #kills-missed:empty { display: none; }
+  #jobs-unread:empty { display: none; }
   #hypervisor-off { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 6px 9px; border: 1px solid var(--accent-2);
     border-radius: var(--radius); font: 12px/1.45 var(--font-mono); color: var(--accent-2); cursor: pointer; }
   #hypervisor-off[hidden] { display: none; }
@@ -226,8 +224,8 @@
   .unit .called { color: var(--body); }
   .unit .sid { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   /* the session's name: a click copies it, the row staying where it is */
-  .unit [data-copy], #peek [data-copy] { cursor: pointer; border-radius: 3px; transition: color 150ms; }
-  .unit [data-copy]:hover, #peek [data-copy]:hover { color: var(--strong); text-decoration: underline dotted; text-underline-offset: 2px; }
+  :is(.unit, .kills-missed, #peek) [data-copy] { cursor: pointer; border-radius: 3px; transition: color 150ms; }
+  :is(.unit, .kills-missed, #peek) [data-copy]:hover { color: var(--strong); text-decoration: underline dotted; text-underline-offset: 2px; }
   /* the pin and the ✕ while the pointer is on the entry, stacked in the gutter under its mark, where no text runs; a pinned unit's pin always, filled */
   .unit .tools { position: absolute; top: 25px; left: 0; width: 8px; display: flex; flex-direction: column; align-items: center; } /* the mark's own column, so each sits on its axis */
   .unit .tools button { display: inline-flex; padding: 1px; border-radius: 3px; color: var(--muted); visibility: hidden; transition: color 150ms; }
@@ -372,9 +370,18 @@
   .aside-acts button:is(:hover, :focus-visible) { color: var(--accent); }
   .aside-acts button[aria-disabled="true"] { opacity: 0.4; color: var(--muted); cursor: default; }
   .aside-acts svg.i { width: 14px; height: 14px; }
-  .aside-acts .resume { display: inline; margin: 0; padding: 2px; }
-  .unit .cause { flex-basis: 100%; }
-  .unit .copy, .unit .forked, .unit .released, .unit .cause { color: var(--muted); }
+  .unit .copy, .unit .forked, .unit .released { color: var(--muted); }
+  /* one that closed unexpectedly: its name and when, and under them the cause, which wraps beside its two acts */
+  .unit.died .icons { padding-right: 88px; min-height: 20px; }
+  .unit.died .cause { white-space: normal; }
+  .died-acts { position: absolute; right: 7px; top: 24px; display: flex; align-items: center; gap: 10px; color: var(--muted); }
+  .died-acts button { display: inline-flex; border-radius: var(--radius); transition: color 150ms; }
+  .died-acts .resume { margin: 0; padding: 1px 6px; border: 1px solid var(--edge); color: var(--body); }
+  .died-acts button:is(:hover, :focus-visible) { color: var(--accent); text-decoration: none; }
+  .died-acts .resume:hover { border-color: var(--accent); }
+  .died-acts svg.i { width: 14px; height: 14px; }
+  .kills-missed { display: block; padding-bottom: 6px; font: 10.5px/1.45 var(--font-mono); color: var(--accent-2); overflow-wrap: anywhere; }
+  .kills-missed [data-copy] { display: block; color: var(--muted); }
   /* moving every idle or ended session of one host to another, at the rail's foot */
   .move-host { display: block; margin: 2px 0; padding: 2px 0; font: 11px/1.4 var(--font-mono); color: var(--muted); text-align: left; }
   .move-host:hover, .move-host:focus-visible, .move-host.armed { color: var(--accent); text-decoration: underline; }
@@ -798,6 +805,8 @@
   body.phone #rail .nav .name { font-size: 16px; }
   body.phone #rail .unit .icons, body.phone #rail .unit .badges { font-size: 12px; }
   body.phone .aside-acts button { padding: 8px; }
+  body.phone .unit.died .icons { padding-right: 116px; min-height: 34px; }
+  body.phone .died-acts button { padding: 8px; }
   body.phone .aside-acts svg.i { width: 18px; height: 18px; }
   body.phone #rail .unit .cap:not(:empty) { visibility: visible; }
   body.phone :is(#search, .reply textarea, #start-line, #start-prompt, #starter .other, .q-answer .q-field) { font-size: 16px; }
@@ -1027,7 +1036,6 @@
     id="start-button" data-cap="c" title="start a session (ctrl+alt+c)" aria-label="start a session" aria-controls="starter"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button></div>
   <div id="view" hidden></div>
   <div id="jobs-unread" role="status"></div>
-  <div id="kills-missed" role="status"></div>
   <button id="hypervisor-off" hidden></button>
   <div id="units"></div>
   <div id="aside-units"></div>
@@ -2875,7 +2883,7 @@ function render() {
     b.querySelector(".icons").append(...facts);
     if (u.session) b.dataset.session = u.session;
     else b.dataset.loose = "";
-    b.onclick = () => (u.killed && resumable(u) ? paneKey(resumeIn, u.unit) : frameUnit(u.unit));
+    b.onclick = () => frameUnit(u.unit);
     box.append(b);
     const tools = Object.assign(document.createElement("span"), { className: "tools" });
     if (pinnable) {
@@ -2892,16 +2900,7 @@ function render() {
     }
     if (tools.childElementCount) box.append(tools);
     if (u.dismissed && !u.killed) box.append(asideActs(u));
-    else if (resumable(u)) {
-      const resume = Object.assign(document.createElement("button"), { className: "resume", textContent: "resume",
-        title: resumeTitle(u) });
-      resume.onclick = () => paneKey(resumeIn, u.unit);
-      if (u.killed) {
-        const acts = span("aside-acts", "");
-        acts.append(resume, iconButton("unlist", "set it aside, off this list (ctrl+alt+d in it): its page and transcript stay", () => setAside(u.unit, true)));
-        box.append(acts);
-      } else box.append(resume);
-    }
+    else if (resumable(u)) box.append(resumeButton(u));
     if (u.unreachable && u.copy && !u.forked) {
       const fork = Object.assign(document.createElement("button"), { className: "resume", textContent: `fork onto ${home}`,
         title: forkTitle(u) });
@@ -2916,7 +2915,6 @@ function render() {
     const unread = new Map(read.units.filter(unreadJobs).map((u) => [u.host ?? home, u.jobs_unread]));
     const said = [...unread].map(([host, why]) => `the jobs on ${host} could not be read: ${why}`).join("\n");
     if ($("jobs-unread").textContent !== said) $("jobs-unread").textContent = said;
-    drawMissed();
     landStarts();
     const hits = found();
     if (hits) listFound(hits, unitRow);
@@ -2987,20 +2985,19 @@ function copyable(el, text, value, title) {
 }
 
 // The rail's list: the units pinned on top, in their places, then the rest as the view orders and groups them; under
-// them the hosts that do not answer, the loose pages, those that ended unexpectedly, the last first, the ended, and last the units set aside, the latest used first.
+// them the hosts that do not answer, the loose pages, those that closed unexpectedly, the ended, and last the units set aside, the latest used first.
 // A click on a section's heading, or Enter on it, folds it to its heading and the count of its rows, and unfolds it
 // again; this browser profile keeps which are folded.
 const folded = new Set((() => { try { return JSON.parse(localStorage.getItem("hub:folded")) ?? []; } catch { return []; } })());
-function section(id, label, rows, count = rows.length, unseen = 0) {
+function section(id, label, rows, count = rows.length) {
   const shut = folded.has(id) && count > 0;
   const h = Object.assign(document.createElement("h2"), { className: "section" });
   h.dataset.section = id;
   const b = Object.assign(document.createElement("button"), { type: "button", className: "fold",
     title: shut ? `${count} folded away: a click shows them` : "a click folds this away to its heading" });
   b.setAttribute("aria-expanded", String(!shut));
-  b.append(span("label", label), ...(shut ? [span("count", String(count))] : []), ...(unseen ? [span("unseen", "", `${unseen} since you last looked`)] : []));
+  b.append(span("label", label), ...(shut ? [span("count", String(count))] : []));
   b.onclick = () => {
-    if (unseen) sawKilled();
     if (!folded.delete(id)) folded.add(id);
     localStorage.setItem("hub:folded", JSON.stringify([...folded]));
     render();
@@ -3024,14 +3021,13 @@ function listUnits(unitRow) {
     }));
   const down = silentHosts().map((h) => [`down:${h.host}`, notAnswering(h.host, h.unreachable),
     (u) => u.host === h.host && u.session && u.state !== "ended", true]);
-  const lists = [...down, ["loose", "no session", (u) => !u.session], ["killed", "closed unexpectedly", (u) => u.killed],
-    ["ended", "ended", (u) => u.state === "ended" && !u.dismissed && !u.killed],
-    ["aside", "set aside", (u) => u.dismissed && !u.killed && (!u.unreachable || u.state === "ended")]];
-  $("aside-units").replaceChildren(...lists.flatMap(([id, name, holds, always]) => {
-    const units = state.units.filter((u) => !u.number && holds(u) && (!u.unlisted || u.killed || leaving.has(u.unit)));
-    if (id === "killed") units.sort((a, b) => b.killed.at - a.killed.at);
-    return units.length || always ? section(id, name, id === "ended" ? endedRows(units, unitRow) : units.map(unitRow), units.length, id === "killed" ? units.filter(unseenEnd).length : 0) : [];
-  }));
+  const list = ([id, name, holds, always]) => {
+    const units = state.units.filter((u) => !u.number && holds(u) && (!u.unlisted || leaving.has(u.unit)));
+    return units.length || always ? section(id, name, id === "ended" ? endedRows(units, unitRow) : units.map(unitRow), units.length) : [];
+  };
+  $("aside-units").replaceChildren(...[...down, ["loose", "no session", (u) => !u.session]].flatMap(list), ...killedSection(),
+    ...[["ended", "ended", (u) => u.state === "ended" && !u.dismissed && !u.killed],
+      ["aside", "set aside", (u) => u.dismissed && !u.killed && (!u.unreachable || u.state === "ended")]].flatMap(list));
   $("host-moves").replaceChildren(...hostMoves(heading));
   $("rail").style.setProperty("--host-ch", Math.max(0, ...(read.hosts ?? []).map((h) => h.host.length)));
   document.querySelector("#rail h2.section .fold")?.setAttribute("data-cap", "e"); // ctrl+alt+e's, shown with the rail's keys
@@ -3110,9 +3106,10 @@ function asideActs(u) {
   if (u.unlisted) acts.lastChild.append("put back");
   return acts;
 }
-const killedWords = (u) => `closed unexpectedly at ${dayClock(u.killed.at * 1000)}${u.killed.cause ? `: ${u.killed.cause}` : ""}`;
+const manyHosts = () => (read.hosts ?? []).length > 1;
+const killedWords = (u) => `closed unexpectedly at ${dayClock(u.killed.at * 1000)}${manyHosts() ? ` on ${u.host}` : ""}: ${u.killed.cause}`;
 const unseenEnd = (u) => !!u.killed && !u.killed.seen;
-// The user has looked at those that ended unexpectedly: each host is told until when, so that one that ends meanwhile stays new.
+// The user has looked at those that closed unexpectedly: each host is told until when, so that one that ends meanwhile stays new.
 function sawKilled() {
   const news = state.units.filter((u) => unseenEnd(u) && !u.unreachable);
   for (const host of new Set(news.map((u) => hostOf(u.unit)))) {
@@ -3122,13 +3119,53 @@ function sawKilled() {
   }
   if (news.length) render();
 }
-// Each host that has a unit for what records them and does not run it.
-function drawMissed() {
-  const hosts = read.killsMissed ?? [], line = $("kills-missed"), said = hosts.join("\n");
-  if ((line.dataset.said ?? "") === said) return;
-  line.dataset.said = said;
-  line.replaceChildren(...(hosts.length ? [`sessions that close unexpectedly go unrecorded on ${hosts.join(", ")}: `,
-    Object.assign(document.createElement("code"), { textContent: "systemctl --user start killed-sessions" })] : []));
+// Those that closed unexpectedly, the last first, one pinned on top among them; over them the hosts that have a unit for
+// what records them and do not run it, which stand there while the rows are folded away too.
+function killedSection() {
+  const units = state.units.filter((u) => u.killed).sort((a, b) => b.killed.at - a.killed.at), missed = read.killsMissed ?? [];
+  if (!units.length && !missed.length) return [];
+  const [h, ...rows] = section("killed", "closed unexpectedly", units.map(killedRow), units.length), unseen = units.filter(unseenEnd).length;
+  if (unseen) {
+    const fold = h.querySelector(".fold");
+    fold.append(span("unseen", "", `${unseen} since you last looked`));
+    fold.addEventListener("click", sawKilled);
+  }
+  if (!missed.length) return [h, ...rows];
+  const line = span("kills-missed", `not recording on ${missed.join(", ")}`), command = "systemctl --user start killed-sessions";
+  line.append(copyable(span("", ""), command, command, `starts what records them, run on ${missed.join(" and on ")}: a click copies it`));
+  return [h, line, ...rows];
+}
+function killedRow(u) {
+  const box = Object.assign(document.createElement("div"), { className: "unit quiet died" });
+  box.dataset.unit = u.unit;
+  const b = Object.assign(document.createElement("button"), { className: `nav${u.unit === current ? " current" : ""}` });
+  b.innerHTML = `<span class="mark"></span><span class="name"></span><span class="badges"></span><kbd class="cap"></kbd><span class="icons"></span>`;
+  b.querySelector(".name").textContent = u.title;
+  b.querySelector(".badges").append(span("when", dayClock(u.killed.at * 1000)));
+  b.querySelector(".icons").append(span("cause", u.killed.cause));
+  b.dataset.session = u.session;
+  const acts = span("died-acts", "");
+  if (resumable(u)) {
+    b.title = "a click resumes it in a new tmux window";
+    acts.append(resumeButton(u));
+  }
+  b.onclick = () => (resumable(u) ? paneKey(resumeIn, u.unit) : frameUnit(u.unit));
+  acts.append(iconButton("unlist", "set it aside, off this list (ctrl+alt+d in it): its page and transcript stay", () => setAside(u.unit, true)));
+  box.append(b, acts);
+  return box;
+}
+function resumeButton(u) {
+  const b = Object.assign(document.createElement("button"), { className: "resume", textContent: "resume", title: resumeTitle(u) });
+  b.onclick = () => paneKey(resumeIn, u.unit);
+  return b;
+}
+// The pointer at rest for half a second on a row of theirs is a look at them all.
+let restsOn = null, restTimer = null;
+function restOn(U) {
+  if (U === restsOn) return;
+  clearTimeout(restTimer);
+  restsOn = U;
+  if (U) restTimer = setTimeout(sawKilled, 500);
 }
 function rowIcons(u) {
   const item = (name, text, title, cls) => {
@@ -3140,7 +3177,6 @@ function rowIcons(u) {
   const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
   const out = [], facts = [], n = u.needs_you ?? {}, opened = fresh(u).length, waits = u.state === "idle" ? runs(u) : [];
   if (u.state === "waiting") out.push(item("alarm", "blocked", `blocked in its terminal${u.waiting_for ? `: ${u.waiting_for}` : ""}`, "blocked"));
-  if (u.killed) out.push(span(`died${unseenEnd(u) ? " unseen" : ""}`, dayClock(u.killed.at * 1000), killedWords(u)));
   if (u.tty_job) out.push(item("terminal", u.tty_job.job, waitsWords(u), "tty"));
   if (n.questions) out.push(item("question", String(n.questions), plural(n.questions, "open question"), "needs"));
   if (n.todos) out.push(item("todo", String(n.todos), plural(n.todos, "to-do"), "needs"));
@@ -3153,7 +3189,7 @@ function rowIcons(u) {
   const when = span("ago", u.last ? ago(u.last) : "", u.last ? `last turn ended ${dayClock(u.last * 1000)}` : undefined);
   if (u.last) when.dataset.at = u.last;
   facts.push(when, u.context ? contextUse(u.context) : span("ctx", ""));
-  if ((read.hosts ?? []).length > 1) facts.push(item("server", u.host, `runs on ${u.host}`, "host"));
+  if (manyHosts()) facts.push(item("server", u.host, `runs on ${u.host}`, "host"));
   const id8 = u.session?.slice(0, 8), name = u.short || id8;
   if (u.called) facts.push(copyable(span("called", ""), u.called, u.called, "what the session is called, the same through every handoff, move and rename: a click copies it"));
   if (name && !(u.called && name === id8)) facts.push(copyable(span("sid", ""), name, name === id8 ? u.session : name,
@@ -3161,20 +3197,21 @@ function rowIcons(u) {
   if (u.unreachable && u.copy) facts.push(span("copy", `copy, ${u.copy.state} ${dayClock(u.copy.at * 1000)}`, copyWords(u)));
   if (u.forked) facts.push(span("forked", `forked on ${u.forked.on}`, forkedWords(u)));
   if (u.released) facts.push(span("released", `released to ${u.released.to}`, releasedWords(u)));
-  if (u.killed?.cause) facts.push(span("cause", u.killed.cause, killedWords(u)));
   return { badges: out, facts };
 }
 
 // A row's detail, beside the rail, half a second after the pointer comes to rest on it: its whole title, its status
 // line, its state in words, its tree and session id, each of which a click copies, and when the hub first saw it.
-let peeked = null, peekTimer = null;
+let peeked = null, peekTimer = null; // the row's selector, since a unit can have two: its place on top, and among those that closed unexpectedly
+const rowOf = (box) => box && `.unit${box.classList.contains("died") ? ".died" : ":not(.died)"}[data-unit="${CSS.escape(box.dataset.unit)}"]`;
 function drawPeek() {
-  const u = peeked && unit(peeked), box = peeked && document.querySelector(`#rail .unit[data-unit="${CSS.escape(peeked)}"]`);
+  const box = peeked && document.querySelector(`#rail ${peeked}`), u = box && unit(box.dataset.unit);
   if (!u || !box || phone()) return $("peek").classList.remove("on");
   const p = $("peek");
   p.replaceChildren(span("title", u.title), ...(saidLine(u) ? [span("said", saidLine(u))] : []),
     span("state", (box.querySelector(".mark").title || box.querySelector(".mark").dataset.tip) || (u.killed ? killedWords(u) : u.state === "ended" ? "ended" : u.session ? "" : "pages no session opened")));
   const ids = span("ids", "");
+  if (u.killed && u.called) ids.append(copyable(span("called", ""), u.called, u.called, "what the session is called: a click copies it"));
   if (u.tree) ids.append(copyable(span("tree", ""), u.tree, u.tree, `the tree it works on${u.repo ? ` in ${u.repo}` : ""}: a click copies it`));
   if (u.session) ids.append(copyable(span("session", ""), u.session, u.session, "a click copies the session id"));
   if (u.started) ids.append(span("started", `first seen ${dayClock(u.started * 1000)}`));
@@ -3184,11 +3221,11 @@ function drawPeek() {
   p.style.top = `${Math.max(8, Math.min(row.top, innerHeight - p.offsetHeight - 8))}px`;
   p.classList.add("on");
 }
-function peekAt(U) {
+function peekAt(row) {
   clearTimeout(peekTimer);
-  if (U === peeked) return;
-  if (!U) { peekTimer = setTimeout(() => { peeked = null; drawPeek(); }, 150); return; }
-  peekTimer = setTimeout(() => { peeked = U; drawPeek(); if (unit(U)?.killed) sawKilled(); }, peeked ? 0 : 500);
+  if (row === peeked) return;
+  if (!row) { peekTimer = setTimeout(() => { peeked = null; drawPeek(); }, 150); return; }
+  peekTimer = setTimeout(() => { peeked = row; drawPeek(); }, peeked ? 0 : 500);
 }
 addEventListener("pointerdown", () => { pinning = false; }, true);
 
@@ -3237,8 +3274,11 @@ for (const host of [$("rail"), $("peek"), $("view-filter")]) {
   host.addEventListener("mouseover", (e) => tipAt(e.target.closest("[data-tip]")));
   host.addEventListener("mouseleave", () => tipAt(null));
 }
-$("rail").addEventListener("mouseover", (e) => peekAt(e.target.closest(".unit")?.dataset.unit ?? null));
-$("rail").addEventListener("mouseleave", () => peekAt(null));
+$("rail").addEventListener("mouseover", (e) => {
+  peekAt(rowOf(e.target.closest(".unit[data-unit]")));
+  restOn(e.target.closest(".unit.died")?.dataset.unit ?? null);
+});
+$("rail").addEventListener("mouseleave", () => { peekAt(null); restOn(null); });
 $("peek").addEventListener("mouseover", () => clearTimeout(peekTimer));
 $("peek").addEventListener("mouseleave", () => peekAt(null));
 
