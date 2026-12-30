@@ -685,11 +685,14 @@ def test_a_keeper_that_fails_is_not_taken_for_one_that_is_silent(fleet: Fleet) -
         assert queue.load().ended["dispatch-lamp-x"].code == 0
 
 
-def test_a_keeper_that_fails_at_its_list_alone_is_said_to(fleet: Fleet) -> None:
+def test_a_keeper_that_fails_at_its_list_alone_holds_up_nothing(fleet: Fleet) -> None:
+    fleet.add(LAPTOP, "x")
     fleet.losses = ["", "fails"]
-    with fleet.as_(LAPTOP), contextlib.redirect_stdout(said := io.StringIO()):
-        assert queue.View().run([]) == 0
-    assert said.getvalue().endswith("; now it fails, and what was asked for here waits for it: it broke\n")
+    with fleet.as_(LAPTOP), contextlib.redirect_stdout(said := io.StringIO()), contextlib.redirect_stderr(why := io.StringIO()):
+        assert queue.View(as_json=True).run([]) == 0
+    assert why.getvalue() == "queue: pc, which keeps the order, fails at its list, so this is what waits here alone: it broke\n"
+    seen = json.loads(said.getvalue())
+    assert seen["keeper"]["failed"] is None and [(one["name"], one["why"]) for one in seen["waiting"]] == [("dispatch-lamp-x", "it starts")]
 
 
 def test_a_laptop_that_fails_at_a_start_is_not_said_to_be_silent(fleet: Fleet) -> None:
@@ -701,10 +704,11 @@ def test_a_laptop_that_fails_at_a_start_is_not_said_to_be_silent(fleet: Fleet) -
 
 @pytest.mark.parametrize(("stderr", "says"), [
     (f"Traceback (most recent call last):\n  File \"queue\", line 351, in run\n{DIED}\n\n", DIED),
-    ("│ no such command │\n╰─────────────────╯\n", "│ no such command │"),
+    ("╭─ Unrecognized options ──────────╮\n│ Unrecognized options: tell-newer  │\n│ ───────────────────────────────── │\n"
+     "│ For full helptext, run queue --help │\n╰───────────────────────────────────╯\n", "Unrecognized options: tell-newer"),
     ("", "exit 7"),
 ])
-def test_what_a_failed_command_said_last_is_its_last_line_in_words(stderr: str, says: str) -> None:
+def test_what_a_failed_command_said_is_told_in_the_line_that_says_why(stderr: str, says: str) -> None:
     assert queue.last_said(stderr, 7) == says
 
 

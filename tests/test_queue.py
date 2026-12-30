@@ -466,13 +466,13 @@ def test_the_order_is_given_again_while_a_start_takes_long(home: Path, machines:
 
     def tell(target: str, order: dict) -> None:
         told.append(order["held"])
-        if C in order["held"]:
+        if sum(C in held for held in told) == 2:
             heard.set()
 
     def slow(one, target: str, number: str, lock: int) -> tuple[int, str]:
         assert queue.Hold(("c",), until="07:30").run([]) == 0
         assert queue.First(("a",)).run([]) == 0
-        assert heard.wait(120), "the hold made meanwhile was never told"
+        assert heard.wait(120), "the hold made meanwhile was not told again and again"
         return 0, ""
     monkeypatch.setattr(queue, "tell", tell)
     monkeypatch.setattr(queue, "LOOK", 0.01)
@@ -605,6 +605,23 @@ def test_the_command_acts_on_the_queues_machine_and_goes_there_from_any_other(
     assert in_process(queue.main, "wait", "a").returncode == 5
     monkeypatch.setenv("QUEUE_HERE", "1")
     assert in_process(queue.main, "wait", "a").returncode == 3 and len(went) == 2, "one that came over ssh goes no further"
+
+
+@pytest.mark.parametrize(("keeper", "code", "out", "err"), [
+    ((1, "", "Traceback\nKeyError: 'line'\n"), 0, "lamp-a started\n", "queue: faraway, which keeps the order, fails: KeyError: 'line'\n"),
+    ((127, "", "env: /mx/bin/queue: No such file or directory\n"), 0, "lamp-a started\n",
+     "queue: faraway, which keeps the order, fails: env: /mx/bin/queue: No such file or directory\n"),
+    ((255, "", "ssh: no route\n"), 0, "lamp-a started\n", ""),
+    ((1, "lamp-a did not start\n", ""), 1, "lamp-a did not start\n", ""),
+], ids=["it dies", "it has no queue", "it is silent", "it says that the start failed"])
+def test_a_wait_for_one_that_left_here_is_answered_here_where_the_keeper_fails(
+        listed: Callable, monkeypatch: pytest.MonkeyPatch, in_process: Callable, keeper: tuple[int, str, str], code: int, out: str, err: str) -> None:
+    listed(name="faraway", ssh="faraway")
+    put(item("a"))
+    queue.leave(A, queue.Ended(time.time(), 0, "lamp-a started"))
+    monkeypatch.setattr(queue.subprocess, "run", lambda words, **_: subprocess.CompletedProcess(words, *keeper))
+    done = in_process(queue.main, "wait", "a")
+    assert (done.returncode, done.stdout, done.stderr) == (code, out, err)
 
 
 def test_a_worker_is_started_with_the_ssh_agent_it_was_asked_for_with_while_that_is_there(home: Path) -> None:
@@ -924,11 +941,13 @@ def of_version(commit: str, at: Path) -> Path:
 def test_two_versions_order_and_start_a_worker_between_them(tmp_path: Path, version: str, older: str) -> None:
     old = of_version(the_one_before() if version == "the one before" else version, tmp_path / "old")
     two = TwoMachines(tmp_path, **{"keeper": BIN / "queue", "laptop": BIN / "queue", older: old})
+    two.on("keeper", "add", "dispatch-lamp-menu", *STARTS)
     added = two.on("laptop", "add", "dispatch-lamp-hub", *STARTS)
-    assert "lamp-hub is number 1 in the queue" in added.stdout, added
-    assert [one["name"] for one in json.loads(two.on("laptop", "--json").stdout)["waiting"]] == ["dispatch-lamp-hub"]
+    assert "lamp-hub is number 2 in the queue" in added.stdout, added
+    assert [one["name"] for one in json.loads(two.on("laptop", "--json").stdout)["waiting"]] == ["dispatch-lamp-menu", "dispatch-lamp-hub"], "the keeper's list"
     ran = two.on("keeper", "run")
-    assert ran.returncode == 0 and (tmp_path / "lamp/started").read_text() == f"agent@keeper laptop {tmp_path / 'lamp'}\n", ran
+    assert ran.returncode == 0 and (tmp_path / "lamp/started").read_text().splitlines() == [
+        f"agent@keeper {machine} {tmp_path / 'lamp'}" for machine in ("keeper", "laptop")], ran
     for machine in ("keeper", "laptop"):
         assert two.on(machine, "wait", "hub").stdout.startswith("lamp-hub started on agent@keeper")
 
@@ -940,6 +959,5 @@ def test_a_worker_waits_for_a_keeper_too_old_to_take_it(tmp_path: Path) -> None:
     died = "TypeError: Item.__init__() got an unexpected keyword argument 'harness'"
     added = two.on("laptop", "add", "dispatch-lamp-hub", *STARTS)
     assert added.returncode == 0 and f"takes it; now it fails at that: {died}" in added.stdout, added
-    assert two.on("laptop").stdout.endswith(f"what was asked for here waits for it: {died}\n")
-    state = json.loads((tmp_path / "laptop/state.json").read_text())
-    assert state["line"]["away"] is None and [one["name"] for one in state["waiting"]] == ["dispatch-lamp-hub"]
+    seen = json.loads(two.on("laptop", "--json").stdout)
+    assert seen["keeper"]["failed"] == died and [one["name"] for one in seen["waiting"]] == ["dispatch-lamp-hub"]

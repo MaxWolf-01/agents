@@ -11,7 +11,7 @@ Each orchestrator also asked the machines again and again by itself, so nobody c
 
 ## 2 Decision
 
-max ruled the first, the fifth and the seventh on 2026-12-28, and that work starts without pc on 2026-12-29.
+max ruled the one queue, the hold of one orchestrator and the enforced asking for room on 2026-12-28, and that work starts without pc on 2026-12-29.
 
 - One queue, on pc, holds the order of the workers of every machine that have not started, and the hypervisor changes it there.
 - Each machine keeps the workers asked for on it, and it alone starts them: pc says which starts now and where, and the machine does it unless it has already.

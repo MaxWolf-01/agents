@@ -101,7 +101,7 @@ class View:
     Away from the keeper this is its list, and, where it does not answer or fails, what this machine keeps itself.
 
     JSON (--json): {"runs": whether `queue run` is at work, "keeper": null on the keeper, elsewhere {"name", "answered": when it last did, in
-    seconds since the epoch, or null, "alone": whether this machine goes on without it, "failed": what it said where it answers with a failure, or null}, "waiting": [{"name", "asked": seconds since the epoch, "source":
+    seconds since the epoch, or null, "alone": whether this machine goes on without it, "failed": what it said where it fails at taking in what waits here, or null}, "waiting": [{"name", "asked": seconds since the epoch, "source":
     the user@host it was asked from, "at": the directory there, "account", "needs": [str], "why": what it waits for}], "starting": {name: the user@host},
     "first": [name], "held": {name or checkout: until when}, "only": {name: machine}, "checkouts": {user@host:directory: [the workers asked
     for there that wait or run]}, "machines": [as `hosts --json`]}.
@@ -111,18 +111,19 @@ class View:
     """As JSON."""
 
     def run(self, _: Sequence[str]) -> int:
-        keeper, failed = elsewhere(), ""
+        keeper, failed = elsewhere(), None
         if keeper:
             answer = say_to(keeper)  # so that its list has what was asked for here while it was away
             if isinstance(answer, Failed):
-                failed = answer.said
+                failed = answer
             elif answer is not None:
                 code, out = over_ssh(keeper["ssh"], ["env", "QUEUE_HERE=1", keeper["queue"], "view", *(["--json"] if self.as_json else [])])
                 if code == 0:
                     line = load().line
                     print(json.dumps(json.loads(out) | {"keeper": about(keeper, line)}, indent=2) if self.as_json else f"{out}\n{keeper_line(keeper, line)}")
                     return 0
-                failed = out if code != NO_SSH else ""
+                if code != NO_SSH:
+                    print(f"queue: {keeper['name']}, which keeps the order, fails at its list, so this is what waits here alone: {out}", file=sys.stderr)
         state, readings = load(), look()
         print(json.dumps(as_data(state, readings, at_work(), keeper, failed), indent=2) if self.as_json
               else as_text(state, readings, at_work(), time.time(), keeper, failed))
@@ -426,9 +427,18 @@ def is_mine(path: str) -> bool:
 
 
 def there(keeper: Mapping, args: Sequence[str], quiet: bool = False) -> int:
-    """This command on the keeper: ssh's exit, or its own; <quiet> where this machine can still answer itself."""
-    code = subprocess.call([*SSH, keeper["ssh"], shlex.join(["env", "QUEUE_HERE=1", keeper["queue"], *args])], stderr=subprocess.DEVNULL if quiet else None)
-    if code == NO_SSH and not quiet:
+    """This command on the keeper: ssh's exit, or its own; <quiet> for a `wait` this machine can still answer itself, where a keeper
+    that fails counts as one that does not answer."""
+    words = [*SSH, keeper["ssh"], shlex.join(["env", "QUEUE_HERE=1", keeper["queue"], *args])]
+    if quiet:
+        done = subprocess.run(words, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+        print(done.stdout, end="")
+        if done.stdout or done.returncode in (0, 3, 5, NO_SSH):  # a worker whose start failed is an exit 1 that says so
+            return done.returncode
+        print(f"queue: {keeper['name']}, which keeps the order, fails: {last_said(done.stderr, done.returncode)}", file=sys.stderr)
+        return NO_SSH
+    code = subprocess.call(words)
+    if code == NO_SSH:
         print(f"queue: {keeper['name']}, which keeps the order, does not answer", file=sys.stderr)
     return code
 
@@ -447,8 +457,10 @@ def over_ssh(to: str, words: Sequence[str], given: str = "", within: float = 60)
 
 
 def last_said(stderr: str, code: int) -> str:
-    """The last line in words of what a command said as it failed; of a Python traceback, the error."""
-    return next((line.strip() for line in reversed(stderr.splitlines()) if re.search(r"\w", line)), f"exit {code}")
+    """The line that says why a command failed: the last, as of a Python traceback, or the first in the box tyro draws, which ends in a hint."""
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    boxed = [line.strip("│ ") for line in lines if line.startswith("│")]
+    return [*boxed[:1], *lines[-1:], f"exit {code}"][0]
 
 
 # --- the rule
@@ -520,7 +532,7 @@ class Line:
 
     answered: float | None = None  # when it last took in what waits here
     away: float | None = None  # since when it has not answered, or cannot reach this machine, as with its ssh key still locked after a boot
-    tried: float = 0  # when it last did not take in what waits here, for whatever reason
+    tried: float = 0  # when it last did not answer, failed, or could not reach this machine
     heard: int = 0  # the last write of the state here that it knows of
 
     def alone(self, at: float) -> bool:
@@ -1187,7 +1199,7 @@ def look() -> list[Reading]:
 # --- what a reader sees
 
 
-def as_data(state: State, readings: Sequence[Reading], working: bool, keeper: Mapping | None = None, failed: str = "") -> dict:
+def as_data(state: State, readings: Sequence[Reading], working: bool, keeper: Mapping | None = None, failed: Failed | None = None) -> dict:
     now = turns(state, readings, later=not_taken(keeper, failed))
     return {"runs": working, "keeper": keeper and about(keeper, state.line, failed), "starting": {name: begun.on for name, begun in state.starting.items()},
             "waiting": [{"name": one.name, "asked": round(one.asked), "source": one.source, "at": one.at, "account": one.account, "needs": list(one.needs),
@@ -1197,7 +1209,7 @@ def as_data(state: State, readings: Sequence[Reading], working: bool, keeper: Ma
             "machines": [asdict(r) for r in readings]}
 
 
-def as_text(state: State, readings: Sequence[Reading], working: bool, at: float, keeper: Mapping | None = None, failed: str = "") -> str:
+def as_text(state: State, readings: Sequence[Reading], working: bool, at: float, keeper: Mapping | None = None, failed: Failed | None = None) -> str:
     lines = [line for host in dict.fromkeys(r.host for r in readings) for line in machine_lines([r for r in readings if r.host == host])]
     lines += ["", "waiting to start" if state.waiting else "nothing waits to start"]
     now, width = turns(state, readings, later=not_taken(keeper, failed)), max((len(called(one.name)) for one in state.waiting), default=0)
@@ -1208,22 +1220,22 @@ def as_text(state: State, readings: Sequence[Reading], working: bool, at: float,
     return "\n".join([*lines, *(["", keeper_line(keeper, state.line, failed)] if keeper else [])])
 
 
-def not_taken(keeper: Mapping | None, failed: str) -> dict[str, str]:
+def not_taken(keeper: Mapping | None, failed: Failed | None) -> dict[str, str]:
     """Why every worker asked for here waits while the keeper fails, as `turns` takes it."""
-    return {hosts.here(): f"{keeper['name']}, which keeps the order, fails"} if keeper and failed else {}
+    return {hosts.here(): f"{keeper['name']}, which keeps the order, fails"} if failed else {}
 
 
-def about(keeper: Mapping, line: Line, failed: str = "") -> dict:
-    return {"name": keeper["name"], "answered": line.answered, "alone": line.alone(time.time()), "failed": failed or None}
+def about(keeper: Mapping, line: Line, failed: Failed | None = None) -> dict:
+    return {"name": keeper["name"], "answered": line.answered, "alone": line.alone(time.time()), "failed": failed and failed.said}
 
 
-def keeper_line(keeper: Mapping, line: Line, failed: str = "") -> str:
+def keeper_line(keeper: Mapping, line: Line, failed: Failed | None = None) -> str:
     """When the keeper last answered, and what its silence or its failure means here."""
     days = "" if line.answered is None or time.time() - line.answered < 86400 else time.strftime(" on %Y-%m-%d", time.localtime(line.answered))
     last = f"last answered at {clock(line.answered)}{days}" if line.answered else "has not answered yet"
     said = f"{keeper['name']}, which keeps the order, {last}"
     if failed:
-        return f"{said}; now it fails, and what was asked for here waits for it: {failed}"
+        return f"{said}; now it fails, and what was asked for here waits for it: {failed.said}"
     if line.away is None:
         return said
     return f"{said}; this machine starts what was asked for here itself{'' if line.alone(time.time()) else f' from {clock(line.away + ALONE)} on'}"
