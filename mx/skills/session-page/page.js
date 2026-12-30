@@ -861,7 +861,7 @@ const fetchTurns = async (end) => {
   const was = Object.fromEntries(Object.entries(renamed).map(([old, id]) => [id, old])), records = JSON.parse(page.getElementById("sources").textContent)
   for (const b of added) {
     if (b.matches("details")) b.open = false
-    Object.assign(b.dataset, { calls, turn: was[b.id] ?? b.id })
+    Object.assign(b.dataset, { calls, context: end.dataset.context, turn: was[b.id] ?? b.id })
     sources[b.id] = records[b.dataset.turn]
   }
   for (const whole of ["session", "session-meta"]) sources[whole] = `${records[whole]}\n---\n\n${sources[whole]}`
@@ -874,7 +874,8 @@ const fetchTurns = async (end) => {
   blocks.push(...added)
   turns.push(...added.filter((b) => b.matches("details.turn")))
   runs.push(...folds)
-  const marks = added.map(tickOf)
+  const marks = [...page.querySelectorAll("#strip .tick")]
+  for (const mark of marks) { const of = mark.getAttribute("href").slice(1); mark.setAttribute("href", `#${renamed[of] ?? of}`) }
   ticks.push(...marks)
   document.getElementById("strip").append(...marks)
   watchRuns(folds)
@@ -884,15 +885,6 @@ const fetchTurns = async (end) => {
   dispatchEvent(new Event("turns"))
   refade()
   return added
-}
-// a turn's mark on the scroll bar, as the renderer writes one (`strip`)
-const tickOf = (b) => {
-  const part = (cls, text) => Object.assign(document.createElement("span"), { className: cls, textContent: text })
-  const tick = Object.assign(document.createElement("a"), { className: "tick", href: `#${b.id}`, tabIndex: -1 })
-  tick.dataset.when = b.dataset.at ? new Date(b.dataset.at).toLocaleString("sv").slice(0, 16) : ""
-  const says = b.matches("details") ? b.querySelector(".hl") : b.querySelector(".reply > *")
-  tick.append(part("of", b.matches("details") ? `Turn ${b.dataset.turn.slice(1)}` : "Chat"), " ", part("hl", says?.textContent.trim() ?? ""))
-  return tick
 }
 const lengthen = async () => {
   const added = await extend()
@@ -1013,6 +1005,7 @@ refade()
 // ---- a turn by its number: t, then the digits it shows
 
 let typed = null  // the digits typed after t, while a turn is being named
+const numberOf = (t) => (t.dataset.turn ?? t.id).slice(1)
 const numbered = () => turns.filter((t) => /^t\d+$/.test(t.id)).map((t) => t.id.slice(1))
 const forms = (key) => [key, String(+key)]  // 07 is typed as 07 or as 7
 const goTo = (key) => {
@@ -1025,8 +1018,9 @@ const goTo = (key) => {
 // a turn named by the digits so far, and whether a longer number still starts with them
 const named = () => numbered().find((k) => forms(k).includes(typed))
 const longer = () => numbered().some((k) => forms(k).some((f) => f.length > typed.length && f.startsWith(typed)))
+// turn 00 is what the context took over, and no turn of its own
 const notHere = () => {
-  if (moreLink() && +typed < Math.min(...numbered())) seek(`t${typed.padStart(2, "0")}`)
+  if (moreLink() && +typed < Math.min(...numbered().map(Number).filter(Boolean))) seek(`t${typed.padStart(2, "0")}`)
   else say(`no turn ${typed}`)
   typed = null
 }
@@ -1052,7 +1046,7 @@ const byNumber = (e) => {
 
 // ---- tooltips
 
-// An element's `data-tip` shows below it after 750 ms of hover, centred on it and kept inside the window: an
+// An element's `data-tip` shows below it, or above it where the window ends, after 750 ms of hover, centred on it and kept inside the window: an
 // overlay fixed to the window, so a pane that clips its overflow cannot cut it off.
 const tipBox = Object.assign(document.createElement("div"), { className: "tip", role: "tooltip" })
 document.body.append(tipBox)
@@ -1069,9 +1063,9 @@ document.addEventListener("pointermove", (e) => {
     // the first line is the tooltip's title, the rest what it says beneath
     const [first, ...rest] = el.dataset.tip.split("\n")
     tipBox.replaceChildren(Object.assign(document.createElement("b"), { textContent: first }), ...(rest.length ? ["\n" + rest.join("\n")] : []))
-    const r = el.getBoundingClientRect(), w = tipBox.offsetWidth
+    const r = el.getBoundingClientRect(), w = tipBox.offsetWidth, h = tipBox.offsetHeight
     tipBox.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2))}px`
-    tipBox.style.top = `${r.bottom + 6}px`
+    tipBox.style.top = `${r.bottom + 6 + h > innerHeight ? r.top - 6 - h : r.bottom + 6}px`
     tipBox.classList.add("on")
   }, 750)
 })
@@ -1115,7 +1109,7 @@ const sources = JSON.parse(document.getElementById("sources").textContent)
 const copyTurn = (b) => {
   if (!b) { say("no turn yet"); return }
   write(sources[b.id], b.querySelector(".copy-turn"))
-  say(`copied ${b.matches(".chat") ? "the chat turn" : "turn " + b.id.slice(1)} as markdown`)
+  say(`copied ${b.matches(".chat") ? "the chat turn" : "turn " + numberOf(b)} as markdown`)
 }
 const copySession = (source, el) => {
   if (!blocks.length) { say("no turn yet"); return }
@@ -1336,7 +1330,7 @@ document.addEventListener("keydown", (e) => {
       const turn = focused && focused.matches("details.turn") ? focused : turns[0]
       const link = turn?.querySelectorAll(".links a[data-artefact]")[+e.key - 1]
       if (link) link.click()  // a click, so whatever handles one on the page handles the key too
-      else say(`turn ${turn ? turn.id.slice(1) : ""} has no artefact ${e.key}`)
+      else say(`turn ${turn ? numberOf(turn) : ""} has no artefact ${e.key}`)
     }
   }
   e.preventDefault()

@@ -2302,7 +2302,7 @@ def strip(rows: tuple[Row, ...], before: tuple[Chapter, ...]) -> str:
     puts the questions on, and at its foot the control that goes on to the context before."""
     marks = "".join(f'<a class="tick" href="#{block_id(r.turn)}" tabindex="-1" data-when="{esc(r.when)}"><span class="of">{"Chat" if isinstance(r.turn, Chat) else f"Turn {r.key}"}</span> '
                     f'<span class="hl">{esc(headline(r.turn))}</span></a>' for r in rows)
-    more = f'<button type="button" class="strip-more" id="strip-more" aria-label="show the earlier turns">{ICONS["down"]}</button>' if before else ""
+    more = f'<button type="button" class="strip-more" id="strip-more" aria-label="show the earlier turns"{tip("Show the earlier turns")}>{ICONS["down"]}</button>' if before else ""
     return f'\n    <nav class="strip" id="strip" aria-label="the turns, as their scroll bar"><span class="thumb"></span>{marks}</nav>{more}' if rows or before else ""
 
 
@@ -2655,7 +2655,7 @@ def ask_row(q: Asked, own: Path) -> str:
     places = link("asked in", q.place) if q.answered in (None, q.place) else link("asked in", q.place) + link("answered in", q.answered)
     answer = f'<div class="prose">{answer_html(q.answer, q.answered.context, own)}</div>' if q.answered else '<p class="ask-none">No answer yet.</p>'
     return f"""
-<details class="ask" data-ask="{esc(q.id)}" data-turn="{q.place.turn if here else ""}" data-from="{"" if here else q.at[:10]}" data-earlier="{int(bool(q.answered) and q.answered.context != own)}" data-answered="{int(bool(q.answer))}" data-words="{esc(f"Again, from {named_turn(q.place)}{came}: {q.words}")}">
+<details class="ask" data-ask="{esc(q.id)}" data-turn="{q.place.turn}" data-context="{"" if here else esc(q.place.context.name)}" data-from="{"" if here else q.at[:10]}" data-earlier="{int(bool(q.answered) and q.answered.context != own)}" data-answered="{int(bool(q.answer))}" data-words="{esc(f"Again, from {named_turn(q.place)}{came}: {q.words}")}">
   <summary><span class="v-num ask-turn"{"" if q.place.number else ' role="img" aria-label="a chat turn"'}{tip(f"{named_turn(q.place)[0].upper()}{named_turn(q.place)[1:]}{came}{chr(10)}{headline_of(q.place)}")}>{q.place.number or ICONS["note"]}</span><span class="ask-state" role="img"></span><span class="ask-title"><span class="ask-q">{strip_links(inline(q.title, paths=False))}</span>{"" if q.answer else ' <span class="ask-says">no answer yet</span>'}</span><button type="button" class="ib ask-pin" data-ask-act="pin" aria-keyshortcuts="s">{ICONS["pin"]}</button></summary>
   <div class="ask-body"><p class="ask-words">{esc(q.words)}</p>{answer}
   <p class="ask-places">{places}</p>

@@ -8,7 +8,7 @@
   const fly = Object.assign(document.createElement("div"), { className: "fly", id: "strip-card", hidden: true })
   document.body.append(fly)
   const RANK = ["fresh", "none", "read"]  // of several questions in a turn, whose state its mark shows
-  const askedIn = (b) => asks.rows.filter((row) => row.dataset.turn === b.id)
+  const askedIn = (b) => asks.rows.filter((row) => row.dataset.turn === (b.dataset.turn ?? b.id) && row.dataset.context === (b.dataset.context ?? ""))
   const scale = () => pane.scrollHeight / strip.clientHeight  // px of the turns to one of the bar
   let at = []  // each block's height in the bar, in px
   const stops = ends.map((end) => ({ end, mark: Object.assign(document.createElement("span"), { className: "stop-mark" }) }))

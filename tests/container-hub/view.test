@@ -1837,10 +1837,11 @@ def a_session_goes_on_in_another_context(w: World) -> None:
     v.keyboard.type(", gone on")
     settles("...kept for the context it is in now", "half a thought, gone on", lambda: w.api("/api/draft", {"unit": after}).get("draft"))
 
+    notes = fakes.page(w.home / "notes/plan.html", "<!doctype html><h1>Notes on the plan</h1>")
     for context, said in ((ANSWERING, "The plan"), (after, "The build")):
         there = w.home / ".claude/session-pages" / context
         (there / "turns").mkdir(parents=True, exist_ok=True)
-        (there / "turns/01.md").write_text(f"---\ndate: 2026-12-27\n---\n\n# {said}\n\nDone.\n")
+        (there / "turns/01.md").write_text(f"---\ndate: 2026-12-27\n---\n\n# {said}\n\nSee [the notes]({notes}).\n")
         if context == after:
             (there / "previous").write_text(ANSWERING)
             (there / "handoff.md").write_text("# What the plan left\n")
@@ -1852,6 +1853,17 @@ def a_session_goes_on_in_another_context(w: World) -> None:
     settles("...which goes on by the turns of the context before, in place", (["The build", "The plan"], after), lambda: (its.evaluate(headlines), w.current()))
     its.click(".context-end .stop a")
     settles("...and what that one handed over opens from where it ended", "What the plan left", lambda: w.frame_at("/handoff.md").locator("h1").inner_text())
+    alone = w.context.new_page()
+    alone.goto(its.url)
+    alone.click(".earlier-turns")
+    alone.wait_for_function("document.querySelectorAll('details.turn').length === 2")
+    alone.evaluate("[...document.querySelectorAll('details.turn')].at(-1).open = true")
+    with w.context.expect_page() as opened:
+        alone.locator("details.turn").last.get_by_text("the notes").click()
+    check("a file its turns link opens from the page in a tab of its own too", f"/f{urllib.parse.quote(str(notes))}", urllib.parse.urlsplit(opened.value.url).path)
+    opened.value.close()
+    alone.close()
+    v.bring_to_front()
     v.keyboard.press("Control+Alt+0")
     settles("(home)", (None, "/"), at)
     v.go_back()

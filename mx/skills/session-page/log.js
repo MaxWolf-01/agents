@@ -61,11 +61,11 @@
     if (integrity) Object.assign(s, { integrity, crossOrigin: "anonymous" })
     document.head.append(s)
   })
-  // the steps of an earlier context's turns by the file they are in, each file read once; null where there is none
+  // the steps of an earlier context's turns by the file they are in, each file read once; undefined until it is, null where there is none
   const earlier = new Map()
   const loadEarlier = (src) => {
     if (earlier.has(src)) return
-    earlier.set(src, null)
+    earlier.set(src, undefined)
     reads = reads.then(async () => {
       const own = window.toolCalls
       window.toolCalls = null
@@ -203,7 +203,7 @@
   const label = (b) => {
     if (b === LIVE) return '<span class="now-line"></span>'
     if (!b) return "no turn yet"
-    return `<span class="v-num">${b.matches("details.turn") ? b.id.slice(1) : "chat"}</span> ${esc(gist(b))}`
+    return `<span class="v-num">${b.matches("details.turn") ? numberOf(b) : "chat"}</span> ${esc(gist(b))}`
   }
   const gist = (b) => ticks[blocks.indexOf(b)].querySelector(".hl").textContent
   let shownFor = null
@@ -291,9 +291,10 @@
     const began = shownFor === LIVE && (window.liveCalls.heard?.[0] ?? first)
     const span = began ? running(began) : !first ? "" : `<span class="took" data-tip="From the first step to the last">${took(secs(first.at, last.done || last.at))}</span>`
     const work = stretches(steps, shownFor === LIVE)
+    const from = shownFor?.dataset?.calls, calls = from ? earlier.get(from) : settled ? window.toolCalls ?? null : undefined
     const empty = shownFor === LIVE ? "no tool calls yet"
-      : !settled ? "loading the tool calls…"
-      : !window.toolCalls ? "the tool calls are not beside this page: the next turn's render writes them"
+      : calls === undefined ? "loading the tool calls…"
+      : !calls ? from ? "the tool calls are not beside that turn's page" : "the tool calls are not beside this page: the next turn's render writes them"
       : "no tool calls for this turn"
     panel.innerHTML = `
       <div class="log-head">

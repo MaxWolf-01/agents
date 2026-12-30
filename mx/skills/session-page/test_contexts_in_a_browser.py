@@ -15,9 +15,10 @@ from pathlib import Path
 
 import pytest
 
+import base_harness
 import browsing
 from session_checks import Context
-from session_page import HANDOFF, PAGE, read_session, write_page
+from session_page import CARRIED, HANDOFF, PAGE, read_session, write_page
 
 pytestmark = pytest.mark.full_path
 
@@ -38,7 +39,7 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"),
                                  args=[f"--mx-run={os.environ.get('MX_RUN') or os.getcwd()}", "--disable-smooth-scrolling"])
-    context = browser.new_context(viewport={"width": 1440, "height": 900}, reduced_motion="reduce")
+    context = browser.new_context(permissions=["clipboard-read", "clipboard-write"], viewport={"width": 1440, "height": 900}, reduced_motion="reduce")
     page = context.new_page()
     page.set_default_timeout(15_000)
     errors, out = [], {}
@@ -98,9 +99,16 @@ def three_contexts(long: int = 1) -> tuple[Context, Context, Context]:
     third = numbered_on(THIRD, second, day=2)
     for n in (4, 5):
         third.turn(f"message {n}", *LINES * long)
+    one_session(first, second, third)
     for context in (first, second, third):
         rendered(context)
     return first, second, third
+
+
+def one_session(*contexts: Context) -> None:
+    """The contexts are those of one session on record, by whose code each page keeps the reader's place."""
+    base_harness.save(base_harness.DEFAULTS | {"id": "k7m4xffffffffff2", "code": "k7m4", "contexts": [
+        {"id": context.directory.name, "harness": "claude", "since": 0, "why": "new"} for context in contexts]})
 
 
 @pytest.mark.starts_process
@@ -135,6 +143,8 @@ out["reloaded"] = turns()
 @pytest.mark.starts_process
 def test_a_turn_of_an_earlier_context_is_reached_by_its_number_a_link_to_it_and_a_link_to_its_page() -> None:
     first, _, newest = three_contexts()
+    # what it took over from the context before is no turn of its own
+    (newest.directory / "turns" / CARRIED).write_text("---\ndate: 2026-10-05\n---\n\n# Carried over from the context before\n")
     newest.turn("message 6", "See [turn 02](#t02).", f"And [the first]({(first.directory / PAGE).as_uri()}#t01).")
     page = rendered(newest)
     out = drive(page, """
@@ -163,18 +173,17 @@ page.wait_for_function("document.querySelector('.blk.cur')?.id === 't03'")
 
 @pytest.mark.starts_process
 def test_a_reader_among_the_turns_stays_there_when_the_context_is_replaced_under_them() -> None:
-    _, _, third = three_contexts(long=4)
+    first, second, third = three_contexts(long=4)
     page = rendered(third)
     fourth = numbered_on("44444444-0000-4000-8000-000000000000", third, day=3)
     fourth.turn("message 6", *LINES)
+    one_session(first, second, third, fourth)
     rendered(fourth)
     out = drive(page, f"""
 for key in ("G", "Enter"):
     page.keyboard.press(key)
 page.mouse.move(400, 500); page.mouse.wheel(0, 1000)
 page.wait_for_function("document.querySelector('.blk.cur')?.id === 't04'")
-# one code names the session's page in every context, which these contexts, of no session on record, do not have
-page.evaluate("(to) => {{ save(); sessionStorage.setItem('session-page:' + to, sessionStorage.getItem(KEY)) }}", {fourth.directory.name!r})
 page.goto(page.url.replace({THIRD!r}, {fourth.directory.name!r}))
 shows("t04")
 page.wait_for_function("document.querySelector('.blk.cur')?.id === 't04'")
@@ -202,6 +211,7 @@ def test_contexts_that_each_began_at_turn_one_stand_on_one_page_and_each_link_st
     first = Context(FIRST)
     first.turn("message 1", *LINES)
     first.turn("message 2", "As [turn 01](#t01) says.")
+    first.found(1, ("How deep is the pond?", "Two metres."))
     record = first.directory / "turns" / "01.md"
     record.write_text(record.read_text() + "\n## Questions\n\n- [Q1] **Which pump?**\n  - (a) the old\n  - (b) the new\n")
     answered = first.directory / "turns" / "02.md"
@@ -219,8 +229,14 @@ out["turn"] = where()
 page.click("#t02 .answers a")
 out["asked"] = where()
 page.keyboard.press("y")
+out["copied"] = page.evaluate("navigator.clipboard.readText()")
+out["marked"] = page.evaluate("[...document.querySelectorAll('#strip .tick[data-state]')].map((t) => t.getAttribute('href').slice(1))")
+page.keyboard.press("l")
+out["log"] = page.wait_for_selector(".log-head .v-num").inner_text()
 """)
-    assert out == {"turns": ["t01", "t02", f"{FIRST[:8]}-t01"], "turn": f"{FIRST[:8]}-t01", "asked": f"{FIRST[:8]}-t01"}
+    theirs = f"{FIRST[:8]}-t01"
+    assert "**Which pump?**" in out.pop("copied")
+    assert out == {"turns": ["t01", "t02", theirs], "turn": theirs, "asked": theirs, "marked": [theirs], "log": "01"}
 
 
 @pytest.mark.starts_process

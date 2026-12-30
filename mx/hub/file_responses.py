@@ -167,11 +167,11 @@ CATCH_LINKS = r"""<script>(() => {
   try { caught = top.wcCatch; } catch {}
   if (caught) { try { caught(window); } catch {} return; }
   const relay = location.pathname.match(/^\/h\/[^/]+(?=\/)/)?.[0] ?? "";
-  addEventListener("DOMContentLoaded", () => {
-    for (const a of document.querySelectorAll('a[href^="file:" i]')) {
-      try { const u = new URL(a.href); a.href = `${relay}/f${u.pathname}${u.search}${u.hash}`; } catch {}
-    }
-  });
+  // as a link is about to be followed, whenever a script put it there
+  for (const ev of ["pointerdown", "focusin", "click"]) addEventListener(ev, (e) => {
+    const a = e.target.closest?.('a[href^="file:" i]');
+    if (a) try { const u = new URL(a.href); a.href = `${relay}/f${u.pathname}${u.search}${u.hash}`; } catch {}
+  }, true);
 })();</script>""".encode()
 # The call goes after a byte order mark and a doctype; ahead of either, it would put the page in quirks mode.
 FIRST = re.compile(rb"(?:\xef\xbb\xbf)?(?:(?:\s|<!--.*?-->)*<!doctype[^>]*>)?", re.I | re.S)
