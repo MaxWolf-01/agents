@@ -91,6 +91,10 @@ CARRIED_ITEM = re.compile(r"^- \[([^\]]+)\]", re.M)  # the handle a question or 
 # was read, and the session it named. `successors` asks every session beside the one being read
 # for its `previous`, so without it a process reading N sessions reads each of those files N times.
 PREVIOUS_READ: dict[str, tuple[tuple[int, ...], str]] = {}
+# Per-place lookups `(predecessor_of, successors_of)` backed by `following_in`, set by a caller
+# that reads many sessions so each directory's `previous` is read once per place rather than once
+# per session read.
+FOLLOWING: ContextVar[tuple[Callable[[Path, str], str], Callable[[Path, str], tuple[str, ...]]] | None] = ContextVar("FOLLOWING", default=None)
 # A `previous` changed less than this long ago is read every time rather than remembered: a rewrite
 # within one tick of the filesystem's clock can leave its size and times as they were. Two seconds
 # is FAT's tick, the coarsest a local filesystem keeps; a network filesystem whose server's clock
@@ -436,8 +440,8 @@ def predecessor(directory: str | os.PathLike) -> str:
 def sessions_before(directory: Path) -> Iterator[Path]:
     """The directories of the sessions `directory`'s goes on from, over handoffs, the last one first; that of one which has
     none here is where it would be beside the one it handed over to."""
-    passed = {directory.name}
-    while (named := predecessor(directory)) and named not in passed:
+    following, passed = FOLLOWING.get(), {directory.name}
+    while (named := following[0](directory.parent, directory.name) if following is not None else predecessor(directory)) and named not in passed:
         passed.add(named)
         yield (directory := kept_in(directory, named))
 
@@ -487,17 +491,39 @@ def fork_of(directory: Path) -> "Fork | None":
     return Fork(host=host, session=session, page=page / PAGE, title=title_of(page), pulled=pulled)
 
 
+def following_in(place: Path, looked: Callable[[str], object] = lambda path: None) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+    """Every `previous` directly under `place` in one pass: `{session: previous}` and `{previous: (session, ...)}`."""
+    before: dict[str, str] = {}
+    after: dict[str, list[str]] = {}
+    try:
+        with os.scandir(place) as entries:
+            for entry in entries:
+                if entry.is_dir():
+                    looked(os.path.join(entry.path, PREVIOUS))
+                    if named := predecessor(entry.path):
+                        before[entry.name] = named
+                        if named != entry.name:
+                            after.setdefault(named, []).append(entry.name)
+    except OSError:
+        return {}, {}
+    return before, {k: tuple(sorted(v)) for k, v in after.items()}
+
+
 def successors(directory: Path) -> dict[str, Path]:
     """The directories of the sessions whose `previous` names `directory`'s, by id, wherever they are
     (`neighbourhoods`), whether or not they hold a page yet: one handoff split into several has
     several."""
-    found = {}
+    found, following = {}, FOLLOWING.get()
     for place in reversed(neighbourhoods(directory)):  # the nearest place wins for a session found twice
-        if place.is_dir():
+        if following is not None:
+            named = following[1](place, directory.name)
+        elif place.is_dir():
             # by os's own calls on strings: this runs once for every session beside each one read
             with os.scandir(place) as entries:
                 named = [e.name for e in entries if e.name != directory.name and e.is_dir() and predecessor(e.path) == directory.name]
-            found |= {name: place / name for name in named}
+        else:
+            continue
+        found |= {name: place / name for name in named}
     return found
 
 
