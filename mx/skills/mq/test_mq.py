@@ -2,6 +2,7 @@
 
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
@@ -548,6 +549,7 @@ def test_a_killed_callers_request_holds_nobody_up(repo: Path, tmp_path: Path) ->
     os.mkfifo(held)
 
     killed = start(repo, "merge", "killed", "--into", "master", "--check", f"exec cat {gate} > {held}")
+    until(killed, "checking")
     with open(held) as held_open_by_the_check:
         os.killpg(killed.pid, signal.SIGKILL)
         finish(killed)
@@ -625,10 +627,14 @@ def test_a_stopped_check_takes_the_request_it_made_in_another_repo_with_it(repo:
     os.mkfifo(held)
 
     run = start(repo, "merge", "feature", "--into", "master", "--check",
-                f"cd {tmp_path}/another && echo m | {SCRIPT} merge origin/feature --into master --check 'exec cat {gate} > {held}'")
-    with open(held):  # opens once the inner check runs
-        run.send_signal(signal.SIGTERM)
-        assert finish(run) == 143
+                f"cd {tmp_path}/another && echo m | {SCRIPT} merge origin/feature --into master --check 'echo > {held}; exec cat {gate}'")
+    inner_check_runs, call_ended = os.open(held, os.O_RDONLY | os.O_NONBLOCK), os.pidfd_open(run.pid)
+    first, _, _ = select.select([inner_check_runs, call_ended], [], [])
+    os.close(inner_check_runs)
+    os.close(call_ended)
+    assert first == [inner_check_runs], run.stderr.read()
+    run.send_signal(signal.SIGTERM)
+    assert finish(run) == 143
 
     for one in (repo, tmp_path / "another"):
         assert git(one, "worktree", "list", "--porcelain").count("worktree ") == 1
@@ -759,10 +765,12 @@ def start(repo: Path, *args: str) -> subprocess.Popen[str]:
 
 def until(run: subprocess.Popen[str], word: str) -> str:
     """The first line of the run's stderr holding the word; the run saying it is the event the test waits on."""
+    said = []
     for line in run.stderr:
         if word in line:
             return line
-    raise AssertionError(f"the run ended without saying {word!r}")
+        said.append(line)
+    raise AssertionError(f"the run ended without saying {word!r}: {''.join(said)}")
 
 
 def finish(run: subprocess.Popen[str]) -> int:
