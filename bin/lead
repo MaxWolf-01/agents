@@ -287,11 +287,11 @@ def waiting_elsewhere(silent: Mapping[str, str | None]) -> list[str]:
 
 
 def install(copy: Path, stamp: str) -> list[str]:
-    """Takes over the queue's order and the drain's log from a copy; what is put aside for them."""
+    """Takes over the queue's order and the drain's log and results from a copy; what is put aside for them."""
     if (copy / leading.QUEUE).exists():
         with queue.changing() as change:
             change.to(queue.taken_over(change.state, queue.load(copy / leading.QUEUE), hosts.here()))
-    return put_in_place(copy / leading.DRAIN, Path.home() / leading.DRAIN, stamp) if (copy / leading.DRAIN).exists() else []
+    return [line for part in (leading.DRAIN, leading.DRAIN_RESULTS) if (copy / part).exists() for line in put_in_place(copy / part, Path.home() / part, stamp)]
 
 
 def hypervisor_of_before_the_first_move(lead: Lead, holder: str) -> str:

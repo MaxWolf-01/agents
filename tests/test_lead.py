@@ -385,13 +385,16 @@ def test_the_hypervisor_starts_where_one_has_run_and_what_keeps_it_is_said(fleet
     assert "none was started" in fleet.lead(PC) and fleet.hypervisors == set()
 
 
-def test_the_drains_log_and_the_hypervisors_inputs_go_along_and_each_machine_keeps_its_sign_in(fleet: Fleet) -> None:
+def test_the_drains_log_and_results_and_the_hypervisors_inputs_go_along_and_each_machine_keeps_its_sign_in(fleet: Fleet) -> None:
     with fleet.as_(LAPTOP):
         copy, home = lead.copy_of("pc"), Path(os.environ["HOME"])
-    for at, text in ((copy / leading.DRAIN, "pc's"), (home / leading.DRAIN, "the laptop's"), (copy / leading.INPUTS / "a.md", "read this"), (home / leading.HYPERVISOR / "optchat-pi/auth.json", "a sign-in")):
+    for at, text in ((copy / leading.DRAIN, "pc's"), (home / leading.DRAIN, "the laptop's"), (copy / leading.DRAIN_RESULTS / "papers/a.md", "a paper"), (copy / leading.INPUTS / "a.md", "read this"), (home / leading.HYPERVISOR / "optchat-pi/auth.json", "a sign-in")):
         at.parent.mkdir(parents=True, exist_ok=True)
         at.write_text(text)
+    os.utime(copy / leading.DRAIN_RESULTS / "papers/a.md", (1000, 1000))
     said = fleet.lead(LAPTOP)
+    result = home / leading.DRAIN_RESULTS / "papers/a.md"
+    assert (result.read_text(), result.stat().st_mtime) == ("a paper", 1000), "a job reads an item again by the time of its result"
     assert (home / leading.DRAIN).read_text() == "pc's" and (home / leading.INPUTS / "a.md").read_text() == "read this"
     assert (home / leading.HYPERVISOR / "optchat-pi/auth.json").read_text() == "a sign-in"
     aside, = (home / leading.DRAIN.parent).glob("log.jsonl.before-lead-1-*")
