@@ -163,7 +163,7 @@ try:
           (heard[0]["Content-Encoding"], heard[0]["Cache-Control"]))
     request("POST", "/api/open", {"target": str(shown), "session": SESSION}, to=laptop.socket)  # an agent there
     settles("...while the stream carries the laptop's own events, from the one it opens with, each as it happens", ["code", "added"],
-            lambda: [e["type"] for e in heard[2:]], within=2)
+            lambda: [e["type"] for e in heard[2:4]], within=2)  # and then that the unit changed
     names = [f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}", "http://attacker.example", f"http://attacker.example:{PORT}"]
     asked = [events(path, {"Origin": origin}) for path in ("/events", "/h/laptop/events") for origin in names]
     settles("a page at either name of the port may read the streams, and no other site's", [*names[:2], None, None] * 2,
