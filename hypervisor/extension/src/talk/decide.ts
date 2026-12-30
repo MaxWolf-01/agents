@@ -2,10 +2,8 @@
 // can point at his words, and has no way to say them again its own way. https://developers.openai.com/api/docs/guides/decisions
 // It has no way to name a number either, so for how long he wants to be left alone the same model is asked for one.
 //
-// A list is right for what he waits for, or what guards what a revert does not undo: falling silent, going on, ending,
-// opening a page, taking back, that he hears nothing; a yes to what was said back, and whether one is needed; and
-// whether he spoke to anybody at all. Whom his words are for may stand on no list: where this reading is not sure of it,
-// the mind works it out (`place.ts`).
+// What is read from a list here he waits for, or it guards what a revert does not undo. Whom his words are for may stand on
+// no list: where this reading is not sure of it, the mind works it out (`place.ts`).
 
 import { formatLocal } from "../time.ts";
 import type { Decision, State } from "./core.ts";
@@ -101,7 +99,7 @@ export function asked(state: State) {
 		...told.map((item, i) => `${i + 1}. ${item.title}${item === hand ? " (the one in hand)" : open.includes(item) ? "" : " (answered already; he may add to it)"}${item === hand ? "" : `\n${item.material.slice(0, GLIMPSE)}`}`),
 		items.length > told.length && `More of them, by name alone:\n${items.slice(told.length).map((item, i) => `${told.length + i + 1}. ${item.title}`).join("\n")}`,
 		hand && `The one in hand, whole:\n${hand.material}`,
-		state.pending && (state.pending.whom ? `He said "${state.pending.answer.words}", and the assistant was told after line ${state.pending.after} to ask him whom or what that is for.` : `His answer "${state.pending.answer.words}" is held back until he says yes to it. The assistant was told after line ${state.pending.after} to say back what will be done.`),
+		state.pending && (state.pending.asksWhom ? `He said "${state.pending.answer.words}", and the assistant was told after line ${state.pending.after} to ask him whom or what that is for.` : `His answer "${state.pending.answer.words}" is held back until he says yes to it. The assistant was told after line ${state.pending.after} to say back what will be done.`),
 		...state.placing.map(({ answer }) => `Whom he said "${answer.words}" to is being worked out. Words of his that say which item it was for are an answer to that item.`),
 		off && `He just put "${itemOf(state, off.item)?.title}" off, in "${off.words}", which has not gone out yet. Words that say until when belong to it, and put it off.`,
 		...left(state).filter(({ id }) => state.resting[id]?.refused).map(({ title }) => `He put "${title}" off, and was told why that was not done. A word to that, such as another time or that he wants it all the same, is about that item, is for the assistant, and puts it off.`),
@@ -141,7 +139,7 @@ export function asked(state: State) {
 		...(his.length > 1 ? [{ type: "choice" as const, name: "from", instructions: "If max's latest words answer an item, at which of his lines does that answer begin? An answer said in several breaths begins at the first of them, which may be before his latest words: \"looks good\", the assistant's \"okay\", then \"but sort it\" begins at \"looks good\". A question he asked is no part of the answer that follows it: that begins at a line after the question.", choices: his.slice(-6).map((line) => ({ value: String(line.n) })) }] : []),
 		{ type: "predicate", name: "lasting", instructions: "If the session acts on max's latest words, does something happen that reverting a commit does not undo: a deploy, a release or a publish, money spent, a message, mail or post sent in his name to another person or to the public, data deleted, a key or an account changed? A merge, a design choice or more work on a branch does not count, nor does waiting or holding back, nor work he gives: \"tell them to fix that next\" is for the agents that asked. What has happened already is none of it either, whoever did it: \"that is shipping already\", \"I've just patched that\" and \"I deployed it myself\" set nothing going." },
 		{ type: "predicate", name: "done", instructions: `Does max say that he has already done himself what the item asks, or that it has been settled, so that nothing of it waits on him any more? That he agrees to it, wants it done, or will do it is not that.${unsent?.done ? ` He said so in "${unsent.words}", which has not gone out yet: that holds, unless his latest words correct it.` : ""}` },
-		...(state.pending?.whom
+		...(state.pending?.asksWhom
 			? [{ type: "choice" as const, name: "word", instructions: `He was asked whom or what "${state.pending.answer.words}" is for. What do max's latest words say to that?`, choices: [{ value: "yes", description: "Whom or what it is for, or more about it: the one with the page, for you, the second one, I meant the reminders." }, { value: "no", description: "That it is for nobody, or that it is to be forgotten: nobody, never mind, I was talking to myself." }, { value: "neither", description: "Anything else, such as a question, a sound, something said at the game, or a goodbye." }] }]
 			: state.pending
 				? [
@@ -165,7 +163,7 @@ function read(answered: Read[], items: string[], { handed, pending, holding, lin
 	const likely = (name: string, value = of(name)?.choice) => of(name)?.probabilities?.find((one) => one.value === value)?.probability ?? 0;
 	// While one is held for his yes, words are a new answer only where they change it, or are for another. The voice, which
 	// heard them, hands over what it took for something to pass on.
-	const own = word !== undefined && !pending?.whom && holds !== "hypervisor" && (!item || item === pending?.answer.item);
+	const own = word !== undefined && !pending?.asksWhom && holds !== "hypervisor" && (!item || item === pending?.answer.item);
 	// Told why it was not put off, he says until when once more: a word to the assistant, whatever it sounds like.
 	const insists = wants === "putoff" && !!item && !!resting[item]?.refused;
 	const answers = own ? word === "changed" : !insists && holds === "answer" && likely("holds") >= (handed === undefined ? UNHANDED : HANDED);

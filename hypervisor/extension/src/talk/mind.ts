@@ -116,12 +116,11 @@ export async function mind(config: MindConfig): Promise<Mind> {
 
 	/** What is known of one item: what was read for one question is there for the next. */
 	const threads = new Map<string, Thread>();
-	let placed = 0;
-	const threadOf = (about?: Item, purpose = "", tools = customTools): Thread => {
-		const { at, done } = load();
+	const opened = (first = "", tools = customTools): Thread => ({ session: load().done.then(() => createAgentSession({ cwd: home, agentDir, modelRuntime: runtime, model, thinkingLevel: "off", noTools: "builtin", customTools: tools, resourceLoader, settingsManager, sessionManager: SessionManager.inMemory(home) })).then(({ session }) => session), last: Promise.resolve(), first, past: "" });
+	const threadOf = (about?: Item, purpose = ""): Thread => {
+		const { at } = load();
 		const key = `${about ? `${about.id} ${about.version}` : purpose} ${at}`;
-		const session = () => done.then(() => createAgentSession({ cwd: home, agentDir, modelRuntime: runtime, model, thinkingLevel: "off", noTools: "builtin", customTools: tools, resourceLoader, settingsManager, sessionManager: SessionManager.inMemory(home) })).then(({ session }) => session);
-		return threads.get(key) ?? threads.set(key, { session: session(), last: Promise.resolve(), first: about ? `${told(about)}\n\n` : "", past: "" }).get(key)!;
+		return threads.get(key) ?? threads.set(key, opened(about && `${told(about)}\n\n`)).get(key)!;
 	};
 	const turn = (thread: Thread, ask: string, ms: number): Promise<string> => {
 		const answered = thread.last.catch(() => {}).then(async () => {
@@ -171,7 +170,10 @@ export async function mind(config: MindConfig): Promise<Mind> {
 			return turn(thread, `${overview(sessions, order)}\n\nThe talk now:\n${talk.map(({ who, text }) => `${who === "max" ? "max" : "the voice"}: ${text}`).join("\n")}\n\nmax says: "${question}"\n\n${ANSWER}`, ANSWER_MS);
 		},
 		// Each in a thread of its own, since two may be asked at once. It passes nothing on itself: the talk does, by its answer.
-		place: (question) => turn(threadOf(undefined, `place ${placed++}`, customTools.filter(({ name }) => name !== "tell_hypervisor")), `${overview(sessions, order)}\n\n${question}`, PLACE_MS),
+		place(question) {
+			const thread = opened("", customTools.filter(({ name }) => name !== "tell_hypervisor"));
+			return turn(thread, `${overview(sessions, order)}\n\n${question}`, PLACE_MS).finally(() => thread.session.then((open) => open.dispose()));
+		},
 		close() {
 			for (const { session } of threads.values()) void session.then((open) => open.abort().finally(() => open.dispose())).catch(() => {});
 			threads.clear();

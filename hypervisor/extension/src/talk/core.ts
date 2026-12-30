@@ -206,8 +206,8 @@ export interface State {
 	hushed: boolean;
 	/** An answer that waits a moment for the rest of it, made of his lines `from` to `to`; `rests` where it puts its item off as well, `lost` where the mind could not place its first words, so that it goes there whatever the rest is read as. */
 	holding?: { answer: Answer; from: number; to: number; due: number; unsure?: boolean; lost?: boolean; rests?: boolean };
-	/** An answer that waits for his word, made of his lines from `from` on; `after` is the line it was asked for at. What he adds to it is held, and then waits with it as one. It waits for his yes, since it sets going what a revert does not undo, or, with `whom`, for him to say whom it is for. */
-	pending?: { answer: Answer; from: number; after: number; whom?: boolean };
+	/** An answer that waits for his word, made of his lines from `from` on; `after` is the line it was asked for at. What he adds to it is held, and then waits with it as one. It waits for his yes, since it sets going what a revert does not undo, or, with `asksWhom`, for him to say whom it is for; `rests` where it puts its item off as well. */
+	pending?: { answer: Answer; from: number; after: number; asksWhom?: boolean; rests?: boolean };
 	/** What is with the mind, which works out whom it is for. */
 	placing: Placing[];
 	/** Answers with the hub. */
@@ -276,6 +276,8 @@ export const toBrief = (state: State) => [itemOf(state, state.current), left(sta
 const pressing = (state: State) => left(state).find((item) => !item.minor);
 /** Whether one of his lines `from` to `to` was read as saying what a revert does not undo. */
 const lastingIn = (state: State, from: number, to: number) => state.lasting.some((n) => n >= from && n <= to);
+/** Whether an answer of his lines `from` to `to` waits for his yes. One that only puts its item off never does: he hears what became of it, and can take it back. */
+const needsYes = (state: State, { later }: Answer, from: number, to: number) => !later && lastingIn(state, from, to);
 /** Whether the mind is to say whom an answer is for. What he says is done sets nothing going, so where it was read as both, that is for the mind too. */
 const doubtful = (state: State, { answer: { item, done }, from, to, unsure, lost }: NonNullable<State["holding"]>) => unsure || lost || item === HYPERVISOR.id || !spokenOf(state, item) || (done === true && lastingIn(state, from, to));
 /** Whether the talk has spoken of `item`: the voice brought it up, or one of them named it. */
@@ -365,17 +367,35 @@ function after(state: State, event: Event, now: number): [State, Effect[]] {
 /** The talk is over at once: what he answered still goes out, unless it needs a yes. Nobody waits for the mind any more, so the hypervisor has what that was to place. */
 function stopped(state: State): [State, Effect[]] {
 	const { holding, pending, placing } = state;
-	let next: State = { ...state, holding: undefined, pending: undefined, placing: [], ending: true, over: true };
+	let next: State = { ...state, holding: undefined, pending: undefined, placing: [], taken: Math.max(state.taken, holding?.to ?? 0), ending: true, over: true };
 	const effects: Effect[] = [];
-	const waits = [...placing.map((one) => ({ ...one, whom: true })), ...(holding ? [{ ...holding, whom: doubtful(state, holding) }] : pending ? [{ ...pending, to: pending.after }] : [])];
-	for (const { answer: held, from, to, whom, ...more } of waits) {
-		const answer = whom ? unplaced(state, held) : held;
-		const [rested, off] = whom ? [next, []] : rest(next, { answer, ...more });
-		const [last, out] = !answer.later && lastingIn(state, from, to) ? [kept(rested, answer, "the talk was ended before he said yes to it"), []] : deliver(rested, answer);
+	const waits = [...placing.map((one) => ({ ...one, unclear: true })), ...(holding ? [{ ...holding, unclear: doubtful(state, holding) }] : pending ? [{ ...pending, to: pending.after, unclear: pending.asksWhom }] : [])];
+	for (const { answer: held, from, to, unclear, ...more } of waits) {
+		const answer = unclear ? unplaced(state, held) : held;
+		const [rested, off] = unclear ? [next, []] : rest(next, { answer, ...more });
+		const [last, out] = needsYes(state, answer, from, to) ? [kept(rested, answer, "the talk was ended before he said yes to it"), []] : deliver(rested, answer);
 		next = last;
 		effects.push(...off, ...out);
 	}
 	return [next, [...effects, { type: "end", farewell: false }]];
+}
+
+/** Where he hears nothing the talk is over at once, since nothing said to him is of use. What had not left is let go of as it stands, and what he said beside it after that. */
+function unheard(state: State, read: Decision, now: number): [State, Effect[]] {
+	const { holding, pending, fresh } = state;
+	const answers = read.holds === "answer" || read.holds === "hypervisor";
+	const over = (free: State) => stopped(decided(free, { ...read, wants: "nothing" }, now)[0]);
+	// Where he was asked whom his words are for, what he says to that goes with them.
+	if (pending?.asksWhom && !holding && (answers || read.word === "yes")) {
+		const [last, out] = over(state);
+		return [last, [{ type: "unheard" }, ...out]];
+	}
+	// Lines of his that are read again now go by that reading.
+	const to = Math.min(holding?.to ?? 0, answers ? fresh - 1 : Infinity);
+	const own = holding && { ...holding, to, answer: { ...holding.answer, ...answerOf(state, itemOf(state, holding.answer.item) ?? HYPERVISOR, holding.from, to) } };
+	const [before, first] = stopped({ ...state, holding: own?.answer.words ? own : undefined, ...(own ? { pending: undefined } : {}) });
+	const [last, out] = over(before);
+	return [last, [...first.filter(({ type }) => type === "deliver"), { type: "unheard" }, ...out]];
 }
 
 /** After a reading of his lines from `fresh` on: they are read, and those that were an aside are part of no answer to come. One that is held keeps its own. */
@@ -422,9 +442,11 @@ function closed(state: State, now: number): [State, Effect[]] {
 	// He was told that an answer waiting for his yes has not gone out; its item is brought up again.
 	const [free, out] = state.pending && !state.holding ? unsaid(state) : [state, []];
 	const shut: State = { ...free, line: "closed", told: [], reading: undefined, handed: undefined, asking: [] };
+	// Nobody knows an item that would bring this one up again.
+	const lost = state.pending?.asksWhom && !state.holding && !out.length ? nothingOf(state.pending.answer) : "";
 	// What he said before his goodbye still goes its way, and he is told where it did not arrive.
-	if (state.ending) return shut.holding || shut.placing.length || shut.sending.length || shut.read < shut.heard ? [shut, out] : [{ ...shut, over: true }, [{ type: "end", farewell: true }]];
-	return [state.current && !state.hushed ? { ...shut, quietUntil: Math.max(state.quietUntil, now + LATER_MS) } : shut, out];
+	if (state.ending) return shut.holding || shut.placing.length || shut.sending.length || shut.read < shut.heard ? [shut, lost ? voice(shut, lost) : out] : goOn(shut, lost, now);
+	return [state.current && !state.hushed ? { ...shut, quietUntil: Math.max(state.quietUntil, now + LATER_MS) } : shut, lost ? voice(shut, lost) : out];
 }
 
 function tick(state: State, now: number): [State, Effect[]] {
@@ -503,12 +525,7 @@ const without = <T>(all: Record<string, T>, ...ids: string[]): Record<string, T>
 const hush = (state: State, minutes: number | undefined, now: number): State => ({ ...state, current: undefined, hushed: true, quietUntil: now + (minutes ? minutes * 60_000 : LATER_MS) });
 
 function decided(state: State, read: Decision, now: number): [State, Effect[]] {
-	if (read.wants === "unheard") {
-		// Whatever is said to him, he does not hear it.
-		const [last, before] = decided(state, { ...read, wants: "nothing" }, now);
-		const [over, after] = stopped(last);
-		return [over, [...before.filter(({ type }) => type === "deliver"), { type: "unheard" }, ...after]];
-	}
+	if (read.wants === "unheard") return unheard(state, read, now);
 	// What was passed on is passed on, however it is read again.
 	const decision: Decision = lastOf(state, "max")!.n > state.taken || read.holds === "aside" ? read : { ...read, holds: "nothing" };
 	const about = decision.item ?? state.current;
@@ -520,7 +537,7 @@ function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 	// What answers no item has no session to go to. What he says to the hypervisor beside putting an item off goes to it with that.
 	const to = decision.holds === "answer" ? (item ?? HYPERVISOR) : decision.holds === "hypervisor" && !rests ? HYPERVISOR : undefined;
 	/** He was asked whom his words are for, and says it, or says more. */
-	const says = state.pending?.whom && !state.holding && (to || rests || decision.word === "yes");
+	const says = state.pending?.asksWhom && !state.holding && (to || rests || decision.word === "yes");
 	const { handed: ask } = state;
 	const asks = ask !== undefined && decision.wants === "ask";
 	const wants = asks ? "nothing" : decision.wants;
@@ -545,9 +562,9 @@ function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 			return and(deliver({ ...next, pending: undefined, taken: yes.at(-1)!.n }, { ...answer, lasting: true, confirmed: { saidBack: textOf(heard), yes: textOf(yes) } }));
 		}
 		if (decision.word === "no" || ["next", "later", "end", "undo", "putoff"].includes(wants)) {
-			const [free, out] = decision.word === "no" ? unsaid(next, false) : unsaid(next);
+			const [free, out] = unsaid(next, decision.word !== "no" && wants !== "undo");
 			const off = wants === "putoff" && last > state.taken ? (item ?? itemOf(state, answer.item)) : undefined;
-			next = out.length || state.pending.whom || off?.id === answer.item ? free : pass(free, answer.item);
+			next = out.length || state.pending.asksWhom || off?.id === answer.item ? free : pass(free, answer.item);
 			if (off && off !== HYPERVISOR) return and([hold(next, off, first, { rests: true }), out.length ? out : voice(next, heldBack(state))]);
 			if (wants === "later") next = hush(next, decision.minutes, now);
 			// It goes on once the hub has said that the hypervisor has it.
@@ -565,7 +582,7 @@ function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 	if (whom) {
 		const [free, out]: [State, Effect[]] = says ? [next, []] : besides(next, whom, Math.min(decision.from ?? Infinity, last), !to);
 		// What he said since the last reading is one answer, whatever the voice put in between.
-		next = hold(free, whom, first, { answers: to !== undefined || !rests, rests: rests !== undefined, done: to !== undefined && to !== HYPERVISOR && decision.done, unsure: decision.unsure });
+		next = hold(free, whom, first, { answers: to !== undefined && !(says && decision.word === "yes"), rests: rests !== undefined, done: to !== undefined && to !== HYPERVISOR && decision.done, unsure: decision.unsure });
 		if ((to || says) && decision.lasting) next = { ...next, lasting: [...next.lasting, last] };
 		if (wants === "later") next = { ...hush(next, decision.minutes, now), current: next.current };
 		return and([next, [...out, ...(wants === "show" ? show(item) : [])]]);
@@ -583,13 +600,13 @@ function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 /** Holds what he said, from line `first` on where it is not in an answer yet, as one for `item` for the rest of it to come: it `answers` the item, puts it off (`rests`), or both, as what is held for it already does. */
 function hold(state: State, item: Waiting, first: number, { answers = false, rests = false, done = false, unsure = false }): State {
 	const { n, to } = lastOf(state, "max")!;
-	const held = state.holding;
+	const held = state.holding ?? (state.pending?.asksWhom ? state.pending : undefined);
 	const from = Math.min(state.pending?.from ?? Infinity, Math.max(Math.min(first, held?.from ?? Infinity), state.taken + 1));
 	const answered = answers || (held !== undefined && !held.answer.later);
 	// What is done is not put off any more.
 	const off = !done && (rests || held?.rests || held?.answer.later);
 	const answer: Answer = { ...answerOf(state, item, from, n), ...(done ? { done } : {}), ...(answered ? {} : { later: true }) };
-	return { ...state, holding: { answer, from, to: n, due: to + (item === HYPERVISOR && !state.pending?.whom ? THINKS_MS : HOLD_MS), unsure: unsure || (!answers && held?.unsure), ...(held?.lost || state.pending?.whom ? { lost: true } : {}), ...(answered && off ? { rests: true } : {}) } };
+	return { ...state, holding: { answer, from, to: n, due: to + (item === HYPERVISOR && !state.pending?.asksWhom ? THINKS_MS : HOLD_MS), unsure: unsure || (!answers && state.holding?.unsure), ...(state.holding?.lost || state.pending?.asksWhom ? { lost: true } : {}), ...(answered && off ? { rests: true } : {}) } };
 }
 
 /** The first of the lines he said since the voice last spoke, and since his last answer: a question takes him several breaths. */
@@ -614,26 +631,26 @@ function besides(state: State, item: Waiting, from: number, later: boolean): [St
 	const taken = { ...state, taken: Math.max(state.taken, own.to), holding: { ...own, answer: { ...holding.answer, ...answerOf(state, other, own.from, own.to) } } };
 	if (!taken.holding.answer.words) return [{ ...taken, holding: undefined }, []];
 	const gone: State = { ...taken, holding: undefined, pending: undefined };
-	if (doubtful(state, taken.holding)) return place(gone, { ...taken.holding, asked: pending?.whom });
+	if (doubtful(state, taken.holding)) return place(gone, { ...taken.holding, asked: pending?.asksWhom });
 	const [free, off] = rest(gone, taken.holding);
-	const [last, out] = !holding.answer.later && lastingIn(state, own.from, own.to) ? [free, voice(free, nothingSent(state, taken.holding.answer) + again)] : deliver(free, taken.holding.answer);
+	const [last, out] = needsYes(state, holding.answer, own.from, own.to) ? [free, voice(free, nothingSent(state, taken.holding.answer) + again)] : deliver(free, taken.holding.answer);
 	return [last, [...off, ...out]];
 }
 
 /** Lets go of the answer that waits for his word, with what he added to it. Where it waited for whom it is for, the hypervisor has it, unless he said that it is for nobody (`meant` is false); what a revert does not undo goes nowhere. */
 function unsaid(state: State, meant = true): [State, Effect[]] {
 	const { holding } = state;
-	const { answer, from, after, whom } = state.pending!;
+	const { answer, from, after, asksWhom } = state.pending!;
 	const free: State = { ...state, pending: undefined, holding: undefined, taken: Math.max(state.taken, holding?.to ?? 0) };
-	return whom && meant && !lastingIn(state, from, holding?.to ?? after) ? deliver(free, unplaced(state, holding?.answer ?? answer)) : [free, []];
+	return asksWhom && meant && !lastingIn(state, from, holding?.to ?? after) ? deliver(free, unplaced(state, holding?.answer ?? answer)) : [free, []];
 }
 const instead = (state: State, { words, asked, item }: Answer): Answer => ({ item: HYPERVISOR.id, words, asked, instead: title(state, item) });
 const unplaced = (state: State, { words, asked, item }: Answer): Answer => ({ item: HYPERVISOR.id, words, asked, ...(item === HYPERVISOR.id ? {} : { perhaps: title(state, item) }) });
 const nothingSent = (state: State, answer: Answer) => (answer.item === HYPERVISOR.id ? nothingOf(answer) : `Nothing was sent on "${title(state, answer.item)}", since he did not say yes to it: say so. `);
 /** That what waited for his word, with what he added to it, was not sent. */
 const heldBack = (state: State) => {
-	const { answer, whom } = { ...state.pending!, ...(state.holding ? { answer: state.holding.answer } : {}) };
-	return whom ? nothingOf(answer) : nothingSent(state, answer);
+	const { answer, asksWhom } = { ...state.pending!, ...(state.holding ? { answer: state.holding.answer } : {}) };
+	return asksWhom ? nothingOf(answer) : nothingSent(state, answer);
 };
 const nothingOf = ({ words }: Answer) => `Nothing was sent of "${words}": say so in a few words. `;
 
@@ -643,38 +660,47 @@ const place = (state: State, { answer, from, to, rests, asked }: Placing): [Stat
 	return [{ ...state, placing: [...state.placing, placing] }, [{ type: "place", placing }, ...(state.line === "open" ? [{ type: "instruct", text: `Nothing has gone out of "${answer.words}" yet: whom it is for is being looked at, which takes some seconds. Say that much at once, in a few words such as "one moment, I'll see who that is for", and nothing else until you are told.` } as const] : [])]];
 };
 
-/** What he said goes to whom the mind says it is for, or to him with the question, once, whom he meant. */
+/** What he said goes to whom the mind says it is for. */
 function placed(state: State, { to: last }: Placing, { to: whom, from: begins, done: settled }: Place, now: number): [State, Effect[]] {
 	const placing = state.placing.find(({ to }) => to === last);
 	// He took it back meanwhile.
 	if (!placing) return [state, []];
 	const next: State = { ...state, placing: state.placing.filter((one) => one !== placing), used: now };
-	const { from, answer: guess, rests, asked } = placing;
-	/** Whether it can still wait for a word of his: nothing he said since has gone its way. */
-	const waits = !state.pending && !state.holding && state.taken === last;
-	if (whom === HIMSELF) return next.ending ? goOn(next, "", now) : [next, next.line === "open" ? [{ type: "know", text: `He said "${guess.words}" to himself, as it seems, so it was passed on to nobody. Where he meant it for somebody, he has to say it again.` }] : []];
+	const { from, answer: guess, rests } = placing;
+	if (whom === HIMSELF) return next.ending ? goOn(next, "", now) : [next, next.line === "open" ? [{ type: "instruct", text: `He said "${guess.words}" to himself, as it seems, and it was passed on to nobody: say so in a few words, so that he can say it again if he meant somebody.` }] : []];
 	const item = whom === undefined ? undefined : itemOf(state, whom);
-	if (!item) {
-		// He may have said whom he means while that was looked at.
-		if (state.holding && state.taken === last) {
-			const { holding } = state;
-			return [{ ...next, taken: from - 1, holding: { ...holding, from, lost: true, answer: { ...holding.answer, ...answerOf(state, itemOf(state, holding.answer.item) ?? HYPERVISOR, from, holding.to) } } }, []];
-		}
-		if (waits && !asked && !state.ending) return [{ ...next, pending: { answer: guess, from, after: state.lines.at(-1)!.n, whom: true } }, voice(state, `Nothing has gone out yet, since it is not clear whom he meant with "${guess.words}". Ask him in one short sentence whom or what that is for.`)];
-		return lastingIn(state, from, last) ? (next.current && !next.ending ? [next, voice(next, nothingOf(guess))] : goOn(next, nothingOf(guess), now)) : deliver(next, unplaced(state, guess));
-	}
+	if (!item) return unknown(next, placing, now);
 	const own = item !== HYPERVISOR;
 	const start = own && begins !== undefined && begins > from && begins <= last ? begins : from;
+	// What he said before it is for the hypervisor, but for what a revert does not undo: that keeps to the rest, and waits for his yes with it.
 	const before = answerOf(state, HYPERVISOR, from, start - 1);
-	// What he said first and a revert does not undo keeps to the rest, and waits for his yes with it.
-	const whole = !before.words || lastingIn(state, from, start - 1) || !answerOf(state, item, start, last).words;
-	const cut = whole ? from : start;
-	const done = settled && !lastingIn(state, from, start - 1);
+	const lasts = lastingIn(state, from, start - 1);
+	const splits = before.words && !lasts && answerOf(state, item, start, last).words;
+	const cut = splits ? start : from;
+	const done = settled && !lasts;
 	const answer: Answer = { ...answerOf(state, item, cut, last), ...(done && own ? { done } : {}), ...(guess.later && own && !done ? { later: true } : {}) };
-	const [led, first] = whole ? [next, []] : deliver(next, before);
+	const [led, first] = splits ? deliver(next, before) : [next, []];
 	const [rested, off] = own && !done ? rest(led, { answer, rests }) : [led, []];
-	const [out, does] = answer.later || done || !lastingIn(state, cut, last) ? deliver(rested, answer) : waits ? [{ ...rested, pending: { answer, from: cut, after: state.lines.at(-1)!.n } }, voice(state, readBack(state, answer))] : [rested, voice(state, nothingOf(answer))];
-	return [out, [...first, ...off, ...does]];
+	const and = ([after, effects]: [State, Effect[]]): [State, Effect[]] => [after, [...first, ...off, ...effects]];
+	// What has happened already sets nothing going.
+	if (done || !needsYes(state, answer, cut, last)) return and(deliver(rested, answer));
+	return and(waitsFor(state, last) ? [{ ...rested, pending: { answer, from: cut, after: state.lines.at(-1)!.n } }, voice(state, readBack(state, answer))] : [rested, voice(state, nothingOf(answer))]);
+}
+/** Whether what he said up to line `last` can still wait for a word of his: nothing he said since is held or has gone its way. */
+const waitsFor = (state: State, last: number) => !state.pending && !state.holding && state.taken === last;
+
+/** The mind cannot tell whom `placing` is for: he is asked, once, unless he has said more meanwhile, which goes to the mind with it. Then the hypervisor has it, but for what a revert does not undo. */
+function unknown(state: State, { answer, from, to, rests, asked }: Placing, now: number): [State, Effect[]] {
+	const { holding } = state;
+	if (holding && state.taken === to) {
+		const { later, ...both } = { ...holding.answer, ...answerOf(state, itemOf(state, holding.answer.item) ?? HYPERVISOR, from, holding.to) };
+		const only = later && answer.later;
+		const off = later || holding.rests || answer.later || rests;
+		return [{ ...state, taken: from - 1, holding: { ...holding, from, lost: true, answer: { ...both, ...(only ? { later } : {}) }, ...(off && !only ? { rests: true } : {}) } }, []];
+	}
+	if (waitsFor(state, to) && !asked && !state.ending) return [{ ...state, pending: { answer, from, after: state.lines.at(-1)!.n, asksWhom: true, ...(rests ? { rests } : {}) } }, voice(state, `Nothing has gone out yet, since it is not clear whom he meant with "${answer.words}". Ask him in one short sentence whom or what that is for.`)];
+	if (!lastingIn(state, from, to)) return deliver(state, unplaced(state, answer));
+	return state.current && !state.ending ? [state, voice(state, nothingOf(answer))] : goOn(state, nothingOf(answer), now);
 }
 
 /** Takes back the answer that has not left, or else what he answered last, or last to `item`, of his lines up to `until`: its session is told, and the hypervisor has the words. Does nothing where there is nothing to take back. */
@@ -682,10 +708,11 @@ function undo(state: State, item: Waiting | undefined, until: number, now: numbe
 	const { holding, pending, placing } = state;
 	if (pending && !holding) return [unsaid(state, false)[0], voice(state, heldBack(state))];
 	if (holding) return [{ ...state, holding: undefined, pending: undefined, taken: Math.max(state.taken, Math.min(holding.to, until)) }, voice(state, holding.lost || holding.answer.item === HYPERVISOR.id ? nothingOf(holding.answer) : `Nothing was sent on "${title(state, holding.answer.item)}": say so in a few words.`)];
-	const looked = placing.at(-1);
-	if (looked) return [{ ...state, placing: placing.slice(0, -1) }, voice(state, nothingOf(looked.answer))];
 	const out = [...state.arrived, ...state.unsent.map(({ answer }) => answer), ...state.sending].filter((answer) => !answer.takesBack);
-	const answer = out.findLast((one) => one.item === item?.id) ?? out.at(-1);
+	const named = out.findLast((one) => one.item === item?.id);
+	const looked = placing.at(-1);
+	if (looked && (!named || looked.answer.item === named.item)) return [{ ...state, placing: placing.slice(0, -1) }, voice(state, nothingOf(looked.answer))];
+	const answer = named ?? out.at(-1);
 	if (!answer) return [state, []];
 	if (state.sending.includes(answer)) return [{ ...state, recalled: [...state.recalled, answer] }, [{ type: "know", text: "It is taken back as soon as it has arrived: you are told." }]];
 	return takeBack(state, answer, now);
@@ -707,10 +734,10 @@ function release(state: State, now: number): [State, Effect[]] {
 	const held = state.holding!;
 	const { answer, from, to } = held;
 	const free: State = { ...state, holding: undefined, pending: undefined, used: now };
-	if (doubtful(state, held)) return place({ ...free, taken: to }, { ...held, asked: state.pending?.whom });
+	if (doubtful(state, held)) return place({ ...free, taken: to }, { ...held, asked: state.pending?.asksWhom });
 	const next: State = { ...free, taken: lastOf(state, "max")!.n };
 	const [rested, off] = rest(next, held);
-	const [last, out] = !answer.later && lastingIn(state, from, to) ? [{ ...rested, pending: { answer, from, after: state.lines.at(-1)!.n } }, voice(state, readBack(state, answer))] : deliver(rested, answer);
+	const [last, out] = needsYes(state, answer, from, to) ? [{ ...rested, pending: { answer, from, after: state.lines.at(-1)!.n } }, voice(state, readBack(state, answer))] : deliver(rested, answer);
 	return [last, [...off, ...out]];
 }
 

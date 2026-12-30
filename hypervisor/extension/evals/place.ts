@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { HIMSELF, HYPERVISOR, type Place, start, type State, type Waiting } from "../src/talk/core.ts";
-import { whom } from "../src/talk/place.ts";
+import { questionOf } from "../src/talk/place.ts";
 
 const MODEL = "claude-sonnet-5-6";
 const AT_ONCE = 6;
@@ -62,7 +62,7 @@ const system = readFileSync(new URL("../src/talk/mind.md", import.meta.url), "ut
 async function placed(one: Case): Promise<{ place: Place; ms: number }> {
 	const lines = one.says.map(([who, text], i) => ({ n: i + 1, who, text, at: i * 5000, to: i * 5000 + 2000 }));
 	const state: State = { ...start(0), items: ITEMS, current: one.hand, lines };
-	const { question, read } = whom(state, { answer: { item: one.guess ?? HYPERVISOR.id, words: "", asked: "" }, from: one.asks, to: lines.length });
+	const { question, read } = questionOf(state, { answer: { item: one.guess ?? HYPERVISOR.id, words: "", asked: "" }, from: one.asks, to: lines.length });
 	const { stdout } = await promisify(execFile)("claude", ["-p", "--model", MODEL, "--output-format", "json", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--system-prompt", system, question], { cwd: tmpdir(), timeout: 60_000, env: { ...process.env, MAX_THINKING_TOKENS: "0" } });
 	const { result, duration_api_ms } = JSON.parse(stdout) as { result: string; duration_api_ms: number };
 	return { place: read(result), ms: duration_api_ms };
