@@ -98,8 +98,11 @@ function times({ times, other, late }: Later, i: Item, now: number): Part[] {
 }
 
 function unread({ read: { life, tracked, judgedFailed }, now }: Queue): Part[] {
-  return kept([...life.failed.map((f) => line(f.read ? `${lifeName(f.source)} cannot be read now: its items are from ${atWords(f.read, now)}` : `lifelog listed nothing from ${lifeName(f.source)}`, "q-said bad", f.why)),
-    tracked.failed.length && line(`not read: ${tracked.failed.map((f) => f.source).join(", ")}`, "q-said bad", tracked.failed.map((f) => f.why).join("\n")),
+  const stale = (name: string, f: { why: string; read?: number | null }) => f.read && line(`${name} cannot be read now: its items are from ${atWords(f.read, now)}`, "q-said bad", f.why);
+  const missing = tracked.failed.filter((f) => !f.read);
+  return kept([...life.failed.map((f) => stale(lifeName(f.source), f) || line(`lifelog listed nothing from ${lifeName(f.source)}`, "q-said bad", f.why)),
+    ...tracked.failed.map((f) => stale(f.source, f)),
+    missing.length && line(`not read: ${missing.map((f) => f.source).join(", ")}`, "q-said bad", missing.map((f) => f.why).join("\n")),
     judgedFailed.length && line("some judgments could not be read", "q-said bad", judgedFailed.join("\n"))]);
 }
 /** The line over the list in either view: what it is and how much waits, then every control of the list as a whole. */
