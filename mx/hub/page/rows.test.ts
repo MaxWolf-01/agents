@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { all, click, texts, unit } from "./fixtures.ts";
 import { VIEW, type Placed } from "./rail.ts";
-import { besides, foundRows, hostMoves, jobsUnread, killed, listed, peek, unitRow, type Rail, type RailDo, type Start } from "./rows.ts";
+import { besides, foundRows, hostMoves, jobsUnread, killed, listed, peek, planList, rowKey, unitRow, type Rail, type RailDo, type Start } from "./rows.ts";
 import { mark, saidLine } from "./sessions.ts";
 import { dayClock } from "./times.ts";
 import { h, text, type El } from "./view.ts";
@@ -232,4 +232,19 @@ test("a row's detail holds what the row has no room for, its tree and whole sess
   expect(detail.children.map((c) => text(c)).slice(0, 3)).toEqual(["A long title", "waiting for CI", "idle, nothing on its page waits on you"]);
   expect([click(detail, "span.tree"), click(detail, "span.session")]).toEqual([{ copy: "map-columns" }, { copy: "a1b2c3d4-0000" }]);
   expect(text(peek(unit("x", { session: null, state: "" }), null, false)[1]!)).toBe("pages no session opened");
+});
+
+test("planList touches only rows whose view changed and reuses every unchanged row across updates and reorders", () => {
+  const keyed = (rows: El<RailDo>[]) => rows.map((el, i) => ({ key: rowKey(el, i), json: JSON.stringify(el) }));
+  const num: Record<string, number> = { a: 1, b: 2, c: 3 };
+  const make = (ctxB: number, order = ["a", "b", "c"]) => keyed(listed(rail({
+    units: order.map((id) => unit(id, { number: num[id]!, context: id === "b" ? { used_percentage: ctxB, total_input_tokens: ctxB * 100 } : null })),
+  })));
+  const first = make(10);
+  // Nothing changed: sameOrder true, 0 rows changed (index 0 is the project heading, 1..3 are a, b, c)
+  expect(planList(first, make(10))).toEqual({ sameOrder: true, changed: [], keep: [0, 1, 2, 3] });
+  // Only row 2 ("b") changed context%: sameOrder true, only index 2 changed
+  expect(planList(first, make(55))).toEqual({ sameOrder: true, changed: [2], keep: [0, 1, null, 3] });
+  // Reordered ("c", "a", "b") with "b" changed: heading (0), "c" (3), and "a" (1) reused, only "b" remounted
+  expect(planList(first, make(55, ["c", "a", "b"]))).toEqual({ sameOrder: false, changed: [3], keep: [0, 3, 1, null] });
 });

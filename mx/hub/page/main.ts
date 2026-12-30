@@ -1598,7 +1598,10 @@ function render() {
   drawTools();
   for (const [U, box] of boxes) showBox(box, unit(U));
   document.body.classList.toggle("bare", (bare() || starting()) && !floats()); // what floats is over all as it is
-  queued = queueItems();
+  if (queuedFor[0] !== state || queuedFor[1] !== read || queuedFor[2] !== Q.marking) {
+    queuedFor = [state, read, Q.marking];
+    queued = queueItems();
+  }
   drawHome();
   drawQueue();
   if (starting() || bare()) $("bare").textContent = Pages.bareSays(starting() ? hostOf(current) : null, unit(current));
@@ -1610,7 +1613,8 @@ const folded = new Set<string>((() => { try { return JSON.parse(localStorage.get
 const railNow = () => ({ home, hosts: read.hosts ?? [], silent: silentHosts(), missed: read.killsMissed ?? [], units: state.units, current, view: railView, starts: [...starts.values()], folded,
   endedUnfolded, leaving: new Set(leaving.keys()), arrived: new Map([...arrivals].map(([U, at]) => [U, performance.now() - at])), answering: answering(),
   moving: hostMoving.moving?.what ?? null, now: now() });
-const drawnRows = (rows) => rows.map((row) => { const el = mount(row, onRail); tipped(el); return el; });
+const drawnRow = (row) => { const el = mount(row, onRail); tipped(el); return el; };
+const drawnRows = (rows) => rows.map(drawnRow);
 $("rail").addEventListener("animationend", (e) => arrivals.delete(e.target.dataset?.unit));
 function fold(id) {
   if (!folded.delete(id)) folded.add(id);
@@ -1634,16 +1638,36 @@ function onRail(what, e) {
 }
 const markNow = (u) => mount(mark(u, current));
 
-const railDrawn: Record<string, string> = {};
+const railDrawn: Record<string, { key: string; json: string; el: Element }[]> = {};
 function drawRailList(id: string, rows: ReturnType<typeof Rows.listed>) {
-  const shown = JSON.stringify(rows);
-  if (shown === railDrawn[id]) return false;
-  railDrawn[id] = shown;
-  $(id).replaceChildren(...drawnRows(rows));
+  const prev = railDrawn[id] ?? [];
+  const next = rows.map((row, i) => ({ key: Rows.rowKey(row, i), json: JSON.stringify(row) }));
+  const plan = Rows.planList(prev, next);
+  if (plan.sameOrder) {
+    if (!plan.changed.length) return false;
+    for (const i of plan.changed) {
+      const el = drawnRow(rows[i]);
+      prev[i].el.replaceWith(el);
+      prev[i] = { ...next[i], el };
+    }
+    return true;
+  }
+  const built = rows.map((row, j) => {
+    const keep = plan.keep[j];
+    return { ...next[j], el: keep !== null ? prev[keep].el : drawnRow(row) };
+  });
+  railDrawn[id] = built;
+  $(id).replaceChildren(...built.map((b) => b.el));
   return true;
 }
 
+let lastRailState = null, lastRailRead = null, lastRailKey = "";
 function listUnits() {
+  const railKey = `${current ?? ""}\u0000${endedUnfolded}\u0000${hostMoving.moving?.what ?? ""}\u0000${[...folded].join(",")}\u0000${[...leaving.keys()].join(",")}\u0000${Math.floor(now() / 30)}\u0000${JSON.stringify(railView)}`;
+  if (!starts.size && !arrivals.size && state === lastRailState && read === lastRailRead && railKey === lastRailKey) return;
+  lastRailState = state;
+  lastRailRead = read;
+  lastRailKey = railKey;
   const r = railNow(), focused = document.activeElement?.closest?.("#rail h2.section")?.dataset.section;
   const changed = [
     drawRailList("killed-units", Rows.killed(r)),
@@ -1898,6 +1922,7 @@ const Q: { from?: any; view: Queueview.Queue["view"]; [state: string]: any } = {
   later: null, // the item being put off (Queue.Later), with `input`, its field for any other time, and `read`, settled once its times are read
 };
 let queued = []; // the items as the last render built them, which the home's entry and the queue's draw read
+let queuedFor: [any, any, any] = [null, null, null];
 const queueItems = () => Queue.items(state.units, read, Q.marking, now());
 const queueNow = () => ({ all: queued, read, view: Q.view, project: Q.project, hand: Q.sel, asked: Q.asked, later: Q.later, unfolded: Q.unfolded, sent: Q.sent, failed: Q.failed, current, now: now(), url: tabUrl });
 const itemOf = (id) => queued.find((i) => i.id === id);
@@ -2265,12 +2290,21 @@ function showLimits(open = $("usage").hidden) {
 $("limits").onclick = () => showLimits();
 document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#limits, #usage")) showLimits(false); }, true);
 
+let limitsDrawn = "", usageDrawn = "";
 function drawUsage() {
   const plans = { usage: read.usage ?? [], spender: read.spender, accounts: accounts(), hidden: hiddenAccounts, names: read.accounts ?? {}, now: now() };
-  $("limits").replaceChildren(...rings(plans).map((r) => mount(r)));
-  const focused = $("usage").contains(document.activeElement) ? document.activeElement.dataset.account : null;
-  $("usage").replaceChildren(...limitsList(plans).map((l) => mount(l, ({ toggle }) => toggleAccount(toggle))));
-  if (focused) $("usage").querySelector(`[data-account="${CSS.escape(focused)}"]`)?.focus(); // drawn anew, it keeps the keyboard
+  const ringNodes = rings(plans), ringShown = JSON.stringify(ringNodes);
+  if (ringShown !== limitsDrawn) {
+    limitsDrawn = ringShown;
+    $("limits").replaceChildren(...ringNodes.map((r) => mount(r)));
+  }
+  const listNodes = limitsList(plans), listShown = JSON.stringify(listNodes);
+  if (listShown !== usageDrawn) {
+    usageDrawn = listShown;
+    const focused = $("usage").contains(document.activeElement) ? document.activeElement.dataset.account : null;
+    $("usage").replaceChildren(...listNodes.map((l) => mount(l, ({ toggle }) => toggleAccount(toggle))));
+    if (focused) $("usage").querySelector(`[data-account="${CSS.escape(focused)}"]`)?.focus(); // drawn anew, it keeps the keyboard
+  }
 }
 setInterval(() => { if (pressing) railDue = true; else drawUsage(); }, 60000); // the time to each reset moves on with no read of the hub
 // How long ago a unit's session last finished a turn, as its row on the rail says it; the minute moves on with no read.
@@ -2341,7 +2375,8 @@ let picked = null;
 let before = null; // what had the keyboard before the search took it, which gets it back when the search ends
 const found = () => Finding.found($("search").value, [...state.units, ...indexed()], (u) => indexes.get(u.host)?.records[u.session]);
 function listFound(hits) {
-  railDrawn["killed-units"] = railDrawn.units = railDrawn["aside-units"] = "";
+  railDrawn["killed-units"] = railDrawn.units = railDrawn["aside-units"] = [];
+  lastRailKey = "";
   $("units").replaceChildren(...drawnRows(Rows.foundRows(railNow(), hits, picked, [...indexes].map(([host, i]) => [host, i.unread]))));
   $("killed-units").replaceChildren();
   $("aside-units").replaceChildren();
@@ -2683,8 +2718,13 @@ function showBox(box, u) {
   box.held = null;
   box.how.classList.remove("refused");
   box.area.title = title ?? "";
-  box.how.replaceChildren(...Box.under(boxNow(box.unit), stagedOn(box.unit)).map((part) => (typeof part === "string" ? part : mount(part, onBox(box)))));
-  box.how.toggleAttribute("data-needs", Box.needsYou(u, current));
+  const parts = Box.under(boxNow(box.unit), stagedOn(box.unit)), needs = Box.needsYou(u, current);
+  const howShown = JSON.stringify([parts, needs]);
+  if (box.howDrawn !== howShown) {
+    box.howDrawn = howShown;
+    box.how.replaceChildren(...parts.map((part) => (typeof part === "string" ? part : mount(part, onBox(box)))));
+    box.how.toggleAttribute("data-needs", needs);
+  }
 }
 function actButton(className, words, title) {
   return mount(h("button", { type: "button", className, title }, icon(ACT_ICONS[className]), h("span", { textContent: words })));
@@ -2711,6 +2751,7 @@ async function requested(box, text, host, path, body, doing = null) {
   if (box.sending) return null;
   box.sending = true;
   box.held = { until: Infinity };
+  box.howDrawn = null;
   box.how.classList.remove("refused");
   box.how.textContent = text;
   box.launch = doing && { ask: newAsk(), doing };
@@ -2752,6 +2793,7 @@ async function handOff(box, { path, at, behind, unheard }: Partial<Handoff>, off
 // once the refusal came, which the refusal's hold holds: none yet before the tab has read the units again (showBox).
 function refuse(box, text, offer = Box.offerKey(unit(box.unit))) {
   box.held = { offer };
+  box.howDrawn = null;
   box.how.textContent = text;
   box.how.classList.add("refused");
   return box.held;
@@ -2759,6 +2801,7 @@ function refuse(box, text, offer = Box.offerKey(unit(box.unit))) {
 
 function tell(box, text, refused = false, ms = refused ? 6000 : 2500) {
   box.held = { until: performance.now() + ms };
+  box.howDrawn = null;
   box.how.textContent = text;
   box.how.classList.toggle("refused", refused);
   setTimeout(() => showBox(box, unit(box.unit)), ms);

@@ -272,3 +272,47 @@ export function peek(u: Placed, current: string | null, manyHosts: boolean): Row
       u.session && copyable("session", u.session, u.session, "a click copies the session id"),
       u.started && span("started", `first seen ${dayClock(u.started * 1000)}`)]))];
 }
+
+export interface KeyedRow {
+  key: string;
+  json: string;
+}
+
+/** Stable identity of a rail row for keyed patching: unchanged rows keep their DOM node. */
+export function rowKey(row: Row, index: number): string {
+  const ds = row.props.dataset;
+  if (ds?.unit !== undefined) return `${row.props.className?.includes("died") ? "k:" : "u:"}${ds.unit}`;
+  if (ds?.ask !== undefined) return `s:${ds.ask}`;
+  if (ds?.section !== undefined) return `h:${ds.section}`;
+  if (row.props.do && "move" in row.props.do) return `m:${row.props.do.move.join(">")}`;
+  if (row.props.className === "more" || row.props.className === "kills-missed") return row.props.className;
+  if (row.tag === "h2") return `h2:${row.props.textContent ?? index}`;
+  return `i:${index}`;
+}
+
+export interface ListPlan {
+  sameOrder: boolean;
+  changed: number[];
+  keep: (number | null)[];
+}
+
+/** Diffs a keyed list against what is on screen: unchanged rows keep their index in `keep`, and `changed` names only those that must be mounted. */
+export function planList(prev: readonly KeyedRow[], next: readonly KeyedRow[]): ListPlan {
+  const sameOrder = prev.length === next.length && prev.every((p, i) => p.key === next[i]!.key);
+  const changed: number[] = [], keep: (number | null)[] = [];
+  if (sameOrder) {
+    for (let i = 0; i < next.length; i++) {
+      if (prev[i]!.json === next[i]!.json) keep.push(i);
+      else { keep.push(null); changed.push(i); }
+    }
+    return { sameOrder: true, changed, keep };
+  }
+  const byKey = new Map<string, number>();
+  for (let i = 0; i < prev.length; i++) if (!byKey.has(prev[i]!.key)) byKey.set(prev[i]!.key, i);
+  for (let j = 0; j < next.length; j++) {
+    const i = byKey.get(next[j]!.key);
+    if (i !== undefined && prev[i]!.json === next[j]!.json) keep.push(i);
+    else { keep.push(null); changed.push(j); }
+  }
+  return { sameOrder: false, changed, keep };
+}
