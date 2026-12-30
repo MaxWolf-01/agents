@@ -45,6 +45,7 @@ import datetime
 import difflib
 import fcntl
 import json
+import os
 import re
 import subprocess
 import sys
@@ -66,6 +67,7 @@ from ticket_files import (  # beside this script
 
 MQ = Path(__file__).resolve().parents[1] / "mq/mq.py"
 UNCHECKED = "Unchecked: a program filed this, and nobody has looked yet whether its work is finished or has a home."
+HANDOFF = re.compile(r"(?:(?<![\w.-])[~/][\w.@~/-]*/)?(?<![\w-])handoffs/(?P<name>[\w.-]+\.md)\b")  # one named by its path, short of the revision git shows it at
 LOGS = "logs"  # under the user's home: where an untracked file goes when it leaves the tree
 # What `hook` installs: each hook's name, the file beside this one it is, and what it runs.
 HOOKS = {"pre-commit": ("pre-commit", "tracker check"), "post-commit": ("post-commit", "tracker sync --here"),
@@ -97,6 +99,9 @@ def check(paths: Annotated[list[Path], tyro.conf.Positional] = []) -> int:
     A report is `show/<slug>/report.md` beside the tracker, refused what `import` would refuse of
     it, so a worker's commit of one is refused at the lines the import would name.
 
+    A staged handoff, `handoffs/<name>.md` beside the tracker, is refused each line that names a
+    handoff no longer there: what stands only in one already picked up has no home.
+
     Args:
         paths: the ticket files to check; they are read as the tracker their directory holds.
     """
@@ -111,19 +116,22 @@ def check(paths: Annotated[list[Path], tyro.conf.Positional] = []) -> int:
             tracker = staged(staged_tracker(Path.cwd()))
         except Refused:
             return 0
-        said = checked(tracker, staged_paths(tracker.root), staged_reports(tracker.root), ticket_branch_out(tracker.root))
+        said = checked(tracker, staged_paths(tracker.root), staged_reports(tracker.root), ticket_branch_out(tracker.root), *staged_handoffs(tracker.root))
     for line in said:
         print(line)
     return 1 if said else 0
 
 
-def checked(tracker: Tracker, files: Sequence[Path], reports: Sequence[tuple[Path, str]] = (), built: str | None = None) -> list[str]:
-    """What `check` says of the ticket files at `files` and the staged `reports`: a line per refusal and
-    the count of the files refused, nothing where every one is taken. Ticket files staged on the ticket
-    branch `built` are refused whatever they say."""
+def checked(tracker: Tracker, files: Sequence[Path], reports: Sequence[tuple[Path, str]] = (), built: str | None = None,
+            handoffs: Sequence[tuple[Path, str]] = (), waiting: Collection[str] = ()) -> list[str]:
+    """What `check` says of the ticket files at `files`, the staged `reports` and the staged `handoffs`,
+    where those named in `waiting` are still to be picked up: a line per refusal and the count of the
+    files refused, nothing where every one is taken. Ticket files staged on the ticket branch `built`
+    are refused whatever they say."""
     if files and built:
         raise Refused([f"{file}:1: {built} is a ticket branch, and a ticket file is written in the agent repo's main checkout, never on one" for file in files])
     found = [refusals_of(tracker.at_path(path), tracker) for path in dict.fromkeys(files)] + [report_refusals(path, text, tracker) for path, text in reports]
+    found += [handoff_refusals(path, text, waiting) for path, text in handoffs]
     refused = [said for said in found if said]
     count = [f"{len(refused)} file{'s' if len(refused) > 1 else ''} refused"] if refused else []
     return [str(refusal) for said in refused for refusal in said] + count
@@ -1313,6 +1321,13 @@ def report_refusals(path: Path, text: str, tracker: Tracker) -> list[Refusal | s
     return with_report_in(ticket, text, path, tracker)[1]
 
 
+def handoff_refusals(path: Path, text: str, waiting: Collection[str]) -> list[Refusal | str]:
+    """The lines of a handoff that send its reader to one already picked up, in this repo or, by an absolute path, in another."""
+    return [Refusal(path, at, f"`{named[0]}` was picked up and is gone: give each thread it still holds its home, and write here what else the next context needs of it")
+            for at, line in enumerate(text.splitlines(), 1) for named in HANDOFF.finditer(line)
+            if named["name"] not in waiting and not (named[0].startswith(("/", "~")) and os.path.exists(os.path.expanduser(named[0])))]
+
+
 def with_report(text: str, ticket: Ticket, report: Report) -> str:
     """The ticket file with the report's sections at the end of its own. The comment goes in first
     and the file is read again before the questions follow, since the first write moves the lines
@@ -1744,6 +1759,15 @@ def staged_reports(root: Path) -> list[tuple[Path, str]]:
     listed = named(git(top, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--", str(show)))
     return [(top / name, git(top, "show", f":{name}")) for name in listed
             if Path(name).parent.parent == show and Path(name).name == "report.md"]
+
+
+def staged_handoffs(root: Path) -> tuple[list[tuple[Path, str]], set[str]]:
+    """The handoffs this commit writes, each with the text the index holds, and the names of all it leaves."""
+    top = toplevel(root)
+    where = str((root.parent / "handoffs").relative_to(top))
+    listed = named(git(top, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--", where))
+    return ([(top / name, git(top, "show", f":{name}")) for name in listed if name.endswith(".md")],
+            {Path(name).name for name in named(git(top, "ls-files", "-z", "--", where))})
 
 
 def staged_paths(root: Path) -> list[Path]:
