@@ -507,6 +507,7 @@ class Handoff:
         with self.panes.typing, typist.typing:
             if unattended and (why := self.untimely(entry, pane, typist)):
                 return 409, {"error": why}
+            read = bool(unattended) or typist.holds_nothing(pane)  # else what it shows after the /clear says nothing: it may draw no box
             try:
                 failed = self.typed_step(entry, pane, "/clear", f"/clear into {pane}", typed)
             finally:
@@ -524,7 +525,7 @@ class Handoff:
         if not pane:
             return 409, {"error": f"/clear typed, and session {session[:8]} started, but {why}; nothing more typed", "unit": session}
         with self.panes.typing, typist.typing:
-            if not typist.holds_nothing(pane):  # typed since the /clear, which the user sends themselves
+            if read and not typist.holds_nothing(pane):  # typed since the /clear, which the user sends themselves
                 return 409, {"error": f"the input box in tmux pane {pane} holds something, so the new context was not told to go on; "
                                       "it picks the handoff up with the next message", "unit": session}
             if failed := self.typed_step(new, pane, self.pickup_line(state["path"], jobs, typist.quoted), f"the pickup line into {pane}, for session {session}", typed):

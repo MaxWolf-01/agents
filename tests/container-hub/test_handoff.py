@@ -466,6 +466,14 @@ def test_a_message_to_a_context_that_still_runs_beside_the_next_one_goes_to_it(d
     assert desk.terminal.said == [("and the footer", ORCHESTRATOR)]
 
 
+def test_a_press_hands_off_in_a_pane_whose_input_box_cannot_be_read(desk: Desk) -> None:
+    desk.commits_handoff(desk.w.clock.now - 50)
+    desk.runs("idle")
+    desk.patch.setattr(desk.terminal, "holds_nothing", lambda pane: False)
+    assert desk.press("hand-off")[0] == 200
+    assert [text for text, _ in desk.terminal.said] == ["/clear", f"Continue from {desk.handoff.resolve()}"]
+
+
 def test_what_is_typed_in_the_terminal_while_the_context_changes_stays_in_its_input_box(desk: Desk) -> None:
     now = desk.w.clock.now
     desk.told(now - 50)
