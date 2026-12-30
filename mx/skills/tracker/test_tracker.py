@@ -1753,6 +1753,98 @@ def test_two_answers_recorded_at_once_are_both_kept(tickets: Path, repo: Path, m
     assert git(repo, "status", "--porcelain") == ""
 
 
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_ruling_that_meets_a_plain_commit_lands_after_it(tickets: Path, repo: Path, tmp_path: Path) -> None:
+    """The plain commit holds git's index lock while its editor is open, which is until the ruling says it waits."""
+    path = ticket(tickets, "one-flow", "## Questions\n\n- [D1] **Which way?** Its detail.\n")
+    (repo / "notes.txt").write_text("before")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the tickets")
+    (repo / "notes.txt").write_text("after")
+    opened, close = tmp_path / "opened", tmp_path / "close"
+    os.mkfifo(opened)
+    os.mkfifo(close)
+    editor = f"sh -c 'echo > {opened}; read _ < {close}; echo plain > \"$1\"' editor"
+    plain = subprocess.Popen(["git", "-C", str(repo), "commit", "-q", "--", "notes.txt"], env={**os.environ, "GIT_EDITOR": editor})
+    opened.read_text()
+    ruling = subprocess.Popen([sys.executable, tr.__file__, "rule", "one-flow", "D1", "This way."], cwd=repo, stderr=subprocess.PIPE, text=True)
+    said = []
+    for line in ruling.stderr:
+        said.append(line)
+        if "waiting for another git" in line:
+            break
+    close.write_text("\n")
+    said.append(ruling.communicate(timeout=60)[1])
+    assert (plain.wait(60), ruling.returncode) == (0, 0), said
+    assert git(repo, "log", "-2", "--format=%s").splitlines() == ["one-flow: D1 ruled", "plain"]
+    assert git(repo, "status", "--porcelain") == "" and "This way." in path.read_text()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_lock_a_killed_git_left_is_named_with_the_command_that_commits_the_ruling(tickets: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tr, "LOCK_WAIT", 0)
+    ticket(tickets, "one-flow", "## Questions\n\n- [D1] **Which way?** Its detail.\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the tickets")
+    lock = repo / ".git" / "index.lock"
+    lock.touch()
+    said = run(repo, "rule", "one-flow", "D1", "This way.")
+    assert said.code == 1 and f"{lock} was in the way" in said.err and "remove that file" in said.err, said.said
+    lock.unlink()
+    subprocess.run(said.err.rpartition("this commits it: ")[2], shell=True, check=True)
+    assert git(repo, "log", "-1", "--format=%s") == "one-flow: D1 ruled\n" and git(repo, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("left, refusal", [
+    ("", ""),
+    (" M tickets/one-flow.md\n", """git commit failed
+tickets/one-flow.md stands changed and uncommitted; this commits it: git -C /lamp/agent commit -q -m 'one-flow: D1 ruled' -- tickets/one-flow.md"""),
+], ids=["another commit took it in", "nothing took it in"])
+def test_a_ticket_write_whose_commit_fails_is_refused_only_while_it_stands_uncommitted(
+        lamp: Project, monkeypatch: pytest.MonkeyPatch, left: str, refusal: str) -> None:
+    """A `git commit -a` between the write's `git add` and its commit leaves that nothing to commit."""
+    statuses = iter([" M tickets/one-flow.md\n", left])
+
+    def run(*args: object, **how: bool) -> None:
+        raise tr.Refused(["git commit failed"])
+    monkeypatch.setattr(tr, "git", lambda *args: next(statuses))
+    monkeypatch.setattr(tr, "run", run)
+    monkeypatch.setattr(in_step, "underway_in", lambda top: None)
+    assert refused(tr.commit_tickets, lamp.tracker, "one-flow: D1 ruled", [lamp.tickets / "one-flow.md"]) == refusal
+
+
+# What git 2.56.1 says where another git is in the way of a commit, and where a hook refuses it.
+INDEX_HELD = """fatal: Unable to create '/lamp/agent/.git/index.lock': File exists.
+
+Another git process seems to be running in this repository, or the lock file may be stale
+"""
+REF_HELD = INDEX_HELD.replace("fatal: ", "fatal: cannot lock ref 'HEAD': ").replace("index.lock", "refs/heads/main.lock")
+OVERTAKEN = "fatal: cannot lock ref 'HEAD': is at a4e8cb388c40 but expected cdce090e4f0c\n"
+
+
+@pytest.mark.parametrize("answers, ends, tries, waited", [
+    ([INDEX_HELD, REF_HELD, OVERTAKEN, ""], 0, 4, 0.3),
+    (["one-flow.md:3: no reader can read this\n"], 1, 1, 0),
+    ([INDEX_HELD] * 999, 1, 101, 10),
+], ids=["another git ends", "a refusal of its own", "a lock left behind"])
+def test_a_git_command_waits_ten_seconds_for_another_git_and_for_nothing_else(
+        answers: list[str], ends: int, tries: int, waited: float, capsys: pytest.CaptureFixture[str]) -> None:
+    now, left = [0.0], iter(answers)
+    asked: list[str] = []
+
+    def attempt() -> subprocess.CompletedProcess:
+        asked.append(next(left))
+        return subprocess.CompletedProcess([], 1 if asked[-1] else 0, "", asked[-1])
+
+    def pause(seconds: float) -> None:
+        now[0] = round(now[0] + seconds, 3)
+    done = tr.past_locks(attempt, lambda: now[0], pause)
+    assert (done.returncode, len(asked), now[0]) == (ends, tries, waited)
+    assert capsys.readouterr().err.count("waiting for another git, which holds /lamp/agent/.git/index.lock") == (INDEX_HELD in answers)
+
+
 def test_a_new_ticket_cannot_take_a_retired_ones_slug(lamp: Project) -> None:
     """An edge onto the retired ticket would wait on the new one."""
     lamp.ticket("map-columns", status="done")

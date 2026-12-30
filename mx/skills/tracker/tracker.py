@@ -45,7 +45,9 @@ import datetime
 import difflib
 import fcntl
 import json
+import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -862,12 +864,22 @@ def commit_tickets(tracker: Tracker, message: str, paths: Sequence[Path]) -> Non
     names = [str(path.relative_to(top)) for path in paths]
     if not git(top, "status", "--porcelain", "--", *names).strip():
         return
-    if made := [name for name, path in zip(names, paths) if path.exists()]:  # one removed is staged by its `git rm`
-        run(top, "git", "add", "--", *made, aside=True)
-    if in_step.underway_in(top) == "a merge":
-        print(f"tracker: a merge is underway in {top}, so {message!r} is staged and goes in with its resolution", file=sys.stderr)
-        return
-    run(top, "git", "commit", "-q", "-m", message, "--", *names, aside=True)
+    made = [name for name, path in zip(names, paths) if path.exists()]  # one removed is staged by its `git rm`
+    steps = [["git", "add", "--", *made]] if made else []
+    commit = ["git", "commit", "-q", "-m", message, "--", *names]
+    try:
+        for step in steps:
+            run(top, *step, aside=True)
+        if in_step.underway_in(top) == "a merge":
+            print(f"tracker: a merge is underway in {top}, so {message!r} is staged and goes in with its resolution", file=sys.stderr)
+            return
+        run(top, *commit, aside=True)
+    except Refused as failed:
+        if not git(top, "status", "--porcelain", "--", *names).strip():
+            noted(f"another commit in {top} took {', '.join(names)} in with its own")
+            return
+        by_hand = " && ".join(shlex.join(["git", "-C", str(top), *step[1:]]) for step in [*steps, commit])
+        raise Refused([str(failed), f"{', '.join(names)} stands changed and uncommitted; this commits it: {by_hand}"])
 
 
 @dataclass(frozen=True)
@@ -1557,12 +1569,40 @@ def renders(path: Path, known: Collection[Path]) -> bool:
 
 
 def run(cwd: Path, *args: str, aside: bool = False) -> None:
-    """`args` run in `cwd`, said first. `aside` says both on stderr, for a command whose stdout is data."""
+    """`args` run in `cwd`, said first, and again while another git is in the way (`past_locks`).
+    `aside` says both on stderr, for a command whose stdout is data."""
     print("+ " + " ".join(args), file=sys.stderr if aside else sys.stdout, flush=True)
     # fd 2, not sys.stderr, which a caller running this in process may have swapped for a stream with no file
-    done = subprocess.run(args, cwd=cwd, stdout=2 if aside else None)
+    done = past_locks(lambda: subprocess.run(args, cwd=cwd, stdout=2 if aside else None, stderr=subprocess.PIPE, text=True,
+                                             errors="surrogateescape", env={**os.environ, "LC_ALL": "C"}))
+    print(done.stderr, end="", file=sys.stderr, flush=True)
     if done.returncode != 0:
-        raise Refused([f"{' '.join(args)} failed"])
+        lock = LOCKED.search(done.stderr)
+        raise Refused([f"{' '.join(args)} failed" + (
+            f": {lock[1]} was in the way for {LOCK_WAIT} s; where no git is running in {cwd}, one that was killed left it, so remove that file" if lock else "")])
+
+
+LOCK_WAIT = 10  # seconds another git may keep a command of `run` from its lock
+LOCKED = re.compile(r"Unable to create '(.+\.lock)': File exists")
+# What git says where another commit landed while this one's hooks ran.
+OVERTAKEN = re.compile(r"cannot lock ref 'HEAD': is at \w+ but expected")
+
+
+def past_locks(attempt: Callable[[], subprocess.CompletedProcess], clock: Callable[[], float] = time.monotonic,
+               pause: Callable[[float], None] = time.sleep) -> subprocess.CompletedProcess:
+    """What `attempt`, a git command, comes to once no other git is in its way, or after LOCK_WAIT
+    seconds of that. Git changes nothing where it is refused for either. It has no setting that waits
+    for the index's lock, and tells nobody when that is free, so this asks again."""
+    until, said = clock() + LOCK_WAIT, False
+    while True:
+        done = attempt()
+        lock = LOCKED.search(done.stderr)
+        if done.returncode == 0 or not (lock or OVERTAKEN.search(done.stderr)) or clock() >= until:
+            return done
+        if lock and not said:
+            said = True
+            noted(f"waiting for another git, which holds {lock[1]}")
+        pause(0.1)
 
 
 # ---- the commit hook -------------------------------------------------------
