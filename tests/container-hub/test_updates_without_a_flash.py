@@ -2,7 +2,7 @@
 
 A real browser window on an X server of the check's own (Xvfb), whose framebuffer is read as fast as it changes.
 The oracle is the ticket pages-update-without-a-flash: no frame between the old page and the new one is empty or of another colour.
-Firefox draws the tab bare first as that reloads, having no view transition from one document to the next, so there it is held to the colour alone.
+Firefox draws the tab bare first as that reloads, having no view transition from one document to the next, so there the tab waits until nobody sees it.
 """
 
 import json
@@ -70,6 +70,57 @@ with sync_playwright() as pw:
         says([tab.evaluate(f"{frame}.contentWindow.scrollY") for frame in frames])
 """
 
+# One line each: what became of the tab under each thing done to it once it has heard of new code.
+WAITS = r"""
+import json, sys
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+origin, unit, source = sys.argv[1:]
+SESSION, DESK = "document.querySelector('#session-frames .current iframe')", "document.querySelector('#work iframe')"
+SHOWN = " && ".join(f"{f}?.contentDocument?.readyState === 'complete' && {f}.contentDocument.querySelector('p')" for f in (SESSION, DESK))
+with sync_playwright() as pw:
+    tab = pw.firefox.launch().new_page()
+    tab.clock.install()
+    tab.goto(f"{origin}/u/{unit}")
+
+    def hears_of_new_code():
+        tab.wait_for_function(f"!window.old && window.wc && {SHOWN} && document.getElementById('status').textContent === 'hub: connected'")
+        tab.evaluate(f"() => {{ window.old = 1; {DESK}.contentWindow.hubTold = (ev) => {{ if (ev.type === 'code') window.heard = 1 }} }}")
+        Path(source).write_text(Path(source).read_text() + "<!-- new code -->")
+        tab.wait_for_function("window.heard")
+
+    def after(what, minutes=0):
+        tab.clock.fast_forward(minutes * 60_000)
+        tab.evaluate("(async () => { for (let n = 0; n < 5; n++) await new Promise(requestAnimationFrame) })()")
+        print(json.dumps([what, "stays" if tab.evaluate("window.old") else "reloaded"]), flush=True)
+
+    def reloads(what):
+        tab.wait_for_function("!window.old && window.wc")
+        print(json.dumps([what, "reloaded"]), flush=True)
+
+    hears_of_new_code()
+    after("9 minutes in sight", 9)
+    for name, frame in (("the desk", DESK), ("the session page", SESSION)):
+        box = tab.evaluate(f"(({{ left, top, width, height }}) => [left + width / 2, top + height / 2])({frame}.getBoundingClientRect())")
+        tab.mouse.move(*box)
+        tab.mouse.wheel(0, 300)
+        tab.wait_for_function(f"{frame}.contentWindow.scrollY > 0")
+        after(f"9 minutes after the wheel over {name}", 9)
+    tab.evaluate(f"{SESSION}.contentWindow.focus()")
+    tab.keyboard.press("Shift")
+    after("9 minutes after a key", 9)
+    tab.clock.fast_forward(60_000)
+    reloads("10 minutes after a key")
+
+    hears_of_new_code()
+    tab.locator("#search").fill("words")
+    # Playwright holds every tab in sight
+    tab.evaluate("Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))")
+    after("out of sight, words typed")
+    tab.locator("#search").fill("")
+    reloads("out of sight, the words gone")
+"""
+
 
 class Screen:
     """The framebuffer of the X server that keeps it in `directory`, in the format of xwd."""
@@ -119,6 +170,18 @@ def flashes(shots: list[np.ndarray], boxes: dict[str, list[int]], ground: str) -
     return found
 
 
+def hub_of_two_pages(directory: Path) -> tuple[Hub, int, Path, dict[str, Path]]:
+    """A hub not started yet, its port, the directory its code is in, and the pages of one session: its own and one for its desk."""
+    port = free_port()
+    hub = Hub(directory, "desk", "--port", str(port))
+    with_trellis(hub.home)
+    bin_dir = own_bin(directory / "mx", "container-hub", "container-hub.html", "container-hub-streams.js", "container-hub-landscape.html", "diffview", "diffview.html", "job")
+    hub.argv[0] = str(bin_dir / "container-hub")
+    pages = {"session": page(hub.home / ".claude/session-pages" / ORCHESTRATOR / "index.html", PAGE), "desk": page(hub.home / "notes/index.html", PAGE)}
+    (pages["session"].parent / "turns").mkdir()
+    return hub, port, bin_dir, pages
+
+
 @pytest.mark.full_path
 @pytest.mark.starts_process
 @pytest.mark.parametrize("scheme", ["dark", "light"])
@@ -127,13 +190,7 @@ def test_nothing_empty_shows_between_a_page_and_the_one_that_replaces_it(browser
     if missing := [name for name in ("nix", "xvfb-run") if not shutil.which(name)]:
         pytest.skip(f"no {' and no '.join(missing)}")
     python, env = nix_browsers.playwright()
-    port, plugin = free_port(), tmp_path / "mx"
-    hub = Hub(tmp_path, "desk", "--port", str(port))
-    with_trellis(hub.home)
-    bin_dir = own_bin(plugin, "container-hub", "container-hub.html", "container-hub-streams.js", "container-hub-landscape.html", "diffview", "diffview.html", "job")
-    hub.argv[0] = str(bin_dir / "container-hub")
-    pages = {"session": page(hub.home / ".claude/session-pages" / ORCHESTRATOR / "index.html", PAGE), "desk": page(hub.home / "notes/index.html", PAGE)}
-    (pages["session"].parent / "turns").mkdir()
+    hub, port, bin_dir, pages = hub_of_two_pages(tmp_path)
     (tmp_path / "screen").mkdir()
     opens = lambda: request(port, "POST", "/api/open", {"target": str(pages["desk"]), "session": ORCHESTRATOR})
 
@@ -150,6 +207,8 @@ def test_nothing_empty_shows_between_a_page_and_the_one_that_replaces_it(browser
 
     updates = {"session": lambda n: written("session", n), "desk": lambda n: (written("desk", n), opens()), "itself": lambda n: None,
                "both": lambda n: (written("session", n), written("desk", n), opens()), "tab": new_code}
+    if browser == "firefox":
+        del updates["tab"]
     hub.start()
     session = hub.running(ORCHESTRATOR)
     probe = None
@@ -188,7 +247,34 @@ def test_nothing_empty_shows_between_a_page_and_the_one_that_replaces_it(browser
         session.kill()
         session.wait()
         hub.stop()
-    if browser == "firefox":
-        seen["tab"] = [one for one in seen["tab"] if where["ground"] not in one.split(",")[1]]
     assert seen == {name: [] for name in updates}
-    assert kept == {"session": [5000], "desk": [5000], "itself": [5000], "both": [5000, 5000], "tab": []}, "each page is where it was scrolled to"
+    scrolled = {"session": [5000], "desk": [5000], "itself": [5000], "both": [5000, 5000], "tab": []}
+    assert kept == {name: scrolled[name] for name in updates}, "each page is where it was scrolled to"
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_firefox_tab_in_use_reloads_for_new_code_once_out_of_sight_or_untouched_for_10_minutes(tmp_path: Path) -> None:
+    if not shutil.which("nix"):
+        pytest.skip("no nix")
+    python, env = nix_browsers.playwright()
+    hub, port, bin_dir, pages = hub_of_two_pages(tmp_path)
+    hub.start()
+    session = hub.running(ORCHESTRATOR)
+    try:
+        request(port, "POST", "/api/open", {"target": str(pages["desk"]), "session": ORCHESTRATOR})
+        ran = subprocess.run([*python, "-c", WAITS, f"http://127.0.0.1:{port}", ORCHESTRATOR, str(bin_dir / "container-hub.html")], env=env, capture_output=True, text=True, timeout=180)
+    finally:
+        session.kill()
+        session.wait()
+        hub.stop()
+    assert ran.returncode == 0, ran.stdout + ran.stderr[-3000:]
+    assert [json.loads(line) for line in ran.stdout.splitlines()] == [
+        ["9 minutes in sight", "stays"],
+        ["9 minutes after the wheel over the desk", "stays"],
+        ["9 minutes after the wheel over the session page", "stays"],
+        ["9 minutes after a key", "stays"],
+        ["10 minutes after a key", "reloaded"],
+        ["out of sight, words typed", "stays"],
+        ["out of sight, the words gone", "reloaded"],
+    ]

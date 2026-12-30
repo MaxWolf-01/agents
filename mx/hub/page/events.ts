@@ -59,6 +59,11 @@ export interface Holds {
 export const wouldLose = (s: Holds): boolean => !!(s.search || s.reply || s.form.open || s.form.prompt.trim() || s.frames || s.answers.some((a) => a?.trim())
   || s.starts.some((x) => !x.error || (x.prompt.trim() && !x.kept)) || s.changes.some((p) => p.answered === null || p.unsent));
 
+const UNTOUCHED_MS = 10 * 60_000;
+/** How long, in ms, a tab that runs old code waits before it reloads, where it is not touched meanwhile: not at all under a picture of itself
+ * (`pictured`), nor out of sight. */
+export const reloadsIn = (s: { pictured: boolean; hidden: boolean; untouched: number }): number => (s.pictured || s.hidden ? 0 : Math.max(0, UNTOUCHED_MS - s.untouched));
+
 /** The frames a page is loaded into next while the tab idles, one of each host at a time, this hub's first and before any peer's, whose pages
  * out of sight load only while it answers. */
 export const nextToLoad = <F>(waiting: readonly F[], coming: readonly F[], of: (frame: F) => { peer: string | null; unreachable: boolean }): F | null => {
