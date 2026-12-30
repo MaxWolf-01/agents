@@ -218,14 +218,24 @@ def test_the_environments_uv_builds_for_scripts_go_with_the_run_and_the_users_ca
 
 @pytest.mark.full_path
 @pytest.mark.starts_process
-def test_a_run_finds_the_environments_uv_keeps_by_their_packages_and_none_of_a_script(tmp_path: Path) -> None:
+def test_a_run_finds_the_environments_uv_keeps_by_their_packages_and_none_the_user_has_of_a_script(tmp_path: Path) -> None:
     """Those are what `uv run --with` starts on, pytest among them."""
     kept = tmp_path / "cache/environments-v2"
     for name in ("de5ea6902876c18f", "dispatch-f3df0d7d80025ef8"):
         (kept / name).mkdir(parents=True)
     found = subprocess.run([ROOT / "tools/own_environments", "sh", "-c", 'ls "$UV_CACHE_DIR/environments-v2"'], capture_output=True, text=True,
                            check=True, env={**os.environ, "UV_CACHE_DIR": str(tmp_path / "cache")})
-    assert found.stdout.split() == ["de5ea6902876c18f"]
+    assert {"de5ea6902876c18f", "dispatch-f3df0d7d80025ef8"} & set(found.stdout.split()) == {"de5ea6902876c18f"}
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_script_started_many_times_at_once_starts_each_time_whatever_the_tmpdir_of_each(tmp_path: Path) -> None:
+    """uv takes its lock on a script's environment in TMPDIR, so starts with one each build it over one another."""
+    start = 'mkdir "$0/$1"; TMPDIR="$0/$1" UV_OFFLINE=1 mx/skills/mq/mq.py --help 2>&1 >/dev/null || echo "start $1 failed"'
+    done = subprocess.run([ROOT / "tools/own_environments", "sh", "-c", f"seq 12 | xargs -P 12 -I{{}} sh -c '{start}' {tmp_path} {{}}"],
+                          cwd=ROOT, capture_output=True, text=True, timeout=120)
+    assert (done.returncode, done.stdout) == (0, ""), done.stderr
 
 
 @pytest.mark.full_path
