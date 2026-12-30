@@ -176,6 +176,11 @@ test("your word on what a tracker holds is said to be carried out by the next ra
   expect([texts(drawn(q), "details[data-fold=away] span.q"), folds(q)]).toEqual([[" done, build it; the next ranking carries it out"], []]);
 });
 
+test("a tracker that cannot be read now says since when its items are", () => {
+  const failed = [{ source: "the tracker of alpha", why: "timed out", ids: ["ticket/alpha:"], read: NOW - 60 }, { source: "the tracker of gamma", why: "timed out", ids: ["ticket/gamma:"], read: null }];
+  expect(texts(drawn(queue(THREE, { ...JUDGED, tracked: { items: [], failed } })), "p.bad")).toEqual(["the tracker of alpha cannot be read now: its items are from 07:59", "not read: the tracker of gamma"]);
+});
+
 test("a tracker that could not be read is named, and a project that holds only what is left out is none to pick", () => {
   const q = queue(THREE, { ...holding([tracked(BLUE, { of: "beta" })]), tracked: { items: [tracked(BLUE, { of: "beta" })], failed: [{ source: "gamma", why: "no such file" }] } }, { view: "plan" });
   expect([texts(drawn(q), "p.bad"), all(drawn(q), "button.q-pill"), heads({ ...q, project: "beta" }).length]).toEqual([["not read: gamma"], [], 3]);
