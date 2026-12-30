@@ -138,24 +138,6 @@
 #          waits, for whom, since when and why (`--json` or `--plain`), hold or
 #          resume deliveries (`stop` / `start`) without losing any end, or send
 #          a finished or cut-off job's end once more (`again <name>`)
-#
-# Machines. A job is asked for by its name, whichever machine it runs on: `log`,
-# `wait`, `stop`, `probe`, `running` and `rm` find it on this one or on one that
-# `hosts targets` lists, and every answer names the machine. MACHINE is one of
-# those, `user@host`, or its host alone where one user of it is listed. Where
-# more than one holds a name, the answer lists each as <name>@<machine>, which
-# stands for the name in every command but `mail`. A job of this machine is
-# answered without waiting for the others: which names they hold is known from
-# when they last answered, and one whose last answer is over 5 minutes old is
-# asked again behind this one, at most every 5 minutes while it stays silent.
-# A machine that does not answer is said to be out of reach, on stderr, with when
-# it last answered, and a command that needed it exits 69. A `wait` for its job
-# goes on instead, over lost connections, until the job ends or --deadline is
-# over. `probe` and `running` list the jobs of all that answer.
-# With JOB_STATE_DIR set, the jobs are those in it and no machine is asked or
-# named. Without `bun`, or mx's `job/` beside this file's directory, no other
-# machine is asked.
-#
 #   touch  for what sees a security key wait for a touch (dotfiles'
 #          ssh-sk-askpass). `waits <pid>` says that process <pid> waits for one,
 #          which lets its command go on on HOST (default this one): the job
@@ -166,6 +148,23 @@
 #          is asked for next. `absent <pid>` says that no key is plugged in, so
 #          that the password is asked for at once: as `waits`, but exit 1 also
 #          where the command does not hold the pane's terminal
+#
+# Machines. A job is asked for by its name, whichever machine it runs on: `log`,
+# `wait`, `stop`, `probe`, `running` and `rm` find it on this one or on one that
+# `hosts targets` lists, and every answer names the machine. MACHINE is one of
+# those, `user@host`, or its host alone where one user of it is listed. Where
+# more than one holds a name, the answer lists each as <name>@<machine>, which
+# stands for the name in every command but `mail` and `touch`. A job of this machine is
+# answered without waiting for the others: which names they hold is known from
+# when they last answered, and one whose last answer is over 5 minutes old is
+# asked again behind this one, at most every 5 minutes while it stays silent.
+# A machine that does not answer is said to be out of reach, on stderr, with when
+# it last answered, and a command that needed it exits 69. A `wait` for its job
+# goes on instead, over lost connections, until the job ends or --deadline is
+# over. `probe` and `running` list the jobs of all that answer.
+# With JOB_STATE_DIR set, the jobs are those in it and no machine is asked or
+# named. Without `bun`, or mx's `job/` beside this file's directory, no other
+# machine is asked.
 #
 # The exit code says how the wait ended, so the wake-up carries the answer.
 #
@@ -298,7 +297,9 @@
 #            for this run), started, cwd,
 #            awake, waits (since when the job waits for the user, else empty; it
 #            waits only while it has no status file and its runner lives), asks
-#            (typed or touch, what it waits for, else empty),
+#            (typed or touch, what it waits for, else empty), tty (always 0, for
+#            a `call --on` from a machine whose mx is 1.4.0 or older, which would
+#            lose the output's first line without it),
 #            until_stopped (1 for --until-stopped, else 0),
 #            only_failure (1 for --only-failure, else 0),
 #            session (the id of the agent's session that
@@ -881,7 +882,7 @@ cmd_exec() {
     job_id=${job_id:0:16}
     # Which agent it is of is asked for beside the command, however long the answer takes.
     started=$EPOCHSECONDS
-    printf 'pid=%s\nborn=%s\nid=%s\nstarted=%s\ncwd=%s\nawake=%s\nwaits=\nasks=\nuntil_stopped=%s\nonly_failure=%s\nsession=\nagent=\nunknown=\norigin=%s\ncall=%s\nas=%s\ncmd=%s\n' \
+    printf 'pid=%s\nborn=%s\nid=%s\nstarted=%s\ncwd=%s\nawake=%s\nwaits=\nasks=\ntty=0\nuntil_stopped=%s\nonly_failure=%s\nsession=\nagent=\nunknown=\norigin=%s\ncall=%s\nas=%s\ncmd=%s\n' \
         "$$" "$born" "$job_id" "$(iso "$started")" "$PWD" "$awake" "$until_stopped" "$only_failure" \
         "$origin" "$call" "$label" "$*" > "$meta"
     # Where there is no mx, nobody tells of the end, and nobody would remove the note.

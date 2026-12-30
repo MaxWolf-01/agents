@@ -267,7 +267,7 @@ def test_old_release_sends_coalesce_and_clear_on_shown(own_home: Path, tmp_path:
     d.mkdir(parents=True)
     (d / "meta").write_text(
         f"pid={DEAD_PID}\nborn=boot-old 10\nstarted={mailbox.iso(1_800_000_000.0)}\n"
-        f"cwd={d}\nawake=0\nwaits=\nasks=\nuntil_stopped=0\nonly_failure=0\nsession={CTX1}\nagent=\nunknown=\norigin=\ncall=0\nas=\ncmd=make\n"
+        f"cwd={d}\nawake=0\nwaits=\nasks=\ntty=0\nuntil_stopped=0\nonly_failure=0\nsession={CTX1}\nagent=\nunknown=\norigin=\ncall=0\nas=\ncmd=make\n"
     )
     addr = json.dumps({"base": "claude", "pid": DEAD_PID, "started": "1", "session": CTX1, "pane": ""})
     # Two old-style reminders followed by the end coalesce to one message, the end.

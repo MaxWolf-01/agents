@@ -1113,7 +1113,7 @@ def test_record_hook_delivers_mail_on_prompt_and_turn_end_and_sweeps_for_pi_and_
     other.mkdir(parents=True)
     (other / "meta").write_text(
         f"pid={2**22 + 1}\nborn={mailbox.boot_id()} 1\nid=j-other\nstarted={mailbox.iso(now - 10)}\ncwd={other}\n"
-        f"awake=0\nwaits=\nasks=\nuntil_stopped=0\nonly_failure=0\nsession={session_id}\nagent=\nunknown=\norigin=\ncall=0\nas=\ncmd=true\n"
+        f"awake=0\nwaits=\nasks=\ntty=0\nuntil_stopped=0\nonly_failure=0\nsession={session_id}\nagent=\nunknown=\norigin=\ncall=0\nas=\ncmd=true\n"
     )
     notes_open(jobs, "other-cut", "j-other")
     woken: list[str] = []

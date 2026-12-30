@@ -45,6 +45,7 @@ def make_meta(
         "awake=0",
         "waits=",
         "asks=",
+        "tty=0",
         "until_stopped=0",
         f"only_failure={only_failure}",
         f"session={session}",

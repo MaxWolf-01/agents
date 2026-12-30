@@ -462,6 +462,7 @@ check "a --tty job waits to its command's exit" 1 $?
 check "and its status line keeps the command's own code" \
     "7" "$(sed -n 's/.*exit=\([0-9]*\).*/\1/p' "$JOB_STATE_DIR/jt-tty/status")"
 check "and the notification went when it ended" "" "$(shown)"
+check "mx 1.4.0's \`call --on\` finds the one line of a job's meta it reads before the output" 0 "$(sed -n 's/^tty=//p;/^tty=/q' "$JOB_STATE_DIR/jt-ok/meta")"
 check "a job started outside a session says so in its meta" "session=" "$(grep '^session=' "$JOB_STATE_DIR/jt-ok/meta")"
 
 # A runner that dies without a word takes its notification with it.

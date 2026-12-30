@@ -217,7 +217,7 @@ test("a call there gives its output and exit as one here does, and an interrupt 
 });
 
 test("a call reads what a job there waits for, of a `job` that writes `asks` and of one that writes `tty`", () => {
-  const metas = { typed: "waits=T\nasks=typed", touch: "waits=T\nasks=touch", none: "waits=\nasks=", older: "tty=1", olderNone: "tty=0" };
+  const metas = { typed: "waits=T\nasks=typed\ntty=0", touch: "waits=T\nasks=touch\ntty=0", none: "waits=\nasks=\ntty=0", older: "tty=1", olderNone: "tty=0" };
   const read = Object.entries(metas).map(([name, lines]) => {
     const at = path.join(away, ".local/state/jobs", `reads-${name}`);
     mkdirSync(at, { recursive: true });
