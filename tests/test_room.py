@@ -19,9 +19,10 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from random import Random
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from check import BIN, bin_module
@@ -91,6 +92,61 @@ def test_an_order_holds_the_runs_of_the_user_who_gave_it_alone() -> None:
     assert room.turns(here, NOW)[0] == "hub"
 
 
+LONG_AGO = NOW - 11 * 60
+
+
+@pytest.mark.parametrize(("starts", "here"), [
+    pytest.param("small", on(XMG19, heavy("large", needs=12, asked=NOW - 9 * 60), heavy("small", needs=2), heavy("a", started=NOW - 300, holds=8), free=11), id="before it has waited ten minutes"),
+    pytest.param(None, on(XMG19, heavy("large", needs=12, asked=LONG_AGO), heavy("small", needs=2), heavy("a", started=NOW - 300, holds=8), free=11), id="from then on"),
+    pytest.param("early", on(XMG19, heavy("early", needs=2, asked=LONG_AGO - 1), heavy("large", needs=12, asked=LONG_AGO), heavy("a", started=NOW - 300, holds=8), free=11), id="one before it goes on"),
+    pytest.param("small", on(XMG19, heavy("large", needs=16, asked=LONG_AGO), heavy("small", needs=2), heavy("a", started=NOW - 300, holds=5), free=11), id="sessions and workers hold too much"),
+    pytest.param("small", on(XMG19, heavy("large", needs=12, asked=LONG_AGO), heavy("small", needs=2), heavy("a", started=NOW - 700, holds=8), free=11), id="what is in its way has run for longer than ten minutes"),
+    pytest.param(None, on(XMG19, heavy("large", needs=12, asked=NOW - 1500), heavy("small", needs=2), heavy("a", started=NOW - 700, holds=8), free=11), id="but not half as long as it has waited"),
+    pytest.param("small", on(XMG19, heavy("large", needs=4, asked=LONG_AGO, processes=24), heavy("small", needs=2, processes=2), heavy("a", started=NOW - 700, holds=4), running=12), id="the threads are taken for longer than ten minutes"),
+    pytest.param(None, on(XMG19, heavy("large", needs=4, asked=LONG_AGO, processes=24), heavy("small", needs=2, processes=2), heavy("a", started=NOW - 300, holds=4), running=12), id="or come free"),
+])
+def test_what_comes_free_is_kept_for_a_run_that_was_passed_by_for_ten_minutes(starts: str | None, here: Machine) -> None:
+    assert room.turns(here, NOW)[0] == starts
+
+
+STEP = 60  # seconds between two looks of the model
+
+
+@settings(max_examples=60, deadline=None)
+@given(big=st.lists(st.tuples(st.integers(0, 3600), st.floats(6, 14)), min_size=1, max_size=4),
+       stays=st.floats(0, 5), longest=st.sampled_from([300, 900, 2700]), every=st.integers(60, 300), seed=st.integers(0, 2**32))
+def test_over_any_order_of_runs_none_waits_without_end_and_nothing_stands_idle_past_the_bound(
+        big: list[tuple[int, float]], stays: float, longest: int, every: int, seed: int) -> None:
+    """A machine of 22G, some of it held by sessions, where small runs keep coming, one every <every> seconds, for as long as a big one waits."""
+    draw = Random(seed)
+    room_for_all = 22 - 22 / 8 - stays
+    waiting = {f"big{i}": heavy(f"big{i}", needs=needs, asked=NOW + after) for i, (after, needs) in enumerate(big)}
+    ahead, under_way, ends, last_start, at, coming = {}, [], {}, NOW, NOW, NOW
+    # One that needs more than the sessions leave waits until they go.
+    would_start = {id for id, run in waiting.items() if run.needs <= room_for_all}
+    while would_start & waiting.keys():
+        while coming <= at:
+            waiting[f"small{coming}"] = heavy(f"small{coming}", needs=draw.uniform(0.5, 5), asked=coming, processes=draw.choice([1, 4, 12]))
+            coming += every
+        under_way = [run for run in under_way if ends[run.id] > at]
+        asked = [run for run in waiting.values() if run.asked <= at]
+        here = on(XMG19, *under_way, *asked, free=22 - stays - sum(run.holds for run in under_way), running=sum(run.processes for run in under_way))
+        starts, _ = room.turns(here, at)
+        if starts:
+            run = waiting.pop(starts)
+            under_way.append(replace(run, started=at, holds=run.needs))
+            ends[run.id], last_start = at + draw.uniform(STEP, longest), at
+        elif any(fits := [room.no_room(here, at, run.needs, run.processes) is None for run in asked]):
+            waited = max(at - run.asked for run, fit in zip(asked, fits, strict=True) if not fit)
+            assert waited > 600, "one is passed by for ten minutes first"
+            assert at - last_start <= max(600, waited / 2), "a run that fits waits, and nothing has started for longer than the bound"
+        for place, run in enumerate(sorted(asked, key=lambda run: run.asked)):
+            ahead.setdefault(run.id, place)
+            if run.needs <= room_for_all and run.id in waiting:
+                assert at - run.asked <= max(600, 2 * longest) + (ahead[run.id] + 1) * (longest + STEP), f"{run.id} waits without end"
+        at += 0 if starts else STEP
+
+
 @given(st.lists(st.tuples(st.floats(0.5, 12), st.floats(0, 3600)), max_size=6), st.floats(0, 22), st.integers(0, 60), st.data())
 def test_what_starts_leaves_the_eighth_free_and_everything_else_has_a_reason(asks: list, free: float, running: int, data: st.DataObject) -> None:
     runs = [heavy(str(i), needs=needs, asked=NOW - ago) for i, (needs, ago) in enumerate(asks)]
@@ -117,6 +173,8 @@ def test_what_starts_leaves_the_eighth_free_and_everything_else_has_a_reason(ask
     pytest.param(None, replace(on(), orders={"agent-hl": Order((), {"dispatch-lamp-new": "noon"})}), id="another user's order holds it not"),
     pytest.param("it runs on battery", on(battery=True), id="on battery"),
     pytest.param("0.2G is free for it, and it needs 0.6G", on(free=3), id="no memory"),
+    pytest.param("memory is kept for make test of lamp-a", on(XMG19, heavy("a", needs=12, asked=LONG_AGO), heavy("b", started=NOW - 300, holds=8), free=11), id="memory is kept for a run"),
+    pytest.param(None, on(XMG19, heavy("a", needs=12, asked=LONG_AGO), heavy("b", started=NOW - 300, holds=8), free=11, first=("dispatch-lamp-new",)), id="one that is first takes of it"),
 ])
 def test_a_worker_starts_where_there_is_room_and_no_line(monkeypatch: pytest.MonkeyPatch, why: str | None, here: Machine) -> None:
     monkeypatch.setattr(room.getpass, "getuser", lambda: "agent")

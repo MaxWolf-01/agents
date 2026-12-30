@@ -8,8 +8,12 @@
 A run becomes a heavy one by being started through `room run`; nothing guesses it from what a command does. It is a
 heavy run now from its start to its end, and next while it waits. There is room where as much memory is free as the run
 needs, an eighth of what the users may hold staying free beside it. While another heavy run is under way, there has to be
-a thread for every two processes that want to run, too. Those that wait start in the order they asked; one that finds no room lets a later
-one past, unless `room order` puts it first.
+a thread for every two processes that want to run, too.
+
+Those that wait start in the order they asked. One that finds no room lets later ones past for ten minutes. From then on what comes
+free is kept for the first of these that would find room once the heavy runs under way have ended: no later one starts, and no worker.
+A run under way for longer than ten minutes, and than half the time the other has waited, is not expected to end: where the other finds
+no room beside it, or beside the sessions and the workers, later ones go on past. What `room order` puts first lets nobody past.
 
 What a run needs is the number beside its command (--needs) until it has run here: from then on it is the most memory
 its last five runs held, and a tenth more. A run held to some files (--of) is known by those files. Where just these have not run
@@ -81,6 +85,7 @@ YOUNG = 120  # seconds in which a thing counts as what it said it needs, since n
 LINE = 1  # heavy runs that may wait here before no worker starts here any more
 WAITING_FOR_MEMORY = 10  # percent of the last 10 s in which some task waited for memory
 WORKER = 0.6  # GiB a worker holds while it runs nothing heavy
+PASSED = 600  # seconds a run is passed by before memory is kept for it: longer than most heavy runs last
 ORDER_LASTS = 600  # seconds
 CLOSED = 3  # the exit of what a machine closed for agents' work does not do
 LAST = 5  # runs that say what the next one needs
@@ -405,20 +410,48 @@ def no_room(here: Machine, at: float, needs: float, processes: int = 0) -> str |
 
 def turns(here: Machine, at: float) -> tuple[str | None, dict[str, str]]:
     """The heavy run that starts now, and why each of the others that wait does not."""
-    starts, kept_for, why = None, None, {}
+    starts, ahead, why = None, None, {}
+    keeps = keeper(here, at)
     for run in here.next:
         if until := here.held(run):
             why[run.id] = f"held until {until}"
-        elif kept_for:
-            why[run.id] = f"{kept_for} goes first"
+        elif ahead:
+            why[run.id] = ahead
         elif starts:
             why[run.id] = "after the one before it"
         elif reason := no_turn(here) or no_room(here, at, run.needs, run.processes):
             why[run.id] = reason
-            kept_for = called(run) if here.first(run) else None
+            ahead = goes_ahead(here, run) if run == keeps else None
         else:
             starts = run.id
     return starts, why
+
+
+def keeper(here: Machine, at: float) -> Heavy | None:
+    """The run that waits and that what comes free is kept for."""
+    for run in here.next:
+        if here.held(run) or not (no_turn(here) or no_room(here, at, run.needs, run.processes)):
+            continue
+        if here.first(run) or (at - run.asked > PASSED and comes_free(here, at, run)):
+            return run
+    return None
+
+
+def comes_free(here: Machine, at: float, run: Heavy) -> bool:
+    """Whether it finds room once the runs under way that are expected to end have ended.
+
+    One is expected to until it has lasted half as long as this one has waited. So however long runs last, one that waits is given
+    its turn in the end, and nothing is kept for it longer than that after the last start.
+    """
+    ending = [h for h in here.now if at - (h.started or 0) <= max(PASSED, (at - run.asked) / 2)]
+    then = replace(here, heavy=tuple(h for h in here.heavy if h not in ending), free=here.free + sum(h.holds for h in ending),
+                   running=max(0, here.running - sum(h.processes for h in ending)), waits_for_memory=0)
+    return bool(ending) and no_room(then, at, run.needs, run.processes) is None
+
+
+def goes_ahead(here: Machine, keeps: Heavy) -> str:
+    """What the others are told of the run that memory is kept for."""
+    return f"{called(keeps)} goes first" if here.first(keeps) else f"memory is kept for {called(keeps)}"
 
 
 def no_turn(here: Machine) -> str | None:
@@ -438,8 +471,11 @@ def no_worker(here: Machine, at: float, name: str = "", first: bool = False) -> 
     waiting = [h for h in here.next if not here.held(h)]
     if ahead := next((h for h in waiting if here.first(h) and h.of != name), None):
         return f"{called(ahead)} goes first"
-    if len(waiting) > LINE and not first and name not in order.first:
-        return f"{len(waiting)} heavy runs wait here already"
+    if not first and name not in order.first:
+        if keeps := keeper(here, at):
+            return goes_ahead(here, keeps)
+        if len(waiting) > LINE:
+            return f"{len(waiting)} heavy runs wait here already"
     return no_room(here, at, WORKER)
 
 
