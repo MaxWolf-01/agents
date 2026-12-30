@@ -1441,7 +1441,7 @@ const folded = new Set<string>((() => { try { return JSON.parse(localStorage.get
 const railNow = () => ({ home, hosts: read.hosts ?? [], silent: silentHosts(), missed: read.killsMissed ?? [], units: state.units, current, view: railView, starts: [...starts.values()], folded,
   endedUnfolded, leaving: new Set(leaving.keys()), arrived: new Map([...arrivals].map(([U, at]) => [U, performance.now() - at])), answering: answering(),
   moving: hostMoving.moving?.what ?? null, now: now() });
-const drawnRows = (rows) => rows.map((row) => mount(row, onRail));
+const drawnRows = (rows) => rows.map((row) => { const el = mount(row, onRail); tipped(el); return el; });
 $("rail").addEventListener("animationend", (e) => arrivals.delete(e.target.dataset?.unit));
 function fold(id) {
   if (!folded.delete(id)) folded.add(id);
@@ -1463,13 +1463,25 @@ function onRail(what, e) {
 }
 const markNow = (u) => mount(mark(u, current));
 
+const railDrawn: Record<string, string> = {};
+function drawRailList(id: string, rows: ReturnType<typeof Rows.listed>) {
+  const shown = JSON.stringify(rows);
+  if (shown === railDrawn[id]) return false;
+  railDrawn[id] = shown;
+  $(id).replaceChildren(...drawnRows(rows));
+  return true;
+}
+
 function listUnits() {
   const r = railNow(), focused = document.activeElement?.closest?.("#rail h2.section")?.dataset.section;
-  $("killed-units").replaceChildren(...drawnRows(Rows.killed(r)));
-  $("units").replaceChildren(...drawnRows(Rows.listed(r)));
-  $("aside-units").replaceChildren(...drawnRows(Rows.besides(r)));
-  $("host-moves").replaceChildren(...drawnRows(Rows.hostMoves(r)));
+  const changed = [
+    drawRailList("killed-units", Rows.killed(r)),
+    drawRailList("units", Rows.listed(r)),
+    drawRailList("aside-units", Rows.besides(r)),
+    drawRailList("host-moves", Rows.hostMoves(r)),
+  ].some(Boolean);
   $("rail").style.setProperty("--host-ch", `${Math.max(0, ...r.hosts.map((x) => x.host.length))}`);
+  if (!changed) return;
   document.querySelector("#rail h2.section .fold")?.setAttribute("data-cap", "e"); // ctrl+alt+e's, shown with the rail's keys
   if (focused) foldOf(focused)?.focus({ preventScroll: true });
 }
@@ -2140,6 +2152,7 @@ let picked = null;
 let before = null; // what had the keyboard before the search took it, which gets it back when the search ends
 const found = () => Finding.found($("search").value, [...state.units, ...indexed()], (u) => indexes.get(u.host)?.records[u.session]);
 function listFound(hits) {
+  railDrawn["killed-units"] = railDrawn.units = railDrawn["aside-units"] = "";
   $("units").replaceChildren(...drawnRows(Rows.foundRows(railNow(), hits, picked, [...indexes].map(([host, i]) => [host, i.unread]))));
   $("killed-units").replaceChildren();
   $("aside-units").replaceChildren();
