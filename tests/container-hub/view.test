@@ -1355,6 +1355,15 @@ def killed_sessions(w: World) -> None:
     v.keyboard.press("Escape")
     w.registered(ORCHESTRATOR, w.t0)
     settles("one that runs again leaves them, and the section with it", 0, v.locator("#killed-units > *").count)
+    # A section appearing above an unchanged #units must move the e cap, never leave a second one behind.
+    w.api("/api/unpin", {"unit": ORCHESTRATOR})
+    settles("the first remaining section heading carries the e cap", 1, v.locator('#rail h2.section .fold[data-cap="e"]').count)
+    fakes.page(kept / f"{late}.partial", json.dumps({"id": late, "harness": "claude", "home": str(w.home / ".claude"), "cwd": str(w.code),
+                                                     "name": "alpha", "at": w.t0 - 30, "cause": "cause unknown"})).replace(kept / f"{late}.json")
+    settles("the killed section returns above the unchanged units list", [late], listed)
+    check("only the new top section heading carries the e cap", (1, "e"),
+          (v.locator('#rail h2.section .fold[data-cap="e"]').count(),
+           v.locator('#rail h2[data-section="killed"] .fold').get_attribute("data-cap")))
     fakes.page(w.home / ".config/systemd/user/killed-sessions.service", "[Service]\n")
     settles("where nothing records them, a line says so with the command that starts it", f"not recording on {socket.gethostname()}\nsystemctl --user start killed-sessions",
             lambda: "".join(v.locator(".kills-missed").all_inner_texts()))
