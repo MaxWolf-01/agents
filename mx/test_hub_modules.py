@@ -31,7 +31,7 @@ def imported(name: str, tree: ast.Module) -> Iterator[str]:
 def assigned_again(tree: ast.Module) -> Iterator[str]:
     """The module-level names a function assigns, those the module assigns twice, and those of another module of the hub's that this one assigns."""
     yield from (name for node in ast.walk(tree) if isinstance(node, ast.Global) for name in node.names)
-    modules = {alias.asname or alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and (node.module or "") in {"", *FOLDERS} for alias in node.names}
+    modules = {alias.asname or alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and (node.module or "").removeprefix("hub").strip(".") in {"", *FOLDERS} for alias in node.names}
     yield from (at.attr for at in ast.walk(tree) if isinstance(at, ast.Attribute) and isinstance(at.ctx, ast.Store)
                 and isinstance(at.value, ast.Name) and at.value.id in modules)
     held = set()
@@ -66,18 +66,17 @@ def test_a_module_imports_only_from_those_above_it_and_assigns_no_name_of_its_ow
 
 
 @pytest.mark.parametrize("line", ["from .units import Units", "from . import units", "import hub.units", "from hub.units import Units",
-                                  "def f():\n    from .units import Units", "from .mx_programs import Programs", "from .session.start import Starts",
-                                  "from .session import start", "import hub.session.start", "from hub.session import start"])
+                                  "def f():\n    from .units import Units", "from .mx_programs import Programs"])
 def test_an_import_of_a_module_below_or_of_itself_is_found(line: str) -> None:
     assert len(upward("mx_programs", ast.parse(line))) == 1
 
 
-@pytest.mark.parametrize("line", ["from ..units import Units", "from .. import units", "from .start import Starts", "from . import start", "from ..user_queue.ranking import Queue"])
-def test_a_module_in_a_folder_is_held_to_the_same_order(line: str) -> None:
-    assert len(upward("session.facts", ast.parse(line))) == 1
+@pytest.mark.parametrize("line", ["from .start import Starts", "from . import start", "from ..session import start", "from hub.session import start"])
+def test_a_module_in_a_folder_is_known_by_its_folder_and_its_name(line: str) -> None:
+    assert upward("session.facts", ast.parse(line)) == ["session.start"]
 
 
 @pytest.mark.parametrize("line", ["A = 1\nA = 2", "A = None\ndef f():\n    global A\n    A = 1", "A = 0\nA += 1", "A = 1\nif True:\n    A = 2", "A = 1\nfor A in (2, 3):\n    pass",
-                                  "from . import disk_watch\ndef f():\n    disk_watch.A = 1", "from .session import start\ndef f():\n    start.A = 1"])
+                                  "from . import disk_watch\ndef f():\n    disk_watch.A = 1", "from hub.session import start\ndef f():\n    start.A = 1"])
 def test_a_name_assigned_after_its_import_is_found(line: str) -> None:
     assert list(assigned_again(ast.parse(line))) == ["A"]

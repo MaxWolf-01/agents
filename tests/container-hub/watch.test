@@ -595,7 +595,7 @@ try:
     adapter = w.scratch / "front_end.py"  # not beside the hub, which would import it
     skills = fakes.MX / "skills"
     check("the hub's code is that of its modules, the session page's reader, the handoff hooks and the tracker too", set(),
-          {fakes.READER, skills / "handoff/checkpoint.py", skills / "tracker/tracker_data.py", skills / "tracker/ticket_files.py", *(fakes.MX / "hub").glob("*.py")} - set(script_module.own_code(w.hub.programs).files))
+          {fakes.READER, skills / "handoff/checkpoint.py", skills / "tracker/tracker_data.py", skills / "tracker/ticket_files.py", *(fakes.MX / "hub").rglob("*.py")} - set(script_module.own_code(w.hub.programs).files))
     own_skills = w.scratch / "plugin/skills"
     own_skills.unlink()
     shutil.copytree(skills, own_skills)
