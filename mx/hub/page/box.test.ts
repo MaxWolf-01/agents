@@ -86,6 +86,36 @@ test("a handoff a prompt came after, or whose session left a command unheard, is
   expect([text(offers(unheard)), click(offers(unheard), "button")]).toEqual(["handoffhand off", { confirm: true }]);
 });
 
+test("at work the box offers the same, and a press on hand off asks nothing, as it waits for a fresh handoff", () => {
+  const at = (handoff: Placed["handoff"], state = "busy") => h("div", {}, ...B.offerRow(answering({ handoff, state })));
+  expect([text(at({ offer: "write" })), text(at({ offer: "update", ...PATH })), text(at({ offer: "hand-off", ...PATH }, "waiting"))]).toEqual(["write handoff", "handoffupdate", "handoffhand off"]);
+  const behind = at({ offer: "hand-off", ...PATH, behind: true });
+  expect([text(behind), click(behind, "button", "hand off")]).toMatchObject(["handoffhand offupdate", { as: "hand-off" }]);
+});
+
+test("a request that waits its turn is said where its button was, until the session is idle", () => {
+  const at = (handoff: Placed["handoff"], state = "busy") => text(h("div", {}, ...B.offerRow(answering({ handoff: { ...handoff!, kept: { asked: 1 } }, state }))));
+  expect([at({ offer: "write" }), at({ offer: "update", ...PATH }), at({ offer: "hand-off", ...PATH, behind: true })])
+    .toEqual(["asked to write it, which waits its turn", "handoffasked to update it, which waits its turn", "handoffhand offasked to update it, which waits its turn"]);
+  expect(at({ offer: "write" }, "idle")).toBe("write handoff");
+});
+
+test("a kept hand-off says what it waits for, and is taken back", () => {
+  const kept = (over: object, state = "idle", held?: string) => h("div", {}, ...B.offerRow(answering({ state, handoff: { offer: "hand-off", ...PATH, kept: { waits: 1, ...(held && { held }) }, ...over } })));
+  expect(text(kept({}, "busy"))).toBe("handoffhands off once its turn has endedtake back");
+  expect(text(kept({ behind: true }, "busy"))).toBe("handoffhands off once its turn has ended and its handoff is up to datetake backupdate");
+  expect(text(kept({ unheard: true }))).toBe("handoffhands off once what it left running has endedtake back");
+  expect([text(kept({})), text(kept({}, "idle", "the box holds something"))]).toEqual(["handoffhanding offtake back", "handoffnot handed off yet: the box holds somethingtake back"]);
+  expect(text(kept({ offer: "write", path: undefined }))).toBe("hands off once its handoff is up to datetake backwrite handoff");
+  expect(click(kept({}, "busy"), "button", "take back")).toMatchObject({ as: "take-back" });
+});
+
+test("a kept hand-off that stopped after its /clear is said until you dismiss it, beside what the box offers", () => {
+  const failed = offers({ offer: "write", kept: { failed: "no new session" } });
+  expect(text(failed)).toBe("not handed off: no new sessiondismisswrite handoff");
+  expect(click(failed, "button", "dismiss")).toMatchObject({ as: "take-back" });
+});
+
 test("a hand-off carries the jobs that still run, each named", () => {
   const jobs = [1, 2].map((n) => ({ job: `bench-${n}`, command: `python bench.py ${n}` })), carries = B.offerRow(answering({ handoff: { offer: "hand-off", ...PATH, jobs } }))[1]!;
   expect([text(carries), carries.props.title?.split("\n").slice(1)]).toEqual(["carries 2 jobs", ["python bench.py 1 (bench-1)", "python bench.py 2 (bench-2)"]]);
@@ -101,9 +131,17 @@ test("a refused hand-off stays said while the box offers the same", () => {
 });
 
 test("a hand-off refused says whether it was handed off or not asked, one that started the new session said there", () => {
-  const said = (a: object, as: "hand-off" | "write") => B.handedSaid({ ok: false, error: "a prompt waits", ...a }, as)?.text;
+  const said = (a: object, as: B.Asks) => B.handedSaid({ ok: false, error: "a prompt waits", ...a }, as)?.text;
   expect([said({}, "hand-off"), said({}, "write"), said({ unit: "u2" }, "write")]).toEqual(["not handed off: a prompt waits", "not asked: a prompt waits", "not handed off: a prompt waits"]);
   expect([said({ ok: true, asked: "write" }, "write"), said({ ok: true, unit: "u2" }, "hand-off")]).toEqual(["asked the session to write its handoff; read it before you hand off", undefined]);
+  expect(said({ ok: true, asked: "update", queued: true }, "update")).toBe("asked the session to update its handoff; it is at work, so the request waits its turn there");
+  expect([B.handedSaid({ ok: true }, "take-back"), B.handedSaid({ ok: false, error: "none is kept" }, "take-back")?.text]).toEqual([null, "not taken back: none is kept"]);
+});
+
+test("while the hub works on a press, the box says at what", () => {
+  const says = (as: B.Asks, state = "idle") => B.askingWords(as, answering({ state }));
+  expect([says("write", "busy"), says("take-back", "busy"), says("hand-off", "busy"), says("hand-off")]).toEqual(["asking the session to write its handoff", "taking the hand-off back",
+    "keeping the hand-off for the end of its turn", "handing off: /clear, then the new session picks up the handoff"]);
 });
 
 test("a hand-off leaves you in the session its /clear started, a refusal after that included, else where you are", () => {

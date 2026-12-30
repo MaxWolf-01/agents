@@ -1080,7 +1080,7 @@ class Work:
         tab.bring_to_front()  # a tab behind another draws nothing
         self.click(tab, churn.sid(1 + 7 * n % max(1, bed.live - 1)), away=away)
         self.select_pane(tab, away=away)
-        self.timed("jump", lambda ms: self.jump(tab, ms), away=away)
+        self.jump(tab, away=away)
         self.timed("paste", lambda ms: self.pasted(tab, ms), away=away)
         self.prompt(tab, f"prompt {id(self) % 10**6}-{n}", away=away)
         fresh = bed.context.new_page()
@@ -1100,13 +1100,29 @@ class Work:
         tab.wait_for_function("window.bench?.rail", timeout=ms)
         return True
 
-    def jump(self, tab, ms: int) -> bool:
+    def jump(self, tab, away: bool = False) -> None:
+        """Move the tmux client away first, then time ctrl+alt+g until /api/jump answers and verify the client moved."""
         client = self.bed.tmux("list-clients", "-F", "#{client_name}")
         self.bed.tmux("switch-client", "-c", client, "-t", "elsewhere")
-        mark = tab.evaluate("bench.mark()")
-        tab.keyboard.press("Control+Alt+g")
-        answer = tab.evaluate("([from, ms]) => bench.answer('/api/jump', from, ms)", [mark, ms])
-        return bool(answer and answer.get("ok")) and self.bed.tmux("display-message", "-p", "-c", client, "#{pane_id}") == self.bed.pane_id
+        start, first = time.monotonic(), True
+        while (left := start + GIVE_UP - time.monotonic()) > 0:
+            try:
+                mark = tab.evaluate("bench.mark()")
+                if first:
+                    start, first = time.monotonic(), False
+                tab.keyboard.press("Control+Alt+g")
+                answer = tab.evaluate("([from, ms]) => bench.answer('/api/jump', from, ms)", [mark, max(1, int(1000 * left))])
+                done_at = time.monotonic()
+                if bool(answer and answer.get("ok")) and self.bed.tmux("display-message", "-p", "-c", client, "#{pane_id}") == self.bed.pane_id:
+                    self.readings["jump"].append(Reading(start, done_at))
+                    return
+            except PlaywrightError:  # the tab reloaded under it, or the browser died
+                if not self.bed.browser_alive():
+                    raise RuntimeError("browser died") from None
+            if not away and not self.bed.hub_alive():
+                raise RuntimeError("hub died")
+            time.sleep(0.02)
+        self.readings["jump"].append(Reading(start, time.monotonic(), done=False))
 
     @staticmethod
     def pasted(tab, ms: int) -> bool:

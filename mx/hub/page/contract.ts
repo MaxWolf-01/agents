@@ -85,11 +85,14 @@ export interface Handoff {
   path?: string;
   url?: string;
   at?: number | null;
-  /** A prompt came after the handoff's commit. */
+  /** A prompt came after the handoff's commit, or a newer one was asked for. */
   behind?: boolean;
   /** What the session left running would tell its end to nobody. */
   unheard?: boolean;
   jobs?: { job: string; command: string }[];
+  /** A hand-off kept since `waits`, `held` where it was due and refused; `failed` where one stopped after its /clear, `asked` when a request was typed that
+   * still waits its turn. */
+  kept?: { asked?: number; waits?: number; held?: string; failed?: string };
 }
 
 /** A unit as both the index and its details have it. */

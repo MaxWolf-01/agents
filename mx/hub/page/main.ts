@@ -103,6 +103,7 @@ let state: Pick<Shown, "units" | "members"> = { units: [], members: [] }; // tho
 const kept = history.state as Phone.Step | null, waitingAsked = `${location.pathname}${location.hash}` === Links.WAITING;
 const { asked, current: startsIn } = Opening.starts(location.pathname, kept, localStorage.getItem("hub:current"));
 let current = startsIn;
+let goneUnit = null; // the unit that went while you were in it, which left you on the homepage
 // The accounts hidden from the rail, by their directories: this browser profile's alone. An account the hub comes to know
 // later shows until it is hidden.
 const hiddenAccounts = new Set<string>(JSON.parse(localStorage.getItem("hub:accounts:hidden") || "[]"));
@@ -316,17 +317,23 @@ async function bring(U, again?) {
 const laidOutOf = (peer) => laidOut().map((u) => u.unit).filter((U) => peerOf(U) === peer).sort((a, b) => +(b === current) - +(a === current));
 
 // The details a read of a host waits for; those reading.ts names are let go. A peer's are all that are due,
-// one after another (alone), the unit you are in first, each drawn as it comes. False where a newer read of the peer
-// cut it short, which is told what this one left.
+// one after another (alone), the unit you are in first and drawn at once, the rest drawn together when the read ends
+// or yields to a newer one. False where a newer read of the peer cut it short, which is told what this one left.
 async function hold(peer, again) {
   const r = readers.get(peer), mine = laidOutOf(peer), wanted = mine.filter((U) => due(U, again));
   for (const U of letGo([...details.keys()].filter((U) => peerOf(U) === peer), mine, read.units, hiddenAccounts)) details.delete(U);
   if (!peer) return await Promise.all(wanted.filter((U) => U === current || again.has(U)).map((U) => bring(U, again))), true;
+  let dirty = false;
   while (wanted.length) {
-    await bring(wanted.shift(), again);
-    derive();
-    draw();
-    if (r.next && wanted.length) return wanted.forEach((U) => r.again.add(U)), false; // each read brings one, however fast its events come
+    const U = wanted.shift();
+    await bring(U, again);
+    if (U === current) { derive(); draw(); dirty = false; }
+    else dirty = true;
+    if (r.next && wanted.length) {
+      if (dirty) { derive(); draw(); }
+      for (const left of wanted) if (again.has(left)) r.again.add(left);
+      return false; // each read brings one, however fast its events come
+    }
   }
   return true;
 }
@@ -356,6 +363,7 @@ function derive() {
   // the unit you are in gone (its tree retired, its pages deleted, its account hidden): the homepage
   // but not while a session sought is about to take its place
   if (begun && current && !unit(current) && !unit(foundUnit)) { // before, begin() says why
+    goneUnit = current;
     record("replaceState", { ...step(), unit: null });
     enter(null);
   }
@@ -1508,7 +1516,7 @@ const folded = new Set<string>((() => { try { return JSON.parse(localStorage.get
 const railNow = () => ({ home, hosts: read.hosts ?? [], silent: silentHosts(), missed: read.killsMissed ?? [], units: state.units, current, view: railView, starts: [...starts.values()], folded,
   endedUnfolded, leaving: new Set(leaving.keys()), arrived: new Map([...arrivals].map(([U, at]) => [U, performance.now() - at])), answering: answering(),
   moving: hostMoving.moving?.what ?? null, now: now() });
-const drawnRows = (rows) => rows.map((row) => mount(row, onRail));
+const drawnRows = (rows) => rows.map((row) => { const el = mount(row, onRail); tipped(el); return el; });
 $("rail").addEventListener("animationend", (e) => arrivals.delete(e.target.dataset?.unit));
 function fold(id) {
   if (!folded.delete(id)) folded.add(id);
@@ -1532,13 +1540,26 @@ function onRail(what, e) {
 }
 const markNow = (u) => mount(mark(u, current));
 
+const railDrawn: Record<string, string> = {};
+function drawRailList(id: string, rows: ReturnType<typeof Rows.listed>) {
+  const shown = JSON.stringify(rows);
+  if (shown === railDrawn[id]) return false;
+  railDrawn[id] = shown;
+  $(id).replaceChildren(...drawnRows(rows));
+  return true;
+}
+
 function listUnits() {
   const r = railNow(), focused = document.activeElement?.closest?.("#rail h2.section")?.dataset.section;
-  $("killed-units").replaceChildren(...drawnRows(Rows.killed(r)));
-  $("units").replaceChildren(...drawnRows(Rows.listed(r)));
-  $("aside-units").replaceChildren(...drawnRows(Rows.besides(r)));
-  $("host-moves").replaceChildren(...drawnRows(Rows.hostMoves(r)));
+  const changed = [
+    drawRailList("killed-units", Rows.killed(r)),
+    drawRailList("units", Rows.listed(r)),
+    drawRailList("aside-units", Rows.besides(r)),
+    drawRailList("host-moves", Rows.hostMoves(r)),
+  ].some(Boolean);
   $("rail").style.setProperty("--host-ch", `${Math.max(0, ...r.hosts.map((x) => x.host.length))}`);
+  if (!changed) return;
+  for (const el of document.querySelectorAll('#rail h2.section .fold[data-cap="e"]')) el.removeAttribute("data-cap");
   document.querySelector("#rail h2.section .fold")?.setAttribute("data-cap", "e"); // ctrl+alt+e's, shown with the rail's keys
   if (focused) foldOf(focused)?.focus({ preventScroll: true });
 }
@@ -2220,6 +2241,7 @@ let picked = null;
 let before = null; // what had the keyboard before the search took it, which gets it back when the search ends
 const found = () => Finding.found($("search").value, [...state.units, ...indexed()], (u) => indexes.get(u.host)?.records[u.session]);
 function listFound(hits) {
+  railDrawn["killed-units"] = railDrawn.units = railDrawn["aside-units"] = "";
   $("units").replaceChildren(...drawnRows(Rows.foundRows(railNow(), hits, picked, [...indexes].map(([host, i]) => [host, i.unread]))));
   $("killed-units").replaceChildren();
   $("aside-units").replaceChildren();
@@ -2570,7 +2592,7 @@ function actButton(className, words, title) {
 
 // Drawn again only when the offer changes, or a click asked to be confirmed.
 function showOffer(box, u) {
-  const offer = Box.offerKey(u), confirming = box.confirming?.offer === offer && performance.now() < box.confirming.until, shows = `${offer} ${confirming}`;
+  const offer = Box.offerKey(u), confirming = box.confirming?.offer === offer && performance.now() < box.confirming.until, shows = Box.offerShows(u, confirming);
   box.offer.hidden = !Box.offerOf(u);
   if (box.offer.dataset.shows === shows) return;
   box.offer.dataset.shows = shows;
@@ -2600,12 +2622,16 @@ async function requested(box, text, host, path, body, doing = null) {
 }
 
 async function handOff(box, { path, at, behind, unheard }: Partial<Handoff>, offer) {
-  const answer = await requested(box, offer === "hand-off" ? "handing off: /clear, then the new session picks up the handoff" : `asking the session to ${offer} its handoff`,
-    hostOf(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard });
+  const answer = await requested(box, Box.askingWords(offer, unit(box.unit)),
+    hostOf(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard, working: Box.working(unit(box.unit)) });
   if (!answer) return;
   const { to, said: came, refused } = Box.handed(answer, offer);
   if (!to) {
-    if (!refused) return said(box, came);
+    if (!refused) {
+      if (came) said(box, came);
+      await refresh([], hostOf(box.unit));
+      return showBox(box, unit(box.unit));
+    }
     const refusal = refuse(box, came.text, null);
     await refresh([], hostOf(box.unit));
     if (box.held === refusal) refusal.offer = Box.offerKey(unit(box.unit));
@@ -4044,6 +4070,8 @@ async function heard(ev, host = home) {
   if (!ws) return; // the workspace starts on what is read by then
   const hidden = hiddenAccounts.has(read.units.find((u) => u.unit === ev.unit)?.account);
   if (ev.type === "board") return Events.boardOpens(ev, hidden) ? openBoard(ev.url, ev.unit, false) : render();
+  const along = Events.alongTo(ev, current, goneUnit);
+  if (along) return frameUnit(along);
   if (ev.type !== "added" && ev.type !== "reopened") return apply();
   const m = state.members.find((x) => x.group === ev.unit && x.mid === ev.id) ?? await memberOf(ev.unit, ev.id);
   if (!m) return apply();
