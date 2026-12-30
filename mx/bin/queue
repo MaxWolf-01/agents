@@ -856,9 +856,12 @@ def became(name: str, begun: Start, settled: int) -> str | None:
 
 
 def ask(target: str, start: Sequence[str]) -> str | None:  # pragma: no cover: starts ssh; test_a_start_leaves_* holds it
-    """What `start-numbers ask` says on <target>, by this machine's copy of it."""
-    script = Path(__file__).resolve().parents[1] / "skills/dispatch/start-numbers"
-    done = subprocess.run([*hosts.reach(target), "bash", "-s", "--", "ask", *start], input=script.read_text(), capture_output=True, text=True, check=False)
+    """What `start-numbers ask` says on <target>, by this machine's copy of it and of the module it works by: the mx there may be older."""
+    mx = Path(__file__).resolve().parents[1]
+    program = (f"import sys, types\nsys.modules['keep'] = keep = types.ModuleType('keep')\nexec({(mx / 'keep/keep.py').read_text()!r}, vars(keep))\n"
+               f"{(mx / 'skills/dispatch/start-numbers').read_text()}")
+    # Isolated, so that no file of the directory it lands in is taken for a module.
+    done = subprocess.run([*hosts.reach(target), "python3", "-I", "-", "ask", *start], input=program, capture_output=True, text=True, check=False)
     return next(iter(hosts.parse(done.stdout).get("answer", [])), None)
 
 

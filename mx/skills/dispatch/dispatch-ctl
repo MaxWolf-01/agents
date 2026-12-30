@@ -373,7 +373,7 @@ spawn() {
     # Checked here: typed into the pane, a missing runner fails where nobody reads it.
     [ -f "$runner" ] || die "no runner at $runner; \`dispatch ctl\` copies DISPATCH_RUNNER here on a spawn or resume"
     local tool
-    for tool in git tmux jq uv pgrep; do
+    for tool in git tmux jq uv pgrep python3; do
         command -v "$tool" > /dev/null || die "no $tool on PATH here, which a worker needs; \`mx-check\` says what else is missing"
     done
     use_harness "$model"
@@ -418,7 +418,7 @@ spawn() {
         DISPATCH_CPU_WEIGHT="$cpu_weight" DISPATCH_KIND="$kind" ${because:+DISPATCH_BECAUSE="$because"} DISPATCH_PLUGIN_DIR="$plugin_dir" DISPATCH_CONTEXT="$context" \
         bash "$runner" "$prompt" "$slug" "$model" "$run_id" ${session_id:+"$session_id"}
     line=${own_env:+$own_env }${line% }
-    [ -z "$start_by" ] || line="$(printf '%q ' bash "$here/start-numbers" begin "$start_by" "$start_number")&& $line"
+    [ -z "$start_by" ] || line="$(printf '%q ' "$here/start-numbers" begin "$start_by" "$start_number")&& $line"
     run tmux -S "$own_socket" send-keys -t "$own_pane" -l "$line" &&
         run tmux -S "$own_socket" send-keys -t "$own_pane" Enter ||
         die "could not type into the pane the spawn made in $name; where that pane is closed, close the session, then spawn or resume again"

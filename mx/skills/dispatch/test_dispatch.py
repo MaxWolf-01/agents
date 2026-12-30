@@ -523,8 +523,9 @@ def skill_copy(toy: Path) -> Path:
     for command in ("job", "room"):
         (toy.parent / "bin" / command).symlink_to(SKILL.resolve().parents[1] / "bin" / command)
     (skill / "dispatch" / "run-worker.sh").write_text(RUNNER)
-    if not (toy.parent / "adapters").exists():
-        (toy.parent / "adapters").symlink_to(SKILL.resolve().parents[1] / "adapters")
+    for part in ("adapters", "keep"):
+        if not (toy.parent / part).exists():
+            (toy.parent / part).symlink_to(SKILL.resolve().parents[1] / part)
     return skill / "dispatch" / "dispatch.py"
 
 
