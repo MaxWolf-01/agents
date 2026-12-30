@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from check import BIN, bin_module
+from versions import of_version, the_one_before
 
 queue = bin_module("queue", "queue_command")  # `queue` is the standard library's
 hosts = queue.hosts
@@ -917,29 +918,11 @@ def test_a_laptop_has_its_worker_started_in_the_keepers_order_and_by_itself_once
 RELEASED_1_4 = "80103bb7"  # the last release whose queue dies on a field it does not know, and knows no `harness`
 
 
-def told_by_git(*args: str) -> str:
-    return subprocess.run(["git", "-C", BIN, *args], capture_output=True, text=True, check=True).stdout
-
-
-def the_one_before() -> str:
-    """The newest commit on master's own line whose queue is not this one's."""
-    line = told_by_git("log", "--first-parent", "--format=%H", told_by_git("merge-base", "HEAD", "master").strip(), "--", "queue").split()
-    return next(one for one in line if told_by_git("show", f"{one}:./queue") != (BIN / "queue").read_text())
-
-
-def of_version(commit: str, at: Path) -> Path:
-    """The `queue` of a commit, with all of mx it was released with."""
-    at.mkdir()
-    packed = subprocess.run(["git", "-C", BIN.parents[1], "archive", commit, "mx"], capture_output=True, check=True)
-    subprocess.run(["tar", "-x", "-C", at], input=packed.stdout, check=True)
-    return at / "mx/bin/queue"
-
-
 @pytest.mark.full_path
 @pytest.mark.starts_process
 @pytest.mark.parametrize(("version", "older"), [("the one before", "keeper"), ("the one before", "laptop"), (RELEASED_1_4, "laptop")])
 def test_two_versions_order_and_start_a_worker_between_them(tmp_path: Path, version: str, older: str) -> None:
-    old = of_version(the_one_before() if version == "the one before" else version, tmp_path / "old")
+    old = of_version(the_one_before("mx/bin/queue") if version == "the one before" else version, tmp_path / "old") / "bin/queue"
     two = TwoMachines(tmp_path, **{"keeper": BIN / "queue", "laptop": BIN / "queue", older: old})
     two.on("keeper", "add", "dispatch-lamp-menu", *STARTS)
     added = two.on("laptop", "add", "dispatch-lamp-hub", *STARTS)
@@ -955,7 +938,7 @@ def test_two_versions_order_and_start_a_worker_between_them(tmp_path: Path, vers
 @pytest.mark.full_path
 @pytest.mark.starts_process
 def test_a_worker_waits_for_a_keeper_too_old_to_take_it(tmp_path: Path) -> None:
-    two = TwoMachines(tmp_path, of_version(RELEASED_1_4, tmp_path / "old"), BIN / "queue")
+    two = TwoMachines(tmp_path, of_version(RELEASED_1_4, tmp_path / "old") / "bin/queue", BIN / "queue")
     died = "TypeError: Item.__init__() got an unexpected keyword argument 'harness'"
     added = two.on("laptop", "add", "dispatch-lamp-hub", *STARTS)
     assert added.returncode == 0 and f"takes it; now it fails at that: {died}" in added.stdout, added
