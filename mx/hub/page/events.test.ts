@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { alongTo, boardOpens, arrival, changedBy, forPages, nextToLoad, toldBy, wouldLose, type Holds } from "./events.ts";
+import { alongTo, boardOpens, arrival, changedBy, forPages, nextToLoad, reloadsIn, toldBy, wouldLose, type Holds } from "./events.ts";
 import { NET } from "./fixtures.ts";
 
 const page = (group = "a", tab: string | null = null) => ({ group, tab });
@@ -40,6 +40,12 @@ test("a tab reloads for new code once that loses no words kept nowhere else, no 
   const held: Partial<Holds>[] = [{ search: "x" }, { reply: "x" }, { answers: ["x"] }, { form: { open: true, prompt: "" } }, { form: { open: false, prompt: "x" } }, { starts: [{ error: null, prompt: "" }] },
     { starts: [{ error: "refused", prompt: "words" }] }, { changes: [{ answered: null, unsent: false }] }, { changes: [{ answered: 1, unsent: true }] }, { frames: true }];
   expect(held.map((h) => wouldLose({ ...none, ...h }))).toEqual(held.map(() => true));
+});
+
+test("a tab that would show itself bare reloads for new code once out of sight, or 10 minutes after it was last touched; any other at once", () => {
+  const bare = { pictured: false, hidden: false, untouched: 0 };
+  expect([reloadsIn(bare), reloadsIn({ ...bare, untouched: 599_000 }), reloadsIn({ ...bare, untouched: 600_000 }), reloadsIn({ ...bare, untouched: 9_000_000 })]).toEqual([600_000, 1000, 0, 0]);
+  expect([reloadsIn({ ...bare, hidden: true }), reloadsIn({ ...bare, pictured: true })]).toEqual([0, 0]);
 });
 
 test("frames out of sight load one at a time, this hub's before any peer's, and a peer's while it answers", () => {
