@@ -98,10 +98,12 @@ let read: Whole = { units: [], usage: [], hosts: [], queue: {}, life: { items: [
 let ownRead = null; // this hub's own part of it, as /api/hub answered it, the numbers told since laid over it
 const details = new Map(); // /api/u/<key> of each unit the tab lays out: its pages and members, which the index leaves out
 let state: Pick<Shown, "units" | "members"> = { units: [], members: [] }; // those answers as the tab shows them: the shown accounts', with the user's changes
-// The unit you are in, by its session, so a reorder of the rail never moves you; null on the homepage. An address
-// at a unit (/u/<key>, the Stop hook's link) puts you there.
-const asked = location.pathname.startsWith("/u/") ? decodeURIComponent(location.pathname.slice(3)) : null;
-let current = asked ?? localStorage.getItem("hub:current") ?? null;
+// The unit you are in, by its session, so a reorder of the rail never moves you; null on the homepage. The tab's address
+// names it (record), and puts you there: `asked` where you came by the address, null where the tab was in the unit
+// already, as at a reload. The hub's root opens at the unit this browser was last in.
+const kept = history.state as Phone.Step | null, named = Hosts.unitAt(location.pathname), waitingAsked = `${location.pathname}${location.hash}` === Links.WAITING;
+const asked = kept && kept.unit === named ? null : named;
+let current = named ?? (kept ? kept.unit : localStorage.getItem("hub:current"));
 // The accounts hidden from the rail, by their directories: this browser profile's alone. An account the hub comes to know
 // later shows until it is hidden.
 const hiddenAccounts = new Set<string>(JSON.parse(localStorage.getItem("hub:accounts:hidden") || "[]"));
@@ -353,7 +355,10 @@ function derive() {
   // a turn record written in the unit you are in is one you see as it lands; unvisited, it would number the unit 1
   if (unit(current)?.needs_you?.unseen && !unit(current).unreachable) visit(current);
   // the unit you are in gone (its tree retired, its pages deleted, its account hidden): the homepage
-  if (begun && current && !unit(current)) enter(null); // before, begin() says why
+  if (begun && current && !unit(current)) { // before, begin() says why
+    record("replaceState", { ...step(), unit: null });
+    enter(null);
+  }
 }
 
 // Every account the hub knows: those the statusline has numbers of, and those a unit's session runs under.
@@ -533,18 +538,21 @@ const visit = (key, at = now()) => unit(key)?.unreachable || unit(key)?.found ||
   if (u) Object.assign(u, visitedAt(u, at));
 }, "visit", { unit: key });
 
+// The steps of the browser's history, each with the address of the unit it was in. At phone width a screen is a step too
+// (showScreen); a step already at the unit, as one the browser went back to is, is not taken again.
+const step = (): Phone.Step => ({ screen, unit: current, page: paged, queue: phone() && Q.open });
+const record = (how: "pushState" | "replaceState", to = step()) => history[how](to, "", Hosts.addressOf(to.unit));
+
 function enter(U) {
   if (U === current) return;
-  if (!begun) { // before the tab could start in a peer's unit (begin)
-    begun = true;
-    if (asked) history.replaceState(null, "", "/");
-  }
+  begun = true; // before the tab could start in a peer's unit (begin)
   restore(false); // whoever moves you frames where you go
   const board = boardOf();
   handed = null; // the board follows you to the unit's own tree
   if (current && unit(current)) visit(current);
   const left = current;
   current = U;
+  if (!phone() && history.state?.unit !== U) record("pushState");
   if (U) localStorage.setItem("hub:current", U);
   else localStorage.removeItem("hub:current");
   if (foundUnit && foundUnit !== U) { foundUnit = null; derive(); } // a session no unit holds leaves the tab with you
@@ -827,7 +835,7 @@ function onKey(e) {
   acted++;
   document.body.classList.toggle("keys-held", e.ctrlKey && e.altKey);
   // Enter held on a button of the hub's presses it once: its repeats would confirm what the first asked about
-  if (e.repeat && e.key === "Enter" && e.target.closest?.(e.view === window ? "button" : ".hub-place button")) e.preventDefault();
+  if (e.repeat && e.key === "Enter" && e.target.closest?.(e.view === window ? "button, a.nav" : ".hub-place button")) e.preventDefault();
   const { does, unlooks, ...then } = Keys.pressed(e, pinning);
   pinning = then.pinning;
   if (unlooks) unlook();
@@ -1381,9 +1389,9 @@ const types = {
 // ---- the rail: every unit
 
 // A press on the rail holds the rail's redraw until the click it makes has landed, which a row drawn anew under the pointer
-// would never hear. So does Space on a button of it, which acts as the key is let go.
+// would never hear, the middle button's too. So does Space on a button of it, which acts as the key is let go.
 let pressing: "pointer" | "key" | null = null, railDue = false;
-$("rail").addEventListener("pointerdown", (e) => { pressing = e.button === 0 ? "pointer" : null; }, true);
+$("rail").addEventListener("pointerdown", (e) => { pressing = e.button <= 1 ? "pointer" : null; }, true);
 $("rail").addEventListener("keydown", (e) => { if (e.key === " " && e.target.closest("button")) pressing = "key"; }, true);
 addEventListener("click", () => { pressing = null; }, true);
 const released = () => pressing && setTimeout(() => { // after the click
@@ -1392,7 +1400,7 @@ const released = () => pressing && setTimeout(() => { // after the click
 });
 for (const type of ["pointerup", "pointercancel", "blur"]) addEventListener(type, released);
 addEventListener("keyup", (e) => e.key === " " && released(), true);
-addEventListener("pointermove", (e) => (e.buttons & 1) || pressing === "key" || released(), true); // let go where no event of it came here
+addEventListener("pointermove", (e) => (e.buttons & 5) || pressing === "key" || released(), true); // let go where no event of it came here
 
 function render() {
   drawConn();
@@ -1451,6 +1459,8 @@ const RAIL_ACTS: Record<NameOf<Rows.RailDo>, (on: any, what: any, e: any) => unk
   dismiss: (id) => { starts.delete(id); render(); mayReloadTab(); }, move: ([from, to]) => moveHost(from, to),
 };
 function onRail(what, e) {
+  if (e.currentTarget.closest("a") && (e.ctrlKey || e.metaKey || e.shiftKey)) return; // a tab or window of its own, which the browser opens
+  e.preventDefault(); // a row is a link, whose click goes to its session in this tab
   const [[act, on]] = Object.entries<any>(what);
   if (["copy", "pin", "back", "list"].includes(act)) e.stopPropagation(); // the row it sits in stays put
   RAIL_ACTS[act](on, what, e);
@@ -1956,7 +1966,7 @@ function toggleQueue() { Q.open ? closeQueue() : openQueue(); }
 function openQueue({ stepped = false } = {}) {
   Q.from = document.activeElement;
   Q.open = true;
-  if (phone() && !stepped) history.pushState(step(), "");
+  if (phone() && !stepped) record("pushState");
   drawQueue(true);
   overlay.querySelector(".qc")?.focus();
 }
@@ -2114,19 +2124,26 @@ const indexed = () => {
   return [...indexes.values()].flatMap((i) => i.sessions).filter((s) => !listed.has(s.unit) && !hiddenAccounts.has(s.account))
     .sort((a, b) => b.last - a.last);
 };
-async function goFound(s) {
-  if (unit(s.unit)) return frameUnit(s.unit);
-  let r;
+// A session no unit holds, brought into the tab, or why it is not.
+async function seek(U, wanted = () => true): Promise<string | null> {
+  const host = hostOf(U), short = keyOf(U).slice(0, 8);
+  let got;
   try {
-    r = await ask(s.host, `${base(s.host)}/api/u/${encodeURIComponent(s.session)}`);
+    const r = await ask(host, `${base(host)}/api/u/${encodeURIComponent(keyOf(U))}`);
+    if (!r.ok) return `${host} shows no session ${short} (${r.status})`;
+    got = hosted(host, await r.json());
   } catch {
-    return note(`the hub did not answer for session ${s.short}`);
+    return `the hub did not answer for session ${short}`;
   }
-  if (!r.ok) return note(`${s.host} shows no session ${s.short} (${r.status})`);
-  details.set(s.unit, hosted(s.host, await r.json()));
-  foundUnit = s.unit;
+  if (!wanted()) return null;
+  details.set(U, got);
+  foundUnit = U;
   derive();
-  frameUnit(s.unit);
+  return null;
+}
+async function goFound({ unit: U }) {
+  const why = unit(U) ? null : await seek(U);
+  why ? note(why) : frameUnit(U);
 }
 const goTo = (u) => (u.indexed ? goFound(u) : frameUnit(u.unit));
 
@@ -3523,11 +3540,8 @@ addEventListener("keydown", (e) => {
 // in the bar at the bottom; a page opens over all three. The workspace stays laid out out of sight, as the hub's state
 // has it. Each move is a step of the browser's history, so the phone's back gesture steps back through them.
 
-let screen = null; // "rail", "session" or "pages"; null until the tab is at phone width
-let paged = null; // the page over the screens: { unit, url, title }
-
-// The step of history the phone is at, which the back gesture comes back to.
-const step = () => ({ screen, unit: current, page: paged, queue: Q.open });
+let screen: Phone.Screen | null = null; // null until the tab is at phone width
+let paged: Phone.Paged | null = null; // the page over the screens
 
 function showScreen(to) {
   if (!screen) return; // the tab is starting, and startPhone says where
@@ -3539,7 +3553,7 @@ function showScreen(to) {
   const moved = screen !== to || paged || history.state?.unit !== current;
   screen = to;
   paged = null;
-  moved ? history.pushState(step(), "") : history.replaceState(step(), "");
+  record(moved ? "pushState" : "replaceState");
   drawPhone();
 }
 
@@ -3547,17 +3561,28 @@ function showScreen(to) {
 function openOnPhone(U, url, title) {
   if (refuses(new URL(url, location.href).href)) return openAsTab(url);
   paged = { unit: U, url, title };
-  history.pushState(step(), "");
+  record("pushState");
   drawPhone();
 }
 
-addEventListener("popstate", (e) => {
-  if (!phone()) return;
-  const was = e.state ?? {};
-  if (Q.open !== !!was.queue) was.queue ? openQueue({ stepped: true }) : closeQueue({ stepped: true });
-  if (was.unit && was.unit !== current && unit(was.unit)) {
-    enter(was.unit);
-    if (!unit(was.unit).number) apply();
+addEventListener("popstate", async (e) => {
+  // an address typed that differs in its fragment alone, which the browser loads nothing for, or a step taken before the tab started
+  if (!e.state || !begun) return location.reload();
+  const was: Phone.Step = e.state, U = was.unit, here = () => history.state?.unit === U;
+  if (Q.open !== was.queue) was.queue ? openQueue({ stepped: true }) : closeQueue({ stepped: true });
+  if (U && !unit(U)) {
+    const why = await seek(U, here);
+    if (!here()) return; // you went on meanwhile
+    if (why) {
+      note(why);
+      record("replaceState", { ...was, unit: null });
+      return goHome();
+    }
+  }
+  if (!phone()) return U ? frameUnit(U) : goHome();
+  if (U && U !== current) {
+    enter(U);
+    if (!unit(U).number) apply();
   }
   screen = was.screen ?? "rail";
   paged = was.page ?? null;
@@ -3629,7 +3654,7 @@ function stepPage(by) {
   const next = Phone.pageBeside(location.href, unit(paged.unit)?.pages, paged.url, by);
   if (!next) return;
   paged = { unit: paged.unit, url: next.url, title: pageTitle(paged.unit, next) };
-  history.replaceState(step(), "");
+  record("replaceState");
   drawPhone();
 }
 
@@ -3640,8 +3665,8 @@ $("page").querySelector(".back").onclick = () => stepPage(-1);
 $("page").querySelector(".next").onclick = () => stepPage(1);
 
 function startPhone(arrived) {
-  const steps = Phone.startsAt(history.state, current, !!asked, arrived ? { unit: arrived.group, url: arrived.url, title: titleOf(arrived) } : null);
-  steps.forEach((to, i) => history[i ? "pushState" : "replaceState"](to, ""));
+  const steps = Phone.startsAt(kept, current, !!asked, arrived ? { unit: arrived.group, url: arrived.url, title: titleOf(arrived) } : null);
+  steps.forEach((to, i) => record(i ? "pushState" : "replaceState", to));
   ({ screen, page: paged } = steps.at(-1));
   drawPhone();
 }
@@ -3650,7 +3675,7 @@ function startPhone(arrived) {
 PHONE.addEventListener("change", () => {
   if (phone()) {
     if (!screen) screen = current ? "session" : "rail";
-    history.replaceState(step(), "");
+    record("replaceState");
   } else {
     paged = null;
     drawPaged(); // the page over the screens goes, rather than run on out of sight
@@ -3737,12 +3762,19 @@ const HAD_KEYBOARD = "hub:had-keyboard";
 addEventListener("pagehide", () => sessionStorage.setItem(HAD_KEYBOARD, ws.getSnapshot().focusedView ?? ""));
 // Where the tab starts, once the hub has answered a read: a tab reloaded while the hub restarts reads nothing at first,
 // and starts on the first read that answers (refresh), in the unit it was in. In a peer's, it starts once the peer has
-// answered for that unit, or in the unit you go to before that; the rail is there meanwhile.
+// answered for that unit, or in the unit you go to before that; the rail is there meanwhile. So it is while the address's
+// session, which no unit holds, is sought.
+let sought: "under way" | "done" | null = null;
 function begin() {
   if (begun) return;
   const tab = { asked, fragment: location.hash.slice(1), current, peers, settled, held: details, phone: phone(), had: sessionStorage.getItem(HAD_KEYBOARD),
     moved: waitedAt !== null && waitedAt !== acted };
-  if (Opening.waits(tab, state.units)) {
+  const waits = Opening.waits(tab, state.units);
+  if (!waits && !sought && named && !read.units.some((u) => u.unit === named)) {
+    sought = "under way";
+    seek(named, () => !begun).then(() => { sought = "done"; begin(); });
+  }
+  if (waits || sought === "under way") {
     if (phone()) screen = "rail";
     waitedAt ??= acted;
     return apply();
@@ -3753,18 +3785,13 @@ function begin() {
   if (!at) localStorage.removeItem("hub:current");
   current = at;
   apply();
-  if (enters) {
-    history.replaceState(null, "", "/"); // the hub's root, so a reload stays where you are then
-    current = null;
-  }
+  record("replaceState");
+  if (enters) current = null;
   if (at && tab.moved) { enter(at); frameCurrent(); }
   else if (at) frameUnit(at);
   if (front && ws.view(front)) ws.focus(front);
   if (phone()) tab.moved ? drawPhone() : startPhone(arrived);
-  if (`${location.pathname}${location.hash}` === Links.WAITING) {
-    history.replaceState(history.state, "", "/"); // a reload stays where you are then
-    openQueue();
-  }
+  if (waitingAsked) openQueue();
 }
 if (answered) begin();
 

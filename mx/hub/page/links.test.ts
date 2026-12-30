@@ -68,4 +68,5 @@ test("a link to what waits on you or to a unit's address asks the hub nothing, a
   const on = (path: string) => within(NET, `${NET.origin}${path}`, "u");
   expect([on("/#waiting"), on("/u/a%20b"), on("/h/laptop/u/a")]).toEqual([{ waiting: true }, { go: "a b" }, { go: "laptop/a" }]);
   expect([on("/u/a#page"), on("/f/a.html"), on("/"), within(NET, "https://x.test/u/a", "u")]).toEqual([null, null, null, null]);
+  expect([null, "u", "laptop/b"].map((U) => within(NET, `${NET.origin}/u/laptop/a`, U))).toEqual(Array(3).fill({ go: "laptop/a" })); // the address the tab has there
 });
