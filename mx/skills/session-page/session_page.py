@@ -9,7 +9,8 @@ The directory is `session-pages/<session-id>/` under `base_harness.home`, outsid
 pulled from another host never stands in the way of a `git pull` there. It holds `session.md`, one
 `turns/NN.md` per turn the agent recorded and one `turns/chat-<time>.md` per turn the Stop hook
 recorded from a chat reply, in the shape RULES.md gives them; `previous` and `turns/00.md` (`CARRIED`), which the
-handoff skill's `pickup.py` writes where the session picked up another's handoff; `forked-from.json`
+handoff skill's `pickup.py` writes where the session went on from an earlier context, and `handoff.md` (`HANDOFF`), the
+handoff it went on from; `forked-from.json`
 (`FORKED_FROM`), where the session forks a copy pulled from another host; `agent-repo`, the
 agent repo whose `sessions/` the SessionEnd hook commits the records into, from which a record's
 paths are read; and `account`, a file naming the account whose token the session runs on, where
@@ -17,11 +18,10 @@ whatever started the session named it (`note_account`). A directory inside an ag
 as that commit leaves it, reads the same without `agent-repo`, and names no account. Any of the
 records may be missing: a session's first turns are often chat turns alone, and `session.md` comes
 with the first record. The page shows the
-title, links to the pages of the sessions before and after it across a handoff and to the page of
-the session it forks, the questions no later turn answered or superseded and the tickets' questions a turn put
+title, links to the page of the session it goes on in and to that of the session it forks, the questions no later turn answered or superseded and the tickets' questions a turn put
 to the user that their tickets hold open, those answered already folded below them, then the turns newest first,
 each with the user's messages it answered and what others sent meanwhile, read from the
-transcript.
+transcript, and where each context began, from which the page puts the turns of the one before below its own (`context_ends`).
 The page is laid out in panes that each scroll on their own: the title and the questions above
 the turns, with a scroll bar that marks each turn and where the user asked something (`strip`), and beside them the
 tasks, what the user asked, and what the turns link (`column`). Each turn's record, and the whole session's, copies as

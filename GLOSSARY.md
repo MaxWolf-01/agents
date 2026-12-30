@@ -280,6 +280,10 @@ _Avoid_: thread (reads as something branched off a larger one), conversation, pe
 What a session has in mind at one time, in one context window. A session has one after another, and what one knew reaches the next only as far as it was written down.
 _Avoid_: session (for what ends at a `/clear`), context (bare, where a ticket context could be meant)
 
+**Hand-off**:
+The change of a session from one context to a fresh one, which goes on from what the one before wrote down.
+_Avoid_: renewal (for the change: that is the prompt cache's), handoff (for the change: that is what is written), restart
+
 **Session id**:
 What names one session for good, on every machine and base harness, and says nothing of it. An id given up where two sessions turn out to be one leads to the other.
 _Avoid_: session number, the base harness's session id (a context's)
