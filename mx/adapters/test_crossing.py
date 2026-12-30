@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 import base_harness
@@ -43,6 +43,7 @@ STEPS = st.lists(st.tuples(st.sampled_from(["run", "run", "end", "end", "kill", 
 
 @settings(deadline=None, max_examples=int(os.environ.get("CROSSINGS", 60)))
 @given(STEPS)
+@example([("run", 0, 0), ("end", 0, 0), ("shown", 0, 0), ("give", 1, 0), ("take", 0, 0), ("shown", 0, 0)])
 def test_each_end_reaches_the_session_once_whatever_breaks_and_one_machine_has_it(steps: list[tuple[str, int, int]]) -> None:
     with tempfile.TemporaryDirectory() as root, world_of(Path(root), LAP, PC, CI) as world, pytest.MonkeyPatch.context() as mp:
         names = list(world.machines)

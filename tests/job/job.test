@@ -1138,7 +1138,7 @@ check "what the call and the runner write of a job at the same time both stands"
 "$job" wait jt-retires >/dev/null
 exec {held}< "$JOB_STATE_DIR/jt-retires"
 flock "$held"
-"$job" run jt-retires -- true >/dev/null &
+"$job" run jt-retires -- true >/dev/null {held}<&- &
 for _ in $(seq 100); do grep -q -- "-> .*:$(stat -c %i "$JOB_STATE_DIR/jt-retires") " /proc/locks && break; sleep 0.1; done
 before=$(cd "$JOB_STATE_DIR/jt-retires" && ls -d meta status prev 2>/dev/null | xargs)
 exec {held}<&-

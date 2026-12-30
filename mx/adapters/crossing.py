@@ -143,8 +143,9 @@ def shown(session: str, on: str, jobs: list[str], status: str, reader: dict | No
             came = [msg for _, msg in mailbox.list_messages(mailbox.kept_for(session))
                     if mailbox.job_id_of(msg["id"]) in elsewhere and not mailbox.is_reminder(msg["id"])]
             # Its directory may be gone by the time the message is wanted.
-            here = [mailbox.job_end_message(job, meta, status, id, (run / "status").stat().st_mtime) for run, id, job, meta in ended]
-            said |= {"reader": reader, "mail": [*(before or {}).get("mail", ()), *came, *filter(None, here)]}
+            here = [msg | {"status": status} for run, id, job, meta in ended
+                    if (msg := mailbox.job_end_message(job, meta, status, id, (run / "status").stat().st_mtime))]
+            said |= {"reader": reader, "mail": [*(before or {}).get("mail", ()), *came, *here]}
         if "reader" in said or outlasts(said):
             mailbox.write_atomic(mark, json.dumps(said))
         for run, id, *_ in ended:

@@ -253,7 +253,11 @@ const read = () => rmSync(path.join(home, MX, "mail", SESSION), { recursive: tru
 /** Once no process here holds a link any more: what it held it for has been settled at both ends. */
 const settled = () => {
   for (const pid of spawnSync("pgrep", ["-f", `link.py keep ${THERE}`], { encoding: "utf8" }).stdout.split("\n").filter(Boolean)) {
-    if (readFileSync(`/proc/${pid}/environ`, "utf8").includes(`HOME=${home}\0`)) execFileSync("tail", [`--pid=${pid}`, "-f", "/dev/null"], { timeout: 40_000 });
+    let ours = false;
+    try {
+      ours = readFileSync(`/proc/${pid}/environ`, "utf8").includes(`HOME=${home}\0`);
+    } catch {} // it has ended since
+    if (ours) execFileSync("tail", [`--pid=${pid}`, "-f", "/dev/null"], { timeout: 40_000 });
   }
 };
 const link = () => until(lines, () => readdirSync(lines).map(Number).find((pid) => {
