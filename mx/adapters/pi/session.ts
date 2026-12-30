@@ -22,9 +22,16 @@ const DEADLINE = 10_000;
 /** The images of refused prompts by session, which the input box cannot hold: kept past this module, which pi loads anew at a `/resume`. */
 const kept: Map<string, ImageContent[]> = ((globalThis as { mxRefusedImages?: Map<string, ImageContent[]> }).mxRefusedImages ??= new Map());
 
+type State = "idle" | "busy" | "waiting";
 type Answer = { context?: string; shown?: string; refuse?: string; called?: string };
 
-export default function (pi: ExtensionAPI) {
+export default (pi: ExtensionAPI) => keepsRecord(pi);
+
+/** A pi each of whose starts goes on with one session of mx's, though pi's own is new: its id, what it is called and the command that starts it. Its prompt says who it is, so nothing else tells it. */
+export type Lasting = { session: string; title: string; start: string[] };
+
+export function keepsRecord(pi: ExtensionAPI, lasting?: Lasting) {
+	const mine = (ctx: ExtensionContext) => lasting?.session ?? ctx.sessionManager.getSessionId();
 	Object.assign(process.env, { MX_PI_PID: String(process.pid), MX_PI_PANE: `${process.env.TMUX ?? ""} ${process.env.TMUX_PANE ?? ""}`, PATH: `${path.join(MX, "bin")}:${process.env.PATH}` });
 	/** How the session began, until its first prompt has said so. */
 	let came: { reason?: string | undefined; previous?: string | undefined } = {};
@@ -34,8 +41,8 @@ export default function (pi: ExtensionAPI) {
 	const said = (ctx: ExtensionContext, event: string, more: object = {}) => {
 		const usage = ctx.getContextUsage();
 		return JSON.stringify({
-			pi_event: event, session: ctx.sessionManager.getSessionId(), transcript: ctx.sessionManager.getSessionFile() ?? "", cwd: ctx.cwd,
-			title: ctx.sessionManager.getSessionName() ?? "", runs_on: { model: ctx.model?.id ?? "", effort: ctx.thinkingLevel ?? "" },
+			pi_event: event, session: mine(ctx), transcript: ctx.sessionManager.getSessionFile() ?? "", cwd: ctx.cwd,
+			title: lasting?.title ?? ctx.sessionManager.getSessionName() ?? "", ...(lasting && { start: lasting.start }), runs_on: { model: ctx.model?.id ?? "", effort: ctx.thinkingLevel ?? "" },
 			context: usage?.tokens ? { used: usage.percent ?? 0, tokens: usage.tokens } : null, ...more,
 		});
 	};
@@ -43,7 +50,7 @@ export default function (pi: ExtensionAPI) {
 	/** What the hook answers; nothing where it fails, which keeps no session from going on. */
 	const hook = async (ctx: ExtensionContext, event: string, more?: object): Promise<Answer> => {
 		try {
-			const printed = await run(ctx, [RECORD], said(ctx, event, more));
+			const printed = await run(mine(ctx), [RECORD], said(ctx, event, more));
 			const answer: Answer = printed.trim() ? JSON.parse(printed) : {};
 			if (answer.called && ctx.hasUI) ctx.ui.setStatus("mx", answer.called);
 			if (answer.shown) show(ctx, answer.shown);
@@ -58,12 +65,21 @@ export default function (pi: ExtensionAPI) {
 	/** What the first prompt after a `/new` is told of a handoff that the session before it left. */
 	const offered = async (ctx: ExtensionContext, previous: string): Promise<string | undefined> => {
 		try {
-			const printed = await run(ctx, [CHECKPOINT, "after", previous], said(ctx, "input"));
+			const printed = await run(mine(ctx), [CHECKPOINT, "after", previous], said(ctx, "input"));
 			return printed.trim() ? JSON.parse(printed).context : undefined;
 		} catch (error) {
 			show(ctx, `mx could not look for a handoff of the session before: ${error}`);
 		}
 	};
+
+	/** Has the record there, by its name, before a first prompt: others write to the session as soon as it runs. pi would wait for it. */
+	const begun = async (ctx: ExtensionContext) => {
+		came = {};
+		const { refuse } = await hook(ctx, "input", { prompt: "" });
+		if (refuse) show(ctx, refuse);
+		await hook(ctx, "agent_settled");
+	};
+	const list = (ctx: ExtensionContext, state: State) => listed(ctx, mine(ctx), state);
 
 	pi.on("session_start", async (event, ctx) => {
 		process.env.MX_PI_MODE = ctx.mode;
@@ -73,11 +89,12 @@ export default function (pi: ExtensionAPI) {
 		list(ctx, "idle");
 		const resumed = event.reason === "startup" && !parent && ctx.sessionManager.getEntries().some((entry) => entry.type === "message"); // as `--session` leaves it
 		if (ctx.hasUI) ctx.ui.setStatus("mx", undefined);
+		if (lasting) return void begun(ctx);
 		if (resumed || event.reason === "resume") await hook(ctx, "session_start", { reason: "resume" });
 	});
 	pi.on("input", async (event, ctx) => {
 		const { context, refuse } = await hook(ctx, "input", { prompt: event.text, ...came });
-		const session = ctx.sessionManager.getSessionId();
+		const session = mine(ctx);
 		const images = [...(kept.get(session) ?? []), ...(event.images ?? [])];
 		if (refuse) {
 			if (!ctx.hasUI) {
@@ -92,7 +109,7 @@ export default function (pi: ExtensionAPI) {
 		}
 		const offer = came.reason === "new" && came.previous ? await offered(ctx, came.previous) : undefined;
 		came = {};
-		tell = [context ?? tell, offer].filter(Boolean).join("\n\n");
+		if (!lasting) tell = [context ?? tell, offer].filter(Boolean).join("\n\n");
 		if (kept.delete(session)) return { action: "transform", text: event.text, images };
 	});
 	pi.on("before_agent_start", () => {
@@ -116,9 +133,9 @@ export default function (pi: ExtensionAPI) {
 }
 
 /** What a hook of mx's prints, told of the session as one of its calls is. */
-function run(ctx: ExtensionContext, [hook, ...args]: [string, ...string[]], input: string): Promise<string> {
+function run(session: string, [hook, ...args]: [string, ...string[]], input: string): Promise<string> {
 	return new Promise((resolve, reject) => {
-		const env = { ...process.env, PI_SESSION_ID: ctx.sessionManager.getSessionId() };
+		const env = { ...process.env, PI_SESSION_ID: session };
 		const child = execFile(path.join(MX, hook), args, { env, cwd: MX, timeout: DEADLINE }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
 		child.stdin?.on("error", () => {}); // it may end without reading all of it
 		child.stdin?.end(input);
@@ -126,11 +143,11 @@ function run(ctx: ExtensionContext, [hook, ...args]: [string, ...string[]], inpu
 }
 
 /** Writes down which session this pi has open and what it does. */
-function list(ctx: ExtensionContext, state: "idle" | "busy" | "waiting") {
+function listed(ctx: ExtensionContext, session: string, state: State) {
 	try {
 		mkdirSync(RUNNING, { recursive: true });
 		for (const name of readdirSync(RUNNING)) if (began(name.split(".")[0]!) === undefined) rmSync(path.join(RUNNING, name), { force: true });
-		const entry = { session: ctx.sessionManager.getSessionId(), state, changed: Date.now() / 1000, cwd: ctx.cwd, began: began(process.pid), mode: ctx.mode };
+		const entry = { session, state, changed: Date.now() / 1000, cwd: ctx.cwd, began: began(process.pid), mode: ctx.mode };
 		const partial = path.join(RUNNING, `${process.pid}.new`);
 		writeFileSync(partial, JSON.stringify(entry));
 		renameSync(partial, path.join(RUNNING, `${process.pid}.json`));

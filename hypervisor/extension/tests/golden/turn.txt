@@ -64,7 +64,7 @@ Resolve relative paths against the skill's directory (parent of SKILL.md). Use a
 --- cached up to here: {"type":"ephemeral","ttl":"1h"}
 
 === tools
-start_session, tell_session, look, delegate, hosts, inbox, plan_drain, tell_jarvis, waiting, judge, act, tell_talk, wait, Bash, Read, ls, find, Grep, memex, zoom, date
+Bash, Read, zoom, date
 
 === user
 <chat>
@@ -97,4 +97,4 @@ open the first thing I said
 --- cached up to here: {"type":"ephemeral","ttl":"1h"}
 
 === user
-[hypervisor status] Unread in your inbox: agents:board-fix 1 message, 20 B, 0m old.
+[hypervisor status] Unread in your inbox: agents:board-fix 1 message, 20 B, 0m old. `sessions inbox` opens them.

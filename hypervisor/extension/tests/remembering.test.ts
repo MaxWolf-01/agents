@@ -8,10 +8,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { inbox } from "../src/inbox.ts";
 import { remembering } from "../src/remembering.ts";
 import { bounded, exchange, said } from "../src/transcript.ts";
-import { until, waitingPings } from "./helpers.ts";
+import { tell, until, waits } from "./helpers.ts";
 import { load } from "./properties/stand-in.ts";
 import { isSummary, type Reply, type Request, standInAnthropic, standInModels, textOf } from "./stand-in-anthropic.ts";
 
@@ -76,7 +75,7 @@ async function hypervisor(t: TestContext, answer: (request: Request, n: number) 
 		};
 	};
 	const lines = <T>(sub: string) => readdirSync(path.join(memory, sub)).sort().flatMap((name) => readFileSync(path.join(memory, sub, name), "utf8").trim().split("\n").map((text) => JSON.parse(text) as T));
-	return { store, memory, turns, summaries, start, log: () => lines<Entry>("main"), pending: (kind: string) => (existsSync(path.join(memory, `pending-${kind}.json`)) ? readFileSync(path.join(memory, `pending-${kind}.json`), "utf8") : ""), usage: () => readFileSync(path.join(memory, "usage.jsonl"), "utf8").trim().split("\n").map((text) => JSON.parse(text)) };
+	return { home, store, memory, turns, summaries, start, log: () => lines<Entry>("main"), pending: (kind: string) => (existsSync(path.join(memory, `pending-${kind}.json`)) ? readFileSync(path.join(memory, `pending-${kind}.json`), "utf8") : ""), usage: () => readFileSync(path.join(memory, "usage.jsonl"), "utf8").trim().split("\n").map((text) => JSON.parse(text)) };
 }
 
 /** What a request says, without the view. */
@@ -100,7 +99,7 @@ test("a turn sends the view, the exchange before it, the new message and what wa
 		pi.type(typed);
 		await pi.settled(n + 1);
 	}
-	await inbox(hv.store).post({ at: new Date().toISOString(), from: "agents:board-fix", text: "done, see the ticket" });
+	tell(hv.store, { from: "agents:board-fix", text: "done, see the ticket", letter: true }, hv.home);
 	pi.type("open the first thing I said");
 	await pi.settled(3);
 	await pi.end();
@@ -117,8 +116,8 @@ test("a turn sends the view, the exchange before it, the new message and what wa
 
 test("what is said is logged in order with its kind and committed, and every call's cost is logged", async (t) => {
 	const long = "The drain is still going. ".repeat(40);
-	const hv = await hypervisor(t, (_, n) => (n === 1 ? { tool: "inbox", input: { from: "agents:board-fix" } } : n === 2 ? { tool: "ls", input: { path: "~/nowhere" } } : { text: long }));
-	await inbox(hv.store).post({ at: new Date().toISOString(), from: "agents:board-fix", text: "done, see the ticket" });
+	const hv = await hypervisor(t, (_, n) => (n === 1 ? { tool: "Bash", input: { command: "sessions inbox --all" } } : n === 2 ? { tool: "Read", input: { path: "~/nowhere" } } : { text: long }));
+	tell(hv.store, { from: "agents:board-fix", text: `done, see the ticket ${"and more ".repeat(400)}.`, letter: true }, hv.home);
 	const pi = hv.start();
 	pi.type("what runs?", { images: [{ type: "image", data: PIXEL, mimeType: "image/png" }] });
 	await pi.settled(1);
@@ -128,8 +127,8 @@ test("what is said is logged in order with its kind and committed, and every cal
 	const [typed, call, read, , , talk] = hv.log();
 	assert.match(typed.text, /what runs\?[^]*\n\[image [0-9a-f]{16}\]$/);
 	assert.equal(readdirSync(path.join(hv.memory, "images")).length, 1);
-	assert.equal(call.text, 'inbox {"from":"agents:board-fix"}');
-	assert.match(read.text, /^\[agents:board-fix\] \(sent [^)]*\) done, see the ticket/);
+	assert.equal(call.text, 'bash {"command":"sessions inbox --all"}');
+	assert.match(read.text, /^\[agents:board-fix\] \(sent [^)]*\) done, see the ticket (and more ){400}\./, "whole, however long");
 	assert.equal(talk.text, long);
 	assert.deepEqual(hv.usage().filter(({ role }) => role === "main").map(({ usage }) => Math.round(usage.cost.total * 1e6)), [4000, 4000, 4000]);
 	const git = (...args: string[]) => execFileSync("git", ["-C", hv.memory, ...args], { encoding: "utf8" });
@@ -175,7 +174,7 @@ test("P2: a message max typed is saved before the model answers it, and one a cr
 
 test("a message max types, or a ping that arrives, as the hypervisor starts is sent once, and one Escape hands back to the editor is not answered by the next start", async (t) => {
 	const hv = await hypervisor(t, (_, n) => ({ text: `made-up answer ${n}`, delay: n === 1 ? 60_000 : 0 }));
-	await inbox(hv.store).post({ at: new Date().toISOString(), from: "agents:board-fix", text: "the migration needs max", ping: true });
+	tell(hv.store, { from: "agents:board-fix", text: "the migration needs max" }, hv.home);
 	const first = hv.start();
 	assert.ok(await until(() => hv.turns.length === 1, 20_000));
 	assert.doesNotMatch(words(hv.turns[0]), /You stopped before/);
@@ -191,10 +190,10 @@ test("a message max types, or a ping that arrives, as the hypervisor starts is s
 
 test("a ping the hypervisor had not answered when it crashed is answered after the next start, and is in memory once, as work", async (t) => {
 	const hv = await hypervisor(t, (_, n) => ({ text: `made-up answer ${n}`, delay: n === 1 ? 60_000 : 0 }));
-	await inbox(hv.store).post({ at: new Date().toISOString(), from: "agents:board-fix", text: "the migration needs max", ping: true });
+	tell(hv.store, { from: "agents:board-fix", text: "the migration needs max" }, hv.home);
 	const first = hv.start();
 	assert.ok(await until(() => hv.turns.length === 1, 20_000));
-	assert.ok(await until(async () => (await waitingPings(hv.store)).length === 0), "the inbox is done with it");
+	assert.ok(await until(() => waits(hv.store, { home: hv.home }).length === 0), "the inbox is done with it");
 	assert.match(words(hv.turns[0]), /Now: [^\n]*\n\[agents:board-fix\] \(sent [^)]*\) the migration needs max/);
 	await first.kill("SIGKILL");
 	const second = hv.start();
@@ -209,13 +208,13 @@ const SKILLS = Object.fromEntries(["drain", "exploring", "ranking"].map((name) =
 
 test("a message that names a skill carries its text to the model once in a turn, again after a crash, and neither into memory nor into the next turn, and the prompt lists it", async (t) => {
 	const hv = await hypervisor(t, (_, n) => (n === 2 ? { tool: "date", input: { id: 0 } } : { text: `made-up answer ${n}`, delay: n === 1 ? 60_000 : 0 }));
-	const ping = (from: string, text: string) => inbox(hv.store).post({ at: new Date().toISOString(), from, text, ping: true });
+	const ping = (from: string, text: string) => tell(hv.store, { from, text }, hv.home);
 	const carried = (request: Request) => Object.entries(SKILLS).map(([name, text]) => [name, words(request).split(text).length - 1]);
-	await ping("what waits on max", "1 of 2 to judge, by your skill ranking.");
+	ping("what waits on max", "1 of 2 to judge, by your skill ranking.");
 	const first = hv.start();
 	assert.ok(await until(() => hv.turns.length === 1, 20_000));
 	assert.deepEqual(carried(hv.turns[0]), [["drain", 0], ["exploring", 0], ["ranking", 1]]);
-	await ping("what waits on max", "2 of 2 to judge, by your skill ranking.");
+	ping("what waits on max", "2 of 2 to judge, by your skill ranking.");
 	assert.ok(await until(() => hv.pending("reports").includes("2 of 2")));
 	await first.kill("SIGKILL");
 

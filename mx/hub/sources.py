@@ -434,10 +434,12 @@ class Sources:
         """Whether a directory is one of this host's accounts, however it is spelled."""
         return account_of(path) in (account_of(a) for a in self.accounts())
 
-    def called(self, session: str | None, records: Path | None = None) -> str:
-        """The code of the session a context is of, in this host's records or the given ones; "" where they have none."""
-        record = session and self.front_end.base_harness.by_context(session, records)
-        return record["code"] if record else ""
+    def recorded(self, session: str | None, records: Path | None = None) -> dict[str, str]:
+        """What this host's records, or the given ones, say of the session a context is of: the code it is called by, and
+        what the session that started it is called; "" for what they do not have."""
+        base_harness = self.front_end.base_harness
+        record = session and base_harness.by_context(session, records)
+        return {"called": record["code"], "started_by": base_harness.started_by(record, records)} if record else {"called": "", "started_by": ""}
 
     def dispatched(self, pid: int) -> bool:
         """A dispatched worker's process: it stays on the mx its run started with, and its environment says it is one."""

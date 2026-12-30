@@ -40,7 +40,7 @@ UNHEARD, AHEAD, ASKED = "unheard", "ahead", "asked"
 
 KEEP_EVERY = 60.0
 """Seconds from one write of the last read to --state to the next, at least."""
-READ_VERSION = 2
+READ_VERSION = 3
 """The shape of the last read as --state keeps it; one kept in another is let go. A field of a unit's row that comes,
 goes or changes its meaning makes another."""
 
@@ -654,7 +654,7 @@ class Units:
         s = view["session"]
         own = jobs.get(s, []) if s in live else []
         waiting = next((j for j in own if j["tty"]), None)
-        return {**view, "called": self.sources.called(s), "context": contexts.get(s) if s in live else None,
+        return {**view, **self.sources.recorded(s), "context": contexts.get(s) if s in live else None,
                 "tty_job": waiting and {"job": waiting["job"], "command": said_command(waiting), "at": waiting["at"]},
                 "background": [{"what": j["job"], "command": said_command(j), "at": j["at"],
                                 "watcher": j["until_stopped"]} for j in own],
@@ -838,7 +838,7 @@ class Units:
         page = copy_page(session, found) or stand_in_url(session)
         return {"unit": session, "session": session, "account": f"{found['copy'].home.rstrip('/')}/{found['account']}",
                 "title": read.title or f"session {session[:8]}", "short": session[:8], "tree": None, "repo": "",
-                "called": self.sources.called(session, found["copy"].root / self.front_end.base_harness.IN_A_HOME),
+                **self.sources.recorded(session, found["copy"].root / self.front_end.base_harness.IN_A_HOME),
                 "state": {"idle": "idle", "working": "busy"}.get(found["state"], "ended"), "killed": None,
                 "waiting_for": None, "untyped": None, "pane": None, "panes": [], "last": found["transcript"].stat().st_mtime, "number": None,
                 "dismissed": False, "unlisted": False, "pinned": None, "started": 0, "prompted": read.prompted, "project": "",

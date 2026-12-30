@@ -368,7 +368,7 @@
   .aside-acts button:is(:hover, :focus-visible) { color: var(--accent); }
   .aside-acts button[aria-disabled="true"] { opacity: 0.4; color: var(--muted); cursor: default; }
   .aside-acts svg.i { width: 14px; height: 14px; }
-  .unit .copy, .unit .forked, .unit .released { color: var(--muted); }
+  .unit .copy, .unit .forked, .unit .released, .unit .starter { color: var(--muted); }
   /* one that closed unexpectedly: its name and when, and under them the cause, which wraps on under its two acts */
   .unit.died .icons { display: block; min-height: 20px; }
   .unit.died .icons::before { content: ""; float: right; width: 128px; height: 17px; }
@@ -3184,6 +3184,7 @@ function rowIcons(u) {
   if (name && !(u.called && name === id8)) facts.push(copyable(span("sid", ""), name, name === id8 ? u.session : name,
     name === id8 ? `session ${u.session}: a click copies it` : "the session's name: a click copies it"));
   if (u.unreachable && u.copy) facts.push(span("copy", `copy, ${u.copy.state} ${dayClock(u.copy.at * 1000)}`, copyWords(u)));
+  if (u.started_by) facts.push(span("starter", `by ${u.started_by}`, `started by the session ${u.started_by}`));
   if (u.forked) facts.push(span("forked", `forked on ${u.forked.on}`, forkedWords(u)));
   if (u.released) facts.push(span("released", `released to ${u.released.to}`, releasedWords(u)));
   return { badges: out, facts };

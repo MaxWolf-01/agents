@@ -1,0 +1,69 @@
+/// A program on the library, to run beside tracker.ts, the same one on `cli.ts`.
+namespace compare.tracker
+
+@derive(tool.Value, std.Json)
+pub enum Priority {
+    @tool.Value(word: "1") P1
+    @tool.Value(word: "2") P2
+    @tool.Value(word: "3") P3
+}
+
+@derive(tool.Value, std.Json)
+pub enum Size { S, M }
+
+/// File a ticket.
+///
+/// It is committed.
+@derive(tool.Args, std.Json)
+@tool.Args(examples: "tracker new map-columns --priority 2   # the usual", schema: "{\"slug\": \"str\"}")
+pub struct New {
+    /// the ticket's id.
+    @tool.Args(pos: true)
+    slug: str
+    /// the ticket it follows.
+    @tool.Args(pos: true)
+    after: str = "none"
+    /// how soon it matters.
+    priority: Priority
+    /// the user's time on it.
+    @tool.Args(default: "M")
+    size: Size
+    /// the tickets to do first.
+    blocked_by: Vec<str>
+    /// the user is in the loop.
+    @tool.Args(short: "n")
+    needs_user: bool
+    /// merge it.
+    merge: bool = true
+    /// how long it may wait.
+    @tool.Args(short: "w")
+    weeks: i64 = 4
+    /// the column width,
+    /// in characters.
+    width: Option<i64>
+    /// print it as JSON.
+    @tool.Args(short: "j")
+    json: bool
+}
+
+/// Check ticket files, and exit with their number.
+@derive(tool.Args, std.Json)
+pub struct Check {
+    /// the files.
+    @tool.Args(pos: true)
+    paths: Vec<str>
+}
+
+/// Every operation on ticket files.
+@derive(tool.Args)
+@tool.Args(examples: "tracker check a.md", schema: "{\"paths\": [\"str\"]}")
+pub enum Tracker { New(New), Check(Check) }
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Tty } fails { std.sys.IoError } {
+    tool.main<Tracker>("tracker") { args, io =>
+        match args {
+            .New(a) => { io.print(std.json.encode(a))?; 0 }
+            .Check(a) => { io.print(std.json.encode(a))?; a.paths.len().to_u8() }
+        }
+    }?
+}

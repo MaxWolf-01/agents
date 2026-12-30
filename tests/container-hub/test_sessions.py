@@ -315,6 +315,13 @@ def test_a_session_is_called_by_the_start_of_its_id_in_every_context_and_found_b
     assert [search.w.hub.units.unit_read(search.ids[name])["called"] for name in ("paged", "renamed", "growing")] == ["k7m4", "k7m4", ""]
 
 
+def test_a_unit_names_the_session_that_started_its_own(search: Search) -> None:
+    recorded(search.w.home, "h2p9xffffffffff2", "hypervisor-1", names=("hypervisor",))
+    recorded(search.w.home, "k7m4xffffffffff2", search.ids["paged"], started_by="h2p9xffffffffff2")
+    recorded(search.w.home, "w2f9mffffffffff2", search.ids["renamed"], started_by="gone")
+    assert [search.w.hub.units.unit_read(search.ids[name])["started_by"] for name in ("paged", "renamed", "growing")] == ["h2p9 (hypervisor)", "gone", ""]
+
+
 def test_a_context_that_a_fork_shares_with_its_session_is_called_alike_on_the_rail_and_in_the_search(search: Search) -> None:
     context = search.ids["paged"]
     recorded(search.w.home, "w2f9mffffffffff2", context)  # the fork made here while the session was away

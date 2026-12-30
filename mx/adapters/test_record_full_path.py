@@ -60,7 +60,7 @@ class Model(BaseHTTPRequestHandler):
         if asked.get("tools"):  # a session's own call, where the one that titles it is offered none
             self.heard.append(json.dumps(turns))
             self.opened.append((asked.get("model"), asked["tools"], [text for part in asked.get("system") or [] if "x-anthropic-billing-header" not in (text := part["text"])]))
-        last = json.dumps(turns[-1])
+        last = json.dumps([turn for turn in turns if turn.get("role") != "system"][-1])  # Claude Code sends its reminders after the prompt
         ran = "tool_result" in last or "functionResponse" in last
         command = m[1] if (m := re.search(r"run: ((?:\./|sessions )[\w ./-]+)", last)) and not ran else ""
         if not anthropic:
@@ -417,6 +417,25 @@ def test_a_second_process_is_refused_with_its_message_kept_and_the_session_keeps
     assert (second.record()["id"] != session, second.record()["origin"]) == (True, {"session": session, "context": left})
     second.closes()
     assert {r["state"] for r in base_harness.every_session(time.time())[1]} == {"ended"}
+
+
+@pytest.mark.starts_process
+@pytest.mark.skipif(not THERE[Claude], reason="no claude here")
+def test_a_session_that_one_starts_stands_in_a_window_of_its_repo_and_its_record_names_that_one(host: Callable[..., Real], own_home: Path) -> None:
+    (with_mx := own_home / "bin/claude").write_text(f'#!/bin/sh\ncase "$*" in *--plugin-dir*) ;; *) set -- --plugin-dir {ROOT}/mx "$@" ;; esac\nexec {shutil.which("claude")} "$@"\n')
+    with_mx.chmod(0o755)
+    work = own_home / "work"
+    (work / ".git").mkdir()
+    (begin := work / "start-board").write_text(f"#!/bin/sh\necho 'draw the board' | {ROOT}/mx/bin/sessions start --name board --dir {work} --kind code\n")
+    begin.chmod(0o755)
+    boss = host(Claude)
+    assert boss.says("run: ./start-board")
+    drawn = lambda: next((r for r in base_harness.recorded_under(base_harness.records()) if r["started_by"] == boss.record()["id"]), None)
+    record = until(drawn, lambda: f"no record names it; the windows are {tmux('list-windows', '-a')}, and it said:\n{boss.screen()}")
+    pane = tmux("list-panes", "-t", "=work:=board", "-F", "#{pane_id} #{pane_pid}").split()
+    assert [record["held"]["pane"], str(record["held"]["pid"])] == pane
+    report = f"sessions tell --to {boss.record()['code']}"
+    until(lambda: any("draw the board" in said and report in said for said in Model.heard), lambda: f"it was not asked:\n{tmux('capture-pane', '-p', '-t', pane[0])}")
 
 
 @pytest.mark.starts_process

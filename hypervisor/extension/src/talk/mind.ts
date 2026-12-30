@@ -7,12 +7,11 @@ import path from "node:path";
 import { type AgentSession, createAgentSession, DefaultResourceLoader, defineTool, ModelRuntime, SessionManager, SettingsManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { files, readMemory } from "memtree";
 import { Type } from "typebox";
-import { exploreTools } from "../explore.ts";
+import { answer, exploreTools } from "../explore.ts";
 import { KINDS } from "../prompt.ts";
 import type { HubConfig, Item, Session } from "../queue.ts";
 import { absolute } from "../paths.ts";
 import { run } from "../run.ts";
-import { answer } from "../tools.ts";
 import { pageText } from "./hub.ts";
 import { named, overview, whole } from "./sessions.ts";
 
