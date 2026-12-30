@@ -1603,7 +1603,7 @@ OFFLINE = "TROUBLE_BENCH_OFFLINE"
 """Set for the run whose whole bed holds nothing but the loopback."""
 
 
-def apart(args: "Args", names: list[str]) -> list[Row]:
+def apart(args: "Args", names: list[str]) -> tuple[list[Row], str]:
     """The troubles run by this script again where there is no route but the loopback, and a DNS that takes each question and says nothing."""
     resolver = fakes.page(fakes.RUN / "resolv.conf", "nameserver 127.0.0.1\n")
     # nscd answers for a process in the namespace from outside it, where the network is
@@ -1616,8 +1616,10 @@ def apart(args: "Args", names: list[str]) -> list[Row]:
                           "--tabs", str(effective_tabs(args)), "--rounds", str(effective_rounds(args)), "--only", *names],
                          env={**os.environ, OFFLINE: "1", "UV_OFFLINE": "1"}, stdout=subprocess.PIPE, text=True)
     if not run.stdout:
-        return [judged(Row(name, stopped=f"the run apart ended with {run.returncode}"), False) for name in names]
-    return [Row(**{**row, "readings": {what: [Reading(**r) for r in found] for what, found in row["readings"].items()}}) for row in json.loads(run.stdout)["troubles"]]
+        return [judged(Row(name, stopped=f"the run apart ended with {run.returncode}"), False) for name in names], ""
+    data = json.loads(run.stdout)
+    rows = [Row(**{**row, "readings": {what: [Reading(**r) for r in found] for what, found in row["readings"].items()}}) for row in data["troubles"]]
+    return rows, data.get("stopped", "")
 
 
 def built(at: Path, spec: dict[str, int]) -> Path:
@@ -1681,6 +1683,13 @@ class Args:
     """Write JSON here after each trouble finishes, so completed rows survive a crash or kill."""
 
 
+def save_result(args: Args, data: dict) -> None:
+    if args.out is not None:
+        write_json(args.out.expanduser(), data)
+    if OFFLINE not in os.environ:
+        write_json(args.world / "last-run.json", data)
+
+
 def run(args: Args, above: Path, began: float) -> tuple[list[Row], str, str, list[str]]:
     names = list(args.only or (SHORT if args.short else FULL))
     if unknown := [one for name in names for one in name.split("+") if one not in TROUBLES]:
@@ -1688,14 +1697,7 @@ def run(args: Args, above: Path, began: float) -> tuple[list[Row], str, str, lis
     away = [name for name in names if "offline" in name.split("+")] if OFFLINE not in os.environ else []
     here, rows, stopped = [name for name in names if name not in away], [], ""
     args.world.mkdir(parents=True, exist_ok=True)
-    checkpoint = args.world / "last-run.json" if OFFLINE not in os.environ else None
-
-    def save(called_name: str, reason: str = "") -> None:
-        data = payload(rows, called_name, time.monotonic() - began, reason)
-        if args.out is not None:
-            write_json(args.out.expanduser(), data)
-        if checkpoint is not None:
-            write_json(checkpoint, data)
+    save = lambda called_name, reason="": save_result(args, payload(rows, called_name, time.monotonic() - began, reason))
 
     with (args.world / "lock").open("w") as lock:
         try:
@@ -1734,11 +1736,6 @@ def run(args: Args, above: Path, began: float) -> tuple[list[Row], str, str, lis
                                     stopped = machine_reason
                                     print(f"trouble-bench: stopping early after {name}: {machine_reason}", file=sys.stderr, flush=True)
                                     break
-                                if not bed.browser_alive():
-                                    try:
-                                        bed.browse(bed.browser_name)
-                                    except Exception as e:
-                                        print(f"trouble-bench: browser restart deferred ({type(e).__name__}: {e})", file=sys.stderr, flush=True)
                         except Stopped as e:
                             stopped = str(e)
                             save(called, stopped)
@@ -1753,9 +1750,11 @@ def run(args: Args, above: Path, began: float) -> tuple[list[Row], str, str, lis
             save(called, stopped)
         else:
             try:
-                rows += apart(args, away)
-                save(called)
-                for row in rows[-len(away):]:
+                away_rows, away_stopped = apart(args, away)
+                rows += away_rows
+                stopped = away_stopped
+                save(called, stopped)
+                for row in away_rows:
                     print(told(row), file=sys.stderr, flush=True)
             except Stopped as e:
                 stopped = str(e)
@@ -1817,10 +1816,7 @@ def main() -> None:
     rows, called, stopped, planned = run(args, above, began)
     seconds, of = time.monotonic() - began, verdicts([row.marks for row in rows])
     result = payload(rows, called, seconds, stopped)
-    if args.out is not None:
-        write_json(args.out.expanduser(), result)
-    if OFFLINE not in os.environ:
-        write_json(args.world / "last-run.json", result)
+    save_result(args, result)
     print(json.dumps(result) if args.json else report(rows, called, seconds, args.plain, stopped, planned))
     sys.stdout.flush()
     sys.exit(1 if "broke" in of.values() else 3 if ("untold" in of.values() or stopped) else 0)
