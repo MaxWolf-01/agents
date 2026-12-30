@@ -18,7 +18,7 @@ beforeEach(() => rmSync(RECORDS, { recursive: true, force: true }));
 function pi(session: string, { entries = [], parentSession, hasUI = true, refused }: { entries?: object[]; parentSession?: string; hasUI?: boolean; refused?: () => void } = {}) {
 	const handlers: Record<string, (event: object, ctx: object) => unknown> = {};
 	const api = { on: (event: string, does: (event: object, ctx: object) => unknown) => (handlers[event] = does) } as unknown as ExtensionAPI;
-	if (refused) keepsRecord(api, { session, title: "", start: [], refused });
+	if (refused) keepsRecord(api, { session, title: "a session", start: ["pi"], refused });
 	else extension(api);
 	const seen = { shown: [] as string[], box: "", footer: undefined as string | undefined };
 	const ctx = {
@@ -80,6 +80,7 @@ test("a refused prompt comes back above what was typed since, and its images go 
 test("a lasting session hears that its prompt was refused, and of no other", async () => {
 	const refused: string[] = [];
 	const window = pi("s-6", { refused: () => refused.push(window.seen.box) });
+	await window.on("session_start", { reason: "startup" });
 	await window.on("input", { text: "first" });
 	const { letGo } = heldElsewhere("s-6");
 	assert.deepEqual(refused, []);
