@@ -6,7 +6,7 @@ import { gemini } from "./gemini.ts";
 import { gptLive } from "./gpt-live.ts";
 import type { Voice } from "./voice.ts";
 
-type Keys = Record<string, string | undefined>;
+type Keys = Record<string, string>;
 export const VOICES: Record<string, { keys: string[]; voice(keys: Keys): Voice }> = {
 	"gpt-live": { keys: ["OPENAI_API_KEY"], voice: (keys) => gptLive({ key: keys.OPENAI_API_KEY! }) },
 	cascade: { keys: ["OPENAI_API_KEY", "ELEVENLABS_API_KEY"], voice: (keys) => cascade({ elevenlabs: keys.ELEVENLABS_API_KEY!, openai: keys.OPENAI_API_KEY! }) },

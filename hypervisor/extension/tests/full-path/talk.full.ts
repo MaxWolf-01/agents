@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { after, test } from "node:test";
@@ -186,9 +186,8 @@ test("hv talk speaks with Gemini once his secrets hold the key his Cloud credit 
 	const [bin, secrets] = [path.join(scratch, "bin"), path.join(home, ".dotfiles/secrets/creds/env")];
 	for (const dir of [bin, secrets]) mkdirSync(dir, { recursive: true });
 	// Each prints what it is asked for, and what it runs prints the rest.
-	writeFileSync(path.join(bin, "with-secrets"), '#!/bin/sh\necho "secret $1"\nshift\nexec "$@"\n');
-	writeFileSync(path.join(bin, "node"), '#!/bin/sh\nshift\necho "talk $*"\n');
-	for (const name of ["with-secrets", "node"]) chmodSync(path.join(bin, name), 0o755);
+	writeFileSync(path.join(bin, "with-secrets"), '#!/bin/sh\necho "secret $1"\nshift\nexec "$@"\n', { mode: 0o755 });
+	writeFileSync(path.join(bin, "node"), '#!/bin/sh\nshift\necho "talk $*"\n', { mode: 0o755 });
 	const bare = Object.fromEntries(Object.entries(env).filter(([name]) => !/_API_KEY$/.test(name)));
 	const hv = (...args: string[]) => execFileSync(path.join(REPO, "hypervisor/hv"), ["talk", ...args], { env: { ...bare, HV_STORE: path.join(scratch, "voices"), PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" }).trim().split("\n");
 	assert.deepEqual(hv("--no-open"), ["secret openai-jarvis-voice", "talk --no-open"]);
