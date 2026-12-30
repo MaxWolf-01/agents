@@ -27,7 +27,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from operation_hook import homes, state
-from operation_record import by_context, given_up, gone_to, led, machine, opened, record_in, records
+from operation_record import by_context, fsync_dir, given_up, gone_to, led, machine, opened, record_in, records
 from operation_sessions import began, live_sessions
 from operation_transcript import transcript_of
 
@@ -105,15 +105,6 @@ def stop_deliveries(now: float | None = None) -> None:
 
 def start_deliveries() -> None:
     stopped_file().unlink(missing_ok=True)
-
-
-def fsync_dir(directory: Path) -> None:
-    with contextlib.suppress(OSError):
-        fd = os.open(directory, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
 
 
 def write_atomic(path: Path, text: str) -> None:
