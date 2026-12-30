@@ -100,27 +100,25 @@ def watch(world: Path) -> Iterator[Callable[[], subprocess.Popen]]:
 needs_strace = pytest.mark.skipif(not shutil.which("strace") or not shutil.which("bun"), reason="the cases are recorded by strace, and one runs on bun")
 
 
-@needs_strace
-@pytest.mark.starts_process
-@pytest.mark.parametrize("case", ["job-end", "hv-wait", "calls", "damaged"])
-def test_no_kill_and_no_power_cut_loses_or_doubles_anything(case: str) -> None:
-    reports = cut_checks.check([case])
-    assert cut_checks.wrongs(reports) == [] and len(reports[0]["results"]) > 1000
+def cut(*asked: str) -> tuple[int, list[tuple[int, int]]]:
+    """How the command exits, and of each kind of cut how many disks there were and how many of them went wrong."""
+    done = subprocess.run([sys.executable, HERE / "cut_checks.py", "cuts", *asked], stdout=subprocess.PIPE, text=True)
+    return done.returncode, [(int(disks), int(wrong)) for disks, wrong in re.findall(r"(\d+) disks .* (\d+) wrong", done.stdout)]
 
 
 @needs_strace
 @pytest.mark.starts_process
-@pytest.mark.parametrize("case", ["job-end", "hv-wait"])
-def test_no_power_cut_after_a_kill_loses_or_doubles_anything(case: str) -> None:
-    reports = cut_checks.check([case], twice=True)
-    assert cut_checks.wrongs(reports) == [] and len(reports[0]["results"]) > 1000
+@pytest.mark.parametrize("asked", ["job-end", "hv-wait", "calls", "damaged", "--twice job-end", "--twice hv-wait"])
+def test_no_kill_and_no_power_cut_loses_or_doubles_anything(asked: str) -> None:
+    code, kinds = cut(*asked.split())
+    assert code == 0 and sum(disks for disks, _ in kinds) > 1000 and not any(wrong for _, wrong in kinds)
 
 
 @needs_strace
 @pytest.mark.starts_process
 def test_the_cuts_find_a_database_that_forces_too_little() -> None:
-    [report] = cut_checks.check(["calls-normal"])
-    assert any(one["wrong"] for one in report["results"])
+    _, kinds = cut("calls-normal")
+    assert any(wrong for _, wrong in kinds)
 
 
 @pytest.mark.starts_process
