@@ -393,7 +393,7 @@ def test_an_end_printed_to_a_process_that_died_before_its_transcript_held_it_is_
     ids = {job: world[LAP].runs_job(job) if at == LAP else world.asks(LAP, at, job) for job in ("lost", "removed", "held", "turn", "lives")}
     transcript = world.root / "transcript.jsonl"
     transcript.write_text("".join(json.dumps({"stdout": f"{job} done on {at}  make\n{STATUS}\n-- log"}) + "\n" for job in ("held", "turn")))
-    monkeypatch.setattr(mailbox, "session_transcripts", lambda *_: [transcript])
+    monkeypatch.setattr(mailbox, "session_transcripts", lambda *_: [world.root / "deleted.jsonl", transcript])
     me, dead = (os.getpid(), base_harness.began(os.getpid())), (DEAD_PID, "1")
 
     def tells() -> None:

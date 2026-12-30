@@ -181,7 +181,7 @@ def settle_shown(session: str = "", ended: tuple[int, str] | None = None, transc
             if lives and not turn_over:
                 continue
             transcripts = [transcript] if turn_over and transcript else mailbox.session_transcripts(end["session"])
-            safe = any(tells(path, end) and synced(path) for path in transcripts)
+            safe = any(tells(path, end) for path in transcripts)
             if lives and not safe:
                 continue  # until a later turn's end, or its own
             mark = shown_root() / end["id"]
@@ -194,21 +194,13 @@ def settle_shown(session: str = "", ended: tuple[int, str] | None = None, transc
             mark.unlink(missing_ok=True)
 
 
-def synced(transcript: Path) -> bool:
-    """Whether what the transcript holds is on the disk now."""
+def tells(transcript: Path, end: dict) -> bool:
+    """Whether a transcript, JSON in every base harness, holds that end as `job` prints it, and has it on the disk now: the
+    job's name on the line of its status or on the one above."""
     try:
         with transcript.open("rb") as file:
             os.fsync(file.fileno())
-    except OSError:
-        return False
-    return True
-
-
-def tells(transcript: Path, end: dict) -> bool:
-    """Whether a transcript, JSON in every base harness, holds that end as `job` prints it: the job's name on the line of
-    its status or on the one above."""
-    try:
-        data = transcript.read_bytes()
+            data = file.read()
     except OSError:
         return False
     status = " ".join(end["status"].split()[:3]).encode()  # what stands behind may hold a sign that JSON escapes

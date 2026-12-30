@@ -87,6 +87,9 @@ def test_job_mail_cli_list_stop_start_again_and_formats(
     assert "sent build" in capsys.readouterr().out
     assert job_mail.main(["again", "missing"]) == 64
     assert "no job 'missing'" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as refused:
+        job_mail.main(["again"])
+    assert refused.value.code == 64
 
     # Stop with nothing waiting shows banner only.
     mailbox.remove_message(SESSION, mailbox.list_messages([mailbox.mail_dir(SESSION)])[0][1]["id"])
