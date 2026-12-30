@@ -95,6 +95,7 @@ def test_an_answer_that_is_not_whole_is_none(monkeypatch: pytest.MonkeyPatch, co
 def test_a_host_offers_what_was_probed_and_its_entrys_has_less_its_withholds() -> None:
     assert hosts.capabilities(entry(), answer("arch=x86_64", "gpu=asleep")) == ["docker", "gpu", "x86_64"]
     assert hosts.capabilities(entry(withholds=["gpu"]), answer("arch=x86_64", "gpu=GeForce|0|460|4096")) == ["docker", "x86_64"]
+    assert hosts.capabilities(entry(withholds=["ffmpeg"]), answer("arch=x86_64", "kvm=1", "command=ffmpeg", "command=nix")) == ["docker", "kvm", "nix", "x86_64"]
 
 
 def test_a_locked_hosts_reading_counts_nothing_and_carries_what_its_entry_says() -> None:
@@ -183,6 +184,9 @@ WAITS, NEVER = 3, 1
     pytest.param(["agent@xmg19"], "personal", ("mem=16G",),
                  [r("agent@pc", most=10485760, pressure=0), r("agent@xmg19", most=25165824, pressure=20)],
                  id="memory the spawn needs is the most the workers may use"),
+    pytest.param(["agent@pc"], "personal", ("mem=16G",),
+                 [r("agent@pc", most=25165824), r("me@laptop", most=31457280, pressure=0, room=keeps(most_for_one=8.0))],
+                 id="or, where the machine says it, the most it gives one run"),
     pytest.param(["agent@xmg19", "agent@pc"], "personal", (),
                  [r("agent@pc", pressure=0), r("agent@xmg19", placement="first", pressure=30)],
                  id="a first-placed one before every other that can take the spawn, however busy"),
@@ -215,6 +219,35 @@ def test_a_spawn_is_placed_on_the_hosts_that_can_take_it_now(
 def test_a_spawn_no_host_takes_now_waits_or_is_never_placed(
         code: int, account: str, needs: tuple[str, ...], readings: list[Reading]) -> None:
     assert hosts.place(readings, account, needs) == ([], code)
+
+
+def test_a_heavy_run_goes_where_it_starts_now_and_waits_on_the_laptop_on_battery_last() -> None:
+    def says(name: str, spare: float, battery: bool = False, waits: int = 0, **said) -> Reading:
+        return r(f"agent@{name}", room=keeps(worker="2 heavy runs wait here already", next=[{}] * waits) | {"spare": spare, "battery": battery}, **said)
+
+    def order(*readings: Reading, heavy: int = 4) -> list[tuple[str, str | None]]:
+        return [(one.host, why or closed) for one, why, closed in hosts.takers(list(readings), "personal", (), False, heavy)]
+
+    laptop, down = says("laptop", 9, battery=True, pressure=0), r("agent@off", state="unreachable")
+    full, fuller = says("pc", 1.5, waits=1, pressure=50), says("xmg19", 0, waits=2, pressure=0)
+    free = says("tower", 4, waits=3, pressure=90)
+    assert order(laptop, down, fuller, full, free) == [
+        ("tower", None), ("pc", "1.5G is free for a heavy run, and it needs 4G"), ("xmg19", "0G is free for a heavy run, and it needs 4G"),
+        ("laptop", "it runs on battery"), ("off", "unreachable")]
+    assert hosts.place([laptop, full], "personal", (), heavy=4) == ([], WAITS)
+    assert order(r("agent@old", room=keeps())) == [("old", None)], "one whose room says nothing of heavy runs is asked as for a worker"
+
+
+def test_a_heavy_run_goes_to_an_open_machine_beside_its_worker_and_to_a_closed_one_last() -> None:
+    def desk(until: int | None) -> Reading:
+        return r("agent@desk", runs=("dispatch-lamp-a",), room=keeps(worker=None, by_word=True, open_until=until, spare=8, battery=False))
+    full = r("agent@pc", room=keeps(next=[{}]) | {"spare": 0, "battery": False})
+
+    def order(*readings: Reading) -> list[tuple[str, str | None, str | None]]:
+        return [(one.host, why, closed) for one, why, closed in hosts.takers(list(readings), "personal", (), False, 4)]
+    assert order(full, desk(UNTIL)) == [("desk", None, None), ("pc", "0G is free for a heavy run, and it needs 4G", None)]
+    (_, first, _), (host, why, closed) = order(desk(None), full)
+    assert first and (host, why) == ("desk", None) and closed.startswith("closed for work while") and hosts.place([desk(None), full], "personal", (), heavy=4) == ([], WAITS)
 
 
 FULL = keeps(worker="2 heavy runs wait here already")
@@ -358,6 +391,53 @@ def test_a_locked_home_is_drawn_on_a_terminal(monkeypatch: pytest.MonkeyPatch, n
     said = hosts.render(LOCKED, {"host": "box", "user": "agent"}, answer("locked=1"))
     assert drawn.format("  /home locked: no worker can run until `hosts unlock box`") in said
     assert not no_color or "\033" not in said
+
+
+# --- what `hosts place` and `hosts offers` print, given what the machines answer
+
+UP = ["held=1", "slots=6", "arch=x86_64", "memtotal_kb=16777216", "memavail_kb=9000000", "pressure=2.50"]
+
+
+def test_a_placement_prints_the_hosts_that_take_the_spawn_or_why_none_does(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    monkeypatch.setattr(hosts, "worker_entries", lambda: [entry(account="personal", isolated=True), entry(user="work", account="work")])
+    monkeypatch.setattr(hosts, "probe", lambda said, path="", needs=(), workers=True: answer(*UP, *(f"command={need}" for need in needs if need == "nix")))
+
+    def placed(*needs: str, account: str = "personal", as_json: bool = False) -> tuple[int, str, str]:
+        with pytest.raises(SystemExit) as done:
+            hosts.Place(account, needs, as_json=as_json).run()
+        return done.value.code, *capsys.readouterr()
+
+    assert placed("nix")[:2] == (0, "agent@box\tisolated\n")
+    code, out, _ = placed("nix", as_json=True)
+    assert code == 0 and [(one["target"], one["offers"], one["refusal"], one["closed"]) for one in json.loads(out)] == [("agent@box", ["docker", "nix", "x86_64"], None, None)]
+    code, out, said = placed("notify-send")
+    assert (code, out) == (1, "") and "no host on account personal that offers notify-send" in said
+    assert placed("a b")[0] == 2
+    monkeypatch.setattr(hosts, "probe", lambda said, *_: answer("held=6", *UP[1:]))
+    code, _, said = placed()
+    assert code == 3 and "no host on account personal can take a worker now" in said
+
+
+def test_a_machine_offers_what_is_read_off_it_and_what_its_entry_says(tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    monkeypatch.setattr(hosts, "here", lambda: "agent@box")
+    monkeypatch.setattr(hosts, "worker_entries", lambda: [entry(withholds=["kvm"])])
+    monkeypatch.setattr(hosts, "probe", lambda said, needs, workers: answer(*UP, "kvm=1", *(f"command={need}" for need in needs), *room))
+    (tmp_path / "list.json").touch()
+    laptop = 'room={"worker": null, "free": 12.5, "most": 30.1, "most_for_one": 8.0}'
+    for listed, room, offered in (("list.json", [], "docker nix x86_64 mem=16G"), ("none.json", [], "kvm nix x86_64 mem=16G"), ("list.json", [laptop], "docker nix x86_64 mem=8G")):
+        monkeypatch.setattr(hosts, "MACHINES", tmp_path / listed)
+        hosts.Offers(("nix",)).run()
+        assert capsys.readouterr().out.split() == offered.split()
+
+
+def test_this_machine_is_asked_without_ssh_and_only_words_are_looked_up_as_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[list[str]] = []
+    monkeypatch.setattr(hosts, "here", lambda: "agent@box")
+    monkeypatch.setattr(hosts.subprocess, "run", lambda command, **_: asked.append(command) or hosts.subprocess.CompletedProcess(command, 0, "arch=x86_64\n", "said"))
+    assert [read.get("arch") for read in hosts.probe_all([entry(), entry(host="far")], needs=("nix", "mem=4G"))] == ["x86_64", "x86_64"]
+    here, far = sorted(asked, key=lambda command: command[0])
+    assert here[-4:] == far[-4:] == ["bash", "-s", "--", "nix"]
+    assert (here[0], far[0], far[-5]) == ("env", "ssh", "agent@far")
 
 
 @pytest.mark.parametrize(("slow", "no_color", "expected"), [

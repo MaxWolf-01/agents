@@ -224,6 +224,48 @@ test("a judgment of a kind this process does not know, or that a hub does not li
 	assert.deepEqual(Object.fromEntries(Object.entries(hub.file()).filter(([id]) => id !== NOTICE)), newer);
 });
 
+test("a judgment of a ticket or a finding falls only where its tracker was read and lacks it, or is no one's any more", async (t) => {
+	const items = [tracked(TICKET), tracked(FINDING)];
+	const hub = await standInHub(t, { "/api/hub": withTracked(items) });
+	await hub.start();
+	const all = [NOTICE, TICKET, FINDING];
+	/** A question gone from every hub, so that a look goes through what failed. */
+	const gone = { [`${SESSION}/Q9`]: { urgent: 1, important: 1, why: "Small.", step: "Read it.", at: "2026-12-30T13:53:00Z", of: "0123456789abcdef", kind: "question" } };
+	const judged = async () => {
+		await hub.waiting();
+		await hub.judge(...all.map((id) => judgment(id)));
+	};
+	/** The judgments left once `hv judge` saw the hubs say this of the trackers. */
+	const left = async (own: object | null | undefined, peer?: object | null) => {
+		hub.answers["/api/hub"] = index(ASKS, [], { tracked: own, peers: peer === undefined ? [] : ["pc"] });
+		hub.answers["/h/pc/api/hub"] = { ...index([]), tracked: peer };
+		writeFileSync(path.join(hub.store, "judgments.json"), JSON.stringify({ ...hub.file(), ...gone }));
+		await hub.judge(judgment(NOTICE));
+		return Object.keys(hub.file());
+	};
+	const failure = (...ids: string[]) => ({ source: "the tracker of app", why: "timed out", ids, read: NOW / 1000 });
+	const none = { items: [], read: [], failed: [] };
+	await judged();
+
+	assert.deepEqual(await left(null), all, "a hub no other was before, its trackers not read yet");
+	for (const failed of [[], [{ source: "the tickets of app", why: "timed out" }]]) {
+		assert.deepEqual(await left({ items: [], failed }), all, "an older hub that could not read them, whether it says so or not");
+	}
+	assert.deepEqual(await left({ ...none, failed: [failure("ticket/app:", "finding/app:")] }), all);
+	assert.deepEqual(await left({ ...none, failed: [failure("ticket/", "finding/")] }), all, "none of the trackers");
+	assert.deepEqual(await left({ ...none, read: ["app"] }, { ...none, failed: [failure("ticket/app:", "finding/app:")] }), all, "a peer that holds the tracker too");
+	hub.answers["/api/hub"] = withTracked([], { tracked: { ...none, items, failed: [failure("ticket/app:", "finding/app:")] } });
+	assert.match(await hub.waiting(), /the tracker of app cannot be read now: its items here are from Thu, 24 Dec 2026, 13:00 CET\.$/);
+
+	assert.deepEqual(await left({ ...none, failed: [failure("ticket/app:")] }), [NOTICE, TICKET], "the retro's report was read");
+	hub.answers["/api/hub"] = withTracked(items);
+	await judged();
+	assert.deepEqual(await left({ ...none, read: ["app"], failed: [failure("ticket/apple:", "finding/apple:")] }), [NOTICE], "read, and gone from it");
+	hub.answers["/api/hub"] = withTracked(items);
+	await judged();
+	assert.deepEqual(await left(none), [NOTICE], "a tracker no unit shows any more");
+});
+
 /**
  * The watch beside a hub whose answers the test sets, on a clock the test moves. `took` gives what it asked since the last
  * call, each the start of a turn unless `opened.memory` is false; `state` is how the ranking stands, as the hub reads it.
@@ -444,7 +486,7 @@ test("a judgment waits for another process that writes one and keeps it, and for
 const TICKET = "ticket/app:retry-notice";
 const FINDING = "finding/app:F9";
 const tracked = (id: string, more: object = {}) => ({ id, kind: id.split("/")[0], of: "app", title: id, detail: "What it is about.", says: "proposed", options: [], asks: [], unblocks: "", links: [], ...more });
-const withTracked = (items: object[], more: object = {}) => index(ASKS, [], { tracked: { items, failed: [] }, ...more });
+const withTracked = (items: object[], more: object = {}) => index(ASKS, [], { tracked: { items, read: ["app"], failed: [] }, ...more });
 
 test("a ticket and a finding wait beside the sessions' items, each once over the hosts, and no ticket whose every question a session asks", async (t) => {
 	const theirs = { ...index([]), tracked: { items: [tracked(TICKET), tracked(FINDING)], failed: [] }, queue: { [FINDING]: { act: "later", until: NOW / 1000 + 3600 } } };

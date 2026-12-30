@@ -8,10 +8,13 @@ AGY_HOOKS := mx/hooks.json
 # Each release puts its section on top, as tools/changelog_section.py writes it. A session moved to a newer mx reads the sections it
 # skipped (mx/hooks/plugin_updates.py).
 CHANGELOG := mx/CHANGELOG.md
-# The hub tab's script, translated for a machine without bun (mx/hub/translation.py): a release commit alone writes it.
-HUB_SCRIPT := mx/hub/page/released.js
+# The scripts of the hub tab and of diffview's page, translated for a machine without bun (mx/hub/translation.py): a release commit alone writes them.
+PAGE_SCRIPTS := mx/hub/page/released.js mx/diffview/page/released.js
 
-.PHONY: install browsers packages check test test-affected test-full-path coverage version release-patch release-minor release-major release-commit
+# What a run starts by name is this tree's own command, never the installed plugin's.
+export PATH := $(CURDIR)/mx/bin:$(PATH)
+
+.PHONY: install browsers packages check test test-affected test-full-path coverage version release-patch release-minor release-major release-commit release-check
 
 # Fetches the browsers the checks drive, and puts .githooks/pre-commit, which hints where a commit breaks one sentence per line, among this clone's hooks; another pre-commit there stays and is named.
 install: browsers
@@ -73,15 +76,18 @@ check: packages node_modules $(EXTENSION)/node_modules
 	@$(BUN) tools/typecheck_scripts mx/adapters/pi
 	@$(BUN) tools/typecheck_scripts mx/hub/page
 	@$(BUN) tools/typecheck_scripts mx/hub/page/shell
+	@$(BUN) tools/typecheck_scripts mx/diffview/page
+	@$(BUN) tools/typecheck_scripts mx/diffview/page/shell
 	@PYTHONDONTWRITEBYTECODE=1 $(CURDIR)/mx/bin/room run --needs $(ROOM_NEEDS) --as '$(ROOM_AS)' -- $(PYTEST) -q --tb=short mx/adapters/test_adapters.py mx/test_launches.py mx/test_skill_files.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_hub_modules.py mx/test_house_tokens.py mx/test_house_schemes.py mx/test_house_keys.py mx/test_outside_styles.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_release.py tools/test_prompt_files.py tools/test_model_guide.py tools/test_real_gemini.py tools/test_run_stage.py tools/test_forked.py tools/test_nightly_check.py tools/test_browsing.py tools/test_coverage_target.py tools/test_contained_run.py tools/test_cache_packages.py tools/test_leak_check.py tools/test_process_starts.py tools/test_script_tests.py tools/test_may_miss.py tools/test_affected_tests.py tools/test_sembr.py tools/test_thread_reader_check.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
-	@echo "manifests parse and carry one version, hooks point at executables, every command and the install answer --help, every claude and agy launch written out under mx names what it inherits, Claude Code and agy load the core, every file agy loads fits under its cut and together in its budget, every sentence of the base harnesses' prompts stands in one file, the model guide's table is written from what pick-model decides by and says what it answers, every trial's file says what it asks, by what it is decided and when, and can show what it expects, every skill holds no ! line or allowed-tools and loads whole in Antigravity, base-harness/AGENTS.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, the hub's modules import only from those above them and assign no name again, no file outside a base harness's adapter imports it or names what it holds, no file under mx defines one name twice, only the schemes of show's house style declare the house colours, each gives every colour and is readable, no page holds a colour of its own, no page asks another host for a font or a stylesheet, a page that wears the house style's keys.js listens for no key itself, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT, a test that leaves a process running fails naming it, a .test file gets the verdict its exit and its output give it, a test starts a process only where it is marked starts_process, which no fast test gains, the set of .test files only shrinks, the sum of what files may miss in make coverage only falls, the CLI library, every bun script under tools/, pi's extension and the hub tab's modules type-check, stages sharing a log each keep their output whole, a script run on a fork ends and speaks as one started by its path, a night whose slow check failed leaves one open ticket with its whole output and a good one nothing, a test run asks the network for no package uv has cached, the thread reader's check tells the known from what was raised for nothing"
+	@echo "manifests parse and carry one version, hooks point at executables, every command and the install answer --help, every claude and agy launch written out under mx names what it inherits, Claude Code and agy load the core, every file agy loads fits under its cut and together in its budget, every sentence of the base harnesses' prompts stands in one file, the model guide's table is written from what pick-model decides by and says what it answers, every trial's file says what it asks, by what it is decided and when, and can show what it expects, every skill holds no ! line or allowed-tools and loads whole in Antigravity, base-harness/AGENTS.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, the hub's modules import only from those above them and assign no name again, no file outside a base harness's adapter imports it or names what it holds, no file under mx defines one name twice, only the schemes of show's house style declare the house colours, each gives every colour and is readable, no page holds a colour of its own, no page asks another host for a font or a stylesheet, a page that wears the house style's keys.js listens for no key itself, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT, a test that leaves a process running fails naming it, a .test file gets the verdict its exit and its output give it, a test starts a process only where it is marked starts_process, which no fast test gains, the set of .test files only shrinks, the sum of what files may miss in make coverage only falls, the CLI library, every bun script under tools/, pi's extension and the modules of the hub tab and of diffview's page type-check, stages sharing a log each keep their output whole, a script run on a fork ends and speaks as one started by its path, a night whose slow check failed leaves one open ticket with its whole output and a good one nothing, a test run asks the network for no package uv has cached, the thread reader's check tells the known from what was raised for nothing"
 
 # One test process per fast CPU thread; JOBS=1 runs them one after another. On a CPU with efficiency
 # cores, processes beyond the performance threads use more CPU and finish no sooner. Only such a CPU
-# has cpu_core; on any other, auto gives one per thread.
+# has cpu_core; on any other, each thread gets one.
 # Read once, here: a $(shell) read inside a recipe runs in that recipe's shell, which for a test run asks for room.
+# MOST_JOBS, where it is set, is the most a run starts by itself.
 ifeq ($(origin JOBS),undefined)
-JOBS := $(shell taskset -c "$$(cat /sys/devices/cpu_core/cpus 2>/dev/null)" nproc 2>/dev/null || echo auto)
+JOBS := $(shell { taskset -c "$$(cat /sys/devices/cpu_core/cpus 2>/dev/null)" nproc 2>/dev/null || nproc; } | awk -v most="$(MOST_JOBS)" '{ print most && most + 0 < $$1 ? most : $$1 }')
 endif
 # How many of those a full-path run starts where JOBS is not set: as many as there are CPUs idle over two seconds, and four at
 # least. The recipe's own shell counts them, so after the run was given room. Its checks drive real browsers and terminals,
@@ -89,7 +95,7 @@ endif
 # leave none of them the time.
 IDLE_JOBS = $$({ cat /proc/stat; sleep 2; cat /proc/stat; } | awk -v most=$(JOBS) '/^cpu[0-9]/ { cpus++ } \
   /^cpu / { idle = $$5 + $$6 - idle; all = $$2 + $$3 + $$4 + $$5 + $$6 + $$7 + $$8 + $$9 - all } \
-  END { cpus /= 2; if (most == "auto") most = cpus; n = int(cpus * idle / all); if (n < 4) n = 4; print (n > most ? most : n) }')
+  END { cpus /= 2; n = int(cpus * idle / all); if (n < 4) n = 4; print (n > most ? most : n) }')
 # What `make test-affected` measures the change from: the merge-base of this tree with BASE.
 BASE ?= master
 # Every test run runs contained: in a PID namespace of its own (bubblewrap), so whatever it started ends
@@ -107,10 +113,11 @@ FILE_LIMIT ?= 2147483648
 LIMITED = env --default-signal=INT,QUIT prlimit --fsize=$(FILE_LIMIT)
 RUNTIME_DIR := $(wildcard /run/user/$(shell id -u))
 NO_USER_BUS = $(if $(RUNTIME_DIR),--perms 0700 --tmpfs $(RUNTIME_DIR)) --setenv DBUS_SESSION_BUS_ADDRESS unix:path=/dev/null
-# A contained run is handed no variable naming a path in RUNTIME_DIR, empty there, nor one pointing at the caller's tmux server.
+# A contained run is handed no variable naming a path in RUNTIME_DIR, empty there, nor one pointing at the caller's tmux server,
+# nor the slice the caller's jobs run in: with no user bus every `job` under one fails.
 # PATH stays whatever it names: a run without it finds no command.
 IN_RUNTIME_DIR := $(if $(RUNTIME_DIR),$(foreach v,$(filter-out PATH,$(.VARIABLES)),$(if $(findstring environment,$(origin $v)),$(if $(findstring $(RUNTIME_DIR)/,$(value $v)),$v))))
-NO_CALLER_PATHS = $(addprefix --unsetenv ,TMUX TMUX_PANE TMUX_TMPDIR JOB_TMUX_SOCKET $(IN_RUNTIME_DIR))
+NO_CALLER_PATHS = $(addprefix --unsetenv ,TMUX TMUX_PANE TMUX_TMPDIR JOB_TMUX_SOCKET JOB_SLICE $(IN_RUNTIME_DIR))
 # The agent that signs commits is in the runtime directory, so git signs none here. Nor does a commit start
 # git's background maintenance, which no repo a check makes lives long enough to need.
 GIT_SETTINGS = --setenv GIT_CONFIG_COUNT 2 --setenv GIT_CONFIG_KEY_0 commit.gpgsign --setenv GIT_CONFIG_VALUE_0 false \
@@ -174,8 +181,8 @@ BUN_STAGE = $(STAGE) bun $(TEST_LOG) $(BUN_ERRORS) $(CONTAINED) $(BUN) test --ti
 
 # What the fast suite runs, by the runner of each: the whole of it, or what TESTS names.
 FAST_PYTEST = $(if $(NAMED),$(filter-out %.ts,$(NAMED)),mx/ tests/)
-FAST_NODE = $(if $(NAMED),$(filter $(EXTENSION)/%.ts,$(NAMED)),"$(EXTENSION)/tests/**/*.test.ts")
-FAST_BUN = $(if $(NAMED),$(patsubst %,./%,$(filter-out $(EXTENSION)/%,$(filter %.ts,$(NAMED)))),./mx/cli ./mx/job ./mx/adapters/pi ./mx/hub/page ./tools)
+FAST_NODE = $(if $(NAMED),$(filter $(EXTENSION)/%.test.ts,$(NAMED)),"$(EXTENSION)/tests/**/*.test.ts")
+FAST_BUN = $(if $(NAMED),$(patsubst %,./%,$(filter-out $(EXTENSION)/%,$(filter %.test.ts,$(NAMED)))),./mx/cli ./mx/job ./mx/adapters/pi ./mx/hub/page ./mx/diffview/page ./tools)
 
 # The fast suite, its stages side by side; the type check belongs to the whole suite alone. A shell starts a background
 # command deaf to Ctrl-C, hence the trap.
@@ -253,15 +260,22 @@ release-patch: PART = patch
 release-minor: PART = minor
 release-major: PART = major
 
-# What a release has to pass, run on the release commit itself, in mq's scratch worktree. That tree holds
+# What a release has to pass, run on the release commit itself, in a clone run-checks makes of it. That tree holds
 # nothing git ignores, so each release installs the extension's node_modules afresh, from the network. Never read from
 # the environment, so an exported RELEASE_CHECK cannot narrow a release.
-RELEASE_CHECK = tools/release_check
+RELEASE_CHECK = MOST_JOBS=9 tools/release_check
+# The memory the whole of it asks its machine for. One that leaks far past it is ended alone (`room`), and not with the machine's other work.
+# At 12 processes it held 13.2G, so at RELEASE_CHECK's number about 10G: `room` asks for a tenth more than a run of that name
+# held before. A machine of 22G beside open sessions has no more than that free.
+RELEASE_NEEDS = mem=11G
+
+release-check:
+	@$(RELEASE_CHECK)
 
 # The release commit lands through mq on the branch this checkout has out, and is tagged where it landed.
 release-patch release-minor release-major:
 	@set -e; landed=$$(mx/bin/mq commit --into "$$(git branch --show-current)" \
-	  --build 'make release-commit PART=$(PART)' --check '$(RELEASE_CHECK)'); \
+	  --build 'make release-commit PART=$(PART)' $(addprefix --needs ,$(RELEASE_NEEDS)) --check '$(RELEASE_CHECK)'); \
 	V=$$(git show "$$landed:$(PLUGIN)" | jq -r .version); \
 	git tag -a "mx-v$$V" -m "mx v$$V" "$$landed"; \
 	echo "mx v$$V"
@@ -277,6 +291,6 @@ release-commit:
 	section=$$(uv run --quiet tools/changelog_section.py $$last $$NEW); \
 	tmp=$$(mktemp); for m in $(PLUGIN) $(AGY_PLUGIN); do jq --arg v "$$NEW" '.version = $$v' $$m >$$tmp && mv $$tmp $$m; done; \
 	{ printf '%s\n\n' "$$section"; [ ! -f $(CHANGELOG) ] || cat $(CHANGELOG); } >$$tmp; mv $$tmp $(CHANGELOG); \
-	PYTHONPATH=mx PYTHONDONTWRITEBYTECODE=1 uv run --quiet --no-project python -c 'from hub import translation; translation.release()'; \
-	git add $(CHANGELOG) $(HUB_SCRIPT); \
-	git commit -q -m "mx v$$NEW" -- $(PLUGIN) $(AGY_PLUGIN) $(CHANGELOG) $(HUB_SCRIPT)
+	PYTHONPATH=mx PYTHONDONTWRITEBYTECODE=1 uv run --quiet --no-project python -c 'from hub import translation; [translation.release(page) for page in translation.PAGES]'; \
+	git add $(CHANGELOG) $(PAGE_SCRIPTS); \
+	git commit -q -m "mx v$$NEW" -- $(PLUGIN) $(AGY_PLUGIN) $(CHANGELOG) $(PAGE_SCRIPTS)

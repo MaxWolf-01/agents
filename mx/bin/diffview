@@ -222,13 +222,32 @@ CODE_MARK = re.compile(r'<meta name="diffview-code" content="([0-9a-f]*)">')
 
 def write_page(out: Path, data: dict, hljs: str) -> None:
     """Render the page and move it into place atomically, so no request sees it half written."""
-    replace_page(out, render_page(page_template(), data, hljs))
+    try:
+        template = page_template()
+    except OSError as e:
+        sys.exit(f"diffview: {e}")
+    replace_page(out, render_page(template, data, hljs))
 
 
 def page_template() -> str:
-    """The template on disk with the house style's fonts, tokens and keys in it, which a page of one file carries itself."""
-    house = house_css()
-    return house.filled(TEMPLATE.read_text(), house.house_css())
+    """The template on disk with the house style's fonts, tokens and keys and the page's script in it, which a page of one file carries itself.
+    OSError where the script cannot be had."""
+    house, translation = house_css(), page_translation()
+    script = translation.for_script_element(page_script().read()).decode()
+    return house.filled(TEMPLATE.read_text(), house.house_css()).replace("__PAGE__", script)
+
+
+@functools.cache
+def page_script():
+    """What the page runs (mx/diffview/page), translated."""
+    translation = page_translation()
+    return translation.Script(translation.DIFFVIEW)
+
+
+@functools.cache
+def page_translation() -> ModuleType:
+    sys.path.append(str(Path(__file__).resolve().parents[1]))
+    return importlib.import_module("hub.translation")
 
 
 @functools.cache

@@ -1,6 +1,6 @@
 """Read a session's transcript as entries of the common shape (`transcripts.py`), and find it."""
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import datetime
 from itertools import chain
 from pathlib import Path

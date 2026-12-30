@@ -267,6 +267,18 @@ def test_a_job_the_session_moves_away_from_and_unread_mail_follow_it(world: Worl
     assert not world.owed()
 
 
+def test_a_field_of_a_newer_mx_stays_in_a_message_wherever_its_session_goes(world: World) -> None:
+    newer = {"later": {"by": ["max", 1.5, None]}, "off": False}
+    with world[LAP].here():
+        mailbox.deposit(SESSION, msg("note", about="", sender="max") | newer)
+    world.gives(LAP, PC)
+    world.talks()
+    world.takes(PC, LAP)
+    world.talks()
+    [there] = world[PC].mail()
+    assert there == msg("note", about="", sender="max") | newer | {"machine": LAP}
+
+
 def test_an_end_shown_just_before_a_move_is_not_told_where_the_session_went(world: World) -> None:
     world.asks(LAP, PC, "build")
     world.talks(LAP, PC)
