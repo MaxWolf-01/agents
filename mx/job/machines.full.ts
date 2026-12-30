@@ -63,15 +63,16 @@ function start(args: string[], of = home) {
 }
 const job = (...args: string[]) => start(args).ended;
 
-/** Once `holds` of what is in `at`, looked at whenever something changes there. */
+/** Once `holds` of what is in `at`, looked at whenever something changes there, and twice a second: bun 1.4.5 tells nothing of a file's second change within about 2 ms of its first, which node does. */
 async function until<T>(at: string, holds: () => T | undefined, recursive = false): Promise<T> {
-  const changes = watch(at, { recursive });
+  let told = () => {};
+  const changes = watch(at, { recursive }, () => told());
   try {
     for (;;) {
-      const next = new Promise((resolve) => changes.once("change", resolve));
+      const next = new Promise<void>((resolve) => (told = resolve));
       const seen = holds();
       if (seen !== undefined) return seen;
-      await next;
+      await Promise.race([next, Bun.sleep(500)]);
     }
   } finally {
     changes.close();

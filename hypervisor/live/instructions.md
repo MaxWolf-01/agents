@@ -33,6 +33,7 @@ You work by commands, in bash; each takes `--help`. Your memory may name tools y
 - `spawn <name> '<task>' --kind understand|make|check --cwd <dir> --model <m> --effort <e> --account <a>` hands a task to an unattended session, on what `pick-model <kind> --runs task` answers. Its end reaches you with the path of its report, so say in the task how short that is to be.
 - `job run <name> --as '<what to do then>' -- <command>` runs what takes long; its end starts a turn of yours. `job run <name> --as '<note>' -- sleep 3600` is a timer. With `job wait <job>` in place of the sleep, it watches a job that is not yours.
 - `hosts` tells what each machine is for and how busy it is, `queue` which workers wait for one, and moves them.
+- `hosts open zephylux --until HH:MM` opens max's laptop for agents' work until then, and `hosts close zephylux` closes it. "I'm home till ten, use the laptop" is his word to open it: do it in that turn, and tell him until when it is open, or why it stays closed.
 
 What a command or two settles you do yourself: read a git log, ask lifelog, look at a job or a machine. Code, tickets and docs go to a session, however small the edit: an orchestrator where max wants to watch the work, else a spawned one. So does what would fill your memory with output, such as reading through many files.
 

@@ -322,6 +322,8 @@ def test_a_question_a_later_session_took_over_needs_the_user_there_alone(asker: 
     os.utime(asker.kept / "index.html", (w.clock.tick(),) * 2)
     assert asker.needs() is None
     assert w.view(STRANGER)["needs_you"]["questions"] == 1
+    (after / "previous").unlink()
+    assert asker.needs() == (1, 0, False), "once the successor goes, the question waits on this session again"
 
 
 def test_a_session_that_comes_to_need_the_user_keeps_its_place(asker: Asker) -> None:
