@@ -1048,24 +1048,26 @@ def became(name: str, begun: Start, settled: int) -> str | None:
     return None if said == "starting" else said
 
 
-def ask(target: str, start: Sequence[str]) -> str | None:  # pragma: no cover: starts ssh; test_a_start_leaves_* holds it
-    """What `start-numbers ask` says on <target>, by this machine's copy of it and of the module it works by: the mx there may be older."""
+def ask(target: str, start: Sequence[str]) -> str | None:  # pragma: no cover: test_a_start_leaves_* holds it
+    return start_numbers(target, ["ask", *start])
+
+
+def highest_start(target: str) -> int | None:  # pragma: no cover: test_a_target_keeps_* holds it
+    """The highest number <target> has had of this machine's starts; None where it does not answer."""
+    said = start_numbers(target, ["highest", hosts.here()])
+    return None if said is None else int(said)
+
+
+def start_numbers(target: str, words: Sequence[str]) -> str | None:  # pragma: no cover: starts ssh; the same two hold it
+    """What `start-numbers <words>` says on <target>, by this machine's copy of it and of the module it works by: the mx there may be older."""
     mx = Path(__file__).resolve().parents[1]
     program = (f"import sys, types\nsys.modules['unfinished'] = unfinished = types.ModuleType('unfinished')\nexec({(mx / 'unfinished/unfinished.py').read_text()!r}, vars(unfinished))\n"
                f"{(mx / 'skills/dispatch/start-numbers').read_text()}")
     # Isolated, so that no file of the directory it lands in is taken for a module.
     script = f"""python=$(type -P python3) && "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))' || python=$(uv python find '>=3.11')
-exec "$python" -I - ask "$@" << 'START_NUMBERS'\n{program}\nSTART_NUMBERS\n"""
-    done = subprocess.run([*hosts.reach(target), "bash", "-s", "--", *start], input=script, capture_output=True, text=True, check=False)
+exec "$python" -I - "$@" << 'START_NUMBERS'\n{program}\nSTART_NUMBERS\n"""
+    done = subprocess.run([*hosts.reach(target), "bash", "-s", "--", *words], input=script, capture_output=True, text=True, check=False)
     return next(iter(hosts.parse(done.stdout).get("answer", [])), None)
-
-
-def highest_start(target: str) -> int | None:  # pragma: no cover: starts ssh; test_a_target_keeps_* holds it
-    """The highest number <target> has had of this machine's starts; None where it does not answer."""
-    script = f'[ -d "$HOME" ] || exit 1; cat "$HOME/.local/state/mx/starts/{hosts.here()}" 2> /dev/null | head -n 1; echo asked'
-    done = subprocess.run([*hosts.reach(target), "bash", "-s"], input=script, capture_output=True, text=True, check=False)
-    said = done.stdout.split()
-    return None if said[-1:] != ["asked"] else int(said[0]) if len(said) == 2 else 0
 
 
 @contextlib.contextmanager

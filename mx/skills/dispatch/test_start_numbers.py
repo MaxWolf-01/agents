@@ -60,6 +60,20 @@ def test_a_settled_number_is_forgotten_and_refused(home: Path) -> None:
     assert (home / ".local/state/mx/starts" / BY).read_text().splitlines()[0] == "6"
 
 
+def test_the_highest_number_is_told_from_either_place_and_asking_changes_none(home: Path, capsys: pytest.CaptureFixture) -> None:
+    def highest() -> str:
+        assert numbers.main("highest", BY) == 0
+        return capsys.readouterr().out.strip()
+    file = home / ".local/state/mx/starts" / BY
+    assert highest() == "answer=0" and not file.exists()
+    take(5)
+    assert highest() == "answer=5"
+    file.write_text("9\n")  # by an mx from before `unfinished`
+    assert highest() == "answer=9"
+    file.unlink()
+    assert highest() == "answer=5" and take(6) == 0
+
+
 def test_a_start_without_a_number_is_known_by_its_log(home: Path, ask, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(numbers.time, "time", lambda: 1000.0)
     logs = home / ".local/state/dispatch/lamp-main"
