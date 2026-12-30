@@ -45,7 +45,9 @@ import datetime
 import difflib
 import fcntl
 import json
+import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -855,19 +857,36 @@ def write(ticket: Ticket) -> None:
 
 def commit_tickets(tracker: Tracker, message: str, paths: Sequence[Path]) -> None:
     """The ticket files at `paths` committed in the agent repo as they stand, a file the write made or
-    removed among them, and nothing else staged there; no commit where none of them changed. While a
-    merge of what the other main checkout pushed stops at a conflict (`tracker sync`), git commits no
-    path alone, so the files are staged and go in with the merge's resolution."""
+    removed among them; no commit where none of them changed."""
     top = tracker.top
     names = [str(path.relative_to(top)) for path in paths]
-    if not git(top, "status", "--porcelain", "--", *names).strip():
-        return
-    if made := [name for name, path in zip(names, paths) if path.exists()]:  # one removed is staged by its `git rm`
-        run(top, "git", "add", "--", *made, aside=True)
-    if in_step.underway_in(top) == "a merge":
-        print(f"tracker: a merge is underway in {top}, so {message!r} is staged and goes in with its resolution", file=sys.stderr)
-        return
-    run(top, "git", "commit", "-q", "-m", message, "--", *names, aside=True)
+    if git(top, "status", "--porcelain", "--", *names).strip():
+        made = [name for name, path in zip(names, paths) if path.exists()]  # one removed is staged by its `git rm`
+        commit_alone(top, ["-m", message], names, made, aside=True)
+
+
+def commit_alone(top: Path, message: Sequence[str], names: Sequence[str], made: Sequence[str] = (), aside: bool = False) -> None:
+    """The files `names` committed in `top` under `message`, git's options for it, `made` of them staged
+    first, and nothing else staged there. While a merge of what the other main checkout pushed stops at
+    a conflict (`tracker sync`), git commits no path alone, so the files are staged and go in with the
+    merge's resolution. Other sessions share the index, so one's commit may take the files in first."""
+    add, commit = ["git", "add", "--", *made], ["git", "commit", "-q", *message, "--", *names]
+    def merging() -> bool:
+        return in_step.underway_in(top) == "a merge"
+    try:
+        if made:
+            run(top, *add, aside=aside)
+        if merging():
+            print(f"tracker: a merge is underway in {top}, so {message[1]!r} is staged and goes in with its resolution", file=sys.stderr)
+            return
+        run(top, *commit, aside=aside)
+    except Refused as failed:
+        if not git(top, "status", "--porcelain", "--", *names).strip():
+            noted(f"another commit in {top} took in {', '.join(names)}")
+            return
+        left = [add] * bool(made) + [commit] * (not merging())
+        by_hand = " && ".join(shlex.join(["git", "-C", str(top), *step[1:]]) for step in left)
+        raise Refused([str(failed), f"Not committed: {', '.join(names)}. Once the above is cleared, run: {by_hand}"])
 
 
 @dataclass(frozen=True)
@@ -1404,7 +1423,7 @@ def retire(dry_run: bool = False) -> int:
             run(top, "rmdir", str(directory.relative_to(top)))
     # an edge onto a retired ticket stays, read from its history as done (Tracker.retired)
     if away.tracked:  # a commit with no path would take whatever else is staged
-        run(top, "git", "commit", "-q", *retire_message(list(trees)), "--", *[str(path.relative_to(top)) for path in away.tracked])
+        commit_alone(top, retire_message(list(trees)), [str(path.relative_to(top)) for path in away.tracked])
     print(f"retired {', '.join(trees)}, {len(retiring)} ticket{'s' * (len(retiring) > 1)} in all")
     return 0
 
@@ -1491,7 +1510,6 @@ def drop(slug: Annotated[str, tyro.conf.Positional], message: str = "") -> int:
     for ticket in unblocked:
         print(f"+ drop {slug} from {ticket.slug}'s blocked-by", flush=True)
         write(ticket)
-        run(top, "git", "add", str(ticket.path.relative_to(top)))
     commit_tickets(tracker, message or f"drop {slug}", [dropping.path, *[one.path for one in unblocked]])
     print(f"dropped {slug}")
     return 0
@@ -1557,12 +1575,42 @@ def renders(path: Path, known: Collection[Path]) -> bool:
 
 
 def run(cwd: Path, *args: str, aside: bool = False) -> None:
-    """`args` run in `cwd`, said first. `aside` says both on stderr, for a command whose stdout is data."""
+    """`args` run in `cwd`, said first, and again while another git is in the way (`past_locks`).
+    `aside` says both on stderr, for a command whose stdout is data."""
     print("+ " + " ".join(args), file=sys.stderr if aside else sys.stdout, flush=True)
     # fd 2, not sys.stderr, which a caller running this in process may have swapped for a stream with no file
-    done = subprocess.run(args, cwd=cwd, stdout=2 if aside else None)
+    done = past_locks(lambda: subprocess.run(args, cwd=cwd, stdout=2 if aside else None, stderr=subprocess.PIPE, text=True,
+                                             errors="surrogateescape", env={**os.environ, "LC_ALL": "C"}))
+    print(done.stderr, end="", file=sys.stderr, flush=True)
     if done.returncode != 0:
-        raise Refused([f"{' '.join(args)} failed"])
+        failed = f"{' '.join(args)} failed"
+        if lock := LOCKED.search(done.stderr):
+            failed += f": {lock[1]} was in the way for {LOCK_WAIT} s. If no git is running in {cwd}, a killed git left that file: remove it."
+        raise Refused([failed])
+
+
+LOCK_WAIT = 10  # seconds another git may keep a command of `run` from its lock
+LOCKED = re.compile(r"Unable to create '(.+\.lock)': File exists")
+# What git says where another commit landed while this one's hooks ran.
+OVERTAKEN = re.compile(r"cannot lock ref 'HEAD': is at \w+ but expected")
+
+
+def past_locks(attempt: Callable[[], subprocess.CompletedProcess], clock: Callable[[], float] = time.monotonic,
+               pause: Callable[[float], None] = time.sleep) -> subprocess.CompletedProcess:
+    """What `attempt`, a git command, comes to once no other git is in its way, or after LOCK_WAIT seconds of that.
+
+    Git has no setting that waits for the index's lock and tells nobody when it is free, so this asks again.
+    """
+    until, said = clock() + LOCK_WAIT, False
+    while True:
+        done = attempt()
+        lock = LOCKED.search(done.stderr)
+        if done.returncode == 0 or not (lock or OVERTAKEN.search(done.stderr)) or clock() >= until:
+            return done
+        if lock and not said:
+            said = True
+            noted(f"waiting for another git, which holds {lock[1]}")
+        pause(0.1)
 
 
 # ---- the commit hook -------------------------------------------------------

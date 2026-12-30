@@ -34,7 +34,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
-from check import BIN, uv_homes  # tests/ is on sys.path in every test that imports this
+from check import BIN, PATIENCE, uv_homes  # tests/ is on sys.path in every test that imports this
 
 MX = BIN.parent
 ADAPTERS = str(MX / "adapters")
@@ -229,11 +229,14 @@ def newer_mx(home: Path) -> Path:
     return newer
 
 
+USER_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "container-hub"
+
+
 def with_trellis(home: Path) -> None:
     """The trellis of this user's own cache under `home`, so a hub there fetches only what no hub of this user has yet,
     and what it fetches stays for the next run."""
     version = re.search(r'TRELLIS_VERSION = "(.+)"', (MX / "hub/serving.py").read_text())[1]
-    cached = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "container-hub" / f"trellis-{version}"
+    cached = USER_CACHE / f"trellis-{version}"
     cached.mkdir(parents=True, exist_ok=True)
     (home / ".cache/container-hub").mkdir(parents=True, exist_ok=True)
     (home / ".cache/container-hub" / cached.name).symlink_to(cached)
@@ -281,7 +284,7 @@ def job(home: Path, name: str, session: str | None, tty: bool = True, pid: int |
         origin: str = "", origin_agent: tuple[int, str] | None = None, agent: tuple[int, str] | None = None, call: bool = False, returned: bool = False, as_: str = "",
         until_stopped: bool = False) -> Path:
     """A job as `job` leaves it in the job state directory under `home`: the meta its runner writes on entry (`cmd_exec`
-    in mx/bin/job, whose shape this copies), naming
+    in mx/bin/job, whose shape this copies), its note of the open run, naming
     the session that started it (none where `session` is None), the one its starter was spawned for (`origin`), the pid
     and start of the process each ran in (`agent`, `origin_agent`; without the second, `origin` is a bare id), and whether it runs `--tty` and `--until-stopped`; the status line it
     writes on exit where the job has `ended`; and the claim a `call` makes once it has `returned` without its job.
@@ -291,7 +294,8 @@ def job(home: Path, name: str, session: str | None, tty: bool = True, pid: int |
     (d / "status").unlink(missing_ok=True)
     if returned:
         (d / "claim").mkdir(parents=True, exist_ok=True)
-    page(d / "meta", f"pid={pid or os.getpid()}\nborn={born(pid or os.getpid())}\nstarted={started}\ncwd={home}\nawake=0\ntty={int(tty)}\nuntil_stopped={int(until_stopped)}\n"
+    page(d.parent / ".open" / f"id-{name}.{name}", "")
+    page(d / "meta", f"pid={pid or os.getpid()}\nborn={born(pid or os.getpid())}\nid=id-{name}\nstarted={started}\ncwd={home}\nawake=0\ntty={int(tty)}\nuntil_stopped={int(until_stopped)}\n"
                      f"session={session or ''}\nagent={address(session, agent) if agent else ''}\nunknown=\n"
                      f"origin={address(origin, origin_agent) if origin_agent else origin}\ncall={int(call)}\nas={as_}\ncmd={command}\n")
     if ended:
@@ -336,7 +340,7 @@ class Hub:
 
     def start(self) -> None:
         self.proc = hub_process(self.argv, self.env, self.log.open("a"))
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and self.proc.poll() is None:
             try:
                 with socket.socket(socket.AF_UNIX) as s:
@@ -349,7 +353,7 @@ class Hub:
     def stop(self) -> None:
         os.killpg(self.proc.pid, signal.SIGKILL)  # `uv run` leads the group; the server is its child
         self.proc.wait()
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline:
             try:
                 os.killpg(self.proc.pid, 0)
@@ -432,7 +436,7 @@ class Unix(http.client.HTTPConnection):
     """HTTP to a hub over its socket, as a local tool speaks to it."""
 
     def __init__(self, path: Path):
-        super().__init__("hub", timeout=30)
+        super().__init__("hub", timeout=PATIENCE)
         self.path_ = path
 
     def connect(self):
@@ -440,7 +444,7 @@ class Unix(http.client.HTTPConnection):
         self.sock.connect(str(self.path_))
 
 
-def request(to: int | Path, method: str, path: str, body=None, headers: dict | None = None, timeout: float = 60,
+def request(to: int | Path, method: str, path: str, body=None, headers: dict | None = None, timeout: float = PATIENCE,
             raw: bool = False):
     """(status, headers, body as JSON where it parses, or as it came over the wire where `raw`) of a request to a hub:
     at its port on 127.0.0.1, as a browser reaches it, or at its socket, as a local tool does. A body of bytes goes as
@@ -722,6 +726,8 @@ class InProcess(World):
 
     def __init__(self, scratch: Path):
         self.answers, self.workers = Git(), set()
+        self.linked: list[tuple[str, ...]] = []
+        """What each link was started with."""
         self.renders: list[list[str]] = []
         """What each run of diffview was asked, its options left out."""
         super().__init__(scratch=scratch)
@@ -733,6 +739,7 @@ class InProcess(World):
         hub = super().loaded(state, **settings)
         hub.sources.git, hub.sources.tracker_data, hub.serving.run_diffview, hub.sources.dispatched = self.answers, tracker_data, self.diffview, self.workers.__contains__
         hub.sources.listed_jobs = lambda: listed_jobs(hub.sources.job_state)
+        hub.moves.front_end.crossing.started = lambda *args: self.linked.append(args)
         return hub
 
     def init(self, repo: Path) -> None:

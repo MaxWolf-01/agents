@@ -34,6 +34,9 @@ LEFT: dict[int, str] = {}
 The leak check (conftest.py) empties it as a test starts and fails the test for what it holds after."""
 MARK = "BROWSED_FOR"
 """In the environment of a script and of all it starts: which of the browsing process's scripts it is."""
+PATIENCE = 120_000
+"""Milliseconds a page waits where the script names no time of its own, in place of Playwright's 30 s, which a page has
+taken beside other test runs."""
 
 
 def run(argv: Sequence[str | Path], *, code: str | None = None, cwd: Path | None = None, env: Mapping[str, str] | None = None,
@@ -117,7 +120,15 @@ def serve() -> None:
 def shared(sync_api: types.ModuleType, playwright: object) -> dict[str, object]:
     """Has every script's `sync_playwright()` and `chromium.launch()` answer with what is running."""
     browsers: dict[str, object] = {}
-    launch, close = sync_api.BrowserType.launch, sync_api.Browser.close
+    launch, close, new_context, new_page = (sync_api.BrowserType.launch, sync_api.Browser.close, sync_api.Browser.new_context,
+                                            sync_api.Browser.new_page)
+
+    def patient(opens):
+        def opened(browser, **options):
+            opens_in = opens(browser, **options)
+            opens_in.set_default_timeout(PATIENCE)
+            return opens_in
+        return opened
 
     def launched(kind, **options):
         # --mx-run names whose browser it is, as `browsers --help` defines it, and changes nothing in it
@@ -134,6 +145,7 @@ def shared(sync_api: types.ModuleType, playwright: object) -> dict[str, object]:
             context.close()
 
     sync_api.BrowserType.launch, sync_api.Browser.close = launched, closed
+    sync_api.Browser.new_context, sync_api.Browser.new_page = patient(new_context), patient(new_page)
     sync_api.sync_playwright = lambda: contextlib.nullcontext(playwright)
     return browsers
 

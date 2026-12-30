@@ -14,7 +14,7 @@ Everything you read and write is in the run directory, `{{run}}`, your working d
 
 ## Steps
 
-1. Start one reader per batch and one for `git/`, as Readers below says, each at medium effort and following the reader's prompt below: its batch's name and digest paths (or `git/`), and the file to write: `notes/<batch name>.md`, or `notes/git.md`. Leave the digests to them.
+1. Start one reader per batch and one for `git/`, as Readers below says, each at medium effort and following the reader's prompt below: its batch's name and digest paths (or `git/`), and the file to write: `notes/<batch name>.md`, or `notes/git.md`.
 2. When they have ended, check that every batch and `git/` has its notes file and that each holds a section per digest. Start a fresh reader, at the same effort, for any that is missing or cut short.
 
 The stage is done when `notes/` holds a file for every batch in `batches.json` and one for `git/`.

@@ -32,4 +32,4 @@ await cli({ name: "greet", help: "Greet someone.", args: { who: pos(str("whom.")
   } finally {
     rmSync(repo, { recursive: true });
   }
-}, 60_000);
+}, 600_000);

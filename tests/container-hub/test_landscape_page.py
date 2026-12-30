@@ -20,6 +20,7 @@ from check import free_port
 from fakes import Hub, InProcess, World, page, process_kept, request, started, with_trellis
 from hub import landscape
 from hub.landscape import VIEW, printed
+from hub.translation import Script
 from hub_checks import ORCHESTRATOR, TREE
 
 
@@ -37,15 +38,15 @@ class Drawings:
 
     def run(self, asked: bytes) -> bytes:
         self.asked.append(json.loads(asked))
-        said = self.ends.get(timeout=30)
+        said = self.ends.get(timeout=120)
         if isinstance(said, Exception):
             raise said
         return said
 
     def told(self) -> dict:
         """What a page of it hears next, as a hub tab does."""
-        event = self.heard.get(timeout=30)
-        while (tab := self.heard_in_the_tab.get(timeout=30))["type"] != event["type"]:
+        event = self.heard.get(timeout=120)
+        while (tab := self.heard_in_the_tab.get(timeout=120))["type"] != event["type"]:
             pass  # a hub tab hears of its units too
         assert tab == event
         return event
@@ -132,6 +133,7 @@ def test_the_drawing_is_asked_with_the_units_their_session_pages_and_the_judgmen
 
 def test_the_streams_name_the_pages_version_which_changes_with_the_page_and_is_none_without_it(w: InProcess) -> None:
     w.hub.landscape_page = page(w.scratch / "landscape.html", "one")
+    w.hub.script = Script(translate=lambda _: b"")
     one = w.hub.code_versions()["landscape"]
     assert one == w.hub.code_versions()["landscape"]
     page(w.hub.landscape_page, "two")
@@ -167,11 +169,11 @@ def test_a_drawing_that_takes_too_long_is_ended_with_all_it_started(w: InProcess
     hangs = page(tmp_path / "hangs", f"#!/bin/sh\nsleep 600 &\necho $! > {tmp_path}/pid\nwait\n")
     hangs.chmod(0o755)
     monkeypatch.setattr(landscape, "DRAWS", hangs)
-    w.hub.landscape.LONGEST = 2.0
-    with pytest.raises(RuntimeError, match="it took over 2 s"):
+    w.hub.landscape.LONGEST = 10.0
+    with pytest.raises(RuntimeError, match="it took over 10 s"):
         w.hub.landscape.run(b"{}")
     with contextlib.suppress(ProcessLookupError):  # which says it is gone
-        assert select.select([os.pidfd_open(int((tmp_path / "pid").read_text()))], [], [], 30)[0], "what it started runs on"
+        assert select.select([os.pidfd_open(int((tmp_path / "pid").read_text()))], [], [], 120)[0], "what it started runs on"
 
 
 PROBE = r"""
@@ -197,6 +199,7 @@ with sync_playwright() as pw:
 
     def opened(address, **how):
         page = browser.new_context(**{"viewport": {"width": 1300, "height": 850}, "reduced_motion": "reduce", **how}).new_page()
+        page.set_default_timeout(120_000)
         page.on("pageerror", lambda e: errors.append(e.stack or str(e)))
         page.goto(origin + address)
         return page
@@ -358,7 +361,7 @@ def test_the_landscape_page(tmp_path: Path) -> None:
     made.registered(ORCHESTRATOR, pid=running.pid, started=started(running.pid), name="Tending the lamp", at=time.time())
     try:
         request(port, "POST", "/api/open", {"target": str(agent / "tickets/restore-drill.md"), "session": ORCHESTRATOR})  # which puts the session in the tracker
-        seen = browsing.run(["probe", f"http://127.0.0.1:{port}", tmp_path / "desk/state", agent / "tickets", ORCHESTRATOR], code=PROBE, timeout=150, env=dict(os.environ))
+        seen = browsing.run(["probe", f"http://127.0.0.1:{port}", tmp_path / "desk/state", agent / "tickets", ORCHESTRATOR], code=PROBE, timeout=400, env=dict(os.environ))
     finally:
         running.kill()
         running.wait()

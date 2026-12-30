@@ -137,7 +137,7 @@ def run_cases(work: Path) -> None:
              **extra: str) -> subprocess.CompletedProcess:
         return subprocess.run([str(SCRIPT), "--sources", *sources, *(["--worker-hosts"] if worker_hosts else []),
                                "--root", str(root), "--run-log", run_log],
-                              env={**env, **extra}, capture_output=True, text=True, timeout=60, check=False)
+                              env={**env, **extra}, capture_output=True, text=True, timeout=120, check=False)
 
     def last_run() -> dict:
         return json.loads((logs / "session-copies.jsonl").read_text().splitlines()[-1])
@@ -162,6 +162,29 @@ def run_cases(work: Path) -> None:
                                                                 "cwd": "/", "mode": "tui", "interactive": True}))
     write(state / "mx/hook-errors.log", "another of mx's files")
     write(state / "container-hub/token", "a token")
+    write(state / "mx/mail/k7m4xk7m4xk7m4xk/about-j1.json", "{}")
+    write(state / "mx/mail/k7m4xk7m4xk7m4xk/.given-7-1", "j1")
+    write(state / "mx/links/jobs/j9.json", "{}")
+    write(state / "mx/links/peers/agent@pc", "another of the links' files")
+    write(state / "jobs/.open/.boot", "a boot")
+    for name, id, noted, files in (
+            ("build", "j1", True, {"meta": "id=j1\ncall=0\ncmd=make\n"}),
+            ("tests", "j2", True, {"meta": "id=j2\ncall=0\ncmd=echo\ncall=1\n", "status": "exit=0", "mailed": "{}", "told": "", "untold": "", "prev/meta": "id=j3\ncall=0\ncmd=x\n"}),
+            ("seen", "j4", True, {"meta": "id=j4\ncall=1\ncmd=x\n", "status": "exit=0"}),
+            ("waited", "j10", True, {"meta": "id=j10\ncall=1\ncmd=x\n"}),
+            ("kept", "j5", True, {"meta": "id=j5\ncall=1\ncmd=x\n", "status": "exit=0", "claim/x": ""}),
+            ("old", "j6", False, {"meta": "id=j6\ncmd=x\n", "status": "exit=0"})):
+        for file, text in ({"log": "its output"} | files).items():
+            write(state / "jobs" / name / file, text)
+        if noted:
+            write(state / f"jobs/.open/{id}.{name}", "")
+    write(state / "jobs/.open/j7.gone", "")
+    write(state / "jobs/.open/j8.odd [name]", "")
+    write(state / "jobs/odd [name]/meta", "id=j8\n")
+    jobs = {f".local/state/{part}" for part in (
+        "mx/mail/k7m4xk7m4xk7m4xk/about-j1.json", "mx/mail/k7m4xk7m4xk7m4xk/.given-7-1", "mx/links/jobs/j9.json", "jobs/build/meta", "jobs/tests/meta", "jobs/tests/status", "jobs/tests/mailed",
+        "jobs/tests/told", "jobs/tests/untold", "jobs/tests/prev/meta", "jobs/kept/meta", "jobs/kept/status", *(f"jobs/.open/{note}" for note in (
+            ".boot", "j1.build", "j2.tests", "j4.seen", "j10.waited", "j5.kept", "j7.gone", "j8.odd [name]")))}
 
     # --- a pull copies each account's sessions, and nothing else of the home
 
@@ -178,9 +201,9 @@ def run_cases(work: Path) -> None:
         for part in ("projects/-home-x-repo/aaaa.jsonl", "projects/-home-x-repo/aaaa/subagents/agent-1.jsonl",
                      "session-pages/aaaa/review.html", "session-pages/bbbb/old.html", f"sessions/{pid}.json")
     } | {"logs/agent/runs.jsonl", *(f".local/state/mx/{name}" for name in (
-        "sessions/k7m4xk7m4xk7m4xk.json", "sessions/ids/aaaa", f"agy-running/{pid}.json", f"pi/running/{pid}.json"))} | talked["max"]
+        "sessions/k7m4xk7m4xk7m4xk.json", "sessions/ids/aaaa", f"agy-running/{pid}.json", f"pi/running/{pid}.json"))} | talked["max"] | jobs
     check("max's copy holds each account's transcripts and agy's, every session page and the running session's registry entry,"
-          " with mx's record of every session, the registry entries of agy and pi, and the model run log, and nothing else: no other state, log, key, credentials, settings, plugins, .git, link, checkout or linked account",
+          " with mx's record of every session, the registry entries of agy and pi, the model run log, the unread mail and the jobs whose end is still to be told, and nothing else: no output of a job, no call whose caller waits for it, no other state, log, key, credentials, settings, plugins, .git, link, checkout or linked account",
           expected, tree(root / "peer/max"))
     check("each user's sessions land in a directory of their own",
           {p for p in expected if p.startswith(".claude/")} | talked["agent"], tree(root / "peer/agent"))

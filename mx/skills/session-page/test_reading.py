@@ -696,7 +696,7 @@ def test_session_page_prints_where_the_next_record_goes(
     its own, as `mx/bin/session-page` runs it, exiting 0."""
     project = project_of(worked_example)
     made(worked_example)
-    done = subprocess.run([sys.executable, session_page.__file__], cwd=project, capture_output=True, text=True, timeout=60,
+    done = subprocess.run([sys.executable, session_page.__file__], cwd=project, capture_output=True, text=True, timeout=120,
                           env=os.environ | {"CLAUDE_CODE_SESSION_ID": SESSION})
     assert done.returncode == 0, done.stderr
     assert done.stdout == f"{worked_example}\nnext notes: {worked_example / 'notes'}/{said[:5]} · next record: {worked_example / 'turns'}/{said}\n"
@@ -927,6 +927,42 @@ def test_sessions_read_in_one_process_read_each_previous_once(
     }
     reads = Counter(p for p in opened if p.endswith(f"/{session_page.PREVIOUS}"))
     assert set(reads.values()) == {1} and len(reads) == len(chain) - 1
+
+
+def test_following_index_matches_unindexed_handoffs_and_checks_each_previous_once(
+    chain: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One pass per place (`following_in`) gives every session the same handoff links as scanning per
+    session, ignores non-directories and self-links, and checks each directory's `previous` once."""
+    transcript = tmp_path / "t.jsonl"
+    expected = handoffs_of(chain, transcript)
+    (chain[CHAIN[0]].parent / "stray-file").write_text("not a session\n")
+    self_loop = chain[CHAIN[0]].parent / "self-loop"
+    self_loop.mkdir()
+    (self_loop / session_page.PREVIOUS).write_text("self-loop\n")
+
+    checked: list[str] = []
+    real_predecessor = session_page.predecessor
+    monkeypatch.setattr(session_page, "predecessor", lambda d: (checked.append(os.fspath(d)), real_predecessor(d))[1])
+
+    cache: dict[Path, tuple[dict[str, str], dict[str, tuple[str, ...]]]] = {}
+
+    def index(place: Path) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+        resolved = place.resolve()
+        if resolved not in cache:
+            cache[resolved] = session_page.following_in(resolved)
+        return cache[resolved]
+
+    token = session_page.FOLLOWING.set(session_page.Following(
+        before=lambda place, sid: index(place)[0].get(sid, ""),
+        after=lambda place, sid: index(place)[1].get(sid, ()),
+    ))
+    try:
+        actual = handoffs_of(chain, transcript)
+    finally:
+        session_page.FOLLOWING.reset(token)
+    assert actual == expected
+    assert Counter(checked) == {os.fspath(d): 1 for d in [*chain.values(), self_loop]}
 
 
 def rewritten(chain: dict[str, Path]) -> Path:

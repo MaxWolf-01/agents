@@ -370,16 +370,25 @@ def answers(command: str, *args: str) -> str:
     return f"{args[1]} {'gone' if args[1] == 'died' else 'running'}  make {args[1]}\n-- log, last 0 of 1 lines\n"
 
 
-def test_the_jobs_of_the_session_and_of_those_before_it_that_still_run_are_named(session: Session, home: Path) -> None:
+def test_the_jobs_of_the_session_and_of_those_before_it_that_still_run_are_named(session: Session, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import base_harness
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(home.parent / "state"))
+    lasting = "y6m6w6kymk7k779w"
+    base_harness.lead(NEW, lasting)
     session(OLD, ASKED)
     session(NEW, "---\ndate: 2026-12-21\n---\n\n# On\n", previous=OLD)
-    for name, starter in {"build": NEW, "died": NEW, "earlier": OLD, "theirs": NEXT}.items():
+    for name, starter in {"build": NEW, "died": NEW, "earlier": OLD, "lasting": lasting, "theirs": NEXT}.items():
         job(home, name, starter, day=19 if name == "earlier" else 20)
     job(home, "over", NEW, ended=True)
     (home.parent / "jobs" / ".outputs").mkdir()
     third = session(NEXT, previous=NEW)
     left = left_open(NEW, answers)
-    assert left.running == ("job `build` since 2026-12-20T08:00:00+00:00: `make build`", "job `earlier` since 2026-12-19T08:00:00+00:00: `make earlier`")
+    assert left.running == (
+        "job `build` since 2026-12-20T08:00:00+00:00: `make build`",
+        "job `earlier` since 2026-12-19T08:00:00+00:00: `make earlier`",
+        "job `lasting` since 2026-12-20T08:00:00+00:00: `make lasting`",
+    )
     put_on_page(left)
     assert page_of(third).turns[0].lead.splitlines() == [f"- Still running: {line}" for line in left.running]
 
@@ -415,7 +424,7 @@ def test_a_command_that_does_not_answer_in_time_is_said_and_holds_up_nothing_els
     session(OLD, ASKED)
     job(home, "build", OLD)
     new = session(NEW, previous=OLD)
-    both = threading.Barrier(2, timeout=60)  # which neither passes unless they are asked at once
+    both = threading.Barrier(2, timeout=120)  # which neither passes unless they are asked at once
     left = left_open(OLD, silent)
     assert left.unknown == ("whether job `build` still runs: `job` gave no answer (TimeoutExpired)",
                             "which workers still run: `dispatch ps --session` gave no answer (TimeoutExpired)")

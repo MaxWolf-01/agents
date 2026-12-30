@@ -1,3 +1,17 @@
+## 1.3.0
+
+- A job's end reaches its agent on any machine, and is kept until it has it
+  A job's end is a message in its session's mailbox, a directory on the disk, and stays there until the session's transcript holds it. So it survives a closed session, a `/clear`, a handoff, a reboot and a killed tmux server, on Claude Code, Antigravity and pi, and the process that waited beside each job to deliver it is gone. An idle session is woken at once, one at work hears at its next step, and after a restart no session starts by itself: its mail is there with the next prompt. `job run` and `call` take `--on <machine>`, and `log`, `wait`, `stop`, `probe`, `rm` and `running` find a job by its name on whichever machine runs it. An end goes straight from the job's machine to the session's, over an ssh line that a small process holds only while something is owed, so a session can move while its jobs run (ADR 0008). `job mail` lists what waits, holds and resumes deliveries, and sends an end once more. `sessions tell` and `sessions inbox` use the same mailbox, so a message also reaches a session on another machine or one that has ended.
+- One damaged entry of what the hub kept costs one entry
+  A hub that starts takes up what the last one had read. Where one session's entry in it lacked a field or was cut off, all of it was thrown away and every session read again, 23 s with the hub empty at 900 sessions. Now each entry is checked by itself. One that cannot be used is named in the log and read anew before the first answer, and the rest is used as it is, so no session is missing from that answer: a tab lets go of the drafts it keeps for a session that is missing.
+- A release passes its own checks
+  The checks a release runs no longer fail now and then: they wait for the event they are about, with two minutes for a busy machine, and fetch their browsers and build their scripts' environments before any clock runs. A check of a real Gemini call skips only where the plan is used up. A release that is refused prints what failed and names the one file that holds everything the checks said. What the runs found in the product is mended there: the hub's page keeps the keyboard where you moved it after bringing a page back, keeps a press of Space on the rail and an act on the queue through a read of the hub, and keeps the pages of a hidden account; `job stop` tells a stopped command's own exit; a pickup commits before the reader of threads can, so that no thread goes unfiled.
+- Killed sessions are listed and can be resumed
+- Mq checks under coverage fail by chance
+- The Blood command-line library leaves its prototype
+- The hypervisor is a session of mx's, and works by mx's commands
+  The hypervisor, the agent that coordinates max's coding sessions, loses 17 of its 21 tools and works through the shell; bash, read and the memory's zoom and date stay. Its prompt is 46 % shorter. What it did by tools of its own, any session can now do by a command: `sessions start` opens a session in a tmux window on the model pick-model gives, `sessions tell` leaves a message or, with --wake, starts a turn on it, and `sessions inbox` opens what waits. A wake also starts a hypervisor that has stopped. The hub shows which session started another. `spawn --account` runs a task on a given account.
+
 ## 1.2.16
 
 - The check of what a cleanup leaves counts jobs alone

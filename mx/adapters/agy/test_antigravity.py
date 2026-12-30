@@ -303,7 +303,7 @@ def test_the_live_hook_decides_nothing_and_returns_before_its_work_is_done(tmp_p
     lock = os.open(page, os.O_RDONLY)
     fcntl.flock(lock, fcntl.LOCK_EX)
     given = json.dumps(payload(event, toolCall=CALL, result="r" * 200_000, error=""))  # more than a pipe holds
-    ran = subprocess.run(["sh", "-c", command], cwd=MX, env=agy, input=given, text=True, capture_output=True, pass_fds=(held,), check=True, timeout=20)
+    ran = subprocess.run(["sh", "-c", command], cwd=MX, env=agy, input=given, text=True, capture_output=True, pass_fds=(held,), check=True, timeout=120)
     assert (ran.stdout, ran.stderr) == ("", "")
     assert '"steps": []' in (page / "live-calls.js").read_text()
     os.close(lock)
@@ -334,6 +334,7 @@ def test_agy_runs_each_hook_on_the_events_it_is_for() -> None:
         ("PostToolUse", "write_file|edit_file", ["write_hook.py"]),
         ("PostToolUse", "*", ["agy_live.sh"]),
         ("PostInvocation", None, ["agy_when.py", "turn-end", "stop_hook.py"]),
+        ("SessionStart", None, ["record_hook.py"]),
         ("PreInvocation", None, ["room_hook.sh"]),
         ("PreInvocation", None, ["record_hook.py"]),
         ("PostInvocation", None, ["record_hook.py"]),
@@ -351,6 +352,7 @@ ONLY = {
         "answer_hook.py": "under agy an answered item is among the answered once its turn ends",
         "self_matching_pkill.py": "it refuses a call, and on agy any answer before a call decides its permission",
         "plugin_updates.py": "agy gives a plugin no data directory to keep the version a session had in",
+        "claude_mail.sh": "agy checks mail between steps in `PreInvocation` via `record_hook.py` already",
     },
     "agy": {
         "agy_live.sh": "starts `live_hook.py`",

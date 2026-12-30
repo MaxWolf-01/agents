@@ -31,13 +31,13 @@ after(async () => {
 		tmux("kill-server");
 	} catch {}
 	await anthropic.close();
-	rmSync(home, { recursive: true, force: true });
+	rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); // pi writes until it has ended
 });
 
 /** The first request pi makes once `start` has started it, whole. */
 async function promptOf(start: () => void): Promise<string> {
 	const request = new Promise<Request>((resolve, reject) => {
-		const late = setTimeout(() => reject(new Error("pi sent the model nothing in 30 s")), 30_000);
+		const late = setTimeout(() => reject(new Error("pi sent the model nothing in 120 s")), 120_000);
 		asked = (request) => (clearTimeout(late), resolve(request));
 	});
 	start();

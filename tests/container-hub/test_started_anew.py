@@ -98,12 +98,88 @@ def test_a_unit_marked_after_the_read_was_kept_is_the_first_read_anew(w: InProce
     assert {u["unit"]: u for u in hub.units.hub_view()["units"]}[STAYS]["pinned"]["place"] == 2
 
 
+def rewrite_kept(kept, change) -> None:
+    held = json.loads(gzip.decompress(kept.read_bytes()))
+    change(held)
+    kept.write_bytes(gzip.compress(json.dumps(held).encode()))
+
+
+def unit_of(held: dict, key: str) -> dict:
+    return next(u for u in held["read"][0]["units"] if u["unit"] == key)
+
+
+def replace_unit(held: dict, key: str, value: object) -> None:
+    units = held["read"][0]["units"]
+    units[next(i for i, u in enumerate(units) if u["unit"] == key)] = value
+
+
 @pytest.mark.parametrize("damage", [lambda kept: kept.unlink(), lambda kept: kept.write_bytes(kept.read_bytes()[:-40]), lambda kept: kept.write_bytes(b""),
-                                    lambda kept: kept.write_bytes(gzip.compress(json.dumps({**json.loads(gzip.decompress(kept.read_bytes())), "version": 0}).encode()))],
-                         ids=["missing", "torn", "empty", "of another version"])
+                                    lambda kept: rewrite_kept(kept, lambda held: held.update(version=0)),
+                                    lambda kept: rewrite_kept(kept, lambda held: held["read"][0].update(units="bad"))],
+                         ids=["missing", "torn", "empty", "of another version", "malformed units"])
 def test_without_a_whole_read_of_its_own_version_the_hub_reads_every_unit_first(w: InProcess, rail: list[dict], damage) -> None:
     damage(w.hub.units.kept_read_file())
     hub = started(w)
+    with Reads(hub) as reads:
+        assert hub.units.hub_view()["units"] == rail
+    assert sorted(set(reads)) == sorted(u["unit"] for u in rail)
+
+
+@pytest.mark.parametrize(("damage", "named"), [
+    (lambda held: unit_of(held, BLOCKED).pop("context"), BLOCKED),
+    (lambda held: held["read"][1].pop(BLOCKED), BLOCKED),
+    (lambda held: held["read"][1].update({BLOCKED: 123}), BLOCKED),
+    (lambda held: unit_of(held, BLOCKED).update(started="yesterday"), BLOCKED),
+    (lambda held: unit_of(held, BLOCKED).update(started=True), BLOCKED),
+    (lambda held: unit_of(held, BLOCKED).update(pinned={"place": "1", "at": 0}), BLOCKED),
+    (lambda held: unit_of(held, BLOCKED).update(pages=["not-a-page"]), BLOCKED),
+    (lambda held: replace_unit(held, BLOCKED, {"unit": BLOCKED}), BLOCKED),
+    (lambda held: replace_unit(held, BLOCKED, None), "#"),
+    (lambda held: replace_unit(held, BLOCKED, {"unit": ""}), "#"),
+], ids=["lacks context", "lacks details", "digest of another type", "started of another type", "bool as number",
+        "bad pinned", "bad pages element", "cut off", "non-dict", "empty key"])
+def test_one_bad_unit_in_the_kept_read_costs_only_that_unit(
+        w: InProcess, rail: list[dict], capsys: pytest.CaptureFixture[str], damage, named: str) -> None:
+    rewrite_kept(w.hub.units.kept_read_file(), damage)
+    hub = started(w)
+    err = capsys.readouterr().err
+    assert "starting from nothing" not in err and named in err
+    with Reads(hub) as reads:
+        first = hub.units.hub_view()["units"]
+    assert (first, reads) == (rail, [BLOCKED])
+    with Reads(hub) as reads:
+        assert hub.units.hub_view()["units"] == rail
+    assert reads == []
+    hub.units.read_anew()
+    assert hub.units.hub_view()["units"] == rail
+
+
+def test_each_bad_unit_is_named_in_the_log_and_read_before_the_first_answer(
+        w: InProcess, rail: list[dict], capsys: pytest.CaptureFixture[str]) -> None:
+    w.hub.kept.mark("pin", {"unit": STAYS, "place": 2})
+    w.rail()
+    w.hub.units.keep_read(None)
+    w.clock.tick(60)
+    w.ended(ENDS)
+    rewrite_kept(w.hub.units.kept_read_file(), lambda held: (unit_of(held, ENDS).pop("context"), unit_of(held, BLOCKED).update(visited="never")))
+    hub = started(w)
+    err = capsys.readouterr().err
+    assert "starting from nothing" not in err and ENDS in err and BLOCKED in err
+    with Reads(hub) as reads:
+        first = {u["unit"]: u for u in hub.units.hub_view()["units"]}
+    assert (set(first), sorted(reads)) == ({ENDS, RESUMED, BLOCKED, STAYS}, sorted([ENDS, BLOCKED]))
+    assert (first[STAYS]["pinned"]["place"], first[ENDS]["state"], first[BLOCKED]["title"]) == (2, "ended", "dddd")
+    with Reads(hub) as reads:
+        assert {u["unit"] for u in hub.units.hub_view()["units"]} == {ENDS, RESUMED, BLOCKED, STAYS}
+    assert reads == []
+
+
+def test_every_unit_bad_in_the_kept_read_reads_every_unit_first(
+        w: InProcess, rail: list[dict], capsys: pytest.CaptureFixture[str]) -> None:
+    rewrite_kept(w.hub.units.kept_read_file(), lambda held: [u.pop("context") for u in held["read"][0]["units"]])
+    hub = started(w)
+    err = capsys.readouterr().err
+    assert "starting from nothing" not in err and all(u["unit"] in err for u in rail)
     with Reads(hub) as reads:
         assert hub.units.hub_view()["units"] == rail
     assert sorted(set(reads)) == sorted(u["unit"] for u in rail)
