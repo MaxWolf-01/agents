@@ -369,7 +369,6 @@ def picked_up(left: Path | None, host: str, resume: Path | None, since: datetime
 def isolated_host(account: str, targets: str, status: int, listing: str) -> str:
     """The host for a worker on `account` that keeps it from the user's own files: the first such one of `listing`, what
     `hosts place` printed, best first, as it exited `status`; empty where none is free now. Exits where none ever will be."""
-    # `hosts place` offers the user's own login on this host for any account, so its answer never refuses one no worker has.
     if account not in {target["account"] for target in json.loads(targets)}:
         raise SystemExit(f"no worker host is on the account {account or 'an empty --place names'}")
     if status not in (0, 3):

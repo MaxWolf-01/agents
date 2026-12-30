@@ -324,6 +324,9 @@ def ctl(args: list[str], caller: Caller) -> Steps[int]:
         # Before anything is staged or recorded, so a mistyped path leaves the host as it was.
         if caller.runner and not (yield IsFile(Path(caller.runner))):
             raise Died(f"DISPATCH_RUNNER={caller.runner} is not a file")
+    if asked.sub == "spawn" and (mode := caller.env.get("DISPATCH_PERMISSION_MODE")):
+        # No machine changes this, so nothing has to be asked or queued to know it.
+        yield from mode_taken(here, asked, mode)
     host = host_for(asked, host_of((yield from recorded(here)), here.base, name), here.me)
     if asked.sub == "probe" and not host:
         return (yield from probe_all(here))
@@ -479,6 +482,15 @@ def harness_of(here: Here, model: str) -> Steps[str]:
     if said.code != 0:
         raise Died(f"`runs-on {model}` failed, so nothing says which base harness the worker runs on")
     return said.out.strip()
+
+
+def mode_taken(here: Here, asked: Ctl, mode: str) -> Steps[None]:
+    """Dies where no worker on the spawn's model runs in the permission mode set here."""
+    harness = yield from harness_of(here, asked.args[2])
+    side = here.caller.skill.parents[1] / "adapters" / harness / f"{harness}_worker.sh"
+    said = yield Run(("bash", "-c", 'source "$1" && mode=$2 && harness_takes_mode', "-", str(side), mode), "kept")
+    if said.code:
+        raise Died(f"{session_of(here, asked.name)} cannot run on {asked.args[2]} here: {said.out.strip() or f'no worker runs on {harness}'}")
 
 
 def forward(here: Here, host: str, args: Sequence[str], env: Sequence[str] = ()) -> Steps[int]:

@@ -575,6 +575,15 @@ def test_a_spawn_the_queue_does_not_take_starts_nothing_and_says_so() -> None:
     assert (world.play("ctl", "--needs", "gpu", "spawn", SLUG, "opus"), world.said, started(world)) == (1, [f"`queue add` failed, so {SLUG} is not started"], [])
 
 
+def test_a_spawn_in_a_permission_mode_its_base_harness_has_no_worker_in_is_refused_before_the_queue() -> None:
+    world = spawning(env={"DISPATCH_PERMISSION_MODE": "auto"})
+    world.answers |= {"^queue add": 0, "harness_takes_mode": Done(1, "it runs with its permissions skipped\n")}
+    assert (world.play("ctl", "spawn", SLUG, "gemini-4-neon"), world.said) == (1, [f"dispatch-lamp-{SLUG} cannot run on gemini-4-neon here: it runs with its permissions skipped"])
+    assert not [line for line in world.ran if line.startswith("queue")]
+    world.answers["harness_takes_mode"] = 0
+    assert world.play("ctl", "spawn", SLUG, "opus") == 0
+
+
 def test_a_spawn_with_no_message_stays_out_of_the_queue() -> None:
     world = World(answers={"^queue add": 0})
     assert (world.play("ctl", "spawn", SLUG, "opus"), world.said) == (1, [f"no message for {SLUG} here; write one: dispatch prompt {SLUG} < <file>"])

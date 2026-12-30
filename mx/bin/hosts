@@ -46,7 +46,7 @@ import subprocess
 import sys
 import textwrap
 import time
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -65,8 +65,9 @@ WATCH_SECONDS = 10
 # A probe takes a second or two. One that has not ended by then is of a host that went away or hangs, a mount or a GPU
 # driver that never answers for one.
 PROBE_SECONDS = 30
-# A base harness that has not said by then whether it is signed in is not started on, and the rest of the probe goes on.
+# No worker starts on a base harness that has not said by then whether it is signed in, and the rest of the probe goes on.
 READY_SECONDS = 10
+UNSAID = f"it did not say within {READY_SECONDS} s whether a worker can run there"
 ADAPTERS = Path(__file__).resolve().parents[1] / "adapters"
 # A worker fits where this much memory is free for workers: its own few hundred MB, and room for the checks it
 # runs.
@@ -155,7 +156,7 @@ class Place:
             sys.exit(1)
         readings = [reading(e, a) for e, a in zip(entries, probe_all(entries))]
         print("hosts: placing from these readings:", file=sys.stderr)
-        print(show(readings), file=sys.stderr)
+        print(show(readings, self.harness), file=sys.stderr)
         unlisted = any(e.get("unlisted") for e in entries)
         chosen, code = place(readings, self.account, self.needs, self.harness, unlisted)
         for target, isolated in chosen:
@@ -380,19 +381,21 @@ tmux list-panes -a -F 'worker=#{session_name}|#{pane_current_path}' 2>/dev/null 
 """
 
 
-def ready_probe() -> str:
-    """The rest of the probe: a `harness=<name>|<why no worker on it can run there>` line for each base harness, by what a spawn in its default permission mode asks there."""
+def ready_probe(path: str = "") -> str:
+    """The rest of the probe: a `harness=<name>|<why no worker on it can run there>` line for each base harness, by what a spawn asks there.
+    <path> is the PATH the spawn would have, where that is not the probe's own."""
+    on = f"env {shlex.quote(f'PATH={path}')} " if path else ""
     host = (ADAPTERS / "worker_host.sh").read_text()
     # A program asked in a home that is not there yet makes one.
     return "[ -d \"$HOME\" ] || exit 0\n" + "".join(f"""
-why=$(timeout {READY_SECONDS} bash -c {shlex.quote(f"{host}{side.read_text()}mode=$(harness_mode); harness_ready")} </dev/null 2>/dev/null)
+(why=$(timeout {READY_SECONDS} {on}bash -c {shlex.quote(f"{host}{side.read_text()}mode=$(harness_mode); harness_ready")} </dev/null 2>/dev/null)
 case $? in
   0) why= ;;
-  124) why="{side.parent.name} did not say within {READY_SECONDS} s whether it is signed in" ;;
+  124) why={shlex.quote(UNSAID)} ;;
   *) why=${{why:-it does not say why}} ;;
 esac
-echo "harness={side.parent.name}|${{why%%$'\\n'*}}"
-""" for side in sorted(ADAPTERS.glob("*/*_worker.sh"))) + "exit 0\n"
+echo "harness={side.parent.name}|${{why%%$'\\n'*}}") &
+""" for side in ADAPTERS.glob("*/*_worker.sh")) + "wait\nexit 0\n"
 
 
 @dataclass(frozen=True)
@@ -423,11 +426,11 @@ def reach(target: str) -> list[str]:
     return [] if target == here() else ["ssh", *SSH_OPTS, target]
 
 
-def probe(entry: dict) -> Answer:
+def probe(entry: dict, path: str = "") -> Answer:
     # stderr is kept, not discarded: an unauthorized key and a machine that is off both produce no output, and only
     # the error tells you which one you are looking at. One of them you can fix in a minute.
     try:
-        done = subprocess.run([*reach(target(entry)), "bash", "-s"], input=REMOTE_PROBE + ready_probe(),
+        done = subprocess.run([*reach(target(entry)), "bash", "-s"], input=REMOTE_PROBE + ready_probe(path),
                               capture_output=True, text=True, errors="replace", check=False, timeout=PROBE_SECONDS)
     except subprocess.TimeoutExpired:
         return Answer({}, f"it did not answer the probe within {PROBE_SECONDS} s")
@@ -436,9 +439,10 @@ def probe(entry: dict) -> Answer:
     return Answer(parse(done.stdout), done.stderr)
 
 
-def probe_all(entries: list[dict]) -> list[Answer]:
+def probe_all(entries: list[dict], paths: Mapping[str, str] = {}) -> list[Answer]:
+    """Each host's answer; <paths> gives the PATH a spawn would have there, by user@host, where it is not the one a probe has."""
     with ThreadPoolExecutor(max_workers=len(entries)) as pool:
-        return list(pool.map(probe, entries))
+        return list(pool.map(lambda entry: probe(entry, paths.get(target(entry), "")), entries))
 
 
 # --- a reading
@@ -492,7 +496,7 @@ def reading(entry: dict, answer: Answer) -> Reading:
         withholds=list(entry.get("withholds") or []), placement=entry.get("placement"),
         slow_line=parse_slow_line(answer.get("slow_line")) if up else None,
         runs=answer.all("run"), room=room,
-        harnesses={name: why or None for name, _, why in (one.partition("|") for one in answer.all("harness"))} if up else {},
+        harnesses={name: why or None for name, _, why in (one.partition("|") for one in sorted(answer.all("harness")))} if up else {},
     )
 
 
@@ -556,10 +560,10 @@ def place(readings: list[Reading], account: str, needs: tuple[str, ...], harness
     could. A host that is down may take the spawn once back, unless its entry withholds what the spawn needs.
     The machine no list names needs neither a word of its own, nor slots, nor a CPU pressure reading: there is no other
     to prefer."""
-    possible = [r for r in readings if could_ever(r, account, needs, here(), unlisted) and not cannot_run(r, harness)]
-    if fits := sorted((r for r in possible if not (refusal(r, unlisted=unlisted) or by_word(r, readings))), key=rank):
+    possible = [r for r in readings if could_ever(r, account, needs, here(), unlisted)]
+    if fits := sorted((r for r in possible if not (cannot_run(r, harness) or refusal(r, unlisted=unlisted) or by_word(r, readings))), key=rank):
         return [(r.target, r.isolated is True) for r in fits], 0
-    return [], 3 if possible else 1
+    return [], 3 if possible and not none_runs(possible, harness) else 1
 
 
 def could_ever(r: Reading, account: str, needs: tuple[str, ...], by: str, unlisted: bool = False) -> bool:
@@ -573,13 +577,13 @@ def could_ever(r: Reading, account: str, needs: tuple[str, ...], by: str, unlist
 
 
 def cannot_run(r: Reading, harness: str) -> str | None:
-    """Why a machine that is up can run no worker on <harness> as it is now; None where it can, and where nobody can say."""
+    """Why a machine that is up takes no worker on <harness> as it is now."""
     return r.harnesses.get(harness, f"no worker runs on {harness}") if harness and r.state == "up" else None
 
 
 def none_runs(possible: Sequence[Reading], harness: str) -> str | None:
     """Why none of these machines can run a worker on <harness>, each with its own reason; None where one can or may."""
-    whys = [f"{r.target}: {why}" for r in possible if (why := cannot_run(r, harness))]
+    whys = [f"{r.target}: {why}" for r in possible if (why := cannot_run(r, harness)) and why != UNSAID]
     return "; ".join(whys) if whys and len(whys) == len(possible) else None
 
 
@@ -629,7 +633,7 @@ def offers(r: Reading, need: str) -> bool:
     return need in r.offers
 
 
-def show(readings: list[Reading]) -> str:
+def show(readings: list[Reading], harness: str = "") -> str:
     """The readings, one line each, as the placer shows what it chose from."""
     def dash(v) -> str:
         return "-" if v is None or v == [] else ",".join(v) if isinstance(v, list) else str(v)
@@ -638,6 +642,7 @@ def show(readings: list[Reading]) -> str:
         f"  {r.target:<18} {dash(r.account):<11} {r.state:<11} {taking(r)}   cpu {pressure(r.cpu_pressure)}% waiting   "
         f"{'-' if r.free_kb is None else f'{r.free_kb / 1048576:.1f}G'} free for workers   offers {dash(r.offers)}"
         f"{f'   slow line ({slow_line_text(r.slow_line)})' if r.slow_line else ''}"
+        f"{f'   no worker on {harness}: {why}' if (why := cannot_run(r, harness)) else ''}"
         for r in readings)
 
 

@@ -283,6 +283,8 @@ def test_a_spawn_goes_only_where_its_base_harness_can_run_and_waits_for_one_nobo
     assert hosts.place([cannot, can], "personal", (), "agy") == ([("agent@pc", True)], 0)
     assert [target for target, _ in hosts.place([cannot, can], "personal", (), "claude")[0]] == ["agent@xmg19", "agent@pc"]
     assert hosts.place([cannot, r("agent@pc", state="unreachable")], "personal", (), "agy") == ([], WAITS)
+    slow = r("agent@pc", harnesses={"agy": hosts.UNSAID})
+    assert hosts.place([cannot, slow], "personal", (), "agy") == ([], WAITS), "a slow answer is no refusal"
     assert hosts.place([cannot], "personal", (), "agy") == ([], NEVER) == hosts.place([can], "personal", (), "pi")
 
 
@@ -298,11 +300,12 @@ def test_place_refuses_an_account_no_entry_names_and_says_what_no_host_can_run(t
     (tmp_path / "machines.json").write_text(json.dumps(listed))
     monkeypatch.setattr(hosts, "MACHINES", tmp_path / "machines.json")
     monkeypatch.setattr(hosts, "here", lambda: "max@desk")
-    monkeypatch.setattr(hosts, "probe", lambda _: pytest.fail("asked a machine"))
+    monkeypatch.setattr(hosts, "probe", lambda *_: pytest.fail("asked a machine"))
     refused = in_process(hosts.main, "place", "work")
     assert (refused.returncode, refused.stdout, refused.stderr) == (1, "", "hosts: no machine runs workers on account work (have: helferline personal)\n")
-    monkeypatch.setattr(hosts, "probe", lambda _: answer("held=0", "slots=6", f"harness=agy|{SIGNED_OUT}"))
+    monkeypatch.setattr(hosts, "probe", lambda *_: answer("held=0", "slots=6", f"harness=agy|{SIGNED_OUT}"))
     nowhere = in_process(hosts.main, "place", "personal", "--harness", "agy")
+    assert f"0 of 6 slots held on pc   cpu -% waiting   - free for workers   offers -   no worker on agy: {SIGNED_OUT}\n" in nowhere.stderr
     assert nowhere.returncode == 1 and nowhere.stderr.endswith(
         f"no host on account personal can run a worker on agy: agent@pc: {SIGNED_OUT}; max@desk: {SIGNED_OUT}\n")
     assert hosts.no_such_account([entry(account=None)], "work") is None, "a list that names no account has none to hold a spawn to"

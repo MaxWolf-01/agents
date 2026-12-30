@@ -138,7 +138,7 @@ class Add:
     needs: Annotated[tuple[str, ...], UseAppendAction, arg(metavar="CAPABILITY")] = ()
     """A capability it needs, as `hosts place` takes it."""
     harness: Annotated[str, arg(metavar="BASE-HARNESS")] = ""
-    """The base harness it runs on, as `hosts place` takes it. Should every machine lose its login later, it waits."""
+    """The base harness it runs on, as `hosts place` takes it. A worker that waits already goes on waiting if every machine loses its login."""
 
     def run(self, command: Sequence[str]) -> int:
         if not command:
@@ -1132,7 +1132,9 @@ class Watch:
 def look() -> list[Reading]:
     """What every machine says now."""
     entries = hosts.worker_entries()
-    return [hosts.reading(entry, answer) for entry, answer in zip(entries, hosts.probe_all(entries))]
+    # A worker that starts where it was asked for finds its programs on the PATH it was asked for with.
+    paths = {one.source: word.removeprefix("PATH=") for one in load().waiting for word in one.by if word.startswith("PATH=")}
+    return [hosts.reading(entry, answer) for entry, answer in zip(entries, hosts.probe_all(entries, paths))]
 
 
 # --- what a reader sees

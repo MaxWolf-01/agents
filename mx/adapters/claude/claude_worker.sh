@@ -1,5 +1,5 @@
-# Claude Code's side of a dispatch worker, sourced by dispatch-ctl for a spawn and by run-worker.sh
-# for the run. Every `<adapter>_worker.sh` defines the functions below, which read the variables of
+# Claude Code's side of a dispatch worker, sourced by dispatch-ctl for a spawn, by run-worker.sh
+# for the run, and by `hosts`, which asks harness_mode and harness_ready on every machine with `worker_host.sh`'s variables alone. Every `<adapter>_worker.sh` defines the functions below, which read the variables of
 # the script that sourced them.
 
 # The permission mode of a worker whose spawn names none.
@@ -11,6 +11,9 @@ harness_ready() {
     # By its answer: a claude too old to be asked says nothing of a login.
     ! claude auth status < /dev/null 2> /dev/null | grep -q '"loggedIn": *false' || { echo "claude is not signed in; \`claude auth login\` signs it in"; return 1; }
 }
+
+# Prints why no worker of this base harness runs in `mode`, on any host, and fails.
+harness_takes_mode() { :; }
 
 # What the runner's environment needs of this base harness's own, as assignments: the profile.
 harness_env() { echo "CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; }

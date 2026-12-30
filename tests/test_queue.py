@@ -698,8 +698,12 @@ def test_a_move_nobody_carries_out_says_so(home: Path, machines: Callable, monke
 
 def test_the_machines_are_read_as_hosts_reads_them(listed: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
     listed(workers=[{"user": "agent", "account": "personal"}])
-    monkeypatch.setattr(hosts, "probe", lambda entry: hosts.Answer({}))
-    assert [(r.target, r.state) for r in queue.look()] == [(f"agent@{os.uname().nodename}", "unreachable")]
+    asked, agent = [], f"agent@{os.uname().nodename}"
+    monkeypatch.setattr(hosts, "probe", lambda entry, path: asked.append(path) or hosts.Answer({}))
+    assert [(r.target, r.state) for r in queue.look()] == [(agent, "unreachable")]
+    put(replace(item("a", source=agent), by=("env", "PATH=/its/bin", "/mx/bin/queue")))
+    queue.look()
+    assert asked == ["", "/its/bin"], "a worker that starts where it was asked for has the PATH it was asked for with"
 
 
 @pytest.mark.full_path
