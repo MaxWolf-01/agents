@@ -231,7 +231,7 @@ release-major: PART = major
 # nothing git ignores, so each release installs the extension's node_modules afresh, from the network. Never read from
 # the environment, so an exported RELEASE_CHECK cannot narrow a release.
 RELEASE_CHECK = make release-check
-# The memory the whole of it is held to, so that a run which leaks ends alone and not with the machine's other work.
+# The memory the whole of it asks its machine for. One that leaks far past it is ended alone (`room`), and not with the machine's other work.
 RELEASE_NEEDS = mem=16G
 
 # On a machine that takes the tests the first one left, run-checks sets CHECK_ONLY, and only their files run.
