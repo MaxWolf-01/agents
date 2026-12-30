@@ -57,7 +57,7 @@ after(async () => {
 		await ended;
 	}
 	await anthropic.close();
-	rmSync(scratch, { recursive: true, force: true });
+	rmSync(scratch, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); // pi writes until it has ended
 });
 
 test("what max says to a question arrives as a prompt in the session that asked it, in his words and marked as spoken", async (t) => {

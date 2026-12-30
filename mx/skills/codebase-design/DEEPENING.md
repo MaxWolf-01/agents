@@ -25,4 +25,4 @@ Third-party services (Stripe, Twilio, etc.) you don't control. The deepened modu
 ## Testing strategy: replace, don't layer
 
 - Old unit tests on shallow modules become waste once tests at the deepened module's interface exist; delete them.
-- Tests describe behaviour, not implementation, so they survive internal refactors; a test that has to change when the implementation changes is testing past the interface.
+- A test that has to change when the implementation changes is testing past the interface.

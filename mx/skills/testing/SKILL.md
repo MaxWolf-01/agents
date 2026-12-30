@@ -17,11 +17,13 @@ Test names carry the domain's words, as the project's `GLOSSARY.md` has them.
 
 ## Two kinds of run
 
-**The fast suite** is `make test`: it touches nothing outside the checkout and its own scratch directory: no browser, desktop, network or sleeps.
+**The fast suite** is `make test`, run on every change; the three jobs live in it.
+It touches nothing outside the checkout and its own scratch directory: no browser, desktop, network or sleeps.
 Its tests are calls: a call holds what the code decides, from what a command prints for what it read to what is refused and in which words. A new one starts no process.
-The suite runs on every change, and the three jobs live in it. A test in it that starts one of those is a **Full Path in the Fast Suite**.
+A test in it that reaches a browser, the desktop or the network is a **Full Path in the Fast Suite**.
 
-**Full-path checks** drive the real thing end to end: a browser on the page, tmux, the real desktop, the paid API, the VPN. They stay out of `make test`, behind a target of their own (`make test-full-path`), and run deliberately on a host that has what they drive: before a release, and on a change that reaches their path. A change reaches the full-path checks in the test files that exercise what it touched.
+**Full-path checks** drive the real thing end to end: a browser on the page, tmux, the real desktop, the paid API, the VPN.
+They have a target of their own (`make test-full-path`) and run deliberately, on a host that has what they drive: before a release, and on a change that reaches their path, by touching what their test files exercise.
 That a command's parts are joined, so that it runs by its path, hands the decision what it read and does what the decision says, is one full-path check per command.
 
 The tools a check starts come from the dev shell of the repo's `flake.nix`, which `run-checks` runs it in. A test that needs what no flake brings (a GPU, kvm, a login) says so by a mark, `@pytest.mark.needs("gpu")`, in the words `hosts place` takes. A skip inside the test keeps it from ever reaching a machine that has it.
@@ -32,7 +34,7 @@ In either, a test waits on an event (the ready line on a process's output, a soc
 A deadline only bounds the wait, and its failure says what was waited for.
 A test that sleeps or polls real time is a **Clock-Waiting Test**.
 
-Both run contained (`/mx:project-setup`): nothing a run starts outlives it, and a test that ends with a process it started still running fails, naming it. A command under test that starts background work has its test wait for that work, end it, or stand in for it.
+Both run contained (`/mx:project-setup`): a test that ends with a process it started still running fails, naming it, so a test of a command that starts background work waits for that work, ends it, or stands in for it.
 
 ## Coverage
 
@@ -40,9 +42,12 @@ Where the project measures it (`make coverage`), a change reaches its review wit
 
 ## The seam
 
-A **seam** is where a test enters the system: a function, a module's public API, an endpoint, the browser. Where nothing names one for the work in hand, propose the highest seam that still reaches the behaviour, confirm it before writing, and write it into the ticket's Testing seams. Fewer seams across a codebase is better. A test at a seam nobody agreed (a unit test past a module's interface, a browser test for logic a function call would settle, a second seam for behaviour one already covers) is an **Unagreed Seam**. `/mx:codebase-design` holds the vocabulary for arguing about where one belongs.
+A **seam** is where a test enters the system: a function, a module's public API, an endpoint, the browser (`/mx:codebase-design` has the vocabulary for arguing where one belongs).
+Where nothing names one for the work in hand, propose the highest seam that still reaches the behaviour, confirm it before writing, and write it into the ticket's Testing seams.
+Fewer seams across a codebase is better.
+A test at a seam nobody agreed (a unit test past a module's interface, a browser test for logic a function call would settle, a second seam for behaviour one already covers) is an **Unagreed Seam**.
 
-Logic inside a decorated entry point (a route handler, a CLI command, a scheduled task) is testable directly or through the framework's test client, but every test of it pays that setup. Put the logic in a plain function the entry point calls, and test that; left inside, it is an **Untestable Entry Point**.
+Logic left inside a decorated entry point (a route handler, a CLI command, a scheduled task), where every test of it pays the framework's setup, is an **Untestable Entry Point**: put it in a plain function the entry point calls, and test that.
 
 Mock what the module does not own: the network, the clock, randomness, an external service. A test that mocks the module's own collaborators is testing the mock, a **Mocked Collaborator**.
 
@@ -56,13 +61,15 @@ A slice writes one where a generator over the seam's inputs beats hand-picked ex
 
 The repertoire, by name and not as its boundary: property and metamorphic tests, model-based tests (a small reference model as the oracle), differential tests against the previous version, deterministic simulation (time and I/O behind an interface, every run from one seed), mutation to see a test fail. Reach for the lightest one that can falsify the claim.
 
-An invariant that cannot be stated cleanly, or whose test needs heavy fakes, is a sign the seam is wrong: a finding for `/mx:improve-codebase-architecture`, not a reason for more test code. A ticket's Properties are prose the reviewer checks each diff against, and turn into checks only by this route.
+An invariant that cannot be stated cleanly, or whose test needs heavy fakes, is a sign the seam is wrong: a finding for `/mx:improve-codebase-architecture`, not a reason for more test code.
+A ticket's Properties are prose the reviewer checks each diff against, and turn into tests only by this route.
 
 ## The inputs
 
 Choose inputs that can tell the bug from the fix. An input symmetric in the dimension under test (a palindrome for a reversal, four identical streams for a four-stream feature, an empty collection for an ordering rule) passes whether or not the code works, an **Indiscriminate Input**.
 
-Generate structure rather than raw randomness: draw whole valid values of the domain (a note, an order, a request), so the generator explores the space the code meets. Raw random input almost always lands on the rejection path, and a run that always rejects proves the validator, not the feature: **Rejection-Path Generation**.
+Generate structure rather than raw randomness: draw whole valid values of the domain (a note, an order, a request).
+Raw random input almost always lands on the rejection path, and proves the validator, not the feature: **Rejection-Path Generation**.
 
 ## The suite already there
 

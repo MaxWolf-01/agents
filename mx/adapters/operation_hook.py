@@ -19,7 +19,7 @@ PROC = Path("/proc")
 
 # What an event is to a hook, whatever the base harness calls it. `calls done` gives calls their results; an event
 # no hook tells apart by its kind has none.
-Kind = Literal["session start", "prompt", "call", "calls done", "turn end", ""]
+Kind = Literal["session start", "prompt", "step", "call", "calls done", "turn end", ""]
 
 
 @dataclass(frozen=True)

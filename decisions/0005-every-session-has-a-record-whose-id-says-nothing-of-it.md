@@ -41,7 +41,7 @@ The rules that follow from it:
 
 - Resuming a session from another machine's copy as the same session: the copy can lack its last turns, so it goes on as a fork.
   A handoff needs none of them.
-- Telling the other machine at once that a session was taken over: it hears of it at its next pull, and until then would go on with the session.
+- Going on only once the other machine has heard that a session was taken over: it hears of it over the link of ADR 0008, or at its next pull where no link comes about, and until then would go on with the session.
 - A session's turns: they stay in the base harness's own transcript.
 
 ## 4 What happens where something fails
@@ -97,3 +97,7 @@ A file `off` in `~/.local/state/mx/sessions/` stops the records altogether, and 
 - A code can be the start of a longer one, so whatever looks a session up tries a whole code before a start.
 - Only Claude Code and Antigravity have a session page, so the pages of a session that went through pi link past it.
 - What each base harness says of a `/clear` or a fork is its own, and each new version can change it. The checks in the real programs are what notices.
+
+## Changes
+
+- 2026-12-29: the machine a session was taken from hears of it over the link of ADR 0008, before its next pull.
