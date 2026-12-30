@@ -1394,10 +1394,11 @@ def test_a_worker_under_a_trial_reads_its_text_and_is_told_of_no_trial(tmp_path:
         (plugin / "skills" / "testing" / name).write_text(f"the installed {name}")
     (plugin / "skills" / "dispatch" / "worker-skills").write_text("testing\n")
     (runner / "skill-warm-preset").write_text("the text on trial")
+    (runner / "tried-warm-preset").write_text(json.dumps({"trial": "terse", "side": "short", "changes": "skills/testing/SKILL.md", "value": "short.md"}))
     viewed, seen = tmp_path / "viewed", tmp_path / "seen"
-    claude = VIEWING_CLAUDE.replace("OUT", str(viewed)).replace("#!/bin/sh\n", f"#!/bin/sh\nenv | grep -E 'TRIED|SKILL_TEXT' >> {seen}\n", 1)
+    claude = VIEWING_CLAUDE.replace("OUT", str(viewed)).replace("#!/bin/sh\n", f"#!/bin/sh\nenv | grep terse >> {seen}\n", 1)
     log = tmp_path / "runs.jsonl"
-    run_worker(runner, claude=claude, DISPATCH_PLUGIN_DIR=str(plugin), DISPATCH_TRIED="terse=short", DISPATCH_SKILL_TEXT="skills/testing/SKILL.md", MODEL_RUNS_LOG=str(log))
+    run_worker(runner, claude=claude, DISPATCH_PLUGIN_DIR=str(plugin), MODEL_RUNS_LOG=str(log))
     assert "./skills/testing/SKILL.md: the text on trial" in viewed.read_text() and "./skills/testing/DEEPER.md" in viewed.read_text()
     assert (plugin / "skills" / "testing" / "SKILL.md").read_text() == "the installed SKILL.md"
     assert {json.dumps(json.loads(line)["tried"]) for line in log.read_text().splitlines()} == {'{"terse": "short"}'} and seen.read_text() == ""

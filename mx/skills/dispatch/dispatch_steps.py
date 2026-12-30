@@ -20,7 +20,7 @@ import landing
 from dispatch_table import SSH_LOST, answered, host_row, last_lines, size, table, worker_named
 from history import Repo as History, commit_of, reached
 from landing import Died
-from trial import Worked
+from trial import PERSONAL, Worked
 
 T = TypeVar("T")
 # Every host's scratch dirs, relative to its home, as ssh and scp resolve it.
@@ -140,7 +140,6 @@ class Tossed:
 
     ticket: str
     picked: Mapping[str, str]
-    account: str
     checkout: Path
 
 
@@ -450,7 +449,7 @@ def carried(here: Here, host: str, sub: str, name: str, listed_prompt: str, args
     if message is None:
         raise Died(no_message(name))
     worked = yield from tried_on(here, host, sub, name, args, account)
-    args, tried = under(args, worked)
+    args = under(args, worked)
     env = [f"DISPATCH_HARNESS={(yield from harness_of(here, args[2]))}"]
     if sub == "resume":
         # The one no model names, which a run recorded without its base harness ran on.
@@ -469,54 +468,66 @@ def carried(here: Here, host: str, sub: str, name: str, listed_prompt: str, args
     files = {rounds / f"prompt-{name}.md": told_worker, rounds / f"context-{name}.md": whole}
     for path, text in files.items():
         yield Write(path, text)
-    yield from copy_to(here, host, {path.name: path for path in files})
+    # The side goes as a file, one that says none where there is none: the command is echoed to whoever dispatched it.
+    of_trial = [f"tried-{name}", *([f"skill-{name}"] if worked and worked.skill_text else [])]
+    yield from copy_to(here, host, {path.name: path for path in (*files, *(rounds / one for one in of_trial))})
     if here.caller.runner:
         # Copied as runner-<slug>, so it can replace no scratch-dir file (the manifest, say) and no
         # other ticket's runner; dispatch-ctl gets the name and finds it beside itself.
         yield from copy_to(here, host, {f"runner-{name}": Path(here.caller.runner)})
         env.append(f"DISPATCH_RUNNER=runner-{name}")
-    if worked:
-        env += tried
-        if worked.value and worked.changes.startswith("skills/"):
-            yield from copy_to(here, host, {f"skill-{name}": here.caller.skill.parents[1] / "trials" / worked.value})
     if rc := (yield from forward(here, host, args, env)):
         return rc
     yield Write(last, context)
-    if worked:
-        yield Say(f"{name} is under the trial {worked.trial}, which sets part of what its worker gets: until that is ended, tell the user of {name} neither the model, "
-                  "the effort nor the skill text it runs by")
+    yield from said_tried(name, worked)
     return 0
 
 
 def tried_on(here: Here, host: str, sub: str, name: str, args: Sequence[str], account: str) -> Steps[Worked | None]:
-    """What a trial gives the ticket's worker. It is settled at the spawn and kept beside the round's files, so that a resume
-    goes on as the round before did, the trial ended meanwhile or not."""
-    kept = here.prompts / "round" / f"tried-{name}.json"
+    """What a trial gives the ticket's worker. It is settled at the spawn and kept among the round's files, a skill's text
+    whole, so that a resume goes on as the round before did, the trial ended or taken away meanwhile or not."""
+    kept = here.prompts / "round" / f"tried-{name}"
     if sub == "resume":
-        return Worked(**json.loads(held)) if (held := (yield Read(kept))) else None
-    listed = yield Run(("hosts", "targets", "--json"), "kept")
-    accounts = {one["target"]: one["account"] for one in json.loads(listed.out or "[]")} if listed.code == 0 else {}
+        return (yield from tried_before(here, name))
     effort = args[args.index("--effort") + 1] if "--effort" in args[:-1] else here.caller.env.get("DISPATCH_EFFORT") or "medium"
-    worked = yield Tossed(f"{here.repo} {name}", {"model": args[2], "effort": effort}, accounts.get(host) or account, here.root)
+    worked = yield Tossed(f"{here.repo} {name}", {"model": args[2], "effort": effort}, here.root)
+    if worked and (yield from account_of(host, account)) != PERSONAL:
+        worked = None
+    if worked and worked.skill_text:
+        yield Write(kept.with_name(f"skill-{name}"), (yield Read(here.caller.skill.parents[1] / "trials" / worked.value)) or "")
     yield Write(kept, json.dumps(asdict(worked)) if worked else "")
     return worked
 
 
-def under(args: Sequence[str], worked: Worked | None) -> tuple[list[str], list[str]]:
-    """dispatch-ctl's arguments as the trial has them, and what goes in its environment beside."""
+def tried_before(here: Here, name: str) -> Steps[Worked | None]:
+    held = yield Read(here.prompts / "round" / f"tried-{name}")
+    return Worked(**json.loads(held)) if held else None
+
+
+def account_of(host: str, spawns: str) -> Steps[str]:
+    """The account the host works on, `spawns`, the spawn's own, where the machines list gives it none."""
+    if not (yield Installed("hosts")):
+        return spawns
+    listed = yield Run(("hosts", "targets", "--json"), "kept")
+    return next((one["account"] for one in json.loads(listed.out or "[]") if one["target"] == host), None) or spawns
+
+
+def under(args: Sequence[str], worked: Worked | None) -> list[str]:
+    """dispatch-ctl's arguments as the trial has them."""
     args = list(args)
-    if worked is None:
-        return args, []
-    env = [f"DISPATCH_TRIED={worked.trial}={worked.side}"]
-    if worked.value and worked.changes == "model":
+    if worked and worked.value and worked.changes == "model":
         args[2] = worked.value
-    elif worked.value and worked.changes == "effort":
+    elif worked and worked.value and worked.changes == "effort":
         if "--effort" in args[:-1]:
             del args[(at := args.index("--effort")):at + 2]
         args += ["--effort", worked.value]
-    elif worked.value:
-        env.append(f"DISPATCH_SKILL_TEXT={worked.changes}")
-    return args, env
+    return args
+
+
+def said_tried(name: str, worked: Worked | None) -> Steps[None]:
+    if worked:
+        yield Say(f"{name} is under the trial {worked.trial}, which sets part of what its worker gets: until that is ended, tell the user of {name} neither the model, "
+                  "the effort nor the skill text it runs by")
 
 
 def no_message(name: str) -> str:
@@ -568,6 +579,7 @@ def wait(args: list[str], caller: Caller) -> Steps[int]:
             return rc
         options = with_deadline_less(options, int((datetime.fromisoformat((yield Now())) - began).total_seconds()))
     host = yield from ticket_host(here, slug)
+    yield from said_tried(slug, (yield from tried_before(here, slug)))  # what a start from the queue said went to the queue's log
     return (yield from registered(here, host, "wait", slug, asked_until_it_answers(host, options, lambda left: on_host(
         here, host, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", "wait", slug, *left))))
 

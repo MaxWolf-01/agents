@@ -275,9 +275,10 @@ def test_a_long_text_is_read_in_whole_lines_and_says_how_many_are_left(tmp_path:
     ("Panel.tsx", "COLD-READER-SOURCE.md", "## The strike test", ["unclear", "mark", "control", "strike", "too much", "place", "missing"]),
 ])
 def test_a_text_gets_the_reader_of_its_kind_and_is_on_no_side_of_the_trial(
-    name: str, told: str, test: str, kinds: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
+    name: str, told: str, test: str, kinds: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, coin: Callable[[bool], None],
 ) -> None:
     """In a directory whose pages are on the trial."""
+    coin(True)
     file = tmp_path / "agent" / "show" / "banks" / name
     file.parent.mkdir(parents=True)
     file.write_text("Two banks\n")
@@ -342,7 +343,9 @@ def test_a_page_keeps_its_side_in_every_worktree_and_after_the_trial_gets_the_st
     assert set(reads(tmp_path / "lamp")) == {"strike-test"}
     tries("page-reader", default={"name": "strike-test"}, options={"ten-questions": {"share": 0.5}})
     sides = reads(tmp_path / "lamp")
-    assert sides == reads(tmp_path / "lamp-warm-preset") and set(sides) == {"strike-test", "ten-questions"}
+    assert sides == reads(tmp_path / "lamp-warm-preset")
+    first = [hashlib.sha256(f"page-reader agent/show/page-{n}/index.html".encode()).digest()[0] % 2 == 0 for n in range(40)]
+    assert [side == "ten-questions" for side in sides] == first, "where the trial's first coin put them"
     monkeypatch.chdir(tmp_path)
     assert reads("") == sides, "as a path from where it is run"
     app = cold_read.tossed_for("http://127.0.0.1:5199/agent/show/x/index.html")

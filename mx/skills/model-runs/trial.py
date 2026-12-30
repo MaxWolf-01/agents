@@ -96,6 +96,10 @@ class Worked:
     changes: str
     value: str | None
 
+    @property
+    def skill_text(self) -> bool:
+        return self.value is not None and self.changes.startswith("skills/")
+
 
 @dataclass(frozen=True)
 class Ending:
@@ -115,12 +119,12 @@ def toss(name: str, thing: str, default: object, where: Path) -> Toss:
     return Toss(default if side == trial.default else side.value, {name: side.name})
 
 
-def for_worker(ticket: str, picked: dict[str, str], account: str, checkout: Path) -> Worked | None:
-    """What the trial on builds, if one runs, gives the worker of `ticket`, `<project> <slug>`, started on `account` from
-    `checkout`. `picked` is the model and effort it was to get: where the trial's default is another, the ticket is none of
+def for_worker(ticket: str, picked: dict[str, str], checkout: Path) -> Worked | None:
+    """What the trial on builds, if one runs, gives the worker of `ticket`, `<project> <slug>`, started from `checkout` on
+    the user's own account. `picked` is the model and effort it was to get: where the trial's default is another, the ticket is none of
     the trial's."""
     trial = next((t for t in running() if t.on == "build"), None)
-    if trial is None or account != PERSONAL or employed(checkout) or trial.changes in picked and picked[trial.changes] != trial.default.value:
+    if trial is None or employed(checkout) or trial.changes in picked and picked[trial.changes] != trial.default.value:
         return None
     side = trial.side_for(ticket)
     return Worked(trial.name, side.name, trial.changes, None if side == trial.default else str(side.value))
@@ -182,7 +186,8 @@ def read(path: Path) -> Trial:
         raise ValueError(str(e)) from None
     wrong = [f"no `{name}`" for name in FIELDS if not given.get(name)]
     wrong += [f"`{name}` is nothing a trial holds" for name in given if name not in FIELDS | MAY]
-    wrong += [f"`{name}` is not a {getattr(kind, '__name__', 'number')}" for name, kind in (FIELDS | MAY).items() if given.get(name) and not isinstance(given[name], kind)]
+    wrong += [f"`{name}` is not a {getattr(kind, '__name__', 'number')}" for name, kind in (FIELDS | MAY).items()
+              if given.get(name) and (not isinstance(given[name], kind) or isinstance(given[name], datetime))]
     if wrong:
         raise ValueError("; ".join(wrong))
     if given["on"] not in OUTCOMES:

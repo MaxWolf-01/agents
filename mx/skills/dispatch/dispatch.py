@@ -306,7 +306,7 @@ def _(step: steps.Installed, shell: Shell) -> bool:
 
 @act.register
 def _(step: steps.Tossed, shell: Shell) -> trial.Worked | None:
-    return trial.for_worker(step.ticket, step.picked, step.account, step.checkout)
+    return trial.for_worker(step.ticket, step.picked, step.checkout)
 
 
 @act.register

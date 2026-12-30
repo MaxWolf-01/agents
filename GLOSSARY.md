@@ -387,11 +387,11 @@ Messages of the user's put to a model again, as typed and worded another way, to
 _Avoid_: simulation, trial (a coin on live work)
 
 **Trial**:
-A change to the workflow tried on the user's own work: a coin puts each thing, a question, a page or a build, on the default or on an option, and what became of the things is held side against side.
+A change to the workflow tried on the user's own work: a coin puts each question, page or build on the default or on an option, and what became of them is compared.
 _Avoid_: A/B test, experiment
 _In code_: `mx/trials/`, `trial.py`
 
-**Side**:
+**Trial side**:
 What a trial gives a thing: its default or one of its options.
 _Avoid_: arm, variant, bucket, group
 

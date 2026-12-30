@@ -26,9 +26,6 @@
 #                             resolves it on the host
 #   DISPATCH_CONTEXT          the file the worker reads its ticket's context and this round's
 #                             message from, which `dispatch-ctl` names; the worker inherits it
-#   DISPATCH_TRIED            the side of a trial the run is on, `<trial>=<side>`, for its line in the log; none unless set
-#   DISPATCH_SKILL_TEXT       the path in the mx install, `skills/<skill>/<file>`, in whose place the worker
-#                             reads skill-<slug> beside this script; none unless set
 #   MODEL_RUNS_LOG            where each attempt's line goes (model-runs, staged beside
 #                             this script); its own default unless set
 # What differs between base harnesses is in <harness>_worker.sh; this script is what they share.
@@ -102,8 +99,12 @@ for skill in "$plugin"/skills/*/; do
 done
 
 # A trial's text of one skill's file. The worker is told of neither, so that nothing it writes says which it had.
-tried=${DISPATCH_TRIED:-} skill_text=${DISPATCH_SKILL_TEXT:-}
-unset DISPATCH_TRIED DISPATCH_SKILL_TEXT
+tried= skill_text=
+if [ -s "$here/tried-$slug" ]; then
+    tried=$(jq -er '"\(.trial)=\(.side)"' "$here/tried-$slug") &&
+        skill_text=$(jq -r 'select(.value and (.changes | startswith("skills/"))).changes' "$here/tried-$slug") ||
+        refuse "tried-$slug beside run-worker.sh does not say which side of a trial the run is on"
+fi
 if [ -n "$skill_text" ]; then
     [ -f "$here/skill-$slug" ] || refuse "no skill-$slug beside run-worker.sh, the text a trial gives $skill_text"
     of=$(dirname "$skill_text")

@@ -144,7 +144,7 @@ def inline(value: object) -> str:
     """A value as TOML has it on one line."""
     if isinstance(value, dict):
         return "{" + ", ".join(f"{json.dumps(key)} = {inline(one)}" for key, one in value.items()) + "}"
-    return str(value) if isinstance(value, date) else json.dumps(value)
+    return value.isoformat() if isinstance(value, date) else json.dumps(value)
 
 
 @pytest.fixture(autouse=True)

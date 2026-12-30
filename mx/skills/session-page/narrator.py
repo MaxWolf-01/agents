@@ -148,7 +148,7 @@ def beside_critics(session: Session, notes: Path, prompt: str, asked_before: boo
         if asked_before:
             return "added after the round"
         tosses[tag] = critic.tossed(session.id, line[-1], session.root)
-        return "" if tosses[tag].value else "coin"
+        return "" if tosses[tag].value else "coin" if tosses[tag].tried else "no trial"
 
     tosses: dict[str, critic.trial.Toss] = {}
     cards = {tag: card for tag, card in cards_of(notes.read_text()).items() if tag.startswith("Q") and tag not in past}

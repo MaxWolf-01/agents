@@ -25,6 +25,7 @@ from trial import Trial
 from trials import Case, ended, logins_of, reported
 
 DAY = date(2026, 12, 31)
+REAL = trial.TRIALS
 
 
 def round_(sent_back: bool = False, words: tuple[str, ...] = ("x",), remarks: int | None = 0, came_to: str = "", by: str = "", at: str = "2026-12-20T00:00:00Z") -> Round:
@@ -47,9 +48,9 @@ def cases(side: str, *outcomes: float) -> list[Case]:
 def record(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
     """What is on record of what was shown, asked and run."""
     def holds(things: list[Thing] = [], answers: list[Answer] = [], runs: list[dict] = []) -> None:  # noqa: B006
-        monkeypatch.setattr(trials.shown, "on_record", lambda since: {"things": things})
+        monkeypatch.setattr(trials.shown, "on_record", lambda since: {"things": [thing for thing in things if trials.shown.moment(thing.rounds[0].at) >= since]})
         monkeypatch.setattr(trials.shown, "lines_of", lambda path: runs)
-        monkeypatch.setattr(trials.answers, "answers", lambda name: answers)
+        monkeypatch.setattr(trials.answers, "answers", lambda name: answers if name == "critic" else [])
         monkeypatch.setattr(trials, "date", type("Day", (date,), {"today": classmethod(lambda cls: DAY)}))
 
     return holds
@@ -94,6 +95,20 @@ def test_a_build_carries_what_became_of_each_round_and_by_whom(tries: Callable[.
     assert found["without_outcome"] == {"waiting for the user": 1, "sent back by an agent and not done yet": 1, "not at a review yet": 1}
     assert trials.main([]) == 0
     assert "low: amended by the user 1, accepted by the user 1, accepted by an agent 1, redone by an agent 1" in capsys.readouterr().out
+
+
+def test_every_trial_has_its_things_from_its_own_first_day_on(tries: Callable[..., Trial], record: Callable[..., None], capsys: pytest.CaptureFixture[str]) -> None:
+    tries("reader", starts=date(2026, 12, 10))
+    tries("calm", on="build", changes="effort", default={"name": "medium", "value": "medium"}, options={"low": {"share": 0.5}}, starts=date(2026, 12, 18))
+    record([page("a", "took", "new", round_(at="2026-12-11T00:00:00Z")), build("b", "took", "low", round_())])
+    assert {found["name"]: [thing["thing"] for thing in found["things"]] for found in listed(capsys)["trials"]} == {"reader": ["agent/show/a/index.html"], "calm": ["lamp b"]}
+
+
+def test_a_build_has_a_count_of_rounds_once_it_is_done(tries: Callable[..., Trial], record: Callable[..., None], capsys: pytest.CaptureFixture[str]) -> None:
+    tries("calm", on="build", outcome="rounds", changes="effort", default={"name": "medium", "value": "medium"}, options={"low": {"share": 0.5}})
+    record([build("a", "took", "low", round_(True, came_to="amended", by="user"), round_(came_to="accepted", by="user")), build("b", "sent back", "low", round_(True, came_to="amended", by="user"))])
+    [found] = listed(capsys)["trials"]
+    assert sides(found, "things", "settled", "outcome")["low"] == (2, 1, 2) and found["without_outcome"] == {"sent back and not done yet": 1}
 
 
 def test_questions_are_counted_by_the_answers_that_take_no_option(tries: Callable[..., Trial], record: Callable[..., None], capsys: pytest.CaptureFixture[str]) -> None:
@@ -210,8 +225,10 @@ def test_an_ending_reaches_another_home_whole(tmp_path: Path) -> None:
     (bin_dir / "ssh").chmod(0o755)
     (tmp_path / "machines.json").write_text(json.dumps([{"name": "far", "ssh": "far"}]))
     env = os.environ | {"HOME": str(own), "PATH": f"{bin_dir}:{os.environ['PATH']}", "MACHINES_FILE": str(tmp_path / "machines.json")}
-    done = subprocess.run([trial.MX / "bin" / "trials", "end", "critic", "--reason", "it's read"], env=env, capture_output=True, text=True, timeout=120)
-    assert (done.returncode, done.stdout) == (0, "critic is ended: it's read\n"), done.stderr
-    assert json.loads((other / trial.ENDED / "critic.json").read_text())["reason"] == "it's read"
+    if not (name := next((path.stem for path in sorted(REAL.glob("*.toml"))), "")):
+        pytest.skip("this mx has no trial")
+    done = subprocess.run([trial.MX / "bin" / "trials", "end", name, "--reason", "it's read"], env=env, capture_output=True, text=True, timeout=120)
+    assert (done.returncode, done.stdout) == (0, f"{name} is ended: it's read\n"), done.stderr
+    assert json.loads((other / trial.ENDED / f"{name}.json").read_text())["reason"] == "it's read"
     seen = subprocess.run([trial.MX / "bin" / "trials", "--json"], env=env, capture_output=True, text=True, timeout=120, check=True)
-    assert {t["name"]: t["state"] for t in json.loads(seen.stdout)["trials"]}["critic"] == "ended"
+    assert {t["name"]: t["state"] for t in json.loads(seen.stdout)["trials"]}[name] == "ended"

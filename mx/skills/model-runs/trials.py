@@ -19,7 +19,7 @@ A trial is a file, `mx/trials/<name>.toml`:
     changes = "effort"        # of a build alone: model, effort, or skills/<skill>/<file>, the text a worker reads there
     [default]
     name = "medium"
-    value = "medium"          # of a build's model or effort: only a build that was to get this is tossed for
+    value = "medium"          # of a build's model or effort: only a build spawned with this, to the letter, is tossed for
     [options.low]
     share = 0.3               # of the things; the default gets the rest
     value = "low"             # the name where not given; for a skill's text a path from mx/trials/
@@ -215,6 +215,8 @@ def case_of(t: Trial, thing: shown.Thing) -> Case:
     if not shown.settled(thing):
         return Case(name, thing.tried[t.name], sent_back=back, why={"waiting": "waiting for the user", "lay": "the user said nothing of it",
                                                    "": "no reading of the user's words"}.get(thing.became, "sent back by an agent and not done yet"), ended_as=came_to)
+    if t.outcome == "rounds" and thing.became in ("sent back", "waiting"):
+        return Case(name, thing.tried[t.name], sent_back=back, why="sent back and not done yet", ended_as=came_to)
     outcome = {"sent-back": float(back), "rounds": float(len(thing.rounds)), "remarks": next(iter(map(float, shown.remarks([thing]))), None)}[t.outcome]
     return Case(name, thing.tried[t.name], outcome, back, "" if outcome is not None else "no count of the user's remarks", ended_as=came_to)
 
@@ -305,9 +307,10 @@ def block(t: dict, paint: Callable[[str, str], str]) -> str:
     lines = [f"{paint('1;36', t['name'])}  {paint('32' if t['state'] == 'running' else '2', t['state'])}  {paint('2', 'every ' + t['on'] + ' since ' + t['starts'] + ', ' + when)}",
              fill(t["question"], 100, initial_indent="  ", subsequent_indent="  ")]
     lines += [f"  Ended because: {end['reason']}"] if end else []
-    rows = [("", "share", "things", "settled", t["outcome"].replace("-", " "), *(["sent back"] if t["outcome"] != "sent-back" and t["on"] != "question" else []), "less the default")]
+    also_sent_back = t["outcome"] != "sent-back" and t["on"] != "question"
+    rows = [("", "share", "things", "settled", t["outcome"].replace("-", " "), *(["sent back"] if also_sent_back else []), "less the default")]
     for side in t["sides"]:
-        sent = [] if len(rows[0]) == 6 else ["-" if side["sent_back"] is None else f"{side['sent_back']:.0%}"]
+        sent = [] if not also_sent_back else ["-" if side["sent_back"] is None else f"{side['sent_back']:.0%}"]
         rows.append((side["name"] + (" (default)" if side["default"] else ""), f"{side['share']:.0%}", str(side["things"]), str(side["settled"]), size(side["outcome"]), *sent, signed(side)))
     widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
     for n, (first, *cells, last) in enumerate(rows):
