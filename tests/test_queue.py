@@ -899,7 +899,7 @@ def test_a_target_says_nothing_while_it_cannot_keep_its_word(home: Path, ask: Ca
 # Runs a command as another machine: with that name, and the queue it keeps there. One that is `gone` does not answer, and a
 # command on the laptop finds no `uv`, as one over ssh may not.
 SSH = """#!/usr/bin/env bash
-while [[ $1 == -o ]]; do shift 2; done
+while [[ $1 == -o* ]]; do [ "$1" != -o ] || shift; shift; done
 target=${1#*@}; shift
 [ -e "$SCRATCH/$target.gone" ] && exit 255
 if [ $# = 0 ]; then echo "no command" >&2; exit 2; fi
@@ -908,7 +908,7 @@ exec "$SCRATCH/on" "$target" bash -c "$bare $*"
 """
 ON = """#!/usr/bin/env bash
 name=$1; shift
-exec bwrap --dev-bind / / --unshare-uts --hostname "$name" --setenv QUEUE_DIR "$SCRATCH/$name" "$@"
+exec bwrap --dev-bind / / --unshare-uts --hostname "$name" --setenv QUEUE_DIR "$SCRATCH/$name" --setenv LEAD_DIR "$SCRATCH/$name-lead" "$@"
 """
 
 
