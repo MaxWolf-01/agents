@@ -403,7 +403,7 @@ test("a ticket stands in the queue once it is judged worth more than the middle 
 	await hub.judge(judgment(NOTICE, { urgent: 3, important: 3 }), judgment(KEY, { urgent: 0, important: 2 }), judgment(TICKET, { urgent: 1, important: 3 }), judgment(FINDING, { urgent: 0, important: 1, why: "Nothing waits on it." }));
 	assert.deepEqual(Object.entries(hub.file()).map(([id, { left }]) => [id, left]), [[NOTICE, undefined], [KEY, undefined], [TICKET, undefined], [FINDING, true]]);
 	const listing = await hub.waiting();
-	assert.deepEqual(ids(listing), [NOTICE, KEY, TICKET]);
+	assert.deepEqual(ids(listing), [NOTICE, TICKET, KEY]);
 	assert.match(listing, /leaves out 1; hv waiting --left-out/);
 	assert.match(await hub.waiting({ id: "--left-out" }), new RegExp(`^${FINDING}, urgent 0, important 1: .*Nothing waits on it\\.$`));
 

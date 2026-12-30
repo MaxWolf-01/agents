@@ -128,6 +128,10 @@ def test_his_act_on_a_ticket_or_a_finding_holds_until_its_words_change(w: InProc
 
 def test_an_employers_tracker_stays_out_and_one_that_cannot_be_read_is_named(w: InProcess, agent: Path) -> None:
     filed(w, agent, "retry-uploads")
+    torn = page(agent / "tickets/torn.md", "no ticket")
+    first = w.hub.units.hub_view()["tracked"]
+    assert (first["items"], [f["source"] for f in first["failed"]]) == ([], ["the tickets of app"])
+    torn.unlink()
     profiles = w.hub.queue.employers.PROFILES
     page(profiles, json.dumps({"default": "own", "profiles": {"firm": {"dir": "~/.claude-firm", "paths": [str(agent.parent)]}}}))
     w.hub.disk.watch.whole = True

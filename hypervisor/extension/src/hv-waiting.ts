@@ -14,7 +14,7 @@ What waits on max, in his hub's queue: the open questions and to-dos of his sess
 the tickets that are proposed or have a question no session asks, and the findings of the retros that nothing has taken up.
 
 Without an argument: what he said matters to him now (hv matters), then what is to judge, at most ${AT_ONCE} at a time, then what stands
-in the queue, each with its id, what an answer unblocks as the session that asks says it, and the judgment of it, then in a
+in the queue, in its order, each with its id, what an answer unblocks as the session that asks says it, and the judgment of it, then in a
 line each what he put off, is done with, his word on it, or let go. With an id, that item whole, with what it rests on. \`of\` is
 the item as it stands, which hv judge takes back.
 
@@ -31,7 +31,7 @@ export async function listed(hub: HubConfig, store: string, id: string | undefin
 	if (id !== undefined) return [[...items, ...away].filter((item) => item.id === id).map(whole)[0] ?? `Nothing with the id ${id} waits on max; hv waiting lists what does.`, ...missing].join("\n\n");
 
 	const toJudge = items.filter((item) => open(item, now));
-	const standing = items.filter((item) => stands(item) && !open(item, now));
+	const standing = items.filter((item) => stands(item) && !open(item, now)).toSorted(byPlace);
 	const words = matters(store).map(worded);
 	return [
 		...(words.length ? [`What max said matters to him now, the latest first:\n${words.join("\n")}`] : []),
