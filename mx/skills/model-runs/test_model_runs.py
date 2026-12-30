@@ -663,12 +663,11 @@ def test_a_staged_copy_reports_and_pulls_with_the_adapters_beside_it(tmp_path: P
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("claude")
 def test_a_bare_run_on_the_installed_claude_loads_nothing_and_saves_its_session_unless_it_opts_out(tmp_path: Path) -> None:
     """P1 of bare-model-calls-strip-claude-in-one-place, against the claude on PATH, which costs two haiku calls.
     Run it on each new claude: a kind of customisation the flags miss shows up in the init event."""
     real = shutil.which("claude")
-    if real is None:
-        pytest.skip("no claude on PATH")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     # The installed claude, its stream-json kept, since model-runs prints only the answer. It runs with this directory
@@ -707,11 +706,10 @@ def test_a_bare_run_on_the_installed_claude_loads_nothing_and_saves_its_session_
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("claude")
 @pytest.mark.parametrize("asked, reads_it", [((), False), (("--web",), True)])
 def test_a_real_run_held_to_commands_reads_a_web_page_only_where_it_asks_for_the_web(tmp_path: Path, asked: tuple, reads_it: bool) -> None:
     """On docs.python.org, one of the sites Claude Code fetches without asking. The word to find is the page's, not the prompt's."""
-    if shutil.which("claude") is None:
-        pytest.skip("no claude on PATH")
     done = model_runs(tmp_path, "run", "--site", "web-check", "--model", "haiku", "--inherit", "nothing", "--unsaved",
                       "--timeout", "120", "--command", "git log:*", *asked, env={"CLAUDECODE": ""}, limit=150,
                       stdin="Fetch https://docs.python.org/3/library/graphlib.html with any tool or subagent you have, and quote its first "
@@ -722,10 +720,9 @@ def test_a_real_run_held_to_commands_reads_a_web_page_only_where_it_asks_for_the
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("claude")
 def test_a_real_run_that_inherits_the_project_sends_its_instructions_and_none_of_the_users(tmp_path: Path) -> None:
     """Read off the requests the claude on PATH sends, to an endpoint here that refuses each, so no model is called."""
-    if shutil.which("claude") is None:
-        pytest.skip("no claude on PATH")
     asked: list[str] = []
 
     class Refuses(BaseHTTPRequestHandler):
@@ -755,11 +752,10 @@ def test_a_real_run_that_inherits_the_project_sends_its_instructions_and_none_of
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("claude")
 def test_a_real_claude_run_writes_into_a_directory_reached_through_a_link(tmp_path: Path) -> None:
     """Drives the claude on PATH against a local endpoint that asks it to write under a linked --writes directory,
     first by the linked path and then by its real path, so its real permission gate judges both without calling an API."""
-    if shutil.which("claude") is None:
-        pytest.skip("no claude on PATH")
     real = tmp_path / "real" / "report"
     real.mkdir(parents=True)
     link = tmp_path / "link"
@@ -1193,6 +1189,7 @@ def hidden_in_home() -> Iterator[Path]:
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("agy", "agy-login")
 def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hooks(tmp_path: Path, hidden_in_home: Path, signed_in: dict[str, str]) -> None:
     """agy starts in an empty directory, so `git log` finds the tree only where agy ran the gate and took its
     rewritten command. A prompt that asks for refused calls is no test: Gemini's content filter stops most such runs.
@@ -1215,11 +1212,10 @@ def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hook
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("agy")
 @pytest.mark.parametrize("offline", [False, True], ids=["not signed in", "a login it cannot refresh offline"])
 def test_a_real_agy_without_a_working_login_fails_and_opens_no_sign_in(tmp_path: Path, offline: bool) -> None:
     """From a terminal on a desktop, which is where agy opens the page: over SSH it only prints the address."""
-    if shutil.which("agy") is None:
-        pytest.skip("no agy on PATH")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "xdg-open").write_text(f"#!/bin/sh\ntouch {tmp_path}/opened\n")
@@ -1241,6 +1237,7 @@ def test_a_real_agy_without_a_working_login_fails_and_opens_no_sign_in(tmp_path:
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("agy", "agy-login")
 def test_a_real_bare_agy_call_has_no_tool_rule_plugin_or_hook_of_the_users(tmp_path: Path, signed_in: dict[str, str]) -> None:
     """A home with a rule, a plugin and a hook of each, beside this machine's own login. agy started there by
     itself shows that they reach it."""

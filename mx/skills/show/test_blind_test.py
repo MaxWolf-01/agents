@@ -133,9 +133,6 @@ with sync_playwright() as pw:
 
 
 def probe(tmp_path: Path, data: dict, scenario: str) -> object:
-    for tool in ("uv", "chromium"):
-        if not shutil.which(tool):
-            pytest.skip(f"no {tool} to drive the page with")
     assert render(tmp_path, data).returncode == 0
     done = browsing.run(["probe", (tmp_path / "blind-q4.html").as_uri(), scenario], code=PROBE, env=os.environ | {"PYTHONPATH": str(SHOW)})
     assert done.returncode == 0, done.stderr[-2000:]

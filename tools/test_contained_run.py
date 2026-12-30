@@ -253,7 +253,7 @@ def test_a_run_is_given_no_user_bus_and_signs_no_commit(tmp_path: Path) -> None:
 
 
 @pytest.mark.starts_process
-@pytest.mark.skipif(not all(map(shutil.which, ("dbus-daemon", "dbus-send", "xdg-dbus-proxy"))), reason="no dbus-daemon, dbus-send or xdg-dbus-proxy on PATH")
+@pytest.mark.needs("dbus-daemon", "dbus-send", "xdg-dbus-proxy")
 def test_the_keyring_bus_of_a_full_path_run_reaches_the_keyring_and_not_systemd(tmp_path: Path) -> None:
     """The user's bus is a dbus-daemon of the test's own, which starts a stand-in for whichever service is called."""
     services, called = tmp_path / "services", tmp_path / "called"
@@ -331,7 +331,7 @@ def test_what_a_killed_run_left_of_its_environments_goes_as_the_next_starts_and_
 
 
 # What names a check of every kind to `make test-full-path`, whose pytest stage starts none of them here.
-OF_EVERY_KIND = "TESTS=tools/none.py hypervisor/extension/none.test.ts mx/cli/none.test.ts"
+OF_EVERY_KIND = "TESTS=tools/none.py hypervisor/extension/none.full.ts mx/cli/none.full.ts"
 
 
 def suite_run(tmp_path: Path, beside: str, target: str = "test", named: str = "TESTS=") -> list[str]:
@@ -352,6 +352,8 @@ def test_a_stage_that_fails_beside_a_passing_pytest_fails_the_suite(tmp_path: Pa
     run = subprocess.run(suite_run(tmp_path, f"sh {tmp_path / 'fails'}", *suite), cwd=ROOT, capture_output=True, text=True, timeout=120)
     assert run.returncode != 0
     assert "pytest: passed" in run.stdout and "ERROR beside - exited 4" in run.stdout
+    fast = subprocess.run(suite_run(tmp_path, f"sh {tmp_path / 'fails'}", "test", "TESTS=hypervisor/extension/none.full.ts"), cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert fast.returncode == 0, f"the fast suite starts a full-path check: {fast.stdout}"
 
 
 @pytest.mark.starts_process
@@ -410,7 +412,7 @@ def test_a_run_is_handed_no_path_into_the_hidden_runtime_directory_nor_to_the_ca
     runtime.mkdir()
     (tmp_path / "test_environment.py").write_text(ENVIRONMENT.format(seen=seen))
     dropped = {"BASE": f"/elsewhere:{runtime}/base", "TMUX": "/tmp/tmux-1/default,1,0", "TMUX_PANE": "%1",
-               "TMUX_TMPDIR": "/tmp/callers", "JOB_TMUX_SOCKET": "/tmp/tmux-1/default"}
+               "TMUX_TMPDIR": "/tmp/callers", "JOB_TMUX_SOCKET": "/tmp/tmux-1/default", "JOB_SLICE": "callers.slice"}
     kept = {"XDG_RUNTIME_DIR": str(runtime), "ELSEWHERE": "/srv/socket"}
 
     subprocess.run(full_path_run(tmp_path, tmp_path / "test_environment.py", f"RUNTIME_DIR={runtime}"), cwd=ROOT,

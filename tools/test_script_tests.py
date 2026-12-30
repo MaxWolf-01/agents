@@ -19,6 +19,8 @@ STAND_INS = {
     "passes": "echo 'ok   it holds'",
     "skips": "echo 'skip: no such tool'\nexit 77",
     "skips-a-case": "echo 'skip the page: no browser'",
+    "needs-in-bash": "needs sh no-such-tool\necho 'FAIL it ran'\nexit 1",
+    "needs-in-python": "needs(\"no-such-tool\")\necho 'FAIL it ran'\nexit 1",
     "fails": "echo 'FAIL it holds'\nexit 1",
     "dies": "echo 'a last word'\nexit 3",
     "scenarios": "each=(\n@scenario\ndef one_that_holds\n@scenario\ndef one_that_does_not\n)\n"
@@ -40,7 +42,7 @@ def run(at: Path, files: dict[str, str]) -> str:
         script.chmod(0o755)
     LOCK.touch()
     done = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-rA", "--rootdir", at, "tests"],
-                          cwd=at, env={**os.environ, "COLUMNS": "200", "LOCK": str(LOCK), "HOSTS_INODE": str(LOCK.stat().st_ino), "PYTHONPATH": f"{ROOT / 'tools'}{os.pathsep}{ROOT / 'mx/adapters'}{os.pathsep}{ROOT / 'mx/skills/model-runs'}"}, capture_output=True, text=True, timeout=120)
+                          cwd=at, env={**os.environ, "COLUMNS": "200", "LOCK": str(LOCK), "HOSTS_INODE": str(LOCK.stat().st_ino), "PYTHONPATH": os.pathsep.join(map(str, (ROOT / "tools", ROOT / "mx/adapters", ROOT / "mx/skills/run-checks", ROOT / "mx/skills/model-runs")))}, capture_output=True, text=True, timeout=120)
     return done.stdout
 
 
@@ -54,6 +56,8 @@ def report(tmp_path_factory: pytest.TempPathFactory) -> str:
 @pytest.mark.parametrize(("line", "why"), [
     (r"PASSED tests/passes\.test", "a file that exits 0 passes"),
     (r"SKIPPED .*no such tool", "one that exits 77 is skipped, for the reason it printed"),
+    (r"SKIPPED .*needs-in-bash\.test: this machine does not offer no-such-tool", "one whose needs line names a tool that is not here does not run"),
+    (r"SKIPPED .*needs-in-python\.test: this machine does not offer no-such-tool", "...as in Python"),
     (r"PASSED tests/skips-a-case\.test", "one that skips a case passes"),
     (r".*Warning: skip the page: no browser", "...and the case it skipped is a warning"),
     (r"FAILED tests/fails\.test.* - .*it holds", "one with a failed check fails, naming the check"),

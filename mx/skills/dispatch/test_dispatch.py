@@ -517,6 +517,7 @@ def skill_copy(toy: Path) -> Path:
     (skill / "dispatch" / "dispatch.py").symlink_to(DISPATCH)
     # The tracker dispatch imports, and the commit hook it stages, are this repo's own.
     (skill / "tracker").symlink_to(SKILL.parent / "tracker")
+    (skill / "run-checks").symlink_to(SKILL.parent / "run-checks")
     (skill / "model-runs").mkdir()
     shutil.copy(SKILL.parent / "model-runs" / "model-runs", skill / "model-runs" / "model-runs")
     (skill / "model-runs" / "trial.py").symlink_to(SKILL.parent / "model-runs" / "trial.py")
@@ -1711,6 +1712,7 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
 
 @pytest.mark.full_path
 @pytest.mark.starts_process
+@pytest.mark.needs("agy", "agy-login")
 def test_a_real_agy_workers_shell_has_default_sighup_and_no_model_runs_log(tmp_path: Path, runner: Path) -> None:
     """In a real Antigravity worker, SIGHUP is not ignored and MODEL_RUNS_LOG is unset, while the
     worker's own run is still logged."""
@@ -3490,6 +3492,8 @@ def ctl_with_job(toy: Path, path: str, *args: str) -> subprocess.CompletedProces
     (scratch / "manifest").write_text("dispatch-lamp-warm-preset\trun-1\n")
     (scratch / "run-1.status").write_text("exit=0\n")
     ctl = ["bash", str(scratch / "dispatch-ctl")]
+    for bare in ("lamp.git", "lamp-agent.git"):
+        git(toy.parent, "init", "-q", "--bare", str(repos / bare))
     init = ["init", "lamp", "main", str(repos / "lamp.git"), str(repos), str(repos / "lamp-agent.git"), "main"]
     env = {**environment(toy), "PATH": path}
     said = subprocess.run([*ctl, *init], capture_output=True, text=True, env=env, timeout=120)
@@ -3684,6 +3688,19 @@ def test_a_wait_on_a_slot_is_said_and_ends_that_long_after_it_began(capsys: pyte
 
     dispatch.act(dispatch_steps.Wait(60, "slot", "no slot free"), dispatch.Shell(Stopped(), contextlib.ExitStack()))
     assert waits == [(1060, "slot", "dispatch: no slot free\n")]
+
+
+@pytest.mark.parametrize(("refuses", "answered"), [(None, True), ("could not make repos/dispatch/toy.git on ada@lamp: disk full", False)])
+def test_a_bare_repo_a_host_does_not_make_is_answered_as_missing_with_the_reason_said(
+        shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path, refuses: str | None, answered: bool) -> None:
+    def ran(step: str, *_: object) -> str:
+        if refuses:
+            raise SystemExit(refuses)
+        return ""
+
+    monkeypatch.setattr(dispatch.on_host, "ran", ran)
+    assert dispatch.act(dispatch_steps.BareRepo("ada@lamp", tmp_path, "repos/dispatch/toy.git"), shell) is answered
+    assert ("disk full" in capsys.readouterr().err) is not answered
 
 
 def test_a_stamp_is_of_what_dispatch_stages_and_a_setup_line_is_no_part_of_it(shell: dispatch.Shell) -> None:
