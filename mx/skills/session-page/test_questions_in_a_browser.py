@@ -65,6 +65,11 @@ with sync_playwright() as pw:
             frame().evaluate("setTimeout(() => location.reload())")
         frame().wait_for_function("!window.old && document.readyState === 'complete'")
         settle()
+    def folded():  # the fold of the earlier questions: open or not, and how many it says it holds; None where there is none
+        settle()
+        return frame().evaluate('''() => { const f = document.getElementById("asks-earlier"); return f.checkVisibility() ? [f.open, +f.querySelector("summary b").textContent] : null }''')
+    unfold = lambda: frame().click("#asks-earlier > summary")
+    pin = lambda title: ask(title).locator("summary [data-ask-act=pin]").click()
     press = page.tap if phone else page.click
     out = {}
     exec(steps)
@@ -98,7 +103,7 @@ def three_turns() -> Context:
     return here
 
 
-PINNED, SEEN = "Pinned", "Seen"
+PINNED, SEEN, EARLIER = "Pinned", "Seen", "Not pinned"
 FRESH, NONE, READ = "Not opened yet", "No answer yet", "Opened"
 
 
@@ -144,26 +149,84 @@ out["a turn later"] = shown()
     assert [pin for _, _, pin in out["a turn later"]] == [PINNED, PINNED, SEEN, SEEN]
 
 
-@pytest.mark.starts_process
-def test_the_marks_of_the_context_before_come_along_over_a_handoff_and_so_does_what_was_to_be_asked_again() -> None:
+def handed_off() -> tuple[Path, str, str, str]:
+    """The page of a context after the one of `three_turns`, and the ids of that one's pump, payer and lamp questions."""
     three_turns()
     here = Context(SECOND, day=1, before=FIRST)
     here.turn("go on", "x")
     here.found(1, ("Is it raining?", "No."))
-    page, pump = here.render(), f"{FIRST}/t01.1"
-    before = {"staged": {}, "sent": {}, "asks": {pump: {"seen": True, "read": True}}, "again": {f"{FIRST}/t02.1": "Again: who pays?"}}
+    return here.render(), *(f"{FIRST}/t0{n}.1" for n in (1, 2, 3))
+
+
+@pytest.mark.starts_process
+def test_a_handoff_folds_what_was_answered_before_it_pinned_or_not_and_leaves_what_waits_for_an_answer() -> None:
+    page, pump, payer, _ = handed_off()
+    before = {"staged": {}, "sent": {}, "asks": {pump: {"seen": True, "read": True}}, "again": {payer: "Again: who pays?"}}
     out = drive(page, """
-out["list"] = shown()
+out["list"], out["fold"] = shown(), folded()
 out["batch"] = frame().evaluate("waitingBatch()")
 out["left there"] = page.evaluate("Object.values(elsewhere)[0].again")
-out["kept here"] = page.evaluate("saved.at(-1)")
+out["bar"] = frame().evaluate("[...document.querySelectorAll('#strip .tick')].map((t) => t.getAttribute('aria-label').split('You asked').length - 1)")
 page.evaluate("Object.values(elsewhere)[0].asks = {}")
+unfold()
+out["unfolded"] = shown()
 again_loaded()
-out["reloaded"] = shown()
+out["reloaded"] = [shown(), folded()]
 """, tab=hub_tab(page, None, {FIRST: before}))
-    assert out["list"] == [["Is it raining?", FRESH, PINNED], ["Is the lamp on?", FRESH, PINNED], ["Who pays?", NONE, PINNED], ["Why is the pump loud?", READ, SEEN]]
-    assert out["reloaded"] == out["list"]
+    assert out["list"] == [["Is it raining?", FRESH, PINNED], ["Who pays?", NONE, PINNED]] and out["fold"] == [False, 2]
+    assert out["unfolded"] == [*out["list"], ["Is the lamp on?", FRESH, EARLIER], ["Why is the pump loud?", READ, EARLIER]]
+    assert out["reloaded"] == [out["unfolded"], [True, 2]], "the fold stays as it was left, and the marks are kept here"
+    assert out["bar"] == [1], "the scroll bar has this context's question alone"
     assert out["batch"] == "Again: who pays?" and out["left there"] == {}, "staged on one page alone"
+
+
+@pytest.mark.starts_process
+def test_a_question_pinned_from_the_fold_stands_above_over_later_handoffs_until_it_is_unpinned() -> None:
+    page, pump, _, lamp = handed_off()
+    third = Context(THIRD, day=2, before=SECOND)
+    third.turn("and on", "x")
+    third.found(1, ("Where is the key?", "In the door."))
+    later = third.render()
+    out = drive(page, """
+unfold(); pin("pump")
+out["pinned"], out["fold"] = shown(), folded()
+out["kept"] = page.evaluate("saved.at(-1)")
+""", tab=hub_tab(page, None, {}))
+    assert out["pinned"] == [["Is it raining?", FRESH, PINNED], ["Who pays?", NONE, PINNED], ["Why is the pump loud?", FRESH, PINNED], ["Is the lamp on?", FRESH, EARLIER]]
+    assert out["fold"] == [True, 1]
+    after = drive(later, """
+out["list"], out["fold"] = shown(), folded()
+pin("pump")
+out["unpinned"], out["and the fold"] = shown(), folded()
+again_loaded()
+out["reloaded"] = [shown(), folded()]
+""", tab=hub_tab(later, None, {SECOND: out["kept"]}))
+    assert after["list"] == [["Where is the key?", FRESH, PINNED], ["Who pays?", NONE, PINNED], ["Why is the pump loud?", FRESH, PINNED]]
+    assert after["fold"] == [False, 2], "the rain, pinned only as every new question is, and the lamp"
+    assert after["unpinned"] == after["list"][:2] and after["and the fold"] == [False, 3]
+    assert after["reloaded"] == [after["unpinned"], after["and the fold"]]
+
+
+@pytest.mark.starts_process
+def test_a_question_in_the_fold_opens_is_asked_again_and_is_reached_and_pinned_by_the_keys() -> None:
+    page, *_ = handed_off()
+    out = drive(page, """
+at = lambda: page.evaluate("(document.activeElement.closest('.ask')?.querySelector('.ask-title').firstChild ?? document.activeElement.closest('summary'))?.textContent.trim() ?? null")
+settle()
+for key in ("U", "j", "j"):
+    page.keyboard.press(key)
+out["head"] = at()
+page.keyboard.press("Enter"); page.keyboard.press("j"); page.keyboard.press("o"); settle()
+out["opened"] = [at(), ask("lamp").locator(".ask-body").is_visible(), ask("lamp").locator(".ask-go").get_attribute("href"), shown()[2]]
+page.keyboard.press("w"); settle(); out["batch"] = page.evaluate("waitingBatch()")
+page.keyboard.press("s"); settle(); out["pinned"] = [at(), shown()[1][0], folded()]
+page.keyboard.press("s"); settle(); out["last"] = [folded(), at()]
+""")
+    assert "before the handoff" in out["head"]
+    assert out["opened"][:2] == ["Is the lamp on?", True] and out["opened"][2].endswith("#t03") and out["opened"][3] == ["Is the lamp on?", READ, EARLIER]
+    assert out["batch"].endswith("so is the lamp on?")
+    assert out["pinned"] == ["Why is the pump loud?", "Is the lamp on?", [True, 1]], "the keys go on to the next one"
+    assert out["last"] == [None, "Why is the pump loud?"], "with the fold gone, the keys stay on the question"
 
 
 @pytest.mark.starts_process
@@ -434,11 +497,11 @@ def test_what_was_marked_on_a_page_that_asked_nothing_comes_along_from_the_middl
     middle.turn("go on", "x")
     here = Context(THIRD, day=2, before=SECOND)
     here.turn("and on", "x")
-    pump = f"{FIRST}/t01.1"
+    pump, payer = f"{FIRST}/t01.1", f"{FIRST}/t02.1"
     out = drive(here.render(), """
 out["list"], out["batch"] = shown(), frame().evaluate("waitingBatch()")
-""", tab=hub_tab(here.render(), None, {SECOND: {"staged": {}, "sent": {}, "asks": {pump: {"seen": True}}, "again": {pump: "Again: why?"}}}))
-    assert out["list"][-1] == ["Why is the pump loud?", FRESH, SEEN] and out["batch"] == "Again: why?"
+""", tab=hub_tab(here.render(), None, {SECOND: {"staged": {}, "sent": {}, "asks": {payer: {"seen": True}}, "again": {pump: "Again: why?"}}}))
+    assert out["list"] == [["Who pays?", NONE, SEEN]] and out["batch"] == "Again: why?"
 
 
 @pytest.mark.starts_process

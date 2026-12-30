@@ -1775,7 +1775,7 @@ KEYS = [
     ("w", "on an item: wait what, something is off with it, and the agent says it again; a note says what, where you know"),
     ("u", "on an item: clear what is staged"),
     ("A", "open or close the answered items, which are read-only, from anywhere"),
-    ("U", "what you asked: the first question, where j k walk them, Enter opens one, s marks it seen or pins it again, w asks it again"),
+    ("U", "what you asked: the first question, where j k walk them, Enter opens one, s marks it seen or pins it, w asks it again; those answered before the handoff are in the fold below them"),
     ("q", "fold or show the tasks"),
     ("Q", "fold or show the links"),
     ("r", "review the batch, from anywhere on the page: Enter there sends it as one message, Esc goes back"),
@@ -2560,12 +2560,13 @@ def answered_list(session: Session) -> str:
 
 def asks_list(v: View) -> str:
     """The questions the user asked to understand something, each opening to their words, its answer and the turn it came
-    from. asks.js orders them, pins them and stages one to be asked again."""
+    from. asks.js orders them, pins them, folds those an earlier context answered (`data-earlier`) and stages one to be asked again."""
     if not v.asked and v.behind == Behind():
         return ""
     before = [context.name for context in sessions_before(v.session.directory)]
     return (f'<section class="asks" id="asks" aria-labelledby="asks-title" data-before="{esc(json.dumps(before))}"><h3 class="v-meta" id="asks-title">what you asked</h3>'
-            f'{behind_line(v.behind)}<div class="asks-list" id="asks-list">{"".join(ask_row(q, v.session.directory) for q in v.asked)}</div></section>')
+            f'{behind_line(v.behind)}<div class="asks-list" id="asks-list">{"".join(ask_row(q, v.session.directory) for q in v.asked)}</div>'
+            f'<details class="asks-earlier" id="asks-earlier" hidden><summary class="fold-head v-meta">{FOLD_CHEVRON}<span>answered before the handoff <b class="v-num"></b></span></summary><div class="asks-list"></div></details></section>')
 
 
 def behind_line(b: Behind) -> str:
@@ -2588,7 +2589,7 @@ def ask_row(q: Asked, own: Path) -> str:
     places = link("asked in", q.place) if q.answered in (None, q.place) else link("asked in", q.place) + link("answered in", q.answered)
     answer = f'<div class="prose">{answer_html(q.answer, q.answered.context, own)}</div>' if q.answered else '<p class="ask-none">No answer yet.</p>'
     return f"""
-<details class="ask" data-ask="{esc(q.id)}" data-turn="{q.place.turn if here else ""}" data-from="{"" if here else f"before the handoff, {q.at[:10]}"}" data-answered="{int(bool(q.answer))}" data-words="{esc(f"Again, from {named_turn(q.place)}{came}: {q.words}")}">
+<details class="ask" data-ask="{esc(q.id)}" data-turn="{q.place.turn if here else ""}" data-from="{"" if here else q.at[:10]}" data-earlier="{int(bool(q.answered) and q.answered.context != own)}" data-answered="{int(bool(q.answer))}" data-words="{esc(f"Again, from {named_turn(q.place)}{came}: {q.words}")}">
   <summary><span class="v-num ask-turn"{"" if q.place.number else ' role="img" aria-label="a chat turn"'}{tip(f"{named_turn(q.place)[0].upper()}{named_turn(q.place)[1:]}{came}{chr(10)}{headline_of(q.place)}")}>{q.place.number or ICONS["note"]}</span><span class="ask-state" role="img"></span><span class="ask-title"><span class="ask-q">{strip_links(inline(q.title, paths=False))}</span>{"" if q.answer else ' <span class="ask-says">no answer yet</span>'}</span><button type="button" class="ib ask-pin" data-ask-act="pin" aria-keyshortcuts="s">{ICONS["pin"]}</button></summary>
   <div class="ask-body"><p class="ask-words">{esc(q.words)}</p>{answer}
   <p class="ask-places">{places}</p>

@@ -47,6 +47,17 @@ def test_a_question_of_the_context_before_leads_to_that_contexts_page_and_so_do_
     assert FIRST[:8] in re.search(r'data-words="([^"]*)"', found["Is the lamp on?"])[1], "asked again, it says whose turn it was"
 
 
+def test_only_what_an_earlier_context_answered_is_one_of_the_earlier_questions() -> None:
+    before = Context(FIRST)
+    before.turn("a", "x")
+    before.found(1, ("Why is the pump loud?", "The bearing."), ("Who pays?", ""), ("Is the lamp on?", ""))
+    here = Context(SECOND, day=1, before=FIRST)
+    here.turn("go on", "It is on.")
+    here.found(1, ("Is it raining?", "No."), answers={f"{FIRST}/t01.3": "It is on."})
+    marked = {title: re.search(r'data-earlier="(.)"', row)[1] for title, row in rows(here.render().read_text()).items()}
+    assert marked == {"Is it raining?": "0", "Why is the pump loud?": "1", "Who pays?": "0", "Is the lamp on?": "0"}
+
+
 def test_the_page_says_which_turn_was_not_read_and_how_many_wait() -> None:
     here = Context(FIRST)
     for _ in range(3):

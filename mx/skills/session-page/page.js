@@ -869,7 +869,7 @@ const restore = (s) => {
   mark()
   if (waiting) { pending = s.card; fold(!!s.folded) }
   if (pastList) pastList.open = !!s.pastOpen
-  asks.reopen(s.asks || [])
+  if (s.asks) asks.reopen(s.asks)
   // a fold the save did not know stays as rendered
   rests.forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })
   if (foldLinksButton) foldLinks(!!s.linksFolded)
