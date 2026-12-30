@@ -195,7 +195,7 @@ def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
     lines = conversation(talk(typed, replies(entries)), records_of(session, projects.values(), entries, at))
     given = "\n\n".join([*(tracker_text(*t) for t in trackers.items()), f"<handoff>\n{handoff.text.strip()}\n</handoff>",
                          *(f'<older-handoff name="{Path(h.name).name}">\n{h.text.strip()}\n</older-handoff>' for h in older), "<messages>\n" + "\n\n".join(lines) + "\n</messages>"])
-    answer, cost = ask(given, list(trackers), bool(older))
+    answer, cost = ask(given, list(trackers))
     ran_at = employers.ran_at(them, home, next(iter(worked_in(entries)), ""))
     held = {name: {*map(name_of, t.texts), *t.left} for name, t in trackers.items()}
     return Found(called(session), handoff, older, left_out, answer["threads"], them, ran_at, {name: projects[name] for name in trackers}, held, unread, typed, cost)
@@ -390,8 +390,8 @@ def git(repo: Path, *args: str) -> str:
 # ---- the model -------------------------------------------------------------------
 
 
-def ask(given: str, projects: list[str], older: bool) -> tuple[dict, float]:
-    return answer_to(given, INSTRUCTIONS.read_text(), schema(projects, older), "--site", "thread-reader", "--kind", "understand", "--because", "first")
+def ask(given: str, projects: list[str]) -> tuple[dict, float]:
+    return answer_to(given, INSTRUCTIONS.read_text(), schema(projects), "--site", "thread-reader", "--kind", "understand", "--because", "first")
 
 
 def answer_to(given: str, instructions: str, shape: dict, *about: str) -> tuple[dict, float]:
@@ -408,15 +408,12 @@ def answer_to(given: str, instructions: str, shape: dict, *about: str) -> tuple[
     return answer, result.get("total_cost_usd") or 0
 
 
-def schema(projects: list[str], older: bool) -> dict:
-    """The answer's. Where there are `older` handoffs it opens with a list nothing reads: a model that writes down each thing left there
-    before it judges any raises more of them."""
+def schema(projects: list[str]) -> dict:
     text = {"type": "string"}
     thread = {"thread": text, "words": text, "why": text, "employers_work": {"type": "string", "enum": list(DOUBTS)}, "nearest": {"type": ["string", "null"]}, "why_not": text,
               "tracker": {"type": "string", "enum": projects}, "title": text, "priority": {"type": "integer", "minimum": 1, "maximum": 5},
               "why_priority": text, "size": {"type": "string", "enum": ["XS", "S", "M", "L"]}}
-    left = {"left_in_older": {"type": "array", "items": {"type": "object", "required": ["thing", "becomes"], "properties": {"thing": text, "becomes": text}}}} if older else {}
-    return {"type": "object", "required": [*left, "threads"], "properties": left | {
+    return {"type": "object", "required": ["threads"], "properties": {
         "threads": {"type": "array", "items": {"type": "object", "required": list(thread), "properties": thread}}}}
 
 

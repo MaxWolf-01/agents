@@ -17,7 +17,6 @@ What only the record says, a question nobody answered or a plan of the agent's, 
 
 An `<older-handoff>` stands here because the handoff names it, often in place of saying what is still open: "the picture trial: see that one", "everything older is as it says".
 Each thing the handoff leaves there in this way is a thread too, one by one, though the handoff says no more of it than a name, or nothing: look in the older handoff for what it is.
-Before anything else, list each of them under `left_in_older`, one entry for one thing even where a line names several, with what becomes of it: a thread, or what shows that it is finished or which ticket is its home.
 It counts where the older handoff has it as wanted or still to do, whether or not it quotes the user.
 What the handoff does not leave there was dealt with since, so an older handoff named only as history, or for how something was done, holds no thread.
 
