@@ -98,8 +98,7 @@ gh stack sync --prune           # also delete local branches for merged PRs
 ```
 
 Non-interactive, `sync` prunes only with `--prune`. When the local and remote stacks have
-diverged, it prints both chains, makes no changes, and exits 0 with `Sync aborted`; see
-`references/troubleshooting.md`.
+diverged, it changes nothing and exits **0** with `Sync aborted`; see `references/troubleshooting.md`.
 
 ## Merging
 
@@ -161,8 +160,8 @@ an ancestor of the branch.
   recovery in their recorded owners.
 - `modify` recovery flags may run from any worktree and act on the recorded native operation
   owners; resolve and stage only in the tree the diagnostic names, which need not be the caller's.
-- There is no non-interactive reorder or removal. Errors may suggest `gh stack modify`, which is
-  TUI-only; restructure with `unstack` then `init` instead.
+- There is no non-interactive reorder, rename or removal, though errors may suggest `gh stack modify`:
+  restructure with `unstack` then `init` (`references/troubleshooting.md`).
 
 ## More detail
 
