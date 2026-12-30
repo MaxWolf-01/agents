@@ -1376,21 +1376,23 @@ const types = {
 // ---- the rail: every unit
 
 // A press on the rail holds the rail's redraw until the click it makes has landed, which a row drawn anew under the pointer
-// would never hear.
-let pressing = false, railDue = false;
-$("rail").addEventListener("pointerdown", (e) => { pressing = e.button === 0; }, true);
-addEventListener("click", () => { pressing = false; }, true);
+// would never hear. So does Space on a button of it, which acts as the key is let go.
+let pressing: "pointer" | "key" | null = null, railDue = false;
+$("rail").addEventListener("pointerdown", (e) => { pressing = e.button === 0 ? "pointer" : null; }, true);
+$("rail").addEventListener("keydown", (e) => { if (e.key === " " && e.target.closest("button")) pressing = "key"; }, true);
+addEventListener("click", () => { pressing = null; }, true);
 const released = () => pressing && setTimeout(() => { // after the click
-  pressing = false;
+  pressing = null;
   if (railDue) render();
 });
 for (const type of ["pointerup", "pointercancel", "blur"]) addEventListener(type, released);
-addEventListener("pointermove", (e) => (e.buttons & 1) || released(), true); // let go where no event of it came here
+addEventListener("keyup", (e) => e.key === " " && released(), true);
+addEventListener("pointermove", (e) => (e.buttons & 1) || pressing === "key" || released(), true); // let go where no event of it came here
 
 function render() {
   drawConn();
   if (!ws) return;
-  railDue = pressing;
+  railDue = !!pressing;
   if (!pressing) {
     drawUsage();
     const said = Rows.jobsUnread(read.units);
@@ -2069,7 +2071,7 @@ function drawUsage() {
   $("usage").replaceChildren(...limitsList(plans).map((l) => mount(l, ({ toggle }) => toggleAccount(toggle))));
   if (focused) $("usage").querySelector(`[data-account="${CSS.escape(focused)}"]`)?.focus(); // drawn anew, it keeps the keyboard
 }
-setInterval(drawUsage, 60000); // the time to each reset moves on with no read of the hub
+setInterval(() => { if (pressing) railDue = true; else drawUsage(); }, 60000); // the time to each reset moves on with no read of the hub
 // How long ago a unit's session last finished a turn, as its row on the rail says it; the minute moves on with no read.
 const ago = (at) => agoAt(at, now());
 setInterval(() => { for (const el of document.querySelectorAll(".unit .ago[data-at], #home .ago[data-at]")) el.textContent = ago(+el.dataset.at); }, 30000);
