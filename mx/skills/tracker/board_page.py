@@ -43,6 +43,17 @@ class Absence:
 
 
 @dataclass(frozen=True)
+class Unread:
+    """A ticket whose file does not read, which has no row: the page names the file with each line that
+    is refused and why."""
+
+    slug: str
+    file: str  # its path from the project's root
+    href: str
+    refusals: tuple[tuple[int, str], ...]  # (line, why)
+
+
+@dataclass(frozen=True)
 class Copy:
     """A button that copies `text`: `word` is what the button itself says, `does` what its click
     does, and `note` what the page says once it has."""
@@ -364,6 +375,22 @@ def absence_html(a: Absence) -> str:
     return f'<p class="absent" data-absent="{html.escape(a.source)}"{" hidden" if a.hidden else ""}>{html.escape(a.words)}</p>'
 
 
+UNREAD_OPEN = 3  # with more tickets than this that do not read, the list of them starts folded
+
+
+def unread_html(unread: tuple[Unread, ...]) -> str:
+    """The tickets that do not read, each at the anchor a mark naming it links to."""
+    if not unread:
+        return ""
+    listed = "".join(
+        f'<li id="t-{html.escape(one.slug)}">'
+        + "".join(f'<p><a href="{html.escape(one.href)}" target="_blank">{html.escape(one.file)}:{line}</a> {MARKDOWN.renderInline(why)}</p>' for line, why in one.refusals)
+        + "</li>" for one in unread
+    )
+    count = f"{len(unread)} ticket{' does' if len(unread) == 1 else 's do'} not read"
+    return f'<details class="absent unread"{" open" if len(unread) <= UNREAD_OPEN else ""}><summary>{count}</summary><ul>{listed}</ul></details>'
+
+
 PADDING = {"asks": 0.85, "pri": 0.95}  # the tag's border and the pill's, which sit outside the words
 
 
@@ -531,6 +558,11 @@ ${columns}
   /* what this render did without, said once each */
   .absences { padding: .6rem 1.25rem 0; display: grid; gap: .2rem; max-width: 110rem; margin: 0 auto; }
   .absences:empty { display: none; }
+  .unread summary { cursor: pointer; color: var(--strong); }
+  .unread ul { list-style: none; margin: 0; padding: .2rem 0; display: grid; gap: .3rem; }
+  .unread li { overflow-wrap: anywhere; scroll-margin-top: 4rem; }
+  .unread p { margin: 0; }
+  .unread a { font-family: var(--font-mono); font-size: .78rem; color: var(--accent); }
   .absent { font-size: .92rem; color: var(--muted); border-left: 2px solid var(--accent-2); padding-left: .6rem; }
 
   /* ---- the rows, the graph panel beside them on a wide window ---- */
@@ -573,7 +605,8 @@ ${columns}
   .mermaid:not(:has(svg)) { display: none; }
   /* A drawing's colours are these tokens, so it follows the scheme without being drawn again. A node
      wears its status class: the work that wants the user the accent, the rest steps back to the
-     edge; ghost is a done ticket shown as context, and proposed is not ruled on: both dashed. */
+     edge; ghost is a done ticket shown as context, proposed is not ruled on, and unread is a
+     ticket whose file does not read: all dashed. */
   .pele { --pele-bg: var(--ground); --pele-fg: var(--body); --pele-muted: var(--muted); --pele-line: var(--muted);
     --pele-surface: var(--ground); --pele-surface-alt: var(--ground); --pele-border: var(--edge); }
   .pele-node.review rect { fill: var(--wash); stroke: var(--accent); }
@@ -586,6 +619,8 @@ ${columns}
   .pele-node.proposed .pele-label { fill: var(--body); }
   .pele-node.blocked rect, .pele-node.done rect { fill: var(--ground); stroke: var(--edge); }
   .pele-node.ghost rect { fill: var(--ground); stroke: var(--edge); stroke-dasharray: 2 3; }
+  .pele-node.unread rect { fill: var(--ground); stroke: var(--accent-2); stroke-dasharray: 2 3; }
+  .pele-node.unread .pele-label { fill: var(--accent-2); }
   .pele-node.blocked .pele-label, .pele-node.done .pele-label, .pele-node.ghost .pele-label { fill: var(--muted); }
   .pele-node.cur rect { stroke-width: 2.5px; }
 
@@ -686,6 +721,7 @@ ${columns}
   .chips { grid-area: chips; display: flex; gap: .35rem; justify-content: flex-end; flex-wrap: wrap; }
   .chip { color: var(--body); overflow-wrap: anywhere; }
   .chip.done { color: var(--muted); text-decoration: line-through; }
+  .chip.unread { color: var(--accent-2); }
   .rp { color: var(--accent); }
   .rp:hover { text-decoration: underline; text-underline-offset: 3px; }
   /* a GitHub reference in the look of its state; github.SAYS says the same in words on hover.

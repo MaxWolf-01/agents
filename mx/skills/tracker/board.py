@@ -86,7 +86,7 @@ import tyro
 
 from board_page import (  # the page: what it shows as values, their markup and its template, beside this script
     ALONE, COPY_CAP, GRAPH_WINDOW, MARKDOWN, OVERLAY, PAGE, VIEW_JS, Absence, Artefact, Asked, Block, Briefed, Copy, Group, Mark,
-    MarkKind, Pill, Row, View, Worked, absence_html, briefing_html, column_tokens, group_html, pill_html,
+    MarkKind, Pill, Row, Unread, View, Worked, absence_html, briefing_html, column_tokens, group_html, pill_html, unread_html,
 )
 import briefing  # the board briefing: the session that writes it, and the cache it lives in, beside this script
 import github  # the state of the pull requests and issues the tickets name, beside this script
@@ -98,7 +98,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "session-page"))
 from session_page import PAGE as SESSION_PAGE, SESSIONS, agent_repo_at, pages_directory  # noqa: E402  where a session's page lives
 from base_harness import Session as Recorded, own_homes, read_transcript, recorded_sessions, title as kept_title  # noqa: E402  the sessions of this machine
 
-STATUS_SYMBOL = {"done": "✓", "review": "◉", "claimed": "⟳", "open": "○", "blocked": "⊘", "proposed": "◌"}
+STATUS_SYMBOL = {"done": "✓", "review": "◉", "claimed": "⟳", "open": "○", "blocked": "⊘", "proposed": "◌", "unread": "?"}
 
 # What a row's marks stand for: the word the row shows, and what that word means. Each tip is
 # built from the map beside it, so the row and its own explanation cannot drift apart.
@@ -178,7 +178,7 @@ def started(args: Args, tickets_root: Path, repo: Path, out: Path) -> "Watch":
     try:
         render(tickets_root, repo, out)
     except ticket_files.Refused as refused:
-        sys.exit(f"board: the tracker holds a ticket no reader can read:\n{refused}")
+        sys.exit(f"board: {refused}")
     address = None
     if args.open:
         address = served(tickets_root.parent, out)
@@ -255,6 +255,7 @@ class Reading:
     briefing: "briefing.Briefing | None" = None
     transcripts: bool = True  # whether this account has any session's here
     no_model: str = ""  # why this machine has no model to write a briefing, where it has none
+    unread: tuple[Unread, ...] = ()  # the tickets that do not read, which have no row
 
 
 def read(root: Path, repo: Path, out: Path) -> Reading:
@@ -265,12 +266,12 @@ def read(root: Path, repo: Path, out: Path) -> Reading:
     session_log.cache_clear()
     recorded_here.cache_clear()
     with ticket_files.held_still():
-        tickets = load_tickets(root, repo, out.parent)
+        tickets, unread = load_tickets(root, repo, out.parent)
     log = git_log(code)
     out.parent.mkdir(parents=True, exist_ok=True)
     gh = github.resolve(gh_shown(tickets), github.cache_path(out))
     said = briefing.Briefing.read(briefing.cache_path(out))
-    return Reading(code.name, tickets, log, datetime.datetime.now(), gh, said, bool(recorded_here()), "" if said else briefing.missing())
+    return Reading(code.name, tickets, log, datetime.datetime.now(), gh, said, bool(recorded_here()), "" if said else briefing.missing(), unread)
 
 
 def statuses(tickets: list["Ticket"]) -> tuple[tuple[str, str], ...]:
@@ -294,7 +295,7 @@ def tracker_statuses(root: Path, repo: Path) -> tuple[tuple[str, str], ...]:
     load of the tracker per watcher start. The links are no part of a status, so this writes them
     from the tracker's own directory (briefing_state does the same)."""
     with ticket_files.held_still():
-        return statuses(load_tickets(root, repo, root.parent))
+        return statuses(load_tickets(root, repo, root.parent)[0])
 
 
 def watch(watching: "Watch", tickets_root: Path, repo: Path, out: Path) -> "Watch":
@@ -627,7 +628,8 @@ def briefing_state(root: Path, repo: Path) -> str:
     tickets from the agent repo, the commits and the name from the project it plans, which is the
     repo that session reads for what the tickets cannot say."""
     code = project(root)
-    return state_of(code.name, view(load_tickets(root, repo, root.parent)), git_log(code))
+    tickets, unread = load_tickets(root, repo, root.parent)
+    return state_of(code.name, view(tickets), git_log(code), unread)
 
 
 # ---- the board briefing ---------------------------------------------------
@@ -644,9 +646,9 @@ the brief, what it waits on, its open questions.
 """
 
 
-def state_of(project: str, board: "View", log: str) -> str:
+def state_of(project: str, board: "View", log: str, unread: Sequence[Unread] = ()) -> str:
     """The tracker written out for the briefing session: every row the board shows, as the board
-    shows it, under the tree it is part of, and the commits behind it.
+    shows it, under the tree it is part of, the tickets that do not read, and the commits behind it.
 
     Nothing here is more than the board itself says. The file each line ends with is what the
     session reads for the rest, and the repo around it is what it is for."""
@@ -654,6 +656,8 @@ def state_of(project: str, board: "View", log: str) -> str:
     tickets = [r.ticket for r in board.rows.values()]
     for tree in trees_of(tickets):
         written.append(f"## {tree}\n" + "".join(state_line(board.rows[t.slug]) for t in in_tree(tickets, tree)))
+    if unread:
+        written.append("## tickets that do not read, so what they hold is not known\n" + "".join(f"{one.file}:{line}: {what}\n" for one in unread for line, what in one.refusals))
     return "\n".join(written + [f"## the last commits\n{log.strip()}\n"])
 
 
@@ -666,7 +670,7 @@ def state_line(r: "Row") -> str:
     said = " · ".join(marks) + "\n"
     if t.brief:
         said += f"  brief: {plain(t.brief)}\n"
-    if waits := [m.shows for m in r.marks if m.kind == "chip"]:
+    if waits := [m.shows + (" (does not read)" if m.look == "unread" else "") for m in r.marks if m.kind == "chip"]:
         said += f"  waits on: {', '.join(waits)}\n"
     for q in r.questions:
         if not q.of:  # a folded child's question is on its own line
@@ -832,7 +836,7 @@ class Ticket:
     needs_user: bool  # whether the user is in the loop for it, so no worker takes it
     parent: str | None
     tree: str
-    blocked_by: list[tuple[str, str]]  # (slug, status) per ticket it waits on
+    blocked_by: list[tuple[str, str]]  # (slug, status) per ticket it waits on, "unread" for one that does not read
     gh: list[str]  # the pull requests and issues the ticket names, as owner/repo#number
     blocks: tuple["Block", ...]  # what the ticket reads as opened, in the order the page shows them
     diffview: str | None
@@ -845,6 +849,7 @@ class Ticket:
     under: str | None = None  # the parent ticket whose row this one folds under (board.folded)
     unseen: bool = False  # whether it landed without the user having looked at it
     retired: tuple[str, ...] = ()  # the blockers retired since the edge was written, which have no row
+    under_unread: tuple[str, ...] = ()  # its ancestors that do not read
 
 
 @dataclass(frozen=True)
@@ -856,40 +861,46 @@ class Beside:
     shows: Mapping[str, Mapping[Path, bool]]  # each ticket's artefacts, by its slug, each with whether it runs
 
 
-def load_tickets(root: Path, repo: Path, here: Path) -> list[Ticket]:
-    """Every ticket the board shows, as the tracker and what stands beside it are now. `here` is the
-    directory the page is written in, which every link on it is relative to."""
+def load_tickets(root: Path, repo: Path, here: Path) -> tuple[list[Ticket], tuple[Unread, ...]]:
+    """Every ticket the board shows, as the tracker and what stands beside it are now, and those that do
+    not read. `here` is the directory the page is written in, which every link on it is relative to."""
     read = ticket_files.tracker_of(root, start=project(root))  # what merged is read in the code repo it plans, wherever the board runs from
-    return tickets_of(read, Beside(
+    refused = ticket_files.unread_in(read.tickets.values(), read)
+    return tickets_of(read, refused, Beside(
         {slug: ticket_sessions(one.path, repo) for slug, one in read.tickets.items()},
         {slug for slug in read.tickets if review_file(root, slug).is_file()},
         {slug: {file: runs(file) for file in artefacts(show_dir(one.path), show_dir(one.path).rglob("*")) if file.is_file()} for slug, one in read.tickets.items()},
-    ), here)
+    ), here), unread_of(read, refused, here)
 
 
-def tickets_of(read: "ticket_files.Tracker", beside: Beside, here: Path, opened: bool = True) -> list[Ticket]:
-    """Every ticket the board shows, read through the one parser of a ticket file; refused where a
-    file is one no reader can read, with its own file and line. Without `opened`, for a reader of the
-    rows alone, a ticket holds none of what it reads as opened, which is most of the time this takes.
+def unread_of(read: "ticket_files.Tracker", refused: Mapping[str, Sequence["ticket_files.Refusal"]], here: Path) -> tuple[Unread, ...]:
+    """The tickets that do not read, each file named from the project's root."""
+    return tuple(Unread(slug, shorten(str(read.tickets[slug].path), project(read.root)), href(read.tickets[slug].path, here),
+                        tuple((one.line, one.what) for one in said)) for slug, said in refused.items())
+
+
+def tickets_of(read: "ticket_files.Tracker", unread: Collection[str], beside: Beside, here: Path, opened: bool = True) -> list[Ticket]:
+    """Every ticket the board shows, read through the one parser of a ticket file: all but the `unread`
+    ones. Without `opened`, for a reader of the rows alone, a ticket holds none of what it reads as
+    opened, which is most of the time this takes.
 
     One directory holds them all: ticket files are written and committed in the tracker's own
     checkout, claims and review flips included, so nothing of a build in flight is anywhere else."""
-    ticket_files.refuse([refusal for one in read.tickets.values() for refusal in ticket_files.refusals_of(one, read)])
-    under = folded(read)
-    tickets = [shown(one, read, beside, here, under.get(one.slug), opened) for one in read.tickets.values()]
+    under = folded(read, unread)
+    tickets = [shown(one, read, unread, beside, here, under.get(one.slug), opened) for one in read.tickets.values() if one.slug not in unread]
     ids = [slug_id(one.slug) for one in tickets]
     assert len(ids) == len(set(ids)), f"slugs collide as mermaid ids: {sorted(ids)}"
     return sorted(tickets, key=lambda one: one.slug)
 
 
-def folded(read: "ticket_files.Tracker") -> dict[str, str]:
+def folded(read: "ticket_files.Tracker", unread: Collection[str]) -> dict[str, str]:
     """The rows that fold under their parent ticket's row, each to that parent's slug. Every child
     of a parent at its close-out does, since the user rules on the parent whole with them. Under a
     parent still being built, each child in review that is merged into the parent's branch does,
-    since it waits for that close-out, not on the user."""
+    since it waits for that close-out, not on the user. An unread parent has no row to fold under."""
     return {
         one.slug: one.parent for one in read.tickets.values()
-        if one.parent in read.tickets
+        if one.parent in read.tickets and one.parent not in unread
         and (read.tickets[one.parent].status == "review" or tracker.merged_under_parent(one, read))
     }
 
@@ -907,21 +918,23 @@ def tree_of(slug: str, tickets: dict[str, "ticket_files.Ticket"]) -> str:
 
 
 def shown(
-    read: "ticket_files.Ticket", whole: "ticket_files.Tracker", beside: Beside, here: Path,
+    read: "ticket_files.Ticket", whole: "ticket_files.Tracker", unread: Collection[str], beside: Beside, here: Path,
     under: str | None, opened: bool,
 ) -> Ticket:
     """One ticket as the board shows it: what its file says, plus the status derived from what it
     waits on, and the review page and sessions beside it. An open ticket is blocked while a
-    blocker the board can see holds it back, as the frontier reads it (tracker.frees)."""
+    blocker the board can see holds it back, as the frontier reads it (tracker.frees), and while a
+    blocker or an ancestor does not read."""
     assert_safe_name(read.slug)
     tickets = whole.tickets
-    blocked_by = [(ref, ref_status(ref, tickets)) for ref in read.blocked_by]
+    blocked_by = [(ref, "unread" if ref in unread else ref_status(ref, tickets)) for ref in read.blocked_by]
+    under_unread = tuple(one.slug for one in whole.ancestors(read.slug) if one.slug in unread)
     freed = [
-        ref for ref, state in blocked_by if state != "done" and ref in tickets
+        ref for ref, state in blocked_by if state not in ("done", "unread") and ref in tickets
         and tracker.frees(tickets[ref], read, whole)
     ]
     status = read.status
-    if status == "open" and any(state != "done" and ref not in freed for ref, state in blocked_by):
+    if status == "open" and (under_unread or any(state != "done" and ref not in freed for ref, state in blocked_by)):
         status = "blocked"
     return Ticket(
         slug=read.slug,
@@ -943,6 +956,7 @@ def shown(
         under=under,
         unseen=read.unseen,
         retired=tuple(ref for ref in read.blocked_by if ref not in tickets),
+        under_unread=under_unread,
     )
 
 
@@ -1033,7 +1047,7 @@ def content_stamp(reading: Reading) -> str:
     gh, said = reading.gh, reading.briefing
     key = repr((
         reading.project, reading.tickets, reading.log, sorted(gh.states.items()), gh.missing,
-        said and (said.text, said.written), absences(reading),
+        said and (said.text, said.written), absences(reading), reading.unread,
     ))
     return hashlib.sha1(key.encode()).hexdigest()[:16]
 
@@ -1421,19 +1435,38 @@ def node_defs(tickets: list[Ticket], drawing: set[str], ghost: set[str]) -> list
     return lines
 
 
+def unread_refs(shown: list[Ticket]) -> dict[str, str]:
+    """The unread tickets that live ones of `shown` wait on, each with the tree it is drawn in: that of
+    the first to wait on it, its own not being known."""
+    found: dict[str, str] = {}
+    for t in shown:
+        for ref, state in t.blocked_by if t.status != "done" else ():
+            if state == "unread":
+                found.setdefault(ref, t.tree)
+    return found
+
+
+def unread_defs(slugs: Iterable[str]) -> list[str]:
+    """The node of each unread ticket, linked to the note that says why it does not read."""
+    return [line for slug in slugs for label in [f"{STATUS_SYMBOL['unread']} {slug}"]
+            for line in (f'  {node_id(slug)}["{label}"]:::unread', f'  click {node_id(slug)} "#t-{slug}" "{label}, which does not read"')]
+
+
 def tree_graph(tickets: list[Ticket], tree: str) -> str | None:
-    """One tree's dependency graph, edges only: the live tickets of the tree and the done blockers
-    they wait on, minus every ticket with no edge. None when nothing in the tree waits on
+    """One tree's dependency graph, edges only: the live tickets of the tree and the done and unread
+    blockers they wait on, minus every ticket with no edge. None when nothing in the tree waits on
     anything."""
     by_slug = {t.slug: t for t in tickets}
     inside = [t for t in tickets if t.tree == tree]
     include, ghost = drawn(inside, by_slug)
+    unread = unread_refs(inside)
+    include |= unread.keys()
     edges = [(ref, t.slug) for t in inside if t.slug in include
              for ref, _ in t.blocked_by if ref in include]
     slugs = {slug for edge in edges for slug in edge}
     if not slugs:
         return None
-    lines = ["flowchart LR", *node_defs(tickets, slugs, ghost & slugs)]
+    lines = ["flowchart LR", *node_defs(tickets, slugs, ghost & slugs), *unread_defs(unread)]
     lines.extend(f"  {node_id(a)} --> {node_id(b)}" for a, b in edges)
     return "\n".join(lines)
 
@@ -1445,10 +1478,12 @@ def board_graph(tickets: list[Ticket]) -> dict | None:
     one waits on is its dashed context there too. None when nothing waits on anything."""
     by_slug = {t.slug: t for t in tickets}
     include, ghost = drawn(tickets, by_slug)
+    unread = unread_refs(tickets)
+    include |= unread.keys()
     # the tree a node sits under is named as the pill names it, since the page composes this graph
     # by hiding the trees whose pills are off
     edges = [
-        (by_slug[ref].tree or ALONE, node_id(ref), t.tree or ALONE, node_id(t.slug))
+        ((unread[ref] if ref in unread else by_slug[ref].tree) or ALONE, node_id(ref), t.tree or ALONE, node_id(t.slug))
         for t in tickets if t.slug in include
         for ref, _ in t.blocked_by if ref in include
     ]
@@ -1461,7 +1496,7 @@ def board_graph(tickets: list[Ticket]) -> dict | None:
         nodes = [
             {"id": node_id(t.slug), "lines": node_defs([t], {t.slug}, ghost & {t.slug})}
             for t in in_tree(tickets, tree) if node_id(t.slug) in connected
-        ]
+        ] + [{"id": node_id(ref), "lines": unread_defs([ref])} for ref, at in unread.items() if (at or ALONE) == tree]
         if nodes:
             parts["trees"].append({"name": tree, "nodes": nodes})
     return parts
@@ -1523,6 +1558,8 @@ def shown_row(t: Ticket, under: tuple[Row, ...], kids: dict[str, list[Ticket]], 
 TREE_TIP = "The top-level ticket this one's work is part of. Its pill in the top bar hides and shows the tree's rows."
 REVIEW_TIP = "This build's review page: the diff, with a place to write on it (d)."
 FREED_TIP = "Builds on {ref}, in review and merged into the parent ticket's branch: this can start before you rule on it."
+UNREAD_TIP = "Waits on {ref}, whose file does not read, so whether it is done is not known. A click goes to why."
+UNDER_UNREAD_TIP = "Part of {ref}, whose file does not read. A click goes to why."
 UNKNOWN_REF = "A pull request or issue this ticket names, on GitHub."
 
 
@@ -1550,7 +1587,8 @@ def marks_of(t: Ticket, kin: int, gh: dict[str, str]) -> tuple[Mark, ...]:
           for ref in t.gh for repo, num in [ref.split("#")] for state in [gh.get(ref)]),
         Mark("time", SIZES[t.size][0], SIZE_TIP),
         Mark("pri", f"p{t.priority} {PRIORITY[t.priority][0]}", PRIORITY_TIP, look=f"p{t.priority}"),
-        *(Mark("chip", ref, FREED_TIP.format(ref=ref) if ref in t.freed
+        *(Mark("chip", ref, UNDER_UNREAD_TIP.format(ref=ref), look="unread", href=ref_anchor(ref)) for ref in t.under_unread),
+        *(Mark("chip", ref, UNREAD_TIP.format(ref=ref) if status == "unread" else FREED_TIP.format(ref=ref) if ref in t.freed
                else f"Waits on {ref}, {'done' if status == 'done' else 'not done yet'}.", look=status,
                href="" if ref in t.retired else ref_anchor(ref))
           for ref, status in t.blocked_by),
@@ -1786,7 +1824,7 @@ def with_kids(r: Row) -> list[Row]:
 
 def blockers_of(t: Ticket) -> list[str]:
     """The blockers one row shows, as the reader sees them written."""
-    return [ref for ref, _ in t.blocked_by]
+    return [*t.under_unread, *(ref for ref, _ in t.blocked_by)]
 
 
 def blocker_refs(tickets: list[Ticket]) -> list[str]:
@@ -1838,7 +1876,7 @@ def render_page(reading: Reading, stamp: str, stamp_src: str) -> str:
         project=html.escape(reading.project), chips="".join(map(pill_html, board.pills)),
         groups="".join(map(group_html, board.groups)), graphs=graphs, log=log_html,
         columns="".join(column_tokens(selector, widths) for selector, widths in columns(board).items()),
-        absences="".join(map(absence_html, notes)), briefing=briefing_html(briefed(reading.briefing, board)),
+        absences=unread_html(reading.unread) + "".join(map(absence_html, notes)), briefing=briefing_html(briefed(reading.briefing, board)),
         footmeta=footmeta, stamp=stamp, stamp_src=html.escape(stamp_src),
     )
 
