@@ -508,7 +508,7 @@ def test_a_queue_written_while_one_held_every_worker_is_read_on(home: Path) -> N
     put(item("a"), item("b"))
     said = json.loads((home / "queue/state.json").read_text())
     old = {key: said[key] for key in ("ended", "first", "only", "seen")} | {
-        "held": {B: A}, "starting": [A, "agent@xmg19"], "waiting": [{key: value for key, value in one.items() if key != "by"} for one in said["waiting"]]}
+        "held": {B: A}, "starting": [A, "agent@xmg19"], "waiting": [{key: value for key, value in one.items() if key not in ("by", "harness")} for one in said["waiting"]]}
     (home / "queue/state.json").write_text(json.dumps(old))
     now = queue.load()
     assert now.waiting == (replace(item("a"), by=()), replace(item("b"), by=())) and now.held == {B: A} and now.starting == {A: queue.Start("agent@xmg19", item("a").asked)}

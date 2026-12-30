@@ -503,15 +503,15 @@ def test_a_ticket_naming_a_repo_the_list_lacks_starts_no_worker() -> None:
 
 def test_a_placed_spawn_takes_its_account_from_the_flag_else_the_environment() -> None:
     world = spawning()
-    world.answers["hosts place"] = f"{FAR}\tisolated\n"
+    world.answers |= {"hosts place": f"{FAR}\tisolated\n", "runs-on gemini-4-neon": "agy\n"}
     asked = []
     for env, flags in (({}, []), ({"DISPATCH_ACCOUNT": "work"}, []), ({"DISPATCH_ACCOUNT": "work"}, ["--account", "other", "--needs", "gpu", "--needs", "display"])):
         world.env = env
         world.recorded()
-        assert world.play("ctl", *flags, "spawn", SLUG, "opus") == 0
+        assert world.play("ctl", *flags, "spawn", SLUG, "gemini-4-neon") == 0
         assert world.said == [f"placing {SLUG} on {FAR}"] and world.runs == [("main", SLUG, FAR)]
         asked += [line for line in world.ran if line.startswith("hosts place")]
-    assert asked == ["hosts place personal --harness claude", "hosts place work --harness claude", "hosts place other --needs gpu --needs display --harness claude"]
+    assert asked == ["hosts place personal --harness agy", "hosts place work --harness agy", "hosts place other --needs gpu --needs display --harness agy"]
 
 
 @pytest.mark.parametrize("code, says", [
@@ -560,12 +560,12 @@ def test_a_spawn_on_the_machine_it_named_waits_there_and_keeps_its_record() -> N
 def test_a_spawn_without_a_host_is_handed_to_the_queue_with_what_starts_it_later() -> None:
     world = spawning(env={"PATH": "/bin", "DISPATCH_EFFORT": "low", "SECRET": "x"}, session="s1", runner="/w/runner")
     world.files[Path("/w/runner")] = ""
-    world.answers["^queue add"] = 0
-    assert world.play("ctl", "--account", "work", "--needs", "gpu", "--setup-cmd", "make it", "spawn", SLUG, "opus", "--kind", "make") == 0
+    world.answers |= {"^queue add": 0, "runs-on gemini-4-neon": "agy\n"}
+    assert world.play("ctl", "--account", "work", "--needs", "gpu", "--setup-cmd", "make it", "spawn", SLUG, "gemini-4-neon", "--kind", "make") == 0
     assert world.given[-1].command == (
-        "queue", "add", f"dispatch-lamp-{SLUG}", "--account", "work", "--needs", "gpu", "--harness", "claude", "--",
+        "queue", "add", f"dispatch-lamp-{SLUG}", "--account", "work", "--needs", "gpu", "--harness", "agy", "--",
         "env", "PATH=/bin", "DISPATCH_EFFORT=low", "DISPATCH_RUNNER=/w/runner", "DISPATCH_SESSION=s1", "DISPATCH_QUEUED=main",
-        "/mx/skills/dispatch/dispatch.py", "ctl", "--host", "{}", "--setup-cmd", "make it", "spawn", SLUG, "opus", "--kind", "make")
+        "/mx/skills/dispatch/dispatch.py", "ctl", "--host", "{}", "--setup-cmd", "make it", "spawn", SLUG, "gemini-4-neon", "--kind", "make")
     assert (started(world), world.runs, world.waits) == ([], [], [])
 
 

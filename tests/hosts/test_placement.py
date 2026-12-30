@@ -282,7 +282,7 @@ def test_a_spawn_goes_only_where_its_base_harness_can_run_and_waits_for_one_nobo
     cannot, can = r("agent@xmg19", harnesses={"agy": SIGNED_OUT, "claude": None}), r("agent@pc", pressure=9, harnesses={"agy": None, "claude": None})
     assert hosts.place([cannot, can], "personal", (), "agy") == ([("agent@pc", True)], 0)
     assert [target for target, _ in hosts.place([cannot, can], "personal", (), "claude")[0]] == ["agent@xmg19", "agent@pc"]
-    assert hosts.place([cannot, r("agent@pc", state="unreachable")], "personal", (), "agy") == ([], WAITS)
+    assert [hosts.place([cannot, r("agent@pc", state=state)], "personal", (), "agy") for state in ("unreachable", "locked")] == [([], WAITS)] * 2
     slow = r("agent@pc", harnesses={"agy": hosts.UNSAID})
     assert hosts.place([cannot, slow], "personal", (), "agy") == ([], WAITS), "a slow answer is no refusal"
     assert hosts.place([cannot], "personal", (), "agy") == ([], NEVER) == hosts.place([can], "personal", (), "pi")
@@ -308,7 +308,8 @@ def test_place_refuses_an_account_no_entry_names_and_says_what_no_host_can_run(t
     assert f"0 of 6 slots held on pc   cpu -% waiting   - free for workers   offers -   no worker on agy: {SIGNED_OUT}\n" in nowhere.stderr
     assert nowhere.returncode == 1 and nowhere.stderr.endswith(
         f"no host on account personal can run a worker on agy: agent@pc: {SIGNED_OUT}; max@desk: {SIGNED_OUT}\n")
-    assert hosts.no_such_account([entry(account=None)], "work") is None, "a list that names no account has none to hold a spawn to"
+    (tmp_path / "machines.json").write_text(json.dumps(listed[1:]))
+    assert "no machine runs workers on account" not in in_process(hosts.main, "place", "work").stderr, "a list that names no account has none to hold a spawn to"
 
 
 def test_each_host_comes_with_whether_it_is_isolated_and_one_whose_entry_does_not_say_is_not() -> None:
