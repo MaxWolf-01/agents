@@ -2219,8 +2219,8 @@ function levelsOf(x) {
       if (on) for (const y of ALL) if (holds(fold, y)) CARDS.get(y.f.key)?.classList.add("collapsed");
       inHand();
     } } : null,
-    { get open() { return !isClosed(card); }, set open(on) { if (on === isClosed(card)) toggleCard(card); inHand(); } },
-    f.length != null && (f.before || card?.querySelector("tr.gap")) ? { get open() { return !!f.before; }, set open(on) { if (on !== !!f.before) Promise.resolve(toggleWholeFile(f)).then(inHand); } } : null,
+    { get open() { return !isClosed(card); }, set open(on) { toggleCard(card); inHand(); } },
+    f.length != null && (f.before || card?.querySelector("tr.gap")) ? { get open() { return !!f.before; }, set open(on) { Promise.resolve(toggleWholeFile(f)).then(inHand); } } : null,
   ];
 }
 const DETAIL = {
