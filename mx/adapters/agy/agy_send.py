@@ -8,17 +8,15 @@ from agy import agy_directory, home
 from agy_hook import process, session_id
 from agy_sessions import registered
 from agy_type import Terminal
-from base_harness import LiveSession, Tmux, Unreachable, began, holds, own_tmux, placed, proc, runs
+from base_harness import Tmux, began, holds, own_tmux, placed, proc, runs
+from mailbox import signed
 
 HOLDS = ("agentapi", "ANTIGRAVITY_AGENTAPI_EXE")
 WAKE_TIMEOUT = 3.0
 # agy runs PreInvocation before writing an agentapi message into transcript_full.jsonl, so PreInvocation delivers the
 # waiting mail from the mailbox and agentapi only wakes the idle turn.
 WAKE_NUDGE = "New mail arrived."
-
-
-def send(session: LiveSession, text: str, sender: str) -> None:
-    raise Unreachable("agy tells the way in to the session's own commands alone")
+LETTERS = False
 
 
 def address() -> dict:
@@ -28,7 +26,7 @@ def address() -> dict:
             "alone": bool(pid) and open_in(pid) == [session]}
 
 
-def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux) -> tuple[bool, str]:
+def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux, sender: str = "") -> tuple[bool, str]:
     """Wake an idle agy session once, without waiting.
 
     Where the original process still holds the session and is idle, `agentapi` wakes it with `WAKE_NUDGE` when `msg_id`
@@ -56,7 +54,7 @@ def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux) -> t
         if live.id == session and live.interactive and runs(live) and live.state in ("idle", "background"):
             pane = placed(live).pane
             if pane and holds(pane, live.pid, tmux):
-                return Terminal(tmux).wake(pane, text)
+                return Terminal(tmux).wake(pane, signed(text, sender))
     return False, f"no idle agy pane holds session {session}"
 
 

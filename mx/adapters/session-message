@@ -11,11 +11,13 @@ session of another machine asked for: MX_ASKED_BY then holds that session's addr
 
 `is`, run by a command of a session, exits 0 where that is the session at an address, and 1 where it is another, or none.
 
-`send` stores the message in the session's mailbox (`~/.local/state/mx/mail/<session id>/`) and wakes an idle session
-immediately without waiting. Where the session is closed, busy, or has a draft or dialog in the way, the message stays
-in the mailbox until the session starts, prompts, or ends its turn.
+`send` stores the message in the session's mailbox (`~/.local/state/mx/mail/<session id>/`) and wakes an idle session at
+once. For a busy one it waits up to 35 s, in which a turn that was just ending has ended or the message was read. Else, and
+where the session is closed or has a draft or dialog in the way, the message stays in the mailbox until the session's next
+step, prompt or end of a turn.
 
-`shown` marks a job's end as already shown directly to the session that started it and removes its unread mail.
+`shown` marks a job's end as already shown directly to the session that started it and removes its unread mail, until the
+session proves to have died before its transcript held that.
 `shown-away` does so for the jobs of other machines whose ends stand in what `job` printed, which it reads on stdin.
 
 Exit codes of `send`:
@@ -58,17 +60,15 @@ def is_it(to: str, reads_stdout: bool) -> int:
 def send(
     text: str,
     to: str,
-    deadline: float,
     sender: str,
     subject: str,
-    hold: float,
     msg_id: str,
     about: str,
     job_dir: Path | None,
     wake: bool,
 ) -> int:
     code, said = base_harness.deliver(
-        text, to, deadline, sender, subject, hold, msg_id=msg_id, about=about, job_dir=job_dir, wake=wake,
+        text, to, sender, subject, msg_id=msg_id, about=about, job_dir=job_dir, wake=wake,
     )
     print(said, file=sys.stderr if code else sys.stdout)
     return code
@@ -83,22 +83,25 @@ def mark_shown(job_dir: Path, to: str, msg_id: str, reads_stdout: bool, untold: 
     meta = mailbox.parse_meta(job_dir / "meta")
     if meta is None:
         return 1
-    if not untold:
-        mailbox.write_atomic(job_dir / "told", "told\n")
-    target_id = msg_id or mailbox.job_id_for(job_dir.name, meta)
-    parsed = json.loads(to)
-    raw = str(parsed.get("session") or meta.get("session") or "")
-    if not untold:
-        crossing.shown(raw, base_harness.machine(), [job_dir.name], mailbox.status_in(job_dir))
-    mailbox.remove_job_mail(mailbox.resolve_session(raw), target_id, raw)
+    raw = str(json.loads(to).get("session") or meta.get("session") or "")
+    if untold:
+        mailbox.remove_job_mail(mailbox.resolve_session(raw), msg_id or mailbox.job_id_for(job_dir.name, meta), raw)
+    else:
+        crossing.shown(raw, base_harness.machine(), [job_dir.name], mailbox.status_in(job_dir), reader())
     return 0
+
+
+def reader() -> dict | None:
+    """The process of the session this runs in, whose memory a crash takes; None where nobody goes on with that session."""
+    here = json.loads(base_harness.address() or "{}")
+    return {"pid": here["pid"], "began": here["started"]} if here.get("pid") and not here["unattended"] else None
 
 
 def shown_away(printed: str, reads_stdout: bool) -> int:
     session = base_harness.session_id() if base_harness.address() else ""
     if not session or reads_stdout and not base_harness.reads(sys.stdout.fileno()):
         return 1
-    crossing.shown_in(session, printed)
+    crossing.shown_in(session, printed, reader())
     return 0
 
 
@@ -133,13 +136,13 @@ def command():
         to: str
         """The address, as `address` printed it."""
         deadline: float = 0.0
-        """Accepted for callers from earlier releases; ignored because delivery does not block."""
+        """Accepted from the jobs an earlier release started, and ignored."""
         sender: str = ""
         """Who the message is from."""
         subject: str = ""
         """What the message is about, in a few words."""
         hold: float = 0.0
-        """Accepted for callers from earlier releases; ignored because delivery does not block."""
+        """Accepted from the jobs an earlier release started, and ignored."""
         id: str = ""
         """Durable message id used for deduplication in the session's transcript."""
         about: str = ""
@@ -150,7 +153,7 @@ def command():
         """Whether to wake an idle session immediately."""
 
         def run(self) -> int:
-            return send(self.text, self.to, self.deadline, self.sender, self.subject, self.hold, self.id, self.about, self.job_dir, self.wake)
+            return send(self.text, self.to, self.sender, self.subject, self.id, self.about, self.job_dir, self.wake)
 
     @dataclass
     class Shown:

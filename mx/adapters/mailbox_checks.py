@@ -87,13 +87,13 @@ def jobs_read(jobs: Path) -> Iterator[set[str]]:
         yield found
 
 
-def make_record(session_id: str, *contexts: str, given_up_from: str = "", held: dict | None = None) -> dict:
+def make_record(session_id: str, *contexts: str, given_up_from: str = "", held: dict | None = None, harness: str = "claude") -> dict:
     """Create a session record on disk, plus optional given-up id pointing to it."""
     rec = {
         "id": session_id,
         "code": session_id[:4],
         "names": ["work"],
-        "contexts": [{"id": c, "harness": "claude", "since": 1000.0, "why": "new"} for c in contexts],
+        "contexts": [{"id": c, "harness": harness, "since": 1000.0, "why": "new"} for c in contexts],
         "origin": None,
         "held": held,
         "machine": {"host": base_harness.host(), "moves": 0},

@@ -5,7 +5,7 @@
 # ///
 """Keep mx's record of the session a hook's event happens in (`operation_record.py`), from its first prompt on.
 
-It reads the hook's JSON on stdin: a prompt, a step between tool calls, a turn's end, and a start that follows a `/clear`, a fork, a compaction or a resume.
+It reads the hook's JSON on stdin: a prompt, a step between tool calls, a turn's end, and a session's start, whatever it follows.
 With `--mail-only`, it checks only the session's mailbox between steps without touching the record or sweeping jobs.
 A session is told its id where that is new to its context.
 The user who opens a session that is open in another window is told so at once, and a prompt in a process that does not go on with the session is refused.
@@ -27,7 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters"))
 
 from base_harness import (  # noqa: E402
-    TookTooLong, began, by_context, compacted, harness_process, off, prompted, read, resumed, turn_ended, wake_session, went_over, within,
+    TookTooLong, began, by_context, compacted, harness_process, off, prompted, read, resumed, turn_ended, went_over, within,
 )
 import crossing  # noqa: E402
 import mailbox  # noqa: E402
@@ -78,8 +78,9 @@ def alone() -> Iterator[None]:
 
 
 def wake_other(session_id: str, agent: dict | None, msg: dict) -> None:
+    """In a process of its own, since typing into a session can take longer than a prompt may wait."""
     with alone():
-        wake_session(session_id, agent, msg["body"], msg["id"], wait=0)
+        crossing.started("wake", session_id, msg["id"], json.dumps(agent))
 
 
 def kept(event) -> dict[str, str]:
@@ -121,6 +122,8 @@ def kept(event) -> dict[str, str]:
         session_id = record["id"] if record else event.session
         with suppress(TookTooLong):
             with alone():
+                crossing.settle_shown(session_id, _holder(pid) if event.kind == "turn end" else None, event.transcript)
+            with alone():
                 if adapter.name == "pi":
                     # pi's extension watches the mailbox directly; this hook still sweeps cut-off jobs and expires old mail.
                     canonical = mailbox.resolve_session(session_id)
@@ -144,7 +147,7 @@ def kept(event) -> dict[str, str]:
                         holder=_holder(pid) if event.kind == "turn end" else None,
                     )
             with alone():  # after a restart, nothing else goes on with what is owed to other machines
-                crossing.start_links()
+                crossing.start_links(unheld=True)
     known = TOLD.format(**session) if session else ""
     shown_out = "\n".join(filter(None, (told, mail_shown)))
     if event.kind == "session start" and event.why == "resume":

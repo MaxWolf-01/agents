@@ -2,11 +2,11 @@
 // the end of a turn, across `/new`, `job mail stop`, 30-day expiry, and legacy `pi-inbox/`; `job.full.ts` has the real
 // pi. Run: make test TESTS=mx/adapters/pi/inbox.test.ts
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { began, clearLegacy, clearMail, handsOver, type Holder, isStopped, mailboxesFor, readMail, readsInbox, resolveSession, takeLegacy } from "./inbox.ts";
+import { began, clearLegacy, clearMail, everyMessage, handsOver, type Holder, isStopped, mailboxesFor, type Message, readMail, readsInbox, resolveSession, takeLegacy } from "./inbox.ts";
 
 const HERE = { pid: String(process.pid), began: began(process.pid)! };
 const ENDED = { pid: String(2 ** 22 + 1), began: "7" }; // past the highest pid Linux gives
@@ -36,12 +36,12 @@ afterEach(() => {
 });
 
 /** Deposits a message into `mail/<session>/` as `mailbox.deposit` does. */
-function deposit(session: string, id: string, more: Partial<{ body: string; at: number; wake: boolean; about: string }> = {}) {
+function deposit(session: string, id: string, more: Partial<Message> = {}) {
 	const dir = path.join(mailRoot, session);
 	mkdirSync(dir, { recursive: true });
 	const about = more.about ?? `job:${id}`;
-	const msg = { id, about, from: `job ${id}`, subject: `${id} ended`, body: more.body ?? `${id} ended`, at: more.at ?? Date.now() / 1000, wake: more.wake ?? true };
-	writeFileSync(path.join(dir, `about-${encodeURIComponent(about)}.json`), JSON.stringify(msg));
+	const msg = { id, from: `job ${id}`, subject: `${id} ended`, body: `${id} ended`, at: Date.now() / 1000, wake: true, ...more, about };
+	writeFileSync(path.join(dir, about ? `about-${encodeURIComponent(about)}.json` : `msg-${id}.json`), JSON.stringify(msg));
 	return dir;
 }
 
@@ -52,9 +52,9 @@ function linkId(from: string, to: string) {
 }
 
 /** Leaves a legacy message as the previous release's `pi_send.py` did. */
-function leftLegacy(id: string, session: string, { pid, began }: { pid: string; began: string }) {
+function leftLegacy(id: string, session: string, { pid, began }: { pid: string; began: string }, more: object = {}) {
 	mkdirSync(legacyInbox, { recursive: true });
-	writeFileSync(path.join(legacyInbox, `${session}@${pid}@${began}@${id}.json`), JSON.stringify({ id, body: `${id} ended` }));
+	writeFileSync(path.join(legacyInbox, `${session}@${pid}@${began}@${id}.json`), JSON.stringify({ id, body: `${id} ended`, ...more }));
 }
 
 const holder = (session: string, at: { pid: string; began: string }, more: Partial<Holder> = {}): Holder => ({ session, ...at, durable: true, held: new Set(), ...more });
@@ -90,29 +90,68 @@ test("readMail orders oldest first, skips held and expired messages, and clearMa
 	expect(readMail([dir], new Set(), now).map(({ id }) => id)).toEqual(["second"]);
 });
 
-test("an extension that keeps its messages itself has each once, oldest first, and one it could not keep again", async () => {
-	const kept: [string, number][] = [];
-	let full = true;
-	const look = handsOver("a", async ({ id, at }) => {
-		if (id === "3" && full) throw new Error("no room");
-		kept.push([id, at.getTime()]);
-	});
-	leftLegacy("1", "a", ENDED);
-	utimesSync(path.join(legacyInbox, `a@${ENDED.pid}@${ENDED.began}@1.json`), 5, 5);
-	const sent = Date.now() / 1000;
-	deposit("a", "3", { at: sent });
-	deposit("a", "2", { at: sent - 60 });
+test("an end that takes its reminder's place as that is removed stays", () => {
+	const about = "job:1";
+	const dir = deposit(SESSION, "1:remind:5", { about });
+	const held = new Set(["1:remind:5"]);
+	let looks = 0;
+	held.has = (id) => {
+		if (!looks++) deposit(SESSION, "1", { about }); // once the reminder was read
+		return id === "1:remind:5";
+	};
+	clearMail([dir], true, held);
+	expect(readMail([dir], new Set()).map(({ id }) => id)).toEqual(["1"]);
+	expect(readdirSync(dir)).toEqual(["about-job%3A1.json"]);
+});
+
+test("an extension that keeps its messages itself has all that wait at once, those an earlier release left too, again until it takes them, and more as they come", async () => {
+	const offered: string[][] = [];
+	let takes = false;
+	let { promise, resolve: more } = Promise.withResolvers<void>();
+	linkId("ctx", SESSION);
+	leftLegacy("1", "ctx", ENDED);
+	utimesSync(path.join(legacyInbox, `ctx@${ENDED.pid}@${ENDED.began}@1.json`), Date.now() / 1000 - 90, Date.now() / 1000 - 90);
+	leftLegacy(`${Date.now() - 60_000}000000-ab`, "ctx", ENDED, { wake: false });
+	leftLegacy("5", "b", ENDED);
+	deposit(SESSION, "3");
+	deposit("ctx", "2", { at: Date.now() / 1000 - 60 });
 	deposit("b", "4");
 	writeFileSync(path.join(mailRoot, "stopped"), "{}");
-	await look();
-	expect(kept).toEqual([]);
+	const { look, letters, stop } = handsOver("ctx", (messages) => (offered.push(messages.map(({ id }) => id)), takes && more(), takes), (error) => { throw error; });
+	closed = stop;
+	expect(offered).toEqual([]);
 	rmSync(path.join(mailRoot, "stopped"));
-	await expect(look()).rejects.toThrow("no room");
-	full = false;
-	await Promise.all([look(), look()]);
-	await look();
-	expect(kept).toEqual([["1", 5000], ["2", Math.trunc((sent - 60) * 1000)], ["3", Math.trunc(sent * 1000)]]);
-	expect([readdirSync(mailRoot), readdirSync(legacyInbox)]).toEqual([["b"], []]);
+	look();
+	takes = true;
+	look();
+	look();
+	expect(offered).toEqual([["1", "2", "3"], ["1", "2", "3"]]);
+	expect([readdirSync(mailRoot).sort(), readdirSync(legacyInbox)]).toEqual([[SESSION, "b"], [`b@${ENDED.pid}@${ENDED.began}@5.json`]]);
+	expect(letters().map(({ id }) => id.split("-")[1])).toEqual(["ab"]);
+	expect(everyMessage("ctx").map(({ message, read }) => [message.id.slice(-2), read]).sort()).toEqual([["1", true], ["2", true], ["3", true], ["ab", false]]);
+	({ promise, resolve: more } = Promise.withResolvers<void>());
+	deposit(SESSION, "6");
+	await promise;
+	expect(offered.at(-1)).toEqual(["6"]);
+});
+
+test("a letter wakes no session and goes into no turn whole: the next turn is told of it, once, however long it waited", () => {
+	const { on, sent, turnEnds } = pi();
+	const dir = deposit("a", "1-ab", { about: "", letter: true, wake: false, from: "k7m4 (board)", subject: "the board renders", at: Date.now() / 1000 - 40 * 86400 });
+	leftLegacy("2-cd", "a", ENDED, { wake: false, from: "a timer", subject: "it is noon" });
+	jest.advanceTimersByTime(5000);
+	expect([turnEnds("completed"), sent]).toEqual([undefined, []]);
+	const told = on("before_agent_start") as { message: { content: string } };
+	expect(told.message.content).toBe("Unread in your mailbox, each opened by `sessions inbox` with its id:\n- ab, from k7m4 (board): the board renders\n- cd, from a timer: it is noon");
+	expect(on("before_agent_start")).toBeUndefined();
+	expect(readdirSync(dir).length).toBe(2);
+});
+
+test("a message that no job sent names who did", () => {
+	const { sent } = pi();
+	deposit("a", "1", { about: "", from: "k7m4 (board)", body: "needs you" });
+	jest.advanceTimersByTime(1000);
+	expect(sent).toEqual([{ content: "[k7m4 (board)] needs you", turn: true }]);
 });
 
 test("legacy pi-inbox files are still drained and cleared once durable", () => {
@@ -127,6 +166,19 @@ test("legacy pi-inbox files are still drained and cleared once durable", () => {
 	expect(readdirSync(legacyInbox).map((name) => name.split("@")[3])).toEqual(["2.json"]);
 });
 
+test("a message stays while the transcript that holds it cannot be put on the disk", () => {
+	const file = path.join(mailRoot, "transcript.jsonl");
+	symlinkSync("/proc/self/mem", file); // it is there, and refuses to be synced
+	const { on } = pi({ file, entries: [{ type: "custom_message", customType: "mx-message", details: { ids: ["1"] } }] });
+	const dir = deposit("a", "1");
+	on("tool_execution_start");
+	expect(readdirSync(dir).length).toBe(1);
+	rmSync(file);
+	writeFileSync(file, "");
+	on("tool_execution_start");
+	expect(existsSync(dir)).toBe(false);
+});
+
 /** A pi that loaded the extension and holds session `a`, with nothing in it, on a clock the test runs. */
 function pi({
 	session = "a",
@@ -135,6 +187,7 @@ function pi({
 	heard = () => {},
 	startEvent = { reason: "startup" },
 	entries = [] as object[],
+	file,
 }: {
 	session?: string;
 	mode?: string;
@@ -142,6 +195,7 @@ function pi({
 	heard?: () => void;
 	startEvent?: object;
 	entries?: object[];
+	file?: string;
 } = {}) {
 	jest.useFakeTimers();
 	const handlers = new Map<string, (event: object, ctx: object) => unknown>();
@@ -162,7 +216,7 @@ function pi({
 		ui: { notify: () => {} },
 		sessionManager: {
 			getSessionId: () => currentId,
-			getSessionFile: () => undefined,
+			getSessionFile: () => file,
 			getEntries: () => entries,
 			getHeader: () => ({}),
 		},

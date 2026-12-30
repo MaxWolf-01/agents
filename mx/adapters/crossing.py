@@ -8,8 +8,10 @@ So each machine keeps what it owes another, in files:
     links/jobs/<job id>.json     a job elsewhere whose end a session waits for:
                                  {"id", "job", "machine", "session", "state": "waits|told", "silent": bool, "status": str, "at": float};
                                  its id is one of this machine's until the other says the job's own (`asked_for`)
-    links/shown/<digest>         the end of a job elsewhere that a session was shown: {"session", "machine", "jobs", "status"},
-                                 `jobs` being the words before the status line, the job's name among them
+    links/shown/<digest>         the end of a job that a session was shown: {"session", "machine", "jobs", "status"}, `jobs` being
+                                 the words before the status line, the job's name among them; with "reader" and "mail" for as
+                                 long as a crash could take it from the session (`settle_shown`)
+    links/heard/<machine>        empty, and as old as the last word from that machine
     sessions/claims/             that this machine has a session, which another is still to hear (`operation_record.claim`), and what
                                  the session is told should that one not answer (`out_of_reach.py`)
 
@@ -35,6 +37,7 @@ decisions/0008 has why, and what happens where something fails.
 import contextlib
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -99,7 +102,7 @@ def drop(job_id: str) -> None:
 
 
 def marks() -> list[dict]:
-    """Every end of a job elsewhere that a session was shown, each with the name of its file as its `id`."""
+    """Every end of a job that a session was shown, each with the name of its file as its `id`."""
     return [said | {"id": path.name} for path in sorted(shown_root().glob("[!.]*")) if (said := loaded(path))]
 
 
@@ -121,50 +124,133 @@ def said_there(on: str, job: str) -> bool:
     return entry["silent"]
 
 
-def was_shown(session: str, on: str, job: str, status: str) -> bool:
-    return bool(status) and any((end["session"], end["machine"], end["status"]) == (session, on, status) and job in end["jobs"] for end in marks())
+def as_shown(session: str, on: str, job: str, status: str) -> dict | None:
+    """The mark of the end of a job that the session was shown."""
+    return next((end for end in marks() if status and job in end["jobs"] and (end["session"], end["machine"], end["status"]) == (session, on, status)), None)
 
 
-def shown(session: str, on: str, jobs: list[str], status: str) -> None:
-    """The session has been shown that end of a job, so no message tells it, come or still to come."""
-    session = mailbox.resolve_session(session)
-    if on == machine():
-        for job in filter(JOB.fullmatch, jobs):
-            for run in (mailbox.jobs_root() / job, mailbox.jobs_root() / job / "prev"):
-                if mailbox.status_in(run) == status and (meta := mailbox.parse_meta(run / "meta")):
-                    mailbox.write_atomic(run / "told", "told\n")
-                    mailbox.remove_job_mail(session, mailbox.job_id_for(job, meta))
-        if not ((record := record_in(records(), session)) and record["machine"]["moves"]):
-            return  # it has never been elsewhere, so no message of that end can still come from there
+def shown(session: str, on: str, jobs: list[str], status: str, reader: dict | None = None) -> None:
+    """The session has been shown that end of a job, so no message tells it, come or still to come. `reader` is the process
+    of the session that was given it as a command's output, {"pid", "began"}, where nothing says yet that it is on the disk."""
+    context, session = session, mailbox.resolve_session(session)
+    said: dict = {"session": session, "machine": on, "jobs": jobs, "status": status}
+    mark = shown_root() / hashlib.sha256(json.dumps(said).encode()).hexdigest()
     with mailbox.locked_dir(shown_root()):
-        said = json.dumps({"session": session, "machine": on, "jobs": jobs, "status": status})
-        mailbox.write_atomic(shown_root() / hashlib.sha256(said.encode()).hexdigest(), said)
-        for entry in awaited():
-            if entry["job"] in jobs and (entry["machine"], entry["status"]) == (on, status):
-                mailbox.remove_job_mail(session, entry["id"])
+        before = loaded(mark)
+        ended = [(run, mailbox.job_id_for(job, meta), job, meta) for job, run in runs_ended(on, jobs, status) if (meta := mailbox.parse_meta(run / "meta"))]
+        elsewhere = [entry["id"] for entry in awaited() if entry["job"] in jobs and (entry["machine"], entry["status"]) == (on, status)]
+        if reader and (not before or "reader" in before):
+            came = [msg for _, msg in mailbox.list_messages(mailbox.kept_for(session))
+                    if mailbox.job_id_of(msg["id"]) in elsewhere and not mailbox.is_reminder(msg["id"])]
+            # Its directory may be gone by the time the message is wanted.
+            here = [msg | {"status": status} for run, id, job, meta in ended
+                    if (msg := mailbox.job_end_message(job, meta, status, id, (run / "status").stat().st_mtime))]
+            said |= {"reader": reader, "mail": [*(before or {}).get("mail", ()), *came, *here]}
+        if "reader" in said or outlasts(said):
+            mailbox.write_atomic(mark, json.dumps(said))
+        for run, id, *_ in ended:
+            mailbox.write_atomic(run / "told", "told\n")
+            mailbox.remove_job_mail(session, id, context)
+        for id in elsewhere:
+            mailbox.remove_job_mail(session, id)
+
+
+def outlasts(end: dict) -> bool:
+    """Whether a message of that end can still come from another machine: not of a job here, for a session that never left."""
+    return end["machine"] != machine() or bool((record := record_in(records(), end["session"])) and record["machine"]["moves"])
+
+
+def runs_ended(on: str, jobs: list[str], status: str) -> list[tuple[str, Path]]:
+    """The runs of this machine that ended so."""
+    here = filter(JOB.fullmatch, jobs) if on == machine() else ()
+    return [(job, run) for job in here for run in (mailbox.jobs_root() / job, mailbox.jobs_root() / job / "prev") if mailbox.status_in(run) == status]
+
+
+def settle_shown(session: str = "", ended: tuple[int, str] | None = None, transcript: Path | None = None) -> None:
+    """Have each end that a session was given as a command's output told after all where the session lost it: its process
+    ended, or the machine did, before the base harness had that output on the disk.
+    `ended` is a process that has just come to the end of a turn of `session`, whose calls `transcript` then holds."""
+    if not any("reader" in end for end in marks()):
+        return
+    with mailbox.locked_dir(shown_root()):
+        for end in marks():
+            if not (reader := end.get("reader")):
+                continue
+            process = (reader["pid"], reader["began"])
+            turn_over = process == ended and mailbox.resolve_session(end["session"]) == session
+            lives = began(process[0]) == process[1]
+            if lives and not turn_over:
+                continue
+            transcripts = [transcript] if turn_over and transcript else mailbox.session_transcripts(end["session"])
+            safe = any(tells(path, end) for path in transcripts)
+            if lives and not safe:
+                continue  # until a later turn's end, or its own
+            mark = shown_root() / end["id"]
+            if safe and outlasts(end):
+                mailbox.write_atomic(mark, json.dumps({name: end[name] for name in ("session", "machine", "jobs", "status")}))
+                continue
+            if not safe:
+                for msg in end["mail"]:
+                    mailbox.deposit(end["session"], msg)
+            mark.unlink(missing_ok=True)
+
+
+def tells(transcript: Path, end: dict) -> bool:
+    """Whether a transcript, JSON in every base harness, holds that end as `job` prints it, and has it on the disk now: the
+    job's name on the line of its status or on the one above."""
+    try:
+        with transcript.open("rb") as file:
+            os.fsync(file.fileno())
+            data = file.read()
+    except OSError:
+        return False
+    status = " ".join(end["status"].split()[:3]).encode()  # what stands behind may hold a sign that JSON escapes
+    words = {job.encode() for job in end["jobs"]}
+    return any(words <= set(re.split(rb'[\s"]+', line)) for found in re.finditer(re.escape(status), data)
+               for line in data[:found.start()].rsplit(b"\\n", 2)[-2:])
 
 
 STATUS = re.compile(r"^(?P<head>.*?)(?P<status>exit=\d+ ended=.*)$")
 PLACED = re.compile(r"^(?P<words>.*?) on (?P<machine>\S+@\S+?)(?:  |$)")
 
 
-def shown_in(session: str, text: str) -> None:
+def shown_in(session: str, text: str, reader: dict | None = None) -> None:
     """`shown` for each end of a job elsewhere that `job` printed in `text`: the job and its machine before the status line,
     in `job log` on the line above."""
     above = ""
     for line in text.split("\n"):
         if (ended := STATUS.match(line)) and (placed := PLACED.match(ended["head"] or above)) and placed["machine"] != machine():
-            shown(session, placed["machine"], placed["words"].split(), ended["status"].strip())
+            shown(session, placed["machine"], placed["words"].split(), ended["status"].strip(), reader)
         above = line
 
 
 def forget_old(now: float) -> None:
-    """Drop what was told so long ago that no machine can still have it to send."""
-    for root in (awaited_root(), shown_root()):
-        for path in root.glob("*") if root.is_dir() else ():
-            with contextlib.suppress(OSError):
-                if now - path.stat().st_mtime > mailbox.MAIL_TTL:
-                    path.unlink()
+    """Drop what was told so long ago that no machine can still have it to send, and what is owed to one that was not heard
+    from for as long, whose own mail has expired too."""
+    owed_to = {awaited_root() / f"{entry['id']}.json": entry["machine"] for entry in awaited() if entry["state"] == "waits"}
+    owed_to |= {path: path.stem.partition(":")[2] for path in (records() / "claims").glob("*.json")}
+    for path in (*awaited_root().glob("*"), *shown_root().glob("*"), *(records() / "claims").glob("*")):
+        with contextlib.suppress(OSError):
+            since = max(changed(path), changed(heard_file(owed_to[path])) if path in owed_to else 0)
+            if now - since > mailbox.MAIL_TTL:
+                path.unlink()
+
+
+def heard_file(peer: str) -> Path:
+    """Changed whenever that machine is heard from."""
+    return state() / "links" / "heard" / peer
+
+
+def heard(peer: str) -> None:
+    heard_file(peer).parent.mkdir(parents=True, exist_ok=True)
+    heard_file(peer).touch()
+
+
+def changed(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0
 
 
 # ---- what is owed --------------------------------------------------------------
@@ -195,7 +281,7 @@ def owed() -> dict[str, Owed]:
             else:
                 found[entry["machine"]].awaited.append(entry)
     for end in marks():
-        if away := gone_to(mailbox.resolve_session(end["session"])):
+        if "reader" not in end and (away := gone_to(mailbox.resolve_session(end["session"]))):
             found[away.at].shown.append(end)
     for folder in mailbox.boxes():
         if folder.parent == mailbox.out_root() and (away := gone_to(folder.name)):
@@ -220,13 +306,15 @@ def running_for_others() -> list[dict]:
     return found
 
 
-def start_links(peers: set[str] | None = None) -> None:
-    """Have a link held to each machine something is owed to, or to those of `peers`."""
+def start_links(peers: set[str] | None = None, unheld: bool = False) -> None:
+    """Have a link held to each machine something is owed to, or to those of `peers`. One that waits to dial again dials
+    now, but where only an `unheld` link is to be started, as at a prompt: a silent machine is not dialled at each."""
     if mailbox.is_stopped():
         return
+    settle_shown()
     mailbox.settle()
     for peer in owed():
-        if peers is None or peer in peers:
+        if (peers is None or peer in peers) and not (unheld and link_state(peer)):
             started("keep", peer)
 
 
@@ -324,6 +412,7 @@ class Side:
 
     def owed(self) -> Owed:
         """What is owed to the peer, once the end of each runner that is gone since the last look has been put in the mail."""
+        settle_shown()
         mailbox.settle()
         mine = owed().get(self.peer, Owed())
         gone = ((self.ran or set()) | self.asked) - {job["id"] for job in mine.running} - self.swept
@@ -426,10 +515,12 @@ class Side:
         with mailbox.locked_dir(shown_root()):
             if job and not again and (entry := entry_of(job_id)) and entry["state"] == "told":
                 return False
-            on_screen = ended and not again and was_shown(session, msg["machine"], job, status)
+            on_screen = as_shown(session, msg["machine"], job, status) if ended and not again else None
+            if on_screen and "reader" in on_screen:
+                mark = shown_root() / on_screen.pop("id")
+                mailbox.write_atomic(mark, json.dumps(on_screen | {"mail": [*on_screen["mail"], msg]}))
             if not on_screen:
-                started = mailbox.session_process_started_at(session)
-                msg["wake"] = msg["wake"] and not (started and msg["at"] < started)
+                msg["wake"] = mailbox.may_wake(session, msg)
                 mailbox.deposit(session, msg)
             if ended:
                 said_there(msg["machine"], job)

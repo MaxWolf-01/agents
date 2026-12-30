@@ -70,7 +70,8 @@ class Machine:
         elsewhere it does not read again (`mailbox.clear_delivered`); that it read here must keep it from coming again."""
         read = []
         with self.here():
-            if is_here(SESSION):
+            if is_here(SESSION) and not mailbox.is_stopped():
+                crossing.settle_shown()
                 moves = operation_record.record_in(operation_record.records(), SESSION)["machine"]["moves"]
                 for m in self.mail():
                     if self.world.transcript.setdefault(m["id"], moves) == moves:
@@ -122,7 +123,7 @@ class World:
     def talks(self, *names: str) -> None:
         """Every line among these machines, by default all, until nobody has anything to say."""
         pairs = [pair for pair in self.pairs() if not names or set(pair) <= set(names)]
-        for _ in range(400):
+        for _ in range(5000):  # what is said grows with the square of the jobs
             if not any([self.step(*pair, end) for pair in pairs for end in (0, 1)]):
                 return
         raise AssertionError("the machines never stop talking")

@@ -6,10 +6,10 @@ Usage:
     link.py serve MACHINE            the other end of it, which `keep` starts there: MACHINE is the one that dialled
     link.py asks MACHINE [--start [JOB]]   have MACHINE know which session asks it for a job, and print that session's address;
                                      with --start hold the link now, and JOB is one the session waits for from now
-    link.py wake SESSION MESSAGE     wake the session for a message in its mailbox
+    link.py wake SESSION MESSAGE [ADDRESS]   wake the session for a message in its mailbox, at ADDRESS where mx has no record of it
 
 One process a machine holds the link to another, whichever of the two dialled, by a lock on `links/peers/<machine>`.
-That file says {"pid", "began", "state": "dialing|linked|waiting|old|broken", "since", "why"}, which `job mail` shows.
+That file says {"pid", "began", "state", "since", "why"}, whose states `job mail --help` lists.
 `asks` prints nothing outside a session, and for one that no message reaches later.
 
 What starts one: whatever writes down that something is owed, and mx's hooks, as after a restart.
@@ -147,6 +147,8 @@ def talk(side: crossing.Side, read: int, say: Callable[[str], None], dialled: bo
                     return "lost"
                 *lines, unread = (unread + part).split(b"\n")
                 heard_at = now
+                if begun:
+                    crossing.heard(side.peer)
                 for raw in lines:
                     line = parsed(raw)
                     if not begun:
@@ -209,7 +211,6 @@ def keep(peer: str) -> None:
     signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1})
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     with hold.says_what_breaks():
-        crossing.forget_old(time.time())
         while True:
             dials(hold, peer)
             hold.free()
@@ -218,9 +219,14 @@ def keep(peer: str) -> None:
                 return
 
 
+def owes_still(peer: str) -> bool:
+    crossing.forget_old(time.time())
+    return peer in crossing.owed()
+
+
 def dials(hold: Hold, peer: str) -> None:
     silent, tries = 0.0, 0
-    while not mailbox.is_stopped() and peer in crossing.owed():
+    while not mailbox.is_stopped() and owes_still(peer):
         hold.says("dialing", "" if not tries else crossing.link_state(peer).get("why", ""))
         began, asleep = time.monotonic(), slept()
         end, why = dialled(hold, peer)
@@ -228,6 +234,7 @@ def dials(hold: Hold, peer: str) -> None:
             return
         if end != "silent":
             silent = 0.0
+            crossing.heard(peer)
         elif slept() - asleep <= SLEPT and silent + time.monotonic() - began >= crossing.UNANSWERED:
             crossing.tell_unanswered(peer, wake)
         if time.monotonic() - began >= PING:
@@ -328,10 +335,11 @@ def asks(peer: str, start: bool, job: str = "") -> None:
     print(json.dumps(address | {"session": record["id"], "machine": base_harness.machine(), "moves": moves}))
 
 
-def wakes(session: str, message: str) -> None:
+def wakes(session: str, message: str, address: str = "null") -> None:
     folders = mailbox.mailboxes_for(session)
-    if body := next((msg["body"] for _, msg in mailbox.list_messages(folders) if msg["id"] == message), ""):
-        base_harness.wake_session(session, None, body, message)
+    msg = next((msg for _, msg in mailbox.list_messages(folders) if msg["id"] == message), None)
+    if msg:
+        base_harness.wake_for(session, msg, json.loads(address))
 
 
 def main(args: list[str]) -> None:
@@ -344,8 +352,8 @@ def main(args: list[str]) -> None:
             asks(peer, False)
         case ["asks", peer, "--start", *job] if len(job) < 2:
             asks(peer, True, *job)
-        case ["wake", session, message]:
-            wakes(session, message)
+        case ["wake", session, message, *at]:
+            wakes(session, message, *at)
         case _:
             print(__doc__.strip(), file=sys.stdout if args in (["--help"], ["-h"]) else sys.stderr)
             sys.exit(0 if args in (["--help"], ["-h"]) else USAGE)

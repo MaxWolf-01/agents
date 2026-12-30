@@ -1134,6 +1134,18 @@ wait "$calling"
 for _ in $(seq 100); do [ "$(written)" != "$before" ] && [[ $(written) == tty=1* ]] && break; sleep 0.1; done
 check "what the call and the runner write of a job at the same time both stands" "tty=0 agent=|tty=1 agent={" "$before|$(written)"
 "$job" rm jt-both-write >/dev/null
+# A run of a name that has ended moves the earlier one to prev/, and waits for whoever reads its files at the lock.
+"$job" run jt-retires -- true >/dev/null
+"$job" wait jt-retires >/dev/null
+exec {held}< "$JOB_STATE_DIR/jt-retires"
+flock "$held"
+"$job" run jt-retires -- true >/dev/null {held}<&- &
+for _ in $(seq 100); do grep -q -- "-> .*:$(stat -c %i "$JOB_STATE_DIR/jt-retires") " /proc/locks && break; sleep 0.1; done
+before=$(cd "$JOB_STATE_DIR/jt-retires" && ls -d meta status prev 2>/dev/null | xargs)
+exec {held}<&-
+wait $!
+check "a run that is being read moves to prev/ once that is done" "meta status|meta status" "$before|$(cd "$JOB_STATE_DIR/jt-retires/prev" && ls meta status | xargs)"
+"$job" rm jt-retires >/dev/null
 # killed <job> <as called>...: starts the job, kills its runner once the call or run has returned, and gives what its agent
 # hears, with the message's subject, by the time nothing of the runner is left.
 killed() {

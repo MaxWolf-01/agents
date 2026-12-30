@@ -119,7 +119,7 @@ def jobs_of(sessions: Iterable[str]) -> list[Path]:
     names = os.listdir(state) if state.is_dir() else []
     unended = [state / name / "meta" for name in sorted(names)
                if not os.path.exists(f"{state}/{name}/status") and os.path.exists(f"{state}/{name}/meta")]
-    wanted = {s for s in sessions} | {led(records(), s) for s in sessions}
+    wanted = {id for s in sessions for id in (s, led(records(), s))}
     return [meta for meta in unended if told(meta, "session") in wanted]
 
 

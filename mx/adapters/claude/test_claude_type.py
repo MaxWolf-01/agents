@@ -176,7 +176,7 @@ def test_a_session_is_found_by_its_process_then_by_its_id(pane: Pane, tmp_path: 
 def test_a_closed_session_gets_mail_unless_it_ran_unattended(own_home: Path, monkeypatch: pytest.MonkeyPatch, env: dict, accepted: bool) -> None:
     for name, value in ({"CLAUDE_CODE_SESSION_ID": SESSION, "CLAUDE_PID": str(CLOSED["pid"])} | env).items():
         monkeypatch.setenv(name, value)
-    code, why = base_harness.deliver("Job build ended.", base_harness.address(), 0)
+    code, why = base_harness.deliver("Job build ended.", base_harness.address())
     assert code == (SENT if accepted else NO_WAY)
     assert bool(mailbox.list_messages([mailbox.mail_dir(SESSION)])) is accepted
 
