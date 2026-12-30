@@ -92,7 +92,7 @@ test("what mx sends the hypervisor's pi, as the end of a job its bash left runni
 	const mail = path.join(process.env.HOME!, ".local/state/mx/mail");
 	const sent = path.join(mail, sessionOf(path.join(store, "optchat", "profiles", "hv")));
 	mkdirSync(sent, { recursive: true });
-	const at = Date.now() / 1000;
+	const at = Date.now() / 1000 - 3 * 3600;
 	writeFileSync(path.join(sent, "about-job.json"), JSON.stringify({ id: "ab12", from: "job build", body: "Job build ended with exit 0 after 41 s.", at }));
 	const { reports, stop } = await loaded({ store });
 	try {
