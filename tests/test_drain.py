@@ -85,7 +85,7 @@ class Desk:
             f'command = "{sys.executable} {home}/job.py {home}"\nbudgets = ["{BUDGET}"]\n')
         self.env = {**os.environ, "DRAIN_DIR": str(home / "state"), "DRAIN_JOBS": str(home / "jobs"), "DRAIN_POLL": "0.3",
                     "DRAIN_METER": f"{sys.executable} {home}/meter.py {home}", "DRAIN_SETTLE": "0",
-                    "DRAIN_TELL": "true"}
+                    "DRAIN_TELL": "true", "DRAIN_ROOM": "true"}
 
     def drain(self, *args: str) -> str:
         return subprocess.run([sys.executable, DRAIN, *args], env=self.env, capture_output=True, text=True, check=True).stdout
@@ -778,7 +778,7 @@ class Desktop:
         self.own, self.left, self.paid, self.told = own, [str(i) for i in range(1, 9)], [], []
         self.answers: dict[str, object] = {}
         own.job("stand-in", f'command = "job"\nbudgets = ["{BUDGET}"]\n')
-        for name, command in (("DRAIN_METER", "meter"), ("DRAIN_TELL", "tell")):
+        for name, command in (("DRAIN_METER", "meter"), ("DRAIN_TELL", "tell"), ("DRAIN_ROOM", "room")):
             own.monkeypatch.setenv(name, command)
         self.stand = Stand(self.does, own.monkeypatch)
 
@@ -790,6 +790,8 @@ class Desktop:
         if name == "meter":
             week = {"used": 10 + 2 * len(self.paid), "resets_at": self.stand.now + 86400, "five_hour": None}
             return 0, json.dumps({budget: week for budget in command[1:]}), ""
+        if name == "room":
+            return 0, "{}", ""
         if name == "tell":
             self.told.append(command[-1])
             return 0, "", ""
@@ -1191,6 +1193,21 @@ def test_a_drain_whose_commands_all_fail_says_so_and_starts_nothing(desktop: Des
     assert [e["error"] for e in desktop.log("untold")] == ["exit 1", "no hv", "no answer within 120 s"], "the same failure is one line"
     errors = list(dict.fromkeys(e["budgets"][BUDGET]["error"] for e in desktop.log("reading") if BUDGET in e["budgets"]))
     assert errors == ["signed out", "no answer within 120 s", "the meter exited 0 and said nothing of it"]
+
+
+def test_nothing_starts_where_the_machine_takes_no_agents_work_now_and_the_status_says_why(desktop: Desktop) -> None:
+    desktop.answers["room"] = (3, '{"others": ["pc", "xmg19"]}', "Refused on zephylux")
+    desktop.own.says("set", BUDGET, "--rate", "1000000", "--until", "97")
+    desktop.stand.run(lambda: desktop.stand.now > 1_800_001_000)
+    assert says_of(desktop.own) == "this machine is closed for agents' work while pc or xmg19 answers"
+    desktop.answers["room"] = None
+    desktop.stand.run(lambda: desktop.stand.now > 1_800_002_000)
+    assert says_of(desktop.own) == "it is not known whether this machine takes agents' work: no answer within 120 s"
+    assert desktop.log("start") == [] and len(desktop.log("room")) == 2, "the same answer is one line"
+    del desktop.answers["room"]
+    opened = desktop.stand.now
+    desktop.stand.run(lambda: len(desktop.paid) == 2)
+    assert desktop.log("start")[0]["at"] <= opened + 2 * drain.POLL, "it looks again by itself"
 
 
 def test_a_command_that_is_not_there_is_an_answer_too(desktop: Desktop) -> None:
