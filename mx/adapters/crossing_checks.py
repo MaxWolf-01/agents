@@ -70,7 +70,7 @@ class Machine:
         elsewhere it does not read again (`mailbox.clear_delivered`); that it read here must keep it from coming again."""
         read = []
         with self.here():
-            if is_here(SESSION):
+            if is_here(SESSION) and not mailbox.is_stopped():
                 moves = operation_record.record_in(operation_record.records(), SESSION)["machine"]["moves"]
                 for m in self.mail():
                     if self.world.transcript.setdefault(m["id"], moves) == moves:

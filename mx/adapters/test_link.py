@@ -61,22 +61,19 @@ class Clock:
 class There:
     """`job __link serve` at the end of an ssh line: the peer's side, in this process."""
 
-    def __init__(self, world: World, at: str, to: str, first: bytes = b"Welcome\njob answers\n{\"hello\": {}}\n", quiet: bool = False):
-        self.world, self.at, self.quiet = world, at, quiet
+    def __init__(self, world: World, at: str, to: str, first: bytes = b"Welcome\njob answers\n{\"hello\": {}}\n"):
+        self.world, self.at = world, at
         self.side = crossing.Side(to, lambda session, message: world.woken.append((at, session, message)))
         self.out, self.feed = os.pipe()
         os.write(self.feed, first)
         self.stdin, self.stdout = self, SimpleNamespace(fileno=lambda: self.out)
         self.complains, self.returncode = b"motd\njob answers\n", 0
-        self.last = b""
         self.heard: list[dict] = []
 
     def write(self, text: bytes) -> None:
         for raw in text.splitlines():
             line = json.loads(raw)
             self.heard.append(line)
-            if self.quiet:
-                continue
             with self.world[self.at].here():
                 said = [{"bye": {}}] if "bye" in line else [*self.side.hear(line), *self.side.look()] if "ping" not in line else []
             os.write(self.feed, b"".join(json.dumps(each).encode() + b"\n" for each in said))
@@ -552,6 +549,19 @@ def test_mail_again_for_a_session_elsewhere_and_a_message_for_one_start_a_link(w
         assert (code, f"kept here until {LAP}" in said, world.woken[1:]) == (0, True, [(PC, "keep", LAP)])
     world.talks(LAP, PC)
     assert len(world[LAP].reads()) == 2
+
+
+def test_a_link_that_waits_is_dialled_again_but_not_by_what_starts_only_links_nobody_holds(world: World) -> None:
+    world.asks(LAP, PC, "build")
+    with world[LAP].here():
+        world.woken.clear()
+        crossing.start_links(unheld=True)
+        assert world.woken == [(LAP, "keep", PC)]
+        link.Hold(PC).says("waiting", "No route to host")
+        crossing.start_links(unheld=True)
+        assert len(world.woken) == 1
+        crossing.start_links()
+        assert len(world.woken) == 2
 
 
 def test_nothing_starts_while_deliveries_are_stopped_and_a_link_is_a_process_of_its_own(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

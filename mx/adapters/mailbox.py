@@ -749,12 +749,16 @@ def deliver_job_end(
     cut_off: str = "",
     raw_session: str = "",
 ) -> tuple[bool, str]:
-    """Claim `job_dir`, deposit `msg` into `session_id`'s mailbox, and write `mailed` under `job_dir`'s lock.
+    """Claim `job_dir`, deposit `msg` into `session_id`'s mailbox, and write `mailed` under the lock of the job's name, which
+    `job` holds as it moves a run to prev/.
 
     Returns `(True, "")` when this caller deposited and wrote `mailed` (so it alone wakes an idle session),
     or `(False, reason)` when already shown, already mailed, untold, or deliveries are stopped.
     """
-    with locked_dir(job_dir):
+    with locked_dir(job_dir.parent if job_dir.name == "prev" else job_dir):
+        name = job_dir.parent.name if job_dir.name == "prev" else job_dir.name
+        if job_id_for(name, parse_meta(job_dir / "meta") or {}) != job_id_of(msg["id"]) or cut_off and (job_dir / "status").exists():
+            return False, "its run was on the way to prev/ as it was read"
         if (job_dir / "told").exists():
             return False, "already shown"
         if (job_dir / "mailed").exists() or (job_dir / "untold").exists():
@@ -812,8 +816,8 @@ def job_needs_delivery(
     if (job_dir / "kept").exists():
         return None
     started_at = parse_iso(meta.get("started", "")) or job_dir.stat().st_mtime
-    if now - started_at > ttl:
-        return None
+    if not meta.get("id") and now - started_at > ttl:
+        return None  # one of an older release, left from who knows when
     why = cut_off_reason(job_dir, meta, current_boot)
     return "cut_off", job_cut_off_message(job_name, meta, why, msg_id, now, wake=not _is_reboot_cut_off(meta, current_boot))
 
@@ -847,13 +851,24 @@ def marked(run: Path) -> bool:
     return any((run / mark).exists() for mark in ("mailed", "told", "untold"))
 
 
+def reopen(name: str, run: Path) -> None:
+    """Have the end of a run told once more, by the next sweep."""
+    for mark in ("mailed", "told"):
+        (run / mark).unlink(missing_ok=True)
+    note_open(jobs_root(), name, parse_meta(run / "meta") or {})  # last, as a sweep takes away the note of a run that has a mark
+
+
+def note_open(jroot: Path, name: str, meta: dict[str, str]) -> None:
+    (jroot / ".open").mkdir(exist_ok=True)
+    (jroot / ".open" / f"{job_id_for(name, meta)}.{name}").touch()
+
+
 def note_open_runs(jroot: Path) -> None:
     """Read every run there is, and note each that `open_runs` is to know: those an older `job` started, and those of a
     machine that lost power before the note was on its disk."""
-    (jroot / ".open").mkdir(exist_ok=True)
     for name, run in iter_job_runs(jroot):
         if not marked(run) and (meta := parse_meta(run / "meta")) and (meta.get("id") or not (run / "status").is_file()):
-            (jroot / ".open" / f"{job_id_for(name, meta)}.{name}").touch()
+            note_open(jroot, name, meta)
 
 
 WakeFn = Callable[[str, dict | None, dict], None]
@@ -909,7 +924,9 @@ def sweep_jobs(
         session, agent = job_session(meta)
         target = resolve_session(session)
         why = cut_off_reason(job_dir, meta, boot) if kind == "cut_off" else ""
-        if msg.get("wake"):
+        if gone_to(target):
+            msg["wake"] = True  # the restart was this machine's, and that one knows since when its session is open
+        elif msg.get("wake"):
             if kind == "cut_off" and target in quiet:
                 msg["wake"] = False
             elif kind == "ended":

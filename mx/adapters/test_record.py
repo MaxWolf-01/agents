@@ -1095,11 +1095,10 @@ def test_record_hook_delivers_mail_on_prompt_and_turn_end_and_sweeps_for_pi_and_
     )
     notes_open(jobs, "other-cut", "j-other")
     woken: list[str] = []
-    def boom_wake(sid: str, _a: dict | None, _t: str, _mid: str = "", *, wait: float = 0) -> tuple[bool, str]:
-        assert wait == 0
+    def fails_to_start(_what: str, sid: str, _mid: str) -> None:
         woken.append(sid)
-        raise RuntimeError("wake failed")
-    here.patch.setattr(record_hook, "wake_session", boom_wake)
+        raise RuntimeError("no process could be started")
+    here.patch.setattr(record_hook.crossing, "started", fails_to_start)
     pi_said = pi.say("hi")
     assert "other-cut" not in pi_said.told
     assert woken == [session_id] and (other / "mailed").exists()

@@ -23,7 +23,7 @@ import crossing
 import mailbox
 import operation_record
 from crossing_checks import CI, LAP, PC, STATUS, Machine, World, silent, world_of
-from mailbox_checks import CONTEXT, SESSION, msg
+from mailbox_checks import CONTEXT, DEAD_PID, SESSION, msg
 from operation_record import gone_to, is_here, let_go_to, machine
 
 
@@ -37,7 +37,7 @@ def world(tmp_path: Path) -> Iterator[World]:
 
 
 STEPS = st.lists(st.tuples(st.sampled_from(["run", "run", "end", "end", "kill", "power", "say", "say", "say", "talk", "talk", "cut", "give", "give", "take", "take",
-                                            "read", "shown", "silent", "sweep", "remind"]), st.integers(0, 5), st.integers(0, 5)), min_size=25, max_size=60)
+                                            "read", "shown", "silent", "sweep", "remind", "stop", "start"]), st.integers(0, 5), st.integers(0, 5)), min_size=25, max_size=60)
 
 
 @settings(deadline=None, max_examples=int(os.environ.get("CROSSINGS", 60)))
@@ -98,6 +98,9 @@ def test_each_end_reaches_the_session_once_whatever_breaks_and_one_machine_has_i
                 case "sweep":
                     with world[names[x % 3]].here():
                         mailbox.sweep_jobs()
+                case "stop" | "start":
+                    with world[names[x % 3]].here():
+                        mailbox.stop_deliveries() if step == "stop" else mailbox.start_deliveries()
             assert len(world.holders()) == (0 if giving else 1)
         if giving:
             world.takes(giving[1], giving[0])
@@ -106,6 +109,7 @@ def test_each_end_reaches_the_session_once_whatever_breaks_and_one_machine_has_i
         ended += [(*job, STATUS) for job in running]
         for m in world.machines.values():
             with m.here():
+                mailbox.start_deliveries()
                 mailbox.sweep_jobs()
         world.talks()
         [holder] = world.holders()
@@ -134,6 +138,7 @@ def test_a_job_whose_machine_loses_power_is_out_of_reach_once_and_then_cut_off(w
     assert world.woken == [(LAP, SESSION, f"{id}:remind:silent")]
     world.talks(LAP, PC)
     assert subjects(world[LAP]) == [f"Job build on {PC} was cut off"]  # in place of the first, which nobody read
+    assert (LAP, SESSION, id) in world.woken
     assert world[LAP].reads() == [id]
     assert not world.owed()
 
@@ -194,12 +199,12 @@ def test_an_end_waits_on_the_disk_of_its_machine_until_the_sessions_is_back(worl
         assert json.loads((mailbox.jobs_root() / "build/mailed").read_text())["host"] == LAP
 
 
-@pytest.mark.parametrize("lines", range(8))
+@pytest.mark.parametrize("lines", range(16))
 def test_a_hand_over_cut_after_any_line_is_done_once_when_both_are_back(world: World, lines: int) -> None:
     id = world.asks(LAP, PC, "build")
     world[PC].ends_job("build")
-    for turn in range(lines):
-        world.step(LAP, PC, turn % 2)
+    said = [world.step(LAP, PC, turn % 2) for turn in range(lines)]
+    assert lines < 15 or not any(said[-2:]), "every line of the exchange has been cut after"
     read = world[LAP].reads()
     world.cut(LAP, PC)
     world.talks(LAP, PC)
@@ -349,6 +354,42 @@ def test_an_end_shown_on_the_screen_is_not_told(world: World) -> None:
     assert sorted(world[LAP].reads()) == sorted([both, "mine-3"])
 
 
+@pytest.mark.parametrize("at", [LAP, PC])
+@pytest.mark.parametrize("told_first", [True, False])
+def test_an_end_printed_to_a_process_that_died_before_its_transcript_held_it_is_told_after_all(
+        world: World, monkeypatch: pytest.MonkeyPatch, at: str, told_first: bool) -> None:
+    """A power cut or a kill takes what the base harness had not written yet, and `job` marks an end as told as it prints it."""
+    ids = {job: world[LAP].runs_job(job) if at == LAP else world.asks(LAP, at, job) for job in ("lost", "held", "turn", "lives")}
+    transcript = world.root / "transcript.jsonl"
+    transcript.write_text(json.dumps({"stdout": f"held done on {at}  make\n{STATUS}\n-- log"}) + "\n")
+    monkeypatch.setattr(mailbox, "session_transcripts", lambda *_: [transcript])
+    me, dead = (os.getpid(), base_harness.began(os.getpid())), (DEAD_PID, "1")
+
+    def tells() -> None:
+        with world[at].here():
+            mailbox.sweep_jobs()
+        world.talks(LAP, PC)
+
+    for job in ids:
+        world[at].ends_job(job)
+    if told_first:
+        tells()
+    with world[LAP].here():
+        for job, (pid, began) in {"lost": dead, "held": dead, "turn": me}.items():
+            crossing.shown(SESSION, at, ["done", job], STATUS, {"pid": pid, "began": began})
+        crossing.settle_shown(SESSION, me, transcript)  # the turn that printed it is over
+        crossing.shown(SESSION, at, ["done", "lives"], STATUS, {"pid": me[0], "began": me[1]})
+        crossing.settle_shown()
+    tells()
+    assert world[LAP].reads() == [ids["lost"]]
+    with world[LAP].here():
+        monkeypatch.setattr(crossing, "began", lambda _: None)
+        crossing.settle_shown()
+    tells()
+    assert world[LAP].reads() == [ids["lives"]]
+    assert not world.owed()
+
+
 def test_an_end_already_shown_whose_job_was_removed_is_not_told(world: World) -> None:
     world.asks(LAP, PC, "build")
     world.talks(LAP, PC)
@@ -395,8 +436,13 @@ def test_what_was_told_long_ago_is_forgotten(world: World) -> None:
         crossing.shown(SESSION, PC, ["build"], STATUS)
         crossing.forget_old(time.time())
         assert len(crossing.marks()) == 1
-        crossing.forget_old(time.time() + mailbox.MAIL_TTL + 60)
-        assert not crossing.marks()
+        later = time.time() + mailbox.MAIL_TTL + 60
+        for path in crossing.awaited_root().iterdir():
+            os.utime(path, (later, later))  # PC has just answered, where the job still runs
+        crossing.forget_old(later)
+        assert (crossing.marks(), len(crossing.owed()[PC].claims), len(crossing.owed()[PC].awaited)) == ([], 0, 1)
+        crossing.forget_old(later + mailbox.MAIL_TTL + 60)
+        assert crossing.owed() == {}, "it is not dialled for good"
 
 
 def test_an_answer_settles_only_what_it_names(world: World) -> None:

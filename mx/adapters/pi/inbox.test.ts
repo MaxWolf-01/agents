@@ -2,7 +2,7 @@
 // the end of a turn, across `/new`, `job mail stop`, 30-day expiry, and legacy `pi-inbox/`; `job.full.ts` has the real
 // pi. Run: make test TESTS=mx/adapters/pi/inbox.test.ts
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -127,6 +127,19 @@ test("legacy pi-inbox files are still drained and cleared once durable", () => {
 	expect(readdirSync(legacyInbox).map((name) => name.split("@")[3])).toEqual(["2.json"]);
 });
 
+test("a message stays while the transcript that holds it cannot be put on the disk", () => {
+	const file = path.join(mailRoot, "transcript.jsonl");
+	symlinkSync("/proc/self/mem", file); // it is there, and refuses to be synced
+	const { on } = pi({ file, entries: [{ type: "custom_message", customType: "mx-message", details: { ids: ["1"] } }] });
+	const dir = deposit("a", "1");
+	on("tool_execution_start");
+	expect(readdirSync(dir).length).toBe(1);
+	rmSync(file);
+	writeFileSync(file, "");
+	on("tool_execution_start");
+	expect(existsSync(dir)).toBe(false);
+});
+
 /** A pi that loaded the extension and holds session `a`, with nothing in it, on a clock the test runs. */
 function pi({
 	session = "a",
@@ -135,6 +148,7 @@ function pi({
 	heard = () => {},
 	startEvent = { reason: "startup" },
 	entries = [] as object[],
+	file,
 }: {
 	session?: string;
 	mode?: string;
@@ -142,6 +156,7 @@ function pi({
 	heard?: () => void;
 	startEvent?: object;
 	entries?: object[];
+	file?: string;
 } = {}) {
 	jest.useFakeTimers();
 	const handlers = new Map<string, (event: object, ctx: object) => unknown>();
@@ -162,7 +177,7 @@ function pi({
 		ui: { notify: () => {} },
 		sessionManager: {
 			getSessionId: () => currentId,
-			getSessionFile: () => undefined,
+			getSessionFile: () => file,
 			getEntries: () => entries,
 			getHeader: () => ({}),
 		},

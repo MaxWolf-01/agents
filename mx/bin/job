@@ -70,7 +70,7 @@
 #          `job log`, on one line, uncut and with nothing in it redacted.
 #          --on MACHINE starts it on another machine (Machines, below), in the
 #          home there or in --cwd, with that machine's environment and not the
-#          caller's. No message tells its end: `job wait` does.
+#          caller's.
 #   call   starts <command> as `run` does and waits up to --within SECS
 #          (default 30) for it to end. A command that ends in time reads as
 #          if it had run in place: `call` prints its whole log, unredacted,
@@ -132,7 +132,8 @@
 #          status line holds whatever exit the command made of it. Refused,
 #          with nothing signalled, where the job's pid is another process's
 #          now, as after a reboot
-#   rm     kill the session and forget the job and its previous run
+#   rm     kill the session and forget the job and its previous run. A message
+#          of its end that waits already is still read
 #          Refused where the job runs and its session is not to be found, as
 #          after its tmux server died: `job stop` ends such a job
 #   mail   inspect and control job mail deliveries on this machine: list what
@@ -205,14 +206,17 @@
 # (`~/.local/state/mx/mail/<session id>/`) under one slot per job run (by the
 # job's id), so reminders never pile up and the end replaces them while an
 # earlier run's unread end stays; an idle session is woken at once without
-# leaving a waiting process beside the job, and a closed or busy session reads
-# the message when it starts, prompts or ends a turn, however long after (up to
-# 30 days, after which it expires and `job log` says so). After a reboot or a
+# leaving a waiting process beside the job, one at work reads the message at the
+# next step of its turn, and a closed one with its first prompt once it is
+# resumed, however long after (up to 30 days, after which it expires and
+# `job log` says so). After a reboot or a
 # killed tmux server, the next session start, prompt or `job mail start` sweeps
 # unmailed jobs and tells each unended one as cut off. An agent that has been
 # shown the end gets no message of it: `wait`, `log`, `probe`, `stop` or `run`
 # printed the job's name and its whole status line, and marks `told` while
-# removing any unread mail for that run. A call that was left running and does
+# removing any unread mail for that run. Where the session was killed, or the
+# power went, before its transcript held that, a message tells the end after
+# all. A call that was left running and does
 # nothing but `job wait` for jobs of the same agent, and show what came of them,
 # sends no message of its own end once those have ended and tell it themselves.
 # An end that is not told for that or for --only-failure is noted in `job log`,
@@ -590,7 +594,7 @@ ends_shown() {
         above=$line
     done <<<"$1"
     # Those of other machines; session-message leaves out this one's.
-    [[ $1 != *" on "*@* || ! -d ${XDG_STATE_HOME:-$HOME/.local/state}/mx/links ]] ||
+    [[ $1 != *" on "*@* || ! -d ${XDG_STATE_HOME:-$HOME/.local/state}/mx/links/jobs ]] ||
         { session-message shown-away <<<"$1" >/dev/null 2>&1 & looks+=($!); }
     [ "${#looks[@]}" = 0 ] || wait "${looks[@]}"
 }
@@ -765,11 +769,16 @@ retire() {
     # A run that never wrote meta (a failed start) left nothing to keep, and
     # the run before it is still the previous one.
     [ -e "$meta" ] || return 0
+    # A sweep of mx's that looks meanwhile finds a run with half of its files.
+    local moving
+    exec {moving}< "$dir"
+    flock "$moving"
     rm -rf "$dir/prev"
     mkdir "$dir/prev" || die "cannot create $dir/prev"
     for f in "$log" "$meta" "$status" "$kept" "$untold" "$dir/agent" "$dir/above" "$dir/told" "$dir/mailed" "$dir/cut_off" "$dir/expired"; do
         [ -e "$f" ] && mv "$f" "$dir/prev/"
     done
+    exec {moving}<&-
 }
 
 # What `run` saved of its caller's environment, read into caller_env. The command runs in exactly that

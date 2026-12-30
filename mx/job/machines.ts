@@ -546,7 +546,7 @@ class Real implements World {
   }
 
   shown(printed: string, by: "out" | "err"): void {
-    if (!existsSync(path.join(process.env.XDG_STATE_HOME || path.join(process.env.HOME!, ".local/state"), "mx/links"))) return;
+    if (!existsSync(path.join(process.env.XDG_STATE_HOME || path.join(process.env.HOME!, ".local/state"), "mx/links/jobs"))) return;
     spawnSync("session-message", ["shown-away", "--reads-stdout"], { input: printed, stdio: ["pipe", by === "out" ? 1 : 2, "ignore"] });
   }
 

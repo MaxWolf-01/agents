@@ -13,9 +13,10 @@ session of another machine asked for: MX_ASKED_BY then holds that session's addr
 
 `send` stores the message in the session's mailbox (`~/.local/state/mx/mail/<session id>/`) and wakes an idle session
 immediately without waiting. Where the session is closed, busy, or has a draft or dialog in the way, the message stays
-in the mailbox until the session starts, prompts, or ends its turn.
+in the mailbox until the session's next step, prompt or end of a turn.
 
-`shown` marks a job's end as already shown directly to the session that started it and removes its unread mail.
+`shown` marks a job's end as already shown directly to the session that started it and removes its unread mail, until the
+session proves to have died before its transcript held that.
 `shown-away` does so for the jobs of other machines whose ends stand in what `job` printed, which it reads on stdin.
 
 Exit codes of `send`:
@@ -83,22 +84,26 @@ def mark_shown(job_dir: Path, to: str, msg_id: str, reads_stdout: bool, untold: 
     meta = mailbox.parse_meta(job_dir / "meta")
     if meta is None:
         return 1
-    if not untold:
-        mailbox.write_atomic(job_dir / "told", "told\n")
     target_id = msg_id or mailbox.job_id_for(job_dir.name, meta)
     parsed = json.loads(to)
     raw = str(parsed.get("session") or meta.get("session") or "")
     if not untold:
-        crossing.shown(raw, base_harness.machine(), [job_dir.name], mailbox.status_in(job_dir))
+        crossing.shown(raw, base_harness.machine(), [job_dir.name], mailbox.status_in(job_dir), reader())
     mailbox.remove_job_mail(mailbox.resolve_session(raw), target_id, raw)
     return 0
+
+
+def reader() -> dict | None:
+    """The process of the session this runs in, whose memory a crash takes; None where nobody goes on with that session."""
+    here = json.loads(base_harness.address() or "{}")
+    return {"pid": here["pid"], "began": here["started"]} if here.get("pid") and not here["unattended"] else None
 
 
 def shown_away(printed: str, reads_stdout: bool) -> int:
     session = base_harness.session_id() if base_harness.address() else ""
     if not session or reads_stdout and not base_harness.reads(sys.stdout.fileno()):
         return 1
-    crossing.shown_in(session, printed)
+    crossing.shown_in(session, printed, reader())
     return 0
 
 
