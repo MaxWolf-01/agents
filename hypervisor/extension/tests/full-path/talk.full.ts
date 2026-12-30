@@ -189,11 +189,11 @@ test("hv talk speaks with Gemini once his secrets hold the key his Cloud credit 
 	writeFileSync(path.join(bin, "with-secrets"), '#!/bin/sh\necho "secret $1"\nshift\nexec "$@"\n', { mode: 0o755 });
 	writeFileSync(path.join(bin, "node"), '#!/bin/sh\nshift\necho "talk $*"\n', { mode: 0o755 });
 	const bare = Object.fromEntries(Object.entries(env).filter(([name]) => !/_API_KEY$/.test(name)));
-	const hv = (...args: string[]) => execFileSync(path.join(REPO, "hypervisor/hv"), ["talk", ...args], { env: { ...bare, HV_STORE: path.join(scratch, "voices"), PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" }).trim().split("\n");
-	assert.deepEqual(hv("--no-open"), ["secret openai-jarvis-voice", "talk --no-open"]);
+	const hv = (args: string[], more = {}) => execFileSync(path.join(REPO, "hypervisor/hv"), ["talk", ...args], { env: { ...bare, ...more, HV_STORE: path.join(scratch, "voices"), PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" }).trim().split("\n");
+	assert.deepEqual(hv(["--no-open"]), ["secret openai-jarvis-voice", "talk --no-open"]);
 	writeFileSync(path.join(secrets, "gemini-cloud-credit.env"), "");
-	assert.deepEqual(hv("--no-open"), ["secret openai-jarvis-voice", "secret gemini-cloud-credit", "talk --no-open --voice gemini"]);
-	assert.deepEqual(hv("--voice", "gpt-live"), ["secret openai-jarvis-voice", "talk --voice gpt-live"]);
+	for (const set of [{}, { GEMINI_API_KEY: "the-free-tiers" }]) assert.deepEqual(hv(["--no-open"], set), ["secret openai-jarvis-voice", "secret gemini-cloud-credit", "talk --no-open --voice gemini"]);
+	assert.deepEqual(hv(["--voice", "gpt-live"]), ["secret openai-jarvis-voice", "talk --voice gpt-live"]);
 });
 
 const onPath = (program: string) => process.env.PATH!.split(path.delimiter).some((dir) => existsSync(path.join(dir, program)));

@@ -921,6 +921,7 @@ test("the-hypervisor-is-talked-to-by-voice#P2: what the reading model answers ho
 	assert.equal(await kind("Sunday.", { holds: "hypervisor" }), "nothing", "nor is a fragment passed on");
 	assert.equal(await kind("Sunday.", { holds: "hypervisor" }, { handed: "ask1" }), "hypervisor", "but where the voice took it for something to pass on");
 	assert.equal(await kind(thought, { holds: "answer", answer: 0.01 }, { handed: "ask1" }), "hypervisor", "nor is what is hardly an answer lost");
+	assert.equal(await kind("Can you close the door, please?", { holds: "aside" }), "aside", "what he says to somebody else is an aside");
 	const held = heard(["Release it.", "Yes."], { taken: 1, pending: { answer: { item: "a", words: "Release it.", asked: "" }, from: 1, after: 1 } });
 	const said = async (given: object) => {
 		const { holds, word, saidBack } = await reads(held, { answer: 0.9, ...given });

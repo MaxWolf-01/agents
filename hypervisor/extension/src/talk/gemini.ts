@@ -12,7 +12,7 @@ const SPEAKS = 24_000;
 const USD = { in: { TEXT: 0.75e-6, AUDIO: 3e-6 }, cached: { TEXT: 0.0375e-6, AUDIO: 0.15e-6 }, out: { TEXT: 4.5e-6, AUDIO: 12e-6 } } as const;
 
 /** What he can do about a line that Google does not open, as once a month's spend cap is reached. */
-const INSTEAD = "`hv talk --voice gpt-live` talks with OpenAI's voice instead";
+const INSTEAD = "`hv talk --voice gpt-live` talks with OpenAI's voice instead, which the Cloud credit does not pay for";
 
 type Counted = { modality: string; tokenCount: number }[];
 type Kind = keyof typeof USD.in;

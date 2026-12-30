@@ -20,14 +20,12 @@ export async function standInGemini(t: TestContext, { key, says, refuses = 0 }: 
 		for (const line of server.clients) line.terminate();
 		server.close();
 	});
-	/** The addresses it was asked at, and all it was sent. */
-	const asked: string[] = [];
+	/** All it was sent. */
 	const got: Record<string, any>[] = [];
 	let line: WebSocket | undefined;
 	const send = (message: object) => line!.send(JSON.stringify(message));
 	server.on("connection", (socket, request) => {
 		line = socket;
-		asked.push(request.url!);
 		if (request.url !== PATH || request.headers["x-goog-api-key"] !== key) return socket.close(1008, "API key not valid.");
 		let heard = 0;
 		let compresses = false;
@@ -48,5 +46,5 @@ export async function standInGemini(t: TestContext, { key, says, refuses = 0 }: 
 			}
 		});
 	});
-	return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, asked, got, send };
+	return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, got, send };
 }

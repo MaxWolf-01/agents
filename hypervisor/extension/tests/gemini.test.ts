@@ -23,7 +23,7 @@ async function talking(t: TestContext, refuses = 0) {
 /** The first `name` that `told` emits, within ten seconds. */
 const next = async (told: EventEmitter, name: string) => (await once(told, name, { signal: AbortSignal.timeout(10_000) }))[0];
 
-test("Gemini speaks first, hears him, hands over, and says what it cost by Google's prices, and its key is in no address", async (t) => {
+test("Gemini speaks first, hears him, hands over, and says what it cost by Google's prices", async (t) => {
 	const { google, told, open } = await talking(t);
 	const first = Promise.all(["played", "said", "cost"].map((name) => next(told, name)));
 	const line = await open();
@@ -33,12 +33,11 @@ test("Gemini speaks first, hears him, hands over, and says what it cost by Googl
 	google.send({ serverContent: { inputTranscription: { text: "Merge it." } } });
 	google.send({ toolCall: { functionCalls: [{ id: "call-1", name: "backend", args: {} }] } });
 	assert.deepEqual([await heard, await handed], ["Merge it.", "call-1"]);
-	assert.ok(google.asked.every((address) => !address.includes(KEY)));
 	line.close();
 });
 
 test("a line to Gemini on which he talks on for longer than 15 minutes stays open", async (t) => {
-	const { told, open, hear } = await talking(t);
+	const { google, told, open, hear } = await talking(t);
 	const line = await open();
 	await next(told, "said");
 	const ended: unknown[] = [];
@@ -48,10 +47,13 @@ test("a line to Gemini on which he talks on for longer than 15 minutes stays ope
 	const answered = Promise.race([next(told, "said"), next(told, "closed")]);
 	line.instruct("Say hello again.");
 	assert.deepEqual([await answered, ended], ["Hello.", []]);
+	const sound = google.got.flatMap(({ realtimeInput }) => (realtimeInput?.audio?.mimeType === "audio/pcm;rate=16000" ? [Buffer.byteLength(realtimeInput.audio.data, "base64")] : []));
+	assert.equal(sound.reduce((all, bytes) => all + bytes, 0), 16 * minute.length, "all 16 minutes reached Google");
 	line.close();
 });
 
-test("where Google refuses for the month's spend, he is told why and which voice there is instead", async (t) => {
+test("where Google refuses for the month's spend, or is not reached, he is told why and which voice there is instead", async (t) => {
 	const { open } = await talking(t, 1);
 	await assert.rejects(open(), /exceeded your current quota.*hv talk --voice gpt-live/);
+	await assert.rejects(gemini({ key: KEY, at: "http://127.0.0.1:1" }).open(OPENING, { stream: () => ({ play() {}, hush() {} }) } as unknown as Sound, { closed() {} } as never), /did not open.*hv talk --voice gpt-live/);
 });
