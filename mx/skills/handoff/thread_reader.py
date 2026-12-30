@@ -6,15 +6,18 @@
 """File a ticket for each thread the user raised in a context that has no home as its handoff is picked up.
 
 A model (READER.md is its system prompt) reads what the user typed in the context, the last thing the agent wrote before each
-of those messages, the turn records of its session page, the handoff, and the tracker of every project the context touched:
-where it worked, and the paths its tool calls name. Under each line that answers a question or a to-do of the page stands that item.
+of those messages, the turn records of its session page, the handoff, each older handoff that one names, and the tracker of
+every project the context touched: where it worked, and the paths its tool calls name. Under each line that answers a question or a to-do of the page stands that item.
 Of a ticket it sees the title and the opening of the brief, of the rest of a tracker the titles.
+An older handoff is one of the same agent repo, read from git where it was picked up already. What it names in turn is not read.
+A thread from there is quoted in that handoff's words where it has none of the user's, and the ticket says so.
 
 Each thread it names becomes an open ticket in the tracker it belongs to, with the user's words, a priority and the reason for
 it. Until somebody has looked whether the ticket should be there, the tracker lets nobody claim it (`tracker new --unchecked`).
 Nothing of the user's work for an employer goes into another project's tracker. A context that ran at an employer's gets
 tickets in the employer's projects alone. In any other, a thread is held back where the model takes it for that work or is in
-doubt, or where the ticket as it would be written says so by what the user declares (`employers.py`).
+doubt, or where the ticket as it would be written says so by what the user declares (`employers.py`). An older handoff whose
+context ran at an employer's is not read, unless the agent repo is the employer's too.
 A thread that gets no ticket is kept with the reason.
 What was found goes to stdout and into the context's directory (`found_threads.py`), from which the
 page of each context that picked the handoff up shows it, and those pages are rendered again.
@@ -37,7 +40,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 import tyro
 
@@ -60,6 +63,8 @@ REPLY = 1200  # characters of what the agent wrote before each message
 OPENING = 260  # characters of a ticket's brief
 RETIRED_DAYS = 40  # how long a ticket that left its tracker is still listed
 PICKED_UP = "Continue from "  # what the line a pickup starts on opens with, which no user worded
+HANDOFF = re.compile(r"[\w.-]+\.md\b")  # the name of one, wherever a text has it
+SESSION = re.compile(r"^session: *([\w-]+)", re.M)  # the one a handoff says wrote it
 QUOTED = re.compile(r'"[^"\n]+"|“[^”]+”|^>.*', re.M)
 WORD = re.compile(r"\w+")
 GAP = 4  # words the model may leave out of a quote in one place, as many as "um, like, you know": a clause is longer. In all it may leave out half as many as it keeps, or a few words picked from a message would pass
@@ -95,8 +100,10 @@ class Record:
 class Found:
     """What the model made of a session."""
 
-    session: str
+    called: str  # the session, as `called` names it
     handoff: Handoff
+    older: list[Handoff]  # those it names
+    left_out: dict[str, str]  # why one it names was not read, by its name
     threads: list[dict]  # as READER.md lists their fields
     them: list[employers.Employer]
     ran_at: str  # what says that the session ran at an employer's; empty where it did not
@@ -105,6 +112,12 @@ class Found:
     unread: dict[str, str]  # why it was not shown a project's, by that name
     typed: list[tuple[datetime, str]]  # what the user typed
     cost: float
+
+
+class Quote(NamedTuple):
+    words: str  # as they stand there; empty where nobody said them
+    who: str = ""
+    users: bool = True
 
 
 @dataclass(frozen=True)
@@ -148,7 +161,7 @@ def read_and_file(directory: Path, repo: Path, commit: str, name: str) -> str:
     kept = [filed(t, found) for t in found.threads]
     found_threads.write(directory, kept)
     shown_again(directory)
-    return told(kept, found.unread)
+    return told(kept, found.unread, found.left_out)
 
 
 def shown_again(directory: Path) -> None:
@@ -170,6 +183,9 @@ def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
     them = employers.employers()
     entries = [e for e in read_transcript(transcript) if "timestamp" not in e or datetime.fromisoformat(e["timestamp"]).timestamp() <= at]
     typed = typed_in(entries)
+    named = older_than(handoff, int(at))
+    left_out = {} if employers.owns(them, handoff.repo) else {h.name: why for h in named if (why := where_it_ran(h, them))}
+    older = [h for h in named if h.name not in left_out]
     projects, trackers, unread = named_apart([handoff.repo, *touched(entries)]), {}, {}
     for name, repo in projects.items():
         try:
@@ -177,15 +193,37 @@ def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
         except Exception as e:  # it costs the reading no other project
             unread[name] = str(e)
     lines = conversation(talk(typed, replies(entries)), records_of(session, projects.values(), entries, at))
-    given = "\n\n".join([*(tracker_text(*t) for t in trackers.items()), f"<handoff>\n{handoff.text.strip()}\n</handoff>", "<messages>\n" + "\n\n".join(lines) + "\n</messages>"])
+    given = "\n\n".join([*(tracker_text(*t) for t in trackers.items()), f"<handoff>\n{handoff.text.strip()}\n</handoff>",
+                         *(f'<older-handoff name="{Path(h.name).name}">\n{h.text.strip()}\n</older-handoff>' for h in older), "<messages>\n" + "\n\n".join(lines) + "\n</messages>"])
     answer, cost = ask(given, list(trackers))
     ran_at = employers.ran_at(them, home, next(iter(worked_in(entries)), ""))
     held = {name: {*map(name_of, t.texts), *t.left} for name, t in trackers.items()}
-    return Found(session, handoff, answer["threads"], them, ran_at, {name: projects[name] for name in trackers}, held, unread, typed, cost)
+    return Found(called(session), handoff, older, left_out, answer["threads"], them, ran_at, {name: projects[name] for name in trackers}, held, unread, typed, cost)
 
 
 def handoff_at(repo: Path, commit: str, name: str) -> Handoff:
     return Handoff(repo, name, git(repo, "show", f"{commit}:{name}"))
+
+
+def older_than(handoff: Handoff, at: int) -> list[Handoff]:
+    """The handoffs of the same agent repo that this one names, each as a commit last held it by the time `at`."""
+    names = {*HANDOFF.findall(handoff.text)} - {Path(handoff.name).name}
+    if not names or not (commit := git(handoff.repo, "rev-list", "-1", f"--before={at}", "HEAD").strip()):
+        return []
+    held: dict[str, str] = {}  # the newest commit that has each
+    for line in git(handoff.repo, "log", commit, "--format=%H", "--name-status", "--no-renames", "--", "handoffs").splitlines():
+        change, _, name = line.partition("\t")
+        if not name:
+            commit = change or commit
+        elif Path(name).name in names:
+            held.setdefault(name, f"{commit}^" if change == "D" else commit)
+    return [handoff_at(handoff.repo, commit, name) for name, commit in sorted(held.items())]
+
+
+def where_it_ran(handoff: Handoff, them: list[employers.Employer]) -> str:
+    """What says that the context that wrote the handoff ran at an employer's; empty where nothing on this host does."""
+    ran = ((home, t) for session in SESSION.findall(handoff.text)[:1] for home in homes() if (t := transcript_of(home, session)))
+    return next((employers.ran_at(them, home, next(iter(worked_in(read_transcript(t))), "")) for home, t in ran), "")
 
 
 def typed_in(entries: list[dict]) -> list[tuple[datetime, str]]:
@@ -380,9 +418,9 @@ def schema(projects: list[str]) -> dict:
 
 def filed(thread: dict, found: Found) -> Thread:
     """The thread with the ticket made for it, or with why it got none."""
-    title, (words, _) = line(thread["title"]), quoted(thread["words"], found)
+    title, (words, who, users) = line(thread["title"]), quoted(thread["words"], found)
     if not words:
-        return Thread(title, line(thread["words"]), note="the user typed no such words, nor does the handoff quote them")
+        return Thread(title, line(thread["words"]), note="the user typed no such words, nor does a handoff hold them")
     ticket = ticket_for(thread, found)
     if why := held_back(thread, found, ticket):
         return Thread(title, words, note=f"it touches your employer's work ({why}), which goes into no other tracker")
@@ -390,7 +428,7 @@ def filed(thread: dict, found: Found) -> Thread:
         path = file(ticket)
     except (RuntimeError, OSError) as e:
         return Thread(title, words, note=str(e))
-    return Thread(title, words, path, f"priority {thread['priority']}: {line(thread['why_priority'])}")
+    return Thread(title, words, path, f"priority {thread['priority']}: {line(thread['why_priority'])}{'' if users else f' (in the words of {who})'}")
 
 
 def held_back(thread: dict, found: Found, ticket: Ticket) -> str:
@@ -407,12 +445,25 @@ def near_theirs(nearest: str | None, found: Found) -> str:
     return "its nearest ticket is the employer's" if owned == {True} else ""
 
 
-def quoted(words: str, found: Found) -> tuple[str, datetime | None]:
-    """The words as the user typed them, and when, or as the handoff has them in quotes; empty where neither holds them."""
-    for told in ([(text, at) for at, text in found.typed], [(text.strip('"“”>'), None) for text in QUOTED.findall(found.handoff.text)]):
-        if held := [(quote, at) for text, at in told if (quote := stretch(words, text))]:
-            return min(held, key=lambda q: len(WORD.findall(q[0])))
-    return "", None
+def quoted(words: str, found: Found) -> Quote:
+    """The words as they stand where they were said, and by whom: by the user as they typed them, else as the handoff has them in quotes,
+    else as an older one has, and else by an older one itself."""
+    def quotes(handoff: Handoff) -> list[str]:
+        return [text.strip('"“”>') for text in QUOTED.findall(handoff.text)]
+
+    for told in (
+        [(text, f"The user, {at.astimezone():%Y-%m-%d}, {found.called}", True) for at, text in found.typed],
+        [(text, f"The user, {found.called}", True) for text in quotes(found.handoff)],
+        [(text, f"The user, in {known(older)}", True) for older in found.older for text in quotes(older)],
+        [(text, known(older), False) for older in found.older for text in older.text.splitlines()],
+    ):
+        if held := [Quote(quote, who, users) for text, who, users in told if (quote := stretch(words, text))]:
+            return min(held, key=lambda q: len(WORD.findall(q.words)))
+    return Quote("")
+
+
+def known(older: Handoff) -> str:
+    return f"the older handoff `{Path(older.name).stem}`"
 
 
 def stretch(words: str, text: str) -> str:
@@ -432,11 +483,10 @@ def stretch(words: str, text: str) -> str:
 
 
 def brief(thread: dict, found: Found) -> str:
-    words, at = quoted(thread["words"], found)
-    on = f"{at.astimezone():%Y-%m-%d}, " if at else ""
+    words, who, _ = quoted(thread["words"], found)
     near = f"\nThe nearest ticket then was `{thread['nearest']}`: {line(thread['why_not'])}" if thread["nearest"] else ""
     return (f"{line(thread['thread'])}\n"
-            f"The user, {on}{called(found.session)}: \"{words}\"\n"
+            f"{who[:1].upper()}{who[1:]}: \"{words}\"\n"
             f"Priority {thread['priority']}: {line(thread['why_priority'])}\n\n"
             f"The thread reader filed it, without asking the user, as the handoff `{Path(found.handoff.name).stem}` was picked up: {line(thread['why'])}{near}\n")
 
@@ -469,12 +519,12 @@ def line(text: str) -> str:
     return " ".join(text.split())
 
 
-def told(kept: list[Thread], unread: dict[str, str]) -> str:
+def told(kept: list[Thread], unread: dict[str, str], left_out: dict[str, str]) -> str:
     """What the context that picked the handoff up reads of it."""
     tickets, without = [t for t in kept if t.ticket], [t for t in kept if not t.ticket]
     parts = [] if kept else ["The context before left no thread of the user's without a home."]
     if tickets:
-        parts.append("\n".join(["Filed, each a thread the user raised in the context before that had no home:", "", *(f"- {Path(t.ticket).stem}, in {Path(t.ticket).parents[2]}" for t in tickets), "",
+        parts.append("\n".join(["Filed, each a thread with no home, which the user raised in the context before or an older handoff that its handoff names still held:", "", *(f"- {Path(t.ticket).stem}, in {Path(t.ticket).parents[2]}" for t in tickets), "",
                                 "Read each ticket. Where its thread is finished or has a home, take the ticket out, in the project it is in, with "
                                 "`tracker drop <slug> --message \"drop <slug>: <why>\"`: this session's page shows the user that reason. "
                                 "Else correct a title, brief or priority that is wrong, take out the line that opens with `Unchecked:`, and commit the file: "
@@ -484,6 +534,8 @@ def told(kept: list[Thread], unread: dict[str, str]) -> str:
                                 "Give each its home (`/mx:tracker`), unless the reason stands."]))
     if unread:
         parts.append("\n".join(["Trackers that could not be read, so that a thread may have its home there and none was filed there:", "", *(f"- {name}: {why}" for name, why in unread.items())]))
+    if left_out:
+        parts.append("\n".join(["Older handoffs the handoff names that were not read for threads:", "", *(f"- {name}: {why}" for name, why in left_out.items())]))
     return "\n\n".join(parts)
 
 
