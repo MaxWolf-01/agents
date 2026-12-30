@@ -1,4 +1,4 @@
-// translated from f2c8a6bb4aff2dbefed3a73863c023cad1b834e2a62293588da732ce755ad8d5
+// translated from 0568c4a070919ef9c32740d5fce5c0665df9dfd60176c939bbc3593c16a44ab3
 // mx/hub/page/main.ts
 import { createWorkspace, createDocument, layout as L } from "__TRELLIS__/index.js";
 
@@ -178,6 +178,7 @@ var connShown = (peers) => ({
   title: peers.map(({ host, unreachable: { why, slow } }) => why?.startsWith(`${host} `) ? why : `${silent(host, slow)}${why ? `: ${why}` : ""}`).join(`
 `)
 });
+var turnRuns = (u) => !u || u.unreachable ? null : u.state === "busy" || u.state === "waiting";
 function stateShown(u, current) {
   if (!u?.session || u.state === "ended" || u.unreachable || u.forked || u.released || !u.pane)
     return null;
@@ -417,7 +418,7 @@ var dayTime = (t, now) => {
   return `${sameDay(t, now) ? "today" : new Date(t * 1000).toLocaleDateString([], { weekday: "short" })} ${clock(t * 1000)}`;
 };
 var sameDay = (t, now) => new Date(t * 1000).toDateString() === new Date(now * 1000).toDateString();
-var atWords = (t, now) => `${sameDay(t, now) ? "" : `${new Date(t * 1000).toLocaleDateString([], { weekday: "short", ...t - now > 6 * DAY && { day: "numeric", month: "short" } })} `}${clock(t * 1000)}`;
+var atWords = (t, now) => `${sameDay(t, now) ? "" : `${new Date(t * 1000).toLocaleDateString([], { weekday: "short", ...Math.abs(t - now) > 6 * DAY && { day: "numeric", month: "short" } })} `}${clock(t * 1000)}`;
 var STOPS = { "an hour": "1 hour", "three days": "3 days" };
 var stopName = (name) => STOPS[name] ?? name;
 var stopWords = (t, now) => {
@@ -583,10 +584,9 @@ function times({ times, other, late }, i, now) {
     late && h("p", { className: "q-said bad", role: "alert" }, `${atWords(late, now)} is after its deadline, ${atWords(i.due, now)}. `, button("later", "put off all the same", "off the list until then, past its deadline", { putOff: i.id, until: late }, "", "enter"))
   ]);
 }
-function unread({ life, tracked, judgedFailed }) {
+function unread({ read: { life, tracked, judgedFailed }, now }) {
   return kept([
-    life.failed.length && line(`lifelog listed nothing from ${life.failed.map((f) => lifeName(f.source)).join(", ")}`, "q-said bad", life.failed.map((f) => `${f.source}: ${f.why}`).join(`
-`)),
+    ...life.failed.map((f) => line(f.read ? `${lifeName(f.source)} cannot be read now: its items are from ${atWords(f.read, now)}` : `lifelog listed nothing from ${lifeName(f.source)}`, "q-said bad", f.why)),
     tracked.failed.length && line(`not read: ${tracked.failed.map((f) => f.source).join(", ")}`, "q-said bad", tracked.failed.map((f) => f.why).join(`
 `)),
     judgedFailed.length && line("some judgments could not be read", "q-said bad", judgedFailed.join(`
@@ -607,7 +607,7 @@ function nextView(q) {
   return [
     top(q, "waiting on you", next.length ? `${next.length} to start now${rest ? `, ${rest} more in the plan` : ""}${without ? `, ${without} not ranked yet` : ""}` : `${list.length} wait, ${without} of them not ranked yet`, button("plan", "plan", "every item on the urgent × important matrix, where you place an item or let it go", { view: "plan" }, "", "p")),
     ...ahead.length ? [h("div", { className: "q-appts" }, ...ahead.map((a) => h("span", { className: "q-appt", title: `${a.detail}, ${untilWords(a.at, q.now)}` }, h("b", { className: "v-num", textContent: dayTime(a.at, q.now) }), h("span", { textContent: a.title }))))] : [],
-    ...unread(q.read),
+    ...unread(q),
     next.length ? h("div", { className: "q-cards" }, ...next.map(card)) : line(list.length ? "Nothing ranked is worth starting now. The plan holds the rest: place an item there to bring it here." : "Nothing waits on you.", "q-empty"),
     ...leftLine(q),
     ...awayLine(q)
@@ -619,7 +619,7 @@ function planView(q) {
   const held = (className, drop, title, name, key, here) => h("section", { className, dataset: { drop } }, h("h3", { className: "q", title }, h("span", { className: "qd-name", textContent: name }), ...key ? [cap(key)] : [], h("span", { className: "qd-sum", textContent: here.length || "" })), ...here.map(row));
   return [
     top(q, "plan", `${list.length} wait on you${without ? `, ${without} not ranked yet` : ""}`, button("next", "next", "the few to start now, each with why and its first step", { view: "next" }, "", "p")),
-    ...unread(q.read),
+    ...unread(q),
     h("div", { className: "qd-body" }, h("div", {}, h("div", { className: "qd-grid" }, ...QUADRANTS.map(({ name, hint }, n) => held("qd-q", String(n), `${hint}. Drag an item here, or ${n + 1} moves the highlighted one`, name, String(n + 1), list.filter((i) => quadrantOf(i.place) === n)))), ...unplaced.length ? [held("qd-unjudged", "", "what came since the last ranking: 1 to 4 places the highlighted one", "not ranked yet", null, unplaced)] : []), h("div", { className: "q-hand" }, ...hand ? [...head(q, hand), answer(q, hand)] : [line("Nothing waits on you.", "q-empty")], ...leftLine(q), ...awayLine(q)))
   ];
 }
@@ -1759,17 +1759,26 @@ function panesOf(u) {
 }
 var needsYou = (u, current) => !!u && !!needs(u, current);
 var OFFERS = {
-  "hand-off": { button: "hand off", says: "handoff", title: "/clear in the session's pane, and the new session picks this handoff up; the tab goes with it" },
-  update: { button: "update", says: "handoff edited since its commit", title: "asks the session to bring its handoff up to date and commit it" },
-  write: { button: "write handoff", says: "no handoff yet", title: "asks the session to write its handoff and commit it" }
+  "hand-off": { button: "hand off", title: "/clear in the session's pane, and the new session picks this handoff up; the tab goes with it" },
+  update: { button: "update", title: "asks the session to bring its handoff up to date and commit it" },
+  write: { button: "write handoff", title: "no handoff yet: asks the session to write its handoff and commit it" }
 };
 var offerOf2 = (u) => u?.unreachable ? null : u?.handoff ?? null;
-var offerKey = (u) => JSON.stringify(offerOf2(u) && [offerOf2(u).offer, offerOf2(u).path, offerOf2(u).at, !!offerOf2(u).behind, !!offerOf2(u).unheard, offerOf2(u).jobs]);
+var offerKey = (u) => JSON.stringify(offerOf2(u) && [offerOf2(u).offer, offerOf2(u).path, offerOf2(u).at, !!offerOf2(u).behind, !!offerOf2(u).unheard, offerOf2(u).jobs, offerOf2(u).kept]);
+var working = (u) => u?.state !== "idle";
+function waitsFor(u, o) {
+  const until = [working(u) && "its turn has ended", (o.behind || o.offer !== "hand-off") && "its handoff is up to date", o.unheard && "what it left running has ended"].filter(Boolean);
+  return until.length ? `hands off once ${until.join(" and ")}` : o.kept.held ? `not handed off yet: ${o.kept.held}` : "handing off";
+}
+var offerShows = (u, confirming) => `${offerKey(u)} ${working(u)} ${confirming}`;
 function offerRow(u, confirming = false) {
   const o = offerOf2(u), jobs = o?.jobs ?? [];
   if (!o)
     return [];
   const go = (as, title = OFFERS[as].title) => h("button", { type: "button", textContent: OFFERS[as].button, title, do: { handOff: o, as } });
+  const request = (as) => working(u) && o.kept?.asked ? h("span", { textContent: `asked to ${as} it, which waits its turn` }) : go(as);
+  const back = (textContent, title) => h("button", { type: "button", className: "behind", textContent, title, do: { handOff: o, as: "take-back" } });
+  const failed = o.kept?.failed ? [h("span", { className: "failed", textContent: `not handed off: ${o.kept.failed}` }), back("dismiss", "you have read it")] : [];
   const carried = jobs.length ? [h("span", {
     className: "carries",
     textContent: `carries ${jobs.length} job${jobs.length > 1 ? "s" : ""}`,
@@ -1777,12 +1786,18 @@ function offerRow(u, confirming = false) {
 ${jobs.map((j) => `${j.command} (${j.job})`).join(`
 `)}`
   })] : [];
+  const waits = o.kept?.waits ? [h("span", { textContent: waitsFor(u, o) }), back("take back", "the session is not handed off")] : null;
   if (!o.path)
-    return [...carried, go(o.offer, `${OFFERS[o.offer].says}: ${OFFERS[o.offer].title}`)];
+    return [...failed, ...carried, ...waits ?? [], request("write")];
   const link = h("a", { href: o.url, textContent: "handoff", title: `${o.path}
 ${o.behind ? "written before your last message" : o.offer === "update" ? "edited since its commit" : "committed"}`, do: { read: o.url } });
+  const update = o.behind || o.offer === "update" ? [request("update")] : [];
+  if (waits)
+    return [link, ...carried, ...waits, ...update];
+  if (working(u) && o.offer === "hand-off")
+    return [...failed, link, ...carried, go("hand-off", `once its turn has ended and its handoff is up to date: ${OFFERS["hand-off"].title}`), ...update];
   if (!o.behind && !o.unheard)
-    return [link, ...carried, go(o.offer)];
+    return [...failed, link, ...carried, ...update.length ? update : [go(o.offer)]];
   const asks = h("button", {
     type: "button",
     className: "behind",
@@ -1791,7 +1806,7 @@ ${o.behind ? "written before your last message" : o.offer === "update" ? "edited
 ` : ""}${OFFERS["hand-off"].title}`,
     do: confirming ? { handOff: o, as: "hand-off" } : { confirm: true }
   });
-  return [link, ...carried, asks, ...o.behind ? [go("update")] : []];
+  return [...failed, link, ...carried, asks, ...update];
 }
 function boxKey(e, enter, reviewing) {
   if (e.shiftKey || e.altKey || e.metaKey)
@@ -1824,7 +1839,8 @@ var stays = (held, u, clock) => !!held && ("until" in held ? clock < held.until 
 var refused2 = (text, ms) => ({ text, refused: true, ...ms && { ms } });
 var LONG = 8000;
 var sentSaid = (a, staged = 0) => a.stuck ? refused2(`not sent: ${a.error} · Enter here presses Enter there`) : !a.ok ? refused2(`not sent: ${a.error}`) : { text: `sent to tmux pane ${a.pane}${staged ? ` · ${staged} staged, not sent` : ""}` };
-var handedSaid = (a, as) => a.ok ? a.asked ? { text: `asked the session to ${a.asked} its handoff; read it before you hand off` } : null : refused2(`${as === "hand-off" || a.unit ? "not handed off" : "not asked"}: ${a.error}`);
+var askingWords = (as, u) => as === "take-back" ? "taking the hand-off back" : as !== "hand-off" ? `asking the session to ${as} its handoff` : working(u) ? "keeping the hand-off for the end of its turn" : "handing off: /clear, then the new session picks up the handoff";
+var handedSaid = (a, as) => a.ok ? !a.asked ? null : a.queued ? { text: `asked the session to ${a.asked} its handoff; it is at work, so the request waits its turn there`, ms: LONG } : { text: `asked the session to ${a.asked} its handoff; read it before you hand off` } : refused2(`${as === "take-back" ? "not taken back" : as === "hand-off" || a.unit ? "not handed off" : "not asked"}: ${a.error}`);
 var handed = (a, as) => ({ to: a.unit ?? null, said: handedSaid(a, as), refused: !a.ok });
 var jumpedSaid = (a) => a.ok ? { text: `tmux client ${a.client} is on pane ${a.pane}${(a.of ?? 1) > 1 ? ` (one of ${a.of})` : ""}; switch to the terminal` } : refused2(`not gone to: ${a.error}`);
 var closedSaid = (a) => a.ok ? { text: `closed ${paneWords(a.closed ?? [])}${leftWords(a)}; resume the session from its row once it has ended` } : refused2(`not closed: ${a.error}${a.closed?.length ? `; closed ${a.closed.join(", ")} before it` : ""}`);
@@ -2428,11 +2444,13 @@ function pagesList(u, titles) {
 var toldBy = (net, host, ev) => ({
   ...ev,
   ...ev.unit && { unit: keyIn(net, host, ev.unit) },
+  ...ev.to && { to: keyIn(net, host, ev.to) },
   ...ev.units && { units: ev.units.map((k) => keyIn(net, host, k)) },
   ...ev.url && { url: under(net, host, ev.url) }
 });
 var forPages = (ev) => ["page", "landscape", "landscape-view"].includes(ev.type);
 var changedBy = (ev) => ev.units ?? (["added", "reopened", "listed", "close"].includes(ev.type) && ev.unit ? [ev.unit] : []);
+var alongTo = (ev, current, gone) => ev.type === "handed-off" && ev.unit === (current ?? gone) ? ev.to : null;
 var boardOpens = (ev, hidden) => ev.by !== "user" && !hidden;
 function arrival(ev, m, s) {
   const here = m.group === s.current, agent = ev.by === "agent", user = ev.by === "user";
@@ -2594,6 +2612,7 @@ var kept2 = history.state;
 var waitingAsked = `${location.pathname}${location.hash}` === WAITING;
 var { asked, current: startsIn } = starts(location.pathname, kept2, localStorage.getItem("hub:current"));
 var current = startsIn;
+var goneUnit = null;
 var hiddenAccounts = new Set(JSON.parse(localStorage.getItem("hub:accounts:hidden") || "[]"));
 var over = localStorage.getItem("hub:over") ?? "";
 var endedUnfolded = false;
@@ -2817,12 +2836,26 @@ async function hold(peer, again) {
     details.delete(U);
   if (!peer)
     return await Promise.all(wanted.filter((U) => U === current || again.has(U)).map((U) => bring(U, again))), true;
+  let dirty = false;
   while (wanted.length) {
-    await bring(wanted.shift(), again);
-    derive();
-    draw();
-    if (r.next && wanted.length)
-      return wanted.forEach((U) => r.again.add(U)), false;
+    const U = wanted.shift();
+    await bring(U, again);
+    if (U === current) {
+      derive();
+      draw();
+      dirty = false;
+    } else
+      dirty = true;
+    if (r.next && wanted.length) {
+      if (dirty) {
+        derive();
+        draw();
+      }
+      for (const left of wanted)
+        if (again.has(left))
+          r.again.add(left);
+      return false;
+    }
   }
   return true;
 }
@@ -2848,6 +2881,7 @@ function derive() {
   if (unit(current)?.needs_you?.unseen && !unit(current).unreachable)
     visit(current);
   if (begun && current && !unit(current) && !unit(foundUnit)) {
+    goneUnit = current;
     record("replaceState", { ...step(), unit: null });
     enter(null);
   }
@@ -3545,6 +3579,7 @@ function wire(iframe, view) {
     drawTools();
     showSent(view.params.group, doc);
     showRuns(view.params.group, doc);
+    tellTurn(view.params.group);
     drawPhone();
   }
   if (view.params.kind === "board")
@@ -3567,6 +3602,8 @@ function wireKeys(iframe, view) {
   if (!doc || keyed.has(doc))
     return;
   keyed.add(doc);
+  if (!blank(iframe))
+    doc.addEventListener("DOMContentLoaded", () => shownOnceDrawn(iframe));
   for (const type of ["keydown", "pointerdown"])
     doc.addEventListener(type, (e) => {
       if (e.isTrusted)
@@ -3592,6 +3629,62 @@ function wireKeys(iframe, view) {
   }, true);
   doc.addEventListener("keyup", keysHeld, true);
   doc.addEventListener("pointerup", released, true);
+  if (HOLDS)
+    iframe.contentWindow.navigation.addEventListener("navigate", (e) => {
+      if (e.navigationType !== "reload" || e.defaultPrevented || reloading.has(iframe) || !uncovered(iframe))
+        return;
+      e.preventDefault();
+      reloadHeld(iframe);
+    });
+}
+var HOLDS = "startViewTransition" in document && "navigation" in window;
+var HOLDS_TAB = "onpagereveal" in window;
+var painted = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+var undrawn = (iframe, url) => {
+  if (new URL(url, location.href).origin !== location.origin)
+    return;
+  iframe.classList.add("undrawn");
+  iframe.addEventListener("load", () => blank(iframe) || shownOnceDrawn(iframe));
+};
+var shownOnceDrawn = (iframe) => painted().then(() => {
+  iframe.classList.remove("undrawn");
+  tabDrawn();
+});
+var partInSight = (el) => {
+  const r = el.getBoundingClientRect(), part = [Math.max(r.left, 0), Math.max(r.top, 0), Math.min(r.right, innerWidth), Math.min(r.bottom, innerHeight)];
+  return !document.hidden && el.checkVisibility({ visibilityProperty: true }) && part[0] < part[2] && part[1] < part[3] ? part : null;
+};
+var uncovered = (iframe) => {
+  const part = partInSight(iframe), along = (from, to) => [0.05, 0.5, 0.95].map((share) => from + share * (to - from));
+  return !!part && along(part[0], part[2]).every((x) => along(part[1], part[3]).every((y) => document.elementFromPoint(x, y) === iframe));
+};
+var reloading = new Set;
+var holding = Promise.resolve();
+function reloadHeld(iframe) {
+  holding = holding.then(async () => {
+    const held = document.startViewTransition();
+    await held.ready.catch(() => {});
+    if (!iframe.isConnected)
+      return held.skipTransition();
+    if (waitsToReload(iframe))
+      return held.skipTransition();
+    const r = iframe.getBoundingClientRect();
+    document.documentElement.style.setProperty("--held", `inset(${r.top}px ${innerWidth - r.right}px ${innerHeight - r.bottom}px ${r.left}px)`);
+    document.documentElement.style.setProperty("--held-for", "1.5s");
+    const load = new Promise((done) => iframe.addEventListener("load", done, { once: true }));
+    reloading.add(iframe);
+    iframe.contentWindow.location.reload();
+    await Promise.race([load.then(painted), held.finished]);
+    reloading.delete(iframe);
+    held.skipTransition();
+  }).catch(() => {});
+}
+function tabDrawn() {
+  if (!window.tabHeld || !begun && !starting() || [...loading.keys(), ...document.querySelectorAll("iframe.undrawn")].some(partInSight))
+    return;
+  const held = window.tabHeld;
+  window.tabHeld = null;
+  painted().then(() => held.skipTransition());
 }
 var framed = new WeakMap;
 window.wcCatch = (win) => {
@@ -3917,6 +4010,7 @@ function loaded(frame) {
   inLane.delete(frame);
   if (loading.delete(frame))
     loadShown();
+  tabDrawn();
 }
 var blank = (iframe) => {
   try {
@@ -3929,6 +4023,7 @@ function frame(element, view, { onClose } = {}) {
   const pane = document.createElement("div");
   pane.className = "pane";
   const iframe = document.createElement("iframe");
+  undrawn(iframe, view.params.url);
   unloaded.set(iframe, view);
   framed.set(iframe, view);
   iframe.addEventListener("load", () => {
@@ -4022,6 +4117,7 @@ function render() {
   for (const U of sessionPages.keys()) {
     showSent(U, undefined, false);
     showRuns(U);
+    tellTurn(U);
     sessionTools(U);
   }
   drawTools();
@@ -4059,7 +4155,11 @@ var railNow = () => ({
   moving: hostMoving.moving?.what ?? null,
   now: now()
 });
-var drawnRows = (rows) => rows.map((row) => mount(row, onRail));
+var drawnRows = (rows) => rows.map((row) => {
+  const el = mount(row, onRail);
+  tipped(el);
+  return el;
+});
 $("rail").addEventListener("animationend", (e) => arrivals.delete(e.target.dataset?.unit));
 function fold2(id) {
   if (!folded.delete(id))
@@ -4103,13 +4203,28 @@ function onRail(what, e) {
   RAIL_ACTS[act](on, what, e);
 }
 var markNow = (u) => mount(mark(u, current));
+var railDrawn = {};
+function drawRailList(id, rows) {
+  const shown = JSON.stringify(rows);
+  if (shown === railDrawn[id])
+    return false;
+  railDrawn[id] = shown;
+  $(id).replaceChildren(...drawnRows(rows));
+  return true;
+}
 function listUnits() {
   const r = railNow(), focused = document.activeElement?.closest?.("#rail h2.section")?.dataset.section;
-  $("killed-units").replaceChildren(...drawnRows(killed(r)));
-  $("units").replaceChildren(...drawnRows(listed2(r)));
-  $("aside-units").replaceChildren(...drawnRows(besides(r)));
-  $("host-moves").replaceChildren(...drawnRows(hostMoves(r)));
+  const changed = [
+    drawRailList("killed-units", killed(r)),
+    drawRailList("units", listed2(r)),
+    drawRailList("aside-units", besides(r)),
+    drawRailList("host-moves", hostMoves(r))
+  ].some(Boolean);
   $("rail").style.setProperty("--host-ch", `${Math.max(0, ...r.hosts.map((x) => x.host.length))}`);
+  if (!changed)
+    return;
+  for (const el of document.querySelectorAll('#rail h2.section .fold[data-cap="e"]'))
+    el.removeAttribute("data-cap");
   document.querySelector("#rail h2.section .fold")?.setAttribute("data-cap", "e");
   if (focused)
     foldOf(focused)?.focus({ preventScroll: true });
@@ -4958,6 +5073,7 @@ var picked2 = null;
 var before = null;
 var found2 = () => found($("search").value, [...state.units, ...indexed()], (u) => indexes.get(u.host)?.records[u.session]);
 function listFound(hits) {
+  railDrawn["killed-units"] = railDrawn.units = railDrawn["aside-units"] = "";
   $("units").replaceChildren(...drawnRows(foundRows(railNow(), hits, picked2, [...indexes].map(([host, i]) => [host, i.unread]))));
   $("killed-units").replaceChildren();
   $("aside-units").replaceChildren();
@@ -5172,6 +5288,7 @@ function drawSession() {
       setBadge() {}
     };
     framed.set(iframe, view);
+    undrawn(iframe, view.params.url);
     loadIn(iframe, view);
     iframe.addEventListener("load", () => {
       if (blank(iframe))
@@ -5320,7 +5437,7 @@ function actButton(className, words, title) {
   return mount(h("button", { type: "button", className, title }, icon(ACT_ICONS[className]), h("span", { textContent: words })));
 }
 function showOffer(box, u) {
-  const offer = offerKey(u), confirming = box.confirming?.offer === offer && performance.now() < box.confirming.until, shows = `${offer} ${confirming}`;
+  const offer = offerKey(u), confirming = box.confirming?.offer === offer && performance.now() < box.confirming.until, shows = offerShows(u, confirming);
   box.offer.hidden = !offerOf2(u);
   if (box.offer.dataset.shows === shows)
     return;
@@ -5352,13 +5469,17 @@ async function requested(box, text, host, path, body, doing = null) {
   return answer;
 }
 async function handOff(box, { path, at, behind, unheard }, offer) {
-  const answer = await requested(box, offer === "hand-off" ? "handing off: /clear, then the new session picks up the handoff" : `asking the session to ${offer} its handoff`, hostOf2(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard });
+  const answer = await requested(box, askingWords(offer, unit(box.unit)), hostOf2(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard, working: working(unit(box.unit)) });
   if (!answer)
     return;
   const { to, said: came, refused } = handed(answer, offer);
   if (!to) {
-    if (!refused)
-      return said(box, came);
+    if (!refused) {
+      if (came)
+        said(box, came);
+      await refresh([], hostOf2(box.unit));
+      return showBox(box, unit(box.unit));
+    }
     const refusal = refuse(box, came.text, null);
     await refresh([], hostOf2(box.unit));
     if (box.held === refusal)
@@ -5567,6 +5688,11 @@ var sessionDoc = (U) => {
   } catch {
     return null;
   }
+};
+var tellTurn = (U) => {
+  try {
+    sessionWin(U)?.turnTold?.(turnRuns(unit(U)));
+  } catch {}
 };
 var pageShows = (doc) => ({
   yours: [...doc.querySelectorAll(".said.you .msg")].filter((m) => !m.closest("#hub-sent")).map((m) => m.textContent),
@@ -6567,6 +6693,7 @@ function drawPaged() {
     iframe.dataset.url = paged.url;
     const view = { id: null, title: paged.title, element: holder, params: { url: paged.url, group: paged.unit, kind: "page" }, setBadge() {} };
     framed.set(iframe, view);
+    undrawn(iframe, paged.url);
     iframe.addEventListener("load", () => wire(iframe, view));
     was ? was.replaceWith(iframe) : holder.append(iframe);
     wireKeys(iframe, view);
@@ -6715,7 +6842,8 @@ function begin(sought = false) {
     if (phone())
       screen = "rail";
     waitedAt ??= acted;
-    return apply();
+    apply();
+    return tabDrawn();
   }
   begun = true;
   const { note: why, at, enters, arrived, front } = opens(tab, read.units, state.units, state.members);
@@ -6739,10 +6867,12 @@ function begin(sought = false) {
     tab.moved ? drawPhone() : startPhone(arrived);
   if (waitingAsked)
     openQueue();
+  painted().then(tabDrawn);
 }
 if (answered3)
   begin();
 var waiting2 = new Set;
+var waitsToReload = (iframe) => !!iframe.contentWindow.reloadWouldLose?.() && !!waiting2.add(iframe);
 function reloadWhenFree(iframe) {
   if (!iframe?.isConnected)
     return waiting2.delete(iframe);
@@ -6751,8 +6881,8 @@ function reloadWhenFree(iframe) {
     w = iframe.contentWindow;
     if (w.location.href === "about:blank")
       return iframe.addEventListener("load", () => reloadWhenFree(iframe), { once: true });
-    if (w.reloadWouldLose?.())
-      return waiting2.add(iframe);
+    if (waitsToReload(iframe))
+      return;
   } catch {
     return waiting2.delete(iframe);
   }
@@ -6775,7 +6905,11 @@ function newCode(ev, host) {
   mayReloadTab();
 }
 function mayReloadTab() {
-  if (codeDue && !reloadTabWouldLose())
+  if (!codeDue || reloadTabWouldLose())
+    return;
+  if (HOLDS_TAB)
+    location.replace(location.pathname + location.search);
+  else
     location.reload();
 }
 for (const type of ["input", "focusout"])
@@ -6925,6 +7059,9 @@ async function heard(ev, host = home) {
   const hidden = hiddenAccounts.has(read.units.find((u) => u.unit === ev.unit)?.account);
   if (ev.type === "board")
     return boardOpens(ev, hidden) ? openBoard(ev.url, ev.unit, false) : render();
+  const along = alongTo(ev, current, goneUnit);
+  if (along)
+    return frameUnit(along);
   if (ev.type !== "added" && ev.type !== "reopened")
     return apply();
   const m = state.members.find((x) => x.group === ev.unit && x.mid === ev.id) ?? await memberOf(ev.unit, ev.id);
