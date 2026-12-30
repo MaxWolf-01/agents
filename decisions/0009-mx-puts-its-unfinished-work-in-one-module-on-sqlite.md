@@ -20,7 +20,7 @@ max ruled on 2026-12-30 that it is SQLite "only if it's the better choice, right
 - The table has no index: a changed byte in one hid records from every lookup, and SQLite said nothing.
   A lookup that finds nothing, and every list, looks through the whole database before it answers.
 - A copy is made by SQLite's own backup.
-  Nothing else copies the database: a backup, and another machine, take that copy.
+  A backup, and another machine, have to take that copy and never the live file.
 - One service per user and machine, `unfinished watch`, starts again what nobody holds, and makes the copy.
   It starts a program with the `PATH` of whoever asked for the work, since a service has one of its own.
 - The service runs from the newest mx: `mx/adapters/install` puts it there, and a session's hook moves it where Claude Code updated mx by itself.

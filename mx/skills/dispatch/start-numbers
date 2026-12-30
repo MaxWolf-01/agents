@@ -96,7 +96,7 @@ def spawns() -> Iterator[tuple[str, str]]:
                             if script.endswith("/dispatch-ctl") and verb in ("spawn", "resume"))
 
 
-# --- as an mx up to 1.2.16 keeps them: in ~/.local/state/mx/starts/<by> alone, the highest number and then a line for each start,
+# --- as an mx from before `mx-state` keeps them: in ~/.local/state/mx/starts/<by> alone, the highest number and then a line for each start,
 # `<number> <process> taken|begun`. One such may make a start that this one is asked about, or ask about one that this one made, so the
 # file is read with what `mx-state` has and written with it.
 

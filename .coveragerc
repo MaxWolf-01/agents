@@ -31,6 +31,10 @@ omit =
     mx/services/session-copies
     bin/claude-redact-secrets
     bin/container-hub-address
+    # Two lines around mx/unfinished/unfinished.py and one of the programs that are cut: test_unfinished_full_path.py runs them.
+    mx/bin/unfinished
+    mx/bin/mx-state
+    mx/unfinished/cases/*
 # A script its tests only start as a process, as test_checkpoint.py starts checkpoint.py, never takes its guard's false side.
 partial_also =
     if __name__ == .__main__.:

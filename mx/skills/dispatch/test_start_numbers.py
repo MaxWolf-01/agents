@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).resolve().parent / "start-numbers"
-BEFORE_UNFINISHED = "17e0a230"  # the last commit whose start-numbers keeps a file alone
+BEFORE_UNFINISHED = "17e0a230"  # a commit whose start-numbers keeps a file alone
 loader = SourceFileLoader("start_numbers", str(SCRIPT))
 numbers = module_from_spec(spec_from_loader("start_numbers", loader))
 loader.exec_module(numbers)
