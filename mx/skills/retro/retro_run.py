@@ -64,7 +64,8 @@ code its lens pass reads took N merges since the period's start, or {backstop} d
 since it and one of its repos has a commit on any branch since. A run that is due is still held
 until {apart} days after the project's last start in its log.
 Resuming a run is no new start.
-A run not due, or held, logs why it skipped and exits 3, having run no stage.
+A run not due, or held, logs why it skipped and exits 3, having run no stage. With --check nothing runs and nothing is
+logged: it prints why the run is due and exits 0, or why it would skip and exits 3.
 
 A run that ended without its commit, once collect had finished, is resumed with --resume and its
 directory: it keeps the run's repo, period, focus and seed, picks up at the first stage that left
@@ -74,6 +75,7 @@ Examples:
 
     retro_run.py ~/repos/github/MaxWolf-01/agents
     retro_run.py ~/repos/github/MaxWolf-01/agents --after-merges 10
+    retro_run.py ~/repos/github/MaxWolf-01/agents --after-merges 10 --check
     retro_run.py ~/repos/github/MaxWolf-01/agents --focus "the tests are overbuilt"
     retro_run.py ~/repos/github/MaxWolf-01/agents --since 2026-10-03 --seed ~/retro-2026-10/REPORT.md
     retro_run.py ~/.dotfiles --after-merges 10
@@ -126,7 +128,7 @@ CHARTS_PATH = f"{qualified.RETRO}/{prompting.CHARTS}"
 COMMENTS_PATH = f"{qualified.RETRO}/report.html.state.json"  # the container hub writes it as the user comments on the page
 TRACKER = HERE.parent / "tracker" / "tracker.py"
 # The hypervisor's command, which a run tells of the tickets it filed: the agents repo's own, beside the mx this
-# file is in, since the nightly units' PATH lacks the `~/bin` that links to it; `hv` on PATH for an installed plugin copy.
+# file is in, since a unit's PATH may lack the `~/bin` that links to it; `hv` on PATH for an installed plugin copy.
 HV = str(OWN_HV) if (OWN_HV := HERE.parents[2] / "hypervisor" / "hv").is_file() else "hv"
 
 
@@ -141,7 +143,7 @@ def run_retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | N
               seed: Sequence[Path] = (), until: datetime | None = None, resume: Path | None = None,
               after_merges: int = 0, model: str = "", effort: str = "", first_weeks: int = FIRST_WEEKS,
               place: str | None = None, stages_only: bool = False,
-              send_at_most: int = SEND_AT_MOST, unprompted: Sequence[Path] = ()) -> Path:
+              send_at_most: int = SEND_AT_MOST, unprompted: Sequence[Path] = (), check: bool = False) -> Path:
     """A whole retro on `repo`, or the rest of the one `resume` names; returns its run directory.
     The handlers of STOP are the caller's again afterwards, for a caller that goes on in the same
     process: a signal left ignored is inherited by every process it starts later, which no TERM then
@@ -149,7 +151,7 @@ def run_retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | N
     found = {s: signal.getsignal(s) for s in STOP}
     try:
         return retro(repo, data, homes, since, focus, seed, until, resume, after_merges, model, effort, first_weeks,
-                     place, stages_only, send_at_most, unprompted)
+                     place, stages_only, send_at_most, unprompted, check)
     finally:
         for s, handler in found.items():
             signal.signal(s, handler)
@@ -158,7 +160,7 @@ def run_retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | N
 def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None, focus: str,
           seed: Sequence[Path], until: datetime | None, resume: Path | None, after_merges: int,
           model: str = "", effort: str = "", first_weeks: int = FIRST_WEEKS, place: str | None = None, stages_only: bool = False,
-          send_at_most: int = SEND_AT_MOST, unprompted: Sequence[Path] = ()) -> Path:
+          send_at_most: int = SEND_AT_MOST, unprompted: Sequence[Path] = (), check: bool = False) -> Path:
     repo = repo.expanduser().resolve()
     if not repo.is_dir():
         sys.exit(f"{repo} does not exist")
@@ -191,14 +193,19 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
     else:
         listed, left_out, trunks = retro_collect.planned(agent)
     repos = list(dict.fromkeys([repo, *listed]))
+
+    def gated() -> tuple[str, str]:
+        return gate(after_merges, retro_collect.merges(code_of(kind, repos), terms.since, trunks), terms.since, terms.until,
+                    started(log.path.read_text() if log.path.is_file() else ""), retro_collect.latest_commit(repos, terms.since))
+
+    if check:
+        retro_collect.refuse_unless_git(repos)
+        due, held = gated()
+        print(due or held)
+        sys.exit(SKIPPED if held else 0)
     where = "the check whether it is due"
     try:
         retro_collect.refuse_unless_git(repos)
-
-        def gated() -> tuple[str, str]:
-            return gate(after_merges, retro_collect.merges(code_of(kind, repos), terms.since, trunks), terms.since, terms.until,
-                        started(log.path.read_text() if log.path.is_file() else ""), retro_collect.latest_commit(repos, terms.since))
-
         due, held = due_or_held(run, unasked, None if resume else place, gated if after_merges and not resume else None)
         if held:
             log(f"skipped: {held}")
@@ -634,6 +641,8 @@ class Args:
     """Directories whose sessions the part on how the user prompts leaves out, since that part commits their messages: a project, a directory of projects, or one of --homes. By default those RETRO_UNPROMPTED names, `:` between them. The rest of the retro reads these sessions as any other."""
     after_merges: int = 0
     """Skip the run, exiting 3, unless it is due and not held, as above; due once its trunks took this many merges since the period's start. 0 runs it regardless."""
+    check: bool = False
+    """Say whether the run --after-merges gates would start now, and start none, as above."""
     resume: Path | None = None
     """An earlier run's directory: the run keeps its period, focus and seed, and picks up at the first stage that left out a file it owes."""
     model: str = ""
@@ -650,6 +659,8 @@ class Args:
 
 if __name__ == "__main__":
     args = tyro.cli(Args, description=__doc__.format(backstop=BACKSTOP.days, apart=APART.days, untold=UNTOLD))
+    if args.check and (not args.after_merges or args.resume):
+        sys.exit("--check goes with --after-merges and without --resume")
     run_retro(args.repo, args.data, args.homes, parse_time(args.since) if args.since else None, args.focus, args.seed,
               resume=args.resume, after_merges=args.after_merges, model=args.model, effort=args.effort, first_weeks=args.first_weeks,
-              place=args.place, stages_only=args.stages_only, send_at_most=args.send_at_most, unprompted=args.unprompted)
+              place=args.place, stages_only=args.stages_only, send_at_most=args.send_at_most, unprompted=args.unprompted, check=args.check)
