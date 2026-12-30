@@ -627,7 +627,7 @@ class Units:
         limits = [{**row, **self.common["plans"].get(row["account"], {})} for row in usage(self.common["inputs"])]
         return {"units": rail_order(units), "usage": limits, "spender": self.common["spender"],
                 "agent_hours": (hours := self.common["agent_hours"]) and hours | {"purposes": self.common["purposes"]},
-                "judged": self.common["judged"], "ranking": self.common["ranking"], "kills_missed": self.common["recorder"]["missed"]}, details
+                "judged": self.common["judged"], "set_aside": self.common["set_aside"], "ranking": self.common["ranking"], "kills_missed": self.common["recorder"]["missed"]}, details
 
     def unit_row(self, key: str, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]], memo: Memo) -> tuple[dict | None, str | None]:
         """A unit as rows holds it."""
@@ -862,7 +862,7 @@ class Units:
         self.row_digests = held = {u["unit"]: self.row_digest(u) for u in view["units"]}
         numbers = {"usage": view["usage"], "spender": view.get("spender"), "agent_hours": view.get("agent_hours"),
                    "accounts": self.sources.account_names(view), "rows": {key: rows for key, (_, _, rows) in held.items()}}
-        index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("judged"), view.get("ranking"), view.get("kills_missed"), self.common.get("set_aside")]
+        index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("judged"), view.get("ranking"), view.get("kills_missed"), view.get("set_aside")]
         return {"index": hashlib.sha1(json.dumps(index, sort_keys=True).encode()).hexdigest(), "numbers": numbers, "units": details}
 
     def row_digest(self, unit: dict) -> tuple[dict, str, dict]:
@@ -952,7 +952,9 @@ def tracker_reads(tracker: Tracker | None, committed: list[str] | None, root: st
 
 def rail_index(view: dict) -> dict:
     """Every unit without its details, but for what the hub tab reads of them for units it does not lay out: the
-    pages that refuse to be framed, which a click anywhere checks, and the agents' opens the rail counts."""
+    pages that refuse to be framed, which a click anywhere checks, and the agents' opens the rail counts. What was set aside
+    is among the life items."""
+    view = {k: v for k, v in view.items() if k != "set_aside"}
     return {**view, "units": [{**{k: v for k, v in u.items() if k not in DETAIL},
                                "refusing": [p["url"] for p in u["pages"] if p.get("tab")],
                                "agent_opened_at": [m["at"] for m in u["members"] if m.get("by") == "agent" and m["at"] > u["visited"]]}
