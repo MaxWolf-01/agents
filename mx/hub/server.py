@@ -389,7 +389,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.hub.kept.page_listeners.append(q)
         else:
             try:
-                self.hub.kept.seen_by[q] = self.hub.units.view_digest()
+                self.hub.kept.seen_by[q] = [self.hub.units.view_digest()]
             except Exception as e:  # without a digest, the disk watch's first round tells this listener to read again
                 print(f"listening: {e}", file=sys.stderr, flush=True)
             self.hub.kept.join(q)
@@ -837,16 +837,17 @@ class Hub:
         try:
             with self.disk.reading:
                 digest, read = self.units.view_digest(), self.disk.watch.reads
+                told = [(q, disk_event(self.kept.seen_by.get(q), digest)) for q in watching]
+                self.kept.seen_by.update((q, [digest]) for q in watching)
         except Exception as e:  # a ticket or page changing under the read: the next round reads it again
             if (why := f"{type(e).__name__}: {e}") not in failing:
                 print(f"watching: {why}", file=sys.stderr, flush=True)
             return failing | {why}
         if failing:
             print("watching again", file=sys.stderr, flush=True)
-        for q in watching:
-            if event := disk_event(self.kept.seen_by.get(q), digest):
+        for q, event in told:
+            if event:
                 q.put(event)
-            self.kept.seen_by[q] = digest
         with self.disk.reading:
             self.disk.watch.told = read
             if not (self.disk.watch.dirty or self.disk.watch.whole or self.disk.watch.reads > read):

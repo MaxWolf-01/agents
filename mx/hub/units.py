@@ -498,6 +498,10 @@ class Units:
             self.last = self.read_changed(heard)
             if not self.stale:
                 self.last_from = began, self.common["live"]
+            if heard != set() and (listening := [seen for q in list(self.kept.listeners) if (seen := self.kept.seen_by.get(q))]):
+                found = self.view_digest_of(*self.last)
+                for seen in listening:  # a request may show it to that tab, and the next round find it undone
+                    seen.append(found)
             self.news.set()
             return self.last
         except BaseException:  # what it took is read again, with everything else
@@ -937,13 +941,13 @@ def rail_index(view: dict) -> dict:
                               for u in view["units"]]}
 
 
-def disk_event(heard: dict | None, now: dict) -> dict | None:
-    """What a listener that has seen `heard` of the hub is told once it is `now`: the units whose details changed
-    (`units`), every unit where what it had seen is not known, the numbers where nothing else changed, and nothing
-    where nothing it reads changed."""
-    if not heard:
+def disk_event(seen: list[dict] | None, now: dict) -> dict | None:
+    """What a listener that may have seen each of `seen` of the hub is told once it is `now`: the units whose details
+    changed (`units`), every unit where what it had seen is not known, the numbers where nothing else changed, and
+    nothing where nothing it reads changed."""
+    if not seen:
         return {"type": "disk", "units": sorted(now["units"])}
-    changed = sorted(k for k in heard["units"].keys() | now["units"].keys() if heard["units"].get(k) != now["units"].get(k))
-    if changed or heard["index"] != now["index"]:
+    changed = sorted({k for was in seen for k in was["units"].keys() | now["units"].keys() if was["units"].get(k) != now["units"].get(k)})
+    if changed or any(was["index"] != now["index"] for was in seen):
         return {"type": "disk", "units": changed}
-    return {"type": "numbers", **now["numbers"]} if heard["numbers"] != now["numbers"] else None
+    return {"type": "numbers", **now["numbers"]} if any(was["numbers"] != now["numbers"] for was in seen) else None

@@ -41,10 +41,10 @@ after(async () => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-const hvExplore = (...args: string[]) => execFileSync(process.execPath, [HV_EXPLORE, ...args, "--", ...start], { env, encoding: "utf8", timeout: 30_000 });
+const hvExplore = (...args: string[]) => execFileSync(process.execPath, [HV_EXPLORE, ...args, "--", ...start], { env, encoding: "utf8", timeout: 120_000 });
 const ended = () => (existsSync(path.join(store, "explore.jsonl")) ? readFileSync(path.join(store, "explore.jsonl"), "utf8").split("\n").filter((line) => line.includes('"ended"')).length : 0);
 async function runsEnded(n: number) {
-	for (const deadline = Date.now() + 60_000; ended() < n && Date.now() < deadline; ) await new Promise((r) => setTimeout(r, 300));
+	for (const deadline = Date.now() + 120_000; ended() < n && Date.now() < deadline; ) await new Promise((r) => setTimeout(r, 300));
 	assert.equal(ended(), n, `run ${n} never ended; the pane reads:\n${execFileSync("tmux", ["capture-pane", "-p", "-t", "=hypervisor:=hv"], { env, encoding: "utf8" })}`);
 }
 

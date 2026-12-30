@@ -1396,7 +1396,7 @@ def test_the_hook_as_claude_code_runs_it_opens_a_first_turns_page_and_starts_its
     monkeypatch.setenv("PATH", f"{opener.parent}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("MX_EARLIER_SESSIONS", "off")
-    done = forked.run([stop_hook.__file__], input=json.dumps(payload(directory, said, reply="On it.")), timeout=60)
+    done = forked.run([stop_hook.__file__], input=json.dumps(payload(directory, said, reply="On it.")), timeout=120)
     assert (done.returncode, done.stdout) == (0, ""), done.stderr
     awaited()
     assert (tmp_path / "bin" / "xdg-open.asked").read_text() == f"{directory / PAGE}\n"

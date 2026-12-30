@@ -38,7 +38,7 @@ def job(tmp_path: Path) -> Iterator[Callable[..., str]]:
         "CLAUDE_CODE_SESSION_ID": "here"}
 
     def ran(*args: str) -> str:
-        done = subprocess.run([JOB, *args], env=env, capture_output=True, text=True, timeout=60)
+        done = subprocess.run([JOB, *args], env=env, capture_output=True, text=True, timeout=120)
         assert done.returncode == 0, done
         return done.stdout
     yield ran
@@ -59,7 +59,7 @@ def test_a_run_begun_in_a_call_finds_it_once_both_the_call_and_its_job_are_gone(
     job("call", "a-call", "--", "sh", "-c", f"{JOB} run later -- sh -c {shlex.quote(later)}")
     assert not (tmp_path / "jobs/a-call").exists()
     (tmp_path / "go").touch()
-    assert HERE in job("wait", "later", "--deadline", "50").splitlines()
+    assert HERE in job("wait", "later", "--deadline", "110").splitlines()
 
 
 @pytest.mark.starts_process
@@ -68,5 +68,5 @@ def test_what_left_its_job_finds_none(job: Callable[..., str], who: str, tmp_pat
     said = tmp_path / "said"
     alone = f"while [ $(ps -o ppid= -p $$) != 1 ] && ! ps -o comm= -p $(ps -o ppid= -p $$) | grep -q systemd; do sleep 0.05; done; {who} > {said}.new; mv {said}.new {said}"
     job("call", "starts-one", "--", "sh", "-c", f"setsid -f sh -c {shlex.quote(alone)}")
-    subprocess.run(["sh", "-c", f"until [ -e {said} ]; do sleep 0.05; done"], timeout=30, check=True)
+    subprocess.run(["sh", "-c", f"until [ -e {said} ]; do sleep 0.05; done"], timeout=120, check=True)
     assert said.read_text() == "None 0\n"

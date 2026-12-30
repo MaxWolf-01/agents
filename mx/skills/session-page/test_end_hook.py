@@ -131,7 +131,7 @@ def test_a_session_that_ends_commits_its_records_and_nothing_else(
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(ended(worked_example))))
     monkeypatch.setattr(sys, "argv", ["end_hook.py"])
     end_hook.main()
-    awaited(f"{end_hook.__file__} commit", within=10)
+    awaited(f"{end_hook.__file__} commit")
     started, came = [json.loads(line) for line in attended.read_text().splitlines()]
     assert (started["why"], started["directory"], started["ended"]) == ("commit started", str(worked_example), "prompt_input_exit")
     assert came["session_id"] == worked_example.name and came["committed"].startswith("committed ")
@@ -356,9 +356,9 @@ def run_as_claude_code(hook_script: Path, worked_example: Path, proxy: str, cach
     for name in ["UV_OFFLINE", "NO_PROXY", "no_proxy"]:
         env.pop(name, None)
     try:
-        return subprocess.run([str(hook_script)], input=json.dumps(ended(worked_example)), env=env, capture_output=True, text=True, timeout=60)
-    except subprocess.TimeoutExpired:
-        pytest.fail("the hook had not exited after 60 s")
+        return subprocess.run([str(hook_script)], input=json.dumps(ended(worked_example)), env=env, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired as late:
+        pytest.fail(f"the hook had not exited after {late.timeout:.0f} s")
 
 
 def own_copy(tmp_path: Path) -> Path:

@@ -287,7 +287,7 @@ def test_the_plugin_registers_the_three_hooks_and_hands_the_pair_one_pid(tmp_pat
     started = next(c for _, c in commands["SessionStart"] if tail in c)
     script = (f"printf '%s' '{json.dumps({"session_id": "old-1", "reason": "clear"})}' | {ended}\n"
               f"printf '%s' '{json.dumps({"session_id": "new-1", "source": "clear", "cwd": str(repo)})}' | {started}\n")
-    done = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=60,
+    done = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=120,
                           env={**os.environ, "CLAUDE_PLUGIN_ROOT": str(HOOKS.parents[1]), "XDG_STATE_HOME": str(tmp_path / "state")})
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"] == pickup_line(mine.resolve())

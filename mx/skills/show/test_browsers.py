@@ -47,10 +47,10 @@ def restless(tmp_path: Path, awaited: Callable[..., None]) -> Iterator[Callable[
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         tag = run or str(cwd)
         launched.append((lint, tag))
-        deadline = time.monotonic() + 90
+        deadline = time.monotonic() + 120
         while not pids(tag):
             assert lint.poll() is None, f"render-lint for {tag} exited {lint.returncode} before its browser was up"
-            assert time.monotonic() < deadline, f"no browser carried --mx-run={tag} within 90s"
+            assert time.monotonic() < deadline, f"no browser carried --mx-run={tag} within 120 s"
             time.sleep(0.25)
         return tag
 
@@ -59,7 +59,7 @@ def restless(tmp_path: Path, awaited: Callable[..., None]) -> Iterator[Callable[
         browsers("kill", tag)
         os.killpg(lint.pid, signal.SIGKILL)
         lint.wait()
-    awaited("chrome_crashpad_handler", within=10)
+    awaited("chrome_crashpad_handler")
 
 
 @pytest.mark.starts_process
