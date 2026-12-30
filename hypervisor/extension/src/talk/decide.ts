@@ -94,7 +94,7 @@ export function asked(state: State) {
 	const unsent = (state.holding ?? state.pending)?.answer;
 	const off = state.holding && (state.holding.rests || state.holding.answer.later) ? state.holding.answer : undefined;
 	const context = [
-		"max is playing a driving game while a voice assistant tells him what waits on him and takes his answers, each of which goes to the agent session that asked. He also speaks to the assistant about his work at large, and thinks aloud. The transcript numbers the lines; a transcription wrote them, so some words are misheard.",
+		"A voice assistant tells max what waits on him and takes his answers, each of which goes to the agent session that asked. He also speaks to the assistant about his work at large, and thinks aloud. The transcript numbers the lines; a transcription wrote them, so some words are misheard.",
 		"The items:",
 		...told.map((item, i) => `${i + 1}. ${item.title}${item === hand ? " (the one in hand)" : open.includes(item) ? "" : " (answered already; he may add to it)"}${item === hand ? "" : `\n${item.material.slice(0, GLIMPSE)}`}`),
 		items.length > told.length && `More of them, by name alone:\n${items.slice(told.length).map((item, i) => `${told.length + i + 1}. ${item.title}`).join("\n")}`,
@@ -116,7 +116,7 @@ export function asked(state: State) {
 				{ value: "hypervisor", description: "Something for the assistant to take along that answers no item: an idea, a wish, a plan or an order of his own, that something no item asks about is done or has changed, or thinking aloud about his work, his day, his tools, or how he and the assistant work together. Long and wandering talk is this, whatever words of an item stand in it. A question, or that he does an item himself later, is none of it." },
 				{ value: "sound", description: "Only a sign that he listens or thinks: mhm, okay, hm, let me think." },
 				{ value: "assistant", description: "Only something for the assistant: any question, such as what it looks like or whether it works, or not now, in ten minutes, skip it, next, show me, that is all, bye; that he does it himself later; or that what was passed on was not meant for them." },
-				{ value: "game", description: "Only something said at the game or to somebody else in the room, such as a shout or an insult at another driver: get out of the way, come on, you idiot; or to himself about what he does at his computer just then, such as what he clicks or allows in a window, or which microphone he picks: no, not that window, the left one, allow." },
+				{ value: "aside", description: "Only something said to somebody else in the room, or by a radio there; or to himself about what he does at his computer just then, such as what he clicks or allows in a window, or which microphone he picks: no, not that window, the left one, allow." },
 			],
 		},
 		{
@@ -124,9 +124,9 @@ export function asked(state: State) {
 			name: "wants",
 			instructions: "What do max's latest words ask of the assistant itself, beside any answer to an item?",
 			choices: [
-				{ value: "nothing", description: "Nothing: he only answers, reacts, makes a sound, or speaks to the game." },
+				{ value: "nothing", description: "Nothing: he only answers, reacts, makes a sound, or speaks to somebody else." },
 				{ value: "next", description: "To skip or leave this one, or to be told of the next. Work that is to be done next is none of it." },
-				{ value: "later", description: "To be left alone by the assistant for now, for minutes at the most: not now, later, ask me again in ten minutes, he has to concentrate on the game. That one item can wait is none of it, and thinking the question over is nothing." },
+				{ value: "later", description: "To be left alone by the assistant for now, for minutes at the most: not now, later, ask me again in ten minutes, he has to concentrate. That one item can wait is none of it, and thinking the question over is nothing." },
 				{ value: "putoff", description: "To have this one item rest and come back another time: in three days, next week, not before a date he names, tonight, at his desk, when it is convenient, or because he does it himself later. Minutes are none of it." },
 				{ value: "undo", description: "To take back what was passed on: no, that was not for them; I did not mean that one; do not send that; you got that wrong, that was meant for you; or to have what he put off back on the list." },
 				{ value: "show", description: "To have the page opened: show me, open it, let me see it." },
@@ -140,10 +140,10 @@ export function asked(state: State) {
 		{ type: "predicate", name: "lasting", instructions: "If the session acts on max's latest words, does something happen that reverting a commit does not undo: a deploy, a release or a publish, money spent, a message, mail or post sent in his name to another person or to the public, data deleted, a key or an account changed? A merge, a design choice or more work on a branch does not count, nor does waiting or holding back, nor work he gives: \"tell them to fix that next\" is for the agents that asked. What has happened already is none of it either, whoever did it: \"that is shipping already\", \"I've just patched that\" and \"I deployed it myself\" set nothing going." },
 		{ type: "predicate", name: "done", instructions: `Does max say that he has already done himself what the item asks, or that it has been settled, so that nothing of it waits on him any more? That he agrees to it, wants it done, or will do it is not that.${unsent?.done ? ` He said so in "${unsent.words}", which has not gone out yet: that holds, unless his latest words correct it.` : ""}` },
 		...(state.pending?.asksWhom
-			? [{ type: "choice" as const, name: "word", instructions: `He was asked whom or what "${state.pending.answer.words}" is for. What do max's latest words say to that?`, choices: [{ value: "yes", description: "Whom or what it is for, or more about it: the one with the page, for you, the second one, I meant the reminders." }, { value: "no", description: "That it is for nobody, or that it is to be forgotten: nobody, never mind, I was talking to myself." }, { value: "neither", description: "Anything else, such as a question, a sound, something said at the game, or a goodbye." }] }]
+			? [{ type: "choice" as const, name: "word", instructions: `He was asked whom or what "${state.pending.answer.words}" is for. What do max's latest words say to that?`, choices: [{ value: "yes", description: "Whom or what it is for, or more about it: the one with the page, for you, the second one, I meant the reminders." }, { value: "no", description: "That it is for nobody, or that it is to be forgotten: nobody, never mind, I was talking to myself." }, { value: "neither", description: "Anything else, such as a question, a sound, something said to somebody else, or a goodbye." }] }]
 			: state.pending
 				? [
-						{ type: "choice" as const, name: "word", instructions: "What do max's latest words say to going ahead with the held answer?", choices: [{ value: "yes", description: "A yes to it: yes, go ahead, do it, okay." }, { value: "no", description: "Only no, wait, or stop, without what is to be done instead." }, { value: "changed", description: "Another answer in its place, such as no, do this first, or more to it." }, { value: "goodbye", description: "That is it, that is all, or bye, with no yes to it." }, { value: "game", description: "A shout or a cheer at what happens in the game, even one with a yes or a go in it." }, { value: "neither", description: "Anything else, such as a question or a sound." }] },
+						{ type: "choice" as const, name: "word", instructions: "What do max's latest words say to going ahead with the held answer?", choices: [{ value: "yes", description: "A yes to it: yes, go ahead, do it, okay." }, { value: "no", description: "Only no, wait, or stop, without what is to be done instead." }, { value: "changed", description: "Another answer in its place, such as no, do this first, or more to it." }, { value: "goodbye", description: "That is it, that is all, or bye, with no yes to it." }, { value: "aside", description: "Something said to somebody else in the room or to himself, even with a yes or a go in it." }, { value: "neither", description: "Anything else, such as a question or a sound." }] },
 						{ type: "predicate" as const, name: "said_back", instructions: `Did the assistant, after line ${state.pending.after} and before max's latest words, say back what will be done, naming it in its own words, so that a yes from him is a yes to that?` },
 					]
 				: []),
@@ -173,7 +173,7 @@ function read(answered: Read[], items: string[], { handed, pending, holding, lin
 	const kind = holds === "answer" && !own && !insists && handed !== undefined ? "hypervisor" : holds;
 	return {
 		// An answer that is hardly one, though the voice took it for something to pass on, is lost to nobody at the hypervisor.
-		holds: answers ? "answer" : kind === "hypervisor" ? (told ? "hypervisor" : "nothing") : holds === "assistant" || holds === "game" ? "aside" : "nothing",
+		holds: answers ? "answer" : kind === "hypervisor" ? (told ? "hypervisor" : "nothing") : holds === "assistant" || holds === "aside" ? "aside" : "nothing",
 		wants: (((wants === "later" || wants === "end") && likely("wants") < QUIET) || (wants === "unheard" && likely("wants") < SURE) ? "nothing" : wants) as Decision["wants"],
 		lasting: (of("lasting")?.probability ?? 0) >= LASTING,
 		saidBack: (of("said_back")?.probability ?? 0) >= SAID_BACK && likely("word", "yes") >= YES,

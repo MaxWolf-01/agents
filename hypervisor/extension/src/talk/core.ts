@@ -565,6 +565,8 @@ function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 			const [free, out] = unsaid(next, decision.word !== "no" && wants !== "undo");
 			const off = wants === "putoff" && last > state.taken ? (item ?? itemOf(state, answer.item)) : undefined;
 			next = out.length || state.pending.asksWhom || off?.id === answer.item ? free : pass(free, answer.item);
+			// Where he was asked whom his words are for, these may turn out to be an answer to somebody, and then wait for his yes.
+			if (state.pending.asksWhom && decision.lasting) next = { ...next, lasting: [...next.lasting, last] };
 			if (off && off !== HYPERVISOR) return and([hold(next, off, first, { rests: true }), out.length ? out : voice(next, heldBack(state))]);
 			if (wants === "later") next = hush(next, decision.minutes, now);
 			// It goes on once the hub has said that the hypervisor has it.

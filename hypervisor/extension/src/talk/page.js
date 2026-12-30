@@ -74,7 +74,7 @@ function connect() {
 		chime(660, 880);
 		document.body.dataset.on = "";
 		draw({ ...view, answers: [], lines: [] });
-		// He watches the game, not this screen, and a computer left alone turns its microphone off with itself.
+		// He looks elsewhere, not at this screen, and a computer left alone turns its microphone off with itself.
 		navigator.wakeLock?.request("screen").then((lock) => (on ? (awake = lock) : lock.release())).catch(() => {});
 	};
 	socket.onclose = () => {

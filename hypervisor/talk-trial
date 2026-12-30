@@ -3,7 +3,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["playwright==1.62.0", "numpy"]  # the release that drives the Firefox build --firefox finds
 # ///
-"""Hold a scripted talk with `hv talk`, with a synthetic voice for max and a game's noise under it, and measure it.
+"""Hold a scripted talk with `hv talk`, with a synthetic voice for max and, where asked, a noise under it, and measure it.
 
 The talk is whole: `hv talk` in a store of its own, its page in a headless browser that plays no sound, and the voice's
 real, paid service. A stand-in for the hub holds the script's queue and keeps what is typed into its sessions. What max
@@ -23,8 +23,8 @@ A script is JSON: {"items": [the hub's asks, with "unit", "project", "session"],
 "into": in place of that, seconds after the voice starts, "wait": s}]}.
 
 examples:
-  with-secrets openai-jarvis-voice hypervisor/talk-trial --script s.json --noise game.wav --out /tmp/t
-  with-secrets gemini with-secrets openai-jarvis-voice hypervisor/talk-trial --voice gemini --script s.json --out /tmp/t
+  with-secrets openai-jarvis-voice hypervisor/talk-trial --script s.json --noise room.wav --out /tmp/t
+  with-secrets gemini-cloud-credit with-secrets openai-jarvis-voice hypervisor/talk-trial --voice gemini --script s.json --out /tmp/t
 """
 
 import argparse
@@ -47,7 +47,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 RATE = 24000
-SPEAKING = "Speak casually and a little quickly, as a young man talking while he plays a driving game. He is Austrian: English with a clearly audible German accent."
+SPEAKING = "Speak casually and a little quickly, as a young man talking while he does something else. He is Austrian: English with a clearly audible German accent."
 
 PAGE = """
 (() => {

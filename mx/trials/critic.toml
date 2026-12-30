@@ -1,4 +1,4 @@
-question = "Does max find his answer among a design question's options more often once a critic has named what is missing from them?"
+question = "Does max find his answer among a design question's options more often once a critic has named what to take out of them and what is missing?"
 on = "question"
 outcome = "none-taken"
 starts = 2026-12-24
