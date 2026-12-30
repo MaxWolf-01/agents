@@ -43,6 +43,8 @@ export function expandBelow(f: FileDiff, hi: number, n: number, texts: Texts): n
   for (let i = 0; i < n; i++) hk.lines.push([0, changed(f) ? on + i : null, nn + i, content[nn + i - 1]!]);
   return n;
 }
+/** Whether there is more of a file to show than its hunks do, or all of it is open and can be closed. */
+export const opensWhole = (f: FileDiff): boolean => f.length != null && (!!f.before || f.hunks.some((_, hi) => gapAbove(f, hi) > 0 || gapBelow(f, hi) > 0));
 /** Opens the whole file, or takes its hunks back to what was open before; the answer is what is open around them now. */
 export function openWhole(f: FileDiff, was: Opened | undefined, texts: Texts): Opened {
   f.before ??= structuredClone(f.hunks);

@@ -49,7 +49,7 @@ def given(home: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(checking.time, "monotonic", lambda: clock[0])
     # the pairing answers for a thread that is not there, and with a verdict that is not
     pairs = [{"raised": 0, "judged": 0}, {"raised": 1, "judged": 2}, {"raised": 2, "judged": 4}, {"raised": 3, "judged": 9}, {"raised": 7, "judged": 1}]
-    answers = [{"threads": [thread("Name"), thread("Dimmer") | {"employers_work": "unsure"}, thread("Hunch"), thread("Kettle", "sing to me")]}, {"pairs": pairs}]
+    answers = [{"threads": [thread("Name"), thread("Dimmer") | {"employers_work": "unsure"}, thread("Hunch"), thread("Kettle", "The kettle still sings.")]}, {"pairs": pairs}]
 
     def run(argv: list[str], input: str = "", **_: object) -> subprocess.CompletedProcess:
         def done(out: str) -> subprocess.CompletedProcess:
@@ -63,6 +63,10 @@ def given(home: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
         match argv[3:]:
             case ["log", searched, *_] if searched.startswith("-S"):
                 return done("\nhandoffs/first.md\n\nhandoffs/last.md\nhandoffs/quotes-it.md\n" if ONE in searched else "")
+            case ["rev-list", *_]:
+                return done("c2\n")
+            case ["log", "c2", "--diff-filter=AM", *_]:
+                return done("c1\n\nhandoffs/first.md\n")
             case ["log", *_, "handoffs/first.md"]:
                 return done("c1 200\n")
             case ["log", *_, "handoffs/last.md"]:
@@ -70,7 +74,7 @@ def given(home: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
             case ["log", *_, "handoffs/quotes-it.md"]:
                 return done("c4 500\n")
             case ["show", "c2:handoffs/last.md" | "c1:handoffs/first.md" as named]:
-                return done(f"---\nsession: {ONE}\n---\n\nhandoff {named}\n")
+                return done(f"---\nsession: {ONE}\n---\n\nhandoff {named}, after first.md\n" if named.startswith("c2") else f"---\nsession: {ONE}\n---\n\nThe kettle still sings.\n")
             case ["show", "c3:handoffs/last.md"]:
                 return done(f"---\nsession: {TWO}\n---\n\nIts words were taken up by another session.\n")
             case ["show", _]:
@@ -124,7 +128,7 @@ def test_the_command_prints_what_was_found_missed_and_raised_for_nothing(given: 
     assert "1 readings of 1 sessions, 1 not read" in out and "$0.20, 25 s in the median" in out and "not read no session on this host" in out
     assert "known threads found 1 of 2; the trial found 1.5 of them" in out and "missed A lamp that sings" in out
     assert "raised for nothing 1; the trial raised 0.5" in out and "other judged threads 1" in out
-    assert "new, to be judged 1" in out and '"sing to me"' in out and "NOT THE WORDS OF THE USER" in out and "words not the user's 1" in out
+    assert "new, to be judged 1" in out and '"The kettle still sings."' in out and "NOT THE WORDS OF THE USER" in out and "words not the user's 1" in out
     assert "HELD BACK: the model is in doubt" in out and "held back as employer's 1" in out and "sessions at employer's 0" in out
     (tmp_path / "profiles.json").write_text(json.dumps({"profiles": {"acme": {"dir": str(tmp_path / "claude"), "paths": ["/till-shop"]}}}))
     del given[:]

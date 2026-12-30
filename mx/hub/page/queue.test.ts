@@ -138,14 +138,14 @@ const tracked = (id: string, over: Partial<TrackedItem & { host: string }> = {})
   links: [{ text: "its file", href: `file:///${id}` }], sig: id, host: "pc", ...over });
 const RETRY = "ticket/alpha:retry", BLUE = "finding/alpha:F9";
 const holding = (items: ReturnType<typeof tracked>[], over: Partial<Shown["read"]> = {}) => read({ tracked: { items, failed: [] }, ...over });
-const folds = (q: Shown) => texts(drawn(q), "details[data-fold=left] summary");
+const folds = (q: Shown) => texts(drawn(q), "details[data-fold=left] summary").map((said) => said.replace(/o O$/, ""));
 
 test("a ticket the last ranking left on the list is an item of it, its words as text, with no act that needs a session", () => {
   const q = queue([], holding([tracked(RETRY, { title: "A <b> tag", detail: "Lost & <found>.", options: ["(a) <yes>"] })], { judged: { [RETRY]: judge(2, 2, { why: "You asked for it." }) } })), d = drawn(q), i = `pc\u0000${RETRY}`;
   expect([heads(q), texts(d, "p.q"), texts(d, "p.q-detail"), texts(d, "div.q-recap"), all(d, "span.mark")[0]!.props.dataset])
     .toEqual([["A <b> tag"], ["1 to start now", "alpha · ticket · proposed, priority 2"], ["Lost & <found>."], ["(a) <yes>"], { life: "ticket" }]);
-  expect([texts(d, "div.q-acts button.q-btn"), texts(d, "p.q-said"), all(d, "slot").map((s) => s.props.dataset)]).toEqual([["doneo", "skips", "laterl", "let gox"], [], [{ field: i }]]);
-  expect([Queue.entered(q.all[0]!), key("g", q), key("o", q)]).toEqual([{ done: i }, "nothing", { done: i }]);
+  expect([texts(d, "div.q-acts button.q-btn"), texts(d, "p.q-said"), all(d, "slot").map((s) => s.props.dataset)]).toEqual([["doned", "skips", "laterl", "let gox"], [], [{ field: i }]]);
+  expect([Queue.entered(q.all[0]!), key("g", q), key("d", q)]).toEqual([{ done: i }, "nothing", { done: i }]);
 });
 
 test("what the ranking left out is folded under the list, the highest first, with why, its file and a way onto the list, and what nothing ranked is counted alone", () => {
@@ -154,7 +154,7 @@ test("what the ranking left out is folded under the list, the highest first, wit
   for (const view of ["next", "plan"] as const) {
     const d = drawn({ ...q, view, unfolded: new Set(view === "plan" ? ["left"] : []) });
     expect([texts(d, "details summary"), all(d, "details")[0]!.props.open, texts(d, "div.q-gone a"), texts(d, "div.q-gone span.q-why"), all(d, "div.q-gone a")[0]!.props.href, click(d, "div.q-gone button")])
-      .toEqual([["2 left out, 1 more not ranked yet"], view === "plan", ["F9", "low"], ["Nothing waits on it."], `served:pc:file:///${BLUE}`, { place: `pc\u0000${BLUE}`, quadrant: 1 }]);
+      .toEqual([["2 left out, 1 more not ranked yeto O"], view === "plan", ["F9", "low"], ["Nothing waits on it."], `served:pc:file:///${BLUE}`, { place: `pc\u0000${BLUE}`, quadrant: 1 }]);
   }
   expect([heads({ ...q, view: "plan" }), queueEntry(q, false).map(text)[0]]).toEqual([["Q1?", "retry", "Q2?", "A1?"], "waiting on you3 now · 4"]);
 });
@@ -221,10 +221,28 @@ test("j and k move along the list and stop at its ends", () => {
 
 test("a key does of the item in hand what its button does", () => {
   const q = queue([session([ask("A1", { options: [{ letter: "b", text: "B" }] })])], JUDGED);
-  expect(["Enter", "g", "v", "x", "r", "o", "s", "l", "4", "0", "b"].map((k) => key(k, q))).toEqual([{ enter: id("A1") }, { pane: id("A1") }, { open: id("A1") }, { letGo: id("A1") }, { field: id("A1") }, { done: id("A1") }, { skip: id("A1") }, { later: id("A1") },
+  expect(["Enter", "g", "v", "x", "r", "d", "s", "l", "4", "0", "b"].map((k) => key(k, q))).toEqual([{ enter: id("A1") }, { pane: id("A1") }, { open: id("A1") }, { letGo: id("A1") }, { field: id("A1") }, { done: id("A1") }, { skip: id("A1") }, { later: id("A1") },
     { place: id("A1"), quadrant: 3 }, { place: id("A1"), quadrant: null }, { option: id("A1"), letter: "b" }]);
   const d = drawn(q);
   expect(["send", "upload", "done", "skip", "later", "switch in", "pane", "let go"].map((b) => click(d, "button.q-btn", b))).toEqual([{ send: id("A1") }, { upload: id("A1") }, { done: id("A1") }, { skip: id("A1") }, { later: id("A1") }, { enter: id("A1") }, { pane: id("A1") }, { letGo: id("A1") }]);
+});
+
+test("o and O unfold and fold what is off the list, and answer nothing", () => {
+  const q = queue(THREE, JUDGED);
+  expect([key("o", q), key("O", q), key("o", queue([])), key("o", q, true)]).toEqual([{ unfold: true }, { unfold: false }, { unfold: true }, "nothing"]);
+});
+
+test("an option lettered d is picked by d, which then never says done, nor while the session is at work", () => {
+  const four = ["a", "b", "c", "d"].map((letter) => ({ letter, text: letter }));
+  const [free, busy] = [session([ask("A1", { options: four })]), session([ask("A1", { options: four })], { state: "working" })].map((s) => queue([s], JUDGED));
+  expect([key("d", free!), key("d", busy!)]).toEqual([{ option: id("A1"), letter: "d" }, "nothing"]);
+  expect(texts(drawn(free!), "button.q-btn").filter((b) => b.startsWith("done"))).toEqual(["done"]);
+});
+
+test("d is nothing where a ticket's question shows an option (d) in its words, and done on any other ticket", () => {
+  const of = (more: string) => queue([], holding([tracked(RETRY, { options: [`(D1) Tell him? (a) yes (b) no (c) later${more}`] })], { judged: { [RETRY]: judge(2, 2) } }));
+  expect([key("d", of(" (d) never")), key("d", of(""))]).toEqual(["nothing", { done: `pc\u0000${RETRY}` }]);
+  expect(texts(drawn(of(" (d) never")), "button.q-btn").filter((b) => b.startsWith("done"))).toEqual(["done"]);
 });
 
 test("p swaps the few to start now and the plan, n has what waits ranked and u takes the last act back, on an empty list too", () => {
@@ -234,13 +252,13 @@ test("p swaps the few to start now and the plan, n has what waits ranked and u t
 
 test("a key held down moves on and lets nothing go", () => {
   const q = queue(THREE, JUDGED);
-  expect([key("j", q, true), key("x", q, true), key("o", q, true), key("5", { ...q, later: TIMES }, true)]).toEqual([{ hand: id("Q2") }, "nothing", "nothing", "nothing"]);
+  expect([key("j", q, true), key("x", q, true), key("d", q, true), key("5", { ...q, later: TIMES }, true)]).toEqual([{ hand: id("Q2") }, "nothing", "nothing", "nothing"]);
 });
 
 test("a life item is done with the word in its field, and has no pane and takes no file", () => {
   const life = { items: [{ id: "f", source: "followup", title: "Reply", host: "pc" }], failed: [] };
   const only = queue([], read({ life, judged: { "life/f": judge(3, 3) } })), f = "pc\u0000life/f";
-  expect([key("o", only), Queue.entered(only.all[0]!), key("g", only), all(drawn(only), "button.solid"), all(drawn(only), "slot").map((s) => s.props.dataset)]).toEqual([{ done: f }, { done: f }, "nothing", [], [{ field: f }]]);
+  expect([key("d", only), Queue.entered(only.all[0]!), key("g", only), all(drawn(only), "button.solid"), all(drawn(only), "slot").map((s) => s.props.dataset)]).toEqual([{ done: f }, { done: f }, "nothing", [], [{ field: f }]]);
 });
 
 test("once one is answered or acted on the one after it is in hand, after the last the one before", () => {
@@ -258,6 +276,22 @@ test("the word on what is done is what the field holds, without the handle an op
   expect(["", " all of it \n", "Q1: b, the second", "Q2: b"].map((draft) => Queue.wordOf(i, draft))).toEqual(["", "all of it", "b, the second", "Q2: b"]);
 });
 
+test("work that was set aside is in the list with the commands that go on with it, and marked done it is said to be set aside still", () => {
+  const life = { items: [{ id: "unfinished:max@pc/job:a", source: "unfinished", title: "job:a", detail: "exit 1 <x>. This unfinished work was set aside on pc, where `unfinished resume job:a` takes it up, `unfinished end job:a` ends it.", due: null, sig: "s", host: "pc" }], failed: [{ source: "unfinished", of: "w@lamp", why: "damaged" }] };
+  const over = { life, judged: { "life/unfinished:max@pc/job:a": judge(3, 3) } }, d = drawn(queue([], read(over)));
+  expect([texts(d, "h3.q-head"), all(d, "p.q-detail")[0]!.props.innerHTML, texts(d, "p.bad"), all(d, "button.q-btn").filter((b) => text(b).includes("done"))[0]!.props.title]).toEqual([["job:a"],
+    "exit 1 &lt;x&gt;. This unfinished work was set aside on pc, where <code>unfinished resume job:a</code> takes it up, <code>unfinished end job:a</code> ends it.", ["the unfinished work set aside by w@lamp could not be read"], "off the list, what the field holds kept as a word on it; it is still set aside"]);
+  const done = queue([], read({ ...over, queue: { "pc\u0000life/unfinished:max@pc/job:a": { sig: "s", act: "done", at: 1 } } }));
+  expect(texts(drawn(done), "div.q-gone span.q")).toEqual([" done; still set aside"]);
+});
+
+test("work set aside that two of your machines tell of is there once, as the one has it that keeps a mark made on it as it stands", () => {
+  const twin = (host: string) => ({ id: "unfinished:w@worker/job:a", source: "unfinished", title: "job:a", due: null, sig: "s", host });
+  const hosts = (marks: Record<string, string>) => queue([], read({ life: { items: [twin("pc"), twin("laptop")], failed: [] },
+    queue: Object.fromEntries(Object.entries(marks).map(([host, sig]) => [`${host}\u0000life/unfinished:w@worker/job:a`, { sig, act: "done", at: 1 }])) })).all.map((i) => [i.host, i.act]);
+  expect([hosts({}), hosts({ laptop: "s" }), hosts({ pc: "s" }), hosts({ laptop: "older" })]).toEqual([[["pc", undefined]], [["laptop", "done"]], [["pc", "done"]], [["pc", undefined]]]);
+});
+
 test("what is off the list is counted by its act in either view, the next to come back first, each with why it is off and its way back", () => {
   const life = { items: [{ id: "f", source: "followup", title: "Rent", sig: "f", host: "pc" }], failed: [] };
   const marks: Record<string, Mark> = { [id("Q1")]: { sig: "Q1 as signed", act: "done", word: "sent", at: 5 }, [id("Q2")]: { sig: "Q2 as signed", act: "let-go", at: 9 }, [id("A1")]: { sig: "A1 as signed", act: "later", until: NOW + 25 * HOUR, at: 1 }, "pc\u0000life/f": { sig: "f", act: "done", at: 2 } };
@@ -265,7 +299,7 @@ test("what is off the list is counted by its act in either view, the next to com
   for (const view of ["next", "plan"] as const) {
     const d = drawn({ ...q, view, unfolded: new Set(view === "plan" ? ["away"] : []) });
     expect([texts(d, "details.q-away summary"), texts(d, "div.q-gone span.q"), click(d, "div.q-gone button"), all(d, "details.q-away")[0]!.props.open])
-      .toEqual([["1 put off, 2 done, 1 let go"], [" until Sat 09:00", " let go", " done, sent", " done; still pending in lifelog"], { back: id("A1") }, view === "plan"]);
+      .toEqual([["1 put off, 2 done, 1 let goo O"], [" until Sat 09:00", " let go", " done, sent", " done; still pending in lifelog"], { back: id("A1") }, view === "plan"]);
   }
   expect(all(drawn(queue(THREE)), "details.q-away")).toEqual([]);
 });

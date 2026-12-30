@@ -168,6 +168,21 @@ test("two judge calls of one turn keep each other's judgments, and a judgment go
 	assert.deepEqual(Object.keys(hub.file()), [NOTICE]);
 });
 
+test("a judgment of set-aside work outlasts a time it cannot be read, which is said by whose it is", async (t) => {
+	const aside = (of: string) => ({ id: `unfinished:${of}/job:build`, source: "unfinished", title: "job:build", detail: "", due: null });
+	const [OURS, THEIRS] = ["max@pc", "agent@lamp"].map((of) => `life/${aside(of).id}`);
+	const life = (items: object[], failed: object[] = []) => ({ ...index([ASKS[0]]), life: { items, failed } });
+	const hub = await standInHub(t, { "/api/hub": life([aside("max@pc"), aside("agent@lamp")]) });
+	await hub.start();
+	assert.match(await hub.waiting(), /life · unfinished work/);
+	await hub.judge(judgment(OURS), judgment(THEIRS));
+
+	hub.answers["/api/hub"] = life([], [{ source: "unfinished", of: "agent@lamp", why: "file is not a database" }]);
+	assert.match(await hub.waiting(), /the unfinished work set aside by agent@lamp cannot be read now: its items are missing here\.$/);
+	await hub.judge(judgment(NOTICE));
+	assert.deepEqual(Object.keys(hub.file()).toSorted(), [NOTICE, THEIRS].toSorted(), "max's own was read, and is gone");
+});
+
 test("a judgment outlasts a time its item's source cannot be read, whether the hub lists the item meanwhile or not, and goes with an item gone from a source that was read", async (t) => {
 	const rent = { id: "followup:Pay the rent", source: "followup", title: "Pay the rent", detail: "", due: 1_798_400_000 };
 	const RENT = `life/${rent.id}`;

@@ -9,5 +9,5 @@ declare const DATA: import("../data.ts").Data;
 /** highlight.js, in a script of its own before this one; none where the render could not fetch it. */
 declare const hljs: any;
 /** Of the house style's keys.js and schemes.js, which the page loads before this script. */
-declare function pageKeys(keys: object[], title: string): void;
+declare function pageKeys(keys: object[], title: string, detail: object): void;
 declare const schemeKeys: object[];

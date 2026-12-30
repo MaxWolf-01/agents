@@ -68,6 +68,11 @@ class Owner:
             return None
         return found if "/" not in host and root.is_dir() else None
 
+    def workers_homes(self) -> list[tuple[str, str, Path]]:
+        """The host, the user and the copy of each home that is another user's than this hub's: a worker's, which no hub shows."""
+        return [(pulled.parent.name, user, pulled.with_name(user)) for pulled in sorted(self.copies.glob("*/*.pulled.json"))
+                if (user := pulled.name.removesuffix(".pulled.json")) != USER]
+
     def copied(self, host: str, session: str, memo: Memo) -> dict | None:
         """A session as the host's copy holds it: {"state", "at", "transcript", "copy", "account"}, `account` the name of
         its account's directory and `at` when the copy was pulled. None where the copy holds no transcript of it."""

@@ -830,17 +830,33 @@ function toggleCard(card) {
   exitLineMode();
   isClosed(card) ? openCard(card) : card.classList.add("collapsed");
 }
-/* the directory of the file the tree marks, folded, and on to what follows it; a folded one, unfolded */
-function foldHere() {
-  spy();
-  if (!spyCard) return;
-  const x = placeOf(spyCard.dataset.key), folded = foldOver(x);
-  if (folded) { setFold(folded, false); return; }
-  const fold = Files.foldOf(x);
-  setFold(fold, true);
-  const target = Motion.pastFold(VIEW.all, VIEW.hunks, stops(), fold);
-  if (target != null) focusHunk(target);
+/* What o and O move through, for one file: its directory, null for a file of the root; the file; and all of its lines, null
+   where the page holds no more of it (keys.js). */
+const WHOLE_ASKED = new Map<object, boolean>();   // by file, while the texts unpack: whether all its lines are to show
+function levelsOf(x: Files.Placed) {
+  const { f } = x, card = CARDS.get(f.key), own = Files.foldOf(x), focus = () => focusHunk(S.focus);
+  return [
+    own.dir ? { get open() { return !foldOver(x); }, set open(on) {
+      exitLineMode();
+      const fold = foldOver(x) ?? own;
+      setFold(fold, !on);
+      // one level at a time: the files of a directory just opened stay closed
+      if (on) for (const y of VIEW.all) if (Files.holds(fold, y)) CARDS.get(y.f.key)?.classList.add("collapsed");
+      focus();
+    } } : null,
+    { get open() { return !isClosed(card); }, set open(on) { toggleCard(card); focus(); } },
+    Hunks.opensWhole(f) ? { get open() { return WHOLE_ASKED.get(f) ?? !!f.before; }, set open(on) {
+      WHOLE_ASKED.set(f, on);
+      withTexts(() => { WHOLE_ASKED.delete(f); if (on !== !!f.before) toggleWholeFile(f); focus(); });
+    } } : null,
+  ];
 }
+const DETAIL = {
+  of: "the directory, the file, all its lines; of every file, short of its lines, where none is in hand",
+  group: "open",
+  hand: () => S.focus >= 0 ? levelsOf(VIEW.hunks[S.focus].x) : null,
+  all: () => VIEW.all.filter((x) => !isHidden(x.f.key)).map((x) => levelsOf(x).slice(0, 2)),
+};
 
 /* ================= keyboard ================= */
 
@@ -1039,14 +1055,6 @@ function commentHere() {
   ref.re != null ? openCommentEditor(ref, null) : commentOn(ref);
 }
 
-let allCollapsed = false;
-function foldAll() {
-  allCollapsed = !allCollapsed;
-  exitLineMode();
-  if (!allCollapsed) [...S.folded.values()].forEach(fold => setFold(fold, false));   // everything open leaves nothing folded
-  document.querySelectorAll(".main .fcard").forEach(el => el.classList.toggle("collapsed", allCollapsed));
-  if (S.focus >= 0) focusHunk(S.focus, { scroll: false });
-}
 function onFile(act) { const f = focusedFile(); if (f) { act(f); focusHunk(S.focus, { scroll: false }); } }
 function openGap(dir, whole = false) {
   if (S.focus < 0) return;
@@ -1072,7 +1080,7 @@ const way = (key: string, go: (dir: number) => void) => (e) => go(e.key === key 
 /* what Escape leaves, as [its control, or true, how it is left where that is no click] */
 function leaving(): [unknown, (() => void)?] {
   const filter = $("filter"), typing = document.activeElement?.closest?.(".cbox[data-editing]"), asked = annIn(".ask .keep")(), history = $("commits");
-  switch (Motion.innermost({ typing, filter: document.activeElement === filter, asked, lines: LINE, tree: sideOver(), history: history.classList.contains("open"), annotation: S.ann })) {
+  switch (Motion.innermost({ typing, filter: document.activeElement === filter, asked, lines: LINE, tree: sideOver(), history: history.classList.contains("open"), annotation: S.ann, focus: S.focus >= 0 })) {
     case "typing": return [typing.querySelector(".cancel")];
     case "filter": return [filter, () => filter.blur()];
     case "asked": return [asked];
@@ -1080,6 +1088,7 @@ function leaving(): [unknown, (() => void)?] {
     case "tree": return [true, () => toggleSide(false)];
     case "history": return [history.querySelector(".rox")];
     case "annotation": return [true, clearAnn];
+    case "focus": return [true, clearFocus];
     default: return [null];
   }
 }
@@ -1114,10 +1123,7 @@ const KEYS = [
   { group: "comment", key: "u", short: "undelete", does: "bring back the comment deleted last", at: () => !!S.undo, run: undoDelete },
   { group: "find", key: "/", short: "files", does: "filter the files", at: "#filter", run: () => { if (document.querySelector(".filterbox.folded")) toggleMore(true); $("filter").focus(); } },
   { group: "find", key: "#", short: "note by id", does: "go to a note or a comment by its id", at: () => listed({ withFolded: true }).length > 0, run: openJump },
-  { group: "open", key: ["o", "Enter"], short: "file", does: "fold or open the file", at: fileInHand, run: () => onFile(f => toggleCard(CARDS.get(f.key))) },
-  { group: "open", key: "O", short: "all files", does: "fold or open all files", at: fileInHand, run: foldAll },
-  { group: "open", key: "z", short: "directory", does: "fold the directory and go on, or unfold it", at: fileInHand, run: foldHere },
-  { group: "open", key: "F", short: "whole file", does: "the whole file, or back to its hunks", at: fileInHand, run: () => onFile(toggleWholeFile) },
+  { group: "open", key: "Enter", short: "file", does: "fold or open the file", at: fileInHand, run: () => onFile(f => toggleCard(CARDS.get(f.key))) },
   { group: "open", key: ["[", "]"], short: `${Hunks.STEP} lines`, does: `${Hunks.STEP} more lines above or below the hunk; on an image, its slider`, at: hunkInHand, run: way("]", d => openGap(d)) },
   { group: "open", key: ["{", "}"], short: "all lines", does: "all the lines above or below the hunk", at: hunkInHand, run: way("}", d => openGap(d, true)) },
   { group: "open", key: "Escape", short: "leave", does: "leave what is open, or let go of what is in hand", at: () => leaving()[0], run: () => { const [el, how] = leaving(); how ? how() : (el as HTMLElement).click(); } },
@@ -1498,7 +1504,7 @@ READY.then(() => {
   toggleSide(!SIDE_OVER.matches);
   renderHistory();
   wireJump();
-  pageKeys(KEYS, "diffview");
+  pageKeys(KEYS, "diffview", DETAIL);
   drawBar();   // the ? button takes its room
   if (sessionStorage.getItem("dv-history:" + DATA.key)) toggleHistory(true);
   spySoon();

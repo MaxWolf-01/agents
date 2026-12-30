@@ -36,7 +36,7 @@ from .session.panes import DROP_LIMIT, Panes
 from .session.handoff import Handoff
 from .session.start import Starts
 from .session.transfer import Moves
-from .user_queue.ranking import Queue
+from .user_queue.ranking import Queue, with_set_aside
 from .user_queue.actions import Acts, later_times
 from .units import READING, Units, disk_event
 from .session.search import Search
@@ -765,7 +765,7 @@ class Hub:
                              start_wait=settings.start_wait)
         self.moves = Moves(self.kept, self.sources, self.pages, self.owner, self.peers, self.panes, self.starts,
                            front_end=programs.front_end, clock=clock, pull=settings.pull)
-        self.queue = Queue(self.disk, self.kept, clock=clock, judgments=settings.judgments, rank=settings.rank, lifelog=settings.lifelog,
+        self.queue = Queue(self.disk, self.kept, self.owner, unfinished=programs.unfinished, clock=clock, judgments=settings.judgments, rank=settings.rank, lifelog=settings.lifelog,
                            employers=programs.employers, report_page=programs.report_page)
         self.units = Units(self.disk, self.kept, self.sources, self.pages, self.owner, self.panes, self.handoff, self.starts,
                            self.queue, front_end=programs.front_end, page_reader=programs.page_reader,
@@ -803,10 +803,11 @@ class Hub:
         """The pages' code on disk as every stream was last told of it."""
 
     def hub_answer(self) -> tuple[int, dict]:
-        index, read_at, is_stale = self.units.serve_hub()
+        view, index, read_at, is_stale = self.units.serve_hub()
+        life = with_set_aside(self.queue.life_answer(), view)
         answer = {**index, "accounts": self.sources.account_names(index, *self.sources.accounts()),
                   "host": self.sources.host, "peers": sorted(self.peers.sockets),
-                  "queue": self.acts.marks_of({**index, "life": self.queue.life}), "life": self.queue.life_answer(),
+                  "queue": self.acts.marks_of({**view, "life": life}), "life": life,
                   "read_at": read_at}
         if is_stale:
             answer["stale"] = {"at": read_at}
@@ -1290,8 +1291,8 @@ ROUTES = (
           "queue", what the acts on what waits on the user left of it (POST /api/queue), by item id, as it holds now:
           {"sig", "at", "act"?, "until"?, "word"?, "place"?}, an item off the list under "later", "done" and "let-go";
           "life", the life items lifelog lists where this hub reads it
-          (--lifelog): {"items": [{"id", "source", "title", "detail", "at" or "due", "sig"}], "failed":
-          [{"source", "why", "read"}], "at"}, "at" an appointment's start and "due" a deadline, a failed source's items
+          (--lifelog), and the unfinished work that was set aside, of "source" "unfinished" and with "due" null: {"items": [{"id", "source", "title", "detail", "at" or "due", "sig"}], "failed":
+          [{"source", "why", "read", and for set-aside work in place of "read" "of": the <user>@<host> whose it is}], "at"}, "at" an appointment's start and "due" a deadline, a failed source's items
           those of when it was last "read", null for never, and all of it null until lifelog was first asked; "tracked", what waits on the
           user in the trackers whose board a unit shows, an employer's left out: {"items": [{"id", "kind": "ticket" or
           "finding", "of": the repo, "title", "detail", "says", "options": what it asks, "asks": the handles a session asks

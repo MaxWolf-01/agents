@@ -60,10 +60,11 @@ KEPT_UNIT = {
 """Fields a kept unit's row must carry, and the types they take, for the rail and its digest to hold."""
 
 KILLED, RECORDER, STATUSLINES = ("killed",), ("recorder",), ("statusline",)
-SPENDER, HOURS, PURPOSES, JUDGED, RANKING, PLANS, TRACKED = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("ranking",), ("plans",), ("tracked",)
+SPENDER, HOURS, PURPOSES, JUDGED, SET_ASIDE, RANKING, PLANS, TRACKED = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("set-aside",), ("ranking",), ("plans",), ("tracked",)
 """The readers that are no unit, beside JOBS, REGISTRY and UNITS: the sessions that closed unexpectedly and what records them,
-the statusline inputs, the quota spender's state, the agent hours, what they were for, the queue's judgments, how the ranking
-that writes them stands, the declared plans and what waits in the trackers. Every other reader of a read of the hub is a unit, by its key."""
+the statusline inputs, the quota spender's state, the agent hours, what they were for, the queue's judgments, the work that
+was set aside, how the ranking that writes them stands, the declared plans and what waits in the trackers. Every other reader
+of a read of the hub is a unit, by its key."""
 
 READING = object()
 """Returned by serve_unit when a unit is not in the last snapshot and a read is under way."""
@@ -461,20 +462,20 @@ class Units:
             with self.snapshot_lock:
                 self.stale_listeners.update(qs)
 
-    def serve_hub(self) -> tuple[dict, float, bool]:
-        """The rail's index for GET /api/hub, when its read began, and whether a newer one is due:
+    def serve_hub(self) -> tuple[dict, dict, float, bool]:
+        """The last view, the rail's index for GET /api/hub, when its read began, and whether a newer one is due:
         never waits on Disk.reading once any read exists."""
         with self.snapshot_lock:
-            index, read_at = self.last_index, self.last_at
+            view, index, read_at = self.last and self.last[0], self.last_index, self.last_at
         if index is None:
             self.hub_read()
             with self.snapshot_lock:
-                return self.last_index, self.last_at, bool(self.stale)
+                return self.last[0], self.last_index, self.last_at, bool(self.stale)
         behind = bool(self.stale) or self.reading_now or self.disk.watch.has_pending()
         if behind:
             self.mark_stale_served()
             self.disk.watch.ask()
-        return index, read_at, behind
+        return view, index, read_at, behind
 
     def serve_unit(self, key: str):
         """One unit for GET /api/u/<key> or /stand-in/<key>: from the snapshot without waiting on Disk.reading when held,
@@ -593,7 +594,8 @@ class Units:
                 if is_moved:
                     moved.add(key)
                 rows[key], row_digests[key] = (row, digest), row_digest
-            view = {**view, "units": rail_order([dict(row) for row, _ in rows.values()])}
+            # one kept by a hub from before set-aside work was read has none
+            view = {**view, "set_aside": view.get("set_aside", ([], [])), "units": rail_order([dict(row) for row, _ in rows.values()])}
             details = {key: details[key] for key in rows}
             self.row_digests = row_digests
             digest = self.view_digest_of(view, details)
@@ -743,6 +745,8 @@ class Units:
             self.common["agent_hours"] = self.disk.watch.read(HOURS, lambda: self.sources.agent_hours(self.last and self.last[0].get("agent_hours")))
         if heard is None or JUDGED in heard or "judged" not in self.common:
             self.common["judged"] = self.disk.watch.read(JUDGED, self.queue.judgments)
+        if heard is None or SET_ASIDE in heard or "set_aside" not in self.common:
+            self.common["set_aside"] = self.disk.watch.read(SET_ASIDE, self.queue.set_aside)
         if heard is None or RANKING in heard or "ranking" not in self.common:
             self.common["ranking"] = ranking = self.disk.watch.read(RANKING, self.queue.ranking)
             self.disk.watch.processes(RANKING, {ranking["pid"]} if ranking and ranking["on"] else set())
@@ -831,7 +835,7 @@ class Units:
         limits = [{**row, **self.common["plans"].get(row["account"], {})} for row in usage(self.common["inputs"])]
         return {"units": rail_order(units), "usage": limits, "spender": self.common["spender"],
                 "agent_hours": (hours := self.common["agent_hours"]) and hours | {"purposes": self.common["purposes"]},
-                "tracked": self.common["tracked"], "judged": self.common["judged"], "ranking": self.common["ranking"], "kills_missed": self.common["recorder"]["missed"]}, details
+                "tracked": self.common["tracked"], "judged": self.common["judged"], "set_aside": self.common["set_aside"], "ranking": self.common["ranking"], "kills_missed": self.common["recorder"]["missed"]}, details
 
     def tracked(self, shown: set[Path], named: set[Path], unlisted: str, memo: Memo) -> dict | None:
         """What waits in the trackers whose board a unit shows (`shown`). One of the others its pages sit in (`named`) may be another such once
@@ -1084,7 +1088,7 @@ class Units:
         self.row_digests = held = {u["unit"]: self.row_digest(u) for u in view["units"]}
         numbers = {"usage": view["usage"], "spender": view.get("spender"), "agent_hours": view.get("agent_hours"),
                    "accounts": self.sources.account_names(view), "rows": {key: rows for key, (_, _, rows) in held.items()}}
-        index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("tracked"), view.get("judged"), view.get("ranking"), view.get("kills_missed")]
+        index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("tracked"), view.get("judged"), view.get("ranking"), view.get("kills_missed"), view.get("set_aside")]
         return {"index": hashlib.sha1(json.dumps(index, sort_keys=True).encode()).hexdigest(), "numbers": numbers, "units": details}
 
     def row_digest(self, unit: dict) -> tuple[dict, str, dict]:
@@ -1174,7 +1178,9 @@ def tracker_reads(tracker: Tracker | None, committed: list[str] | None, root: st
 
 def rail_index(view: dict) -> dict:
     """Every unit without its details, but for what the hub tab reads of them for units it does not lay out: the
-    pages that refuse to be framed, which a click anywhere checks, and the agents' opens the rail counts."""
+    pages that refuse to be framed, which a click anywhere checks, and the agents' opens the rail counts. What was set aside
+    is among the life items."""
+    view = {k: v for k, v in view.items() if k != "set_aside"}
     return {**view, "units": [{**{k: v for k, v in u.items() if k not in DETAIL},
                                "refusing": [p["url"] for p in u["pages"] if p.get("tab")],
                                "agent_opened_at": [m["at"] for m in u["members"] if m.get("by") == "agent" and m["at"] > u["visited"]]}

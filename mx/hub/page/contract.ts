@@ -200,7 +200,7 @@ export interface Stale {
   at: number | null;
 }
 
-/** What lifelog lists: something to do, or, with an `at`, an appointment. */
+/** What lifelog lists: something to do, or, with an `at`, an appointment. And the work `unfinished` has set aside. */
 export interface LifeItem {
   id: string;
   source: string;
@@ -213,8 +213,9 @@ export interface LifeItem {
 }
 export interface Life {
   items: LifeItem[];
-  /** The sources that could not be read. `read` is when one last was, in epoch seconds, and its items as of then are still listed. It is null if the source was never read, and absent from an older hub, which lists no items of a failed source. */
-  failed: { source: string; why: string; read?: number | null }[];
+  /** The sources that could not be read. `read` is when one last was, in epoch seconds, and its items as of then are still listed. It is null if the source was never read, and absent from an older hub, which lists no items of a failed source.
+   * `of` is the user@host whose set-aside work could not be read, which has no `read`. */
+  failed: { source: string; of?: string; why: string; read?: number | null }[];
 }
 export type Act = "skip" | "later" | "done" | "let-go" | "place" | "take-back";
 /** What the acts left of an item, which holds while the item is as `sig` has it, its act until `until` where it has one. */

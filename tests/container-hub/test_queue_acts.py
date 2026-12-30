@@ -13,11 +13,15 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+import unfinished
 from check import bin_module
 from fakes import InProcess, load, page
-from hub.user_queue import actions
 from hub.hub_state import write_json
-from hub.user_queue.ranking import signed
+from hub.session.ownership import USER
+from hub.units import disk_event
+from hub.user_queue import actions
+from hub.user_queue.ranking import signed, with_set_aside
+from unfinished import Unfinished
 
 command = bin_module("container-hub")
 
@@ -79,7 +83,8 @@ def act(w: InProcess, key: str, name: str, **more) -> tuple[int, dict]:
 
 
 def index(w: InProcess) -> dict:
-    return {**w.hub.units.hub_view(), "life": w.hub.queue.life}
+    view = w.hub.units.hub_view()
+    return {**view, "life": with_set_aside(w.hub.queue.life_answer(), view)}
 
 
 def marks(w: InProcess) -> dict[str, dict]:
@@ -372,3 +377,69 @@ def test_after_any_acts_the_session_knows_done_from_not_done(w: InProcess, typed
     assert (typed[-1:] == ["A1: done"]) == (marks(w).get(TODO, {}).get("act") == "done")
     assert all(told != before for before, told in zip(typed, typed[1:]))
 
+
+def failed_five_times(unfinished: Unfinished, name: str) -> None:
+    unfinished.put(name, go=["job-end", "go"])
+    for _ in range(5):
+        unfinished.go(name, run=lambda work, fd: (1, "no pane takes it"))
+
+
+def test_work_set_aside_waits_on_him_from_this_machine_and_from_a_workers_until_he_takes_it_up(w: InProcess, typed: list[str]) -> None:
+    here, copied = Unfinished(w.home / unfinished.IN_A_HOME), w.home / ".local/share/session-copies/lamp"
+    there = Unfinished(w.home / "worker")
+    for name in ("agent", USER):
+        (copied / name / unfinished.IN_A_HOME).mkdir(parents=True)
+        (copied / f"{name}.pulled.json").write_text("{}")
+    failed_five_times(here, "job:build")
+    failed_five_times(there, "hv:wait")
+    there.store.copy(copied / "agent" / unfinished.IN_A_HOME / unfinished.COPY)
+    there.store.copy(copied / USER / unfinished.IN_A_HOME / unfinished.COPY)  # his own there, which the hub there lists
+    here.put("job:running", go=["job-end", "go"])
+
+    def listed() -> dict[str, dict]:
+        return {i["title"]: i for i in index(w)["life"]["items"] if i["source"] == "unfinished"}
+    assert listed().keys() == {"job:build", "hv:wait"}
+    assert "no pane takes it" in listed()["job:build"]["detail"] and "`unfinished resume job:build`" in listed()["job:build"]["detail"]
+    assert "as agent on lamp" in listed()["hv:wait"]["detail"]
+
+    key = f"life/{listed()['job:build']['id']}"
+    assert (act(w, key, "let-go")[0], marks(w)[key]["act"]) == (200, "let-go")
+    here.resume("job:build")
+    assert listed().keys() == {"hv:wait"} and marks(w) == {}
+    w.clock.tick(60)
+    failed_five_times(here, "job:build")
+    assert listed().keys() == {"job:build", "hv:wait"} and marks(w) == {}, "what was let go is not what failed anew"
+
+
+def with_a_record_of_another_shape(at: Path) -> None:
+    other = unfinished.Store(at.parent / "other")
+    other.using(lambda db: unfinished.write(db, "work", "job:a", {}), alone=True)
+    other.copy(at)
+
+
+@pytest.mark.parametrize("spoil", [lambda at: at.write_text("no database"), with_a_record_of_another_shape], ids=["no database", "another shape"])
+def test_a_copy_of_unfinished_work_that_cannot_be_read_is_named_and_the_rest_still_listed(w: InProcess, typed: list[str], spoil: Callable) -> None:
+    at = w.home / ".local/share/session-copies/lamp/agent" / unfinished.IN_A_HOME / unfinished.COPY
+    at.parent.mkdir(parents=True)
+    spoil(at)
+    (w.home / ".local/share/session-copies/lamp/agent.pulled.json").write_text("{}")
+    failed_five_times(Unfinished(w.home / unfinished.IN_A_HOME), "job:build")
+    life = index(w)["life"]
+    assert "job:build" in [i["title"] for i in life["items"]]
+    assert [(f["source"], f["of"]) for f in life["failed"]] == [("unfinished", "agent@lamp")]
+
+
+def test_a_tab_is_told_once_work_is_set_aside(w: InProcess, typed: list[str]) -> None:
+    work = Unfinished(w.home / unfinished.IN_A_HOME)
+    work.put("job:build", go=["job-end", "go"])
+    assert w.hub.disk.watch.start()  # as in a hub that runs, which reads again only what the kernel says has changed
+    before = w.hub.units.view_digest()
+    work.put("job:other", go=["job-end", "go"])
+    assert disk_event([before], w.hub.units.view_digest()) is None, "work that goes on is no news"
+    failed_five_times(work, "job:build")
+    after = w.hub.units.view_digest()
+    assert disk_event([before], after)["type"] == "disk" and disk_event([after], w.hub.units.view_digest()) is None
+    work.store.copy()
+    work.store.number_file().write_bytes(b"")
+    work.show("job:build")
+    assert disk_event([after], w.hub.units.view_digest())["type"] == "disk", "a database that was damaged is another file from then on"

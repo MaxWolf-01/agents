@@ -1,5 +1,5 @@
 // Where the keyboard goes: from stop to stop, a page at a time inside a hunk, and over the lines of one.
-import { foldHolding, foldKey, foldOf, holds, type Fold, type Placed, type Stop } from "./files.ts";
+import { foldHolding, foldKey, foldOf, type Fold, type Stop } from "./files.ts";
 import type { Ref } from "./annotations.ts";
 import type { Side } from "./data.ts";
 
@@ -29,11 +29,6 @@ export function step(hunks: readonly Stop[], stops: readonly number[], from: num
   const unit = (i: number) => { const { x } = hunks[i]!; return by === "hunk" ? i : by === "file" ? x.f.key : foldKey(foldOf(x)); };
   const next = (dir > 0 ? stops.filter((i) => i > from) : stops.filter((i) => i < from).reverse()).find((i) => unit(i) !== unit(from));
   return next === undefined ? null : stops.find((i) => unit(i) === unit(next))!;
-}
-/** Where the keyboard goes on to once a directory is folded: the first stop past the last file it holds, else the directory itself. */
-export function pastFold(all: readonly Placed[], hunks: readonly Stop[], stops: readonly number[], fold: Fold): number | null {
-  const last = all.findLastIndex((x) => holds(fold, x)), at = (i: number) => all.findIndex((x) => x.f === hunks[i]!.x.f);
-  return stops.find((i) => at(i) > last) ?? stops.find((i) => holds(fold, hunks[i]!.x)) ?? null;
 }
 
 /** Where something stands in the window, whose sticky headers take the first `under` pixels of its height. */
@@ -84,6 +79,6 @@ export function picked({ rows, cur, anchor }: Cursor): Pick<Ref, "side" | "start
 }
 
 /** What Escape leaves: the innermost of what is open. */
-export const LEAVABLE = ["typing", "filter", "asked", "lines", "tree", "history", "annotation"] as const;
+export const LEAVABLE = ["typing", "filter", "asked", "lines", "tree", "history", "annotation", "focus"] as const;
 export type Leavable = typeof LEAVABLE[number];
 export const innermost = (open: Readonly<Record<Leavable, unknown>>): Leavable | null => LEAVABLE.find((what) => open[what]) ?? null;

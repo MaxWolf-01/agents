@@ -240,6 +240,10 @@ _Avoid_: quota spender, usage drain (the tickets once filed for one account's la
 One subscription's week, counted in points, each a percent of it.
 _Avoid_: account (one may hold several budgets), quota
 
+**Lapsing week**:
+A budget's week of which so much is left shortly before its reset that the drain uses it up by itself.
+_Avoid_: expiring quota, leftover
+
 **Drain job**:
 A command the drain runs again and again, one item a call, on the budgets its file lists.
 _Avoid_: task, kind
@@ -274,6 +278,27 @@ _In code_: `--needs`, `@pytest.mark.needs`
 **Show**:
 An explanation carried by an artefact the reader looks at, built for their understanding of a thing rather than as proof of it.
 _Avoid_: demo (the user's word for a show of the built thing's own output)
+
+### Unfinished work
+
+**Unfinished work**:
+A piece of work a program must finish once and only once, whatever crashes meanwhile. It has a name, taken once.
+_In code_: `unfinished`
+_Avoid_: job (a command run in the background), task, queue item
+
+**Work step**:
+A part of unfinished work that is done once and whose result is remembered.
+_In code_: `step`
+_Avoid_: step (bare, where what comes next could be meant), stage, checkpoint
+
+**Cut-off work**:
+Unfinished work stopped in the middle by a kill, a crash or a power cut, so that nobody knows whether the work step it was in happened.
+_Avoid_: failed work (whose end is known), lost work
+
+**Work set aside**:
+Unfinished work that does not go on until the user says so.
+_In code_: `aside`
+_Avoid_: dead letter, blocked, put off (which goes on by itself)
 
 ### Sessions
 
