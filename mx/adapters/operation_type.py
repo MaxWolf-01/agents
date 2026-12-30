@@ -162,13 +162,17 @@ def terminal(home: Path, tmux: Tmux | None = None) -> Terminal | None:
     return adapter.terminal(tmux) if "type" in adapter.IMPLEMENTS else None
 
 
-def holds(pane: str, pid: int, tmux: Tmux) -> bool:
+def holds(pane: str, pid: int, tmux: Tmux, live_pids: set[int] | None = None) -> bool:
     """Whether what is typed into the pane reaches the session of the process: the pane's own process is the process or
     one above it, and no other session's process lies between them. A pane id is reused once tmux restarts, so the id
     a registry names is not enough. A session started from another's tool call inherits its $TMUX_PANE and registers
-    its pane, yet what is typed there reaches the outer session."""
+    its pane, yet what is typed there reaches the outer session. Pass `live_pids` where the caller already read the
+    running sessions, to avoid scanning the registry a second time."""
     shown = tmux("display-message", "-p", "-t", pane, "#{pane_pid}")
     if shown.returncode != 0 or not shown.stdout.strip().isdigit():
         return False
     line, own = [pid, *parents(pid)], int(shown.stdout)
-    return own in line and not {s.pid for s in live_sessions()} & set(line[1:line.index(own) + 1])
+    if own not in line:
+        return False
+    between = set(line[1:line.index(own) + 1])
+    return not (between and (({s.pid for s in live_sessions()} if live_pids is None else live_pids) & between))
