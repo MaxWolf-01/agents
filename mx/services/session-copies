@@ -80,8 +80,8 @@ for note in JOBS/.open/*; do
   name=${note##*/}; name=${name#*.}
   for run in "$name" "$name/prev"; do
     [ -f "JOBS/$run/meta" ] || continue
-    # The end of a call whose caller waited for it is told by nobody, and nothing says that it needs not be.
-    [ -f "JOBS/$run/status" ] && [ ! -d "JOBS/$run/claim" ] && [ -n "$(sed -n '/^cmd=/q; /^call=1$/p' "JOBS/$run/meta")" ] && continue
+    # A call that its caller waits for tells its end to that alone.
+    [ ! -d "JOBS/$run/claim" ] && [ -n "$(sed -n '/^cmd=/q; /^call=1$/p' "JOBS/$run/meta")" ] && continue
     echo "job $run"
   done
 done

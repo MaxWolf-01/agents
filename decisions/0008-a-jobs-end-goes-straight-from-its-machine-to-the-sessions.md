@@ -39,7 +39,7 @@ max ruled on 2026-12-26 that a message goes straight between the two machines, w
 - **A pickup waits for no other machine, and says which one did not answer.**
   The jobs with an end still to tell and the unread mail come with the copies that `session-copies` pulls, so what was open there is known from the copy.
   Behind a copy of more than five minutes the pickup prints it.
-  Behind a newer one only the link finds out that nothing answers, and its first try that fails has the session told.
+  Behind a newer one only the link finds out that nothing answers, and after ten seconds of that has the session told.
 - **An end that `job` printed to the session is not told again**, and which ends those were goes with the session when it moves.
 
 ## 3 Non-goals
@@ -48,6 +48,8 @@ max ruled on 2026-12-26 that a message goes straight between the two machines, w
 - Reminders of a call that `--on` left running. Its end is told, and nothing before it.
 - Protection from a machine of the user's own that lies. One that knows a session's id can claim it, as one whose copies are pulled can under ADR 0005.
 - Holding a session's mailbox on two machines, to read it where the other is away.
+- Naming a machine that went off in the last five minutes at a pickup that starts a session of its own, because the old one went on there after the handoff.
+  That session still has its jobs, and no link is held for one that was not taken over.
 - A move of a session that mx has no record of while a job of its own runs.
   No id says where that end should go, so the hub refuses the move, as it did for every session before.
 - Saying on the job's machine that an end which reached the session's was never read.
@@ -74,7 +76,7 @@ Beside them, `each_end_reaches_the_session_once_…` there runs three machines t
 | The hub dies before the release is written | No machine has the mailbox until the hub resumes the session where it was, which takes it back. Resumed in a terminal instead, it goes on as a fork | `a_move_broken_off_…`; `test_units.py`: `a_move_broken_off_before_its_release_…` |
 | A move breaks off after that | The other host takes the session at its next pull or resume, with the mail, however far it had got | `a_job_the_session_moves_away_from_…`; `test_sessions.py`: `a_take_over_broken_off_…` |
 | A session is taken over without a release, by a handoff picked up on another machine | Both machines have a mailbox of it until the first has heard of it, which it does at once where it can be reached. It then lets go, and hands over what came meanwhile | `a_session_taken_with_a_handoff_…`, `a_session_that_went_on_before_…` |
-| The machine a session is taken over from with a handoff does not answer | The session is told at the link's first try, once: which machine, the time of its copy, and each job that had not ended there or whose end was unread | `test_out_of_reach.py`; `test_link.py`: `a_session_taken_from_a_machine_that_does_not_answer_…` |
+| The machine a session is taken over from with a handoff does not answer | The session is told after ten seconds, once: which machine, the time of its copy, and each job that had not ended there or whose end was unread | `test_out_of_reach.py`; `test_link.py`: `a_session_taken_from_a_machine_that_does_not_answer_…` |
 | The same, and its copy is more than five minutes old | The pickup itself prints that, and goes on as a session of its own (ADR 0005) | `test_out_of_reach.py`: `a_pickup_behind_an_old_copy_…` |
 | Two machines take it over at once | Every other machine gives the ends to the same one of them, and the other goes on as a fork (ADR 0005) | `of_two_machines_that_took_a_session_at_once_…` |
 | Both machines open a line at once | That of the first by name stands | `test_link.py`: `of_two_machines_that_dial_at_once_…` |

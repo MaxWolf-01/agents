@@ -125,13 +125,9 @@ class Harness:
 
     def picks_up(self, wrote: str) -> str:
         """What `pickup.py` says it recorded of a handoff the context `wrote` left."""
-        return self.picks_up_and_hears(wrote)[0]
-
-    def picks_up_and_hears(self, wrote: str) -> tuple[str, str]:
-        """The same, and what it prints of a machine that does not answer."""
         said: list[tuple[str, str]] = []
         self.calls(lambda: said.append(pickup.recorded(f"---\nsession: {wrote}\n---\n\n# Next\n")))
-        return said[0]
+        return said[0][0]
 
     def killed(self) -> None:
         shutil.rmtree(self.proc)

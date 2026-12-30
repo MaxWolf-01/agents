@@ -191,29 +191,38 @@ def taken_over(world: World) -> dict:
     return told
 
 
-def test_a_session_taken_from_a_machine_that_does_not_answer_is_told_so_at_the_first_try_and_once(world: World, clock: Clock, dials: Callable) -> None:
-    told, mail = taken_over(world), []
+def test_a_session_taken_from_a_machine_that_does_not_answer_is_told_so_after_ten_seconds_and_once(world: World, clock: Clock, dials: Callable) -> None:
+    told, mail, told_at = taken_over(world), [], []
     dials(lambda: failed(255, NO_ROUTE))
 
     def during() -> None:
         mail.append(world[PC].reads())
-        if len(mail) == 3:
+        told_at.extend([clock.now] * bool(mail[-1]))
+        if len(mail) == 8:
             dials(lambda: There(world, LAP, PC))
 
     clock.during = during
     with world[PC].here():
         link.main(["keep", LAP])
         assert base_harness.claims() == []
-    assert mail == [[told["id"]], [], []]
-    assert (PC, "wake", SESSION, told["id"]) in world.woken
+    assert sum(mail, []) == [told["id"]]
+    assert told_at == [15 + 15]  # the fifth try, seen as the pause after it is over
+    assert world.woken.count((PC, "wake", SESSION, told["id"])) == 1
 
 
-@pytest.mark.parametrize("answers", ["with a link", "with an older mx"])
+@pytest.mark.parametrize("answers", ["with a link", "with an older mx", "at the third try", "once this machine is awake"])
 def test_a_session_taken_from_a_machine_that_answers_is_told_nothing_of_it(world: World, clock: Clock, dials: Callable, answers: str) -> None:
     taken_over(world)
     heard = lambda: There(world, LAP, PC)
     old = lambda: failed(link.USAGE, b"job answers\n")
-    dials(heard) if answers == "with a link" else dials(old, heard)
+    no_route = lambda: failed(255, NO_ROUTE)
+
+    def suspended() -> SimpleNamespace:
+        clock.now, clock.slept = clock.now + 60, clock.slept + 3600
+        return no_route()
+
+    dials(*{"with a link": [heard], "with an older mx": [old, heard], "at the third try": [no_route, no_route, heard],
+            "once this machine is awake": [suspended, heard]}[answers])
     with world[PC].here():
         link.main(["keep", LAP])
         base_harness.unless_answered(SESSION, LAP, {"id": "late"})  # as from a pickup the link was quicker than

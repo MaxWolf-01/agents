@@ -50,6 +50,7 @@ from operation_record import Claim, claim_heard, claims, given_up, gone_to, is_h
 from operation_sessions import began
 
 SILENT = 600  # seconds without a job's machine after which its session is told so
+UNANSWERED = 10  # and after which one that was taken over from it is told what may be missing
 LINK = Path(__file__).resolve().parent / "link.py"
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")  # an id becomes a file's name here

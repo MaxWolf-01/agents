@@ -226,10 +226,10 @@ def dials(hold: Hold, peer: str) -> None:
         end, why = dialled(hold, peer)
         if end == "done":
             return
-        if end == "silent":
-            crossing.tell_unanswered(peer, wake)
-        else:
+        if end != "silent":
             silent = 0.0
+        elif slept() - asleep <= SLEPT and silent + time.monotonic() - began >= crossing.UNANSWERED:
+            crossing.tell_unanswered(peer, wake)
         if time.monotonic() - began >= PING:
             tries = 0
         pause = SELDOM if end == "old" or silent >= crossing.SILENT else RETRY[min(tries, len(RETRY) - 1)]
