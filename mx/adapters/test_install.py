@@ -482,6 +482,16 @@ def test_the_service_moves_with_the_mx_and_starts_anew(home: Path) -> None:
     assert asked == [("daemon-reload",), ("enable", "--quiet", "unfinished-work.service"), ("restart", "unfinished-work.service")] * 2
 
 
+def test_a_version_put_in_place_leaves_the_service_the_open_sessions_pages_to_draw(home: Path) -> None:
+    program(home.parent / "bin/systemctl")
+    plugin, asked = with_unfinished(home / "an mx"), []
+    redraws = plugin / "skills/session-page/redraw_pages.py"
+    redraws.parent.mkdir(parents=True)
+    redraws.touch()
+    unfinished_service.put_in_place([("1.0.2", plugin)], ask=lambda *command: asked.append(command))
+    assert asked[0] == (plugin / "bin/unfinished", "put", "session-pages:1.0.2", "--go", f"'{redraws}'")
+
+
 def unit(home: Path) -> str:
     return (home / ".config/systemd/user/unfinished-work.service").read_text()
 
