@@ -18,7 +18,7 @@ function code(t: TestContext) {
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const file = path.join(dir, "live.ts");
 	const calls: string[] = [];
-	const made = { dir, calls, tries: 0, answer: async () => "", change: (text: string) => writeFileSync(file, text) };
+	const made = { dir, calls, tries: 0, answer: async (): Promise<string | undefined> => "", change: (text: string) => writeFileSync(file, text) };
 	made.change("one");
 	return { ...made, state: made, code: { files: () => [file], runs: digest([file]), fails: () => (made.tries++, made.answer()), again: () => void calls.push("again") } };
 }
@@ -37,7 +37,7 @@ async function running(t: TestContext, { held = false } = {}) {
 		sendUserMessage: (text: string) => sent.push(text),
 	};
 	let typed = () => {};
-	const extension = await load((api) => live({ store, home, code: made.code })(new Proxy(api, { get: (target, key) => given[key] ?? target[key as keyof ExtensionAPI] })), home, {
+	const extension = await load((api) => live({ store, home, code: made.code, lead: { dir: path.join(made.dir, "lead"), elsewhere: async () => false, end: () => assert.fail("it leads") } })(new Proxy(api, { get: (target, key) => given[key] ?? target[key as keyof ExtensionAPI] })), home, {
 		isIdle: () => pi.idle,
 		hasPendingMessages: () => false,
 		shutdown: () => made.calls.push("shutdown"),
@@ -157,6 +157,21 @@ test("code that does not start is said once and left, and what mends it runs", a
 	change("mended");
 	assert.ok(await until(() => calls.length === 2));
 	assert.equal(said.length, 1);
+});
+
+test("new code that may not start now, as in the middle of a move of the lead, is tried at a later look and not taken for broken", async (t) => {
+	const { code: made, state, change, calls } = code(t);
+	const following = followCode(made, () => true, () => calls.push("left"), (error) => assert.fail(String(error)));
+	t.after(() => following.stop());
+	const tried = Promise.withResolvers<void>();
+	state.answer = async () => (tried.resolve(), undefined);
+	change("two");
+	await tried.promise;
+	await new Promise(setImmediate);
+	assert.deepEqual(calls, []);
+	state.answer = async () => "";
+	following.look();
+	assert.ok(await until(() => calls.length === 2));
 });
 
 test("code that changes while it is tried is tried again as it then is, and code put back as it runs brings no new start", async (t) => {

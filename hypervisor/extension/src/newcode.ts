@@ -14,6 +14,8 @@ const ENTRY = fileURLToPath(new URL("live.ts", import.meta.url));
 const INSTALLED = fileURLToPath(new URL("../node_modules/.package-lock.json", import.meta.url));
 /** How long a start of the new code may take before it counts as failed. */
 const TRIES_MS = 60_000;
+/** `hv`'s exits where another machine leads, or it is still open which does (`lead _may`). */
+const NOT_NOW: unknown[] = [3, 4];
 
 /** The code a process runs, as it follows it. */
 export interface Code {
@@ -21,8 +23,8 @@ export interface Code {
 	files(): string[];
 	/** Their digest as this process loaded them. */
 	runs: string;
-	/** Why the code on disk would not start; "" where it would. */
-	fails(): Promise<string>;
+	/** Why the code on disk would not start; "" where it would, and undefined where nothing may start here now, whatever the code. */
+	fails(): Promise<string | undefined>;
 	/** Has the code on disk run in this process's place once this process exits. */
 	again(): void;
 }
@@ -48,16 +50,21 @@ export const ownCode = (env: NodeJS.ProcessEnv): Code => ({
 	fails: () =>
 		new Promise((resolve) => {
 			// pi names an extension that does not load on stderr, and exits with 0 all the same.
-			execFile(HV, ["start", "--here", "--help"], { env, timeout: TRIES_MS }, (error, _, said) => resolve(error || said.includes("Failed to load extension") ? said.trim() || String(error) : ""));
+			execFile(HV, ["start", "--here", "--help"], { env, timeout: TRIES_MS }, (error, _, said) => resolve(NOT_NOW.includes(error?.code) ? undefined : error || said.includes("Failed to load extension") ? said.trim() || String(error) : ""));
 		}),
-	// pi gives the terminal back before it exits.
-	again: () => void process.on("exit", () => process.execve!(HV, [HV, "start", "--here"], env)),
+	again: () => {
+		// pi passes over a SIGTERM once it is ending, and `hv stop` means the next start too.
+		let stopped = false;
+		process.on("SIGTERM", () => void (stopped = true));
+		// pi gives the terminal back before it exits.
+		process.on("exit", () => stopped || process.execve!(HV, [HV, "start", "--here"], env));
+	},
 });
 
 /**
  * Follows `code` from now on. Once it differs on disk from what runs, holds still while it is tried, and starts, `leave`
  * is called at the first look that finds nothing under way (`free`), after `code.again`. Code that does not start goes to
- * `failed`, once, and what runs goes on. A look comes at once, with each change on disk and with each call of `look`.
+ * `failed`, once, and what runs goes on. Where nothing may start now, the next look tries again. A look comes at once, with each change on disk and with each call of `look`.
  */
 export function followCode(code: Code, free: () => boolean, leave: () => void, failed: (error: unknown) => void): { look(): void; stop(): void } {
 	const now = () => digest(code.files());
@@ -72,6 +79,7 @@ export function followCode(code: Code, free: () => boolean, leave: () => void, f
 		if (found !== starts) {
 			const why = await code.fails();
 			if (now() !== found) return look();
+			if (why === undefined) return;
 			if (why) {
 				refused = found;
 				return failed(new Error(`staying on the code that runs, since the one on disk does not start: ${why}`));

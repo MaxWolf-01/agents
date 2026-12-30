@@ -220,8 +220,9 @@ if [[ ${1:-} == explore && ${2:-} =~ ^(--found|--help|-h)$ ]]; then
 	HV_STORE=$store exec node "$extension/src/hv-explore.ts" "$2"
 fi
 
-# In place it asks though its pane still counts as running. A try of new code asks too, so that where that fails, what runs goes on.
-{ [[ -z $in_place ]] && running; } || "$here/../bin/lead" _may || exit 1
+# In place it asks though its pane still counts as running. A try of new code asks too, so that where it may not start, or
+# `lead` itself is broken, what runs goes on; newcode.ts tells the two apart by the exit.
+{ [[ -z $in_place ]] && running; } || "$here/../bin/lead" _may || exit
 
 # A try of new code (`--here --help`) installs nothing, since an install may be what it was tried for.
 [[ -n $in_place && $# -gt 0 || -d $extension/node_modules/memtree ]] || npm ci --prefix "$extension" --no-audit --no-fund

@@ -71,6 +71,16 @@ test("the hypervisor watches who leads from its start to its end", async () => {
 	assert.equal(ends.length, said);
 });
 
+test("where the lead has moved since the start was asked for, no memory opens and what waits stays", async () => {
+	const store = newStore();
+	tell(store, { from: "agents:board-fix", text: "needs max" });
+	const ends = Promise.withResolvers<void>();
+	void loaded({ store, lead: { dir: path.join(store, "lead"), elsewhere: async () => true, end: ends.resolve } });
+	await ends.promise;
+	await new Promise(setImmediate);
+	assert.deepEqual([waits(store), existsSync(path.join(store, "optchat"))], [["[agents:board-fix] needs max"], false]);
+});
+
 test("a message stays in the inbox while the hypervisor's memory is not open", async () => {
 	const store = newStore();
 	tell(store, { from: "agents:board-fix", text: "the migration needs max" });

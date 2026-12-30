@@ -78,11 +78,17 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; lead?
 				},
 			};
 		});
+		let led: ReturnType<typeof whileItLeads> | undefined;
+		// Before all else that a start does: where the lead moved since `hv` asked, the memory has gone to the new leader, and so has the mail.
+		// The start then goes no further, as pi is ending.
+		pi.on("session_start", async () => {
+			led ??= whileItLeads(lead, failed("lead.jsonl"));
+			if (!(await led.goesOn)) await new Promise(() => {});
+		});
 		// Before memory's own handlers, so that a prompt mx refuses is in no memory.
 		keepsRecord(pi, { session, title: itself ? "hypervisor" : `hypervisor of ${profile}`, start: ["env", `HV_STORE=${config.store}`, `HV_PROFILE=${name}`, HV, "start"], refused });
 		let waiting: ReturnType<typeof handsOver> | undefined;
 		let emptied: (() => void) | undefined;
-		let led: (() => void) | undefined;
 		const tools = [shell(pi, session), ...exploreTools(config).filter((tool) => tool.name === "read")];
 		const time = turns(config.store, clock, (error) => void append(config.store, "time.jsonl", { at: new Date(clock()).toISOString(), error: String(error) }).catch(() => {}));
 		let ranker: ReturnType<typeof watchQueue> | undefined;
@@ -159,7 +165,6 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; lead?
 			} catch (error) {
 				failed("inbox.jsonl")(error);
 			}
-			led ??= whileItLeads(lead, failed("lead.jsonl"));
 			waiting ??= handsOver(session, keep, failed("inbox.jsonl"));
 			following ??= config.code && followCode(
 				config.code,
@@ -184,7 +189,7 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; lead?
 			following = undefined;
 			ranker?.stop();
 			ranker = undefined;
-			led?.();
+			led?.stop();
 			led = undefined;
 			emptied?.();
 			emptied = undefined;
