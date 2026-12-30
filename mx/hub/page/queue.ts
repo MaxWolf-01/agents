@@ -105,6 +105,14 @@ function once<T extends { host: string; id: string }>(all: readonly T[], marked:
   return [...held.values()];
 }
 
+/** Earliest future `until` among active marks, or Infinity where none will expire on its own. */
+export function nextExpiry(read: Pick<Read, "queue">, marking: ReadonlyMap<string, Marking>, now: number): number {
+  let soonest = Infinity;
+  for (const m of Object.values(read.queue)) if (m.until !== undefined && m.until > now && m.until < soonest) soonest = m.until;
+  for (const { mark: m } of marking.values()) if (m.until !== undefined && m.until > now && m.until < soonest) soonest = m.until;
+  return soonest;
+}
+
 /** Those of the next two days still ahead, at their time, apart from what is ranked. */
 export const appointments = (read: Read, now: number) => read.life.items.filter((l) => l.at && l.at > now - 15 * MIN).sort((a, b) => a.at! - b.at!);
 const foot = (a: Item, b: Item): number => (a.skipped === b.skipped ? 0 : a.skipped - b.skipped);

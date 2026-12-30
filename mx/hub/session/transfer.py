@@ -16,8 +16,8 @@ from typing import Callable
 
 from ..mx_programs import load_command
 from ..disk_watch import Memo
-from ..hub_state import Kept, LOOSE, write_json
-from .facts import RUNNING, Sources, account_of, git_env
+from ..hub_state import Kept, LOOSE, UNITS, write_json
+from .facts import REGISTRY, RUNNING, Sources, account_of, git_env
 from ..pages import PAGES, Pages, expanded
 from .ownership import FORK_RECORD, Owner, RELEASE, USER, copy_mark, id_refusal, utc
 from ..other_hubs import Peers
@@ -94,6 +94,7 @@ class Moves:
         code, answer = self.starts.launch(session, Path(cwd), adapter, adapter.resumed(session, Path(account_of(adapter.home_of(written))), ran), "", ask)
         if "pane" in answer and (self.kept.load(session) or {}).get("dismissed"):
             self.kept.mark("recall", {"unit": session})
+            answer = {**answer, "at": self.clock.time()}
         if made and "error" in answer:
             answer["error"] += f"; {made}"
         return code, {**answer, "restored": ran, "defaulted": [k for k in CHOICES if k not in ran],
@@ -248,7 +249,9 @@ class Moves:
             self.starts.starting.release()
         if one is not None and refused:
             return 409, {"error": refused[0]["error"], "released": [], "refused": refused}
-        return 200, {"released": released, "refused": refused}
+        if released:
+            self.kept.disk.watch.ask(*(r["unit"] for r in released), REGISTRY)
+        return 200, {"released": released, "refused": refused, "at": self.clock.time()}
 
     def leave_refusal(self, session: str) -> str | None:
         """Why a session of this host's may not leave where it is, to another host or another profile, before its process
@@ -370,8 +373,9 @@ class Moves:
             os.utime(local)  # copy2 kept the source's time; the copy is what the session continues from
             self.sources.transcripts[session] = local
             print(f"moved {session} from {left} to {account}", file=sys.stderr, flush=True)
+            self.kept.disk.watch.ask(session, REGISTRY)
             code, answer = self.resumed(session, str(body.get("ask") or ""))
-            return code, {**answer, "moved": account}
+            return code, {**answer, "moved": account, "at": answer.get("at") or self.clock.time()}
         finally:
             self.starts.starting.release()
 
@@ -408,7 +412,11 @@ class Moves:
                     taken.append(r["unit"])
         finally:
             self.starts.starting.release()
-        return 200, {**said, "taken": taken, "pulled": pulled}
+        if host in self.peers.sockets:
+            self.peers.ask_after_write(host, [u for r in released if (u := r.get("unit"))])
+        if taken:
+            self.kept.disk.watch.ask(*taken, UNITS)
+        return 200, {**said, "taken": taken, "pulled": pulled, "at": self.clock.time()}
 
     def pull_releases(self, host: str, released: list[dict], deadline: float) -> str:
         """Run the pull until this host's copy of `host` holds every release it made (`released`, each with its "at"), up to

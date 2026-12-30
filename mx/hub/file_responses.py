@@ -22,7 +22,7 @@ from markdown_it import MarkdownIt
 from markdown_it.common.normalize_url import validateLink
 
 from .mx_programs import SKILLS
-from .hub_state import Kept, LOOSE, key_path, read_json, write_json
+from .hub_state import Kept, LOOSE, UNITS, key_path, read_json, write_json
 from .session.facts import GIT_UNTRUSTED, Sources, Tracker, git_env
 from .pages import LANES, Page, Pages, agent_facing, agent_of, expanded, member_id, session_title, title_of
 from .session.ownership import FORK_RECORD, Owner
@@ -308,7 +308,7 @@ class Serving:
         page = self.pages.read_target(body["target"], body.get("cwd"), origins)
         if from_page and page.path and (forked := self.owner.copy_page_session(page.path)):  # a fork's page links the copy of the one it forks
             host, session = forked
-            return 200, {"unit": session, "host": host, "say": f"session {session[:8]} of {host}", "open": None}
+            return 200, {"unit": session, "host": host, "say": f"session {session[:8]} of {host}", "open": None, "at": self.clock.time()}
         refused = framing_refusal(page.url, origins[0]) if not page.path and not page.url.startswith("/") else None
         if refused and from_page:  # a link the user clicked, and a click is what may open a tab
             return 200, {"tab": refused, "say": f"opens as a browser tab, since {refused}", "open": body["target"]}
@@ -336,16 +336,21 @@ class Serving:
             data = self.kept.load(key) or self.kept.new_unit(key)
             member = next((m for m in data["members"] if m["id"] == mid), None)
             if aside and member:
+                saved = False
                 if not from_page:
                     member["agent"] = True
                     self.kept.save(data)
+                    saved = True
                     if page.path:
                         self.kept.opened.add(page.path)
                 elif member.get("closed"):  # the minimized page the phone looked at last, as below
                     member["closed_at"] = now
                     self.kept.save(data)
+                    saved = True
                     self.kept.broadcast({"type": "listed", "unit": key, "id": mid})
-                return 200, {"unit": key, "id": mid, "action": "kept", "say": f"in unit {key}, as it was", "open": None}
+                if saved:
+                    self.kept.disk.watch.ask(key)
+                return 200, {"unit": key, "id": mid, "action": "kept", "say": f"in unit {key}, as it was", "open": None, "at": self.clock.time()}
             action = "reopened" if member else "added"
             if not member:
                 member = {"id": mid, "url": page.url, "path": str(page.path) if page.path else None,
@@ -359,8 +364,9 @@ class Serving:
                 self.kept.save(data)
                 if page.path and not from_page:
                     self.kept.opened.add(page.path)
+                self.kept.disk.watch.ask(key, UNITS)
                 self.kept.broadcast({"type": "listed", "unit": key, "id": mid})
-                return 200, {"unit": key, "id": mid, "action": "listed", "say": f"in unit {key}, minimized", "open": None}
+                return 200, {"unit": key, "id": mid, "action": "listed", "say": f"in unit {key}, minimized", "open": None, "at": self.clock.time()}
             if member["kind"] != page.kind:  # filed by a hub that read what it is otherwise
                 member.update(kind=page.kind, title=body.get("title") or title_of(page))
             member.update(closed=False, at=now, by=by)
@@ -375,12 +381,13 @@ class Serving:
             self.kept.save(data)
             if page.path and not from_page:
                 self.kept.opened.add(page.path)
+            self.kept.disk.watch.ask(key, UNITS)
             self.kept.broadcast({"type": action, "unit": key, "id": mid, "by": by})
         if refused:
             say = f"in unit {key}, listed on its session page, where a click opens it as a browser tab ({refused})"
         else:
             say = f"in unit {key}, lane {self.pages.member_lane(member)}"
-        return 200, {"unit": key, "id": mid, "action": action, "view": "/u/" + key_path(key), "say": say, "open": None}
+        return 200, {"unit": key, "id": mid, "action": action, "view": "/u/" + key_path(key), "say": say, "open": None, "at": self.clock.time()}
 
     def copies(self, path: Path) -> bool:
         """A path a link in the hub tab copies rather than opens: a directory, or a file /f/ does not serve to a frame. A

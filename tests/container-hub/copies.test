@@ -147,26 +147,25 @@ try:
     tab = token()
     check("the laptop's copy of pc is the one a pull from another ssh destination left under pc's name in the hosts list",
           (0, True, str(pc.home)), (pull.returncode, copy.is_dir(), json.loads(copy.with_name(f"{USER}.pulled.json").read_text())["home"]))
-    status, _, index = request("GET", f"/h/{PC}/api/hub")
-    check("while pc answers, the laptop reads its index through the relay", (200, [ENDED]), (status, [u["unit"] for u in index["units"]]))
+    settles("while pc answers, the laptop reads its index through the relay", (200, [ENDED]),
+            lambda: (lambda r: (r[0], [u["unit"] for u in r[2]["units"]]))(request("GET", f"/h/{PC}/api/hub")))
     status, _, sessions = request("GET", f"/h/{PC}/api/sessions")
     check("...and what its search lists, from pc's own transcripts", (200, True, None),
           (status, {ENDED, IDLE, BEHIND} <= {s[0] for s in sessions["sessions"]}, sessions.get("unreachable")))
-    status, _, unit = request("GET", f"/h/{PC}/api/u/{BEHIND}")
-    check("...one of which no unit holds is shown, through the relay, as the unit pc's hub would make of it",
-          (200, BEHIND, "ended", None), (status, unit.get("session"), unit.get("state"), unit.get("unreachable")))
+    settles("...one of which no unit holds is shown, through the relay, as the unit pc's hub would make of it",
+            (200, BEHIND, "ended", None),
+            lambda: (lambda r: (r[0], r[2].get("session"), r[2].get("state"), r[2].get("unreachable")))(request("GET", f"/h/{PC}/api/u/{BEHIND}")))
     pc.stop()
     processes.pop().kill()
 
     # --- pc down: its sessions from the copy
 
-    status, _, index = request("GET", f"/h/{PC}/api/hub")
-    units = {u["unit"]: u for u in index["units"]}
-    check("with pc down, its index lists the session the relay last read and each a person typed into at the last pull, "
-          "each with how current its copy is: the time of the pull, and the session's state then",
-          (200, True, {ENDED: {"state": "ended", "at": PULLED}, IDLE: {"state": "idle", "at": PULLED},
-                       WORKING: {"state": "working", "at": PULLED}}),
-          (status, bool(index.get("unreachable")), {k: u.get("copy") for k, u in units.items()}))
+    settles("with pc down, its index lists the session the relay last read and each a person typed into at the last pull, "
+            "each with how current its copy is: the time of the pull, and the session's state then",
+            (200, True, {ENDED: {"state": "ended", "at": PULLED}, IDLE: {"state": "idle", "at": PULLED},
+                         WORKING: {"state": "working", "at": PULLED}}),
+            lambda: (lambda r: (r[0], bool(r[2].get("unreachable")), {u["unit"]: u.get("copy") for u in r[2]["units"]}))(request("GET", f"/h/{PC}/api/hub")))
+    units = {u["unit"]: u for u in request("GET", f"/h/{PC}/api/hub")[2]["units"]}
     check("...the session the relay never read titled as its transcript has it, and running as it was",
           ("the idle one", "idle", "busy"), (units.get(IDLE, {}).get("title"), units.get(IDLE, {}).get("state"),
                                              units.get(WORKING, {}).get("state")))
@@ -261,10 +260,11 @@ try:
 
     # A hub that runs again shows a unit as it last had it until it has read it anew, and the relay does while pc is slow to answer.
     settles("once pc answers, its own hub shows the session forked on the laptop, from the fork record in its copy of the "
-          "laptop, the latest fork where there are two, with what pc wrote after the point it started from, the turns of "
-          "agents left out",
-          (200, {"on": "laptop", "session": FORK.replace("e", "f"), "after": {"bytes": after, "turns": 2}}),
-          lambda: (lambda status, _, unit: (status, forked(unit)))(*request("GET", f"/h/{PC}/api/u/{ENDED}")))
+            "laptop, the latest fork where there are two, with what pc wrote after the point it started from, the turns of "
+            "agents left out",
+            (200, {"on": "laptop", "session": FORK.replace("e", "f"), "after": {"bytes": after, "turns": 2}}),
+            lambda: (request("GET", f"/h/{PC}/api/hub"),
+                     (lambda status, _, unit: (status, forked(unit)))(*request("GET", f"/h/{PC}/api/u/{ENDED}")))[1])
     refused = [request("POST", f"/h/{PC}/api/{route}", {"unit": ENDED, "text": "hi", "offer": "hand-off"}, {"X-Hub-Token": tab})
                for route in ("type", "hand-off", "resume")]
     check("...and pc's hub types nothing into it, nor hands it off or resumes it", [(409, True)] * 3,

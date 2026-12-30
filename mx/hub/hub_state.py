@@ -18,6 +18,9 @@ from .disk_watch import Disk
 LOOSE = "loose"
 """The unit of the pages no session opened."""
 
+UNITS = ("units",)
+"""The disk watch's reader of the names of the units' state files."""
+
 REVIEW_SAYS = "a hub started for review: it types into no session, reloads none, and keeps what you mark in a copy of its state, gone once it stops"
 
 PLACES = range(1, 6)
@@ -66,12 +69,11 @@ class Kept:
                 "dismissed": 0, "started": self.clock.time()}
 
     def join(self, q: queue.Queue) -> None:
-        """The listener hears from now on: the disk watch makes a round due, which tells it what a round under way while it
+        """The listener hears from now on: the disk watch wakes for a round, which tells it what a round under way while it
         read its digest told the others."""
         with self.lock:
             self.listeners.append(q)
-        with self.disk.reading:
-            self.disk.watch.told = min(self.disk.watch.told, self.disk.watch.reads - 1)
+        self.disk.watch.ask()
 
     def broadcast(self, event: dict, pages: bool = False) -> None:
         """Every hub tab is told, and with `pages` every page that listens for itself."""
@@ -86,6 +88,7 @@ class Kept:
             data = self.load(key)
             if data is None:
                 return 404, {"error": f"no unit {key}"}
+            cleared: list[str] = []
             if what == "close":
                 found = [m for m in data["members"] if m["id"] == body["id"]]
                 if not found:
@@ -110,12 +113,15 @@ class Kept:
                     if held and held["key"] != key and (held.get("pinned") or {}).get("place") == place:
                         held.pop("pinned")
                         self.save(held)
+                        cleared.append(held["key"])
                 data.update(pinned={"place": place, "at": self.clock.time()}, dismissed=0)
             elif what == "unpin":
                 data.pop("pinned", None)
             self.save(data)
+            at = self.clock.time()
+        self.disk.watch.ask(key, *cleared)
         self.broadcast({"type": what, **body})
-        return 200, {"ok": True}
+        return 200, {"ok": True, "at": at}
 
     def unit_names(self) -> list[str]:
         """The names of the units' state files."""

@@ -235,11 +235,6 @@ test("its first prompt goes back where the form holds none, and into its session
   expect([S.belowTyped("typed there\n", "mend"), S.belowTyped("", "mend")]).toEqual(["typed there\n\nmend", "mend"]);
 });
 
-test("a start under a hidden account shows that account again", () => {
-  const units = [{ unit: "u", account: "work" }, { unit: "v", account: "main" }], hidden = new Set(["work"]);
-  expect(["u", "v", null].map((unit) => S.accountShown({ unit }, units, hidden))).toEqual(["work", null, null]);
-});
-
 test("a host whose hub predates the harnesses is not offered, the form saying so", () => {
   expect(S.tooOld("laptop", { projects: [] })).toBe("laptop runs an older hub: update it to start a session there");
   expect(S.tooOld("laptop", offer())).toBeNull();
@@ -254,4 +249,34 @@ test("the profiles fold open as declared, the hidden ones too", () => {
     ["old", "~/.claude-old", "~/repos/repos-old", "hidden"]]);
   const label = pickRow(opened(), "profile", true)[0]!;
   expect([label.props.ariaExpanded, label.props.do, label.props.title?.startsWith("fold away")]).toEqual(["true", { profiles: true }, true]);
+});
+
+test("shouldWait holds a unit until present and caught up to its action's hub time", () => {
+  expect(S.shouldWait(false, null, 100)).toBe(true);
+  expect(S.shouldWait(true, 105, 100)).toBe(true);
+  expect(S.shouldWait(true, 100, 100)).toBe(false);
+  expect(S.shouldWait(true, null, 100)).toBe(false);
+  expect(S.shouldWait(true, 105, null)).toBe(false);
+});
+
+test("landingStart waits for read_at >= at, ends the wait when a newer read lacks the unit, unhides hidden accounts when asked, and frames only if the user stayed at from", () => {
+  const raw = [{ unit: "u1", account: "work" }];
+  const shown = [{ unit: "u1" }];
+  const base = { unit: "u1", host: "pc", error: null, at: 100, frame: true, from: "u0", unhide: false };
+  // Stale read_at < at: does not land yet
+  expect(S.landingStart(base, raw, shown, 95, new Set(), "u0")).toEqual({ land: false, gone: false, unhide: null, frame: false });
+  // Caught up and user still at `from`: lands and frames
+  expect(S.landingStart(base, raw, shown, 100, new Set(), "u0")).toEqual({ land: true, gone: false, unhide: null, frame: true });
+  // User moved to another unit meanwhile: lands without pulling them back
+  expect(S.landingStart(base, raw, shown, 100, new Set(), "u2")).toEqual({ land: true, gone: false, unhide: null, frame: false });
+  // Start under a hidden account with unhide: unhides and lands even before shownUnits has it
+  expect(S.landingStart({ ...base, unhide: true, frame: false }, raw, [], 100, new Set(["work"]), "u0")).toEqual({ land: true, gone: false, unhide: "work", frame: false });
+  // Missing from a read older than at, or before any read: keeps waiting
+  expect(S.landingStart(base, [], [], 95, new Set(), "u0")).toEqual({ land: false, gone: false, unhide: null, frame: false });
+  expect(S.landingStart(base, [], [], null, new Set(), "u0")).toEqual({ land: false, gone: false, unhide: null, frame: false });
+  expect(S.landingStart({ ...base, at: null }, [], [], 100, new Set(), "u0")).toEqual({ land: false, gone: false, unhide: null, frame: false });
+  // Missing from a read that began at or after at: the wait ends
+  expect(S.landingStart(base, [], [], 100, new Set(), "u0")).toEqual({ land: false, gone: true, unhide: null, frame: false });
+  // Failed start never lands or goes away on its own
+  expect(S.landingStart({ ...base, error: "failed" }, [], [], 100, new Set(), "u0")).toEqual({ land: false, gone: false, unhide: null, frame: false });
 });

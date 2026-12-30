@@ -19,7 +19,7 @@ import * as Bar from "./viewbar.ts";
 import { ACT_ICONS, icon, QUEUE_ICONS } from "./icons.ts";
 import { contextUse, limitsList, rings } from "./limits.ts";
 import * as Finding from "./finding.ts";
-import { connShown, mark, paneRefusal, silent, stateShown, turnRuns } from "./sessions.ts";
+import { connShown, mark, paneRefusal, silent, staleHosts, stateShown, turnRuns } from "./sessions.ts";
 import { dollarsExplained, givenBack, HOURS_UI, unheard } from "./hours.ts";
 import * as Start from "./start.ts";
 import { inkOf, pickRow, profileList, projectList } from "./startview.ts";
@@ -39,7 +39,7 @@ import * as Events from "./events.ts";
 import { fitted as fittedIn, isStep, percent, scaledAbout, sizeOf, stepped } from "./zoom.ts";
 import { mount } from "./mount.ts";
 import { ago as agoAt } from "./times.ts";
-import { type Shown, type Whole, lacks, letGo, merged, NOT_READ, overtaken, shownOf, vid, visitedAt, withNumbers } from "./reading.ts";
+import { type Shown, type Whole, freshened, freshDraws, lacks, letGo, merged, NOT_READ, overtaken, overtakenClose, readingRetry, settledBy, shownOf, unreadHost, vid, visitedAt, withNumbers } from "./reading.ts";
 
 const RESTART = "__RESTART__"; // the hub writes in the command that brings it back
 const CODE = "__CODE__"; // the version of the code this tab runs, as the hub names it (newCode)
@@ -87,6 +87,7 @@ const outgoing = (body) => Hosts.outgoing(net(), body);
 // The hosts that do not answer, each with when it was last read (null where it never was), by the last reads, and
 // whether it is there but too slow to answer, which the relay tells from a host that is gone.
 const unanswered = () => (read.hosts ?? []).filter((h) => h.unreachable);
+const hostReadAt = (host) => (host === home ? ownRead : peerReads.get(host))?.read_at ?? null;
 // Those the tab says so of: a peer it has not read yet is on its way for PEER_WAIT, and only then counts as not answering.
 const PEER_WAIT = 1500;
 const late = new Set();
@@ -131,17 +132,23 @@ document.body.classList.toggle("phone", phone()); // before the first read of th
 
 // ---- the hub's state, with the user's own changes laid over it until the hub has them
 
-// A change made here waits on the hub. It stays laid over every state read until a read that started after
-// the hub answered it, which holds it already. One the hub never got is sent again once the hub is back; one
-// it refused goes with the next read. Laid over many times, it is given the one moment it was made at.
+// A change made here waits on the hub. It stays laid over every state read until a read that began after
+// the hub answered it (`read_at >= at`), which holds it already. One the hub never got is sent again once the hub is
+// back; one it refused goes with the next read. Laid over many times, it is given the one moment it was made at.
 const pending = new Set<any>();
 function local(change, what, body, then = null) {
-  const at = now(), p = { change: (s) => change(s, at), what, body, then, answered: null, unsent: false };
+  const at = now(), p = { change: (s) => change(s, at), what, body, then, answered: null, at: null, refused: false, unsent: false };
   pending.add(p);
   p.change(state);
   renumber(state);
   send(p);
   return p;
+}
+function keepChange(U, at, change) {
+  if (typeof at !== "number") return;
+  pending.add({ change, what: "", body: { unit: U }, then: null, answered: performance.now(), at, refused: false, unsent: false });
+  derive();
+  render();
 }
 // What this browser's hub tabs ask of a peer goes one request at a time of each `kind`: a "read", which the relay gives up
 // within seconds, a "change" or a "page", which it waits on for minutes. A browser opens at most six connections to one
@@ -176,8 +183,11 @@ function send(p) {
   inTurn(hostOf(p.body.unit), () => ask(hostOf(p.body.unit), `${base(hostOf(p.body.unit))}/api/${p.what}`, { method: "POST",
     headers: { "Content-Type": "application/json", "X-Hub-Token": TOKEN }, body: JSON.stringify(outgoing(p.body)) })
     .then(async (r) => {
+      const got = await r.json().catch(() => ({}));
+      p.refused = !r.ok;
       if (!r.ok) note(`the hub refused ${p.what} (${r.status})`);
-      else if (p.then) p.then(await r.json().catch(() => ({})));
+      else if (p.then) p.then(got);
+      p.at = typeof got.at === "number" ? got.at : null;
       p.answered = performance.now();
       mayReloadTab();
     }, () => {
@@ -207,21 +217,24 @@ async function readHost(peer, r) {
   r.again.clear();
   if (!(await (peer ? peerIndex(peer) : ownIndex()))) return again.forEach((U) => r.again.add(U)), false;
   r.indexed = ++turn;
-  const answered = [...pending].filter((p) => p.answered !== null && p.answered < started && peerOf(p.body.unit) === peer);
+  const idx = peer ? peerReads.get(peer) : ownRead;
+  const answered = [...pending].filter((p) => settledBy(p, peer, idx, started));
   for (const p of answered) again.add(p.body.unit);
   merge();
   if (peer) draw();
-  if (!(await hold(peer, again))) return { newer: r.next }; // for who asked; awaited here, it would wait on this read
+  const held = await hold(peer, again);
+  if (!held.ok) return { newer: r.next }; // for who asked; awaited here, it would wait on this read
   for (const p of answered) pending.delete(p);
   Q.marking = Queue.stillMarking(Q.marking, peer ?? home, started);
-  derive();
-  if (peer) settled.add(peer);
+  const needDerive = held.changed || answered.length > 0;
+  if (needDerive) derive();
+  if (peer && !(idx?.stale && idx.stale.at == null)) settled.add(peer);
   for (const k of Object.keys(localStorage)) {
     const [, kind, U] = k.match(/^hub:(panes|draft):(.*)$/s) ?? [];
     // a host that does not answer, or has not yet, keeps what was kept of its units
-    if (kind && !read.units.some((u) => u.unit === U) && !unanswered().some((h) => h.host === hostOf(U))) localStorage.removeItem(k);
+    if (kind && !read.units.some((u) => u.unit === U) && !(read.hosts ?? []).some((h) => h.host === hostOf(U) && unreadHost(h))) localStorage.removeItem(k);
   }
-  if (peer) draw();
+  if (peer) { if (needDerive || !begun) draw(); }
   else {
     if (ws) begin(); // the tab's first read found the hub restarting: it starts on the first that answers
     // what a host that does not answer shows is this hub's to say, from what it keeps and copied of it
@@ -261,10 +274,17 @@ async function ownIndex() {
   return true;
 }
 // A peer's index as its relay answers it: live, or as last read and marked unreachable.
+const peerHeard = new Map<string, number>(); // host -> last relay timestamp (heard_at) when the peer answered
+function heardPeer(host, at) {
+  if (!host || typeof at !== "number" || at <= (peerHeard.get(host) ?? -Infinity)) return;
+  peerHeard.set(host, at);
+  for (const on of inLane.values()) if (on.host === host && on.waited && at > on.before) on.leave();
+}
 async function peerIndex(host) {
   const since = tellings;
   try {
     const r = await ask(host, `${base(host)}/api/hub`), got = await r.json();
+    if (r.ok) heardPeer(host, got.heard_at);
     peerReads.set(host, r.ok ? withTold(host, got, since) : { units: [], usage: [], unreachable: got.unreachable ?? { at: null, why: got.error } });
     return true;
   } catch {
@@ -279,12 +299,18 @@ const heldOf = (host) => peerReads.get(host) ?? NOT_READ;
 // time the unit was visited at, whose row the tab works out as the hub does. The numbers a stream told last are kept,
 // for a read of its host that started before they were told and answered after, which holds the ones they replaced.
 const told = new Map();
+const freshTold = new Map();
 let tellings = 0;
-const withTold = (stream, index, since) => (told.get(stream)?.at > since && !index.unreachable ? withNumbers(index, told.get(stream).ev) : index);
+const withTold = (stream, index, since) => {
+  if (index.unreachable) return index;
+  let out = told.get(stream)?.at > since ? withNumbers(index, told.get(stream).ev) : index;
+  if (freshTold.get(stream)?.at > since) out = freshened(out, freshTold.get(stream).ev);
+  return out;
+};
 function layOver(stream, ev) {
-  if (ev.type === "numbers") told.set(stream, { ev, at: ++tellings });
-  else for (const p of overtaken(pending, ev.unit)) pending.delete(p);
   const index = stream === null ? ownRead : peerReads.get(stream);
+  if (ev.type === "numbers") told.set(stream, { ev, at: ++tellings });
+  else for (const p of overtaken(pending, ev.unit, index)) pending.delete(p);
   if (!ownRead || !index || index.unreachable) return; // a read under way holds it, the numbers laid over what it reads
   const key = keyOf(ev.unit);
   const changed = ev.type === "numbers" ? withNumbers(index, ev)
@@ -296,6 +322,7 @@ function layOver(stream, ev) {
 }
 // The details of a unit, asked of its host unless they are on their way.
 const asks = new Map(); // unit -> { at: the turn its details were last asked for at, done: that ask, null once it is answered }
+const readingUnits = new Set<string>(); // units whose host answered 503 reading, retried once fresh or disk arrives
 function detail(U) {
   if (asks.get(U)?.done) return asks.get(U).done;
   const mine = { at: ++turn, done: null };
@@ -303,8 +330,9 @@ function detail(U) {
   return mine.done = (async () => {
     try {
       const r = await ask(hostOf(U), `${base(hostOf(U))}/api/u/${encodeURIComponent(keyOf(U))}`);
-      if (r.ok) details.set(U, hosted(hostOf(U), await r.json()));
-      else details.delete(U); // gone since the index was read
+      if (r.ok) { readingUnits.delete(U); details.set(U, hosted(hostOf(U), await r.json())); }
+      else if (r.status === 404) { readingUnits.delete(U); details.delete(U); } // gone since the index was read
+      else if (r.status === 503) { readingUnits.add(U); asks.delete(U); }
     } catch {} // the hub is down: held as it was, and read again once it is back
     mine.done = null;
   })();
@@ -322,7 +350,11 @@ const laidOutOf = (peer) => laidOut().map((u) => u.unit).filter((U) => peerOf(U)
 async function hold(peer, again) {
   const r = readers.get(peer), mine = laidOutOf(peer), wanted = mine.filter((U) => due(U, again));
   for (const U of letGo([...details.keys()].filter((U) => peerOf(U) === peer), mine, read.units, hiddenAccounts)) details.delete(U);
-  if (!peer) return await Promise.all(wanted.filter((U) => U === current || again.has(U)).map((U) => bring(U, again))), true;
+  if (!peer) {
+    const pick = wanted.filter((U) => U === current || again.has(U));
+    if (pick.length) await Promise.all(pick.map((U) => bring(U, again)));
+    return { ok: true, changed: pick.length > 0 };
+  }
   let dirty = false;
   while (wanted.length) {
     const U = wanted.shift();
@@ -332,10 +364,10 @@ async function hold(peer, again) {
     if (r.next && wanted.length) {
       if (dirty) { derive(); draw(); }
       for (const left of wanted) if (again.has(left)) r.again.add(left);
-      return false; // each read brings one, however fast its events come
+      return { ok: false, changed: false }; // each read brings one, however fast its events come
     }
   }
-  return true;
+  return { ok: true, changed: dirty };
 }
 
 // The rest of this host's details, one after another, which leaves the browser's connections to what you do meanwhile,
@@ -361,8 +393,8 @@ function derive() {
   // a turn record written in the unit you are in is one you see as it lands; unvisited, it would number the unit 1
   if (unit(current)?.needs_you?.unseen && !unit(current).unreachable) visit(current);
   // the unit you are in gone (its tree retired, its pages deleted, its account hidden): the homepage
-  // but not while a session sought is about to take its place
-  if (begun && current && !unit(current) && !unit(foundUnit)) { // before, begin() says why
+  // but not while a session sought is about to take its place, or its host has not been read yet
+  if (begun && current && !unit(current) && !unit(foundUnit) && !(read.hosts ?? []).some((h) => h.host === hostOf(current) && h.stale && h.stale.at == null)) { // before, begin() says why
     goneUnit = current;
     record("replaceState", { ...step(), unit: null });
     enter(null);
@@ -479,8 +511,19 @@ const boardUnit = () => [current, handed?.unit].map(unit).find((u) => u?.board &
 // or loses included; anything else keeps the panels it framed.
 let applying = false;
 let rebuilding = false; // the workspace tells of every page it mounts and every badge set: the tab is drawn once, at the end
+function batch(fn: () => void) {
+  const was = rebuilding;
+  rebuilding = true;
+  try { fn(); } finally { rebuilding = was; }
+  if (!was) render();
+}
+let lastLayoutDoc = null;
+let lastLayoutSig = "";
 function apply({ select }: { select?: string } = {}) {
   const before = ws.getDocument();
+  const top = floats();
+  const sig = Layout.layoutSignature({ units: state.units, members: state.members, current, net: net(), top: top ? { over, ...top } : null });
+  if (!select && before === lastLayoutDoc && sig === lastLayoutSig) return render();
   // a unit alone in the layout framed whole reads as no framing at all; a unit with nothing open had no framing, and
   // gets one with its first pane
   const onUnit = current && (ws.navigation.framed === unitFramed || !Layout.nodeOf(before, current));
@@ -488,7 +531,6 @@ function apply({ select }: { select?: string } = {}) {
   const float = before.floating.find((f) => f.panel.id === "board-panel");
   if (float) boardRect = float.rect;
   const s = spec(before, select);
-  const top = floats();
   const floating = top
     ? [{ panel: L.panel({ id: "board-panel" }, L.view(over, { id: top.id, title: over, params: { url: top.url, kind: over } })),
          rect: boardRect, layer: "overlay" }]
@@ -497,14 +539,17 @@ function apply({ select }: { select?: string } = {}) {
   // News that leaves the layout as it is (most of it: a turn ending in some unit, a session going busy) builds
   // nothing anew: a new document would reframe the camera and lay every page out again, under the user's hands.
   const layout = (d) => JSON.stringify([d.root, d.floating, d.hidden, d.views]);
-  if (layout(doc) === layout(before)) return render();
+  if (layout(doc) === layout(before)) {
+    lastLayoutDoc = before;
+    lastLayoutSig = sig;
+    return render();
+  }
   doc.navigation = { ...before.navigation };
   // a page with the keyboard leaving the layout would take the keyboard out of the tab, where no focus() reaches it
   const active = document.activeElement?.closest?.("[data-trellis-content]")?.dataset.trellisContent;
   if (active && !doc.views[active]) document.activeElement.blur();
   // the camera still frames what it framed before, which may be a unit you just left; that is no move of yours
-  rebuilding = true;
-  try {
+  batch(() => {
     applying = true;
     try { ws.setDocument(doc, { animate: false }); } finally { applying = false; }
     // The panel the camera framed went with the page closed in it, one trellis framed on its own (a click on a panel
@@ -518,18 +563,23 @@ function apply({ select }: { select?: string } = {}) {
     }
     if (leftMaximized()) restore();
     else if (onUnit || (current && lost)) frameCurrent();
-  } finally { rebuilding = false; }
-  render();
+    lastLayoutDoc = ws.getDocument();
+    lastLayoutSig = sig;
+  });
 }
 
 function frameUnit(U) {
   const known = unit(U);
   if (!known) return note(`no orchestrator ${U}`);
-  enter(U);
-  if (!known.number) apply(); // an ended or dismissed unit joins the layout while you are in it
+  batch(() => {
+    enter(U);
+    if (!known.number) apply(); // an ended or dismissed unit joins the layout while you are in it
+    if (!phone()) frameCurrent();
+  });
   if (phone()) return showScreen("session");
-  frameCurrent();
-  focusIn(U);
+  const was = rebuilding;
+  rebuilding = true;
+  try { focusIn(U); } finally { rebuilding = was; }
 }
 
 // The previous or next unit on the rail, wrapping round; from outside the numbers, the first or the last.
@@ -553,6 +603,8 @@ const record = (how: "pushState" | "replaceState", to = step()) => history[how](
 
 function enter(U) {
   if (U === current) return;
+  readingFound = null;
+  for (const s of starts.values()) if (s.frame) s.frame = false;
   begun = true; // before the tab could start in a peer's unit (begin)
   restore(false); // whoever moves you frames where you go
   const board = boardOf();
@@ -573,7 +625,7 @@ function enter(U) {
     (lacks && peerOf(U) ? refresh([], hostOf(U)) : bring(U)).then(() => { derive(); apply(); if (current === U && acted === at) focusIn(U); });
   // an unnumbered unit leaves the layout with you, and an open board is the new unit's tree's
   if ((left && !unit(left)?.number) || (over === "board" && boardOf() !== board)) apply();
-  render();
+  else render();
 }
 
 function nextNewUnit() {
@@ -612,6 +664,7 @@ async function forceAside(U) {
   asideSaid(U, unit(U)?.title ?? U, await post(hostOf(U), "/api/dismiss", { unit: U, force: true }), true);
 }
 function asideSaid(U, title, answer, forced = false) {
+  if (answer.closed?.length) keepChange(U, answer.at, (s) => { const u = s.units.find((x) => x.unit === U); if (u) Object.assign(u, { state: "ended", panes: [], pane: null }); });
   const said = Aside.asideSaid(title, answer, forced), box = boxes.get(U);
   if (said.armed) asideArmed = { unit: U, until: performance.now() + CONFIRM_MS };
   note(said.note);
@@ -734,22 +787,28 @@ function route(href, U, win = window, el = null) {
   if (over === "landscape" && framed.get(win.frameElement)?.params.kind === over) showOver(""); // which would cover what opens
   if (within && "go" in within) return frameUnit(within.go);
   const { host, target } = Links.targetOf(net(), href, U);
-  const from = current;
+  const from = current, askedAt = now();
   // After what the tab sent before it, and before what it sends next, so a page minimized and its link clicked at once
   // stays open. What it sends next waits while the hub asks another origin whether it may be framed.
   inTurn(host, () => ask(host, `${base(host)}/api/open`, { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...(hostOf(U) === host && { unit: keyOf(U) }), target, by: "user", ...(phone() && { aside: true }) }) })
     // a link to the copy of another host's session page names that host's unit (`host`), as this tab keys it
     .then((r) => r.json()).then((r) => (r.host ? { ...r, unit: keyIn(r.host, r.unit) } : hosted(host, r))).then((r) => {
+      if (r.unit && r.id && (r.action === "reopened" || r.action === "added")) {
+        for (const p of overtakenClose(pending, r.unit, r.id)) pending.delete(p);
+        keepChange(r.unit, r.at, (s) => { const m = s.members.find((x) => x.group === r.unit && x.mid === r.id); if (m) m.closed = false; });
+      }
       const does = Links.opened(r, U, phone());
       if (!does) return;
       if ("board" in does) return openBoard(does.board, U);
       if ("go" in does) {
         const when = Links.follows(!!unit(does.go), from, current);
-        if (when === "now") return frameUnit(does.go);
         if (!when) return;
-        note(`session ${keyOf(does.go).slice(0, 8)} opens once the hub has read it`);
-        refresh([], hostOf(does.go)).then(() => { if (current === from) frameUnit(does.go); }); // what the tab sends next does not wait for it
+        if (when === "now") return frameUnit(does.go);
+        if (!waitForUnit(does.go, { at: r.at ?? askedAt, frame: true, from })) {
+          note(`session ${keyOf(does.go).slice(0, 8)} opens once the hub has read it`);
+          refresh([], hostOf(does.go)); // what the tab sends next does not wait for it
+        }
         return;
       }
       if ("copy" in does) return copy(does.copy, win, el);
@@ -1400,9 +1459,20 @@ function loadIn(frame, view) {
     }
     frame.src = view.params.url;
     if (!host) return;
-    return new Promise<void>((leave) => {
-      inLane.set(frame, { host, leave });
-      setTimeout(() => inLane.has(frame) && refresh([], host).then(() => heldOf(host).unreachable || leave()), PAGE_WAIT);
+    return new Promise<void>((done) => {
+      const leave = () => {
+        if (!inLane.delete(frame)) return;
+        done();
+        if (loading.delete(frame)) loadShown();
+      };
+      const entry = { host, leave, waited: false, before: peerHeard.get(host) ?? 0 };
+      inLane.set(frame, entry);
+      setTimeout(() => {
+        if (!inLane.has(frame)) return;
+        if ((peerHeard.get(host) ?? 0) > entry.before) return leave();
+        entry.waited = true;
+        refresh([], host);
+      }, PAGE_WAIT);
     });
   });
 }
@@ -1487,7 +1557,20 @@ addEventListener("blur", () => (pressing?.by === "pointer" && document.hasFocus(
 addEventListener("keyup", (e) => e.key === " " && released(), true);
 addEventListener("pointermove", (e) => (e.buttons & 5) || pressing?.by === "key" || released(), true); // let go where no event of it came here
 
+let staleSince = new Map<string, number>();
+let staleTimer: ReturnType<typeof setTimeout> | null = null;
+function drawStale() {
+  if (staleTimer !== null) clearTimeout(staleTimer);
+  staleTimer = null;
+  const { lines, nextMs, tracked } = staleHosts(read.hosts ?? [], staleSince, now());
+  staleSince = tracked;
+  const said = lines.join("\n");
+  if ($("stale-hosts").textContent !== said) $("stale-hosts").textContent = said;
+  if (Number.isFinite(nextMs)) staleTimer = setTimeout(drawStale, nextMs);
+}
+
 function render() {
+  if (rebuilding) return;
   drawConn();
   if (!ws) return;
   railDue = !!pressing;
@@ -1495,6 +1578,7 @@ function render() {
     drawUsage();
     const said = Rows.jobsUnread(read.units);
     if ($("jobs-unread").textContent !== said) $("jobs-unread").textContent = said;
+    drawStale();
     landStarts();
     const hits = found();
     if (hits) listFound(hits);
@@ -1516,7 +1600,12 @@ function render() {
   drawTools();
   for (const [U, box] of boxes) showBox(box, unit(U));
   document.body.classList.toggle("bare", (bare() || starting()) && !floats()); // what floats is over all as it is
-  queued = queueItems();
+  const t = now();
+  if (queuedFor[0] !== state || queuedFor[1] !== read || queuedFor[2] !== Q.marking || t >= queuedUntil) {
+    queuedFor = [state, read, Q.marking];
+    queuedUntil = Queue.nextExpiry(read, Q.marking, t);
+    queued = queueItems();
+  }
   drawHome();
   drawQueue();
   if (starting() || bare()) $("bare").textContent = Pages.bareSays(starting() ? hostOf(current) : null, unit(current));
@@ -1528,7 +1617,8 @@ const folded = new Set<string>((() => { try { return JSON.parse(localStorage.get
 const railNow = () => ({ home, hosts: read.hosts ?? [], silent: silentHosts(), missed: read.killsMissed ?? [], units: state.units, current, view: railView, starts: [...starts.values()], folded,
   endedUnfolded, leaving: new Set(leaving.keys()), arrived: new Map([...arrivals].map(([U, at]) => [U, performance.now() - at])), answering: answering(),
   moving: hostMoving.moving?.what ?? null, now: now() });
-const drawnRows = (rows) => rows.map((row) => { const el = mount(row, onRail); tipped(el); return el; });
+const drawnRow = (row) => { const el = mount(row, onRail); tipped(el); return el; };
+const drawnRows = (rows) => rows.map(drawnRow);
 $("rail").addEventListener("animationend", (e) => arrivals.delete(e.target.dataset?.unit));
 function fold(id) {
   if (!folded.delete(id)) folded.add(id);
@@ -1552,16 +1642,37 @@ function onRail(what, e) {
 }
 const markNow = (u) => mount(mark(u, current));
 
-const railDrawn: Record<string, string> = {};
+const railDrawn: Record<string, { key: string; json: string; el: Element }[]> = {};
 function drawRailList(id: string, rows: ReturnType<typeof Rows.listed>) {
-  const shown = JSON.stringify(rows);
-  if (shown === railDrawn[id]) return false;
-  railDrawn[id] = shown;
-  $(id).replaceChildren(...drawnRows(rows));
+  const prev = railDrawn[id] ?? [];
+  const next = rows.map((row, i) => ({ key: Rows.rowKey(row, i), json: JSON.stringify(row) }));
+  const plan = Rows.planList(prev, next);
+  if ("changed" in plan) {
+    if (!plan.changed.length) return false;
+    for (const i of plan.changed) {
+      const el = drawnRow(rows[i]);
+      prev[i].el.replaceWith(el);
+      prev[i] = { ...next[i], el };
+    }
+    return true;
+  }
+  const { keep: keepIdx } = plan;
+  const built = rows.map((row, j) => {
+    const keep = keepIdx[j];
+    return { ...next[j], el: keep !== null ? prev[keep].el : drawnRow(row) };
+  });
+  railDrawn[id] = built;
+  $(id).replaceChildren(...built.map((b) => b.el));
   return true;
 }
 
+let lastRailUnits: Shown["units"] | null = null, lastRailRead: Whole | null = null, lastRailKey = "";
 function listUnits() {
+  const railKey = `${current ?? ""}\u0000${endedUnfolded}\u0000${hostMoving.moving?.what ?? ""}\u0000${[...folded].join(",")}\u0000${[...leaving.keys()].join(",")}\u0000${[...late].join(",")}\u0000${starts.size}\u0000${arrivals.size}\u0000${Math.floor(now() / 30)}\u0000${JSON.stringify(railView)}`;
+  if (!starts.size && !arrivals.size && state.units === lastRailUnits && read === lastRailRead && railKey === lastRailKey) return;
+  lastRailUnits = state.units;
+  lastRailRead = read;
+  lastRailKey = railKey;
   const r = railNow(), focused = document.activeElement?.closest?.("#rail h2.section")?.dataset.section;
   const changed = [
     drawRailList("killed-units", Rows.killed(r)),
@@ -1816,6 +1927,8 @@ const Q: { from?: any; view: Queueview.Queue["view"]; [state: string]: any } = {
   later: null, // the item being put off (Queue.Later), with `input`, its field for any other time, and `read`, settled once its times are read
 };
 let queued = []; // the items as the last render built them, which the home's entry and the queue's draw read
+let queuedFor: [typeof state | null, typeof read | null, ReadonlyMap<string, Queue.Marking> | null] = [null, null, null];
+let queuedUntil = Infinity;
 const queueItems = () => Queue.items(state.units, read, Q.marking, now());
 const queueNow = () => ({ all: queued, read, view: Q.view, project: Q.project, hand: Q.sel, asked: Q.asked, later: Q.later, unfolded: Q.unfolded, sent: Q.sent, failed: Q.failed, current, now: now(), url: tabUrl });
 const itemOf = (id) => queued.find((i) => i.id === id);
@@ -2158,7 +2271,7 @@ function turnHours() {
   if (!atHome()) goHome();
   render();
   const at = $("home").querySelector(hoursUi.table ? ".agent-hours .copy" : ".agent-hours .turn");
-  at?.focus({ preventScroll: true });
+  if (at) takeKeyboard(at);
   at?.closest(".agent-hours").scrollIntoView({ block: "nearest" });
 }
 
@@ -2182,17 +2295,27 @@ async function sortPurposes(host) {
 function showLimits(open = $("usage").hidden) {
   $("usage").hidden = !open;
   $("limits").setAttribute("aria-expanded", String(open));
+  if (open) drawUsage();
   tipAt(null); // a ring's words are in what opened
 }
 $("limits").onclick = () => showLimits();
 document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#limits, #usage")) showLimits(false); }, true);
 
+let limitsDrawn = "", usageDrawn = "";
 function drawUsage() {
-  const plans = { usage: read.usage ?? [], spender: read.spender, accounts: accounts(), hidden: hiddenAccounts, names: read.accounts ?? {}, now: now() };
-  $("limits").replaceChildren(...rings(plans).map((r) => mount(r)));
-  const focused = $("usage").contains(document.activeElement) ? document.activeElement.dataset.account : null;
-  $("usage").replaceChildren(...limitsList(plans).map((l) => mount(l, ({ toggle }) => toggleAccount(toggle))));
-  if (focused) $("usage").querySelector(`[data-account="${CSS.escape(focused)}"]`)?.focus(); // drawn anew, it keeps the keyboard
+  const plans = { usage: read.usage ?? [], spender: read.spender, accounts: accounts(), hidden: hiddenAccounts, names: read.accounts ?? {}, now: Math.floor(now() / 60) * 60 };
+  const ringNodes = rings(plans), ringShown = JSON.stringify(ringNodes);
+  if (ringShown !== limitsDrawn) {
+    limitsDrawn = ringShown;
+    $("limits").replaceChildren(...ringNodes.map((r) => mount(r)));
+  }
+  const listNodes = limitsList(plans), listShown = JSON.stringify(listNodes);
+  if (listShown !== usageDrawn) {
+    usageDrawn = listShown;
+    const focused = $("usage").contains(document.activeElement) ? document.activeElement.dataset.account : null;
+    $("usage").replaceChildren(...listNodes.map((l) => mount(l, ({ toggle }) => toggleAccount(toggle))));
+    if (focused) $("usage").querySelector(`[data-account="${CSS.escape(focused)}"]`)?.focus(); // drawn anew, it keeps the keyboard
+  }
 }
 setInterval(() => { if (pressing) railDue = true; else drawUsage(); }, 60000); // the time to each reset moves on with no read of the hub
 // How long ago a unit's session last finished a turn, as its row on the rail says it; the minute moves on with no read.
@@ -2230,12 +2353,17 @@ const indexed = () => {
   return [...indexes.values()].flatMap((i) => i.sessions).filter((s) => !listed.has(s.unit) && !hiddenAccounts.has(s.account))
     .sort((a, b) => b.last - a.last);
 };
+let readingFound: { unit: string; host: string; short: string } | null = null; // a session picked from search or opened by address whose host answered 503 reading, retried on fresh or disk
 // A session no unit holds, brought into the tab, or why it is not.
 async function seek(U, wanted = () => true): Promise<string | null> {
   const host = hostOf(U), short = keyOf(U).slice(0, 8);
   let got;
   try {
     const r = await ask(host, `${base(host)}/api/u/${encodeURIComponent(keyOf(U))}`);
+    if (r.status === 503) {
+      if (wanted()) readingFound = { unit: U, host, short };
+      return `reading session ${short} on ${host}…`;
+    }
     if (!r.ok) return `${host} shows no session ${short} (${r.status})`;
     got = hosted(host, await r.json());
   } catch {
@@ -2248,6 +2376,7 @@ async function seek(U, wanted = () => true): Promise<string | null> {
   return null;
 }
 async function goFound({ unit: U }) {
+  readingFound = null;
   const why = unit(U) ? null : await seek(U);
   why ? note(why) : frameUnit(U);
 }
@@ -2257,7 +2386,10 @@ let picked = null;
 let before = null; // what had the keyboard before the search took it, which gets it back when the search ends
 const found = () => Finding.found($("search").value, [...state.units, ...indexed()], (u) => indexes.get(u.host)?.records[u.session]);
 function listFound(hits) {
-  railDrawn["killed-units"] = railDrawn.units = railDrawn["aside-units"] = "";
+  railDrawn["killed-units"] = [];
+  railDrawn.units = [];
+  railDrawn["aside-units"] = [];
+  lastRailKey = "";
   $("units").replaceChildren(...drawnRows(Rows.foundRows(railNow(), hits, picked, [...indexes].map(([host, i]) => [host, i.unread]))));
   $("killed-units").replaceChildren();
   $("aside-units").replaceChildren();
@@ -2599,8 +2731,13 @@ function showBox(box, u) {
   box.held = null;
   box.how.classList.remove("refused");
   box.area.title = title ?? "";
-  box.how.replaceChildren(...Box.under(boxNow(box.unit), stagedOn(box.unit)).map((part) => (typeof part === "string" ? part : mount(part, onBox(box)))));
-  box.how.toggleAttribute("data-needs", Box.needsYou(u, current));
+  const parts = Box.under(boxNow(box.unit), stagedOn(box.unit)), needs = Box.needsYou(u, current);
+  const howShown = JSON.stringify([parts, needs]);
+  if (box.howDrawn !== howShown) {
+    box.howDrawn = howShown;
+    box.how.replaceChildren(...parts.map((part) => (typeof part === "string" ? part : mount(part, onBox(box)))));
+    box.how.toggleAttribute("data-needs", needs);
+  }
 }
 function actButton(className, words, title) {
   return mount(h("button", { type: "button", className, title }, icon(ACT_ICONS[className]), h("span", { textContent: words })));
@@ -2627,6 +2764,7 @@ async function requested(box, text, host, path, body, doing = null) {
   if (box.sending) return null;
   box.sending = true;
   box.held = { until: Infinity };
+  box.howDrawn = null;
   box.how.classList.remove("refused");
   box.how.textContent = text;
   box.launch = doing && { ask: newAsk(), doing };
@@ -2638,6 +2776,7 @@ async function requested(box, text, host, path, body, doing = null) {
 }
 
 async function handOff(box, { path, at, behind, unheard }: Partial<Handoff>, offer) {
+  const from = current;
   const answer = await requested(box, Box.askingWords(offer, unit(box.unit)),
     hostOf(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard, working: Box.working(unit(box.unit)) });
   if (!answer) return;
@@ -2655,16 +2794,19 @@ async function handOff(box, { path, at, behind, unheard }: Partial<Handoff>, off
   }
   // a step refused after the /clear started a new session: the old one is gone, and the new one is where to act
   await refresh([], hostOf(box.unit));
-  frameUnit(to);
-  if (current !== to) return came ? refuse(box, came.text) : tell(box, `handed off to session ${to.slice(0, 8)}`);
-  focusBox();
-  if (came) refuse(boxOf(to), came.text);
+  const finish = () => {
+    if (current !== to) return came ? refuse(box, came.text) : tell(box, `handed off to session ${to.slice(0, 8)}`);
+    focusBox();
+    if (came) refuse(boxOf(to), came.text);
+  };
+  waitForUnit(to, { title: unit(box.unit)?.title ?? "", project: unit(box.unit)?.project ?? "", at: answer.at ?? null, frame: true, from, onLand: finish });
 }
 
 // A refused hand-off stays said until the next click, or until what the box offers changes from what it offered
 // once the refusal came, which the refusal's hold holds: none yet before the tab has read the units again (showBox).
 function refuse(box, text, offer = Box.offerKey(unit(box.unit))) {
   box.held = { offer };
+  box.howDrawn = null;
   box.how.textContent = text;
   box.how.classList.add("refused");
   return box.held;
@@ -2672,6 +2814,7 @@ function refuse(box, text, offer = Box.offerKey(unit(box.unit))) {
 
 function tell(box, text, refused = false, ms = refused ? 6000 : 2500) {
   box.held = { until: performance.now() + ms };
+  box.howDrawn = null;
   box.how.textContent = text;
   box.how.classList.toggle("refused", refused);
   setTimeout(() => showBox(box, unit(box.unit)), ms);
@@ -3110,6 +3253,7 @@ async function closePanes(box) {
   if (box.closes) disarm(box);
   if ("refused" in does) return tell(box, does.refused, true);
   const answer = await post(hostOf(box.unit), "/api/close-panes", { unit: box.unit, ...(does.force && { force: true }) });
+  if (answer.ok && answer.closed?.length) keepChange(box.unit, answer.at, (s) => { const u = s.units.find((x) => x.unit === box.unit); if (u) Object.assign(u, { state: "ended", panes: [], pane: null }); });
   const then = Box.closedDoes(answer);
   "ask" in then ? arm(box, then.ask) : said(box, then.said);
 }
@@ -3124,10 +3268,18 @@ async function goneTo(box, { open, went }) {
 }
 // False where its host refused it and started nothing.
 async function resumeIn(box) {
+  const from = current;
   const answer = await requested(box, "resuming: started in a new tmux window, waiting for the session to register there", hostOf(box.unit), "/api/resume", { unit: box.unit }, "resuming");
   if (!answer) return;
   if (answer.went) return goneTo(box, answer);
-  if (answer.ok) await refresh([box.unit], hostOf(box.unit));
+  if (answer.ok) {
+    await refresh([box.unit], hostOf(box.unit));
+    const listed = read.units.some((u) => u.unit === box.unit);
+    const readAt = hostReadAt(hostOf(box.unit));
+    if (typeof answer.at === "number" && (!listed || (typeof readAt === "number" && readAt < answer.at && unit(box.unit)?.state === "ended"))) {
+      waitForUnit(box.unit, { title: unit(box.unit)?.title ?? "", project: unit(box.unit)?.project ?? "", at: answer.at, frame: !listed, from });
+    }
+  }
   said(box, Box.resumedSaid(answer));
   return answer.ok || !!answer.pane; // started in a window, it may still register there: a second click would be refused while it runs
 }
@@ -3149,7 +3301,7 @@ function launchAt({ phase, ask, unit }) {
 // A session of a host that does not answer is forked onto this tab's host from the copy this host pulled of it, under a
 // new id: at once where the copy is of an ended session, else once the box has named the pull and asked again.
 async function forkIn(box, pulled = null) {
-  const u = unit(box.unit);
+  const u = unit(box.unit), from = current;
   if (!u?.copy) return;
   const answer = await requested(box, `forking onto ${home}: started on the copy in a new tmux window, waiting for the fork to register there`,
     home, "/api/fork", { host: u.host, session: u.session, ...(pulled !== null && { pulled }) }, `forking onto ${home}`);
@@ -3161,14 +3313,14 @@ async function forkIn(box, pulled = null) {
   }
   if (!answer.ok) return said(box, Box.forkedSaid(answer));
   await refresh();
-  frameUnit(answer.unit);
+  waitForUnit(answer.unit, { title: u.title, project: u.project ?? "", at: answer.at ?? null, frame: true, from });
   note(`forked ${u.title} onto ${home} in tmux pane ${answer.pane}${answer.said ? `; ${answer.said}` : ""}`);
 }
 
 // A session moves to another host under its own id by a release from the host it runs on (container-hub's
 // docstring): the receiving host's hub asks for it, pulls it, and takes it over. Only an idle or ended session moves,
 // between this tab's host and a peer that answers; a click asks to be confirmed, as a close does.
-const answering = () => (read.hosts ?? [{ host: home }]).filter((h) => !h.unreachable).map((h) => h.host);
+const answering = () => (read.hosts ?? [{ host: home, unreachable: null, stale: null, read_at: null }]).filter((h) => !unreadHost(h)).map((h) => h.host);
 // Where a session runs, its profile and its host, as a chip on its session page's account label (#session-account);
 // a click opens the places it may move to under it, each profile with its week's usage and each host with its free
 // slots and its sessions at work, read from each host's hub at each opening (/api/move-targets). A click on one arms
@@ -3307,7 +3459,10 @@ async function moveProfile(box, p) {
     hostOf(box.unit), "/api/move-profile", { unit: box.unit, to: p.dir }, doing);
   if (!answer) return;
   if (answer.went) return goneTo(box, answer);
-  if (answer.moved) await refresh([box.unit], hostOf(box.unit));
+  if (answer.moved) {
+    keepChange(box.unit, answer.at, (s) => { const x = s.units.find((y) => y.unit === box.unit); if (x) Object.assign(x, { account: answer.moved, dismissed: false, ...(answer.ok ? {} : { state: "ended", panes: [], pane: null }) }); });
+    await refresh([box.unit], hostOf(box.unit));
+  }
   said(box, Box.profileMovedSaid(answer, p.name));
 }
 function armed(holder, what) {
@@ -3318,7 +3473,7 @@ function armed(holder, what) {
   return false;
 }
 async function moveIn(box, to) {
-  const u = unit(box.unit);
+  const u = unit(box.unit), from = current;
   if (!u) return;
   const answer = await requested(box, `moving to host ${to}: ${u.host} releases the session, then ${to} pulls it and takes it over`, to, "/api/receive", { host: u.host, unit: box.unit });
   if (!answer) return;
@@ -3326,18 +3481,18 @@ async function moveIn(box, to) {
   if (answer.ok) await Promise.all([refresh([], u.host), refresh([], to)]);
   const stopped = Box.movedSaid(answer, to);
   if (stopped) return said(box, stopped);
-  frameUnit(keyIn(to, u.session));
+  waitForUnit(keyIn(to, u.session), { title: u.title, project: u.project ?? "", at: answer.at ?? null, frame: true, from });
   note(`moved ${u.title} to ${to}; resume it there from its row`);
 }
 async function resumeOn(box, to) {
-  const u = unit(box.unit);
+  const u = unit(box.unit), from = current;
   if (!u) return;
   const answer = await requested(box, `resuming on ${to}: it takes the session over, and starts it in a new tmux window there`, to, "/api/resume", { unit: u.session }, `resuming on ${to}`);
   if (!answer) return;
   if (answer.went) return goneTo(box, answer);
   if (!answer.ok) return said(box, Box.resumedOnSaid(answer, to));
   await Promise.all([refresh([], u.host), refresh([], to)]);
-  frameUnit(keyIn(to, u.session));
+  waitForUnit(keyIn(to, u.session), { title: u.title, project: u.project ?? "", at: answer.at ?? null, frame: true, from });
   note(`resumed ${u.title} on ${to} in tmux pane ${answer.pane}${answer.said ? `; ${answer.said}` : ""}`);
 }
 // At the rail's foot, for a host about to shut down: every idle or ended session of one host moved to another in one
@@ -3507,21 +3662,40 @@ async function startSession() {
   const held = Start.submitted(start, $("start-prompt").value, newAsk());
   if ("refused" in held) return say(held.refused, true);
   const id = held.start.ask, host = held.start.host;
-  starts.set(id, held.start);
+  starts.set(id, { ...held.start, unhide: true });
   $("starter").open = false;
   $("start-prompt").value = "";
   render();
-  const answer = await post(host, "/api/start", held.body), s = Start.answered(starts.get(id) ?? held.start, answer);
+  const answer = await post(host, "/api/start", held.body), s = Start.answered(starts.get(id) ?? { ...held.start, unhide: true }, answer);
+  if (!s.error && s.unit && !read.units.some((u) => u.unit === s.unit)) s.phase = "reading";
   if (starts.has(id) || s.error) starts.set(id, s); // its row back where its session's row took its place, the session having registered before it failed
   await refresh([], host);
-  const account = Start.accountShown(s, read.units, hiddenAccounts);
-  if (account) toggleAccount(account);
   if (s.error && s.prompt.trim()) keepPrompt(s);
   render();
   mayReloadTab();
 }
-const starts = new Map(); // ask -> a start under way or failed
+const starts = new Map<string, Rows.Start>(); // ask -> a start under way or failed
 const arrivals = new Map(); // unit -> when its start's row gave way to it, until its row's wash ends
+// Show a newly started, resumed, forked, handed-off or linked unit as starting until a read holds it, then frame it if
+// the user is still where they asked from.
+function waitForUnit(U, { title = "", project = "", at = null, frame = true, from = current, onLand = null }: { title?: string; project?: string; at?: number | null; frame?: boolean; from?: string | null; onLand?: (() => void) | null } = {}) {
+  const host = hostOf(U), shouldFrame = frame && current === from;
+  if (!Start.shouldWait(!!unit(U), at, hostReadAt(host))) {
+    if (shouldFrame) frameUnit(U);
+    onLand?.();
+    return true;
+  }
+  const existing = [...starts.values()].find((s) => !s.error && s.unit === U);
+  if (existing) {
+    Object.assign(existing, { ...(shouldFrame && { frame: true, from }), ...(at != null && { at }), ...(onLand && { onLand }) });
+  } else {
+    const ask = newAsk();
+    starts.set(ask, { ask, host, project, shown: Rows.projectNamed(project), title: title || `session ${keyOf(U).slice(0, 8)}`,
+      harness: "", profile: "", model: "", effort: "", mode: "", prompt: "", phase: "reading", unit: U, at, frame: shouldFrame, from, onLand, error: null });
+  }
+  render();
+  return false;
+}
 // A failed start's first prompt, typed nowhere: into its session's box where it has one, else kept on its row, for start
 // again to put in the form.
 function keepPrompt(s) {
@@ -3532,13 +3706,35 @@ function keepPrompt(s) {
     if (starts.has(s.ask)) starts.set(s.ask, { ...s, kept: "its first prompt is in the session's box" });
   }
 }
-// A start whose session the rail lists gives way to it; one that failed stays until dismissed.
+// A start whose session the rail lists gives way to it; one whose read caught up without it goes; one that failed stays until dismissed.
 function landStarts() {
+  let unhid = false, changed = false;
   for (const [ask, s] of starts) {
-    if (s.error || !unit(s.unit)) continue;
+    const res = Start.landingStart(s, read.units, state.units, hostReadAt(s.host), hiddenAccounts, current);
+    if (res.gone) {
+      starts.delete(ask);
+      note(`the hub shows no such session (${keyOf(s.unit).slice(0, 8)})`);
+      changed = true;
+      continue;
+    }
+    if (!res.land) continue;
+    changed = true;
+    if (res.unhide) {
+      hiddenAccounts.delete(res.unhide);
+      localStorage.setItem("hub:accounts:hidden", JSON.stringify([...hiddenAccounts]));
+      unhid = true;
+    }
     starts.delete(ask);
     arrivals.set(s.unit, performance.now());
+    const target = s.unit, from = s.from, onLand = s.onLand;
+    if (res.frame) {
+      queueMicrotask(() => { if (unit(target) && current === from) frameUnit(target); onLand?.(); });
+    } else if (onLand) {
+      queueMicrotask(() => onLand());
+    }
   }
+  if (unhid) { derive(); queueMicrotask(() => apply()); }
+  return changed;
 }
 // The form again, as a failed start had it.
 async function startAgain(s) {
@@ -3862,7 +4058,7 @@ $("app").addEventListener("click", (e) => {
 });
 window.ws = ws;
 window.wc = { get state() { return state; }, get current() { return current; }, get sending() { return sending; } };
-ws.subscribe(() => rebuilding || render());
+ws.subscribe(() => render());
 ws.on("surfaces", labelTabs); // a new tab gets its key as soon as it exists
 // Framing by hand (a gesture, Esc, a double-click) moves you between units too. Framing the whole layout goes to the
 // homepage, unless the layout is one unit's alone: then it is that unit's, and restoring a panel maximized in it
@@ -4054,6 +4250,37 @@ function showAgain(host) {
     } catch {} // a page on another origin is no host's notice
   }
 }
+function retryReading(host) {
+  const { units, found: retryFound } = readingRetry(readingUnits, readingFound, host, net());
+  for (const U of units) readingUnits.delete(U);
+  if (units.length) Promise.all(units.filter((U) => unit(U)).map((U) => detail(U))).then(() => { derive(); draw(); });
+  if (retryFound) { const s = readingFound; readingFound = null; goFound(s); }
+}
+function freshen(peer, ev) {
+  // Ignore a peer's raw forwarded `fresh` event (no `heard_at`); only the relay's own `fresh` confirms its cache.
+  if (peer && typeof ev.heard_at !== "number") return;
+  const host = peer ?? home;
+  freshTold.set(peer, { ev, at: ++tellings });
+  const index = peer ? peerReads.get(peer) : ownRead;
+  if (peer) heardPeer(peer, ev.heard_at);
+  if (index && !index.unreachable) {
+    const wasUnread = unreadHost({ unreachable: null, stale: index.stale ?? null });
+    const changed = freshened(index, ev);
+    if (peer) peerReads.set(peer, changed);
+    else ownRead = changed;
+    const settledPending = [];
+    for (const p of [...pending]) if (settledBy(p, peer, changed)) { pending.delete(p); settledPending.push(p); }
+    const nowUnread = unreadHost({ unreachable: null, stale: changed.stale ?? null });
+    if (ownRead) {
+      const h = read?.hosts?.find((x) => x.host === host);
+      if (h) { h.stale = changed.stale ?? null; h.read_at = changed.read_at ?? null; }
+      const startChanged = [...starts.values()].some((s) => s.host === host) && landStarts();
+      if (freshDraws(settledPending, wasUnread, nowUnread, startChanged)) { merge(); draw(); }
+      else drawStale();
+    }
+  }
+  retryReading(host);
+}
 function listenTo(host) {
   const stream = hubStream(`${base(host)}/events`);
   peerStreams.set(host, stream);
@@ -4061,6 +4288,7 @@ function listenTo(host) {
     const ev = JSON.parse(e.data);
     if (ev.type === "code") return newCode(ev, host);
     if (ev.type === "numbers") return layOver(host, ev); // its rows keyed as the peer keys its units
+    if (ev.type === "fresh") return freshen(host, ev);
     if (ev.type === "launch") return launchAt(ev);
     const shown = peerReads.get(host);
     if (ev.type === "unreachable" && shown && answers(shown) === answers({ unreachable: ev })) return; // as the tab shows it already
@@ -4077,25 +4305,8 @@ function listenTo(host) {
     heard(Events.toldBy(net(), host, ev), host);
   };
 }
-async function heard(ev, host = home) {
-  if (ev.type === "code") return newCode(ev);
-  if (Events.forPages(ev)) return tellPages({ ...ev, base: base(host) });
-  if (ev.type === "under-way") return ev.by === TAB ? undefined : underWay(ev.unit, ev.kind);
-  if (ev.type === "numbers") return layOver(null, ev);
-  if (ev.type === "launch") return launchAt(ev);
-  if (ev.type === "visit") return layOver(ev.unit.includes("/") ? hostOf(ev.unit) : null, ev);
-  const inLayout = !!ws?.view(vid(ev.unit, ev.id));
-  const own = pending.has(ownOpens.get(vid(ev.unit, ev.id))); // asked before the read, which may hold it and end its wait
-  const was = current;
-  await refresh(Events.changedBy(ev), host);
-  if (!ws) return; // the workspace starts on what is read by then
-  const hidden = hiddenAccounts.has(read.units.find((u) => u.unit === ev.unit)?.account);
-  if (ev.type === "board") return Events.boardOpens(ev, hidden) ? openBoard(ev.url, ev.unit, false) : render();
-  const along = Events.alongTo(ev, current, goneUnit);
-  if (along) return frameUnit(along);
-  if (ev.type !== "added" && ev.type !== "reopened") return apply();
-  const m = state.members.find((x) => x.group === ev.unit && x.mid === ev.id) ?? await memberOf(ev.unit, ev.id);
-  if (!m) return apply();
+const pendingArrivals = new Map<string, { ev: any; was: string | null; own: boolean; inLayout: boolean }>();
+function finishArrival(ev, m, { was, own, inLayout }) {
   if (m.kind === "session") return render(); // its sidebar's, never the layout's; drawSession reloads it once rewritten
   const does = Events.arrival(ev, m, { current, was, title: titleOf(m), of: unit(m.group)?.title ?? m.group, own, inLayout, phone: phone() });
   apply({ select: does.front ? m.id : undefined });
@@ -4108,4 +4319,39 @@ async function heard(ev, host = home) {
     setTimeout(() => panel?.classList.remove("arrived"), 2500);
   }
   note(does.note);
+}
+async function heard(ev, host = home) {
+  if (ev.type === "code") return newCode(ev);
+  if (Events.forPages(ev)) return tellPages({ ...ev, base: base(host) });
+  if (ev.type === "under-way") return ev.by === TAB ? undefined : underWay(ev.unit, ev.kind);
+  if (ev.type === "numbers") return layOver(null, ev);
+  if (ev.type === "fresh") return freshen(host === home ? null : host, ev);
+  if (ev.type === "launch") return launchAt(ev);
+  if (ev.type === "visit") return layOver(ev.unit.includes("/") ? hostOf(ev.unit) : null, ev);
+  if (ev.type === "added" || ev.type === "reopened") {
+    for (const p of overtakenClose(pending, ev.unit, ev.id)) pending.delete(p);
+  }
+  const inLayout = !!ws?.view(vid(ev.unit, ev.id));
+  const own = pending.has(ownOpens.get(vid(ev.unit, ev.id))); // asked before the read, which may hold it and end its wait
+  const was = current;
+  await refresh(Events.changedBy(ev), host);
+  if (ev.type === "disk") retryReading(host);
+  if (!ws) return; // the workspace starts on what is read by then
+  if (ev.type === "disk" && pendingArrivals.size) {
+    for (const [id, p] of [...pendingArrivals]) {
+      const m = state.members.find((x) => x.id === id);
+      if (m) { pendingArrivals.delete(id); finishArrival(p.ev, m, p); }
+    }
+  }
+  const hidden = hiddenAccounts.has(read.units.find((u) => u.unit === ev.unit)?.account);
+  if (ev.type === "board") return Events.boardOpens(ev, hidden) ? openBoard(ev.url, ev.unit, false) : render();
+  const along = Events.alongTo(ev, current, goneUnit);
+  if (along) return frameUnit(along);
+  if (ev.type !== "added" && ev.type !== "reopened") return host === home ? apply() : undefined;
+  const m = state.members.find((x) => x.group === ev.unit && x.mid === ev.id) ?? await memberOf(ev.unit, ev.id);
+  if (!m) {
+    pendingArrivals.set(vid(ev.unit, ev.id), { ev, was, own, inLayout });
+    return apply();
+  }
+  finishArrival(ev, m, { was, own, inLayout });
 };

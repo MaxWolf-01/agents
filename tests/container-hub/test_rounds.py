@@ -479,3 +479,24 @@ def test_an_ended_sessions_open_cards_render_only_once_it_resumes(w: InProcess, 
     assert w.view(ONE)["asks"] == [] and not asks_calls
     w.registered(ONE, cwd=alpha)
     assert len(w.view(ONE)["asks"]) == 1 and len(asks_calls) == 1
+
+
+def test_view_digest_reads_when_a_kept_entry_was_dropped(w: InProcess) -> None:
+    """When take_up drops a malformed kept unit, last is None while stale is non-empty;
+    the first watch_round before any request must read rather than unpack None."""
+    import gzip
+    w.opened(page(w.home / "one.html"), ONE)
+    w.opened(page(w.home / "other.html"), OTHER)
+    w.hub.units.hub_read()
+    w.hub.units.keep_read(None)
+    kept_file = w.hub.units.kept_read_file()
+    saved = json.loads(gzip.decompress(kept_file.read_bytes()))
+    saved["read"][0]["units"][0]["members"] = "not-a-list"  # forces take_up to drop this entry, leaving last=None
+    kept_file.write_bytes(gzip.compress(json.dumps(saved).encode()))
+
+    hub = w.loaded(w.hub.kept.state)
+    hub.units.take_up()
+    assert hub.units.stale and hub.units.last is None
+    digest = hub.units.view_digest()
+    assert ONE in digest["units"] and OTHER in digest["units"]
+    assert hub.units.last is not None

@@ -16,8 +16,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .disk_watch import Disk, Memo
-from .hub_state import Kept, LOOSE, write_whole
-from .session.facts import JOBS, RUNNING, Sources, Tracker, account_of, context_use, epoch_of, said_command, usage
+from .hub_state import Kept, LOOSE, UNITS, write_whole
+from .session.facts import JOBS, REGISTRY, RUNNING, Sources, Tracker, account_of, context_use, epoch_of, said_command, usage
 from .pages import (
     Page, Pages, STAND_IN, agent_of, may_be_diffview, member_id, page_records, session_member, session_title, stand_in,
     stand_in_url, title_of,
@@ -59,11 +59,15 @@ KEPT_UNIT = {
 }
 """Fields a kept unit's row must carry, and the types they take, for the rail and its digest to hold."""
 
-REGISTRY, KILLED, RECORDER, STATUSLINES, UNITS = ("registry",), ("killed",), ("recorder",), ("statusline",), ("units",)
+KILLED, RECORDER, STATUSLINES = ("killed",), ("recorder",), ("statusline",)
 SPENDER, HOURS, PURPOSES, JUDGED, SET_ASIDE, RANKING, PLANS, TRACKED = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("set-aside",), ("ranking",), ("plans",), ("tracked",)
-"""The readers that are no unit, beside JOBS: the session registry, the sessions that closed unexpectedly and what records them, the statusline inputs and the names of the units'
-state files, which the units share, the quota spender's state, the agent hours, what they were for, the queue's
-judgments, how the ranking that writes them stands, the work that was set aside, the declared plans and what waits in the trackers. Every other reader of a read of the hub is a unit, by its key."""
+"""The readers that are no unit, beside JOBS, REGISTRY and UNITS: the sessions that closed unexpectedly and what records them,
+the statusline inputs, the quota spender's state, the agent hours, what they were for, the queue's judgments, the work that
+was set aside, how the ranking that writes them stands, the declared plans and what waits in the trackers. Every other reader
+of a read of the hub is a unit, by its key."""
+
+READING = object()
+"""Returned by serve_unit when a unit is not in the last snapshot and a read is under way."""
 
 
 class Units:
@@ -111,6 +115,20 @@ class Units:
         self.row_digests: dict[str, tuple[dict, str, dict]] = {}
         """Each unit as view_digest_of last digested it, unnumbered, with the digest of its row of the rail's index but for its
         numbers (ROW), and those: a round digests the units it read again alone."""
+        self.snapshot_lock = threading.Lock()
+        """Held only while swapping the in-memory snapshot; never held across disk scans or subprocesses."""
+        self.reading_now = False
+        """True while read_hub() is running."""
+        self.last_at = 0.0
+        """Clock time when `last`'s read began."""
+        self.last_index: dict | None = None
+        """Cached rail_index(last[0]), rebuilt only when the snapshot changes."""
+        self.last_digest: dict | None = None
+        """Cached view_digest_of(*last), so /events never waits on Disk.reading."""
+        self.rows_snap: dict[str, dict] = {}
+        """Snapshot of unit rows by key for lock-free HTTP reads."""
+        self.stale_listeners: set = set()
+        """Event listeners connected when an HTTP read answered with `stale`, cleared on the next fresh round."""
         self.kept.saved = self.read_ahead
         self.queue.life_asked = self.news.set
 
@@ -425,6 +443,71 @@ class Units:
         if key in self.stale:
             self.stale[key] = AHEAD
 
+    def publish(self, view: dict, details: dict[str, str], read_at: float) -> None:
+        """Install a newly read snapshot for lock-free HTTP reads."""
+        index = rail_index(view)
+        rows = {u["unit"]: u for u in view["units"]}
+        digest = self.view_digest_of(view, details)
+        with self.snapshot_lock:
+            self.last = view, details
+            self.last_at = read_at
+            self.last_index = index
+            self.rows_snap = rows
+            self.last_digest = digest
+
+    def mark_stale_served(self) -> None:
+        with self.kept.lock:
+            qs = list(self.kept.listeners)
+        if qs:
+            with self.snapshot_lock:
+                self.stale_listeners.update(qs)
+
+    def serve_hub(self) -> tuple[dict, dict, float, bool]:
+        """The last view, the rail's index for GET /api/hub, when its read began, and whether a newer one is due:
+        never waits on Disk.reading once any read exists."""
+        with self.snapshot_lock:
+            view, index, read_at = self.last and self.last[0], self.last_index, self.last_at
+        if index is None:
+            self.hub_read()
+            with self.snapshot_lock:
+                return self.last[0], self.last_index, self.last_at, bool(self.stale)
+        behind = bool(self.stale) or self.reading_now or self.disk.watch.has_pending()
+        if behind:
+            self.mark_stale_served()
+            self.disk.watch.ask()
+        return view, index, read_at, behind
+
+    def serve_unit(self, key: str):
+        """One unit for GET /api/u/<key> or /stand-in/<key>: from the snapshot without waiting on Disk.reading when held,
+        or READING where the unit is not held and a read is under way."""
+        with self.snapshot_lock:
+            has_last, row, read_at = self.last is not None, self.rows_snap.get(key), self.last_at
+        if has_last and row is not None:
+            behind = (key in self.stale) or self.reading_now or self.disk.watch.is_due(key) or self.disk.watch.has_pending()
+            if behind:
+                self.disk.watch.ask()
+                self.mark_stale_served()
+                return {**row, "stale": {"at": read_at}}
+            return row
+        if self.disk.reading.acquire(blocking=False):
+            try:
+                return self.unit_read(key, sync=not has_last)
+            finally:
+                self.disk.reading.release()
+        self.mark_stale_served()
+        self.disk.watch.ask()
+        return READING
+
+    def take_stale_listeners(self) -> set:
+        """Return and clear listeners that were connected when a stale HTTP answer went out, once the snapshot is fresh."""
+        if self.stale or self.disk.watch.has_pending():
+            return set()
+        with self.snapshot_lock:
+            if not self.stale_listeners:
+                return set()
+            taken, self.stale_listeners = self.stale_listeners, set()
+            return taken
+
     def hand_on(self) -> int:
         """A descriptor to read the last read from, for take_up in the hub this one runs again as."""
         fd = os.memfd_create("container-hub-last")
@@ -515,11 +598,17 @@ class Units:
             view = {**view, "set_aside": view.get("set_aside", ([], [])), "units": rail_order([dict(row) for row, _ in rows.values()])}
             details = {key: details[key] for key in rows}
             self.row_digests = row_digests
-            self.view_digest_of(view, details)
+            digest = self.view_digest_of(view, details)
         except Exception as e:  # any shape another version's code may give it
             self.row_digests.clear()
             return print(f"starting from nothing: what the hub last read is not to be read ({type(e).__name__}: {e})", file=sys.stderr, flush=True)
-        self.last, self.last_from = None if dropped else (view, details), (at, live)
+        with self.snapshot_lock:
+            self.last, self.last_from = None if dropped else (view, details), (at, live)
+            if not dropped:
+                self.last_at = at
+                self.last_index = rail_index(view)
+                self.rows_snap = {u["unit"]: u for u in view["units"]}
+                self.last_digest = digest
         self.common["live"] = live
         self.rows.update(rows)
         running = {key for key, (row, _) in rows.items() if row["session"] in live}
@@ -589,27 +678,32 @@ class Units:
                 self.disk.behind.settled(self.disk.PACE)
                 waiting = 0
             time.sleep(0.01)  # before Python 3.14, an RLock let go and taken again at once goes to none of those who wait
+        if self.stale_listeners:
+            self.disk.watch.ask()
 
     def read_hub(self, unless_quiet: bool = False) -> tuple[dict, dict[str, str]]:
         """What a read of the hub gives (last), rows brought up to what the disk watch heard since the last one;
         `unless_quiet`, the last read's where it heard nothing."""
+        self.reading_now = True
         try:
+            began = self.clock.time()
             heard = self.disk.watch.heard()
             if unless_quiet and heard == set():
                 return self.last
-            began = self.clock.time()
-            self.last = self.read_changed(heard)
+            view, details = self.read_changed(heard)
             if not self.stale:
                 self.last_from = began, self.common["live"]
-            if heard != set() and (listening := [seen for q in list(self.kept.listeners) if (seen := self.kept.seen_by.get(q))]):
-                found = self.view_digest_of(*self.last)
-                for seen in listening:  # a request may show it to that tab, and the next round find it undone
-                    seen.append(found)
+            self.publish(view, details, self.last_from[0] if self.stale else began)
+            if heard != set():
+                for q in list(self.kept.listeners):  # a request may show it to that tab, and the next round find it undone
+                    self.kept.seen_by.setdefault(q, []).append(self.last_digest)
             self.news.set()
             return self.last
         except BaseException:  # what it took is read again, with everything else
             self.disk.watch.whole = True
             raise
+        finally:
+            self.reading_now = False
 
     def read_changed(self, heard: set | None) -> tuple[dict, dict[str, str]]:
         """Every unit, read again where `heard` is None, else where it names the unit, what the units share that the unit
@@ -757,14 +851,14 @@ class Units:
         view, digest = self.kept_view(key, live, memo)
         return view and self.with_live(view, live, contexts, jobs, self.common["unread"], memo), digest
 
-    def unit_read(self, key: str) -> dict | None:
+    def unit_read(self, key: str, sync: bool = True) -> dict | None:
         """One unit as hub_view has it, but for its number, which only the rail's order gives it. One in stale is given as
         its row has it, unless it was heard to have changed. What rows has no row of, and every unit where the hub cannot
         hear the disk, is read from that unit's inputs alone."""
         if self.stale.get(key) == UNHEARD and (row := self.rows.get(key)):  # which a read under way may just have let go
             return row[0]
         with self.disk.reading:
-            if self.disk.watch.on:
+            if sync and self.disk.watch.on:
                 self.read_hub(unless_quiet=True)
                 if self.stale.get(key, UNHEARD) == UNHEARD and (row := self.rows.get(key)) and row[0]:
                     return row[0]
@@ -984,7 +1078,11 @@ class Units:
         """What a listener has seen of the hub: digests of the rail's index and of each unit's details, and the numbers
         themselves (ROW), which change at every step of a session's turn and at every visit, and redraw only the rail. The
         index is digested in no order and unnumbered: the tab orders and numbers the units itself."""
-        return self.view_digest_of(*self.hub_read())
+        if self.stale and self.last:
+            return self.last_digest
+        with self.disk.reading:
+            self.read_hub()
+            return self.last_digest
 
     def view_digest_of(self, view: dict, details: dict[str, str]) -> dict:
         self.row_digests = held = {u["unit"]: self.row_digest(u) for u in view["units"]}
