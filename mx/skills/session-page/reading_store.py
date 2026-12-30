@@ -17,20 +17,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "adapters"))
 from transcripts import lines_between, loaded  # noqa: E402
 
+STORE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "mx" / "kept.sqlite"
 QUIET_S = 2  # a reading that takes longer is told of
 TAIL = 256  # how many bytes before the end of the last reading say that the file only grew since
 
 
-def store() -> Path:
-    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "mx" / "kept.sqlite"
-
-
 def opened() -> sqlite3.Connection:
     """For one use: the readings run side by side in processes of their own, and none may carry a connection into another."""
-    path = store()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.touch(mode=0o600)  # it holds the user's words, as the transcripts do
-    database = sqlite3.connect(path, timeout=60, isolation_level=None)
+    STORE.parent.mkdir(parents=True, exist_ok=True)
+    STORE.touch(mode=0o600)  # it holds the user's words, as the transcripts do
+    database = sqlite3.connect(STORE, timeout=60, isolation_level=None)
     try:
         database.execute("PRAGMA journal_mode=WAL")
         database.execute("PRAGMA synchronous=NORMAL")
@@ -41,7 +37,7 @@ def opened() -> sqlite3.Connection:
     except sqlite3.DatabaseError:  # no database, or a broken one
         database.close()
         for part in ("", "-wal", "-shm"):
-            Path(f"{path}{part}").unlink(missing_ok=True)
+            Path(f"{STORE}{part}").unlink(missing_ok=True)
         return opened()
     return database
 

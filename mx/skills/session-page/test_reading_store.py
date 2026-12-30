@@ -34,7 +34,7 @@ def test_a_transcript_read_on_as_it_grows_is_what_one_reading_gives(lines: list[
     """Wherever it stood when it was read, in the middle of a line or of a character too."""
     text = "".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines).encode()
     with tempfile.TemporaryDirectory() as where, pytest.MonkeyPatch.context() as patch:
-        patch.setattr(reading_store, "store", lambda: Path(where) / "kept.sqlite")
+        patch.setattr(reading_store, "STORE", Path(where) / "kept.sqlite")
         transcript = Path(where) / "s.jsonl"
         for stop in (*sorted(stops), len(text)):
             transcript.write_bytes(text[:stop])
@@ -100,11 +100,11 @@ def test_a_broken_store_is_made_anew_and_a_busy_one_is_not(monkeypatch: pytest.M
     reading_store.put("log", "a", "1", ["x"])
     connect = sqlite3.connect
     monkeypatch.setattr(sqlite3, "connect", lambda *args, **given: connect(*args, **given | {"timeout": 0}))
-    reading_store.store().write_bytes(b"no database at all" * 100)
+    reading_store.STORE.write_bytes(b"no database at all" * 100)
     assert reading_store.get("log", "a") is None
     reading_store.put("log", "a", "1", ["x"])
-    reading_store.store().unlink()
-    holder = connect(reading_store.store(), isolation_level=None)
+    reading_store.STORE.unlink()
+    holder = connect(reading_store.STORE, isolation_level=None)
     holder.execute("BEGIN EXCLUSIVE")
     with pytest.raises(sqlite3.OperationalError):
         reading_store.get("log", "a")

@@ -16,7 +16,7 @@ import pytest
 import model_call
 import readings
 import session_log
-from answers import NOT_READ, Answer, joined
+from answers import NOT_READ, Answer, answers, joined
 from session_checks import DRAWN, record
 from session_page import pages_directory
 
@@ -83,7 +83,7 @@ def test_answers_are_counted_on_the_side_the_coin_put_their_question(session: Pa
         kept.write('{"key": "cut short')
     joined("critic", read=True)
     assert len(reader) == 3, "an answer is read once"
-    assert joined("another") == []
+    assert answers("another") == [], "and a trial that tossed for nothing starts no process"
 
 
 def test_an_answer_no_model_has_read_waits_for_one(session: Path, reader: list[str]) -> None:

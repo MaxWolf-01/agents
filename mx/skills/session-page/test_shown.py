@@ -332,7 +332,7 @@ def test_a_trackers_commit_is_read_once_and_each_is_in_the_historys_order(machin
 
 
 def test_what_is_kept_is_what_was_read_and_a_session_that_went_on_is_read_on(machine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    page, link = str(machine / "show" / "plan.html"), "[The plan](show/plan.html)"
+    page, link = str(machine / "show" / "plan.html"), "[The plan](show/plan.html) and [the site](/w/lamp/site.html)"
     said = [call(1, "Write", file_path=page), says(3, "too crammed")]
     write_session(machine, {1: (2, link)}, *said)
     before = shown.joined(DAY)
