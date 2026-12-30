@@ -410,11 +410,11 @@ def last(dated: list[tuple[datetime, str]], at: datetime) -> str | None:
 
 
 def calls_in(entries: list[dict]) -> Iterable[Call]:
+    """The calls of a transcript that is cut down, whose replies hold nothing else."""
     for entry in entries:
         if entry.get("type") == "assistant" and "timestamp" in entry:
-            for block in entry["message"].get("content") or []:
-                if isinstance(block, dict) and block.get("type") == "tool_use":
-                    yield Call(moment(entry["timestamp"]), entry["message"].get("model") or "", entry.get("effort") or "", block["name"], block.get("input") or {})
+            for block in entry["message"]["content"]:
+                yield Call(moment(entry["timestamp"]), entry["message"]["model"] or "", entry.get("effort") or "", block["name"], block["input"])
 
 
 def wrote(call: Call, page: str) -> bool:
