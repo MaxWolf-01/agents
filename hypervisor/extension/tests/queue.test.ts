@@ -174,7 +174,7 @@ test("a judgment of set-aside work outlasts a time it cannot be read, which is s
 	const life = (items: object[], failed: object[] = []) => ({ ...index([ASKS[0]]), life: { items, failed } });
 	const hub = await standInHub(t, { "/api/hub": life([aside("max@pc"), aside("agent@lamp")]) });
 	await hub.start();
-	await hub.waiting();
+	assert.match(await hub.waiting(), /life · unfinished work/);
 	await hub.judge(judgment(OURS), judgment(THEIRS));
 
 	hub.answers["/api/hub"] = life([], [{ source: "unfinished", of: "agent@lamp", why: "file is not a database" }]);

@@ -14,7 +14,7 @@ LINGER = Path("/var/lib/systemd/linger")  # a file for each user whose services 
 
 def unit(version: str, plugin: Path) -> str:
     return f"""[Unit]
-Description=unfinished watch, of mx {version}
+Description=Unfinished work of mx's programs, started again after a crash (mx {version})
 
 [Service]
 Type=notify
@@ -50,9 +50,9 @@ def put_in_place(found: list[tuple[str, Path]], ask: Callable = run, lingers: Pa
     """The service on the newest of the mx found here, and why it is not on, by its name. The watch starts anew each time, also where
     nothing is new: what it started goes on, and it finds everything again."""
     if not shutil.which("systemctl"):
-        say(f"no systemd here, so no {UNIT}: nothing starts again what a crash cuts off")
+        say(f"no systemd here, so no {UNIT}: nothing starts unfinished work again after a crash")
     elif not (mx := newest(found)):
-        say(f"the mx here has no `unfinished`, so no {UNIT}")
+        say(f"the mx here keeps no unfinished work, so no {UNIT}")
     else:
         write(unit_file(), unit(*mx))
         if not (lingers or LINGER / getpass.getuser()).exists():

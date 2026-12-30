@@ -521,7 +521,7 @@ def test_a_service_that_does_not_start_is_a_failure_by_its_name(home: Path) -> N
 def test_a_machine_that_cannot_have_the_service_is_told_why(home: Path, capsys: pytest.CaptureFixture) -> None:
     assert unfinished_service.put_in_place([("1.0.2", with_unfinished(home / "mx"))]) == {} and "no systemd here" in capsys.readouterr().err
     program(home.parent / "bin/systemctl")
-    assert unfinished_service.put_in_place([("1.0.2", home / "older")]) == {} and "the mx here has no `unfinished`" in capsys.readouterr().err
+    assert unfinished_service.put_in_place([("1.0.2", home / "older")]) == {} and "the mx here keeps no unfinished work" in capsys.readouterr().err
     assert not (home / ".config/systemd").exists()
 
 

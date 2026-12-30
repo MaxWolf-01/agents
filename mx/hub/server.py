@@ -1209,7 +1209,7 @@ ROUTES = (
           "queue", what the acts on what waits on the user left of it (POST /api/queue), by item id, as it holds now:
           {"sig", "at", "act"?, "until"?, "word"?, "place"?}, an item off the list under "later", "done" and "let-go";
           "life", the life items lifelog lists where this hub reads it
-          (--lifelog), and what `unfinished` has set aside, of "source" "unfinished" and with "due" null: {"items": [{"id", "source", "title", "detail", "at" or "due", "sig"}], "failed":
+          (--lifelog), and the unfinished work that was set aside, of "source" "unfinished" and with "due" null: {"items": [{"id", "source", "title", "detail", "at" or "due", "sig"}], "failed":
           [{"source", "why", "read", and for set-aside work in place of "read" "of": the <user>@<host> whose it is}], "at"}, "at" an appointment's start and "due" a deadline, a failed source's items
           those of when it was last "read", null for never, and all of it null until lifelog was first asked; "tracked", what waits on the
           user in the trackers whose board a unit shows, an employer's left out: {"items": [{"id", "kind": "ticket" or

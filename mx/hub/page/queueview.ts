@@ -101,7 +101,7 @@ function unread({ read: { life, tracked, judgedFailed }, now }: Queue): Part[] {
   const stale = (name: string, f: { why: string; read?: number | null }) => f.read && line(`${name} cannot be read now: its items are from ${atWords(f.read, now)}`, "q-said bad", f.why);
   const missing = tracked.failed.filter((f) => !f.read), aside = life.failed.filter((f) => f.of);
   return kept([...life.failed.filter((f) => !f.of).map((f) => stale(lifeName(f.source), f) || line(`lifelog listed nothing from ${lifeName(f.source)}`, "q-said bad", f.why)),
-    aside.length && line(`the work set aside by ${aside.map((f) => f.of).join(", ")} could not be read`, "q-said bad", aside.map((f) => `${f.of}: ${f.why}`).join("\n")),
+    aside.length && line(`the unfinished work set aside by ${aside.map((f) => f.of).join(", ")} could not be read`, "q-said bad", aside.map((f) => `${f.of}: ${f.why}`).join("\n")),
     ...tracked.failed.map((f) => stale(f.source, f)),
     missing.length && line(`not read: ${missing.map((f) => f.source).join(", ")}`, "q-said bad", missing.map((f) => f.why).join("\n")),
     judgedFailed.length && line("some judgments could not be read", "q-said bad", judgedFailed.join("\n"))]);

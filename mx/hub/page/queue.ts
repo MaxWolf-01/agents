@@ -61,7 +61,7 @@ export interface Item {
 }
 type Read = Pick<Whole, "queue" | "life" | "tracked" | "judged">;
 
-const LIFE_NAMES: Record<string, string> = { followup: "Jarvis", moodle: "Moodle", kusss: "KUSSS", primary: "calendar", unfinished: "set aside" };
+const LIFE_NAMES: Record<string, string> = { followup: "Jarvis", moodle: "Moodle", kusss: "KUSSS", primary: "calendar", unfinished: "unfinished work" };
 export const lifeName = (source: string): string => LIFE_NAMES[source] ?? source;
 /** What a life item that is marked done still is, where it comes from. */
 export const stillIs = (i: Item): string => (i.source === "unfinished" ? "set aside" : "pending in lifelog");

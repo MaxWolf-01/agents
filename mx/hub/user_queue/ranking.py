@@ -289,7 +289,7 @@ def with_set_aside(life: dict | None, view: dict) -> dict | None:
 def set_aside_item(host: str, user: str, work: dict, ways_on: str) -> dict:
     name, where = work["name"], f"on {host}" if user == USER else f"as {user} on {host}"
     return {"id": f"unfinished:{user}@{host}/{name}", "source": "unfinished", "title": name, "due": None, "sig": signed(name, work["aside"]),
-            "detail": f"{work['why']}. Set aside {where}, where {ways_on}"}
+            "detail": f"{work['why']}. This unfinished work was set aside {where}, where {ways_on}"}
 
 
 def tracked_item(kind: str, tracker: Tracker, name: str, *, title: str, detail: str, says: str, options: list[str], asks: list[str], unblocks: str,

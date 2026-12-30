@@ -82,7 +82,7 @@ Three parts fit me alone until you change them:
 - [`hooks.json`](hooks.json): the same for Antigravity, which reads a plugin's hooks from here alone.
 - [`skills/`](skills/): one directory per skill, listed by kind under [Skills](#skills), plus `session-page/`, the scripts and rules behind the session page. [`skills/show/mermaid/`](skills/show/mermaid/) and [`skills/show/struktogramm/`](skills/show/struktogramm/) are skills inside a skill: `show` points to them for Mermaid diagrams, validated with Pele, and for Nassi-Shneiderman diagrams; Claude Code does not list them, and each folder imports into claude.ai as it stands.
 - [`adapters/`](adapters/): one directory per base harness, holding what mx knows of it, behind the interface `base_harness.py` names.
-- [`unfinished/`](unfinished/): the module behind `unfinished` and `mx-state`, for Python and TypeScript, and the checks that cut a run off at every change to the disk; the install runs `unfinished watch` as a service of your systemd user manager, `unfinished-work`.
+- [`unfinished/`](unfinished/): the module that keeps unfinished work and state, behind `unfinished` and `mx-state`, for Python and TypeScript, and the checks that cut a run off at every change to the disk; the install runs `unfinished watch` as a service of your systemd user manager, `unfinished-work`.
 - [`trials/`](trials/): one file per trial of a change to mx on your own work, which `trials` reads.
 - [`assets/`](assets/): the images this README embeds, rendered from [`../docs/figures/`](../docs/figures/).
 - [`docs/`](docs/): how the parts work in depth.
@@ -112,7 +112,7 @@ Three parts fit me alone until you change them:
 - `diffview`: render a diff as one review page.
 - `hosts`: the machines that run workers, what each has free, and where the next worker goes, from a list in `~/.config/machines.json`.
 - `queue`: the workers that wait to start on any machine, in one order, and what each waits for; a spawn hands its worker to it.
-- `unfinished`: what mx's programs may not lose in a crash, finished once and only once, and `unfinished show`, which finds a piece of it by any part of its name.
+- `unfinished`: the unfinished work of mx's programs, which no crash loses, finished once and only once, and `unfinished show`, which finds a piece of it by any part of its name.
 - `mx-state`: what mx's programs have to know from one run to the next, and may not lose in a crash either, in the same database.
 - `room`: start a test suite or a build once the machine has room for it, and show what runs heavy there and what comes next.
 - `ratings`: rate a folder of files or texts one at a time in the browser.

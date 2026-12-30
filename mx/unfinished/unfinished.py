@@ -42,7 +42,7 @@ JSON schemas. list: [WORK]. show: WORK, or [WORK] where several match.
             "path": the PATH it was asked for with, "why": str|null, "ended": epoch|null, "by": {"pid", "born"}|null}
 
 A database that is damaged is noticed by whatever reads it next. What can be read of it is saved, the rest comes from the last copy, the
-damaged file stays beside the new one, and a piece of work named `unfinished:damaged-…` that is set aside says so.
+damaged file stays beside the new one, and a piece of work named `unfinished-work:damaged-…` that is set aside says so.
 
 $UNFINISHED_DIR is where all this is (default ~/.local/state/mx/unfinished).
 
@@ -61,7 +61,7 @@ STATE_DOC = """The states of mx's programs: what one has to know from one run to
                               fails nothing is stored, and the exit is FILTER's. Nothing waits for FILTER: where another changed the state
                               meanwhile, FILTER is run again on what that one left.
 
-They are in the database of `unfinished`, whose --help says where that is and what happens when it is damaged.
+They are in the database of unfinished work; `unfinished --help` says where that is and what happens when it is damaged.
 
 JSON schema. show without a name: {name: JSON}.
 
@@ -371,11 +371,11 @@ class Store:
             for (kind, name), record in {**{key: from_a_copy(key[0], one) for key, one in copied.items()}, **saved}.items():
                 write(db, kind, name, record)
             if was:
-                said = (f"the database was damaged ({why}): {len(saved)} records were read from it and {len(copied)} are as the last copy had them, "
+                said = (f"the database of unfinished work was damaged ({why}): {len(saved)} records were read from it and {len(copied)} are as the last copy had them, "
                         f"{self.copied_at()}. What was written after that and is not among those read is lost. The damaged one is in {self.at / str(was)}")
-                name = f"unfinished:damaged-{was}"
+                name = f"unfinished-work:damaged-{was}"
                 write(db, "work", name, {**fresh(name, None, [], None), "aside": now(), "why": said})
-                print(f"unfinished: {said}", file=sys.stderr)
+                print(f"mx: {said}", file=sys.stderr)
             db.execute("COMMIT")
         on_disk(part)
         part.rename(self.at / str(was + 1))
@@ -440,7 +440,7 @@ def from_a_copy(kind: str, record: dict) -> dict:
     """Work may have gone on since, or ended, and nobody knows how far."""
     if kind == "state" or record["ended"] or not record["go"]:
         return record
-    return {**record, "aside": now(), "why": "the database was damaged, and this is how the last copy had it: it may have gone on since"}
+    return {**record, "aside": now(), "why": "the database of unfinished work was damaged, and this is how the last copy had it: it may have gone on since"}
 
 
 def unknown(work: dict) -> str | None:
@@ -645,9 +645,9 @@ class Unfinished:
 
     def watch(self) -> None:  # pragma: no cover: starts processes and waits on them; test_the_watch_* hold it, and its decisions are next_of's
         if (_lock := self.lock("watch")) is None:
-            raise SystemExit("unfinished: another watch runs here")
+            raise SystemExit("unfinished work: another `unfinished watch` runs here")
         if sys.version_info < (3, 13):
-            raise SystemExit(f"unfinished: the watch needs Python 3.13, and the python3 on its PATH is {sys.version.split()[0]}")
+            raise SystemExit(f"unfinished work: the watch needs Python 3.13, and the python3 on its PATH is {sys.version.split()[0]}")
         with contextlib.suppress(FileExistsError):
             os.mkfifo(self.at / "poke")
         poke = os.open(self.at / "poke", os.O_RDWR | os.O_NONBLOCK)
@@ -863,7 +863,7 @@ def main(args: list[str]) -> int:
     try:
         return did(Unfinished(), given, after)
     except ValueError as why:
-        raise SystemExit(f"unfinished: {why}") from None
+        raise SystemExit(f"unfinished work: {why}") from None
 
 
 def did(unfinished: Unfinished, given: "argparse.Namespace", after: list[str]) -> int:
@@ -882,12 +882,12 @@ def did(unfinished: Unfinished, given: "argparse.Namespace", after: list[str]) -
             return 0 if unfinished.end(given.name) else 1
         case "resume":
             if not unfinished.resume(given.name, given.cut):
-                raise SystemExit(f"unfinished: nothing named {given.name} is set aside here; `unfinished list` shows what there is")
+                raise SystemExit(f"unfinished work: nothing named {given.name} is set aside here; `unfinished list` shows what there is")
         case "list":
             works = unfinished.all(given.prefix or "")
-            print(json.dumps(works, ensure_ascii=False) if given.json else listed(works, painter(given.plain)) if works else "nothing unfinished")
+            print(json.dumps(works, ensure_ascii=False) if given.json else listed(works, painter(given.plain)) if works else "no unfinished work")
             if any(work["go"] for work in works) and not unfinished.is_held("watch"):
-                print("unfinished: no `unfinished watch` runs here, so none of it goes on by itself", file=sys.stderr)
+                print("unfinished work: no `unfinished watch` runs here, so none of it goes on by itself", file=sys.stderr)
         case "show":
             return show(unfinished.find(given.name), given)
         case "copy":
@@ -902,9 +902,9 @@ def show(found: list[dict], given: "argparse.Namespace") -> int:
         print(json.dumps(found[0], ensure_ascii=False) if given.json else shown(found[0], painter(given.plain)))
         return 0
     if not found:
-        print(f"unfinished: nothing here has {given.name} in its name; `unfinished list` shows what is unfinished", file=sys.stderr)
+        print(f"unfinished work: nothing here has {given.name} in its name; `unfinished list` shows what there is", file=sys.stderr)
     else:
-        print(f"unfinished: {len(found)} have {given.name} in their names; `unfinished show` takes any of them", file=sys.stderr)
+        print(f"unfinished work: {len(found)} have {given.name} in their names; `unfinished show` takes any of them", file=sys.stderr)
         print(json.dumps(found, ensure_ascii=False) if given.json else listed(found, painter(given.plain)))
     return 1
 
@@ -942,7 +942,7 @@ def filtered(old: object, by: list[str]) -> object:  # pragma: no cover: runs th
 
 def step(unfinished: Unfinished, given: "argparse.Namespace", after: list[str]) -> int:
     if os.environ.get("UNFINISHED_WORK") != given.name:
-        raise SystemExit(f"unfinished: {given.name} is not held here; `unfinished go {given.name}` runs its program")
+        raise SystemExit(f"unfinished work: {given.name} is not held here; `unfinished go {given.name}` runs its program")
     work = Work(unfinished, given.name)
 
     def ran() -> str:  # pragma: no cover: runs the step's command; the cases of cut_checks.py do
@@ -967,7 +967,7 @@ def step(unfinished: Unfinished, given: "argparse.Namespace", after: list[str]) 
         elif gave := work.step(given.step, ran, again=given.again, seen=seen if given.seen else None, files=given.file):
             print(gave)
     except CutOff:
-        print(f"unfinished: `{given.step}` of {given.name} was cut off, and whether it happened is not known", file=sys.stderr)
+        print(f"unfinished work: `{given.step}` of {given.name} was cut off, and whether it happened is not known", file=sys.stderr)
         return CUT
     except subprocess.CalledProcessError as failed:
         return failed.returncode

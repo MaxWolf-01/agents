@@ -146,7 +146,7 @@ def test_a_command_that_was_killed_is_told_as_cut_off_and_not_run_again(world: P
 @pytest.mark.starts_process
 def test_a_wait_whose_command_was_killed_is_not_over_and_is_taken_up_again(world: Path) -> None:
     run("on pc hv-wait.ts on b 'merge it' bash -c '[ -e $WORLD/second ] || { touch $WORLD/second; kill -KILL $$; }; echo ended'")
-    assert "wait:b  put off" in run("on pc unfinished go", env=standing()).stdout and run("on pc unfinished list mail:").stdout == "nothing unfinished\n"
+    assert "wait:b  put off" in run("on pc unfinished go", env=standing()).stdout and run("on pc unfinished list mail:").stdout == "no unfinished work\n"
     run("on pc unfinished go; on pc session hypervisor", env=later())
     assert json.loads((world / "pc/hypervisor.jsonl").read_text())["body"] == "ended Your note: merge it"
 
@@ -172,7 +172,7 @@ def test_a_filter_that_hangs_holds_up_nobody_and_one_that_fails_changes_nothing(
     os.mkfifo(world / "never")
     try:
         assert signals.next() == "waits"
-        assert run("unfinished put a:1 && mx-state change other -- echo 2 && mx-state change n -- jq '. + 1' && unfinished end a:1 && unfinished list").stdout == "new\n2\n2\nnothing unfinished\n"
+        assert run("unfinished put a:1 && mx-state change other -- echo 2 && mx-state change n -- jq '. + 1' && unfinished end a:1 && unfinished list").stdout == "new\n2\n2\nno unfinished work\n"
         assert hangs.poll() is None
     finally:
         os.killpg(hangs.pid, signal.SIGKILL)
@@ -234,7 +234,7 @@ def test_the_watch_goes_on_with_what_is_new_due_or_cut_off_and_sleeps_meanwhile(
     while before != (before := woken(one.pid)):
         assert time.monotonic() < until, "with nothing to do it never slept"
         time.sleep(2)  # real time, since that nothing wakes it is what is asked
-    assert run("unfinished list").stdout == "nothing unfinished\n" and (world / "unfinished" / COPY).exists()
+    assert run("unfinished list").stdout == "no unfinished work\n" and (world / "unfinished" / COPY).exists()
 
 
 @pytest.mark.starts_process
@@ -246,7 +246,7 @@ def test_there_is_one_watch_and_it_outlives_a_program_that_leaves_a_process_behi
         ended(its_go)
         assert run("unfinished show left:1 --json | jq .off").stdout == "1\n"
         second = watch()
-        assert second.wait(PATIENCE) == 1 and "another watch runs here" in second.stderr.read() and one.poll() is None
+        assert second.wait(PATIENCE) == 1 and "another `unfinished watch` runs here" in second.stderr.read() and one.poll() is None
         assert "left:1  running" in run("unfinished list left:").stdout, "what was left behind holds it"
     finally:
         os.kill(left, signal.SIGKILL)

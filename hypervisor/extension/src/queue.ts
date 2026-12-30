@@ -552,7 +552,7 @@ function itemsOf(index: HubIndex, peer?: string): Item[] {
 		);
 	const life = (index.life?.items ?? [])
 		.filter((item) => !item.at)
-		.map((item) => versioned({ id: `life/${item.id}`, kind: "life" as const, from: item.source, title: item.title, detail: item.detail ?? "", recap: "", options: [], unblocks: "", due: item.due ?? undefined, links: [] }));
+		.map((item) => versioned({ id: `life/${item.id}`, kind: "life" as const, from: item.source === "unfinished" ? "unfinished work" : item.source, title: item.title, detail: item.detail ?? "", recap: "", options: [], unblocks: "", due: item.due ?? undefined, links: [] }));
 	const trackers = (index.tracked?.items ?? []).map(({ id, kind, of, title, detail, says, options, asks, unblocks, links }) => versioned({ id, kind, from: `${of}, ${says}`, title, detail, recap: "", options, unblocks, links, asks }));
 	return [...asked, ...life, ...trackers].map((item) => {
 		const mark = index.queue?.[item.id];

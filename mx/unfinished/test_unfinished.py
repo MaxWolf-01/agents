@@ -189,8 +189,8 @@ def test_only_work_that_is_set_aside_is_resumed(unfinished: Unfinished, said: Ca
             main(["resume", name])
     assert stand(unfinished) == {"job:later": "due", "mail:a": "message"}
     zeroed(unfinished.store.number_file(), 0)
-    [notice] = unfinished.all("unfinished:damaged-")
-    assert not unfinished.resume(notice["name"]) and module.ways_on(notice) == "`unfinished end unfinished:damaged-1` ends it."
+    [notice] = unfinished.all("unfinished-work:damaged-")
+    assert not unfinished.resume(notice["name"]) and module.ways_on(notice) == "`unfinished end unfinished-work:damaged-1` ends it."
 
 
 def test_a_message_has_nothing_to_go_on_with(unfinished: Unfinished) -> None:
@@ -330,11 +330,11 @@ def test_whatever_block_is_damaged_nothing_older_than_the_copy_is_lost(unfinishe
         assert there(unfinished, was) == set(was) and States(unfinished.at).show("numbers") == {"highest": 7}, f"block {block}"
         late += unfinished.show("mail:late") is not None
         assert unfinished.put(f"new:{block}"), "it goes on"
-        noticed = [work for work in unfinished.all("unfinished:damaged-")]
+        noticed = [work for work in unfinished.all("unfinished-work:damaged-")]
         said += bool(noticed)
         if noticed:
             assert noticed[0]["stands"] == "set aside" and str(unfinished.at / "1") in noticed[0]["why"]
-            assert "the database was damaged" in capsys.readouterr().err
+            assert "the database of unfinished work was damaged" in capsys.readouterr().err
     assert said == len(whole) // 4096
     assert late > len(whole) // 4096 / 2, "what was written after the copy is read from what is whole"
 
@@ -360,7 +360,7 @@ def test_a_header_that_says_something_else_is_noticed(unfinished: Unfinished, at
     raw = bytearray(unfinished.store.number_file().read_bytes())
     raw[at] ^= bits
     unfinished.store.number_file().write_bytes(raw)
-    assert there(unfinished, was) == set(was) and unfinished.put("mail:new") and unfinished.all("unfinished:damaged-")
+    assert there(unfinished, was) == set(was) and unfinished.put("mail:new") and unfinished.all("unfinished-work:damaged-")
 
 
 @pytest.mark.parametrize(("was", "now"), [(b"workmail:first", b"workmail:worst"), (b"workmail:first", b"wormmail:first")], ids=["name", "kind"])
@@ -387,7 +387,7 @@ def test_a_copy_that_was_killed_is_cleared_away_by_the_next(unfinished: Unfinish
 def test_a_record_that_is_there_twice_is_damage_and_is_one_again(unfinished: Unfinished) -> None:
     unfinished.put("job:a", go=["prog"])
     unfinished.store.using(lambda db: db.execute(f"INSERT INTO records({module.ROW}) SELECT {module.ROW} FROM records"), alone=True)
-    assert unfinished.end("job:a") and unfinished.all("job:") == [] and unfinished.all("unfinished:")
+    assert unfinished.end("job:a") and unfinished.all("job:") == [] and unfinished.all("unfinished-work:")
 
 
 def test_damage_that_the_error_itself_cannot_be_read_for_is_noticed(unfinished: Unfinished) -> None:
@@ -397,7 +397,7 @@ def test_damage_that_the_error_itself_cannot_be_read_for_is_noticed(unfinished: 
     raw[raw.index(b"CREATE TABLE records") + 3] ^= 128  # SQLite's message quotes it
     unfinished.store.number_file().write_bytes(raw)
     assert there(unfinished, was) == set(was)
-    [said] = unfinished.all("unfinished:damaged-")
+    [said] = unfinished.all("unfinished-work:damaged-")
     assert "codec can't decode" in said["why"]
 
 
@@ -407,7 +407,7 @@ def test_without_a_copy_what_can_be_read_is_saved(unfinished: Unfinished) -> Non
     zeroed(file, file.stat().st_size // 4096 // 2)
     left = there(unfinished, was)
     assert len(was) * 0.7 < len(left) <= len(was)
-    [said] = unfinished.all("unfinished:damaged-")
+    [said] = unfinished.all("unfinished-work:damaged-")
     assert "of which there was none" in said["why"]
 
 
@@ -426,7 +426,7 @@ def test_work_that_only_the_copy_has_waits_for_a_word_since_it_may_have_gone_on(
     unfinished.store.copy()
     unfinished.go("job:a", lambda *_: (0, ""))
     zeroed(unfinished.store.number_file(), 0)
-    assert stand(unfinished) == {"job:a": "set aside", "mail:a": "message", "unfinished:damaged-1": "set aside"}
+    assert stand(unfinished) == {"job:a": "set aside", "mail:a": "message", "unfinished-work:damaged-1": "set aside"}
     assert unfinished.resume("job:a") and stand(unfinished)["job:a"] == "ready"
 
 
@@ -462,7 +462,7 @@ def test_two_that_find_the_damage_at_once_replace_the_database_once(unfinished: 
     for one in each:
         one.join()
     monkeypatch.setattr(module, "connected", opened)
-    assert len(gave) == 2 and all(gave) and stand(unfinished) == {"mail:a": "message", "unfinished:damaged-1": "set aside"}
+    assert len(gave) == 2 and all(gave) and stand(unfinished) == {"mail:a": "message", "unfinished-work:damaged-1": "set aside"}
 
 
 def test_only_the_last_damaged_one_is_left_beside(unfinished: Unfinished) -> None:
@@ -470,7 +470,7 @@ def test_only_the_last_damaged_one_is_left_beside(unfinished: Unfinished) -> Non
         unfinished.put("mail:a")
         zeroed(unfinished.store.number_file(), 0)
     unfinished.put("mail:a")
-    left = [Path(work["why"].rpartition(" is in ")[2]).exists() for work in unfinished.all("unfinished:damaged-")]
+    left = [Path(work["why"].rpartition(" is in ")[2]).exists() for work in unfinished.all("unfinished-work:damaged-")]
     assert left[-1] and not any(left[:-1])
 
 
@@ -590,7 +590,7 @@ def test_the_steps_and_the_failures_of_a_piece_of_work_are_shown(unfinished: Unf
 
 
 def test_the_list_says_where_nothing_goes_on_by_itself(unfinished: Unfinished, capsys: pytest.CaptureFixture) -> None:
-    assert main(["list"]) == 0 and capsys.readouterr() == ("nothing unfinished\n", "")
+    assert main(["list"]) == 0 and capsys.readouterr() == ("no unfinished work\n", "")
     unfinished.put("mail:a")
     main(["list"])
     assert capsys.readouterr().err == "", "a message waits for its receiver"
@@ -678,7 +678,7 @@ class AgainstADictionary(RuleBasedStateMachine):
         if not (file := self.unfinished.store.number_file()).exists():
             return
         zeroed(file, int(where * (file.stat().st_size // 4096)))
-        notices = len(self.unfinished.all("unfinished:damaged-"))
+        notices = len(self.unfinished.all("unfinished-work:damaged-"))
         after = self.stands()
         for name in {*self.now, *after}:
             assert after.get(name) in (self.now.get(name), self.copied.get(name)), name

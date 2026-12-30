@@ -21,7 +21,7 @@ required|git|the tracker, dispatch and reviews
 required|tmux|job, spawn and dispatch, which run long commands and agents in its sessions
 required|jq|dispatch, which finds the installed mx with it
 required|perl|job, which waits on and reads its logs in it
-required|python3|unfinished, whose service needs 3.13 or later: it holds the work that has to survive a crash, and the numbers of dispatched starts
+required|python3|unfinished work, whose service needs 3.13 or later: it holds the work that has to survive a crash, and the numbers of dispatched starts
 required|pgrep|dispatch and hosts, which tell a running worker by it
 required|/proc/uptime|job, spawn and dispatch, which read /proc: they run on Linux alone
 optional|bun|the CLIs and prototypes the skills write in TypeScript
