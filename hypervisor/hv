@@ -19,7 +19,7 @@
 # `hv rank` has it rank what waits on max now, starting it when it does not run (`hv rank --help`).
 # `hv waiting`, `hv judge`, `hv matters`, `hv say` and `hv jarvis` are what it works by itself, beside mx's own commands (each takes --help).
 # `hv fetch` brings Jarvis's messages to the hypervisor into its inbox; a timer runs it (`hv fetch --help`).
-# `hv talk` opens a talk by voice about what waits on max (`hv talk --help`); OpenAI's key comes from his secrets unless $OPENAI_API_KEY is set.
+# `hv talk` opens a talk by voice about what waits on max (`hv talk --help`).
 # `hv mail` prints what the hypervisor and Jarvis sent each other, as one timeline (`hv mail --help`).
 set -euo pipefail
 case ${1:-} in -h|--help) awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/,""); print}' "$0"; exit 0 ;; esac
@@ -165,13 +165,19 @@ if [[ ${1:-} == talk ]]; then
 	shift
 	[[ -d $extension/node_modules/ws ]] || npm ci --prefix "$extension" --no-audit --no-fund
 	export HV_STORE=$store HV_PROFILE=$profile
+	# Gemini is the first voice once its key is there: one of a project that is paid for, by max's Cloud credit.
+	# A GEMINI_API_KEY that is set may be the free tier's, so the default leaves it alone.
+	case " $* " in
+		*" --voice "* | *" --voice="*) ;;
+		*) [[ ! -f $creds/gemini-cloud-credit.env ]] || { unset GEMINI_API_KEY; set -- "$@" --voice gemini; } ;;
+	esac
 	talk=(node "$extension/src/hv-talk.ts" "$@")
 	if [[ ${1:-} =~ ^(--help|-h)$ ]]; then exec "${talk[@]}"; fi
 	mkdir -p "$PI_CODING_AGENT_DIR"
 	sign_in "$account" || true
 	# The key of the voice he named, where it is not OpenAI's.
 	case " $* " in
-		*" --voice gemini "* | *" --voice=gemini "*) [[ -n ${GEMINI_API_KEY:-} ]] || talk=(with-secrets gemini "${talk[@]}") ;;
+		*" --voice gemini "* | *" --voice=gemini "*) [[ -n ${GEMINI_API_KEY:-} ]] || talk=(with-secrets gemini-cloud-credit "${talk[@]}") ;;
 		*" --voice cascade "* | *" --voice=cascade "*) [[ -n ${ELEVENLABS_API_KEY:-} ]] || talk=(with-secrets elevenlabs "${talk[@]}") ;;
 	esac
 	[[ -n ${OPENAI_API_KEY:-} ]] || talk=(with-secrets openai-jarvis-voice "${talk[@]}")
