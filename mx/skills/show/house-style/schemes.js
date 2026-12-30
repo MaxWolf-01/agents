@@ -1,7 +1,7 @@
 /* The colour scheme of a page: worn before the first paint, switched by a key, and picked on a card at the sun or
    moon. The page takes it whole and keeps nothing of day and night itself:
 
-     <html data-kind="diffview">                only on a kind of page that keeps a pick of its own, apart from all others
+     <html data-kind="diffview">                in its head, on a diff alone: diffs keep a pick of their own
      <script src="schemes.js">                  in its head, so that no other scheme is painted first
      #scheme                                    a button, a sun by day and a moon by night; a click opens the card
      pageKeys([..., ...schemeKeys])             its keys, `i` and `I`; a page without keys.js calls flipScheme() for `i`
@@ -9,11 +9,10 @@
    The card offers every scheme the page's styles hold. The root wears the pick as data-theme="day|night" and
    data-day and data-night, a scheme's name each; `schemechange` on the window says it changed. ?theme=day|night opens
    the page in that half of the day until a pick. A pick holds for every page of the origin, the container hub and what
-   it frames among them, but for a page with a data-kind, whose pick is its kind's; in a frame such a page follows the
-   frame by day and by night until it has one. */
+   it frames among them, but for a diff's, which is the diffs'; a diff in a frame follows the frame by day and by night
+   until it has one. */
 {
-  const root = document.documentElement, KIND = root.dataset.kind, KEY = KIND ? `scheme:${KIND}` : "scheme"
-  const ONCE_KINDS = ["hub", "session-page", "board", "report", "landscape", "page"] // whose pages rendered by an earlier mx put a pick of their own before `scheme`
+  const root = document.documentElement, DIFFS = "scheme:diffview", OF_DIFFS = root.dataset.kind === "diffview", KEY = OF_DIFFS ? DIFFS : "scheme"
   const DARK = "(prefers-color-scheme: dark)", half = (query) => (query.matches ? "night" : "day")
   const around = matchMedia(DARK) // in a frame, the frame's color-scheme
   const system = (() => { try { return top.matchMedia(DARK) } catch { return around } })()
@@ -25,14 +24,23 @@
 
   /* What is worn: { mode: "day" | "night", day: a scheme, night: a scheme }, the record in the store holding any of the
      three. The mode is kept only where the page would not wear it anyway, so that it goes on following what it follows:
-     the system, or in a frame, for a page with a pick of its own, the frame. */
-  const read = () => { try { return JSON.parse(store[KEY]) ?? {} } catch { return {} } }
+     the system, or for a diff in a frame, the frame. */
+  const read = (key = KEY) => { try { return JSON.parse(store[key]) ?? {} } catch { return {} } }
   const kept = () => ({ mode: half(around), day: "house", night: "house", ...read(), ...(asked && { mode: asked }) })
-  const pick = (change) => {
-    const record = { ...read(), ...change }
-    if (record.mode === half(system) && (!KIND || half(around) === half(system))) delete record.mode
+  const keep = (...changes) => {
+    const record = Object.assign(read(), ...changes)
+    if (record.mode === half(system) && (!OF_DIFFS || half(around) === half(system))) delete record.mode
     store[KEY] = JSON.stringify(record)
-    if (!KIND) for (const kind of ONCE_KINDS) delete store[`scheme:${kind}`]
+  }
+  // A page rendered by an mx up to 1.3.0 keeps a pick under scheme:<its kind>, and wears that before `scheme`.
+  const ofEarlier = (key) => key.startsWith("scheme:") && key !== DIFFS
+  const takeEarlier = () => {
+    const keys = OF_DIFFS ? [] : Object.keys(store).filter(ofEarlier)
+    if (keys.length) keep(...keys.map(read))
+    for (const key of keys) delete store[key]
+  }
+  const pick = (change) => {
+    keep(change)
     asked = undefined
     wear({})
   }
@@ -45,9 +53,14 @@
     if (card) draw()
     if (JSON.stringify(root.dataset) !== was) dispatchEvent(new Event("schemechange"))
   }
+  takeEarlier()
   wear()
   around.addEventListener("change", () => wear())
-  addEventListener("storage", ({ key }) => { if (!key || key === KEY) wear() })
+  addEventListener("storage", ({ key }) => {
+    if (key && ofEarlier(key)) takeEarlier()
+    else if (key && key !== KEY) return
+    wear()
+  })
 
   /* The card */
   const CSS = `

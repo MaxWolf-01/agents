@@ -1,5 +1,5 @@
-"""The house style's schemes.js in Chromium and Firefox: a diff, which keeps a pick of its own, pages that share one, and one that frames both, served from one
-origin, and one opened as a file. The browsers are conftest.py's. Run: make test-full-path TESTS=mx/skills/show/test_schemes.py.
+"""The house style's schemes.js in Chromium and Firefox, served from one origin: a diff, which keeps a pick of its own,
+pages that share one, one that frames both and one rendered with mx 1.3.0's; and a page opened as a file. The browsers are conftest.py's. Run: make test-full-path TESTS=mx/skills/show/test_schemes.py.
 """
 
 import json
@@ -103,10 +103,24 @@ with sync_playwright() as pw:
     report.wait_for_function("worn() === 'day: house'")
     seen["a pick there"] = [worn(report), worn(diff)]
 
-    other.evaluate("localStorage['scheme:report'] = JSON.stringify({ night: 'soot' })")
-    other.bring_to_front()
-    other.click(sample("Slate"))
-    seen["what an earlier page kept for its kind"] = other.evaluate("localStorage['scheme:report'] ?? null")
+    earlier = opened(f"{origin}/earlier.html")
+    earlier.click("#scheme")
+    earlier.click(sample("Soot"))
+    away(earlier)
+    report.bring_to_front()
+    report.wait_for_function("worn() === 'night: soot'")
+    seen["picked on an earlier page"] = [worn(earlier), worn(report)]
+    report.click("#scheme")
+    report.click(sample("Slate"))
+    away(report)
+    earlier.bring_to_front()
+    earlier.wait_for_function("worn() === 'night: slate'")
+    seen["and after it elsewhere"] = [worn(earlier), worn(report), worn(diff)]
+    apart = browser.new_context(color_scheme="light").new_page()
+    apart.goto(f"{origin}/house-style/tokens.css")
+    apart.evaluate("localStorage['scheme:session-page'] = JSON.stringify({ mode: 'night', night: 'slate' })")
+    apart.goto(f"{origin}/report.html")
+    seen["a pick kept before the update"] = apart.evaluate("[first, ...changes]")
 
     pinned = opened(f"{origin}/diff.html?theme=day")
     seen["?theme="] = worn(pinned)
@@ -163,7 +177,9 @@ def test_a_scheme_is_shown_picked_kept_and_followed(browser, playwright, tmp_pat
     shutil.copytree(house_css.TOKENS.parent, house)
     frames = '<iframe src="diff.html" width="600" height="400"></iframe><iframe src="report.html" width="600" height="400"></iframe>'
     for kind, inside in (("diff", ""), ("report", ""), ("other", ""), ("hub", frames)):
-        (tmp_path / f"{kind}.html").write_text(PAGE % (' data-kind="diff"' if kind == "diff" else "", inside))
+        (tmp_path / f"{kind}.html").write_text(PAGE % (' data-kind="diffview"' if kind == "diff" else "", inside))
+    shutil.copy(house_css.HERE / "fixtures/schemes-1.3.0.js", house)
+    (tmp_path / "earlier.html").write_text((PAGE % (' data-kind="show"', "")).replace("schemes.js", "schemes-1.3.0.js"))
     (tmp_path / "alone.html").write_text(house_css.filled(PAGE % ("", ""), house_css.house_tokens()))
     done = subprocess.run([*command, browser, str(tmp_path)], input=PROBE, capture_output=True, text=True, timeout=600, env=env)
     assert done.returncode == 0, done.stderr[-3000:]
@@ -193,7 +209,9 @@ def test_a_scheme_is_shown_picked_kept_and_followed(browser, playwright, tmp_pat
 
     assert seen["on the other pages"] == ["night: slate", "night: soot"], "one pick for all but the diffs"
     assert seen["a pick there"] == ["day: house", "night: soot"]
-    assert seen["what an earlier page kept for its kind"] is None, "or that page would go on wearing it"
+    assert seen["picked on an earlier page"] == ["night: soot"] * 2
+    assert seen["and after it elsewhere"] == ["night: slate", "night: slate", "night: soot"], "the diff's own pick stands"
+    assert seen["a pick kept before the update"] == ["night: slate"], "worn from the first"
     assert seen["?theme="] == "day: house"
 
     assert seen["frames follow their page"] == ["night: house"] * 3
