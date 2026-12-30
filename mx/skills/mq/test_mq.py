@@ -496,9 +496,9 @@ def test_a_check_runs_through_run_checks_on_the_commit_that_lands(repo: Path, tm
 @pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_commits_check_past_its_deadline_is_stopped_where_it_runs(repo: Path, tmp_path: Path) -> None:
-    run = queue(repo, "commit", "--into", "master", "--build", "git commit -q --allow-empty -m release", "--deadline", "1",
+    run = queue(repo, "commit", "--into", "master", "--build", "git commit -q --allow-empty -m release", "--deadline", "5",
                 "--check", "echo stuck here; sleep 300", real=True)
-    assert run.returncode == 4 and "was still running after 1 s and was killed" in run.stderr and "stuck here" in run.stderr
+    assert run.returncode == 4 and "was still running after 5 s and was killed" in run.stderr and "stuck here" in run.stderr
     assert not list((tmp_path / "home/.cache/mx-runs").iterdir())
 
 
