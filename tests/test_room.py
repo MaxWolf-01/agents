@@ -952,6 +952,11 @@ def test_make_asks_for_a_suite_by_the_files_it_names_and_from_within_another_tar
     (tmp_path / "sh").write_text('#!/bin/sh\necho "$ROOM_NEEDS|$ROOM_AS|$ROOM_OF"\n')
     (tmp_path / "sh").chmod(0o755)
     light = [word for name in ("packages", "browsers", "node_modules", "hypervisor/extension/node_modules") for word in ("-o", name)]
-    suite = shlex.join(["make", "-s", *light, "test-full-path", "TESTS=b.py a.py", f"SHELL={tmp_path}/sh"])
-    done = subprocess.run(["make", "-s", f"--eval=outer: ; @env -u MAKEFLAGS {suite}", "outer"], cwd=BIN.parent.parent, capture_output=True, text=True, timeout=120)
-    assert done.stdout.splitlines()[-1:] == ["8G|make test-full-path|b.py a.py"], done.stderr
+
+    def asked(*named: str) -> str:
+        suite = shlex.join(["make", "-s", *light, "test-full-path", *named, f"SHELL={tmp_path}/sh"])
+        done = subprocess.run(["make", "-s", f"--eval=outer: ; @env -u MAKEFLAGS {suite}", "outer"], cwd=BIN.parent.parent, capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0, done.stderr
+        return done.stdout.splitlines()[-1]
+    assert asked("TESTS=b.py a.py") == "4G|make test-full-path|b.py a.py"
+    assert asked() == "8G|make test-full-path|"
