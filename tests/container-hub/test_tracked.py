@@ -60,7 +60,7 @@ F9.
 
 #### Evidence and references
 
-- **State**: taken up as `one-retry` (open)
+- **State**: {other}
 
 ## Dismissed
 
@@ -90,6 +90,7 @@ def test_a_ticket_waits_on_him_while_it_is_proposed_or_has_a_question_nobody_rul
     filed(w, agent, "asked-uploads", status="open", questions=ASKED)
     filed(w, agent, "ruled-uploads", status="open", questions=ASKED.replace("log.\n", "log.\n  - Ruled 2026-12-02: tell him.\n"))
     filed(w, agent, "waiting-uploads", status="open", more="blocked-by: [retry-uploads]\n")
+    filed(w, agent, "done-uploads", status="done", questions=ASKED)
     items = tracked(w)
     assert sorted(items) == ["ticket/app:asked-uploads", "ticket/app:retry-uploads"]
     assert items["ticket/app:retry-uploads"] | {"links": [], "sig": ""} == {
@@ -101,46 +102,55 @@ def test_a_ticket_waits_on_him_while_it_is_proposed_or_has_a_question_nobody_rul
 
 def test_a_finding_waits_on_him_while_nothing_has_taken_it_up(w: InProcess, agent: Path) -> None:
     assert tracked(w) == {}
-    report = page(agent / "retro/report.md", REPORT.format(state="live. New this run.", seen="2026-12-25"))
+    report = page(agent / "retro/report.md", REPORT.format(state="live. New this run.", other="taken up as `one-retry` (open)", seen="2026-12-25"))
     found = tracked(w)
     assert list(found) == ["finding/app:F9"]
     assert (found["finding/app:F9"]["title"], found["finding/app:F9"]["detail"], found["finding/app:F9"]["says"]) == (
         "Uploads fail unseen", "Problem: three uploads were lost. Suggestion: 1. Retry them.", "retro finding F9, 1 of 2 in the retro's order")
     assert found["finding/app:F9"]["links"][0]["href"].endswith("/agent/retro/report.html#f9")
-    page(report, REPORT.format(state="taken up as `retry-uploads`", seen="2026-12-25"))
-    assert tracked(w) == {}
+    page(report, REPORT.format(state="taken up as `retry-uploads`", other="back since 2026-12-24", seen="2026-12-25"))
+    assert list(tracked(w)) == ["finding/app:A2"], "what was mended and is seen again waits on him again"
 
 
 def test_his_act_on_a_ticket_or_a_finding_holds_until_its_words_change(w: InProcess, agent: Path) -> None:
     filed(w, agent, "retry-uploads")
-    report = page(agent / "retro/report.md", REPORT.format(state="live", seen="2026-12-25"))
+    report = page(agent / "retro/report.md", REPORT.format(state="live", other="taken up as `one-retry`", seen="2026-12-25"))
     ids = ["ticket/app:retry-uploads", "finding/app:F9"]
     for key in ids:
         assert w.hub.acts.act({"id": key, "act": "done", "word": "do it"})[0] == 200
     held = lambda: sorted(w.hub.acts.marks_of(w.hub.units.hub_view()))
     filed(w, agent, "retry-uploads", priority=1)
-    page(report, REPORT.format(state="live", seen="2026-12-23"))
+    page(report, REPORT.format(state="live", other="taken up as `one-retry`", seen="2026-12-23"))
     assert held() == sorted(ids)
     filed(w, agent, "retry-uploads", questions=ASKED)
-    page(report, REPORT.format(state="live", seen="2026-12-23").replace("three uploads", "nine uploads"))
+    page(report, REPORT.format(state="live", other="taken up as `one-retry`", seen="2026-12-23").replace("three uploads", "nine uploads"))
     assert held() == []
 
 
 def test_an_employers_tracker_stays_out_and_one_that_cannot_be_read_is_named(w: InProcess, agent: Path) -> None:
+    def shown() -> tuple[list[str], list[str]]:
+        """What is listed and what is named as unread, once nothing is being asked, by what the hub hears of alone."""
+        for _ in range(5):
+            w.hub.units.hub_view()
+            w.hub.disk.behind.settled(60)
+        waits = w.hub.units.hub_view()["tracked"]
+        return [i["id"] for i in waits["items"]], [f["source"] for f in waits["failed"]]
+
     filed(w, agent, "retry-uploads")
     profiles = w.hub.queue.employers.PROFILES
-    page(profiles, json.dumps({"default": "own", "profiles": {"firm": {"dir": "~/.claude-firm", "paths": [str(agent.parent)]}}}))
-    w.hub.disk.watch.whole = True
-    assert w.hub.units.hub_view()["tracked"] == {"items": [], "failed": []}
-    page(profiles, "{torn")
-    w.hub.disk.watch.whole = True
-    assert [f["source"] for f in w.hub.units.hub_view()["tracked"]["failed"]] == ["the trackers"]
-    profiles.unlink()
-    page(agent / "tickets/torn.md", "no ticket")
-    w.hub.disk.watch.whole = True
-    assert [f["source"] for f in w.hub.units.hub_view()["tracked"]["failed"]] == ["the tickets of app"]
-    (agent / "tickets/torn.md").unlink()
-    page(agent / "retro/report.md").write_bytes(b"### F9 \xff")
-    w.hub.disk.watch.whole = True
-    shown = w.hub.units.hub_view()["tracked"]
-    assert ([i["id"] for i in shown["items"]], [f["source"] for f in shown["failed"]]) == (["ticket/app:retry-uploads"], ["the retro's report of app"])
+    assert w.hub.disk.watch.start()
+    try:
+        assert shown() == (["ticket/app:retry-uploads"], [])
+        page(profiles, json.dumps({"default": "own", "profiles": {"firm": {"dir": "~/.claude-firm", "paths": [str(agent.parent)]}}}))
+        assert shown() == ([], [])
+        page(profiles, "{torn")
+        assert shown() == ([], ["the trackers"])
+        profiles.unlink()
+        assert shown() == (["ticket/app:retry-uploads"], [])
+        page(agent / "tickets/torn.md", "no ticket")
+        assert shown()[1] == ["the tickets of app"]
+        (agent / "tickets/torn.md").unlink()
+        page(agent / "retro/report.md").write_bytes(b"### F9 \xff")
+        assert shown() == (["ticket/app:retry-uploads"], ["the retro's report of app"])
+    finally:
+        w.hub.disk.watch.off("the test is done")

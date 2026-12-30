@@ -6,7 +6,7 @@ import os
 import re
 import shlex
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -22,7 +22,7 @@ class Tracker:
     root: Path
     """`agent/tickets` in the repo's main checkout, whichever worktree asked."""
     tickets: dict[str, dict]
-    waits: list[dict] = field(default_factory=list)
+    waits: list[dict]
     """The tickets that wait on the user, a proposed one or one with an open question, whole, each with the slugs of the unfinished ones it holds up ("holds")."""
 
     @property

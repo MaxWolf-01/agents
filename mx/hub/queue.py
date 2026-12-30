@@ -105,6 +105,7 @@ class Queue:
 
     def tracked(self, trackers: dict[Path, Tracker]) -> dict:
         """What waits on the user in these trackers, by their agent directories: {"items", "failed"}, as GET /api/hub documents them."""
+        self.disk.looked(self.employers.PROFILES)
         try:
             them = self.employers.employers()
         except ValueError as e:
