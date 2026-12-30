@@ -206,6 +206,8 @@ const start = (over: Partial<Start> = {}): Start => ({ ask: "k1", host: "pc", pr
 test("a start has a row in the project its session will join, saying what its host is at", () => {
   const rows = listed(rail({ starts: [start()], units: [unit("a", { number: 1 })] }));
   expect([order(rows), texts(div(rows), "span.phase")]).toEqual([["# alpha", "a", "Mend it"], ["loading the project's environment"]]);
+  const waiting = listed(rail({ starts: [start({ phase: "reading", title: "Linked session", prompt: "" })] }));
+  expect([order(waiting), texts(div(waiting), "span.phase")]).toEqual([["# alpha", "Linked session"], ["started, waiting for the hub to read it"]]);
 });
 
 test("a failed start says why, and offers the form again until a session came of it, and its dismissal", () => {

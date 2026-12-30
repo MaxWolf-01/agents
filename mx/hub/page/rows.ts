@@ -1,6 +1,7 @@
 // The rail's rows and its lists. A row says of its unit, each as an icon and a number or a word with its meaning in its title: beside its
 // title, what asks for you; under it, in columns that line up from row to row, when its last turn ended, its context use, its host where
 // there are several, and its session's names. The rest is in its detail (`peek`).
+import type { Unreachable } from "./contract.ts";
 import { ACT_ICONS, icon, RAIL_ICONS } from "./icons.ts";
 import { contextUse } from "./limits.ts";
 import { pickedIn, type Findable } from "./finding.ts";
@@ -34,13 +35,22 @@ export interface Start {
   error: string | null;
   /** Where its first prompt went. */
   kept?: string;
+  /** Override title for a unit waiting to be read (resume, fork, handoff, link). */
+  title?: string;
+  /** Hub time the action landed at; the start waits until read_at >= at. */
+  at?: number | null;
+  /** Whether to frame the unit once it lands (only if the user stayed at `from`). */
+  frame?: boolean;
+  from?: string | null;
+  /** Whether landing should unhide the session's account (true for a start form submit). */
+  unhide?: boolean;
 }
 
 export interface Rail {
   home: string;
-  hosts: Whole["hosts"];
+  hosts: readonly { host: string; unreachable: Unreachable | null }[];
   /** Those the tab says do not answer. */
-  silent: Whole["hosts"];
+  silent: readonly { host: string; unreachable: Unreachable | null }[];
   /** Those that record no session that closes unexpectedly. */
   missed: readonly string[];
   /** In the rail's order. */
@@ -136,7 +146,12 @@ export function unitRow(r: Rail, u: Placed, search?: { picked: boolean }): Row {
     ...(u.unreachable && u.copy && !u.forked ? [h<RailDo>("button", { className: "resume", textContent: `fork onto ${r.home}`, title: forkTitle(u, r.home), do: { fork: u.unit } })] : []));
 }
 
-const START_PHASES = { asked: "asking the hub to start it", environment: "loading the project's environment", session: "waiting for the session to register" };
+const START_PHASES = {
+  asked: "asking the hub to start it",
+  environment: "loading the project's environment",
+  session: "waiting for the session to register",
+  reading: "started, waiting for the hub to read it",
+};
 /** A start's row: its first prompt's first line as its title, and under it what its host is at; a failed one says why, with its dismissal and,
  * where no session came of it, the form again. */
 function startRow(r: Rail, s: Start): Row {
@@ -146,7 +161,7 @@ function startRow(r: Rail, s: Start): Row {
   return h("div", { className: `unit starting${s.error ? " failed" : ""}`, dataset: { ask: s.ask } },
     nav({ className: "nav", ...(landed && { do: { go: s.unit! } }), title: kept([s.error ? `failed start: ${s.error}` : "starting",
       kept([s.shown, s.host !== r.home && `on ${s.host}`, s.harness, s.profile, s.model, s.effort, s.mode]).join(" · "), prompt && `first prompt: ${prompt}`, s.kept]).join("\n") },
-    h("span", { className: "mark", dataset: { state: s.error ? "failed" : "starting" } }), prompt.split("\n")[0] || `new session in ${s.shown}`, [],
+    h("span", { className: "mark", dataset: { state: s.error ? "failed" : "starting" } }), s.title || prompt.split("\n")[0] || `new session in ${s.shown}`, [],
     // a reason's first clause, before its advice; the whole is in the row's tooltip
     h("kbd", { className: "cap" }), [span("phase", s.error ? s.error.split("; ")[0]! : START_PHASES[s.phase ?? "asked"])]),
     ...(s.error ? [h("div", { className: "acts" },
@@ -184,7 +199,7 @@ export function killed(r: Rail): Row[] {
 }
 
 /** The project a session in `path` joins on the rail, as the hub names it: its directory's name, a leading dot dropped. */
-const projectNamed = (path: string) => path.replace(/\/+$/, "").split("/").pop()!.replace(/^\.+/, "");
+export const projectNamed = (path: string) => path.replace(/\/+$/, "").split("/").pop()!.replace(/^\.+/, "");
 /** The units pinned on top, in their places, then the rest as the view orders and groups them, the starts under them. */
 export function listed(r: Rail): Row[] {
   const numbered = r.units.filter((u) => u.number), rest = numbered.filter((u) => !u.place), pins = numbered.filter((u) => u.place);

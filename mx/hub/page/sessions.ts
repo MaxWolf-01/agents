@@ -1,8 +1,38 @@
 // What a unit's session says of itself in words, and what may be done with it: the rail, the home and the session's box say the same.
-import type { Background, Unreachable } from "./contract.ts";
+import type { Background, Stale, Unreachable } from "./contract.ts";
 import { needs, type Placed } from "./rail.ts";
 import { dayClock } from "./times.ts";
 import { h, type El } from "./view.ts";
+
+export const STALE_AGE = 5;
+export const STALE_HOLD = 0.5;
+
+/** A host whose state is stale and more than STALE_AGE seconds old says from when it is, in one place per host;
+ * a peer that does not answer is shown as today. STALE_HOLD keeps a quick refresh after a quiet spell from flashing. */
+export function staleHosts(
+  hosts: readonly { host: string; unreachable: Unreachable | null; stale: Stale | null }[],
+  since: ReadonlyMap<string, number>,
+  now: number,
+): { lines: string[]; nextMs: number; tracked: Map<string, number> } {
+  const tracked = new Map<string, number>();
+  const lines: string[] = [];
+  let nextMs = Infinity;
+  for (const h of hosts) {
+    if (h.unreachable || !h.stale) continue;
+    const first = since.get(h.host) ?? now;
+    tracked.set(h.host, first);
+    const held = now - first;
+    const at = typeof h.stale.at === "number" ? h.stale.at : null;
+    const age = at !== null ? now - at : held;
+    if (age > STALE_AGE && (at === null || held >= STALE_HOLD)) {
+      lines.push(at !== null ? `${h.host}: as read at ${dayClock(at * 1000)}` : `reading ${h.host}`);
+    } else {
+      const wait = Math.max(STALE_AGE - age, at !== null ? STALE_HOLD - held : 0);
+      nextMs = Math.min(nextMs, Math.max(50, Math.ceil(wait * 1000) + 50));
+    }
+  }
+  return { lines, nextMs, tracked };
+}
 
 export const silent = (host: string, slow?: boolean): string => `${host} ${slow ? "answers too slowly" : "does not answer"}`;
 export const notAnswering = (host: string, { at, slow }: Unreachable): string => `${silent(host, slow)}${at ? `; as read at ${dayClock(at * 1000)}` : ""}`;

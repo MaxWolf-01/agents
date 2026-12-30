@@ -255,3 +255,27 @@ test("the profiles fold open as declared, the hidden ones too", () => {
   const label = pickRow(opened(), "profile", true)[0]!;
   expect([label.props.ariaExpanded, label.props.do, label.props.title?.startsWith("fold away")]).toEqual(["true", { profiles: true }, true]);
 });
+
+test("shouldWait holds a unit until present and caught up to its action's hub time", () => {
+  expect(S.shouldWait(false, null, 100)).toBe(true);
+  expect(S.shouldWait(true, 105, 100)).toBe(true);
+  expect(S.shouldWait(true, 100, 100)).toBe(false);
+  expect(S.shouldWait(true, null, 100)).toBe(false);
+  expect(S.shouldWait(true, 105, null)).toBe(false);
+});
+
+test("landingStart waits for read_at >= at, unhides hidden accounts when asked, and frames only if the user stayed at from", () => {
+  const raw = [{ unit: "u1", account: "work" }];
+  const shown = [{ unit: "u1" }];
+  const base = { unit: "u1", host: "pc", error: null, at: 100, frame: true, from: "u0", unhide: false };
+  // Stale read_at < at: does not land yet
+  expect(S.landingStart(base, raw, shown, 95, new Set(), "u0")).toEqual({ land: false, unhide: null, frame: false });
+  // Caught up and user still at `from`: lands and frames
+  expect(S.landingStart(base, raw, shown, 100, new Set(), "u0")).toEqual({ land: true, unhide: null, frame: true });
+  // User moved to another unit meanwhile: lands without pulling them back
+  expect(S.landingStart(base, raw, shown, 100, new Set(), "u2")).toEqual({ land: true, unhide: null, frame: false });
+  // Start under a hidden account with unhide: unhides and lands even before shownUnits has it
+  expect(S.landingStart({ ...base, unhide: true, frame: false }, raw, [], 100, new Set(["work"]), "u0")).toEqual({ land: true, unhide: "work", frame: false });
+  // Failed start never lands
+  expect(S.landingStart({ ...base, error: "failed" }, raw, shown, 100, new Set(), "u0")).toEqual({ land: false, unhide: null, frame: false });
+});

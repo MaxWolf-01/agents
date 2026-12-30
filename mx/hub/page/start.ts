@@ -276,6 +276,28 @@ export const accountShown = (s: Pick<Start, "unit">, units: readonly { unit: str
   const account = units.find((u) => u.unit === s.unit)?.account;
   return account && hidden.has(account) ? account : null;
 };
+/** Whether a unit is not caught up yet in the held index and needs a `reading` row. */
+export const shouldWait = (unitPresent: boolean, at: number | null, readAt: number | null): boolean =>
+  !unitPresent || (at != null && readAt !== null && readAt < at);
+
+/** Whether a start row gives way to its unit now, unhiding its account where asked, and whether to frame it
+ * (only if the user stayed where they asked from). */
+export function landingStart(
+  s: Pick<Start, "unit" | "host" | "error" | "at" | "frame" | "from" | "unhide">,
+  rawUnits: readonly { unit: string; account: string | null }[],
+  shownUnits: readonly { unit: string }[],
+  readAt: number | null,
+  hidden: ReadonlySet<string>,
+  current: string | null,
+): { land: boolean; unhide: string | null; frame: boolean } {
+  if (s.error || !s.unit) return { land: false, unhide: null, frame: false };
+  const raw = rawUnits.find((u) => u.unit === s.unit);
+  if (!raw || (s.at != null && typeof readAt === "number" && readAt < s.at)) return { land: false, unhide: null, frame: false };
+  const unhide = s.unhide && raw.account && hidden.has(raw.account) ? raw.account : null;
+  if (!unhide && !shownUnits.some((u) => u.unit === s.unit)) return { land: false, unhide: null, frame: false };
+  return { land: true, unhide, frame: !!s.frame && current === s.from };
+}
+
 /** The form as a failed start had it. */
 export function again(f: Form, s: Start): Form {
   f = find({ ...(f.offers.has(s.host) ? picked(f, "host", s.host) : f), line: s.shown });

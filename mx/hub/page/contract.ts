@@ -159,6 +159,7 @@ export interface Details extends Unit {
   pages: Listed[];
   /** Those it works on, as its session page lists them. */
   tickets: { [more: string]: unknown }[];
+  stale?: Stale | null;
 }
 
 export interface Limit {
@@ -189,6 +190,9 @@ export interface Unreachable {
   at: number | null;
   why?: string;
   slow?: boolean;
+}
+export interface Stale {
+  at: number | null;
 }
 
 /** What lifelog lists: something to do, or, with an `at`, an appointment. */
@@ -265,6 +269,11 @@ export interface Index extends Numbers {
   /** Whether those that close unexpectedly go unrecorded, though this host has a unit for what records them. */
   kills_missed?: boolean;
   unreachable?: Unreachable | null;
+  /** The host's clock time when this read began, null before the first read. */
+  read_at?: number | null;
+  /** When the relay last heard this peer answer. */
+  heard_at?: number | null;
+  stale?: Stale | null;
 }
 
 /** An amount by its key. */
