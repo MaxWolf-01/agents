@@ -89,6 +89,7 @@ GAP = 10_000  # rows in turn that cannot be read before the end of a damaged tab
 NOT_NOW = 75  # sysexits.h, EX_TEMPFAIL
 CUT = 3
 COPY = "copy.db"
+IN_A_HOME = Path(".local/state/mx/keep")
 F_OFD_GETLK, F_OFD_SETLK, TFD_TIMER_CANCEL_ON_SET = 36, 37, 2  # Linux's, which the Pythons uv installs do not name
 UNCHANGED = "mode=ro&immutable=1"  # how a copy is opened, which nobody writes to
 T = TypeVar("T")
@@ -451,7 +452,7 @@ def next_of(works: list[dict], running: dict[str, int], rests: dict[str, float],
 class Keep:
     def __init__(self, at: Path | None = None):
         # Not by $XDG_STATE_HOME, which a login over ssh and a service of the same user need not both have.
-        self.at = at or Path(os.environ.get("KEEP_DIR") or Path.home() / ".local/state/mx/keep")
+        self.at = at or Path(os.environ.get("KEEP_DIR") or Path.home() / IN_A_HOME)
         self.store = Store(self.at)
 
     def put(self, name: str, about: object = None, go: list[str] | tuple = (), due: float | None = None) -> bool:

@@ -9,9 +9,10 @@ Each source is an ssh destination, `[user@]host`, optionally named: `NAME=DEST` 
 the machine's name in the machines list (`hosts --help`), where an unnamed one lands under DEST's host. From every account
 directory in the home the login lands in, the pull copies the transcripts, the session pages and the registry entry of
 each session whose process runs, and beside them the home's model run log (`logs/agent/runs.jsonl`, which `agent-hours`
-counts) and mx's record of every session, into `<root>/<name>/<user>/`, laid out as they are in the source's home.
+counts), mx's record of every session, and the copy `keep` makes of its database, into `<root>/<name>/<user>/`, laid out as they are in
+the source's home.
 What is copied of a base harness's sessions, its adapter in mx says (`COPIED`); of one whose adapter names nothing, the
-records and the registry entries alone are copied. Nothing else of the home comes along: no
+records, the registry entries and `keep`'s copy alone are copied. Nothing else of the home comes along: no
 credentials, settings, plugins or registry keys, and no `.git` directory anywhere. A copy mirrors its source: what
 the source deleted, the next pull deletes. Each pull that finishes records beside the copy, in
 `<root>/<name>/<user>.pulled.json`, when it read the source and where the source's home is there: {"at", "home"},
@@ -107,19 +108,19 @@ def main(args: Args) -> int:
             print(f"{UNIT}: another pull into {root} is running; this one leaves it to finish", file=sys.stderr)
             return 0
         try:
-            front_end = load_front_end()
+            front_end, kept = load("adapters", "front_end"), load("keep", "keep")
             sources = peers(args.sources + (worker_targets() if args.worker_hosts else []))
         except Exception as e:
             return report(args.run_log, "fail", str(e), {})
-        results = {(name, dest): pull_one(name, dest, root, front_end) for name, dest in sources}
+        results = {(name, dest): pull_one(name, dest, root, front_end, kept.IN_A_HOME / kept.COPY) for name, dest in sources}
     return summarise(results, args.run_log)
 
 
-def load_front_end() -> ModuleType:
-    """mx's interface to the base harnesses."""
+def load(directory: str, module: str) -> ModuleType:
+    """A module of mx's: `front_end`, its interface to the base harnesses, or `keep`."""
     sys.dont_write_bytecode = True  # its cache would land in mx's directory
-    sys.path.insert(0, str(MX / "adapters"))
-    return importlib.import_module("front_end")
+    sys.path.insert(0, str(MX / directory))
+    return importlib.import_module(module)
 
 
 def peers(targets: list[str]) -> list[tuple[str, str]]:
@@ -142,7 +143,7 @@ def worker_targets() -> list[str]:
     return run.stdout.split()
 
 
-def pull_one(name: str, source: str, root: Path, front_end: ModuleType) -> tuple[str, str]:
+def pull_one(name: str, source: str, root: Path, front_end: ModuleType, kept: Path) -> tuple[str, str]:
     """(outcome, reason) of pulling one source into its copy."""
     try:
         at = time.time()
@@ -155,7 +156,7 @@ def pull_one(name: str, source: str, root: Path, front_end: ModuleType) -> tuple
             raise RuntimeError(f"{source} names its user {user!r}, which is no user name")
         copy = root / name / user
         copy.mkdir(parents=True, exist_ok=True)
-        pull_files(source, copy, rsync_filter(copied, front_end.base_harness))
+        pull_files(source, copy, rsync_filter(copied, front_end.base_harness, kept))
         # an entry in a copy names a session that was running when the source was probed
         front_end.drop_ended(copy, lambda pid, began: pid in processes and began in ("", processes[pid]))
         pulled = copy.with_name(f"{user}.pulled.json")  # beside the copy, where rsync --delete never reaches
@@ -207,12 +208,12 @@ def unreachable(source: str, code: int, stderr: str) -> Skipped | None:
     return Skipped(f"{source} does not answer: {stderr.strip()[-200:]}")
 
 
-def rsync_filter(copied: list, base_harness: ModuleType) -> str:
-    """What each adapter names of its sessions, mx's session records with every registry their state is read from, and the
-    model run log. A trailing slash matches a directory alone, so an account directory that is
+def rsync_filter(copied: list, base_harness: ModuleType, kept: Path) -> str:
+    """What each adapter names of its sessions, mx's session records with every registry their state is read from, the
+    model run log, and `keep`'s copy, since its database may be in the middle of a write. A trailing slash matches a directory alone, so an account directory that is
     a link to another is not copied twice."""
     rules = ["- .git", "+ /logs/", "+ /logs/agent/", "+ /logs/agent/runs.jsonl"]
-    for part in (f"{base_harness.IN_A_HOME}/***", *(adapter.REGISTRY for adapter in base_harness.implementing("record")),
+    for part in (kept, f"{base_harness.IN_A_HOME}/***", *(adapter.REGISTRY for adapter in base_harness.implementing("record")),
                  *(part for c in copied for part in c.parts)):
         rules += [*(f"+ /{above}/" for above in reversed(Path(part).parents[:-1])), f"+ /{part}"]
     return "\n".join([*dict.fromkeys(rules), "- *", ""])

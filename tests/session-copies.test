@@ -162,6 +162,8 @@ def run_cases(work: Path) -> None:
                                                                 "cwd": "/", "mode": "tui", "interactive": True}))
     write(state / "mx/hook-errors.log", "another of mx's files")
     write(state / "container-hub/token", "a token")
+    for name in ("copy.db", ".copy.db-x1", "1/keep.db", "1/keep.db-journal", "1/placed", "part/keep.db", "lock", "held"):
+        write(state / "mx/keep" / name, "of keep's")
 
     # --- a pull copies each account's sessions, and nothing else of the home
 
@@ -178,9 +180,9 @@ def run_cases(work: Path) -> None:
         for part in ("projects/-home-x-repo/aaaa.jsonl", "projects/-home-x-repo/aaaa/subagents/agent-1.jsonl",
                      "session-pages/aaaa/review.html", "session-pages/bbbb/old.html", f"sessions/{pid}.json")
     } | {"logs/agent/runs.jsonl", *(f".local/state/mx/{name}" for name in (
-        "sessions/k7m4xk7m4xk7m4xk.json", "sessions/ids/aaaa", f"agy-running/{pid}.json", f"pi/running/{pid}.json"))} | talked["max"]
+        "keep/copy.db", "sessions/k7m4xk7m4xk7m4xk.json", "sessions/ids/aaaa", f"agy-running/{pid}.json", f"pi/running/{pid}.json"))} | talked["max"]
     check("max's copy holds each account's transcripts and agy's, every session page and the running session's registry entry,"
-          " with mx's record of every session, the registry entries of agy and pi, and the model run log, and nothing else: no other state, log, key, credentials, settings, plugins, .git, link, checkout or linked account",
+          " with mx's record of every session, the registry entries of agy and pi, the model run log, and the copy of what mx keeps, and nothing else: no other state, log, key, credentials, settings, plugins, .git, link, checkout or linked account",
           expected, tree(root / "peer/max"))
     check("each user's sessions land in a directory of their own",
           {p for p in expected if p.startswith(".claude/")} | talked["agent"], tree(root / "peer/agent"))
