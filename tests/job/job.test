@@ -1117,14 +1117,15 @@ until_there "$JOB_STATE_DIR/jt-call-killed-early/meta"
 told jt-call-killed-early
 check "and where the call was killed as its job started" "Job jt-call-killed-early ended with exit 0" "$(subjects)"
 # The call, its window over, and the runner, its command asking for input, each write the job's meta: held at its lock, both
-# wait, and once it is free neither has undone the other's. The window is a margin for the lock to be taken in.
+# wait, and once it is free neither has undone the other's. The call asks for its agent as it starts, its window being short,
+# so the answer waits for the lock too.
 both=$JOB_STATE_DIR/jt-both-write
-stood_in "$job" call jt-both-write --within 6 -- bash -c 'until [ -e "$0" ]; do sleep 0.1; done; read -r a < /dev/tty' "$scratch/ask" >/dev/null &
+UNTIL=$scratch/both-asked stood_in "$job" call jt-both-write --within 2 -- bash -c 'until [ -e "$0" ]; do sleep 0.1; done; read -r a < /dev/tty' "$scratch/ask" >/dev/null &
 calling=$!
 "$job" wait --status "$both/meta" --log /dev/null --deadline 20 >/dev/null
 exec {held}< "$both"
 flock "$held"
-touch "$scratch/ask"
+touch "$scratch/ask" "$scratch/both-asked"
 for _ in $(seq 100); do [ "$(grep -c -- "-> .*:$(stat -c %i "$both") " /proc/locks)" = 2 ] && break; sleep 0.1; done
 written() { sed -n 's/^\(tty=.\|agent={\?\).*/\1/p' "$both/meta" | xargs; }
 before=$(written)
