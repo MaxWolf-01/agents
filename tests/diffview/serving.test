@@ -80,9 +80,9 @@ check "a spec written from a subdirectory names the repo's page" "$d1" "$d5"
 rm -rf "$repo/sub"
 
 repo2="$work/repo2"; mkdir -p "$repo2"; git -C "$repo2" init -q
-for i in 1 2; do echo "line $i" >> "$repo2/a.txt"; git -C "$repo2" add a.txt; git -C "$repo2" commit -qm "c$i"; done
+for i in 1 2; do echo "line $i" >> "$repo2/a.txt"; git -C "$repo2" add a.txt; git -C "$repo2" -c user.name=t -c user.email=t@t commit -qm "c$i"; done
 r1=$(HOME="$work" "$diffview" "$repo2@HEAD~1..HEAD" --no-auto-summary | head -1 | awk '{print $1}')
-echo "line 3" >> "$repo2/a.txt"; git -C "$repo2" add a.txt; git -C "$repo2" commit -qm c3
+echo "line 3" >> "$repo2/a.txt"; git -C "$repo2" add a.txt; git -C "$repo2" -c user.name=t -c user.email=t@t commit -qm c3
 r2=$(HOME="$work" "$diffview" "$repo2@HEAD~1..HEAD" --no-auto-summary | head -1 | awk '{print $1}')
 check "a HEAD-relative range names a new page once a commit lands" yes "$([ "$r1" != "$r2" ] && echo yes)"
 
