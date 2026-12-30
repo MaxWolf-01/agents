@@ -70,18 +70,21 @@ def test_a_nights_failure_is_one_open_ticket_with_its_whole_output_and_a_good_ni
     (far / "down").touch()
     assert night()["outcome"] == "skip"
     (far / "down").unlink()
+    (repo / "agent/.git/index.lock").touch()
+    assert night()["outcome"] == "fail", "no ticket could be committed"
+    (repo / "agent/.git/index.lock").unlink()
     first = night()
     [ticket], [output] = filed()
-    assert (first["outcome"], first["stats"]["failed"], first["stats"]["ticket"]) == ("ok", 1, ticket.stem)
+    assert (first["outcome"], first["stats"]["failed"], first["stats"]["tickets"]) == ("ok", 1, [ticket.stem])
     assert "\nstatus: open\n" in ticket.read_text() and "ERROR test_flaky - 1 is not 2" in ticket.read_text()
     assert str(output.relative_to(repo)) in ticket.read_text()
     assert "test_flaky saw a page half drawn" in output.read_text()
 
     assert night()["outcome"] == "skip", "nothing landed"
-    assert (far / "runs").read_text() == "ran\n"
+    assert (far / "runs").read_text() == "ran\nran\n"
 
     lands("other", "a change that mends nothing\n")
-    assert night()["stats"]["ticket"] == ticket.stem
+    assert night()["stats"]["tickets"] == [ticket.stem]
     tickets, outputs = filed()
     assert tickets == [ticket] and len(outputs) == 2 and {o.parent.name for o in outputs} == {ticket.stem}
 

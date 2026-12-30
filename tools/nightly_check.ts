@@ -1,28 +1,34 @@
 #!/usr/bin/env bun
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
-import { closeSync, copyFileSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, relative, resolve } from "node:path";
-import { cli, int, optional, str } from "../mx/cli/cli.ts";
+import { dirname, resolve } from "node:path";
+import { cli, optional, str } from "../mx/cli/cli.ts";
 
 export type Ticket = { slug: string; status: string; text: string };
-/** What a run came to: `lost` says nothing of the commit, and `failed` names the failed checks as the run's ERROR lines do. */
-export type Verdict = { is: "passed" } | { is: "lost"; why: string } | { is: "failed"; errors: string[] };
-type Outcome = { outcome: "ok" | "skip" | "fail"; reason?: string; stats?: Record<string, string | number> };
+/** What a run came to. `lost` and `broken` say nothing of the commit: `lost` may pass by itself, `broken` is a fault of the far machine's setup. */
+export type Verdict =
+  | { is: "passed" }
+  | { is: "lost" | "broken"; why: string }
+  /** `errors` as the run's own ERROR lines, and whether any check `ran`. */
+  | { is: "failed"; errors: string[]; ran: boolean };
+type Outcome = { outcome: "ok" | "skip" | "fail"; reason?: string; stats?: { commit: string; failed: number; tickets: string[] } };
 
 const REPO = resolve(import.meta.dirname, "..");
 const SLUG = "the-slow-check-failed-at-";
 const NOT_SET_UP = 75;
+const BUSY = 76;
 const NO_SSH = 255;
-const TIMED_OUT = 124;
+const TIMED_OUT = [124, 137]; // ended by timeout's TERM, by its KILL
+const LIMIT = "180m"; // the wait for room included
 // ServerAlive: a machine that goes silent ends the ssh within two minutes.
 const SSH = ["-oBatchMode=yes", "-oConnectTimeout=20", "-oServerAliveInterval=15", "-oServerAliveCountMax=8"];
 const THERE = ".cache/mx-nightly-check";
 // A run whose line dropped goes on there until its limit, and holds the lock as long.
 const RUN = `cd ~/${THERE} || exit ${NOT_SET_UP}
-exec 9>lock; flock -n 9 || { echo "another run is under way there"; exit ${NOT_SET_UP}; }
+exec 9>lock; flock -n 9 || { echo "another run is under way there"; exit ${BUSY}; }
 rm -rf tree && git -C repo.git worktree prune && git -C repo.git worktree add --quiet --detach ../tree "$1" || exit ${NOT_SET_UP}
-(cd tree && exec timeout --kill-after=60 "$2" tools/release_check test-full-path) 9>&- </dev/null
+(cd tree && exec timeout --kill-after=60 ${LIMIT} tools/release_check test-full-path) 9>&- </dev/null
 status=$?
 rm -rf tree
 exit $status`;
@@ -30,34 +36,43 @@ exit $status`;
 export function verdict(status: number, output: string): Verdict {
   const last = output.trimEnd().split("\n").at(-1) ?? "";
   if (status === 0) return { is: "passed" };
-  if (status === NO_SSH) return { is: "lost", why: `the line dropped: ${last}` };
-  if (status === NOT_SET_UP) return { is: "lost", why: `no tree could be made: ${last}` };
+  if (status === NO_SSH) return { is: /Permission denied|Host key verification failed/.test(last) ? "broken" : "lost", why: last };
+  if (status === BUSY) return { is: "lost", why: last };
+  if (status === NOT_SET_UP) return { is: "broken", why: `no tree could be made: ${last}` };
+  const ran = output.includes("\n==== .test.log");
   const errors = (output.split("\n==== what failed\n").at(-1) ?? "").split("\n").filter((line) => line.startsWith("ERROR "));
-  if (status === TIMED_OUT) errors.push("ERROR make test-full-path - still running at its limit");
-  return { is: "failed", errors: errors.length ? errors : [`ERROR make test-full-path - exited ${status} before a check failed: ${last}`] };
+  if (TIMED_OUT.includes(status)) {
+    if (!ran) return { is: "lost", why: `no check had started after ${LIMIT}: ${last}` };
+    errors.push(`ERROR make test-full-path, at its limit - still running after ${LIMIT}`);
+  }
+  return { is: "failed", ran, errors: errors.length ? errors : [`ERROR make test-full-path, before any check - exited ${status}: ${last}`] };
 }
 
-/** The check an ERROR line names. */
-const check = (error: string) => error.slice("ERROR ".length).split(" - ")[0]!;
+/** What an ERROR line is about: the check it names, or the whole line where it names a stage alone. */
+function subject(error: string): string {
+  const name = error.slice("ERROR ".length).split(" - ")[0]!;
+  return ["pytest", "pytest-user-systemd", "node", "bun", "unhandled error between tests"].includes(name) ? error : name;
+}
 
-/** The unfinished ticket of an earlier night that names every check that failed tonight. */
-export const alreadyOn = (tickets: Ticket[], errors: string[]): string | undefined =>
-  tickets.find((ticket) => {
-    const named = new Set(ticket.text.split("\n").filter((line) => line.startsWith("ERROR ")).map(check));
-    return ticket.slug.startsWith(SLUG) && ticket.status !== "done" && errors.every((error) => named.has(check(error)));
-  })?.slug;
+/** The unfinished tickets of earlier nights that name a failure of tonight's, and the failures that none names. */
+export function sorted(tickets: Ticket[], errors: string[]): { known: string[]; fresh: string[] } {
+  const unfinished = tickets.filter((ticket) => ticket.slug.startsWith(SLUG) && ticket.status !== "done");
+  const named = unfinished.map(({ slug, text }) => ({ slug, subjects: text.split("\n").filter((line) => line.startsWith("ERROR ")).map(subject) }));
+  const on = (error: string) => named.filter(({ subjects }) => subjects.includes(subject(error))).map(({ slug }) => slug);
+  return { known: [...new Set(errors.flatMap(on))], fresh: errors.filter((error) => !on(error).length) };
+}
 
 export const slugOf = (commit: string) => SLUG + commit.slice(0, 8);
 
-export const brief = (run: { commit: string; before: string | undefined; host: string; night: string; log: string; errors: string[] }): string => `\
-The whole slow check of mx (\`make test-full-path\`) failed on ${run.host} in the night of ${run.night}, on master at ${run.commit.slice(0, 8)}:
+export const brief = (run: { commit: string; host: string; date: string; log: string; errors: string[] }): string => `\
+The whole slow check of mx (\`make test-full-path\`) failed on ${run.host} in the night of ${run.date}, on master at ${run.commit.slice(0, 8)}:
 
 \`\`\`
 ${run.errors.join("\n")}
 \`\`\`
 
-Everything it printed is in \`${run.log}\`. A later night that fails in these checks alone files no ticket and puts its output beside that file.
-${run.before ? `\`git log ${run.before.slice(0, 8)}..${run.commit.slice(0, 8)}\` is what landed since the last night's run. ` : ""}A check that fails now and then may be older than that, and may fail for a fault of what it checks.
+Everything it printed is in \`${run.log}\`. A later night in which one of these fails again puts its output beside that file.
+A check that fails now and then may be older than what landed last, and may fail for a fault of what it checks.
 `;
 
 const CRITERIA = `- [ ] The cause of each failure above is mended, in the product where the fault is there, shown by the check failing for that cause before and passing after.
@@ -71,7 +86,7 @@ function did(command: string, args: string[], options: SpawnSyncOptions = {}): s
 }
 
 /** Runs the check of `commit` on `host`, everything it prints going to the file `log`. */
-function runThere(host: string, commit: string, limit: number, log: string): Verdict {
+function runThere(host: string, commit: string, log: string): Verdict {
   const into = openSync(log, "w");
   const ssh = (script: string, ...args: string[]) =>
     spawnSync("ssh", [...SSH, host, ["bash", "-c", script, "nightly-check", ...args].map(quoted).join(" ")], { stdio: ["ignore", into, into] }).status;
@@ -80,7 +95,8 @@ function runThere(host: string, commit: string, limit: number, log: string): Ver
     if (status === 0) {
       const env = { ...process.env, GIT_SSH_COMMAND: ["ssh", ...SSH].join(" ") };
       const push = ["push", "--quiet", "--force", `${host}:${THERE}/repo.git`, `${commit}:refs/heads/master`];
-      status = spawnSync("git", push, { cwd: REPO, env, stdio: ["ignore", into, into] }).status === 0 ? ssh(RUN, commit, `${limit}m`) : NOT_SET_UP;
+      const pushed = spawnSync("git", push, { cwd: REPO, env, stdio: ["ignore", into, into] }).status;
+      status = pushed === 0 ? ssh(RUN, commit) : pushed === 128 ? NO_SSH : NOT_SET_UP; // git's 128: the line
     }
     return verdict(status ?? NO_SSH, readFileSync(log, "utf8"));
   } finally {
@@ -90,30 +106,34 @@ function runThere(host: string, commit: string, limit: number, log: string): Ver
 
 const quoted = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
 
-/** Puts a failed run on a ticket and returns its slug. */
-function file(run: { commit: string; before: string | undefined; host: string; errors: string[] }, log: string): string {
+/** Puts a failed run on the tickets that name its failures, a new one for those that none names, and returns their slugs. */
+function file(commit: string, host: string, errors: string[], log: string): string[] {
   const tracker = `${REPO}/mx/bin/tracker`;
   const agent = dirname(did(tracker, ["root"]));
-  const night = new Date().toLocaleDateString("sv"); // YYYY-MM-DD, here
+  const date = new Date().toLocaleDateString("sv"); // YYYY-MM-DD, here
   const tickets = JSON.parse(did(tracker, ["data"])).tickets as { slug: string; status: string; path: string }[];
-  const known = alreadyOn(tickets.map(({ slug, status, path }) => ({ slug, status, text: readFileSync(path, "utf8") })), run.errors);
-  const slug = known ?? slugOf(run.commit);
-  const kept = `${agent}/show/${slug}/${night}-${run.commit.slice(0, 8)}.log`;
-  mkdirSync(dirname(kept), { recursive: true });
-  copyFileSync(log, kept);
-  did("git", ["-C", agent, "add", "--force", kept]);
-  if (did("git", ["-C", agent, "status", "--porcelain", "--", kept]))
-    did("git", ["-C", agent, "commit", "--quiet", "-m", `the slow check's output of ${night}, for ${slug}`, "--", kept]);
-  if (known) return known;
-  const criteria = `${dirname(log)}/criteria.md`;
-  writeFileSync(criteria, CRITERIA);
-  const input = brief({ ...run, night, log: `agent/${relative(agent, kept)}` });
-  did(tracker, ["new", slug, "--status", "open", "--priority", "2", "--size", "XS", "--title", `The slow check failed in the night of ${night}`,
-    "--brief", "-", "--criteria", criteria], { input });
-  return slug;
+  const { known, fresh } = sorted(tickets.map(({ slug, status, path }) => ({ slug, status, text: readFileSync(path, "utf8") })), errors);
+  const slugs = fresh.length ? [...known, slugOf(commit)] : known;
+  const kept = slugs.map((slug) => `show/${slug}/${date}-${commit.slice(0, 8)}.log`);
+  for (const path of kept) {
+    mkdirSync(dirname(`${agent}/${path}`), { recursive: true });
+    copyFileSync(log, `${agent}/${path}`);
+  }
+  did("git", ["-C", agent, "add", "--force", ...kept]);
+  if (fresh.length) {
+    const criteria = `${dirname(log)}/criteria.md`;
+    writeFileSync(criteria, CRITERIA);
+    did(tracker, ["new", slugOf(commit), "--status", "open", "--priority", "2", "--size", "XS", "--title", `The slow check failed in the night of ${date}`,
+      "--brief", "-", "--criteria", criteria], { input: brief({ commit, host, date, log: `agent/${kept.at(-1)}`, errors: fresh }) });
+  }
+  // git commits no single file while a merge is under way; the merge's own commit then takes what is staged.
+  const merging = existsSync(did("git", ["-C", agent, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"]));
+  if (!merging && did("git", ["-C", agent, "status", "--porcelain", "--", ...kept]))
+    did("git", ["-C", agent, "commit", "--quiet", "-m", `the slow check's output of ${date}`, "--", ...kept]);
+  return slugs;
 }
 
-function night(host: string, limit: number, state: string): Outcome {
+function tonight(host: string, state: string): Outcome {
   try {
     did("git", ["fetch", "--quiet", "origin", "master"]);
   } catch (error) {
@@ -121,18 +141,20 @@ function night(host: string, limit: number, state: string): Outcome {
   }
   const commit = did("git", ["rev-parse", "FETCH_HEAD"]);
   mkdirSync(state, { recursive: true });
-  const checked = Bun.file(`${state}/checked`).size ? readFileSync(`${state}/checked`, "utf8").trim() : undefined;
-  if (checked === commit) return { outcome: "skip", reason: `nothing landed since ${commit.slice(0, 8)} was checked` };
+  const checked = `${state}/checked`;
+  if (existsSync(checked) && readFileSync(checked, "utf8").trim() === commit)
+    return { outcome: "skip", reason: `nothing landed since ${commit.slice(0, 8)} was checked` };
   const log = `${state}/output.log`;
-  const came = runThere(host, commit, limit, log);
-  if (came.is === "lost") return { outcome: "skip", reason: `${host}: ${came.why}` };
-  const stats: Record<string, string | number> = { commit, failed: came.is === "failed" ? came.errors.length : 0 };
-  if (came.is === "failed") {
+  const came = runThere(host, commit, log);
+  if (came.is === "lost" || came.is === "broken") return { outcome: came.is === "lost" ? "skip" : "fail", reason: `${host}: ${came.why}` };
+  const errors = came.is === "failed" ? came.errors : [];
+  let tickets: string[] = [];
+  if (errors.length) {
     spawnSync(`${REPO}/mx/bin/tracker`, ["sync"], { cwd: REPO, stdio: "inherit" }); // where it cannot, the ticket goes with a later one
-    stats.ticket = file({ commit, before: checked, host, errors: came.errors }, log);
+    tickets = file(commit, host, errors, log);
   }
-  writeFileSync(`${state}/checked`, `${commit}\n`);
-  return { outcome: "ok", stats };
+  if (came.is !== "failed" || came.ran) writeFileSync(checked, `${commit}\n`);
+  return { outcome: "ok", stats: { commit, failed: errors.length, tickets } };
 }
 
 if (import.meta.main)
@@ -140,29 +162,32 @@ if (import.meta.main)
     name: "nightly_check",
     help: `Run mx's whole slow check on another machine, if something landed since the last run, and file what fails as an open ticket.
 
-Fetches origin's master, sends it to HOST and runs \`make test-full-path\` there in a tree of its own, which is removed afterwards. A run that fails puts everything it printed into agent/show/<ticket>/ and files the ticket in this repo's tracker. Where an unfinished ticket of an earlier night names every check that failed, the output goes beside that one's and no ticket is filed.
+Fetches origin's master, sends it to HOST and runs \`make test-full-path\` there in a tree of its own, for three hours at most, the wait for room included; the tree is removed afterwards. A failure that an unfinished ticket of an earlier night names puts everything the run printed beside that ticket's own output, in agent/show/<ticket>/. The failures that none names get a new ticket in this repo's tracker, with the output.
 
-A commit that ran is not run again. One whose run was lost (HOST out of reach, the line dropped) is, by the next call.
+A commit whose checks ran is not run again. Any other is, by the next call.
 
-The outcome goes to stdout and to --run-log: ok, with the commit, the number of failures and the ticket, whether or not a check failed; skip, where nothing landed or the run was lost, and why; fail, where the outcome could not be put down. Exits 1 on a fail. The last run's output stays in $XDG_STATE_HOME/mx/nightly-check/output.log (~/.local/state).`,
+The outcome goes to stdout and to --run-log: ok, with the commit, the number of failures and their tickets, whether or not a check failed; skip, where nothing landed, HOST was out of reach or had no room, or the line dropped; fail, where HOST could not be used or the failures could not be filed. Exits 1 on a fail. The last run's output stays in $XDG_STATE_HOME/mx/nightly-check/output.log (~/.local/state).`,
     examples: `
       tools/nightly_check.ts --host agent@xmg19
       tools/nightly_check.ts --host agent@xmg19 --run-log ~/.dotfiles/bin/run-log`,
     args: {
       host: str("the machine to run it on, as ssh reaches it."),
-      limit: int("minutes the run may take there, its wait for room included.", 180),
       runLog: optional(str("a command handed the outcome, as `COMMAND nightly-check ok|skip|fail --stats JSON [--reason TEXT]`.")),
     },
-    run: ({ host, limit, runLog }, io) => {
+    run: ({ host, runLog }, io) => {
+      if (runLog && !Bun.which(runLog)) {
+        console.error(`nightly_check: no command ${runLog} to log to`);
+        return 2;
+      }
       let came: Outcome;
       try {
-        came = night(host, limit, `${process.env.XDG_STATE_HOME || `${homedir()}/.local/state`}/mx/nightly-check`);
+        came = tonight(host, `${process.env.XDG_STATE_HOME || `${homedir()}/.local/state`}/mx/nightly-check`);
       } catch (error) {
         came = { outcome: "fail", reason: (error as Error).message };
       }
-      const said = [...(came.stats ? ["--stats", JSON.stringify(came.stats)] : []), ...(came.reason ? ["--reason", came.reason.slice(0, 300)] : [])];
-      io.print([came.outcome, ...said.filter((word) => !word.startsWith("--"))].join(" "));
-      if (runLog) did(runLog, ["nightly-check", came.outcome, ...said]);
+      const stats = came.stats && JSON.stringify(came.stats);
+      io.print(`${came.outcome}: ${came.reason ?? stats}`);
+      if (runLog) did(runLog, ["nightly-check", came.outcome, ...(stats ? ["--stats", stats] : []), ...(came.reason ? ["--reason", came.reason.slice(0, 300)] : [])]);
       return came.outcome === "fail" ? 1 : 0;
     },
   });
