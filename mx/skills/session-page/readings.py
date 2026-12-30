@@ -6,7 +6,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import kept as store
+import reading_store
 
 READINGS = Path.home() / "logs" / "session-page" / "readings.jsonl"
 
@@ -33,6 +33,6 @@ def keep(key: str, model: str, **reading: object) -> None:
 
 def read_now(unread: dict[str, Callable[[], dict | None]], what: str) -> dict[str, dict | None]:
     """The reading of each, by a model: None where it gave none."""
-    store.told(f"a model reads the user's words on {len(unread)} {what}, 8 at a time; each is kept as it comes")
+    reading_store.told(f"a model reads the user's words on {len(unread)} {what}, 8 at a time; each is kept as it comes")
     with ThreadPoolExecutor(8) as beside:  # each waits on the model
         return dict(zip(unread, beside.map(lambda read: read(), unread.values()), strict=True))

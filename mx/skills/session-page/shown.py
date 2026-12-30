@@ -64,7 +64,7 @@ from typing import Annotated, Literal
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), *(str(Path(__file__).resolve().parents[2] / at) for at in ("adapters", "skills/model-runs"))]
 
-import kept  # noqa: E402
+import reading_store  # noqa: E402
 import kept_transcripts  # noqa: E402
 import model_call  # noqa: E402
 import readings  # noqa: E402
@@ -208,12 +208,12 @@ def on_record(since: datetime, read: bool = False) -> dict:
 def joined(since: datetime, read: bool = False, pool: Executor | None = None) -> dict:
     """The whole record since a moment, as the JSON schema has it, its things as Things. What is not kept yet is read in
     `pool`; `read` has a model read their words where none has."""
-    logged = logged_pages(kept.lines_of("log of pages shown", session_log.LOG, CODE, lambda line: "shown" in line))
+    logged = logged_pages(reading_store.lines_of("log of pages shown", session_log.LOG, CODE, lambda line: "shown" in line))
     recorded = transcripts()
     runs = with_tickets(sorted(run_log(), key=lambda run: run["at"]), {session: path.parent.name for (_, session), path in recorded.items()})
     run_in = {session: path for (_, session), path in recorded.items()}
     unversioned = {str(run_in[run["session"]]) for run in runs if run["site"] == "worker" and not run.get("mx") and run["at"] >= stamp(since) and run["session"] in run_in}
-    versions = kept.every("transcripts for the mx they name", {path: f"{kept_transcripts.CODE} {kept.stats([Path(path)])}" for path in unversioned}, first_version, pool)
+    versions = reading_store.every("transcripts for the mx they name", {path: f"{kept_transcripts.CODE} {reading_store.stats([Path(path)])}" for path in unversioned}, first_version, pool)
     runs = [run | {"mx": {"version": versions[path]}} if (path := str(run_in.get(run["session"]))) in unversioned and not run.get("mx") else run for run in runs]
     directories = recent(since)
     forget_gone()
@@ -260,17 +260,17 @@ def pages(by_page: dict[tuple[str, str], list[Showing]], runs: list[dict], read:
 # ---- what is on this machine ------------------------------------------------
 
 
-CODE = kept.code(*(Path(__file__).parent / name for name in ("shown.py", "session_page.py", "kept_transcripts.py")))
+CODE = reading_store.code(*(Path(__file__).parent / name for name in ("shown.py", "session_page.py", "kept_transcripts.py")))
 
 
 def run_log() -> list[dict]:
     """The run log's lines of what this joins and of what a trial put on a side."""
-    return kept.lines_of("run log", RUNS, CODE, lambda line: line["site"] in ("worker", "review", "cold-read") or bool(line.get("tried")))
+    return reading_store.lines_of("run log", RUNS, CODE, lambda line: line["site"] in ("worker", "review", "cold-read") or bool(line.get("tried")))
 
 
 def begun(pool: Executor | None) -> list[dict]:
     """Every worker's start, oldest first."""
-    found = kept.every("worklogs", {str(log): f"{CODE} {kept.stats([log])}" for log in WORKLOGS.glob("*/*.log")}, started, pool)
+    found = reading_store.every("worklogs", {str(log): f"{CODE} {reading_store.stats([log])}" for log in WORKLOGS.glob("*/*.log")}, started, pool)
     return sorted((one | {"at": moment(one["at"])} for held in found.values() for one in held), key=lambda one: one["at"])
 
 
@@ -280,16 +280,16 @@ def started(log: str) -> list[dict]:
 
 def shown_in_each(sessions: dict[Path, Path | None], pool: Executor | None) -> list[list[Showing] | str]:
     """The showings of each session's directory, or why they cannot be read."""
-    marks = {json.dumps([str(directory), str(transcript)]): f"{CODE} {kept.stats([*read_of(directory), transcript, *subagents(transcript)])}"
+    marks = {json.dumps([str(directory), str(transcript)]): f"{CODE} {reading_store.stats([*read_of(directory), transcript, *subagents(transcript)])}"
              for directory, transcript in sessions.items() if transcript}
-    found = kept.every("sessions", marks, shown_in, pool)
+    found = reading_store.every("sessions", marks, shown_in, pool)
     return [held if isinstance(held, str) else [showing(one) for one in held] for held in found.values()] + ["its transcript is not on this machine"] * (len(sessions) - len(marks))
 
 
 def forget_gone() -> None:
     """Drop the words of transcripts that are deleted by now."""
-    kept.forget(kept_transcripts.KIND, lambda transcript: not Path(transcript).exists())
-    kept.forget("sessions", lambda session: not Path(json.loads(session)[1]).exists())
+    reading_store.forget(kept_transcripts.KIND, lambda transcript: not Path(transcript).exists())
+    reading_store.forget("sessions", lambda session: not Path(json.loads(session)[1]).exists())
 
 
 def read_of(directory: Path) -> list[Path]:
@@ -344,7 +344,7 @@ def git(agent: Path, *args: str, given: str = "") -> str:  # pragma: no cover: s
 def steps_of(agent: Path) -> list[Step]:
     """The changes to each ticket of a tracker, in the order of its history. A commit is read once."""
     head = f"{CODE} {git(agent, 'rev-parse', 'HEAD').strip()}"
-    was = kept.get("tracker", str(agent))
+    was = reading_store.get("tracker", str(agent))
     if was and was[0] == head:
         commits = was[1]
     else:
@@ -354,7 +354,7 @@ def steps_of(agent: Path) -> list[Step]:
         log = git(agent, "log", "--no-walk=unsorted", "--stdin", "-p", "-U0", "--format=%x01%H %ct", "--", "tickets", given=new) if new else ""
         held |= dict.fromkeys(new.split(), []) | {commit[:commit.index(" ")]: [asdict(step) | {"at": step.at.timestamp()} for step in steps(f"\x01{commit.partition(' ')[2]}")] for commit in log.split("\x01")[1:]}
         commits = [[commit, held[commit]] for commit in order]
-        kept.put("tracker", str(agent), head, commits)
+        reading_store.put("tracker", str(agent), head, commits)
     return [Step(**step | {"at": datetime.fromtimestamp(step["at"], UTC), "words": tuple(step["words"])}) for _, changes in commits for step in changes]
 
 

@@ -1,4 +1,4 @@
-"""A transcript cut down to what says who made a page, what the user said and when each turn ran, kept (`kept.py`) and
+"""A transcript cut down to what says who made a page, what the user said and when each turn ran, kept (`reading_store.py`) and
 read on from where the last reading ended. One of hundreds of MB comes to some hundred KB."""
 
 import json
@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "adapters")]
 
-import kept  # noqa: E402
+import reading_store  # noqa: E402
 from base_harness import entries_between, reads_on, recorded_sessions  # noqa: E402
 import transcripts  # noqa: E402
 from transcripts import SHELLS, WRITES, flat  # noqa: E402
@@ -17,7 +17,7 @@ from transcripts import SHELLS, WRITES, flat  # noqa: E402
 MX_NAMED = re.compile(r"/mx/(\d+\.\d+\.\d+)/")
 KIND = "transcripts cut down"
 ADAPTERS = Path(transcripts.__file__).parent
-CODE = kept.code(__file__, transcripts.__file__, *sorted(ADAPTERS.glob("*/*_transcript.py")))
+CODE = reading_store.code(__file__, transcripts.__file__, *sorted(ADAPTERS.glob("*/*_transcript.py")))
 
 
 def newest(homes: Iterable[Path]) -> dict[tuple[Path, str], Path]:
@@ -39,7 +39,7 @@ def cut_down(transcript: Path) -> list[dict]:
         known = next((one["mx"] for one in reversed(before) if "mx" in one), "")
         return before + list(needed(entries_between(transcript, start, end), known, any("cwd" in one for one in before)))
 
-    return kept.grown(KIND, transcript, CODE, add, reads_on(transcript))
+    return reading_store.grown(KIND, transcript, CODE, add, reads_on(transcript))
 
 
 def needed(entries: Iterable[dict], mx: str = "", placed: bool = False) -> Iterator[dict]:
@@ -68,7 +68,7 @@ def cut(entry: dict) -> dict | None:
     if kind == "attachment" and (entry.get("attachment") or {}).get("type") == "queued_command":
         queued = entry["attachment"]
         return rest | {"attachment": queued | {"prompt": flat(queued.get("prompt"))}}
-    return rest if kind == "system" and entry.get("subtype") in ("local_command", "turn_duration") or entry.get("customTitle") or entry.get("aiTitle") else None
+    return rest if kind == "system" and entry.get("subtype") in ("local_command", "turn_duration") or "titled" in entry else None
 
 
 def cut_call(block: dict) -> dict | None:

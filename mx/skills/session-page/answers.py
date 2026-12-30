@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1] / "model-runs")]
 
-import kept  # noqa: E402
+import reading_store  # noqa: E402
 import kept_transcripts  # noqa: E402
 import model_call  # noqa: E402
 import readings  # noqa: E402
@@ -64,7 +64,7 @@ class Asked:
 
 NOT_READ = "not read yet: no model has read the user's words"
 NO_READING = "no reading of the answer from the model"
-CODE = kept.code(__file__, *(Path(__file__).parent / name for name in ("session_page.py", "kept_transcripts.py")))
+CODE = reading_store.code(__file__, *(Path(__file__).parent / name for name in ("session_page.py", "kept_transcripts.py")))
 
 
 def answers(trial: str, read: bool = False) -> list[Answer]:
@@ -75,7 +75,7 @@ def answers(trial: str, read: bool = False) -> list[Answer]:
 
 
 def joined(trial: str, read: bool = False, pool: Executor | None = None) -> list[Answer]:
-    lines = kept.lines_of("log of questions tossed for", session_log.LOG, CODE, lambda line: "critic" in line)
+    lines = reading_store.lines_of("log of questions tossed for", session_log.LOG, CODE, lambda line: "critic" in line)
     tosses = {(e["session_id"], e["question"]): e for e in lines if side(e, trial)}
     now = {(e["session_id"], e["question"]): e["now"] for e in lines if e.get("critic") == "weighed"}
     sessions = questions_of({id: Path(toss["notes"]).parent.parent for (id, _), toss in tosses.items()}, pool)
@@ -123,8 +123,8 @@ def questions_of(sessions: dict[str, Path], pool: Executor | None) -> dict[str, 
     there = kept_transcripts.newest({directory.parent.parent for directory in sessions.values()})
     transcripts = {id: there[at] for id, directory in sessions.items() if (at := (directory.parent.parent, directory.name)) in there}
     keys = {id: json.dumps([str(sessions[id]), str(transcript)]) for id, transcript in transcripts.items()}
-    marks = {keys[id]: f"{CODE} {kept.stats([sessions[id] / 'session.md', *sorted(sessions[id].glob('turns/*.md')), transcript])}" for id, transcript in transcripts.items()}
-    found = kept.every("sessions' questions", marks, asked_in, pool)
+    marks = {keys[id]: f"{CODE} {reading_store.stats([sessions[id] / 'session.md', *sorted(sessions[id].glob('turns/*.md')), transcript])}" for id, transcript in transcripts.items()}
+    found = reading_store.every("sessions' questions", marks, asked_in, pool)
     return {id: {one["tag"]: Asked(**one) for one in found[keys[id]]} if id in keys else {} for id in sessions}
 
 
