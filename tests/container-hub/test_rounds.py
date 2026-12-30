@@ -402,8 +402,14 @@ def test_a_session_shows_a_successor_coming_and_going(w: InProcess, agent: Path)
     assert w.view(ONE)["needs_you"] is None
 
     (other_dir / "previous").unlink()
-    assert units_read(w) == {ONE}
+    assert units_read(w) == {ONE, OTHER}
     assert w.view(ONE)["needs_you"] == {"questions": 1, "todos": 0, "unseen": False}
+
+    assert str(other_dir) in w.hub.disk.watch.wds
+    (w.home / ".claude/sessions" / f"{OTHER[:8]}.json").unlink()
+    w.hub.kept.state_file(OTHER).unlink()
+    settled(w)
+    assert str(other_dir) not in w.hub.disk.watch.wds
 
 
 def test_a_successor_in_a_new_profile_directory_updates_the_session_it_followed(w: InProcess, agent: Path) -> None:

@@ -717,6 +717,12 @@ class Units:
             self.unlisted.pop(key, None)
             self.disk.watch.drop(key)
             self.disk.watch.drop(("shared", (key, "trackers")))
+        if gone:
+            for reader in [r for r, users in self.disk.watch.users.items()
+                           if not users and type(r) is tuple and r[0] == "shared"
+                           and type(r[1]) is tuple and r[1][0] == "following-of"]:
+                self.disk.watch.drop(reader)
+                self.page_said.pop(reader[1][1], None)
         self.disk.watch.settled()
         limits = [{**row, **self.common["plans"].get(row["account"], {})} for row in usage(self.common["inputs"])]
         return {"units": rail_order(units), "usage": limits, "spender": self.common["spender"],
@@ -832,13 +838,18 @@ class Units:
         if not self.disk.is_dir(directory):
             return None
         at = self.disk.stamp(page)
+        prev = self.disk.stamp(os.path.join(directory, self.page_reader.PREVIOUS))
+        if prev is not None:
+            place = ("following", self.resolve_path(Path(directory).parent, memo))
+            if (held := memo.held.get(place)) is not None and os.path.basename(directory) not in held[0]:
+                self.disk.watch.dirty.add(("shared", place))
         self.disk.looked(turns, "*.md")
         try:
             # in the order the directory lists them, which moves only once an entry is added or removed
             records = tuple((e.name, self.disk.stamp(e.path)) for e in os.scandir(turns) if e.name.endswith(".md"))
         except OSError:
             records = ()
-        return at, self.disk.stamp(md), records, self.links_in(page, at, memo), self.session_following(Path(directory), memo) if at is not None else ()
+        return at, self.disk.stamp(md), prev, records, self.links_in(page, at, memo), self.session_following(Path(directory), memo) if at is not None else ()
 
     def links_in(self, page: str, at: tuple | None, memo: Memo) -> tuple:
         """What the pages a session page links add to its unit's view beside their addresses: whether each is a

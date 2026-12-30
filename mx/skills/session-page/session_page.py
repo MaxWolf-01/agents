@@ -519,12 +519,11 @@ def following_in(place: Path, looked: Callable[[str], object] = lambda path: Non
     try:
         with os.scandir(place) as entries:
             for entry in entries:
-                if entry.is_dir():
+                if entry.is_dir() and (named := predecessor(entry.path)):
                     looked(os.path.join(entry.path, PREVIOUS))
-                    if named := predecessor(entry.path):
-                        before[entry.name] = named
-                        if named != entry.name:
-                            after.setdefault(named, []).append(entry.name)
+                    before[entry.name] = named
+                    if named != entry.name:
+                        after.setdefault(named, []).append(entry.name)
     except OSError:
         return {}, {}
     return before, {k: tuple(sorted(v)) for k, v in after.items()}
