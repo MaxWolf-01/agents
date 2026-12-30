@@ -138,7 +138,7 @@ class Commit:
     check: str = ""
     """Shell command that checks the result, run on a fresh clone of the last of them. Default: `make check` where the Makefile there has a check target, else `make test` where it has a test target, else nothing."""
 
-    needs: Annotated[tuple[str, ...], tyro.conf.UseAppendAction, tyro.conf.arg(metavar="CAPABILITY")] = ()
+    needs: Annotated[tuple[str, ...], tyro.conf.UseAppendAction, tyro.conf.arg(metavar="NEED")] = ()
     """What the check needs of its machine beside what the repo's flake brings, as `run-checks --needs` takes it. Repeatable."""
 
     setup: str = ""
@@ -482,7 +482,7 @@ def failure(command: str, tree: Path, log: Path, deadline: int, held_to: int = 0
             if ended(process.pid, deadline):
                 return said_by(process.wait(), held_to)
             end(process)
-            return overdue(deadline)
+            return cut_off(deadline, held_to)
         except BaseException:
             end(process)
             raise
@@ -492,6 +492,11 @@ def said_by(status: int, held_to: int) -> str:
     if held_to and status in RAN_OUT:
         return overdue(held_to)
     return {0: "", 125: GAVE_NONE}.get(status, "failed")
+
+
+def cut_off(deadline: int, held_to: int) -> str:
+    """Why a command was ended at `deadline`: with one that a `timeout` inside it keeps, it waited for a machine all along."""
+    return GAVE_NONE if held_to else overdue(deadline)
 
 
 def overdue(deadline: int) -> str:

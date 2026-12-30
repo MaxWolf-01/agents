@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -109,7 +110,7 @@ def test_a_red_check_leaves_the_target_where_it_was_and_gives_the_checks_tail(re
     assert run.returncode == 4, "a tree that cannot be set up is red too"
     assert git(repo, "rev-parse", "master") == before
     result = json.loads(run.stdout)
-    assert result["outcome"] == "red" and result["tail"].startswith("a stale lockfile\n") and "exit 1` failed" in result["reason"]
+    assert result["outcome"] == "red" and re.fullmatch(r"a stale lockfile\nmq: the setup of [0-9a-f]+ exited 1", result["tail"]) and "exit 1` failed" in result["reason"]
 
     setup = "echo resolved; echo fresh > base.txt; git mv feature.txt 'moved feature.txt'; touch untracked"
     run = queue(repo, "merge", "feature", "--into", "master", "--setup", setup, "--check", f"touch {repo.parent}/checked", "--json")
@@ -118,7 +119,7 @@ def test_a_red_check_leaves_the_target_where_it_was_and_gives_the_checks_tail(re
     assert git(repo, "rev-parse", "master") == before
     assert not (repo.parent / "checked").exists()
     result = json.loads(run.stdout)
-    assert result["outcome"] == "red" and result["tail"].startswith("resolved\n")
+    assert result["outcome"] == "red" and re.fullmatch(r"resolved\nmq: the setup of [0-9a-f]+ changed .*", result["tail"], re.S)
     assert result["reason"].endswith(": base.txt, feature.txt, moved feature.txt")
 
 
@@ -696,6 +697,10 @@ def test_a_command_that_ignores_being_stopped_is_killed(tmp_path: Path, monkeypa
     time_stands_in(tmp_path, monkeypatch, takes=1000)
 
     assert mq.failure(command, tmp_path, tmp_path / "log", deadline=60) == "was still running after 60 s and was killed"
+
+
+def test_a_check_that_waited_for_a_machine_all_along_gave_no_result() -> None:
+    assert mq.cut_off(21600, held_to=3600) == mq.GAVE_NONE and mq.cut_off(60, held_to=0) == "was still running after 60 s and was killed"
 
 
 @pytest.mark.starts_process
