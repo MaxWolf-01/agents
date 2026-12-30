@@ -566,30 +566,53 @@ def test_a_start_whose_line_was_lost_lets_the_next_one_past(fleet: Fleet) -> Non
     assert set(fleet.made.values()) == {1} and fleet.waits(LAPTOP) == []
 
 
-def test_a_start_in_doubt_on_a_silent_machine_holds_no_numbers_on_another(fleet: Fleet) -> None:
+@pytest.fixture
+def x_waits_on_the_laptop_alone(fleet: Fleet) -> Fleet:
+    """The laptop is cut off from pc, starts its own by now, and finds no room for x."""
     fleet.cut(("laptop", "pc"))
     fleet.full = set(TARGETS)
     fleet.add(LAPTOP, "x")
     for _ in range(queue.ALONE // queue.LOOK + 1):
         fleet.looks(LAPTOP)
         fleet.now += queue.LOOK
+    return fleet
+
+
+def test_a_start_in_doubt_on_a_silent_machine_holds_no_numbers_on_another(x_waits_on_the_laptop_alone: Fleet) -> None:
+    fleet = x_waits_on_the_laptop_alone
     fleet.full, fleet.stays_down = set(), True
-    fleet.fates = ["the line is lost, and it arrives late"] * 2  # x on xmg19, which is silent from then on, and the first y on the laptop
+    fleet.fates = ["the line is lost, and it arrives late"] * 2
     fleet.looks(LAPTOP)
+    fleet.add(LAPTOP, "y")
+    fleet.looks(LAPTOP)
+    on_xmg19, on_the_laptop = fleet.late_starts
+    assert (on_xmg19.target, on_the_laptop.target) == ("agent@xmg19", LAPTOP)
+    fleet.arrives(on_the_laptop, "begins")
+    assert fleet.made.total() == 0, "refused, with no later number there yet"
     for _ in range(6):
+        fleet.now += queue.LOOK
         fleet.add(LAPTOP, "y")
-        for _ in range(2):  # the first y starts at the second look
-            fleet.now += queue.LOOK
-            fleet.looks(LAPTOP)
-    assert fleet.why(LAPTOP) == {"x": "it may have started on agent@xmg19, which does not answer"}
+        fleet.looks(LAPTOP)
+    assert fleet.why(LAPTOP) == {"x": "it may have started on agent@xmg19, which does not answer"} and fleet.made.total() == 6
     assert len(fleet.numbers[LAPTOP].taken[LAPTOP]) == 1, "the last one made"
     fleet.cut()
     fleet.looks(LAPTOP)
-    assert [call.target for call in fleet.late_starts] == ["agent@xmg19", LAPTOP]
-    before = fleet.made.copy()
-    for call in fleet.late_starts:
-        fleet.arrives(call, "begins")
-    assert fleet.made == before, "each is refused where it comes late"
+    fleet.arrives(on_xmg19, "begins")
+    assert fleet.made.total() == 6
+
+
+def test_two_starts_in_doubt_on_one_machine_are_both_known_there(x_waits_on_the_laptop_alone: Fleet) -> None:
+    fleet = x_waits_on_the_laptop_alone
+    fleet.full = {LAPTOP}
+    fleet.fates, fleet.unheard = ["the line is lost after"] * 2, [True] * 9
+    fleet.looks(LAPTOP)
+    fleet.add(LAPTOP, "y")
+    fleet.looks(LAPTOP)
+    assert fleet.why(LAPTOP) == dict.fromkeys("xy", "starting on agent@xmg19") and fleet.unheard
+    fleet.unheard = []
+    for _ in range(2):
+        fleet.looks(LAPTOP)
+    assert fleet.waits(LAPTOP) == [] and list(fleet.made.values()) == [1, 1]
 
 
 def test_pc_hears_what_the_laptop_started_meanwhile_and_a_hold_of_its_checkout_reaches_it(fleet: Fleet) -> None:
