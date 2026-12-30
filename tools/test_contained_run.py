@@ -292,14 +292,23 @@ def test_the_environments_uv_builds_for_scripts_go_with_the_run_and_the_users_ca
 
 @pytest.mark.full_path
 @pytest.mark.starts_process
-def test_a_run_finds_the_environments_uv_keeps_by_their_packages_and_none_of_a_script(tmp_path: Path) -> None:
+def test_a_run_finds_the_environments_uv_keeps_by_their_packages_and_none_the_user_has_of_a_script(tmp_path: Path) -> None:
     """Those are what `uv run --with` starts on, pytest among them."""
     kept = tmp_path / "cache/environments-v2"
     for name in ("de5ea6902876c18f", "dispatch-f3df0d7d80025ef8"):
         (kept / name).mkdir(parents=True)
     found = subprocess.run([ROOT / "tools/own_environments", "sh", "-c", 'ls "$UV_CACHE_DIR/environments-v2"'], capture_output=True, text=True,
                            check=True, env={**os.environ, "UV_CACHE_DIR": str(tmp_path / "cache")})
-    assert found.stdout.split() == ["de5ea6902876c18f"]
+    assert {"de5ea6902876c18f", "dispatch-f3df0d7d80025ef8"} & set(found.stdout.split()) == {"de5ea6902876c18f"}
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_scripts_environment_is_whole_before_the_run_starts() -> None:
+    """uv takes its lock on one in TMPDIR, so starts at once with a TMPDIR each would build it over one another."""
+    done = subprocess.run([ROOT / "tools/own_environments", "sh", "-c", '"$UV_CACHE_DIR"/environments-v2/mq-*/bin/python -c "import tyro"'],
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
 
 
 @pytest.mark.full_path

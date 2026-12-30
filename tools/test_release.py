@@ -122,10 +122,12 @@ def releasing(tmp_path: Path, files: dict[str, str]) -> tuple[Path, dict[str, st
 
 def until(output: IO[str], word: str) -> None:
     """Reads a run's output up to the first line holding the word; the run saying it is the event the test waits on."""
+    said = []
     for line in output:
         if word in line:
             return
-    raise AssertionError(f"the run ended without saying {word!r}")
+        said.append(line)
+    raise AssertionError(f"the run ended without saying {word!r}: {''.join(said)}")
 
 
 def git(repo: Path, *args: str) -> str:
