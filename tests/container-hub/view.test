@@ -1556,6 +1556,7 @@ def sessions_beyond_the_two(w: World) -> None:
     w.hears(lambda: w.registered(unit, time.time(), "busy"))
     v.mouse.up()
     settles("a press whose release finds the rail redrawn is still a click, the rail showing what it heard meanwhile", (unit, "busy"), lambda: (w.current(), state()))
+    until(w.holds_keyboard, "the page the click went to to have the keyboard")  # it leaves the tab for that page, which ends a press held meanwhile
     with w.context.expect_page() as tab:
         v.mouse.move(*row_name(w, unit))
         v.mouse.down(button="middle")
