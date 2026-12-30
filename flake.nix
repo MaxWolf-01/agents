@@ -7,7 +7,7 @@
     devShells = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (system: {
       default = with nixpkgs.legacyPackages.${system}; mkShellNoCC {
         packages = [
-          bubblewrap chromium curl dbus fd file git glib inotify-tools jq libnotify nodejs openssh perl procps python3 ripgrep
+          bubblewrap chromium curl dbus fd file firefox git glib inotify-tools jq libnotify nodejs openssh perl procps python3 ripgrep
           rsync sops systemd tmux util-linux uv which xdg-dbus-proxy zsh
         ];
         # A Python of nixpkgs finds none of the libraries that the wheels uv installs are linked against.
