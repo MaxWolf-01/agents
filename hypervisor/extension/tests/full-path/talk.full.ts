@@ -17,6 +17,7 @@ import { serve } from "../../src/talk/server.ts";
 import type { Hears } from "../../src/talk/voice.ts";
 import { say } from "../../src/talk/word.ts";
 import { resultText, until } from "../helpers.ts";
+import { has } from "../needs.ts";
 import { standInAnthropic } from "../stand-in-anthropic.ts";
 import { standInGemini } from "../stand-in-gemini.ts";
 import { standInHub } from "../stand-in-hub.ts";
@@ -60,7 +61,8 @@ after(async () => {
 	rmSync(scratch, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); // pi writes until it has ended
 });
 
-test("what max says to a question arrives as a prompt in the session that asked it, in his words and marked as spoken", async () => {
+test("what max says to a question arrives as a prompt in the session that asked it, in his words and marked as spoken", async (t) => {
+	if (!has(t, ["claude"])) return;
 	execFileSync("git", ["init", "-q", code], { env });
 	tmux("new-session", "-d", "-s", "made", "-x", "120", "-y", "40", "-c", code, "claude", "--session-id", SESSION, "hello");
 	hub = spawn(path.join(REPO, "mx/bin/container-hub"), ["--socket", socket, "--state", path.join(scratch, "state"), "--tmux-socket", server, "--host", "made", "--url", "http://127.0.0.1:1"], { env, stdio: "ignore", detached: true });

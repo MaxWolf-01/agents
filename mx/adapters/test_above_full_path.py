@@ -60,6 +60,9 @@ def test_a_run_begun_in_a_call_finds_it_once_both_the_call_and_its_job_are_gone(
     assert not (tmp_path / "jobs/a-call").exists()
     (tmp_path / "go").touch()
     assert HERE in job("wait", "later", "--deadline", "110").splitlines()
+    # Its runner still sends the session the message of its end.
+    runner = dict(line.split("=", 1) for line in (tmp_path / "jobs/later/meta").read_text().splitlines())["pid"]
+    subprocess.run(["tail", f"--pid={runner}", "-f", "/dev/null"], timeout=120, check=True)
 
 
 @pytest.mark.starts_process

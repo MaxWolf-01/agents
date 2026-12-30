@@ -37,9 +37,10 @@ export interface Arrival {
   note: string;
 }
 /** `own` is a page you opened in this tab, which is in front already or gave the keyboard away since; `inLayout` one that was in the
- * layout before, a page back from minimized being in a new frame, which loads it anew. */
-export function arrival(ev: Told, m: Pick<Page, "group" | "tab">, s: { current: string | null; title: string; of: string; own: boolean; inLayout: boolean; phone: boolean }): Arrival {
-  const here = m.group === s.current, agent = ev.by === "agent", user = ev.by === "user";
+ * layout before, a page back from minimized being in a new frame, which loads it anew. `was` is the unit you were in as the hub told of it:
+ * going to its unit since, you keep in front the page you found there. */
+export function arrival(ev: Told, m: Pick<Page, "group" | "tab">, s: { current: string | null; was: string | null; title: string; of: string; own: boolean; inLayout: boolean; phone: boolean }): Arrival {
+  const here = m.group === s.current && s.was === s.current, agent = ev.by === "agent", user = ev.by === "user";
   return { front: !s.own && (here || user), focus: user && !s.own && !s.phone, reload: s.inLayout && agent && ev.type === "reopened", marked: here && !user,
     note: `${agent ? `${s.of} opened` : "you opened"} ${s.title}${m.tab ? ", which refuses to be framed and is listed on its session page" : ""}${agent && !here ? " (new there)" : ""}` };
 }
@@ -58,6 +59,11 @@ export interface Holds {
 }
 export const wouldLose = (s: Holds): boolean => !!(s.search || s.reply || s.form.open || s.form.prompt.trim() || s.frames || s.answers.some((a) => a?.trim())
   || s.starts.some((x) => !x.error || (x.prompt.trim() && !x.kept)) || s.changes.some((p) => p.answered === null || p.unsent));
+
+const UNTOUCHED_MS = 10 * 60_000;
+/** How long, in ms, a tab that runs old code waits before it reloads, where it is not touched meanwhile: not at all under a picture of itself
+ * (`pictured`), nor out of sight. */
+export const reloadsIn = (s: { pictured: boolean; hidden: boolean; untouched: number }): number => (s.pictured || s.hidden ? 0 : Math.max(0, UNTOUCHED_MS - s.untouched));
 
 /** The frames a page is loaded into next while the tab idles, one of each host at a time, this hub's first and before any peer's, whose pages
  * out of sight load only while it answers. */

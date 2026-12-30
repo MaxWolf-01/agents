@@ -96,6 +96,7 @@ Three parts fit me alone until you change them:
 - `dispatch`: the orchestrator's side of dispatch (`/mx:dispatch`).
 - `review`: the reviewers of one code review (`/mx:code-review`).
 - `mq`: the merge queue, which lands a merge or a release on a branch, built and checked outside every checkout, one at a time per branch.
+- `run-checks`: run a command on a commit on a machine that has what it needs, a GPU say, and get its status and output here.
 - `session-page`: the session page of the session that runs it, and the narrator that writes a turn of it.
 - `session-message`: give an agent's session a message from outside it, as `job` does when a job ends.
 - `trials`: the changes to mx that a coin tries on your work, each with what it asks, how its sides stand and what it can still show; `trials end` ends one on every machine, and `trials check` refuses one that could show nothing.

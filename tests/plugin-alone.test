@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The plugin as another machine has it: a copy of mx/ with nothing around it, and a home with nothing in it. `job run`,
+# The plugin as another machine has it: a copy of mx/ as a release leaves it, with nothing around it, and a home with nothing in it. `job run`,
 # `diffview` and `container-hub open` work there.
 
 set -uo pipefail
@@ -10,6 +10,10 @@ needs tmux perl git uv curl
 scratch=$(mktemp -d)
 trap 'kill "${hub:-}" 2>/dev/null; wait; TMUX_TMPDIR=$scratch tmux kill-server 2>/dev/null; rm -rf "$scratch"' EXIT
 cp -r "$repo/mx" "$scratch/plugin"
+bun=$(command -v bun || echo "$repo/node_modules/.bin/bun")
+PYTHONPATH=$scratch/plugin PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys
+from hub import translation as t
+for page in t.PAGES: t.release(page, lambda page: t.translated(page, lambda: sys.argv[1]))' "$bun"
 mkdir "$scratch/home" "$scratch/tools"
 # The tools a machine has of its own, at a path no other command of this one is on.
 for tool in bash sh env git uv tmux perl curl; do ln -s "$(command -v "$tool")" "$scratch/tools/$tool"; done

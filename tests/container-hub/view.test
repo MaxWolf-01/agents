@@ -1274,9 +1274,15 @@ def the_rail(w: World) -> None:
     w.opened(w.page("show/unit-7/meanwhile.html", "<h1>meanwhile</h1>"), work)
     w.hears(lambda: None)
     intercept(v, "**/api/hub", lambda _: None)  # what brings its pages back is no read the hub's news happens to start
+    asked = []
+    intercept(v, "**/api/u/*", asked.append)  # the details of its unit, held until the look below
     account.focus()
     v.keyboard.press("Enter")
-    check("Enter on it brings them back at once, though the hub was read meanwhile", 1, views())
+    check("Enter on it brings back the page the tab knew before the hub answers anything, though the hub was read meanwhile", 1, views())
+    until(lambda: asked, "the tab to ask for the details of the account's unit")
+    v.unroute("**/api/u/*")
+    for details in asked:
+        details.continue_()
     settles("...the name keeping the keyboard", True, lambda: account.evaluate("e => e === document.activeElement"))
     settles("...and then the page an agent opened in it while it was hidden", 2, views)
     v.unroute("**/api/hub")
@@ -1530,6 +1536,9 @@ def sessions_beyond_the_two(w: World) -> None:
     until(lambda: v.locator(f'.unit[data-unit="{SECOND}"] .ic.new').count(), "the other orchestrator's news")
     v.keyboard.press("Control+Alt+Enter")
     settles("ctrl+alt+enter goes to the session with news, the keyboard on its page", (SECOND, True), lambda: (w.current(), w.holds_keyboard()))
+    until(lambda: re.search("opened .*news", w.log()), "the tab's word of the page that was the news")
+    w.settle()
+    check("...and it stays there as the page that was the news, opened before you came, lands", True, w.holds_keyboard())
     v.keyboard.press("Control+Alt+b")
     settles("the board marks the tickets of the unit you are in", ["drop-zone"], w.board_marks)
     v.keyboard.press("Control+Alt+1")
@@ -1556,15 +1565,28 @@ def sessions_beyond_the_two(w: World) -> None:
     w.hears(lambda: w.registered(unit, time.time(), "busy"))
     v.mouse.up()
     settles("a press whose release finds the rail redrawn is still a click, the rail showing what it heard meanwhile", (unit, "busy"), lambda: (w.current(), state()))
+    until(w.holds_keyboard, "the page the click went to to have the keyboard")  # it leaves the tab for that page, which ends a press held meanwhile
     with w.context.expect_page() as tab:
         v.mouse.move(*row_name(w, unit))
         v.mouse.down(button="middle")
+        v.evaluate("document.querySelector('#session-frames > .current iframe').contentWindow.focus()")  # as a page still loading takes the keyboard
         w.hears(lambda: w.registered(unit, time.time(), "idle"))
         v.mouse.up(button="middle")
     check("...and so is the middle button's", f"{w.origin}/u/{unit}", tab.value.url)
     tab.value.close()
     v.bring_to_front()
-    w.registered(unit, time.time(), "busy")
+    name(ORCHESTRATOR).click()
+    settles("(back in the first)", ORCHESTRATOR, w.current)
+    with w.context.expect_page() as tab:
+        v.mouse.move(*row_name(w, unit))
+        v.mouse.down()
+        v.mouse.up()
+        v.mouse.down(button="middle")
+        w.hears(lambda: w.registered(unit, time.time(), "busy"))
+        v.mouse.up(button="middle")
+    check("...pressed while the tab still goes where a click before it led, too", f"{w.origin}/u/{unit}", tab.value.url)
+    tab.value.close()
+    v.bring_to_front()
     settles("(at work again)", "busy", state)
     name(unit).click(button="right")
     w.registered(unit, time.time(), "idle")
@@ -2992,7 +3014,7 @@ class Laptop:
         self.pane, pid = w.tmux("display-message", "-p", "-t", "lap:", "#{pane_id} #{pane_pid}").split()
         (self.home / ".claude/sessions" / f"{pid}.json").write_text(json.dumps({
             "pid": int(pid), "procStart": started(pid), "sessionId": PEER, "status": "idle", "statusUpdatedAt": int(w.t0 * 1000) - 50_000,
-            "tmux": f"lap:@1.{self.pane}"}))
+            "cwd": str(self.home), "tmux": f"lap:@1.{self.pane}"}))
         self.shown = fakes.page(self.home / "notes/laptop.html", "<!doctype html><h1>written on the laptop</h1>")
         self.figure = fakes.page(self.home / "notes/figure.svg",
                                  '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>')

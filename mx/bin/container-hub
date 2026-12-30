@@ -345,11 +345,12 @@ the new code, and every event stream is back within a second. The new code answe
 that unit anew, one after another, those heard to have changed first. A hub started any other way, at a boot or after a
 crash, does the same from what the hub before it kept in --state, each session shown running or ended as it is now; with
 nothing kept, or what another version kept, it reads every unit before its first answer. Code that does not compile it leaves on disk, and says so once in its log. The pages' code
-(container-hub.html, the TypeScript of its script in mx/hub/page, diffview.html and the house fonts, tokens and keys it takes in) it
-reads at every request. bun, from PATH or from the checkout's node_modules, translates that script anew once it changed; an mx as
-released carries it translated and needs no bun. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
+(container-hub.html and diffview.html, the TypeScript of their scripts in mx/hub/page and mx/diffview/page, and the house fonts, tokens and keys
+they take in) it reads at every request. bun, from PATH or from the checkout's node_modules, translates a script anew once it changed; an mx as
+released carries both translated and needs no bun. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
 and names it again once the pages' code changes on disk; a page that runs other code reloads, once that loses nothing
-being typed, and a hub tab's frames reload with it. A diffview page is served on the template on disk, whichever one
+being typed, and a hub tab's frames reload with it. In a browser that would show the tab empty meanwhile, as Firefox does, a hub tab
+in sight waits until it is out of sight, or has had no key, click or turn of the wheel for 10 minutes. A diffview page is served on the template on disk, whichever one
 its file was rendered with.
 
 The line the Stop hook prints under a finished turn links the hub tab at that session's unit, /u/<session id> at the
