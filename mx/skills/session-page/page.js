@@ -186,7 +186,6 @@ pane.addEventListener("scroll", () => {
     if (follow === "scroll") { cur = blocks.indexOf(atTop()); onFold = null; mark() }
   })
 }, { passive: true })
-const SCROLLING_KEYS = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "])
 for (const ev of ["wheel", "touchstart"]) pane.addEventListener(ev, () => (follow = "scroll"), { passive: true })
 
 // ---- the tasks: what waits on the reader, each answer staged, the batch sent as one message
