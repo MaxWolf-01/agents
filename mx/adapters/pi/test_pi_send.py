@@ -101,9 +101,33 @@ def test_a_pi_session_keeps_its_pages_with_mxs_own_files_and_is_not_on_the_hub(c
 
 
 def test_another_sessions_message_is_left_in_the_mailbox_unless_the_pi_runs_without_a_terminal(own_home: Path) -> None:
-    pi = base_harness.LiveSession("s", own_home, "", pid=os.getpid(), name="", state="idle", updated=0)
-    pi_send.send(pi, "merged\nall of it", "hypervisor")
+    pi = base_harness.LiveSession("s", base_harness.state() / "pi", "", pid=os.getpid(), name="board", state="idle", updated=0)
+    assert base_harness.tell(None, pi, "merged\nall of it", "hypervisor", True) == "board has it"
     [(_, stored)] = mailbox.list_messages([mailbox.mail_dir("s")])
-    assert {key: stored[key] for key in ("from", "subject", "body")} == {"from": "hypervisor", "subject": "merged", "body": "merged\nall of it"}
+    assert {key: stored[key] for key in ("from", "subject", "body", "wake")} == {"from": "hypervisor", "subject": "merged", "body": "merged\nall of it", "wake": True}
     with pytest.raises(base_harness.Unreachable, match="without a terminal"):
-        pi_send.send(replace(pi, interactive=False), "merged", "hypervisor")
+        base_harness.tell(None, replace(pi, interactive=False), "merged", "hypervisor", True)
+
+
+def test_a_message_that_wakes_nobody_waits_until_the_session_opens_it_and_is_kept(call: pytest.MonkeyPatch) -> None:
+    pi = base_harness.LiveSession("s-pi", base_harness.state() / "pi", "", pid=os.getppid(), name="", state="idle", updated=0)
+    assert "is told of it at its next turn" in base_harness.tell(None, pi, "merged\nall of it", "k7m4 (board)", False)
+    base_harness.tell(None, pi, "needs you", "k7m4 (board)", True)
+    base_harness.tell(None, replace(pi, id="another", pid=os.getpid()), "not yours", "k7m4 (board)", False)
+    [(path, letter)] = base_harness.letters()
+    assert (letter["from"], letter["subject"], letter["body"]) == ("k7m4 (board)", "merged", "merged\nall of it")
+    mailbox.expire_mail(now=letter["at"] + 2 * mailbox.MAIL_TTL)
+    mailbox.open_letter(path, letter)
+    assert base_harness.letters() == []
+    [kept] = mailbox.read_dir("s-pi").iterdir()
+    assert json.loads(kept.read_text())["body"] == "merged\nall of it"
+    assert [m["body"] for _, m in mailbox.list_messages([mailbox.mail_dir("s-pi")])] == ["needs you"]
+
+
+def test_nothing_waits_for_a_shell_that_is_in_no_session(call: pytest.MonkeyPatch) -> None:
+    pi = base_harness.LiveSession("s-pi", base_harness.state() / "pi", "", pid=os.getppid(), name="", state="idle", updated=0)
+    base_harness.tell(None, pi, "merged", "k7m4 (board)", False)
+    assert len(base_harness.letters()) == 1
+    for variable in PI:
+        call.delenv(variable)
+    assert base_harness.letters() == []

@@ -494,7 +494,7 @@ def test_a_session_no_message_reaches_claims_nothing(world: World, monkeypatch: 
 
 def test_a_session_is_woken_with_the_message_it_has_and_not_for_one_it_read(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     woken = []
-    monkeypatch.setattr(link.base_harness, "wake_session", lambda *args: woken.append(args))
+    monkeypatch.setattr(operation_send, "wake_session", lambda *args, **_: woken.append(args))
     id = world.asks(LAP, PC, "build")
     world.talks(LAP, PC)
     silent(world, LAP, PC)
@@ -502,6 +502,30 @@ def test_a_session_is_woken_with_the_message_it_has_and_not_for_one_it_read(worl
         link.main(["wake", SESSION, f"{id}:remind:silent"])
         link.main(["wake", SESSION, "gone"])
     assert [(session, message) for session, _, _, message in woken] == [(SESSION, f"{id}:remind:silent")]
+
+
+def test_a_message_from_a_session_starts_the_one_that_ended_where_it_has_a_command_for_it_and_a_jobs_end_does_not(
+        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[list[str]] = []
+    monkeypatch.setattr(operation_send, "subprocess", SimpleNamespace(DEVNULL=None, run=lambda argv, **_: ran.append(argv) or SimpleNamespace(returncode=0)))
+    id = world.asks(LAP, PC, "build")
+    world[PC].ends_job("build")
+    with world[LAP].here():
+        base_harness.save(base_harness.by_context(SESSION) | {"start": ["hv", "start"]})
+    with world[PC].here():
+        mailbox.deposit(SESSION, msg("7-l", about="", sender="k7m4 (board)", body="merged", wake=False) | {"letter": True})
+        mailbox.deposit(SESSION, msg("7-w", about="", sender="k7m4 (board)", body="needs you"))
+        assert world[LAP].mail() == []
+    world.talks(LAP, PC)
+    assert {(m["id"], m["from"], m.get("letter", False)) for m in world[LAP].mail()} >= {("7-l", "k7m4 (board)", True), ("7-w", "k7m4 (board)", False)}
+    asked = {message for at, session, message, *_ in world.woken if (at, session) == (LAP, SESSION)}
+    assert asked == {"7-w", id}, "the letter wakes nobody"
+    with world[LAP].here():
+        link.main(["wake", SESSION, id])
+        assert ran == []
+        link.main(["wake", SESSION, "7-w"])
+        assert ran == [["hv", "start"]]
+        assert job_mail.wake_waiting_mailboxes() == 1, "as `job mail start` does, for what came while deliveries were stopped"
 
 
 def test_job_mail_names_the_links_held_and_why_one_waits(world: World, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -570,7 +594,7 @@ def test_a_hook_wakes_a_session_mx_has_no_record_of(own_home: Path, monkeypatch:
     agent = {"base": "claude", "pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": "no-record", "pane": "%7"}
     mailbox.deposit("no-record", msg("j-1", about="job:j-1"))
     woken: list[str] = []
-    monkeypatch.setattr(base_harness.ADAPTERS["claude"], "wake", lambda text, addr, mid="": (woken.append(mid) or True, "%7"))
+    monkeypatch.setattr(base_harness.ADAPTERS["claude"], "wake", lambda text, addr, mid="", **_: (woken.append(mid) or True, "%7"))
     monkeypatch.setattr(crossing, "started", lambda *args: link.main(list(args)))
     record_hook.wake_other("no-record", agent, msg("j-1", about="job:j-1"))
     assert woken == ["j-1"]

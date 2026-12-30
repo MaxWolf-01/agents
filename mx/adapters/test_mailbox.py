@@ -300,7 +300,7 @@ def test_legacy_jobs_without_id_are_handled_safely(own_home: Path, tmp_path: Pat
 # ---- 30-day expiry & `job log` note -----------------------------------------
 
 
-def test_unread_mail_expires_after_30_days_and_notes_the_job(own_home: Path, tmp_path: Path) -> None:
+def test_a_jobs_unread_mail_expires_after_30_days_and_notes_the_job(own_home: Path, tmp_path: Path) -> None:
     jobs = tmp_path / "jobs"
     now = 1_800_000_000.0
     old_at = now - mailbox.MAIL_TTL - 10
@@ -318,10 +318,20 @@ def test_unread_mail_expires_after_30_days_and_notes_the_job(own_home: Path, tmp
     (mailbox.mail_root() / "note.txt").write_text("hi")
 
     expired = mailbox.expire_mail(now=now, jobs_dir=jobs)
-    assert {m["id"] for m in expired} == {"j-stale", "j-prev", "p-old"}
+    assert {m["id"] for m in expired} == {"j-stale", "j-prev"}
     assert "expired after 30 days" in (jobs / "stale" / "expired").read_text()
     assert "expired after 30 days" in (jobs / "replaced" / "prev" / "expired").read_text()
-    assert [m["id"] for _, m in mailbox.list_messages([mailbox.mail_dir(SESSION)])] == ["j-fresh"]
+    assert [m["id"] for _, m in mailbox.list_messages([mailbox.mail_dir(SESSION)])] == ["p-old", "j-fresh"], "what a session wrote waits until it is read"
+
+
+# ---- letters ----------------------------------------------------------------
+
+
+def test_a_base_harness_that_tells_of_no_letters_is_given_one_whole(own_home: Path, tmp_path: Path) -> None:
+    rec = make_record(SESSION, CONTEXT)
+    mailbox.deposit(SESSION, msg("1-l", about="", sender="k7m4 (board)", body="merged\nall of it", wake=False) | {"letter": True})
+    context, _ = mailbox.for_session_hook(SESSION, CONTEXT, None, rec, prompt="hi", jobs_dir=tmp_path / "jobs")
+    assert "[k7m4 (board)] merged\nall of it" in context, "as where a session of pi's goes on in Claude Code"
 
 
 # ---- `job mail`, `stop`, `start`, `again` ------------------------------------

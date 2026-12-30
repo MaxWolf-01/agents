@@ -4,9 +4,12 @@ A session's mailbox is `state() / "mail" / <session id>/`, one JSON file per unr
 
     {"id": str, "about": str, "from": str, "subject": str, "body": str, "at": float, "wake": bool}
 
+A letter, one with `"letter": true`, wakes nobody and waits until its session opens it (`sessions inbox`), where the base harness tells a session who wrote it (LETTERS); on any other it is a message as the rest.
+What a session opened is kept in `state() / "mail-read" / <session id>/`.
+
 A message for a session that another machine has waits in `state() / "links" / "out" / <session id>/` instead, which no session reads, until that machine has it on its disk (`crossing.py`); `machine` in one says which machine it came from.
 Messages about the same job run (`about`, such as `job:<job id>`) share one filename, so a later reminder or end replaces an earlier unread message of that run atomically while leaving unread ends of earlier runs of the same name intact.
-A message stays in the mailbox until its `id` stands in the session's transcript (or 30 days pass, when `job log` notes the expiry).
+A message stays in the mailbox until its `id` stands in the session's transcript (or, of a job's, until 30 days pass, when `job log` notes the expiry).
 Transient `.given-<pid>-<began>` markers inside a mailbox folder keep rapid step hooks in one process from doubling a message before the transcript flushes, and go once the folder empties.
 
 Only the standard library, since every prompt hook imports this.
@@ -55,6 +58,10 @@ def mail_dir(session_id: str) -> Path:
 
 def out_root() -> Path:
     return state() / "links" / "out"
+
+
+def read_dir(session_id: str) -> Path:
+    return state() / "mail-read" / session_id
 
 
 def box(session_id: str) -> Path:
@@ -168,6 +175,15 @@ def job_name_of(msg: dict) -> str | None:
     return None
 
 
+def sender_of(msg: dict) -> str:
+    """Who sent the message; nothing of one about a job, which says so itself."""
+    return "" if job_name_of(msg) else str(msg.get("from", ""))
+
+
+def signed(body: str, sender: str) -> str:
+    return f"[{sender}] {body}" if sender else body
+
+
 def should_replace(existing: dict, incoming: dict) -> bool:
     """Whether `incoming` replaces `existing` in the same slot."""
     cur_id, new_id = str(existing.get("id", "")), str(incoming.get("id", ""))
@@ -206,7 +222,7 @@ def deposit(session_id: str, message: dict) -> Path:
         "body": str(message["body"]),
         "at": float(message.get("at", time.time())),
         "wake": bool(message.get("wake", True)),
-    } | {key: str(message[key]) for key in ("machine", "status") if message.get(key)}
+    } | {key: str(message[key]) for key in ("machine", "status") if message.get(key)} | ({"letter": True} if message.get("letter") else {})
     with locked_dir(folder):
         if (existing := load_message(path)) is not None and not should_replace(existing, payload):
             return path
@@ -283,6 +299,20 @@ def list_messages(folders: Iterable[Path]) -> list[tuple[Path, dict]]:
     return found
 
 
+def letters(session_id: str, context_id: str = "") -> list[tuple[Path, dict]]:
+    """The letters the session has not opened, oldest first."""
+    return [(path, msg) for path, msg in list_messages(mailboxes_for(session_id, context_id)) if msg.get("letter")]
+
+
+def open_letter(path: Path, letter: dict) -> None:
+    """It no longer waits, and is kept."""
+    kept = read_dir(resolve_session(path.parent.name)) / mail_filename("", letter["id"])
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    with locked_dir(path.parent):
+        path.replace(kept)
+    _cleanup_empty_folder(path.parent)
+
+
 # ---- transcript deduplication and hook delivery ------------------------------
 
 
@@ -292,7 +322,7 @@ def format_mail(messages: list[dict], already_in_prompt: set[str] | None = None)
     parts = []
     for msg in messages:
         mark = MAIL_MARK.format(id=msg["id"])
-        parts.append(mark if msg["id"] in in_prompt else f"{msg['body']}\n{mark}")
+        parts.append(mark if msg["id"] in in_prompt else f"{signed(msg['body'], sender_of(msg))}\n{mark}")
     return "\n\n".join(parts)
 
 
@@ -389,7 +419,7 @@ def is_unread(session_id: str, msg_id: str, context_id: str = "") -> bool:
 
 
 def expire_mail(now: float | None = None, jobs_dir: Path | None = None, ttl: float = MAIL_TTL) -> list[dict]:
-    """Delete unread mail older than `ttl` seconds, noting expiry in each job's directory where it matches."""
+    """Delete unread mail of jobs older than `ttl` seconds, noting expiry in each job's directory where it matches."""
     at = time.time() if now is None else now
     jroot = jobs_root() if jobs_dir is None else jobs_dir
     expired: list[dict] = []
@@ -400,7 +430,7 @@ def expire_mail(now: float | None = None, jobs_dir: Path | None = None, ttl: flo
                 msg = load_message(path)
                 if msg is None:
                     continue
-                if at - float(msg.get("at", at)) > ttl:
+                if at - float(msg.get("at", at)) > ttl and not sender_of(msg):
                     note_job_expired(jroot, msg, at)
                     path.unlink(missing_ok=True)
                     expired.append(msg)
@@ -999,7 +1029,7 @@ def waiting_mail(
                 "since": iso(float(msg.get("at", at))),
                 "at": float(msg.get("at", at)),
                 "subject": str(msg.get("subject", "")),
-                "why": why,
+                "why": "session has yet to open it" if msg.get("letter") and why == "waiting for next prompt or wake" else why,
             })
 
     items.sort(key=lambda item: (item["at"], item["id"]))

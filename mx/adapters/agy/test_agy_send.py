@@ -174,8 +174,11 @@ def test_wake_resumed_session_in_pane_or_returns_false_when_closed(
     running(state="idle")
     assert agy_send.wake(END, CLOSED, "m1", tmux=pane_of(1)) == (False, f"no idle agy pane holds session {FIRST}")
     monkeypatch.setattr(agy_send.Terminal, "holds_nothing", lambda self, pane: True)
-    monkeypatch.setattr(agy_send.Terminal, "paste", lambda self, pane, text: "")
+    pasted: list[str] = []
+    monkeypatch.setattr(agy_send.Terminal, "paste", lambda self, pane, text: pasted.append(text) or "")
     assert agy_send.wake(END, CLOSED, "m1", tmux=pane_of(os.getpid())) == (True, "%7")
+    agy_send.wake("merged", CLOSED, "m1", tmux=pane_of(os.getpid()), sender="k7m4 (board)")
+    assert pasted == [END, "[k7m4 (board)] merged"]
     monkeypatch.setattr(agy_send.Terminal, "paste", lambda self, pane, text: "tmux failed")
     assert agy_send.wake(END, CLOSED, "m1", tmux=pane_of(os.getpid())) == (False, "tmux failed")
 
@@ -207,12 +210,6 @@ def test_deliver_for_closed_or_unattended_agy_session(own_home: Path, monkeypatc
     assert len(mailbox.list_messages([mailbox.mail_dir(FIRST)])) == 1
     unattended = json.dumps({"base": "agy", "unattended": True, **CLOSED})
     assert base_harness.deliver(END, unattended)[0] == NO_WAY
-
-
-def test_send_raises_unreachable_for_agy(own_home: Path) -> None:
-    live = base_harness.LiveSession(FIRST, own_home, "", pid=1, name="", state="idle", updated=0)
-    with pytest.raises(base_harness.Unreachable):
-        agy_send.send(live, "hi", "lead")
 
 
 @pytest.mark.starts_process

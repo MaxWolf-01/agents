@@ -13,11 +13,12 @@ from pathlib import Path
 
 import mailbox
 from base_harness import holding, implementing
-from operation_hook import current
-from operation_record import by_context, gone_to, is_open, record_in, records
+from operation_hook import current, session_id
+from operation_record import anywhere, by_context, called, copy_with, gone_to, host, is_open, let_go_to, machine_of, record_in, records
 from operation_sessions import LiveSession, began, live_sessions, registries
 
-ADAPTER_DEFINES = ("send", "address", "wake")
+ADAPTER_DEFINES = ("address", "wake", "LETTERS")
+# LETTERS says whether its sessions are told of the letters in their mailbox, and open them themselves; any other session is given each message whole.
 
 # Outcomes of `deliver`: in the session's mailbox, or no way to reach it.
 SENT, NO_WAY = 0, 3
@@ -37,10 +38,66 @@ class NotTaken(str):
     """Why words typed into a session's terminal wait in its input box: they were typed, but not sent."""
 
 
-def send(session: LiveSession, text: str, sender: str) -> None:
-    """Give the session `text` as a message from `sender`; raises Unreachable where it took none."""
-    adapter = holding("sessions", session.home)
-    adapter.send(session, text, sender)
+def tell(record: dict | None, session: LiveSession | None, text: str, sender: str, wake: bool) -> str:
+    """Leave a session a message from `sender` in its mailbox, on whichever machine has it, and say how it goes on from
+    there. `session` is the process that has it open here, `record` what mx keeps of it, and one of the two may be missing.
+    Without `wake`, a session that is told of its letters opens it when it chooses. Any other has it at once, or as soon as
+    it can. A `wake` also starts a session that has ended and has a command for it. Raises Unreachable where nobody would read it."""
+    adapter = holding("sessions", session.home) if session else next(a for a in implementing("send") if a.name == record["contexts"][-1]["harness"])
+    name = called(record) if record else session.name or session.id
+    if session and adapter.name == "pi" and not session.interactive:
+        raise Unreachable(f"pi process {session.pid} runs without a terminal, where mx gives a session no message")
+    if record and record["machine"]["host"] != host() and (copy := copy_with(anywhere(record["contexts"][-1]["id"]))):
+        let_go_to(record["id"], machine_of(copy), record["machine"]["moves"])
+    target = record["id"] if record else mailbox.resolve_session(session.id)
+    letter = adapter.LETTERS and not wake
+    message = {"id": f"{time.time_ns()}-{secrets.token_hex(4)}", "from": sender, "subject": text.strip().partition("\n")[0][:80], "body": text, "at": time.time(),
+               "wake": not letter, "letter": letter}
+    mailbox.deposit(target, message)
+    if away := gone_to(target):
+        import crossing  # which imports what this one is part of
+
+        crossing.start_links({away.at})
+        return f"on its way to {name}, which is on {away.at}"
+    if mailbox.is_stopped():
+        return f"kept for {name} until `job mail start`, since deliveries are stopped"
+    if not session:
+        if wake and record["start"]:
+            if failed := start_again(record):
+                raise Unreachable(f"it has ended, and finds the message when it is resumed: {failed}")
+            return f"{name} was started on it"
+        return f"{name} has ended, and finds it when it is resumed"
+    if letter:
+        return f"waits for {name}, which is told of it at its next turn; --wake starts one"
+    at = {"base": adapter.name, "pid": session.pid, "started": began(session.pid), "session": session.id}
+    given, why = wake_session(target, at, text, message["id"], wait=0, sender=sender)
+    if given:
+        return f"{name} has it"
+    import crossing
+
+    crossing.started("wake", target, message["id"], json.dumps(at))  # which waits for a turn that is ending
+    return f"{name} has it at its next step or prompt: {why}"
+
+
+def wake_for(session: str, msg: dict, address: dict | None = None, wait: float = TURN_END_WAIT) -> tuple[bool, str]:
+    """Wake a session on this machine for a message in its mailbox, as `wake_session`. One that has ended and has a command
+    that starts it is started, but for no job's end."""
+    sender, record = mailbox.sender_of(msg), by_context(session)
+    if sender and record and record["start"] and not is_open(record):
+        failed = start_again(record)
+        return not failed, failed
+    return wake_session(session, address, msg["body"], msg["id"], wait=wait, sender=sender)
+
+
+def start_again(record: dict) -> str:
+    """Start a session that has ended by the command its record holds; why it did not start, else nothing."""
+    code = subprocess.run(record["start"], stdin=subprocess.DEVNULL, check=False).returncode
+    return f"{' '.join(record['start'])} exited {code}" if code else ""
+
+
+def letters() -> list[tuple[Path, dict]]:
+    """The letters that the session this process runs in has not opened, oldest first."""
+    return mailbox.letters(mailbox.resolve_session(session_id()), session_id()) if address() else []
 
 
 def address() -> str:
@@ -151,12 +208,12 @@ def drain_inotify(fd: int) -> None:
             os.read(fd, 65536)
 
 
-def _woken(adapter: object, text: str, addr: dict, msg_id: str, by: float) -> tuple[bool, str]:
+def _woken(adapter: object, text: str, addr: dict, msg_id: str, by: float, sender: str) -> tuple[bool, str]:
     """The adapter's `wake`, asked again until the monotonic clock reads `by` where tmux gives no answer in time, as on a
     loaded machine. Whether anything was typed by then is the adapter's to say, with a NotTaken."""
     while True:
         try:
-            return adapter.wake(text, addr, msg_id)
+            return adapter.wake(text, addr, msg_id, sender=sender)
         except subprocess.TimeoutExpired as slow:
             if time.monotonic() >= by:
                 return False, f"tmux gave no answer: {slow}"
@@ -171,6 +228,7 @@ def _wait_and_wake(
     pid: int,
     last_why: str,
     deadline: float,
+    sender: str = "",
 ) -> tuple[bool, str]:
     """Wait on kernel events for a busy or starting session to go idle or remove `msg_id`, until the monotonic clock
     reads `deadline`."""
@@ -192,7 +250,7 @@ def _wait_and_wake(
             if entry.state in ("idle", "background"):
                 if msg_id and not mailbox.is_unread(session_id, msg_id, fallback_ctx):
                     return False, "already delivered"
-                return _woken(adapter, text, addr, msg_id, deadline)
+                return _woken(adapter, text, addr, msg_id, deadline, sender)
             if entry.state not in ("busy", "starting"):
                 return False, f"session is {entry.state}"
             left = deadline - time.monotonic()
@@ -210,6 +268,7 @@ def wake_session(
     msg_id: str = "",
     *,
     wait: float = TURN_END_WAIT,
+    sender: str = "",
 ) -> tuple[bool, str]:
     """Wake an idle session on this machine once, or wait for a busy/starting session through its turn-end hook gap.
 
@@ -217,7 +276,7 @@ def wake_session(
     resume or handoff), that adapter wakes it; otherwise falls back to `fallback_address`. Skips waking when `msg_id`
     is no longer unread in the session's mailbox or already stands in its transcript. When the session is `busy` or
     `starting`, waits on kernel events (inotify + pidfd) until it becomes idle, reads the message, exits, or `wait`
-    seconds pass.
+    seconds pass. A `sender` is named to the session, which the message itself does not.
     """
     if away := gone_to(mailbox.resolve_session(session_id)):
         return False, f"the session is on {away.at}"
@@ -228,13 +287,13 @@ def wake_session(
     if adapter is None or addr is None:
         return False, "session is closed"
     deadline = time.monotonic() + wait
-    ok, why = _woken(adapter, text, addr, msg_id, deadline)
+    ok, why = _woken(adapter, text, addr, msg_id, deadline, sender)
     if ok or wait <= 0 or isinstance(why, NotTaken):  # a second try could type it twice
         return ok, why
     entry = _live_entry(addr)
     if entry is None or entry.state not in ("busy", "starting", "idle", "background"):
         return False, why
-    return _wait_and_wake(session_id, fallback_address, fallback_ctx, text, msg_id, entry.pid, why, deadline)
+    return _wait_and_wake(session_id, fallback_address, fallback_ctx, text, msg_id, entry.pid, why, deadline, sender)
 
 
 def deliver(
@@ -283,5 +342,5 @@ def deliver(
         crossing.start_links({away.at})
         return SENT, f"kept here until {away.at}, which has session {target}, has it"
     if wake and not mailbox.is_stopped():
-        wake_session(target, to, text, msg_id)
+        wake_session(target, to, text, msg_id, sender=mailbox.sender_of(message))
     return SENT, f"the mailbox of session {target}"

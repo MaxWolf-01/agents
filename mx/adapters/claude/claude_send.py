@@ -4,24 +4,19 @@ import json
 import os
 import socket
 
-from base_harness import LiveSession, Tmux, Unreachable, began, own_tmux
+from base_harness import Tmux, began, own_tmux
 from claude_hook import session_id
-from claude_sessions import registry
-from claude_type import Terminal
+from claude_type import Terminal, processes
+from mailbox import MAIL_MARK, signed
 
 HOLDS = ("messagingSocketPath",)
 
+LETTERS = False
 INBOX_SECONDS = 5  # how long a session has to take a message
 
 
-def send(session: LiveSession, text: str, sender: str) -> None:
-    """Write the message to the session's inbox socket."""
-    try:
-        inbox = json.loads((registry(session.home) / f"{session.pid}.json").read_text()).get("messagingSocketPath")
-    except (OSError, ValueError):
-        inbox = None
-    if not inbox:
-        raise Unreachable("it has no inbox socket")
+def pushed(inbox: str, text: str, sender: str) -> bool:
+    """Whether a session took the message from its inbox socket."""
     try:
         with socket.socket(socket.AF_UNIX) as connection:
             connection.settimeout(INBOX_SECONDS)
@@ -30,8 +25,9 @@ def send(session: LiveSession, text: str, sender: str) -> None:
             connection.shutdown(socket.SHUT_WR)
             while connection.recv(4096):  # it closes the connection once it has read the message
                 pass
-    except OSError as error:
-        raise Unreachable(f"{inbox}: {error}") from error
+    except OSError:
+        return False
+    return True
 
 
 def framed(text: str, sender: str) -> str:
@@ -53,12 +49,17 @@ def address() -> dict:
     return {"pid": pid, "started": began(pid), "session": session_id(), "pane": os.environ.get("TMUX_PANE", "")}
 
 
-def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux) -> tuple[bool, str]:
-    """Wake an idle Claude Code session once, without waiting, by typing into its tmux pane.
+def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux, sender: str = "") -> tuple[bool, str]:
+    """Wake an idle Claude Code session once, without waiting: by its inbox socket where another's message has a `sender`,
+    which Claude Code then tells apart from what its user types, else by typing into its tmux pane.
 
     Returns `(True, pane)` when pasted, or `(False, why)` when the session is closed, busy, waiting on a dialog,
     starting, outside tmux, or has a draft in its input box (the mailbox delivers at its next prompt or turn end).
     """
+    entry = next((p for p in processes() if int(p["pid"]) == address["pid"]), {})
+    inbox = entry.get("messagingSocketPath")
+    if sender and inbox and entry.get("status") in ("idle", "shell") and pushed(inbox, f"{text}\n{MAIL_MARK.format(id=msg_id)}", sender):
+        return True, inbox
     terminal = Terminal(tmux)
     pane, entry, why = terminal.find(address["pid"], address.get("started"), address.get("session", ""), address.get("pane", ""))
     if not pane:
@@ -67,4 +68,4 @@ def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux) -> t
         return False, f"the session in tmux pane {pane} runs without a terminal to type into"
     if entry and entry.get("status") not in ("idle", "shell"):
         return False, f"the session in tmux pane {pane} is {entry.get('status') or 'starting'}"
-    return terminal.wake(pane, terminal.quoted(text))
+    return terminal.wake(pane, terminal.quoted(signed(text, sender)))

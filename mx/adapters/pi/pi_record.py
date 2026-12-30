@@ -25,4 +25,4 @@ def titled(event) -> str:
 
 
 def runs_on(event) -> dict:
-    return {field: event.hook[field] for field in ("runs_on", "context") if field in event.hook}
+    return {field: event.hook[field] for field in ("runs_on", "context", "start") if field in event.hook}

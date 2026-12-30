@@ -23,6 +23,7 @@ import forked
 import agy_registry
 import front_end
 import looks
+import mailbox
 import retro_collect
 
 HERE = Path(__file__).resolve().parent
@@ -257,7 +258,7 @@ def test_a_payload_no_agy_hands_over_starts_no_session(home: Path, monkeypatch: 
 
 
 @pytest.mark.starts_process
-def test_a_session_is_listed_beside_a_claude_code_one_and_takes_no_message(
+def test_a_session_is_listed_beside_a_claude_code_one_and_a_message_waits_for_it(
         home: Path, start: Callable[..., Agy], monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> None:
     """Its tmux pane is read off its process, which agy's registry leaves out."""
     registry = home / ".claude" / "sessions"
@@ -273,8 +274,11 @@ def test_a_session_is_listed_beside_a_claude_code_one_and_takes_no_message(
     claude, other = json.loads(forked.run([sessions, "list"], check=True).stdout)
     assert (claude["harness"], claude["id"], claude["pane"]) == ("claude", SECOND, None)
     assert other == {"session": None, "code": None, "names": [], "ids": [], "harness": "agy", "id": FIRST, "name": "", "state": "busy", "cwd": str(home / "lamp"), "pid": agy.pid, "pane": "%21", "background": False, "status": None}
-    told = forked.run([sessions, "tell", "--pid", str(agy.pid), "--sender", "hypervisor"], input="hi")
-    assert (told.returncode, told.stderr) == (1, f"{FIRST} cannot be messaged: agy tells the way in to the session's own commands alone\n")
+    mailbox.stop_deliveries()
+    told = forked.run([sessions, "tell", "--pid", str(agy.pid), "--sender", "hypervisor"], input="hi", check=True)
+    assert told.stdout == f"kept for {FIRST} until `job mail start`, since deliveries are stopped\n"
+    [(_, waits)] = mailbox.list_messages([mailbox.mail_dir(FIRST)])
+    assert (waits["from"], waits["body"], "letter" in waits) == ("hypervisor", "hi", False), "agy is given a message whole, by its next step"
 
 
 def test_a_session_starts_on_its_model_with_the_prompt_as_its_first_message(home: Path) -> None:

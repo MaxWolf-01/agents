@@ -337,8 +337,9 @@ def asks(peer: str, start: bool, job: str = "") -> None:
 
 def wakes(session: str, message: str, address: str = "null") -> None:
     folders = mailbox.mailboxes_for(session)
-    if body := next((msg["body"] for _, msg in mailbox.list_messages(folders) if msg["id"] == message), ""):
-        base_harness.wake_session(session, json.loads(address), body, message)
+    msg = next((msg for _, msg in mailbox.list_messages(folders) if msg["id"] == message), None)
+    if msg:
+        base_harness.wake_for(session, msg, json.loads(address))
 
 
 def main(args: list[str]) -> None:

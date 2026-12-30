@@ -5,10 +5,12 @@
 // until the first prompt records it; a fork does not. Legacy files left in `pi-inbox/` by an earlier release are still
 // drained so no in-flight job's end is lost across an upgrade.
 //
+// A letter wakes nobody: the session's next turn is told who sent it and its subject, and `sessions inbox` opens it.
+//
 // While pi works, the message goes in at the end of a turn, as an entry pi writes at once: Escape empties the queue that
 // `pi.sendMessage` puts it in.
 
-import { closeSync, existsSync, type FSWatcher, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, watch } from "node:fs";
+import { closeSync, existsSync, type FSWatcher, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -29,7 +31,7 @@ const STARTING = 1000;
 const AGAIN = 1000;
 
 /** What a session is given of a message in its mailbox (or legacy `pi-inbox/`). */
-export type Message = { id: string; body: string; about?: string; from?: string; subject?: string; at?: number; wake?: boolean };
+export type Message = { id: string; body: string; about?: string; from?: string; subject?: string; at?: number; wake?: boolean; letter?: boolean };
 /** A session in the process that holds it: whether a resume would find what it holds, and which messages those are. */
 export type Holder = { session: string; context?: string; pid: string; began: string; durable: boolean; file?: string | undefined; held: Set<string> };
 
@@ -39,7 +41,8 @@ export function readsInbox(pi: ExtensionAPI) {
 	const own = thisProcess();
 	let openedAt = Date.now() / 1000;
 	const given = new Set<string>();
-	const watchers = new Map<string, FSWatcher>();
+	const announced = new Set<string>();
+	const watches = watching(() => look());
 	let ctx: ExtensionContext | undefined;
 	let inheritedSession: string | undefined;
 	let resting = true;
@@ -63,38 +66,9 @@ export function readsInbox(pi: ExtensionAPI) {
 		return { ...own, session, context: contextId, durable: !file || existsSync(file), file, held };
 	};
 
-	const closeWatchers = () => {
-		for (const w of watchers.values()) w.close();
-		watchers.clear();
-	};
-
-	const watchDir = (dir: string) => {
-		if (watchers.has(dir) || !existsSync(dir)) return;
-		try {
-			const w = watch(dir, () => look());
-			w.on("error", () => {
-				w.close();
-				watchers.delete(dir);
-			});
-			watchers.set(dir, w);
-		} catch {}
-	};
-
-	const ensureWatches = (current?: ExtensionContext) => {
-		mkdirSync(mailRoot, { recursive: true });
-		const wanted = new Set<string>([mailRoot]);
-		if (current) {
-			const h = holder(current);
-			for (const folder of mailboxesFor(stateDir, h.session, h.context)) wanted.add(folder);
-		}
-		if (existsSync(legacyInbox)) wanted.add(legacyInbox);
-		for (const [dir, w] of watchers) {
-			if (!wanted.has(dir) || !existsSync(dir)) {
-				w.close();
-				watchers.delete(dir);
-			}
-		}
-		for (const dir of wanted) watchDir(dir);
+	const ensureWatches = (current: ExtensionContext) => {
+		const h = holder(current);
+		watches.over(mailboxesFor(stateDir, h.session, h.context));
 	};
 
 	const clearAll = (current: ExtensionContext) => {
@@ -113,7 +87,8 @@ export function readsInbox(pi: ExtensionAPI) {
 		clearMail(folders, h.durable, h.held, h.file);
 		if (existsSync(legacyInbox)) clearLegacy(legacyInbox, { ...h, session: h.context ?? h.session });
 		if (isStopped(mailRoot)) return { message: undefined, triggerTurn: false, later: false };
-		const messages = readMail(folders, h.held);
+		if (existsSync(legacyInbox)) adoptLegacy(stateDir, legacyInbox);
+		const messages = readMail(folders, h.held).filter(({ letter }) => !letter);
 		let later = false;
 		if (existsSync(legacyInbox)) {
 			const legacy = takeLegacy(legacyInbox, { ...h, session: h.context ?? h.session });
@@ -124,7 +99,7 @@ export function readsInbox(pi: ExtensionAPI) {
 		for (const { id } of fresh) given.add(id);
 		const triggerTurn = fresh.some((m) => m.wake !== false && (typeof m.at !== "number" || m.at >= openedAt));
 		const message = fresh.length
-			? { customType: TYPE, content: fresh.map(({ body }) => body).join("\n\n"), display: true, details: { ids: fresh.map(({ id }) => id) } }
+			? { customType: TYPE, content: fresh.map(signed).join("\n\n"), display: true, details: { ids: fresh.map(({ id }) => id) } }
 			: undefined;
 		return { message, triggerTurn, later };
 	};
@@ -146,7 +121,7 @@ export function readsInbox(pi: ExtensionAPI) {
 	pi.on("session_start", (event, started) => {
 		if (started.mode !== "tui") return;
 		clearTimeout(timer);
-		closeWatchers();
+		watches.close();
 		ctx = started;
 		resting = true;
 		const parent = event.reason === "startup" ? started.sessionManager.getHeader()?.parentSession : undefined;
@@ -178,6 +153,14 @@ export function readsInbox(pi: ExtensionAPI) {
 		pi.sendUserMessage([{ type: "text", text }, ...images], { deliverAs: "followUp", expandPromptTemplates: true });
 		return { action: "handled" };
 	});
+	pi.on("before_agent_start", () => {
+		if (!ctx || isStopped(mailRoot)) return;
+		const h = holder(ctx);
+		const fresh = readMail(mailboxesFor(stateDir, h.session, h.context), h.held).filter(({ id, letter }) => letter && !announced.has(id));
+		for (const { id } of fresh) announced.add(id);
+		const lines = fresh.map(({ id, from, subject }) => `- ${id.slice(id.lastIndexOf("-") + 1)}, from ${from}: ${subject}`);
+		if (lines.length) return { message: { customType: TYPE, content: ["Unread in your mailbox, each opened by `sessions inbox` with its id:", ...lines].join("\n"), display: true, details: { ids: [] } } };
+	});
 	pi.on("agent_start", () => {
 		clearTimeout(timer);
 		resting = false;
@@ -202,40 +185,99 @@ export function readsInbox(pi: ExtensionAPI) {
 	});
 	pi.on("session_shutdown", () => {
 		clearTimeout(timer);
-		closeWatchers();
+		watches.close();
 		if (ctx) clearAll(ctx);
 		ctx = undefined;
 	});
 }
 
+/** Who sent a message; nothing of one about a job, which says so itself. */
+const senderOf = ({ from = "", about = "" }: Message) => (from.startsWith("job ") || about.startsWith("job:") ? "" : from);
+const signed = (message: Message) => (senderOf(message) ? `[${senderOf(message)}] ${message.body}` : message.body);
+
+/** When a message was sent. */
+export const sentAt = ({ at }: Message) => new Date(Math.round((at ?? 0) * 1000));
+
 /**
- * For a pi whose extension keeps its messages itself, under a session id of its own that mx has no record of: each call
- * hands `keep` what waits for `session`, oldest first, with when it was sent, and removes a message once `keep` has it.
- * A call during another hands over nothing.
+ * For a pi whose extension keeps its messages itself, as the context `session`: hands `keep` all that wait for it but the
+ * letters, oldest first, now and whenever more come. Those `keep` takes, by returning true, are put with the ones the
+ * session has read; the others wait for the next look.
  */
-export function handsOver(session: string, keep: (message: Omit<Message, "at"> & { at: Date }) => Promise<void>): () => Promise<void> {
-	let handing = false;
-	return async () => {
-		const { mailRoot, legacyInbox } = places();
-		if (handing || isStopped(mailRoot)) return;
-		handing = true;
+export function handsOver(session: string, keep: (messages: Message[]) => boolean, failed: (error: unknown) => void) {
+	const { stateDir, mailRoot, legacyInbox } = places();
+	const waiting = () => readMail(mailboxesFor(stateDir, session, session), new Set());
+	const look = () => {
 		try {
-			const [folder, holder] = [path.join(mailRoot, session), { ...thisProcess(), session, durable: true, held: new Set<string>() }];
-			for (const message of [...takeLegacy(legacyInbox, holder).messages, ...readMail([folder], holder.held)]) {
-				await keep({ ...message, at: new Date((message.at ?? Date.now() / 1000) * 1000) });
-				holder.held.add(message.id);
-				clearMail([folder], true, holder.held);
-				clearLegacy(legacyInbox, holder);
-			}
-		} finally {
-			handing = false;
+			adoptLegacy(stateDir, legacyInbox, session);
+			watches.over(mailboxesFor(stateDir, session, session));
+			const messages = isStopped(mailRoot) ? [] : waiting().filter(({ letter }) => !letter);
+			if (!messages.length || !keep(messages)) return;
+			clearMail(mailboxesFor(stateDir, session, session), true, new Set(messages.map(({ id }) => id)), undefined, readOf(stateDir, session));
+		} catch (error) {
+			failed(error);
 		}
 	};
+	const watches = watching(look, { persistent: false });
+	look();
+	return { look, letters: () => waiting().filter(({ letter }) => letter), stop: watches.close };
 }
+
+/** Puts a message in the mailbox of the session a context is of, whole or not at all; one that is there already stays one. */
+export function leave(session: string, message: Message, stateDir = places().stateDir) {
+	const folder = path.join(stateDir, "mx", "mail", resolveSession(path.join(stateDir, "mx", "sessions"), session));
+	mkdirSync(folder, { recursive: true });
+	const name = `msg-${encodeURIComponent(message.id)}.json`;
+	const partial = path.join(folder, `.${name}`);
+	writeFileSync(partial, JSON.stringify(message));
+	synced(partial);
+	renameSync(partial, path.join(folder, name));
+}
+
+/** Every message of the session a context is of: those that wait, and those it has read that are kept. */
+export function everyMessage(session: string): { message: Message; read: boolean }[] {
+	const { stateDir, legacyInbox } = places();
+	const files = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".json")).map((name) => path.join(dir, name)) : []);
+	const before = files(path.join(legacyInbox, "read")).filter((file) => path.basename(file).startsWith(`${session}@`));
+	const read = [...before, ...files(readOf(stateDir, session))].map((file) => ({ file, read: true }));
+	const waits = mailboxesFor(stateDir, session, session).flatMap(files).map((file) => ({ file, read: false }));
+	return [...read, ...waits].flatMap(({ file, read }) => {
+		const message = loadMessage(file);
+		return message ? [{ message: { ...message, at: message.at ?? legacyAt(file, message) }, read }] : [];
+	});
+}
+
+/** Where the messages are kept that a session opened, or its extension took. */
+const readOf = (stateDir: string, session: string) => path.join(stateDir, "mx", "mail-read", resolveSession(path.join(stateDir, "mx", "sessions"), session));
 
 function places() {
 	const stateDir = process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state");
 	return { stateDir, mailRoot: path.join(stateDir, "mx", "mail"), legacyInbox: path.join(stateDir, "mx", "pi-inbox") };
+}
+
+/** Has `look` called whenever something comes to or leaves the mail root, the mailboxes it was last told of, or the legacy inbox. */
+function watching(look: () => void, options: { persistent?: boolean } = {}) {
+	const { mailRoot, legacyInbox } = places();
+	const watchers = new Map<string, FSWatcher>();
+	const drop = (dir: string) => {
+		watchers.get(dir)?.close();
+		watchers.delete(dir);
+	};
+	return {
+		over(folders: string[]) {
+			mkdirSync(mailRoot, { recursive: true });
+			const wanted = new Set([mailRoot, ...folders, legacyInbox].filter((dir) => existsSync(dir)));
+			for (const dir of watchers.keys()) if (!wanted.has(dir)) drop(dir);
+			for (const dir of wanted) {
+				if (watchers.has(dir)) continue;
+				try {
+					watchers.set(dir, watch(dir, options, () => look()).on("error", () => drop(dir)));
+				} catch {} // it went meanwhile
+			}
+		},
+		close() {
+			for (const dir of watchers.keys()) drop(dir);
+		},
+	};
 }
 
 const thisProcess = () => ({ pid: String(process.pid), began: began(process.pid)! });
@@ -286,7 +328,7 @@ export function isStopped(mailRoot: string): boolean {
 	return existsSync(path.join(mailRoot, "stopped"));
 }
 
-/** Unread, unexpired messages across `folders`, oldest first, excluding ids in `held`. */
+/** Unread messages, the expired of jobs left out, across `folders`, oldest first, excluding ids in `held`. */
 export function readMail(folders: string[], held: Set<string>, nowSecs = Date.now() / 1000, ttlSecs = MAIL_TTL_SECS): Message[] {
 	const found: Message[] = [];
 	const seen = new Set<string>();
@@ -301,7 +343,7 @@ export function readMail(folders: string[], held: Set<string>, nowSecs = Date.no
 			if (!name.endsWith(".json") || name.startsWith(".")) continue;
 			const msg = loadMessage(path.join(folder, name));
 			if (!msg || held.has(msg.id) || seen.has(msg.id)) continue;
-			if (typeof msg.at === "number" && nowSecs - msg.at > ttlSecs) continue;
+			if (!senderOf(msg) && typeof msg.at === "number" && nowSecs - msg.at > ttlSecs) continue;
 			seen.add(msg.id);
 			found.push(msg);
 		}
@@ -310,8 +352,8 @@ export function readMail(folders: string[], held: Set<string>, nowSecs = Date.no
 	return found;
 }
 
-/** Removes mailbox files whose message id stands in `held`, once the session transcript is durable, and `file`, which is that transcript, on the disk. */
-export function clearMail(folders: string[], durable: boolean, held: Set<string>, file?: string | undefined): void {
+/** Removes mailbox files whose message id stands in `held`, once the session transcript is durable, and `file`, which is that transcript, on the disk; or moves them to the directory `kept`. */
+export function clearMail(folders: string[], durable: boolean, held: Set<string>, file?: string | undefined, kept?: string): void {
 	if (!durable || !held.size) return;
 	let safe = !file;
 	for (const folder of folders) {
@@ -328,7 +370,7 @@ export function clearMail(folders: string[], durable: boolean, held: Set<string>
 			const msg = loadMessage(full);
 			if (msg && held.has(msg.id)) {
 				if (!safe && !(safe = synced(file!))) return;
-				removeHeld(full, held);
+				removeHeld(full, held, kept);
 				changed = true;
 			}
 		}
@@ -341,19 +383,23 @@ export function clearMail(folders: string[], durable: boolean, held: Set<string>
 }
 
 /** Removes the message at a path, but not one that has just taken its place, as a job's end does its reminder's. */
-function removeHeld(full: string, held: Set<string>): void {
+function removeHeld(full: string, held: Set<string>, kept?: string): void {
 	const aside = path.join(path.dirname(full), `aside-${path.basename(full)}`); // read as mail too, should pi die here
 	try {
 		renameSync(full, aside);
 	} catch {
 		return;
 	}
-	if (!held.has(loadMessage(aside)?.id ?? "")) {
+	const id = loadMessage(aside)?.id ?? "";
+	if (!held.has(id)) {
 		try {
 			linkSync(aside, full);
 		} catch (why) {
 			if ((why as NodeJS.ErrnoException).code !== "EEXIST") return; // else a newer one has come
 		}
+	} else if (kept) {
+		mkdirSync(kept, { recursive: true });
+		renameSync(aside, path.join(kept, `msg-${encodeURIComponent(id)}.json`));
 	}
 	rmSync(aside, { force: true });
 }
@@ -381,6 +427,24 @@ function loadMessage(file: string): Message | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+/** Moves what an earlier release left in `pi-inbox/` to the mailboxes: the letters, and all that waits for the context `session`. */
+function adoptLegacy(stateDir: string, inbox: string, session?: string): void {
+	for (const { name, session: to } of legacyFiles(inbox)) {
+		const file = path.join(inbox, name);
+		const message = loadMessage(file);
+		const letter = message?.wake === false;
+		if (!message || !(letter || to === session)) continue;
+		leave(to, { ...message, at: legacyAt(file, message), wake: !letter, ...(letter && { letter }) }, stateDir);
+		rmSync(file, { force: true });
+	}
+}
+
+/** When a legacy message was sent, in seconds: the release that wrote it began its id with the nanoseconds. */
+function legacyAt(file: string, { id }: Message): number {
+	const [nanoseconds] = /^\d{19}(?=-)/.exec(id) ?? [];
+	return nanoseconds ? Number(BigInt(nanoseconds) / 1_000_000n) / 1000 : statSync(file).mtimeMs / 1000;
 }
 
 /** Legacy `pi-inbox/` drain for jobs started by the previous release (backward compatibility). */

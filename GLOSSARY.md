@@ -287,6 +287,11 @@ The unread messages of one session, kept until it has read them.
 _Avoid_: inbox, queue
 _In code_: `mailbox`, `mail/<session id>`
 
+**Letter**:
+A message that starts no turn and waits in the mailbox until its session chooses to open it.
+_Avoid_: quiet message, unwaked message
+_In code_: `letter`
+
 **Machine link**:
 The connection two machines hold while a session on one waits for something from the other.
 _Avoid_: tunnel, sync

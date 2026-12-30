@@ -9,12 +9,15 @@ of its own. Every session a base harness runs mx's hooks in has a record, `<id>.
      "held": {"pid": int, "began": str, "pane": str, "context": str, "last": float}|null,
      "machine": {"host": str, "moves": int},
      "cwd": str, "runs_on": {"model": str, "effort": str},
-     "context": {"used": float, "tokens": int}|null}
+     "context": {"used": float, "tokens": int}|null,
+     "start": [str], "started_by": str}
 
 `code` is the start of the id that the session is called by, settled as it is made (`code_of`).
 `names` has the newest first, `contexts` the newest last, each by its base harness's own id, which a compaction keeps.
 `origin` is the session a fork came from, whose id is empty where that one has no record.
 `held` is the process that last went on with the session, in which context, and when it was last heard of.
+`start` is the command that starts the session again without a terminal of its own, for one that has such a command.
+`started_by` is the id of the session that started this one with `sessions start`, empty for any other.
 `moves` counts the moves from machine to machine, so the higher of two machines' records of one session is the newer.
 
 Beside the records, `ids/<an id>` holds the id that one leads to: a context's its session's, and that of a session a
@@ -60,9 +63,9 @@ NUMBER = (int, float)
 SHAPE = {  # a tuple holds what a value may be, a list what each of its values is
     "id": str, "code": str, "names": [str], "contexts": [{"id": str, "harness": str, "since": NUMBER, "why": str}], "origin": (None, {"session": str, "context": str}),
     "held": (None, {"pid": int, "began": str, "pane": str, "context": str, "last": NUMBER}), "machine": {"host": str, "moves": int},
-    "cwd": str, "runs_on": {"model": str, "effort": str}, "context": (None, {"used": NUMBER, "tokens": int})}
+    "cwd": str, "runs_on": {"model": str, "effort": str}, "context": (None, {"used": NUMBER, "tokens": int}), "start": [str], "started_by": str}
 DEFAULTS = {"names": [], "origin": None, "held": None, "machine": {"host": "", "moves": 0},
-            "cwd": "", "runs_on": {"model": "", "effort": ""}, "context": None}
+            "cwd": "", "runs_on": {"model": "", "effort": ""}, "context": None, "start": [], "started_by": ""}
 
 
 # ---- what names a session ----------------------------------------------------
@@ -351,6 +354,12 @@ def called(record: dict) -> str:
     return record["code"] + (f" ({record['names'][0]})" if record["names"] else "")
 
 
+def started_by(record: dict, root: Path | None = None) -> str:
+    """What the session that started this one is called, "" where none did."""
+    by = record["started_by"]
+    return by and (called(found) if (found := by_context(by, root)) else by)
+
+
 def anywhere(context: str) -> dict | None:
     """The newest record of the session a context is of, on whichever machine."""
     return max((found for root in roots() if (found := by_context(context, root))), key=newness, default=None)
@@ -384,8 +393,20 @@ def new_session(adapter, event, pid: int, now: float) -> dict:
     session = by_context(before) if before else None
     if why == "clear" and session and session["contexts"][-1]["id"] == before and not holds_another(session, pid, before):
         return session | {"contexts": [*session["contexts"], context_of(adapter, context, now, "clear")]}
-    record = fresh(new_id(), adapter, context, now, "fork" if why == "fork" else "new")
+    record = fresh(new_id(), adapter, context, now, "fork" if why == "fork" else "new") | {"started_by": starter(pid)}
     return record | {"origin": origin(anywhere(before), before)} if why else record | {"held": held_before(context, pid, now)}
+
+
+def starts(pid: int, by: str) -> None:
+    """Note that the session `by` started process `pid`, for the record that the process's first prompt begins."""
+    written(records() / "started" / str(pid), json.dumps({"began": began(pid), "by": by}))
+
+
+def starter(pid: int) -> str:
+    """The session that started the process, told once: a later session of the process's is its user's."""
+    noted = loaded_json(note := records() / "started" / str(pid))
+    note.unlink(missing_ok=True)
+    return noted["by"] if noted.get("began") == began(pid) else ""
 
 
 def fresh(id: str, adapter, context: str, now: float, why: str) -> dict:

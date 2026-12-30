@@ -76,7 +76,7 @@ def test_job_mail_cli_list_stop_start_again_and_formats(
 
     # `start` resumes deliveries, sweeps and wakes idle sessions without blocking on busy ones (`wait=0`).
     woken: list[tuple[str, float]] = []
-    monkeypatch.setattr(base_harness, "wake_session", lambda sid, a, t, mid="", wait=35.0: (woken.append((sid, wait)) or True, "ok"))
+    monkeypatch.setattr(operation_send, "wake_session", lambda sid, a, t, mid="", wait=35.0, **_: (woken.append((sid, wait)) or True, "ok"))
     (mailbox.mail_root() / "stray").write_text("x")
     assert job_mail.main(["start"]) == 0
     assert "deliveries started (0 swept, 1 woken)" in capsys.readouterr().out
@@ -107,7 +107,7 @@ def test_job_mail_cli_list_stop_start_again_and_formats(
     # wake_fn helper exercises base_harness.wake_session.
     job_mail.wake_fn(SESSION, None, {"body": "hi", "id": "m1"})
     # wake_waiting_mailboxes when wake returns False.
-    monkeypatch.setattr(base_harness, "wake_session", lambda sid, a, t, mid="", wait=35.0: (False, "closed"))
+    monkeypatch.setattr(operation_send, "wake_session", lambda sid, a, t, mid="", wait=35.0, **_: (False, "closed"))
     mailbox.deposit(SESSION, {"id": "loud", "about": "", "from": "p", "subject": "s", "body": "b", "at": 2.0, "wake": True})
     assert job_mail.wake_waiting_mailboxes() == 0
 
@@ -116,7 +116,7 @@ def test_job_mail_cli_list_stop_start_again_and_formats(
     make_record(SESSION, CTX1, held=held_by(os.getpid(), CTX1))
     shutil.rmtree(mailbox.mail_root(), ignore_errors=True)
     woken_late: list[str] = []
-    monkeypatch.setattr(base_harness, "wake_session", lambda sid, a, t, mid="", wait=35.0: (woken_late.append(mid) or True, "ok"))
+    monkeypatch.setattr(operation_send, "wake_session", lambda sid, a, t, mid="", wait=35.0, **_: (woken_late.append(mid) or True, "ok"))
     mailbox.deposit(SESSION, {"id": "pre-proc", "about": "job:pre", "from": "job p", "subject": "s", "body": "b", "at": proc_start - 10, "wake": True})
     assert job_mail.wake_waiting_mailboxes() == 0 and woken_late == []
     mailbox.deposit(SESSION, {"id": "post-proc", "about": "job:post", "from": "job p2", "subject": "s", "body": "b", "at": proc_start + 10, "wake": True})
@@ -321,7 +321,7 @@ def test_sweep_runner_and_session_hook_race_never_doubles_wake_or_delivery(
     deliveries: list[str] = []
 
     claude_adapter = next(a for a in base_harness.implementing("send") if a.name == "claude")
-    monkeypatch.setattr(claude_adapter, "wake", lambda text, _addr, mid="": (wakes.append(mid) or True, "%7"))
+    monkeypatch.setattr(claude_adapter, "wake", lambda text, _addr, mid="", **_: (wakes.append(mid) or True, "%7"))
 
     def run_hook(prompt: str = "hi") -> None:
         ctx, _ = mailbox.for_session_hook(
@@ -469,7 +469,7 @@ def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
     # Use the real Claude adapter's `wake` with the stand-in tmux so its exact status checks are exercised.
     claude_adapter = next(a for a in base_harness.implementing("send") if a.name == "claude")
     real_wake = claude_adapter.wake
-    monkeypatch.setattr(claude_adapter, "wake", lambda text, target_addr, mid="": real_wake(text, target_addr, mid, tmux=fake_tmux))
+    monkeypatch.setattr(claude_adapter, "wake", lambda text, target_addr, mid="", **_: real_wake(text, target_addr, mid, tmux=fake_tmux))
 
     # 1. Turn-end gap: session is `busy` (turn-end hook already looked), then flips to `idle` -> wakes on inotify.
     mailbox.deposit(SESSION, {"id": "m-gap", "about": "job:m-gap", "from": "job b", "subject": "s", "body": "ended-gap", "at": 1.0, "wake": True})
@@ -573,7 +573,7 @@ def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
     mailbox.deposit(SESSION, {"id": "m-flip", "about": "job:m-flip", "from": "job b", "subject": "s", "body": "ended-flip", "at": 5.0, "wake": True})
     _write_claude_reg(own_home, pid, CTX1, "busy")
     flip_calls = {"n": 0}
-    def flip_on_first_wake(text: str, target_addr: dict, mid: str = "") -> tuple[bool, str]:
+    def flip_on_first_wake(text: str, target_addr: dict, mid: str = "", **_: object) -> tuple[bool, str]:
         flip_calls["n"] += 1
         res = real_wake(text, target_addr, mid, tmux=fake_tmux)
         if flip_calls["n"] == 1:
