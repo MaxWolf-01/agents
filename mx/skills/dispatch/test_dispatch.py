@@ -1690,11 +1690,10 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
 
 @pytest.mark.full_path
 @pytest.mark.starts_process
+@pytest.mark.needs("agy", "agy-login")
 def test_a_real_agy_workers_shell_has_default_sighup_and_no_model_runs_log(tmp_path: Path, runner: Path) -> None:
     """In a real Antigravity worker, SIGHUP is not ignored and MODEL_RUNS_LOG is unset, while the
     worker's own run is still logged."""
-    if shutil.which("agy") is None:
-        pytest.skip("no agy on PATH")
     env = dict(os.environ)
     if "KEYRING_BUS" in env:
         env["DBUS_SESSION_BUS_ADDRESS"] = env["KEYRING_BUS"]

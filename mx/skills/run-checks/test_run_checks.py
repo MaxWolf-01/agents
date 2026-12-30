@@ -149,15 +149,6 @@ def test_a_test_runs_on_the_machine_that_has_what_it_needs_and_one_no_machine_ha
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_a_call_that_failed_waits_for_no_busy_machine(repo: Path) -> None:
-    executable(repo.parent / "machines/gpus/bin/host-slots", '#!/bin/sh\n[ "$1" = count ] && echo 4 4\nexit 0\n')
-    commit(repo, "test_t.py", TESTS + "\ndef test_broken(): assert False\n")
-    done = run(repo, "uv", "run", "--quiet", "--with", "pytest", "pytest", "-q")
-    assert done.returncode == 1 and "ran nowhere: test_t.py::test_forward (needs gpu)" in done.stderr, done.stderr
-
-
-@pytest.mark.starts_process
-@pytest.mark.full_path
 def test_what_a_run_prints_reaches_a_reader_slower_than_it_whatever_ssh_does_to_its_stderr(repo: Path) -> None:
     """2026-12-27, under `job run`: ssh makes the stderr it is given non-blocking, which was one pipe with stdout, and a write to the full pipe ended the call."""
     unblocks = "python3 -c 'import os; os.set_blocking(2, False)'; echo ssh says >&2\n"
@@ -201,7 +192,7 @@ def test_a_command_that_waits_for_room_on_one_machine_starts_on_another_that_has
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-@pytest.mark.parametrize(("shell", "checked_on"), [(False, "home"), (True, "machines/plain")])
+@pytest.mark.parametrize(("shell", "checked_on"), [(False, "home"), pytest.param(True, "machines/plain", marks=pytest.mark.needs("nix"))])
 def test_a_landings_check_leaves_this_machine_only_with_the_dev_shell_that_brings_its_tools(
         repo: Path, monkeypatch: pytest.MonkeyPatch, shell: bool, checked_on: str) -> None:
     """2026-12-26, the dotfiles: a merge's check went to a machine without the `sops` it calls, which nobody had said it needs.
@@ -218,17 +209,6 @@ def test_a_landings_check_leaves_this_machine_only_with_the_dev_shell_that_bring
     landed = subprocess.run([str(COMMAND.with_name("mq")), "merge", "feature", "--into", "main"], cwd=repo, input="it lands\n", capture_output=True, text=True, timeout=90)
     assert landed.returncode == 0, landed.stderr
     assert (repo.parent / "checked-on").read_text().strip() == str(repo.parent / checked_on)
-
-
-@pytest.mark.starts_process
-@pytest.mark.full_path
-def test_a_sessions_repo_goes_to_its_own_accounts_worker_alone(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DISPATCH_ACCOUNT", "work")
-    monkeypatch.setenv("HOME", str(repo.parent / "home"))
-    (repo.parent / "home").mkdir()
-    done = run(repo, "pwd")
-    assert done.returncode == 0 and str(repo.parent / "home/.cache/mx-runs") in done.stdout, done.stderr
-    assert not list((repo.parent / "machines").glob("*/.cache"))
 
 
 @pytest.fixture

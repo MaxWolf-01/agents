@@ -719,10 +719,9 @@ def test_a_real_run_held_to_commands_reads_a_web_page_only_where_it_asks_for_the
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("claude")
 def test_a_real_run_that_inherits_the_project_sends_its_instructions_and_none_of_the_users(tmp_path: Path) -> None:
     """Read off the requests the claude on PATH sends, to an endpoint here that refuses each, so no model is called."""
-    if shutil.which("claude") is None:
-        pytest.skip("no claude on PATH")
     asked: list[str] = []
 
     class Refuses(BaseHTTPRequestHandler):
@@ -752,11 +751,10 @@ def test_a_real_run_that_inherits_the_project_sends_its_instructions_and_none_of
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("claude")
 def test_a_real_claude_run_writes_into_a_directory_reached_through_a_link(tmp_path: Path) -> None:
     """Drives the claude on PATH against a local endpoint that asks it to write under a linked --writes directory,
     first by the linked path and then by its real path, so its real permission gate judges both without calling an API."""
-    if shutil.which("claude") is None:
-        pytest.skip("no claude on PATH")
     real = tmp_path / "real" / "report"
     real.mkdir(parents=True)
     link = tmp_path / "link"

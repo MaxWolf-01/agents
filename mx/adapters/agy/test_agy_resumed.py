@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[3]
 COMMAND = "job run resumed-check -- sh -c 'read _ < go'"  # ends as a check writes to the pipe
 NOTICE = "Job resumed-check ended with exit 0"
 
-pytestmark = [pytest.mark.full_path, pytest.mark.skipif(not shutil.which("agy"), reason="needs agy")]
+pytestmark = [pytest.mark.full_path, pytest.mark.needs("agy")]
 
 
 class Model(BaseHTTPRequestHandler):
