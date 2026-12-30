@@ -19,7 +19,7 @@ import * as Bar from "./viewbar.ts";
 import { ACT_ICONS, icon, QUEUE_ICONS } from "./icons.ts";
 import { contextUse, limitsList, rings } from "./limits.ts";
 import * as Finding from "./finding.ts";
-import { connShown, mark, paneRefusal, silent, stateShown } from "./sessions.ts";
+import { connShown, mark, paneRefusal, silent, stateShown, turnRuns } from "./sessions.ts";
 import { dollarsExplained, givenBack, HOURS_UI, unheard } from "./hours.ts";
 import * as Start from "./start.ts";
 import { inkOf, pickRow, profileList, projectList } from "./startview.ts";
@@ -880,6 +880,11 @@ const KEY_ACTS: Record<Keys.Act, () => unknown> = {
 
 let acted = 0; // keys pressed and clicks made in the tab, its pages' keys included (wire): what the tab does on its own waits on none
 addEventListener("pointerdown", () => acted++, true);
+// When a key, a click or the wheel was last used in the tab or a page in it. Not a `scroll`, which a page also does by itself, as it follows a turn.
+let touchedAt = performance.now();
+let reloadTimer: ReturnType<typeof setTimeout>;
+const hearTouches = (win) => ["keydown", "pointerdown", "wheel"].forEach((type) => win.addEventListener(type, () => { touchedAt = performance.now(); }, { capture: true, passive: true }));
+hearTouches(window);
 function onKey(e) {
   acted++;
   document.body.classList.toggle("keys-held", e.ctrlKey && e.altKey);
@@ -1054,6 +1059,7 @@ function wire(iframe, view) {
     drawTools();
     showSent(view.params.group, doc);
     showRuns(view.params.group, doc);
+    tellTurn(view.params.group);
     drawPhone(); // the pages' titles are its lines'
   }
   if (view.params.kind === "board") markBoard();
@@ -1183,6 +1189,7 @@ function catchLinks(win, view) {
   const doc = win.document;
   if (caught.has(doc)) return;
   caught.add(doc);
+  hearTouches(win);
   const G = () => view.params.group;
   const here = () => win.location.href.split("#")[0];
   // Heard on the window, after the document, as the browser would act on the click: a click the page's own script
@@ -1503,17 +1510,23 @@ const types = {
 
 // A press on the rail holds the rail's redraw until the click it makes has landed, which a row drawn anew under the pointer
 // would never hear, the middle button's too. So does Space on a button of it, which acts as the key is let go.
-let pressing: "pointer" | "key" | null = null, railDue = false;
-$("rail").addEventListener("pointerdown", (e) => { pressing = e.button <= 1 ? "pointer" : null; }, true);
-$("rail").addEventListener("keydown", (e) => { if (e.key === " " && e.target.closest("button")) pressing = "key"; }, true);
+let pressing: { by: "pointer" | "key" } | null = null, railDue = false;
+$("rail").addEventListener("pointerdown", (e) => { pressing = e.button <= 1 ? { by: "pointer" } : null; }, true);
+$("rail").addEventListener("keydown", (e) => { if (e.key === " " && e.target.closest("button")) pressing = { by: "key" }; }, true);
 addEventListener("click", () => { pressing = null; }, true);
-const released = () => pressing && setTimeout(() => { // after the click
-  pressing = null;
-  if (railDue) render();
-});
-for (const type of ["pointerup", "pointercancel", "blur"]) addEventListener(type, released);
+const released = () => {
+  const press = pressing;
+  if (press) setTimeout(() => { // after the click, whose work may outlast the start of the next press
+    if (pressing && pressing !== press) return;
+    pressing = null;
+    if (railDue) render();
+  });
+};
+for (const type of ["pointerup", "pointercancel"]) addEventListener(type, released);
+// A page framed here that takes the keyboard blurs this window too. The pointer's release still comes here; a key's goes to that page.
+addEventListener("blur", () => (pressing?.by === "pointer" && document.hasFocus()) || released());
 addEventListener("keyup", (e) => e.key === " " && released(), true);
-addEventListener("pointermove", (e) => (e.buttons & 5) || pressing === "key" || released(), true); // let go where no event of it came here
+addEventListener("pointermove", (e) => (e.buttons & 5) || pressing?.by === "key" || released(), true); // let go where no event of it came here
 
 function render() {
   drawConn();
@@ -1540,7 +1553,7 @@ function render() {
   markBoard();
   drawSession();
   markSessionPages();
-  for (const U of sessionPages.keys()) { showSent(U, undefined, false); showRuns(U); sessionTools(U); }
+  for (const U of sessionPages.keys()) { showSent(U, undefined, false); showRuns(U); tellTurn(U); sessionTools(U); }
   drawTools();
   for (const [U, box] of boxes) showBox(box, unit(U));
   document.body.classList.toggle("bare", (bare() || starting()) && !floats()); // what floats is over all as it is
@@ -1957,7 +1970,7 @@ function advance(i, root) {
   focusList(root);
 }
 const sendOn = async (i, words, root) => { if (await sendTo(i, words)) { fieldOf(i).said.hidden = true; advance(i, root); } };
-const QUEUE_ACTS: Record<Exclude<NameOf<Queue.QueueDo>, "close" | "project" | "view" | "back" | "rank">, (i: any, what?: any, root?: any) => unknown> = {
+const QUEUE_ACTS: Record<Exclude<NameOf<Queue.QueueDo>, "close" | "project" | "view" | "back" | "rank" | "unfold">, (i: any, what?: any, root?: any) => unknown> = {
   hand: (i, _, root) => { Q.sel = i.id; drawQueue(true); focusList(root); },
   option: (i, { letter }) => draft(i, `${Queue.answerOf(i, letter)} `),
   field: (i) => fieldOf(i).field.focus(),
@@ -1993,6 +2006,10 @@ function onQueue(what, e) {
     localStorage.setItem("hub:queue:view", on);
     drawQueue(true);
     return (Q.open ? overlay.querySelector(".qc") : queueRoot).focus();
+  }
+  if (act === "unfold") {
+    for (const fold of document.querySelectorAll<HTMLDetailsElement>(".q-away")) fold.open = on; // which the redraw reads
+    return drawQueue(true);
   }
   if (act === "back") {
     const i = on ? itemOf(on) : Queue.lastActed(queued, Q.last);
@@ -2885,6 +2902,9 @@ const sentOf = (U) => JSON.parse(localStorage.getItem(sentKey(U)) || "[]");
 const keepSent = (U, list) => list.length ? localStorage.setItem(sentKey(U), JSON.stringify(list)) : localStorage.removeItem(sentKey(U));
 const sessionDoc = (U) => {
   try { return sessionWin(U)?.document ?? null; } catch { return null; }
+};
+const tellTurn = (U) => {
+  try { sessionWin(U)?.turnTold?.(turnRuns(unit(U))); } catch {} // a page on another origin
 };
 const pageShows = (doc) => ({ yours: [...doc.querySelectorAll(".said.you .msg")].filter((m) => !m.closest("#hub-sent")).map((m) => m.textContent),
   ended: [...doc.querySelectorAll("[data-block][data-at]")].map((t) => t.dataset.at) });
@@ -3972,8 +3992,8 @@ window.pageFree = (w) => {
 
 // Each stream opens by naming the code each page would be served now, and names it again once that code changes: a
 // hub tab's, and a diffview page's, which a diffview page in a frame compares with its own, if the stream is of the hub
-// that serves it. A tab that runs other code reloads once that loses nothing, and its frames with it; another host's
-// hub serves none of its code.
+// that serves it. A tab that runs other code reloads once that loses nothing and its wait is over (Events.reloadsIn), and
+// its frames with it; another host's hub serves none of its code.
 function newCode(ev, host?) {
   tellPages({ ...ev, base: base(host) });
   if (host || !ev.hub || ev.hub === CODE) return;
@@ -3982,15 +4002,19 @@ function newCode(ev, host?) {
 }
 // What it waits on ends with an event here: a key typed or a box left (the search or a reply emptied, or blurred), the
 // start form closed, a start landed or its row dismissed, the hub answering a change or taking an answer of the queue's, or
-// a frame's pageFree.
+// a frame's pageFree; or the tab going out of sight, and the timer of one nobody touches.
 function mayReloadTab() {
   if (!codeDue || reloadTabWouldLose()) return;
+  clearTimeout(reloadTimer);
+  const wait = Events.reloadsIn({ pictured: HOLDS_TAB, hidden: document.hidden, untouched: performance.now() - touchedAt });
+  if (wait) return void (reloadTimer = setTimeout(mayReloadTab, wait));
   // no reload carries a view transition; the fragment left out, since with one this would load nothing
   if (HOLDS_TAB) location.replace(location.pathname + location.search);
   else location.reload();
 }
 for (const type of ["input", "focusout"]) document.addEventListener(type, () => setTimeout(mayReloadTab), true); // once the focus has moved
 $("starter").addEventListener("toggle", mayReloadTab);
+document.addEventListener("visibilitychange", mayReloadTab);
 function reloadTabWouldLose() {
   const frames = [...document.querySelectorAll("iframe")].some((f) => {
     try { return f.contentWindow.reloadWouldLose?.(); } catch { return false; } // a page on another origin cannot be asked
@@ -4107,8 +4131,10 @@ async function heard(ev, host = home) {
   if (ev.type === "visit") return layOver(ev.unit.includes("/") ? hostOf(ev.unit) : null, ev);
   const inLayout = !!ws?.view(viewOf(ev.unit, ev.id));
   const own = pending.has(ownOpens.get(viewOf(ev.unit, ev.id))); // asked before the read, which may hold it and end its wait
+  const left = current;
   await refresh(Events.changedBy(ev), host);
   if (!ws) return; // the workspace starts on what is read by then
+  const was = left && (Hosts.named(read.units, left)?.unit ?? left); // under the key its session goes on under
   const hidden = hiddenAccounts.has(read.units.find((u) => u.unit === ev.unit)?.account);
   if (ev.type === "board") return Events.boardOpens(ev, hidden) ? openBoard(ev.url, ev.unit, false) : render();
   const along = Events.alongTo(ev, current, goneUnit);
@@ -4117,7 +4143,7 @@ async function heard(ev, host = home) {
   const m = state.members.find((x) => x.group === ev.unit && x.mid === ev.id) ?? await memberOf(ev.unit, ev.id);
   if (!m) return apply();
   if (m.kind === "session") return render(); // its sidebar's, never the layout's; drawSession reloads it once rewritten
-  const does = Events.arrival(ev, m, { current, title: titleOf(m), of: unit(m.group)?.title ?? m.group, own, inLayout, phone: phone() });
+  const does = Events.arrival(ev, m, { current, was, title: titleOf(m), of: unit(m.group)?.title ?? m.group, own, inLayout, phone: phone() });
   apply({ select: does.front ? m.id : undefined });
   const v = ws.view(m.id);
   if (v && does.reload) reloadWhenFree(v.element.querySelector("iframe"));

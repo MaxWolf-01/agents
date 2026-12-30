@@ -26,6 +26,10 @@ A test in it that reaches a browser, the desktop or the network is a **Full Path
 They have a target of their own (`make test-full-path`) and run deliberately, on a host that has what they drive: before a release, and on a change that reaches their path, by touching what their test files exercise.
 That a command's parts are joined, so that it runs by its path, hands the decision what it read and does what the decision says, is one full-path check per command.
 
+The tools a check starts come from the dev shell of the repo's `flake.nix`, which `run-checks` runs it in. A test that needs what no flake brings (a GPU, kvm, a login) says so by a mark, `@pytest.mark.needs("gpu")`, in the words `hosts place` takes. A skip inside the test keeps it from ever reaching a machine that has it.
+`run-checks <command>` runs a command on a commit on a machine that offers what `--needs` names.
+Where that machine lacks what a marked test needs, it sends the test to one that has it, and it fails naming any test no machine takes (`run-checks --help`). That is how a check this host cannot run gets run.
+
 In either, a test waits on an event (the ready line on a process's output, a socket accepting, a process exit, a signal, a selector in the page) or on a stand-in clock run forward (the page's, a seam the code takes).
 A deadline only bounds the wait, and its failure says what was waited for.
 A test that sleeps or polls real time is a **Clock-Waiting Test**.

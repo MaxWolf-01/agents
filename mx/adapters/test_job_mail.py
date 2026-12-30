@@ -245,6 +245,7 @@ def test_a_job_asked_for_from_another_machine_has_the_address_it_was_given(
 
 def test_the_ends_job_prints_of_other_machines_are_shown_to_the_session_that_reads_them(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     line = "build done on agent@pc  exit=3 ended=2026-12-29T17:04:00+01:00 secs=9\n"
+    monkeypatch.setenv("MX_MACHINE", "max@lap")
     monkeypatch.setattr(base_harness, "session_id", lambda: SESSION)
     monkeypatch.setattr(sys, "argv", ["session-message", "shown-away", "--reads-stdout"])
     for address, reads, code in (("", True, 1), ("{}", False, 1), ("{}", True, 0)):

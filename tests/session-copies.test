@@ -163,6 +163,8 @@ def run_cases(work: Path) -> None:
     write(state / "mx/trials/critic.json", "{}")
     write(state / "mx/hook-errors.log", "another of mx's files")
     write(state / "container-hub/token", "a token")
+    for name in ("copy.db", ".copy.db-x1", "1/unfinished.db", "1/unfinished.db-journal", "1/placed", "part/unfinished.db", "lock", "held"):
+        write(state / "mx/unfinished" / name, "of unfinished's")
     write(state / "mx/mail/k7m4xk7m4xk7m4xk/about-j1.json", "{}")
     write(state / "mx/mail/k7m4xk7m4xk7m4xk/.given-7-1", "j1")
     write(state / "mx/links/jobs/j9.json", "{}")
@@ -202,9 +204,9 @@ def run_cases(work: Path) -> None:
         for part in ("projects/-home-x-repo/aaaa.jsonl", "projects/-home-x-repo/aaaa/subagents/agent-1.jsonl",
                      "session-pages/aaaa/review.html", "session-pages/bbbb/old.html", f"sessions/{pid}.json")
     } | {"logs/agent/runs.jsonl", *(f".local/state/mx/{name}" for name in (
-        "sessions/k7m4xk7m4xk7m4xk.json", "sessions/ids/aaaa", "trials/critic.json", f"agy-running/{pid}.json", f"pi/running/{pid}.json"))} | talked["max"] | jobs
+        "unfinished/copy.db", "sessions/k7m4xk7m4xk7m4xk.json", "sessions/ids/aaaa", "trials/critic.json", f"agy-running/{pid}.json", f"pi/running/{pid}.json"))} | talked["max"] | jobs
     check("max's copy holds each account's transcripts and agy's, every session page and the running session's registry entry,"
-          " with mx's record of every session, the registry entries of agy and pi, the model run log, the unread mail and the jobs whose end is still to be told, and nothing else: no output of a job, no call whose caller waits for it, no other state, log, key, credentials, settings, plugins, .git, link, checkout or linked account",
+          " with mx's record of every session, the registry entries of agy and pi, the model run log, the copy of mx's unfinished work, the unread mail and the jobs whose end is still to be told, and nothing else: no output of a job, no call whose caller waits for it, no other state, log, key, credentials, settings, plugins, .git, link, checkout or linked account",
           expected, tree(root / "peer/max"))
     check("each user's sessions land in a directory of their own",
           {p for p in expected if p.startswith(".claude/")} | talked["agent"], tree(root / "peer/agent"))

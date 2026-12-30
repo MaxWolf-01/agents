@@ -31,8 +31,7 @@ class Tracker:
 
     @property
     def repo(self) -> str:
-        """The code repo's name, `.dotfiles` read as `dotfiles`."""
-        return self.root.parent.parent.name.lstrip(".") or self.root.parent.parent.name
+        return repo_name(self.agent)
 
     def ancestors(self, slug: str):
         """The ticket's parent, its parent's, and so on up to its tree's root; a cycle ends the walk."""
@@ -43,6 +42,11 @@ class Tracker:
 
     def tree(self, slug: str) -> str:
         return [slug, *self.ancestors(slug)][-1]
+
+
+def repo_name(agent: Path) -> str:
+    """The name of the code repo an agent directory sits in, `.dotfiles` read as `dotfiles`."""
+    return agent.parent.name.lstrip(".") or agent.parent.name
 
 
 TICKET_PATH = re.compile(r"(?:tickets/([^/]+)\.md|(?:show|prototypes)/([^/]+)/.*|diffviews/([^/]+)\.html)$")
@@ -211,6 +215,15 @@ class Sources:
             return (named / (named / "commondir").read_text().strip()).resolve()
         except OSError:
             return named
+
+    def repo_of(self, agent: Path) -> str:
+        """The repo of an agent directory whose tracker was not read, as its Tracker names it, by the root it had when last read, else
+        by git: a worktree's is its main checkout's."""
+        if root := self.roots.get(agent):
+            return repo_name(root.parent)
+        if own := self.git_dir(agent):
+            return repo_name(own.parent)
+        return repo_name(code.parent / agent.name if (code := self.git_dir(agent.parent)) else agent.resolve())
 
     def session_tickets(self, agent: Path, session: str, memo: Memo, wait: bool = False) -> list[str]:
         """The tickets a session's commits in an agent repo touched, the most recent first, those of its latest context before

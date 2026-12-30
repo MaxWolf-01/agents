@@ -237,6 +237,34 @@ with sync_playwright() as pw:
     press(page, "Enter", "Enter")
     heads(page, "Restore drill")
 
+    press(page, "Escape")
+    second = page.evaluate("+nth(1).dataset.v")
+    press(page, "j", "j", "o")
+    seen["o goes into the row in hand"] = page.evaluate("S.thread") == second
+    press(page, "O", "Escape", "o")
+    into = [title(page)]
+    for key in "oOO":
+        press(page, key)
+        into.append(title(page))
+    seen["o goes into the first thread, and once more into the first thing in it, and O comes back out"] = [
+        into[0] == into[2], into[1] not in (into[0], into[3]), "threads" in into[3]]
+    # nine tickets that wait, of which the hour view lists eight
+    long = opened("/landscape")
+    counts(long, 9)
+    long.evaluate("() => { S.view = 'hour'; hour.all = Array.from({ length: 9 }, () => hour.all[0]); S.time = 1e6; sidebar(); }")
+    cut = lambda: long.evaluate("[!!side.querySelector('[data-act=all]'), S.all]")
+    states = [cut()]
+    for key in "oO":
+        press(long, key)
+        states.append(cut())
+    seen["with no row in hand o shows the rest of a list cut short, and O cuts it again"] = states
+    long.close()
+
+    press(page, "f")
+    page.keyboard.type("restore drill")
+    press(page, "Enter", "Enter")
+    heads(page, "Restore drill")
+
     page.click("[data-act=more]")
     page.click("[data-act=more]")
     near = camera(page)
@@ -375,6 +403,9 @@ def test_the_landscape_page(tmp_path: Path) -> None:
         "what the user selects is in the address and heard over the hub": ["lamp:restore-drill"] * 2,
         "a thread opened out of a find empties the box": "",
         "a find lets go of the thread": False,
+        "o goes into the row in hand": True,
+        "with no row in hand o shows the rest of a list cut short, and O cuts it again": [[True, False], [False, True], [True, False]],
+        "o goes into the first thread, and once more into the first thing in it, and O comes back out": [True, True, True],
         "a new drawing is swapped in under the zoom and the selection": [True, "Restore drill", "lamp:restore-drill"],
         "a view set over the hub shows on the open page": ["pressing", "What is pressing?"],
         "what a ticket is tied to": ["Tending the lamp\nsession", "Chord modifier"],

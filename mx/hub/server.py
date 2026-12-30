@@ -34,7 +34,7 @@ from .session.panes import DROP_LIMIT, Panes
 from .session.handoff import Handoff
 from .session.start import Starts
 from .session.transfer import Moves
-from .user_queue.ranking import Queue
+from .user_queue.ranking import Queue, with_set_aside
 from .user_queue.actions import Acts, later_times
 from .units import Units, disk_event, rail_index
 from .session.search import Search
@@ -45,7 +45,7 @@ from .file_responses import (
     content_type, copy_banner, fork_line, gzipped_json, house_font, html_type, listing, markdown_page, renders_with,
     review_badge, stream_headers, takes_gzip, unreachable_page, with_links_caught,
 )
-from .translation import Script, sources
+from .translation import DIFFVIEW, Script, for_script_element, sources
 
 
 @dataclass(frozen=True)
@@ -759,7 +759,7 @@ class Hub:
                              start_wait=settings.start_wait)
         self.moves = Moves(self.kept, self.sources, self.pages, self.owner, self.peers, self.panes, self.starts,
                            front_end=programs.front_end, clock=clock, pull=settings.pull)
-        self.queue = Queue(self.disk, self.kept, clock=clock, judgments=settings.judgments, rank=settings.rank, lifelog=settings.lifelog,
+        self.queue = Queue(self.disk, self.kept, self.owner, unfinished=programs.unfinished, clock=clock, judgments=settings.judgments, rank=settings.rank, lifelog=settings.lifelog,
                            employers=programs.employers, report_page=programs.report_page)
         self.units = Units(self.disk, self.kept, self.sources, self.pages, self.owner, self.panes, self.handoff, self.starts,
                            self.queue, front_end=programs.front_end, page_reader=programs.page_reader,
@@ -781,7 +781,7 @@ class Hub:
         """What the hub tab runs, translated."""
         self.streams = self.sources.bin / "container-hub-streams.js"
         self.landscape_page = self.sources.bin / "container-hub-landscape.html"
-        self.page_code = (self.tab, *sources(self.script.page), self.streams, self.landscape_page, self.sources.bin / "diffview.html", TOKENS, FONTS / "fonts.css",
+        self.page_code = (self.tab, *sources(self.script.page), self.streams, self.landscape_page, self.sources.bin / "diffview.html", *sources(DIFFVIEW), TOKENS, FONTS / "fonts.css",
                           *sorted(programs.house_css.SCHEMES.glob("*.css")), *programs.house_css.SCRIPTS.values())
         """The pages' code, which the hub reads at each request: a change to it is told to every event stream (tell_code)."""
         self.answering: set["Handler"] = set()
@@ -886,7 +886,7 @@ class Hub:
 
     def tab_page(self) -> bytes:
         """The hub tab, its script in it, before what is of one request or one hub is written in."""
-        return self.tab.read_bytes().replace(b"__HUB_TAB__", self.script.read().replace(b"</script", rb"<\/script"))
+        return self.tab.read_bytes().replace(b"__HUB_TAB__", for_script_element(self.script.read()))
 
     def tab_version(self, tab: bytes) -> str:
         """The version of the code a hub tab runs: its page as tab_page has it, the shared worker holding its streams, and the trellis it loads."""
@@ -1200,7 +1200,7 @@ ROUTES = (
           GET /api/hub then shows. Answers {"ok"}; 409 {"error": why} where one is under way or this hub asks for none, 502
           where the command failed."""),
     Route("GET", "/api/hub", lambda h: (200, {**rail_index(view := h.hub.units.hub_view()), "accounts": h.hub.sources.account_names(view, *h.hub.sources.accounts()), "host": h.hub.sources.host, "peers": sorted(h.hub.peers.sockets),
-                                              "queue": h.hub.acts.marks_of({**view, "life": h.hub.queue.life}), "life": h.hub.queue.life_answer()}),
+                                              "queue": h.hub.acts.marks_of({**view, "life": (life := with_set_aside(h.hub.queue.life_answer(), view))}), "life": life}),
           doc="""{"units": [...], "usage": [...], "spender", "agent_hours", "accounts"}: the rail's index. Every unit, the numbered ones
           first in the rail's order, then the loose pages, then the ended, the latest turn first,
           then the dismissed, the latest used first, as /api/u/<key> has it but for its details:
@@ -1217,11 +1217,15 @@ ROUTES = (
           "queue", what the acts on what waits on the user left of it (POST /api/queue), by item id, as it holds now:
           {"sig", "at", "act"?, "until"?, "word"?, "place"?}, an item off the list under "later", "done" and "let-go";
           "life", the life items lifelog lists where this hub reads it
-          (--lifelog): {"items": [{"id", "source", "title", "detail", "at" or "due", "sig"}], "failed":
-          [{"source", "why"}], "at"}, "at" an appointment's start and "due" a deadline; "tracked", what waits on the
+          (--lifelog), and the unfinished work that was set aside, of "source" "unfinished" and with "due" null: {"items": [{"id", "source", "title", "detail", "at" or "due", "sig"}], "failed":
+          [{"source", "why", "read", and for set-aside work in place of "read" "of": the <user>@<host> whose it is}], "at"}, "at" an appointment's start and "due" a deadline, a failed source's items
+          those of when it was last "read", null for never, and all of it null until lifelog was first asked; "tracked", what waits on the
           user in the trackers whose board a unit shows, an employer's left out: {"items": [{"id", "kind": "ticket" or
           "finding", "of": the repo, "title", "detail", "says", "options": what it asks, "asks": the handles a session asks
-          those under, "unblocks", "links", "sig"}], "failed": [{"source", "why"}]}, a ticket that is proposed or has an open
+          those under, "unblocks", "links", "sig"}], "read": the repos whose tracker was read, "failed": [{"source", "why",
+          "ids": what the ids of its items begin with, "read": when it was last read, null for never}]}. The items of what failed are
+          still listed, as of then. One that is not listed, and whose id begins with no "ids", is gone. All of it is null while a hub with no kept
+          read has not read the trackers. An item is a ticket that is proposed or has an open
           question, and a finding of the retro's report that nothing has taken up; "judged",
           the judgments of the queue's items --judgments holds: {"items": {id: {"urgent",
           "important", "why", "step", "left"}}, "failed"}; "ranking", how the ranking that writes them stands, null where this hub can

@@ -4,10 +4,9 @@
 # dependencies = ["playwright"]
 # ///
 """Drive a rendered diffview page in a headless browser and check the contract its
-readers depend on: context opens from the baked file with the right line numbers on
-both sides, survives a reload once served, takes comments like any hunk line, a
-note on a file outside the diff puts that file on the page, and a container hub that
-dies mid-review loses nothing typed.
+readers depend on where a browser alone shows it: layout, focus, real presses and drags, pixels, two tabs, a hub
+that dies mid-review. What the page decides is held by mx/diffview/page/*.test.ts, which call it; a scenario here says
+what it is in a browser for.
 
 The pages are served by a container hub of the test's own, on a free port, never 8377, with a home of its
 own so its state is the test's.
@@ -21,6 +20,7 @@ Examples:
 """
 
 import base64
+import contextlib
 import functools
 import http.server
 import json
@@ -41,12 +41,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
+from collections.abc import Callable
 from pathlib import Path
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from check import PATIENCE, Skip, check, chromium, finish, free_port, intercept, let_on, named, pause, run_scenario, scenario, settles, skip, until, uv_homes  # noqa: E402
+from check import PATIENCE, Skip, check, chromium, finish, fail, free_port, let_on, named, passed, pause, run_scenario, scenario, settles, skip, until, uv_homes  # noqa: E402
 
 DIFFVIEW = Path(__file__).resolve().parents[2] / "mx/bin/diffview"
 os.environ["PATH"] = f"{DIFFVIEW.parent}:{os.environ['PATH']}"  # this tree's change-summary; a session has the installed plugin's there, a plain shell none
@@ -130,11 +131,15 @@ def fixture(root: Path) -> Path:
 
 
 class World:
-    """What a scenario runs on: a scratch directory, a directory of pages in it, and the browser."""
+    """What a scenario runs on: a scratch directory, a directory of pages in it, and the browser, started for the first scenario that asks for it."""
 
-    def __init__(self, browser, root: Path):
-        self.browser, self.root, self.pages = browser, root, root / "pages"
+    def __init__(self, browser: Callable, root: Path):
+        self.start_browser, self.root, self.pages = browser, root, root / "pages"
         self.pages.mkdir(parents=True)
+
+    @property
+    def browser(self):
+        return self.start_browser()
 
     @functools.cached_property
     def repo(self) -> Path:
@@ -180,207 +185,72 @@ class Watcher:
                 return True
         return False
 
+    def until(self, word: str) -> list[str]:
+        """The lines printed up to the next that holds the word."""
+        said = []
+        while not said or word not in said[-1]:
+            said.append(self.lines.get(timeout=PATIENCE))
+        return said
+
     def stop(self) -> None:
         self.proc.terminate()
         self.proc.wait(timeout=PATIENCE)
 
 
-@scenario
-def a_watch_on_an_empty_diff(w: World) -> None:
-    """--watch starts on sources with no changes, and an untracked file then shows up as an added one."""
-    repo, pages = w.repo, w.pages
-    out = pages / "watch.html"
-    spec = f"{repo}@HEAD.."   # the fixture is clean at HEAD: nothing to show until a file appears
-    proc = subprocess.run([str(DIFFVIEW), spec, "--no-auto-summary", "-o", str(out)], capture_output=True, text=True)
-    check("without --watch an empty diff is refused", 1, proc.returncode)
-    check("and no page is written", False, out.exists())
-
-    w = Watcher(spec, out, "--no-auto-summary")
+def asked(url: str) -> int:
+    """The status a summary asked of the hub is answered with, as the page asks for one."""
     try:
-        check("--watch starts on an empty diff", True, w.printed("watching"))
-        check("its page is served by the container hub", served(out), w.url)
-        first = out.read_bytes()
-        second = subprocess.run([str(DIFFVIEW), f"{repo}@base..", "--watch", "--no-auto-summary", "-o", str(out)],
-                                capture_output=True, text=True, env=HUB_ENV, timeout=PATIENCE)
-        check("a second watcher of the same page is refused, the page left as the first one wrote it",
-              (1, True, True), (second.returncode, "already watched" in second.stderr, out.read_bytes() == first))
-        check("the empty page is written", True, out.is_file() and '"files": []' in out.read_text())
-        nested = repo / "nested"   # an untracked repository inside the repo: listed by git as a directory, not a file
-        nested.mkdir()
-        git(nested, "init", "-q")
-        (nested / "inner.txt").write_text("theirs\n")
-        (repo / "c.txt").write_text("fresh\n")
-        check("an untracked file regenerates the page", True, w.printed("regenerated"))
-        page = out.read_text()
-        check("and is on it as an added file", True, '"path": "c.txt"' in page and '"status": "added"' in page)
-        check("a nested repository is neither shown nor an error", True, '"path": "nested' not in page and not w.printed("error", seconds=3))
-        status = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True).stdout
-        check("the viewer left the index alone", "?? c.txt\n?? nested/\n", status)
-    finally:
-        w.stop()
-        (repo / "c.txt").unlink(missing_ok=True)
-        shutil.rmtree(repo / "nested", ignore_errors=True)
-
-
-@scenario
-def a_summary_asked_of_a_watcher(w: World) -> None:
-    """A summary asked of a watcher through the hub: by a page with none yet, by a request file the page never wrote,
-    and one a watcher exited on, which the next watcher puts back. A page rendered again without --watch is no longer
-    watched."""
-    root, repo, pages = w.root, w.repo, w.pages
-    shim = root / "request-shim"
-    shim.mkdir()
-    (shim / "change-summary").write_text('#!/bin/sh\ncat >/dev/null\necho "written on request"\n')
-    (shim / "change-summary").chmod(0o755)
-    out = pages / "request.html"
-    sidecar, request = Path(f"{out}.summary.json"), Path(f"{out}.summary.request.json")
-    subprocess.run([str(DIFFVIEW), f"{repo}@base..", "--no-auto-summary", "-o", str(out)], env=HUB_ENV, check=True, capture_output=True)
-    request.write_text(json.dumps({"summary": "left by an exited watcher"}))
-    w = Watcher(f"{repo}@base..", out, "--no-auto-summary", env={**HUB_ENV, "PATH": f"{shim}:{os.environ['PATH']}"})
-    try:
-        check("a summary an exited watcher's request moved aside is put back", (True, "left by an exited watcher", False),
-              (w.printed("watching"), json.loads(sidecar.read_text()).get("summary") if sidecar.exists() else None, request.exists()))
-        sidecar.unlink()
-        ask = urllib.request.Request(w.url + ".summary.json", b"", {"Origin": HUB}, method="POST")
-        with urllib.request.urlopen(ask, timeout=PATIENCE) as r:
-            check("a page with no summary yet asks the watcher for one", 204, r.status)
-        check("...which writes it", (True, "written on request"),
-              (w.printed("summary rewritten"), json.loads(sidecar.read_text()).get("summary") if sidecar.exists() else None))
-        sidecar.unlink()
-        request.write_text("not json")
-        check("a request file that does not parse is still a request", (True, "written on request"),
-              (w.printed("summary rewritten"), json.loads(sidecar.read_text()).get("summary") if sidecar.exists() else None))
-    finally:
-        w.stop()
-    try:
-        with urllib.request.urlopen(urllib.request.Request(w.url + ".summary.json", b"", {"Origin": HUB}, method="POST"), timeout=PATIENCE) as r:
-            asked = r.status
+        with urllib.request.urlopen(urllib.request.Request(url + ".summary.json", b"", {"Origin": HUB}, method="POST"), timeout=PATIENCE) as r:
+            return r.status
     except urllib.error.HTTPError as e:
-        asked = e.code
-    check("a page that has a summary and whose watcher has exited is told none runs", 409, asked)
-    subprocess.run([str(DIFFVIEW), f"{repo}@base..", "--no-auto-summary", "-o", str(out)], env=HUB_ENV, check=True, capture_output=True)
-    check("a page rendered again without --watch drops what its exited watcher left", False, Path(f"{out}.watch.json").exists())
-
-
-@scenario
-def two_dots_and_three(w: World) -> None:
-    """`A..` and `A...` against a working tree once A has moved on: only the three-dot form is the branch's own work."""
-    root = w.root
-    repo = root / "forked"
-    repo.mkdir()
-    git(repo, "init", "-q", "-b", "main")
-    (repo / "shared.txt").write_text("v1\n")
-    git(repo, "add", "."); git(repo, "commit", "-qm", "base")
-    git(repo, "checkout", "-qb", "feature")
-    (repo / "mine.txt").write_text("committed on the branch\n")
-    git(repo, "add", "."); git(repo, "commit", "-qm", "branch work")
-    git(repo, "checkout", "-q", "main")   # main moves on without the branch
-    (repo / "shared.txt").write_text("v2\n")
-    (repo / "theirs.txt").write_text("landed on main later\n")
-    git(repo, "add", "."); git(repo, "commit", "-qm", "main moved")
-    git(repo, "checkout", "-q", "feature")
-    (repo / "edit.txt").write_text("uncommitted on the branch\n")
-
-    def source(spec: str) -> dict:
-        out = root / f"fork-{spec.count('.')}.html"
-        subprocess.run([str(DIFFVIEW), f"{repo}@{spec}", "--no-auto-summary", "-o", str(out)], check=True, capture_output=True)
-        return json.loads(out.read_text().split("const DATA = ", 1)[1].split(";\n", 1)[0])["sources"][0]
-
-    files = lambda spec: {f["path"] for f in source(spec)["files"]}
-
-    check("main.. shows what main gained, reversed, as if it were the branch's", {"shared.txt", "theirs.txt", "mine.txt", "edit.txt"}, files("main.."))
-    check("main... shows the branch's commits and uncommitted edits only", {"mine.txt", "edit.txt"}, files("main..."))
-    check("main...feature lists the branch's commits, and none main gained since", ["branch work"], [c["subject"] for c in source("main...feature")["commits"]])
+        return e.code
 
 
 @scenario
 def history(w: World) -> None:
-    """The history lists each commit with the files it changed, and selecting commits shows only what they
-    changed. Commits from branches forked at different points combine as cherry-picking them would: what an
-    unselected commit changed stays out, what a selected one changed stays in. A comment written with commits
-    selected stays with those commits."""
-    root, base, pages, browser = w.root, w.served(), w.pages, w.browser
+    """In a browser for what one alone shows of the history: its clicks, a modifier held or not, reach the selection, the selection the address,
+    and a comment written on a commit is there again once the page is loaded anew. Which commits a click selects, and what they come to as one
+    diff, is held by mx/diffview/page/lens.test.ts."""
+    root, pages, browser = w.root, w.pages, w.browser
     repo = root / "history"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
     lines = [f"n {k}" for k in range(1, 31)]
-
-    def edit(k: int, text: str, message: str) -> None:
-        lines[k - 1] = text
+    for k, subject in ((0, "base"), (5, "first"), (15, "second"), (25, "third")):
+        lines[k - 1] += " " + subject
         (repo / "notes.txt").write_text("\n".join(lines) + "\n")
-        git(repo, "commit", "-qam", message)
-
-    (repo / "notes.txt").write_text("\n".join(lines) + "\n")
-    git(repo, "add", "."); git(repo, "commit", "-qm", "base")
-    git(repo, "checkout", "-qb", "early")
-    edit(5, "n 5 early", "early: line 5")
+        if subject == "third":
+            git(repo, "checkout", "-qb", "side")
+        git(repo, "add", "."); git(repo, "commit", "-qm", subject)
     git(repo, "checkout", "-q", "main")
-    lines[4] = "n 5"   # main never gets the early branch's line until the merge
-    edit(20, "n 20 main", "main: line 20")   # before the range: in no selection, in every later commit's context
-    git(repo, "tag", "start")
-    git(repo, "checkout", "-qb", "late")
-    edit(25, "n 25 late", "late: line 25")
-    edit(26, "n 26 late", "late: line 26")
-    git(repo, "checkout", "-q", "main")
-    git(repo, "merge", "-q", "--no-ff", "-m", "merge early", "early")
-    git(repo, "merge", "-q", "--no-ff", "-m", "merge late", "late")
+    git(repo, "merge", "-q", "--no-ff", "-m", "the side branch merged", "side")
     out = pages / "history.html"
-    subprocess.run([str(DIFFVIEW), f"{repo}@start..main", "--no-auto-summary", "-o", str(out)], check=True, capture_output=True)
-
     state = Path(f"{out}.state.json")
-    page = browser.new_page(viewport={"width": 1600, "height": 1000}, permissions=["clipboard-read", "clipboard-write"])
-    page.goto(f"{base}/{out.name}")
+    subprocess.run([str(DIFFVIEW), f"{repo}@HEAD~2..HEAD", "--no-auto-summary", "-o", str(out)], check=True, capture_output=True)
+    page = browser.new_page(viewport={"width": 1600, "height": 1000})
+    page.goto(f"{w.served()}/{out.name}")
     page.wait_for_selector(".main .fcard")
-
-    def added() -> list[str]:
-        """The added lines on the page, once the card has drawn them: a row of their own unified, the new half of a row split."""
-        rows = page.locator('.main tr.add td.code, .main tr.split td.no[data-side="new"] + td.code')
-        rows.first.wait_for()
-        return sorted(rows.all_inner_texts())
-
+    added = lambda: page.locator('.main tr.add td.code, .main tr.split td.no[data-side="new"] + td.code').all_inner_texts()
     selected = lambda: page.locator("#commits .hc.sel .subj").all_inner_texts()
-    line = lambda n: page.locator(f'.main td.no[data-side="new"][data-no="{n}"] + td.code').inner_text()
     commit = lambda subject: page.locator("#commits .hc", has_text=subject).locator(".hc-head")   # the head, never a file row under it
+
     page.keyboard.press("h")
-    check("the history lists the range's commits, merges left out, each with the file it changed on a line of its own",
-          (3, ["notes.txt"] * 3), (page.locator("#commits .hc").count(), page.locator("#commits .hc-file .hc-p").all_inner_texts()))
-
-    commit("late: line 25").click()
-    page.locator("#commits .hc.sel", has_text="late: line 25").wait_for()
-    check("one commit selected shows its own change", (["n 25 late"], ["late: line 25"]), (added(), selected()))
-    page.keyboard.press("j")
-    page.keyboard.press("F")
-    check("and opens context from the file as that commit left it: the change before it in, the one after it out",
-          ("n 20 main", "n 26", "n 5", "30"),
-          (line(20), line(26), line(5), page.locator('.main td.no[data-side="new"][data-no]').last.inner_text()))
-
-    page.locator("#commits .hc").first.locator(".hc-head").click()
-    page.locator("#commits .hc").last.locator(".hc-head").click(modifiers=["Shift"])
-    check("Shift-click selects the range, shown as one diff", (3, 1), (len(selected()), page.locator(".main .fcard").count()))
-    check("which holds every selected commit's change and none of the unselected one's", ["n 25 late", "n 26 late", "n 5 early"], added())
-
-    commit("late: line 25").click()
-    page.locator('.main td.no[data-side="new"][data-no="25"]').first.click()
+    settles("the history lists the range's commits, merges left out", ["second", "third"], lambda: sorted(page.locator("#commits .hc .subj").all_inner_texts()))
+    commit("second").click()
+    settles("a click on a commit shows its change alone", (["second"], ["n 15 second"]), lambda: (selected(), added()))
+    page.locator('.main td.no[data-side="new"][data-no="15"]').first.click()
     page.keyboard.type("asked on one commit")
     page.keyboard.press("Control+Enter")
-    sha = commit("late: line 25").locator(".sha").inner_text()
-    eventually(lambda: state.is_file() and bool(json.loads(state.read_text())["comments"]))
-    key = json.loads(state.read_text())["comments"][0]["fileKey"]
-    check("a comment written with a commit selected is keyed to that commit", True, key.startswith("@") and key.endswith(":notes.txt") and sha in key)
+    until(lambda: state.is_file() and json.loads(state.read_text())["comments"], "the comment to be saved")
+    commit("third").click(modifiers=["Shift"])
+    settles("a Shift-click takes in the commits up to it", (2, ["n 15 second", "n 25 third"]), lambda: (len(selected()), sorted(added())))
+    page.reload()
+    page.wait_for_selector(".main .fcard")
+    settles("a reload keeps the selection", 2, lambda: len(selected()))
     page.keyboard.press("H")
-    page.wait_for_selector(".fcard .cbox.file")
-    check("the full diff shows it on the file it is about, and says which commit it was written on",
-          True, "written on commit" in page.locator(".cbox .cref").inner_text())
-    exported = yanked(page, "y")
-    check("the copied comments name that commit too", True,
-          "## on selected commits" in exported and f"new line 25 · in commit {sha}" in exported)
-    page.locator(".cbox .btn", has_text="show those commits").click()
-    settles("its button selects that commit again, with the comment back on its own line", (["late: line 25"], ["25"]),
+    page.locator(".fcard .cbox.file .btn", has_text="show those commits").click()
+    settles("from the full diff, the comment's button leads to its commit, with the comment on its line", (["second"], ["15"]),
             lambda: (selected(), page.locator('.main tr:has(+ tr.crow) td.no[data-side="new"]').all_inner_texts()))
-    page.keyboard.press("H")
-    page.wait_for_selector(".fcard .cbox.file")
-    jump(page, page.locator(".cbox[data-ann]").first.get_attribute("data-ann"))
-    check("and # on its id lands on it from the full diff", "C1", at(page))
     page.close()
 
 
@@ -435,111 +305,70 @@ def yanked(page, key: str) -> str:
     return page.evaluate("navigator.clipboard.readText()")
 
 
-def walk(page, key: str, presses: int) -> list[str]:
-    """The file keyboard focus is on after each press."""
-    seen = []
-    for _ in range(presses):
-        page.keyboard.press(key)
-        seen.append(focused(page))
-    return seen
-
-
 UNTOUCHED = {"c/w.txt": "".join(f"w {n}\n" for n in range(1, 11))}
 NOTE_ON_UNTOUCHED = [{"id": 1, "path": "c/w.txt", "line": 5, "text": "read, left alone"}]
 
 
 @scenario
-def order(w: World) -> None:
-    """The page lists files the way the tree reads top to bottom, and j/J/d walk that same order:
-    a directory's own files before its subdirectories, names compared case-insensitively with digits
-    as numbers, the untouched files a note brings in after the changed ones."""
-    root, browser = w.root, w.browser
-    tree = ["b.txt", "Makefile", "a/x.txt", "c/d.txt", "c/z.txt", "c/e/f.txt", "n/file2.txt", "n/file10.txt"]
-    repo, page = tree_page(root, browser, "ordered", UNTOUCHED, {rel: rel + "\n" for rel in tree}, NOTE_ON_UNTOUCHED, 4000)
-    in_git = subprocess.run(["git", "-C", str(repo), "diff", "--name-only", "HEAD~1..HEAD"], capture_output=True, text=True).stdout.split()
-    check("git lists the same files in its own order, so the checks below can tell the two apart", (sorted(tree), True), (sorted(in_git), in_git != tree))
-
-    listed = tree + ["c/w.txt"]
-    check("the tree lists files a directory's own first, then its subdirectories", listed, paths(page, ".tree-file"))
-    check("the page shows the file cards in that order", listed, paths(page, ".main .fcard"))
-    walked, marked = [], []
-    for _ in listed:
-        page.keyboard.press("J")
-        walked.append(focused(page))
-        marked.append(paths(page, ".tree-file.current"))
-    check("J walks the files in that order", listed, walked)
-    check("and the tree marks the file J lands on, not the one above it on screen", [[rel] for rel in listed], marked)
-    heads = [line.split(" b/", 1)[1] for line in yanked(page, "p").splitlines() if line.startswith("diff --git ")]
-    check("p copies them in that order", tree, heads)
-    page.keyboard.press("g")
-    check("d goes a directory at a time, the untouched section on its own, and stops at the last",
-          ["b.txt", "a/x.txt", "c/d.txt", "c/e/f.txt", "n/file2.txt", "c/w.txt", "c/w.txt"], walk(page, "d", 7))
-    check("D goes back the same way, to the first file of each",
-          ["n/file2.txt", "c/e/f.txt", "c/d.txt", "a/x.txt", "b.txt", "b.txt"], walk(page, "D", 6))
-    page.close()
-
-
-@scenario
 def fold(w: World) -> None:
-    """z folds the directory of the file the tree marks, in the tree and on the page, and moves on past it;
-    a click on a directory in the tree folds the same way. A folded directory is one stop, and whatever
-    opens a card inside it unfolds it, directories folded within it included."""
-    root, browser = w.root, w.browser
-    files = {"b.txt": "b\n", "Makefile": "m\n", "c/d.txt": "d\n", "c/z.txt": "z\n", "c/e/f.txt": "f\n",
-             "m/img.bin": b"\x89PNG\r\n\x1a\n\x00\x01", "n/y.txt": "y\n"}   # m/ holds no hunks: its one card is a stop of its own
-    _, page = tree_page(root, browser, "folded", UNTOUCHED, files, NOTE_ON_UNTOUCHED, 700)
+    """In a browser for what one alone shows of the tree and the keys: that O closes the file in hand and then its directory, in the tree and on the
+    page both, a level a press, that o opens them again, that with nothing in hand both act on every file, and that opening a card opens its
+    directories. The order of the files, where each key leads and what a fold takes in are held by mx/diffview/page/files.test.ts and motion.test.ts."""
+    files = {"b.txt": "b\n", "c/d.txt": "d\n", "c/z.txt": "z\n", "c/e/f.txt": "f\n", "n/y.txt": "y\n"}
+    _, page = tree_page(w.root, w.browser, "folded", UNTOUCHED, files, NOTE_ON_UNTOUCHED, 700)
+    listed = [*files, "c/w.txt"]
     collapsed = lambda: paths(page, ".main .fcard.collapsed")
     closed = lambda: page.locator(".tree-dir.closed").all_inner_texts()
     directory = lambda name: page.locator(".tree-dir", has_text=name)
 
-    page.keyboard.press("d"); page.keyboard.press("d")
-    page.keyboard.press("z")
-    check("z folds the directory of the file you are on, subdirectories included, in the tree and on the page, and moves on",
-          (["c/d.txt", "c/z.txt", "c/e/f.txt"], ["c/"], "m/img.bin"), (collapsed(), closed(), focused(page)))
-    page.keyboard.press("K")
-    check("K lands on the folded directory once, and the tree marks the directory", ("c/d.txt", ["c/"]),
-          (focused(page), page.locator(".side .current").all_inner_texts()))
-    check("the stop before it is the file before the directory, and J passes it as one stop",
-          ["Makefile", "c/d.txt", "m/img.bin"], walk(page, "K", 1) + walk(page, "J", 2))
-    page.keyboard.press("K")
-    page.keyboard.press("z")
-    check("z on a folded directory unfolds it in both places and stays there", ([], [], "c/d.txt"), (collapsed(), closed(), focused(page)))
+    check("the tree and the page list the files in one order", (listed, listed), (paths(page, ".tree-file"), paths(page, ".main .fcard")))
+    marked = []
+    for _ in listed:
+        page.keyboard.press("J")
+        marked.append((focused(page), paths(page, ".tree-file.current")))
+    check("J walks them, and the tree marks the file J lands on, not the one above it on screen", [(rel, [rel]) for rel in listed], marked)
     page.keyboard.press("g")
-    page.keyboard.press("z")
-    check("with no keyboard focus, z folds the file at the top of the page: the root's own files", (["b.txt", "Makefile"], [], "c/d.txt"),
-          (collapsed(), closed(), focused(page)))
-    page.keyboard.press("K")
-    page.keyboard.press("Enter")
-    check("the folded root is one stop, and opening it unfolds all of it", ("b.txt", []), (focused(page), collapsed()))
-
+    page.keyboard.press("d"); page.keyboard.press("d")
+    page.keyboard.press("O")
+    check("O closes the file in hand", (["c/d.txt"], [], "c/d.txt"), (collapsed(), closed(), focused(page)))
+    page.keyboard.press("O")
+    check("and then its directory, in the tree and on the page, where the tree marks the directory",
+          (["c/d.txt", "c/z.txt", "c/e/f.txt"], ["c/"], "c/d.txt", ["c/"]), (collapsed(), closed(), focused(page), page.locator(".side .current").all_inner_texts()))
+    page.keyboard.press("o")
+    check("o opens the directory in both places, its files still closed", (["c/d.txt", "c/z.txt", "c/e/f.txt"], [], "c/d.txt"), (collapsed(), closed(), focused(page)))
+    page.keyboard.press("o")
+    check("and then the file in hand alone", ["c/z.txt", "c/e/f.txt"], collapsed())
+    page.keyboard.press("Escape")
+    check("Escape lets go of it", None, focused(page))
+    page.keyboard.press("O")
+    check("with nothing in hand O closes every file", (listed, []), (collapsed(), closed()))
+    page.keyboard.press("O")
+    check("and then every directory", ["c/", "n/", "c/"], closed())
+    page.keyboard.press("o")
+    check("o opens the directories, their files closed", ([], listed), (closed(), collapsed()))
+    page.keyboard.press("o")
+    check("and then every file", [], collapsed())
     directory("e/").click(); directory("c/").first.click()
-    check("a directory folds inside a folded one", ["c/", "e/"], closed())
+    check("a click on a directory in the tree folds it, inside a folded one too", ["c/", "e/"], closed())
     page.locator('.fcard[data-key="0:c/e/f.txt"] .fhead .path').click()
     check("opening a card inside both unfolds both", ([], []), (collapsed(), closed()))
-
-    page.keyboard.press("g")
-    page.locator('.fcard[data-key="0:m/img.bin"]').evaluate('el => scrollTo(0, el.getBoundingClientRect().top + scrollY - document.querySelector(".top").offsetHeight)')
-    page.keyboard.press("z")
-    check("z on a directory with no hunks in it moves on past it, not to the top of the page", (["m/"], "n/y.txt"), (closed(), focused(page)))
-    directory("m/").click()
-
-    directory("n/").click()
-    check("clicking a directory in the tree folds its cards too", (["n/y.txt"], ["n/"]), (collapsed(), closed()))
     directory("c/").last.click()
-    check("the untouched section's directory folds apart from the changed one of the same name", ["n/y.txt", "c/w.txt"], collapsed())
+    check("the untouched section's directory folds apart from the changed one of the same name", ["c/w.txt"], collapsed())
     page.keyboard.press("a")
-    check("going to a note inside a folded directory unfolds it", (["n/y.txt"], ["n/"]), (collapsed(), closed()))
+    check("going to a note inside a folded directory unfolds it", ([], []), (collapsed(), closed()))
     page.locator('.fcard[data-key="0:c/z.txt"] .fhead input').check()
     directory("c/").first.click(); directory("c/").first.click()
-    check("unfolding shows the cards as the page loads them: a viewed file stays collapsed", ["c/z.txt", "n/y.txt"], collapsed())
-    page.keyboard.press("O"); page.keyboard.press("O")
-    check("opening all files unfolds every directory", ([], []), (collapsed(), closed()))
+    check("unfolding shows the cards as the page loads them: a viewed file stays collapsed", ["c/z.txt"], collapsed())
+    page.locator('.tree-file[data-key="0:b.txt"]').click()
+    page.keyboard.press(" ")
+    check("Space marks the file viewed, folds it, and goes on to the next", (True, "c/d.txt"),
+          ("b.txt" in collapsed() and page.locator('.fcard.viewed[data-key="0:b.txt"]').count() == 1, focused(page)))
     page.close()
 
 
 @scenario
 def mouse(w: World) -> None:
-    """The mouse is a second cursor: a file clicked in the tree, a hunk clicked in the diff, a line
+    """In a browser for its real presses, drags and selection. The mouse is a second cursor: a file clicked in the tree, a hunk clicked in the diff, a line
     number clicked to comment and a file header clicked open all take the keyboard focus with them,
     without moving the page. Collapsing a header, selecting text and the viewed box leave it alone."""
     root, browser = w.root, w.browser
@@ -603,7 +432,7 @@ def mouse(w: World) -> None:
 
 @scenario
 def layer(w: World) -> None:
-    """With every file card rendered, the diff still draws into the document's own GPU layer: no composited
+    """In a browser for its GPU layers: with every file card rendered, the diff still draws into the document's own GPU layer: no composited
     layer but the document's is taller than the window. A layer that grows with the diff holds GPU memory
     for every card rendered so far, and its tiles are what a browser shows unpainted when it composites one
     too early."""
@@ -641,7 +470,7 @@ def remark(cid: int, text: str, line: int = 3, **extra) -> dict:
             "excerpt": [("+ " if line == 3 else "  ") + ["one", "two", "three"][line - 1]], **extra}
 
 
-def review(browser, repo: Path, out: Path, notes: dict | str, comments: list[dict] | None, summary: str = "", url: str = ""):
+def review(browser, repo: Path, out: Path, notes: dict | str, comments: list[dict] | None, url: str = ""):
     """repo's last commit rendered to `out` with `notes` (JSON, or the text of a markdown notes file), over a state file holding `comments` (None: the one
     already there), and opened at `url` (the page as a file, when none is given). Returns the page."""
     state = Path(f"{out}.state.json")
@@ -651,8 +480,7 @@ def review(browser, repo: Path, out: Path, notes: dict | str, comments: list[dic
         state.write_text(json.dumps({"savedAt": 1, "nextId": max(c["id"] for c in comments) + 1, "verdict": [], "comments": comments}))
     notes_file = out.with_suffix(".notes.json")
     notes_file.write_text(notes if isinstance(notes, str) else json.dumps(notes))
-    subprocess.run([str(DIFFVIEW), f"{repo}@HEAD~1..HEAD", "--notes", str(notes_file), "-o", str(out),
-                    *(["--summary", summary] if summary else ["--no-auto-summary"])], check=True, capture_output=True)
+    subprocess.run([str(DIFFVIEW), f"{repo}@HEAD~1..HEAD", "--notes", str(notes_file), "--no-auto-summary", "-o", str(out)], check=True, capture_output=True)
     page = browser.new_page(viewport={"width": 1280, "height": 1600}, permissions=["clipboard-read", "clipboard-write"])
     page.goto(url or f"file://{out}")
     page.wait_for_selector("tbody.hunk")
@@ -690,55 +518,76 @@ def eventually(cond) -> bool:
 
 
 @scenario
-def resolve(w: World) -> None:
-    """A comment the agent called resolved folds away and leaves the count; # still reaches it, and r there
-    overrides the agent, in the state file too, so a rebuild cannot bring the agent's word back. Resolving the
-    comment you stand on folds it and lets the focus go; a click opens it again. Space stays the key that marks
-    the file viewed, even on a comment."""
+def annotations(w: World) -> None:
+    """In a browser for what one alone shows of comments and notes: the box a key opens has the focus, Enter goes to the question and not to the
+    button that has it, a box folds once the focus leaves it, a reply sits further in on screen, and what is done lands in the state file. Where
+    each stands, which one a key leads to, what a resolution or a seen mark means and what is copied is held by
+    mx/diffview/page/annotations.test.ts, what a box offers by drawn.test.ts."""
     repo, pages, browser = threes(w.root), w.pages, w.browser
     w.served()
-    out = pages / "review-resolve.html"
+    out = pages / "annotations.html"
     state = Path(f"{out}.state.json")
-    notes = {"notes": [{"id": 1, "path": "b.txt", "line": 3, "text": "kept the old order on purpose"}], "resolved": ["C1"]}
+    held = lambda key: json.loads(state.read_text()).get(key) if state.is_file() else None
+    notes = {"notes": [{"id": 1, "path": "b.txt", "line": 3, "text": "kept the old order on purpose"},
+                       {"id": 2, "path": "b.txt", "line": 1, "text": "listed second, sits first"}], "resolved": ["C1"]}
     page = review(browser, repo, out, notes, [remark(1, "first thought"), remark(2, "second thought", re=1)], url=served(out))
-    label = lambda: page.locator("#copy-btn .count").inner_text()
-    verdicts = lambda: json.loads(state.read_text()).get("verdict")
+    count = lambda: page.locator("#copy-btn .count").inner_text()
+    left = lambda handle: page.locator(f'[data-ann="{handle}"]').bounding_box()["x"]
 
-    check("the agent's resolution folds C1 away, and the copy button counts only the open comment",
-          (True, False, "1"), (folded(page, "C1"), folded(page, "C2"), label()))
+    check("a comment the agent resolved is folded and not counted; a reply sits a step further in than its note", (True, False, "1", True),
+          (folded(page, "C1"), folded(page, "C2"), count(), left("c2") > left("a1")))
     page.keyboard.press("m")
-    check("m lands on the next open comment", "C2", at(page))
-    md = yanked(page, "y")
-    check("the copied comments name C2 as a reply to the note, and leave the resolved C1 out", (True, True, False),
-          ("**C2** · " in md, "reply to your note A1" in md, "**C1**" in md))
     page.keyboard.press("r")
-    check("resolving the comment you stand on folds it and lets the focus go, nothing else being open",
-          (True, "-", "0"), (folded(page, "C2"), at(page), label()))
+    check("r on the comment you stand on folds it and lets the focus go", (True, "-", "0"), (folded(page, "C2"), at(page), count()))
     page.locator('[data-ann="c2"] .cref').click()
-    check("clicking a folded comment opens it back up", ("C2", False), (at(page), folded(page, "C2")))
-    page.keyboard.press("r")
-
+    check("a click on it opens it again", ("C2", False), (at(page), folded(page, "C2")))
     jump(page, "c1")
-    check("# reaches a comment the agent resolved, and opens it", ("C1", False), (at(page), folded(page, "C1")))
     page.keyboard.press("r")
-    check("r there overrides the agent's resolution", "2", label())
-    check("and the override is written to the state file beside the page", True, eventually(lambda: [1, False] in (verdicts() or [])))
+    check("# and r take back the agent's resolution, in the state file too", True, eventually(lambda: [1, False] in (held("verdict") or [])))
 
-    page.keyboard.press(" ")
-    check("Space on a focused comment marks the file viewed, and never resolves it",
-          (True, "2", "-"), (page.locator('.fcard[data-key="0:b.txt"] .fhead input').is_checked(), label(), at(page)))
-    page.locator('.fcard[data-key="0:b.txt"] .fhead input').uncheck()
-
-    jump(page, "a1")
+    jump(page, "a2")
     page.keyboard.press("r")
+    check("a note marked seen stays open while the focus is on it", ("A2", False), (at(page), folded(page, "A2")))
+    page.keyboard.press("a")
+    check("and folds as a moves on", ("A1", True), (at(page), folded(page, "A2")))
+    settles("the mark is written with the note's text", [[2, "listed second, sits first"]], lambda: held("seen"))
+    page.keyboard.press("c")
+    page.keyboard.type("then say so")
+    page.keyboard.press("Control+Enter")
+    settles("c on a note writes a reply to it", ["then say so"], lambda: [c["text"] for c in held("comments") if c.get("re") == 1 and c["id"] == 3])
+
+    page.keyboard.press("C")
+    page.keyboard.type("split this in two")
+    page.keyboard.press("Control+Enter")
+    whole = lambda: page.locator(".whole .cbox .ctext").all_inner_texts()
+    check("C writes a comment on the whole diff, at the top of the page", ["split this in two"], whole())
+    check("y copies the open comments", True, "**C4** · the whole diff\n  split this in two" in yanked(page, "y"))
+    page.locator("#split-btn").click()   # the button keeps the browser's focus, and Enter is the question's all the same
+    split = page.locator("#split-btn.on").count()
+    jump(page, "c4")
+    page.locator("#split-btn").focus()
+    page.keyboard.press("Backspace")
+    check("Backspace asks in the comment's box", (1, 1), (page.locator(".whole .ask:visible").count(), len(whole())))
     page.keyboard.press("Escape")
-    check("a note marked seen that has a reply is left to the reply: the copy does not list it as read",
-          (True, False), (folded(page, "A1"), "notes read, nothing needed" in yanked(page, "y")))
+    check("Esc keeps it", (0, 1), (page.locator(".whole .ask:visible").count(), len(whole())))
+    page.keyboard.press("Backspace"); page.keyboard.press("A"); page.keyboard.press("Enter")
+    check("moving on takes the question back, so Enter deletes nothing", (0, 1), (page.locator(".whole .ask:visible").count(), len(whole())))
+    jump(page, "c4")
+    page.locator("#split-btn").focus()
+    page.keyboard.press("Backspace"); page.keyboard.press("Enter")
+    check("Backspace, then Enter, deletes it, and presses no button", (0, split), (len(whole()), page.locator("#split-btn.on").count()))
+    page.keyboard.press("u")
+    check("and u brings it back", 1, len(whole()))
+    jump(page, "c4")
+    page.keyboard.press("e")
+    page.keyboard.press("End")
+    page.keyboard.type(", please")
+    page.keyboard.press("Control+Enter")
+    check("e edits it in its place", ["split this in two, please"], whole())
+    jump(page, "c2")
+    page.keyboard.press(" ")
+    check("Space on a comment marks its file viewed, and resolves nothing", (True, "3"), (page.locator('.fcard[data-key="0:b.txt"] .fhead input').is_checked(), count()))
     page.close()
-
-
-ORDERED = {"notes": [{"id": 9, "path": "b.txt", "line": 3, "text": "listed first, sits last"},
-                     {"id": 2, "path": "b.txt", "line": 1, "text": "listed second, sits first"}]}
 
 
 def two_hunks(root: Path) -> Path:
@@ -771,7 +620,7 @@ HELD = r"""() => {
 
 @scenario
 def held_keys_are_laid_out(w: World) -> None:
-    """On a held Ctrl each key hangs under its control, over no other and no icon; those without one stand in aligned
+    """In a browser for where things land on screen: on a held Ctrl each key hangs under its control, over no other and no icon; those without one stand in aligned
     columns by what they act on, a key and its opposite one entry of at most three words."""
     w.served()
     out = w.pages / "review-held.html"
@@ -799,9 +648,9 @@ def held_keys_are_laid_out(w: World) -> None:
 
 @scenario
 def keys(w: World) -> None:
-    """The controls name no key until Ctrl is held; then each shows its key, and a key that acts on the focused hunk,
-    file or annotation shows only there. ? opens the list of every key, which the page also writes as the page-keys block
-    the container hub reads. c comments on what is in hand: the picked lines, the note, the hunk, else the file."""
+    """In a browser for what one alone shows of the keys: Ctrl held and let go shows and hides them, a pointer resting on a control shows its own, and
+    a drag over line numbers, a Shift-click and a click while a comment is being written reach the lines they are about. Which lines a pick takes
+    is held by mx/diffview/page/motion.test.ts, what c is about by annotations.test.ts."""
     root, pages, browser = w.root, w.pages, w.browser
     w.served()
     out = pages / "review-keys.html"
@@ -856,36 +705,22 @@ def keys(w: World) -> None:
 
     picked = lambda: page.locator("td.no.csel").all_inner_texts()
     page.keyboard.press("g")
-    page.keyboard.press("j"); page.keyboard.press("j")
-    page.keyboard.press("c")
-    check("c on the focused hunk opens a comment on it", (1, "1"),
-          (page.locator("tbody.hunk.focus .cbox[data-editing]").count(), page.locator(".cbox[data-editing]").get_attribute("data-hi")))
-    page.keyboard.press("Escape")
-    page.keyboard.press("k")
-    page.keyboard.press("v")
-    check("v picks the hunk's changed line", ["10"], picked())
-    page.keyboard.press("j"); page.keyboard.press("c")
-    check("j moves the pick, and c comments on that line", (0, "new", 11, 11), says("one line"))
+    page.keyboard.press("j")
     page.keyboard.press("V")
-    check("V starts a range straight from the hunk", ["10"], picked())
     page.keyboard.press("j"); page.keyboard.press("j")
-    check("which shows as j moves its end", ["10", "11", "12"], picked())
+    check("V picks lines from the hunk's changed one, shown as j moves their end", ["10", "11", "12"], picked())
     page.keyboard.press("c")
-    check("and c comments on all of it", (0, "new", 10, 12), says("a range"))
-    page.keyboard.press("v"); page.keyboard.press("j"); page.keyboard.press("V"); page.keyboard.press("k")
-    check("V after v starts the range at the cursor, and k takes its end up", ["10", "11"], picked())
-    page.keyboard.press("Escape")
+    check("and c comments on all of them", (0, "new", 10, 12), says("a range"))
+    page.keyboard.press("v"); page.keyboard.press("Escape")
     check("Esc lets the lines go", [], picked())
     page.keyboard.press("v"); page.keyboard.press("v")
     check("and so does v again", [], picked())
-    page.keyboard.press("o"); page.keyboard.press("c")
+    page.keyboard.press("O"); page.keyboard.press("c")
     check("c on a folded file comments on the whole file, and opens it", ((-1, "file", 0, 0), 0), (says("the file"), page.locator(".fcard.collapsed").count()))
-    page.keyboard.press("a"); page.keyboard.press("c")
-    check("c on a note replies to it", ((1, "new", 50, 50), 1), (says("a reply"), next(c.get("re") for c in comments() if c["text"] == "a reply")))
     page.keyboard.press("x")
-    check("x marks the file viewed", 1, page.locator(".fcard.viewed").count())
+    viewed = page.locator(".fcard.viewed").count()
     page.keyboard.press("x")
-    check("and x again takes it back", 0, page.locator(".fcard.viewed").count())
+    check("x marks the file viewed, and x again takes it back", (1, 0), (viewed, page.locator(".fcard.viewed").count()))
 
     number = lambda n: page.locator(f'tbody.hunk[data-hi="0"] td.no[data-side="new"][data-no="{n}"]')
     number(12).hover()
@@ -908,203 +743,82 @@ def keys(w: World) -> None:
 
 
 @scenario
-def whole(w: World) -> None:
-    """C comments on the whole diff: at the top of the page, first in what is copied, and otherwise a comment like any
-    other: saved, merged between two tabs, edited, resolved, replied to, answered by the agent."""
-    repo, pages, browser = threes(w.root), w.pages, w.browser
-    w.served()
-    out = pages / "review-whole.html"
-    state = Path(f"{out}.state.json")
-    a = review(browser, repo, out, {"notes": []}, [remark(1, "on a line")], url=served(out))
-    b = browser.new_page()
-    b.goto(served(out))
-    b.wait_for_selector("tbody.hunk")
-    top = lambda page: page.locator(".whole :is(.cbox, .abox)").evaluate_all("els => els.map(e => [e.dataset.ann, e.querySelector('.ctext, .atext').innerText])")
-    a.keyboard.press("j")
-    a.keyboard.press("C")
-    a.keyboard.type("split this in two")
-    a.keyboard.press("Control+Enter")
-    check("C writes a comment at the top of the page", [["c2", "split this in two"]], top(a))
-    b.locator("#comment-all").click()
-    b.keyboard.type("and rename it")
-    b.keyboard.press("Control+Enter")
-    both = [["c2", "split this in two"], ["c3", "and rename it"]]
-    check("the state file holds both tabs' comments, on no file", True, eventually(lambda: [
-        (c["fileKey"], c["side"], c["text"]) for c in json.loads(state.read_text())["comments"] if c["side"] == "diff"] == [("", "diff", text) for _, text in both]))
-    check("and each tab shows the other's", True, eventually(lambda: top(a) == both and top(b) == both))
-    jump(a, "c3")
-    a.keyboard.press("e")
-    a.keyboard.press("End")
-    a.keyboard.type(" too")
-    a.keyboard.press("Control+Enter")
-    check("e edits it", "and rename it too", top(a)[1][1])
-    md, patch = yanked(a, "y"), yanked(a, "Y")
-    check("it leads the copied comments, quoting nothing", (True, True),
-          (md.index("**C2** · the whole diff\n  split this in two") < md.index("**C1**"), "```" not in md[:md.index("**C1**")]))
-    check("and the annotated patch, before the first file", True, 0 < patch.index("## C2 · reviewer · the whole diff\n#  split this in two") < patch.index("diff --git"))
-    jump(a, "c3")
-    a.keyboard.press("r")
-    check("r resolves it, out of the copy", (True, False), (folded(a, "C3"), "rename it too" in yanked(a, "y")))
-    a.close(); b.close()
-
-    page = review(browser, repo, out, {"notes": [{"id": 1, "re": "C2", "text": "it is one change"}]}, None, url=served(out))
-    check("the agent's answer sits under it, one step in", [["c2", "split this in two"], ["a1", "it is one change"], ["c3", "and rename it too"]], top(page))
-    page.keyboard.press("a"); page.keyboard.press("c")
-    page.keyboard.type("then say so")
-    page.keyboard.press("Control+Enter")
-    check("and a reply to that goes on from there", [["c2", "0"], ["a1", "1"], ["c4", "2"], ["c3", "0"]],
-          page.locator(".whole > *").evaluate_all("els => els.map(e => [e.dataset.ann, e.style.getPropertyValue('--depth')])"))
-    asks = lambda: page.locator(".whole .ask:visible").count()
-    page.locator("#split-btn").click()   # the button keeps the browser's focus, and Enter is the question's all the same
-    split = page.locator("#split-btn.on").count()
-    page.keyboard.press("Backspace")
-    check("Backspace asks in the comment's box", (1, 4), (asks(), page.locator(".whole > *").count()))
-    page.keyboard.press("Escape")
-    check("Esc keeps it", (0, 4), (asks(), page.locator(".whole > *").count()))
-    page.keyboard.press("Backspace"); page.keyboard.press("A"); page.keyboard.press("Enter")
-    check("moving on takes the question back, so Enter deletes nothing", (0, 4), (asks(), page.locator(".whole > *").count()))
-    jump(page, "c4")
-    page.keyboard.press("Backspace"); page.keyboard.press("Enter")
-    check("Backspace, then Enter, deletes it", (3, split), (page.locator(".whole > *").count(), page.locator("#split-btn.on").count()))
-    page.keyboard.press("u")
-    check("and u brings it back", 4, page.locator(".whole > *").count())
-    page.close()
-
-
-@scenario
-def motion(w: World) -> None:
-    """a and m walk the annotations in the order the page shows them, whatever order the notes file lists them in,
-    and every hop is taken from where the reader stands, even when that is outside the ring being walked: a
-    comment just resolved, or a note while m walks the comments."""
-    repo, pages, browser = threes(w.root), w.pages, w.browser
-    w.served()
-    out = pages / "review-motion.html"
-    page = review(browser, repo, out, ORDERED, [remark(1, "one", 1), remark(2, "two", 2), remark(3, "three", 2)], url=served(out))
-    trace = []
-    for keys in (["a"], ["a"], ["jump c2", "r"], ["a"], ["m"], ["m"]):
-        for k in keys:
-            jump(page, k.split()[1]) if k.startswith("jump") else page.keyboard.press(k)
-        trace.append(at(page))
-    # a, a: the notes in file order; resolving C2 moves on to C3; a from there is A9, the next note below;
-    # m from a note lands on the comment nearest behind when none is ahead, and stops at the end of its ring
-    check("motion follows the page's order, not the notes file's or the ring's", "A2 A9 C3 A9 C3 C3", " ".join(trace))
-    page.close()
-
-
-@scenario
-def seen(w: World) -> None:
-    """r on a note the reader has nothing to say about marks it seen: the focus stays on it, it folds once the focus
-    leaves, a and A skip it, the copy names it, and the mark is tied to the note's text, so a note the agent rewrites
-    comes back."""
-    repo, pages, browser = threes(w.root), w.pages, w.browser
-    w.served()
-    out = pages / "review-seen.html"
-    state = Path(f"{out}.state.json")
-    page = review(browser, repo, out, ORDERED, [], url=served(out))
-    page.keyboard.press("a")
-    page.keyboard.press("r")
-    check("r on a note marks it seen and leaves the focus on it, still open", ("A2", False, True),
-          (at(page), folded(page, "A2"), "· seen" in page.locator('[data-ann="a2"] .aref').inner_text()))
-    page.keyboard.press("a")
-    check("a moves on, and the seen note folds behind it", ("A9", True), (at(page), folded(page, "A2")))
-    page.keyboard.press("A")
-    check("A skips the seen note, and with nothing else behind, stays", "A9", at(page))
-    page.keyboard.press("r")
-    check("the last note seen, the focus stays and the file's note count goes", ("A9", True),
-          (at(page), page.locator('.fcard[data-key="0:b.txt"] .fhead .acount').is_hidden()))
-    check("the copy lists both as read with nothing needed", True, "## notes read, nothing needed\n\nA2, A9" in yanked(page, "y"))
-    seen = lambda: json.loads(state.read_text()).get("seen") if state.is_file() else None
-    check("the seen marks are written beside the page, each with the text it was given for", True,
-          eventually(lambda: seen() == [[2, "listed second, sits first"], [9, "listed first, sits last"]]))
-    page.close()
-
-    rewritten = {"notes": [ORDERED["notes"][0], {**ORDERED["notes"][1], "text": "listed second, sits first, said better"}]}
-    page = review(browser, repo, out, rewritten, None, url=served(out))
-    check("a note the agent rewrote since comes back unseen; the one it left alone stays seen", (False, True),
-          (folded(page, "A2"), folded(page, "A9")))
-    page.close()
-
-
-@scenario
-def thread(w: World) -> None:
-    """A reply sits under what it answers, one step further in, and m walks the comments in that order. A reply to a
-    note nested in a thread is written at the thread's lines, right under that note."""
-    repo, pages, browser = threes(w.root), w.pages, w.browser
-    w.served()
-    out = pages / "review-thread.html"
-    state = Path(f"{out}.state.json")
-    notes = {"notes": [{"id": 1, "path": "b.txt", "line": 3, "text": "root note"},
-                       {"id": 5, "re": "C1", "text": "answers the root comment"},
-                       {"id": 6, "re": "C3", "text": "answers the reply to the root note"}]}
-    page = review(browser, repo, out, notes, [remark(1, "root comment"), remark(2, "second root comment"), remark(3, "replies to A1", re=1)],
-                  url=served(out))
-
-    def shown() -> list[str]:   # each annotation in page order, with how far in it sits: 0 for a thread's root
-        boxes = page.locator("[data-ann]").evaluate_all("els => els.map(e => [e.dataset.ann.toUpperCase(), e.getBoundingClientRect().left])")
-        lefts = sorted({left for _, left in boxes})
-        return [f"{handle}:{lefts.index(left)}" for handle, left in boxes]
-
-    check("replies sit under what they answer, one step further in for each", ["A1:0", "C3:1", "A6:2", "C1:0", "A5:1", "C2:0"], shown())
-    trace = []
-    for _ in range(3):
-        page.keyboard.press("m")
-        trace.append(at(page))
-    check("m walks the comments in that order", "C3 C1 C2", " ".join(trace))
-    check("every note offers a reply and a seen mark, nested ones included", [["reply", "mark seen"]] * 3,
-          [page.locator(f'[data-ann="{a}"] .aref button').all_inner_texts() for a in ("a1", "a6", "a5")])
-    jump(page, "a5")
-    page.keyboard.press("c")
-    page.keyboard.type("answers A5")
-    page.keyboard.press("Control+Enter")
-    written = lambda: next((c for c in json.loads(state.read_text())["comments"] if c["text"] == "answers A5"), None)
-    check("c on a nested note writes the reply at the thread's lines", True,
-          eventually(lambda: (c := written()) is not None and (c["side"], c["start"], c["end"], c["re"]) == ("new", 3, 3, 5)))
-    check("and shows it right under that note", ["A5:1", "C4:2"], shown()[4:6])
-    page.close()
-
-
-@scenario
-def readonly(w: World) -> None:
-    """A page opened as a file has nowhere to write: it says so, names the command that serves it, and takes
-    no comment, resolution or seen mark. A page a plain file server serves is read-only the same way, and shows
-    the comments saved beside it."""
-    repo, root, browser = threes(w.root), w.root, w.browser
-    out = root / "readonly.html"
-    notes = {"notes": [{"id": 1, "path": "b.txt", "line": 3, "text": "kept the old order on purpose"}], "resolved": ["C1"]}
-    page = review(browser, repo, out, notes, [remark(1, "first thought"), remark(2, "second thought", re=1)])
-    check("a page opened as a file says it is read-only, with the command that enables comments", (True, f"diffview --serve {out}"),
+def from_disk(w: World) -> None:
+    """In a browser for what one alone shows of a page opened from disk: its script runs from the one file, no markup in what is written becomes an
+    element, and the patch it copies is one git applies. It takes no comment and says so. Which server saves is held by
+    mx/diffview/page/saving.test.ts, what the banners say by drawn.test.ts, how text is shown by text.test.ts."""
+    root, repo, browser = w.root, w.repo, w.browser
+    (repo / "c.txt").write_text("fresh\n")
+    (repo / "b.txt").unlink()
+    out = root / "disk.html"
+    notes = root / "disk-notes.md"
+    notes.write_text("Read it with <u>care</u>.\n\n- A1 `c.txt:1`: note with <iframe src=x></iframe> `and <u>code</u>`\n")
+    subprocess.run([str(DIFFVIEW), f"{repo}@base..", "--notes", str(notes), "--summary", "a summary with <img src=x onerror=alert(2)> in it",
+                    "-o", str(out)], check=True, capture_output=True)
+    page = browser.new_page(viewport={"width": 1280, "height": 1600}, permissions=["clipboard-read", "clipboard-write"])
+    page.goto(f"file://{out}")
+    page.wait_for_selector("tbody.hunk")
+    check("it says it is read-only, with the command that enables comments", (True, f"diffview --serve {out}"),
           ("read-only" in page.locator(".readonly").inner_text(), page.locator(".readonly code").inner_text()))
-    for key in ("j", "c", "m", "r", "a", "r"):
+    for key in ("j", "c", "a", "r"):
         page.keyboard.press(key)
-    check("and opens no comment editor, resolves nothing, marks nothing seen", (0, "1", False, False),
-          (page.locator(".cbox[data-editing]").count(), page.locator("#copy-btn .count").inner_text(), folded(page, "C2"), folded(page, "A1")))
+    check("and opens no comment editor, and marks nothing seen", (0, False), (page.locator(".cbox[data-editing]").count(), folded(page, "A1")))
+    check("markup shows as typed, in the summary, a note and the agent's text",
+          ("a summary with <img src=x onerror=alert(2)> in it", "note with <iframe src=x></iframe> and <u>code</u>", "Read it with <u>care</u>."),
+          (page.locator(".summary").inner_text(), page.locator(".fcard .abox .atext").inner_text(), page.locator(".agent-text .atext").inner_text()))
+    check("and none of it became an element", 0, page.locator(".atext iframe, .atext u, .summary img").count())
+    check("the agent's text stands above the first section", True, page.evaluate(
+        "(m => [...m.children].findIndex(e => e.matches('.agent-text')) < [...m.children].findIndex(e => e.matches('.src-hdr, .fcard')))"
+        "(document.querySelector('.main'))"))
+    page.keyboard.press("N")
+    check("N hides it with the other notes", (False, False), (page.locator(".agent-text").is_visible(), page.locator(".fcard .abox").is_visible()))
+
+    page.locator('.tree-file[data-key="0:a.txt"]').click()
+    page.keyboard.press("[")          # the 16 lines over the first hunk
+    copied = root / "copied.patch"
+    copied.write_text(yanked(page, "p"))
+    check("p copies the diff as the page shows it, and says so", (True, 1), ("@@ -1,23 +1,24 @@" in copied.read_text(), page.locator("#diff-btn.done").count()))
+    applies = subprocess.run(["git", "-C", str(repo), "apply", "--check", "-R", str(copied)], capture_output=True, text=True)
+    check("and git applies it, an added and a deleted file included, in reverse onto the tree it describes", "", applies.stderr.strip())
+
+    toast = lambda: page.locator("#toast").text_content()
+    page.evaluate('document.querySelector("#toast").textContent = ""')
+    page.evaluate('dispatchEvent(new ErrorEvent("error", { message: "ResizeObserver loop completed with undelivered notifications" }))')
+    quiet = toast()
+    page.evaluate('dispatchEvent(new ErrorEvent("error", { message: "boom" }))')
+    check("a ResizeObserver loop, which a resized panel makes the browser report, raises no error, and any other still does", ("", "JS error: boom"),
+          (quiet, toast()))
     page.close()
 
-    # a plain file server, as a directory published with `tailscale serve` is: it serves the state file but saves nothing
+
+@scenario
+def from_a_file_server(w: World) -> None:
+    """In a browser for how the page finds out where it is: a server that saves nothing, as a directory published with `tailscale serve` is, answers
+    for the state file all the same, which the page shows, read-only."""
+    repo, root, browser = threes(w.root), w.root, w.browser
+
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *_):
             pass
 
     static = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(root)))
     threading.Thread(target=static.serve_forever, daemon=True).start()
-    port = static.server_address[1]
+    out = root / "static.html"
+    state = Path(f"{out}.state.json")
     try:
-        page = review(browser, repo, out, notes, [remark(1, "first thought"), remark(2, "second thought", re=1)],
-                      url=f"http://127.0.0.1:{port}/{out.name}")
-        state = Path(f"{out}.state.json")
-        state.write_text(json.dumps({"savedAt": 2, "nextId": 4, "verdict": [], "comments": [
-            remark(1, "first thought"), remark(2, "second thought", re=1), remark(3, "saved after the render")]}))
+        url = f"http://127.0.0.1:{static.server_address[1]}/{out.name}"
+        page = review(browser, repo, out, {"notes": []}, [remark(1, "in the render")], url=url)
+        state.write_text(json.dumps({"savedAt": 2, "nextId": 3, "comments": [remark(1, "in the render"), remark(2, "saved after it")]}))
         page.reload()
         page.wait_for_selector("tbody.hunk")
-        check("a page from a server that does not save says so, with no command to run",
-              (True, 0), ("does not save" in page.locator(".readonly").inner_text(), page.locator(".readonly code").count()))
-        check("and shows what the file beside it holds, not only what the render baked in", "2",
-              page.locator("#copy-btn .count").inner_text())
+        check("it says the server does not save, with no command to run", (True, 0),
+              ("does not save" in page.locator(".readonly").inner_text(), page.locator(".readonly code").count()))
+        check("and shows what the file beside it holds, not only what the render baked in", ["in the render", "saved after it"],
+              page.locator(".cbox .ctext").all_inner_texts())
         page.keyboard.press("j")
         page.keyboard.press("c")
-        check("and opens no comment editor, saying why", (0, True),
+        check("c opens no editor, and says why", (0, True),
               (page.locator(".cbox[data-editing]").count(), "does not save" in page.locator("#toast").inner_text()))
-        check("and writes nothing to the state file", 3, len(json.loads(state.read_text())["comments"]))
         page.close()
     finally:
         static.shutdown()
@@ -1112,63 +826,30 @@ def readonly(w: World) -> None:
 
 
 @scenario
-def bullets(w: World) -> None:
-    """The text of a markdown notes file that is no note nor Addressed line is one block of agent notes above the
-    first section, its line breaks kept, and . hides it with the other notes. Where the bullets and the Addressed
-    line land is tests/diffview/notes.test's, held against the JSON they stand for."""
-    repo, root, browser = threes(w.root), w.root, w.browser
-    out = root / "bullets.html"
-    notes = "Read the whole diff.\nLeft `a.txt` alone.\n\n- A4 `b.txt:3`: kept the old order on purpose\nAddressed: C1\n\nThat is all.\n"
-    page = review(browser, repo, out, notes, [remark(1, "first thought"), remark(2, "second thought")])
-    block = page.locator(".main .agent-text .atext")
-    check("the rest of the text is one block of agent notes, line breaks and paragraphs kept",
-          (1, ["Read the whole diff.<br>Left <code>a.txt</code> alone.", "That is all."]),
-          (page.locator(".agent-text").count(), block.locator("p").evaluate_all("ps => ps.map(p => p.innerHTML)")))
-    check("above the first section", True, page.evaluate(
-        "(m => [...m.children].findIndex(e => e.matches('.agent-text')) < [...m.children].findIndex(e => e.matches('.src-hdr, .fcard')))"
-        "(document.querySelector('.main'))"))
-    page.close()
-    report = ("## What it costs\n\n| case | before | after |\n| --- | ---: | --- |\n| `a \\| b` | 8 <MB> | **2** |\n| idle | 25% | 0% |\nOne line on.\n"
-              "```sh\n# no heading\n| no | table |\n```\n### Details\nA pipe | in a sentence.\n")
-    page = review(browser, repo, out, report, [])
-    block = page.locator(".main .agent-text .atext")
-    check("a report's headings and tables show as such, and nothing in a code block does",
-          (["What it costs", "Details"], [["case", "before", "after"], ["a | b", "8 <MB>", "2"], ["idle", "25%", "0%"]],
-           ["One line on.", "A pipe | in a sentence."], ["# no heading\n| no | table |"]),
-          (block.locator("h3, h4, h5").all_inner_texts(), block.locator("tr").evaluate_all("rows => rows.map(r => [...r.cells].map(c => c.innerText))"),
-           block.locator("p").all_inner_texts(), block.locator("pre").all_inner_texts()))
-    page.keyboard.press("N")
-    check("N hides it with the other agent notes", False, page.locator(".agent-text").is_visible())
-    page.close()
-
-
-@scenario
-def markup(w: World) -> None:
-    """What a reviewer or an agent writes is shown, never run: markup in a comment, a note or the summary comes
-    out as the characters typed. The page raises no error over a ResizeObserver loop, which a resized panel makes
-    the browser report, and still raises any other."""
-    repo, root, browser = threes(w.root), w.root, w.browser
-    out = root / "markup.html"
-    notes = {"notes": [{"id": 1, "path": "b.txt", "line": 3, "text": "note with <iframe src=x></iframe> `and <u>code</u>`"}]}
-    page = review(browser, repo, out, notes, [remark(1, "quoting <b>bold</b> and <script>alert(1)</script>")],
-                  summary="a summary with <img src=x onerror=alert(2)> in it")
-    check("markup in a comment shows as typed", "quoting <b>bold</b> and <script>alert(1)</script>", page.locator(".ctext").inner_text())
-    check("in a note too, inside code as well", ("note with <iframe src=x></iframe> and <u>code</u>", "and <u>code</u>"),
-          (page.locator(".atext").inner_text(), page.locator(".atext code").inner_text()))
-    check("and in the summary", "a summary with <img src=x onerror=alert(2)> in it", page.locator(".summary").inner_text())
-    check("none of it became an element", 0, page.locator(".ctext b, .ctext script, .atext iframe, .atext u, .summary img").count())
-
-    toast = lambda: page.locator("#toast").text_content()
-    page.evaluate('dispatchEvent(new ErrorEvent("error", { message: "ResizeObserver loop completed with undelivered notifications" }))')
-    quiet = toast()
-    page.evaluate('dispatchEvent(new ErrorEvent("error", { message: "boom" }))')
-    check("a ResizeObserver loop raises no error, and any other error still does", ("", "JS error: boom"), (quiet, toast()))
+def from_a_release(w: World) -> None:
+    """In a browser because it runs what a release carries: an mx installed from one, on a machine without bun, renders a page whose script runs."""
+    mx, tools = w.root / "installed/mx", w.root / "tools"
+    shutil.copytree(DIFFVIEW.parents[1], mx, symlinks=True, ignore=shutil.ignore_patterns("__pycache__", "node_modules"))
+    released = "import sys; sys.path.insert(0, sys.argv[1]); from hub import translation as t; t.release(t.DIFFVIEW, lambda page: t.translated(page, lambda: sys.argv[2]))"
+    bun = shutil.which("bun") or str(DIFFVIEW.parents[2] / "node_modules/.bin/bun")
+    subprocess.run([sys.executable, "-c", released, str(mx), bun], check=True, capture_output=True)
+    tools.mkdir()
+    for tool in ("bash", "env", "git", "python3", "uv"):
+        (tools / tool).symlink_to(shutil.which(tool))
+    out = w.root / "released.html"
+    subprocess.run([str(mx / "bin/diffview"), f"{w.repo}@base..", "--no-auto-summary", "-o", str(out)], check=True, capture_output=True,
+                   env={**os.environ, "PATH": str(tools)})
+    page = w.browser.new_page()
+    page.goto(f"file://{out}")
+    page.wait_for_selector("tbody.hunk")
+    page.keyboard.press("j")
+    check("the page is drawn and answers a key", ["a.txt", 0], focus_at(page))
     page.close()
 
 
 @scenario
 def gap(w: World) -> None:
-    """A gap opened all the way joins its two hunks: the lower one's header becomes a hairline, not a row that
+    """In a browser for a height on screen: a gap opened all the way joins its two hunks: the lower one's header becomes a hairline, not a row that
     reads as more folded lines."""
     root, browser = w.root, w.browser
     lines = [f"line {n}" for n in range(1, 41)]
@@ -1191,70 +872,14 @@ def gap(w: World) -> None:
 
 
 @scenario
-def image_miss(w: World) -> None:
-    """An image the page cannot show says why on its card: bytes that do not decode, a version too big to bring
-    into the page, a version the source has no readable copy of."""
-    root, browser = w.root, w.browser
-    repo = root / "misses"
-    repo.mkdir()
-    git(repo, "init", "-q", "-b", "main")
-    (repo / "readme.txt").write_text("read me\n")
-    git(repo, "add", "."); git(repo, "commit", "-qm", "base")
-    (repo / "bad.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x02\x03")
-    (repo / "huge.png").write_bytes(bytes(5 * 1024 * 1024 + 1))   # one byte over the most a page bakes
-    (repo / "broken.png").symlink_to("nowhere.png")
-    out = root / "misses.html"
-    subprocess.run([str(DIFFVIEW), f"{repo}@HEAD..", "--no-auto-summary", "-o", str(out)], check=True, capture_output=True)
-    page = browser.new_page(viewport={"width": 1280, "height": 2000})
-    page.goto(f"file://{out}")
-    page.locator(".imgmiss").nth(2).wait_for()   # the third is bad.png's, once the browser has failed to decode it
-    miss = lambda path: page.locator(f'.fcard[data-key="0:{path}"] .imgmiss').all_inner_texts()
-    check("an image whose bytes do not decode says so on its card", ["not shown: these bytes do not decode as PNG"], miss("bad.png"))
-    check("one too big to bake gives its size and the limit", ["not shown: 5,242,881 bytes, over the 5,242,880 an image may bring into the page"],
-          miss("huge.png"))
-    check("one with nothing to read says that", ["not shown: the source has no readable copy of this version"], miss("broken.png"))
-    page.close()
-
-
-@scenario
-def twins(w: World) -> None:
-    """Two sources showing the same path: a note naming its source lands in that source's section, one naming
-    none in the first section holding its path, and an untouched file a note brings in joins its source's section."""
-    root, browser = w.root, w.browser
-    for twin in ("twin1", "twin2"):
-        repo = root / twin
-        repo.mkdir()
-        git(repo, "init", "-q", "-b", "main")
-        (repo / "README.md").write_text("title\n")
-        (repo / "same.txt").write_text("same everywhere\n")   # in both trees, in neither diff
-        git(repo, "add", "."); git(repo, "commit", "-qm", "base")
-        (repo / "README.md").write_text(f"{twin} title\n")
-        git(repo, "commit", "-qam", "edit")
-    notes = root / "twin-notes.json"
-    notes.write_text(json.dumps({"notes": [
-        {"id": 1, "path": "README.md", "line": 1, "text": "about twin2's readme", "source": str(root / "twin2")},
-        {"id": 2, "path": "same.txt", "text": "read in twin2, left alone", "source": f"{root / 'twin2'}/"},
-        {"id": 3, "path": "README.md", "line": 1, "text": "no source named"}]}))
-    out = root / "twins.html"
-    subprocess.run([str(DIFFVIEW), f"{root}/twin1@HEAD~1..HEAD", f"{root}/twin2@HEAD~1..HEAD", "--notes", str(notes),
-                    "--no-auto-summary", "-o", str(out)], check=True, capture_output=True)
-    page = browser.new_page(viewport={"width": 1280, "height": 2000})
-    page.goto(f"file://{out}")
-    page.wait_for_selector('[data-ann="a3"]')
-    card = lambda n: page.locator(f'[data-ann="a{n}"]').evaluate("el => el.closest('.fcard').dataset.key")
-    check("a note lands in its source's section, one without a source in the first holding its path",
-          ["1:README.md", "1:same.txt", "0:README.md"], [card(n) for n in (1, 2, 3)])
-    page.close()
-
-
-@scenario
 def rewrite(w: World) -> None:
-    """The summary records the diff it saw; ↻ says how far the diff has moved since and has it written again."""
+    """In a browser for what one alone shows of a watched page: it reloads itself into each build, a press of ↻ has the watcher write the summary
+    again, it asks for nothing while nothing changes, and says when its watcher is gone. What ↻ says, and what a page does on each word of the hub,
+    is held by mx/diffview/page/summary.test.ts and following.test.ts. The summary's record is the watcher's: the diff the model saw, not the one after it."""
     root, repo, pages, browser = w.root, w.repo, w.pages, w.browser
     shim = root / "shim"   # stands in for `claude -p`: prints what the mode file says, or fails when it says fail
     shim.mkdir()
     mode = root / "summary-mode"
-    mode.write_text("summary one")
     os.mkfifo(go := Path(f"{mode}.go"))   # what a slow model waits on
     (shim / "claude").write_text('#!/usr/bin/env bash\nm=$(cat "$MODE_FILE")\n'
                                  'case "$m" in fail) echo shim refused >&2; exit 1;; slow*) echo > "$MODE_FILE.asked"; read -r _ < "$MODE_FILE.go"; m=${m#slow };; esac\n'
@@ -1262,89 +887,59 @@ def rewrite(w: World) -> None:
     (shim / "claude").chmod(0o755)
     env = {**HUB_ENV, "PATH": f"{shim}:{os.environ['PATH']}", "MODE_FILE": str(mode)}
     out = pages / "rewrite.html"
-    sidecar = Path(str(out) + ".summary.json")
     original = (repo / "a.txt").read_text()
-
-    def landed() -> dict:
-        deadline = time.monotonic() + PATIENCE
-        while time.monotonic() < deadline:
-            try:
-                return json.loads(sidecar.read_text())
-            except (OSError, ValueError):
-                time.sleep(0.2)
-        return {}
 
     mode.write_text("fail")   # the first attempt fails: the state that most needs a way to ask again
     w = Watcher(f"{repo}@base..", out, env=env)
     title = lambda: page.locator(".summary .rewrite").get_attribute("title")
     try:
         check("a watch with a summary starts", True, w.printed("watching"))
-        failed = landed()
-        check("a failed first summary lands as its reason", ("", True), (failed.get("summary"), bool(failed.get("error"))))
+        landed(out, "shim refused")
         page = browser.new_page()
-        failed_requests: list[str] = []
-        page.on("response", lambda r: failed_requests.append(f"{r.status} {r.url}") if r.status >= 400 else None)
+        failed: list[str] = []
+        page.on("response", lambda r: failed.append(f"{r.status} {r.url}") if r.status >= 400 else None)
         page.goto(w.url)
         page.wait_for_selector(".summary .rewrite.stale")
-        check("the page says why it has no summary, and offers to try again", (True, True, True),
-              (page.locator(".summary").inner_text().startswith("No summary: "), "shim refused" in page.locator(".summary").inner_text(),
-               "try again" in title()))
-        mode.write_text("summary one")
+        check("the page says why it has no summary", True, "shim refused" in page.locator(".summary").inner_text())
+        mode.write_text("slow summary one")   # the model takes a while, and the tree moves on meanwhile
         page.click(".summary .rewrite")
-        check("↻ has the watcher try again", True, w.printed("summary rewritten"))
-        first = landed()
-        check("the summary records the diff it was written for", ("summary one", 3, 2),
-              (first.get("summary"), first.get("for", {}).get("adds"), first.get("for", {}).get("dels")))
-        page.wait_for_selector(".summary .rewrite:not(.stale)")
-        check("↻ on a fresh summary says it is current", True, "for this diff" in title())
+        until(Path(f"{mode}.asked").exists, "the press of ↻ to reach the model")
         built = build(page)
         (repo / "a.txt").write_text(original + "line 81 appended\n")
-        check("more changes regenerate the page", True, w.printed("regenerated"))
-        check("which reloads itself in the browser", True, rebuilt(page, built))
-        page.wait_for_selector(".summary .rewrite.stale")
-        check("↻ then says how far the diff has moved", True, "the diff is now +4 −2" in title())
-        mode.write_text("slow summary two")   # the model takes a while, and the tree moves on meanwhile
-        page.click(".summary .rewrite")
-        check("↻ asks the model again", True, eventually(Path(f"{mode}.asked").exists))
-        (repo / "a.txt").write_text(original + "line 81 appended\nline 82 appended\n")
         go.write_text("\n")
-        check("↻ has the watcher write the summary again", True, w.printed("summary rewritten"))
-        second = landed()
-        check("the new summary records the diff the model saw, not the one after it", ("summary two", 4), (second.get("summary"), second.get("for", {}).get("adds")))
+        check("a press of ↻ has the watcher write the summary", True, w.printed("summary rewritten"))
+        check("which records the diff the model saw, not the one after it", 3, landed(out, "summary one")["for"]["adds"])
+        check("more changes reload the page into the new build", True, rebuilt(page, built))
         page.wait_for_selector(".summary .rewrite.stale")
-        check("so the page knows the diff moved on during the call", True, "the diff is now +5 −2" in title())
-        check("and shows the new summary", True, "summary two" in page.locator(".summary").inner_text())
+        check("which shows the summary, and says how far the diff has moved since", (True, True),
+              ("summary one" in page.locator(".summary").inner_text(), "the diff is now +4 −2" in title()))
         mode.write_text("fail")
         page.click(".summary .rewrite")
         check("a failed rewrite is reported", True, w.printed("not rewritten"))
-        third = landed()
-        check("and keeps the old summary, its record and the reason", ("summary two", 4, True),
-              (third.get("summary"), third.get("for", {}).get("adds"), bool(third.get("error"))))
-        page.wait_for_selector(".summary .rewrite")
-        check("the page still shows the old summary", True, "summary two" in page.locator(".summary").inner_text())
-        # a second page on the watcher follows the first between rebuilds, as on a --serve server
+        third = landed(out, "shim refused")
+        check("and keeps the old summary, its record and the reason", ("summary one", 3), (third.get("summary"), third.get("for", {}).get("adds")))
+
         other = browser.new_page()
+        other.clock.install()
         other.goto(w.url)
         other.wait_for_selector("tbody.hunk")
         page.locator('tbody.hunk[data-key="0:a.txt"][data-hi="0"] td.no[data-side="new"][data-no="20"]').click()
         page.keyboard.type("typed on the watched page")
         page.keyboard.press("Control+Enter")
-        shown = lambda: "typed on the watched page" in other.locator(".cbox .ctext").all_inner_texts()
-        check("a watched page follows the file between rebuilds", True, eventually(shown))
-        check("and nothing it asked the watcher for failed, the waits for a state file and a new summary included", [], failed_requests)
+        settles("a comment on one watched page shows on another between rebuilds", ["typed on the watched page"],
+                lambda: other.locator(".cbox .ctext").all_inner_texts())
+        check("and nothing a page asked for failed, the waits for a state file and a new summary included", [], failed)
+        said: list[str] = []
+        other.on("request", lambda r: said.append(r.url.rsplit(".html", 1)[-1]) if ".html." in r.url else None)
+        other.clock.run_for(60_000)
+        answered(other)
+        check("left alone for a minute, it asks for neither its watch record nor its state file", [], said)
         other.close()
-        asked: list[str] = []
-        page.on("request", lambda r: asked.append(r.url.rsplit(".html", 1)[-1]) if ".html." in r.url else None)
-        page.wait_for_timeout(5_000)
-        check("a watched page the hub serves, left alone, asks for neither its watch record nor its state file", [], asked)
+
         w.stop()
-        try:
-            page.wait_for_selector(".watchgone")
-        except PlaywrightTimeout:
-            pass
-        check("a page whose watcher has stopped says so, with the command that started it", True,
-              (page.locator(".watchgone code").count() > 0
-               and page.locator(".watchgone code").first.inner_text() == shlex.join(["diffview", f"{repo}@base..", "--watch", "-o", str(out)])))
+        page.wait_for_selector(".watchgone")
+        check("a page whose watcher has stopped gives the command that started it", shlex.join(["diffview", f"{repo}@base..", "--watch", "-o", str(out)]),
+              page.locator(".watchgone code").first.inner_text())
         built = build(page)
         w = Watcher(f"{repo}@base..", out, "--no-auto-summary", env=env)
         check("the watcher started again", True, w.printed("watching"))
@@ -1354,71 +949,29 @@ def rewrite(w: World) -> None:
         for pid in subprocess.run(["pgrep", "-P", str(w.proc.pid)], capture_output=True, text=True).stdout.split():
             os.kill(int(pid), signal.SIGKILL)
         w.proc.wait(timeout=PATIENCE)
-        try:
-            page.wait_for_selector(".watchgone")
-        except PlaywrightTimeout:
-            pass
-        check("a watcher killed outright is shown stopped too", 1, page.locator(".watchgone").count())
+        page.wait_for_selector(".watchgone")
+        passed("a watcher killed outright is shown stopped too")
         page.close()
     finally:
         w.stop()
-        (repo / "a.txt").write_text(original)
-        for p in pages.glob(f"{out.stem}*"):
-            p.unlink()
 
 
-@scenario
-def retry(w: World) -> None:
-    """A page no watcher runs whose first summary failed: ↻ has the hub try again, under the PATH the render had,
-    which is the only one holding the shim, and only while the sources still give the diff the page shows."""
-    root, pages, browser = w.root, w.pages, w.browser
-    w.served()
-    repo = root / "retry"
-    repo.mkdir()
-    git(repo, "init", "-q", "-b", "main")
-    (repo / "a.txt").write_text("one\n")
-    git(repo, "add", "."); git(repo, "commit", "-qm", "base"); git(repo, "tag", "base")
-    (repo / "a.txt").write_text("one\ntwo\n")
-    shim, mode = root / "retry-shim", root / "retry-mode"
-    shim.mkdir()
-    mode.write_text("fail")
-    (shim / "claude").write_text(f'#!/bin/sh\ncat >/dev/null\n[ "$(cat {mode})" = fail ] && {{ echo logged out >&2; exit 1; }}\n' + result_line(f"$(cat {mode})"))
-    (shim / "claude").chmod(0o755)
-    out = pages / "retry.html"
-    sidecar = Path(f"{out}.summary.json")
-    subprocess.run([str(DIFFVIEW), f"{repo}@base..", "-o", str(out)], env={**HUB_ENV, "PATH": f"{shim}:{os.environ['PATH']}"},
-                   check=True, capture_output=True)
-    eventually(sidecar.exists)
-    failed = json.loads(sidecar.read_text())
-    check("a failed summary records the PATH it ran with", True, str(shim) in failed["retry"]["env"]["PATH"].split(":"))
-    page = browser.new_page()
-    page.goto(served(out))
-    page.wait_for_selector(".summary .rewrite.stale")
-    check("a page no watcher runs offers to try a failed summary again", (True, True),
-          ("logged out" in page.locator(".summary").inner_text(), "try again" in page.locator(".summary .rewrite").get_attribute("title")))
-    (repo / "a.txt").write_text("one\ntwo\nthree\n")
-    mode.write_text("never asked")
-    page.click(".summary .rewrite")
-    page.wait_for_function("document.querySelector('.summary').innerText.includes('no longer give')"
-                           " && document.querySelector('.summary .rewrite')")   # the ↻ follows a read of the sidecar
-    check("with the sources moved on it says so, without asking the model", (True, True),
-          ("render it again" in page.locator(".summary").inner_text(), page.locator(".summary .rewrite").count() == 1))
-    (repo / "a.txt").write_text("one\ntwo\n")
-    mode.write_text("written on retry")
-    page.click(".summary .rewrite")
-    page.wait_for_function("document.querySelector('.summary').innerText.includes('written on retry')")
-    text = out.read_text()
-    data = json.JSONDecoder().raw_decode(text, text.index("const DATA = ") + len("const DATA = "))[0]
-    check("and with them as they were, the summary lands on the page and in its file", ("written on retry", False),
-          (data["summary"], data["summaryPending"]))
-    check("which leaves no request behind", False, Path(f"{out}.summary.request.json").exists())
-    page.close()
+def landed(out: Path, has: str) -> dict:
+    """The sidecar beside a page, once what it says of the summary holds the words."""
+    def read() -> dict | None:
+        try:
+            said = json.loads(Path(f"{out}.summary.json").read_text())
+        except (OSError, ValueError):
+            return None
+        return said if has in f"{said.get('summary')} {said.get('error')}" else None
+    return until(read, f"a summary that says {has!r}")
 
 
 @scenario
 def offer(w: World) -> None:
-    """A page rendered without a summary, by a diffview that recorded no size yet, no watcher running: it offers one,
-    and the hub that serves it writes it, for the diff the page shows or not at all."""
+    """In a browser for what one alone shows of a summary asked for: the press reaches the hub, and what the hub writes shows on the page that asked.
+    The page was rendered without one, by a diffview that recorded no size yet, and no watcher runs. When one is offered, and what its place says,
+    is held by mx/diffview/page/summary.test.ts."""
     stop_hub()   # one a watcher started has the watcher's PATH
     w.served()
     repo, out = w.repo, w.pages / "offer.html"
@@ -1430,12 +983,13 @@ def offer(w: World) -> None:
     sidecar = Path(f"{out}.summary.json")
     sidecar.write_text(json.dumps({"summary": "", "error": "logged out", "for": {"files": 1, "adds": 1, "dels": 81}}))
     page.goto(served(out))
-    check("a failure that does not say how it ran can be tried again too", True, eventually(lambda: page.locator(".summary .rewrite").count() == 1))
+    page.wait_for_selector(".summary .rewrite")
+    check("a failure from before the page was opened is said, and can be tried again", True, "logged out" in page.locator(".summary").inner_text())
     sidecar.unlink()
     page.reload()
     page.click(".summary button:has-text('write one')")
     page.wait_for_function("document.querySelector('.summary').innerText.includes('no longer give')")
-    check("where the sources have moved on it says so", True, "render it again" in page.locator(".summary").inner_text())
+    check("where the sources have moved on the page says so", True, "render it again" in page.locator(".summary").inner_text())
     (repo / "a.txt").write_text("one\n")
     page.click(".summary .rewrite")
     page.wait_for_function("document.querySelector('.summary').innerText.includes('written by the hub')")
@@ -1446,12 +1000,7 @@ def offer(w: World) -> None:
 
     given = w.pages / "given.html"
     subprocess.run([str(DIFFVIEW), f"{repo}@base..HEAD", "--summary", "said by hand", "-o", str(given)], env=HUB_ENV, check=True, capture_output=True)
-    try:
-        with urllib.request.urlopen(urllib.request.Request(served(given) + ".summary.json", b"", {"Origin": HUB}, method="POST"), timeout=PATIENCE) as r:
-            asked = r.status
-    except urllib.error.HTTPError as e:
-        asked = e.code
-    check("a summary given by hand is not written over", (409, False), (asked, Path(f"{given}.summary.json").exists()))
+    check("a summary given by hand is not written over", (409, False), (asked(served(given)), Path(f"{given}.summary.json").exists()))
 
 
 def build(page) -> str:
@@ -1469,246 +1018,118 @@ def rebuilt(page, built: str) -> bool:
         return False
 
 
+def answered(page) -> None:
+    """Returns once a request the page sends now is answered, so any it sent before has been seen."""
+    page.evaluate("fetch('/.health', { cache: 'no-store' }).then(() => null)")
+
+
 @scenario
 def outage(w: World) -> None:
-    """The server dies mid-review: the page says so, keeps what is typed in the browser, and lands it all
-    once a server is back, merged with whatever the file gained meanwhile: a hand restore and the
-    outage's comments both survive, and nobody is asked."""
+    """In a browser for what one alone shows of a hub that dies mid-review: the page's own requests fail, its copy outlives the tab, and a new tab
+    finds it. What is kept, sent again and merged is held by mx/diffview/page/saving.test.ts and review.test.ts."""
     repo, pages, browser = w.repo, w.pages, w.browser
     w.served()
     out = pages / "outage.html"
     state = Path(str(out) + ".state.json")
     subprocess.run([str(DIFFVIEW), f"{repo}@base..HEAD", "--no-auto-summary", "-o", str(out)], check=True, capture_output=True)
     on_disk = lambda: [c["text"] for c in json.loads(state.read_text())["comments"]] if state.is_file() else []
-
-    stop, restart = stop_hub, functools.partial(start_hub, pages)
     context = browser.new_context()   # one context: the local copy lives in it, as it does in a real browser profile
-    page = context.new_page()
-    page.goto(served(out))
-    page.wait_for_selector("tbody.hunk")
+
+    def opened():
+        page = context.new_page()
+        page.goto(served(out))
+        page.wait_for_selector("tbody.hunk")
+        return page
 
     def comment(text: str, line: int) -> None:
         page.locator(f'tbody.hunk[data-key="0:a.txt"][data-hi="0"] td.no[data-side="new"][data-no="{line}"]').click()
         page.keyboard.type(text)
         page.keyboard.press("Control+Enter")
 
+    page = opened()
     comment("saved while the server lived", 20)
-    check("a comment lands while the server is up", True, eventually(lambda: on_disk() == ["saved while the server lived"]))
-    stop()
+    settles("a comment lands while the server is up", ["saved while the server lived"], on_disk)
+    stop_hub()
     comment("typed while it was gone", 21)
     page.wait_for_selector(".savefail")
-    check("the next save raises the warning", True, "not saving" in page.locator(".savefail").inner_text())
-    check("with the restart command", f"diffview --serve {out}", page.locator(".savefail code").first.inner_text())
-    check("and the file did not get it", ["saved while the server lived"], on_disk())
-    restart()
-    check("a restarted server gets what was typed meanwhile", True,
-          eventually(lambda: on_disk() == ["saved while the server lived", "typed while it was gone"]))
-    check("and the warning clears", True, eventually(lambda: page.locator(".savefail").count() == 0))
-    page.reload()
-    page.wait_for_selector("tbody.hunk")
-    check("a reload shows both, with no warning", (2, 0), (page.locator(".cbox .ctext").count(), page.locator(".savefail").count()))
+    check("the next save raises the warning, with the restart command", f"diffview --serve {out}", page.locator(".savefail code").first.inner_text())
+    with page.expect_event("requestfailed", lambda r: r.method == "POST"):   # tried again
+        pass
+    check("and once, however often it is tried again", 1, page.locator(".savefail").count())
+    start_hub(pages)
+    settles("a restarted server gets what was typed meanwhile, and the warning clears", (["saved while the server lived", "typed while it was gone"], 0),
+            lambda: (on_disk(), page.locator(".savefail").count()))
 
-    # the server dies again, a comment is typed, and the tab goes away as a discarded one would;
-    # the file is then changed by hand, and a tab opened after that holds the local copy: the hand
-    # restore and the comment typed during the outage both land, and nobody is asked
-    stop()
+    # the server dies again, a comment is typed, and the tab goes away as a discarded one would; the file is then changed by hand
+    stop_hub()
     comment("typed during the second outage", 22)
     page.wait_for_selector(".savefail")
     page.close()
     held = json.loads(state.read_text())
-    held["comments"].append({**held["comments"][0], "id": 9, "text": "restored by hand"})
+    held["comments"] = [held["comments"][0], {**held["comments"][0], "id": 9, "text": "restored by hand"}]
     held.update(savedAt=held["savedAt"] + 1, writer="hand")
     state.write_text(json.dumps(held))
-    restart()
-    page = context.new_page()
-    page.goto(served(out))
-    page.wait_for_selector("tbody.hunk")
-    check("a fresh tab merges the local copy into the file: the hand restore and the outage's comment both land", True,
-          eventually(lambda: on_disk() == ["saved while the server lived", "typed while it was gone", "restored by hand", "typed during the second outage"]))
-    check("with no bar, and the local copy spent", (4, 0, False),
-          (page.locator(".cbox .ctext").count(), page.locator(".savefail").count(),
-           page.evaluate("texts => Object.values(localStorage).some(v => texts.some(t => v.includes(t)))", on_disk())))
-    page.reload()
-    page.wait_for_selector("tbody.hunk")
-    check("and the next reload reads the file, quietly", (4, 0), (page.locator(".cbox .ctext").count(), page.locator(".savefail").count()))
-
-    # the same again, and this time the hand edit deletes a comment: the deletion holds, and the outage's comment still lands
-    stop()
-    comment("typed during the third outage", 23)
-    page.wait_for_selector(".savefail")
-    page.close()
-    held = json.loads(state.read_text())
-    held["comments"] = [c for c in held["comments"] if c["text"] != "typed while it was gone"]
-    held.update(savedAt=held["savedAt"] + 1, writer="hand")
-    state.write_text(json.dumps(held))
-    restart()
-    page = context.new_page()
-    page.goto(served(out))
-    page.wait_for_selector("tbody.hunk")
-    check("a comment deleted by hand stays deleted, and the outage's comment lands beside the rest", True,
-          eventually(lambda: on_disk() == ["saved while the server lived", "restored by hand", "typed during the second outage", "typed during the third outage"]))
-    check("again with no bar", 0, page.locator(".savefail").count())
+    start_hub(pages)
+    page = opened()
+    settles("a new tab merges what the closed one held into the file as it was changed by hand, and the copy is spent",
+            (["saved while the server lived", "restored by hand", "typed during the second outage"], 3, 0, False),
+            lambda: (on_disk(), page.locator(".cbox .ctext").count(), page.locator(".savefail").count(),
+                     page.evaluate("texts => Object.values(localStorage).some(v => texts.some(t => v.includes(t)))", on_disk())))
     context.close()
 
 
 @scenario
 def two_tabs(w: World) -> None:
-    """Two pages on one review, in two browsers: each follows the file, a draft survives the other's save, a save
-    that raced the poll is merged instead of asked about, viewed marks stay in the browser that made them, and
-    what the reader is looking at never moves."""
+    """In a browser for what one alone shows of a review open twice: a draft keeps its text, caret and focus over the other's save, the row being
+    read stays the same element at the same place, and a viewed mark crosses to the browser's other tab. What a merge comes to, a save refused
+    and a late read included, is held by mx/diffview/page/review.test.ts and saving.test.ts."""
     repo, pages, browser, notes = w.repo, w.pages, w.browser, w.notes()
     w.served()
     out = pages / "tabs.html"
     state = Path(str(out) + ".state.json")
     subprocess.run([str(DIFFVIEW), f"{repo}@base..HEAD", "--notes", str(notes), "--no-auto-summary", "-o", str(out)], check=True, capture_output=True)
-    origin = HUB
-    url = served(out)
-    on_disk = lambda: [(c["id"], c["text"]) for c in json.loads(state.read_text())["comments"]] if state.is_file() else []
     texts = lambda page: page.locator(".cbox .ctext").all_inner_texts()
-    gutter = lambda page, line: page.locator(f'tbody.hunk[data-key="0:a.txt"][data-hi="0"] td.no[data-side="new"][data-no="{line}"]')
+    shows = lambda page, text: until(lambda: text in texts(page), f"{text!r} to reach the other page")
 
     def comment(page, text: str, line: int) -> None:
-        gutter(page, line).click()
+        page.locator(f'tbody.hunk[data-key="0:a.txt"][data-hi="0"] td.no[data-side="new"][data-no="{line}"]').click()
         page.keyboard.type(text)
         page.keyboard.press("Control+Enter")
 
-    posts: list[int] = []   # the status of every save any page sent: a refusal is a 409 here, never a bar on the page
-    refusals = lambda: posts.count(409)
-
     def open_page(context):
         page = context.new_page()
-        page.on("pageerror", lambda e: print(f"     page error: {e}"))
-        page.on("response", lambda r: posts.append(r.status) if r.request.method == "POST" and r.url.endswith(".state.json") else None)
-        page.goto(url)
+        page.on("pageerror", lambda e: fail(f"page error: {e}"))
+        page.goto(served(out))
         page.wait_for_selector(".fcard")   # the card, not its rows: a tab opening on a viewed file has them collapsed
         return page
-
-    def racer(text: str = "", drop: str = "") -> None:
-        """Another page's write, straight to the server, based on the file as it is this instant."""
-        held = json.loads(state.read_text())
-        if drop:
-            held["comments"] = [c for c in held["comments"] if c["text"] != drop]
-        else:
-            held["comments"].append({**held["comments"][0], "id": held["nextId"], "text": text})
-            held["nextId"] += 1
-        body = json.dumps({**held, "since": held["savedAt"], "savedAt": held["savedAt"] + 1, "writer": "racer"}).encode()
-        urllib.request.urlopen(urllib.request.Request(f"{url}.state.json", data=body, method="POST", headers={"Origin": origin}), timeout=PATIENCE).close()
-
-    # a racer's write to slip in ahead of this page's next save, once, and that save; and the reads of the file to
-    # answer late, with the file as it was when they asked
-    race = {"pending": None, "held": None, "stalled": None}
-
-    def hold(route):
-        if route.request.method == "GET" and race["stalled"] is not None:
-            race["stalled"].append((route, route.fetch()))
-            return
-        if route.request.method == "POST" and race["pending"]:
-            racer(**race["pending"])
-            race["pending"] = None
-            race["held"] = route.request
-        route.continue_()
 
     viewport = {"width": 1280, "height": 720}
     one, other = browser.new_context(viewport=viewport), browser.new_context(viewport=viewport)   # two browsers: nothing in common but the server
     a, b = open_page(one), open_page(other)
-    comment(a, "from A", 20)
-    check("a comment typed in one browser shows in the other, with no reload", True, eventually(lambda: texts(b) == ["from A"]))
-
-    # a draft in A survives B's save, and saves with the next id
-    gutter(a, 21).click()
+    a.locator('tbody.hunk[data-key="0:a.txt"][data-hi="0"] td.no[data-side="new"][data-no="21"]').click()
     a.keyboard.type("half a thought")
     comment(b, "from B", 22)
-    check("B's comment reaches A while A types", True, eventually(lambda: "from B" in texts(a)))
+    shows(a, "from B")
     draft = a.locator(".cbox[data-editing] textarea")
     check("the draft A was typing is still open, with its text, the caret at its end, and the focus", ("half a thought", 14, True),
           (draft.input_value(), draft.evaluate("el => el.selectionStart"), draft.evaluate("el => el === document.activeElement")))
     a.keyboard.type(", finished")
     a.keyboard.press("Control+Enter")
-    check("and it saves with the next id, nothing refused", True,
-          eventually(lambda: on_disk() == [(1, "from A"), (2, "from B"), (3, "half a thought, finished")]))
-    check("and no save was refused along the way", 0, refusals())
+    settles("and it saves with the next id", [(1, "from B"), (2, "half a thought, finished")],
+            lambda: [(c["id"], c["text"]) for c in json.loads(state.read_text())["comments"]])
+    shows(b, "half a thought, finished")
 
-    # a save that raced the poll: A's write is held while another page writes first, so the server refuses
-    # it; A merges the file in and sends again, its comment under the next free number, and says so
-    intercept(a, f"**/{out.name}.state.json", hold)
-    race["pending"] = {"text": "raced in"}
-    comment(a, "typed as the race ran", 23)
-    check("the refused save is merged and sent again: both comments land, A's renumbered", True,
-          eventually(lambda: on_disk() == [(1, "from A"), (2, "from B"), (3, "half a thought, finished"), (4, "raced in"), (5, "typed as the race ran")]))
-    check("and A says which number moved", True, "C4 is now C5" in a.locator("#toast").inner_text())
-    # a resend can be refused again, when a poll's read from before the race is the file it merged (refused() in diffview.html)
-    check("the server did refuse the held save", 409, race["held"].response().status)
-    check("B follows", True, eventually(lambda: "raced in" in texts(b) and "typed as the race ran" in texts(b)))
-
-    # the same race against a deletion: A's edit of a comment the other page deleted is dropped, and A says so
-    jump(a, "c2")
-    a.keyboard.press("e")
-    a.keyboard.press("End")
-    a.keyboard.type(", edited here")
-    race["pending"] = {"drop": "from B"}
-    a.keyboard.press("Control+Enter")
-    check("the deletion holds and the edit is dropped", True,
-          eventually(lambda: on_disk() == [(1, "from A"), (3, "half a thought, finished"), (4, "raced in"), (5, "typed as the race ran")]))
-    check("with a word about it", True, eventually(lambda: "your edit of C2 was dropped" in a.locator("#toast").inner_text()))
-
-    # a comment restored with u after its deletion landed keeps its number through a merge
-    jump(a, "c1")
-    a.keyboard.press("Backspace"); a.keyboard.press("Enter")
-    check("the deletion lands", True, eventually(lambda: (1, "from A") not in on_disk()))
-    race["pending"] = {"text": "meanwhile"}
-    a.keyboard.press("u")
-    check("the restore lands under its old number, beside what the other page wrote meanwhile", True,
-          eventually(lambda: (1, "from A") in on_disk() and (6, "meanwhile") in on_disk()))
-
-    # a read of the file that A began on the hub's word of its own save answers after A's next save landed: A does not
-    # merge that older file over what it saved since
-    stalled = race["stalled"] = []
-    comment(a, "about to be edited", 20)
-    check("A goes to read the file on the hub's word of its own save", True, eventually(lambda: bool(stalled)))
-    race["stalled"] = None
-    jump(a, "c7")
-    a.keyboard.press("e")
-    a.keyboard.press("End")
-    a.keyboard.type(", edited as the read hung")
-    a.keyboard.press("Control+Enter")
-    check("A's edit lands", True, eventually(lambda: (7, "about to be edited, edited as the read hung") in on_disk()))
-    for route, answer in stalled:
-        route.fulfill(response=answer)
-    eventually(lambda: a.evaluate("SYNC === null"))
-    check("the late read leaves A's edit as it landed", True, "about to be edited, edited as the read hung" in texts(a))
-    a.unroute(f"**/{out.name}.state.json")
-
-    # viewed marks are the reader's: they stay in the browser that made them, shared by its tabs, out of the file
-    a.locator('.fcard[data-key="0:a.txt"] .fhead input').check()
+    viewed = lambda page: page.locator('.fcard[data-key="0:a.txt"] .fhead input')
+    viewed(a).check()
     a2 = open_page(one)
-    check("a second tab of the same browser opens with the file marked viewed", (1, True),
-          (a2.locator(".fcard.viewed").count(), a2.locator('.fcard[data-key="0:a.txt"] .fhead input').is_checked()))
-    check("the other browser never sees the mark, and the file does not carry it", (0, False),
-          (b.locator(".fcard.viewed").count(), "viewed" in json.loads(state.read_text())))
-    a2.locator('.fcard[data-key="0:a.txt"] .fhead input').uncheck()
-    check("unticking it in one tab unticks it in the other within a poll", True,
-          eventually(lambda: a.locator(".fcard.viewed").count() == 0 and not a.locator('.fcard[data-key="0:a.txt"] .fhead input').is_checked()))
-    # the two tabs of one browser also share the local copy; review state still flows between them through the file
-    comment(a2, "from the second tab", 24)
-    check("a comment from a second tab of the same browser reaches the first", True, eventually(lambda: "from the second tab" in texts(a)))
+    check("a second tab of the same browser opens with the file marked viewed", True, viewed(a2).is_checked())
+    viewed(a2).uncheck()
+    settles("unticking it in one tab unticks it in the other", False, lambda: viewed(a).is_checked())
+    check("the other browser never saw the mark", 0, b.locator(".fcard.viewed").count())
     a2.close()
-
-    # a state file that still carries viewed marks, from before they were the browser's, hands them over once
-    held = json.loads(state.read_text())
-    held.update(savedAt=held["savedAt"] + 1, writer="hand", viewed=["0:a.txt"], expand=[])
-    state.write_text(json.dumps(held))
-    third = browser.new_context(viewport=viewport)
-    c = open_page(third)
-    check("a browser meeting an old file's marks takes them", 1, c.locator(".fcard.viewed").count())
-    c.locator('.fcard[data-key="0:a.txt"] .fhead input').uncheck()
-    comment(c, "from a third browser", 17)
-    check("and its next save writes the file without them", True,
-          eventually(lambda: "from a third browser" in [t for _, t in on_disk()] and "viewed" not in json.loads(state.read_text())))
-    third.close()
 
     # a merge changes nothing on screen but the annotation it brought: the row under the header stays the same
     # element at the same place, and a fetch that finds the file unchanged touches nothing at all
-    check("A shows everything the file holds", True, eventually(lambda: sorted(texts(a)) == sorted(t for _, t in on_disk())))
     a.locator('tbody.hunk[data-key="0:a.txt"][data-hi="1"]').evaluate("el => el.scrollIntoView()")
     drawn(a)
     top_before = a.evaluate("""() => {
@@ -1725,10 +1146,13 @@ def two_tabs(w: World) -> None:
     a.evaluate("""window.mutations = 0;
       new MutationObserver(ms => window.mutations += ms.length)
         .observe(document.querySelector(".main"), { subtree: true, childList: true, attributes: true, characterData: true })""")
-    a.wait_for_timeout(4500)   # two polls of a file that did not change
+    with a.expect_response(lambda r: r.url.endswith(".state.json")) as read:
+        a.evaluate("dispatchEvent(new Event('focus'))")
+    read.value.finished()
+    drawn(a)
     check("a fetch that finds the file unchanged touches nothing on the page", 0, a.evaluate("window.mutations"))
     comment(b, "from B, above what A reads", 18)
-    check("B's comment reaches A", True, eventually(lambda: "from B, above what A reads" in texts(a)))
+    shows(a, "from B, above what A reads")
     # to within a pixel: the scroll offset snaps to whole pixels while a row's top is fractional
     check("the row A was reading is the same element at the same place; the hunk that took the comment and the untouched card's note were not rebuilt",
           (True, True, True, True),
@@ -1737,15 +1161,10 @@ def two_tabs(w: World) -> None:
            a.evaluate('!!document.querySelector(\'tbody[data-probe="hunk"]\')'),
            a.evaluate('!!document.querySelector(\'.abox[data-probe="note"]\')')))
 
-    # a seen mark is review state too, and crosses the same way
-    b.keyboard.press("a")
-    b.keyboard.press("r")
-    check("a note marked seen in one browser folds in the other", True, eventually(lambda: a.locator('.fcard[data-key="0:b.txt"] .abox.seen').count() == 1))
-
     # the case the browser's own scroll anchoring cannot hold: the thing right under the header is a comment
     # row, which the merge makes again, while a new comment lands above it. The code row above the comment
     # is what must stay put
-    cid = next(n for n, t in on_disk() if t == "from B, above what A reads")
+    cid = next(c["id"] for c in json.loads(state.read_text())["comments"] if c["text"] == "from B, above what A reads")
     top_before = a.evaluate(f"""() => {{
       const crow = document.querySelector('tr.crow[data-cid="{cid}"]');
       scrollBy(0, crow.getBoundingClientRect().top - (document.querySelector(".top").offsetHeight + document.querySelector(".fhead").offsetHeight + 2));
@@ -1754,7 +1173,7 @@ def two_tabs(w: World) -> None:
     }}""")
     drawn(a)
     comment(b, "from B, higher up", 17)
-    check("B's higher comment reaches A", True, eventually(lambda: "from B, higher up" in texts(a)))
+    shows(a, "from B, higher up")
     check("and the row under the header stays where it was, though a comment landed above it and the one below it was redrawn", True,
           abs(a.evaluate('document.querySelector(\'[data-probe="above"]\').getBoundingClientRect().top') - top_before) < 1)
 
@@ -1765,45 +1184,19 @@ def two_tabs(w: World) -> None:
     a.keyboard.type(" (still typing)")
     jump(b, f"c{cid}")
     b.keyboard.press("Backspace"); b.keyboard.press("Enter")
-    check("the deletion reaches A while A edits that comment", True, eventually(lambda: f"C{cid} was deleted in another tab" in a.locator("#toast").inner_text()))
+    until(lambda: f"C{cid} was deleted in another tab" in a.locator("#toast").inner_text(), "the deletion to reach A while A edits that comment")
     editor = a.locator(".cbox[data-editing]")
     check("the editor is still open, as a new comment, with the text", (1, None, True),
           (editor.count(), editor.get_attribute("data-existing-id"), editor.locator("textarea").input_value().endswith("(still typing)")))
-    a.keyboard.press("Escape")
     one.close()
     other.close()
 
 
 @scenario
-def heartbeat(w: World) -> None:
-    """A page the hub serves fetches its state file only when the hub tells it the file changed, and at once when its
-    tab comes to the front. The clock is faked so a minute takes no time."""
-    browser, out = w.browser, w.pages / "heartbeat.html"
-    subprocess.run([str(DIFFVIEW), f"{w.repo}@base..", "--no-auto-summary", "-o", str(out)], check=True, capture_output=True)
-    url = f"{w.served()}/{out.name}"
-    page = browser.new_page()
-    fetches: list[str] = []
-    page.on("request", lambda r: fetches.append(r.url) if r.url.endswith(".state.json") and r.method == "GET" else None)
-    page.clock.install()
-    page.goto(url)
-    page.wait_for_selector("tbody.hunk")
-    until(lambda: fetches, "the look a page makes once its stream has opened")
-    page.wait_for_timeout(500)   # any look past that one
-    before = len(fetches)
-    for _ in range(30):
-        page.clock.run_for(2_000)
-        page.wait_for_timeout(60)
-    check("a page the hub serves fetches its file not once in a minute of nothing changing", 0, len(fetches) - before)
-    page.evaluate("dispatchEvent(new Event('focus'))")
-    settles("a tab coming to the front fetches at once", before + 1, lambda: len(fetches))
-    page.close()
-
-
-@scenario
 def quiet(w: World) -> None:
-    """A served page with nothing saved beside it, a summary still being written, and no watcher behind it asks
-    its server nothing that fails: a failed request is a red line in the browser's console, which reads as a
-    fault on a page that has none."""
+    """In a browser for its console, where a failed request is a red line that reads as a fault: a served page with nothing saved beside it, a
+    summary still being written and no watcher behind it asks its server nothing that fails, nor its state file while nothing changes,
+    and reads that at once when its tab comes to the front. The page's clock is run by hand, so a minute takes no time."""
     root, repo, pages, base, browser = w.root, w.repo, w.pages, w.served(), w.browser
     shim = root / "slow-claude"   # stands in for `claude -p`, and answers once the page has opened
     shim.mkdir()
@@ -1813,19 +1206,38 @@ def quiet(w: World) -> None:
     out = pages / "quiet.html"
     subprocess.run([str(DIFFVIEW), f"{repo}@base..HEAD", "-o", str(out)], check=True, capture_output=True,
                    env={**HUB_ENV, "PATH": f"{shim}:{os.environ['PATH']}"})
-    page = browser.new_page()
+    page = browser.new_page(permissions=["clipboard-read", "clipboard-write"])
     failed: list[str] = []
+    reads: list[str] = []
+    page.on("request", lambda r: reads.append(r.url) if r.url.endswith(".state.json") and r.method == "GET" else None)
     page.on("response", lambda r: failed.append(f"{r.status} {r.url}") if r.status >= 400 else None)
     page.on("console", lambda m: failed.append(f"console: {m.text}") if m.type == "error"
             and not m.location["url"].endswith("/favicon.ico") else None)   # the browser's own, once per origin
     page.on("pageerror", lambda e: failed.append(f"page error: {e}"))
+    page.clock.install()
     page.goto(f"{base}/{out.name}")
     page.wait_for_selector(".summary.pending")
     let_on(opened)
-    page.wait_for_selector(".summary:not(.pending)")
-    page.wait_for_timeout(4_500)   # two polls of the state file, and whatever the landed summary asks next
+
+    def summary_landed() -> bool:
+        page.clock.run_for(2_000)
+        return page.locator(".summary:not(.pending)").count() > 0
+    until(summary_landed, "the summary to land on the page")
+    until(lambda: reads, "the look a page makes once its stream has opened")
+    answered(page)
+    title = page.locator(".top h1 .root-copy")
+    says = title.inner_text()
+    title.click(); title.click()
+    until(lambda: title.inner_text() == "copied", "the title to say it copied")
+    before = len(reads)
+    page.clock.run_for(60_000)
+    answered(page)
     check("the summary lands into the page that waited for it, and nothing along the way failed",
           ("a summary worth the wait", []), (page.locator(".summary").inner_text(), failed))
+    check("the title pressed twice says what it said again", says, title.inner_text())
+    check("in a minute of nothing changing the page fetches its file not once", 0, len(reads) - before)
+    page.evaluate("dispatchEvent(new Event('focus'))")
+    settles("a tab coming to the front fetches it at once", before + 1, lambda: len(reads))
     page.close()
 
 
@@ -1861,79 +1273,41 @@ def near(rgb, expected, tolerance: int = 8) -> bool:
 
 @scenario
 def images(w: World) -> None:
-    """Images on the page: each version shown, compared in four views, reached by the keyboard, commented on as a whole."""
+    """In a browser for what one alone shows of an image: the pixels each view comes to, whether bytes decode, that an SVG's script never runs, and
+    two windows scrolled, dragged and zoomed as one. Sizes, zoom stops, facts and what a comment on one quotes are held by
+    mx/diffview/page/images.test.ts and annotations.test.ts, how a card without lines is walked by motion.test.ts."""
     root, base, pages, browser = w.root, w.served(), w.pages, w.browser
     repo = root / "images"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
     blue, white, red = (40, 70, 160, 255), (240, 240, 240, 255), (220, 40, 40, 255)
     square = lambda x, y: 150 <= x < 170 and 100 <= y < 120   # the one region where shot.png changes
-    noise = lambda x, y: ((x * 7919 + y * 104729) % 251, (x * 31 + y * 17) % 253, (x ^ y) % 256, 255)   # compresses badly
-    (repo / "a.txt").write_text("one\n")
-    (repo / "old-name.txt").write_text("renamed, not changed\n")
-    (repo / "run.sh").write_text("#!/bin/sh\n")
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">\n<rect width="40" height="40" fill="{}"/>\n{}</svg>\n'
     (repo / "shot.png").write_bytes(png(240, 160, lambda x, y: blue))
     (repo / "wide.png").write_bytes(png(900, 60, lambda x, y: white))
-    (repo / "gone.png").write_bytes(png(30, 20, lambda x, y: red))
-    (repo / "still.png").write_bytes(png(50, 40, lambda x, y: white))
     (repo / "tall.png").write_bytes(png(80, 1000, lambda x, y: white))
-    (repo / "data.bin").write_bytes(bytes(range(256)))
-    (repo / "logo.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#3b6"/></svg>\n')
+    (repo / "logo.svg").write_text(svg.format("#3b6", ""))
     git(repo, "add", "-A"); git(repo, "commit", "-qm", "base")
-    (repo / "a.txt").write_text("one\ntwo\n")
-    git(repo, "mv", "old-name.txt", "new-name.txt")
-    (repo / "run.sh").chmod(0o755)
     (repo / "shot.png").write_bytes(png(240, 160, lambda x, y: red if square(x, y) else blue))
-    (repo / "wide.png").write_bytes(png(960, 60, noise))   # wider, and far heavier than the plain white it replaces
+    (repo / "wide.png").write_bytes(png(960, 60, lambda x, y: white))
     (repo / "tall.png").write_bytes(png(80, 1000, lambda x, y: red if 400 <= y < 420 else white))
     (repo / "added.png").write_bytes(png(120, 80, lambda x, y: (2 * x, 3 * y, 200, 0 if x < 30 else 255)))   # its left quarter transparent
-    (repo / "gone.png").unlink()
-    (repo / "data.bin").write_bytes(bytes(reversed(range(256))))
-    (repo / "logo.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">\n<rect width="40" height="40" fill="#c33"/>\n'
-                                   '<script>window.top.postMessage("svg ran", "*")</script>\n</svg>\n')
+    (repo / "bad.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x02\x03")
+    (repo / "logo.svg").write_text(svg.format("#c33", '<script>window.top.postMessage("svg ran", "*")</script>\n'))
     git(repo, "add", "-A"); git(repo, "commit", "-qm", "change")
-    notes = root / "image-notes.json"
-    notes.write_text(json.dumps({"notes": [{"id": 1, "path": "added.png", "text": "a gradient"},
-                                           {"id": 2, "path": "still.png", "text": "the reference, left alone"}]}))
     out = pages / "images.html"
-    state = Path(str(out) + ".state.json")
-    subprocess.run([str(DIFFVIEW), f"{repo}@HEAD~1..HEAD", "--notes", str(notes), "--no-auto-summary", "-o", str(out)],
-                   check=True, capture_output=True)
+    subprocess.run([str(DIFFVIEW), f"{repo}@HEAD~1..HEAD", "--no-auto-summary", "-o", str(out)], check=True, capture_output=True)
 
-    page = browser.new_page(viewport={"width": 1280, "height": 1600}, permissions=["clipboard-read", "clipboard-write"])
+    page = browser.new_page(viewport={"width": 1280, "height": 1600})
     # an SVG whose script runs anywhere on the page, frames included, reports it here
-    page.add_init_script('window.svgRan = false; addEventListener("message", e => { if (e.data === "svg ran") window.svgRan = true; });')
+    page.add_init_script('window.svgRan = false; addEventListener("message", e => { if (e.data === "svg ran") window.svgRan = true; });'
+                         'window.errors = []; addEventListener("error", e => { if (e.message) errors.push(e.message); });')
     page.goto(f"{base}/{out.name}")
     page.wait_for_selector(".fcard")
     page.evaluate('document.querySelectorAll(".main .fcard").forEach(c => c.dispatchEvent(new Event("render")))')
     page.wait_for_function('[...document.querySelectorAll(".imgblock img")].every(img => img.complete)')
+    page.locator(".imgmiss").wait_for()
     card = lambda path: page.locator(f'.fcard[data-key="0:{path}"]')
-    natural = lambda path, side: card(path).locator(f".imgside.{side} img").evaluate("img => [img.naturalWidth, img.naturalHeight]")
-    dims = lambda path: card(path).locator(".imgdims").inner_text().split(" · ")[0]
-
-    check("an added image shows its new version, at its own size", ([120, 80], 0), (natural("added.png", "new"), card("added.png").locator(".imgside.old").count()))
-    checker = pixels(browser, card("added.png").locator(".imgside.new img").screenshot(), [(4, 4), (12, 4)])
-    check("its transparent pixels show a checkerboard, neither of its squares the image's own colour there", (False, [False, False]),
-          (near(checker[0], checker[1]), [near(square, (2 * x, 12, 200)) for square, x in zip(checker, (4, 12))]))
-    check("a deleted image shows its old version", ([30, 20], 0), (natural("gone.png", "old"), card("gone.png").locator(".imgside.new").count()))
-    check("a modified image names dimensions its versions share once", "240×160", dims("shot.png"))
-    check("and both where they differ, old first", "900×60 → 960×60", dims("wide.png"))
-    check("its header gives the size change, old first, in place of line counts", True,
-          re.fullmatch(r"\d+ B → \d+ KB", card("wide.png").locator(".fhead .mono").inner_text()) is not None)
-    check("an SVG shows its drawings above its text diff", 1, card("logo.svg").locator(".fbody > .imgblock + .diffbody").count())
-    page.wait_for_timeout(300)
-    check("and its script runs nowhere: every image frame holds an img, or the reason it has none", (False, True),
-          (page.evaluate("window.svgRan"),
-           page.evaluate("[...document.querySelectorAll('.imgframe > *')].every(el => el.matches('.imgcanvas:has(> img)') || el.classList.contains('imgmiss'))")))
-    check("a note on an image outside the diff puts that image on the page", [50, 40], natural("still.png", "new"))
-    check("a binary file that is no image says what it is", "binary file", card("data.bin").locator(".binmsg").inner_text())
-
-    def walk(key: str) -> list:
-        seen = {focused(page)}
-        for _ in range(16):
-            page.keyboard.press(key)
-            seen.add(focused(page))
-        return sorted(seen - {None})
 
     def focus(path: str) -> None:
         page.keyboard.press("g")
@@ -1942,68 +1316,46 @@ def images(w: World) -> None:
             if focused(page) == path:
                 return
 
-    check("the fixture has a card without hunks of every kind", ["added.png", "data.bin", "gone.png", "new-name.txt", "run.sh", "shot.png", "still.png", "tall.png", "wide.png"],
-          sorted(paths(page, ".main .fcard:not(:has(tbody.hunk))")))   # every card is rendered, above
-    every = sorted(paths(page, ".main .fcard"))
-    page.keyboard.press("g")
-    check("J lands on every card, each one without hunks included", every, walk("J"))
-    check("and K on every one back", every, walk("K"))
-    page.keyboard.press("g")
-    check("so does j, a card without hunks being one stop", every, walk("j"))
+    check("an image whose bytes do not decode says so on its card", ["not shown: these bytes do not decode as PNG"], card("bad.png").locator(".imgmiss").all_inner_texts())
+    checker = pixels(browser, card("added.png").locator(".imgside.new img").screenshot(), [(4, 4), (12, 4)])
+    check("transparent pixels show a checkerboard, neither of its squares the image's own colour there", (False, [False, False]),
+          (near(checker[0], checker[1]), [near(colour, (2 * x, 12, 200)) for colour, x in zip(checker, (4, 12))]))
+    check("an SVG shows its drawings above its text diff, and its script runs nowhere: every frame holds an img, or the reason it has none", (1, False, True),
+          (card("logo.svg").locator(".fbody > .imgblock + .diffbody").count(), page.evaluate("window.svgRan"),
+           page.evaluate("[...document.querySelectorAll('.imgframe > *')].every(el => el.matches('.imgcanvas:has(> img)') || el.classList.contains('imgmiss'))")))
+
     focus("shot.png")
     check("the focus outlines a card without hunks as a whole", 1, card("shot.png").locator(".fbody.focus").count())
-
     stage = card("shot.png").locator(".imgview")
-    slider = card("shot.png").locator(".imgslider input")
-    view = lambda path: card(path).locator(".imgview").get_attribute("class")
     at = lambda *points: pixels(browser, stage.screenshot(), points)
     inside, outside = (160, 110), (5, 150)
     page.keyboard.press("l")                  # 2-up → swipe
     page.keyboard.press("}")
     swiped_new = at(inside)[0]
     page.keyboard.press("{")
-    swiped_old = at(inside)[0]
-    check("swipe at its new end shows the new version, at its old end the old one", (True, True), (near(swiped_new, red), near(swiped_old, blue)))
-    page.keyboard.press("]")
-    check("] moves the slider one step toward the new version", "10", slider.input_value())
-    check("the view is the page's: another image follows it, one with a single version stays 2-up", (True, True),
-          ("swipe" in view("wide.png"), "twoup" in view("added.png")))
+    check("swipe at its new end shows the new version, at its old end the old one", (True, True), (near(swiped_new, red), near(at(inside)[0], blue)))
     page.keyboard.press("l")                  # → onion skin
-    check("the slider keeps its place across views", "10", slider.input_value())
-    page.keyboard.press("{")
     check("onion skin at its old end shows the old version", True, near(at(inside)[0], blue))
     for _ in range(5):
         page.keyboard.press("]")
     check("and halfway, half of each: (red + blue) / 2", True, near(at(inside)[0], (130, 55, 100)))
     page.keyboard.press("4")                  # → difference, by its own key
-    check("4 picks the difference view, and its button says so", "difference", card("shot.png").locator(".pill.on").get_attribute("data-view"))
     changed_px, unchanged_px = at(inside, outside)
     check("difference: the changed square is |red − blue| per channel, the rest black", (True, True),
           (near(changed_px, (180, 30, 120)), near(unchanged_px, (0, 0, 0))))
     check("overlaid, a tall pair fits under the 600px height cap", 600,
           round(card("tall.png").locator(".imgview").evaluate("el => el.getBoundingClientRect().height")))
     page.keyboard.press("1")                  # → back to 2-up
-    page.keyboard.press("]")
-    check("2-up has no slider, and ] says so", True, "no slider" in page.locator("#toast").inner_text())
 
     wide = card("wide.png").locator(".imgside.new img")
     width = lambda: wide.evaluate("img => img.getBoundingClientRect().width")
-    page.evaluate('window.errors = []; addEventListener("error", e => errors.push(e.message))')
     page.keyboard.press("b"); drawn(page)   # the tree: every card's width changes, the top bar's does not
     untreed = width()
     page.keyboard.press("b"); drawn(page)
-    check("the tree toggled, an image wider than its column refits it, and the page raises no error", (True, []),
-          (untreed > width(), page.evaluate("errors")))
     fitted = width()
+    check("the tree toggled, an image wider than its column refits it, and the page raises no error", (True, []), (untreed > fitted, page.evaluate("errors")))
     wide.click()
-    check("an image wider than its column fits it, and a click shows it at actual pixels", (True, 960),
-          (fitted < 960, round(wide.evaluate("img => img.getBoundingClientRect().width"))))
-    tall = card("tall.png").locator(".imgside.new img")
-    height = lambda: round(tall.evaluate("img => img.getBoundingClientRect().height"))
-    capped = height()
-    tall.click()
-    check("side by side, a tall image fits under the cap, and a click at least doubles it: 0.6 → 1.5", (600, 1500), (capped, height()))
-    tall.click()
+    check("a click shows it at actual pixels", (True, 960), (fitted < 960, round(width())))
 
     # zoomed in, the two versions of shot.png keep one scale and one position, whichever window moves
     focus("shot.png")
@@ -2025,9 +1377,9 @@ def images(w: World) -> None:
     page.mouse.move(new_box["x"] + 300 - (400 - moved[1][0]), new_box["y"] + 100, steps=6)
     page.mouse.up()
     check("dragging the new one moves both, and is no click: the zoom stays", ([[400, 0], [400, 0]], [960, 960]), (scrolls(), widths()))
-    square = (160 * 4 - 400, 110 * 4)   # the changed square's middle, inside each window
-    old_px = pixels(browser, windows.nth(0).screenshot(), [square])[0]
-    new_px = pixels(browser, windows.nth(1).screenshot(), [square])[0]
+    spot = (160 * 4 - 400, 110 * 4)   # the changed square's middle, inside each window
+    old_px = pixels(browser, windows.nth(0).screenshot(), [spot])[0]
+    new_px = pixels(browser, windows.nth(1).screenshot(), [spot])[0]
     check("so a spot in one window is the same spot of the image in the other", (True, True), (near(old_px, blue), near(new_px, red)))
     page.mouse.move(new_box["x"] + 50, new_box["y"] + 60)
     ring = card("shot.png").locator(".imgside.old .imgghost")
@@ -2042,173 +1394,60 @@ def images(w: World) -> None:
           (widths()[0] > 960, abs(under() - before) < 1))
     page.keyboard.press("0")
     check("0 goes back to fit", [240, 240], widths())
-
-    def saved(ready) -> list:
-        held: list = []
-        deadline = time.monotonic() + PATIENCE
-        while time.monotonic() < deadline:
-            held = json.loads(state.read_text())["comments"] if state.is_file() else []
-            if ready(held):
-                break
-            time.sleep(0.2)
-        return held
-
-    focus("wide.png")
     page.keyboard.press("c")
-    page.keyboard.type("the strip is new")
+    page.keyboard.type("the square is new")
     page.keyboard.press("Control+Enter")
-    first = (saved(lambda cs: len(cs) == 1) or [{}])[0]
-    check("c on an image card comments on the whole file, above the image", ("file", -1, 1),
-          (first.get("side"), first.get("hi"), card("wide.png").locator(".fbody > .cbox.file + .imgblock").count()))
-    exported = yanked(page, "y")
-    check("the export describes each version where a line comment quotes lines", True,
-          "**C1** · whole file" in exported and "  old PNG 900×60" in exported and "  new PNG 960×60" in exported)
-    page.keyboard.press("e")                  # saving left the focus on C1
-    page.keyboard.press("Control+a")
-    page.keyboard.type("the strip is new, and wanted")
-    page.keyboard.press("Control+Enter")
-    edited = (saved(lambda cs: bool(cs) and cs[0]["text"].endswith("wanted")) or [{}])[0]
-    check("e edits it in place", ("the strip is new, and wanted", 1), (edited.get("text"), card("wide.png").locator(".cbox.file").count()))
-    check("and Y puts it at the top of the file's diff", True, "## C1 · reviewer · whole file\n#  the strip is new, and wanted" in yanked(page, "Y"))
-    card("added.png").locator(".abox button", has_text="reply").click()
-    page.keyboard.type("looks right")
-    page.keyboard.press("Control+Enter")
-    reply = (saved(lambda cs: len(cs) == 2) or [{}])[-1]
-    check("a reply to a note on an image lands on the whole file, right under the note", ("file", 1, "c2"),
-          (reply.get("side"), reply.get("re"), card("added.png").locator(".fbody > .abox.file + .cbox.file").get_attribute("data-ann")))
-
-    focus("gone.png")
-    page.keyboard.press(" ")
-    check("Space marks an image card viewed, folds its image away, and moves on to the next file", (True, False, "logo.svg"),
-          ("viewed" in card("gone.png").get_attribute("class").split(), card("gone.png").locator(".imgblock").is_visible(), focused(page)))
+    check("a comment on an image stands above it", 1, card("shot.png").locator(".fbody > .cbox.file + .imgblock").count())
     page.close()
 
-    # a zoomed page has more screen pixels per CSS pixel; sizes held in CSS pixels grow with it, as text does
+    # a zoomed page has more screen pixels per CSS pixel
     zoomed = browser.new_page(viewport={"width": 1280, "height": 1600}, device_scale_factor=2)
     zoomed.goto(f"{base}/{out.name}")
-    zoomed.wait_for_selector(".fcard")
-    zoomed.evaluate('document.querySelectorAll(".main .fcard").forEach(c => c.dispatchEvent(new Event("render")))')
-    zoomed.wait_for_function('[...document.querySelectorAll(".imgblock img")].every(img => img.complete)')
-    check("an image keeps its CSS size on a zoomed page, so it scales with the text", 120,
-          round(zoomed.locator('.fcard[data-key="0:added.png"] .imgside.new img').evaluate("img => img.getBoundingClientRect().width")))
+    zoomed.locator('.tree-file[data-key="0:added.png"]').click()
+    drawing = zoomed.locator('.fcard[data-key="0:added.png"] .imgside.new img')
+    settles("an image keeps its CSS size on a zoomed page, so it scales with the text", 120,
+            lambda: round(drawing.evaluate("img => img.getBoundingClientRect().width")))
     zoomed.close()
 
 
 @scenario
 def a_review_page(w: World) -> None:
-    """The page of one review, from its render to a narrow window."""
-    root, repo, browser, notes = w.root, w.repo, w.browser, w.notes()
+    """In a browser for what one alone shows of a page's layout: a hunk taller than the window is paged through under the sticky headers, the header
+    and the tree name what is on screen, and in a narrow window the bar folds to one row and the tree slides over the diff. What opens around a hunk
+    is held by mx/diffview/page/hunks.test.ts, that it is open again after a reload is checked here, and which controls fold first by drawn.test.ts."""
+    repo, browser, notes = w.repo, w.browser, w.notes()
     out = w.pages / "page.html"
     # `base..` compares against the working tree, so file content comes off the disk: the path
     # the notes can point anywhere with, and the one a rebuild under --watch reads
     render = [str(DIFFVIEW), f"{repo}@base..", "--notes", str(notes), "--no-auto-summary", "-o", str(out)]
     proc = subprocess.run(render, capture_output=True, text=True)
-    check("render exits 0", 0, proc.returncode)
-    check("a note on a missing file is reported, not silently dropped", True, "nowhere.txt" in proc.stderr)
-    check("a note path outside the source is refused the same way", True, "outside.txt" in proc.stderr)
+    check("a note on a missing file, or on a path outside the source, is reported, not silently dropped", (0, True, True),
+          (proc.returncode, "nowhere.txt" in proc.stderr, "outside.txt" in proc.stderr))
     check("the file count names changed files only", True, "(1 files," in proc.stdout)
     check("nothing outside the source got baked in", False, "not yours" in out.read_text())
-    url = f"{w.served()}/{out.name}"
-    page = browser.new_page(viewport={"width": 1280, "height": 2400},   # tall: every hunk fits, so j/k only move
-                            permissions=["clipboard-read", "clipboard-write"])
-    page.on("dialog", lambda d: d.dismiss())
-    page.goto(url)
+    page = browser.new_page(viewport={"width": 1280, "height": 500})
+    page.goto(f"{w.served()}/{out.name}")
     page.wait_for_selector("tbody.hunk")
-    gaps = lambda: page.locator('.fcard[data-key="0:a.txt"] tr.gap td').evaluate_all("tds => tds.map(td => td.firstChild.textContent)")
-    hunk_nos = lambda hi, side: [int(t) for t in page.locator(f'tbody.hunk[data-key="0:a.txt"][data-hi="{hi}"] td.no[data-side="{side}"][data-no]').all_inner_texts()]
-    original = ["⋯ 16 unchanged lines", "⋯ 33 unchanged lines", "⋯ 17 unchanged lines"]
-    check("gaps before, between and after the hunks", original, gaps())
-    check("no toast on load", "", page.locator("#toast").inner_text())
-    settles("before any scroll, the first file is the current one in the tree", ["0:a.txt"], lambda: page.locator(".tree-file.current").evaluate_all("els => els.map(e => e.dataset.key)"))
-    check("and its header names its first hunk", "hunk 1/2 · @@ −17 +17 line 16", page.locator('.fcard[data-key="0:a.txt"] .fhead .pos').inner_text())
-
-    header = lambda hi: page.locator(f'tbody.hunk[data-key="0:a.txt"][data-hi="{hi}"] tr.hunkhdr').inner_text()
-    check("the hunk header is git's, function context included", "@@ −17 +17  line 16", header(0))
-    page.keyboard.press("j")          # focus hunk 0
-    page.keyboard.press("[")          # 20 above, but only 16 exist
-    page.wait_for_selector('tbody.hunk[data-key="0:a.txt"][data-hi="0"] td.no[data-side="new"][data-no="1"]')
-    check("[ opens the whole leading gap when it is under 20 lines", 1, hunk_nos(0, "new")[0])
-    check("leading gap row is gone", 2, len(gaps()))
-    check("a widened hunk keeps the name git gave it", "@@ −17 +17  line 16", header(0))
-    check("lines before the first hunk carry equal old and new numbers", hunk_nos(0, "old")[:16], hunk_nos(0, "new")[:16])
-
-    page.keyboard.press("]")          # 20 below hunk 0, into the middle gap
-    check("] appends 20 lines to the focused hunk", 24 + 20, hunk_nos(0, "new")[-1])
-    check("lines after a hunk that grew by one are offset by one on the old side", hunk_nos(0, "new")[-1] - 1, hunk_nos(0, "old")[-1])
-    check("the middle gap shrank by 20", "⋯ 13 unchanged lines", gaps()[0])
-
-    page.keyboard.press("j")          # focus hunk 1
-    page.keyboard.press("{")          # the rest of the middle gap, into hunk 1
-    check("{ opens the whole gap above", 45, hunk_nos(1, "new")[0])
-    check("only the trailing gap is left", 1, len(gaps()))
-
-    page.keyboard.press("F")
-    check("F opens every gap in the file", 0, len(gaps()))
-    check("F reaches the last line of the file", 81, hunk_nos(1, "new")[-1])
-    page.keyboard.press("F")
-    check("F again folds back to what [ ] { had opened, not further", ["⋯ 17 unchanged lines"], gaps())
-
-    # a --watch rebuild bakes the saved state back into the page, then the page reloads
-    subprocess.run(render, check=True, capture_output=True)
-    page.reload()
-    page.wait_for_selector("tbody.hunk")
-    check("expansion survives a rebuild and reload", ["⋯ 17 unchanged lines"], gaps())
-    check("expanded lines still carry the right numbers after the round trip", 1, hunk_nos(0, "new")[0])
-
-    page.locator('tbody.hunk[data-key="0:a.txt"][data-hi="0"] td.no[data-side="new"][data-no="3"]').click()
-    page.keyboard.type("comment on an expanded line")
-    page.keyboard.press("Control+Enter")
-    md = yanked(page, "y")
-    check("a comment on an expanded line exports with its line and text", True, "new line 3" in md and "  line 3" in md)
-    raw = yanked(page, "p")
-    check("p says it copied", 1, page.locator("#diff-btn.done").count())
-    check("p copies a patch with git's file and hunk headers", ["diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt", "@@ -1,43 +1,44 @@ line 16"], raw.splitlines()[:4])
-    check("a hunk widened on the page is counted as shown", True, "@@ -44,20 +45,20 @@ line 56" in raw)
-    check("the untouched file is not part of the plain diff", False, "b.txt" in raw)
-    (root / "copied.patch").write_text(raw)
-    applies = subprocess.run(["git", "-C", str(repo), "apply", "--check", "-R", str(root / "copied.patch")], capture_output=True, text=True)
-    check("and git applies it (in reverse, onto the tree it describes)", "", applies.stderr.strip())
-    ann = yanked(page, "Y")
-    check("Y puts the comment under its line", True, " line 3\n## C1 · reviewer · new L3\n#  comment on an expanded line\n line 4\n" in ann)
-    check("and an untouched file with a note on it, the note under the note's last line", True,
-          "diff --git a/b.txt b/b.txt\n# untouched" in ann and " other 6\n## A1 · agent · new L5–6\n#  read this, left it alone\n other 7\n" in ann)
-    page.keyboard.press("N")
-    check("notes hidden with N stay out, and take the untouched file with them", False, "b.txt" in yanked(page, "Y"))
-    page.keyboard.press("N")
-    # an added and a deleted file: without their mode lines git reads /dev/null as a path and the patch fails
-    (repo / "c.txt").write_text("fresh\n")
-    (repo / "b.txt").unlink()
-    churn = root / "churn.html"
-    subprocess.run([str(DIFFVIEW), f"{repo}@HEAD..", "--no-auto-summary", "-o", str(churn)], check=True, capture_output=True)
-    other = browser.new_page(permissions=["clipboard-read", "clipboard-write"])
-    other.goto(f"file://{churn}")
-    other.wait_for_selector("tbody.hunk")
-    churned = yanked(other, "p")
-    other.close()
-    check("added and deleted files carry their mode lines", True,
-          "new file mode 100644\n--- /dev/null\n+++ b/c.txt\n" in churned and "deleted file mode 100644\n--- a/b.txt\n+++ /dev/null\n" in churned)
-    (root / "churn.patch").write_text(churned)
-    applies = subprocess.run(["git", "-C", str(repo), "apply", "--check", "-R", str(root / "churn.patch")], capture_output=True, text=True)
-    check("and git applies that patch too", "", applies.stderr.strip())
-    (repo / "c.txt").unlink()
-    git(repo, "checkout", "--", "b.txt")
-    until(lambda: "comment on an expanded line" in Path(f"{out}.state.json").read_text(), "the comment to be saved")
-    page.reload()                     # no rebuild this time: the page must read its own state file
-    page.wait_for_selector("tbody.hunk")
-    check("a plain reload of a served page keeps the comment typed since the last render", 1, page.locator(".cbox .ctext", has_text="comment on an expanded line").count())
-
-    check("the untouched file is on the page as its own card", 1, page.locator('.fcard[data-key="0:b.txt"] .st.untouched').count())
-    check("the untouched card opens at the noted lines plus 3", "L2", page.locator('.fcard[data-key="0:b.txt"] tr.hunkhdr').first.inner_text())
-    check("the note anchors inside the untouched card", 1, page.locator('.fcard[data-key="0:b.txt"] .abox').count())
-    check("the untouched card does not count as a file", "0/1", page.locator(".top .progress").inner_text())
-    check("the untouched card has no old side to comment on", 0, page.locator('.fcard[data-key="0:b.txt"] td.no[data-side="old"][data-no]').count())
-    check("the untouched card has no viewed box", 0, page.locator('.fcard[data-key="0:b.txt"] .fhead input').count())
-    page.locator('.fcard[data-key="0:b.txt"] tr.gap button', has_text="⇕").last.click()
-    check("⇕ on the untouched card reaches the end of the file", 30, int(page.locator('.fcard[data-key="0:b.txt"] td.no[data-side="new"][data-no]').last.inner_text()))
+    # what the hunks leave out is unpacked at the first press that wants it, and the presses after it come meanwhile; ] is there to be waited for
+    for keys, left in (("oo", []), ("oO]", ["⋯ 16 unchanged lines", "⋯ 13 unchanged lines", "⋯ 17 unchanged lines"])):
+        fresh = browser.new_page()
+        fresh.goto(f"{w.served()}/{out.name}")
+        fresh.wait_for_selector("tbody.hunk")
+        fresh.keyboard.press("j")
+        fresh.evaluate("(keys) => { for (const key of keys) dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true })) }", keys)
+        settles(f"{keys} pressed at once does what each press asks, in turn", left,
+                lambda: fresh.locator('.fcard[data-key="0:a.txt"] tr.gap td').evaluate_all("tds => tds.map(td => td.firstChild.textContent)"))
+        fresh.close()
+    current = lambda: page.locator(".tree-file.current").evaluate_all("els => els.map(e => e.dataset.key)")
+    pos = lambda: page.locator('.fcard[data-key="0:a.txt"] .fhead .pos').inner_text()
+    settles("before any scroll, the first file is the current one in the tree, its header naming its first hunk",
+            (["0:a.txt"], "hunk 1/2 · @@ −17 +17 line 16", ""), lambda: (current(), pos(), page.locator("#toast").inner_text()))
+    page.keyboard.press("j")
+    page.keyboard.press("]")          # 20 lines more under the first hunk
+    page.keyboard.press("o")          # and every gap open: a.txt is two tall hunks
+    settles("o on an open file opens every gap in the file", 0, lambda: page.locator('.fcard[data-key="0:a.txt"] tr.gap').count())
 
     # a hunk taller than the screen: j lands on its top, pages through it, then moves on
-    page.set_viewport_size({"width": 1280, "height": 500})
-    page.keyboard.press("F")          # every gap open: a.txt is two tall hunks
     page.keyboard.press("g")
     page.keyboard.press("j")
     top = lambda: page.locator('tbody.hunk[data-key="0:a.txt"][data-hi="0"]').evaluate(   # below the bar and the file's header
@@ -2225,21 +1464,23 @@ def a_review_page(w: World) -> None:
     check("j moves on once the hunk's bottom has been on screen", True, focus_at(page) == ["a.txt", 1] and 2 <= presses <= 6)
 
     # where am I: the sticky file header names the hunk under it, the tree marks the file
-    pos = lambda: page.locator('.fcard[data-key="0:a.txt"] .fhead .pos').inner_text()
-    check("the file header names the hunk under it", "hunk 2/2 · @@ −57 +58 line 56", pos())
-    check("the tree marks the file under the header", ["0:a.txt"], page.locator(".tree-file.current").evaluate_all("els => els.map(e => e.dataset.key)"))
-    page.keyboard.press("k")          # pages up inside hunk 1 until its top shows, then lands on hunk 0
-    while focus_at(page) == ["a.txt", 1]:
-        page.keyboard.press("k")
-    settles("the header follows the keyboard back to hunk 1/2", "hunk 1/2 · @@ −17 +17 line 16", pos)
+    check("the file header names the hunk under it, the tree marks the file", ("hunk 2/2 · @@ −57 +58 line 56", ["0:a.txt"]), (pos(), current()))
     drawn(page)
+    page.mouse.move(700, 300)
     page.mouse.wheel(0, 100000)       # to the bottom by mouse: b.txt is now under the header
-    settles("the tree follows the mouse wheel, not the keyboard focus", ["0:b.txt"], lambda: page.locator(".tree-file.current").evaluate_all("els => els.map(e => e.dataset.key)"))
+    settles("the tree follows the mouse wheel, not the keyboard focus", ["0:b.txt"], current)
+
+    page.locator('.fcard[data-key="0:b.txt"] tr.gap button', has_text="⇕").last.click()
+    check("⇕ opens a gap to the end of the file", 30, int(page.locator('.fcard[data-key="0:b.txt"] td.no[data-side="new"][data-no]').last.inner_text()))
+
+    # a --watch rebuild bakes the saved state back into the page, then the page reloads
+    subprocess.run(render, check=True, capture_output=True)
     # a narrow window: the bar folds to one row, ⋯ opens the rest, and what sticks below it follows its measured height;
     # the tree hides, b slides it over
     page.set_viewport_size({"width": 700, "height": 700})
     page.reload()
     page.wait_for_selector("tbody.hunk")
+    check("what was opened is open again after a rebuild and a reload", 0, page.locator('.fcard[data-key="0:a.txt"] tr.gap').count())
     no_side = lambda: page.evaluate("document.body.classList.contains('no-side')")
     settles("a narrow window starts unified and without the tree", (True, True),
             lambda: (page.locator(".main tr.add").count() > 0 and page.locator(".main tr.split").count() == 0, no_side()))
@@ -2253,7 +1494,6 @@ def a_review_page(w: World) -> None:
     page.keyboard.press("s")
     check("where they still answer their keys", True, page.locator(".main tr.split").count() > 0)
     page.keyboard.press("s")
-    check("one control at a time: copy comments, folded last, stays in the bar", True, page.locator("#copy-btn").is_visible())
     check("the title still ends in an ellipsis when cut", True,
           page.evaluate("(b => b.scrollWidth <= b.clientWidth || getComputedStyle(b).textOverflow === 'ellipsis')(document.querySelector('.top h1 .root-copy'))"))
     page.locator("#more-btn").click()
@@ -2282,7 +1522,7 @@ def a_review_page(w: World) -> None:
 
 @scenario
 def rendered_before(w: World) -> None:
-    """A page rendered before its texts were packed (its data, as such a render carried it, is before-packed.json) opens
+    """In a browser because it joins what the hub makes of an old render with today's script: a page rendered before its texts were packed (its data, as such a render carried it, is before-packed.json) opens
     on the template of today with its comments where they were, its gaps and its commits."""
     data = json.loads((Path(__file__).parent / "before-packed.json").read_text())
     out, browser = w.pages / "before.html", w.browser
@@ -2298,29 +1538,174 @@ def rendered_before(w: World) -> None:
     texts = lambda path: page.locator(f'.fcard[data-key="0:{path}"] td.no[data-side="new"] + td.code').all_inner_texts()
     for path, line in (("a.txt", "line {}"), ("crlf.txt", "crlf {}")):   # a CRLF file's diff came without its carriage returns
         page.locator(f'.tree-file[data-key="0:{path}"]').click()
-        page.keyboard.press("F")
+        page.keyboard.press("o")
         eventually(lambda: len(texts(path)) == 60)
-        check(f"F opens all of {path}", [line.format(n) for n in (1, 29, 60)], [texts(path)[n - 1] for n in (1, 29, 60)])
+        check(f"o opens all of {path}", [line.format(n) for n in (1, 29, 60)], [texts(path)[n - 1] for n in (1, 29, 60)])
     page.locator('.cbox[data-ann="c3"] .btn', has_text="show those commits").click()
     page.wait_for_selector("tr.crow [data-ann=c3]")
     check("and one on a commit shows on that commit, under its line", True, "line 20 changed" in where(3))
     page.close()
 
 
+# ---- the command alone, which starts no browser; last, so that a host without one skips before any check has run
+
+@scenario
+def a_watch_on_an_empty_diff(w: World) -> None:
+    """--watch starts on sources with no changes, and an untracked file then shows up as an added one."""
+    repo, pages = w.repo, w.pages
+    out = pages / "watch.html"
+    spec = f"{repo}@HEAD.."   # the fixture is clean at HEAD: nothing to show until a file appears
+    proc = subprocess.run([str(DIFFVIEW), spec, "--no-auto-summary", "-o", str(out)], capture_output=True, text=True)
+    check("without --watch an empty diff is refused", 1, proc.returncode)
+    check("and no page is written", False, out.exists())
+
+    w = Watcher(spec, out, "--no-auto-summary")
+    try:
+        check("--watch starts on an empty diff", True, w.printed("watching"))
+        check("its page is served by the container hub", served(out), w.url)
+        first = out.read_bytes()
+        second = subprocess.run([str(DIFFVIEW), f"{repo}@base..", "--watch", "--no-auto-summary", "-o", str(out)],
+                                capture_output=True, text=True, env=HUB_ENV, timeout=PATIENCE)
+        check("a second watcher of the same page is refused, the page left as the first one wrote it",
+              (1, True, True), (second.returncode, "already watched" in second.stderr, out.read_bytes() == first))
+        check("the empty page is written", True, out.is_file() and '"files": []' in out.read_text())
+        nested = repo / "nested"   # an untracked repository inside the repo: listed by git as a directory, not a file
+        nested.mkdir()
+        git(nested, "init", "-q")
+        (nested / "inner.txt").write_text("theirs\n")
+        (repo / "c.txt").write_text("fresh\n")
+        check("an untracked file regenerates the page", True, w.printed("regenerated"))
+        page = out.read_text()
+        check("and is on it as an added file", True, '"path": "c.txt"' in page and '"status": "added"' in page)
+        (repo / "d.txt").write_text("fresher\n")
+        said = w.until("regenerated")
+        check("a nested repository is neither shown nor an error", (False, []), ('"path": "nested' in out.read_text(), [line for line in said if "error" in line]))
+        status = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True).stdout
+        check("the viewer left the index alone", "?? c.txt\n?? d.txt\n?? nested/\n", status)
+    finally:
+        w.stop()
+        (repo / "c.txt").unlink(missing_ok=True)
+        shutil.rmtree(repo / "nested", ignore_errors=True)
+
+
+@scenario
+def a_summary_asked_of_a_watcher(w: World) -> None:
+    """A summary asked of a watcher through the hub: by a page with none yet, by a request file the page never wrote,
+    and one a watcher exited on, which the next watcher puts back. A page rendered again without --watch is no longer
+    watched."""
+    root, repo, pages = w.root, w.repo, w.pages
+    shim = root / "request-shim"
+    shim.mkdir()
+    (shim / "change-summary").write_text('#!/bin/sh\ncat >/dev/null\necho "written on request"\n')
+    (shim / "change-summary").chmod(0o755)
+    out = pages / "request.html"
+    sidecar, request = Path(f"{out}.summary.json"), Path(f"{out}.summary.request.json")
+    subprocess.run([str(DIFFVIEW), f"{repo}@base..", "--no-auto-summary", "-o", str(out)], env=HUB_ENV, check=True, capture_output=True)
+    request.write_text(json.dumps({"summary": "left by an exited watcher"}))
+    w = Watcher(f"{repo}@base..", out, "--no-auto-summary", env={**HUB_ENV, "PATH": f"{shim}:{os.environ['PATH']}"})
+    try:
+        check("a summary an exited watcher's request moved aside is put back", (True, "left by an exited watcher", False),
+              (w.printed("watching"), json.loads(sidecar.read_text()).get("summary") if sidecar.exists() else None, request.exists()))
+        sidecar.unlink()
+        check("a page with no summary yet asks the watcher for one", 204, asked(w.url))
+        check("...which writes it", (True, "written on request"),
+              (w.printed("summary rewritten"), json.loads(sidecar.read_text()).get("summary") if sidecar.exists() else None))
+        sidecar.unlink()
+        request.write_text("not json")
+        check("a request file that does not parse is still a request", (True, "written on request"),
+              (w.printed("summary rewritten"), json.loads(sidecar.read_text()).get("summary") if sidecar.exists() else None))
+    finally:
+        w.stop()
+    check("a page that has a summary and whose watcher has exited is told none runs", 409, asked(w.url))
+    subprocess.run([str(DIFFVIEW), f"{repo}@base..", "--no-auto-summary", "-o", str(out)], env=HUB_ENV, check=True, capture_output=True)
+    check("a page rendered again without --watch drops what its exited watcher left", False, Path(f"{out}.watch.json").exists())
+
+
+@scenario
+def two_dots_and_three(w: World) -> None:
+    """`A..` and `A...` against a working tree once A has moved on: only the three-dot form is the branch's own work."""
+    root = w.root
+    repo = root / "forked"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "shared.txt").write_text("v1\n")
+    git(repo, "add", "."); git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-qb", "feature")
+    (repo / "mine.txt").write_text("committed on the branch\n")
+    git(repo, "add", "."); git(repo, "commit", "-qm", "branch work")
+    git(repo, "checkout", "-q", "main")   # main moves on without the branch
+    (repo / "shared.txt").write_text("v2\n")
+    (repo / "theirs.txt").write_text("landed on main later\n")
+    git(repo, "add", "."); git(repo, "commit", "-qm", "main moved")
+    git(repo, "checkout", "-q", "feature")
+    (repo / "edit.txt").write_text("uncommitted on the branch\n")
+
+    def source(spec: str) -> dict:
+        out = root / f"fork-{spec.count('.')}.html"
+        subprocess.run([str(DIFFVIEW), f"{repo}@{spec}", "--no-auto-summary", "-o", str(out)], check=True, capture_output=True)
+        return json.loads(out.read_text().split("const DATA = ", 1)[1].split(";\n", 1)[0])["sources"][0]
+
+    files = lambda spec: {f["path"] for f in source(spec)["files"]}
+
+    check("main.. shows what main gained, reversed, as if it were the branch's", {"shared.txt", "theirs.txt", "mine.txt", "edit.txt"}, files("main.."))
+    check("main... shows the branch's commits and uncommitted edits only", {"mine.txt", "edit.txt"}, files("main..."))
+    check("main...feature lists the branch's commits, and none main gained since", ["branch work"], [c["subject"] for c in source("main...feature")["commits"]])
+
+
+@scenario
+def retry(w: World) -> None:
+    """A page no watcher runs whose first summary failed, tried again by the hub under the PATH the render had, which is the only one
+    holding the shim, and only while the sources still give the diff the page shows. That the page offers it is held by
+    mx/diffview/page/summary.test.ts, that a press asks for it by `offer`."""
+    root, pages = w.root, w.pages
+    w.served()
+    repo = root / "retry"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "a.txt").write_text("one\n")
+    git(repo, "add", "."); git(repo, "commit", "-qm", "base"); git(repo, "tag", "base")
+    (repo / "a.txt").write_text("one\ntwo\n")
+    shim, mode = root / "retry-shim", root / "retry-mode"
+    shim.mkdir()
+    mode.write_text("fail")
+    (shim / "claude").write_text(f'#!/bin/sh\ncat >/dev/null\n[ "$(cat {mode})" = fail ] && {{ echo logged out >&2; exit 1; }}\n' + result_line(f"$(cat {mode})"))
+    (shim / "claude").chmod(0o755)
+    out = pages / "retry.html"
+    subprocess.run([str(DIFFVIEW), f"{repo}@base..", "-o", str(out)], env={**HUB_ENV, "PATH": f"{shim}:{os.environ['PATH']}"},
+                   check=True, capture_output=True)
+    check("a failed summary records the PATH it ran with", True, str(shim) in landed(out, "logged out")["retry"]["env"]["PATH"].split(":"))
+    (repo / "a.txt").write_text("one\ntwo\nthree\n")
+    mode.write_text("never asked")
+    check("asked with the sources moved on, the hub takes it", 204, asked(served(out)))
+    check("and says so, without asking the model", True, "render it again" in landed(out, "no longer give")["error"])
+    (repo / "a.txt").write_text("one\ntwo\n")
+    mode.write_text("written on retry")
+    asked(served(out))
+    landed(out, "written on retry")
+
+    def data() -> tuple:
+        text = out.read_text()
+        baked = json.JSONDecoder().raw_decode(text, text.index("const DATA = ") + len("const DATA = "))[0]
+        return baked["summary"], baked["summaryPending"], Path(f"{out}.summary.request.json").exists()
+    settles("and with them as they were, the summary lands in the page's file, no request left behind", ("written on retry", False, False), data)
+
+
 def main() -> None:
     names = named(sys.argv[1:], __doc__)
-    try:
-        with sync_playwright() as p:
+    with contextlib.ExitStack() as at_exit:
+        at_exit.callback(shutil.rmtree, RUN, ignore_errors=True)
+        at_exit.callback(stop_hub)
+
+        @functools.cache
+        def browser():
             try:
-                browser = chromium(p)
+                started = chromium(at_exit.enter_context(sync_playwright()))
             except Skip as e:
                 skip(str(e))
-            for name in names:
-                run_scenario(name, World(browser, RUN / name))
-            browser.close()
-    finally:
-        stop_hub()
-        shutil.rmtree(RUN, ignore_errors=True)
+            at_exit.callback(started.close)
+            return started
+        for name in names:
+            run_scenario(name, World(browser, RUN / name))
     finish()
 
 

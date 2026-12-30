@@ -6,11 +6,15 @@
 # .test.log whole after `==== .test.log`, with what a stage stopped at mq's deadline had said, and then, after
 # `==== what failed`, once more what the targets printed, which names each failed check and its lines in that log.
 # Exits with make's status.
+#
+# CHECK_ONLY names a file of test ids, one a line, as run-checks sets it on a machine that takes the tests the first one left.
+# Then only their files run.
 set -u
 case "${1:-}" in -*) sed -n '2,/^set -u/p' "$0" | sed 's/^# \{0,1\}//;$d'; [ "$1" = --help ] && exit 0; exit 2 ;; esac
 [ $# -gt 0 ] || set -- check test test-full-path
 said=$(mktemp) && trap 'rm -f "$said"' EXIT || exit
 trap : TERM # mq's, to the whole process group; what is below still runs
+[ -z "${CHECK_ONLY:-}" ] || set -- test test-full-path TESTS="$(sed 's/::.*//' "$CHECK_ONLY" | sort -u | xargs)"
 make "$@" 2>&1 | tee "$said"
 status=${PIPESTATUS[0]}
 [ "$status" -eq 0 ] || {

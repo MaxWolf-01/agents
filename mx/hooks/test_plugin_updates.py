@@ -40,7 +40,15 @@ def plugin(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
+def followed() -> list[tuple[str, Path]]:
+    """Each mx that the service was told to move to: the machine's own systemd is no part of these checks."""
+    return []
+
+
+@pytest.fixture
+def run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], followed: list):
+    monkeypatch.setattr(plugin_updates.unfinished_service, "follow", lambda *mx: followed.append(mx))
+
     def run(plugin: Path, event: str, data: Path | None) -> dict | None:
         if data:
             monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(data))
@@ -64,7 +72,7 @@ def test_a_session_start_records_its_version_and_says_nothing(run, plugin: Path,
     assert run(plugin, "UserPromptSubmit", data) is None
 
 
-def test_a_session_moved_to_a_newer_mx_hears_each_skipped_versions_changes_once(run, plugin: Path, tmp_path: Path) -> None:
+def test_a_session_moved_to_a_newer_mx_hears_each_skipped_versions_changes_once(run, plugin: Path, tmp_path: Path, followed: list) -> None:
     """Moved from 1.0.54 to 1.0.56: the entries of 1.0.55 and 1.0.56, not 1.0.54's own, then
     nothing on the next prompt."""
     data = tmp_path / "data"
@@ -80,6 +88,7 @@ def test_a_session_moved_to_a_newer_mx_hears_each_skipped_versions_changes_once(
     assert "fast suite" not in context and "## 1.0.54" not in context
     assert record(data) == "1.0.56"
     assert run(plugin, "UserPromptSubmit", data) is None
+    assert followed == [("1.0.56", plugin)]
 
 
 def test_a_resumed_session_hears_it_at_its_start(run, plugin: Path, tmp_path: Path) -> None:

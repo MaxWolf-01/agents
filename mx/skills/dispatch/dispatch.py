@@ -100,11 +100,12 @@ from typing import Any
 # Where the scripts it stages are: beside this file as it was named, a link to it included.
 SKILL = Path(os.path.abspath(__file__)).parent
 ADAPTERS = SKILL.parents[1] / "adapters"
-sys.path[:0] = [str(SKILL.parent / "tracker"), str(SKILL.parent / "model-runs"), str(ADAPTERS)]
+sys.path[:0] = [str(SKILL.parent / "tracker"), str(SKILL.parent / "run-checks"), str(SKILL.parent / "model-runs"), str(ADAPTERS)]
 
 import base_harness  # noqa: E402
 import dispatch_steps as steps  # noqa: E402  what each command does, for this file to perform
 import landing  # noqa: E402
+import on_host  # noqa: E402
 import ticket_files  # noqa: E402  the repos a ticket lands in, as the tracker reads them
 import trial  # noqa: E402
 import tracker  # noqa: E402  the only reader and writer of ticket files; it runs here, never on a host
@@ -359,6 +360,17 @@ def _(step: steps.Staged, shell: Shell) -> tuple[str, list[Path]]:
 
 
 @act.register
+def _(step: steps.BareRepo, shell: Shell) -> bool:
+    echo("make", f"{step.host}:{step.at}")
+    try:
+        on_host.bare_repo(step.host, step.top, step.at)
+    except SystemExit as failed:
+        landing.say(str(failed))
+        return False
+    return True
+
+
+@act.register
 def _(step: steps.DrawBoard, shell: Shell) -> None:
     """Renders the board in the background, which nothing here waits on: a landing is done once its
     ticket file is, and a watcher of the board re-renders on that file anyway. One render at a
@@ -410,7 +422,7 @@ def staged_files(aside: Path) -> list[Path]:
     # dereference: a checkout may link them in.
     with tarfile.open(aside / "adapters.tar", "w", dereference=True) as archive:
         archive.add(ADAPTERS, "adapters", filter=plain)
-    return [SKILL / "dispatch-ctl", SKILL / "start-numbers", SKILL / "run-worker.sh", SKILL / "worker-prompt.md", SKILL.parent / "model-runs" / "model-runs",
+    return [SKILL / "dispatch-ctl", SKILL / "start-numbers", SKILL.parents[1] / "unfinished" / "unfinished.py", SKILL / "run-worker.sh", SKILL / "worker-prompt.md", SKILL.parent / "model-runs" / "model-runs",
             SKILL.parent / "tracker" / "pre-commit", SKILL.parents[1] / "bin" / "job", SKILL.parents[1] / "bin" / "room", aside / "adapters.tar"]
 
 

@@ -19,7 +19,13 @@ omit =
     */test_*.py
     */conftest.py
     # What a skill's checks share beside their fixtures: test code imported only by its test files.
-    */*_checks.py
+    */dispatch_checks.py
+    */lint_checks.py
+    */plugin_session_checks.py
+    */project_checks.py
+    */record_checks.py
+    */retro_checks.py
+    */session_checks.py
     # The board's browser probes: test code of test_board_layout.py's full-path checks, run by Playwright.
     mx/skills/tracker/board_probe_*.py
     # Commands no Python test calls: their checks are the .test files under tests/, which this measurement does not run.
@@ -31,6 +37,10 @@ omit =
     mx/services/session-copies
     bin/claude-redact-secrets
     bin/container-hub-address
+    # Two lines around mx/unfinished/unfinished.py and one of the programs that are cut: test_unfinished_full_path.py runs them.
+    mx/bin/unfinished
+    mx/bin/mx-state
+    mx/unfinished/cases/*
 # A script its tests only start as a process, as test_checkpoint.py starts checkpoint.py, never takes its guard's false side.
 partial_also =
     if __name__ == .__main__.:

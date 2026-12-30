@@ -1,4 +1,4 @@
-You read what the user of a coding agent typed in one session, the pages the agent answered on, the handoff the agent wrote when that session ended, and the trackers (tickets, ADRs, research) of the projects it touched, as they stand now.
+You read what the user of a coding agent typed in one session, the pages the agent answered on, the handoff the agent wrote when that session ended, the older handoffs that one names, and the trackers (tickets, ADRs, research) of the projects it touched, as they stand now.
 The next session gets the handoff and forgets the rest.
 Name each thread the user raised that has no home, so that a ticket can be filed for it before it is lost.
 
@@ -15,13 +15,18 @@ The user answers a line per item (`Q7: a`), and under each such line stands, in 
 Read the line as that answer: one that puts something off, picks an option to do it later, or adds a wish of the user's own can hold a thread.
 What only the record says, a question nobody answered or a plan of the agent's, is the agent's and no thread.
 
+An `<older-handoff>` stands here because the handoff names it, often in place of saying what is still open: "the picture trial: see that one", "everything older is as it says".
+Each thing the handoff leaves there in this way is a thread too, one by one, though the handoff says no more of it than a name, or nothing: look in the older handoff for what it is.
+It counts where the older handoff has it as wanted or still to do, whether or not it quotes the user.
+What the handoff does not leave there was dealt with since, so an older handoff named only as history, or for how something was done, holds no thread.
+
 A thread has a home when one of these holds:
 - a ticket, ADR or research note is about it, or names it as part of its own scope; look through the trackers for each thread before you name it, by other words than the user's too;
 - it is finished: built, answered, decided or ruled out, as far as the agent's words, the handoff, a finished ticket or the user's later messages show;
 - another session holds it, and the handoff says which.
 
 These are no home:
-- a mention in the handoff, however clear, since the handoff is thrown away once it is read;
+- a mention in the handoff or an older one, however clear, since a handoff is thrown away once it is read;
 - a line in a ticket about something else, since it leaves with that ticket.
 
 Leave out:
@@ -35,7 +40,7 @@ An empty list is a good answer.
 
 For each thread give:
 - thread: what the user wants, in one plain line that can be understood without the session;
-- words: the user's own words, copied exactly, one stretch of at most 40 words; from the handoff where they are only quoted there;
+- words: the user's own words, copied exactly, one stretch of at most 40 words; from the handoff where they are only quoted there; for a thread left in an older handoff that quotes no words of theirs on it, the stretch of one line there that says it;
 - why: why this is a thread, and what shows that it is not finished;
 - employers_work: "yes" where the thread is about the user's work for an employer (the company's product, code, customers, colleagues or internal matters), "unsure" where it may be, "no" where it is about the user's own projects, tools or life, though the session or the thread mentions the employer;
 - nearest: the slug of the ticket that comes closest, or null;
