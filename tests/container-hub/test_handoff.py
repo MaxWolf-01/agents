@@ -402,6 +402,11 @@ def test_a_message_sent_while_a_change_of_context_runs_goes_to_the_new_one_after
     assert [text.split(":")[0] for text in desk.terminal.sent] == ["/clear", f"Continue from {desk.handoff.resolve()}", "and the footer"]
 
 
+def test_a_message_to_a_context_that_still_runs_beside_the_next_one_goes_to_it(desk: Desk) -> None:
+    fakes.recorded(desk.w.home, "k7m4xffffffffff2", ORCHESTRATOR, WORKER)
+    assert desk.hub.handoff.say({"unit": ORCHESTRATOR, "text": "and the footer"}) == (200, {"ok": True, "pane": "%7"})
+
+
 def test_what_is_typed_in_the_terminal_while_the_context_changes_stays_in_its_input_box(desk: Desk) -> None:
     now = desk.w.clock.now
     desk.told(now - 50)

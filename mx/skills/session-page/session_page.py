@@ -18,10 +18,11 @@ whatever started the session named it (`note_account`). A directory inside an ag
 as that commit leaves it, reads the same without `agent-repo`, and names no account. Any of the
 records may be missing: a session's first turns are often chat turns alone, and `session.md` comes
 with the first record. The page shows the
-title, links to the page of the session it goes on in and to that of the session it forks, the questions no later turn answered or superseded and the tickets' questions a turn put
-to the user that their tickets hold open, those answered already folded below them, then the turns newest first,
-each with the user's messages it answered and what others sent meanwhile, read from the
-transcript, and where each context began, from which the page puts the turns of the one before below its own (`context_ends`).
+title, links to the page of the session it goes on in and to that of the session it forks, the questions no later turn
+answered or superseded and the tickets' questions a turn put to the user that their tickets hold open, those answered
+already folded below them, then the turns newest first, each with the user's messages it answered and what others sent
+meanwhile, read from the transcript, and where each context began, from which the page puts the turns of the one before
+below its own (`context_ends`).
 The page is laid out in panes that each scroll on their own: the title and the questions above
 the turns, with a scroll bar that marks each turn and where the user asked something (`strip`), and beside them the
 tasks, what the user asked, and what the turns link (`column`). Each turn's record, and the whole session's, copies as
@@ -2259,9 +2260,9 @@ def item(icon: str, says: str, value: str) -> str:
 
 
 def handoffs(session: Session) -> str:
-    """The links to the page of each session that continued from this one, and to the copy of the page of the session it forks, as their file URLs, which the hub routes
-    to their units: each an icon and the session's title where it has one, what kind of link it is
-    in its tooltip. Nothing where none is there."""
+    """The links to the page of each session that continued from this one, and to the copy of the page of the session it
+    forks, as their file URLs, which the hub routes to their units: each an icon and the session's title where it has one,
+    what kind of link it is in its tooltip. Nothing where none is there."""
     def line(icon: str, kind: str, other: str, page: Path, title: str, detail: str) -> str:
         text = inline(title, paths=False) if title else esc(other[:8])
         return (f'<span class="handoff"{tip(f"{kind}{chr(10)}{detail}{other}")}><span role="img" aria-label="{esc(kind)}">{ICONS[icon]}</span>'

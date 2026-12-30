@@ -525,7 +525,7 @@ class Handoff:
             for entry, offer, record in self.taken_up(due()):
                 self.carried_out(entry, offer, record)
         with self.panes.typing:
-            contexts = self.sources.contexts_of(body["unit"])
+            contexts = [] if body["unit"] in self.sources.registry() else self.sources.contexts_of(body["unit"])
             return self.panes.type_into({**body, "unit": contexts[-1]} if contexts else body)
 
     def untimely(self, entry: dict, pane: str, typist) -> str:
