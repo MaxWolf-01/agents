@@ -144,7 +144,7 @@ class Queue:
     def told(self, before: dict | None, at: float, items: list[dict], repos: list[str], failed: list[tuple[str, str, list[str]]]) -> dict:
         """What `tracked` answers, kept for the next: the `items` read, and of what `failed`, each (its name, why, what the ids of its items begin
         with), the items it had `before`, with when it was last read: `at`, where it did not fail then."""
-        never, before = before is None, before or {"items": [], "failed": []}
+        before = before or {"items": [], "failed": []}
         failing = {prefix: f.get("read") for f in before["failed"] for prefix in f.get("ids", [])}
         # a hub from before "read" says it by its items alone; one kind of a repo's items was read where only the other failed
         had = {*before.get("read", [i["of"] for i in before["items"]]), *(prefix.partition("/")[2][:-1] for prefix in failing)}
@@ -152,7 +152,8 @@ class Queue:
         def since(prefix: str) -> float | None:
             if held := [read for one, read in failing.items() if prefix.startswith(one)]:
                 return held[0]
-            return at if not never and (prefix.endswith("/") or prefix.partition("/")[2][:-1] in had) else None
+            repo = prefix.partition("/")[2][:-1]  # none for the prefix of every tracker's
+            return at if (repo in had if repo else had) else None
 
         listed = {i["id"] for i in items}
         missing = tuple(prefix for _, _, ids in failed for prefix in ids)
