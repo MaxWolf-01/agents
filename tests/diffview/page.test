@@ -349,7 +349,7 @@ def history(w: World) -> None:
     page.locator("#commits .hc.sel", has_text="late: line 25").wait_for()
     check("one commit selected shows its own change", (["n 25 late"], ["late: line 25"]), (added(), selected()))
     page.keyboard.press("j")
-    page.keyboard.press("F")
+    page.keyboard.press("o")
     check("and opens context from the file as that commit left it: the change before it in, the one after it out",
           ("n 20 main", "n 26", "n 5", "30"),
           (line(20), line(26), line(5), page.locator('.main td.no[data-side="new"][data-no]').last.inner_text()))
@@ -481,8 +481,8 @@ def order(w: World) -> None:
 
 @scenario
 def fold(w: World) -> None:
-    """z folds the directory of the file the tree marks, in the tree and on the page, and moves on past it;
-    a click on a directory in the tree folds the same way. A folded directory is one stop, and whatever
+    """O closes the file in hand and then its directory, in the tree and on the page, and o opens them again, one level
+    a press; with nothing in hand both act on every file. A click on a directory in the tree folds it too. A folded directory is one stop, and whatever
     opens a card inside it unfolds it, directories folded within it included."""
     root, browser = w.root, w.browser
     files = {"b.txt": "b\n", "Makefile": "m\n", "c/d.txt": "d\n", "c/z.txt": "z\n", "c/e/f.txt": "f\n",
@@ -493,35 +493,35 @@ def fold(w: World) -> None:
     directory = lambda name: page.locator(".tree-dir", has_text=name)
 
     page.keyboard.press("d"); page.keyboard.press("d")
-    page.keyboard.press("z")
-    check("z folds the directory of the file you are on, subdirectories included, in the tree and on the page, and moves on",
-          (["c/d.txt", "c/z.txt", "c/e/f.txt"], ["c/"], "m/img.bin"), (collapsed(), closed(), focused(page)))
-    page.keyboard.press("K")
-    check("K lands on the folded directory once, and the tree marks the directory", ("c/d.txt", ["c/"]),
-          (focused(page), page.locator(".side .current").all_inner_texts()))
+    page.keyboard.press("O")
+    check("O closes the file in hand", (["c/d.txt"], [], "c/d.txt"), (collapsed(), closed(), focused(page)))
+    page.keyboard.press("O")
+    check("and then its directory, subdirectories included, in the tree and on the page",
+          (["c/d.txt", "c/z.txt", "c/e/f.txt"], ["c/"], "c/d.txt"), (collapsed(), closed(), focused(page)))
+    check("the tree marks the directory", ["c/"], page.locator(".side .current").all_inner_texts())
     check("the stop before it is the file before the directory, and J passes it as one stop",
           ["Makefile", "c/d.txt", "m/img.bin"], walk(page, "K", 1) + walk(page, "J", 2))
     page.keyboard.press("K")
-    page.keyboard.press("z")
-    check("z on a folded directory unfolds it in both places and stays there", ([], [], "c/d.txt"), (collapsed(), closed(), focused(page)))
-    page.keyboard.press("g")
-    page.keyboard.press("z")
-    check("with no keyboard focus, z folds the file at the top of the page: the root's own files", (["b.txt", "Makefile"], [], "c/d.txt"),
-          (collapsed(), closed(), focused(page)))
-    page.keyboard.press("K")
-    page.keyboard.press("Enter")
-    check("the folded root is one stop, and opening it unfolds all of it", ("b.txt", []), (focused(page), collapsed()))
+    page.keyboard.press("o")
+    check("o opens the directory in both places, its files still closed", (["c/d.txt", "c/z.txt", "c/e/f.txt"], [], "c/d.txt"), (collapsed(), closed(), focused(page)))
+    page.keyboard.press("o")
+    check("and then the file in hand alone", ["c/z.txt", "c/e/f.txt"], collapsed())
+    page.keyboard.press("Escape")
+    check("Escape lets go of it", "", focused(page) or "")
+    page.keyboard.press("O")
+    every = collapsed()
+    check("with nothing in hand O closes every file", (len(paths(page, ".main .fcard")), []), (len(every), closed()))
+    page.keyboard.press("O")
+    check("and then every directory", ["c/", "m/", "n/", "c/"], closed())
+    page.keyboard.press("o")
+    check("o opens the directories, their files closed", ([], every), (closed(), collapsed()))
+    page.keyboard.press("o")
+    check("and then every file", [], collapsed())
 
     directory("e/").click(); directory("c/").first.click()
     check("a directory folds inside a folded one", ["c/", "e/"], closed())
     page.locator('.fcard[data-key="0:c/e/f.txt"] .fhead .path').click()
     check("opening a card inside both unfolds both", ([], []), (collapsed(), closed()))
-
-    page.keyboard.press("g")
-    page.locator('.fcard[data-key="0:m/img.bin"]').evaluate('el => scrollTo(0, el.getBoundingClientRect().top + scrollY - document.querySelector(".top").offsetHeight)')
-    page.keyboard.press("z")
-    check("z on a directory with no hunks in it moves on past it, not to the top of the page", (["m/"], "n/y.txt"), (closed(), focused(page)))
-    directory("m/").click()
 
     directory("n/").click()
     check("clicking a directory in the tree folds its cards too", (["n/y.txt"], ["n/"]), (collapsed(), closed()))
@@ -532,8 +532,6 @@ def fold(w: World) -> None:
     page.locator('.fcard[data-key="0:c/z.txt"] .fhead input').check()
     directory("c/").first.click(); directory("c/").first.click()
     check("unfolding shows the cards as the page loads them: a viewed file stays collapsed", ["c/z.txt", "n/y.txt"], collapsed())
-    page.keyboard.press("O"); page.keyboard.press("O")
-    check("opening all files unfolds every directory", ([], []), (collapsed(), closed()))
     page.close()
 
 
@@ -878,7 +876,7 @@ def keys(w: World) -> None:
     check("Esc lets the lines go", [], picked())
     page.keyboard.press("v"); page.keyboard.press("v")
     check("and so does v again", [], picked())
-    page.keyboard.press("o"); page.keyboard.press("c")
+    page.keyboard.press("O"); page.keyboard.press("c")
     check("c on a folded file comments on the whole file, and opens it", ((-1, "file", 0, 0), 0), (says("the file"), page.locator(".fcard.collapsed").count()))
     page.keyboard.press("a"); page.keyboard.press("c")
     check("c on a note replies to it", ((1, "new", 50, 50), 1), (says("a reply"), next(c.get("re") for c in comments() if c["text"] == "a reply")))
@@ -2142,11 +2140,11 @@ def a_review_page(w: World) -> None:
     check("{ opens the whole gap above", 45, hunk_nos(1, "new")[0])
     check("only the trailing gap is left", 1, len(gaps()))
 
-    page.keyboard.press("F")
-    check("F opens every gap in the file", 0, len(gaps()))
-    check("F reaches the last line of the file", 81, hunk_nos(1, "new")[-1])
-    page.keyboard.press("F")
-    check("F again folds back to what [ ] { had opened, not further", ["⋯ 17 unchanged lines"], gaps())
+    page.keyboard.press("o")
+    check("o on an open file opens every gap in it", 0, len(gaps()))
+    check("o reaches the last line of the file", 81, hunk_nos(1, "new")[-1])
+    page.keyboard.press("O")
+    check("O folds back to what [ ] { had opened, not further", ["⋯ 17 unchanged lines"], gaps())
 
     # a --watch rebuild bakes the saved state back into the page, then the page reloads
     subprocess.run(render, check=True, capture_output=True)
@@ -2208,7 +2206,7 @@ def a_review_page(w: World) -> None:
 
     # a hunk taller than the screen: j lands on its top, pages through it, then moves on
     page.set_viewport_size({"width": 1280, "height": 500})
-    page.keyboard.press("F")          # every gap open: a.txt is two tall hunks
+    page.keyboard.press("o")          # every gap open: a.txt is two tall hunks
     page.keyboard.press("g")
     page.keyboard.press("j")
     top = lambda: page.locator('tbody.hunk[data-key="0:a.txt"][data-hi="0"]').evaluate(   # below the bar and the file's header
@@ -2298,9 +2296,9 @@ def rendered_before(w: World) -> None:
     texts = lambda path: page.locator(f'.fcard[data-key="0:{path}"] td.no[data-side="new"] + td.code').all_inner_texts()
     for path, line in (("a.txt", "line {}"), ("crlf.txt", "crlf {}")):   # a CRLF file's diff came without its carriage returns
         page.locator(f'.tree-file[data-key="0:{path}"]').click()
-        page.keyboard.press("F")
+        page.keyboard.press("o")
         eventually(lambda: len(texts(path)) == 60)
-        check(f"F opens all of {path}", [line.format(n) for n in (1, 29, 60)], [texts(path)[n - 1] for n in (1, 29, 60)])
+        check(f"o opens all of {path}", [line.format(n) for n in (1, 29, 60)], [texts(path)[n - 1] for n in (1, 29, 60)])
     page.locator('.cbox[data-ann="c3"] .btn', has_text="show those commits").click()
     page.wait_for_selector("tr.crow [data-ann=c3]")
     check("and one on a commit shows on that commit, under its line", True, "line 20 changed" in where(3))

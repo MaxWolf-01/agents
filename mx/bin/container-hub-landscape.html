@@ -1766,7 +1766,7 @@ pageKeys([
   { key: ["Enter", "l"], short: "into it", does: "goes into it", group: "list", at: () => nth(S.row) ?? nth(0) },
   { key: "h", short: "back", does: "goes back", group: "list", at: () => side.querySelector(".back") },
   { key: "Escape", short: "the whole", does: "back to the whole", group: "list", at: true, run: () => (document.activeElement?.blur(), ACT.out()) },
-  { key: "o", short: "open it", does: "opens the ticket or session itself", group: "list", at: () => side.querySelector(".go a") },
+  { key: "p", short: "its page", does: "opens the ticket or session itself, in a tab", group: "list", at: () => side.querySelector(".go a") },
   { key: "e", short: "an hour in it", does: "an hour in this thread", group: "list", at: () => q("[data-act=sitting]") },
   ...["1", "2", "3", "4", "5"].map((key, i) => ({
     key,
@@ -1790,7 +1790,15 @@ pageKeys([
   { key: "f", short: "find", does: "find a ticket or session; enter goes to the first", group: "page", at: "#find" },
   { ...schemeKeys[0], key: ["t", "i"], group: "page" },
   { ...schemeKeys[1], group: "page" },
-]);
+], undefined, {
+  of: "into the row in hand, or the first, and back out of it",
+  group: "list",
+  hand: () => {
+    const into = () => (nth(S.row) ?? nth(0))?.click(), out = () => side.querySelector(".back:not([data-act=all])");
+    // under what is open lies one level more: the row in hand
+    return [{ get open() { return !!out(); }, set open(on) { on ? into() : out().click(); } }, nth(0) ? { get open() { return false; }, set open(on) { into(); } } : null];
+  },
+});
 
 // ---- the drawings: a new one comes in under the reader's hand, who keeps the place, the thread and the thing they are at
 const ME = Math.random().toString(36).slice(2), // which page moved the view

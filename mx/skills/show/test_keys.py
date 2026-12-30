@@ -195,3 +195,69 @@ def test_the_keys_shown_the_keys_that_act_and_the_keys_listed_are_the_pages_one_
         assert reason in (seen["refused"][what] or ""), what
 
     assert set(seen["demo listed"]) - set(seen["demo held"]) == {"p", "ctrl"}, "publish is disabled, and ctrl is held"
+
+
+# Two sheets with notes in them, and a remark that has none. The second page takes the sheet clicked in hand, whose photo is a level of its own.
+DETAIL = """<!doctype html><title>herbarium</title><button id="scheme">day</button><template id="about"><p>Every sheet.</p><details><summary>Source</summary></details></template>
+<details id="s1"><summary>h-0114</summary><details id="n1"><summary>notes</summary>on scree</details></details>
+<details id="s2"><summary>h-0115</summary><details id="n2"><summary>notes</summary>on lime</details></details>
+<details id="r"><summary>remark</summary>none</details><details id="away" hidden><summary>away</summary></details><input id="q">
+<script>%s</script><script>
+const $ = (id) => document.getElementById(id)
+let held = null
+const photo = { open: false }, sheet = (n) => [$("s" + n), $("n" + n), n === 1 ? photo : null]
+if (location.hash) pageKeys([], "Herbarium", { of: "sheet, notes, photo", hand: () => held && sheet(held), all: () => [1, 2].map(sheet) })
+else pageKeys([])
+const refused = (key) => { try { pageKeys([{ key, does: "press it flat", at: true, run() {} }]) } catch (e) { return e.message } }
+</script>"""
+
+PRESSING = r"""
+import json, sys
+from playwright.sync_api import sync_playwright
+name, url = sys.argv[1:]
+seen = {}
+with sync_playwright() as pw:
+    page = getattr(pw, name).launch().new_page()
+    opened = lambda: " ".join(page.evaluate("[...document.querySelectorAll('details[open]')].map((d) => d.id).concat(photo.open ? ['photo'] : [])"))
+    def walk(keys):
+        after = []
+        for key in keys:
+            page.keyboard.press(key)
+            after.append(opened())
+        return after
+    page.goto(url)
+    seen["the page's own details"] = walk("oooOOO")
+    page.focus("#q")
+    seen["typed"] = [walk("oO"), page.input_value("#q")]
+    seen["listed"] = page.locator(".page-card dl kbd").all_text_contents()
+    seen["refused"] = [page.evaluate("refused", key) for key in ("o", ["Enter", "O"])]
+    page.goto(url + "#held")
+    page.reload()
+    page.evaluate("held = 1")
+    seen["in hand"] = walk("oooo")
+    page.evaluate("held = 2")
+    seen["another in hand"] = walk("ooo")
+    page.evaluate("held = null")
+    seen["let go"] = walk("OOOO")
+print(json.dumps(seen))
+"""
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("browser", ["chromium", "firefox"])
+def test_o_opens_one_more_level_of_what_is_in_hand_or_of_the_whole_page_and_shift_o_closes_one(browser, playwright, tmp_path):
+    command, env = playwright
+    page = tmp_path / "page.html"
+    page.write_text(DETAIL % KEYS.read_text())
+    done = subprocess.run([*command, browser, page.as_uri()], input=PRESSING, capture_output=True, text=True, timeout=600, env=env)
+    assert done.returncode == 0, done.stderr[-2000:]
+    seen = json.loads(done.stdout)
+
+    sheets, notes = "s1 s2 r", "s1 n1 s2 n2 r"
+    assert seen["the page's own details"] == [sheets, notes, notes, sheets, "", ""]
+    assert seen["typed"] == [["", ""], "oO"]
+    assert seen["listed"][:2] == ["o", "O"]
+    assert all("another key" in (said or "") for said in seen["refused"])
+    assert seen["in hand"] == ["s1", "s1 n1", "s1 n1 photo", "s1 n1 photo"]
+    assert seen["another in hand"] == ["s1 n1 s2 photo", "s1 n1 s2 n2 photo", "s1 n1 s2 n2 photo"]
+    assert seen["let go"] == ["s1 n1 s2 n2", "s1 s2", "", ""], "the innermost level open anywhere closes everywhere"

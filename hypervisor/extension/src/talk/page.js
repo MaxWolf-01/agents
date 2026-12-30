@@ -320,7 +320,7 @@ pageKeys([
 	{ key: "s", does: "start a talk", at: "#start" },
 	{ key: "l", does: "try the loudness, or stop that", at: "#try" },
 	{ key: "e", does: "end the talk", at: "#end" },
-	{ key: "o", does: "open the page beside in a tab of its own", at: "#link" },
+	{ key: "p", does: "open the page beside in a tab of its own", at: "#link" },
 	{ key: "i", does: "day or night", at: "#scheme" },
 ]);
 

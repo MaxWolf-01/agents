@@ -2204,20 +2204,31 @@ function toggleCard(card) {
   exitLineMode();
   isClosed(card) ? openCard(card) : card.classList.add("collapsed");
 }
-/* z: fold the directory of the file the tree marks, and move on to what follows it; on a folded one, unfold it */
-function foldHere() {
-  spy();
-  if (!spyCard) return;
-  const x = ALL.find(x => x.f.key === spyCard.dataset.key);
-  const folded = foldHolding(x);
-  if (folded) { setFold(folded, false); return; }
-  const fold = { si: x.si, changed: changed(x.f), dir: dirOfPath(x.f.path) };
-  setFold(fold, true);
-  // what follows is counted in files: the first stop past the last file the fold holds
-  const st = stops(), last = ALL.findLastIndex(x => holds(fold, x));
-  const target = st.find(i => ALL.indexOf(HUNKS[i].x) > last) ?? st.find(i => holds(fold, HUNKS[i].x));
-  if (target != null) focusHunk(target);
+/* What o and O move through, for one file: its directory, null for a file of the root, the file, and all of its
+   lines, null for one that has no more to show (keys.js). */
+function levelsOf(x) {
+  const card = CARDS.get(x.f.key), { f } = x;
+  const own = { si: x.si, changed: changed(f), dir: dirOfPath(f.path) };
+  const inHand = () => focusHunk(S.focus);
+  return [
+    own.dir ? { get open() { return !foldHolding(x); }, set open(on) {
+      exitLineMode();
+      const fold = foldHolding(x) ?? own;
+      setFold(fold, !on);
+      // one level at a time: the files of a directory just opened stay closed
+      if (on) for (const y of ALL) if (holds(fold, y)) CARDS.get(y.f.key)?.classList.add("collapsed");
+      inHand();
+    } } : null,
+    { get open() { return !isClosed(card); }, set open(on) { if (on === isClosed(card)) toggleCard(card); inHand(); } },
+    f.length != null && (f.before || card?.querySelector("tr.gap")) ? { get open() { return !!f.before; }, set open(on) { if (on !== !!f.before) Promise.resolve(toggleWholeFile(f)).then(inHand); } } : null,
+  ];
 }
+const DETAIL = {
+  of: "the directory, the file, all its lines; of every file, short of its lines, where none is in hand",
+  group: "open",
+  hand: () => S.focus >= 0 ? levelsOf(HUNKS[S.focus].x) : null,
+  all: () => ALL.filter(x => !CARDS.get(x.f.key)?.classList.contains("hidden")).map(x => levelsOf(x).slice(0, 2)),
+};
 
 /* ================= keyboard ================= */
 function isClosed(card) {
@@ -2450,14 +2461,6 @@ function commentHere() {
   commentOn(x && hi >= 0 && !closed ? { fileKey: key, hi, side: "hunk", start: 0, end: 0 } : { fileKey: key, hi: -1, side: "file", start: 0, end: 0 });
 }
 const commentOnAll = () => commentOn({ fileKey: WHOLE, hi: -1, side: "diff", start: 0, end: 0 });
-let allCollapsed = false;
-function foldAll() {
-  allCollapsed = !allCollapsed;
-  exitLineMode();
-  if (!allCollapsed) [...S.folded.values()].forEach(fold => setFold(fold, false));   // everything open leaves nothing folded
-  document.querySelectorAll(".main .fcard").forEach(el => el.classList.toggle("collapsed", allCollapsed));
-  if (S.focus >= 0) focusHunk(S.focus, { scroll: false });
-}
 function onFile(act) { const f = focusedFile(); if (f) { act(f); focusHunk(S.focus, { scroll: false }); } }
 function openGap(dir, whole) {
   if (S.focus < 0) return;
@@ -2488,6 +2491,7 @@ function leaving() {
   if (sideOver()) return [true, () => toggleSide(false)];
   if (document.getElementById("commits").classList.contains("open")) return [document.querySelector("#commits .rox")];
   if (S.ann) return [true, clearAnn];
+  if (S.focus >= 0) return [true, clearFocus];
   return [null];
 }
 const KEYS = [
@@ -2520,10 +2524,7 @@ const KEYS = [
   { group: "comment", key: "u", short: "undelete", does: "bring back the comment deleted last", at: () => !!S.undo, run: undoDelete },
   { group: "find", key: "/", short: "files", does: "filter the files", at: "#filter", run: () => { if (document.querySelector(".filterbox.folded")) toggleMore(true); document.getElementById("filter").focus(); } },
   { group: "find", key: "#", short: "note by id", does: "go to a note or a comment by its id", at: () => annList({ withFolded: true }).length > 0, run: openJump },
-  { group: "open", key: ["o", "Enter"], short: "file", does: "fold or open the file", at: fileInHand, run: () => onFile(f => toggleCard(CARDS.get(f.key))) },
-  { group: "open", key: "O", short: "all files", does: "fold or open all files", at: fileInHand, run: foldAll },
-  { group: "open", key: "z", short: "directory", does: "fold the directory and go on, or unfold it", at: fileInHand, run: foldHere },
-  { group: "open", key: "F", short: "whole file", does: "the whole file, or back to its hunks", at: fileInHand, run: () => onFile(toggleWholeFile) },
+  { group: "open", key: "Enter", short: "file", does: "fold or open the file", at: fileInHand, run: () => onFile(f => toggleCard(CARDS.get(f.key))) },
   { group: "open", key: ["[", "]"], short: `${EXPAND_STEP} lines`, does: `${EXPAND_STEP} more lines above or below the hunk; on an image, its slider`, at: hunkInHand, run: way("]", d => openGap(d)) },
   { group: "open", key: ["{", "}"], short: "all lines", does: "all the lines above or below the hunk", at: hunkInHand, run: way("}", d => openGap(d, true)) },
   { group: "open", key: "Escape", short: "leave", does: "leave what is open, or let go of what is in hand", at: () => leaving()[0], run: () => { const [el, how] = leaving(); how ? how() : el.click(); } },
@@ -3338,7 +3339,7 @@ READY.then(() => {
   toggleSide(!SIDE_OVER.matches);
   renderHistory();
   wireJump();
-  pageKeys(KEYS, "diffview");
+  pageKeys(KEYS, "diffview", DETAIL);
   drawBar();   // the ? button takes its room
   if (sessionStorage.getItem("dv-history:" + DATA.key)) toggleHistory(true);
   spySoon();
