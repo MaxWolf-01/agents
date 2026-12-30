@@ -430,7 +430,7 @@ def test_a_message_sent_while_a_change_of_context_runs_goes_to_the_new_one_after
     desk.runs("idle")
     waits = threading.Event()
     wait_for = desk.hub.handoff.changed.wait_for
-    desk.patch.setattr(desk.hub.handoff.changed, "wait_for", lambda over: (waits.set(), wait_for(over)))
+    desk.patch.setattr(desk.hub.handoff.changed, "wait_for", lambda over: wait_for(lambda: over() or waits.set()))
     with ThreadPoolExecutor() as pool:
         def changes() -> int:
             desk.runs("busy", WORKER)  # its start's hooks run

@@ -499,6 +499,12 @@ def test_what_is_taken_over_twice_keeps_when_it_was_first_asked(session: Session
     assert {handle: at.timestamp() for handle, at in page_of(put).turns[0].since.items()} == {"Q3": 1000, "Q4": 1000, "A1": 1000, "A2": 1000, "Q5": 2000}
 
 
+def test_a_session_told_to_go_on_after_itself_is_brought_nothing(
+        session: Session, in_process: Callable[..., subprocess.CompletedProcess]) -> None:
+    session(NEW, ASKED)
+    assert in_process(pickup.main, "--after", NEW).stdout == f"The context before, {NEW}, left nothing open.\n"
+
+
 def test_a_page_before_that_does_not_parse_holds_no_handoff_up(
         session: Session, in_process: Callable[..., subprocess.CompletedProcess], capsys: pytest.CaptureFixture[str]) -> None:
     (session(OLD, ASKED) / "session.md").write_text("# The ledger\n\n## No such section\n")
