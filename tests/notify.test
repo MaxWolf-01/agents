@@ -175,14 +175,15 @@ held=$(holder nt-dismiss)
 dismiss "$(shown | jq -r .id)"
 # The holder removes its key's file before it exits, so its exit is the wait.
 check "nothing of a dismissed notification is left running" yes "$(ended "$held")"
-check "and it is forgotten" "" "$(ls -A "$XDG_RUNTIME_DIR/notify")"
+# The file on which the raises of a key take turns stays (cmd_raise).
+check "and it is forgotten" "" "$(ls -A --ignore=".*.turn" "$XDG_RUNTIME_DIR/notify")"
 
 # --- no service to show it on
 
 DBUS_SESSION_BUS_ADDRESS="unix:path=$scratch/no-bus" "$notify" raise nt-nobus "nobody sees this" 2>"$scratch/err"
 check "with no notification service answering, raise exits 69" 69 $?
 check "saying so" yes "$(grep -q 'did not show it' "$scratch/err" && echo yes)"
-check "and leaves no key behind" "" "$(ls -A "$XDG_RUNTIME_DIR/notify")"
+check "and leaves no key behind" "" "$(ls -A --ignore=".*.turn" "$XDG_RUNTIME_DIR/notify")"
 
 "$notify" raise "../escape" "x" 2>/dev/null
 check "a key that is not a file name is refused" 64 $?
