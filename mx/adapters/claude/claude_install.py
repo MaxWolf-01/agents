@@ -86,6 +86,11 @@ def update_plugin(home: Path) -> str:
     return installed(home)[MX]
 
 
+def mx_in(home: Path) -> tuple[str, Path] | None:
+    listed = json.loads(claude(home, "list", "--json", read=True))
+    return next(((p["version"], Path(p["installPath"])) for p in listed if p["id"] == MX and p["scope"] == "user"), None)
+
+
 def plugin_steps(settings: dict, has: set[str]) -> list[tuple[str, ...]]:
     """The `claude plugin` commands that bring the plugins the settings enable, and any other the profile `has`, up to date."""
     sources = [market["source"] for market in settings["extraKnownMarketplaces"].values()]

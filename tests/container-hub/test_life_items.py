@@ -123,3 +123,11 @@ def test_the_index_has_no_life_items_rather_than_none_waiting_until_lifelog_was_
         assert index.answer(SimpleNamespace(hub=w.hub))[1]["life"] is None
     life = lifelog.asked()
     assert index.answer(SimpleNamespace(hub=w.hub))[1]["life"] == life
+
+
+def test_the_tabs_are_told_of_lifelogs_first_answer_though_it_lists_nothing(lifelog: Lifelog) -> None:
+    lifelog.calendar, lifelog.followups = [], []
+    lifelog.asked()
+    assert lifelog.told == [{"type": "life"}], "work that was set aside is listed from then on"
+    lifelog.asked()
+    assert len(lifelog.told) == 1

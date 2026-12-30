@@ -258,6 +258,22 @@ test("the word on what is done is what the field holds, without the handle an op
   expect(["", " all of it \n", "Q1: b, the second", "Q2: b"].map((draft) => Queue.wordOf(i, draft))).toEqual(["", "all of it", "b, the second", "Q2: b"]);
 });
 
+test("work that was set aside is in the list with the commands that go on with it, and marked done it is said to be set aside still", () => {
+  const life = { items: [{ id: "unfinished:max@pc/job:a", source: "unfinished", title: "job:a", detail: "exit 1 <x>. This unfinished work was set aside on pc, where `unfinished resume job:a` takes it up, `unfinished end job:a` ends it.", due: null, sig: "s", host: "pc" }], failed: [{ source: "unfinished", of: "w@lamp", why: "damaged" }] };
+  const over = { life, judged: { "life/unfinished:max@pc/job:a": judge(3, 3) } }, d = drawn(queue([], read(over)));
+  expect([texts(d, "h3.q-head"), all(d, "p.q-detail")[0]!.props.innerHTML, texts(d, "p.bad"), all(d, "button.q-btn").filter((b) => text(b).includes("done"))[0]!.props.title]).toEqual([["job:a"],
+    "exit 1 &lt;x&gt;. This unfinished work was set aside on pc, where <code>unfinished resume job:a</code> takes it up, <code>unfinished end job:a</code> ends it.", ["the unfinished work set aside by w@lamp could not be read"], "off the list, what the field holds kept as a word on it; it is still set aside"]);
+  const done = queue([], read({ ...over, queue: { "pc\u0000life/unfinished:max@pc/job:a": { sig: "s", act: "done", at: 1 } } }));
+  expect(texts(drawn(done), "div.q-gone span.q")).toEqual([" done; still set aside"]);
+});
+
+test("work set aside that two of your machines tell of is there once, as the one has it that keeps a mark made on it as it stands", () => {
+  const twin = (host: string) => ({ id: "unfinished:w@worker/job:a", source: "unfinished", title: "job:a", due: null, sig: "s", host });
+  const hosts = (marks: Record<string, string>) => queue([], read({ life: { items: [twin("pc"), twin("laptop")], failed: [] },
+    queue: Object.fromEntries(Object.entries(marks).map(([host, sig]) => [`${host}\u0000life/unfinished:w@worker/job:a`, { sig, act: "done", at: 1 }])) })).all.map((i) => [i.host, i.act]);
+  expect([hosts({}), hosts({ laptop: "s" }), hosts({ pc: "s" }), hosts({ laptop: "older" })]).toEqual([[["pc", undefined]], [["laptop", "done"]], [["pc", "done"]], [["pc", undefined]]]);
+});
+
 test("what is off the list is counted by its act in either view, the next to come back first, each with why it is off and its way back", () => {
   const life = { items: [{ id: "f", source: "followup", title: "Rent", sig: "f", host: "pc" }], failed: [] };
   const marks: Record<string, Mark> = { [id("Q1")]: { sig: "Q1 as signed", act: "done", word: "sent", at: 5 }, [id("Q2")]: { sig: "Q2 as signed", act: "let-go", at: 9 }, [id("A1")]: { sig: "A1 as signed", act: "later", until: NOW + 25 * HOUR, at: 1 }, "pc\u0000life/f": { sig: "f", act: "done", at: 2 } };

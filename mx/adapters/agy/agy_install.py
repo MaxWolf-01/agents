@@ -46,6 +46,11 @@ def plugin_updates() -> dict[Path, Callable[[Path], str]]:
     return {gemini(): update_plugin} if (gemini() / "config/plugins/mx").exists() or shutil.which("agy") else {}
 
 
+def mx_in(home: Path) -> tuple[str, Path] | None:
+    here = home / "config/plugins/mx"
+    return (version(here), here) if version(here) else None
+
+
 def hook_in(files: list[Path]) -> None:
     """A rule would reach every subagent too, which a hook can tell from the session that started it."""
     at, adapter = gemini() / "config/hooks.json", repo() / "mx/adapters/agy"

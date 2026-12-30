@@ -31,3 +31,7 @@ class Install:
 
 def plugin_updates() -> dict[Path, Callable[[Path], str]]:
     return {}
+
+
+def mx_in(home: Path) -> tuple[str, Path] | None:
+    return None

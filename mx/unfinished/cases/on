@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Stands in for ssh between the machines of a world: a machine is a directory of $WORLD, and one that has a
+# file `off` in it does not answer.
+machine=$1; shift
+[ ! -e "$WORLD/$machine/off" ] || { echo "ssh: connect to host $machine: No route to host" >&2; exit 255; }
+UNFINISHED_DIR=$WORLD/$machine/unfinished exec "$@"
