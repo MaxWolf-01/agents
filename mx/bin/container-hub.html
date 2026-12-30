@@ -11,7 +11,12 @@
 <link rel="stylesheet" href="/static/tokens.css">
 <script src="/static/schemes.js"></script>
 <link rel="stylesheet" href="__TRELLIS__/style.css">
-<script>addEventListener("pagereveal", (e) => { window.tabHeld = e.viewTransition; });</script>
+<script>
+  addEventListener("pagereveal", (e) => {
+    if (window.navigation?.activation?.navigationType === "replace") window.tabHeld = e.viewTransition; // main.ts, tabDrawn
+    else e.viewTransition?.skipTransition(); // a step through the browser's history
+  });
+</script>
 <style>
   /* the picture of a document that loads anew, in front of the new one until that is drawn (main.ts, reloadHeld): of the
      tab whole, or cut to a frame of it, the rest live around it */
