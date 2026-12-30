@@ -35,6 +35,7 @@ def opened(worked_example: Path, transcript: Path, registry: Path, stale_page: s
         (projects := registry.parent / "projects" / "lamp").mkdir(parents=True, exist_ok=True)
         (projects / f"{session}.jsonl").write_text("\n".join([transcript.read_text().rstrip(), *(json.dumps(line, separators=(",", ":")) for line in more), ""]))
         (registry / f"{session}.json").write_text(json.dumps({"sessionId": session, "pid": os.getpid(), "status": status, "cwd": str(registry)}))
+        (directory / "session.md").write_text(f"# The work of {session}\n")
         (directory / PAGE).write_text(stale_page)
         return directory / PAGE
     return opens
@@ -53,8 +54,31 @@ def redraw(monkeypatch: pytest.MonkeyPatch, attended: Path) -> Callable[[], dict
 def test_each_open_session_with_no_turn_under_way_has_its_page_drawn(opened: Callable, redraw: Callable, stale_page: str) -> None:
     pages = [opened("idle"), opened("shell"), opened("busy", TURN_OVER)]
     logged = redraw()
-    assert stale_page not in [page.read_text() for page in pages]
+    assert [f"<title>The work of {session} " in page.read_text() for session, page in zip(IDS, pages)] == [True] * 3
     assert {session: line["redraw"] for session, line in logged.items()} == dict.fromkeys(IDS[:3], "page rendered")
+
+
+def test_a_session_open_twice_and_at_work_in_one_process_is_left(opened: Callable, redraw: Callable, registry: Path, stale_page: str) -> None:
+    page = opened("busy")
+    entry = json.loads((registry / f"{IDS[0]}.json").read_text())
+    for beside in ("0", "z"):  # listed before the one at work, and after it
+        (registry / f"{beside}.json").write_text(json.dumps(entry | {"status": "idle"}))
+    assert redraw() == {} and page.read_text() == stale_page
+
+
+def test_a_session_that_takes_a_prompt_while_others_are_drawn_is_left(
+    opened: Callable, redraw: Callable, registry: Path, stale_page: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pages, read = [opened("idle"), opened("idle")], redraw_pages.read_session
+
+    def read_as_the_other_starts(directory: Path, transcript: Path) -> object:
+        for session in {*IDS[:2]} - {directory.name}:
+            entry = registry / f"{session}.json"
+            entry.write_text(json.dumps(json.loads(entry.read_text()) | {"status": "busy"}))
+        return read(directory, transcript)
+    monkeypatch.setattr(redraw_pages, "read_session", read_as_the_other_starts)
+    assert len(redraw()) == 1
+    assert [page.read_text() for page in pages].count(stale_page) == 1
 
 
 def test_a_session_at_work_and_one_with_no_page_are_left(opened: Callable, redraw: Callable, stale_page: str) -> None:

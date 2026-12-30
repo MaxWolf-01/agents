@@ -85,6 +85,16 @@ def test_a_turns_end_is_read_off_the_session_page_where_the_registry_has_none(w:
     assert w.view(WORKER)["last"] == w.clock.now - 10
 
 
+def test_a_page_drawn_between_turns_moves_no_turns_end(w: InProcess) -> None:
+    session_page = page(w.repo("alpha", TREE) / f"agent/sessions/{WORKER}/index.html")
+    os.utime(page(session_page.parent / "turns/chat-20261228T090000Z.md", "Done.\n"), (w.clock.now - 500,) * 2)
+    w.opened(session_page, WORKER)
+    w.registered(WORKER, "busy")
+    for drawn in (400, 10):
+        os.utime(session_page, (w.clock.now - drawn,) * 2)
+        assert w.view(WORKER)["last"] == w.clock.now - 500
+
+
 def test_a_session_whose_turn_ended_with_a_shell_running_in_the_background_is_idle(four: InProcess) -> None:
     four.registered(SPIKER, "shell", at := four.clock.now - 1)
     assert state(four, SPIKER) == ("idle", at)

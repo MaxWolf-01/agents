@@ -298,11 +298,14 @@ class Units:
         return min(trackers, key=lambda t: (not committed(t), -newest(t), str(t.root))), False
 
     def last_turn(self, session_page: Path | None, entry: dict | None, memo: Memo) -> float:
-        """When a session last finished a turn: its page's last render, which the Stop hook writes at every turn's end, or
-        its transcript's last turn end. When the registry says its state last changed, only where the transcript has no end after its last
-        turn's start (no transcript, or a turn stopped with Esc): a local command such as the reload of its plugins, typed into every
-        session at each mx release, moves it too. 0 when none says."""
-        times = [session_page.stat().st_mtime] if session_page and session_page.is_file() else []
+        """When a session last finished a turn, 0 when nothing says.
+        Its newest record of a turn says it, which is there by the turn's end, or its transcript's last turn end.
+        A page is drawn between turns too, so its last render says it only of a session with no record.
+        The registry's last change of state says it only where the transcript has no end after its last turn's start (no transcript, or a turn stopped with Esc): a local command such as the reload of its plugins, typed into every session at each mx release, moves it too."""
+        times = []
+        if session_page and session_page.is_file():
+            records = [at[1] / 1e9 for p in (session_page.parent / "turns").glob("*.md") if p.name != self.page_reader.CARRIED and (at := self.disk.stamp(p))]
+            times = [max(records)] if records else [session_page.stat().st_mtime]
         if entry and (ended := self.sources.turn_ended(entry, memo)):
             times.append(ended)
         elif entry and self.sources.shown_state(entry, memo) == "idle" and entry["changed"]:

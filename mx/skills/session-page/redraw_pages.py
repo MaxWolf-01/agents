@@ -32,31 +32,33 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("work", nargs="?", help="the name of the unfinished work this is run for")
     parser.parse_args()
-    redraw(front_end.live_sessions())
+    for session in {(s.home, s.id): s for s in front_end.live_sessions()}.values():
+        redraw(session)
 
 
-def redraw(sessions: list[LiveSession]) -> None:
-    pages = {pages_directory(s.home, s.id): s for s in sessions}
-    busy = {pages_directory(s.home, s.id) for s in sessions if at_work(s)}  # a session open in two processes may be at work in one
-    for directory, session in pages.items():
-        if directory in busy or not (directory / PAGE).is_file():
-            continue
-        try:
-            if (transcript := transcript_of(session.home, session.id)) is None:
+def redraw(session: LiveSession) -> None:
+    directory = pages_directory(session.home, session.id)
+    if not (directory / PAGE).is_file():
+        return
+    try:
+        with locked(directory):
+            transcript = transcript_of(session.home, session.id)
+            # asked at each page, since a turn may start while the others are drawn, and of each process that has the session open
+            if any(at_work(s, transcript) for s in front_end.live_sessions() if (s.home, s.id) == (session.home, session.id)):
+                return
+            if transcript is None:
                 raise FileNotFoundError("no transcript of it is on this machine")
-            with locked(directory):
-                write_page(read_session(directory, transcript), datetime.now())
-        except Exception as e:  # whatever one session's records hold, the others' pages are drawn
-            session_log.log(session.id, redraw="page left as it was", why=repr(e)[:300])
-        else:
-            session_log.log(session.id, redraw="page rendered")
+            write_page(read_session(directory, transcript), datetime.now())
+    except Exception as e:  # whatever one session's records hold, the others' pages are drawn
+        session_log.log(session.id, redraw="page left as it was", why=repr(e)[:300])
+    else:
+        session_log.log(session.id, redraw="page rendered")
 
 
-def at_work(session: LiveSession) -> bool:
+def at_work(session: LiveSession, transcript: Path | None) -> bool:
     """Whether a turn is under way. A registry may say `busy` of a session whose turn is over, which its transcript then tells."""
     if session.state != "busy":
         return session.state == "waiting"
-    transcript = transcript_of(session.home, session.id)
     said = transcript and front_end.of(transcript).reading(transcript)
     return not (said and said.ended)
 

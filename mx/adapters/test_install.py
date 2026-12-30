@@ -489,7 +489,8 @@ def test_a_version_put_in_place_leaves_the_service_the_open_sessions_pages_to_dr
     redraws.parent.mkdir(parents=True)
     redraws.touch()
     unfinished_service.put_in_place([("1.0.2", plugin)], ask=lambda *command: asked.append(command))
-    assert asked[0] == (plugin / "bin/unfinished", "put", "session-pages:1.0.2", "--go", f"'{redraws}'")
+    [(_, _, name, _, go)] = [command for command in asked if command[0] == plugin / "bin/unfinished"]
+    assert "1.0.2" in name and shlex.split(go) == [str(redraws)]
 
 
 def unit(home: Path) -> str:

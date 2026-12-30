@@ -61,10 +61,10 @@ def put_in_place(found: list[tuple[str, Path]], ask: Callable = run, lingers: Pa
         if not (lingers or LINGER / getpass.getuser()).exists():
             say(f"{UNIT} runs only while this user is logged in: `loginctl enable-linger` has it start with the machine")
         try:
-            if (redraws := plugin / REDRAWS).is_file():  # `put` takes a name once, so each version draws the pages once
-                ask(plugin / "bin/unfinished", "put", f"session-pages:{version}", "--go", shlex.quote(str(redraws)))
             for step in (("daemon-reload",), ("enable", "--quiet", UNIT), ("restart", UNIT)):
                 ask("systemctl", "--user", *step)
+            if (redraws := plugin / REDRAWS).is_file():
+                ask(plugin / "bin/unfinished", "put", f"session-pages:{version}", "--go", shlex.quote(str(redraws)))
         except Failed as why:
             return {UNIT: str(why)}
     return {}
