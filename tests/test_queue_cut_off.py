@@ -149,18 +149,24 @@ class LinesComeAndGo(RuleBasedStateMachine):
 
     @rule(move=st.sampled_from(sorted(MOVES)), name=st.sampled_from("abcxy"))
     def pc_makes_a_move(self, move: str, name: str) -> None:
-        before = self.fleet.asks(PC)
-        with self.fleet.as_(PC), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(SystemExit):
-            MOVES[move](name).run([])
-        self.was_dropped(PC, before - self.fleet.asks(PC))
+        self.is_typed(PC, MOVES[move](name))
 
     @rule(name=st.sampled_from(ON[LAPTOP]), loss=LOSS)
     def one_is_dropped_on_the_laptop(self, name: str, loss: str) -> None:
         self.fleet.losses = [loss]
-        before = self.fleet.asks(LAPTOP)
-        with self.fleet.as_(LAPTOP), contextlib.redirect_stderr(io.StringIO()):
-            queue.Drop(name).run([])
-        self.was_dropped(LAPTOP, before - self.fleet.asks(LAPTOP))
+        self.is_typed(LAPTOP, queue.Drop(name))
+
+    def is_typed(self, on: str, command: object) -> None:
+        """What `queue` does with it there: one that is the keeper's goes on to it."""
+        with self.fleet.as_(on):
+            if (keeper := queue.elsewhere()) and queue.for_the_keeper(command):
+                on = f"max@{keeper['name']}"
+                if not self.fleet.reaches(on):
+                    return
+        before = self.fleet.asks(on)
+        with self.fleet.as_(on), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(SystemExit):
+            command.run([])
+        self.was_dropped(on, before - self.fleet.asks(on))
 
     def was_dropped(self, on: str, asks: set[tuple[str, float]]) -> None:
         self.dropped |= asks
