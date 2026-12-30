@@ -1274,9 +1274,14 @@ def the_rail(w: World) -> None:
     w.opened(w.page("show/unit-7/meanwhile.html", "<h1>meanwhile</h1>"), work)
     w.hears(lambda: None)
     intercept(v, "**/api/hub", lambda _: None)  # what brings its pages back is no read the hub's news happens to start
+    asked = []
+    intercept(v, "**/api/u/*", asked.append)  # nor one of its details, unanswered until its pages are looked for
     account.focus()
     v.keyboard.press("Enter")
-    check("Enter on it brings them back at once, though the hub was read meanwhile", 1, views())
+    check("Enter on it brings them back with no read answered, though the hub was read meanwhile", 1, views())
+    v.unroute("**/api/u/*")
+    for details in asked:
+        details.continue_()
     settles("...the name keeping the keyboard", True, lambda: account.evaluate("e => e === document.activeElement"))
     settles("...and then the page an agent opened in it while it was hidden", 2, views)
     v.unroute("**/api/hub")
