@@ -241,7 +241,7 @@ const rowOf = (card) => [...items(), ...past()].find((r) => r.dataset.card === c
 // the place of an item in `stops`, the answered ones unfolded where it is one
 const placeOf = (row) => { if (row && isPast(row)) pastList.open = true; return stops().indexOf(row) }
 const current = () => stops()[at] || null
-// the item ] or [ goes to from the open card: the next or the last of its kind, waiting or answered
+// the item ] or [ goes to from the open card: the one after or before it among those waiting, or among those answered
 const beside = (key) => { const same = (isPast(current()) ? past() : items()).filter(cardOf); return same[same.indexOf(current()) + (key === "]" ? 1 : -1)] }
 const st = (h) => state.staged[h] || {}
 const answer = (h) => [st(h).pick || st(h).act, st(h).note].filter(Boolean).join(", ")

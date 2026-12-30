@@ -1968,7 +1968,7 @@ def assemble(v: View, now: datetime) -> str:
 </header>
 <nav class="views" id="views" aria-label="what the page shows">
   <button type="button" data-view="turns" aria-controls="turns-pane">Turns</button>
-  <button type="button" data-view="tasks" aria-controls="{QUESTIONS}">Tasks <b class="v-num" aria-label="waiting on you"></b></button>
+  <button type="button" data-view="tasks" aria-controls="{QUESTIONS}">Tasks <b class="v-num"></b></button>
   <button type="button" data-view="timeline" aria-controls="{COLUMN}">Timeline</button>
 </nav>
 <main class="panes">
@@ -2228,8 +2228,7 @@ def timeline_row(r: Row) -> str:
 def newest_control(rows: tuple[Row, ...]) -> str:
     """The control that takes the reader to the newest turn, showing its number, or `chat` for a
     chat turn, which the page marks while a turn has arrived that the reader has not reached. It
-    sits in the timeline's head, and in the bar where the timeline is a sheet; nothing where there
-    is no turn."""
+    sits in the timeline's head, and in the bar on a phone; nothing where there is no turn."""
     if not rows:
         return ""
     label = f"turn {rows[0].key}" if isinstance(rows[0].turn, Turn) else "a chat turn"
@@ -2387,7 +2386,7 @@ def tasks_column(v: View) -> str:
     return f"""
     <section class="tasks" id="{QUESTIONS}" aria-labelledby="tasks-title" tabindex="-1">
       <div class="t-head"><h2 class="unseen" id="tasks-title">Tasks</h2><span class="grow"></span>{button("play", "Enter", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "The keys are the same in there.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-tasks" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the tasks"{tip("Fold the tasks" + chr(10) + "The timeline gets the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
-      <div class="t-list"><div class="t-sent" id="sent" role="status" hidden></div>{body}</div>
+      <div class="t-list"><div class="t-sent" id="sent" hidden></div>{body}</div>
     </section>"""
 
 
