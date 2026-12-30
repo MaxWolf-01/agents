@@ -44,7 +44,7 @@ def turn(kind: str, **usage: int) -> str:
 def hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable[..., subprocess.CompletedProcess]) -> Callable[..., dict]:
     """Run a hook on an event, with a state directory of the check's own: the hook's output, empty where it says nothing.
     What it put on stderr is `hook.stderr`."""
-    for variable in ("DISPATCH_WORKLOG", "CLAUDE_CODE_SESSION_ATTENDED", "MX_CONTEXT_CHECKPOINTS", "MX_WORKER_CHECKPOINT"):
+    for variable in ("DISPATCH_WORKLOG", "CLAUDE_CODE_SESSION_ATTENDED", "MX_CONTEXT_MARK"):
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
 
@@ -92,12 +92,13 @@ def test_a_session_hears_each_mark_once_and_again_after_its_context_fell_back(to
     assert checkpoint.heard(tokens, told, MARKS) == (stands, says)
 
 
-def test_the_note_names_the_mark_by_its_place_and_its_figure() -> None:
-    assert checkpoint.note(500_000, 500_000, MARKS, worker=False).startswith(
-        "Context checkpoint: this session's context stands at 500k tokens, past the first of 2 marks (500k; the marks are 500k, 600k)")
-    assert "past the second of 2 marks (600k;" in checkpoint.note(610_999, 600_000, MARKS, worker=False)
-    assert "past the 10th of 10 marks (10k;" in checkpoint.note(10_000, 10_000, [n * 1000 for n in range(1, 11)], worker=False)
-    assert "mx handoff skill" in checkpoint.note(500_000, 500_000, MARKS, worker=False)
+def test_the_note_asks_for_the_handoff_at_a_natural_point_and_past_the_first_mark_now() -> None:
+    marks = [400_000, 500_000, 600_000]
+    first = checkpoint.note(401_000, 400_000, marks, worker=False)
+    assert "stands at 401k tokens, past its mark (400k)" in first and "handoff at the next natural point" in first and "again at 500k and 600k" in first
+    for mark in marks[1:]:
+        later = checkpoint.note(mark, mark, marks, worker=False)
+        assert "Write its handoff now" in later and "end this turn" in later
 
 
 def test_a_workers_note_points_at_a_section_its_contract_has() -> None:
@@ -109,17 +110,17 @@ def test_a_workers_note_points_at_a_section_its_contract_has() -> None:
 
 def test_a_session_is_told_of_a_mark_once_and_another_on_its_own_account(tmp_path: Path, hook: Callable[..., dict]) -> None:
     transcript = tmp_path / "s1.jsonl"
-    transcript.write_text(turn("assistant", cache_read_input_tokens=499_996))
-    assert hook("checkpoint", event(transcript)) == {}, "one token under the mark is under it"
-    transcript.write_text(turn("assistant", cache_read_input_tokens=499_997) + turn("user"))
-    assert "past the first of 2 marks (500k; the marks are 500k, 600k)" in context(hook("checkpoint", event(transcript)))
-    assert hook("checkpoint", event(transcript)) == {}
-    for tokens, told in ((30_000, False), (510_000, True)):
-        transcript.write_text(turn("assistant", cache_read_input_tokens=tokens))
-        assert ("past the first" in context(hook("checkpoint", event(transcript)))) == told, "a compaction, and the way back up"
-    other = hook("checkpoint", event(transcript, session="s2", name="UserPromptSubmit"))
-    assert other["hookEventName"] == "UserPromptSubmit" and "past the first" in context(other)
-    assert [(l["session_id"], l["decision"]) for l in logged(tmp_path)] == [("s1", "quiet"), ("s1", "said"), ("s1", "quiet"), ("s1", "quiet"), ("s1", "said"), ("s2", "said")]
+
+    def hears(tokens: int, session: str = "s1") -> str:
+        transcript.write_text(turn("assistant", cache_read_input_tokens=tokens - 3) + turn("user"))
+        return context(hook("checkpoint", event(transcript, session)))
+
+    assert hears(399_999) == "", "one token under the mark is under it"
+    assert "natural point" in hears(400_000)
+    assert [hears(499_999), hears(500_000) != "", hears(599_999), "now" in hears(600_000), hears(900_000)] == ["", True, "", True, ""]
+    assert hears(30_000) == "" and "natural point" in hears(410_000), "a compaction, and the way back up"
+    assert "natural point" in hears(410_000, session="s2")
+    assert [l["session_id"] for l in logged(tmp_path) if l["decision"] == "said"] == ["s1"] * 4 + ["s2"]
 
 
 def test_a_record_no_reading_can_trust_counts_as_never_told(tmp_path: Path, hook: Callable[..., dict]) -> None:
@@ -127,18 +128,17 @@ def test_a_record_no_reading_can_trust_counts_as_never_told(tmp_path: Path, hook
     transcript.write_text(turn("assistant", cache_read_input_tokens=550_000))
     (tmp_path / "state" / "mx" / "checkpoints").mkdir(parents=True)
     (tmp_path / "state" / "mx" / "checkpoints" / "s1").write_text("garbage")
-    assert "past the first of 2 marks" in context(hook("checkpoint", event(transcript)))
+    assert "handoff now" in context(hook("checkpoint", event(transcript)))
     assert (tmp_path / "state" / "mx" / "checkpoints" / "s1").read_text() == "500000"
 
 
-def test_the_marks_come_from_the_environment_so_a_demo_can_cross_one(tmp_path: Path, hook: Callable[..., dict], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("MX_CONTEXT_CHECKPOINTS", "20000,40000")
-    monkeypatch.setenv("MX_WORKER_CHECKPOINT", "24000")
+def test_the_mark_comes_from_the_environment_so_a_demo_can_cross_it(tmp_path: Path, hook: Callable[..., dict], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MX_CONTEXT_MARK", "20000")
     transcript = tmp_path / "s1.jsonl"
-    transcript.write_text(turn("assistant", cache_read_input_tokens=25_000))
-    assert "past the first of 2 marks (20k; the marks are 20k, 40k)" in context(hook("checkpoint", event(transcript)))
+    transcript.write_text(turn("assistant", cache_read_input_tokens=21_000))
+    assert "past its mark (20k)" in (said := context(hook("checkpoint", event(transcript)))) and "again at 25k and 30k" in said
     monkeypatch.setenv("DISPATCH_WORKLOG", str(tmp_path / "log"))
-    assert "past its mark (24k)" in context(hook("checkpoint", event(transcript, session="s2")))
+    assert "past its mark (20k)" in context(hook("checkpoint", event(transcript, session="s2")))
 
 
 def test_the_last_assistant_message_is_found_behind_a_line_longer_than_the_read_block(tmp_path: Path) -> None:
@@ -191,7 +191,7 @@ def test_a_print_mode_session_and_a_subagent_hear_nothing(tmp_path: Path, hook: 
 
 def test_a_worker_is_told_once_at_its_own_mark(tmp_path: Path, hook: Callable[..., dict], monkeypatch: pytest.MonkeyPatch) -> None:
     """A worker runs in print mode, so the worklog its runner sets is what tells it from an
-    unattended session; its one mark is lower than a session's first."""
+    unattended session."""
     monkeypatch.setenv("DISPATCH_WORKLOG", str(tmp_path / "log"))
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ATTENDED", "0")
     transcript = tmp_path / "s1.jsonl"

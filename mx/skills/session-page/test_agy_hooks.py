@@ -260,7 +260,7 @@ def test_the_records_are_committed_as_a_turn_ends(agy: Agy) -> None:
 def test_a_context_past_its_mark_is_said_before_the_model_is_called(agy: Agy, monkeypatch: pytest.MonkeyPatch) -> None:
     agy.prompted("go")
     agy.replied("", {"name": "run_command", "args": {}})
-    monkeypatch.setenv("MX_CONTEXT_CHECKPOINTS", "10000")
+    monkeypatch.setenv("MX_CONTEXT_MARK", "10000")
     monkeypatch.setattr(sys, "argv", ["checkpoint.py", "checkpoint"])
     assert "stands at 11k tokens" in told(agy.run(checkpoint.main, "PreInvocation", invocationNum=1))
 

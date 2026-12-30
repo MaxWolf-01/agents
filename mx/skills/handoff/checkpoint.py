@@ -6,12 +6,10 @@
 
 `checkpoint` runs on PostToolBatch and UserPromptSubmit: it reads the session's context size off
 the last assistant message in the transcript (the tokens the last request sent as its prompt) and,
-the first time it stands past a mark, says so to the model, once per mark, naming the mark by its
-place (the first, the second, ...) and its figure. The marks are MX_CONTEXT_CHECKPOINTS,
-comma-separated token counts, two of them unless set. A context that has fallen
+the first time it stands past the mark, asks the model for its handoff, and asks again a quarter and
+a half of the mark further on. The mark is MARK here, or $MX_CONTEXT_MARK, in tokens. A context that has fallen
 back under a mark said (a compaction) hears that mark again on its way back up. A dispatched
-worker (DISPATCH_WORKLOG set) has one mark of its own, MX_WORKER_CHECKPOINT,
-and hears the note its contract acts on, since no user reads it. A print-mode session and a
+worker (DISPATCH_WORKLOG set) hears it once, in the note its contract acts on, since no user reads it. A print-mode session and a
 subagent's tool batches hear nothing.
 
 `ended <pid>` runs on SessionEnd with reason clear and `started <pid>` on SessionStart with source
@@ -44,7 +42,7 @@ from base_harness import Event, context_tokens, print_mode, read, state  # noqa:
 
 TRACKER = Path(__file__).resolve().parents[1] / "tracker" / "tracker.py"
 PICKUP = Path(__file__).resolve().parent / "pickup.py"
-ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth")
+MARK = 400_000
 
 
 def log(mode: str, session: str | None, **entry: object) -> None:
@@ -85,9 +83,8 @@ def checkpoint(event: Event) -> None:
 
 
 def marks_of(worker: bool) -> list[int]:
-    if worker:
-        return [int(os.environ.get("MX_WORKER_CHECKPOINT", "400000"))]
-    return [int(m) for m in os.environ.get("MX_CONTEXT_CHECKPOINTS", "500000,600000").split(",") if m.strip()]
+    mark = int(os.environ.get("MX_CONTEXT_MARK", MARK))
+    return [mark] if worker else [mark, mark * 5 // 4, mark * 3 // 2]
 
 
 def heard(tokens: int, told: int, marks: list[int]) -> tuple[int, int | None]:
@@ -104,11 +101,11 @@ def note(tokens: int, mark: int, marks: list[int], worker: bool) -> str:
     if worker:
         return (f"Context checkpoint: this worker's context stands at {figure(tokens)} tokens, past its mark "
                 f"({figure(mark)}). What a worker does at its mark is in your contract, under \"Handing off\".")
-    at = marks.index(mark)
-    place = ORDINALS[at] if at < len(ORDINALS) else f"{at + 1}th"
-    return (f"Context checkpoint: this session's context stands at {figure(tokens)} tokens, past the "
-            f"{place} of {len(marks)} marks ({figure(mark)}; the marks are {', '.join(map(figure, marks))}). What a session does at "
-            f"each mark is in the mx handoff skill.")
+    stands = f"Context checkpoint: this session's context stands at {figure(tokens)} tokens, past its mark ({figure(marks[0])})."
+    if mark == marks[0]:
+        return (f"{stands} Write its handoff at the next natural point in the work, as the mx handoff skill says, and end that turn. "
+                f"This is said again at {' and '.join(map(figure, marks[1:]))}.")
+    return f"{stands} Write its handoff now, or bring the one you wrote up to date, as the mx handoff skill says, and end this turn."
 
 
 def ended(event: Event, pid: str) -> None:
