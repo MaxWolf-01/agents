@@ -9,7 +9,7 @@
 import { spawnSync } from "node:child_process";
 import { hold, put } from "../keep.ts";
 
-const [verb, name, ...rest] = process.argv.slice(2);
+const [verb, name = "", ...rest] = process.argv.slice(2);
 const go = ["hv-wait.ts", "go"];
 
 if (verb === "timer") {
@@ -19,7 +19,7 @@ if (verb === "timer") {
 } else {
 	const wait = hold<{ note: string; command?: string[] }>(name);
 	const { note, command } = wait.about;
-	const waited = ([program, ...args]: string[]) => {
+	const waited = ([program = "", ...args]: string[]) => {
 		const { error, signal, stdout } = spawnSync(program, args, { encoding: "utf8" });
 		if (error || signal) throw error ?? new Error(`the wait was ended by ${signal}`);
 		return stdout.trim();

@@ -20,9 +20,6 @@ export function put(name: string, { about = null, due, go }: { about?: unknown; 
 	return keep("put", name, "--about", JSON.stringify(about), ...(due === undefined ? [] : ["--due", String(due)]), ...(quoted ? ["--go", quoted] : [])).trim() === "new";
 }
 
-export const done = (name: string) => void keep("done", name);
-export const unfinished = (prefix = "") => JSON.parse(keep("list", prefix, "--json")) as { name: string; stands: string; about: unknown }[];
-
 /** The work that `keep go` runs this program for. */
 export function hold<About>(name: string) {
 	return {

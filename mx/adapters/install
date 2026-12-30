@@ -36,7 +36,7 @@ from typing import Annotated, Literal
 import tyro
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from base_harness import installers, plugin_updates  # noqa: E402
+from base_harness import installers, mx_installed, plugin_updates  # noqa: E402
 from installing import Failed  # noqa: E402
 import keep_service  # noqa: E402
 
@@ -74,11 +74,7 @@ def main() -> int:
     except Failed as why:
         print(f"install: {why}", file=sys.stderr)
         return 1
-    if installed:
-        try:
-            keep_service.put_in_place()
-        except Failed as why:
-            failed[keep_service.UNIT] = str(why)
+    failed |= keep_service.put_in_place(mx_installed())
     if isinstance(chosen, Plugin) and chosen.json:
         print(json.dumps({"installed": installed, "failed": failed}))
     else:
