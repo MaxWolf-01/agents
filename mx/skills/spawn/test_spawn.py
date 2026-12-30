@@ -297,6 +297,18 @@ def test_a_start_is_held_as_its_environment_says_and_caches_as_it_was_asked(
         assert ((tmp_path / name / "1/prompt.md").read_text() == (SPAWN.parent / "prompt.md").read_text()) == bool(held)
 
 
+def test_a_subagent_runs_on_the_account_it_is_given_and_on_no_other(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    (tmp_path / ".claude-work").mkdir()
+    monkeypatch.setattr(script.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, "", ""))
+    assert script.main(script.Args("api", "x", "opus", "low", "make", account="work")) == 0
+    assert f"export CLAUDE_CONFIG_DIR={tmp_path}/.claude-work" in (tmp_path / "api/1/run").read_text().splitlines()
+    assert script.main(script.Args("other", "x", "opus", "low", "make", account="nobody")) == 1
+    assert "claude has no account nobody on this host" in capsys.readouterr().err and not (tmp_path / "other").exists()
+
+
 def test_a_spawn_whose_end_no_message_will_tell_says_so(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path))
