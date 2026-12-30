@@ -1,43 +1,49 @@
-// The live hypervisor: this extension in pi (`hv` starts it). It keeps the hypervisor's memory (`remembering.ts`) and registers the
-// session tools, hosts, the inbox, plan_drain, tell_jarvis, waiting, judge, act and tell_talk, wait, bash, the explorer's read tools and memory's `zoom` and `date`, which
-// are the whole active set. A message waits in the inbox, listed on the status line, until the hypervisor
-// reads it; a ping reaches it as a report and starts a turn, as does what wait, a background delegate and a job that bash left running post.
-// While it runs it follows the hub's queue of what waits on max, and a ping asks for a ranking when one is due.
+// The live hypervisor: this extension in pi (`hv` starts it). To mx it is a session as any other, the same one at each start:
+// it has a record, messages reach it by mx's inbox for pi, and what it does beside reading its memory it does by commands.
+// Its tools are bash, `read` for what only a tool can show, an image, and memory's `zoom` and `date`.
+// A message that is to wake it reaches it as a report and starts a turn, as a job's end does; any other is a letter, listed on
+// the status line until it opens it with `sessions inbox`.
+// While it runs it follows the hub's queue of what waits on max, and starts a ranking when one is due.
 // Every turn, max's, a report's or an explore step's, opens with what `turns.ts` tells of the time, and
 // every tool result ends with when it finished and how long it took.
 // Each message max types is saved as a numbered file and reaches the hypervisor with that file's path under it, so it passes a
 // message on by path. `/explore` runs explore steps on the same memory (`exploring.ts`).
 
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { handsOver, type Message } from "../../../mx/adapters/pi/inbox.ts";
+import { keepsRecord } from "../../../mx/adapters/pi/session.ts";
+import { type Config, fromEnvironment, memoryOf, sessionOf } from "./config.ts";
 import { exploreTools } from "./explore.ts";
 import { exploring } from "./exploring.ts";
-import { inbox } from "./inbox.ts";
-import { type JarvisConfig, jarvisFromEnvironment } from "./jarvis.ts";
+import { ASKS_RANKING, delivered, emptiesOldInbox, statusLine } from "./inbox.ts";
 import { append } from "./journal.ts";
-import { fromEnvironment, type SessionConfig } from "./sessions.ts";
-import { background, waitTool } from "./pace.ts";
 import { save } from "./inputs.ts";
 import { type HubConfig, hubOf, watchQueue } from "./queue.ts";
 import { remembering } from "./remembering.ts";
 import { shell } from "./shell.ts";
-import { drainTool, hostsTool, inboxTool, jarvisTool, queueTools, sessionTools } from "./tools.ts";
 import { took, turns } from "./turns.ts";
-import { watch } from "./watch.ts";
+import { WORK_RESULT } from "./transcript.ts";
 
-/** How often the watch takes what mx sent and the inbox's pings. */
-const WATCH_MS = 3000;
+const HV = fileURLToPath(new URL("../../hv", import.meta.url));
+/** A command whose output is what others told the hypervisor, which memory keeps whole. */
+const OPENS_INBOX = /\bsessions inbox\b/;
 
-/** Under `config.home`'s `.local/share/hypervisor-inputs/`: max's messages. Under `config.store`: `spawned.jsonl`, the windows start_session opened; `inbox/`, the messages that wait, and `inbox/read/` those read or delivered; `watch.jsonl`, a line for each take of the pings, or of what mx sent, that failed; `explore.jsonl`, what explore runs found; `alive`, `last-turn` and `downtime-notice.txt`, what each turn's opening is told from (`turns.ts`), and `time.jsonl`, a line for each write of theirs that failed; `judgments.json`, the place of each thing that waits on max, and `ranking.json`, how the ranking of them stands (`queue.ts`), and `queue.jsonl`, a line for each failure to follow the hub. `config.clock` tells the time. `optchat/profiles/<config.profile>/`, by default `hv`'s, is the hypervisor's memory, its usage log among it, and lies where pi-optchat kept it. `config.jarvis` is where tell_jarvis reaches Jarvis's mailbox, by default where the environment says, and `config.hub` where the container hub listens, by default its socket in `config.home`. */
-export function live(config: SessionConfig & { profile?: string; jarvis?: JarvisConfig; hub?: HubConfig; clock?: () => number }): (pi: ExtensionAPI) => void {
+/** Under `config.home`'s `.local/share/hypervisor-inputs/`: max's messages. Under `config.store`: `inbox.jsonl`, a line for each take of its messages that failed; `explore.jsonl`, what explore runs found; `alive`, `last-turn` and `downtime-notice.txt`, what each turn's opening is told from (`turns.ts`), and `time.jsonl`, a line for each write of theirs that failed; `judgments.json`, the place of each thing that waits on max, and `ranking.json`, how the ranking of them stands (`queue.ts`), and `queue.jsonl`, a line for each failure to follow the hub. `config.clock` tells the time. `optchat/profiles/<config.profile>/`, by default `hv`'s, is the hypervisor's memory, its usage log among it, and lies where pi-optchat kept it. `config.hub` is where the container hub listens, by default its socket in `config.home`. */
+export function live(config: Config & { profile?: string; hub?: HubConfig; clock?: () => number }): (pi: ExtensionAPI) => void {
 	const clock = config.clock ?? Date.now;
 	const hub = config.hub ?? hubOf(config.home);
-	const profile = path.join(config.store, "optchat", "profiles", config.profile ?? "hv");
+	const name = config.profile ?? "hv";
+	const profile = memoryOf(config.store, name);
+	const session = sessionOf(config.store, name);
+	const itself = config.store === path.join(config.home, ".local/share/hypervisor") && name === "hv";
 	return (pi) => {
-		const messages = inbox(config.store);
-		const work = background(messages);
-		const { tool: bash, arrive } = shell(pi, profile, messages);
-		const tools = [...sessionTools(config, work), hostsTool(config.home), inboxTool(messages), drainTool(config.home), jarvisTool(config.jarvis ?? jarvisFromEnvironment()), ...queueTools(hub, config.store, clock), waitTool(work), bash, ...exploreTools(config)];
+		// Before memory's own handlers, so that a prompt mx refuses is in no memory.
+		keepsRecord(pi, { session, title: itself ? "hypervisor" : `hypervisor of ${profile}`, start: ["env", `HV_STORE=${config.store}`, `HV_PROFILE=${name}`, HV, "start"] });
+		let waiting: ReturnType<typeof handsOver> | undefined;
+		let emptied: (() => void) | undefined;
+		const tools = [shell(pi, session), ...exploreTools(config).filter((tool) => tool.name === "read")];
 		const time = turns(config.store, clock, (error) => void append(config.store, "time.jsonl", { at: new Date(clock()).toISOString(), error: String(error) }).catch(() => {}));
 		let ranker: ReturnType<typeof watchQueue> | undefined;
 		/** Whether the turn's last reply broke off. pi tries an error again, which ends in another agent_end, before it settles. */
@@ -46,9 +52,9 @@ export function live(config: SessionConfig & { profile?: string; jarvis?: Jarvis
 			const reply = messages.findLast((message) => message.role === "assistant");
 			broke = reply?.stopReason === "error" || reply?.stopReason === "aborted";
 		});
-		// Before memory's own, which waits for a git commit: a ping taken meanwhile starts the next turn.
+		// Before memory's own, which waits for a git commit: a message taken meanwhile starts the next turn.
 		pi.on("agent_settled", () => ranker?.settled(broke));
-		const memory = remembering(pi, { dir: profile, opening: () => open(), status: messages.statusLine });
+		const memory = remembering(pi, { dir: profile, opening: () => open(), status: () => statusLine(waiting?.letters() ?? [], clock()) });
 		tools.push(...memory.tools);
 		for (const tool of tools) pi.registerTool(tool);
 		/** The openings max's messages went out with, so one pi hands back to the editor and he sends again gets only a new one. */
@@ -60,7 +66,7 @@ export function live(config: SessionConfig & { profile?: string; jarvis?: Jarvis
 		};
 		const open = () => showed(time.opening());
 		pi.on("input", async (event, ctx) => {
-			// What another extension sends, a ping or a report among them, is not max's.
+			// What another extension sends, a report among it, is not max's.
 			if (event.source === "extension" || !event.text.trim()) return { action: "continue" };
 			const given = [...opened].find((opening) => event.text.startsWith(`${opening}\n\n`));
 			const text = given === undefined ? event.text : event.text.slice(given.length + 2);
@@ -86,38 +92,41 @@ export function live(config: SessionConfig & { profile?: string; jarvis?: Jarvis
 			const started = begun.get(event.toolCallId);
 			begun.delete(event.toolCallId);
 			if (started === undefined) return undefined;
-			return { content: [...event.content, { type: "text" as const, text: `\n\n${took(started, clock())}` }], structuredContent: event.structuredContent };
+			const told = event.toolName === "bash" && !event.isError && OPENS_INBOX.test(String((event.input as { command?: unknown }).command));
+			return { content: [...event.content, { type: "text" as const, text: `\n\n${took(started, clock())}` }], structuredContent: event.structuredContent, ...(told && { details: { ...(event.details as object | undefined), ...WORK_RESULT } }) };
 		});
-		const failed = (error: unknown) => void append(config.store, "watch.jsonl", { at: new Date().toISOString(), error: String(error) }).catch(() => {});
-		let watching: ReturnType<typeof watch> | undefined;
+		const failed = (file: string) => (error: unknown) => void append(config.store, file, { at: new Date().toISOString(), error: String(error) }).catch(() => {});
+		/** Starts a turn on what came. With no memory open none starts, and what came waits. */
+		const report = (...came: string[]) => {
+			const taken = memory.report([time.opening(), ...came].join("\n"));
+			if (taken) time.shown();
+			return taken;
+		};
+		const keep = (messages: Message[]) => {
+			const taken = report(...messages.map(delivered));
+			if (taken && messages.some(({ from }) => from === ASKS_RANKING)) ranker?.taken();
+			return taken;
+		};
 		pi.on("session_start", () => {
 			time.started();
 			pi.setActiveTools(tools.map((tool) => tool.name));
-			ranker ??= watchQueue(hub, config.store, messages, (error) => void append(config.store, "queue.jsonl", { at: new Date().toISOString(), error: String(error) }).catch(() => {}), { clock });
-			watching ??= watch(
-				async () => {
-					await arrive().catch(failed);
-					await messages.takePings((pings) => {
-						// With no memory open nothing takes the report, and the inbox keeps the pings for the next take.
-						const taken = memory.report([time.opening(), ...pings].join("\n"));
-						if (taken) {
-							time.shown();
-							ranker?.taken(pings);
-						}
-						return taken;
-					});
-				},
-				WATCH_MS,
-				failed,
-			);
+			const ask = (body: string) => report(delivered({ id: `${BigInt(Math.round(clock())) * 1_000_000n}-`, from: ASKS_RANKING, body }));
+			ranker ??= watchQueue(hub, config.store, ask, failed("queue.jsonl"), { clock });
+			try {
+				emptied ??= emptiesOldInbox(config.store, session, failed("inbox.jsonl"));
+			} catch (error) {
+				failed("inbox.jsonl")(error);
+			}
+			waiting ??= handsOver(session, keep, failed("inbox.jsonl"));
 		});
-		pi.on("session_shutdown", async () => {
+		pi.on("agent_settled", () => waiting?.look());
+		pi.on("session_shutdown", () => {
 			ranker?.stop();
 			ranker = undefined;
-			watching?.stop();
-			watching = undefined;
-			// What still runs posts that it stopped, which the next session's watch delivers.
-			await work.stop();
+			emptied?.();
+			emptied = undefined;
+			waiting?.stop();
+			waiting = undefined;
 		});
 		exploring(pi, { store: config.store, usage: path.join(profile, "usage.jsonl"), open });
 	};

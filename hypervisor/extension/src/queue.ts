@@ -1,15 +1,15 @@
 // What waits on max: the container hub's queue of the sessions' open questions and to-dos and of his life items, which the
 // hypervisor judges. The hub (dotfiles, bin/container-hub, whose --help gives its API) lists the items at `/api/hub`, tells
 // over an event stream when they change, and shows each at the place a judgment gives it. The judgments are one file
-// in the store, which this module alone writes and the hub reads (its --judgments); beside it, in another, the hub reads
+// in the store, which this module alone writes, in the hypervisor's process and in `hv judge`'s, and the hub reads (its --judgments); beside it, in another, the hub reads
 // when the last ranking was and when the next one is due.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { ASKS_RANKING, asksRanking, by, type Inbox } from "./inbox.ts";
+import { by } from "./inbox.ts";
 import { age, formatLocal } from "./time.ts";
 
 /** Where the hub listens. */
@@ -193,26 +193,55 @@ function lapse(item: Item, judged: Held): number | undefined {
 	return left >= LOOK_AGAIN_MS ? at + left / 2 : undefined;
 }
 
+/** An item as it stands, in few signs: what `hv waiting` shows of its version, and a judgment of it names. */
+export const stamp = (item: Item) => item.version.slice(0, 8);
+
+/** A judgment as it is given: of which item, and `of` its `stamp` as it was read. */
+export type Given = { id: string; of: string } & Judgment;
+
 /**
- * Judges the items of `queue` that `given` names. `read` holds the version of each item the hypervisor last read: one
- * that changed since, or that it never read, stays not judged. Returns the ids given of those, and of what waits no longer.
- * Reads and writes the file in one go, so two calls in one turn keep each other's judgments.
+ * Judges the items of `queue` that `given` names. One that changed since it was read stays not judged. Returns the ids
+ * given of those, and of what waits no longer. `wait` waits a moment for another process that writes the judgments.
  */
-export function judge(store: string, queue: Queue, given: ({ id: string } & Judgment)[], read: ReadonlyMap<string, string>, now: number): { gone: string[]; changed: string[] } {
+export function judge(store: string, queue: Queue, given: Given[], now: number, wait?: () => void): { gone: string[]; changed: string[] } {
 	const items = new Map(queue.items.map((item) => [item.id, item]));
 	const gone = given.map(({ id }) => id).filter((id) => !items.has(id));
-	const changed = given.map(({ id }) => id).filter((id) => items.has(id) && items.get(id)!.version !== read.get(id));
+	const changed = given.filter(({ id, of }) => items.has(id) && stamp(items.get(id)!) !== of).map(({ id }) => id);
 	const judged = given
 		.filter(({ id }) => !gone.includes(id) && !changed.includes(id))
 		.map(({ id, urgent, important, why, step }) => [id, { urgent, important, why: line(why), step: line(step), at: new Date(now).toISOString(), of: items.get(id)!.version }] as const);
-	replace(store, JUDGMENTS, { ...standing(store, queue), ...Object.fromEntries(judged) });
+	rewrite(store, (held) => ({ ...standing(held, queue), ...Object.fromEntries(judged) }), wait);
 	return { gone, changed };
 }
 
 /** The judgments that still hold: those of an item that waits as it was judged, or will again, and of one a silent host may still have. */
-function standing(store: string, queue: Queue): Record<string, Held> {
+function standing(held: Record<string, Held>, queue: Queue): Record<string, Held> {
 	const versions = new Map([...queue.items, ...queue.away].map((item) => [item.id, item.version]));
-	return Object.fromEntries(Object.entries(judgments(store)).filter(([id, { of }]) => (versions.has(id) ? versions.get(id) === of : queue.silent.length > 0)));
+	return Object.fromEntries(Object.entries(held).filter(([id, { of }]) => (versions.has(id) ? versions.get(id) === of : queue.silent.length > 0)));
+}
+
+/** How often, and how long apart, the file's writer is waited for: it holds it for one read and one write, so after some 2 s it was killed at it. */
+const WAITS = 400;
+const pause = (): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+
+/** Writes the judgments anew from what they are, no other process writing meanwhile. */
+function rewrite(store: string, change: (held: Record<string, Held>) => Record<string, Held>, wait = pause): void {
+	mkdirSync(store, { recursive: true });
+	const writing = path.join(store, `${JUDGMENTS}.writing`);
+	for (let waited = 0; ; waited++, wait()) {
+		try {
+			writeFileSync(writing, "", { flag: "wx" });
+			break;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			if (waited >= WAITS) rmSync(writing, { force: true });
+		}
+	}
+	try {
+		replace(store, JUDGMENTS, change(judgments(store)));
+	} finally {
+		rmSync(writing, { force: true });
+	}
 }
 
 /** A timer: runs `then` after `ms`, unless the function it returns is called first. Keeps no process running. */
@@ -239,8 +268,8 @@ interface Ranking {
 
 /** What the hypervisor's turns tell the ranking. */
 export interface Ranker {
-	/** These pings reached a turn. Where one asks for a ranking, that turn is one. */
-	taken(pings: string[]): void;
+	/** A turn began that max asked a ranking of (`hv rank`). */
+	taken(): void;
 	/** The turn ended; where it `broke` off, what it left to judge is due again. */
 	settled(broke: boolean): void;
 	stop(): void;
@@ -248,11 +277,11 @@ export interface Ranker {
 
 /**
  * Follows the hub's event stream, and those of the hosts it relays. A judgment whose item changed or went leaves the file,
- * and a ping in `inbox` asks for a ranking when something is there to judge, at most one every `EVERY_MS`, across starts too, for
- * each item once until it is judged or changes. A ranking max asked for (`hv rank`) counts as one. A hub that does not run
- * is tried again every `retry` ms; any other failure goes to `failed`.
+ * and `ask` starts the turn of a ranking when something is there to judge, at most one every `EVERY_MS`, across starts too, for
+ * each item once until it is judged or changes. Where `ask` returns false no turn started, and the next look asks again.
+ * A ranking max asked for (`hv rank`) counts as one. A hub that does not run is tried again every `retry` ms; any other failure goes to `failed`.
  */
-export function watchQueue(config: HubConfig, store: string, inbox: Inbox, failed: (error: unknown) => void, given: { clock?: () => number; after?: After; retry?: number } = {}): Ranker {
+export function watchQueue(config: HubConfig, store: string, ask: (text: string) => boolean, failed: (error: unknown) => void, given: { clock?: () => number; after?: After; retry?: number } = {}): Ranker {
 	const { clock, after: timer, retry } = { clock: Date.now, after, retry: RETRY_MS, ...given };
 	const stopping = new AbortController();
 	const { signal } = stopping;
@@ -269,8 +298,6 @@ export function watchQueue(config: HubConfig, store: string, inbox: Inbox, faile
 	}
 	/** When the next is due; Infinity where nothing came since the last. */
 	let due = Infinity;
-	/** From the ping to the turn that takes it, then from there to that turn's end. */
-	let asked = false;
 	let running = false;
 	let cancel = () => {};
 	let told = "";
@@ -285,14 +312,20 @@ export function watchQueue(config: HubConfig, store: string, inbox: Inbox, faile
 			failed(error);
 		}
 	};
+	const taken = () => {
+		last = clock();
+		due = Infinity;
+		running = true;
+		for (const key of toJudge) ranked.add(key);
+		tell();
+	};
 
 	const look = followQueue(
 		config,
 		store,
-		async (queue) => {
+		(queue) => {
 			const held = judgments(store);
-			const kept = standing(store, queue);
-			if (Object.keys(kept).length < Object.keys(held).length) replace(store, JUDGMENTS, kept);
+			if (Object.keys(standing(held, queue)).length < Object.keys(held).length) rewrite(store, (held) => standing(held, queue));
 
 			const now = clock();
 			// What he skipped is set aside for this sitting, so it brings no ranking until that is over.
@@ -300,15 +333,7 @@ export function watchQueue(config: HubConfig, store: string, inbox: Inbox, faile
 			toJudge = unjudged.map((item) => [item.id, item.version, item.judged?.at].join(" "));
 			// One that is due stays due since the same moment, or each look would write another one down, which the hub tells on as a change to look at.
 			due = toJudge.some((key) => !ranked.has(key)) ? Math.min(due, Math.max(now, last + EVERY_MS)) : Infinity;
-			if (due <= now && !asked) {
-				asked = true;
-				try {
-					await inbox.post({ at: new Date(now).toISOString(), from: ASKS_RANKING, text: `${unjudged.length} of ${queue.items.length} to judge, ${by("ranking")}.`, ping: true });
-				} catch (error) {
-					asked = false;
-					throw error;
-				}
-			}
+			if (due <= now && !running && ask(`${unjudged.length} of ${queue.items.length} to judge, ${by("ranking")}.`)) taken();
 			tell();
 			const next = Math.min(due > now ? due : Infinity, ...queue.items.flatMap((item) => (item.lapses !== undefined && item.lapses > now ? [item.lapses] : [])));
 			cancel();
@@ -320,15 +345,7 @@ export function watchQueue(config: HubConfig, store: string, inbox: Inbox, faile
 	);
 	tell();
 	return {
-		taken(pings) {
-			if (!pings.some(asksRanking)) return;
-			last = clock();
-			due = Infinity;
-			asked = false;
-			running = true;
-			for (const key of toJudge) ranked.add(key);
-			tell();
-		},
+		taken,
 		settled(broke) {
 			if (!running) return;
 			running = false;
