@@ -11,7 +11,10 @@ CHANGELOG := mx/CHANGELOG.md
 # The scripts of the hub tab and of diffview's page, translated for a machine without bun (mx/hub/translation.py): a release commit alone writes them.
 PAGE_SCRIPTS := mx/hub/page/released.js mx/diffview/page/released.js
 
-.PHONY: install browsers packages check test test-affected test-full-path coverage version release-patch release-minor release-major release-commit
+# What a run starts by name is this tree's own command, never the installed plugin's.
+export PATH := $(CURDIR)/mx/bin:$(PATH)
+
+.PHONY: install browsers packages check test test-affected test-full-path coverage version release-patch release-minor release-major release-commit release-check
 
 # Fetches the browsers the checks drive, and puts .githooks/pre-commit, which hints where a commit breaks one sentence per line, among this clone's hooks; another pre-commit there stays and is named.
 install: browsers
@@ -80,10 +83,11 @@ check: packages node_modules $(EXTENSION)/node_modules
 
 # One test process per fast CPU thread; JOBS=1 runs them one after another. On a CPU with efficiency
 # cores, processes beyond the performance threads use more CPU and finish no sooner. Only such a CPU
-# has cpu_core; on any other, auto gives one per thread.
+# has cpu_core; on any other, each thread gets one.
 # Read once, here: a $(shell) read inside a recipe runs in that recipe's shell, which for a test run asks for room.
+# MOST_JOBS, where it is set, is the most a run starts by itself.
 ifeq ($(origin JOBS),undefined)
-JOBS := $(shell taskset -c "$$(cat /sys/devices/cpu_core/cpus 2>/dev/null)" nproc 2>/dev/null || echo auto)
+JOBS := $(shell { taskset -c "$$(cat /sys/devices/cpu_core/cpus 2>/dev/null)" nproc 2>/dev/null || nproc; } | awk -v most="$(MOST_JOBS)" '{ print most && most + 0 < $$1 ? most : $$1 }')
 endif
 # How many of those a full-path run starts where JOBS is not set: as many as there are CPUs idle over two seconds, and four at
 # least. The recipe's own shell counts them, so after the run was given room. Its checks drive real browsers and terminals,
@@ -91,7 +95,7 @@ endif
 # leave none of them the time.
 IDLE_JOBS = $$({ cat /proc/stat; sleep 2; cat /proc/stat; } | awk -v most=$(JOBS) '/^cpu[0-9]/ { cpus++ } \
   /^cpu / { idle = $$5 + $$6 - idle; all = $$2 + $$3 + $$4 + $$5 + $$6 + $$7 + $$8 + $$9 - all } \
-  END { cpus /= 2; if (most == "auto") most = cpus; n = int(cpus * idle / all); if (n < 4) n = 4; print (n > most ? most : n) }')
+  END { cpus /= 2; n = int(cpus * idle / all); if (n < 4) n = 4; print (n > most ? most : n) }')
 # What `make test-affected` measures the change from: the merge-base of this tree with BASE.
 BASE ?= master
 # Every test run runs contained: in a PID namespace of its own (bubblewrap), so whatever it started ends
@@ -109,10 +113,11 @@ FILE_LIMIT ?= 2147483648
 LIMITED = env --default-signal=INT,QUIT prlimit --fsize=$(FILE_LIMIT)
 RUNTIME_DIR := $(wildcard /run/user/$(shell id -u))
 NO_USER_BUS = $(if $(RUNTIME_DIR),--perms 0700 --tmpfs $(RUNTIME_DIR)) --setenv DBUS_SESSION_BUS_ADDRESS unix:path=/dev/null
-# A contained run is handed no variable naming a path in RUNTIME_DIR, empty there, nor one pointing at the caller's tmux server.
+# A contained run is handed no variable naming a path in RUNTIME_DIR, empty there, nor one pointing at the caller's tmux server,
+# nor the slice the caller's jobs run in: with no user bus every `job` under one fails.
 # PATH stays whatever it names: a run without it finds no command.
 IN_RUNTIME_DIR := $(if $(RUNTIME_DIR),$(foreach v,$(filter-out PATH,$(.VARIABLES)),$(if $(findstring environment,$(origin $v)),$(if $(findstring $(RUNTIME_DIR)/,$(value $v)),$v))))
-NO_CALLER_PATHS = $(addprefix --unsetenv ,TMUX TMUX_PANE TMUX_TMPDIR JOB_TMUX_SOCKET $(IN_RUNTIME_DIR))
+NO_CALLER_PATHS = $(addprefix --unsetenv ,TMUX TMUX_PANE TMUX_TMPDIR JOB_TMUX_SOCKET JOB_SLICE $(IN_RUNTIME_DIR))
 # The agent that signs commits is in the runtime directory, so git signs none here. Nor does a commit start
 # git's background maintenance, which no repo a check makes lives long enough to need.
 GIT_SETTINGS = --setenv GIT_CONFIG_COUNT 2 --setenv GIT_CONFIG_KEY_0 commit.gpgsign --setenv GIT_CONFIG_VALUE_0 false \
@@ -176,8 +181,8 @@ BUN_STAGE = $(STAGE) bun $(TEST_LOG) $(BUN_ERRORS) $(CONTAINED) $(BUN) test --ti
 
 # What the fast suite runs, by the runner of each: the whole of it, or what TESTS names.
 FAST_PYTEST = $(if $(NAMED),$(filter-out %.ts,$(NAMED)),mx/ tests/)
-FAST_NODE = $(if $(NAMED),$(filter $(EXTENSION)/%.ts,$(NAMED)),"$(EXTENSION)/tests/**/*.test.ts")
-FAST_BUN = $(if $(NAMED),$(patsubst %,./%,$(filter-out $(EXTENSION)/%,$(filter %.ts,$(NAMED)))),./mx/cli ./mx/job ./mx/adapters/pi ./mx/hub/page ./mx/diffview/page ./tools)
+FAST_NODE = $(if $(NAMED),$(filter $(EXTENSION)/%.test.ts,$(NAMED)),"$(EXTENSION)/tests/**/*.test.ts")
+FAST_BUN = $(if $(NAMED),$(patsubst %,./%,$(filter-out $(EXTENSION)/%,$(filter %.test.ts,$(NAMED)))),./mx/cli ./mx/job ./mx/adapters/pi ./mx/hub/page ./mx/diffview/page ./tools)
 
 # The fast suite, its stages side by side; the type check belongs to the whole suite alone. A shell starts a background
 # command deaf to Ctrl-C, hence the trap.
@@ -255,15 +260,22 @@ release-patch: PART = patch
 release-minor: PART = minor
 release-major: PART = major
 
-# What a release has to pass, run on the release commit itself, in mq's scratch worktree. That tree holds
+# What a release has to pass, run on the release commit itself, in a clone run-checks makes of it. That tree holds
 # nothing git ignores, so each release installs the extension's node_modules afresh, from the network. Never read from
 # the environment, so an exported RELEASE_CHECK cannot narrow a release.
-RELEASE_CHECK = tools/release_check
+RELEASE_CHECK = MOST_JOBS=9 tools/release_check
+# The memory the whole of it asks its machine for. One that leaks far past it is ended alone (`room`), and not with the machine's other work.
+# At 12 processes it held 13.2G, so at RELEASE_CHECK's number about 10G: `room` asks for a tenth more than a run of that name
+# held before. A machine of 22G beside open sessions has no more than that free.
+RELEASE_NEEDS = mem=11G
+
+release-check:
+	@$(RELEASE_CHECK)
 
 # The release commit lands through mq on the branch this checkout has out, and is tagged where it landed.
 release-patch release-minor release-major:
 	@set -e; landed=$$(mx/bin/mq commit --into "$$(git branch --show-current)" \
-	  --build 'make release-commit PART=$(PART)' --check '$(RELEASE_CHECK)'); \
+	  --build 'make release-commit PART=$(PART)' $(addprefix --needs ,$(RELEASE_NEEDS)) --check '$(RELEASE_CHECK)'); \
 	V=$$(git show "$$landed:$(PLUGIN)" | jq -r .version); \
 	git tag -a "mx-v$$V" -m "mx v$$V" "$$landed"; \
 	echo "mx v$$V"

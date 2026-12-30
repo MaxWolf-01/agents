@@ -157,10 +157,11 @@ class List:
 
     JSON (--json), memory in GiB and times in seconds since the epoch; "of" is the worker a run belongs to, as its tmux
     session is named, or null outside one, "worker" why no worker may start now, or null where one may, and "first_worker" the same for one that is
-    first in the order, which the runs that wait hold up only where one of them is first too:
+    first in the order, which the runs that wait hold up only where one of them is first too, "spare" the most a heavy run
+    asked for now could need and start at once, 0 where it would wait whatever it needs, "most_for_one" the most one could ever be given, and "battery" whether the machine runs on one:
 
         {"worker": str|null, "first_worker": str|null, "by_word": whether agents' work comes here only while it is open, "open_until": int|null,
-         "free": float, "most": float, "running": int, "threads": int,
+         "spare": float, "battery": bool, "free": float, "most": float, "most_for_one": float, "running": int, "threads": int,
          "now": [{"label", "project", "of": str|null, "needs": float, "holds": float, "since": int}],
          "next": [{"label", "project", "of": str|null, "needs": float, "since": int, "why": str, "kept_since": since when what comes free is kept for it, or null where it is not or that is not known}],
          "order": {"first": [str], "held": {str: str}}}
@@ -389,24 +390,36 @@ class Machine:
         return self.orders.get(run.user, Order()).held.get(run.of or "")
 
 
-def most_for_one(most: float) -> float:
+def most_for_one(here: Machine) -> float:
     """The most one run can ever be given."""
-    return most - most / KEEP
+    return min(here.most - here.most / KEEP, here.share.most if here.share else math.inf)
 
 
 def no_room(here: Machine, at: float, needs: float, processes: int = 0) -> str | None:
     """Why something that needs that many GiB, and has that many processes that want to run, may not start now."""
     if here.waits_for_memory > WAITING_FOR_MEMORY:
         return f"work here waits for memory {here.waits_for_memory:.0f} % of the time"
-    coming = sum(max(0, h.needs - h.holds) for h in here.now if at - (h.started or 0) < YOUNG)
-    coming += WORKER * sum(at - since < YOUNG for since in here.workers)
-    free = max(0, here.free - coming - here.most / KEEP)
-    if free < needs:
+    if (free := unclaimed(here, at)) < needs:
         return f"{free:.1f}G is free for it, and it needs {needs:g}G"
     # Alone it starts at any load: what never asked, or belongs to somebody else, could hold it back for ever.
     if processes and here.now and here.running + processes > PER_THREAD * here.threads:
         return f"{here.running} processes want the {here.threads} threads already"
     return None
+
+
+def unclaimed(here: Machine, at: float) -> float:
+    """The GiB free for something that starts now: less the eighth that stays free, and what the young ones have yet to take."""
+    coming = sum(max(0, h.needs - h.holds) for h in here.now if at - (h.started or 0) < YOUNG)
+    coming += WORKER * sum(at - since < YOUNG for since in here.workers)
+    return max(0, here.free - coming - here.most / KEEP)
+
+
+def spare(here: Machine, at: float) -> float:
+    """The most a heavy run asked for now could need and start at once."""
+    behind = any(here.first(run) and not here.held(run) for run in here.next)
+    if behind or no_turn(here) or no_room(here, at, 0, here.threads):
+        return 0
+    return min(unclaimed(here, at), here.share.most if here.share else math.inf)
 
 
 def turns(here: Machine, at: float) -> tuple[str | None, dict[str, str]]:
@@ -509,7 +522,7 @@ def called(run: Heavy) -> str:
 
 def needs_now(asked: float, last: Sequence[float], most: float) -> float:
     """What a run needs, in half GiB: what its last runs held and a tenth more, else what stands beside its command."""
-    return min(math.ceil(max(last) * 1.1 * 2) / 2 if last else asked, most_for_one(most))
+    return min(math.ceil(max(last) * 1.1 * 2) / 2 if last else asked, most)
 
 
 def needs_for(files: frozenset[str], asked: float, runs: Mapping[frozenset[str], Sequence[float]], most: float) -> float:
@@ -522,7 +535,7 @@ def needs_for(files: frozenset[str], asked: float, runs: Mapping[frozenset[str],
         cheapest = {min((of for of in needed if file in of), key=needed.__getitem__) for file in files}
         enough.append(sum(needed[of] for of in cheapest))
     parts = [needs for of, needs in needed.items() if of and of < files]
-    return min(max(min(enough), *parts, 0), most_for_one(most))
+    return min(max(min(enough), *parts, 0), most)
 
 
 def unasked(ended: int, limit: float) -> str:
@@ -559,11 +572,11 @@ def asked_for(asked: Run, command: Sequence[str], here: Machine, project: str) -
     if not (size := re.fullmatch(r"(\d+(?:\.\d+)?)G", asked.needs)):
         die(f"--needs takes GiB, as in 4G, not {asked.needs}")
     beside = float(size[1])
-    most = min(most_for_one(here.most), here.share.most if here.share else here.most)
+    most = most_for_one(here)
     if beside > most:
         die(f"it needs {beside:g}G, and {os.uname().nodename} never has more than {most:.1f}G for one run")
     label, files = called_as(asked, command), files_of(asked)
-    needs = min(needs_for(files, beside, measured_of(f"{project}: {label}"), here.most), most)
+    needs = needs_for(files, beside, measured_of(f"{project}: {label}"), most)
     if files:
         label += f" of {next(iter(files)) if len(files) == 1 else f'{len(files)} files'}"
     # Never under twice the number beside the command: a few small runs of it say nothing of a large one.
@@ -616,7 +629,7 @@ def started(entry: int, key: str, command: list[str]) -> int:  # pragma: no cove
         remember(key, max(most, mine.limit) if ended else most)
     if ended:
         print(f"room: the kernel ended {ended} of its processes: it took more than {mine.limit:g}G. Its next run asks for "
-              f"{needs_now(0, [mine.limit], machine().most):g}G and may take twice that.", file=sys.stderr)
+              f"{needs_now(0, [mine.limit], most_for_one(machine())):g}G and may take twice that.", file=sys.stderr)
     listed(mine.id).unlink(missing_ok=True)
     return code if code >= 0 else 128 - code
 
@@ -983,7 +996,7 @@ def as_data(here: Machine, at: float) -> dict:
     def one(run: Heavy, **more: object) -> dict:
         return {"label": run.label, "project": run.project, "of": run.of, "needs": run.needs, **more}
     return {"worker": no_worker(here, at), "first_worker": no_worker(here, at, first=True), "by_word": here.by_word, "open_until": here.open_until and int(here.open_until),
-            "free": round(here.free, 1), "most": round(here.most, 1), "running": here.running, "threads": here.threads,
+            "spare": round(spare(here, at), 1), "battery": here.battery, "free": round(here.free, 1), "most": round(here.most, 1), "most_for_one": math.floor(10 * most_for_one(here)) / 10, "running": here.running, "threads": here.threads,
             "now": [one(h, holds=round(h.holds, 1), since=int(h.started or 0)) for h in here.now],
             "next": [one(h, since=int(h.asked), why=why.get(h.id, "it starts"),
                          kept_since=int(here.kept_since[h.id]) if h == favoured and h.id in here.kept_since else None) for h in here.next],

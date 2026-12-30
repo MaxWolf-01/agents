@@ -10,13 +10,18 @@ from typing import IO
 
 import pytest
 
+from one_machine import one_machine
+
 ROOT = Path(__file__).resolve().parent.parent
 RELEASE_RUNS = ("Makefile", ".githooks/pre-commit", "tools/changelog_section.py", "tools/release_check", "mx/bin/mq", "mx/skills/mq/mq.py", "mx/skills/mq/move_branch.py",
-                "mx/hub/__init__.py", "mx/hub/translation.py")
+                "mx/bin/run-checks", "mx/skills/run-checks/run_checks.py", "mx/skills/run-checks/check_runs.py",
+                "mx/skills/run-checks/check_needs.py", "mx/skills/run-checks/on_host.py", "mx/bin/hosts", "mx/bin/room", "mx/hub/__init__.py", "mx/hub/translation.py",
+                *(str(path.relative_to(ROOT)) for path in (ROOT / "mx/adapters").glob("**/*.py")))
 PLUGIN = "mx/.claude-plugin/plugin.json"
 MANIFESTS = ("mx/.antigravity-plugin/plugin.json", PLUGIN)
 SCRIPTS = ("mx/diffview/page/released.js", "mx/hub/page/released.js")
-ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+ENV = {**{name: value for name, value in os.environ.items() if not name.startswith(("MAKE", "MFLAGS", "TESTS"))},  # what the `make` this suite runs under hands on
+       "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
@@ -40,7 +45,7 @@ def test_a_release_queued_behind_a_merge_lands_after_it_and_holds_the_version_an
     merge.stdin.write("feat: the feature the release ships\n")
     merge.stdin.close()
     until(merge.stderr, "checking")
-    release = subprocess.Popen(["make", "release-patch", "RELEASE_CHECK=grep -q 1.0.1 " + PLUGIN], cwd=repo, env=env,
+    release = subprocess.Popen(["make", "release-patch", "RELEASE_NEEDS=", "RELEASE_CHECK=grep -q 1.0.1 " + PLUGIN], cwd=repo, env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     until(release.stderr, "position 2")
     gate.write_text("")
@@ -58,6 +63,19 @@ def test_a_release_queued_behind_a_merge_lands_after_it_and_holds_the_version_an
     assert git(repo, "rev-parse", "mx-v1.0.1^{commit}") == git(repo, "rev-parse", "master")
     assert git(repo, "cat-file", "-t", "mx-v1.0.1") == "tag"
     assert (repo / "mx/CHANGELOG.md").read_text() == "a line nobody committed\n"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_machine_given_the_tests_another_left_runs_their_files_alone(tmp_path: Path) -> None:
+    repo, env = releasing(tmp_path, {"GNUmakefile": "check test test-full-path:\n\t@echo '$@' of $(or $(TESTS),all)\n"})
+    (tmp_path / "only").write_text("tests/a.test::a\nmx/test_b.py::test_1[x y]\nmx/test_b.py::test_2\n")
+
+    def runs(only: str) -> list[str]:
+        return subprocess.run(["tools/release_check"], cwd=repo, env=env | {"CHECK_ONLY": only}, capture_output=True, text=True, check=True).stdout.splitlines()
+
+    assert runs("") == ["check of all", "test of all", "test-full-path of all"]
+    assert runs(str(tmp_path / "only")) == [f"{target} of mx/test_b.py tests/a.test" for target in ("test", "test-full-path")]
 
 
 CHECKS = """install release-commit:
@@ -81,7 +99,7 @@ def test_a_refused_release_keeps_the_failed_checks_whole_output_in_the_file_its_
     git(repo, "add", ".")
     git(repo, "commit", "-q", "-m", "feat: a feature to release")
 
-    refused = subprocess.run(["make", "-f", "Makefile", "release-patch"], cwd=repo, env=env, capture_output=True, text=True)
+    refused = subprocess.run(["make", "-f", "Makefile", "release-patch", "RELEASE_NEEDS="], cwd=repo, env=env, capture_output=True, text=True)
 
     assert refused.returncode != 0
     said = refused.stderr.splitlines()
@@ -126,7 +144,7 @@ def releasing(tmp_path: Path, files: dict[str, str]) -> tuple[Path, dict[str, st
     git(repo, "init", "-q", "-b", "master")
     git(repo, "add", ".")
     git(repo, "commit", "-q", "-m", "mx v1.0.0")
-    return repo, {**ENV, "TMPDIR": str(tmp_path / "scratch")}
+    return repo, {**ENV, **one_machine(tmp_path / "home"), "TMPDIR": str(tmp_path / "scratch")}
 
 
 def until(output: IO[str], word: str) -> None:

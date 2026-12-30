@@ -1543,9 +1543,6 @@ def chat_tabled(rendered: tuple[Path, Path], transcript: Path) -> Path:
 
 
 def probe(page: Path, scenario: str, **args: object) -> dict:
-    for tool in ("uv", "chromium"):
-        if not shutil.which(tool):
-            pytest.skip(f"no {tool} to drive the page with")
     done = browsing.run(["probe", scenario, page.as_uri(), json.dumps(args)], code=PROBE, env=os.environ | {"PYTHONPATH": str(SHOW)})
     assert done.returncode == 0, f"probe: {done.stderr.strip()[-2000:]}"
     return json.loads(done.stdout)
