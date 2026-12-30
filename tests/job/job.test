@@ -166,14 +166,21 @@ check "a stopped job still wrote its status" \
 check "a stopped command's last words reach the log" \
     "cleaned up" "$(grep -o 'cleaned up' "$JOB_STATE_DIR/jt-stop-says/log")"
 
+# <count> <command>: the pids of the processes that run it, once there are so many. `run` can be back before they are.
+started_by() {
+    local pids
+    for _ in $(seq 1200); do pids=$(pgrep -fx "$2"); [ "$(wc -w <<<"$pids")" = "$1" ] && break; sleep 0.1; done
+    echo $pids
+}
 "$job" run jt-stop-tree -- bash -c 'sleep 6139 & sleep 6140' >/dev/null
+started_by 2 'sleep 61(39|40)' >/dev/null
 "$job" stop jt-stop-tree >/dev/null
 check "stop ends the command and what it started" "" "$(pgrep -f 'sleep 61(39|40)')"
 
 # A shell with job control on, as Claude Code's line sets it, runs each command in a process group of its own.
 "$job" run jt-stop-groups -- bash -c "set -m; sleep 6146.$$ & sleep 6146.$$" >/dev/null
 "$job" run jt-rm-groups -- bash -c "set -m; sleep 6147.$$ & sleep 6147.$$" >/dev/null
-stopped=$(pgrep -fx "sleep 6146.$$") removed=$(pgrep -fx "sleep 6147.$$")
+stopped=$(started_by 2 "sleep 6146.$$") removed=$(started_by 2 "sleep 6147.$$")
 ended() { local pid; for pid; do timeout 120 tail --pid="$pid" -f /dev/null && echo ended; done | xargs; }
 "$job" stop jt-stop-groups >/dev/null
 check "stop reaches commands in process groups of their own" "ended ended" "$(ended $stopped)"
@@ -537,7 +544,7 @@ check "and job stop ends the job that asked, with its own exit, and what it star
     "$("$job" probe | awk '$1 == "jt-asks-deep" { print $2 }') $(exit_in jt-asks-deep)|$(pgrep -f 'sleep 6138'; pgrep -fx 'bash -c read -r a < /dev/tty')"
 
 "$job" call jt-asks-rm --within 120 -- bash -c "set -m; sleep 6149.$$ & read -r a < /dev/tty" >/dev/null
-removed=$(pgrep -fx "sleep 6149.$$")
+removed=$(started_by 1 "sleep 6149.$$")
 "$job" rm jt-asks-rm >/dev/null
 check "and rm ends all of one, a command in a process group of its own too" ended "$(ended $removed)"
 kill $removed 2>/dev/null
