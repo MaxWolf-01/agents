@@ -160,6 +160,7 @@ interface Unit {
 	called?: string;
 	status_line?: string;
 	last?: number;
+	started?: number;
 	waiting_for?: string | null;
 	tty_job?: unknown;
 	runs?: unknown[];
@@ -219,8 +220,11 @@ export function quadrant(item: Item): number {
 }
 const score = (item: Item) => (item.judged ? item.judged.urgent + item.judged.important : 0);
 
-/** Below 0 where `a` is worth his time before `b`; of two graded alike, what a session or his life asks comes before what a tracker holds. */
-const worth = (a: Item, b: Item) => quadrant(a) - quadrant(b) || score(b) - score(a) || +tracked(a) - +tracked(b) || (a.since ?? 0) - (b.since ?? 0);
+/** When it was asked, or by when it is due; what nothing dates comes last. */
+const dated = (item: Item) => item.since ?? item.due ?? Number.MAX_VALUE;
+
+/** Below 0 where `a` is worth his time before `b`, as the hub's page has it (mx/hub/page/queue.ts); of two graded alike, what a session or his life asks comes before what a tracker holds. */
+const worth = (a: Item, b: Item) => quadrant(a) - quadrant(b) || score(b) - score(a) || +tracked(a) - +tracked(b) || dated(a) - dated(b);
 
 /** The order of his queue: what he skipped last. */
 export const byPlace = (a: Item, b: Item) => (a.skipped ?? 0) - (b.skipped ?? 0) || worth(a, b);
@@ -507,7 +511,7 @@ function itemsOf(index: HubIndex, peer?: string): Item[] {
 					recap: plain(ask.recap),
 					options: ask.options.map((o) => `(${o.letter}) ${plain(o.text)}`),
 					unblocks: plain(ask.unblocks ?? ""),
-					since: ask.written || undefined,
+					since: ask.written || unit.last || unit.started || undefined,
 					links: (ask.links ?? []).map(({ text, href }) => ({ text: plain(text), href })),
 					asked: { unit: unit.unit, handle: ask.handle, ...dirOf(unit), tickets: unit.worked_on ?? [], ...(peer === undefined ? {} : { peer }) },
 				}),

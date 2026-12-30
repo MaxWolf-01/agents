@@ -7,7 +7,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { type TestContext, test } from "node:test";
 import fc from "fast-check";
-import { type After, type Item, judge, leftOut, SITTING, stamp, waiting, watchQueue } from "../src/queue.ts";
+import { index as pageIndex, NET } from "../../../mx/hub/page/fixtures.ts";
+import { items as pageItems, waiting as onThePage } from "../../../mx/hub/page/queue.ts";
+import { merged } from "../../../mx/hub/page/reading.ts";
+import { type After, byPlace, type Item, judge, leftOut, SITTING, stamp, waiting, watchQueue } from "../src/queue.ts";
 import { toTell } from "../src/talk/waiting.ts";
 import { until } from "./helpers.ts";
 import { standInHub } from "./stand-in-hub.ts";
@@ -412,6 +415,26 @@ test("a ticket stands in the queue once it is judged worth more than the middle 
 	assert.deepEqual(await told(), [NOTICE, TICKET, KEY], "a talk takes the queue as it stands");
 	hub.answers["/api/hub"] = withTracked([tracked(TICKET), tracked(FINDING)], { queue: { [FINDING]: { place: [1, 1] } } });
 	assert.deepEqual((await told())[1], FINDING, "what he placed himself stands where he placed it");
+});
+
+test("of things graded alike the hub's page and the hypervisor put the same one first, dated by when it was asked or is due, and what nothing dates last", async (t) => {
+	const now = NOW / 1000;
+	const life = (id: string, due?: number) => ({ id, source: "followup", title: id, detail: "", sig: id, ...(due && { due }) });
+	const own = index(
+		[question("Q1", "Asked yesterday", { written: now - 86_400 }), question("Q2", "Asked last week", { written: now - 7 * 86_400 })],
+		[life("undated"), life("due-tomorrow", now + 86_400), life("overdue-3-days", now - 3 * 86_400)],
+		{ tracked: { items: [tracked(TICKET), tracked(FINDING)], failed: [] } },
+	);
+	own.units = own.units.map((unit) => ({ ...unit, state: "idle" }));
+	const hub = await standInHub(t, { "/api/hub": own }, () => NOW);
+	await hub.start();
+	await hub.waiting();
+	const order = [`${SESSION}/Q2`, "life/overdue-3-days", NOTICE, "life/due-tomorrow", "life/undated", TICKET, FINDING];
+	await hub.judge(...order.map((id) => judgment(id, { urgent: 3, important: 3 })));
+	assert.deepEqual((await waiting(hub.config, hub.store)).items.toSorted(byPlace).map(({ id }) => id), order);
+
+	const read = merged(NET, { ...pageIndex([]), ...own, judged: { items: hub.file() } } as unknown as Parameters<typeof merged>[1], []);
+	assert.deepEqual(onThePage(pageItems(read.units, read, new Map(), now), "").map(({ local }) => local), order);
 });
 
 test("the queue's middle moves with what waits, without a judgment", async (t) => {

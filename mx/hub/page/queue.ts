@@ -10,6 +10,8 @@ import { clock } from "./times.ts";
 import { escaped } from "./view.ts";
 
 const MIN = 60, HOUR = 3600, DAY = 86400;
+/** Where nothing dates an item, it comes after those of its grade that something does. */
+const UNDATED = Number.MAX_VALUE;
 
 export interface Item {
   /** Its host and its id there, which its mark and its judgment are kept by. */
@@ -88,7 +90,7 @@ export function items(units: readonly Placed[], read: Read, marking: ReadonlyMap
       { ...a, title: a.headline, u, project: u.project || "no project", context: u.title, since: a.written || u.last || u.started || now })));
   const handles = new Set(asked.map((i) => i.handle));
   return [...asked, ...read.life.items.filter((l) => !l.at).map((l) => item(l.host, `life/${l.id}`, l.sig ?? "",
-    { kind: "life", source: l.source, project: lifeName(l.source), context: lifeName(l.source), title: escaped(l.title), detail: escaped(l.detail ?? ""), due: l.due ?? null, since: l.due ?? now })),
+    { kind: "life", source: l.source, project: lifeName(l.source), context: lifeName(l.source), title: escaped(l.title), detail: escaped(l.detail ?? ""), due: l.due ?? null, since: l.due ?? UNDATED })),
   ...once(read).filter((t) => !t.asks.length || !t.asks.every((handle) => handles.has(handle))).map((t) => item(t.host, t.id, t.sig,
     { tracked: true, kind: t.kind, project: t.of, context: t.of, says: t.says, title: escaped(t.title), detail: escaped(t.detail), recap: t.options.map((o) => `<p>${escaped(o)}</p>`).join(""), links: t.links, since: 0 }))];
 }

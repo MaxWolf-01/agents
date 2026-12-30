@@ -39,6 +39,12 @@ test("within a quadrant the higher graded comes first, then the one waiting long
   expect(heads(queue([session(asks)], read({ judged })))).toEqual(["Q2?", "Q3?", "Q1?"]);
 });
 
+test("of things graded alike one of your life stands by when it is due, one that nothing dates last", () => {
+  const life = (id: string, due?: number) => ({ id, source: "followup", title: id, host: "pc", ...(due && { due }) }), items = [life("some day"), life("tomorrow", NOW + 24 * HOUR), life("overdue", NOW - 3 * HOUR)];
+  const q = queue([session([ask("Q1")])], read({ life: { items, failed: [] }, judged: Object.fromEntries(["s/Q1", ...items.map((l) => `life/${l.id}`)].map((x) => [x, judge(3, 3)])) }), { view: "plan" });
+  expect(heads(q)).toEqual(["overdue", "Q1?", "tomorrow", "some day"]);
+});
+
 test("a peer's item is judged by the judgments this host's hub reads", () => {
   const u = unit("laptop/s", { host: "laptop", asks: [ask("A1")] });
   expect(heads(queue([u], read({ judged: { "s/A1": judge(2, 3) } })))).toEqual(["A1?"]);
