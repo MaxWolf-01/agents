@@ -5,7 +5,7 @@ description: Build and sharpen a project's domain model. Use when discussing cod
 
 # Domain Modeling
 
-Build and sharpen the project's domain model actively as you design: challenge terms, invent edge-case scenarios, and write terms and decisions down the moment they crystallise.
+Build and sharpen the project's domain model as you design, writing terms and decisions down the moment they crystallise.
 
 ## File structure
 
@@ -35,7 +35,7 @@ When the user states how something works, check whether the code agrees, and sur
 
 When a term is resolved, update `GLOSSARY.md` right there, in the format of [GLOSSARY-FORMAT.md](./GLOSSARY-FORMAT.md). An entry is written when `glossary-lint` passes on the file.
 
-`GLOSSARY.md` is a glossary and nothing else: right after a decision settles, the freshly agreed mechanism feels like the definition, so test the entry against the format's **Definitions survive redesign**.
+`GLOSSARY.md` holds nothing but entries: right after a decision settles, the freshly agreed mechanism feels like the definition, so test the entry against the format's **Definitions survive redesign**.
 
 ### Offer ADRs sparingly
 

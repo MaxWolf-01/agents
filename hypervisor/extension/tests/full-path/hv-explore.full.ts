@@ -38,7 +38,7 @@ after(async () => {
 		execFileSync("tmux", ["kill-server"], { env, stdio: "ignore" });
 	} catch {}
 	await anthropic.close();
-	rmSync(dir, { recursive: true, force: true });
+	rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); // pi writes until it has ended
 });
 
 const hvExplore = (...args: string[]) => execFileSync(process.execPath, [HV_EXPLORE, ...args, "--", ...start], { env, encoding: "utf8", timeout: 120_000 });

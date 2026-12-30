@@ -1,13 +1,13 @@
 # The living report
 
-One report per tracker, `retro/report.md` in its agent repo, over every repo the tracker plans, rewritten whole by every run. Runs read it as markdown; the user reads its page, `retro/report.html`, which `report_page.py` builds from it at each run's commit, and comments on its entries there. Sessions write the user's verdicts into it between runs, so a run reads them there.
+One report per tracker, `retro/report.md` in its agent repo, over every repo the tracker plans, rewritten whole by every run. The user reads its page, `retro/report.html`, which `report_page.py` builds from it at each run's commit, and comments on its entries there. Sessions write the user's verdicts into it between runs.
 
 ## Rules
 
 - **Every finding quotes its evidence**: the session (its id's first 8 characters), the commit (its short sha) or the report it comes from, with an absolute date, `2026-10-07`. Never "last week", never a session's offset.
 - **Every proposal names what it deletes or narrows.** One that adds a mechanism also names the recurrence behind it and what keeping it costs.
 - **An id lives as long as its finding**: `F<n>` for a finding, `A<n>` for a candidate, of any code lens. A finding keeps the id it was raised with; a new one takes the next number after the highest the `ids:` line records, and an id is never given twice, a dropped one included.
-- **Each run rewrites the report as a living document**: it deletes, merges, reframes and reprioritizes entries freely, and folds several into one where it sees a bigger problem behind them, so the report holds what is worth the user's attention now. Deleting is the expected move and needs no reason in the report. An entry the user commented on or ruled on stays until a committed report holds the run's answer to it. What the user took up, commented on or passed over across runs is a signal, a noisy one, in the sessions the run already reads.
+- **Each run rewrites the report as a living document**: it deletes, merges, reframes and reprioritizes entries freely, and folds several into one where it sees a bigger problem behind them, so the report holds what is worth the user's attention now. Deleting needs no reason in the report. An entry the user commented on or ruled on stays until a committed report holds the run's answer to it. What the user took up, commented on or passed over across runs is a signal, a noisy one, in the sessions the run already reads.
 - **A dismissal holds**: a finding or candidate the user dismissed stays under Dismissed, with their verdict and its date, and returns only on evidence dated after their verdict, which it names.
 - **The report proposes; it changes no ticket, and files only what the user took up in a comment.** What the user rules on a finding in a session becomes tickets there.
 
@@ -22,7 +22,7 @@ Just before that commit, look for a run in flight, `pgrep -af '[r]etro_run'`: it
 - **Taken up**: its State becomes `taken up as <ticket>`, and its History gains `taken up as <ticket> <date>`, one entry per ticket filed.
 - **A candidate the report lacks**, from a session's own architecture scan, enters it under the next id, with its verdict where the user ruled on it: `A<n+1>` for the `ids:` line's `A<n>`. The session raises the `ids:` line to that id.
 
-What changed is the page's to show and the next run's commit to explain. A verdict's commit carries no `Retro-until:` trailer: that trailer marks a run's commit, and the next run's period starts where the last such commit's ended.
+A verdict's commit carries no `Retro-until:` trailer: that trailer marks a run's commit, and the next run's period starts where the last such commit's ended.
 
 ## The user's comments
 
@@ -77,7 +77,7 @@ Every finding and candidate, in the order of the weighing, each its own `###` en
 
 **Suggestion**: what to do about it, and what that deletes or narrows; numbered where it is several steps, in the order to take them.
 
-**Non-goals**: what the suggestion deliberately leaves alone, so a reader who meets that gap knows it was chosen.
+**Non-goals**: what the suggestion deliberately leaves alone.
 
 **Alternatives**: each other way to fix it worth naming, and why it lost.
 
@@ -124,7 +124,7 @@ A few lines on what changed with the mx releases, Claude Code versions and model
 
 ## Dismissed
 
-Each finding or candidate the user dismissed: id, title, a candidate's code lens, their verdict quoted with its date. A line here is the whole of it, until newer evidence brings it back.
+Each finding or candidate the user dismissed: id, title, a candidate's code lens, their verdict quoted with its date.
 ```
 
 A dropped finding leaves the report: the line in its run's changes that drops it is its last mention, and the `ids:` line keeps its number from being given again.
@@ -177,4 +177,4 @@ A part with nothing to say is left out, and the whole of the top, title included
 
 ## The run's changes
 
-What changed since the report's previous committed version, entry by entry by id, the page derives from git history; its why is the run's to write, in the body of the commit that lands the report, which agents read with `git log -- retro/report.md` and explain on demand. One line per finding or candidate added, sharpened, amended, dropped or whose state moved, its id first, then what changed and why; and one per comment the run read, its id first, saying whether it read it as a ruling or as context and why, the answer to one whose entry left the report among them. It is written for agents, not for the user to read.
+What changed since the report's previous committed version, entry by entry by id, the page derives from git history; its why is the run's to write, in the body of the commit that lands the report, written for the agents who explain it on demand. One line per finding or candidate added, sharpened, amended, dropped or whose state moved, its id first, then what changed and why; and one per comment the run read, its id first, saying whether it read it as a ruling or as context and why, the answer to one whose entry left the report among them.

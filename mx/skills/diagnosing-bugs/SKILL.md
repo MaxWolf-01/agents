@@ -15,7 +15,7 @@ If the redacted output is not enough to diagnose the bug, say so and ask the use
 
 ## Phase 1: Build a feedback loop
 
-**This is the skill**; the rest is mechanical. Bisection, hypothesis-testing and instrumentation all consume a **tight** pass/fail signal that goes red on _this_ bug, and the cause follows from it.
+**This is the skill**: every later phase consumes a **tight** pass/fail signal that goes red on _this_ bug.
 
 ### Building one
 
@@ -23,7 +23,7 @@ Reach for the lightest loop that can go red on this bug: a replayed capture, a t
 
 ### Non-deterministic bugs
 
-Aim for a **higher reproduction rate**, not a clean repro: loop the trigger 100×, parallelise, add stress, narrow timing windows, inject sleeps. A 50%-flake bug is debuggable and a 1% one is not, so keep raising the rate until it is debuggable.
+Aim for a **higher reproduction rate**, not a clean repro: loop the trigger 100×, parallelise, add stress, narrow timing windows, inject sleeps. A 50%-flake bug is debuggable and a 1% one is not.
 
 ### When you genuinely cannot build a loop
 
@@ -33,10 +33,10 @@ Stop, say so explicitly, and list what you tried. Ask the user for (a) access to
 
 Phase 1 is done when you can name **one command** (a script path, a test invocation, a curl) that you have **already run at least once**, with its invocation and redacted output shown, and that is:
 
-- [ ] **Red-capable**: it drives the actual bug code path and asserts the **user's exact symptom**, so it goes red on this bug and green once fixed. It must be able to _catch this specific bug_, not merely run without erroring.
+- [ ] **Red-capable**: it drives the actual bug code path and asserts the **user's exact symptom**, not merely that it runs without erroring.
 - [ ] **Deterministic**: same verdict every run (for a flaky bug, a pinned, high reproduction rate).
 - [ ] **Fast**: seconds, not minutes.
-- [ ] **Agent-runnable**: it runs unattended; a human enters the loop only via `scripts/hitl-loop.template.sh`.
+- [ ] **Agent-runnable**: it runs unattended, but for a `scripts/hitl-loop.template.sh` loop.
 
 No red-capable command, no Phase 2.
 
@@ -45,8 +45,7 @@ No red-capable command, no Phase 2.
 Confirm:
 
 - [ ] The loop produces the failure mode the **user** described, not a different failure nearby.
-- [ ] The failure reproduces across runs (for a non-deterministic bug, at a rate high enough to debug against).
-- [ ] You have captured the exact symptom (error message, wrong output, slow timing), so later phases can verify that the fix addresses it.
+- [ ] You have captured the exact symptom (error message, wrong output, slow timing), which later phases verify the fix against.
 
 ### Minimise
 
@@ -56,15 +55,11 @@ Done when **every remaining element is load-bearing**: removing any one of them 
 
 ## Phase 3: Hypothesise
 
-Generate **3–5 ranked hypotheses** before testing any of them; a single hypothesis anchors on the first plausible idea.
+Generate **3–5 ranked hypotheses** before testing any of them.
 
-Each hypothesis must be **falsifiable**: state the prediction it makes.
+Each hypothesis must be **falsifiable**: "If <X> is the cause, then <changing Y> will make the bug disappear / <changing Z> will make it worse." Discard or sharpen one whose prediction you cannot state.
 
-> Format: "If <X> is the cause, then <changing Y> will make the bug disappear / <changing Z> will make it worse."
-
-A hypothesis whose prediction you cannot state is a vibe: discard or sharpen it.
-
-**Show the ranked list to the user before testing**: their domain knowledge may re-rank it ("we just deployed a change to #3") or rule some out. If the user is AFK, proceed on your ranking rather than wait.
+**Before testing, show the ranked list to the user**, whose domain knowledge may re-rank it. If the user is AFK, proceed on your ranking rather than wait.
 
 ## Phase 4: Instrument
 
@@ -82,7 +77,7 @@ The fix goes at the cause Phase 4 confirmed: the place the wrong state is made, 
 
 Write the regression test **before the fix**, if there is a **correct seam** for it: one where the test exercises the **real bug pattern** as it occurs at the call site. A test at a seam too shallow for that (a single-caller test when the bug needs multiple callers, a unit test that cannot replicate the chain that triggered the bug) gives false confidence.
 
-**If no correct seam exists, that itself is the finding**: the architecture is preventing the bug from being locked down. Note it and flag it for the post-mortem.
+**If no correct seam exists, that itself is the finding**, for the post-mortem.
 
 If a correct seam exists, the minimised repro becomes a test at it, seen red before the fix and green after, and the Phase 1 loop goes green on the original, un-minimised scenario.
 
@@ -96,4 +91,4 @@ Required before declaring done:
 - [ ] Throwaway prototypes deleted (or moved to a clearly-marked debug location)
 - [ ] The commit or PR message states the hypothesis that turned out correct, so the next debugger learns
 
-**Then ask: what would have prevented this bug?** If the answer involves architectural change (no good test seam, tangled callers, hidden coupling), hand off to `/mx:improve-codebase-architecture` with the specifics. Make that recommendation **after** the fix is in, when you know the most.
+**Then ask: what would have prevented this bug?** If the answer involves architectural change (no good test seam, tangled callers, hidden coupling), hand off to `/mx:improve-codebase-architecture` with the specifics. Make that recommendation **after** the fix is in.

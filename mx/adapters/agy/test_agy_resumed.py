@@ -1,6 +1,6 @@
-"""A job's end reaches an agy session that closes around it exactly once, in the conversation or as the session is
-resumed: a real agy in a tmux server of the test's own, on a stand-in for the Gemini API, so with no account. Run: make
-test-full-path."""
+"""A job's end reaches an agy session exactly once, whether the session is open and idle or closes around the end: a real
+agy in a tmux server of the test's own, with this checkout's plugin, on a stand-in for the Gemini API, so with no account.
+Run: make test-full-path."""
 
 import contextlib
 import json
@@ -13,11 +13,13 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import takewhile
 from pathlib import Path
 
 import pytest
 
 import base_harness
+import mailbox
 from agy import LOG
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -28,8 +30,8 @@ pytestmark = [pytest.mark.full_path, pytest.mark.skipif(not shutil.which("agy"),
 
 
 class Model(BaseHTTPRequestHandler):
-    """Runs COMMAND when the user says so, never answers "take your time", and answers anything else with a word
-    (https://ai.google.dev/api/generate-content)."""
+    """Runs COMMAND when the user says so, never answers "take your time" while it is the latest prompt, and answers
+    anything else with a word (https://ai.google.dev/api/generate-content)."""
 
     heard: list[str] = []  # the conversation, as each call gives it
     at_work = threading.Event()
@@ -39,9 +41,11 @@ class Model(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        last = (asked.get("contents") or [{"parts": []}])[-1]["parts"]
-        self.heard.append(json.dumps(asked.get("contents")))
-        if "take your time" in json.dumps(last):
+        since = takewhile(lambda turn: turn["role"] != "model", reversed(asked.get("contents") or []))
+        last = [part for turn in since for part in turn["parts"]]  # a hook's words come as a turn after the prompt's
+        if asked.get("tools"):  # agy asks for a conversation's title without any
+            self.heard.append(json.dumps(asked.get("contents")))
+        if "take your time" in json.dumps(last) and "anything else?" not in json.dumps(last):  # a prompt cut short has no reply after it, so the next one's call holds both
             self.at_work.set()
             self.connection.recv(1)  # until agy hangs up
             return
@@ -73,7 +77,9 @@ class Sessions:
         self.terminal = base_harness.terminal(base_harness.state())
 
     def tmux(self, *args: str) -> str:
-        return subprocess.run(["tmux", *args], capture_output=True, text=True, check=True).stdout.strip()
+        run = subprocess.run(["tmux", *args], capture_output=True, text=True)
+        assert run.returncode == 0, f"tmux {args[0]}: {run.stderr}"
+        return run.stdout.strip()
 
     def start(self, *args: str) -> None:
         self.pane = self.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-x", "160", "-y", "40", "-c", str(self.cwd),
@@ -99,6 +105,8 @@ def sessions(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[
     threading.Thread(target=model.serve_forever, daemon=True).start()
     work, settings, sockets = own_home / "work", own_home / ".gemini/antigravity-cli", tempfile.mkdtemp(prefix="agy-")
     work.mkdir()
+    (plugins := own_home / ".gemini/config/plugins").mkdir(parents=True)
+    (plugins / "mx").symlink_to(ROOT / "mx")
     os.mkfifo(work / "go")
     (settings / "cache").mkdir(parents=True)
     (settings / "cache/onboarding.json").write_text('{"consumerOnboardingComplete": true, "onboardingComplete": true}')
@@ -111,7 +119,9 @@ def sessions(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[
                         "TMUX_TMPDIR": sockets,  # tmp_path is too long for a socket's path
                         "JOB_STATE_DIR": str(own_home / "jobs"), "PATH": f"{ROOT / 'mx/bin'}:{os.environ['PATH']}"}.items():
         monkeypatch.setenv(name, value)
-    yield Sessions(work)
+    held = Sessions(work)
+    held.tmux("new-session", "-d", "cat")  # or the server ends with the last pane, as another agy is started on it
+    yield held
     panes = subprocess.run(["tmux", "list-panes", "-a", "-F", "#{pane_pid}"], capture_output=True, text=True).stdout.split()
     subprocess.run(["tmux", "kill-server"], capture_output=True)
     for pid in map(int, panes):  # agy can outlive the hangup of its terminal
@@ -125,63 +135,79 @@ def sessions(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[
         shutil.rmtree(sockets)
 
 
-def ends_then_closes(sessions: Sessions, own_home: Path, session: str) -> None:
+def ends_then_closes(sessions: Sessions, job: Path) -> None:
     (sessions.cwd / "go").write_text("\n")
+    sessions.until((job / "status").exists, "end of the job")
     sessions.close()
 
 
-def closes_amid_a_turn(sessions: Sessions, own_home: Path, session: str) -> None:
-    """agy keeps the message queued for as long as the model is at work."""
+def closes_amid_a_turn(sessions: Sessions, job: Path) -> None:
     assert sessions.terminal.paste(sessions.pane, "take your time") == ""
     assert Model.at_work.wait(30)
     (sessions.cwd / "go").write_text("\n")
-    queue = own_home / ".gemini/antigravity-cli/brain" / session / LOG.parts[0] / "messages/undelivered"
-    sessions.until(lambda: any(queue.glob("*")), "message")
+    sessions.until((job / "mailed").exists, "mail")
     sessions.close()
 
 
-def closes_then_ends(sessions: Sessions, own_home: Path, session: str) -> None:
+def closes_then_ends(sessions: Sessions, job: Path) -> None:
     sessions.close()
     sessions.until(lambda: not Path("/proc", sessions.pid).exists(), "end of agy")
     (sessions.cwd / "go").write_text("\n")
 
 
-MOMENTS = {"as its job ends": ends_then_closes, "amid a turn, its message queued": closes_amid_a_turn, "before its job ends": closes_then_ends}
+MOMENTS = {"as its job ends": ends_then_closes, "amid a turn, its mail waiting": closes_amid_a_turn, "before its job ends": closes_then_ends}
 
 
-def with_a_job(sessions: Sessions, own_home: Path) -> tuple[dict[str, str], Path]:
-    """What the job's meta says once a session has started it, and the session's transcript."""
-    meta = own_home / "jobs/resumed-check/meta"
+def with_a_job(sessions: Sessions, own_home: Path) -> tuple[Path, str]:
+    """The directory of a job that a session has started, and the session's id in agy, once its turn is over."""
+    job = own_home / "jobs/resumed-check"
     sessions.start()
     sessions.until(lambda: sessions.terminal.holds_nothing(sessions.pane), "input box")
     assert sessions.terminal.paste(sessions.pane, "start the job") == ""
-    sessions.until((meta.parent / "agent").exists, "job whose session is known")
-    said = dict(line.split("=", 1) for line in meta.read_text().splitlines())
+    sessions.until((job / "agent").exists, "job whose session is known")
     sessions.until(lambda: any("functionResponse" in heard for heard in Model.heard), "end of the call")
-    return said, own_home / ".gemini/antigravity-cli/brain" / said["session"] / LOG
+    sessions.until(lambda: sessions.terminal.idle_in(sessions.pane), "end of the turn")
+    _, agent = mailbox.job_session(mailbox.parse_meta(job / "meta") or {})
+    assert agent
+    return job, agent["session"]
+
+
+def unread() -> list[dict]:
+    return [message for _, message in mailbox.list_messages(mailbox.mail_root().glob("*"))]
+
+
+def hears_once(sessions: Sessions) -> None:
+    """The next prompt's call holds the notice once, and its turn leaves no mail."""
+    assert sessions.terminal.paste(sessions.pane, "anything else?") == ""
+    sessions.until(lambda: any("anything else?" in said for said in Model.heard), "turn after the prompt")
+    sessions.until(lambda: not unread(), "empty mailbox")
+    sessions.until(lambda: sessions.terminal.idle_in(sessions.pane), "end of the turn")
+    assert [said.count(NOTICE) for said in Model.heard if "anything else?" in said] == [1]
 
 
 @pytest.mark.starts_process
-def test_a_running_session_is_told_of_its_jobs_end_once_its_conversation_holds_it(sessions: Sessions, own_home: Path) -> None:
-    meta, transcript = with_a_job(sessions, own_home)
+def test_an_idle_session_is_told_of_its_jobs_end_without_a_prompt(sessions: Sessions, own_home: Path) -> None:
+    _, session = with_a_job(sessions, own_home)
+    transcript = own_home / ".gemini/antigravity-cli/brain" / session / LOG
     (sessions.cwd / "go").write_text("\n")
-    sessions.until(lambda: not Path("/proc", meta["pid"]).exists(), "end of the job's runner")
-    assert transcript.read_text().count(NOTICE) == 1
-    assert not (own_home / "jobs/resumed-check/kept").exists()
+    sessions.until(lambda: NOTICE in transcript.read_text(), "notice in the transcript")
+    sessions.until(lambda: not unread(), "empty mailbox")
+    sessions.until(lambda: sessions.terminal.idle_in(sessions.pane), "end of the turn")
+    hears_once(sessions)
 
 
 @pytest.mark.starts_process
 @pytest.mark.parametrize("closing", MOMENTS.values(), ids=MOMENTS)
-def test_a_session_closed_around_its_jobs_end_hears_of_it_once(sessions: Sessions, own_home: Path, closing: Callable[..., None]) -> None:
-    meta, transcript = with_a_job(sessions, own_home)
-    closing(sessions, own_home, meta["session"])
-    subprocess.run(["job", "wait", "resumed-check", "--deadline", "120"], check=True, capture_output=True)
+def test_a_session_closed_around_its_jobs_end_hears_of_it_with_its_next_prompt(sessions: Sessions, own_home: Path, closing: Callable[..., None]) -> None:
+    job, session = with_a_job(sessions, own_home)
+    closing(sessions, job)
+    sessions.until((job / "mailed").exists, "mail")
     sessions.until(lambda: not Path("/proc", sessions.pid).exists(), "end of agy")
-    sessions.start("--conversation", meta["session"])
-    sessions.until(lambda: not Path("/proc", meta["pid"]).exists(), "end of the job's runner")
-    sessions.until(lambda: NOTICE in transcript.read_text(), "end notice before any prompt")
+    before = len(Model.heard)
+    sessions.start("--conversation", session)
     sessions.until(lambda: sessions.terminal.holds_nothing(sessions.pane), "input box")
-    assert sessions.terminal.paste(sessions.pane, "anything else?") == ""  # its turn brings what agy still has queued
-    sessions.until(lambda: any("anything else?" in said for said in Model.heard), "turn after it")
-    assert max(said.count(NOTICE) for said in Model.heard if "anything else?" in said) == 1
-    assert not (own_home / "jobs/resumed-check/kept").exists()
+    runner = (mailbox.parse_meta(job / "meta") or {})["pid"]
+    sessions.until(lambda: not Path("/proc", runner).exists(), "end of the job's runner, which alone could wake the session")
+    sessions.until(lambda: sessions.terminal.idle_in(sessions.pane), "session at rest")
+    hears_once(sessions)
+    assert "anything else?" in Model.heard[before], "a turn began before the prompt"

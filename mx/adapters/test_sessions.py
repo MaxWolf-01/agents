@@ -116,19 +116,18 @@ def test_a_failure_is_said_on_stderr_and_answers_nothing(host: Path, run: Callab
     assert (failed.returncode, failed.stdout, failed.stderr) == (1, "", "claude agents --json failed: not signed in\n")
 
 
-def test_a_message_is_given_or_waits_and_the_answer_says_which(host: Path, run: Callable[..., subprocess.CompletedProcess], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_message_goes_to_the_session_named_and_the_answer_is_how_it_went(host: Path, run: Callable[..., subprocess.CompletedProcess], monkeypatch: pytest.MonkeyPatch) -> None:
     given = []
-    has = iter([True, False])
-    monkeypatch.setattr(base_harness, "send", lambda session, text, sender, wake: given.append((session.id, text, sender, wake)) or next(has))
+    monkeypatch.setattr(base_harness, "tell", lambda record, session, text, sender, wake: given.append((record, session.id, text, sender, wake)) or "board has it")
     monkeypatch.delenv("TMUX_PANE", raising=False)
     monkeypatch.setattr(base_harness, "session_id", lambda: "")
     me = ("tell", "--pid", str(os.getpid()))
-    assert run(*me, "--wake", stdin="needs you\n").stdout == "agents-46 has it\n"
-    assert run(*me, "--sender", "board", stdin="merged").stdout == "in the inbox of agents-46, which is told of it at its next turn; --wake starts one\n"
-    assert given == [("c-1", "needs you", str(Path.cwd()), True), ("c-1", "merged", "board", False)]
+    assert run(*me, "--wake", stdin="needs you\n").stdout == "board has it\n"
+    run(*me, "--sender", "board", stdin="merged")
+    assert given == [(None, "c-1", "needs you", str(Path.cwd()), True), (None, "c-1", "merged", "board", False)]
     assert run(*me).stderr == "the message on stdin is empty\n"
     assert run("tell", stdin="merged").stderr == "say which session, by --to or by --pid\n"
-    monkeypatch.setattr(base_harness, "send", lambda *_: (_ for _ in ()).throw(base_harness.Unreachable("its pane is gone")))
+    monkeypatch.setattr(base_harness, "tell", lambda *_: (_ for _ in ()).throw(base_harness.Unreachable("its pane is gone")))
     assert run(*me, stdin="merged").stderr == "agents-46 cannot be messaged: its pane is gone\n"
 
 

@@ -12,7 +12,7 @@ Output a `/rename` command the user can run:
 
 Guidelines:
 - Use keywords separated by dashes, lowercase
-- Include all major topics; more detail is better for differentiating similar sessions
+- Include all major topics, in detail
 - If working on a ticket, lead with its name
 - Add what was specifically worked on, especially if the work wasn't fully completed
 - Examples:

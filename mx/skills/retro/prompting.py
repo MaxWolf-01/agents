@@ -35,7 +35,7 @@ CHANGED = "changed"  # the verdict of a replay in which the other wording did be
 
 OFF = re.compile(r"\bwait[ ,]*what\b|\bwdym\b|\bwhat do you mean\b|\btl;?d?f?r\b", re.I)
 # What stands in a transcript as typed by them and is not: a slash command, and the line `job` types when a job ends.
-NOT_WORDS = re.compile(r"\s*(/|Job \S+ (ended|is still running)\b)")
+NOT_WORDS = re.compile(r"\s*(/|Job \S+ (ended|is still running|lost its runner)\b)")
 UNANSWERED = re.compile(r"\s*(withdrawn|not ruled)\b")  # what a record holds of a question they gave no answer to
 # The line a handoff gives them to paste into a fresh session.
 PICKUP = re.compile(r"^Continue from .*\bfirst run\b.*\bpickup\.py\b.*\n?", re.M)

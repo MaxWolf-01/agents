@@ -12,8 +12,8 @@ import house_css
 ROOT = Path(__file__).resolve().parent.parent
 WRITTEN = {str(path.relative_to(ROOT)): path.read_bytes().decode(errors="ignore")
            for folder in ("mx", "docs", "bin") for path in (ROOT / folder).rglob("*")
-           if path.suffix in {"", ".css", ".html", ".js", ".md", ".py"} and path.is_file()
-           and path.parent != house_css.SCHEMES and not path.name.startswith("test_")}
+           if path.suffix in {"", ".css", ".html", ".js", ".md", ".py", ".ts"} and path.is_file()
+           and path.parent != house_css.SCHEMES and not path.name.startswith("test_") and not path.name.endswith(".test.ts")}
 OWN = {
     "mx/bin/ratings.html": "the page white of what it frames, and a sample of the day and the night an image is judged on",
     "mx/hub/serving.py": "a strip in a page of any origin, which may hold no tokens",
@@ -24,7 +24,7 @@ NO_COLOUR = re.compile(r"var\(--[\w-]+,[^()]*\)|mask(?:-image)?:.*")  # what sta
 
 def test_a_page_that_takes_the_tokens_holds_no_colour_of_its_own() -> None:
     pages = {name: text for name, text in WRITTEN.items() if name not in OWN and not name.endswith(".md") and re.search(r"var\(--(?:ground|edge|body|accent)\b", text)}
-    assert {"mx/bin/diffview.html", "mx/bin/container-hub.html", "mx/skills/tracker/board_page.py", "mx/skills/session-page/log.css"} <= {*pages}
+    assert {"mx/bin/diffview.html", "mx/bin/container-hub.html", "mx/hub/page/main.ts", "mx/skills/tracker/board_page.py", "mx/skills/session-page/log.css"} <= {*pages}
     own = {name: found for name, text in pages.items() if (found := COLOUR.findall(NO_COLOUR.sub("", text)))}
     assert own == {}, "take a token (show/house-style/SKILL.md, Colour); a colour of the page's own stays as it is in every scheme"
 

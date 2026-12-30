@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { sessionOf } from "../src/config.ts";
-import { inboxOf, tell } from "./helpers.ts";
+import { tell } from "./helpers.ts";
 import { parse } from "../src/hv-mail.ts";
 import { HV, hypervisorInbox, instant, jarvisInbox, type Mail, render, timeline } from "../src/mail.ts";
 
@@ -48,7 +48,7 @@ function hypervisorStore(): string {
 	for (const [n, told] of [read, unread].entries()) writeFileSync(path.join(store, "inbox", "read", `${n}.json`), JSON.stringify(told));
 	tell(store, { ...unread, letter: true });
 	tell(store, { at: "2026-10-15T08:00:00.000Z", from: "agents:board-fix", text: "Board fix landed." });
-	writeFileSync(path.join(inboxOf(), "another@0@0@1-ab.json"), "{}");
+	tell(mkdtempSync(path.join(dir, "another-")), { from: "jarvis", text: "Not this one's." });
 	return store;
 }
 

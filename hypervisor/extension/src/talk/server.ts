@@ -81,6 +81,7 @@ export async function serve({ port, at = [], past, begin, log = () => {} }: Serv
 		const screen: Screen = {
 			state: (view) => void send({ type: "state", view }),
 			show: (shown) => void send({ type: "show", ...shown }),
+			unheard: () => void send({ type: "unheard" }),
 			hangup() {
 				heard = undefined;
 				send({ type: "hangup" });
