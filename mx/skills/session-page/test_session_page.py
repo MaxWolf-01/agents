@@ -1397,11 +1397,11 @@ AGY = Path(__file__).resolve().parents[2] / "adapters" / "agy" / "fixtures" / "t
 JOB_ENDED = "Job Lint-API ended with exit 0 after 2 min: `make`. `job log Lint-API` shows its output."
 
 
-@pytest.mark.parametrize("sent, sender, label, text", [
-    (None, "background task", "**Background task**", "Command exited with code 0."),
-    (JOB_ENDED, "job Lint-API", "**Job Lint-API**", JOB_ENDED),
+@pytest.mark.parametrize("sent, sender, icon, label, text", [
+    (None, "background task", "A background task", "**Background task**", "Command exited with code 0."),
+    (JOB_ENDED, "job Lint-API", "A job", "**Job Lint-API**", JOB_ENDED),
 ], ids=["a finished task", "a job's end"])
-def test_a_turn_antigravity_started_shows_the_message_that_started_it(tmp_path: Path, sent: str | None, sender: str, label: str, text: str) -> None:
+def test_a_turn_antigravity_started_shows_the_message_that_started_it(tmp_path: Path, sent: str | None, sender: str, icon: str, label: str, text: str) -> None:
     """The recorded conversation's last turn was started by the message agy gave it as a background task finished, or
     by `sent` in its place. That turn shows it under its sender, not as the user's; the one before shows the user's prompt."""
     lines = [json.loads(line) for line in AGY.read_text().splitlines()]
@@ -1420,8 +1420,9 @@ def test_a_turn_antigravity_started_shows_the_message_that_started_it(tmp_path: 
     assert before.turn.messages[-1].startswith("Run the shell command") and not before.turn.sent
     assert not last.turn.messages and [s.name for s in last.turn.sent] == [sender]
     page = render_session(directory, transcript, now=NOW)
-    shown = text_of(elements(page, TURN_ANCHOR)[last.key])
-    assert sender in shown and text in shown
+    drawn = elements(page, TURN_ANCHOR)[last.key]
+    shown = text_of(drawn)
+    assert f'aria-label="{icon}"' in drawn and text in shown
     assert not any(wrong in shown for wrong in ("SYSTEM_MESSAGE", "priority=", "another session", "no message of yours"))
     assert label in json.loads(re.search(r'<script type="application/json" id="sources">(.*?)</script>', page, re.S)[1])["session"]
 
@@ -1451,7 +1452,7 @@ def runs_on(page: str) -> dict[str, str]:
 
 def test_automatic_chat_turns_in_a_row_are_one_row_that_says_their_replies_and_what_started_them(tmp_path: Path) -> None:
     page = render_session(*chatted(tmp_path, ("Build it.", "Building it now."), (JOB.format("lint"), "ok"), (PEER.format("merged"), "Still building."), (JOB.format("types"), "ok"), (JOB.format("lint"), "ok")), now=NOW)
-    assert list(runs_on(page)) == ["chat 4 replies ok, Still building job lint ×2, job types, lead"]
+    assert list(runs_on(page)) == ["chat 4 replies ok, Still building lint ×2 types lead"]
     [held] = runs_on(page).values()
     assert all(message in held for message in ("Job lint ended with exit 0", "Job types ended with exit 0", "merged")), "each message is in there"
     assert "Build it." not in held and "Build it." in text_of(page)
@@ -1470,7 +1471,7 @@ def test_what_failed_is_named_first_in_a_runs_row(tmp_path: Path) -> None:
     failed = JOB.replace("exit 0", "exit 2")
     lost = "Job {} lost its runner: it was killed."
     page = render_session(*chatted(tmp_path, (lost.format("bench"), "ok"), (failed.format("lint"), "ok"), (JOB.format("lint"), "ok")), now=NOW)
-    assert list(runs_on(page)) == ["chat 3 replies ok job lint failed, job bench failed, job lint"]
+    assert list(runs_on(page)) == ["chat 3 replies ok lint failed bench failed lint"]
 
 
 def test_a_reply_to_nothing_the_transcript_names_is_automatic(tmp_path: Path) -> None:

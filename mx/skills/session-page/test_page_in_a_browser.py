@@ -1087,8 +1087,6 @@ with sync_playwright() as pw:
     elif scenario == "runs":
         # automatic chat turns folded into one row of the turns: what a click, the keys, a link and a reload do to it
         context, page = open_page(args["width"], 900)
-        if args["width"] < 700:
-            page.click("#view-toggle")
         STANDS = '''(() => { const run = document.querySelector(".run"), at = document.querySelector("#turns-pane .fold-head.at")
           return {open: run.open, timeline: document.querySelector("#artefacts .chats").open, on: at ? "run" : document.querySelector(".blk.cur")?.id,
                   seen: [...run.querySelectorAll(".reply")].filter((r) => r.checkVisibility()).length,
