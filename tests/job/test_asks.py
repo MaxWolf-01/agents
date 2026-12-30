@@ -300,6 +300,46 @@ def test_an_ask_names_the_job_and_the_session_that_asks(desk: Desk) -> None:
 
 
 @pytest.mark.starts_process
+def test_a_call_that_learns_its_session_at_once_names_it(desk: Desk) -> None:
+    who = desk.at / "bin/session-message"
+    who.write_text('#!/bin/sh\n[ "$1" = address ] && echo k7m4 && echo its-address\nexit 0\n')
+    who.chmod(0o755)
+    desk.job("call", "apt", "--within", "20", "--", "sudo", "touched", "true")
+    until("the ask names the session", lambda: (desk.up() or {}).get("session") == "k7m4")
+    desk.go("touched")
+    desk.ends("apt", "the touch")
+
+
+@pytest.mark.starts_process
+def test_an_ask_names_the_session_another_machine_tells_of(desk: Desk) -> None:
+    """What `call --on` starts finds no session where it runs, and is told of one once the call has returned."""
+    who = desk.at / "bin/session-message"
+    who.write_text('#!/bin/sh\n[ "$1" = address ] && [ -n "$MX_ASKED_BY" ] && echo k7m4 && echo its-address\nexit 0\n')
+    who.chmod(0o755)
+    desk.job("run", "apt", "--", "sudo", "touched", "true")
+    desk.begins("apt", "sudo asks for a touch")
+    assert "session" not in desk.up()
+    desk.ran("env", "MX_ASKED_BY=x", str(JOB), "__tell", "apt")
+    assert desk.up().get("session") == "k7m4"
+    desk.go("touched")
+    desk.ends("apt", "the touch")
+
+
+@pytest.mark.starts_process
+def test_a_session_known_after_the_answer_brings_no_ask_back(desk: Desk) -> None:
+    who = desk.at / "bin/session-message"
+    who.write_text(f'#!/bin/sh\n[ "$1" = address ] || exit 0\nuntil [ -e "{desk.at}/known" ]; do sleep 0.05; done\necho k7m4\necho its-address\n')
+    who.chmod(0o755)
+    desk.job("call", "apt", "--within", "20", "--", "sudo", "touched", "sleep", "30")
+    desk.go("touched")
+    desk.ends("apt", "the touch")
+    desk.go("known")
+    until("the session is known", lambda: desk.meta("apt", "session") == "k7m4")
+    desk.stays("apt", waiting=False)
+    assert len(desk.raised()) == 1
+
+
+@pytest.mark.starts_process
 def test_a_call_whose_sudo_waits_for_a_touch_returns_saying_so(desk: Desk) -> None:
     said = desk.job("call", "apt", "--within", "20", "--", "sudo", "never", "true")
     assert (said.returncode, said.stdout.startswith("job apt waits for a touch of the user's security key: ")) == (0, True), said.stdout

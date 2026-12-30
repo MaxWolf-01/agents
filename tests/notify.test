@@ -24,9 +24,11 @@ fake_notifications_start "$scratch"
 mkdir "$scratch/bin"
 cat >"$scratch/bin/tmux" <<EOF
 #!/usr/bin/env bash
+server=
+[ "\$1" != -S ] || { server="-S \$2 "; shift 2; }
 case \$1 in
     list-clients) [ -e "$scratch/no-clients" ] || printf '200 /dev/pts/7\n100 /dev/pts/3\n' ;;
-    *) echo "\$*" >>"$scratch/tmux.calls" ;;
+    *) echo "\$server\$*" >>"$scratch/tmux.calls" ;;
 esac
 EOF
 chmod +x "$scratch/bin/tmux"
@@ -149,6 +151,12 @@ check "the button switches the tmux client touched last to the target" "switch-c
 check "go with no key does what the newest notification's button does" "switch-client -c /dev/pts/7 -t job-key" \
     "$(cat "$scratch/tmux.calls")"
 check "and leaves the notification up" 2 "$(shown | grep -c .)"
+TMUX="$scratch/tmux-socket,123,0" "$notify" raise nt-server --tmux job-build "job build waits for you"
+: >"$scratch/tmux.calls"
+"$notify" go
+check "on the tmux server the ask came from, whatever server go is run from" \
+    "-S $scratch/tmux-socket switch-client -c /dev/pts/7 -t job-build" "$(cat "$scratch/tmux.calls")"
+"$notify" withdraw nt-server
 "$notify" withdraw nt-key
 "$notify" go 2>/dev/null
 check "a notification without a button is no target for go" 1 $?

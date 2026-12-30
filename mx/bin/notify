@@ -12,6 +12,8 @@
 #             notification, or when the process that ran `raise` ends (with
 #             --while PID, when PID ends instead).
 #             Raising a key already up replaces that ask.
+#             Card or notification is settled at the raise: an ask that is up
+#             as the extension stops shows again once the extension runs.
 #             --tmux TARGET adds a button that switches the most recently
 #             active tmux client to TARGET (a session, window or pane), on
 #             the tmux server $TMUX names, else the default one; with no
@@ -102,16 +104,16 @@ cmd_raise() {
     # and with none of the caller's stdio, so a caller reading this command's
     # output is not held open by it. Its stdout is a pipe back to here, on
     # which it says `up` or why not, and which it then closes.
-    local answer said
+    local answer rc
     # The deadline is for a holder that never answers, as on a session bus that
     # accepts the call and hangs.
     read -r -t 10 answer < <(setsid -f "$self" __hold "$key" "$caller" "$text" "${fields[@]}" </dev/null 2>/dev/null {turn}>&-)
-    said=$?
+    rc=$?
     # The one it replaces goes only now, so that on the card one becomes the other in its place.
     retire before
     [ "$answer" != up ] || return 0
     cmd_withdraw "$key"
-    [ $said -le 128 ] || die "the desktop did not answer within 10 s" 69
+    [ $rc -le 128 ] || die "the desktop did not answer within 10 s" 69
     die "the desktop did not show it${answer:+: $answer}" 69
 }
 
@@ -232,7 +234,6 @@ retire() {
     else
         close_notification "$1"
     fi
-    return 0
 }
 
 # go_to <target> <the tmux server's socket, empty for the default one>
