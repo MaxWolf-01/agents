@@ -1,7 +1,7 @@
 // What waits on you, drawn in the home under its first entry and over any view (ctrl+alt+space): the few to start now, or the matrix to plan on.
 import { icon, QUEUE_ICONS } from "./icons.ts";
 import type { Whole } from "./reading.ts";
-import { agoWords, answerOf, appointments, atWords, AWAY, awayWords, dayTime, doneKey, gradeWords, heldTo, leftOut, lifeName, likely, nextOf, pastDeadline, QUADRANTS, quadrantOf, stands, stopName, stopWords, typeable, unranked, untilWords, waiting,
+import { agoWords, answerOf, appointments, atWords, AWAY, awayWords, dayTime, doneKey, gradeWords, heldTo, leftOut, lifeName, likely, nextOf, pastDeadline, QUADRANTS, quadrantOf, stands, stillIs, stopName, stopWords, typeable, unranked, untilWords, waiting,
   whenWords, type Item, type Later, type QueueDo } from "./queue.ts";
 import { ring, standing, type Asked } from "./ranking.ts";
 import { mark } from "./sessions.ts";
@@ -73,7 +73,7 @@ function answer(q: Queue, i: Item): Part {
     ...(q.later?.id === i.id ? times(q.later, i, q.now) : [h<QueueDo>("div", { className: "q-acts" }, ...kept([
       can && button("send", "send", "types what the field holds into the session's pane, and presses Enter", { send: i.id }, "solid", "ctrl+enter"),
       can && button("attach", "upload", "a file from this device, which goes into the field as the path the hub saved it under", { upload: i.id }),
-      button("done", "done", i.kind === "life" ? "off the list, what the field holds kept as a word on it; lifelog keeps it as pending"
+      button("done", "done", i.kind === "life" ? `off the list, what the field holds kept as a word on it; it is still ${stillIs(i)}`
         : i.tracked ? "off the list; what the field holds is your word on it, which the hypervisor carries out at its next ranking" : `tells the session: types "${answerOf(i, "done")}" and what the field holds after it`, { done: i.id }, "", doneKey(i)),
       button("skip", "skip", "to the foot of the list, for this sitting", { skip: i.id }, "", "s"),
       button("later", "later", "off the list until a time you pick, or until it changes", { later: i.id }, "", "l"),
@@ -99,8 +99,9 @@ function times({ times, other, late }: Later, i: Item, now: number): Part[] {
 
 function unread({ read: { life, tracked, judgedFailed }, now }: Queue): Part[] {
   const stale = (name: string, f: { why: string; read?: number | null }) => f.read && line(`${name} cannot be read now: its items are from ${atWords(f.read, now)}`, "q-said bad", f.why);
-  const missing = tracked.failed.filter((f) => !f.read);
-  return kept([...life.failed.map((f) => stale(lifeName(f.source), f) || line(`lifelog listed nothing from ${lifeName(f.source)}`, "q-said bad", f.why)),
+  const missing = tracked.failed.filter((f) => !f.read), aside = life.failed.filter((f) => f.of);
+  return kept([...life.failed.filter((f) => !f.of).map((f) => stale(lifeName(f.source), f) || line(`lifelog listed nothing from ${lifeName(f.source)}`, "q-said bad", f.why)),
+    aside.length && line(`the unfinished work set aside by ${aside.map((f) => f.of).join(", ")} could not be read`, "q-said bad", aside.map((f) => `${f.of}: ${f.why}`).join("\n")),
     ...tracked.failed.map((f) => stale(f.source, f)),
     missing.length && line(`not read: ${missing.map((f) => f.source).join(", ")}`, "q-said bad", missing.map((f) => f.why).join("\n")),
     judgedFailed.length && line("some judgments could not be read", "q-said bad", judgedFailed.join("\n"))]);

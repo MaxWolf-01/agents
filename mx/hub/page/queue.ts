@@ -1,4 +1,4 @@
-// What waits on you: one item per question or to-do of every host's sessions, per life item lifelog lists, and per ticket and retro finding that
+// What waits on you: one item per question or to-do of every host's sessions, per life item (what lifelog lists, and the work `unfinished` has set aside), and per ticket and retro finding that
 // waits on you in the trackers the hubs read. A judgment, which the hub reads,
 // grades each item; what the acts left of one (skipped, put off, done, let go, placed by hand) its host keeps, whose POST /api/queue says what
 // each does and how long it holds.
@@ -61,8 +61,10 @@ export interface Item {
 }
 type Read = Pick<Whole, "queue" | "life" | "tracked" | "judged">;
 
-const LIFE_NAMES: Record<string, string> = { followup: "Jarvis", moodle: "Moodle", kusss: "KUSSS", primary: "calendar" };
+const LIFE_NAMES: Record<string, string> = { followup: "Jarvis", moodle: "Moodle", kusss: "KUSSS", primary: "calendar", unfinished: "unfinished work" };
 export const lifeName = (source: string): string => LIFE_NAMES[source] ?? source;
+/** What a life item that is marked done still is, where it comes from. */
+export const stillIs = (i: Item): string => (i.source === "unfinished" ? "set aside" : "pending in lifelog");
 
 /** Where an item sits is [urgent, important], each 0 or 1: as you placed it, else as its judgment grades it, 2 and 3 being urgent, or
  * important; none where nothing judged it. The quadrants are in the matrix's reading order, and the next view takes its few from the first three. */
@@ -90,15 +92,16 @@ export function items(units: readonly Placed[], read: Read, marking: ReadonlyMap
     item(u.host, `${keyOf(u.unit)}/${a.handle}`, a.sig,
       { ...a, title: a.headline, u, project: u.project || "no project", context: u.title, since: a.written || u.last || u.started || now })));
   const handles = new Set(asked.map((i) => i.handle));
-  return [...asked, ...read.life.items.filter((l) => !l.at).map((l) => item(l.host, `life/${l.id}`, l.sig ?? "",
-    { kind: "life", source: l.source, project: lifeName(l.source), context: lifeName(l.source), title: escaped(l.title), detail: escaped(l.detail ?? ""), due: l.due ?? null, since: l.due ?? UNDATED })),
-  ...once(read).filter((t) => !t.asks.length || !t.asks.every((handle) => handles.has(handle))).map((t) => item(t.host, t.id, t.sig,
+  const life = read.life.items.filter((l) => !l.at), aside = life.filter((l) => l.source === "unfinished"); // a worker's home is copied to each of your machines
+  return [...asked, ...[...life.filter((l) => l.source !== "unfinished"), ...once(aside, (l) => read.queue[`${l.host}\u0000life/${l.id}`]?.sig === l.sig)].map((l) => item(l.host, `life/${l.id}`, l.sig ?? "",
+    { kind: "life", source: l.source, project: lifeName(l.source), context: lifeName(l.source), title: escaped(l.title), detail: escaped(l.detail ?? "").replace(/`([^`]+)`/g, "<code>$1</code>"), due: l.due ?? null, since: l.due ?? UNDATED })),
+  ...once(read.tracked.items, (t) => !!read.queue[`${t.host}\u0000${t.id}`]).filter((t) => !t.asks.length || !t.asks.every((handle) => handles.has(handle))).map((t) => item(t.host, t.id, t.sig,
     { tracked: true, kind: t.kind, project: t.of, context: t.of, says: t.says, title: escaped(t.title), detail: escaped(t.detail), recap: t.options.map((o) => `<p>${escaped(o)}</p>`).join(""), links: t.links, since: 0 }))];
 }
-/** Each tracker's item once, though two hosts read its tracker: as the one has it that keeps a mark of yours. */
-function once(read: Read): Read["tracked"]["items"] {
-  const marked = (t: { host: string; id: string }) => !!read.queue[`${t.host}\u0000${t.id}`], held = new Map<string, Read["tracked"]["items"][number]>();
-  for (const t of read.tracked.items) { const was = held.get(t.id); if (!was || (marked(t) && !marked(was))) held.set(t.id, t); }
+/** What two hosts may list, once: as the one has it that keeps a mark of yours. */
+function once<T extends { host: string; id: string }>(all: readonly T[], marked: (one: T) => boolean): T[] {
+  const held = new Map<string, T>();
+  for (const one of all) { const was = held.get(one.id); if (!was || (marked(one) && !marked(was))) held.set(one.id, one); }
   return [...held.values()];
 }
 
@@ -241,6 +244,6 @@ export const stopWords = (t: number, now: number): string => { const days = (t -
   return days < 2 ? clock(t * 1000) : new Date(t * 1000).toLocaleDateString([], days < 6 ? { weekday: "short" } : { day: "numeric", month: "short" }); };
 /** Why it is off the list. */
 export const awayWords = (i: Item, now: number): string => i.act === "later" ? `until ${atWords(i.until!, now)}`
-  : `${AWAY[i.act as keyof typeof AWAY]}${i.word ? `, ${i.word}` : ""}${i.act === "done" && i.kind === "life" ? "; still pending in lifelog" : i.tracked && i.word ? "; the next ranking carries it out" : ""}`;
+  : `${AWAY[i.act as keyof typeof AWAY]}${i.word ? `, ${i.word}` : ""}${i.act === "done" && i.kind === "life" ? `; still ${stillIs(i)}` : i.tracked && i.word ? "; the next ranking carries it out" : ""}`;
 export const gradeWords = (i: Item): string => i.placed ? `placed here by you; 0 puts it where ${i.judgment ? "its judgment has it" : "it was, not ranked yet"}`
   : i.judgment ? `urgent ${i.judgment.urgent} of 3, important ${i.judgment.important} of 3${i.judgment.why ? `: ${i.judgment.why}` : ""}` : "not ranked yet: 1 to 4 places it";

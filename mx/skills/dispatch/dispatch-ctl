@@ -351,7 +351,10 @@ take_options() {
 spawn() {
     take_options "$@"; set -- "${positional[@]}"
     load; names "$1"
-    [ -z "$start_by" ] || "$here/start-numbers" take "$start_by" "$start_number" "$start_settled" $$ || die "$name is not started"
+    local python
+    { python=$(type -P python3) && "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))'; } || python=$(uv python find '>=3.11' 2> /dev/null) ||
+        die "no python3 of 3.11 or later on PATH here, and none that uv has installed"
+    [ -z "$start_by" ] || "$python" "$here/start-numbers" take "$start_by" "$start_number" "$start_settled" $$ || die "$name is not started"
     model=$2 session_id=${3:-}
     [ -f "$prompt" ] || die "no prompt at $prompt"
     [ -f "$context" ] || die "no context at $context; \`dispatch ctl\` stages one with every spawn and resume"
@@ -403,7 +406,7 @@ spawn() {
         DISPATCH_CPU_WEIGHT="$cpu_weight" DISPATCH_KIND="$kind" ${because:+DISPATCH_BECAUSE="$because"} DISPATCH_PLUGIN_DIR="$plugin_dir" DISPATCH_CONTEXT="$context" \
         bash "$runner" "$prompt" "$slug" "$model" "$run_id" ${session_id:+"$session_id"}
     line=${own_env:+$own_env }${line% }
-    [ -z "$start_by" ] || line="$(printf '%q ' bash "$here/start-numbers" begin "$start_by" "$start_number")&& $line"
+    [ -z "$start_by" ] || line="$(printf '%q ' "$python" "$here/start-numbers" begin "$start_by" "$start_number")&& $line"
     run tmux -S "$own_socket" send-keys -t "$own_pane" -l "$line" &&
         run tmux -S "$own_socket" send-keys -t "$own_pane" Enter ||
         die "could not type into the pane the spawn made in $name; where that pane is closed, close the session, then spawn or resume again"
@@ -484,7 +487,7 @@ find_plugin() {
         plugin_dir=$( (
             flock 9
             if ! cmp -s "$here/stamp" "$here/mx-$harness"; then
-                update_mx >&2 || echo "spawn: the mx update on $harness failed; $name runs on the mx this host has" >&2
+                update_mx >&2 || echo "spawn: the mx update on $harness failed, or its service did, as said above; $name runs on the mx this host has" >&2
                 cp "$here/stamp" "$here/mx-$harness"
             fi
             harness_mx

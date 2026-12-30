@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# The end of a job: runs a command here, and the session that asked hears of its end once, on whatever machine it is.
+#
+#   job-end run <id> <session>@<machine> <command>
+#   job-end go job:<id>          what `unfinished` runs, now and after every crash
+set -uo pipefail
+if [ "$1" = run ]; then
+    about=$(jq -nc --arg tell "$3" --arg command "$4" '{$tell, $command}') && unfinished put "job:$2" --go "job-end go" --about "$about" > /dev/null || exit
+    exec unfinished go "job:$2"
+fi
+work=$2 id=${2#job:}
+tell=$(jq -r .tell <<< "$UNFINISHED_ABOUT") && command=$(jq -r .command <<< "$UNFINISHED_ABOUT") || exit 75
+
+end=$(unfinished step "$work" command -- bash -c "$command"$'\necho "exit $?"')
+case $? in
+    0) end=${end##*$'\n'} ;;
+    97) end="cut off" ;;  # never run twice
+    *) exit 75 ;;
+esac
+message=$(jq -nc --arg body "Job $id: $end" '{$body}') || exit 75
+unfinished step "$work" told --again -- on "${tell#*@}" unfinished put "mail:${tell%@*}:$id" --about "$message" > /dev/null || exit 75

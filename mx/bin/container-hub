@@ -382,7 +382,7 @@ on the work of the employer whose profile it is, its name alone where left out: 
 Without that file, each account directory with sessions is a profile.
 
 What waits on you is one list: the open questions and to-dos of every host's sessions, the things of your life lifelog
-lists, and, once the ranking has found them worth your time beside those, the tickets that are proposed or hold a question
+lists, the unfinished work that was set aside, and, once the ranking has found them worth your time beside those, the tickets that are proposed or hold a question
 no session asks, and what a retro found that nothing has taken up. What the ranking left out is folded at its foot. It is
 drawn over any view (ctrl+alt+space), in the home and on a phone in its bar. Its acts are those of POST /api/queue
 (below), each a button and a key there; `container-hub act` (its own --help) does the same from a shell.

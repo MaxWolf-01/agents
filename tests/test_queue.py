@@ -7,7 +7,9 @@ here as `hosts` reads it; mx/bin/queue itself, driven as a command with a stand-
 
 import json
 import os
+import pwd
 import select
+import shutil
 import signal
 import subprocess
 import threading
@@ -783,6 +785,22 @@ def test_a_start_leaves_its_trace_where_the_queue_looks_for_it(home: Path, ask: 
     finally:
         spawn.communicate(b"\n")
     assert ask(3, name=B) == "not"
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+@pytest.mark.parametrize("old", [True, False], ids=["an older python3", "no python3"])
+def test_a_machine_whose_only_python_of_use_is_uvs_says_what_became_of_a_start(home: Path, ask: Callable, monkeypatch: pytest.MonkeyPatch, old: bool) -> None:
+    only = home / "only"
+    only.mkdir()
+    for name in ("bash", "sh", "env", "cat", "uv"):
+        (only / name).symlink_to(shutil.which(name))
+    if old:
+        (only / "python3").write_text("#!/bin/sh\nexit 1\n")
+        (only / "python3").chmod(0o755)
+    monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", subprocess.run(["uv", "python", "dir"], env={**os.environ, "HOME": pwd.getpwuid(os.getuid()).pw_dir}, capture_output=True, text=True, check=True).stdout.strip())
+    monkeypatch.setenv("PATH", str(only))
+    assert ask(1) == "not"
 
 
 NUMBERS = BIN.parent / "skills/dispatch/start-numbers"

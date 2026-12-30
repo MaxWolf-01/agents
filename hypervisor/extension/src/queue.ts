@@ -157,7 +157,7 @@ export interface Mark {
 /** The hub's answer to `/api/hub`, as far as the queue is read from it. */
 interface HubIndex {
 	units: Unit[];
-	life?: { items: { id: string; source: string; title: string; detail?: string; at?: number; due?: number }[]; failed?: { source: string; read?: number | null }[]; at?: number | null } | null;
+	life?: { items: { id: string; source: string; title: string; detail?: string; at?: number; due?: number }[]; failed?: { source: string; of?: string; read?: number | null }[]; at?: number | null } | null;
 	tracked?: { items: { id: string; kind: "ticket" | "finding"; of: string; title: string; detail: string; says: string; options: string[]; asks: string[]; unblocks: string; links: Item["links"] }[]; read?: string[]; failed: { source: string; ids?: string[]; read?: number | null }[] } | null;
 	queue?: Record<string, Mark>;
 	peers?: string[];
@@ -222,7 +222,7 @@ export async function waiting(config: HubConfig, store: string): Promise<Queue> 
 		silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable),
 		untold: KINDS.filter((kind) => indexes.some((index) => !tells(index, LISTED_IN[kind])) || (kind === "life" && indexes.every(({ life }) => life?.at === null))),
 		unread: indexes.flatMap(({ life, tracked }) => [
-			...(life?.failed ?? []).map(({ source, read }) => ({ source: `lifelog's ${source}`, ids: [`life/${source}:`], read })),
+			...(life?.failed ?? []).map(({ source, of, read }) => (of ? { source: `the unfinished work set aside by ${of}`, ids: [`life/${source}:${of}/`] } : { source: `lifelog's ${source}`, ids: [`life/${source}:`], read })),
 			...(tracked?.failed ?? []).flatMap(({ source, ids, read }) => (ids ? [{ source, ids, read }] : [])),
 		]),
 	};
@@ -552,7 +552,7 @@ function itemsOf(index: HubIndex, peer?: string): Item[] {
 		);
 	const life = (index.life?.items ?? [])
 		.filter((item) => !item.at)
-		.map((item) => versioned({ id: `life/${item.id}`, kind: "life" as const, from: item.source, title: item.title, detail: item.detail ?? "", recap: "", options: [], unblocks: "", due: item.due ?? undefined, links: [] }));
+		.map((item) => versioned({ id: `life/${item.id}`, kind: "life" as const, from: item.source === "unfinished" ? "unfinished work" : item.source, title: item.title, detail: item.detail ?? "", recap: "", options: [], unblocks: "", due: item.due ?? undefined, links: [] }));
 	const trackers = (index.tracked?.items ?? []).map(({ id, kind, of, title, detail, says, options, asks, unblocks, links }) => versioned({ id, kind, from: `${of}, ${says}`, title, detail, recap: "", options, unblocks, links, asks }));
 	return [...asked, ...life, ...trackers].map((item) => {
 		const mark = index.queue?.[item.id];

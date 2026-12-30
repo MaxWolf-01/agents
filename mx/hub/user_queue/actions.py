@@ -12,7 +12,7 @@ from ..hub_state import Kept, REVIEW_SAYS, read_json, write_json
 from ..session.ownership import Owner
 from ..other_hubs import LONG_WAIT, Peers, RELAY
 from ..session.panes import Panes
-from .ranking import Queue
+from .ranking import Queue, with_set_aside
 from ..units import Units
 
 
@@ -52,7 +52,7 @@ class Acts:
 
     def act(self, body: dict) -> tuple[int, dict]:
         """An act on an item of this host's, or, asked by an id that waits only on a peer, on that peer's."""
-        items, key = waiting({**self.units.hub_view(), "life": self.queue.life}), str(body.get("id"))
+        items, key = waiting({**(view := self.units.hub_view()), "life": with_set_aside(self.queue.life, view)}), str(body.get("id"))
         if key in items:
             return self.act_on(body, items)
         for anew in (False, True):  # it may have come since a tab last read that peer
