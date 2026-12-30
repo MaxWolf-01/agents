@@ -9,7 +9,7 @@ import fnmatch
 import json
 import subprocess
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -33,10 +33,6 @@ TERMS = Terms(AGENTS, SINCE, FIRST, "", [], "base1")
 A_COMMIT = f"a commit at {stamp(FIRST)} in /repo (0123abc)"
 
 
-EAST = timezone(timedelta(hours=10))
-"""A host ten hours east of UTC, whose day starts at 14:00 UTC."""
-
-
 def test_a_gated_run_waits_for_its_number_of_merges() -> None:
     assert decide.gate(10, 9, FIRST, FIRST + DAY, [], A_COMMIT) == ("", (
         f"9 of 10 merges into its trunks since {stamp(FIRST)}, "
@@ -45,28 +41,14 @@ def test_a_gated_run_waits_for_its_number_of_merges() -> None:
         f"10 merges into its trunks since {stamp(FIRST)}", "")
 
 
-def test_a_day_with_many_merges_starts_one_run() -> None:
-    ran = [FIRST + DAY]  # 12:00 on the host
-    assert decide.gate(10, 20, FIRST + DAY, FIRST + DAY + timedelta(hours=11), ran, A_COMMIT, EAST) == ("", (
-        f"due (20 merges into its trunks since {stamp(FIRST + DAY)}), "
-        f"but 1 run started today, the most it takes")), "13:00 UTC is the same host day as 02:00 UTC, 12:00 and 23:00 there"
-    assert decide.gate(10, 20, FIRST + DAY, FIRST + DAY + timedelta(hours=13), ran, A_COMMIT, EAST)[0], \
-        "15:00 UTC is the next host day, though the same UTC day"
-
-
-def test_no_more_than_three_gated_runs_start_in_any_seven_days() -> None:
-    starts, ran = [], []
-    for day in range(1, 9):
-        now = FIRST + day * DAY
-        due, held = decide.gate(1, 1, now - DAY, now, starts, A_COMMIT)
-        if due:
-            ran.append(day)
-            starts.append(now)
-        else:
-            last_held = held
-
-    assert ran == [1, 2, 3, 8], "day 8's seven days hold days 2 and 3 alone"
-    assert last_held.endswith("but 3 runs started in the 7 days to today, the most it takes")
+def test_a_due_run_is_held_until_three_days_after_the_last_start() -> None:
+    last = FIRST + DAY
+    ran = [last, FIRST - 5 * DAY]  # a log's order is not that of the starts
+    assert decide.gate(10, 20, last, last + 3 * DAY - timedelta(seconds=1), ran, A_COMMIT) == ("", (
+        "due (20 merges into its trunks since 2026-10-13T02:00:00Z), "
+        "but held until 2026-10-16T02:00:00Z, 3 days after its last start"))
+    assert decide.gate(10, 20, last, last + 3 * DAY, ran, A_COMMIT) == (
+        "20 merges into its trunks since 2026-10-13T02:00:00Z", "")
 
 
 def test_a_gated_run_with_a_commit_and_too_few_merges_is_due_fourteen_days_after_its_last_and_with_no_commit_never() -> None:
