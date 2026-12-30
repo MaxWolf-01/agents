@@ -3,13 +3,17 @@ import { alongTo, boardOpens, arrival, changedBy, forPages, nextToLoad, reloadsI
 import { NET } from "./fixtures.ts";
 
 const page = (group = "a", tab: string | null = null) => ({ group, tab });
-const seen = { current: "a", title: "plan", of: "Import", own: false, inLayout: false, phone: false };
+const seen = { current: "a", was: "a", title: "plan", of: "Import", own: false, inLayout: false, phone: false };
 const agent = { type: "added", by: "agent" }, user = { type: "added", by: "user" };
 
 test("a page an agent opens in your unit comes to the front, marked, and takes no keyboard; in another it is only said", () => {
   expect(arrival(agent, page(), seen)).toEqual({ front: true, focus: false, reload: false, marked: true, note: "Import opened plan" });
   expect(arrival(agent, page("b"), seen)).toEqual({ front: false, focus: false, reload: false, marked: false, note: "Import opened plan (new there)" });
   expect(arrival(agent, page("a", "refuses"), seen).note).toBe("Import opened plan, which refuses to be framed and is listed on its session page");
+});
+test("a page an agent opened before you came to its unit stays behind the one you have there", () => {
+  expect(arrival(agent, page(), { ...seen, was: "b" })).toMatchObject({ front: false, focus: false, marked: false });
+  expect(arrival(user, page(), { ...seen, was: "b" })).toMatchObject({ front: true, focus: true });
 });
 test("a page an agent opens again is loaded anew, unless its frame is new", () => {
   const again = { type: "reopened", by: "agent" };
