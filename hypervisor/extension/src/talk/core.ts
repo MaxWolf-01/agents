@@ -652,11 +652,7 @@ function placed(state: State, { to: last }: Placing, { to: whom, from: begins, d
 	const { from, answer: guess, rests, asked } = placing;
 	/** Whether it can still wait for a word of his: nothing he said since has gone its way. */
 	const waits = !state.pending && !state.holding && state.taken === last;
-	if (whom === HIMSELF) {
-		const told: Effect = { type: "know", text: `He said "${guess.words}" to himself, as it seems, so it was passed on to nobody. Where he meant it for somebody, he has to say it again.` };
-		if (next.ending) return goOn(next, "", now);
-		return [next, next.line === "open" ? [told] : []];
-	}
+	if (whom === HIMSELF) return next.ending ? goOn(next, "", now) : [next, next.line === "open" ? [{ type: "know", text: `He said "${guess.words}" to himself, as it seems, so it was passed on to nobody. Where he meant it for somebody, he has to say it again.` }] : []];
 	const item = whom === undefined ? undefined : itemOf(state, whom);
 	if (!item) {
 		// He may have said whom he means while that was looked at.
