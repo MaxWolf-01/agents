@@ -96,7 +96,7 @@ test("a tab opened after an outage merges what never landed into what the file g
   hub.up = true;
   hub.other((cs) => [...cs.filter((c) => c.id !== 2), remark(9, { text: "restored by hand" })]);
   const b = page(hub, { store: a.store, writer: "later" });
-  expect(b.start.unsaved).toBe(true);
+  expect([b.start.unsaved, b.texts]).toEqual([true, [[1, "landed"], [9, "restored by hand"], [3, "typed during the outage"]]]);
   b.file.persist();
   await settle();
   expect([hub.texts, b.said, b.store.held.size]).toEqual([[[1, "landed"], [9, "restored by hand"], [3, "typed during the outage"]], [], 0]);

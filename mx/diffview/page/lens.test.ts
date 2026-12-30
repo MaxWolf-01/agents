@@ -63,6 +63,12 @@ test("commits of branches forked at different points come together as cherry-pic
   expect([f.key, added(f), f.adds, f.dels]).toEqual(["@e1..l2:notes.txt", ["n 5 early", "n 25 late", "n 26 late"], 3, 3]);
   expect(f.content![19]).toBe("n 20");
 });
+test("they come together where a line no selected commit added has moved the rest down", () => {
+  const main = ["added on main", ...lines(30, "n")];
+  const h = story([{ short: "e1", from: "base", to: "E", edit: put(5, "n 5 early") }, { short: "l1", from: "main", to: "L1", edit: put(26, "n 25 late") }], { base: lines(30, "n"), main });
+  const f = shown(h, "e1", "l1").all[0]!.f;
+  expect([added(f), f.content!.length, f.content![24]]).toEqual([["n 5 early", "n 25 late"], 30, "n 25 late"]);
+});
 test("each stretch of selected commits is a section of its own", () => {
   const view = shown(forked(), "e1", "l2");
   expect(view.sources.map((s) => [s.name, added(s.files[0]!)])).toEqual([["e1", ["n 5 early"]], ["l2", ["n 26 late"]]]);
