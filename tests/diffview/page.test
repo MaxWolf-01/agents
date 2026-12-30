@@ -49,6 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check import PATIENCE, Skip, check, chromium, finish, free_port, intercept, let_on, named, pause, run_scenario, scenario, settles, skip, until, uv_homes  # noqa: E402
 
 DIFFVIEW = Path(__file__).resolve().parents[2] / "mx/bin/diffview"
+os.environ["PATH"] = f"{DIFFVIEW.parent}:{os.environ['PATH']}"  # this tree's change-summary; a session has the installed plugin's there, a plain shell none
 
 
 HUB_PORT = free_port()
