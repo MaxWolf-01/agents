@@ -515,7 +515,7 @@ def past_a_limit(pid: int, waits: Path, deadline: float, room_wait: float) -> Fa
                 continue
             if held and not waiting:
                 say(f"it waits for room on this machine, {room_wait - waited:.0f} s more at most, and its deadline stands still; `room list` shows what it waits behind")
-            elif not held:
+            elif waiting and not held:
                 say(f"it has room and runs on, after {waited:.0f} s of waiting in all")
                 # Once its writers are gone a FIFO reads as ended until it is opened anew; the old one stays open until then, which keeps a line written in between.
                 fifo, old = reading(waits), fifo

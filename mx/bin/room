@@ -436,9 +436,9 @@ def tell(tells: str) -> int | None:
     """The FIFO, open and with a line in it; None where none is named or nobody reads it. The kernel closes it for a run that is killed."""
     try:
         fifo = os.open(tells, os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        os.write(fifo, b"waits\n")
     except OSError:
         return None
-    os.write(fifo, b"waits\n")
     return fifo
 
 
