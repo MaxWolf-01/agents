@@ -114,6 +114,7 @@ class Fleet:
         self.losses: list[str] = []  # what becomes of the next calls to another machine
         self.late: list[tuple[str, list[str], str]] = []  # the calls given up on that get there yet
         self.meanwhile: list[str] = []  # the machines whose service looks during the next start
+        self.fails: dict[str, str] = {}  # the machines that answer and fail at whatever they are told, each with what it says
         self.told_to = False
         self.locked = False  # whether pc answers and reaches nobody, as with its ssh key locked
         self.stays_down = False  # whether a line lost in a start is down from then on
@@ -214,6 +215,8 @@ class Fleet:
             self.late.append((there, said, given))
         if not self.reaches(there) or loss in ("before", "late"):
             return queue.NO_SSH, ""
+        if loss == "fails" or there in self.fails:
+            return 1, self.fails.get(there, "it broke")
         code, out = self.runs_there(there, said, given)
         return (queue.NO_SSH, "") if loss == "after" else (code, out)
 
@@ -266,7 +269,7 @@ def fleet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fleet:
 
 # --- whatever is lost, and when
 
-LOSS = st.sampled_from(["", "", "", "", "before", "after", "late"])
+LOSS = st.sampled_from(["", "", "", "", "before", "after", "late", "fails"])
 # Weighted to the starts that got there though the starter cannot know: those are the ones that could be made twice.
 FATE = st.sampled_from(["the starter is gone, its line typed", "the line is lost, and it arrives late", "the line is lost, and it arrives late", "it runs, and arrives again", "the line is lost after", "the line is lost after", "the line is lost after", "the starter is gone after", "the line is lost, and it is still at it", "the line is lost, and it is still at it",
                         "runs", "runs", "it is full", "it fails", "the line is lost before", "the starter is gone before"])
@@ -616,6 +619,95 @@ def test_one_dropped_on_pc_just_before_its_turn_is_not_ordered(fleet: Fleet, mon
     assert fleet.made.total() == 0 and fleet.waits(PC) == []
 
 
+# --- two versions, and a machine that fails
+
+DIED = "TypeError: Item.__init__() got an unexpected keyword argument 'harness'"
+
+
+def test_a_field_only_the_other_machine_knows_is_left_out_and_logged_once(fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> None:
+    def newer(said: object) -> object:
+        """What was said, with a field more wherever it has fields."""
+        if isinstance(said, list):
+            return [newer(one) for one in said]
+        if not isinstance(said, dict) or not said:
+            return said
+        more = {name: newer(value) for name, value in said.items()}
+        return more if any(name.startswith("dispatch-") for name in said) else more | {"colour": "red"}
+
+    def over_ssh(to: str, words: list[str], given: str = "", within: float = 60) -> tuple[int, str]:
+        code, out = fleet.over_ssh(to, words, given and json.dumps(newer(json.loads(given))))
+        return code, json.dumps(newer(json.loads(out))) if code == 0 else out
+    monkeypatch.setattr(queue, "over_ssh", over_ssh)
+    fleet.add(LAPTOP, "x")
+    fleet.add(LAPTOP, "y")
+    with fleet.as_(LAPTOP):
+        assert queue.Drop("y").run([]) == 0
+    fleet.looks(PC)
+    fleet.looks(LAPTOP)
+    assert [name for name, *_ in fleet.runs] == ["dispatch-lamp-x"] and fleet.waits(PC) == fleet.waits(LAPTOP) == []
+    named = {on: [line.partition("  ")[2] for line in (fleet.dir / on / "log").read_text().splitlines() if "colour" in line] for on in ("pc", "laptop")}
+    assert named == {on: [f"{sender} sends `colour`, which this version does not know: taken without it"] for on, sender in (("pc", LAPTOP), ("laptop", "pc"))}
+
+
+def test_a_keeper_that_fails_is_not_taken_for_one_that_is_silent(fleet: Fleet) -> None:
+    def view(as_json: bool = False) -> str:
+        with fleet.as_(LAPTOP), contextlib.redirect_stdout(said := io.StringIO()):
+            assert queue.View(as_json).run([]) == 0
+        return said.getvalue()
+
+    def looks_for(seconds: int) -> None:
+        for _ in range(seconds // queue.LOOK):
+            fleet.looks(LAPTOP)
+            fleet.now += queue.LOOK
+    fleet.cut(("laptop", "pc"))
+    looks_for(queue.ALONE)
+    fleet.cut()
+    fleet.fails = {PC: DIED}
+    assert fleet.add(LAPTOP, "x") == (0, f"lamp-x waits here until pc, which keeps the order, takes it; now it fails at that: {DIED}\n")
+    looks_for(4 * queue.ALONE)
+    assert fleet.made.total() == 0 and fleet.waits(LAPTOP) == ["x"]
+    assert f"{LAPTOP}, where it was asked from: pc, which keeps the order, fails\n" in view()
+    assert view().endswith(f"pc, which keeps the order, has not answered yet; now it fails, and what was asked for here waits for it: {DIED}\n")
+    assert json.loads(view(as_json=True))["keeper"] == {"name": "pc", "answered": None, "alone": False, "failed": DIED}
+
+    fleet.cut(("laptop", "pc"))
+    looks_for(queue.ALONE)
+    assert fleet.made.total() == 0, "the three minutes start with the silence"
+    looks_for(2 * queue.LOOK)
+    assert fleet.by_itself == ["dispatch-lamp-x"]
+    fleet.cut()
+    looks_for(queue.LOOK)
+    with fleet.as_(LAPTOP):
+        assert queue.load().unheard.keys() == {"dispatch-lamp-x"}, "it has yet to hear of the start"
+    fleet.fails = {}
+    looks_for(queue.LOOK)
+    with fleet.as_(PC):
+        assert queue.load().ended["dispatch-lamp-x"].code == 0
+
+
+def test_a_keeper_that_fails_at_its_list_alone_is_said_to(fleet: Fleet) -> None:
+    fleet.losses = ["", "fails"]
+    with fleet.as_(LAPTOP), contextlib.redirect_stdout(said := io.StringIO()):
+        assert queue.View().run([]) == 0
+    assert said.getvalue().endswith("; now it fails, and what was asked for here waits for it: it broke\n")
+
+
+def test_a_laptop_that_fails_at_a_start_is_not_said_to_be_silent(fleet: Fleet) -> None:
+    fleet.add(LAPTOP, "x")
+    fleet.fails = {LAPTOP: DIED}
+    fleet.looks(PC)
+    assert f"dispatch-lamp-x: busy it fails at that: {DIED}\n" in (fleet.dir / "pc/log").read_text() and fleet.waits(PC) == ["x"]
+
+
+@pytest.mark.parametrize(("stderr", "says"), [
+    (f"Traceback (most recent call last):\n  File \"queue\", line 351, in run\n{DIED}\n\n", DIED),
+    ("│ no such command │\n╰─────────────────╯\n", "│ no such command │"),
+    ("", "exit 7"),
+])
+def test_what_a_failed_command_said_last_is_its_last_line_in_words(stderr: str, says: str) -> None:
+    assert queue.last_said(stderr, 7) == says
+
+
 # --- what the keeper does not take
 
 
@@ -685,7 +777,7 @@ def test_the_view_on_a_machine_cut_off_shows_what_it_knows_and_when_pc_last_answ
     assert view().splitlines()[-1] == f"pc, which keeps the order, last answered at {clock(answered)}; this machine starts what was asked for here itself from {clock(fleet.now + queue.ALONE)} on"
     fleet.now += queue.ALONE
     said = json.loads(view(as_json=True))
-    assert said["keeper"] == {"name": "pc", "answered": answered, "alone": True} and [one["name"] for one in said["waiting"]] == ["dispatch-lamp-x"]
+    assert said["keeper"] == {"name": "pc", "answered": answered, "alone": True, "failed": None} and [one["name"] for one in said["waiting"]] == ["dispatch-lamp-x"]
     assert view().endswith("asked for here itself\n")
     fleet.now += 86400
     assert f"last answered at {clock(answered)} on {time.strftime('%Y-%m-%d', time.localtime(answered))}; this" in view()
@@ -706,7 +798,7 @@ def test_the_view_away_from_pc_is_pcs_while_it_answers(fleet: Fleet) -> None:
     assert [line.split()[1] for line in lines if line.startswith(("  1 ", "  2 "))] == ["lamp-a", "lamp-x"], "what was asked for while it was away among them"
     assert lines[-1] == f"pc, which keeps the order, last answered at {time.strftime('%H:%M', time.localtime(fleet.now))}"
     said = json.loads(view(as_json=True))
-    assert [one["name"] for one in said["waiting"]] == ["dispatch-lamp-a", "dispatch-lamp-x"] and said["keeper"] == {"name": "pc", "answered": fleet.now, "alone": False}
+    assert [one["name"] for one in said["waiting"]] == ["dispatch-lamp-a", "dispatch-lamp-x"] and said["keeper"] == {"name": "pc", "answered": fleet.now, "alone": False, "failed": None}
     fleet.losses = ["", "before"]
     assert "lamp-x" in (own := view()) and "lamp-a" not in own, "gone in between, this machine's own"
 

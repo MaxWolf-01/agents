@@ -18,6 +18,8 @@ max ruled the first, the fifth and the seventh on 2026-12-28, and that work star
   So a worker starts once whatever is lost on the way, and nothing is handed over when pc goes or comes back.
 - A machine that pc has not answered for three minutes, or that pc could not reach for as long, goes through its own workers in the order they came, on the machines it reaches.
   Of pc's 43 clean reboots since March 2026, 22 took up to 148 seconds, and the next shortest 392.
+- A pc that answers with a failure is not away: the machine's own workers wait for it, however long it fails, and `queue` shows what it said.
+- Machines run different versions of mx, so each takes what another sends without the fields it does not know, and its log names each once.
 - A start whose line was lost is asked about on its target, and until that answers it is not made again.
   Each start has a number, which its target takes once, and a target that says it did not start refuses that number from then on, however late it arrives.
   The numbers of one machine only rise, so its target remembers the highest and, one by one, only those that machine may still ask about.
@@ -56,6 +58,7 @@ max ruled the first, the fifth and the seventh on 2026-12-28, and that work star
 
 - While the laptop is closed, a session there asks every other machine over ssh before it is refused a heavy run, which takes seconds.
 - Whether another machine answers is one look, 5 seconds each, so both others stalling at once reads as none answering, and a heavy run starts on the closed laptop.
+- While the queue on pc is broken and pc still answers, no worker asked for on another machine starts until someone mends it or starts the worker with `--host`.
 - While pc is away, a move holds nothing back: three minutes after the laptop lost pc, a worker of its own that was held starts, and one that was to go first waits its turn.
 - An item handed to the queue by an mx from before the numbers starts without one, so a start of it that arrives after its target said no still runs beside its replacement.
 - While pc is away, each machine knows only its own workers. Two machines can then be asked for the same ticket, and each starts it.
@@ -72,3 +75,5 @@ max ruled the first, the fifth and the seventh on 2026-12-28, and that work star
   A model of every order of events (`agent/research/48-how-durable-agent-systems-keep-their-state.md`) found the second start that a late one makes.
 - 2026-12-29: each machine keeps and starts its own workers, where pc's queue held them all, so that work starts without pc.
 - 2026-12-30: the laptop takes a worker only by word, where it took one once every other machine was full.
+- 2026-12-30: a failure is told from silence.
+  For 16 minutes that day pc's older queue died on a field the laptop's newer one sent, and the laptop took that for silence and started workers past the order.

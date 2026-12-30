@@ -829,30 +829,44 @@ echo "{\\"worker\\": null, \\"first_worker\\": null, \\"now\\": [], \\"next\\": 
 """
 
 
+ME = HERE.partition("@")[0]
+STARTS = ("--", "sh", "-c", 'echo "$0 $(uname -n) $PWD" >> started', "{}")
+
+
+class TwoMachines:
+    """A keeper and a laptop on this machine, each with the `queue` it is given."""
+
+    def __init__(self, at: Path, keeper: Path, laptop: Path) -> None:
+        self.at, self.queues = at, {"keeper": keeper, "laptop": laptop}
+        # `hosts` asks each base harness there whether it is signed in, which no worker here needs.
+        for name, text in (("ssh", SSH), ("on", ON), ("room", ROOM), ("claude", "#!/bin/sh\nexit 1\n"), ("agy", "#!/bin/sh\nexit 1\n")):
+            (at / name).write_text(text)
+            (at / name).chmod(0o755)
+        self.listed = [{"name": "keeper", "ssh": "keeper", "queue": str(keeper), "workers": [{"user": "agent", "account": "personal"}]},
+                       {"name": "laptop", "ssh": "laptop", "workers": [{"user": ME, "account": None, "placement": "last"}]}]
+        (at / "machines.json").write_text(json.dumps(self.listed))
+        self.env = {**{k: v for k, v in os.environ.items() if "TOKEN" not in k}, "PATH": f"{at}:{os.environ['PATH']}", "SCRATCH": str(at),
+                    "MACHINES_FILE": str(at / "machines.json"),
+                    "BARE": ":".join([str(at), *(one for one in os.environ["PATH"].split(":") if not (Path(one) / "uv").exists())])}
+        (at / "lamp").mkdir()
+
+    def words(self, machine: str, *args: str) -> list:
+        return [self.at / "on", machine, self.queues[machine], *args]
+
+    def on(self, machine: str, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(self.words(machine, *args), cwd=self.at / "lamp", env=self.env, capture_output=True, text=True, timeout=120)
+
+
 @pytest.mark.full_path
 @pytest.mark.starts_process
 def test_a_laptop_has_its_worker_started_in_the_keepers_order_and_by_itself_once_the_keeper_is_gone(tmp_path: Path) -> None:
     """Through the commands, two machines of this one: what is asked for on the laptop starts there, in its directory, by the command
     given, whichever of the two says when, and a wait begun before hears of it at once."""
-    for name, text in (("ssh", SSH), ("on", ON), ("room", ROOM)):
-        (tmp_path / name).write_text(text)
-        (tmp_path / name).chmod(0o755)
-    me = HERE.partition("@")[0]
-    machines = [{"name": "keeper", "ssh": "keeper", "queue": str(BIN / "queue"), "workers": [{"user": "agent", "account": "personal"}]},
-                {"name": "laptop", "ssh": "laptop", "workers": [{"user": me, "account": None, "placement": "last"}]}]
-    (tmp_path / "machines.json").write_text(json.dumps(machines))
-    env = {**{k: v for k, v in os.environ.items() if "TOKEN" not in k}, "PATH": f"{tmp_path}:{os.environ['PATH']}", "SCRATCH": str(tmp_path),
-           "MACHINES_FILE": str(tmp_path / "machines.json"),
-           "BARE": ":".join([str(tmp_path), *(one for one in os.environ["PATH"].split(":") if not (Path(one) / "uv").exists())])}
-    (tmp_path / "lamp").mkdir()
-
-    def on(machine: str, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run([tmp_path / "on", machine, BIN / "queue", *args], cwd=tmp_path / "lamp", env=env, capture_output=True, text=True, timeout=120)
-
-    starts = ("--", "sh", "-c", 'echo "$0 $(uname -n) $PWD" >> started', "{}")
-    added = on("laptop", "add", "dispatch-lamp-hub", *starts)
+    two = TwoMachines(tmp_path, BIN / "queue", BIN / "queue")
+    on, env = two.on, two.env
+    added = on("laptop", "add", "dispatch-lamp-hub", *STARTS)
     assert added.returncode == 0 and "lamp-hub is number 1 in the queue" in added.stdout and "nothing starts it" in added.stderr, added
-    waits = subprocess.Popen([tmp_path / "on", "laptop", BIN / "queue", "wait", "hub", "--deadline", "120"], env=env, stdout=subprocess.PIPE, text=True)
+    waits = subprocess.Popen(two.words("laptop", "wait", "hub", "--deadline", "120"), env=env, stdout=subprocess.PIPE, text=True)
     assert "first  lamp-hub" in on("laptop", "first", "hub").stdout, "a move is the keeper's, from any machine"
     seen = on("laptop")
     assert "lamp-hub" in seen.stdout and "keeper, which keeps the order, last answered at" in seen.stdout, seen
@@ -864,20 +878,68 @@ def test_a_laptop_has_its_worker_started_in_the_keepers_order_and_by_itself_once
     assert orders == [{"first": ["dispatch-lamp-hub"], "held": {}}, NO_ORDER], "told as it waits, and told again once it is over"
 
     (tmp_path / "keeper.gone").touch()
-    added = on("laptop", "add", "dispatch-lamp-menu", *starts)
+    added = on("laptop", "add", "dispatch-lamp-menu", *STARTS)
     assert added.returncode == 0 and "keeper, which keeps the order, does not answer, so this machine starts it itself from " in added.stdout, added
     assert on("laptop", "first", "menu").returncode == 255
     state = json.loads((tmp_path / "laptop/state.json").read_text())
     state["line"]["away"] -= queue.ALONE
     (tmp_path / "laptop/state.json").write_text(json.dumps(state))
-    runs = subprocess.Popen([tmp_path / "on", "laptop", BIN / "queue", "run"], env=env, stderr=subprocess.PIPE, text=True)
-    assert on("laptop", "wait", "menu", "--deadline", "120").stdout.startswith(f"lamp-menu started on {me}@laptop")
+    runs = subprocess.Popen(two.words("laptop", "run"), env=env, stderr=subprocess.PIPE, text=True)
+    assert on("laptop", "wait", "menu", "--deadline", "120").stdout.startswith(f"lamp-menu started on {ME}@laptop")
     (tmp_path / "keeper.gone").unlink()
     on("laptop")  # which the keeper answers, so the service has nothing left to do
     assert runs.wait(timeout=120) == 0, runs.stderr.read()
     runs.stderr.close()
-    assert (tmp_path / "lamp/started").read_text().splitlines()[1:] == [f"{me}@laptop laptop {tmp_path / 'lamp'}"]
-    assert on("keeper", "wait", "menu").stdout.startswith(f"lamp-menu started on {me}@laptop")
+    assert (tmp_path / "lamp/started").read_text().splitlines()[1:] == [f"{ME}@laptop laptop {tmp_path / 'lamp'}"]
+    assert on("keeper", "wait", "menu").stdout.startswith(f"lamp-menu started on {ME}@laptop")
 
-    (tmp_path / "machines.json").write_text(json.dumps(machines[1:]))
+    (tmp_path / "machines.json").write_text(json.dumps(two.listed[1:]))
     assert on("laptop").returncode == 4
+
+
+RELEASED_1_4 = "80103bb7"  # the last release whose queue dies on a field it does not know, and knows no `harness`
+
+
+def told_by_git(*args: str) -> str:
+    return subprocess.run(["git", "-C", BIN, *args], capture_output=True, text=True, check=True).stdout
+
+
+def the_one_before() -> str:
+    """The newest commit on master's own line whose queue is not this one's."""
+    line = told_by_git("log", "--first-parent", "--format=%H", told_by_git("merge-base", "HEAD", "master").strip(), "--", "queue").split()
+    return next(one for one in line if told_by_git("show", f"{one}:./queue") != (BIN / "queue").read_text())
+
+
+def of_version(commit: str, at: Path) -> Path:
+    """The `queue` of a commit, with all of mx it was released with."""
+    at.mkdir()
+    packed = subprocess.run(["git", "-C", BIN.parents[1], "archive", commit, "mx"], capture_output=True, check=True)
+    subprocess.run(["tar", "-x", "-C", at], input=packed.stdout, check=True)
+    return at / "mx/bin/queue"
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+@pytest.mark.parametrize(("version", "older"), [("the one before", "keeper"), ("the one before", "laptop"), (RELEASED_1_4, "laptop")])
+def test_two_versions_order_and_start_a_worker_between_them(tmp_path: Path, version: str, older: str) -> None:
+    old = of_version(the_one_before() if version == "the one before" else version, tmp_path / "old")
+    two = TwoMachines(tmp_path, **{"keeper": BIN / "queue", "laptop": BIN / "queue", older: old})
+    added = two.on("laptop", "add", "dispatch-lamp-hub", *STARTS)
+    assert "lamp-hub is number 1 in the queue" in added.stdout, added
+    assert [one["name"] for one in json.loads(two.on("laptop", "--json").stdout)["waiting"]] == ["dispatch-lamp-hub"]
+    ran = two.on("keeper", "run")
+    assert ran.returncode == 0 and (tmp_path / "lamp/started").read_text() == f"agent@keeper laptop {tmp_path / 'lamp'}\n", ran
+    for machine in ("keeper", "laptop"):
+        assert two.on(machine, "wait", "hub").stdout.startswith("lamp-hub started on agent@keeper")
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_worker_waits_for_a_keeper_too_old_to_take_it(tmp_path: Path) -> None:
+    two = TwoMachines(tmp_path, of_version(RELEASED_1_4, tmp_path / "old"), BIN / "queue")
+    died = "TypeError: Item.__init__() got an unexpected keyword argument 'harness'"
+    added = two.on("laptop", "add", "dispatch-lamp-hub", *STARTS)
+    assert added.returncode == 0 and f"takes it; now it fails at that: {died}" in added.stdout, added
+    assert two.on("laptop").stdout.endswith(f"what was asked for here waits for it: {died}\n")
+    state = json.loads((tmp_path / "laptop/state.json").read_text())
+    assert state["line"]["away"] is None and [one["name"] for one in state["waiting"]] == ["dispatch-lamp-hub"]
