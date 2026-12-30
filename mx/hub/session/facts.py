@@ -64,6 +64,8 @@ something in its terminal, which `waiting_for` names."""
 
 JOBS = ("jobs",)
 """The reader of the jobs that run."""
+REGISTRY = ("registry",)
+"""The reader of the session registry."""
 
 
 class Sources:
@@ -271,9 +273,11 @@ class Sources:
         return {"missed": pid is None and self.front_end.killed.installed(), "pid": pid}
 
     def mark_read(self, body: dict) -> tuple[int, dict]:
-        if (session := str(body["unit"])) in {record["id"] for record in self.front_end.killed.killed_sessions()}:
+        session = str(body["unit"])
+        if session in {record["id"] for record in self.front_end.killed.killed_sessions()}:
             self.front_end.killed.drop_killed(session)
-        return 200, {"ok": True}
+        self.disk.watch.ask(session)
+        return 200, {"ok": True, "at": self.clock.time()}
 
     def transcript(self, session: str, memo: Memo) -> Path | None:
         """A session's transcript, where there still is one."""

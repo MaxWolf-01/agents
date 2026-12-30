@@ -12,8 +12,8 @@ import time
 import uuid
 from pathlib import Path
 
-from ..hub_state import Kept, key_path, read_json, write_json
-from .facts import RUNNING, Sources, account_of
+from ..hub_state import Kept, UNITS, key_path, read_json, write_json
+from .facts import REGISTRY, RUNNING, Sources, account_of
 from ..pages import agent_of, expanded
 from .panes import Panes, tmux_env, unformatted
 
@@ -218,18 +218,20 @@ class Starts:
             if not entry:
                 return 409, {"error": f"{adapter.NAME} was started in tmux pane {pane}, but {registering}", "pane": pane}
             self.launched.pop(session, None)
+            self.kept.disk.watch.ask(entry["session"], REGISTRY, UNITS)
             answer = {"unit": entry["session"], "view": "/u/" + key_path(entry["session"]), "pane": pane}
             if prompted or not prompt.strip():
-                return 200, answer
+                return 200, {**answer, "at": self.clock.time()}
             if entry.get("status") == "waiting":
-                return 409, {**answer, "error": f"the session started blocked in its terminal ({entry.get('waiting_for') or 'waiting'}), "
-                                                "so its first prompt was not typed; answer it in its pane, then send the prompt from its box"}
+                return 409, {**answer, "at": self.clock.time(),
+                             "error": f"the session started blocked in its terminal ({entry.get('waiting_for') or 'waiting'}), "
+                                      "so its first prompt was not typed; answer it in its pane, then send the prompt from its box"}
             typed_in, why = self.panes.pane_in(entry)
             if not typed_in:
-                return 409, {**answer, "error": f"the session started, but {why}; its first prompt was not typed"}
+                return 409, {**answer, "at": self.clock.time(), "error": f"the session started, but {why}; its first prompt was not typed"}
             if failed := self.panes.paste(entry, typed_in, prompt):
-                return 502, {**answer, "error": failed}
-            return 200, answer
+                return 502, {**answer, "at": self.clock.time(), "error": failed}
+            return 200, {**answer, "at": self.clock.time()}
         except (OSError, subprocess.TimeoutExpired) as e:  # no tmux on PATH, or a server that does not answer
             return 502, {"error": f"tmux: {e}"}
 

@@ -1,6 +1,6 @@
 // The hosts' indexes made into the one the tab draws.
-import type { Counted, Details, Index, Judgment, Life, LifeItem, Mark, Member, Numbers, Ranking, Row, Tracked, TrackedItem, Unreachable, Usage } from "./contract.ts";
-import { hosted, type Net } from "./hosts.ts";
+import type { Counted, Details, Index, Judgment, Life, LifeItem, Mark, Member, Numbers, Ranking, Row, Stale, Tracked, TrackedItem, Unreachable, Usage } from "./contract.ts";
+import { hostOf, hosted, peerOf, type Net } from "./hosts.ts";
 
 /** A unit of the index as the tab has it: keyed and addressed by its host, unreachable where that host does not answer. */
 export type Hosted = Row & { host: string; unreachable?: Unreachable | null };
@@ -9,7 +9,7 @@ export interface Whole extends Omit<Index, "units" | "queue" | "life" | "tracked
   units: Hosted[];
   /** With the host that counted them. */
   agent_hours?: Counted | null;
-  hosts: { host: string; unreachable: Unreachable | null }[];
+  hosts: { host: string; unreachable: Unreachable | null; stale: Stale | null; read_at: number | null }[];
   /** The marks by the item's host and its id there. */
   queue: Record<string, Mark>;
   life: { items: (LifeItem & { host: string })[]; failed: Life["failed"] };
@@ -36,9 +36,53 @@ export const visitedAt = (u: Pick<Row, "agent_opened_at" | "needs_you">, at: num
   needs_you: u.needs_you?.questions ? { ...u.needs_you, unseen: false } : null,
 });
 
-/** The changes made here and not yet in the index that a visit the hub tells of overtakes: its own of the unit, which would hide what came since. */
-export const overtaken = <C extends { what: string; body: { unit?: string } }>(pending: Iterable<C>, unit: string): C[] =>
-  [...pending].filter((p) => p.what === "visit" && p.body.unit === unit);
+/** A host whose state is unreachable or has never been read yet. */
+export const unreadHost = (h: Pick<Whole["hosts"][number], "unreachable" | "stale">): boolean =>
+  !!h.unreachable || (!!h.stale && h.stale.at == null);
+
+/** Apply a `fresh` event to an index, updating read_at (including after a clock step back) and stale. */
+export function freshened(index: Index, ev: { read_at?: number | null; stale?: Stale | null }): Index {
+  const nextAt = typeof ev.read_at === "number" ? ev.read_at : index.read_at;
+  return { ...index, stale: ev.stale ?? null, ...(nextAt != null && { read_at: nextAt }) };
+}
+
+/** Whether a `fresh` event needs a full redraw (rather than updating the stale banner alone).
+ * Settling a `visit` that `layOver` already applied changes nothing on screen; unread flips, landed starts, refusals, and other changes do. */
+export function freshDraws(settled: readonly { what?: string; refused?: boolean }[], wasUnread: boolean, nowUnread: boolean, startChanged: boolean): boolean {
+  return wasUnread !== nowUnread || startChanged || settled.some((p) => p.refused || p.what !== "visit");
+}
+
+/** Whether a pending local change is settled by `idx` (read_at >= at, refused, or an older hub's fresh read after answered). */
+export interface PendingChange {
+  body: { unit?: string | null };
+  answered: number | null;
+  at: number | null;
+  refused: boolean;
+  unsent: boolean;
+}
+export function settledBy(p: PendingChange, peer: string | null, idx: Index | undefined | null, started = Infinity): boolean {
+  if (peerOf(p.body.unit) !== peer || p.answered === null || p.unsent) return false;
+  if (p.refused) return true;
+  if (p.at !== null) return !!idx && !idx.unreachable && typeof idx.read_at === "number" && idx.read_at >= p.at;
+  return p.answered < started && !!idx && !idx.unreachable && !idx.stale;
+}
+
+/** What was answered 503 "being read" for `host` and is asked again once fresh or disk arrives. */
+export function readingRetry(readingUnits: ReadonlySet<string>, readingFound: { host: string } | null, host: string, net: Net): { units: string[]; found: boolean } {
+  return {
+    units: [...readingUnits].filter((U) => hostOf(net, U) === host),
+    found: readingFound?.host === host,
+  };
+}
+
+/** The changes made here and not yet in the index that a visit the hub tells of overtakes: its own of the unit, on an older hub
+ * without read_at (a newer hub settles it once read_at >= at). */
+export const overtaken = <C extends { what: string; body: { unit?: string } }>(pending: Iterable<C>, unit: string, index?: Pick<Index, "read_at"> | null): C[] =>
+  typeof index?.read_at === "number" ? [] : [...pending].filter((p) => p.what === "visit" && p.body.unit === unit);
+
+/** Pending `close` changes for `(unit, id)` overtaken by an `added` or `reopened` of the same member. */
+export const overtakenClose = <C extends { what: string; body: { unit?: string; id?: string } }>(pending: Iterable<C>, unit: string, id: string): C[] =>
+  [...pending].filter((p) => p.what === "close" && p.body.unit === unit && p.body.id === id);
 
 const newest = <T>(all: T[], newer: (a: T, b: T) => boolean): T | null =>
   all.reduce<T | null>((a, b) => (a === null || newer(b, a) ? b : a), null);
@@ -70,7 +114,7 @@ export function merged(net: Net, own: Index, others: [host: string, index: Index
     ranking: every.flatMap(([host, i]) => (i.ranking && !i.unreachable ? [{ ...i.ranking, host }] : []))[0] ?? null,
     killsMissed: every.filter(([, i]) => i.kills_missed && !i.unreachable).map(([host]) => host),
     judgedFailed: every.flatMap(([, i]) => i.judged?.failed || []),
-    hosts: every.map(([host, i], n) => ({ host, unreachable: n ? i.unreachable ?? null : null })),
+    hosts: every.map(([host, i], n) => ({ host, unreachable: n ? i.unreachable ?? null : null, stale: i.stale ?? null, read_at: i.read_at ?? null })),
   };
 }
 

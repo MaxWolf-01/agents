@@ -97,7 +97,7 @@ def test_the_box_offers_a_handoff_at_work_as_it_does_idle(desk: Desk) -> None:
 
 
 def test_a_request_to_a_session_at_work_waits_its_turn_there(desk: Desk) -> None:
-    assert desk.press("write") == (200, {"asked": "write", "pane": "%7", "queued": True})
+    assert desk.press("write") == (200, {"asked": "write", "pane": "%7", "queued": True, "at": desk.w.clock.now})
     desk.runs("idle")
     assert desk.press("write")[1]["queued"] is False
     assert desk.box().get("kept", {}).keys() == {"asked"}, "until the session has it"

@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Callable
 
 from ..disk_watch import ASK_WAIT, Disk, Memo, NONE_YET
-from ..hub_state import Kept, LOOSE, key_path, read_json, write_json
-from .facts import RUNNING, Sources, said_command
+from ..hub_state import Kept, LOOSE, UNITS, key_path, read_json, write_json
+from .facts import REGISTRY, RUNNING, Sources, said_command
 from ..pages import Pages
 from .ownership import Owner
 from .panes import Panes
@@ -457,7 +457,8 @@ class Handoff:
                 return 502, {"error": failed}
             if working:
                 self.keep(entry, asked=asked)
-            return 200, {"asked": offered, "pane": pane, "queued": working}
+            self.disk.watch.ask(key, REGISTRY)
+            return 200, {"asked": offered, "pane": pane, "queued": working, "at": self.clock.time()}
         if self.unheard(entry) and not shown["unheard"]:
             return 409, {"error": "a command the session left in the background still runs, and the new session would not hear of its end; "
                                   "hand off again to do it all the same"}
@@ -479,12 +480,13 @@ class Handoff:
             return 409, {"error": f"/clear typed into {pane}, but {why}; nothing more typed"}
         session = new["session"]
         self.pages.adopt(session, str(Path(state["path"]).parent.parent / "tickets"))
+        self.disk.watch.ask(key, session, REGISTRY, UNITS)
         pane, why = self.panes.pane_in(new)
         if not pane:
-            return 409, {"error": f"/clear typed, and session {session[:8]} started, but {why}; nothing more typed", "unit": session}
+            return 409, {"error": f"/clear typed, and session {session[:8]} started, but {why}; nothing more typed", "unit": session, "at": self.clock.time()}
         if failed := self.typed_step(new, pane, self.pickup_line(state["path"], jobs, self.panes.terminal(new).quoted), f"the pickup line into {pane}, for session {session}", typed):
-            return 502, {"error": failed, "unit": session}
-        return 200, {"unit": session, "view": "/u/" + key_path(session), "pane": pane, "handoff": state["path"]}
+            return 502, {"error": failed, "unit": session, "at": self.clock.time()}
+        return 200, {"unit": session, "view": "/u/" + key_path(session), "pane": pane, "handoff": state["path"], "at": self.clock.time()}
 
     def untimely(self, entry: dict, pane: str, typist) -> str:
         """Why a kept hand-off types no /clear now, looked at right before, since nobody looks on: a draft in the input box, a

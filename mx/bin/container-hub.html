@@ -227,6 +227,8 @@
   .unit .ic.runs { color: var(--accent-2); }
   #jobs-unread { padding: 4px 9px; font: 11px/1.45 var(--font-mono); color: var(--alarm); overflow-wrap: anywhere; white-space: pre-line; }
   #jobs-unread:empty { display: none; }
+  #stale-hosts { padding: 4px 9px; font: 11px/1.45 var(--font-mono); color: var(--slow); overflow-wrap: anywhere; white-space: pre-line; }
+  #stale-hosts:empty { display: none; }
   #hypervisor-off { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 6px 9px; border: 1px solid var(--accent-2);
     border-radius: var(--radius); font: 12px/1.45 var(--font-mono); color: var(--accent-2); cursor: pointer; }
   #hypervisor-off[hidden] { display: none; }
@@ -1060,6 +1062,7 @@
     id="start-button" data-cap="c" title="start a session (ctrl+alt+c)" aria-label="start a session" aria-controls="starter"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button></div>
   <div id="view" hidden></div>
   <div id="jobs-unread" role="status"></div>
+  <div id="stale-hosts" role="status"></div>
   <div id="killed-units"></div>
   <button id="hypervisor-off" hidden></button>
   <div id="units"></div>

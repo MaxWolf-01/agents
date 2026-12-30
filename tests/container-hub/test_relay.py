@@ -3,6 +3,12 @@ hubs is relay.test's."""
 
 import gzip
 import http.client
+import json
+import os
+import queue
+import select
+import threading
+import time
 
 import pytest
 
@@ -59,6 +65,183 @@ def test_a_page_too_large_to_keep_costs_none_of_those_kept(w: InProcess, peer: P
     for target in ("/a", "/b", "/a"):
         w.hub.peers.peer_get("laptop", target, {}, 1)
     assert peer.brought == ["/a", "/b"]
+
+
+def test_a_silent_peer_answers_at_once_from_last_read_and_coalesces_one_ask(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = w.hub
+    hub.peers.sockets["laptop"] = w.home / "laptop.sock"
+    old_body = {"units": [{"unit": "s1", "session": "s1", "state": "idle"}], "usage": [], "host": "laptop"}
+    new_body = {"units": [{"unit": "s1", "session": "s1", "state": "busy"}], "usage": [], "host": "laptop"}
+    t0 = w.clock.now
+    hub.peers.reads["laptop"] = {"/api/hub": {"at": t0, "body": old_body}}
+
+    started, release = threading.Event(), threading.Event()
+    calls: list[str] = []
+    reply = [new_body]
+
+    def blocked_request(host, method, target, headers, body, timeout):
+        calls.append(target)
+        started.set()
+        release.wait(5)
+        raw = json.dumps(reply[0]).encode()
+        got = http.client.HTTPMessage()
+        got["Content-Type"] = "application/json"
+        return 200, got, raw
+
+    monkeypatch.setattr(hub.peers, "peer_request", blocked_request)
+    q: queue.Queue = queue.Queue()
+    wake = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
+    hub.peers.join_relay("laptop", q, wake)
+    try:
+        began = time.monotonic()
+        answers = [hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {}) for _ in range(5)]
+        elapsed = time.monotonic() - began
+        assert elapsed < 0.1
+        assert started.wait(2)
+        assert len(calls) == 1, "concurrent tabs coalesce into one peer ask"
+        for code, said in answers:
+            assert code == 200
+            assert said["units"][0]["state"] == "idle"
+            assert said["read_at"] == t0 and said["stale"] == {"at": t0}
+
+        # When the peer answers with a different body, listeners are told via wake + queue
+        release.set()
+        assert select.select([wake], [], [], 2)[0]
+        os.eventfd_read(wake)
+        events = [q.get_nowait() for _ in range(q.qsize())]
+        assert {"type": "disk", "units": []} in events
+        code, fresh = hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {})
+        assert code == 200 and fresh["units"][0]["state"] == "busy" and "stale" not in fresh
+
+        # An unchanged re-ask emits no disk event (no refresh loop), including right after a peer recovers from failure
+        hub.peers.failed["laptop"] = (TimeoutError("timed out"), 5.0, time.monotonic() - 2.0)
+        while not q.empty():
+            q.get_nowait()
+        w.clock.tick(10)  # past fresh window so it asks again and marks stale
+        code, cached = hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {})
+        assert code == 200 and "unreachable" in cached
+        assert select.select([wake], [], [], 2)[0]
+        os.eventfd_read(wake)
+        events = [q.get_nowait() for _ in range(q.qsize())]
+        assert all(e["type"] != "disk" for e in events)
+        assert any(e["type"] == "fresh" and "heard_at" in e for e in events)
+    finally:
+        release.set()
+        hub.peers.leave_relay("laptop", q)
+        os.close(wake)
+
+
+def test_a_never_answered_silent_peer_answers_at_once_and_marks_unreachable_once_timed_out(
+    w: InProcess, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hub = w.hub
+    hub.peers.sockets["silent"] = w.home / "silent.sock"
+    release = threading.Event()
+    calls: list[str] = []
+
+    def silent_request(host, method, target, headers, body, timeout):
+        calls.append(target)
+        release.wait(5)
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(hub.peers, "peer_request", silent_request)
+    q: queue.Queue = queue.Queue()
+    wake = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
+    hub.peers.join_relay("silent", q, wake)
+    try:
+        began = time.monotonic()
+        code, index = hub.relay_kept_answer("silent", "/api/hub", "/api/hub", {})
+        u_code, _ = hub.relay_kept_answer("silent", "/api/u/s1", "/api/u/s1", {})
+        assert time.monotonic() - began < 0.1
+        assert code == 200 and index["units"] == [] and index["read_at"] is None and index["stale"] == {"at": None}
+        assert u_code == 503
+
+        release.set()
+        assert select.select([wake], [], [], 2)[0]
+        os.eventfd_read(wake)
+        events = [q.get_nowait() for _ in range(q.qsize())]
+        assert any(e["type"] == "unreachable" and not e["slow"] for e in events)
+
+        began = time.monotonic()
+        code, failed = hub.relay_kept_answer("silent", "/api/hub", "/api/hub", {})
+        assert time.monotonic() - began < 0.1
+        assert code == 502 and failed["unreachable"]["at"] is None and not failed["unreachable"]["slow"]
+
+        # Per-unit reads do not start a background ask while the peer's index has failed
+        before = len(calls)
+        u_code, u_failed = hub.relay_kept_answer("silent", "/api/u/s1", "/api/u/s1", {})
+        assert u_code == 502 and len(calls) == before
+    finally:
+        release.set()
+        hub.peers.leave_relay("silent", q)
+        os.close(wake)
+
+
+def test_relay_kept_answer_serves_copies_review_marks_and_write_refreshes(
+    w: InProcess, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hub = w.hub
+    hub.peers.sockets["laptop"] = w.home / "laptop.sock"
+    hub.kept.review = True
+    asked: list[tuple[str, str, bool]] = []
+    monkeypatch.setattr(hub.peers, "ask_behind", lambda host, path, target, headers, force_again=False: asked.append((host, path, force_again)) or True)
+
+    # Never answered, no copy, in review mode: carries review queue marks.
+    code, empty = hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {})
+    assert code == 200 and "queue" in empty and empty["stale"] == {"at": None}
+
+    # With a local copy and no prior read: answers from copy marked stale with copy's timestamp.
+    copy_body = {"units": [{"unit": "c1", "session": "c1", "state": "ended"}], "usage": [], "host": "laptop"}
+    monkeypatch.setattr(hub.units, "with_copies", lambda host, body, path: copy_body if path == "/api/hub" else None)
+    monkeypatch.setattr(hub.owner, "copy_of", lambda host: type("Copy", (), {"at": 1234.0})())
+    code, copied = hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {})
+    assert code == 200 and copied["read_at"] == 1234.0 and copied["stale"] == {"at": 1234.0}
+
+    # With a failed peer and a copy: answers 200 marked unreachable with last/copy time.
+    hub.peers.failed["laptop"] = (TimeoutError("timed out"), 5.0, time.monotonic())
+    code, down = hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {})
+    assert code == 200 and "unreachable" in down and down["read_at"] is None
+
+    # clear_failed restores reachability once stream bytes arrive, and notifies other open streams.
+    q1: queue.Queue = queue.Queue()
+    q2: queue.Queue = queue.Queue()
+    w1, w2 = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC), os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
+    hub.peers.join_relay("laptop", q1, w1)
+    hub.peers.join_relay("laptop", q2, w2)
+    try:
+        hub.peers.slow_peers.add("laptop")
+        assert hub.peers.clear_failed("laptop", exclude=q1) is True
+        assert "laptop" not in hub.peers.failed and "laptop" not in hub.peers.slow_peers
+        assert q1.empty()
+        assert q2.get_nowait() == {"type": "reached"}
+    finally:
+        hub.peers.leave_relay("laptop", q1)
+        hub.peers.leave_relay("laptop", q2)
+        os.close(w1)
+        os.close(w2)
+
+    # Cached read in review mode also attaches review queue marks.
+    hub.peers.reads["laptop"] = {"/api/hub": {"at": 1250.0, "body": copy_body}}
+    code, cached = hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {})
+    assert code == 200 and "queue" in cached and cached["heard_at"] == 1250.0
+
+    # ask_after_write + posted_units + drain_relay helpers.
+    asked.clear()
+    assert other_hubs.posted_units(b'{"unit": "u1"}') == ("u1",)
+    assert other_hubs.posted_units(b"not-json") == ()
+    assert other_hubs.posted_units(None) == ()
+    hub.peers.ask_after_write("laptop", other_hubs.posted_units(b'{"unit": "u1"}'), {"X": "1"})
+    assert asked == [("laptop", "/api/hub", True), ("laptop", "/api/u/u1", True)]
+
+    q: queue.Queue = queue.Queue()
+    wake = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
+    try:
+        q.put({"type": "fresh", "read_at": 1250.0})
+        os.eventfd_write(wake, 1)
+        framed = other_hubs.drain_relay(q, wake)
+        assert framed == b'data: {"type": "fresh", "read_at": 1250.0}\n\n'
+    finally:
+        os.close(wake)
 
 
 @pytest.mark.parametrize("method, path, seconds", [
