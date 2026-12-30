@@ -584,7 +584,7 @@ def test_the_steps_and_the_failures_of_a_piece_of_work_are_shown(unfinished: Unf
     for _ in range(5):
         unfinished.go("job:a", lambda *_: (1, "no line"))
     assert "`unfinished resume job:a` takes it up" in said("show", "a")[1]
-    unfinished.resume("job:a")
+    assert said("resume", "job:a") == (0, "") and stand(unfinished) == {"job:a": "ready"}
     work.begin("two")
     assert "one two…" in said("list")[1]
 
