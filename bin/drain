@@ -353,27 +353,22 @@ def elsewhere() -> str | None:
     if os.environ.get("DRAIN_DIR"):
         return None
     if leading.heard().number:
-        entry = leading.leader(machines())
+        entry = leading.leader(leading.listed())
         return None if not entry or entry["name"] == os.uname().nodename else entry["ssh"]
     named = os.environ.get("DRAIN_HOST") or (HOST_FILE.read_text() if HOST_FILE.exists() else "")
     return named.strip() or None
 
 
-def machines() -> list[dict]:
-    listed = Path(os.environ.get("MACHINES_FILE") or HOST_FILE.parents[1] / "machines.json")
-    return json.loads(listed.read_text()) if listed.exists() else []
-
-
 def may_run() -> bool:
     """Whether the drain's loop may run here."""
-    return elsewhere() is None and leading.may_run(machines(), os.uname().nodename) == "leads"
+    return elsewhere() is None and leading.may_run(leading.listed(), os.uname().nodename) == "leads"
 
 
 def wait_for_the_lead() -> None:
     leading.DIR.mkdir(parents=True, exist_ok=True)
     notify = Inotify(leading.DIR, Inotify.PUT_THERE)
     if not may_run():
-        leading.ask_around(machines(), os.uname().nodename)
+        leading.ask_around(leading.listed(), os.uname().nodename)
     while not may_run():
         print(f"drain: waits until this machine leads; {elsewhere() or 'nobody has said yet who does'}", file=sys.stderr, flush=True)
         readable([notify.fd])

@@ -662,9 +662,13 @@ def test_a_worker_in_doubt_starts_once_each_machine_has_said_that_it_did_not_sta
 
 
 def test_a_leader_that_hears_of_another_as_it_gives_its_order_starts_nothing(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hosts, "MACHINES", home / "machines.json")
+    listed = [{"name": name, "ssh": "", "queue": str(BIN / "queue")} for name in (os.uname().nodename, "attic")]
+    hosts.MACHINES.write_text(json.dumps(listed))
     put(item("a"))
-    starts, says = machines([XMG]), iter(["leads", "follows"])
-    monkeypatch.setattr(queue, "standing", lambda: next(says, "follows"))
+    starts = machines([XMG])
+    assert queue.standing() == "leads"
+    monkeypatch.setattr(queue, "send_order", lambda _: queue.leading.write("heard", "1 attic pc"))
     queue.one_look()
     assert starts == [] and len(queue.load().waiting) == 1
 

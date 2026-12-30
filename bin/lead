@@ -23,7 +23,7 @@ what it takes over, and named.
 JSON (--json): {"leads": name | null, "number": int, "here": "leads" | "follows" | "not taken over" | "nobody said", "machines": {name: null where it
 answers, else why not}, "copies": {name: when this machine last copied its state, in seconds since the epoch, or null}}.
 
-Exit 1: the lead did not move. Exit 2: it cannot, as asked for. Exit 255: the machine that is to lead does not answer.
+Exit 1: this machine does not lead, and what is said tells whether another does. Exit 2: it cannot, as asked for. Exit 255: the machine that is to lead does not answer.
 
 Examples:
 
@@ -122,6 +122,7 @@ def view(as_json: bool) -> None:
 
 NOT_YET = {"not taken over": ", but has not taken over what the one before it held: `lead` with its name does that",
            "nobody said": ", but has booted, and no other machine has answered since: it orders nothing until one does, or you type `lead` with its name"}
+UNHEARD = "no other machine has answered since {here} booted, and the lead may have moved: this starts once one has. `lead {here} --off` gives {here} the lead without waiting"
 
 
 def may() -> int:
@@ -133,7 +134,11 @@ def may() -> int:
     if now == "leads":
         return 0
     name = leading.leader(hosts.machines())["name"]
-    print(f"{name} leads, so this runs there; `lead {here()}` gives this machine the lead" if now == "follows" else f"{name} leads{NOT_YET[now]}", file=sys.stderr)
+    if now == "follows":
+        why = f"{name} leads, so this runs there; `lead {here()}` gives this machine the lead"
+    else:
+        why = f"{name} leads{NOT_YET[now]}" if name == here() else UNHEARD.format(here=here())
+    print(why, file=sys.stderr)
     return 3 if now == "follows" else 4
 
 
@@ -144,35 +149,29 @@ def take_the_lead(off: bool) -> list[str]:
     """Gives this machine the lead; what to tell of it."""
     machines = hosts.machines()
     leading.ask_around(machines, here())
-    said = []
     if leading.standing(machines, here()) in ("leads", "nobody said"):
         leading.was_said()
-        return [f"{here()} leads already", *start_hypervisor()] if leading.heard().number else [f"{here()} leads already"]
-    known, was = leading.heard(), leading.leader(machines)["name"]
-    lead = known if known.name == here() else Lead(known.number + 1, here(), was)
-    holder, answers = lead.before, True
-    for _ in machines:  # one that was named and never took over says who holds the state
-        if holder == here():
-            break
-        answers, holds = ask_to_let_go(entry_of(holder), lead)
-        if not answers and not off and not confirmed(holder, holds):
-            fail(f"nothing has changed: {was} leads. If {holder} is off, `lead {here()} --off` goes on without it", 1)
-        if not answers:
-            holds = holder if took_over(holder, known) else before_it(holder, known)
-        if holds == holder:
-            break
-        holder = holds
-    else:
-        fail("no machine holds the state of the lead: each names another", 1)
+        return [f"{here()} leads already", *(start_hypervisor() if leading.heard().number else [])]
+    known = leading.heard()
+    lead = known if known.name == here() else Lead(known.number + 1, here(), leading.leader(machines)["name"])
+    found = the_state(lead, known, off)
+    holder = found.holder
     leading.hear(Lead(lead.number, lead.name, holder))
+    said = list(found.said)
     if holder == here():
-        said.append(f"{was} never took over, so {here()} goes on from what it held itself")
-    elif answers:
+        said.append(f"no other machine has taken over since {here()} led, so it goes on from what it held itself")
+    elif found.let_go:
         refresh(entry_of(holder))
         said.append(f"{holder} has let go, and {here()} goes on from the state it left: nothing is missing")
     else:
         said += from_a_copy(holder)
-    said += install(holder, lead.number) if holder != here() else []
+    before = leading.began(None if holder == here() else copy_of(holder) / leading.STATE)
+    stamp = f"before-lead-{lead.number}-{int(time.time())}"
+    if holder != here():
+        said += install(copy_of(holder), stamp)
+    ran = holder if before else hypervisor_of_before_the_first_move(lead, holder)
+    if ran != here():
+        said += install_hypervisor(copy_of(ran), stamp)
     leading.begin(lead)
     silent = leading.ask_around(machines, here())
     said += start_hypervisor()
@@ -180,15 +179,54 @@ def take_the_lead(off: bool) -> list[str]:
     return [f"{here()} leads", *said, *waiting_elsewhere(silent)]
 
 
-def ask_to_let_go(entry: Mapping, lead: Lead) -> tuple[bool, str]:
-    """Whether a machine answers, and then the machine that holds the state, it or another; else why it does not."""
+@dataclass(frozen=True)
+class Found:
+    holder: str
+    """The machine whose state is the newest."""
+    let_go: bool = False
+    """Whether it answered, and has let go."""
+    said: tuple[str, ...] = ()
+
+
+def the_state(lead: Lead, known: Lead, off: bool) -> Found:
+    """Goes from the machine that leads back over those that were named and never took over, each of which lets go where it answers, to the one that holds the state."""
+    holder, said, let_go = lead.before, (), []
+    for _ in hosts.machines():
+        if holder == here():
+            return Found(holder, said=said)
+        answer = ask_to_let_go(entry_of(holder), lead)
+        if answer.holds is None and not off and not confirmed(holder, answer.why):
+            stands = f"{' and '.join(let_go)} has let go, so nobody leads now; `lead {let_go[0]}` gives it back" if let_go else "Nothing has changed"
+            fail(f"{stands}. If {holder} is off, `lead {here()} --off` goes on without it", 1)
+        if answer.holds is None and known.name == holder and known.before not in ("-", holder) and leading.began(copy_of(holder) / leading.STATE) != known.number:
+            at = copied_at(holder)
+            said = (*said, (f"the newest copy here of what {holder} held, made {ago(at)}, does not show" if at else f"there is no copy of what {holder} held to show")
+                    + f" that it took over: what it led since then, if it did, is missing and stays on {holder}'s disk")
+            holder = known.before
+            continue
+        if answer.holds in (None, holder):
+            return Found(holder, answer.holds is not None, said)
+        let_go.append(holder)
+        holder = answer.holds
+    fail("no machine holds the state of the lead: each names another", 1)
+
+
+@dataclass(frozen=True)
+class Answer:
+    holds: str | None = None
+    """The machine that holds the state, it or another; None where it does not answer."""
+    why: str = ""
+    """Why it does not."""
+
+
+def ask_to_let_go(entry: Mapping, lead: Lead) -> Answer:
     print(f"asking {entry['name']} to let go", file=sys.stderr)
     code, out = run_on(entry, ["_let-go", str(lead.number), lead.name])
     if code == 0:
-        return True, json.loads(out)["holds"]
+        return Answer(json.loads(out)["holds"])
     if code == 255:
-        return False, out
-    fail(f"{entry['name']} answers, and fails to let go: {out}", 1)
+        return Answer(why=out)
+    fail(f"{entry['name']} answers, and fails to let go: {out}\nIt may have given up the lead already: `lead` shows that, `lead {here()}` tries again, and `lead {entry['name']}` gives it back", 1)
 
 
 def let_go(lead: Lead) -> dict:
@@ -228,22 +266,13 @@ def confirmed(holder: str, why: str) -> bool:
     return sys.stdin.readline().strip().lower() in ("y", "yes")
 
 
-def took_over(name: str, known: Lead) -> bool:
-    """Whether a machine that does not answer had taken over the lead it was last given, by its copy here; its copy may be from before that."""
-    return known.number == 0 or known.name != name or leading.began(copy_of(name) / leading.STATE) == known.number
-
-
-def before_it(name: str, known: Lead) -> str:
-    return known.before if known.before != "-" else name
-
-
 def from_a_copy(holder: str) -> list[str]:
     if not (at := copied_at(holder)):
         return [f"there is no copy of what {holder} held, so {here()} goes on from what it has itself; the rest is missing until {holder} is back"]
     said = [f"{holder} is off, and {here()} goes on from its copy of {clock(at)}, made {ago(at)}",
-            f"what changed on {holder} after that is missing: moves of the queue, what the hypervisor remembers, what the drain did. It stays on {holder}'s disk"]
-    kept = copy_of(holder).with_name(f"{copy_of(holder).name}.before-put-back")
-    return [*said, f"the disk of {holder} was put back to an older state before that copy; what it led until then is in {kept}"] if kept.exists() else said
+            f"what changed on {holder} after that is missing: moves of the queue, what the hypervisor remembers, what the drain did. So are the earlier versions of the hypervisor's memory, which no copy holds. They stay on {holder}'s disk"]
+    put_back = sorted(copy_of(holder).parent.glob(f"{copy_of(holder).name}.led-*"), key=lambda one: one.stat().st_ctime)
+    return [*said, *(f"the disk of {holder} was put back or replaced on {clock(one.stat().st_ctime)}; what it had led until then is in {one}" for one in put_back)]
 
 
 def waiting_elsewhere(silent: Mapping[str, str | None]) -> list[str]:
@@ -257,31 +286,38 @@ def waiting_elsewhere(silent: Mapping[str, str | None]) -> list[str]:
 # --- what moves
 
 
-def install(holder: str, number: int) -> list[str]:
-    """Takes over the three parts from the copy of <holder>; what is put aside for them."""
-    copy, stamp = copy_of(holder), f"before-lead-{number}-{int(time.time())}"
-    if not copy.exists():
-        return []
-    said = []
+def install(copy: Path, stamp: str) -> list[str]:
+    """Takes over the queue's order and the drain's log from a copy; what is put aside for them."""
     if (copy / leading.QUEUE).exists():
         with queue.changing() as change:
             change.to(queue.taken_over(change.state, queue.load(copy / leading.QUEUE), hosts.here()))
-    if (copy / leading.DRAIN).exists():
-        said += put_in_place(copy / leading.DRAIN, Path.home() / leading.DRAIN, stamp)
+    return put_in_place(copy / leading.DRAIN, Path.home() / leading.DRAIN, stamp) if (copy / leading.DRAIN).exists() else []
+
+
+def hypervisor_of_before_the_first_move(lead: Lead, holder: str) -> str:
+    """The machine whose hypervisor wrote last: until the first move it runs where it is set up, which need not be the machine that led."""
+    for entry in hosts.machines():
+        if entry.get("queue") and entry["name"] not in (here(), holder) and ask_to_let_go(entry, lead).holds:
+            refresh(entry)
+    stores = {one["name"]: (Path.home() if one["name"] == here() else copy_of(one["name"])) / leading.HYPERVISOR for one in hosts.machines() if one.get("queue")}
+    return max([here(), *stores], key=lambda name: last_written(stores[name]))
+
+
+def install_hypervisor(copy: Path, stamp: str) -> list[str]:
     theirs, own = copy / leading.HYPERVISOR, Path.home() / leading.HYPERVISOR
-    # Until the first move it runs where it is set up, which need not be the machine that led.
-    if theirs.exists() and (number > 1 or last_written(theirs) > last_written(own)):
-        end("the hypervisor", HV, "stop")
-        signed_in = own / "optchat-pi/auth.json"
-        login = signed_in.read_bytes() if signed_in.exists() else None
-        said += put_in_place(theirs, own, stamp)
-        if login is not None:
-            signed_in.parent.mkdir(parents=True, exist_ok=True)
-            signed_in.touch(0o600)
-            signed_in.write_bytes(login)
-        if (copy / leading.INPUTS).exists():
-            shutil.copytree(copy / leading.INPUTS, Path.home() / leading.INPUTS, dirs_exist_ok=True)
-        bring_session(copy)
+    if not theirs.exists():
+        return []
+    end("the hypervisor", HV, "stop")
+    signed_in = own / "optchat-pi/auth.json"
+    login = signed_in.read_bytes() if signed_in.exists() else None
+    said = put_in_place(theirs, own, stamp)
+    if login is not None:
+        signed_in.parent.mkdir(parents=True, exist_ok=True)
+        signed_in.touch(0o600)
+        signed_in.write_bytes(login)
+    if (copy / leading.INPUTS).exists():
+        shutil.copytree(copy / leading.INPUTS, Path.home() / leading.INPUTS, dirs_exist_ok=True)
+    bring_session(copy)
     return said
 
 
@@ -364,7 +400,8 @@ def copied_at(name: str) -> float:
 
 
 def ago(at: float) -> str:
-    return f"{hosts.span(max(0, time.time() - at))} ago"
+    hours = max(0, time.time() - at) / 3600
+    return f"{hosts.span(hours * 3600) if hours < 2 else f'{hours:.0f} hours' if hours < 48 else f'{hours / 24:.0f} days'} ago"
 
 
 def clock(at: float) -> str:

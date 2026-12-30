@@ -1340,6 +1340,8 @@ def test_a_loop_ends_once_another_machine_leads_and_waits_until_this_one_does(ow
 
 
 def test_a_loop_on_a_log_of_its_own_asks_nobody_who_leads(own) -> None:
+    leads(own, "laptop")
+    own.monkeypatch.setattr(drain.leading, "ask_around", lambda *_: pytest.fail("asked"))
     own.monkeypatch.setenv("DRAIN_DIR", str(drain.DIR))
     ran = []
     own.monkeypatch.setattr(drain, "Loop", lambda *_: SimpleNamespace(loop=lambda: ran.append("runs")))

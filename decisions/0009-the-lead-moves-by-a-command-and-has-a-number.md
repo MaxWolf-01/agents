@@ -34,7 +34,8 @@ The rest is an agent's call of the same day, which max has not confirmed.
 - **A disk that was put back is known by the start numbers.**
   A target remembers the highest start each machine made (ADR 0006), so a machine that finds higher ones than its own has lost what it knew, and a worker it still lists starts only once each target has said that it does not run it.
 - **What waits on a dead machine stays listed**, and starts there once it is back, since its checkout is there.
-- **Before the first move nothing is different**: the first machine in the list with a `queue` leads, and the hypervisor and the drain run where they are set up.
+- **Before the first move nothing is different**: the first machine in the list with a `queue` leads, and the hypervisor and the drain run where they are set up, once another machine has answered since the boot.
+  The first move finds the hypervisor by the memory that was written last.
 
 ## 3 Non-goals
 
@@ -52,9 +53,12 @@ The rest is an agent's call of the same day, which max has not confirmed.
 ## 5 Costs
 
 - With a dead leader, up to two minutes of the queue's moves, the hypervisor's memory and the drain's log are missing, and stay on its disk.
+  So are the earlier versions of the hypervisor's memory, whose git repository no copy holds: one copied while it is written to may be broken.
 - If the user says that a machine is off and it is only cut off, both lead until one of the others has reached it.
 - An old leader that comes back hears of the new one within two minutes, or within 30 seconds while something waits in its queue.
 - A machine whose disk was put back and that reaches no other starts the workers its old state lists, as it cannot ask.
+  Where only some answer and none of them has had a start it does not know of, it goes on too: a sleeping laptop would hold up every worker after each boot otherwise.
+- A leader whose disk was put back to before it took over leads no more, and nobody does until the user types `lead <it>` or names another.
 - A leader that boots with no other machine up starts no hypervisor until the user types `lead <it>`.
 - The hypervisor's memory is copied every two minutes to each machine that pulls from the leader.
 - Each machine that may lead needs the queue's and the drain's service, and the hypervisor's sign-in, set up beforehand.

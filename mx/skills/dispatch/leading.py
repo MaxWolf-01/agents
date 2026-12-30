@@ -7,6 +7,7 @@ A machine that is named leads once it has taken over what the one before it held
 or the user, has said who leads: until then it may be an old leader that has not heard of the new one.
 """
 
+import json
 import os
 import shlex
 import subprocess
@@ -56,6 +57,12 @@ def heard(directory: Path | None = None) -> Lead:
     return Lead(int(number), name, before)
 
 
+def listed() -> list[dict]:
+    """The machines list, by where `hosts --help` says it is; none where there is no list."""
+    at = Path(os.environ.get("MACHINES_FILE") or Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "machines.json")
+    return json.loads(at.read_text()) if at.exists() else []
+
+
 def began(directory: Path | None = None) -> int:
     """The number of the last lead this machine took over; 0 where it never did."""
     try:
@@ -80,7 +87,8 @@ def standing(machines: Sequence[Mapping], here: str) -> Standing:
 
 
 def may_run(machines: Sequence[Mapping], here: str) -> Standing:
-    """Whether the hypervisor and the drain may run here: `leads` where they may. Before the first move they run where they are set up."""
+    """Whether the hypervisor and the drain may run here: `leads` where they may.
+    Before the first move they run where they are set up, once another machine has said that there was none."""
     now = standing(machines, here)
     return now if heard().number or now != "follows" else "leads" if said(machines, here) else "nobody said"
 
@@ -163,11 +171,13 @@ def ask_around(machines: Sequence[Mapping], here: str, run: Run = over_ssh) -> d
         leads = [parsed(out) if code == 0 else None for code, out in answers]
         silent = {one["name"]: None if lead else (out.strip().splitlines() or [f"exit {code}"])[-1] for one, lead, (code, out) in zip(asked, leads, answers)}
         highest = max([known, *(lead for lead in leads if lead and may_lead(lead, machines))])
-        if any(leads):
+        new = highest != known
+        if new:
+            known = hear(highest)
+        if any(leads):  # after what they said is taken in, since what waits to hear who leads goes on at this
             was_said()
-        if highest == known:
+        if not new:
             break
-        known = hear(highest)
     return silent
 
 

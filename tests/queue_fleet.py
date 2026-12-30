@@ -10,6 +10,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 from collections import Counter
@@ -140,6 +141,10 @@ class Fleet:
         self.off: set[str] = set()  # the machines that are
         self.boots: Counter[str] = Counter()
         self.hypervisors: set[str] = set()  # where one runs
+        self.drains: set[str] = set()  # where the drain has something running
+        self.sessions: list[str] = []  # where the hypervisor's session was brought
+        self.failed_with = io.StringIO()  # what `lead` said on stderr
+        self.breaks: dict[str, str | None] = {}  # what a command that is not to end well says, by its last words; None where it hangs
         patch.setattr(leading, "DIR", at / "pc-lead")
         patch.setattr(leading, "boot", lambda: f"{machine(self.me)} {self.boots[machine(self.me)]}")
         patch.setattr(leading, "hear", self.hear)
@@ -148,10 +153,9 @@ class Fleet:
         patch.setattr(leading, "ask_around", lambda machines, here, run=None, ask=leading.ask_around: ask(machines, here, self.asks_who_leads))
         patch.setattr(lead, "time", queue.time)
         patch.setattr(lead, "run_on", self.run_on)
-        patch.setattr(lead, "refresh", lambda entry: self.copies(entry["name"]))
-        patch.setattr(lead, "end", lambda what, *_: self.hypervisors.discard(machine(self.me)) if "hypervisor" in what else None)
-        patch.setattr(lead, "start_hypervisor", self.start_hypervisor)
-        patch.setattr(lead, "bring_session", lambda copy: None)
+        patch.setattr(lead, "subprocess", SimpleNamespace(run=self.runs_on_it, call=subprocess.call, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL))
+        patch.setattr(lead, "bring_session", lambda copy: self.sessions.append(machine(self.me)))
+        patch.setattr(os, "fsync", lambda fd: None)  # no power is cut here, and it takes most of a run's time
         patch.setenv("HOME", str(at / "pc-home"))
         for one in (PC, LAPTOP):
             with self.as_(one):
@@ -276,17 +280,17 @@ class Fleet:
     # Who leads.
 
     def hear(self, said) -> object:
-        """What `lead-number` does; test_the_number_* holds the two to each other. The hypervisor ends as its extension has it."""
+        """What `lead-number` does; test_the_number_* holds the two to each other."""
         known = max(leading.heard(), said)
         if known != leading.heard():
             leading.write("heard", " ".join(known.words))
-            if known.name != machine(self.me):
-                self.hypervisors.discard(machine(self.me))
         return leading.heard()
 
     def told(self, there: str, said) -> object:
         with self.as_(there):
-            return self.hear(said)
+            known = self.hear(said)
+        self.hears(there)
+        return known
 
     def asks_who_leads(self, to: str, words: list[str]) -> tuple[int, str]:
         if not self.reaches(there := f"max@{to}"):
@@ -297,19 +301,48 @@ class Fleet:
         there = f"max@{entry['name']}"
         if not self.reaches(there):
             return 255, "no route"
-        with self.as_(there):
-            return 0, json.dumps(lead.let_go(leading.Lead(int(words[1]), words[2])))
+        with self.as_(there), contextlib.redirect_stderr(io.StringIO()) as err:
+            try:
+                return 0, json.dumps(lead.let_go(leading.Lead(int(words[1]), words[2])))
+            except SystemExit as ended:
+                return ended.code, err.getvalue().strip().splitlines()[-1]
 
     def lead(self, who: str, off: bool = False) -> str:
         """What `lead <who>` says, typed on that machine."""
-        with self.as_(who), contextlib.redirect_stderr(io.StringIO()):
+        with self.as_(who), contextlib.redirect_stderr(io.StringIO()) as self.failed_with:
             return "\n".join(lead.take_the_lead(off))
 
-    def start_hypervisor(self) -> list[str]:
+    def runs_on_it(self, words: list[str], **_: object) -> subprocess.CompletedProcess:
+        """The commands `lead` runs on its own machine."""
+        here, (command, *said) = machine(self.me), (Path(words[0]).name, *words[1:])
+        if why := self.breaks.get(called := " ".join((command, *said[:1])), ""):
+            return subprocess.CompletedProcess(words, 1, "", why)
+        if why is None:
+            raise subprocess.TimeoutExpired(words, 1)
+        if called == "hv stop":
+            self.hypervisors.discard(here)
+        elif called == "hv start":
+            return subprocess.CompletedProcess(words, 0 if self.starts_hypervisor() else 1, "", "another leads")
+        elif called == "drain _let-go":
+            self.drains.discard(here)
+        else:
+            assert called == "session-copies --led"
+            name = said[-1].partition("=")[0]
+            assert name not in self.hypervisors | self.drains, "what it copies still writes"
+            self.copies(name)
+        return subprocess.CompletedProcess(words, 0, "1 pulled", "")
+
+    def starts_hypervisor(self) -> bool:
         with contextlib.redirect_stderr(io.StringIO()):
-            if lead.may() == 0:
+            if starts := lead.may() == 0:
                 self.hypervisors.add(machine(self.me))
-        return []
+        return starts
+
+    def hears(self, on: str) -> None:
+        """The hypervisor ends once another machine leads, as its extension has it."""
+        with self.as_(on):
+            if leading.may_run(MACHINES, machine(on)) == "follows":
+                self.hypervisors.discard(machine(on))
 
     def leaders(self) -> list[str]:
         found = []
@@ -361,6 +394,7 @@ class Fleet:
     def looks(self, on: str) -> None:
         with self.as_(on), contextlib.suppress(Crash):
             queue.one_look()
+        self.hears(on)
 
     def waits(self, on: str) -> list[str]:
         with self.as_(on):

@@ -222,7 +222,8 @@ _In code_: `keeper`
 _Avoid_: server, master, the queue's machine
 
 **Lead**:
-The part of the one machine that orders the others' work: it is the queue keeper, and the hypervisor and the drain run there.
+Being the one machine that orders the others' work: the queue keeper, on which the hypervisor and the drain run too.
+That machine is the leader.
 _In code_: `lead`, `leading`
 _Avoid_: role, primary, master, leader election (the user moves it)
 

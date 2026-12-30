@@ -337,15 +337,28 @@ def run_cases(work: Path) -> None:
           (done.returncode, (root / "leader/max/.local/state/drain/log.jsonl").read_text(), tree(root / "leader/max")))
     write(leader / ".local/state/mx/queue/state.json", json.dumps({"writes": 4, "waiting": ["older"]}, indent=1))
     done = pull("leader")
-    kept = root / "leader/max.before-put-back"
+    kept = root / "leader/max.led-12"
     check("a source whose queue was written fewer times than its copy had its disk put back: what the copy held is kept, and said", (led, 12, 4, True),
           (tree(kept), *(json.loads((at / ".local/state/mx/queue/state.json").read_text())["writes"] for at in (kept, root / "leader/max")), str(kept) in done.stderr))
+
+    write(root / "leader/max/.local/state/drain/log.jsonl", "as a pull that broke off left it")
+    write(root / "leader/max/.local/state/mx/queue/state.json", json.dumps({"writes": 12}))
+    pull("leader")
+    check("...and stays as it was where the pull after it broke off", "later", (kept / ".local/state/drain/log.jsonl").read_text())
+    shutil.rmtree(leader / ".local/state")
+    done = pull("leader")
+    check("so it is where the disk is a new one, with no queue on it", (True, False),
+          ((root / "leader/max.led-4/.local/state/mx/queue/state.json").exists(), (root / "leader/max/.local/state/mx/queue/state.json").exists()))
+    pull("leader", led=True)
+    check("a source with nothing of the lead is not taken for a leader's that emptied it", True, (root / "leader/max/.claude/projects/p/aaaa.jsonl").exists())
 
     write(work / "lead/heard", "0 - -\n")
     write(homes / "leader/max/.local/state/mx/lead/heard", "3 leader crew\n")
     listed = write(work / "leaders.json", json.dumps([{"name": name, "ssh": name, "queue": "/mx/bin/queue"} for name in ("leader", "crew")]))
+    (homes / "crew/max").mkdir(parents=True)
     pull("leader", MACHINES_FILE=str(listed))
-    check("a run hears who leads of the machines in the list", "3 leader crew", (work / "lead/heard").read_text().strip())
+    check("a run hears who leads of the machines in the list, and tells them", ["3 leader crew"] * 2,
+          [(at / "heard").read_text().strip() for at in (work / "lead", homes / "crew/max/.local/state/mx/lead")])
     write(work / "broken.json", "{")
     done = pull("leader", MACHINES_FILE=str(work / "broken.json"))
     check("...and one that cannot ask pulls all the same", (0, True), (done.returncode, "who leads was not asked" in done.stderr))

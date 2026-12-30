@@ -9,6 +9,7 @@ import io
 import json
 import os
 import random
+import shutil
 import subprocess
 import time
 from collections import Counter
@@ -49,6 +50,7 @@ class LinesComeAndGo(RuleBasedStateMachine):
         self.asked: set[tuple[str, float]] = set()
         self.dropped: set[tuple[str, float]] = set()
         self.refused: set[tuple[str, float]] = set()  # those pc did not take beside one of their name
+        self.put_back = False  # whether pc's disk was, with which what was asked for since the backup is gone
 
     @rule(on=st.sampled_from([PC, LAPTOP]), which=st.integers(0, 2), loss=LOSS)
     def a_worker_is_asked_for(self, on: str, which: int, loss: str) -> None:
@@ -167,6 +169,33 @@ class LinesComeAndGo(RuleBasedStateMachine):
                     self.fleet.copies(machine(other))
         self.fleet.lead(to, off=True)
 
+    @rule(on=st.sampled_from([PC, LAPTOP]))
+    def a_machine_that_may_lead_boots(self, on: str) -> None:
+        self.fleet.goes_down(machine(on))
+        self.fleet.boots_up(machine(on))
+        self.a_target_boots("agent@pc" if on == PC else LAPTOP)
+
+    @rule()
+    def pc_is_backed_up(self) -> None:
+        for one in ("pc", "pc-lead"):
+            shutil.rmtree(self.fleet.dir / f"backup-of-{one}", ignore_errors=True)
+            if (self.fleet.dir / one).exists():
+                shutil.copytree(self.fleet.dir / one, self.fleet.dir / f"backup-of-{one}")
+
+    @precondition(lambda self: (self.fleet.dir / "backup-of-pc").exists() and not self.fleet.late_starts and not self.fleet.spawning and not self.fleet.typed)
+    @rule()
+    def the_disk_of_pc_is_put_back(self) -> None:
+        """While it reaches every machine: one that reaches none cannot ask what it had started (ADR 0009, Costs)."""
+        self.put_back = True
+        for one in ("pc", "pc-lead"):
+            shutil.rmtree(self.fleet.dir / one)
+            shutil.copytree(self.fleet.dir / f"backup-of-{one}", self.fleet.dir / one)
+        self.fleet.cut()
+        self.fleet.losses, self.fleet.fates, self.fleet.unheard, self.fleet.locked = [], [], [], False
+        self.fleet.now += 3600
+        self.a_machine_that_may_lead_boots(PC)
+        self.fleet.looks(PC)
+
     @rule()
     def every_line_is_back(self) -> None:
         """What has not started stands in one list, that of the machine that leads, in the order it was asked for."""
@@ -182,6 +211,9 @@ class LinesComeAndGo(RuleBasedStateMachine):
         for on in (LAPTOP, PC, LAPTOP, PC, LAPTOP):
             fleet.looks(on)
         self.none_has_started_twice()
+        if self.put_back:  # to before it took over the lead it has, pc waits for `lead pc`
+            assert len(fleet.leaders()) <= 1
+            return
         assert len(fleet.leaders()) == 1
         leads = f"max@{fleet.leaders()[0]}"
         left = {ask for ask in self.asked if not fleet.made[ask]} - self.dropped - self.refused
@@ -219,7 +251,7 @@ class LinesComeAndGo(RuleBasedStateMachine):
             for call in self.fleet.typed:
                 self.fleet.begins(call)
             self.none_has_started_twice()
-            for ask in self.asked:
+            for ask in () if self.put_back else self.asked:
                 assert self.fleet.made[ask] or ask in self.dropped | self.fleet.failed | self.refused, f"{ask} never started"
         finally:
             self.patch.undo()

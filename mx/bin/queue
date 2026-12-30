@@ -407,7 +407,7 @@ def main() -> None:
 def for_the_keeper(asked: object) -> bool:
     """Whether a command is the keeper's: a move, or one on a worker that does not wait here."""
     if isinstance(asked, (Wait, Drop)):
-        return known(asked.name, {one.name for one in load().waiting}) is None
+        return known(asked.name, {one.name for one in load().waiting if one.source == hosts.here()}) is None
     return isinstance(asked, (First, Hold, Only, Go))
 
 
@@ -584,6 +584,7 @@ class Line:
     away: float | None = None  # since when it has not answered, or cannot reach this machine, as with its ssh key still locked after a boot
     tried: float = 0  # when it last did not answer, failed, or could not reach this machine
     heard: int = 0  # the last write of the state here that it knows of
+    of: int = 0  # the number of the lead under which it heard so
 
     def alone(self, at: float) -> bool:
         return self.away is not None and at - self.away >= ALONE
@@ -604,7 +605,7 @@ class Booted:
     boot: str = ""
     at: float = 0
     number: int = 0  # that of the last start it had made
-    checked: bool = False  # whether another machine has said since which starts it had of this one
+    checked: bool = False  # whether every machine has said since which starts it had of this one
 
 
 @dataclass(frozen=True)
@@ -634,7 +635,7 @@ class State:
     @property
     def unheard(self) -> dict[str, Ended]:
         """The workers that left since the keeper last took in what waits here."""
-        if self.line == Line():  # the keeper, or one that has said nothing yet to the machine that leads now
+        if self.line == Line():  # the keeper
             return {}
         return {name: how for name, how in self.ended.items() if how.write > self.line.heard}
 
@@ -998,8 +999,7 @@ def notice_put_back() -> None:
             since = {name for name, begun in now.starting.items() if begun.at >= booted.at}
             mine = [one.name for one in now.waiting if one.source == hosts.here() and one.asked < booted.at and one.name not in since]
             now = replace(now, number=max(now.number, int(time.time())), starting=but(now.starting, *mine), doubts={**now.doubts, **dict.fromkeys(mine, tuple(targets))})
-        elsewhere_said = any(target.partition("@")[2] != here() for target in highest)
-        change.to(replace(now, booted=replace(now.booted, checked=bool(forgotten) or elsewhere_said)))
+        change.to(replace(now, booted=replace(now.booted, checked=bool(forgotten) or len(highest) == len(targets))))
 
 
 def settle_doubt(item: Item, where: Sequence[str]) -> None:
@@ -1093,9 +1093,9 @@ def leave(name: str, how: Ended) -> Ended:
 def say_to(keeper: Mapping) -> list[str] | Failed | None:
     """Tells the keeper what waits here and what has left since it last answered, and takes out what it refuses: its order
     then, how it failed at it, or None where it does not answer."""
-    state = load()
+    state, lead = load(), leading.heard().number
     own = {one.name: one for one in state.waiting if one.source == hosts.here()}
-    ended = state.unheard if state.line != Line() else {name: how for name, how in state.ended.items() if how.checkout.startswith(f"{hosts.here()}:")}
+    ended = state.unheard if state.line != Line() and state.line.of == lead else {name: how for name, how in state.ended.items() if how.checkout.startswith(f"{hosts.here()}:")}
     said = {"source": hosts.here(), "waiting": [asdict(one) for one in own.values()], "ended": {name: asdict(how) for name, how in ended.items()}}
     code, out = to_keeper(keeper, ["told"], json.dumps(said))
     with changing() as change:
@@ -1107,11 +1107,11 @@ def say_to(keeper: Mapping) -> list[str] | Failed | None:
             return Failed(out)
         answer = without_unknown(json.loads(out), ("order", "refused", "reached"), keeper["name"])
         line = Line() if answer["reached"] else change.state.line.lost(time.time())
-        now = replace(change.state, line=replace(line, answered=time.time(), heard=max(state.writes, change.state.line.heard)))
+        now = replace(change.state, line=replace(line, answered=time.time(), heard=max(state.writes, change.state.line.heard), of=lead))
         for name, why in answer["refused"].items():
             if own[name] in now.waiting and name not in now.starting:
                 now = left(now, name, Ended(time.time(), 1, why, asked=own[name].asked))
-        if led_no_more(now, hosts.here()) != now:  # what it did alone meanwhile is in no other machine's state
+        if led_no_more(now, hosts.here()) != now:  # where both led for a while, what it did then is in no other machine's state
             write(DIR / f"led-until-{time.strftime('%Y%m%dT%H%M%S')}.json", json.dumps(asdict(now), indent=1))
             log(f"{keeper['name']} leads; the order and the moves as they were here are kept in {DIR}")
         change.to(led_no_more(now, hosts.here()))

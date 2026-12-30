@@ -38,6 +38,9 @@ test("the hypervisor starts only where the lead is, and ends once it goes", { ti
 	assert.equal(run(path.join(ROOT, "bin/lead"), hostname()).status, 0); // he says so
 	run(HV, "start");
 	assert.ok(await until(() => /memory: \d+ messages/.test(screen())), screen());
+	assert.deepEqual([run(HV, "stop").status, runs()], [0, false]);
+	run(HV, "start");
+	assert.ok(await until(() => /memory: \d+ messages/.test(screen())), screen());
 	hears(1, "laptop");
 	assert.ok(await until(() => !runs()), "it ends");
 	const refused = run(HV, "start");
