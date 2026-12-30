@@ -947,7 +947,7 @@ ${viewjs}
   const search = document.getElementById("search");
   let mode = saved?.mode ?? "tree";
   let cur = saved?.cur ? document.getElementById(saved.cur) : null;
-    const visible = (el) => el.checkVisibility();  // false inside a closed group too, where offsetParent still holds
+  const visible = (el) => el.checkVisibility();  // false inside a closed group too, where offsetParent still holds
   const rows = () => [...rowsEl.querySelectorAll(".ticket")].filter(visible);
   const groups = () => [...rowsEl.querySelectorAll("details.grp")].filter(visible);
 
@@ -1151,7 +1151,10 @@ ${viewjs}
     if (cur) { cur.classList.add("kcur"); if (scroll) cur.scrollIntoView({ block: "nearest" }); }
     showGraph();
   }
+  // A click leaves the browser's focus on the row, whose Enter and Space would act there once a key has moved on.
+  function leaveClicked() { document.activeElement.closest("summary")?.blur(); }
   function moveCur(delta) {
+    leaveClicked();
     const all = [...rowsEl.querySelectorAll(".ticket")], list = all.filter(visible);
     if (!list.length) return;
     let i = list.indexOf(cur);
@@ -1241,6 +1244,7 @@ ${viewjs}
     { group: "move", key: ["J", "K"], short: "group", does: "next or previous group", at: true, run: way("J", jumpGroup) },
     { group: "move", key: ["g", "G"], short: "top, bottom", does: "to the first or the last row", at: true, run: (e) => {
       const top = e.key === "g";
+      leaveClicked();
       scrollTo(0, top ? 0 : document.body.scrollHeight);
       setCur(rows().at(top ? 0 : -1), false);
     } },
@@ -1264,7 +1268,7 @@ ${viewjs}
   function openTarget(hash = location.hash) {
     const el = document.getElementById(hash.slice(1));
     if (!el) return;
-    for (let d = el; d; d = d.parentElement) if (d.tagName === "DETAILS") d.open = true;
+    for (const d of foldsTo(el)) d.open = true;
     if (el.classList.contains("ticket")) setCur(el, false);
     el.scrollIntoView({ block: "start" });
     el.classList.remove("flash");

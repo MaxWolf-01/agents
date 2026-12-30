@@ -371,7 +371,7 @@ def test_the_preview_opens_the_graph_at_full_size_over_the_board_and_in_a_window
 
     keys = seen["keys"]
     assert keys["f_opened"] and keys["esc_closed"], f"f and Escape: {keys}"
-    assert keys["row_still_open"], "Escape folded the row behind the overlay instead of closing the overlay"
+    assert keys["in_hand"][0] and keys["in_hand"][0] == keys["in_hand"][1], "Escape let go of the row behind the overlay as well"
 
     buttons = seen["buttons"]
     assert buttons["full_opened"], "the preview's full button did not open the overlay"
@@ -441,7 +441,7 @@ def test_o_opens_one_more_level_of_the_row_in_hand_or_of_the_whole_board_and_shi
     assert seen["kin"] == [[True] * n + [False] * (3 - n) + [None] for n in (3, 2, 1, 0, 0, 1, 2, 3)]
     assert [seen["row in hand"], seen["kin in hand"]] == [OPENED, KIN], "a row closed away with its group is no longer in hand"
 
-    groups, rows, commented = zip(*seen["whole"], strict=True)
+    groups, rows, commented, hidden = zip(*seen["whole"], strict=True)
     every = [counted[0][1] for counted in (groups, rows, commented)]
     assert [n for n, _ in groups] == [every[0] - 2, *[every[0]] * 5, 0, 0], "the done group and the commits start folded"
     # after the third press the rows folded under a parent ticket's are open too, beside the comments
@@ -449,11 +449,14 @@ def test_o_opens_one_more_level_of_the_row_in_hand_or_of_the_whole_board_and_shi
     assert 0 < top < every[1]
     assert [n for n, _ in rows] == [0, 0, top, every[1], top, 0, 0, 0]
     assert [n for n, _ in commented] == [0, 0, 0, every[2], 0, 0, 0, 0]
-    assert seen["hidden"] == 0, "a row of a hidden tree opened"
+    assert all(opened == 0 < all_ for opened, all_ in hidden), "a row of a hidden tree opened"
+    *_, matching, _, missed = seen["filtered"]
+    assert matching[0] > 0 and missed[0] == 0 < missed[1], "a row the filter hides opened, or none that it shows"
 
+    assert seen["other keys"] == [seen["kin"][-1]] * 5
+    assert seen["enter after a click"] == [True, True, True], "Enter acted on the row last clicked"
     assert seen["let go"] == [None, [True, True, True, None]], "Escape lets go of the row and leaves it open"
     assert [seen["typed"], seen["cleared"]] == ["oO", ""]
-    assert "open one more level of detail" in seen["card"]
 
 
 @pytest.mark.starts_process

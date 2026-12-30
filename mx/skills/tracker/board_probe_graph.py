@@ -101,13 +101,15 @@ with sync_playwright() as pw:
         over["open_after_close"] = page.is_visible("#gfull")
     out["overlay"] = over
 
-    # the two keys, and Escape closing the overlay and leaving the row open
+    # the two keys, and Escape closing the overlay and leaving the row in hand
+    IN_HAND = "document.querySelector('.ticket.kcur')?.id ?? null"
+    before = page.evaluate(IN_HAND)
     page.keyboard.press("f")
     page.wait_for_selector("#gfull " + PAINTED)
     keys = {"f_opened": page.is_visible("#gfull")}
     page.keyboard.press("Escape")
     keys["esc_closed"] = not page.is_visible("#gfull")
-    keys["row_still_open"] = page.evaluate(f"!!document.getElementById('{ROW}')?.open")
+    keys["in_hand"] = [before, page.evaluate(IN_HAND)]
     out["keys"] = keys
 
     # the buttons that do what the two keys do, clicked: the preview's `full` and `window`, and

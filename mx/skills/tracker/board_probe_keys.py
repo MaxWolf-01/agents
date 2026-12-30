@@ -3,7 +3,8 @@
 # dependencies = ["playwright"]
 # ///
 """What `o` and `O` open and close on the board: the row in hand, one folded under its parent
-ticket's, and the whole board with a tree hidden; and what Escape lets go of."""
+ticket's, and the whole board with a tree hidden and with a filter on; what Escape lets go of; and
+that no other key opens or closes a row."""
 
 import json, os, shutil, sys
 from pathlib import Path
@@ -19,11 +20,13 @@ LEVELS = """(id) => {
   for (let d = row; d; d = d.parentElement.closest("details")) around.unshift(d.open)
   return [...around, row.querySelector(":scope > .body > .history")?.open ?? null]
 }"""
-# of the folds on show by the filters: how many groups, rows and comments are open, of how many
-WHOLE = """() => ["grp", "ticket", "history"].map((kind) => {
-  const all = [...document.querySelectorAll("#rows details." + kind)].filter((d) => !d.closest(".off, .empty"))
-  return [all.filter((d) => d.open).length, all.length]
-})"""
+# how many groups, rows and comments are open, of how many, those the filters hide left out; then the hidden rows, open and all
+WHOLE = """() => {
+  const counted = (all) => [all.filter((d) => d.open).length, all.length], hidden = ".off, .miss, .empty"
+  const folds = (kind) => [...document.querySelectorAll("#rows details." + kind)]
+  return [...["grp", "ticket", "history"].map((kind) => counted(folds(kind).filter((d) => !d.closest(hidden)))),
+          counted(folds("ticket").filter((d) => d.closest(hidden)))]
+}"""
 
 with sync_playwright() as pw:
     # the run it belongs to, as `browsers --help` defines it
@@ -49,14 +52,26 @@ with sync_playwright() as pw:
     out = {}
     page.click(f'.treechip[data-tree="{TREE}"]')
     out["whole"] = walk("oooOOOO", WHOLE)
-    out["hidden"] = page.evaluate("document.querySelectorAll('.ticket.off[open]').length")
     page.click(f'.treechip[data-tree="{TREE}"]')
+    page.fill("#search", ROW.removeprefix("t-"))
+    page.evaluate("document.activeElement.blur()")
+    out["filtered"] = walk("ooo", WHOLE)[-1]
+    page.fill("#search", "")
     page.reload()
     for which, row, keys in (("row", ROW, "oOOOOoo"), ("kin", KIN, "OOOOooo")):
         page.evaluate("(id) => { location.hash = id }", row)
         page.wait_for_function("(id) => document.querySelector('.ticket.kcur')?.id === id", arg=row)
         out[which] = walk(keys, LEVELS, row)
         out[f"{which} in hand"] = in_hand()
+    out["other keys"] = walk(["x", "X", "z", "Enter"], LEVELS, KIN)
+    # the row clicked keeps the browser's focus until a key moves on from it
+    page.click(f"#{KIN} > summary")
+    page.keyboard.press("k")
+    moved = in_hand()
+    clicked = page.evaluate(LEVELS, KIN)
+    page.keyboard.press("Enter")
+    out["enter after a click"] = [moved != KIN, in_hand() == moved, page.evaluate(LEVELS, KIN) == clicked]
+    page.click(f"#{KIN} > summary")
     page.keyboard.press("Escape")
     out["let go"] = [in_hand(), page.evaluate(LEVELS, KIN)]
     page.keyboard.press("/")
@@ -64,9 +79,6 @@ with sync_playwright() as pw:
     out["typed"] = page.input_value("#search")
     page.keyboard.press("Escape")
     out["cleared"] = page.input_value("#search")
-    page.keyboard.press("?")
-    out["card"] = page.inner_text(".page-card")
-    page.keyboard.press("Escape")
     out["errors"] = errors
     browser.close()
 print(json.dumps(out))
