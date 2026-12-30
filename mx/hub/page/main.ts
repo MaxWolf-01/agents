@@ -3038,6 +3038,7 @@ const targets = new Map(); // each answering host's {profiles, slots}, as its hu
 function readTargets(host) {
   return readFrom(host, "/api/move-targets").then((o) => { if (o) { targets.set(host, o); drawTools(); } });
 }
+const needTargets = (host) => { if (!targets.has(host)) targets.set(host, null), readTargets(host); };
 const moveMenu = { U: null, doc: null, moving: null }; // the menu open, in which unit's page; `moving` the row armed
 document.addEventListener("pointerdown", (e) => { if (moveMenu.U && !e.target.closest?.("#hub-place, #session-account")) closePlace(); }, true);
 // The profile colours as the hub tab draws them, for a session page, which has its own palette.
@@ -3092,7 +3093,8 @@ function drawPlace(U, doc, where) {
     if (doc === document) where.querySelector(".zoomer").before(mount(h("span", { className: "sep" })), label); // the row over the sidebar
     else where.append(...(where.textContent.trim() ? [mount(h("span", { className: "sep hub-sep", textContent: "|" }))] : []), label);
   } else if (!("plain" in label.dataset) && label.dataset.hub !== "made") label.dataset.plain = label.textContent;
-  if (!targets.has(host)) targets.set(host, null), readTargets(host);
+  needTargets(host);
+  if (open) Place.moveTargets(u, home, answering()).forEach(needTargets); // one that began to answer with the menu open
   addStyle(doc, "hub-place-style", placeStyle(doc));
   const drawn = Place.chip(placesNow(u), open), had = label.querySelector(".hub-chip"), shows = JSON.stringify([U, drawn]); // the row over the sidebar is every unit's
   if (label.dataset.drawn !== shows) {
