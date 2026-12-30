@@ -4,6 +4,7 @@ A session's mailbox is `state() / "mail" / <session id>/`, one JSON file per unr
 
     {"id": str, "about": str, "from": str, "subject": str, "body": str, "at": float, "wake": bool}
 
+A reader passes over a field it does not know, and a writer keeps it as it was, since an older mx and a newer one share the messages, on one machine and between two.
 A letter, one with `"letter": true`, wakes nobody and waits until its session opens it (`sessions inbox`), where the base harness tells a session who wrote it (LETTERS); on any other it is a message as the rest.
 What a session opened is kept in `state() / "mail-read" / <session id>/`.
 
@@ -214,7 +215,7 @@ def deposit(session_id: str, message: dict) -> Path:
     """Store `message` in `session_id`'s mailbox, replacing an earlier message with the same `about` where newer."""
     folder = box(resolve_session(session_id))
     path = folder / mail_filename(str(message.get("about", "")), str(message["id"]))
-    payload = {
+    payload = {key: value for key, value in message.items() if value or key not in ("machine", "status", "letter")} | {
         "id": str(message["id"]),
         "about": str(message.get("about", "")),
         "from": str(message.get("from", "")),
@@ -222,7 +223,7 @@ def deposit(session_id: str, message: dict) -> Path:
         "body": str(message["body"]),
         "at": float(message.get("at", time.time())),
         "wake": bool(message.get("wake", True)),
-    } | {key: str(message[key]) for key in ("machine", "status") if message.get(key)} | ({"letter": True} if message.get("letter") else {})
+    }
     with locked_dir(folder):
         if (existing := load_message(path)) is not None and not should_replace(existing, payload):
             return path
