@@ -607,6 +607,8 @@ def test_the_status_reads_as_a_page_of_what_there_is(own) -> None:
     ('command = "x"\nbudgets = ["here"]', "not ['here']"),
     *((f'command = "x"\nbudgets = ["agy/3p"]\nminutes = {minutes}', why) for minutes, why in (
         ("inf", "not inf"), ("nan", "not nan"), ("-5", "not -5"), ("0", "not 0"), ("1" + "0" * 400, "too large"))),
+    ('command = "x"\nbudgets = ["agy/3p"]\npoints = 0', "points is above 0 and at most 100, not 0"),
+    ('command = "x"\nbudgets = ["agy/3p"]\ndue = 1', "due is true or false, not 1"),
 ])
 def test_a_job_file_that_is_none_is_named_with_why(own, text: str, why: str) -> None:
     own.job("x", text)
@@ -1197,6 +1199,66 @@ def test_the_results_of_a_job_are_listed_the_last_first_and_printed_whole(own) -
     assert own.says("results", "posts").splitlines()[1].endswith("  https://x/one  Post: one")
     assert own.says("results", "posts", "https://x/two").endswith("\n\nIt says two.\n")
     assert "has no result of three" in own.refuses("results", "posts", "three")
+
+
+RETROS = 'command = "retros"\nbudgets = ["claude/personal"]\npoints = 3.5\ndue = true\n'
+DUE = {"new": 1, "backfill": 0, "waiting": ["the retro of dotfiles: 12 merges into its trunks"]}
+
+
+def retros_of(own) -> dict:
+    return json.loads(own.says("status", "--json"))["jobs"]["retros"]
+
+
+def test_an_item_that_does_not_fit_under_the_cap_waits_and_the_next_job_goes_on(own) -> None:
+    own.job("retros", RETROS)
+    own.job("videos", 'command = "true"\nbudgets = ["claude/personal"]\n')
+    own.says("set", "claude/personal", "--rate", "1000", "--until", "93")
+    put("left", job="retros", budget="claude/personal", **DUE)
+    read(90, budget="claude/personal")
+    assert says_of(own, "claude/personal") == "videos is next"
+    assert retros_of(own)["held"] == {"claude/personal": "at its cap: an item of retros, about 3.5 points, does not fit beside 90.0 used and 0.0 running, of 93"}
+    read(92.5, budget="claude/personal")
+    assert says_of(own, "claude/personal").startswith("at its cap: an item of retros, ")
+    read(89.5, budget="claude/personal")
+    assert says_of(own, "claude/personal") == "retros is next" and retros_of(own)["held"] == {"claude/personal": None}
+
+
+def test_what_is_due_says_what_it_waits_for_where_the_plan_puts_it_last_or_leaves_it_out(own) -> None:
+    own.job("retros", RETROS)
+    own.job("videos", 'command = "true"\nbudgets = ["claude/personal"]\n')
+    own.says("set", "claude/personal", "--rate", "1000")
+    read(10, budget="claude/personal")
+    put("left", job="retros", budget="claude/personal", **DUE)
+    for plan, why in (([{"job": "videos"}, {"job": "retros"}], "videos goes first"), ([{"job": "videos"}], "the plan leaves it out")):
+        own.says("plan", json.dumps({"claude/personal": plan}))
+        assert f"  the retro of dotfiles: 12 merges into its trunks\n  held on claude/personal: {why}\n" in own.says("status")
+    own.says("set", "claude/personal", "--rate", "1000000000")
+    own.says("plan", json.dumps({"claude/personal": [{"job": "videos"}, {"job": "retros"}]}))
+    put("start", run="a", budget="claude/personal", job="videos", entry=0)
+    assert retros_of(own)["held"] == {"claude/personal": "the first item of videos shows what one costs"}
+
+
+def test_what_falls_due_is_counted_and_shown_as_held_while_the_rate_is_0_and_starts_once_there_is_one(desktop: Desktop) -> None:
+    own, runs = desktop.own, []
+    own.job("retros", RETROS)
+    desktop.answers["left"] = lambda command: (0, json.dumps({"new": 0, "backfill": 0, "waiting": []} if runs else DUE), "")
+    desktop.answers["one"] = lambda command: (runs.append(command) or 0, '{"item": "dotfiles", "title": "the retro of dotfiles"}', "")
+    desktop.stand.run(lambda: desktop.stand.now > 1_800_010_000)
+    assert "  the retro of dotfiles: 12 merges into its trunks\n  held on claude/personal: off: its rate is 0\n" in own.says("status")
+    assert desktop.log("start") == []
+    assert {e["job"] for e in desktop.log("left")} == {"retros"}, "any other job is counted where its budget is open"
+    own.says("set", "claude/personal", "--rate", "1000")
+    desktop.stand.run(lambda: bool(runs) and "12 merges" not in own.says("status"))
+    assert desktop.stand.now < 1_800_010_000 + drain.IDLE_POLL, "its end has it counted again"
+    assert [e["job"] for e in desktop.log("start")][0] == "retros"
+
+
+def test_a_machine_that_has_nothing_to_start_now_leaves_what_was_due_in_the_status(own) -> None:
+    own.job("retros", RETROS)
+    put("left", job="retros", budget="claude/personal", **DUE)
+    put("start", run="a", budget="claude/personal", job="retros", entry=None)
+    put("end", run="a", outcome="nothing", item=None, title=None, error=None)
+    assert retros_of(own)["left"] == {"claude/personal": {**DUE, "new": 0}}
 
 
 def test_every_job_of_this_repo_loads_and_those_on_gemini_are_the_ones_cleared_for_it(own) -> None:
