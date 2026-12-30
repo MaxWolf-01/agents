@@ -462,17 +462,17 @@ def test_a_checkout_that_asked_for_nothing_yet_is_held_by_its_full_name(home: Pa
 def test_the_order_is_given_again_while_a_start_takes_long(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
     put(item("a"), item("b"))
     machines([RUNS_C := reads("agent@xmg19", runs=(C,))])
-    told, twice = [], threading.Event()
+    told, heard = [], threading.Event()
 
     def tell(target: str, order: dict) -> None:
         told.append(order["held"])
-        if len(told) == 3:
-            twice.set()
+        if C in order["held"]:
+            heard.set()
 
     def slow(one, target: str, number: str, lock: int) -> tuple[int, str]:
         assert queue.Hold(("c",), until="07:30").run([]) == 0
         assert queue.First(("a",)).run([]) == 0
-        assert twice.wait(120)
+        assert heard.wait(120), "the hold made meanwhile was never told"
         return 0, ""
     monkeypatch.setattr(queue, "tell", tell)
     monkeypatch.setattr(queue, "LOOK", 0.01)
