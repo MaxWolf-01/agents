@@ -1,6 +1,7 @@
 """Checks for what a retro's run decides (`retro_decisions.py`), each rule called with values: no check
 starts a process, reads a file or looks at the clock. The oracles are the retro's own tickets
-(retro-semi-automated, retro-runs-after-ten-merges, retro-take-ups-reach-a-worker-without-max) and
+(retro-semi-automated, retro-runs-after-ten-merges, a-retro-runs-at-most-every-three-days,
+retro-take-ups-reach-a-worker-without-max) and
 `retro_run.py --help`. That a run does what is decided here is test_retro_run.py's.
 Run: make test, or pytest on this file with tyro, pyyaml and markdown-it-py[linkify].
 """
@@ -9,7 +10,7 @@ import fnmatch
 import json
 import subprocess
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -27,14 +28,10 @@ TERMS = Terms(AGENTS, SINCE, FIRST, "", [], "base1")
 
 
 # ── whether it is due ────────────────────────────────────────────────────────
-# The ticket's rule (retro-runs-after-ten-merges): the count of merges, the starts of earlier runs and
-# the newest commit.
+# The tickets' rules: the count of merges and the newest commit (retro-runs-after-ten-merges), and the starts
+# of earlier runs (a-retro-runs-at-most-every-three-days).
 
 A_COMMIT = f"a commit at {stamp(FIRST)} in /repo (0123abc)"
-
-
-EAST = timezone(timedelta(hours=10))
-"""A host ten hours east of UTC, whose day starts at 14:00 UTC."""
 
 
 def test_a_gated_run_waits_for_its_number_of_merges() -> None:
@@ -45,28 +42,16 @@ def test_a_gated_run_waits_for_its_number_of_merges() -> None:
         f"10 merges into its trunks since {stamp(FIRST)}", "")
 
 
-def test_a_day_with_many_merges_starts_one_run() -> None:
-    ran = [FIRST + DAY]  # 12:00 on the host
-    assert decide.gate(10, 20, FIRST + DAY, FIRST + DAY + timedelta(hours=11), ran, A_COMMIT, EAST) == ("", (
-        f"due (20 merges into its trunks since {stamp(FIRST + DAY)}), "
-        f"but 1 run started today, the most it takes")), "13:00 UTC is the same host day as 02:00 UTC, 12:00 and 23:00 there"
-    assert decide.gate(10, 20, FIRST + DAY, FIRST + DAY + timedelta(hours=13), ran, A_COMMIT, EAST)[0], \
-        "15:00 UTC is the next host day, though the same UTC day"
-
-
-def test_no_more_than_three_gated_runs_start_in_any_seven_days() -> None:
-    starts, ran = [], []
-    for day in range(1, 9):
-        now = FIRST + day * DAY
-        due, held = decide.gate(1, 1, now - DAY, now, starts, A_COMMIT)
-        if due:
-            ran.append(day)
-            starts.append(now)
-        else:
-            last_held = held
-
-    assert ran == [1, 2, 3, 8], "day 8's seven days hold days 2 and 3 alone"
-    assert last_held.endswith("but 3 runs started in the 7 days to today, the most it takes")
+def test_a_due_run_is_held_until_three_days_after_the_last_start() -> None:
+    last = FIRST + DAY
+    ran = [FIRST - 5 * DAY, last]
+    assert decide.gate(10, 20, FIRST, last + 3 * DAY - timedelta(seconds=1), ran, A_COMMIT) == ("", (
+        "due (20 merges into its trunks since 2026-10-12T02:00:00Z), "
+        "but held until 2026-10-16T02:00:00Z, 3 days after its last start"))
+    assert decide.gate(10, 20, FIRST, last + 3 * DAY, ran, A_COMMIT) == (
+        "20 merges into its trunks since 2026-10-12T02:00:00Z", "")
+    assert decide.gate(10, 0, FIRST, FIRST + 14 * DAY, [FIRST + 13 * DAY], A_COMMIT) == ("", (
+        f"due (the 14-day backstop, with {A_COMMIT}), but held until 2026-10-28T02:00:00Z, 3 days after its last start"))
 
 
 def test_a_gated_run_with_a_commit_and_too_few_merges_is_due_fourteen_days_after_its_last_and_with_no_commit_never() -> None:

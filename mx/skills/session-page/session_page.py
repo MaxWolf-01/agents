@@ -91,6 +91,20 @@ CARRIED_ITEM = re.compile(r"^- \[([^\]]+)\]", re.M)  # the handle a question or 
 # was read, and the session it named. `successors` asks every session beside the one being read
 # for its `previous`, so without it a process reading N sessions reads each of those files N times.
 PREVIOUS_READ: dict[str, tuple[tuple[int, ...], str]] = {}
+
+
+@dataclass(frozen=True)
+class Following:
+    """Per-place lookups used when reading many sessions in one pass.
+    Each directory's `previous` is scanned once per place (`following_in`), and `homes` and `resolve` cache neighbourhood lookups for the pass."""
+
+    before: Callable[[Path, str], str]
+    after: Callable[[Path, str], tuple[str, ...]]
+    homes: Callable[[], Iterable[Path]] = homes
+    resolve: Callable[[Path], Path] = Path.resolve
+
+
+FOLLOWING: ContextVar[Following | None] = ContextVar("FOLLOWING", default=None)
 # A `previous` changed less than this long ago is read every time rather than remembered: a rewrite
 # within one tick of the filesystem's clock can leave its size and times as they were. Two seconds
 # is FAT's tick, the coarsest a local filesystem keeps; a network filesystem whose server's clock
@@ -300,7 +314,14 @@ def write_whole(path: Path, text: str) -> None:
         part.unlink(missing_ok=True)
 
 
-def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = ()) -> "Session":
+def read_session(
+    directory: Path,
+    transcript: Path,
+    pending: tuple[dict, ...] = (),
+    *,
+    registered: dict[str, str] | None = None,
+    resolve_tickets: Callable[[Path], Callable[[str, str], qualified.Named | None]] = qualified.resolver,
+) -> "Session":
     """The session `directory` holds, with each turn's messages read from `transcript`. `pending`
     is entries the transcript does not hold yet, read as though it ended on them: Claude Code writes
     a tool call there only after the call's PostToolUse hooks have run.
@@ -322,7 +343,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     root = agent.parent if agent else started_in(entries) or directory
     turns = read_turns(directory / "turns")
     chats = read_chats(directory / "turns")
-    turns = [replace(t, notes=notes_of(directory, t)) for t in held_in_tickets(turns, root / tracker.TICKETS)]
+    turns = [replace(t, notes=notes_of(directory, t)) for t in held_in_tickets(turns, root / tracker.TICKETS, resolve_tickets)]
     written = written_at(entries, directory, turns)
     turns = [replace(t, written=min(filter(None, (written.get(t.number), t.written)), default=None)) for t in turns]
     spoken = said(entries)
@@ -347,7 +368,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     others = after | ({before.name: before} if before else {})
     return Session(
         id=session,
-        name=registered_names().get(session, ""),
+        name=(registered_names() if registered is None else registered).get(session, ""),
         called=record["code"] if (record := by_context(session)) else "",
         repo=Path(str(front["repo"])) if "repo" in front else started_in(entries) or root,
         title=title or kept_title(transcript, entries) or f"session {session[:8]}",
@@ -387,12 +408,16 @@ def notes_of(directory: Path, turn: Turn) -> str:
     return re.sub(r"\A---\n.*?^---\n", "", path.read_text(), flags=re.S | re.M).strip() if path.exists() else ""
 
 
-def held_in_tickets(turns: list[Turn], tickets: Path) -> list[Turn]:
+def held_in_tickets(
+    turns: list[Turn],
+    tickets: Path,
+    make_resolver: Callable[[Path], Callable[[str, str], qualified.Named | None]] = qualified.resolver,
+) -> list[Turn]:
     """Each turn with what the tracker at `tickets` holds under every ticket's question it asks: a
     tag that names no question there, a retired ticket's or a closing comment's detail entry, is
     held as none. A ticket's question put to the user in several turns stays with the latest, which
     is the one the user is reading."""
-    resolve = qualified.resolver(tickets)
+    resolve = make_resolver(tickets)
     latest = {q.handle: t.number for t in turns for q in t.questions if isinstance(q, TicketQuestion)}
 
     def held(q: Question | TicketQuestion) -> Question | TicketQuestion:
@@ -436,8 +461,8 @@ def predecessor(directory: str | os.PathLike) -> str:
 def sessions_before(directory: Path) -> Iterator[Path]:
     """The directories of the sessions `directory`'s goes on from, over handoffs, the last one first; that of one which has
     none here is where it would be beside the one it handed over to."""
-    passed = {directory.name}
-    while (named := predecessor(directory)) and named not in passed:
+    following, passed = FOLLOWING.get(), {directory.name}
+    while (named := following.before(directory.parent, directory.name) if following is not None else predecessor(directory)) and named not in passed:
         passed.add(named)
         yield (directory := kept_in(directory, named))
 
@@ -487,17 +512,38 @@ def fork_of(directory: Path) -> "Fork | None":
     return Fork(host=host, session=session, page=page / PAGE, title=title_of(page), pulled=pulled)
 
 
+def following_in(place: Path, looked: Callable[[str], object] = lambda path: None) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+    """Every `previous` directly under `place` in one pass: `{session: previous}` and `{previous: (session, ...)}`."""
+    before: dict[str, str] = {}
+    after: dict[str, list[str]] = {}
+    try:
+        with os.scandir(place) as entries:
+            for entry in entries:
+                if entry.is_dir() and (named := predecessor(entry.path)):
+                    looked(os.path.join(entry.path, PREVIOUS))
+                    before[entry.name] = named
+                    if named != entry.name:
+                        after.setdefault(named, []).append(entry.name)
+    except OSError:
+        return {}, {}
+    return before, {k: tuple(sorted(v)) for k, v in after.items()}
+
+
 def successors(directory: Path) -> dict[str, Path]:
     """The directories of the sessions whose `previous` names `directory`'s, by id, wherever they are
     (`neighbourhoods`), whether or not they hold a page yet: one handoff split into several has
     several."""
-    found = {}
+    found, following = {}, FOLLOWING.get()
     for place in reversed(neighbourhoods(directory)):  # the nearest place wins for a session found twice
-        if place.is_dir():
+        if following is not None:
+            named = following.after(place, directory.name)
+        elif place.is_dir():
             # by os's own calls on strings: this runs once for every session beside each one read
             with os.scandir(place) as entries:
                 named = [e.name for e in entries if e.name != directory.name and e.is_dir() and predecessor(e.path) == directory.name]
-            found |= {name: place / name for name in named}
+        else:
+            continue
+        found |= {name: place / name for name in named}
     return found
 
 
@@ -557,9 +603,11 @@ def neighbourhoods(directory: Path) -> list[Path]:
     """Where another session's directory may sit, seen from `directory`'s: beside it; in any of
     `base_harness.homes`; and in the agent repo it commits into, where a session that ended before mx
     kept the records outside the checkout left its page."""
-    agent = agent_repo_of(directory)
-    places = [directory.parent, *(place / PAGES for place in homes()), *([agent / SESSIONS.name] if agent else [])]
-    return list({place.resolve(): place for place in places}.values())
+    agent, following = agent_repo_of(directory), FOLLOWING.get()
+    all_homes = following.homes() if following else homes()
+    resolve = following.resolve if following else Path.resolve
+    places = [directory.parent, *(place / PAGES for place in all_homes), *([agent / SESSIONS.name] if agent else [])]
+    return list({resolve(place): place for place in places}.values())
 
 
 def registered_names() -> dict[str, str]:
@@ -1960,13 +2008,17 @@ def assemble(v: View, now: datetime) -> str:
 {GLYPHS}
 <header class="bar">
   <span class="v-meta where"><span title="the repo the session runs in">{esc(session.repo.name)}</span><span class="sep">/</span><button class="id" id="session-id" data-session="{esc(session.directory.name)}" data-copy="{esc(session.called or session.id)}" title="{esc(copies)}">{esc(session.called or session.id[:8])}</button>{name}{account}</span>{newest_control(v.rows)}
-  <button class="icon view-toggle" id="view-toggle" aria-controls="{QUESTIONS}" aria-label="the turns"><span class="to-turns">{ICONS["turns"]}</span><span class="to-tasks">{ICONS["tasks"]}</span></button>
   <button class="icon" id="keys" aria-label="keyboard shortcuts" aria-keyshortcuts="?"><kbd>?</kbd></button>
   <button class="icon" id="scheme" aria-label="colour scheme" aria-keyshortcuts="I">
     <svg class="sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
     <svg class="moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
   </button>
 </header>
+<nav class="views" id="views" aria-label="what the page shows">
+  <button type="button" data-view="turns" aria-controls="turns-pane">Turns</button>
+  <button type="button" data-view="tasks" aria-controls="{QUESTIONS}">Tasks <b class="v-num"></b></button>
+  <button type="button" data-view="timeline" aria-controls="{COLUMN}">Timeline</button>
+</nav>
 <main class="panes">
   <div class="left">
     <div class="pane" id="turns-pane">
@@ -2197,12 +2249,21 @@ def folded_chats(rows: list[Row]) -> str:
 
 def chat_group(r: Row) -> str:
     """A chat turn in the timeline: its reply's first line, quiet, with no number."""
-    first = next((line for line in r.turn.reply.splitlines() if line.strip()), "")
-    text = esc(strip_tags(inline(first.strip().lstrip("#-*> ").strip())))
+    text = esc(first_line(r.turn.reply))
     return f"""
     <section class="group chat" id="tl-{r.key}">
       <span class="turn-ref"></span><div class="tl"><a class="hl" href="#{r.key}" tabindex="-1" title="{text}">{text}</a></div>
     </section>"""
+
+
+def first_line(markdown: str) -> str:
+    """The first line of text a markdown document shows, its markup gone: what a mark opens there may close lines later."""
+    for token in MARKDOWN.parse(markdown, {"paths": False}):
+        shown = token.content if token.type in ("fence", "code_block") else "".join(
+            "\n" if t.type in ("softbreak", "hardbreak") else t.content for t in token.children or ())
+        if shown.strip():
+            return shown.strip().splitlines()[0]
+    return ""
 
 
 def timeline_row(r: Row) -> str:
@@ -2215,8 +2276,7 @@ def timeline_row(r: Row) -> str:
 def newest_control(rows: tuple[Row, ...]) -> str:
     """The control that takes the reader to the newest turn, showing its number, or `chat` for a
     chat turn, which the page marks while a turn has arrived that the reader has not reached. It
-    sits in the timeline's head, and in the bar where the timeline is a sheet; nothing where there
-    is no turn."""
+    sits in the timeline's head, and in the bar on a phone; nothing where there is no turn."""
     if not rows:
         return ""
     label = f"turn {rows[0].key}" if isinstance(rows[0].turn, Turn) else "a chat turn"
@@ -2268,7 +2328,6 @@ ICONS = {
     "page": svg('<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/>', 15),
     "file": svg('<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>', 15),
     "turns": svg('<path d="M4 6h16M4 12h16M4 18h10"/>', 18),
-    "tasks": svg('<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>', 18),
     "newest": svg('<path d="M17 18 12 13l-5 5"/><path d="M17 11 12 6l-5 5"/>'),
     "up": svg('<path d="m18 15-6-6-6 6"/>'),
     "down": svg('<path d="m6 9 6 6 6-6"/>'),
@@ -2375,7 +2434,7 @@ def tasks_column(v: View) -> str:
     return f"""
     <section class="tasks" id="{QUESTIONS}" aria-labelledby="tasks-title" tabindex="-1">
       <div class="t-head"><h2 class="unseen" id="tasks-title">Tasks</h2><span class="grow"></span>{button("play", "Enter", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "The keys are the same in there.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-tasks" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the tasks"{tip("Fold the tasks" + chr(10) + "The timeline gets the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
-      <div class="t-list">{body}</div>
+      <div class="t-list"><div class="t-sent" id="sent" hidden></div>{body}</div>
     </section>"""
 
 
@@ -2431,7 +2490,8 @@ def card_dialog(v: View) -> str:
     settled = v.session.settled
     cards = [todo_card(t, i, outcome(i, settled)) if isinstance(i, ToDo) else decide_card(t, i, outcome(i, settled))
              for t in v.session.turns for i in held_here((*t.questions, *t.todos), settled)]
-    return f"""<div class="card-dialog" id="card-dialog" hidden><div class="d-card">{"".join(cards)}
+    return f"""<div class="card-dialog" id="card-dialog" hidden><div class="d-card">
+  <div class="card-top"><button type="button" class="ib" data-key="[" aria-label="the item before">{ICONS["left"]}</button><button type="button" class="ib" data-key="]" aria-label="the item after">{ICONS["right"]}</button><button type="button" class="ib" data-act="close" aria-label="close">{ICONS["x"]}</button></div>{"".join(cards)}
   <section class="review" id="review" aria-label="the batch" tabindex="-1" hidden></section>
 </div></div>
 <template id="note-upload"><button type="button" class="ib" aria-label="Upload a file"{tip("Upload a file" + chr(10) + "Its path goes into the note at the cursor, as a pasted or dropped file's does.")}>{ICONS["attach"]}</button></template>"""
@@ -2525,7 +2585,7 @@ def card(*, cls: str, anchor: str, handle: str, kind: str, rail: str, headline: 
     what n gives it, a note, or the answer itself where it offers no option to pick; `opens` is what
     o opens; `out` is how it was answered, which opens the card and makes it read-only, as page.js makes one whose
     answer was sent; `data`, the card's further `data-` attributes, which page.js reads."""
-    opening = f"<span><kbd>o</kbd> {opens}</span>" if opens else ""
+    opening = card_key("o", opens) if opens else ""
     answered = f'<p class="answer">{out.glance}</p>' + (f'<p class="v-meta">{out.where}</p>' if out.where else "") if out else ""
     attributes = "".join(f' data-{name}="{esc(value)}"' for name, value in {"handle": handle, "kind": kind, **(data or {})}.items())
     return f"""
@@ -2536,11 +2596,21 @@ def card(*, cls: str, anchor: str, handle: str, kind: str, rail: str, headline: 
     <h3 class="v-h2">{headline}</h3>
     <p class="v-meta from">{meta}</p>
     <div class="card-body">{body}</div>
-    <p class="keys-row past-keys v-meta">{opening}<span><kbd>[</kbd> <kbd>]</kbd> items</span><span><kbd>Esc</kbd> back</span></p>
-    <p class="keys-row v-meta">{opening}{keys}<span><kbd>w</kbd> wait what</span><span><kbd>n</kbd> {noted}</span><span><kbd>u</kbd> clear</span><span><kbd>[</kbd> <kbd>]</kbd> items</span><span><kbd>r</kbd> review</span></p>
-    <p class="staged v-small" hidden></p>
+    <div class="card-foot">
+      <p class="keys-row past-keys v-meta">{opening}{ITEM_KEYS}{card_key("Escape", "back", "Esc")}</p>
+      <p class="keys-row v-meta">{opening}{keys}{card_key("w", "wait what")}{card_key("n", noted)}{card_key("u", "clear")}{ITEM_KEYS}{card_key("r", "review")}</p>
+      <p class="staged v-small" hidden></p>
+    </div>
   </div>
 </article>"""
+
+
+def card_key(key: str, does: str, shown: str = "") -> str:
+    """What a key does on a card, which a click or a tap on it does too. Out of the Tab order: the keyboard has the key."""
+    return f'<button type="button" class="key" data-key="{key}" tabindex="-1"><kbd>{shown or key}</kbd> {does}</button>'
+
+
+ITEM_KEYS = f'<span class="items"><button type="button" class="key" data-key="[" tabindex="-1"><kbd>[</kbd></button> {card_key("]", "items")}</span>'
 
 
 def asked_in(turn: Turn, verb: str = "asked") -> str:
@@ -2607,7 +2677,7 @@ def option_table(q: Question, picked: str = "") -> str:
 def todo_card(turn: Turn, d: ToDo, out: Outcome | None) -> str:
     detail = f'<p class="q-detail">{inline(d.detail)}</p>' if d.detail else ""
     return card(cls="todo", anchor=d.tag.lower(), handle=d.handle, kind="do", rail=d.tag, headline=inline(d.headline),
-                meta=asked_in(turn, "listed"), body=detail + leaned(d), out=out, keys="<span><kbd>d</kbd> done</span><span><kbd>x</kbd> dismiss</span>")
+                meta=asked_in(turn, "listed"), body=detail + leaned(d), out=out, keys=card_key("d", "done") + card_key("x", "dismiss"))
 
 
 def ticket_question_anchor(c: TicketQuestion) -> str:

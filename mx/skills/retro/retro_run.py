@@ -62,8 +62,9 @@ commit finish. On Linux, a run killed outright takes a stage it runs here down w
 A new run given --after-merges N first checks whether it is due: when the trunks of the repos whose
 code its lens pass reads took N merges since the period's start, or {backstop} days have passed
 since it and one of its repos has a commit on any branch since. A run that is due is still held
-once {caps} started, counted from the runs its log names, today included, in the host's calendar
-days. One not due, or held, logs why it skipped and exits 3, having run no stage.
+until {apart} days after the project's last start in its log.
+Resuming a run is no new start.
+A run not due, or held, logs why it skipped and exits 3, having run no stage.
 
 A run that ended without its commit, once collect had finished, is resumed with --resume and its
 directory: it keeps the run's repo, period, focus and seed, picks up at the first stage that left
@@ -113,7 +114,7 @@ from base_harness import recording_homes  # noqa: E402
 from in_step import underway_in  # noqa: E402
 from retro_collect import git, parse_time, stamp  # noqa: E402
 from retro_decisions import (  # noqa: E402
-    BACKSTOP, CAPS, FIRST_WEEKS, REPO, REPORT_PATH, SEND_AT_MOST, TAKE_UPS, WORKFLOW, Kind, Reach, Read, Stage, Terms,
+    APART, BACKSTOP, FIRST_WEEKS, REPO, REPORT_PATH, SEND_AT_MOST, TAKE_UPS, WORKFLOW, Kind, Reach, Read, Stage, Terms,
     batches, code_of, commit_message, delegation, dirname, earlier_reports, environment, failure, filing, gate, held, kept_repos, launch, pack, period_start,
     picked_up, prompt_values, reach, resumed, stage_prompt, stages_command, stages_to_run, start_line, started, take_ups, told_line, uncommittable, uncommitted,
     went_wrong, why_started)
@@ -648,8 +649,7 @@ class Args:
 
 
 if __name__ == "__main__":
-    caps = " or ".join(f"{n} run{'s' * (n > 1)} in {'a day' if days == 1 else f'{days} days'}" for n, days in CAPS)
-    args = tyro.cli(Args, description=__doc__.format(backstop=BACKSTOP.days, caps=caps, untold=UNTOLD))
+    args = tyro.cli(Args, description=__doc__.format(backstop=BACKSTOP.days, apart=APART.days, untold=UNTOLD))
     run_retro(args.repo, args.data, args.homes, parse_time(args.since) if args.since else None, args.focus, args.seed,
               resume=args.resume, after_merges=args.after_merges, model=args.model, effort=args.effort, first_weeks=args.first_weeks,
               place=args.place, stages_only=args.stages_only, send_at_most=args.send_at_most, unprompted=args.unprompted)

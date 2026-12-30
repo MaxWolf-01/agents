@@ -30,7 +30,7 @@ retro under way and starts no later one.
 
   ok    the retro committed its report, REPO/agent/retro/report.html, which
         the line names as its page
-  skip  not due, or held to its caps (the retro exited 3), saying which
+  skip  not due, or held by its cap (the retro exited 3), saying which
   fail  the retro was refused, failed, stopped, or left its report uncommitted
 
 A run that cannot start (no retro, or with --repos no list) logs its fail as the

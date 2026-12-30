@@ -15,7 +15,7 @@ from one_machine import one_machine
 ROOT = Path(__file__).resolve().parent.parent
 RELEASE_RUNS = ("Makefile", ".githooks/pre-commit", "tools/changelog_section.py", "tools/release_check", "mx/bin/mq", "mx/skills/mq/mq.py", "mx/skills/mq/move_branch.py",
                 "mx/bin/run-checks", "mx/skills/run-checks/run_checks.py", "mx/skills/run-checks/check_runs.py",
-                "mx/skills/run-checks/check_needs.py", "mx/skills/run-checks/on_host.py", "mx/bin/hosts",
+                "mx/skills/run-checks/check_needs.py", "mx/skills/run-checks/on_host.py", "mx/bin/hosts", "mx/hub/__init__.py", "mx/hub/translation.py",
                 *(str(path.relative_to(ROOT)) for path in (ROOT / "mx/adapters").glob("**/*.py")))
 PLUGIN = "mx/.claude-plugin/plugin.json"
 MANIFESTS = ("mx/.antigravity-plugin/plugin.json", PLUGIN)
@@ -53,9 +53,11 @@ def test_a_release_queued_behind_a_merge_lands_after_it_and_holds_the_version_an
     assert (merge.wait(), release.wait()) == (0, 0)
     assert git(repo, "log", "--first-parent", "--format=%s", "master").splitlines() == [
         "mx v1.0.1", "feat: the feature the release ships", "mx v1.0.0"]
-    assert git(repo, "show", "--format=", "--name-only", "master").splitlines() == [*MANIFESTS, "mx/CHANGELOG.md"]
+    assert git(repo, "show", "--format=", "--name-only", "master").splitlines() == [*MANIFESTS, "mx/CHANGELOG.md", "mx/hub/page/released.js"]
     assert [json.loads(git(repo, "show", f"master:{manifest}")) for manifest in MANIFESTS] == [{"version": "1.0.1"}] * 2
     assert git(repo, "show", "master:mx/CHANGELOG.md") == "## 1.0.1\n\n- feat: the feature the release ships\n\n## 1.0.0\n\n- the first release"
+    script = git(repo, "show", "master:mx/hub/page/released.js")
+    assert "console.log(what)" in script and ": string" not in script
     assert git(repo, "rev-parse", "mx-v1.0.1^{commit}") == git(repo, "rev-parse", "master")
     assert git(repo, "cat-file", "-t", "mx-v1.0.1") == "tag"
     assert (repo / "mx/CHANGELOG.md").read_text() == "a line nobody committed\n"
@@ -130,7 +132,9 @@ def releasing(tmp_path: Path, files: dict[str, str]) -> tuple[Path, dict[str, st
     for manifest in MANIFESTS:
         (repo / manifest).parent.mkdir()
         (repo / manifest).write_text('{"version": "1.0.0"}\n')
-    for path, text in {"mx/CHANGELOG.md": "## 1.0.0\n\n- the first release\n\n", **files}.items():
+    (repo / "mx/hub/page").mkdir()
+    for path, text in {"mx/CHANGELOG.md": "## 1.0.0\n\n- the first release\n\n",
+                       "mx/hub/page/main.ts": "const what: string = 'the page';\nconsole.log(what);\n", **files}.items():
         (repo / path).write_text(text)
     (tmp_path / "scratch").mkdir()
     git(repo, "init", "-q", "-b", "master")
