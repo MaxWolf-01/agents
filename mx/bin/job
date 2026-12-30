@@ -20,9 +20,9 @@
 #        job mail stop | start | again <name>
 #   run    starts <command> in a tmux session named job-<name>, with its
 #          stdout and stderr going to the job's log and to the session's pane,
-#          and returns after its first second: a command that has exited
-#          non-zero by then makes `run` exit 1 with the status line and the
-#          log's last line. The session closes when the command has ended and
+#          and returns after its first second ($JOB_RUN_WAIT gives another
+#          number): a command that has exited non-zero by then makes `run`
+#          exit 1 with the status line and the log's last line. The session closes when the command has ended and
 #          the job's last message (below) is sent or kept, or, while someone
 #          is attached to it, when they detach. A <name> whose job has ended
 #          is replaced: the new run takes the name and the ended run becomes
@@ -446,7 +446,7 @@ cmd_run() {
     # A command that dies at once, as a server on a taken port does, is a
     # failed start, not a started job: the caller would otherwise go on to
     # measure whatever already holds the port.
-    ends_in 1
+    ends_in "${JOB_RUN_WAIT:-1}"
     until_event job "$dir" ends "$ends"
     case $event in gone|removed) echo "job: $name's runner died as it started" >&2; exit 1 ;; esac
     if [ -f "$status" ]; then
@@ -1110,14 +1110,17 @@ await_command() {
                 terminal_to "$command"
                 bg %?job-exec >/dev/null
                 wait_in_loop "$command" ;;
-            19|20) wait_in_loop -f "$command" ;;  # SIGSTOP, SIGTSTP
+            # SIGSTOP, SIGTSTP. With `-n`, as bash 5.3's `wait -f` alone asks again and again, a whole core's worth, for as
+            # long as a stop lasts.
+            19|20) wait_in_loop -n -f "$command" ;;
             *) wait_in_loop "$command" ;;
         esac
         rc=$?
     done
-    # The command can have ended just after a `wait` that told of its stop (SIGSTOP to SIGTTOU).
+    # The command can have ended just after a `wait` that told of its stop (SIGSTOP to SIGTTOU), or after a `wait -n`, which
+    # says 127, as of no job, while a stopped command that was continued is ending.
     # Not asked again after a `wait` that a trap interrupted: bash may have lost that exit, and would wait for good.
-    (( rc < 147 || rc > 150 )) || { wait "$command"; rc=$?; }
+    (( rc != 127 && (rc < 147 || rc > 150) )) || { wait "$command"; rc=$?; }
     [ -n "$in_front" ] || return
     # What the command left running is not to get the pane's signals.
     terminal_to $$

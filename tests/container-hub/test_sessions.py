@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import fakes
 from check import bin_module
 from fakes import InProcess, page, recorded, served
 from hub_checks import NOVICE, ORCHESTRATOR, SPIKER, TREE, WORKER, line, titled, transcript_of, values, written
@@ -39,6 +40,58 @@ def test_an_ended_session_keeps_its_unit_only_where_its_page_was_rendered(w: InP
     for session in (ORCHESTRATOR, NOVICE):
         w.ended(session)
     assert (w.view(ORCHESTRATOR), w.view(NOVICE)["state"]) == (None, "ended")
+
+
+def test_a_killed_session_shows_when_it_died_and_of_what_until_it_is_resumed(w: InProcess) -> None:
+    alpha = w.repo("alpha", TREE)
+    w.registered(ORCHESTRATOR, cwd=alpha)
+    assert w.view(ORCHESTRATOR)["killed"] is None
+    w.ended(ORCHESTRATOR)
+    assert w.view(ORCHESTRATOR) is None, "it opened no page"
+    w.killed(ORCHESTRATOR, at=w.clock.now - 60, cause="the machine ran out of memory", cwd=alpha)
+    unit = w.view(ORCHESTRATOR)
+    assert values(unit, "state", "number", "killed") == ("ended", None, {"at": w.clock.now - 60, "cause": "the machine ran out of memory"})
+    assert unit["members"][0]["tracker"] == str(alpha / "agent/tickets"), "under the tracker of the repo it worked in"
+    w.killed(ORCHESTRATOR, cause="exited with error 3")
+    assert w.view(ORCHESTRATOR)["killed"]["cause"] == "exited with error 3"
+    w.registered(ORCHESTRATOR, cwd=alpha)  # before the service has heard of it
+    assert values(w.view(ORCHESTRATOR), "state", "killed") == ("idle", None)
+
+
+def test_a_session_that_closed_unexpectedly_is_an_ordinary_ended_one_once_it_is_marked_read(w: InProcess) -> None:
+    w.opened(page(w.home / "show/old/index.html"), NOVICE)
+    for session in (ORCHESTRATOR, NOVICE):
+        w.killed(session)
+    assert w.hub.panes.set_aside({"unit": NOVICE})[0] == w.hub.kept.mark("recall", {"unit": NOVICE})[0] == 200
+    assert w.view(NOVICE)["killed"] and w.view(ORCHESTRATOR)["killed"], "setting one aside is no reading of it"
+    for _ in range(2):  # another tab may have marked it already
+        assert w.hub.sources.mark_read({"unit": NOVICE}) == (200, {"ok": True})
+    assert values(w.view(NOVICE), "state", "killed", "dismissed") == ("ended", None, False)
+    assert w.view(ORCHESTRATOR)["killed"]
+
+
+def test_marking_read_takes_away_no_file_but_a_record_of_theirs(w: InProcess) -> None:
+    other = page(w.home / ".local/state/mx/other.json", "{}")
+    w.killed(NOVICE)
+    w.hub.sources.mark_read({"unit": "../other"})
+    assert other.exists()
+
+
+def test_a_host_that_has_a_unit_for_what_records_the_killed_and_does_not_run_it_says_so(w: InProcess) -> None:
+    missed = lambda: w.hub.units.hub_view()["kills_missed"]
+    keeps = w.home / ".local/state/mx/watched-sessions.json"
+    assert missed() is False, "no unit is installed"
+    page(w.home / ".config/systemd/user/killed-sessions.service", "[Service]\n")
+    assert missed() is True
+    page(keeps, json.dumps({"pid": os.getpid(), "started": fakes.started()}))
+    assert missed() is False
+    page(keeps, json.dumps({"pid": fakes.NO_PROCESS, "started": "1"}))
+    assert missed() is True
+
+
+def test_a_killed_session_of_a_base_harness_the_hub_does_not_show_is_no_unit(w: InProcess) -> None:
+    w.killed(NOVICE, harness="pi")
+    assert w.rail() == []
 
 
 # --- a session that a window has is gone to, not opened a second time

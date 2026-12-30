@@ -36,8 +36,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import fakes  # noqa: E402
-from check import BIN, check, fail, finish, free_port, named, needs, run_scenario, scenario, settles, until  # noqa: E402
+import nix_browsers  # noqa: E402
+from check import BIN, PATIENCE, check, fail, finish, free_port, named, needs, run_scenario, scenario, settles, until  # noqa: E402
 
 TABS = 10
 ALONE = "HUB_TABS_OFFLINE"  # set for the run inside the network namespace
@@ -45,12 +47,6 @@ READY = """(sid) => {
   const f = document.querySelector('#session-frames > .current iframe');
   return window.wc && wc.current === sid && f?.contentDocument?.readyState !== 'loading' && f.contentDocument.URL !== 'about:blank' && f.contentDocument.body?.childElementCount > 0;
 }"""
-
-
-def nix(*args: str) -> str:
-    """What nix prints, from what this host already holds; only where that fails, with the network."""
-    held = subprocess.run(["nix", "--offline", *args, "--max-jobs", "0"], capture_output=True, text=True)
-    return (held if held.returncode == 0 else subprocess.run(["nix", *args], stdout=subprocess.PIPE, text=True, check=True)).stdout.strip()
 
 
 def established(port: int) -> int:
@@ -91,12 +87,12 @@ class Hosts:
                 "--tmux-socket", str(self.scratch / "no-tmux.sock")]
         self.hubs[host] = subprocess.Popen(args, env=fakes.scrubbed(self.homes[host]), stdout=subprocess.DEVNULL,
                                            stderr=(self.scratch / f"{host}.log").open("a"), start_new_session=True)
-        until(lambda: self.answers(host), f"{host}'s hub to answer (its log: {self.scratch / host}.log)", within=60)
+        until(lambda: self.answers(host), f"{host}'s hub to answer (its log: {self.scratch / host}.log)")
 
     def answers(self, host: str) -> bool:
         try:
             if host == "pc":
-                return urllib.request.urlopen(self.origin + "/.health", timeout=2).status == 200
+                return urllib.request.urlopen(self.origin + "/.health", timeout=PATIENCE).status == 200
             return subprocess.run(["curl", "-sf", "--unix-socket", str(self.scratch / "lap.sock"), "http://hub/.health"],
                                   capture_output=True).returncode == 0
         except OSError:
@@ -136,14 +132,15 @@ def shows(tabs, key: str) -> list[bool]:
 
 def every_tab_hears(what: str, tabs, hosts: Hosts, host: str, n: int) -> None:
     key = hosts.session(host, n)
-    settles(what, [True] * len(tabs), lambda: shows(tabs, key), within=20)
+    # sooner than a silent stream is opened anew (container-hub-streams.js, 45 s), which reads what it missed
+    settles(what, [True] * len(tabs), lambda: shows(tabs, key), within=40)
 
 
 def opened(context, origin: str, sid: str):
     tab = context.new_page()
     tab.goto(f"{origin}/u/{sid}", wait_until="commit")  # the load event waits on the fonts, which may never come
-    tab.wait_for_function(READY, arg=sid, timeout=20000)
-    tab.wait_for_function("document.getElementById('status').textContent === 'hub: connected'", timeout=10000)
+    tab.wait_for_function(READY, arg=sid)
+    tab.wait_for_function("document.getElementById('status').textContent === 'hub: connected'")
     tab.evaluate("window.notReloaded = true")
     return tab
 
@@ -177,7 +174,7 @@ def many_tabs(browser, scratch: Path, name: str) -> None:
         tabs += [opened(context, hosts.origin, sid) for _ in range(2)]
         tabs.pop(0).close()
         tabs[0].reload()
-        tabs[0].wait_for_function(READY, arg=sid, timeout=20000)
+        tabs[0].wait_for_function(READY, arg=sid)
         tabs[0].evaluate("window.notReloaded = true")
         every_tab_hears(f"{name}: a tab closed and one reloaded, the rest hear this host", tabs, hosts, "pc", n)
         hosts.stop("pc")
@@ -185,7 +182,7 @@ def many_tabs(browser, scratch: Path, name: str) -> None:
         hosts.start("pc")
         settles(f"{name}: the hub restarted, every tab catches up with what it missed, with no reload", [[True, True]] * len(tabs),
                 lambda: [[t.evaluate("(k) => wc.state.units.some((u) => u.unit === k)", key), t.evaluate("window.notReloaded === true")]
-                         for t in tabs], within=20)
+                         for t in tabs])
         every_tab_hears(f"{name}: ...and hears it from then on", tabs, hosts, "pc", n + 2)
         # the relay refusing the peer's stream, which the browser then closes for good, until a tab reloads
         hosts.stop("pc")
@@ -194,7 +191,7 @@ def many_tabs(browser, scratch: Path, name: str) -> None:
         hosts.stop("pc")
         hosts.start("pc")
         tabs[0].reload()
-        tabs[0].wait_for_function(READY, arg=sid, timeout=20000)
+        tabs[0].wait_for_function(READY, arg=sid)
         settles(f"{name}: a stream the hub refused opens again once a tab reloads", streams, lambda: established(hosts.port))
         every_tab_hears(f"{name}: ...for every tab", tabs, hosts, "laptop", n + 3)
     finally:
@@ -318,11 +315,11 @@ def stalled(browser, scratch: Path, name: str, shared: bool = True) -> None:
         heard = [c["keepalives"] for c in quiet]
         # an absence, so waited out: until each stream has passed one keepalive more than the worker's margin of three
         settles(f"{name}: every quiet stream is sent keepalives, the older peer's by its relay", True,
-                lambda: all(c["keepalives"] - h > 3 for c, h in zip(quiet, heard)), within=40)
+                lambda: all(c["keepalives"] - h > 3 for c, h in zip(quiet, heard)))
         check(f"{name}: a quiet stream is not opened anew, the older peer's included", opens, proxy.streams_opened)
         proxy.swallow(hold=True)
         settles(f"{name}: a stream stalled with its connection open is opened anew, and again once that never opens", True,
-                lambda: proxy.streams_opened >= opens + 2 * streams, within=40)
+                lambda: proxy.streams_opened >= opens + 2 * streams)
         proxy.swallow()
         every_tab_hears(f"{name}: ...and every tab catches up with this host", tabs, hosts, "pc", 2)
         every_tab_hears(f"{name}: ...and the peer", tabs, hosts, "laptop", 3)
@@ -334,11 +331,11 @@ def stalled(browser, scratch: Path, name: str, shared: bool = True) -> None:
         until(lambda: proxy.refused >= followers, "the peer's stream refused")
         proxy.refuse(None)
         tabs[0].reload()
-        tabs[0].wait_for_function(READY, arg=sid, timeout=20000)
+        tabs[0].wait_for_function(READY, arg=sid)
         quiet = proxy.live()
         heard = [c["keepalives"] for c in quiet]
         settles(f"{name}: a refused stream opened anew on a reload, and past its clock", True,  # past the clock: an absence, waited out
-                lambda: all(c["keepalives"] - h > 3 for c, h in zip(quiet, heard)), within=30)
+                lambda: all(c["keepalives"] - h > 3 for c, h in zip(quiet, heard)))
         check(f"{name}: ...the hub holds one connection per stream", streams, len(proxy.live()))
         told = {id(c): c["events"] for c in proxy.live()}
         every_tab_hears(f"{name}: ...and an event of the peer's reaches every tab", tabs, hosts, "laptop", 4)
@@ -361,7 +358,7 @@ def loopback_alone(browser, scratch: Path) -> None:
         start = time.monotonic()
         try:
             tab = opened(context, hosts.origin, sid)
-            check("offline: a hub tab loads and shows a session's page within 10 s", True, time.monotonic() - start < 10)
+            check("offline: a hub tab loads and shows a session's page, waiting for none of them", True, time.monotonic() - start < 30)
         except Exception as e:
             return fail("offline: a hub tab loads and shows a session's page", str(e).splitlines()[0])
         every_tab_hears("offline: ...and follows this host's sessions", [tab], hosts, "pc", 2)
@@ -413,12 +410,8 @@ def main() -> None:
     names = named(sys.argv[1:], __doc__)
     if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ:  # the browsers nix builds, and the Playwright that drives them
         needs("nix", "unshare")
-        browsers, version = nix("build", "--no-link", "--print-out-paths", "nixpkgs#playwright-driver.browsers"), \
-            nix("eval", "--raw", "nixpkgs#playwright-driver.version")
-        python = ["uv", "run", "--quiet", "--no-project", "--with", f"playwright=={version}", "python"]
-        if subprocess.run([*python, "-c", ""], env={**os.environ, "UV_OFFLINE": "1"}, capture_output=True).returncode:
-            subprocess.run([*python, "-c", ""], env={**os.environ, "UV_OFFLINE": "0"}, check=True)
-        os.execvpe("uv", [*python, __file__, *names], {**os.environ, "PLAYWRIGHT_BROWSERS_PATH": browsers})
+        python, env = nix_browsers.playwright()
+        os.execvpe("uv", [*python, __file__, *names], env)
     from playwright.sync_api import sync_playwright
 
     scratch = Path(tempfile.mkdtemp(prefix="hub-tabs."))

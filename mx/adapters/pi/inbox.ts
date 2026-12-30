@@ -25,6 +25,11 @@ const MAIL_TTL_SECS = 30 * 86400;
  */
 const STARTING = 1000;
 /**
+ * Milliseconds a prompt pi has heard may take to begin its turn: other extensions have it first, of which `session.ts`
+ * gives it to two hooks of 10 s each. Past them one has taken the prompt.
+ */
+const HEARD = 30_000;
+/**
  * Milliseconds between looks while a message waits for what no event tells of: another process to end, or pi to finish
  * compacting.
  */
@@ -147,7 +152,7 @@ export function readsInbox(pi: ExtensionAPI) {
 			timer = setTimeout(() => {
 				resting = true;
 				look();
-			}, STARTING);
+			}, HEARD);
 			return;
 		}
 		pi.sendUserMessage([{ type: "text", text }, ...images], { deliverAs: "followUp", expandPromptTemplates: true });

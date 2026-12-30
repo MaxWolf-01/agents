@@ -297,6 +297,11 @@ The connection two machines hold while a session on one waits for something from
 _Avoid_: tunnel, sync
 _In code_: `link.py`, `crossing.py`
 
+**Session closed unexpectedly**:
+A session that ended without the user ending it, and has not gone on since: something killed it, or it failed.
+_Avoid_: killed session, dead session, crashed session, ended session (which counts one the user closed), lost session
+_In code_: `killed`
+
 **Pause**:
 The time from a session's last call of its model to the next, or to the end of its context.
 _Avoid_: idle time, gap, break

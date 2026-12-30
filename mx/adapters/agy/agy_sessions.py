@@ -30,6 +30,9 @@ def recorded(home: Path) -> Iterator[Session]:
             yield Session(session, home, transcript, resume(session))
 
 
+CLEARS_ENTRY = False
+
+
 def registered(home: Path) -> Iterator[LiveSession]:
     for path in sorted(globbed(registry(home), "*.json")):
         looked(path)

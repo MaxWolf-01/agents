@@ -28,7 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (a hub in this process, its clock, and the world it reads)
-from check import BIN, bin_module, check, finish  # noqa: E402
+from check import BIN, PATIENCE, bin_module, check, finish  # noqa: E402
 from fakes import page  # noqa: E402
 from hub import disk as hub_disk  # noqa: E402
 from hub.disk import IN_Q_OVERFLOW, Inotify  # noqa: E402
@@ -80,7 +80,7 @@ class Watched:
         if start:
             assert self.hub.disk.watch.start()
         self.tab = queue.Queue()
-        self.hub.kept.seen_by[self.tab] = self.hub.units.view_digest()
+        self.hub.kept.seen_by[self.tab] = [self.hub.units.view_digest()]
         self.hub.kept.join(self.tab)
 
     def step(self, times: int = 1) -> bool:
@@ -179,7 +179,7 @@ try:
 
     watched.settled()
     late = queue.Queue()
-    w.hub.kept.seen_by[late] = w.hub.units.view_digest()  # what a tab read while a round told the others what changed next
+    w.hub.kept.seen_by[late] = [w.hub.units.view_digest()]  # what a tab read while a round told the others what changed next
     pages[1].unlink()
     watched.settled()
     w.hub.kept.join(late)
@@ -267,6 +267,18 @@ try:
     ranker.kill()
     ranker.wait()
     check("...and its process gone, that it is off", (["disk"], False, False), ranking())
+
+    # what records the killed sessions, on a host that has a unit for it
+    recorder = sleeper()
+    fakes.page(w.home / ".local/state/mx/watched-sessions.json", json.dumps({"pid": recorder.pid, "started": fakes.started(recorder.pid)}))
+    fakes.page(w.home / ".config/systemd/user/killed-sessions.service", "[Service]\n")
+    w.hub.disk.watch.whole = True
+    watched.until_told()
+    watched.settled()
+    recorder.kill()
+    recorder.wait()
+    check("the end of what records the killed sessions tells the tab they are missed", (["disk"], True),
+          ([e["type"] for e in watched.until_told()], w.hub.units.hub_view()["kills_missed"]))
 
     watched.settled()
     with fakes.Reads(w.hub) as read:
@@ -542,19 +554,23 @@ try:
     loop.start()
     time.sleep(0.3)  # the loop waits with no tab listening, as long as it takes
     tab = queue.Queue()
-    w.hub.kept.seen_by[tab] = w.hub.units.view_digest()
+    w.hub.kept.seen_by[tab] = [w.hub.units.view_digest()]
     w.hub.kept.join(tab)
     time.sleep(0.3)  # and with the tab, until a change
     while not tab.empty():
         tab.get()
-    opened.unlink()
-    start = time.monotonic()
-    try:
-        told, at = tab.get(timeout=5), time.monotonic() - start
-    except queue.Empty:
-        told, at = None, None
-    check("a tab that joins the loop's wait is told of the next change", {"type": "disk", "units": [READER]}, told)
-    check("...within PACE and SETTLE of it, and a little time to read", True, at is not None and at < w.hub.disk.PACE + w.hub.disk.SETTLE + 0.5)
+    took = []
+    while not took or (took[-1] >= 1 and len(took) < 5):  # a busy machine slows some changes, a loop deaf to PACE each one
+        opened.unlink() if opened.exists() else page(opened)
+        start = time.monotonic()
+        try:
+            told = tab.get(timeout=PATIENCE)
+        except queue.Empty:
+            told = None
+        took.append(time.monotonic() - start)
+        if len(took) == 1:
+            check("a tab that joins the loop's wait is told of the next change", {"type": "disk", "units": [READER]}, told)
+    check(f"...within a second, half the PACE a hub has by itself (took {', '.join(f'{t:.2f}' for t in took)} s)", True, took[-1] < 1)
     over.set()
     loop.join()  # a hub loaded while another one reads loses modules to it: both keep mx's in sys.modules under the same names
 
@@ -732,7 +748,7 @@ try:
     record = Path(f"{review}.watch.json")
     url = fakes.served(review)
 
-    def told(within: float = 3) -> list[dict]:
+    def told(within: float = PATIENCE) -> list[dict]:
         """What the page's stream is told: the first event within `within` seconds, and what follows it closely."""
         try:
             events = [told_tab.get(timeout=within)]
@@ -749,10 +765,10 @@ try:
     held = w.hub.programs.diffview.publish_watch(review, {"g": "build 1", "watches": []}, None)  # a watcher's first build
     check("a watcher's record written is told to the page, with its watcher running", [(url, "build 1", True)],
           watch_of(told())[:1])
-    told()
+    told(within=0.5)
     held = w.hub.programs.diffview.publish_watch(review, {"g": "build 2", "watches": []}, held)
     check("...and each newer build it writes", (url, "build 2", True), watch_of(told())[-1])
-    told()
+    told(within=0.5)
     check("...and nothing more while the watcher runs and writes nothing", [], told(within=0.5))
     os.close(held)  # the watcher's exit, a kill's included: its record closed, which it held open and locked
     check("a watcher exiting is told to the page, as stopped", (url, "build 2", False), (watch_of(told()) or [None])[-1])

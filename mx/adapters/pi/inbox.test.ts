@@ -312,15 +312,15 @@ test("a message that comes as a prompt is on its way to a turn leaves it that tu
 	on("input", { text: "go", source: "interactive" });
 	deposit("a", "1");
 	on("input", { text: "and lint", source: "interactive" });
-	jest.advanceTimersByTime(900);
+	jest.advanceTimersByTime(20_000); // as mx's hooks may take with the prompt before pi has it back
 	on("agent_start");
-	jest.advanceTimersByTime(5000);
+	jest.advanceTimersByTime(60_000);
 	expect(sent).toEqual([]);
 	on("agent_settled", { aborted: false });
 	expect(sent).toEqual([{ content: "1 ended", turn: true }]);
 	deposit("a", "2");
 	on("input", { text: "go", source: "interactive" });
-	jest.advanceTimersByTime(1000);
+	jest.advanceTimersByTime(30_000);
 	expect(sent.length).toBe(2);
 });
 

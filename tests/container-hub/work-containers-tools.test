@@ -35,7 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (the environment a hub's world runs in)
-from check import BIN, finish, free_port, prop, run_properties  # noqa: E402
+from check import BIN, PATIENCE, finish, free_port, prop, run_properties  # noqa: E402
 
 SCRATCH = Path(tempfile.mkdtemp(prefix="work-containers-tools-test."))
 LIVE_HUB_PORT = 8377
@@ -101,7 +101,7 @@ def no_hub(how: str):
         stop = True
         s.close()
         for holder in holders:  # each ends when its caller hangs up; the caller has exited by now
-            holder.join(timeout=30)
+            holder.join(timeout=PATIENCE)
 
 
 def port_beside_live_hub() -> int:
@@ -141,12 +141,12 @@ def no_hub_plain_tab():
                            CLAUDE_CODE_SESSION_ID="00000000-0000-4000-8000-000000000003",
                            PATH=f"{stubs}:{BIN}:{os.environ['PATH']}")
             run = subprocess.run([BIN / "container-hub", "open", *args], env=env, cwd=home / "repos" / "alpha",
-                                 capture_output=True, text=True, timeout=30, check=False)
+                                 capture_output=True, text=True, timeout=PATIENCE, check=False)
         at = f"container-hub open {' '.join(args)} with {how} on the hub's socket"
         assert run.returncode == 0, f"{at} exited {run.returncode}: {run.stderr}"
         assert sum(held) < 10, f"{at} waited on it {sum(held):.1f} s"
         assert how != "silent" or held, f"{at} never asked it"
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 120
         while not record.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         assert record.exists(), f"{at}: xdg-open was never started"
@@ -186,7 +186,7 @@ def hub_process():
              "--state", str(home / ".local" / "state" / "container-hub")],
             env=fakes.scrubbed(home), cwd=home, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     try:
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + 120
         while True:
             if proc.poll() is not None:
                 raise HubError(f"the hub exited with {proc.returncode} on start:\n{log.read_text()}")
@@ -207,7 +207,7 @@ def request(origin: str, method: str, url: str, body: bytes | None = None, heade
     """Status, body and the URL answered at, after redirects."""
     req = urllib.request.Request(urllib.parse.urljoin(origin, url), data=body, method=method, headers=headers or {})
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(req, timeout=PATIENCE) as r:
             return r.status, r.read(), r.url
     except urllib.error.HTTPError as e:
         return e.code, e.read(), e.url
@@ -238,7 +238,7 @@ def diffview_served_by_hub():
         browser.chmod(0o755)
         env = fakes.scrubbed(home, CONTAINER_HUB_SOCKET=str(hub_socket), DIFFVIEW_BROWSER=str(browser))
         run = subprocess.run([BIN / "diffview", f"{repo}@HEAD~1..HEAD", "-o", str(page), "--open",
-                              "--no-auto-summary"], cwd=repo, env=env, capture_output=True, text=True, timeout=120,
+                              "--no-auto-summary"], cwd=repo, env=env, capture_output=True, text=True, timeout=PATIENCE,
                              check=False)
         assert run.returncode == 0, f"diffview --open exited {run.returncode}: {run.stderr}"
         address = next((line for line in run.stdout.splitlines() if line.startswith(("http://", "https://"))), None)

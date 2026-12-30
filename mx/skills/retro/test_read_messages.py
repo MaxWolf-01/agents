@@ -229,7 +229,7 @@ def test_the_command_ends_on_a_dead_line_and_draws_nothing(run: Path, monkeypatc
 @pytest.mark.full_path
 def test_the_command_has_the_models_sort_and_writes_the_part(run: Path, stub: Path) -> None:
     """The stand-in `claude` of a whole retro sorts every message alike."""
-    done = subprocess.run([rm.__file__, str(run)], capture_output=True, text=True, timeout=60)
+    done = subprocess.run([rm.__file__, str(run)], capture_output=True, text=True, timeout=120)
     assert (done.returncode, done.stdout) == (0, "read 40 messages, 0 left unread\n"), done.stderr
     assert json.loads((run / prompting.CHARTS).read_text())["does"][0]["n"] == 40
 

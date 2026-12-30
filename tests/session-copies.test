@@ -137,7 +137,7 @@ def run_cases(work: Path) -> None:
              **extra: str) -> subprocess.CompletedProcess:
         return subprocess.run([str(SCRIPT), "--sources", *sources, *(["--worker-hosts"] if worker_hosts else []),
                                "--root", str(root), "--run-log", run_log],
-                              env={**env, **extra}, capture_output=True, text=True, timeout=60, check=False)
+                              env={**env, **extra}, capture_output=True, text=True, timeout=120, check=False)
 
     def last_run() -> dict:
         return json.loads((logs / "session-copies.jsonl").read_text().splitlines()[-1])

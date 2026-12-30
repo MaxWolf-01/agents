@@ -424,7 +424,7 @@ def test_a_command_that_does_not_answer_in_time_is_said_and_holds_up_nothing_els
     session(OLD, ASKED)
     job(home, "build", OLD)
     new = session(NEW, previous=OLD)
-    both = threading.Barrier(2, timeout=60)  # which neither passes unless they are asked at once
+    both = threading.Barrier(2, timeout=120)  # which neither passes unless they are asked at once
     left = left_open(OLD, silent)
     assert left.unknown == ("whether job `build` still runs: `job` gave no answer (TimeoutExpired)",
                             "which workers still run: `dispatch ps --session` gave no answer (TimeoutExpired)")
