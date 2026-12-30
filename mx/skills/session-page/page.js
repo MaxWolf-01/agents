@@ -241,6 +241,8 @@ const rowOf = (card) => [...items(), ...past()].find((r) => r.dataset.card === c
 // the place of an item in `stops`, the answered ones unfolded where it is one
 const placeOf = (row) => { if (row && isPast(row)) pastList.open = true; return stops().indexOf(row) }
 const current = () => stops()[at] || null
+// the item ] or [ goes to from the open card: the next or the last of its kind, waiting or answered
+const beside = (key) => { const same = (isPast(current()) ? past() : items()).filter(cardOf); return same[same.indexOf(current()) + (key === "]" ? 1 : -1)] }
 const st = (h) => state.staged[h] || {}
 const answer = (h) => [st(h).pick || st(h).act, st(h).note].filter(Boolean).join(", ")
 const line = (h) => `${h}: ${answer(h)}`
@@ -410,6 +412,7 @@ window.waitingSent = (text) => read.then(() => {
   reviewing = false
   open = false
   at = items().length ? 0 : -1
+  setView("tasks")
   draw()
   waiting.scrollTop = 0
   if (keys) waiting.focus({ preventScroll: true })
@@ -444,17 +447,24 @@ const drawRow = (row, n) => {
   noteButton.dataset.tip = s.note ? `Your note\n${s.note}` : "Add a note\nn works from anywhere on the page."
 }
 // an answered item's row; one sent since the render shows what was sent, on its row and its card
+const sentAnswer = (row) => { const s = state.said[row.dataset.handle] || {}; return [picked(row, s) || s.act, s.note].filter(Boolean).join(", ") }
 const drawPast = (row, n) => {
   const h = row.dataset.handle, sent = answeredSince(h)
   row.hidden = handles.has(h) && !sent
   row.classList.toggle("at", n >= 0 && n === at)
   if (!handles.has(h)) return
-  const s = state.said[h] || {}, c = cardOf(row), said = [picked(row, s) || s.act, s.note].filter(Boolean).join(", ")
+  const s = state.said[h] || {}, c = cardOf(row), said = sentAnswer(row)
   row.querySelector(".t-said").textContent = said
   ;[row, c].forEach((el) => el.classList.toggle("answered", sent))
   c.classList.toggle("past", sent)
   c.querySelector(".outcome").innerHTML = sent ? `${said && `<p class="answer">${esc(said)}</p>`}<p class="v-meta">sent</p>` : ""
   if (sent) c.querySelectorAll("tr[data-option]").forEach((tr) => tr.classList.toggle("chosen", tr.dataset.option === s.pick))
+}
+// what went to the session and no turn has taken up yet, which a phone shows over the tasks
+const drawSent = () => {
+  const went = rows.filter((r) => state.said[r.dataset.handle]), box = document.getElementById("sent")
+  box.hidden = !went.length
+  box.innerHTML = `<p class="v-meta">sent</p>` + went.map((r) => `<p><span class="v-num">${r.dataset.handle}</span> ${esc(sentAnswer(r))}</p>`).join("")
 }
 const drawCard = (c, row) => {
   const h = row.dataset.handle, s = st(h)
@@ -480,6 +490,8 @@ const draw = () => {
   dialog.querySelectorAll(".card").forEach((card) => { card.hidden = reviewing || card !== c })
   dialog.hidden = !(open && (reviewing || c))
   if (c && !isPast(current())) drawCard(c, current())
+  dialog.querySelectorAll(".card-top [data-key]").forEach((b) => { b.disabled = reviewing || !c || !beside(b.dataset.key) })
+  drawSent()
   const n = list.filter((r) => goes(r.dataset.handle)).length + orphans().length
   const badge = waiting.querySelector(".rv b") || waiting.querySelector(".rv").appendChild(Object.assign(document.createElement("b"), { className: "v-num" }))
   badge.textContent = n || ""
@@ -518,6 +530,7 @@ const openCard = (row) => {
   open = true
   reviewing = false
   draw()
+  dialog.scrollTop = 0
   cardOf(row).focus({ preventScroll: true })
   return true
 }
@@ -657,7 +670,7 @@ const bandKey = (key) => {
   if (key === "]" || key === "[") {
     const step = key === "]" ? 1 : -1
     if (open) {
-      const same = (isPast(row) ? past() : items()).filter(cardOf), to = same[same.indexOf(row) + step]
+      const to = beside(key)
       if (to) openCard(to)
       // between the cards that wait and the answered ones stands the fold's head, which no card covers
       else if (past().length && isPast(row) === (step < 0)) { closeDialog(); focusRow(stops().indexOf(headOf(pastList))) }
@@ -724,6 +737,7 @@ const onTasks = (e) => {
   const t = e.target, k = t.closest("[data-key]"), row = t.closest(".t-row"), act = t.closest("[data-act]"), c = t.closest(".card")
   if (t === dialog) { closeDialog(); return }
   if (k) { e.preventDefault(); bandKey(k.dataset.key); return }
+  if (act && act.dataset.act === "close") { closeDialog(); return }
   if (act && act.dataset.act === "work") { openCard(items().find(cardOf)); return }
   if (act && act.dataset.act === "review") { openReview(); return }
   if (act && act.dataset.act === "fold") { fold(); return }

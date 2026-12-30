@@ -2387,7 +2387,7 @@ def tasks_column(v: View) -> str:
     return f"""
     <section class="tasks" id="{QUESTIONS}" aria-labelledby="tasks-title" tabindex="-1">
       <div class="t-head"><h2 class="unseen" id="tasks-title">Tasks</h2><span class="grow"></span>{button("play", "Enter", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "The keys are the same in there.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-tasks" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the tasks"{tip("Fold the tasks" + chr(10) + "The timeline gets the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
-      <div class="t-list">{body}</div>
+      <div class="t-list"><div class="t-sent" id="sent" role="status" hidden></div>{body}</div>
     </section>"""
 
 
@@ -2443,7 +2443,8 @@ def card_dialog(v: View) -> str:
     settled = v.session.settled
     cards = [todo_card(t, i, outcome(i, settled)) if isinstance(i, ToDo) else decide_card(t, i, outcome(i, settled))
              for t in v.session.turns for i in held_here((*t.questions, *t.todos), settled)]
-    return f"""<div class="card-dialog" id="card-dialog" hidden><div class="d-card">{"".join(cards)}
+    return f"""<div class="card-dialog" id="card-dialog" hidden><div class="d-card">
+  <div class="card-top"><button type="button" class="ib" data-key="[" aria-label="the item before">{ICONS["left"]}</button><button type="button" class="ib" data-key="]" aria-label="the item after">{ICONS["right"]}</button><button type="button" class="ib" data-act="close" aria-label="close">{ICONS["x"]}</button></div>{"".join(cards)}
   <section class="review" id="review" aria-label="the batch" tabindex="-1" hidden></section>
 </div></div>
 <template id="note-upload"><button type="button" class="ib" aria-label="Upload a file"{tip("Upload a file" + chr(10) + "Its path goes into the note at the cursor, as a pasted or dropped file's does.")}>{ICONS["attach"]}</button></template>"""
@@ -2537,7 +2538,7 @@ def card(*, cls: str, anchor: str, handle: str, kind: str, rail: str, headline: 
     what n gives it, a note, or the answer itself where it offers no option to pick; `opens` is what
     o opens; `out` is how it was answered, which opens the card and makes it read-only, as page.js makes one whose
     answer was sent; `data`, the card's further `data-` attributes, which page.js reads."""
-    opening = f"<span><kbd>o</kbd> {opens}</span>" if opens else ""
+    opening = card_key("o", opens) if opens else ""
     answered = f'<p class="answer">{out.glance}</p>' + (f'<p class="v-meta">{out.where}</p>' if out.where else "") if out else ""
     attributes = "".join(f' data-{name}="{esc(value)}"' for name, value in {"handle": handle, "kind": kind, **(data or {})}.items())
     return f"""
@@ -2548,11 +2549,21 @@ def card(*, cls: str, anchor: str, handle: str, kind: str, rail: str, headline: 
     <h3 class="v-h2">{headline}</h3>
     <p class="v-meta from">{meta}</p>
     <div class="card-body">{body}</div>
-    <p class="keys-row past-keys v-meta">{opening}<span><kbd>[</kbd> <kbd>]</kbd> items</span><span><kbd>Esc</kbd> back</span></p>
-    <p class="keys-row v-meta">{opening}{keys}<span><kbd>w</kbd> wait what</span><span><kbd>n</kbd> {noted}</span><span><kbd>u</kbd> clear</span><span><kbd>[</kbd> <kbd>]</kbd> items</span><span><kbd>r</kbd> review</span></p>
-    <p class="staged v-small" hidden></p>
+    <div class="card-foot">
+      <p class="keys-row past-keys v-meta">{opening}{ITEM_KEYS}{card_key("Escape", "back", "Esc")}</p>
+      <p class="keys-row v-meta">{opening}{keys}{card_key("w", "wait what")}{card_key("n", noted)}{card_key("u", "clear")}{ITEM_KEYS}{card_key("r", "review")}</p>
+      <p class="staged v-small" hidden></p>
+    </div>
   </div>
 </article>"""
+
+
+def card_key(key: str, does: str, shown: str = "") -> str:
+    """What a key does on a card, which a click or a tap on it does too. Out of the Tab order: the keyboard has the key."""
+    return f'<button type="button" class="key" data-key="{key}" tabindex="-1"><kbd>{shown or key}</kbd>{" " * bool(does)}{does}</button>'
+
+
+ITEM_KEYS = f'<span class="items">{card_key("[", "")} {card_key("]", "items")}</span>'
 
 
 def asked_in(turn: Turn, verb: str = "asked") -> str:
@@ -2619,7 +2630,7 @@ def option_table(q: Question, picked: str = "") -> str:
 def todo_card(turn: Turn, d: ToDo, out: Outcome | None) -> str:
     detail = f'<p class="q-detail">{inline(d.detail)}</p>' if d.detail else ""
     return card(cls="todo", anchor=d.tag.lower(), handle=d.handle, kind="do", rail=d.tag, headline=inline(d.headline),
-                meta=asked_in(turn, "listed"), body=detail + leaned(d), out=out, keys="<span><kbd>d</kbd> done</span><span><kbd>x</kbd> dismiss</span>")
+                meta=asked_in(turn, "listed"), body=detail + leaned(d), out=out, keys=card_key("d", "done") + card_key("x", "dismiss"))
 
 
 def ticket_question_anchor(c: TicketQuestion) -> str:

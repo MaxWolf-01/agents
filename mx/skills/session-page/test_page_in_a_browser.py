@@ -590,6 +590,7 @@ with sync_playwright() as pw:
                     note.evaluate("(f) => f.dispatchEvent(new FocusEvent('focusout', {bubbles: true}))")
                     out["open_under_picker"] = note.count() == 1
                     chooser.value.set_files({"name": name, "mimeType": "image/jpeg", "buffer": b"jpeg"})
+                view(inner, "tasks")
                 inner.focus("#open-questions")
                 page.keyboard.press("]")
                 page.keyboard.press("n")
@@ -684,6 +685,7 @@ with sync_playwright() as pw:
                 page.wait_for_function("(key) => localStorage.getItem(key)", arg=other)
                 out["alone"] = [json.loads(page.evaluate("(key) => localStorage.getItem(key)", key))["staged"] for key in (own, other)]
             if args.get("send"):
+                view(inner, "tasks")
                 inner.focus("#open-questions")
                 out["steps"] = []
                 for key in args["keys"]:
@@ -732,6 +734,7 @@ with sync_playwright() as pw:
                                     inner.evaluate("window.waitingChanged()"), page.wait_for_function("window.restaged"))
                 told(args["elsewhere"])
                 out["told"] = inner.evaluate(SHOWN)
+                view(inner, "tasks")
                 inner.focus("#open-questions")
                 page.keyboard.press("]")
                 page.keyboard.press("n")
@@ -765,6 +768,7 @@ with sync_playwright() as pw:
                       expanded: o.getAttribute("aria-expanded"), inside: r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
                       sideways: l.scrollWidth > l.clientWidth} })()'''
             inner.evaluate("addEventListener('click', (e) => { const a = e.target.closest('a.earlier-line'); if (a) { e.preventDefault(); window.went = a.href } })")
+            view(inner, "tasks")
             inner.focus("#open-questions")
             out["steps"] = []
             for step in args["steps"]:
@@ -1226,6 +1230,90 @@ with sync_playwright() as pw:
         page.tap("#views [data-view=turns]")
         out["left"] = not page.is_visible("#log") and page.is_visible("#turns-pane")
 
+    elif scenario == "touch":
+        # a phone in a hub's tab, driven by taps and swipes alone: what is in sight as a card is opened, answered, sent and left
+        import http.server, threading
+        handler = lambda *a, **k: http.server.SimpleHTTPRequestHandler(*a, directory=args["root"], **k)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            context = browser.new_context(viewport={"width": args["width"], "height": 633}, has_touch=True, is_mobile=True, reduced_motion="reduce")
+            serve(context, default_root())
+            page = context.new_page()
+            page.goto(fresh(server.server_address[1], args["tab"]))
+            page.add_style_tag(content="body { margin: 0 } iframe { display: block; border: 0; height: 100vh !important }")
+            frame = page.frames[1]
+            frame.wait_for_function("document.querySelector('#views b').textContent")
+            devtools = context.new_cdp_session(page)
+
+            # a finger up the middle of the screen, which scrolls down, until the scroll has run out: a tap before that only stops it
+            def swipe():
+                frame.evaluate("window.still = new Promise((done) => document.addEventListener('scrollend', done, {once: true, capture: true})); 0")
+                touch = lambda kind, *at: devtools.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": args["width"] // 2, "y": y} for y in at]})
+                touch("touchStart", 500)
+                for y in range(480, 100, -20):
+                    touch("touchMove", y)
+                touch("touchEnd")
+                frame.evaluate("still.then(() => 0)")
+
+            # what of a selector's elements the reader can see and touch without scrolling: whole in the window, nothing over its middle
+            def in_sight(selector):
+                return frame.evaluate('''(selector) => [...document.querySelectorAll(selector)].filter((el) => {
+                    const r = el.getBoundingClientRect()
+                    return r.width && r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth
+                      && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) })
+                    .map((el) => ({text: el.textContent.trim(), size: Math.min(el.offsetWidth, el.offsetHeight)}))''', selector)
+
+            VIEW = '''(() => ({shown: ["turns-pane", "open-questions", "artefacts"].filter((id) => document.getElementById(id).checkVisibility()),
+              marked: [...document.querySelectorAll("#views [aria-pressed=true]")].map((b) => b.textContent.trim())}))()'''
+            CLOSE = "#card-dialog [data-act=close]"
+            CARD = "#q1 .card-foot"
+            out["opens"] = frame.evaluate(VIEW)
+            out["newest"] = frame.evaluate("(() => { const t = document.querySelector('.turns > .turn'); return [t.id, t.open, t.getBoundingClientRect().top < innerHeight / 2] })()")
+            out["views"] = []
+            for name in ("timeline", "tasks", "turns", "tasks"):
+                frame.tap(f"#views [data-view={name}]")
+                out["views"].append(frame.evaluate(VIEW))
+            frame.tap(".t-row:not(.past)[data-handle=Q1] .t-h")
+            out["close"] = [in_sight(CLOSE)]
+            swipe()
+            out["scrolled"] = frame.evaluate("document.getElementById('card-dialog').scrollTop")
+            out["close"].append(in_sight(CLOSE))
+            # the foot's words, each in sight, and what a tap on it did
+            words = f"{CARD} .keys-row:not(.past-keys)"
+            out["foot"] = [b["text"] for b in in_sight(f"{words} button")]
+            out["dead"] = frame.evaluate("(row) => [...document.querySelector(row).children].filter((el) => el.checkVisibility() && !el.matches('button')).map((el) => el.textContent)", words)
+            tap = lambda key: frame.tap(f"{words} [data-key={key}]")
+            tap("w")
+            out["wait"] = in_sight(f"{CARD} .staged")
+            tap("u")
+            out["cleared"] = in_sight(f"{CARD} .staged")
+            frame.tap("#q1 tr[data-option=b]")
+            out["picked"] = in_sight(f"{CARD} .staged")
+            tap("n")
+            page.keyboard.type("after Friday")
+            tap("r")  # which keeps the note
+            out["review"] = in_sight("#review .message") + in_sight("#review .key")
+            out["close"].append(in_sight(CLOSE))
+            frame.tap("#review [data-key=Escape]")
+            out["back"] = in_sight(f"{CARD} .staged")
+            frame.tap("#card-dialog .card-top [data-key='\\]']")
+            out["next"] = frame.evaluate("document.querySelector('#card-dialog .card:not([hidden])').id")
+            frame.tap("#a1 [data-key=d]")
+            out["done"] = in_sight("#a1 .staged")
+            frame.tap("#a1 [data-key=r]")
+            frame.tap("#review [data-key=Enter]")
+            frame.wait_for_function("document.getElementById('card-dialog').hidden")
+            out["sent"] = in_sight("#sent")
+            frame.tap(".t-row:not(.past)[data-handle=A1] .t-h")  # answered and not sent, and left
+            frame.tap(CLOSE)
+            out["left"] = frame.evaluate("document.getElementById('card-dialog').hidden")
+            frame.tap("#views [data-view=turns]")
+            swipe()
+            out["turns_scrolled"] = frame.evaluate("document.getElementById('turns-pane').scrollTop")
+        finally:
+            server.shutdown()
+
     elif scenario == "served":
         # each link clicked on a page opened alone, at each address, on a desktop and on a phone, and what it opened
         SCREENS = {"desktop": {"viewport": {"width": 1280, "height": 800}},
@@ -1362,7 +1450,7 @@ def hub_tab(page: Path, kept: dict | None, elsewhere: dict | None = None) -> str
     under way would be, and hands the page back the lines it sent, the box's own words after them.
     `elsewhere` is the staging the hub kept for other sessions' pages, by session."""
     tab = page.parent / "tab.html"
-    tab.write_text("""<!doctype html><meta charset="utf-8"><script>
+    tab.write_text("""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><script>
 window.wcCatch = () => {}; window.saved = []; window.dropped = []; window.freed = 0; window.pageFree = () => { window.freed++ }; window.sent = null; window.words = "and go"; window.kept = KEPT; window.elsewhere = ELSEWHERE;
 window.hubWaiting = {
   holds: () => true,
@@ -2459,6 +2547,35 @@ def test_on_a_phone_an_artefact_and_a_turns_tool_calls_open_by_touch_and_the_pag
     assert seen["now"] == "Taking up your message", seen
     assert seen["opened"].endswith("agent/show/lint/texts.html"), seen
     assert seen["log"].startswith("01 ") and seen["left"], seen
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("width", (390, 360))
+def test_by_touch_alone_a_question_is_opened_answered_sent_and_left(tmp_path: Path, width: int) -> None:
+    """a-question-can-be-left-on-a-phone: the page opens on the newest turn, the three views each a tap on a name away; a card
+    longer than the screen keeps its close button and its foot in sight, every word there works by a tap, and what was
+    picked and what was sent show without scrolling."""
+    page = waiting(tmp_path, WAITING.replace("nobody has reviewed them", " ".join(["Nobody has reviewed either of them yet."] * 40)))
+    for number in (2, 3):
+        (page.parent / "turns" / f"{number:02d}.md").write_text(filler(number))
+    page.write_text(render_session(page.parent, tmp_path / "transcript.jsonl"))
+    seen = probe(page, "touch", root=str(page.parent), tab=hub_tab(page, None), width=width)
+    turns = {"shown": ["turns-pane"], "marked": ["Turns"]}
+    tasks = {"shown": ["open-questions"], "marked": ["Tasks 2"]}
+    assert seen["opens"] == turns and seen["newest"] == ["t03", True, True], seen
+    assert seen["views"] == [{"shown": ["artefacts"], "marked": ["Timeline"]}, tasks, turns, tasks], seen["views"]
+    assert seen["scrolled"] > 0, "the card is no longer than the screen, so nothing of it could scroll away"
+    for close in seen["close"]:
+        assert len(close) == 1 and close[0]["size"] >= 40, seen["close"]
+    text = lambda name: [each["text"] for each in seen[name]]
+    assert seen["foot"] == ["w wait what", "n note", "u clear", "r review"] and seen["dead"] == [], seen
+    assert text("wait") == ["staged: wait what"] and seen["cleared"] == [], seen
+    assert text("picked") == ["staged: b · Wait for the first review"], seen
+    assert text("review") == ["Q1: b, after Friday\n\nand go", "↵ send", "Esc back"], seen
+    assert text("back") == ["staged: b · Wait for the first review · note: after Friday"], seen
+    assert seen["next"] == "a1" and text("done") == ["staged: done"], seen
+    assert text("sent") == ["sentQ1 b · Wait for the first review, after Friday"], seen
+    assert seen["left"] and seen["turns_scrolled"] > 0, seen
 
 
 @pytest.fixture

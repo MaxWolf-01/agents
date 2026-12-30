@@ -406,7 +406,7 @@ button.id:hover { color: var(--accent); }
 }
 .keys-row { display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; margin-top: 0.9rem; }
 .keys-row > * { white-space: nowrap; }
-.keys-row .key { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.keys-row .key { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; color: inherit; cursor: pointer; }
 .keys-row .key:hover, .keys-row .key:hover kbd { color: var(--accent); }
 .staged { margin-top: 0.7rem; color: var(--accent); max-width: var(--measure); white-space: pre-wrap; }
 .note-in { display: block; width: 100%; box-sizing: border-box; padding: 0.3rem 0.55rem; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--ground); color: var(--strong); font: inherit; resize: none; max-height: 50vh; overflow-y: auto; }
@@ -415,6 +415,7 @@ button.id:hover { color: var(--accent); }
 .note-box .note-in { flex: 1; min-width: 0; }
 .note-box .ib { flex: none; }
 .note-box .ib:focus-visible { outline: 2px solid var(--accent); }
+.card-top, .t-sent { display: none; }
 .review { flex: none; }
 .review:focus { outline: none; }
 .review h3 { margin-bottom: 0.5rem; font-size: 1.22rem; }
@@ -533,11 +534,32 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
   .t-head .ib { width: 2.5rem; height: 2.5rem; }
   .side .column { padding-top: 1rem; --head: 0px; }
   .bar .newest { display: inline-flex; }
-  .card { grid-template-columns: 2.1rem minmax(0, 1fr); }
+  /* a card is the whole screen, between the way out of it and to the items beside it, and a foot that says what was picked
+     over what else a tap does; both stay in sight as it scrolls */
   .card-dialog { padding: 0; }
+  .d-card { --ground-card: var(--over); display: flex; flex-direction: column; min-height: 100%; padding: 0 1rem; border: 0; border-radius: 0; }
+  .d-card:has(.card.past:not([hidden])) { --ground-card: var(--ground-2); }
+  .card-top { position: sticky; top: 0; z-index: 1; display: flex; margin: 0 -1rem 0.6rem; padding: 0 0.4rem; border-bottom: 1px solid var(--edge); background: var(--ground-card); }
+  .card-top .ib { width: 2.75rem; height: 2.75rem; }
+  .card-top .ib:disabled { opacity: 0.35; pointer-events: none; }
+  .card-top [data-act="close"] { margin-left: auto; color: var(--strong); }
+  .card { flex: 1; grid-template-columns: 2.1rem minmax(0, 1fr); }
+  .card-main, .review:not([hidden]) { flex: 1; display: flex; flex-direction: column; }
+  .card-foot, .review .keys-row { position: sticky; bottom: 0; margin: auto -1rem 0; padding: 0.5rem 1rem; border-top: 1px solid var(--edge); background: var(--ground-card); }
+  .card-foot { margin-left: -3.1rem; display: flex; flex-direction: column-reverse; gap: 0.5rem; }
+  .card.past .card-foot { margin-left: -4.4rem; }
+  .card.past .card-foot:not(:has([data-key="o"])) { display: none; }
+  .card-body, .review .message { margin-bottom: 1rem; }
+  .card-foot :is(.keys-row, .staged) { margin: 0; }
+  .card-foot .staged { max-width: none; max-height: 35vh; overflow-y: auto; }
+  .keys-row { gap: 0.4rem; }
+  .keys-row .key { min-height: 2.5rem; padding: 0 0.65rem; border: 1px solid var(--edge); border-radius: var(--radius); color: var(--body); }
+  .keys-row .key kbd, .keys-row .items, .past-keys [data-key="Escape"] { display: none; }
+  .card:has(.staged:not([hidden])) [data-key="r"], .review [data-key="Enter"] { border-color: var(--accent); color: var(--accent); }
+  .t-sent:not([hidden]) { display: block; margin-bottom: 0.8rem; padding: 0.5rem 0.7rem; border-left: 2px solid var(--accent); color: var(--strong); font-size: 0.93rem; line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .toast { top: 3.25rem; bottom: auto; z-index: 12; } /* over a card, clear of its foot */
   .note-in { font-size: 16px; } /* iOS zooms the page into a field of smaller type */
   .note-box .ib { width: 2.25rem; height: 2.25rem; }
-  .d-card { min-height: 100%; border: 0; border-radius: 0; padding: 1rem; }
   .t-row .t-acts { opacity: 1; }
   /* a row's words take the screen's width, its controls a line of their own under them */
   .t-row { grid-template-columns: 2.4rem minmax(0, 1fr) auto; row-gap: 0.2rem; }
