@@ -7,7 +7,7 @@ First **take out** what cannot win. Hold every option against what they said the
 - it fails that need, or makes them do by hand what they asked to have done: quote their words;
 - another option is as good on every count the question gives, and better on one: name that option and the count.
 
-A defect the work can fix inside the option is none. An option that is worse on one count and better on another stays, however weak you find it, and so does one they named themselves. Most questions lose none.
+A defect the work can fix inside the option is no reason to take it out. An option that is worse on one count and better on another stays, however weak you find it. Most questions lose none.
 
 **Add** the strongest answers that are not among the options, five at most: a better solution than every option, a way to make the question go away, a simpler or more general mechanism, or the reason it should not be asked or was put wrongly, one being that little hangs on it. Make them differ from each other, and concrete enough to act on.
 

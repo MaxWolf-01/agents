@@ -23,7 +23,8 @@ Kinds, by severity:
 - clipped: a box with overflow hidden cuts an HTML text off, by an ellipsis or plainly
   (reported, never fatal: a truncated title is sometimes the design). Its --json cutters
   tell the box meant to truncate from one that was not.
-- scrolls: with --one-screen, a page taller than one screen of --width by 900 pixels.
+- scrolls: with --one-screen, a page taller than one screen of --width by 900 pixels, or a
+  box on it that scrolls down.
 - unmeasurable: the page never finished loading or never stopped moving, so nothing on it was
   measured.
 
@@ -52,7 +53,7 @@ clip is read as a rectangle, and text the page makes inert, or a modal dialog le
 hidden. The paint-over check asks only inside the window, and a pair that meets outside it keeps
 its finding.
 
-Exit codes: 0 nothing found, 1 an escape or an overlap, 2 a page that never loaded or stopped moving,
+Exit codes: 0 nothing found, 1 an escape, an overlap or a page past its one screen, 2 a page that never loaded or stopped moving,
 3 the run itself failed, a usage error among them. A page that could not be measured outranks a
 finding, so a run holding both exits 2.
 
@@ -105,6 +106,10 @@ STILL = r"""
 # Readings that have to agree before a page counts as at rest: three, so the quiet window is two
 # settle intervals of the page's clock wide.
 AGREE = 3
+# How far the box that scrolls furthest down does.
+INNER = """() => Math.max(0, ...[...document.body.querySelectorAll("*")]
+  .filter((e) => e.clientHeight && e.checkVisibility({ visibilityProperty: true }) && ["auto", "scroll"].includes(getComputedStyle(e).overflowY))
+  .map((e) => e.scrollHeight - e.clientHeight))"""
 SCREEN = 900  # pixels high
 # Seconds between looks at the requests still in flight, and at what the browser has yet to render,
 # while a page waits on them.
@@ -515,7 +520,7 @@ def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
             found.append(unmeasurable(width, restless))
             continue
         here = page.evaluate(MEASURE, args.pad)
-        if args.one_screen and width == args.width and (over := page.viewport_size["height"] - SCREEN) > 0:
+        if args.one_screen and width == args.width and (over := max(page.viewport_size["height"] - SCREEN, page.evaluate(INNER))) > 0:
             here.append({"kind": "scrolls", "where": "page", "el": "", "by": over, "text": f"past one screen of {width}x{SCREEN}",
                          "box": {"x": 0, "y": SCREEN, "w": width, "h": over}})
         for f in [f for f in here if same(f) not in made]:

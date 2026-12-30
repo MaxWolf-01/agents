@@ -104,7 +104,9 @@ def narrate(directory: Path, transcript: Path) -> Narration:
             check_against_notes(record, text, notes.read_text(), prompt)
             write_whole(record, framed(front, text))
             now = read_session(directory, transcript)
-            check_written(now, {record.resolve()}, next(t for t in now.turns if t.path == record))
+            turn = next(t for t in now.turns if t.path == record)
+            check_written(now, {record.resolve()}, turn)
+            check_matters(turn, notes.read_text())
             return logged(session, Narration("written", notes, record, text))
         except RecordError as e:
             why = str(e)
@@ -148,7 +150,7 @@ def beside_critics(session: Session, notes: Path, prompt: str, asked_before: boo
 
     cards = {tag: card for tag, card in cards_of(notes.read_text()).items() if tag.startswith("Q") and tag not in past}
     why = {tag: kept_from(tag, card) for tag, card in cards.items()}
-    theirs = everything_said(session, notes, transcript)
+    theirs = everything_said(session, notes, transcript) if not all(why.values()) else []
     found: dict[str, critic.Found] = {}
     early = why_none = ""
     with ThreadPoolExecutor(len(cards) + 1) as pool:
@@ -302,7 +304,6 @@ class Card:
     text: str = field(default="", compare=False, repr=False)
     matters: str = field(default="", compare=False, repr=False)
     unblocks: str = field(default="", compare=False, repr=False)  # in each one's own words
-    opens: str = field(default="", compare=False, repr=False)  # the record's: what stands right after the question
 
 
 def cards_of(text: str) -> dict[str, Card]:
@@ -324,7 +325,7 @@ def cards_of(text: str) -> dict[str, Card]:
     return {tag: Card(tuple(m.group(1) for line in under if (m := OPTION_ITEM.match(line))),
                       one(TICKET, under, lambda m: f"{m.group(1)} {m.group(2)}"), one(BLIND, under, lambda m: m.group(1)),
                       one(KIND, under, lambda m: m.group(1)), "\n".join(under).strip(), one(MATTERS_ITEM, under, lambda m: m.group(1)),
-                      one(UNBLOCKS_ITEM, under, lambda m: m.group(1)), under[0].rpartition("**")[2].strip())
+                      one(UNBLOCKS_ITEM, under, lambda m: m.group(1)))
             for tag, under in lines.items()}
 
 
@@ -394,8 +395,6 @@ def check_against_notes(record: Path, text: str, notes: str, shown: str) -> None
     for tag, card in wanted.items():
         if written[tag] != card:
             raise RecordError(record, None, f"{tag} has {written[tag]} in the record and {card} in the notes; the user's answer is read by these")
-        if card.matters and not written[tag].opens:
-            raise RecordError(record, None, f"nothing after {tag}'s question says whether the choice matters and what hangs on it, which the notes' `Matters:` line has")
         if card.unblocks and not written[tag].unblocks:
             raise RecordError(record, None, f"the notes say what {tag} unblocks and the record has no `- Unblocks:` line for it")
     if unlinked := [path for path in links_in(notes) if path not in links_in(text)]:
@@ -403,6 +402,14 @@ def check_against_notes(record: Path, text: str, notes: str, shown: str) -> None
     linked = set(LINK_TARGET.findall(text))
     if invented := sorted(path for path in linked if not path.startswith("#") and path not in shown):
         raise RecordError(record, None, f"{invented[0]} is a path neither the notes nor the page holds")
+
+
+def check_matters(turn: Turn, notes: str) -> None:
+    """Each question says what the notes' `Matters:` line does, before its options."""
+    cards = cards_of(notes)
+    for q in turn.questions:
+        if isinstance(q, Question) and cards[q.tag].matters and not q.detail:
+            raise RecordError(turn.path, None, f"nothing after {q.tag}'s question says whether the choice matters and what hangs on it, which the notes' `Matters:` line has")
 
 
 def logged(session: Session, n: Narration) -> Narration:

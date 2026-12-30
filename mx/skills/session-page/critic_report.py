@@ -32,6 +32,7 @@ import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
+from datetime import date
 from pathlib import Path
 from typing import Annotated
 
@@ -73,9 +74,9 @@ def main() -> None:
     import tyro
 
     def command(
-        since: Annotated[str, tyro.conf.arg(metavar="YYYY-MM-DD")] = "",
+        since: Annotated[date | None, tyro.conf.arg(metavar="YYYY-MM-DD")] = None,
         json: Annotated[bool, tyro.conf.FlagCreatePairsOff] = False,
-    ) -> tuple[str, bool]:
+    ) -> tuple[date | None, bool]:
         """
         Args:
             since: Count the questions whose coin was tossed on or after this day, in UTC, as after a change to what the critic does.
@@ -88,15 +89,16 @@ def main() -> None:
     print(json.dumps(report, ensure_ascii=False, indent=1) if as_json else told(report))
 
 
-def compared(since: str = "") -> dict:
+def compared(since: date | None = None) -> dict:
     """The report on the questions tossed since a day, as the JSON schema has it."""
-    lines = [e for e in session_log.entries() if e["ts"] >= since]
+    lines = session_log.entries()
     tosses = {(e["session_id"], e["question"]): e for e in lines if side(e)}
     now = {(e["session_id"], e["question"]): e["now"] for e in lines if e.get("critic") == "weighed"}
     left = dict.fromkeys(("withdrawn", "asked_again", "unanswered", "unread"), 0)
     answers: list[tuple[dict, Session, Turn, Question, str]] = []
     sessions: dict[str, Session | None] = {}
-    for key, toss in tosses.items():
+    of_then = {key: toss for key, toss in tosses.items() if since is None or toss["ts"] >= since.isoformat()}
+    for key, toss in of_then.items():
         if now.get(key) == "":
             left["withdrawn"] += 1
             continue
@@ -122,7 +124,7 @@ def compared(since: str = "") -> dict:
     difference, interval = trial.apart(had, had_none)
     return {"with": counted(had), "without": counted(had_none),
             "difference": difference, "interval": interval,
-            "critic_failed": sum(toss["critic"] == "failed" for toss in tosses.values()), **left, "questions": [asdict(a) for a in read]}
+            "critic_failed": sum(toss["critic"] == "failed" for toss in of_then.values()), **left, "questions": [asdict(a) for a in read]}
 
 
 def side(line: dict) -> str:

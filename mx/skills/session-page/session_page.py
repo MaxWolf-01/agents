@@ -128,8 +128,8 @@ newest notes' record, and prints the record. It takes up to a minute, and up to 
 draft does not parse.
 Where a note is unclear it writes no record: its questions are added to the notes and printed, and
 the next `narrate` writes the record from the notes as they then stand. The same goes for what a
-critic, a model that reads one design question and its artefacts, finds missing from it; which
-design questions get one is a coin toss (`critic-report` compares the two halves).
+critic, a model that reads one design question, its artefacts and the user's messages, would take out
+of it or add to it; which design questions get one is a coin toss (`critic-report` compares the two halves).
 Where another session asked the user for a permission the notes ask for, that is printed last.
 
 Exits 1, saying why, outside a session, where the session has no directory yet and

@@ -58,7 +58,7 @@ RECORD = """# The ledger has a second bank, and its tests have not run yet
 
 ## Questions
 
-- [Q8] **Should the first bank go?** what the import reads
+- [Q8] **Should the first bank go?** little, both banks load what the import **reads**
   - (a) Delete it
     - Gives: 40 lines less
   - (b) Keep it
@@ -196,7 +196,7 @@ def test_a_narrator_that_asks_a_second_time_is_told_to_write(
 
 DESIGN = NOTES.replace("Kind: permission", "Kind: design").replace(
     "  - Ticket", "  - show/banks.html: both, drawn\n  - show/banks.png: the first, as a picture\n  - show/ledger.md: what the ledger holds\n  - Ticket")
-MISSING = "- drop (b): you said\n  the import goes.\n- Merge the banks into one\n  file.\n- Do not ask: nothing imports it.\n- Three.\n- Four.\n- Five.\n- Six."
+MISSING = "- Merge the banks into one\n  file.\n- Do not ask: nothing imports it.\n- Three.\n- Four.\n- Five.\n- Six.\n- drop (b): you said\n  the import goes."
 WEIGHED = "took the merge as (a); (b) keep it went, since nothing imports it"
 
 
@@ -239,7 +239,7 @@ def test_a_critic_reads_the_question_its_artefacts_and_the_users_words_and_the_s
     assert "whether the first bank goes" in seen and "(b) keep it: the import still reads it" in seen
     assert "Two banks, one ledger" in seen and "since <2024>" in seen and "p {}" not in seen and "PNG" not in seen
     assert SPOKEN_AFTER["message"]["content"] in seen and "i feel like we need like a leading word" in seen, "what the user said, in every turn"
-    assert "suite not run" not in seen and "<record>" not in seen, "nothing else of the notes or the session"
+    assert "suite not run" not in seen and "<record" not in seen, "nothing else of the notes or the session"
     assert n.how == "asked" and not n.record.exists()
     held = notes.read_text()
     assert held.startswith(DESIGN) and "  - drop (b): you said the import goes.\n  - Merge the banks into one file.\n  - Do not ask: nothing imports it.\n" in held
@@ -260,6 +260,16 @@ def test_a_critic_reads_the_question_its_artefacts_and_the_users_words_and_the_s
     assert len(prompts["critic"]) == 1, "a question gets one critic"
     settled = criticism(attended)[-1]
     assert (settled["critic"], settled["account"]) == ("weighed", WEIGHED) and "(a) merge them" in settled["now"]
+
+
+def test_a_long_session_leaves_the_critic_the_newest_messages_each_from_its_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    monkeypatch.setattr(model_call, "answer", lambda system, prompt, **call: seen.append(prompt) or "- Neither.")
+    monkeypatch.setattr(critic, "MESSAGE_CHARS", 30)
+    monkeypatch.setattr(critic, "SAID_CHARS", 70)
+    critic.read("which?", {}, ["the oldest need", "it must run offline, see " + "log " * 50, "and on one machine alone"])
+    assert "it must run offline" in seen[0] and "and on one machine alone" in seen[0]
+    assert "the oldest need" not in seen[0] and "log log log" not in seen[0]
 
 
 def test_a_question_the_session_then_decides_itself_leaves_the_card_and_stays_in_the_log(
@@ -395,9 +405,9 @@ BROKEN = {
     "what an answer unblocks left out": (RECORD.replace("  - Unblocks: the build of the banks, about an hour\n", ""), "what Q8 unblocks"),
     "an artefact of the notes linked in its card alone": (RECORD.replace("- [Both banks](show/banks.html): side by side", "").replace(
         "  - Ticket", "  - [Both banks](show/banks.html): side by side\n  - Ticket"), "show/banks.html"),
-    "whether the choice matters left out": (RECORD.replace("** what the import reads", "**"), "whether the choice matters"),
+    "whether the choice matters left out": (RECORD.replace(" little, both banks load what the import **reads**", ""), "whether the choice matters"),
     "a path the narrator made up": (RECORD.replace("`Bank` at", "[`Bank`](src/bank.py) at"), "src/bank.py"),
-    "a pointer in words": (RECORD.replace("what the import reads", "see Details"), "see Details"),
+    "a pointer in words": (RECORD.replace("what the import **reads**", "see Details"), "see Details"),
 }
 
 
@@ -497,7 +507,8 @@ def test_the_examples_in_the_rules_are_ones_the_readers_take(tmp_path: Path) -> 
     notes = tmp_path / "08.md"
     notes.write_text(example(narrator.HERE / "RULES.md"))
     turn = narrator.turn_from(notes, tmp_path)
-    assert narrator.cards_of(notes.read_text())["Q7"].kind == "design"
+    asked = narrator.cards_of(notes.read_text())["Q7"]
+    assert asked.kind == "design" and asked.matters
     assert [(q.tag, q.ticket) for q in turn.questions] == [("Q7", "upload-retries D5")] and [t.tag for t in turn.todos] == ["A3"]
     assert set(turn.answered) == {"Q3", "Q4", "A2"} and turn.superseded == {"Q5": "Q7"}
     assert [link.path for link in turn.links] == ["agent/show/upload-retries/before-after.html"]
@@ -664,7 +675,7 @@ def test_the_real_critic_comes_back_and_the_real_narrator_then_writes_a_record_t
     notes.write_text(DESIGN)
     n = narrate(worked_example, unrecorded)
     assert n.how == "asked" and critic.HEADING in n.text, n.why
-    notes.write_text(notes.read_text().replace("- Weighed:", "- Weighed: it stands, both options are the user's to pick from"))
+    notes.write_text(notes.read_text().replace("- Weighed:", "- Weighed: (a) and (b) both stand, the user's to pick from"))
     n = narrate(worked_example, unrecorded)
     assert n.how == "written", n.why
 

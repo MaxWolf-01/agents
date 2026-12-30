@@ -247,6 +247,11 @@ def test_a_row_too_wide_at_zoom_is_reported_once_at_the_first_width_it_escapes(t
 
 
 @pytest.mark.starts_process
+def test_a_page_whose_options_scroll_inside_a_box_is_past_one_screen(tmp_path):
+    options = '<style>body { margin: 0 } main { height: 100vh; overflow: auto } p { height: 200px; margin: 0 }</style><main>%s</main>'
+    assert [kinds(lint(tmp_path, options % ("<p>Option</p>" * n), "--one-screen")[1]) for n in (4, 20)] == [[], ["scrolls"]]
+
+
 def test_labels_that_take_no_pointer_still_collide(tmp_path):
     """The reader sees text the pointer passes through, so hit-testing it must not lose it, however
     firmly the page says so."""

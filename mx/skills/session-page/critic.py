@@ -25,6 +25,7 @@ TIMEOUT_S = 15  # with model_call.GRACE_S, the 20 seconds more a turn may take f
 ANSWERS = 5
 ARTEFACT_CHARS = 20_000  # of one artefact
 SAID_CHARS = 40_000  # of the user's messages, the newest
+MESSAGE_CHARS = 8_000  # of one of them, from its start, so that a pasted log leaves room for the others
 
 TRIAL, WITH, WITHOUT = "critic", "with", "without"
 KINDS = ("design", "permission", "fact")  # of a question, which RULES.md tells apart
@@ -37,7 +38,7 @@ TO_WEIGH = (
     "A critic that saw only the question, its artefacts and the user's messages named options to take out and answers missing. You know "
     "the work: take out each option it would drop, unless it is wrong on a fact, and weigh each answer: put it in place of a weaker "
     "option, ask something else under the same tag, decide it yourself and take the question out, or let it stand. Where one option is "
-    f"left there is no question. It ends with no more options than it had. After `{WEIGHED[2:]}` say what you took, which options went, "
+    f"left there is no question. The question ends with no more options than it had. After `{WEIGHED[2:]}` say what you took, which options went, "
     "in their words, and why, and name each `(letter)` the critic would drop."
 )
 
@@ -73,7 +74,7 @@ def read(question: str, artefacts: dict[str, Path], messages: list[str]) -> list
     """What to take out of `question`, as the notes write it, then the answers missing from it, given its artefacts by the
     path it names them under and what the user said, oldest first. Raises one of `model_call.FAILED` where nothing came."""
     shown = [f'<artefact path="{name}">\n{text}\n</artefact>' for name, path in artefacts.items() if (text := text_of(path))]
-    theirs = "\n\n".join(messages)[-SAID_CHARS:]
+    theirs = "\n\n".join(m[:MESSAGE_CHARS] for m in messages)[-SAID_CHARS:]
     said = model_call.answer(INSTRUCTIONS.read_text(), "\n\n".join([f"<said>\n{theirs}\n</said>", f"<question>\n{question}\n</question>", *shown]),
                              site="critic", effort=EFFORT, timeout_s=TIMEOUT_S)
     if not (items := [" ".join(item.split()) for item in re.split(r"^- ", said, flags=re.M)[1:]]):
