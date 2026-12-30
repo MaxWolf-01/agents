@@ -1009,6 +1009,9 @@ def test_an_agy_session_is_listed_beside_a_claude_code_one_and_has_a_message_who
     code = one(agy.context)["code"]
     assert run("tell", "--to", code, "--sender", "hypervisor", stdin="merged").stdout == f"{code} has it at its next step or prompt: it is busy\n"
     assert "[hypervisor] merged\n[mx-mail:" in agy.say("go on").told
+    mailbox.stop_deliveries()
+    assert run("tell", "--to", code, "--sender", "hypervisor", stdin="and pushed").stdout == f"kept for {code} until `job mail start`, since deliveries are stopped\n"
+    assert "pushed" not in agy.say("go on").told
 
 
 def test_the_status_line_opens_on_the_code(here: Machine) -> None:
