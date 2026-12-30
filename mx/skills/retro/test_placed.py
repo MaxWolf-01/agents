@@ -192,6 +192,7 @@ def worker(tmp_path: Path, stub: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for name, text in {"ssh": SSH, "hosts": HOSTS, "host-slots": SLOTS}.items():
         (stub / "bin" / name).write_text(text)
         (stub / "bin" / name).chmod(0o755)
+    monkeypatch.setenv("ROOM_DIR", os.devnull)  # it asks for a slot, whatever this machine has room for
     monkeypatch.setenv("WORKER", str(home))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
