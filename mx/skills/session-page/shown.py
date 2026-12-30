@@ -25,17 +25,17 @@ JSON schema (--json):
      "things": [{"kind": "page"|"prototype"|"build", "name": str, "where": str, "became": str,
                  "readers": [{"site": str, "model": str, "effort": str}], "tried": {<trial>: <side>}, "missing": [str],
                  "rounds": [{"at": str, "model": str, "effort": str, "mx": str, "skills": str, "words": [str], "sent_back": bool,
-                             "remarks": int|null}]}]}
+                             "remarks": int|null, "came_to": "accepted"|"amended"|"redone"|"dropped"|"", "by": str}]}]}
 
 `where` is the session a page was first shown in, or a build's project. A field nothing on record gives is empty, and
 `missing` says which and why. `skills` is a hash of the skills' text, kept since mx 1.2.7. `remarks` is how many separate
-things they criticise on a page that round, null on a build. `tried` is the side of each trial a page's readers were on.
+things they criticise on a page that round, null on a build. `came_to` says how a build's round ended and `by` who ended it,
+`user` or `agent`. `tried` is the side of each trial the thing was on, once that trial is ended; `trials` compares them.
 
 Examples:
 
     shown --by model
     shown --by effort --kind build --since 2026-12-01
-    shown --by page-reader --since 2027-01-01
     shown --json | jq '.things[] | select(.became == "dropped") | .rounds[-1].words'
 """
 
@@ -60,6 +60,7 @@ from typing import Annotated, Literal
 sys.path[:0] = [str(Path(__file__).resolve().parent), *(str(Path(__file__).resolve().parents[2] / at) for at in ("adapters", "skills/model-runs"))]
 
 import model_call  # noqa: E402
+import readings  # noqa: E402
 import session_log  # noqa: E402
 from base_harness import entries_from_the_start, home, homes, read_transcript, recorded_sessions, transcript_of  # noqa: E402
 from front_end import homes_in  # noqa: E402
@@ -73,11 +74,9 @@ import trial  # noqa: E402
 RUNS = Path(os.environ.get("MODEL_RUNS_LOG") or Path.home() / "logs" / "agent" / "runs.jsonl")  # the run log
 WORKLOGS = Path.home() / ".local" / "state" / "dispatch"  # each worker's, by its orchestrator's checkout
 COPIES = Path.home() / ".local" / "share" / "session-copies"  # the other hosts' sessions, `<host>/<user>/<account's directory>`
-READINGS = Path.home() / "logs" / "session-page" / "readings.jsonl"  # what the model read in their words, one line each
 
 Kind = Literal["page", "prototype", "build"]
-By = Literal["model", "effort", "mx", "skills", "reader", "kind", "page-reader"]
-TRIALS = ("page-reader",)  # what of By is a trial, whose sides the run log names
+By = Literal["model", "effort", "mx", "skills", "reader", "kind"]
 
 
 @dataclass(frozen=True)
@@ -97,6 +96,8 @@ class Round:
     words: tuple[str, ...]
     sent_back: bool
     remarks: int | None = None
+    came_to: str = ""  # a build's: accepted, amended (sent back to its worker), redone (begun anew) or dropped
+    by: str = ""
 
 
 @dataclass(frozen=True)
@@ -161,24 +162,34 @@ def main() -> None:
         Args:
             since: What was first shown on or after this day; the last 30 days where not given.
             kind: Pages, prototypes or builds alone.
-            by: Compare what a word of theirs or a landing settled, by who or what made its first round, by its reader or kind, or by the side of a trial it was on.
+            by: Compare what a word of theirs or a landing settled, by who or what made its first round, or by its reader or kind.
             json: Print the whole record as one JSON object.
         """
         return since, kind, by, json
 
     day, kind, what, as_json = tyro.cli(command, description=__doc__)
-    with ProcessPoolExecutor(6, get_context("fork")) as pool:
-        record = joined(moment(f"{day}T00:00:00+00:00") if day else datetime.now(UTC) - timedelta(days=30), pool.map)
+    record = on_record(moment(f"{day}T00:00:00+00:00") if day else datetime.now(UTC) - timedelta(days=30))
     things = [t for t in record["things"] if kind in (None, t.kind)]
     if as_json:
         missing: dict[str, Counter] = defaultdict(Counter)
         for t in things:
             missing[t.kind].update(t.missing)
-        print(json.dumps(record | {"unjoined": missing, "things": [asdict(t) for t in things]}, ensure_ascii=False, indent=1))
+        print(json.dumps(record | {"unjoined": missing, "things": [asdict(replace(t, tried=told_of(t.tried))) for t in things]}, ensure_ascii=False, indent=1))
     else:
         print(told(things, what) if what else counted(things))
         if not what:
             print(*(f"{n} sessions not read: {why}" for why, n in record["unread_sessions"].items()), sep="\n")
+
+
+def told_of(tried: dict[str, str]) -> dict[str, str]:
+    """The sides that may be said: a thing's is kept back while its trial runs, so that nobody judges the thing by it."""
+    return {name: side for name, side in tried.items() if trial.ending(name)}
+
+
+def on_record(since: datetime) -> dict:
+    """`joined`, its transcripts read side by side."""
+    with ProcessPoolExecutor(6, get_context("fork")) as pool:
+        return joined(since, pool.map)
 
 
 def joined(since: datetime, each: Callable = map) -> dict:
@@ -387,7 +398,12 @@ def page_thing(project: str, page: str, told: list[Showing], runs: list[dict], r
     readers = readers_of(reads)
     missing += [NO_READER] * (not readers)
     return Thing("prototype" if page.startswith("agent/prototypes/") else "page", page, told[0].session, read["became"] if read else "",
-                 tuple(rounds), readers, tuple(dict.fromkeys(missing)), {name: side for run in reads for name in TRIALS if (side := trial.side_of(run, name))})
+                 tuple(rounds), readers, tuple(dict.fromkeys(missing)), tried_by(reads))
+
+
+def tried_by(runs: list[dict]) -> dict[str, str]:
+    """The side of each trial that the runs on a thing name."""
+    return {name: side for run in runs for name, side in (run.get("tried") or {}).items()}
 
 
 def is_of(path: str, project: str, page: str) -> bool:
@@ -427,7 +443,7 @@ def read_by_model(page: str, told: list[Showing]) -> dict | None:
                          for n, one in enumerate(told, 1))
     prompt = f"The page: {page}\n\n{rounds}"
     key = hashlib.sha256(f"{model_call.MODELS['shown']}\0{READ}\0{prompt}".encode()).hexdigest()[:16]
-    if (kept := kept_readings().get(key)) is None:
+    if (kept := readings.kept().get(key)) is None:
         if any(one.account != home() for one in told):
             return None
         try:
@@ -438,14 +454,8 @@ def read_by_model(page: str, told: list[Showing]) -> dict | None:
             return None
         if kept["became"] not in OUTCOMES or len(kept["remarks"]) != len(told):
             return None
-        READINGS.parent.mkdir(parents=True, exist_ok=True)
-        with READINGS.open("a") as f:
-            f.write(json.dumps({"key": key, "page": page, "model": model_call.MODELS["shown"], **kept}) + "\n")
+        readings.keep(key, model_call.MODELS["shown"], page=page, **kept)
     return kept
-
-
-def kept_readings() -> dict[str, dict]:
-    return {line["key"]: line for line in lines_of(READINGS)}
 
 
 # ---- builds -----------------------------------------------------------------
@@ -508,14 +518,14 @@ def builds(project: str, changes: list[Step], runs: list[dict], worklogs: list[d
 
 
 def build(project: str, slug: str, told: list[Step], runs: list[dict], worklogs: list[dict]) -> Thing | None:
-    ends, words, sent, status = [], [], [], ""
+    ends, words, sent, status = [], [], [], ""  # `sent` holds how each round went back, empty for one that did not
     for step in told:
         if step.status == "review" and status != "review" or step.status == "done" and status not in ("review", "done"):
             ends.append(step.at)
             words.append([])
-            sent.append(False)
+            sent.append("")
         elif step.status in ("claimed", "open") and status in ("review", "done"):
-            sent[-1] = True
+            sent[-1] = "redone" if step.status == "open" else "amended"
         if ends:
             words[-1] += step.words
         status = "dropped" if step.gone and status != "done" else step.status or status
@@ -525,7 +535,8 @@ def build(project: str, slug: str, told: list[Step], runs: list[dict], worklogs:
     became = {"done": "took" if spoke else "landed", "review": "waiting", "dropped": "dropped"}.get(status, "sent back")
     missing, rounds, before = [], [], datetime.min.replace(tzinfo=UTC)
     works = [run for run in runs if run["site"] == "worker" and run["ticket"] == slug and run["repo"] == project]
-    for end, said, back in zip(ends, words, sent, strict=True):
+    sent[-1] = sent[-1] or {"took": "accepted", "landed": "accepted", "dropped": "dropped"}.get(became, "")
+    for end, said, came_to in zip(ends, words, sent, strict=True):
         worker = next((run for run in reversed(works) if before < moment(run["at"]) <= end), None)
         started = next((one for one in reversed(worklogs) if one["slug"] == slug and before < one["at"] <= end), {})
         if worker is None and not started:
@@ -534,11 +545,12 @@ def build(project: str, slug: str, told: list[Step], runs: list[dict], worklogs:
         mx = (worker or {}).get("mx") or {}
         version = mx.get("version") or started.get("mx", "")
         missing += [NO_MX] * (not version)
-        rounds.append(Round(stamp(end), model, effort, version, mx.get("skills", ""), tuple(said), back))
+        rounds.append(Round(stamp(end), model, effort, version, mx.get("skills", ""), tuple(said), came_to in ("amended", "redone"),
+                            came_to=came_to, by=came_to and ("user" if said else "agent")))
         before = end
     readers = readers_of([run for run in runs if run["site"] == "review" and run["ticket"] == slug])  # of its listed repos too
     missing += [NO_READER] * (not readers)
-    return Thing("build", slug, project, became, tuple(rounds), readers, tuple(dict.fromkeys(missing)))
+    return Thing("build", slug, project, became, tuple(rounds), readers, tuple(dict.fromkeys(missing)), tried_by(works))
 
 
 def with_tickets(runs: list[dict], ran_in: dict[str, str]) -> list[dict]:
@@ -572,15 +584,18 @@ def by(things: list[Thing], what: By) -> dict[str, list[Thing]]:
     def of(thing: Thing) -> str:
         if what == "reader":
             return ", ".join(sorted({f"{r.model} {r.effort}".strip() for r in thing.readers})) or "nobody"
-        if what in TRIALS:
-            return thing.tried.get(what, "")
         return thing.kind if what == "kind" else getattr(thing.rounds[0], what)
 
     groups: dict[str, list[Thing]] = defaultdict(list)
     for thing in things:
-        if thing.became in ("took", "landed", "dropped") or back(thing):
+        if settled(thing):
             groups[of(thing) or "not on record"].append(thing)
     return dict(sorted(groups.items(), key=lambda g: -len(g[1])))
+
+
+def settled(thing: Thing) -> bool:
+    """Whether a word of theirs or a landing settled a round of it."""
+    return thing.became in ("took", "landed", "dropped") or back(thing)
 
 
 def back(thing: Thing) -> bool:
@@ -626,9 +641,6 @@ def told(things: list[Thing], what: By) -> str:
         (one, a), (other, b) = known
         lines += ["", f"{one} and {other}: by chance alone, rounds would differ this much in {by_chance([len(t.rounds) for t in a], [len(t.rounds) for t in b]):.0%} "
                       f"of cases, and the share the user sent back in {by_chance([float(back(t)) for t in a], [float(back(t)) for t in b]):.0%}"]
-        if what in TRIALS:
-            lines += [f"{one} less {other}: {of} {difference}" for of, difference in (("the user's remarks on a page", trial.told(remarks(a), remarks(b))),
-                                                                                    ("the user sent back", trial.told([back(t) for t in a], [back(t) for t in b], points=True))) if difference]
     return "\n".join(lines)
 
 

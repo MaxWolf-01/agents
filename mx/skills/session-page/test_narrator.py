@@ -29,6 +29,7 @@ import forked
 import model_call
 import narrator
 import session_log
+from trial import Toss
 import session_page
 from narrator import Refused, narrate
 from session_checks import PEER_SENT, SESSION, SPOKEN_AFTER, appended, logged, project_of
@@ -199,6 +200,11 @@ MISSING = "- Merge the banks into one\n  file.\n- Do not ask: nothing imports it
 WEIGHED = "took the merge as (a); (b) keep it went, since nothing imports it"
 
 
+def coin(gets: Callable[[str], bool]) -> Callable[[str, str, Path], Toss]:
+    """The critic's coin, as it falls for a question by its tag."""
+    return lambda session, tag, where: Toss(gets(tag), {"critic": "with" if gets(tag) else "without"})
+
+
 @pytest.fixture
 def models(monkeypatch: pytest.MonkeyPatch) -> Callable[..., dict[str, list[str]]]:
     """Have the narrator and the critic each give one answer to every call, an exception raised, and hand back the
@@ -215,7 +221,7 @@ def models(monkeypatch: pytest.MonkeyPatch) -> Callable[..., dict[str, list[str]
             return said
 
         monkeypatch.setattr(model_call, "answer", answer)
-        monkeypatch.setattr(critic, "tossed", lambda session, tag: tossed in (True, tag))
+        monkeypatch.setattr(critic, "tossed", coin(lambda tag: tossed in (True, tag)))
         return prompts
 
     return answers
@@ -341,7 +347,7 @@ def test_a_turn_takes_at_most_20_seconds_more_for_its_critic(
     """The critic and the narrator's first call run at once, each ended within 20 seconds, so a narrator cut off there
     writes the record in the time it would have taken alone."""
     notes.write_text(DESIGN)
-    monkeypatch.setattr(critic, "tossed", lambda session, tag: True)
+    monkeypatch.setattr(critic, "tossed", coin(lambda tag: True))
     together = threading.Barrier(2, timeout=120)
     limits: list[tuple[str, int]] = []
     reasons: list[str] = []
@@ -375,8 +381,8 @@ def test_a_draft_asked_for_again_says_that_the_one_before_it_failed_its_check(
     assert narrate(worked_example, unrecorded).how == "written" and reasons == ["first", "checks"]
 
 
-def test_the_coin_is_fair() -> None:
-    assert 440 < sum(critic.tossed(f"session-{s}", f"Q{q}") for s in range(50) for q in range(1, 21)) < 560
+def test_a_question_gets_no_critic_where_no_trial_runs(tmp_path: Path) -> None:
+    assert not any(critic.tossed("session", f"Q{q}", tmp_path).value for q in range(20))
 
 
 # ---- what a record holds whatever the model wrote ----------------------------
@@ -649,7 +655,7 @@ def test_the_real_critic_comes_back_and_the_real_narrator_then_writes_a_record_t
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("MODEL_RUNS_LOG", str(tmp_path / "runs.jsonl"))
     monkeypatch.setattr(narrator.session_log, "LOG", tmp_path / "log.jsonl")
-    monkeypatch.setattr(critic, "tossed", lambda session, tag: True)
+    monkeypatch.setattr(critic, "tossed", coin(lambda tag: True))
     monkeypatch.setattr(critic, "TIMEOUT_S", 120)  # on a busy machine Claude alone can take the 15 s to start
     (worked_example / "show" / "ledger.md").write_text("Two banks: one keeps the entries, one keeps the totals.\n")
     (worked_example / "show" / "banks.html").write_text(marked("<p>Two banks, one ledger</p>", "read"))

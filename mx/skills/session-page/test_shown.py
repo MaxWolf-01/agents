@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,8 +22,10 @@ from types import SimpleNamespace
 import pytest
 
 import model_call
+import readings
 import session_log
 import shown
+import trial
 from session_checks import DRAWN
 from session_page import AGENT_REPO, pages_directory
 from shown import Reader, Round, Thing, builds, by, by_chance, named, page_of, steps, told, wilson, with_tickets, wrote
@@ -53,8 +56,9 @@ def machine(registry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     """A machine with nothing on record yet, its projects and logs under `tmp_path`. Handed back: the directory of one
     session, in the project `lamp`."""
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    for name, where in (("RUNS", "runs.jsonl"), ("WORKLOGS", "dispatch"), ("COPIES", "copies"), ("READINGS", "logs/readings.jsonl")):
+    for name, where in (("RUNS", "runs.jsonl"), ("WORKLOGS", "dispatch"), ("COPIES", "copies")):
         monkeypatch.setattr(shown, name, tmp_path / where)
+    monkeypatch.setattr(readings, "READINGS", tmp_path / "logs" / "readings.jsonl")
     monkeypatch.setattr(shown, "ticket_log", lambda agent: "")
     monkeypatch.setattr(shown, "ProcessPoolExecutor", lambda *_: nullcontext(SimpleNamespace(map=map)))
     (tmp_path / "lamp" / "agent" / "tickets").mkdir(parents=True)
@@ -251,14 +255,14 @@ HISTORY = "".join([
     commit(6, "bad-idea", "+status: review"), commit(7, "bad-idea", "-status: review", gone=True),
     commit(6, "again", "+status: review"), commit(7, "again", "-status: review", "+status: open"),
     commit(6, "reopened", "+status: review"), commit(7, "reopened", "-status: review", "+status: done"),
-    commit(8, "reopened", "-status: done", "+status: open", "+**2026-12-20 12:00, max**: it still sticks"), commit(9, "reopened", "-status: open", "+status: review"),
+    commit(8, "reopened", "-status: done", "+status: open", "+", "+**2026-12-20 12:00, max**: it still sticks"), commit(9, "reopened", "-status: open", "+status: review"),
     commit(6, "quoting", "+status: open"), commit(7, "quoting", "+status: done").replace("@@ -1 +1 @@", "@@ -40,0 +41 @@"),
     "\x011\n\ndiff --git a/README.md b/README.md\n+status: done\n",
 ])
 
 
 def test_a_builds_rounds_are_its_reviews_and_its_outcome_its_tickets() -> None:
-    runs = [run("worker", 1, "warm-preset", mx={"version": "1.2.6", "skills": "abc"}), run("worker", 2, "warm-preset", repo="other"),
+    runs = [run("worker", 1, "warm-preset", mx={"version": "1.2.6", "skills": "abc"}, tried={"calm": "low"}), run("worker", 2, "warm-preset", repo="other"),
             run("worker", 6, "warm-preset", effort="high"), run("review", 2, "warm-preset", model="gemini-4-neon", ran=["gemini-4-neon"], effort="low")]
     worklogs = shown.started_in(f"{at(5.9)} runner: started warm-preset on claude-opus-5-6 at high effort with claude 2.1 and mx 1.2.7 (dispatch-1)\n"
                                 f"{at(5)} runner: started quiet on claude-opus-5-5 at low effort with claude 2.1 and mx 1.2.5 (dispatch-2)\n")
@@ -268,8 +272,11 @@ def test_a_builds_rounds_are_its_reviews_and_its_outcome_its_tickets() -> None:
     assert [r.sent_back for r in things["reopened"].rounds] == [True, False]
     warm = things["warm-preset"]
     assert warm.rounds == (
-        Round(at(3), "opus 5.6", "medium", "1.2.6", "abc", ("**2026-12-20 12:00, max**\n\nthe knob sticks\n\n> badly",), True),
-        Round(at(7), "opus 5.6", "high", "1.2.7", "", ("- Ruled 2026-12-20: keep it",), False))
+        Round(at(3), "opus 5.6", "medium", "1.2.6", "abc", ("**2026-12-20 12:00, max**\n\nthe knob sticks\n\n> badly",), True, came_to="amended", by="user"),
+        Round(at(7), "opus 5.6", "high", "1.2.7", "", ("- Ruled 2026-12-20: keep it",), False, came_to="accepted", by="user"))
+    assert {name: [(r.came_to, r.by) for r in things[name].rounds] for name in ("quiet", "in-line", "bad-idea", "again", "reopened")} == {
+        "quiet": [("accepted", "agent")], "in-line": [("", "")], "bad-idea": [("dropped", "agent")], "again": [("redone", "agent")], "reopened": [("redone", "user"), ("", "")]}
+    assert warm.tried == {"calm": "low"}, "every round of a ticket is on one side"
     assert warm.readers == (Reader("review", "gemini 4 neon", "low"),) and warm.missing == ()
     assert (things["quiet"].rounds[0].model, things["quiet"].rounds[0].mx) == ("opus 5.5", "1.2.5"), "a run the log lost, by its worklog"
     assert things["in-line"].missing == (shown.NO_WORKER, shown.NO_MX, shown.NO_READER)
@@ -330,29 +337,24 @@ def test_only_what_his_word_or_a_landing_settled_is_compared() -> None:
     assert "by chance alone" in lines[-1] and "by chance" not in told([thing()], "model")
 
 
-def test_a_trials_sides_are_held_against_each_other_by_his_remarks_and_what_he_sent_back(machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Each page is on the side its reads name, a failed one among them; one read before the trial is on none.
-    His remarks, 2 and 1 against 4 and 1: 1 less, give or take 1.96 * sqrt(0.25 / 2 + 2.25 / 2) = 2.19; of each two he sent one back."""
-    replies = {"a": [2, 0], "b": [1], "c": [4], "d": [3], "e": [1]}
+def test_a_page_is_on_the_side_its_reads_name_which_nobody_is_told_while_the_trial_runs(
+    machine: Path, tmp_path: Path, tries: Callable[..., trial.Trial], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A read that failed names it too; one from before the trial names none."""
+    tries("page-reader")
+    write_session(machine, {1: (2, "[a](show/a.html) [b](show/b.html)")})
+    reads = (run("cold-read", 1, about=str(machine / "show" / "a.html"), exit="timeout", tried={"page-reader": "new"}), run("cold-read", 1, about=str(machine / "show" / "b.html"), tried=None))
+    (tmp_path / "runs.jsonl").write_text("".join(json.dumps(one) + "\n" for one in reads))
+    assert {t.name[-6]: t.tried for t in the("page", shown.joined(DAY))} == {"a": {"page-reader": "new"}, "b": {}}
 
-    def answer(system: str, prompt: str, **how: object) -> str:
-        counts = replies[prompt.partition(".html")[0][-1]]
-        return json.dumps({"remarks": counts, "sent_back": [n for n, count in enumerate(counts, 1) if count > 1], "became": "took"})
+    def printed() -> list[dict]:
+        monkeypatch.setattr(sys, "argv", ["shown", "--since", "2026-12-20", "--json"])
+        shown.main()
+        return [one["tried"] for one in json.loads(capsys.readouterr().out)["things"]]
 
-    monkeypatch.setattr(model_call, "answer", answer)
-    every = " ".join(f"[{name}](show/{name}.html)" for name in replies)
-    write_session(machine, {1: (2, every), 2: (4, "[a](show/a.html)")}, says(3, "hm"), call(3.5, "Edit", file_path=str(machine / "show" / "a.html")), says(5, "good"))
-    sides = {"a": "ten-questions", "b": "ten-questions", "c": "strike-test", "e": "strike-test"}
-    (tmp_path / "runs.jsonl").write_text("".join(json.dumps(run("cold-read", 1, about=str(machine / "show" / f"{name}.html"), exit="timeout",
-                                                               tried={"page-reader": sides[name]} if name in sides else None)) + "\n" for name in replies))
-    things = the("page", shown.joined(DAY))
-    assert {t.name[-6]: [r.remarks for r in t.rounds] for t in things} == replies
-    assert {t.name[-6]: t.tried for t in things} == {name: {"page-reader": sides[name]} if name in sides else {} for name in replies}
-    lines = told(things, "page-reader").splitlines()
-    assert lines[1].split() == ["ten-questions", "2", "1.50", "1.50", "50%", "9%-91%", "100%"] and lines[3].startswith("not on record")
-    assert lines[-2:] == ["ten-questions less strike-test: the user's remarks on a page -1.00, 95% interval -3.19 to +1.19",
-                          "ten-questions less strike-test: the user sent back +0 points, 95% interval -98 to +98"]
-    assert "less" not in told(things, "model")
+    assert printed() == [{}, {}]
+    trial.end("page-reader", "read", "max@desk")
+    assert printed() == [{"page-reader": "new"}, {}]
 
 
 def test_the_command_prints_the_counts_a_comparison_or_the_whole_record(machine: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
