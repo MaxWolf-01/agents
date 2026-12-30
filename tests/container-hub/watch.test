@@ -520,14 +520,14 @@ try:
         tries.append(asked() - calls)
     check("...the wait twice as long each time", [1, 1, 2, 2], tries)
 
-    held = {"tmux": "held:@0.%3", "pid": 1, "procStart": "1"}
-    pane_in, said_tmux = w.hub.panes.pane_in, []
-    w.hub.panes.pane_in = lambda entry: (said_tmux.append(entry) or "%3", "")
+    held = {"tmux": "held:@0.%3", "pane": "%3", "pid": 1, "procStart": "1"}
+    tmux, said_tmux = w.hub.panes.tmux, []
+    w.hub.panes.tmux = lambda *args, **_: said_tmux.append(args) or subprocess.CompletedProcess(args, 0, "1", "")
     first = w.hub.handoff.pane_held(held)
     w.clock.tick(10 ** 6)
     check("a pane found holding its session's process is asked of tmux once for that process's life", (True, True, 1),
           (first, w.hub.handoff.pane_held(held), len(said_tmux)))
-    w.hub.panes.pane_in = pane_in
+    w.hub.panes.tmux = tmux
 
     # --- ...and where a session's directory has no agent repo, whether it has one since
 
