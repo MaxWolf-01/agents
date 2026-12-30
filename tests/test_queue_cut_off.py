@@ -87,6 +87,7 @@ class Call:
     by: str
     number: int
     settled: int
+    lowest: int  # that of the starts in doubt on its target as it was made, itself among them
 
     @property
     def maker(self) -> str:
@@ -102,6 +103,7 @@ class Fleet:
         self.full: set[str] = set()
         self.runs: list[tuple[str, str, float]] = []  # each worker that runs: its name, where, since when
         self.numbers = {target: Numbers() for target in TARGETS}
+        self.lowest: Counter[tuple[str, str]] = Counter()  # by target and who asks: the lowest number in doubt there when the target last heard from it
         self.spawning: list[Call] = []  # the starts whose line was lost and that are still at it there
         self.typed: list[Call] = []  # those that ended with the line of their runner typed, which its pane has yet to read
         self.late_starts: list[Call] = []  # those that have not arrived, or arrive again
@@ -156,12 +158,19 @@ class Fleet:
         """A start gets to its target, and there it begins, is still at it, or ends before it began."""
         if not self.numbers[call.target].take(call.by, call.number, call.settled, call.maker):
             return
+        self.hears(call.target, call.by, call.lowest)
         if goes == "is still at it":
             self.spawning.append(call)
         elif goes == "ends, its line typed":
             self.typed.append(call)
         elif goes == "begins":
             self.begins(call)
+
+    def in_doubt(self, target: str) -> int:
+        return min(one.number for one in queue.load().starting.values() if one.number and one.on == target)
+
+    def hears(self, target: str, by: str, lowest: int) -> None:
+        self.lowest[target, by] = max(self.lowest[target, by], lowest)
 
     def begins(self, call: Call) -> None:
         if self.numbers[call.target].begin(call.by, call.number):
@@ -173,7 +182,7 @@ class Fleet:
         if self.me == LAPTOP and not self.told_to:
             self.by_itself.append(item.name)
         by, number, settled = number.split()
-        call = Call((item.name, item.asked), target, by, int(number), int(settled))
+        call = Call((item.name, item.asked), target, by, int(number), int(settled), self.in_doubt(target))
         fate = self.fates.pop(0) if self.fates else "runs"
         self.now += 5
         if self.meanwhile:
@@ -205,6 +214,7 @@ class Fleet:
             return None
         by, number, settled, *_ = start
         said = self.numbers[target].ask(by, int(number), int(settled), lambda maker: maker in [one.maker for one in self.spawning])
+        self.hears(target, by, self.in_doubt(target))
         return None if self.unheard and self.unheard.pop(0) else said
 
     def over_ssh(self, to: str, words: list[str], given: str = "", within: float = 60) -> tuple[int, str]:
@@ -273,6 +283,8 @@ LOSS = st.sampled_from(["", "", "", "", "before", "after", "late", "fails"])
 # Weighted to the starts that got there though the starter cannot know: those are the ones that could be made twice.
 FATE = st.sampled_from(["the starter is gone, its line typed", "the line is lost, and it arrives late", "the line is lost, and it arrives late", "it runs, and arrives again", "the line is lost after", "the line is lost after", "the line is lost after", "the starter is gone after", "the line is lost, and it is still at it", "the line is lost, and it is still at it",
                         "runs", "runs", "it is full", "it fails", "the line is lost before", "the starter is gone before"])
+MOVES = {"first": lambda name: queue.First((name,)), "hold": lambda name: queue.Hold((name,), until="07:30"), "only": lambda name: queue.Only((name,), on="pc"),
+         "go": lambda name: queue.Go((name,)), "drop": lambda name: queue.Drop(name)}
 
 
 class LinesComeAndGo(RuleBasedStateMachine):
@@ -378,12 +390,11 @@ class LinesComeAndGo(RuleBasedStateMachine):
     def a_pane_reads_the_line_typed_into_it(self) -> None:
         self.fleet.begins(self.fleet.typed.pop(0))
 
-    @rule(move=st.sampled_from([lambda name: queue.First((name,)), lambda name: queue.Hold((name,), until="07:30"), lambda name: queue.Only((name,), on="pc"),
-                                lambda name: queue.Go((name,)), lambda name: queue.Drop(name)]), name=st.sampled_from("abcxy"))
-    def pc_makes_a_move(self, move: object, name: str) -> None:
+    @rule(move=st.sampled_from(sorted(MOVES)), name=st.sampled_from("abcxy"))
+    def pc_makes_a_move(self, move: str, name: str) -> None:
         before = self.fleet.asks(PC)
         with self.fleet.as_(PC), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(SystemExit):
-            move(name).run([])
+            MOVES[move](name).run([])
         self.dropped |= before - self.fleet.asks(PC)
 
     @rule(name=st.sampled_from(ON[LAPTOP]), loss=LOSS)
@@ -427,8 +438,11 @@ class LinesComeAndGo(RuleBasedStateMachine):
 
     @invariant()
     def a_target_keeps_no_more_than_may_be_asked_about(self) -> None:
+        """A target forgets only when it hears from who asks, and a start in doubt there by then holds every later one."""
         most = max(len(names) for names in ON.values()) + 1  # those that wait there, and the last one made
-        assert all(len(taken) <= most for numbers in self.fleet.numbers.values() for taken in numbers.taken.values())
+        for target, numbers in self.fleet.numbers.items():
+            for by, taken in numbers.taken.items():
+                assert len([one for one in taken if one < self.fleet.lowest[target, by]]) < most, "the lowest in doubt is one of them"
 
     def teardown(self) -> None:
         """At the end every line is back, there is room, and each worker still wanted starts."""
@@ -453,6 +467,29 @@ class LinesComeAndGo(RuleBasedStateMachine):
 
 TestNoWorkerStartsTwice = LinesComeAndGo.TestCase
 TestNoWorkerStartsTwice.settings = settings(max_examples=300, stateful_step_count=30, deadline=None)
+
+
+def test_a_start_still_at_it_holds_the_later_ones_on_its_own_target() -> None:
+    state = LinesComeAndGo()
+    try:
+        state.lines_go_and_come(down=[("pc", "laptop"), ("laptop", "xmg19")], locked=False)
+        state.a_worker_is_asked_for(on=LAPTOP, which=0, loss="")
+        state.the_laptop_is_cut_off_for_long(fate="the line is lost, and it is still at it", stays_down=False)
+        for _ in range(4):
+            state.a_worker_is_asked_for(on=LAPTOP, which=1, loss="")
+            state.the_laptop_is_cut_off_for_long(fate="runs", stays_down=False)
+        kept = state.fleet.numbers[LAPTOP].taken
+        assert len(kept[LAPTOP]) == 5
+        state.a_target_keeps_no_more_than_may_be_asked_about()
+        state.a_start_still_at_it_gets_there_or_not(goes="begins")
+        state.the_laptop_is_cut_off_for_long(fate="runs", stays_down=False)
+        assert state.fleet.waits(LAPTOP) == []
+        state.a_target_keeps_no_more_than_may_be_asked_about()
+        state.a_worker_is_asked_for(on=LAPTOP, which=1, loss="")
+        state.the_laptop_is_cut_off_for_long(fate="runs", stays_down=False)
+        assert len(kept[LAPTOP]) == 1, "the last one made"
+    finally:
+        state.teardown()
 
 
 # --- a machine cut off
