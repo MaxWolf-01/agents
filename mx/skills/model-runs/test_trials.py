@@ -206,7 +206,10 @@ def test_a_trial_is_ended_with_a_reason_on_every_machine_that_answers(tries: Cal
     assert listed(capsys)["trials"][0]["warnings"] == [] and homes["agent@xmg19"][1] == "he dislikes it"
 
 
-def test_every_login_of_the_machines_but_this_one_is_told() -> None:
+def test_every_login_of_the_machines_but_this_one_is_told(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MACHINES_FILE", str(tmp_path / "machines.json"))
+    (tmp_path / "machines.json").write_text(json.dumps([{"name": "far", "ssh": "far"}]))
+    assert trials.logins() == ["far"]
     machines = [{"name": "pc", "ssh": "pc", "workers": [{"user": "agent", "isolated": True}, {"user": "agent-hl", "isolated": True}]}, {"name": "desk", "ssh": "desk", "workers": [{"user": "max"}]}]
     assert logins_of(machines, "max@desk") == ["pc", "agent@pc", "agent-hl@pc"]
     assert logins_of(machines, "agent@pc") == ["pc", "desk", "agent-hl@pc", "max@desk"]

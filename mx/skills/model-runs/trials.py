@@ -380,5 +380,5 @@ def told_over_ssh(login: str, path: str, text: str) -> bool:  # pragma: no cover
         return False
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover: run by its path, which the same check holds
     sys.exit(main(sys.argv[1:]))

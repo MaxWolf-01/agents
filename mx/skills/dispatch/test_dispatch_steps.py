@@ -701,6 +701,9 @@ def test_only_a_build_on_the_users_own_account_is_tried_on(host: str, listed: st
     assert world.play("ctl", "--host", host, "spawn", SLUG, "opus") == 0
     assert ("--effort low" in started(world)[0], bool(world.files[ROUND / f"tried-{SLUG}"])) == (tried, tried)
     assert world.tossed[-1].picked["effort"] == "medium"
+    world = spawning(installed=False, env={"DISPATCH_ACCOUNT": spawns}, worked=world.worked)
+    assert world.play("ctl", "--host", host, "spawn", SLUG, "opus") == 0
+    assert ("--effort low" in started(world)[0]) == (spawns == "personal"), "with no machines list, the spawn's"
 
 
 # ---- resume ----------------------------------------------------------------------------------

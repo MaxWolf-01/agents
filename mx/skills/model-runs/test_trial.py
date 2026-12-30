@@ -69,6 +69,10 @@ def test_an_employers_work_is_tossed_for_nowhere(tries: Callable[..., Trial], tm
     assert toss("reader", "x", "strike", tmp_path / "work" / "app") == Toss("strike") and trial.for_worker("app x", picked, tmp_path / "work" / "app") is None
     monkeypatch.setattr(trial, "host_account", lambda: "helferline")
     assert toss("reader", "x", "strike", tmp_path) == Toss("strike")
+    monkeypatch.setattr(trial, "host_account", lambda: "personal")
+    monkeypatch.setattr(trial.employers, "PROFILES", tmp_path / "profiles.json")
+    (tmp_path / "profiles.json").write_text("{")
+    assert toss("reader", "x", "strike", tmp_path) == Toss("strike"), "whose work it is cannot be told"
 
 
 def test_a_worker_users_record_names_the_account_its_work_is_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

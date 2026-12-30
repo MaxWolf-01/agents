@@ -79,6 +79,8 @@ def test_answers_are_counted_on_the_side_the_coin_put_their_question(session: Pa
         "Q5": ("without", "other", "", False), "Q6": ("with", "", "not answered", False), "Q7": ("without", "b", "", False),
         "Q9": ("without", "", "asked again in place of one counted", False), "Q77": ("with", "", "taken out by the session after its critic", False)}
     assert sorted(reader) == ["a better way has to exist", "neither, yes", "wait what"], "an answer that names its option needs no model"
+    with readings.READINGS.open("a") as kept:
+        kept.write('{"key": "cut short')
     answers("critic")
     assert len(reader) == 3, "an answer is read once"
     assert answers("another") == []

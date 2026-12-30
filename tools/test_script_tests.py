@@ -40,7 +40,7 @@ def run(at: Path, files: dict[str, str]) -> str:
         script.chmod(0o755)
     LOCK.touch()
     done = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-rA", "--rootdir", at, "tests"],
-                          cwd=at, env={**os.environ, "COLUMNS": "200", "LOCK": str(LOCK), "HOSTS_INODE": str(LOCK.stat().st_ino), "PYTHONPATH": f"{ROOT / 'tools'}{os.pathsep}{ROOT / 'mx/adapters'}"}, capture_output=True, text=True, timeout=120)
+                          cwd=at, env={**os.environ, "COLUMNS": "200", "LOCK": str(LOCK), "HOSTS_INODE": str(LOCK.stat().st_ino), "PYTHONPATH": f"{ROOT / 'tools'}{os.pathsep}{ROOT / 'mx/adapters'}{os.pathsep}{ROOT / 'mx/skills/model-runs'}"}, capture_output=True, text=True, timeout=120)
     return done.stdout
 
 
