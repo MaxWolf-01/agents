@@ -998,6 +998,19 @@ def test_a_pi_is_in_no_front_end_and_finds_a_message_in_its_mailbox(here: Machin
     assert [waits["why"] for waits in mailbox.waiting_mail()["waiting"]] == ["session has yet to open it"]
 
 
+def test_an_agy_session_is_listed_beside_a_claude_code_one_and_has_a_message_whole_at_its_next_step(here: Machine, run: Callable[..., subprocess.CompletedProcess]) -> None:
+    claude, agy = here.start(Claude), here.start(Agy)
+    claude.turn()
+    agy.turn()
+    listed = {session["harness"]: session for session in json.loads(run("list").stdout)}
+    assert {name: (session["ids"][-1], session["pid"]) for name, session in listed.items()} == {
+        "claude": (claude.context, claude.pid), "agy": (agy.context, agy.pid)}
+    here.patch.setattr(base_harness.ADAPTERS["agy"], "wake", lambda *_, **__: (False, "it is busy"))
+    code = one(agy.context)["code"]
+    assert run("tell", "--to", code, "--sender", "hypervisor", stdin="merged").stdout == f"{code} has it at its next step or prompt: it is busy\n"
+    assert "[hypervisor] merged\n[mx-mail:" in agy.say("go on").told
+
+
 def test_the_status_line_opens_on_the_code(here: Machine) -> None:
     claude = here.start(Claude)
     assert claude.uses("a-model", "high", 1, 100)["drawn"].startswith(claude.context)
