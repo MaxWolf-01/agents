@@ -100,7 +100,7 @@ def main() -> None:
     changes = changed(os.environ.get("BASE", "master"))
     tests = sorted(MX.rglob("test_*.py"))
     extension_tests = sorted(HYPERVISOR.glob("extension/tests/**/*.test.ts"))
-    bun_tests = sorted([*CLI.glob("*.test.ts"), *MX.glob("job/*.test.ts"), *MX.glob("adapters/pi/*.test.ts"), *ROOT.glob("tools/*.test.ts")])
+    bun_tests = sorted([*CLI.glob("*.test.ts"), *MX.glob("job/*.test.ts"), *MX.glob("adapters/pi/*.test.ts"), *MX.glob("hub/page/*.test.ts"), *ROOT.glob("tools/*.test.ts")])
     script_tests = sorted([*SCRIPT_TESTS.rglob("*.test"), *SCRIPT_TESTS.rglob("test_*.py")])
     if any(reaches_every_test(c) for c in changes):
         hit = tests + script_tests + extension_tests + bun_tests
