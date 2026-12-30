@@ -97,9 +97,9 @@ function times({ times, other, late }: Later, i: Item, now: number): Part[] {
       button("later", "put off all the same", "off the list until then, past its deadline", { putOff: i.id, until: late }, "", "enter"))]);
 }
 
-function unread({ life, tracked, judgedFailed }: Queue["read"]): Part[] {
-  const listed = life.failed.filter((f) => !f.of), aside = life.failed.filter((f) => f.of);
-  return kept([listed.length && line(`lifelog listed nothing from ${listed.map((f) => lifeName(f.source)).join(", ")}`, "q-said bad", listed.map((f) => `${f.source}: ${f.why}`).join("\n")),
+function unread({ read: { life, tracked, judgedFailed }, now }: Queue): Part[] {
+  const aside = life.failed.filter((f) => f.of);
+  return kept([...life.failed.filter((f) => !f.of).map((f) => line(f.read ? `${lifeName(f.source)} cannot be read now: its items are from ${atWords(f.read, now)}` : `lifelog listed nothing from ${lifeName(f.source)}`, "q-said bad", f.why)),
     aside.length && line(`the work set aside by ${aside.map((f) => f.of).join(", ")} could not be read`, "q-said bad", aside.map((f) => `${f.of}: ${f.why}`).join("\n")),
     tracked.failed.length && line(`not read: ${tracked.failed.map((f) => f.source).join(", ")}`, "q-said bad", tracked.failed.map((f) => f.why).join("\n")),
     judgedFailed.length && line("some judgments could not be read", "q-said bad", judgedFailed.join("\n"))]);
@@ -125,7 +125,7 @@ function nextView(q: Queue): Part[] {
     top(q, "waiting on you", next.length ? `${next.length} to start now${rest ? `, ${rest} more in the plan` : ""}${without ? `, ${without} not ranked yet` : ""}` : `${list.length} wait, ${without} of them not ranked yet`,
       button("plan", "plan", "every item on the urgent × important matrix, where you place an item or let it go", { view: "plan" }, "", "p")),
     ...(ahead.length ? [h<QueueDo>("div", { className: "q-appts" }, ...ahead.map((a) => h("span", { className: "q-appt", title: `${a.detail}, ${untilWords(a.at!, q.now)}` },
-      h("b", { className: "v-num", textContent: dayTime(a.at!, q.now) }), h("span", { textContent: a.title }))))] : []), ...unread(q.read),
+      h("b", { className: "v-num", textContent: dayTime(a.at!, q.now) }), h("span", { textContent: a.title }))))] : []), ...unread(q),
     next.length ? h("div", { className: "q-cards" }, ...next.map(card))
       : line(list.length ? "Nothing ranked is worth starting now. The plan holds the rest: place an item there to bring it here." : "Nothing waits on you.", "q-empty"), ...leftLine(q), ...awayLine(q)];
 }
@@ -142,7 +142,7 @@ function planView(q: Queue): Part[] {
     h("h3", { className: "q", title }, h("span", { className: "qd-name", textContent: name }), ...(key ? [cap(key)] : []), h("span", { className: "qd-sum", textContent: here.length || "" })), ...here.map(row));
   return [
     top(q, "plan", `${list.length} wait on you${without ? `, ${without} not ranked yet` : ""}`, button("next", "next", "the few to start now, each with why and its first step", { view: "next" }, "", "p")),
-    ...unread(q.read),
+    ...unread(q),
     h("div", { className: "qd-body" }, h("div", {},
       h("div", { className: "qd-grid" }, ...QUADRANTS.map(({ name, hint }, n) => held("qd-q", String(n), `${hint}. Drag an item here, or ${n + 1} moves the highlighted one`, name, String(n + 1), list.filter((i) => quadrantOf(i.place) === n)))),
       ...(unplaced.length ? [held("qd-unjudged", "", "what came since the last ranking: 1 to 4 places the highlighted one", "not ranked yet", null, unplaced)] : [])),

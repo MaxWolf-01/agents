@@ -64,32 +64,50 @@ export function panesOf(u: Box["u"]): { jump: string; close: string; reached: bo
 export const needsYou = (u: Box["u"], current: string | null): boolean => !!u && !!needs(u, current);
 
 // ---- the handoff
-export type OfferDo = { read: string } | { confirm: true } | { handOff: Handoff; as: Handoff["offer"] };
-const OFFERS: Record<Handoff["offer"], { button: string; says: string; title: string }> = {
-  "hand-off": { button: "hand off", says: "handoff", title: "/clear in the session's pane, and the new session picks this handoff up; the tab goes with it" },
-  update: { button: "update", says: "handoff edited since its commit", title: "asks the session to bring its handoff up to date and commit it" },
-  write: { button: "write handoff", says: "no handoff yet", title: "asks the session to write its handoff and commit it" },
+export type OfferDo = { read: string } | { confirm: true } | { handOff: Handoff; as: Asks };
+/** What a press asks of the hub: what the box offers, or to take a kept hand-off back. */
+export type Asks = Handoff["offer"] | "take-back";
+const OFFERS: Record<Handoff["offer"], { button: string; title: string }> = {
+  "hand-off": { button: "hand off", title: "/clear in the session's pane, and the new session picks this handoff up; the tab goes with it" },
+  update: { button: "update", title: "asks the session to bring its handoff up to date and commit it" },
+  write: { button: "write handoff", title: "no handoff yet: asks the session to write its handoff and commit it" },
 };
 export const offerOf = (u: Box["u"]): Handoff | null => (u?.unreachable ? null : u?.handoff ?? null);
 /** Which offer it is: a refused hand-off stays said while the box offers what it offered then. */
-export const offerKey = (u: Box["u"]): string => JSON.stringify(offerOf(u) && [offerOf(u)!.offer, offerOf(u)!.path, offerOf(u)!.at, !!offerOf(u)!.behind, !!offerOf(u)!.unheard, offerOf(u)!.jobs]);
+export const offerKey = (u: Box["u"]): string => JSON.stringify(offerOf(u) && [offerOf(u)!.offer, offerOf(u)!.path, offerOf(u)!.at, !!offerOf(u)!.behind, !!offerOf(u)!.unheard, offerOf(u)!.jobs, offerOf(u)!.kept]);
+export const working = (u: Box["u"]): boolean => u?.state !== "idle";
+/** What a kept hand-off waits for. */
+function waitsFor(u: Box["u"], o: Handoff): string {
+  const until = [working(u) && "its turn has ended", (o.behind || o.offer !== "hand-off") && "its handoff is up to date", o.unheard && "what it left running has ended"].filter(Boolean);
+  return until.length ? `hands off once ${until.join(" and ")}` : o.kept!.held ? `not handed off yet: ${o.kept!.held}` : "handing off";
+}
+/** What decides how the offer is drawn. */
+export const offerShows = (u: Box["u"], confirming: boolean): string => `${offerKey(u)} ${working(u)} ${confirming}`;
 /** To hand off from its committed handoff, else to have the session write one or update one edited since its commit; the handoff's link opens
  * it, to be read first. A handoff a prompt came after is still handed off from, once a second click confirms it (`confirming`, after the
  * first), and offered to update beside that; so is one from a session whose command left running would tell the new session nothing of its
- * end, with no update. */
+ * end, with no update. While it is at work, a press on hand off is kept instead, with nothing to confirm, as it waits for a fresh handoff;
+ * a kept one says what it waits for, and is taken back. */
 export function offerRow(u: Box["u"], confirming = false): El<OfferDo>[] {
   const o = offerOf(u), jobs = o?.jobs ?? [];
   if (!o) return [];
   const go = (as: Handoff["offer"], title = OFFERS[as].title): El<OfferDo> => h("button", { type: "button", textContent: OFFERS[as].button, title, do: { handOff: o, as } });
+  const request = (as: "update" | "write"): El<OfferDo> => working(u) && o.kept?.asked ? h("span", { textContent: `asked to ${as} it, which waits its turn` }) : go(as);
+  const back = (textContent: string, title: string) => h("button", { type: "button", className: "behind", textContent, title, do: { handOff: o, as: "take-back" as const } });
+  const failed = o.kept?.failed ? [h("span", { className: "failed", textContent: `not handed off: ${o.kept.failed}` }), back("dismiss", "you have read it")] : [];
   const carried = jobs.length ? [h("span", { className: "carries", textContent: `carries ${jobs.length} job${jobs.length > 1 ? "s" : ""}`,
     title: `a hand-off carries these to the new session, which the pickup line names:\n${jobs.map((j) => `${j.command} (${j.job})`).join("\n")}` })] : [];
-  if (!o.path) return [...carried, go(o.offer, `${OFFERS[o.offer].says}: ${OFFERS[o.offer].title}`)];
+  const waits = o.kept?.waits ? [h("span", { textContent: waitsFor(u, o) }), back("take back", "the session is not handed off")] : null;
+  if (!o.path) return [...failed, ...carried, ...(waits ?? []), request("write")];
   const link = h("a", { href: o.url!, textContent: "handoff", title: `${o.path}\n${o.behind ? "written before your last message" : o.offer === "update" ? "edited since its commit" : "committed"}`, do: { read: o.url! } });
-  if (!o.behind && !o.unheard) return [link, ...carried, go(o.offer)];
+  const update = o.behind || o.offer === "update" ? [request("update")] : [];
+  if (waits) return [link, ...carried, ...waits, ...update];
+  if (working(u) && o.offer === "hand-off") return [...failed, link, ...carried, go("hand-off", `once its turn has ended and its handoff is up to date: ${OFFERS["hand-off"].title}`), ...update];
+  if (!o.behind && !o.unheard) return [...failed, link, ...carried, ...(update.length ? update : [go(o.offer)])];
   const asks = h("button", { type: "button", className: "behind", textContent: confirming ? "hand off anyway? again to confirm" : OFFERS["hand-off"].button,
     title: `${o.unheard ? "a command it left running still runs, and the new session will not hear of its end\n" : ""}${OFFERS["hand-off"].title}`,
     do: confirming ? { handOff: o, as: "hand-off" as const } : { confirm: true as const } });
-  return [link, ...carried, asks, ...(o.behind ? [go("update")] : [])];
+  return [...failed, link, ...carried, asks, ...update];
 }
 
 // ---- keys and presses
@@ -146,13 +164,17 @@ const refused = (text: string, ms?: number): Said => ({ text, refused: true, ...
 const LONG = 8000;
 export const sentSaid = (a: Answer & { stuck?: boolean }, staged = 0): Said => a.stuck ? refused(`not sent: ${a.error} · Enter here presses Enter there`)
   : !a.ok ? refused(`not sent: ${a.error}`) : { text: `sent to tmux pane ${a.pane}${staged ? ` · ${staged} staged, not sent` : ""}` };
+/** What is said while the hub works on a press. */
+export const askingWords = (as: Asks, u: Box["u"]): string => as === "take-back" ? "taking the hand-off back" : as !== "hand-off" ? `asking the session to ${as} its handoff`
+  : working(u) ? "keeping the hand-off for the end of its turn" : "handing off: /clear, then the new session picks up the handoff";
 /** What a hand-off came to where it did not end in the new session, whose `unit` the answer names: a step refused after the /clear started it
- * is for that one's box to say. */
-export const handedSaid = (a: Answer & { asked?: string; unit?: string }, as: Handoff["offer"]): Said | null =>
-  a.ok ? (a.asked ? { text: `asked the session to ${a.asked} its handoff; read it before you hand off` } : null)
-    : refused(`${as === "hand-off" || a.unit ? "not handed off" : "not asked"}: ${a.error}`);
+ * is for that one's box to say; one kept or taken back, its offer says. */
+export const handedSaid = (a: Answer & { asked?: string; queued?: boolean; unit?: string }, as: Asks): Said | null =>
+  a.ok ? (!a.asked ? null : a.queued ? { text: `asked the session to ${a.asked} its handoff; it is at work, so the request waits its turn there`, ms: LONG }
+      : { text: `asked the session to ${a.asked} its handoff; read it before you hand off` })
+    : refused(`${as === "take-back" ? "not taken back" : as === "hand-off" || a.unit ? "not handed off" : "not asked"}: ${a.error}`);
 /** Where a hand-off's answer leaves you: in the session its /clear started, though a step after that was refused, else where you are. */
-export const handed = (a: Answer & { asked?: string; unit?: string }, as: Handoff["offer"]): { to: string | null; said: Said | null; refused: boolean } =>
+export const handed = (a: Answer & { asked?: string; queued?: boolean; unit?: string }, as: Asks): { to: string | null; said: Said | null; refused: boolean } =>
   ({ to: a.unit ?? null, said: handedSaid(a, as), refused: !a.ok });
 export const jumpedSaid = (a: Answer & { client?: string; of?: number }): Said => a.ok
   ? { text: `tmux client ${a.client} is on pane ${a.pane}${(a.of ?? 1) > 1 ? ` (one of ${a.of})` : ""}; switch to the terminal` } : refused(`not gone to: ${a.error}`);

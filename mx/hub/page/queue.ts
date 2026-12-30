@@ -230,9 +230,9 @@ export const dayTime = (t: number, now: number): string => {
   return `${sameDay(t, now) ? "today" : new Date(t * 1000).toLocaleDateString([], { weekday: "short" })} ${clock(t * 1000)}`;
 };
 const sameDay = (t: number, now: number) => new Date(t * 1000).toDateString() === new Date(now * 1000).toDateString();
-/** A time an item is put off to: its day only where that is another, its date from a week on. */
+/** A time: its day only where that is another, its date from a week away. */
 export const atWords = (t: number, now: number): string =>
-  `${sameDay(t, now) ? "" : `${new Date(t * 1000).toLocaleDateString([], { weekday: "short", ...(t - now > 6 * DAY && { day: "numeric", month: "short" }) })} `}${clock(t * 1000)}`;
+  `${sameDay(t, now) ? "" : `${new Date(t * 1000).toLocaleDateString([], { weekday: "short", ...(Math.abs(t - now) > 6 * DAY && { day: "numeric", month: "short" }) })} `}${clock(t * 1000)}`;
 const STOPS: Record<string, string> = { "an hour": "1 hour", "three days": "3 days" };
 /** A time by name as its stop says it, and when that is. */
 export const stopName = (name: string): string => STOPS[name] ?? name;

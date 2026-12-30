@@ -112,7 +112,7 @@ class Units:
         """Each unit as view_digest_of last digested it, unnumbered, with the digest of its row of the rail's index but for its
         numbers (ROW), and those: a round digests the units it read again alone."""
         self.kept.saved = self.read_ahead
-        self.queue.life_changed = self.news.set
+        self.queue.life_asked = self.news.set
 
     def unit_pages(self, session_page: Path | None, members: list[dict]) -> list[dict]:
         """Every page of a unit as its session page lists it: the column's links in the column's order, opened or not,
@@ -454,7 +454,7 @@ class Units:
         """Write the last read where it differs from the one `kept`, and return the one kept now. None is written while part
         of it is itself what was kept (stale)."""
         with self.disk.reading:  # a read under way takes its last unit from stale before last is its own
-            said, now = self.last_read(), (self.last, self.queue.life["items"], self.queue.life["failed"])
+            said, now = self.last_read(), (self.last, dict(self.queue.life))
             if self.stale or not self.last or now == kept:
                 return kept
         write_whole(self.kept_read_file(), gzip.compress(json.dumps({"version": READ_VERSION, **said}).encode(), 6, mtime=0))
@@ -463,12 +463,9 @@ class Units:
     def last_kept(self) -> dict | None:
         """What keep_reads kept, None where nothing is."""
         try:
-            kept = json.loads(gzip.decompress(self.kept_read_file().read_bytes()))
+            return json.loads(gzip.decompress(self.kept_read_file().read_bytes()))
         except FileNotFoundError:
             return None
-        if kept["version"] != READ_VERSION:
-            raise ValueError(f"version {kept['version']}")
-        return kept
 
     def take_up(self, fd: int | None = None) -> None:
         """Start from what a hub before this one last read, handed on in `fd` (hand_on) or else kept, each session's unit as
@@ -482,6 +479,10 @@ class Units:
                     last = json.load(f)
             if last is None:
                 return
+            life = last.get("life", {})  # whatever becomes of the units: without them, a source that fails now has none to keep
+            self.queue.life.update({k: life[k] for k in self.queue.life if k in life})
+            if fd is None and last["version"] != READ_VERSION:
+                raise ValueError(f"version {last['version']}")
             view, details = last["read"]
             live, rows, moved, marked = self.sources.registry(), {}, set(), set()
             at, before = last.get("at", self.clock.time()), last.get("live", live)  # a hub from before these hands on what it just read
@@ -510,7 +511,6 @@ class Units:
             details = {key: details[key] for key in rows}
             self.row_digests = row_digests
             self.view_digest_of(view, details)
-            self.queue.life.update({k: last["life"][k] for k in self.queue.life})
         except Exception as e:  # any shape another version's code may give it
             self.row_digests.clear()
             return print(f"starting from nothing: what the hub last read is not to be read ({type(e).__name__}: {e})", file=sys.stderr, flush=True)
@@ -557,7 +557,7 @@ class Units:
         same, quiet = state == row["state"], status not in RUNNING  # quiet: no run of its own is left, which no transcript need say
         return {**row, **self.in_registry(row["session"], entry, row["repo"]), "state": state, "killed": None if entry else row.get("killed"),
                 "account": entry["account"] if entry else row["account"],
-                "needs_you": row["needs_you"] if same else None, "handoff": row["handoff"] if same else None,
+                "needs_you": row["needs_you"] if same else None, "handoff": row["handoff"] if entry else None,
                 "asks": row["asks"] if entry else [], "context": row["context"] if entry else None, "tty_job": row["tty_job"] if entry else None,
                 "background": [] if quiet else row["background"],
                 "runs": [] if not entry else self.panes.still_runs(entry, Memo()) if quiet else row["runs"]}

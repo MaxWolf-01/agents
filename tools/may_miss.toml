@@ -38,7 +38,7 @@ misses = 93
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/session/handoff.py"]
-misses = 185
+misses = 109
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/session/start.py"]
@@ -50,7 +50,7 @@ misses = 203
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/user_queue/ranking.py"]
-misses = 36
+misses = 12
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/units.py"]
