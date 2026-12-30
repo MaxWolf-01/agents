@@ -56,13 +56,13 @@ def stand(unfinished: Unfinished) -> dict[str, str]:
 
 def test_a_name_is_taken_once_and_stays_known_after_its_work_has_ended(unfinished: Unfinished) -> None:
     assert unfinished.put("job:a", {"n": 1}) and not unfinished.put("job:a", {"n": 2})
-    assert unfinished.done("job:a") and not unfinished.done("job:a") and not unfinished.put("job:a")
+    assert unfinished.end("job:a") and not unfinished.end("job:a") and not unfinished.put("job:a")
     assert unfinished.show("job:a")["about"] == {"n": 1} and unfinished.all() == []
 
 
 def test_a_finished_name_is_known_for_a_month(unfinished: Unfinished, clock: Callable) -> None:
     unfinished.put("job:a")
-    unfinished.done("job:a")
+    unfinished.end("job:a")
     unfinished.put("job:waits")
     clock(29 * 86400)
     unfinished.copy_in_time()
@@ -91,8 +91,8 @@ def test_a_program_that_fails_is_tried_later_each_time_and_set_aside_after_five(
     assert waits == [60, 300, 1800, 7200]
     assert unfinished.go("job:a", lambda *_: (1, "no line")) == "set aside" and unfinished.show("job:a")["why"] == "no line"
     assert unfinished.go("job:a", lambda *_: pytest.fail("ran")) == "set aside"
-    assert unfinished.again("job:a") and stand(unfinished) == {"job:a": "ready"}
-    assert unfinished.go("job:a", lambda *_: (0, "")) == "ended" and unfinished.go("job:a") == "ended" and not unfinished.again("job:a")
+    assert unfinished.resume("job:a") and stand(unfinished) == {"job:a": "ready"}
+    assert unfinished.go("job:a", lambda *_: (0, "")) == "ended" and unfinished.go("job:a") == "ended" and not unfinished.resume("job:a")
 
 
 def test_a_program_that_says_not_now_is_tried_as_often_as_it_takes(unfinished: Unfinished, clock: Callable) -> None:
@@ -123,7 +123,7 @@ def test_a_step_is_done_once_and_gives_the_same_again(unfinished: Unfinished) ->
         for _ in range(3):
             assert work.step("one", lambda: ran.append(1) or "gave") == "gave"
         assert work.about == {"n": 1}
-        work.done()
+        work.end()
     assert ran == [1]
     with unfinished.work("job:a") as work:
         assert work is None, "it has ended"
@@ -151,7 +151,7 @@ def test_a_step_that_was_cut_off_is_asked_about_and_never_guessed(unfinished: Un
     work.begin("three", again=True)
     assert work.step("three", lambda: "ran again", again=True) == "ran again"
     work.begin("four")
-    assert unfinished.again("job:a", cut=True) and work.step("four", lambda: "by the user's word") == "by the user's word"
+    assert unfinished.resume("job:a", cut=True) and work.step("four", lambda: "by the user's word") == "by the user's word"
 
 
 def test_a_step_whose_command_was_killed_counts_as_cut_off(unfinished: Unfinished) -> None:
@@ -189,7 +189,7 @@ def test_a_holder_that_died_counts_as_a_failure(unfinished: Unfinished) -> None:
 
 def test_work_that_ends_while_its_program_runs_has_ended(unfinished: Unfinished) -> None:
     unfinished.put("job:a", go=["prog"])
-    assert unfinished.go("job:a", lambda *_: (unfinished.done("job:a"), (1, "failed after"))[1]) == "ended"
+    assert unfinished.go("job:a", lambda *_: (unfinished.end("job:a"), (1, "failed after"))[1]) == "ended"
 
 
 # --- what the watch does next
@@ -365,7 +365,7 @@ def test_a_copy_that_was_killed_is_cleared_away_by_the_next(unfinished: Unfinish
 def test_a_record_that_is_there_twice_is_damage_and_is_one_again(unfinished: Unfinished) -> None:
     unfinished.put("job:a", go=["prog"])
     unfinished.store.using(lambda db: db.execute(f"INSERT INTO records({module.ROW}) SELECT {module.ROW} FROM records"), alone=True)
-    assert unfinished.done("job:a") and unfinished.all("job:") == [] and unfinished.all("unfinished:")
+    assert unfinished.end("job:a") and unfinished.all("job:") == [] and unfinished.all("unfinished:")
 
 
 def test_damage_that_the_error_itself_cannot_be_read_for_is_noticed(unfinished: Unfinished) -> None:
@@ -400,12 +400,12 @@ def test_work_that_only_the_copy_has_waits_for_a_word_since_it_may_have_gone_on(
     unfinished.put("job:a", go=["prog"])
     unfinished.put("mail:a")
     unfinished.put("job:ended", go=["prog"])
-    unfinished.done("job:ended")
+    unfinished.end("job:ended")
     unfinished.store.copy()
     unfinished.go("job:a", lambda *_: (0, ""))
     zeroed(unfinished.store.number_file(), 0)
     assert stand(unfinished) == {"job:a": "set aside", "mail:a": "message", "unfinished:damaged-1": "set aside"}
-    assert unfinished.again("job:a") and stand(unfinished)["job:a"] == "ready"
+    assert unfinished.resume("job:a") and stand(unfinished)["job:a"] == "ready"
 
 
 def test_a_damaged_database_never_takes_the_place_of_the_copy(unfinished: Unfinished) -> None:
@@ -491,7 +491,7 @@ def test_one_command_finds_a_piece_of_work_by_a_part_of_its_name(unfinished: Unf
     unfinished.put("job:docs", go=["job-end", "go"])
     unfinished.change("starts:max@pc", lambda _: {"highest": 7})
     code, text = said("show", "api")
-    assert code == 0 and "job:build-api  due 20" in text and "job-end go job:build-api" in text and '"tell": "rkft"' in text and "`unfinished done job:build-api`" in text
+    assert code == 0 and "job:build-api  due 20" in text and "job-end go job:build-api" in text and '"tell": "rkft"' in text and "`unfinished end job:build-api`" in text
     assert json.loads(said("show", "docs", "--json")[1])["name"] == "job:docs"
     assert said("show", "max@pc") == (0, 'starts:max@pc  state\n{\n "highest": 7\n}')
     code, text = said("show", "job:")
@@ -499,7 +499,7 @@ def test_one_command_finds_a_piece_of_work_by_a_part_of_its_name(unfinished: Unf
     assert [one["name"] for one in json.loads(said("show", "s", "--json")[1])] == ["job:docs", "starts:max@pc"]
     assert "starts:max@pc  state" in said("show", "s")[1]
     assert said("show", "nothing") == (1, "")
-    unfinished.done("job:docs")
+    unfinished.end("job:docs")
     assert "job:docs  ended" in said("show", "docs")[1]
 
 
@@ -537,12 +537,12 @@ def test_the_steps_and_the_failures_of_a_piece_of_work_are_shown(unfinished: Unf
     work.begin("two")
     unfinished.go("job:a", lambda *_: (1, "no line"))
     text = said("show", "a")[1]
-    assert "set aside" in text and "finished, gave gave this" in text and "not finished" in text and "`unfinished again job:a --cut` runs `two`" in text
-    unfinished.again("job:a", cut=True)
+    assert "set aside" in text and "finished, gave gave this" in text and "not finished" in text and "`unfinished resume job:a --cut` runs `two`" in text
+    unfinished.resume("job:a", cut=True)
     for _ in range(5):
         unfinished.go("job:a", lambda *_: (1, "no line"))
-    assert "`unfinished again job:a` takes it up" in said("show", "a")[1]
-    unfinished.again("job:a")
+    assert "`unfinished resume job:a` takes it up" in said("show", "a")[1]
+    unfinished.resume("job:a")
     work.begin("two")
     assert "one two…" in said("list")[1]
 
@@ -582,10 +582,10 @@ def test_the_commands_of_a_shell_do_as_the_calls_do(unfinished: Unfinished, said
     assert said("step", "job:a", "one", "--begin")[0] == 0
     assert said("step", "job:a", "one", "--gave", "text") == (0, "")
     assert said("step", "job:a", "one") == (0, "text")
-    assert said("done", "job:b")[0] == 0 and said("done", "job:b")[0] == 1
-    assert said("again", "job:a")[0] == 0 and unfinished.show("job:a")["due"] is None
-    with pytest.raises(SystemExit, match="no unfinished work job:b"):
-        main(["again", "job:b"])
+    assert said("end", "job:b")[0] == 0 and said("end", "job:b")[0] == 1
+    assert said("resume", "job:a")[0] == 0 and unfinished.show("job:a")["due"] is None
+    with pytest.raises(SystemExit, match="nothing named job:b waits here"):
+        main(["resume", "job:b"])
     assert said("go", "job:b") == (0, "job:b  ended")
     unfinished.change("n", lambda _: [1])
     assert said("state", "n") == (0, "[1]")
@@ -613,9 +613,9 @@ class AgainstADictionary(RuleBasedStateMachine):
         self.now.setdefault(name, (about, False))
 
     @rule(name=NAMES)
-    def done(self, name: str) -> None:
+    def end(self, name: str) -> None:
         about, ended = self.now.get(name, (0, True))
-        assert self.unfinished.done(name) is not ended
+        assert self.unfinished.end(name) is not ended
         if name in self.now:
             self.now[name] = (about, True)
 

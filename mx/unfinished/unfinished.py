@@ -1,13 +1,13 @@
 """Work that has to survive a crash, an outage and a reboot, in one place for every program of mx's.
 
 A piece of work has a name, `<program>:<id>`, and says what goes on with it (--go). It is on the disk when `put` returns, and it is
-unfinished until its program exits 0 or somebody says `done`. `unfinished watch`, one a machine, starts the program again for whatever
+unfinished until its program exits 0 or somebody says `end`. `unfinished watch`, one a machine, starts the program again for whatever
 nobody holds: after a crash, after a boot, and when it is due.
 
     unfinished put <name> [--about JSON] [--due SECS|@EPOCH] [--go "PROGRAM ARGS"]
                               new work. A name is taken once, so a put can be repeated: it prints `new`, or `known` where it changed
                               nothing, also after the work has ended. Without --go it is a message, which waits until its receiver says
-                              `done`. A finished name is known for 30 days.
+                              `end`. A finished name is known for 30 days.
     unfinished go [<name>]    runs `PROGRAM ARGS <name>`, with what the work is about in $UNFINISHED_ABOUT, and holds the work meanwhile;
                               without a name, all that can go on now. The program's exit says how it went: 0, the work is done; 75, not
                               now, try later, as often as it takes; any other, it failed. Five failures with no step finished between them
@@ -20,8 +20,8 @@ nobody holds: after a crash, after a boot, and when it is due.
                               --file, once for each, names a file that COMMAND writes: it is forced to the disk before the step counts as
                               finished. Without it a power cut can keep the step and take the file.
                               For a step that is no command: --begin before it, then --gave TEXT, or --failed where it can be done again.
-    unfinished done <name>    ends it: the receiver has the message, or nobody wants the work any more. Exits 1 if it had ended.
-    unfinished again <name> [--cut]
+    unfinished end <name>     ends it: the receiver has the message, or nobody wants the work any more. Exits 1 if it had ended.
+    unfinished resume <name> [--cut]
                               takes up what was set aside; --cut lets its cut-off step run again.
     unfinished list [PREFIX] [--json] [--plain]
                               all unfinished work on this machine, whose ever it is. A step that has begun and not ended has a `…`.
@@ -439,8 +439,8 @@ def left(work: dict, code: int, said: str) -> dict:
 def ways_on(work: dict) -> str:
     """How work that is set aside goes on, for the one who has to say so."""
     name = work["name"]
-    again = f"`unfinished again {name} --cut` runs `{step}` once more" if (step := unknown(work)) else f"`unfinished again {name}` takes it up"
-    return f"{again}, `unfinished done {name}` ends it."
+    again = f"`unfinished resume {name} --cut` runs `{step}` once more" if (step := unknown(work)) else f"`unfinished resume {name}` takes it up"
+    return f"{again}, `unfinished end {name}` ends it."
 
 
 def stands(work: dict, held: bool) -> str:
@@ -508,10 +508,10 @@ class Unfinished:
         """New work or a message, whether it is new. Harmless to repeat."""
         return bool(self._change("work", name, lambda old: None if old else fresh(name, about, list(go), due)))
 
-    def done(self, name: str) -> bool:
+    def end(self, name: str) -> bool:
         return bool(self._change("work", name, lambda old: {**old, "ended": now()} if old and not old["ended"] else None))
 
-    def again(self, name: str, cut: bool = False) -> bool:
+    def resume(self, name: str, cut: bool = False) -> bool:
         return bool(self._change("work", name, lambda old: None if not old or old["ended"] else {
             **old, "aside": None, "fails": 0, "due": None, "steps": {step: one for step, one in old["steps"].items() if not cut or "ended" in one}}))
 
@@ -702,7 +702,7 @@ class Work:
         self._step(step, {"began": now(), "again": again})
         return False, None
 
-    def end(self, step: str, gave: object = None, files: list[Path] | tuple = ()) -> object:
+    def finish(self, step: str, gave: object = None, files: list[Path] | tuple = ()) -> object:
         for file in files:
             on_disk(file)
             on_disk(file.absolute().parent)
@@ -719,7 +719,7 @@ class Work:
             if not seen:
                 raise
             if (gave := seen()) is not None:
-                return self.end(step, gave, files)
+                return self.finish(step, gave, files)
             finished = False
         if finished:
             return gave
@@ -730,14 +730,14 @@ class Work:
         except Exception:
             self.failed(step)
             raise
-        return self.end(step, gave, files)
+        return self.finish(step, gave, files)
 
     def failed(self, step: str) -> None:
         """It began and has ended without what it was to give, so there is nothing unknown about it: it can be done again."""
         self._step(step, None)
 
-    def done(self) -> None:
-        self.unfinished.done(self.name)
+    def end(self) -> None:
+        self.unfinished.end(self.name)
 
     def _step(self, step: str, one: dict | None, **also: object) -> None:
         def how(work: dict) -> dict:
@@ -791,8 +791,8 @@ def shown(work: dict, paint: Callable[[str, str], str]) -> str:
             ("tries", (work["fails"] or work["off"]) and f"failed {work['fails']} times, put off {work['off']} times"),
             ("about", work["about"] is not None and text(work["about"])),
             *((f"step {name}", f"{when(one['began'])}, " + (f"finished, gave {text(one['gave'])}" if "ended" in one else "not finished")) for name, one in work["steps"].items())]
-    ways = {"set aside": ways_on(work), "message": f"`unfinished done {work['name']}` ends it.",
-            "ended": ""}.get(work["stands"], f"`unfinished go {work['name']}` goes on with it now, `unfinished done {work['name']}` ends it.")
+    ways = {"set aside": ways_on(work), "message": f"`unfinished end {work['name']}` ends it.",
+            "ended": ""}.get(work["stands"], f"`unfinished go {work['name']}` goes on with it now, `unfinished end {work['name']}` ends it.")
     return "\n".join([f"{paint(ACCENT, work['name'])}  {paint(COLOURS.get(work['stands'], DIM), said_of(work))}",
                       *(f"  {paint(DIM, label.ljust(8))} {value}" for label, value in rows if value), *([ways] if ways else [])])
 
@@ -812,8 +812,8 @@ def arguments() -> "argparse.ArgumentParser":
     verb("put", "name", about={"type": json.loads}, due={"type": moment}, go={"type": shlex.split, "default": []})
     verb("go", "[name]")
     verb("step", "name", "step", again=on, seen={}, file={"type": Path, "action": "append", "default": []}, begin=on, gave={}, failed=on)
-    verb("done", "name")
-    verb("again", "name", cut=on)
+    verb("end", "name")
+    verb("resume", "name", cut=on)
     verb("list", "[prefix]", json=on, plain=on)
     verb("show", "name", json=on, plain=on)
     verb("change", "state")
@@ -848,11 +848,11 @@ def did(unfinished: Unfinished, given: "argparse.Namespace", after: list[str]) -
             return max([child.wait() for child in children], default=0)
         case "step":
             return step(unfinished, given, after)
-        case "done":
-            return 0 if unfinished.done(given.name) else 1
-        case "again":
-            if not unfinished.again(given.name, given.cut):
-                raise SystemExit(f"unfinished: no unfinished work {given.name}; `unfinished list` shows what there is")
+        case "end":
+            return 0 if unfinished.end(given.name) else 1
+        case "resume":
+            if not unfinished.resume(given.name, given.cut):
+                raise SystemExit(f"unfinished: nothing named {given.name} waits here; `unfinished list` shows what there is")
         case "list":
             works = unfinished.all(given.prefix or "")
             print(json.dumps(works, ensure_ascii=False) if given.json else listed(works, painter(given.plain)) if works else "nothing unfinished")
@@ -910,7 +910,7 @@ def step(unfinished: Unfinished, given: "argparse.Namespace", after: list[str]) 
         if given.failed:
             work.failed(given.step)
         elif given.gave is not None:
-            work.end(given.step, given.gave, given.file)
+            work.finish(given.step, given.gave, given.file)
         elif given.begin:
             finished, gave = work.begin(given.step, given.again)
             print(json.dumps({"finished": finished, "gave": gave}))

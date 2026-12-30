@@ -398,12 +398,12 @@ def test_work_set_aside_waits_on_him_from_this_machine_and_from_a_workers_until_
     def listed() -> dict[str, dict]:
         return {i["title"]: i for i in index(w)["life"]["items"] if i["source"] == "unfinished"}
     assert listed().keys() == {"job:build", "hv:wait"}
-    assert "no pane takes it" in listed()["job:build"]["detail"] and "`unfinished again job:build`" in listed()["job:build"]["detail"]
+    assert "no pane takes it" in listed()["job:build"]["detail"] and "`unfinished resume job:build`" in listed()["job:build"]["detail"]
     assert "as agent on lamp" in listed()["hv:wait"]["detail"]
 
     key = f"life/{listed()['job:build']['id']}"
     assert (act(w, key, "let-go")[0], marks(w)[key]["act"]) == (200, "let-go")
-    here.again("job:build")
+    here.resume("job:build")
     assert listed().keys() == {"hv:wait"} and marks(w) == {}
     w.clock.tick(60)
     failed_five_times(here, "job:build")

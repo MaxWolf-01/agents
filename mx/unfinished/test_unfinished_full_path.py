@@ -153,7 +153,7 @@ def test_a_step_that_was_cut_off_is_done_once_its_caller_has_looked(world: Path)
     program.chmod(0o755)
     run(f"unfinished put a:1 --go {program}")
     assert run("unfinished go a:1").stdout == "a:1  set aside\n"
-    assert run("unfinished again a:1 && unfinished go a:1").stdout == "a:1  ended\n"
+    assert run("unfinished resume a:1 && unfinished go a:1").stdout == "a:1  ended\n"
     assert (world / "effects").read_text() == "ran\n" and (world / "gave").read_text() == "it\n"
 
 
@@ -167,7 +167,7 @@ def test_a_filter_that_hangs_holds_up_nobody_and_one_that_fails_changes_nothing(
     os.mkfifo(world / "never")
     try:
         assert signals.next() == "waits"
-        assert run("unfinished put a:1 && unfinished change other -- echo 2 && unfinished change n -- jq '. + 1' && unfinished done a:1 && unfinished list").stdout == "new\n2\n2\nnothing unfinished\n"
+        assert run("unfinished put a:1 && unfinished change other -- echo 2 && unfinished change n -- jq '. + 1' && unfinished end a:1 && unfinished list").stdout == "new\n2\n2\nnothing unfinished\n"
         assert hangs.poll() is None
     finally:
         os.killpg(hangs.pid, signal.SIGKILL)
@@ -314,7 +314,7 @@ def test_each_language_uses_it_with_nothing_but_the_plugin_and_itself(tmp_path: 
     program.write_text({
         "bash": '[ "${1-}" = go ] || { unfinished put a:1 --go "bash $0 go"; exec unfinished go a:1; }\nunfinished step a:1 greet -- bash -c "echo hello"',
         "python3": f"import sys; sys.path.insert(0, '{plugin}/unfinished')\nfrom unfinished import Unfinished\nunfinished = Unfinished(); print('new' if unfinished.put('a:1') else 'known')\n"
-                   "with unfinished.work('a:1') as work:\n    print(work.step('greet', lambda: 'hello')); work.done()\nprint('a:1  ended')",
+                   "with unfinished.work('a:1') as work:\n    print(work.step('greet', lambda: 'hello')); work.end()\nprint('a:1  ended')",
     }.get(language, f"import {{ hold, put }} from '{plugin}/unfinished/unfinished.ts'; import {{ spawnSync }} from 'node:child_process';\n"
                     "if (process.argv[2] === 'go') console.log(hold(process.argv[3]!).step('greet', () => 'hello'));\n"
                     "else { console.log(put('a:1', { go: [process.execPath, process.argv[1]!, 'go'] }) ? 'new' : 'known'); process.stdout.write(spawnSync('unfinished', ['go', 'a:1']).stdout); }"))

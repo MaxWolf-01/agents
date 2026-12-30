@@ -32,4 +32,4 @@ for message in unfinished.all(f"mail:{sys.argv[1]}:"):
         if mail:
             # The harness that writes a transcript does not force it to the disk, and once the mail is done it is all there is.
             mail.step("shown", lambda: show(message), files=[transcript], seen=lambda: "shown" if message["name"] in [line["id"] for line in lines()] else None)
-            mail.done()
+            mail.end()

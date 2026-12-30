@@ -353,11 +353,11 @@ def calls(case: str) -> None:
     count = lambda old: {"highest": old["highest"] + 1 if old else 1}
     ruined = lambda: zeroed(unfinished.store.number_file(), 0)
     steps = [lambda: unfinished.put("a:1", {"n": 1}, ["true"]), lambda: unfinished.put("a:2", None, ["true"], START + 60), lambda: unfinished.change("numbers", count),
-             lambda: held.begin("one"), lambda: held.end("one", "gave"), lambda: unfinished.change("numbers", count),
-             lambda: unfinished.put("a:3", {"body": "x" * 9000}), lambda: unfinished.done("a:1"), lambda: unfinished.put("a:1"), lambda: unfinished.done("a:3"), lambda: unfinished.done("a:2")]
+             lambda: held.begin("one"), lambda: held.finish("one", "gave"), lambda: unfinished.change("numbers", count),
+             lambda: unfinished.put("a:3", {"body": "x" * 9000}), lambda: unfinished.end("a:1"), lambda: unfinished.put("a:1"), lambda: unfinished.end("a:3"), lambda: unfinished.end("a:2")]
     if case == "damaged":
         steps = [lambda: unfinished.put("a:1", {"n": 1}), lambda: unfinished.put("a:2", {"body": "x" * 9000}), lambda: unfinished.change("numbers", count), unfinished.store.copy, ruined,
-                 lambda: unfinished.put("a:3"), lambda: unfinished.change("numbers", count), lambda: unfinished.done("a:1"), unfinished.store.copy, ruined, lambda: unfinished.done("a:2")]
+                 lambda: unfinished.put("a:3"), lambda: unfinished.change("numbers", count), lambda: unfinished.end("a:1"), unfinished.store.copy, ruined, lambda: unfinished.end("a:2")]
     with open(Path(os.environ["WORLD"]) / "returned", "a") as file:
         for call in steps:
             call()
@@ -543,7 +543,7 @@ def live(jobs: int, seconds: float) -> list[str]:
         for machine, one in works:
             if one["stands"] == "set aside":
                 asides += 1
-                subprocess.run(["on", machine, "unfinished", "again", one["name"]], env=env)
+                subprocess.run(["on", machine, "unfinished", "resume", one["name"]], env=env)
         if not works:
             break
         time.sleep(0.5)
