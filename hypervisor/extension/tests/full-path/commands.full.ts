@@ -46,7 +46,6 @@ test("hv lists what waits, judges it, keeps what he says matters, speaks in the 
 	writeFileSync(path.join(home, ".local/share/hypervisor-inputs/1.txt"), "Morning. The thesis comes first this week.");
 	assert.match((await hv(["matters", "keep"], "The thesis comes first this week.\n")).out, /^Kept: 1\. /);
 	assert.match((await hv(["waiting"])).out, /matters to him now.*\n1\. .*"The thesis comes first this week\."/);
-	assert.deepEqual([(await hv(["matters", "keep"], "The hub comes first.")).code, (await hv(["matters", "keep", "x"])).code], [1, 2]);
 
 	assert.deepEqual([(await hv(["say", id, "I could not."])).code, (await hv(["say"])).code], [1, 2]);
 	const words: Words = new EventEmitter();

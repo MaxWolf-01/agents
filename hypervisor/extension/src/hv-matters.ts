@@ -41,7 +41,6 @@ const FILE = "matters.json";
 /** How many of his latest messages and talks are searched for what he is to have said. */
 const SEARCHED = 500;
 
-/** What is kept, the latest first. */
 export const matters = (store: string): Words[] => (kept<{ words?: Words[] }>(store, FILE).words ?? []).toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.n - a.n);
 
 export const worded = ({ n, at, words, from }: Words) => `${n}. ${formatLocal(new Date(at))} (${from}): "${words}"`;
@@ -77,7 +76,6 @@ function whereSaid(home: string, store: string, words: string): Pick<Words, "at"
 	return said && { at: said.at, from: said.from };
 }
 
-/** What the command given does, and says. */
 export async function ran(args: string[], home: string, store: string, words: () => Promise<string>, now: number): Promise<string> {
 	const [does, ...rest] = args;
 	if (does === "keep") return `Kept: ${worded(keep(home, store, await words(), rest[1], now))}\nJudge again what it moves: \`hv waiting\` lists the queue, \`hv waiting --left-out\` what the queue leaves out.`;
@@ -85,7 +83,6 @@ export async function ran(args: string[], home: string, store: string, words: ()
 	return matters(store).map(worded).join("\n") || "Nothing is kept of what max said matters now.";
 }
 
-/** Whether these are arguments `ran` takes. */
 export const takes = ([does, ...rest]: string[]) => (does === undefined ? true : does === "keep" ? !rest.length || (rest.length === 2 && rest[0] === "--told-by" && rest[1]!.trim() !== "") : does === "drop" && rest.length === 1 && /^\d+$/.test(rest[0]!));
 
 if (import.meta.main) await command(USAGE, takes, (args, store) => ran(args, process.env.HV_HOME ?? homedir(), store, () => said([]), Date.now()));
