@@ -235,11 +235,6 @@ test("its first prompt goes back where the form holds none, and into its session
   expect([S.belowTyped("typed there\n", "mend"), S.belowTyped("", "mend")]).toEqual(["typed there\n\nmend", "mend"]);
 });
 
-test("a start under a hidden account shows that account again", () => {
-  const units = [{ unit: "u", account: "work" }, { unit: "v", account: "main" }], hidden = new Set(["work"]);
-  expect(["u", "v", null].map((unit) => S.accountShown({ unit }, units, hidden))).toEqual(["work", null, null]);
-});
-
 test("a host whose hub predates the harnesses is not offered, the form saying so", () => {
   expect(S.tooOld("laptop", { projects: [] })).toBe("laptop runs an older hub: update it to start a session there");
   expect(S.tooOld("laptop", offer())).toBeNull();

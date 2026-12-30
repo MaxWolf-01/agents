@@ -308,7 +308,7 @@ class Serving:
         page = self.pages.read_target(body["target"], body.get("cwd"), origins)
         if from_page and page.path and (forked := self.owner.copy_page_session(page.path)):  # a fork's page links the copy of the one it forks
             host, session = forked
-            return 200, {"unit": session, "host": host, "say": f"session {session[:8]} of {host}", "open": None}
+            return 200, {"unit": session, "host": host, "say": f"session {session[:8]} of {host}", "open": None, "at": self.clock.time()}
         refused = framing_refusal(page.url, origins[0]) if not page.path and not page.url.startswith("/") else None
         if refused and from_page:  # a link the user clicked, and a click is what may open a tab
             return 200, {"tab": refused, "say": f"opens as a browser tab, since {refused}", "open": body["target"]}

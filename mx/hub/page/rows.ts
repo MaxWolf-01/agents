@@ -44,6 +44,8 @@ export interface Start {
   from?: string | null;
   /** Whether landing should unhide the session's account (true for a start form submit). */
   unhide?: boolean;
+  /** Callback invoked once the unit lands (e.g. handOff status/refusal). */
+  onLand?: (() => void) | null;
 }
 
 export interface Rail {

@@ -113,22 +113,21 @@ def test_a_silent_peer_answers_at_once_from_last_read_and_coalesces_one_ask(w: I
         code, fresh = hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {})
         assert code == 200 and fresh["units"][0]["state"] == "busy" and "stale" not in fresh
 
-        # An unchanged re-ask emits no disk event (no refresh loop)
-        while hub.peers.asking:
-            time.sleep(0.01)
+        # An unchanged re-ask emits no disk event (no refresh loop), including right after a peer recovers from failure
+        hub.peers.failed["laptop"] = (TimeoutError("timed out"), 5.0, time.monotonic() - 2.0)
         while not q.empty():
             q.get_nowait()
         w.clock.tick(10)  # past fresh window so it asks again and marks stale
         code, cached = hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {})
-        assert code == 200 and cached["stale"]["at"] < w.clock.now
+        assert code == 200 and "unreachable" in cached
         assert select.select([wake], [], [], 2)[0]
         os.eventfd_read(wake)
         events = [q.get_nowait() for _ in range(q.qsize())]
         assert all(e["type"] != "disk" for e in events)
-        assert any(e["type"] == "fresh" for e in events)
+        assert any(e["type"] == "fresh" and "heard_at" in e for e in events)
     finally:
         release.set()
-        hub.peers.leave_relay("laptop", q, wake)
+        hub.peers.leave_relay("laptop", q)
         os.close(wake)
 
 
@@ -174,7 +173,7 @@ def test_a_never_answered_silent_peer_answers_at_once_and_marks_unreachable_once
         assert u_code == 502 and len(calls) == before
     finally:
         release.set()
-        hub.peers.leave_relay("silent", q, wake)
+        hub.peers.leave_relay("silent", q)
         os.close(wake)
 
 
@@ -216,8 +215,8 @@ def test_relay_kept_answer_serves_copies_review_marks_and_write_refreshes(
         assert q1.empty()
         assert q2.get_nowait() == {"type": "reached"}
     finally:
-        hub.peers.leave_relay("laptop", q1, w1)
-        hub.peers.leave_relay("laptop", q2, w2)
+        hub.peers.leave_relay("laptop", q1)
+        hub.peers.leave_relay("laptop", q2)
         os.close(w1)
         os.close(w2)
 

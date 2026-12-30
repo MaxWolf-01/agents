@@ -480,10 +480,9 @@ class Units:
         with self.snapshot_lock:
             has_last, row, read_at = self.last is not None, self.rows_snap.get(key), self.last_at
         if has_last and row is not None:
-            behind = (key in self.stale) or self.reading_now or self.disk.watch.is_due(key)
-            if behind or self.disk.watch.has_pending():
-                self.disk.watch.ask()
+            behind = (key in self.stale) or self.reading_now or self.disk.watch.is_due(key) or self.disk.watch.has_pending()
             if behind:
+                self.disk.watch.ask()
                 self.mark_stale_served()
                 return {**row, "stale": {"at": read_at}}
             return row
@@ -1056,7 +1055,7 @@ class Units:
         themselves (ROW), which change at every step of a session's turn and at every visit, and redraw only the rail. The
         index is digested in no order and unnumbered: the tab orders and numbers the units itself."""
         if self.stale and self.last:
-            return self.last_digest or self.view_digest_of(*self.last)
+            return self.last_digest
         with self.disk.reading:
             self.read_hub()
             return self.last_digest

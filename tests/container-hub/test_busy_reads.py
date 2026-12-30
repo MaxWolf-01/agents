@@ -68,7 +68,7 @@ def test_reads_and_events_join_do_not_wait_on_a_read_under_way(two: InProcess) -
         assert u_code == 200 and unit["unit"] == ORCHESTRATOR and unit["stale"] == {"at": hub.units.last_at}
         assert ended_code == 503 and ended.get("reading") is True
         assert miss_code == 503 and miss.get("reading") is True
-        assert hub.disk.watch.asked.is_set()
+        assert hub.disk.watch.asked
     finally:
         hold.set()
         reader.join(2)
@@ -166,7 +166,7 @@ def test_watch_step_reads_when_asked_even_with_no_event_listeners(two: InProcess
         assert not hub.kept.listeners
         two.registered(STRANGER, cwd=two.home)
         _, idx = hub.hub_answer()
-        assert "stale" in idx and hub.disk.watch.asked.is_set()
+        assert "stale" in idx and hub.disk.watch.asked
         for _ in range(3):
             hub.watch_step(longest=0.05)
         _, idx = hub.hub_answer()
@@ -238,7 +238,7 @@ def test_read_anew_and_view_digest_use_snapshot_while_stale_and_wake_listeners_w
     hub.units.mark_stale_served()
     hub.disk.watch.take_ask()
     hub.units.read_anew()
-    assert not hub.units.stale and hub.disk.watch.asked.is_set()
+    assert not hub.units.stale and hub.disk.watch.asked
 
 
 def test_watch_step_without_kernel_watch_and_fresh_beside_numbers_event(two: InProcess) -> None:

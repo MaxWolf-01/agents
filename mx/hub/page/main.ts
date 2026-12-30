@@ -3253,7 +3253,7 @@ async function moveProfile(box, p) {
   if (!answer) return;
   if (answer.went) return goneTo(box, answer);
   if (answer.moved) {
-    keepChange(box.unit, answer.at, (s) => { const x = s.units.find((y) => y.unit === box.unit); if (x) Object.assign(x, { account: p.name, dismissed: false, ...(answer.ok ? {} : { state: "ended", panes: [], pane: null }) }); });
+    keepChange(box.unit, answer.at, (s) => { const x = s.units.find((y) => y.unit === box.unit); if (x) Object.assign(x, { account: answer.moved, dismissed: false, ...(answer.ok ? {} : { state: "ended", panes: [], pane: null }) }); });
     await refresh([box.unit], hostOf(box.unit));
   }
   said(box, Box.profileMovedSaid(answer, p.name));
@@ -3468,25 +3468,23 @@ async function startSession() {
   mayReloadTab();
 }
 const starts = new Map<string, Rows.Start>(); // ask -> a start under way or failed
-const startCallbacks = new Map<string, () => void>(); // ask -> onLand callback
 const arrivals = new Map(); // unit -> when its start's row gave way to it, until its row's wash ends
 // Show a newly started, resumed, forked, handed-off or linked unit as starting until a read holds it, then frame it if
 // the user is still where they asked from.
 function waitForUnit(U, { title = "", project = "", at = null, frame = true, from = current, onLand = null }: { title?: string; project?: string; at?: number | null; frame?: boolean; from?: string | null; onLand?: (() => void) | null } = {}) {
   const host = hostOf(U), shouldFrame = frame && current === from;
   if (!Start.shouldWait(!!unit(U), at, hostReadAt(host))) {
-    if (shouldFrame) { frameUnit(U); onLand?.(); }
+    if (shouldFrame) frameUnit(U);
+    onLand?.();
     return true;
   }
   const existing = [...starts.values()].find((s) => !s.error && s.unit === U);
   if (existing) {
-    Object.assign(existing, { ...(shouldFrame && { frame: true, from }), ...(at != null && { at }) });
-    if (onLand) startCallbacks.set(existing.ask, onLand);
+    Object.assign(existing, { ...(shouldFrame && { frame: true, from }), ...(at != null && { at }), ...(onLand && { onLand }) });
   } else {
     const ask = newAsk();
     starts.set(ask, { ask, host, project, shown: Rows.projectNamed(project), title: title || `session ${keyOf(U).slice(0, 8)}`,
-      harness: "", profile: "", model: "", effort: "", mode: "", prompt: "", phase: "reading", unit: U, at, frame: shouldFrame, from, error: null });
-    if (onLand) startCallbacks.set(ask, onLand);
+      harness: "", profile: "", model: "", effort: "", mode: "", prompt: "", phase: "reading", unit: U, at, frame: shouldFrame, from, onLand, error: null });
   }
   render();
   return false;
@@ -3508,7 +3506,6 @@ function landStarts() {
     const res = Start.landingStart(s, read.units, state.units, hostReadAt(s.host), hiddenAccounts, current);
     if (res.gone) {
       starts.delete(ask);
-      startCallbacks.delete(ask);
       note(`the hub shows no such session (${keyOf(s.unit).slice(0, 8)})`);
       changed = true;
       continue;
@@ -3521,12 +3518,12 @@ function landStarts() {
       unhid = true;
     }
     starts.delete(ask);
-    const onLand = startCallbacks.get(ask);
-    startCallbacks.delete(ask);
     arrivals.set(s.unit, performance.now());
+    const target = s.unit, from = s.from, onLand = s.onLand;
     if (res.frame) {
-      const target = s.unit, from = s.from;
-      queueMicrotask(() => { if (unit(target) && current === from) { frameUnit(target); onLand?.(); } });
+      queueMicrotask(() => { if (unit(target) && current === from) frameUnit(target); onLand?.(); });
+    } else if (onLand) {
+      queueMicrotask(() => onLand());
     }
   }
   if (unhid) { derive(); queueMicrotask(() => apply()); }
@@ -4025,24 +4022,25 @@ function retryReading(host) {
   if (retryFound) { const s = readingFound; readingFound = null; goFound(s); }
 }
 function freshen(peer, ev) {
+  // Ignore a peer's raw forwarded `fresh` event (no `heard_at`); only the relay's own `fresh` confirms its cache.
+  if (peer && typeof ev.heard_at !== "number") return;
   const host = peer ?? home;
   freshTold.set(peer, { ev, at: ++tellings });
   const index = peer ? peerReads.get(peer) : ownRead;
-  if (peer) heardPeer(peer, ev.heard_at ?? ev.read_at);
+  if (peer) heardPeer(peer, ev.heard_at);
   if (index && !index.unreachable) {
-    const wasUnread = !!index.stale && index.stale.at == null;
+    const wasUnread = unreadHost({ unreachable: null, stale: index.stale ?? null });
     const changed = freshened(index, ev);
     if (peer) peerReads.set(peer, changed);
     else ownRead = changed;
     let settledAny = false;
     for (const p of [...pending]) if (settledBy(p, peer, changed)) { pending.delete(p); settledAny = true; }
-    for (const [U, d] of details) if (peerOf(U) === peer && d.stale) details.set(U, { ...d, stale: ev.stale ?? null });
-    const nowUnread = !!changed.stale && changed.stale.at == null;
+    const nowUnread = unreadHost({ unreachable: null, stale: changed.stale ?? null });
     if (ownRead) {
       const h = read?.hosts?.find((x) => x.host === host);
       if (h) { h.stale = changed.stale ?? null; h.read_at = changed.read_at ?? null; }
       const startChanged = [...starts.values()].some((s) => s.host === host) && landStarts();
-      if (settledAny || wasUnread !== nowUnread || startChanged) { merge(); peer ? draw() : render(); }
+      if (settledAny || wasUnread !== nowUnread || startChanged) { merge(); draw(); }
       else drawStale();
     }
   }

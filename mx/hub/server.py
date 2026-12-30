@@ -1,5 +1,6 @@
 """The server: the routes and their guards, the event streams, the rounds of the disk watch, and the hub they are all of."""
 
+import contextlib
 import gzip
 import hashlib
 import http.client
@@ -436,7 +437,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.write_refused(asked):
                 return
             if asked == "/api/queue":
-                return self.send_json(*reversed(self.hub.acts.on_peer(host, self.json())))
+                code, said = self.hub.acts.on_peer(host, self.json())
+                if code == 200:
+                    self.hub.peers.ask_after_write(host, ())
+                return self.send_json(said, code)
             if self.hub.kept.review:
                 self.skip_body()
                 return self.send_json({"error": REVIEW_SAYS}, 403)
@@ -555,8 +559,8 @@ class Handler(BaseHTTPRequestHandler):
                 if head.split(b" ", 2)[1:2] != [b"200"]:
                     raise ConnectionError(head.split(b"\r\n", 1)[0].decode(errors="replace"))
             except (OSError, IndexError) as e:
-                is_slow = self.hub.peers.heard(host, asked_at, e)
-                why = f"nothing within {wait:g} s" if isinstance(e, TimeoutError) else str(e)
+                self.hub.peers.heard(host, asked_at, e)
+                is_slow, why, _ = self.hub.peers.failure(host, e, wait)
                 self.wfile.write(b"retry: 5000\n" + self.silent_event(host, is_slow, why))
                 return
             self.hub.peers.heard(host, asked_at)
@@ -565,15 +569,16 @@ class Handler(BaseHTTPRequestHandler):
             last = told = self.hub.peers.last_heard[host]
             said_slow = False
             between = rest.endswith(b"\n\n") or not rest  # between two of the peer's events, where one of the relay's fits
-            watching = [peer, self.connection, *([wake] if wake is not None else [])]
             while True:
+                watching = [peer, self.connection, *([wake] if wake is not None and between else [])]
                 ready = select.select(watching, [], [], 1)[0]
                 if self.connection in ready and self.peer_gone():
                     return
-                if q is not None and wake is not None and between and not q.empty():
-                    self.wfile.write(drain_relay(q, wake))
-                    self.wfile.flush()
-                    told = time.monotonic()
+                if q is not None and wake is not None and between and (wake in ready or not q.empty()):
+                    if framed := drain_relay(q, wake):
+                        self.wfile.write(framed)
+                        self.wfile.flush()
+                        told = time.monotonic()
                 if peer in ready:
                     if not (got := peer.recv(65536)):
                         return
@@ -599,11 +604,9 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             peer.close()
             if q is not None and wake is not None:
-                self.hub.peers.leave_relay(host, q, wake)
-                try:
+                self.hub.peers.leave_relay(host, q)
+                with contextlib.suppress(OSError):
                     os.close(wake)
-                except OSError:
-                    pass
 
     @staticmethod
     def silent_event(host: str, is_slow: bool, why: str) -> bytes:
@@ -874,7 +877,7 @@ class Hub:
             return False
         with self.kept.lock:
             listening = bool(self.kept.listeners)
-        wanted = self.disk.watch.wanted or self.disk.watch.asked.is_set()
+        wanted = self.disk.watch.wanted or self.disk.watch.asked
         due = self.disk.watch.due() if (listening or wanted) else None
         if listening and due is None and time.monotonic() >= self.disk.watch.checked + self.BACKSTOP:
             self.disk.watch.whole = self.disk.watch.checking = True
@@ -926,9 +929,7 @@ class Hub:
         for q, event in told:
             if event:
                 q.put(event)
-                if q in stale_qs and event["type"] != "disk":
-                    q.put({"type": "fresh", "read_at": read_at})
-            elif q in stale_qs:
+            if q in stale_qs and (not event or event["type"] != "disk"):
                 q.put({"type": "fresh", "read_at": read_at})
         with self.disk.reading:
             self.disk.watch.told = read
@@ -1040,7 +1041,8 @@ ROUTES = (
           page would be served now, and hears it again once that code changes on disk. A start, resume, move or
           fork under way is {"type": "launch", "phase", "unit", "ask"}: "phase" "environment" while the new
           window's shell loads the project's environment, then "session" once the base harness starts; "unit" the
-          session started, "ask" what the request that asked for it named it."""),
+          session started, "ask" what the request that asked for it named it. When a read asked for after a stale
+          answer finishes with no rail change, {"type": "fresh", "read_at", "heard_at"?, "stale"?} tells the tab."""),
     Route("GET", STAND_IN + "<key>", lambda h: h.stand_in(),
           doc="""a unit's stand-in for its session page, while it has none."""),
     Route("POST", "/api/open", lambda h: h.hub.serving.open_page(h.json(), h.origins(), from_page=h.headers.get("Origin") is not None),
@@ -1276,7 +1278,11 @@ ROUTES = (
           "important", "why", "step"}}, "failed"}; "ranking", how the ranking that writes them stands, null where this hub can
           ask for none (--rank): {"on": whether what ranks runs, "running": whether a ranking is under way, "pid", "last",
           "next", "every"}, the last four as --rank says, null before the first; "kills_missed", whether those that close
-          unexpectedly go unrecorded though this host has a unit for `killed-sessions`, since that does not run."""),
+          unexpectedly go unrecorded though this host has a unit for `killed-sessions`, since that does not run;
+          "read_at", the hub's time when the read began; "heard_at" on relayed answers, when the relay last heard
+          from the peer; and "stale": {"at"} while a newer read is due. Write routes carry "at", the hub's time
+          when the write landed. GET /api/u/<key> answers 503 {"reading": true} while a read is under way for a
+          unit not yet in the snapshot."""),
     Route("GET", "/api/sessions", lambda h: (200, h.hub.search.own_sessions()),
           doc="""every session the search lists of this host's: {"accounts", "sessions": [[id, title,
           its account's place in "accounts", when its transcript was last written]], "unread",

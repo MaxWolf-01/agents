@@ -1,6 +1,7 @@
 """Another host's hub: asking it, whether it is slow or gone, and what it last said."""
 
 import collections
+import contextlib
 import gzip
 import http.client
 import json
@@ -84,7 +85,7 @@ class Peers:
         with self.lock:
             self.relay_listeners.setdefault(host, []).append((q, wake))
 
-    def leave_relay(self, host: str, q: queue.Queue, wake: int) -> None:
+    def leave_relay(self, host: str, q: queue.Queue) -> None:
         with self.lock:
             if host in self.relay_listeners:
                 self.relay_listeners[host] = [(lq, lw) for lq, lw in self.relay_listeners[host] if lq is not q]
@@ -96,10 +97,8 @@ class Peers:
             listeners = [(q, wake) for q, wake in self.relay_listeners.get(host, ()) if q is not exclude]
         for q, wake in listeners:
             q.put(event)
-            try:
+            with contextlib.suppress(OSError):
                 os.eventfd_write(wake, 1)
-            except OSError:
-                pass
 
     def clear_failed(self, host: str, exclude: queue.Queue | None = None) -> bool:
         """Mark `host` reachable again once bytes arrive on its event stream; notifies other open streams."""
@@ -130,16 +129,14 @@ class Peers:
                     self.ask_again[key] = target, dict(headers)
                 return False
             self.asking.add(key)
-        threading.Thread(target=self._run_ask, args=(host, path, target, dict(headers)), daemon=True).start()
+        threading.Thread(target=self.run_ask, args=(host, path, target, dict(headers)), daemon=True).start()
         return True
 
-    def _run_ask(self, host: str, path: str, target: str, headers: dict[str, str]) -> None:
+    def run_ask(self, host: str, path: str, target: str, headers: dict[str, str]) -> None:
         cur_target: str | None = target
         cur_headers = headers
         while cur_target is not None:
             wait = self.read_wait(host)
-            with self.lock:
-                was_failed = host in self.failed
             try:
                 status, _, answer = self.peer_get(host, cur_target, cur_headers, wait)
             except (OSError, http.client.HTTPException, ValueError, KeyError, EOFError) as e:
@@ -159,7 +156,7 @@ class Peers:
                 if changed:
                     units = [] if path == "/api/hub" else [urllib.parse.unquote(path.removeprefix("/api/u/"))]
                     self.tell_relay(host, {"type": "disk", "units": units})
-                elif path == "/api/hub" and status == 200 and not was_failed:
+                elif path == "/api/hub" and status == 200:
                     peer_read_at = body.get("read_at", at) if isinstance(body, dict) else at
                     peer_stale = body.get("stale") if isinstance(body, dict) else None
                     ev = {"type": "fresh", "read_at": peer_read_at, "heard_at": at}
@@ -372,10 +369,8 @@ def posted_units(body: bytes | None) -> tuple[str, ...]:
 
 def drain_relay(q: queue.Queue, wake: int) -> bytes:
     """Drain `wake` and return all queued relay events formatted as SSE data frames."""
-    try:
+    with contextlib.suppress(BlockingIOError, OSError):
         os.eventfd_read(wake)
-    except (BlockingIOError, OSError):
-        pass
     chunks: list[bytes] = []
     while not q.empty():
         chunks.append(f"data: {json.dumps(q.get_nowait())}\n\n".encode())

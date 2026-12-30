@@ -272,11 +272,6 @@ export function submitted(f: Form, prompt: string, ask: string): { start: Start;
 export const answered = (s: Start, answer: { ok: boolean; unit?: string; pane?: string; error?: string; at?: number }): Start => ({ ...s, unit: answer.unit ?? s.unit,
   ...(answer.at != null && { at: answer.at }),
   error: answer.ok ? null : answer.unit ? answer.error! : answer.pane ? `started, unconfirmed: ${answer.error}` : `not started: ${answer.error}` });
-/** The hidden account a start ran under, which is shown again: you just picked it. */
-export const accountShown = (s: Pick<Start, "unit">, units: readonly { unit: string; account: string | null }[], hidden: ReadonlySet<string>): string | null => {
-  const account = units.find((u) => u.unit === s.unit)?.account;
-  return account && hidden.has(account) ? account : null;
-};
 /** Whether a unit is not caught up yet in the held index and needs a `reading` row. */
 export const shouldWait = (unitPresent: boolean, at: number | null, readAt: number | null): boolean =>
   !unitPresent || (at != null && readAt !== null && readAt < at);

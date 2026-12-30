@@ -423,7 +423,7 @@ class Watch:
         self.looked_apart: dict[object, Callable[[], object]] = {}  # reader -> what looks at its files, from the start on
         self.wake = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)  # readable once a caller asks for a round without taking `reading`
         self.ask_lock = threading.Lock()
-        self.asked = threading.Event()
+        self.asked = False
         self.asked_readers: set = set()
         self.wanted = False
 
@@ -435,7 +435,7 @@ class Watch:
         """Wake the disk watch for a round without taking `Disk.reading`, marking `readers` due where any are named."""
         with self.ask_lock:
             self.asked_readers.update(readers)
-            self.asked.set()
+            self.asked = True
         with contextlib.suppress(OSError):
             os.eventfd_write(self.wake, 1)
 
@@ -444,8 +444,7 @@ class Watch:
         with contextlib.suppress(BlockingIOError, OSError):
             os.eventfd_read(self.wake)
         with self.ask_lock:
-            asked = self.asked.is_set()
-            self.asked.clear()
+            asked, self.asked = self.asked, False
             readers, self.asked_readers = self.asked_readers, set()
         return asked, readers
 
