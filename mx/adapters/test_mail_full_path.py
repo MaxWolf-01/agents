@@ -2,10 +2,10 @@
 stand-in model endpoint (zero credentials required). Run: make test-full-path TESTS=mx/adapters/test_mail_full_path.py
 
 Covers:
-- AC 1: Closed session hears of its job's end when resumed, once, on Claude Code, Antigravity, and pi.
-- AC 2: Killed tmux server tells unended job as cut off and unmailed ended job as ended.
-- AC 3: Session that went through `/clear` (or `/new`) or a handoff (`pickup.py`) hears of its job's end.
-- AC 8: Idle session is woken immediately with no waiting process left beside the job.
+- Closed session hears of its job's end when resumed, once, on Claude Code, Antigravity, and pi.
+- Killed tmux server tells unended job as cut off and unmailed ended job as ended.
+- Session that went through `/clear` (or `/new`) or a handoff (`pickup.py`) hears of its job's end.
+- Idle session is woken immediately with no waiting process left beside the job.
 """
 
 import json
@@ -277,8 +277,6 @@ def env_setup(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable
     (work / "start-job").chmod(0o755)
     (work / "start-sleep").write_text("#!/bin/sh -e\nexec job run \"$1\" -- sh -c 'echo $$ > \"$0\"; exec sleep 300' \"$2\"\n")
     (work / "start-sleep").chmod(0o755)
-    (work / "start-true").write_text("#!/bin/sh -e\nexec job run \"$1\" -- true\n")
-    (work / "start-true").chmod(0o755)
     (work / "end-and-wait").write_text(
         "#!/bin/sh -e\n"
         ": > \"$2\"\n"
@@ -357,7 +355,7 @@ def await_runner_gone(pid: int) -> None:
 def test_closed_session_hears_its_jobs_end_once_on_resume(
     env_setup: tuple[Callable[..., Real], Path, Path], kind: type[Real], own_home: Path
 ) -> None:
-    """AC 1 & AC 8: closed session hears of its job's end once on resume, with no waiting process beside the job."""
+    """Closed session hears of its job's end once on resume, with no waiting process beside the job."""
     begin, jobs, _ = env_setup
     start = partial(begin, kind)
     work = own_home / "work"
@@ -392,7 +390,7 @@ def test_closed_session_hears_its_jobs_end_once_on_resume(
 def test_killed_tmux_server_tells_cut_off_and_written_end_on_resume(
     env_setup: tuple[Callable[..., Real], Path, Path], kind: type[Real]
 ) -> None:
-    """AC 2: after killing the job tmux server, an unended job is told as cut off and an unmailed ended job as ended."""
+    """After killing the job tmux server, an unended job is told as cut off and an unmailed ended job as ended."""
     begin, jobs, job_sock = env_setup
     start = partial(begin, kind)
 
@@ -448,7 +446,7 @@ def test_killed_tmux_server_tells_cut_off_and_written_end_on_resume(
 def test_idle_wake_clear_and_handoff_deliver_job_ends(
     env_setup: tuple[Callable[..., Real], Path, Path], kind: type[Real], own_home: Path
 ) -> None:
-    """AC 3 & AC 8: idle session is woken without a waiting process; ends also reach across /clear and handoff."""
+    """Idle session is woken without a waiting process; ends also reach across /clear and handoff."""
     begin, jobs, _ = env_setup
     start = partial(begin, kind)
     work = own_home / "work"
@@ -457,7 +455,7 @@ def test_idle_wake_clear_and_handoff_deliver_job_ends(
     first.says("said first")
     session_id = first.record()["id"]
 
-    # 1. Idle session wake (AC 8): job ends while session is idle, wakes without any user prompt, runner exits immediately.
+    # 1. Idle session wake: job ends while session is idle, wakes without any user prompt, runner exits immediately.
     first.says(f"run: ./start-job idle-job {work / 'go-idle'}")
     idle_pid = await_agent_known(jobs, "idle-job")
     until(lambda: first.state() == "idle", lambda: f"{kind.name} never went idle")
@@ -469,7 +467,7 @@ def test_idle_wake_clear_and_handoff_deliver_job_ends(
     until(lambda: first.state() in ("idle", "background") and not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: "idle wake did not finish cleanly")
     assert Model.heard[-1].count("Job idle-job ended with exit 0") == 1, "idle wake doubled the end message"
 
-    # 2. Across /clear (or /new on pi) (AC 3).
+    # 2. Across /clear (or /new on pi).
     first.says(f"run: ./start-job clear-job {work / 'go-clear'}")
     clear_pid = await_agent_known(jobs, "clear-job")
     old_ctx = first.context()
@@ -486,7 +484,7 @@ def test_idle_wake_clear_and_handoff_deliver_job_ends(
         assert any("Job clear-job ended with exit 0" in s for s in Model.heard), f"{kind.name} missed mail after /clear"
     until(lambda: first.state() in ("idle", "background") and not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: "clear mail not cleared")
 
-    # 3. Across handoff (`pickup.py`) (AC 3).
+    # 3. Across handoff (`pickup.py`).
     # On pi after `/new`, wait until the new context's record exists before running a new job, or start the job on the new context.
     first.says(f"run: ./start-job handoff-job {work / 'go-handoff'}")
     handoff_pid = await_agent_known(jobs, "handoff-job")
@@ -739,7 +737,7 @@ def test_claude_mail_shell_fast_path(own_home: Path, tmp_path: Path) -> None:
 def test_restarted_sessions_with_reboot_cut_off_jobs_begin_no_turn_until_next_prompt(
     env_setup: tuple[Callable[..., Real], Path, Path], own_home: Path
 ) -> None:
-    """D4 ruling: several sessions brought back after a restart, each with a job the restart cut off, begin no turn
+    """Several sessions brought back after a restart, each with a job the restart cut off, begin no turn
     on any base harness; each hears of its job with its next prompt, and a new end beside an idle session still wakes it."""
     available = [k for k, there in THERE.items() if there]
     assert available

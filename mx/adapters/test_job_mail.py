@@ -21,39 +21,22 @@ import job_mail
 import mailbox
 import operation_send
 from base_harness import NO_WAY, SENT
-from mailbox_checks import notes_open
+from mailbox_checks import DEAD_PID, SESSION, make_meta, make_record
 
-SESSION = "y6m6w6kymk7k779w"
 CTX1 = "ctx-1"
 CTX2 = "ctx-2"
-DEAD_PID = 2**22 + 1
 
 
 def make_job(jobs: Path, name: str, *, status: str = "", job_id: str = "jid-1", session: str = SESSION) -> Path:
-    d = jobs / name
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "meta").write_text(
-        f"pid={DEAD_PID}\nborn=boot-old 10\nid={job_id}\nstarted={mailbox.iso(1_800_000_000.0)}\n"
-        f"cwd={d}\nawake=0\ntty=0\nuntil_stopped=0\nonly_failure=0\nsession={session}\n"
-        f"agent={json.dumps({'base': 'claude', 'pid': DEAD_PID, 'started': '1', 'session': CTX1, 'pane': ''})}\n"
-        "unknown=\norigin=\ncall=0\nas=\ncmd=echo hi\n"
-    )
-    notes_open(jobs, name, job_id)
+    make_meta(jobs / name, born="boot-old 10", job_id=job_id, started=mailbox.iso(1_800_000_000.0), session=session, cmd="echo hi",
+              agent={"base": "claude", "pid": DEAD_PID, "started": "1", "session": CTX1, "pane": ""})
     if status:
-        (d / "status").write_text(status)
-    return d
+        (jobs / name / "status").write_text(status)
+    return jobs / name
 
 
-def make_record(session_id: str, *contexts: str, harness: str = "claude", pid: int = 0) -> dict:
-    held = {"pid": pid, "began": base_harness.began(pid), "pane": "%7", "context": contexts[-1], "last": 10.0} if pid else None
-    rec = {
-        "id": session_id, "code": session_id[:4], "names": [],
-        "contexts": [{"id": c, "harness": harness, "since": 10.0, "why": "new"} for c in contexts],
-        "origin": None, "held": held, "machine": {"host": base_harness.host(), "moves": 0},
-        "cwd": "/tmp", "runs_on": {"model": "", "effort": ""}, "context": None,
-    }
-    base_harness.save(rec)
-    return rec
+def held_by(pid: int, context: str) -> dict:
+    return {"pid": pid, "began": base_harness.began(pid), "pane": "%7", "context": context, "last": 10.0}
 
 
 def test_job_mail_cli_list_stop_start_again_and_formats(
@@ -99,10 +82,10 @@ def test_job_mail_cli_list_stop_start_again_and_formats(
     assert "deliveries started (0 swept, 1 woken)" in capsys.readouterr().out
     assert woken == [(SESSION, 0)]
 
-    # `again` while started wakes and prints sent; unknown job exits 1.
+    # `again` while started wakes and prints sent; unknown job exits 64, as in `job`.
     assert job_mail.main(["again", "build"]) == 0
     assert "sent build" in capsys.readouterr().out
-    assert job_mail.main(["again", "missing"]) == 1
+    assert job_mail.main(["again", "missing"]) == 64
     assert "no job 'missing'" in capsys.readouterr().err
 
     # Stop with nothing waiting shows banner only.
@@ -125,23 +108,23 @@ def test_job_mail_cli_list_stop_start_again_and_formats(
     mailbox.deposit(SESSION, {"id": "loud", "about": "", "from": "p", "subject": "s", "body": "b", "at": 2.0, "wake": True})
     assert job_mail.wake_waiting_mailboxes() == 0
 
-    # wake_waiting_mailboxes respects D4 process-start cutoff (skips pre-process mail, wakes post-process mail).
+    # wake_waiting_mailboxes wakes for no mail from before the process.
     proc_start = mailbox.opened(os.getpid())
-    make_record(SESSION, CTX1, pid=os.getpid())
+    make_record(SESSION, CTX1, held=held_by(os.getpid(), CTX1))
     shutil.rmtree(mailbox.mail_root(), ignore_errors=True)
-    woken_d4: list[str] = []
-    monkeypatch.setattr(base_harness, "wake_session", lambda sid, a, t, mid="", wait=35.0: (woken_d4.append(mid) or True, "ok"))
+    woken_late: list[str] = []
+    monkeypatch.setattr(base_harness, "wake_session", lambda sid, a, t, mid="", wait=35.0: (woken_late.append(mid) or True, "ok"))
     mailbox.deposit(SESSION, {"id": "pre-proc", "about": "job:pre", "from": "job p", "subject": "s", "body": "b", "at": proc_start - 10, "wake": True})
-    assert job_mail.wake_waiting_mailboxes() == 0 and woken_d4 == []
+    assert job_mail.wake_waiting_mailboxes() == 0 and woken_late == []
     mailbox.deposit(SESSION, {"id": "post-proc", "about": "job:post", "from": "job p2", "subject": "s", "body": "b", "at": proc_start + 10, "wake": True})
-    assert job_mail.wake_waiting_mailboxes() == 1 and woken_d4 == ["post-proc"]
+    assert job_mail.wake_waiting_mailboxes() == 1 and woken_late == ["post-proc"]
 
     # `job mail start` does not skip waking a session whose only swept mail had `wake=False` (reboot cut-off).
-    woken_d4.clear()
+    woken_late.clear()
     make_job(jobs, "rebooted", job_id="jid-reb", session=SESSION)
     assert job_mail.main(["start"]) == 0
     assert "deliveries started (1 swept, 1 woken)" in capsys.readouterr().out
-    assert woken_d4 == ["post-proc"]
+    assert woken_late == ["post-proc"]
 
 
 def test_operation_send_deliver_dekker_stopped_and_wake_via_record(
@@ -180,13 +163,9 @@ def test_operation_send_deliver_dekker_stopped_and_wake_via_record(
     # Reminder with job_dir deposits without writing `mailed`, and wake=False skips waking.
     assert operation_send.deliver("still running", addr, msg_id="jid-1:remind:300", about="job:jid-1", job_dir=d, wake=False)[0] == SENT
     assert not (d / "mailed").exists()
-    # Reminder skipped when `told` already exists.
-    (d / "told").write_text("told\n")
-    assert operation_send.deliver("still running", addr, msg_id="jid-1:remind:400", about="job:jid-1", job_dir=d, wake=False) == (SENT, "already shown")
-    (d / "told").unlink()
 
     # Normal delivery with job_dir writes `mailed` and wakes via session record across handoff to pi!
-    make_record(SESSION, CTX1, CTX2, harness="pi", pid=os.getpid())
+    make_record(SESSION, CTX1, CTX2, harness="pi", held=held_by(os.getpid(), CTX2))
     assert operation_send.deliver("hi", addr, msg_id="jid-1", about="job:jid-1", job_dir=d) == (SENT, f"the mailbox of session {SESSION}")
     assert (d / "mailed").exists()
     # Second deliver on same job_dir sees `mailed` and does not wake again.
@@ -195,7 +174,7 @@ def test_operation_send_deliver_dekker_stopped_and_wake_via_record(
     assert operation_send.wake_session("unknown-session", None, "hi") == (False, "session is closed")
     assert operation_send.wake_session("unknown-session", {"base": "unknown"}, "hi") == (False, "session is closed")
     # Record whose held harness is unknown falls back cleanly.
-    make_record("f4f4f4f4f4f4f4f4", "ctx-weird", harness="unknown", pid=os.getpid())
+    make_record("f4f4f4f4f4f4f4f4", "ctx-weird", harness="unknown", held=held_by(os.getpid(), "ctx-weird"))
     assert operation_send.wake_session("f4f4f4f4f4f4f4f4", None, "hi") == (False, "session is closed")
 
     # Entry points of job_mail.py and session-message in-process.
@@ -289,20 +268,21 @@ def test_old_release_sends_coalesce_and_clear_on_shown(own_home: Path, tmp_path:
     )
     addr = json.dumps({"base": "claude", "pid": DEAD_PID, "started": "1", "session": CTX1, "pane": ""})
     # Two old-style reminders followed by the end coalesce to one message, the end.
-    assert operation_send.deliver("Job legacy-build is still running, 10 min", addr, 60, "job legacy-build", "Job legacy-build is still running", 30)[0] == SENT
-    assert operation_send.deliver("Job legacy-build is still running, 1 h", addr, 60, "job legacy-build", "Job legacy-build is still running", 30)[0] == SENT
-    assert operation_send.deliver("Job legacy-build ended with exit 0", addr, 60, "job legacy-build", "Job legacy-build ended with exit 0", 30)[0] == SENT
+    assert operation_send.deliver("Job legacy-build is still running, 10 min", addr, "job legacy-build", "Job legacy-build is still running")[0] == SENT
+    assert operation_send.deliver("Job legacy-build is still running, 1 h", addr, "job legacy-build", "Job legacy-build is still running")[0] == SENT
+    assert operation_send.deliver("Job legacy-build ended with exit 0", addr, "job legacy-build", "Job legacy-build ended with exit 0")[0] == SENT
     msgs = [m for _, m in mailbox.list_messages([mailbox.mail_dir(CTX1)])]
     assert [m["body"] for m in msgs] == ["Job legacy-build ended with exit 0"]
 
+    (d / "status").write_text(f"exit=0 ended={mailbox.iso(1_800_000_005.0)} secs=5\n")
     # `shown` removes that legacy end using the derived `legacy-<hash>` id.
     monkeypatch.setattr(base_harness, "is_at", lambda to: True)
     assert mod["mark_shown"](d, addr, "", False) == 0
     assert mailbox.list_messages([mailbox.mail_dir(CTX1)]) == []
 
     # Without a job directory on disk, old-style reminders still coalesce into one slot per job name.
-    assert operation_send.deliver("Job stray is still running, 10 min", addr, 60, "job stray", "Job stray is still running", 30)[0] == SENT
-    assert operation_send.deliver("Job stray ended with exit 0", addr, 60, "job stray", "Job stray ended with exit 0", 30)[0] == SENT
+    assert operation_send.deliver("Job stray is still running, 10 min", addr, "job stray", "Job stray is still running")[0] == SENT
+    assert operation_send.deliver("Job stray ended with exit 0", addr, "job stray", "Job stray ended with exit 0")[0] == SENT
     assert [m["body"] for _, m in mailbox.list_messages([mailbox.mail_dir(CTX1)])] == ["Job stray ended with exit 0"]
 
 
@@ -323,7 +303,7 @@ def test_sweep_runner_and_session_hook_race_never_doubles_wake_or_delivery(
     """Whichever of the job runner, a sweep, and the session's own hook arrives first, the session hears the end once."""
     jobs = tmp_path / "jobs"
     monkeypatch.setenv("JOB_STATE_DIR", str(jobs))
-    rec = make_record(SESSION, CTX1, harness="claude", pid=os.getpid())
+    rec = make_record(SESSION, CTX1, harness="claude", held=held_by(os.getpid(), CTX1))
     claude_dir = own_home / ".claude" / "projects" / "proj"
     claude_dir.mkdir(parents=True)
     transcript = claude_dir / f"{CTX1}.jsonl"
@@ -457,7 +437,7 @@ def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
 
     pid = os.getpid()
     started = base_harness.began(pid)
-    make_record(SESSION, CTX1, harness="claude", pid=pid)
+    make_record(SESSION, CTX1, harness="claude", held=held_by(pid, CTX1))
     claude_dir = own_home / ".claude" / "projects" / "proj"
     claude_dir.mkdir(parents=True)
     transcript = claude_dir / f"{CTX1}.jsonl"
@@ -685,7 +665,7 @@ def test_record_hook_mail_only_and_agy_step_deliver_between_steps(
     import record_hook
 
     pid = os.getpid()
-    make_record(SESSION, CTX1, pid=pid)
+    make_record(SESSION, CTX1, held=held_by(pid, CTX1))
     transcript = tmp_path / "t.jsonl"
     transcript.write_text("")
     mailbox.deposit(SESSION, {"id": "jid-mid", "about": "job:jid-mid", "from": "job b", "subject": "done", "body": "Job b ended.", "at": 10.0, "wake": True})
@@ -730,7 +710,7 @@ def test_record_hook_mail_only_and_agy_step_deliver_between_steps(
     monkeypatch.setattr(record_hook, "harness_process", lambda: (agy, pid))
     monkeypatch.setattr(agy, "open_in", lambda _p: {CTX2})
     agy_session = "fkmrtwxy24679fkm"
-    make_record(agy_session, CTX2, harness="agy", pid=pid)
+    make_record(agy_session, CTX2, harness="agy", held=held_by(pid, CTX2))
     mailbox.deposit(agy_session, {"id": "jid-agy", "about": "job:jid-agy", "from": "job a", "subject": "done", "body": "Job a ended.", "at": 11.0, "wake": True})
     agy_t = tmp_path / "agy.jsonl"
     agy_t.write_text(json.dumps({"type": "PLANNER_RESPONSE", "content": "done"}) + "\n")

@@ -11,15 +11,15 @@ Lists every job end waiting on this machine (in a job's directory, in a session'
 machine that has the session), for whom, since when and why, and the links to other machines that bring such ends; holds or
 resumes deliveries, over those links too, without losing any end; or sends a job's end once more.
 
-A link is there only while one of the two machines waits for something of the other: `linked`, `dialing`, `waiting` to dial
-again, for the reason it gives, or `old` where the mx there knows no link yet.
+A link is there only while one of the two machines owes the other something: `linked`, `dialing`, `waiting` to dial
+again, for the reason it gives, `old` where the mx there knows no link yet, or `broken` by a fault of its own, which it names.
 
 JSON schema (`job mail --json`):
 
     {"stopped": bool, "stopped_at": float|null,
      "waiting": [{"id": "str", "about": "str", "job": "str|null", "session": "str", "code": "str|null",
                   "where": "job|mailbox|out", "since": "ISO 8601 str", "at": float, "subject": "str", "why": "str"}],
-     "links": [{"machine": "str", "state": "linked|dialing|waiting|old", "since": "ISO 8601 str", "why": "str"}]}
+     "links": [{"machine": "str", "state": "linked|dialing|waiting|old|broken", "since": "ISO 8601 str", "why": "str"}]}
 
 Examples:
 
@@ -35,6 +35,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import base_harness  # noqa: E402
@@ -93,11 +94,7 @@ def wake_waiting_mailboxes(skip: set[str] | None = None) -> int:
     for folder in sorted(root.iterdir()):
         if not folder.is_dir() or folder.name in already:
             continue
-        proc_start = mailbox.session_process_started_at(folder.name)
-        msgs = [
-            msg for _, msg in mailbox.list_messages([folder])
-            if msg.get("wake") and (proc_start is None or float(msg.get("at", 0)) >= proc_start)
-        ]
+        msgs = [msg for _, msg in mailbox.list_messages([folder]) if mailbox.may_wake(folder.name, msg)]
         if msgs:
             ok, _ = base_harness.wake_session(folder.name, None, msgs[-1]["body"], msgs[-1]["id"], wait=0)
             if ok:
@@ -105,8 +102,14 @@ def wake_waiting_mailboxes(skip: set[str] | None = None) -> int:
     return woken
 
 
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(64, f"{self.prog}: {message}\n")  # as `job` ends for arguments it cannot take
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="job mail", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = Parser(prog="job mail", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--json", action="store_true", dest="as_json", help="Print waiting mail as JSON.")
     parser.add_argument("--plain", action="store_true", help="Print plain undecorated TSV lines.")
     sub = parser.add_subparsers(dest="action")
@@ -133,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
             sent = mailbox.mail_again(args.name, wake_fn=wake_fn)
         except ValueError as err:
             print(f"job mail: {err}", file=sys.stderr)
-            return 1
+            return 64
         crossing.start_links()
         if sent["stopped"]:
             print(f"queued {args.name} for {sent['session']} (deliveries are stopped; run `job mail start` to deliver)")

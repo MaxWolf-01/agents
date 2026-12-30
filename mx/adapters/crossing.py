@@ -131,7 +131,7 @@ def as_shown(session: str, on: str, job: str, status: str) -> dict | None:
 def shown(session: str, on: str, jobs: list[str], status: str, reader: dict | None = None) -> None:
     """The session has been shown that end of a job, so no message tells it, come or still to come. `reader` is the process
     of the session that was given it as a command's output, {"pid", "began"}, where nothing says yet that it is on the disk."""
-    session = mailbox.resolve_session(session)
+    context, session = session, mailbox.resolve_session(session)
     said: dict = {"session": session, "machine": on, "jobs": jobs, "status": status}
     mark = shown_root() / hashlib.sha256(json.dumps(said).encode()).hexdigest()
     with mailbox.locked_dir(shown_root()):
@@ -145,7 +145,7 @@ def shown(session: str, on: str, jobs: list[str], status: str, reader: dict | No
             mailbox.write_atomic(mark, json.dumps(said))
         for job, run in runs_ended(on, jobs, status):
             mailbox.write_atomic(run / "told", "told\n")
-            mailbox.remove_job_mail(session, mailbox.job_id_for(job, mailbox.parse_meta(run / "meta") or {}))
+            mailbox.remove_job_mail(session, mailbox.job_id_for(job, mailbox.parse_meta(run / "meta") or {}), context)
         for id in elsewhere:
             mailbox.remove_job_mail(session, id)
 
@@ -514,8 +514,7 @@ class Side:
                 mark = shown_root() / on_screen.pop("id")
                 mailbox.write_atomic(mark, json.dumps(on_screen | {"mail": [*on_screen["mail"], msg]}))
             if not on_screen:
-                started = mailbox.session_process_started_at(session)
-                msg["wake"] = msg["wake"] and not (started and msg["at"] < started)
+                msg["wake"] = mailbox.may_wake(session, msg)
                 mailbox.deposit(session, msg)
             if ended:
                 said_there(msg["machine"], job)

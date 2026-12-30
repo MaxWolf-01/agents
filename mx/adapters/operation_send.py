@@ -240,21 +240,15 @@ def wake_session(
 def deliver(
     text: str,
     address: str,
-    deadline: float = 0,
     sender: str = "",
     subject: str = "",
-    hold: float = 0,
     *,
     msg_id: str = "",
     about: str = "",
     job_dir: Path | None = None,
     wake: bool = True,
 ) -> tuple[int, str]:
-    """Deliver a message to the session at `address` by storing it in the session's mailbox and waking it if idle.
-
-    `deadline` and `hold` are accepted for callers from earlier releases and do not block: the mailbox keeps the message
-    until the session reads it, and waking an idle session is immediate.
-    """
+    """Store a message in the mailbox of the session at `address`, and wake the session (`wake_session`, which can wait)."""
     to = json.loads(address)
     base, unattended = to.get("base", ""), to.get("unattended", False)
     if unattended and (not (live_began := began(int(to.get("pid") or 0))) or live_began != to.get("started")):
@@ -282,8 +276,6 @@ def deliver(
         if not claimed:
             return SENT, reason
     else:
-        if job_dir is not None and (job_dir / "told").exists():
-            return SENT, "already shown"
         mailbox.deposit(target, message)
     if away := gone_to(target):
         import crossing  # which imports what this one is part of

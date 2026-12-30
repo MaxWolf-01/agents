@@ -9,7 +9,7 @@ Usage:
     link.py wake SESSION MESSAGE     wake the session for a message in its mailbox
 
 One process a machine holds the link to another, whichever of the two dialled, by a lock on `links/peers/<machine>`.
-That file says {"pid", "began", "state": "dialing|linked|waiting|old|broken", "since", "why"}, which `job mail` shows.
+That file says {"pid", "began", "state", "since", "why"}, whose states `job mail --help` lists.
 `asks` prints nothing outside a session, and for one that no message reaches later.
 
 What starts one: whatever writes down that something is owed, and mx's hooks, as after a restart.

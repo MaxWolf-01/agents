@@ -5,7 +5,7 @@
 # ///
 """Keep mx's record of the session a hook's event happens in (`operation_record.py`), from its first prompt on.
 
-It reads the hook's JSON on stdin: a prompt, a step between tool calls, a turn's end, and a start that follows a `/clear`, a fork, a compaction or a resume.
+It reads the hook's JSON on stdin: a prompt, a step between tool calls, a turn's end, and a session's start, whatever it follows.
 With `--mail-only`, it checks only the session's mailbox between steps without touching the record or sweeping jobs.
 A session is told its id where that is new to its context.
 The user who opens a session that is open in another window is told so at once, and a prompt in a process that does not go on with the session is refused.

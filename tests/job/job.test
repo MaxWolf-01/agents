@@ -1119,7 +1119,7 @@ check "and where the call was killed as its job started" "Job jt-call-killed-ear
 # The call, its window over, and the runner, its command asking for input, each write the job's meta: held at its lock, both
 # wait, and once it is free neither has undone the other's.
 both=$JOB_STATE_DIR/jt-both-write
-stood_in "$job" call jt-both-write --within 2 -- bash -c 'until [ -e "$0" ]; do sleep 0.1; done; read -r a < /dev/tty' "$scratch/ask" >/dev/null &
+stood_in "$job" call jt-both-write --within 6 -- bash -c 'until [ -e "$0" ]; do sleep 0.1; done; read -r a < /dev/tty' "$scratch/ask" >/dev/null &
 calling=$!
 "$job" wait --status "$both/meta" --log /dev/null --deadline 20 >/dev/null
 exec {held}< "$both"

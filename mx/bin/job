@@ -229,10 +229,10 @@
 # which messages will come, where that is known by then.
 #
 # Where the job and the session are on two machines, as with --on or once the
-# session has moved, the message goes straight from the one to the other over
-# ssh, opened from whichever side can, and only while something is owed. The
-# job's machine keeps it until the other has it on its disk, however long either
-# is off. After 10 min without the job's machine the session is told once that
+# session has moved, the message goes straight from the one to the other over a
+# link: an ssh line that whichever side can opens, held only while something is
+# owed. The job's machine keeps it until the other has it on its disk, for the
+# same 30 days. After 10 min without the job's machine the session is told once that
 # it is out of reach, and the end still comes. A call that --on left running
 # tells its end alone. `job mail` lists the links and why one waits.
 #
@@ -1166,7 +1166,7 @@ waits_on_user() {
 # One reminder at each mark, each waiting to be taken until the next is due; and word of the runner's own end, should it be
 # killed, since nothing else would tell of the job again.
 remind() {
-    local marks=() i due next left ends event= detail calling= agent
+    local marks=() i due next ends event= detail calling= agent
     trap '' TERM  # `job stop` sends it to the runner's whole group, and the command may live on
     if [ "$call" = 1 ]; then
         calling=$JOB_CALLER
@@ -1186,9 +1186,8 @@ remind() {
         agent=$(metaval agent "$meta")
         [ -n "$agent" ] || return
         next=${marks[i+1]-}
-        left=$(( next ? started + next - EPOCHSECONDS : message_wait ))
         # The next one is due already, and says all that this one would.
-        [ -z "$next" ] || [ "$left" -gt 0 ] || continue
+        [ -z "$next" ] || (( started + next > EPOCHSECONDS )) || continue
         message "Job $name is still running" ", $(span "${marks[i]}") after it started: \`$(said_command)\`. \`job log $name\` shows its output. $(next_reminder "$next")" \
             "$job_id:remind:${marks[i]}" "job:$job_id"
     done
@@ -1264,8 +1263,8 @@ waited_on() {
         exit !@jobs' "$1"
 }
 
-# message <subject> <rest> <msg_id> <about> [<job_dir>]: stores the message in the session's mailbox and wakes an idle
-# session without waiting, or keeps it under why if `session-message` fails.
+# message <subject> <rest> <msg_id> <about> [<job_dir>]: gives the session the message, or keeps it under why if
+# `session-message` fails.
 message() {
     local why at args=(--to "$agent" --sender "job $name" --subject "$1" --id "$3" --about "$4")
     [ -z "${5-}" ] || args+=(--job-dir "$5")

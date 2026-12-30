@@ -157,7 +157,7 @@ def test_a_process_that_dies_at_any_write_of_a_delivery_loses_and_doubles_nothin
     assert cut > 5
 
 
-# ---- reboot, killed tmux server, and running job recovery (AC 2) -------------
+# ---- reboot, killed tmux server, and running job recovery --------------------
 
 
 @pytest.mark.parametrize("disk", ["works", "fails"])
@@ -244,7 +244,7 @@ def test_hook_sweep_wakes_other_idle_sessions_but_not_the_calling_session(
     assert (jobs / "mine" / "mailed").exists() and (jobs / "theirs" / "mailed").exists()
 
 
-# ---- clear & handoff session resolution (AC 3) -------------------------------
+# ---- clear & handoff session resolution --------------------------------------
 
 
 def test_mail_reaches_session_across_clear_handoff_and_earlier_transcript(own_home: Path, tmp_path: Path) -> None:
@@ -273,7 +273,7 @@ def test_mail_reaches_session_across_clear_handoff_and_earlier_transcript(own_ho
     assert "a ended" not in ctx2 and "b ended" not in ctx2 and "c ended" in ctx2
 
 
-# ---- legacy jobs (AC 7) ------------------------------------------------------
+# ---- legacy jobs -------------------------------------------------------------
 
 
 def test_legacy_jobs_without_id_are_handled_safely(own_home: Path, tmp_path: Path) -> None:
@@ -324,7 +324,7 @@ def test_unread_mail_expires_after_30_days_and_notes_the_job(own_home: Path, tmp
     assert [m["id"] for _, m in mailbox.list_messages([mailbox.mail_dir(SESSION)])] == ["j-fresh"]
 
 
-# ---- `job mail`, `stop`, `start`, `again` (AC 6) -----------------------------
+# ---- `job mail`, `stop`, `start`, `again` ------------------------------------
 
 
 def test_job_mail_stop_start_and_again(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -336,8 +336,8 @@ def test_job_mail_stop_start_and_again(own_home: Path, tmp_path: Path, monkeypat
     (jobs / "held" / "status").write_text(f"exit=0 ended={mailbox.iso(now - 10)} secs=20\n")
 
     # Stop deliveries: sweep does nothing, waiting_mail reports the held job with why.
-    at = mailbox.stop_deliveries(now)
-    assert mailbox.is_stopped() and mailbox.stopped_at() == at
+    mailbox.stop_deliveries(now)
+    assert mailbox.is_stopped() and mailbox.stopped_at() == now
     assert mailbox.sweep_jobs(jobs, now=now, current_boot=BOOT_A) == []
     listed = mailbox.waiting_mail(jobs, now=now, current_boot=BOOT_A)
     assert listed["stopped"] is True
@@ -355,9 +355,8 @@ def test_job_mail_stop_start_and_again(own_home: Path, tmp_path: Path, monkeypat
     assert again["stopped"] is True and woken == []
     assert mailbox.waiting_mail(jobs, now=now, current_boot=BOOT_A)["waiting"][0]["why"] == "deliveries stopped"
 
-    # Resume deliveries: start returns True, waiting_mail now shows mailbox reason, sweep/again wake.
-    assert mailbox.start_deliveries() is True
-    assert mailbox.start_deliveries() is False
+    # Resume deliveries: waiting_mail now shows mailbox reason, sweep/again wake.
+    mailbox.start_deliveries()
     listed2 = mailbox.waiting_mail(jobs, now=now, current_boot=BOOT_A)
     assert listed2["stopped"] is False
     assert listed2["waiting"][0]["why"] == "session is closed"
@@ -453,6 +452,9 @@ def test_sweep_skips_only_failure_zero_unattended_unclaimed_call_and_expired(
     # --only-failure exit 0 -> writes untold.
     make_meta(jobs / "only-ok", job_id="j-ok", only_failure=1, started=started, session=SESSION)
     (jobs / "only-ok" / "status").write_text(f"exit=0 ended={mailbox.iso(now)} secs=1\n")
+    # --only-failure exit 3 that no session started -> writes nothing.
+    make_meta(jobs / "only-bad", job_id="j-ob", only_failure=1, started=started, session="")
+    (jobs / "only-bad" / "status").write_text(f"exit=3 ended={mailbox.iso(now)} secs=1\n")
     # Old kept job without status -> skipped.
     make_meta(jobs / "with-kept", job_id="j-k", started=started, session=SESSION)
     (jobs / "with-kept" / "kept").write_text("old\n")
@@ -473,7 +475,7 @@ def test_sweep_skips_only_failure_zero_unattended_unclaimed_call_and_expired(
 
     assert mailbox.sweep_jobs(jobs, now=now, current_boot=BOOT_A) == []
     assert "only-failure" in (jobs / "only-ok" / "untold").read_text()
-
+    assert not (jobs / "only-bad" / "untold").exists()
     assert not list((jobs / ".open").glob("[!.]*")), "none of them is looked at again"
 
 
@@ -800,7 +802,7 @@ def test_tool_hook_delivers_once_per_process_until_transcript_flushes_and_cleans
 def test_restart_cut_off_and_pre_process_ends_do_not_wake_while_live_boot_runner_death_wakes(
     own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D4 ruling: reboot cut-offs, jobs ended before the target session's current process started, and same-boot
+    """Reboot cut-offs, jobs ended before the target session's current process started, and same-boot
     cut-offs swept during the session's own SessionStart get `wake=False` and wake nobody; a runner that dies on
     this boot beside an already-open session (even one resumed after the job started) still wakes it, and an end
     within the same integer second after `proc_start` preserves sub-second mtime and still wakes."""
