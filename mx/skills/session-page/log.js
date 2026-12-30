@@ -431,7 +431,8 @@
     toLive = false
     isOpen() ? draw() : toggle(true)
   })
-  document.getElementById("views").addEventListener("click", () => toggle(false))  // the way out of the log on a phone, which has no Esc
+  // on a phone, which has no Esc, the way out of the log: a view's name, or the bar's control to the newest turn
+  document.querySelectorAll("#views, .bar .newest").forEach((el) => el.addEventListener("click", () => toggle(false)))
   nowRow.addEventListener("click", () => { toLive = !!window.liveCalls; isOpen() ? draw() : toggle(true) })
   poll()
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll() })

@@ -2559,10 +2559,10 @@ def card(*, cls: str, anchor: str, handle: str, kind: str, rail: str, headline: 
 
 def card_key(key: str, does: str, shown: str = "") -> str:
     """What a key does on a card, which a click or a tap on it does too. Out of the Tab order: the keyboard has the key."""
-    return f'<button type="button" class="key" data-key="{key}" tabindex="-1"><kbd>{shown or key}</kbd>{" " * bool(does)}{does}</button>'
+    return f'<button type="button" class="key" data-key="{key}" tabindex="-1"><kbd>{shown or key}</kbd> {does}</button>'
 
 
-ITEM_KEYS = f'<span class="items">{card_key("[", "")} {card_key("]", "items")}</span>'
+ITEM_KEYS = f'<span class="items"><button type="button" class="key" data-key="[" tabindex="-1"><kbd>[</kbd></button> {card_key("]", "items")}</span>'
 
 
 def asked_in(turn: Turn, verb: str = "asked") -> str:

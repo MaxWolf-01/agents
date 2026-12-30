@@ -471,6 +471,13 @@ with sync_playwright() as pw:
         step("j")                      # the turns' key again
         step("n")                      # a note from the turns, on no item: none is in focus
         step("r")                      # the review, in one key from the turns
+    elif scenario == "word":
+        # a word at a card's foot clicked at the desk, then Space, which is the page's again
+        context, page = open_page(1400, 900)
+        page.click("#open-questions .t-row[data-handle=Q1] .t-h")
+        for key in ("w", "Space"):
+            page.click(f"#q1 .keys-row:not(.past-keys) [data-key={key}]") if key == "w" else page.keyboard.press(key)
+            out[key] = page.text_content("#q1 .staged")
     elif scenario == "options":
         # where the first question's option words, leads to, gives and costs sit against each other, at a width
         context, page = open_page(args["width"], 900)
@@ -692,6 +699,7 @@ with sync_playwright() as pw:
                     page.keyboard.type(key[5:]) if key.startswith("type:") else page.keyboard.press(key)
                     out["steps"].append(inner.evaluate(STAGED))
                 inner.wait_for_function("window.waitingReviewing()")  # the last key opens the review
+                out["phones"] = [inner.is_visible(".card-top")]
                 out["typed"] = inner.evaluate("document.querySelector('#review pre').textContent")
                 out["reviewing"] = inner.evaluate("window.waitingReviewing()")  # what the box's Enter asks before it sends
                 page.evaluate("window.words = 'and go on'")
@@ -707,6 +715,7 @@ with sync_playwright() as pw:
                 out["sent"] = page.evaluate("window.sent")
                 out["saved"] = page.evaluate("window.saved.at(-1)")
                 out["after"] = inner.evaluate(SHOWN)
+                out["phones"].append(inner.is_visible("#sent"))
                 out["reviewing_after"] = inner.evaluate("window.waitingReviewing()")
                 # the answered items under what waits, and the card open on one
                 PAST = '''(() => { const l = document.querySelector(".past-list"), r = document.querySelector("#open-questions .t-row.at")
@@ -812,7 +821,7 @@ with sync_playwright() as pw:
                 context, page = open_page(width, 900, f"{page_url}?theme={theme}")
                 page.evaluate("document.querySelectorAll('details.turn').forEach((t) => (t.open = true))")
                 settle(page)
-                met, view = page.evaluate('''() => {
+                met, laid = page.evaluate('''() => {
                   // the turns the test wrote, each with one block after its text
                   const BLOCK = ".prose table, .prose pre, .prose img"
                   const turns = [...document.querySelectorAll(".turn")].filter((t) => t.querySelector(BLOCK)), tall = [], spread = []
@@ -828,7 +837,7 @@ with sync_playwright() as pw:
                   return [met, {blocks: turns.length, shortest: Math.min(...tall), spread, errors,
                                 figures: [...document.querySelectorAll(".prose img")].filter((i) => i.naturalWidth).length}] }''')
                 out["met"] += [f"{width} {theme}: {m}" for m in met]
-                out["views"].append({"width": width, **view})
+                out["views"].append({"width": width, **laid})
                 context.close()
     elif scenario == "small_text":
         # every text the page holds that is under 12.5 px, a key's chip and a count's badge left out
@@ -1150,7 +1159,8 @@ with sync_playwright() as pw:
         phone = args["width"] < 700  # whose tasks do not fold: the control past the head is the review's
         page.focus("#open-questions [data-act=review]" if phone else "#fold-tasks")
         page.keyboard.press("Enter")
-        out["tabbed"] = page.evaluate("[document.querySelector('#rest-landed').open, document.querySelector('.tasks').classList.contains('folded') || !document.querySelector('#review').hidden]")
+        out["tabbed"] = [page.evaluate("document.querySelector('#rest-landed').open"),
+                         page.is_visible("#review") if phone else page.evaluate("document.querySelector('.tasks').classList.contains('folded')")]
         page.keyboard.press("Escape" if phone else "Enter")
         page.evaluate("document.querySelector('#artefacts .chats').open = false")
         view(page, "timeline")
@@ -1274,7 +1284,13 @@ with sync_playwright() as pw:
             for name in ("timeline", "tasks", "turns", "tasks"):
                 frame.tap(f"#views [data-view={name}]")
                 out["views"].append(frame.evaluate(VIEW))
-            frame.tap(".t-row:not(.past)[data-handle=Q1] .t-h")
+            # a card opened from a turn is left for that turn
+            frame.tap("#views [data-view=turns]")
+            frame.tap("#t01 > summary .hl")
+            frame.tap("#turns-pane a[href='#q1']")
+            frame.tap(CLOSE)
+            out["left_for"] = frame.evaluate(VIEW)
+            frame.tap("#turns-pane a[href='#q1']")
             out["close"] = [in_sight(CLOSE)]
             swipe()
             out["scrolled"] = frame.evaluate("document.getElementById('card-dialog').scrollTop")
@@ -1299,18 +1315,39 @@ with sync_playwright() as pw:
             out["back"] = in_sight(f"{CARD} .staged")
             frame.tap("#card-dialog .card-top [data-key='\\]']")
             out["next"] = frame.evaluate("document.querySelector('#card-dialog .card:not([hidden])').id")
+            frame.evaluate("addEventListener('click', (e) => { if (e.target.matches('a.open')) { e.preventDefault(); window.went = e.target.href } })")
+            frame.tap("#q2 .keys-row:not(.past-keys) [data-key=o]")
+            out["went"] = frame.evaluate("window.went")
+            frame.tap("#card-dialog .card-top [data-key='\\]']")
             frame.tap("#a1 [data-key=d]")
             out["done"] = in_sight("#a1 .staged")
             frame.tap("#a1 [data-key=r]")
             frame.tap("#review [data-key=Enter]")
             frame.wait_for_function("document.getElementById('card-dialog').hidden")
             out["sent"] = in_sight("#sent")
+            out["sent_on"] = frame.evaluate(VIEW)
             frame.tap(".t-row:not(.past)[data-handle=A1] .t-h")  # answered and not sent, and left
             frame.tap(CLOSE)
             out["left"] = frame.evaluate("document.getElementById('card-dialog').hidden")
             frame.tap("#views [data-view=turns]")
             swipe()
-            out["turns_scrolled"] = frame.evaluate("document.getElementById('turns-pane').scrollTop")
+            TOP = "document.getElementById('turns-pane').scrollTop"
+            out["turns_scrolled"] = frame.evaluate(TOP)
+            # a turn that lands reloads the page while he is on the tasks
+            frame.tap("#views [data-view=tasks]")
+            page.wait_for_function("window.saved.at(-1)?.sent.Q1")
+            page.evaluate("window.kept = window.saved.at(-1)")
+            frame.evaluate("window.before = true; location.reload()")
+            page.wait_for_function("(() => { const w = document.querySelector('iframe').contentWindow; return !w.before && w.document.querySelector('#views b')?.textContent })()")
+            frame = page.frames[1]
+            out["reloaded"] = frame.evaluate(VIEW)
+            frame.tap("#views [data-view=turns]")
+            out["turns_kept"] = frame.evaluate(TOP)
+            # the log is left by the bar's control to the newest turn too
+            frame.tap("#t03 .turn-log")
+            frame.wait_for_selector("#log .which")
+            frame.tap(".bar .newest")
+            out["log_left"] = not frame.is_visible("#log")
         finally:
             server.shutdown()
 
@@ -2317,6 +2354,7 @@ def test_in_a_hub_tab_the_staging_is_the_hubs_and_the_send_takes_the_lines_it_se
     assert (after["shown"], after["staged"], after["row"], after["badge"]) == (
         ["A1"], ["A1"], "A1", "1"), after
     assert after["inBand"] and after["scroll"] == 0, after
+    assert seen["phones"] == [False, False], "the desk shows a phone's row over a card, or its note of what was sent"
 
 
 @pytest.mark.starts_process
@@ -2550,18 +2588,24 @@ def test_on_a_phone_an_artefact_and_a_turns_tool_calls_open_by_touch_and_the_pag
 
 
 @pytest.mark.starts_process
+def test_space_after_a_click_on_a_word_at_a_cards_foot_leaves_the_answer(waiting_page: Path) -> None:
+    assert probe(waiting_page, "word") == {"w": "staged: wait what", "Space": "staged: wait what"}
+
+
+@pytest.mark.starts_process
 @pytest.mark.parametrize("width", (390, 360))
 def test_by_touch_alone_a_question_is_opened_answered_sent_and_left(tmp_path: Path, width: int) -> None:
     """a-question-can-be-left-on-a-phone: the page opens on the newest turn, the three views each a tap on a name away; a card
     longer than the screen keeps its close button and its foot in sight, every word there works by a tap, and what was
     picked and what was sent show without scrolling."""
-    page = waiting(tmp_path, WAITING.replace("nobody has reviewed them", " ".join(["Nobody has reviewed either of them yet."] * 40)))
+    page = waiting(tmp_path, WAITING.replace("nobody has reviewed them", " ".join(["Nobody has reviewed either of them yet."] * 40))
+                   .replace("## To do", "- [Q2] **Which look reads better?** both are drawn\n  - Blind: agent/show/lint/diff.html\n\n## To do"))
     for number in (2, 3):
         (page.parent / "turns" / f"{number:02d}.md").write_text(filler(number))
     page.write_text(render_session(page.parent, tmp_path / "transcript.jsonl"))
     seen = probe(page, "touch", root=str(page.parent), tab=hub_tab(page, None), width=width)
     turns = {"shown": ["turns-pane"], "marked": ["Turns"]}
-    tasks = {"shown": ["open-questions"], "marked": ["Tasks 2"]}
+    tasks = {"shown": ["open-questions"], "marked": ["Tasks 3"]}
     assert seen["opens"] == turns and seen["newest"] == ["t03", True, True], seen
     assert seen["views"] == [{"shown": ["artefacts"], "marked": ["Timeline"]}, tasks, turns, tasks], seen["views"]
     assert seen["scrolled"] > 0, "the card is no longer than the screen, so nothing of it could scroll away"
@@ -2573,9 +2617,12 @@ def test_by_touch_alone_a_question_is_opened_answered_sent_and_left(tmp_path: Pa
     assert text("picked") == ["staged: b · Wait for the first review"], seen
     assert text("review") == ["Q1: b, after Friday\n\nand go", "↵ send", "Esc back"], seen
     assert text("back") == ["staged: b · Wait for the first review · note: after Friday"], seen
-    assert seen["next"] == "a1" and text("done") == ["staged: done"], seen
+    assert seen["left_for"] == turns, "a card opened from a turn is left for the turns"
+    assert seen["next"] == "q2" and seen["went"].endswith("agent/show/lint/diff.html") and text("done") == ["staged: done"], seen
     assert text("sent") == ["sentQ1 b · Wait for the first review, after Friday"], seen
-    assert seen["left"] and seen["turns_scrolled"] > 0, seen
+    assert seen["sent_on"] == {"shown": ["open-questions"], "marked": ["Tasks 2"]} == seen["reloaded"], seen
+    assert seen["left"] and seen["turns_kept"] == seen["turns_scrolled"] > 0, seen
+    assert seen["log_left"], seen
 
 
 @pytest.fixture

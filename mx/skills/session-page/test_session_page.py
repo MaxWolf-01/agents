@@ -445,6 +445,7 @@ def test_the_turns_run_newest_first_with_only_the_newest_open(worked_example: Pa
     ("- `make check` is *green*\n- so are the tests", "make check is green"),
     ("2 * 3 * 4 is 24", "2 * 3 * 4 is 24"),
     ("```\n**kept** as code\n```\n\nThe rest.", "**kept** as code"),
+    ("---", ""),
 ])
 def test_a_chat_turns_line_in_the_timeline_is_its_first_words_without_markdown(worked_example: Path, transcript: Path, reply: str, line: str) -> None:
     at = datetime(2026, 9, 23, 2, 0, tzinfo=UTC)

@@ -532,10 +532,10 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
   .side .tasks { flex: 1; max-height: none; border-bottom: 0; }
   .column-head, .t-head .fold, .pn b { display: none; }
   .t-head .ib { width: 2.5rem; height: 2.5rem; }
-  .side .column { padding-top: 1rem; --head: 0px; }
+  .side .column { padding-top: 1rem; }
   .bar .newest { display: inline-flex; }
-  /* a card is the whole screen, between the way out of it and to the items beside it, and a foot that says what was picked
-     over what else a tap does; both stay in sight as it scrolls */
+  /* A card fills the screen. A row over it closes it or goes to the items beside it; the foot shows what was picked, above a
+     button for each key. Both stay in sight as the card scrolls. */
   .card-dialog { padding: 0; }
   .d-card { --ground-card: var(--over); display: flex; flex-direction: column; min-height: 100%; padding: 0 1rem; border: 0; border-radius: 0; }
   .d-card:has(.card.past:not([hidden])) { --ground-card: var(--ground-2); }

@@ -736,7 +736,12 @@ foldTimelineButton?.addEventListener("click", () => foldTimeline())
 const onTasks = (e) => {
   const t = e.target, k = t.closest("[data-key]"), row = t.closest(".t-row"), act = t.closest("[data-act]"), c = t.closest(".card")
   if (t === dialog) { closeDialog(); return }
-  if (k) { e.preventDefault(); bandKey(k.dataset.key); return }
+  if (k) {
+    e.preventDefault()
+    bandKey(k.dataset.key)
+    if (c && document.activeElement === k) c.focus({ preventScroll: true })  // or Space would press the word again
+    return
+  }
   if (act && act.dataset.act === "close") { closeDialog(); return }
   if (act && act.dataset.act === "work") { openCard(items().find(cardOf)); return }
   if (act && act.dataset.act === "review") { openReview(); return }
@@ -763,12 +768,13 @@ draw()
 
 // ---- a phone: the turns, the tasks or the timeline, one at a time; a tap on a name shows it and puts the others away
 const views = [...document.querySelectorAll("#views button")]
+let left = null  // the reader's place in the turns as another view took them away, whose hidden pane has none
 const setView = (view) => {
+  if (pane.checkVisibility()) left = placeInTurns()
   document.body.dataset.view = view
   views.forEach((b) => b.setAttribute("aria-pressed", b.dataset.view === view))
 }
-setView("turns")
-views.forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)))
+views.forEach((b) => b.addEventListener("click", () => { setView(b.dataset.view); reach() }))
 
 // ---- links within the page: a turn opens first, a waiting question opens in the band
 
@@ -808,30 +814,33 @@ document.addEventListener("click", (e) => {
 history.scrollRestoration = "manual"
 const KEY = "session-page:" + document.getElementById("session-id").dataset.copy
 const moreOf = (t) => t.querySelector("details.more")  // a turn's rest, folded under its lines
-const place = () => {
+const placeInTurns = () => {
   const b = atTop()
   return {
     top: pane.scrollTop <= 1,
-    newest: blocks.length ? blocks[0].id : null,
     caughtUp: blocks.length > 0 && blocks[0].getBoundingClientRect().bottom > pane.getBoundingClientRect().top + MARGIN,
     anchor: b ? b.id : null,
     into: b ? pane.getBoundingClientRect().top - b.getBoundingClientRect().top : 0,
-    turns: turns.map((t) => t.id),
-    open: turns.filter((t) => t.open).map((t) => t.id),
-    more: turns.filter((t) => moreOf(t)?.open).map((t) => t.id),
-    chats: chats.filter((d) => d.open).map((d) => d.querySelector("[id]").id),
-    cur: blocks[cur] ? blocks[cur].id : null,
-    seen,
-    card: open && current() ? current().dataset.card : null,
-    pastOpen: !!pastList && pastList.open,
-    rests: rests.filter((d) => d.open).map((d) => d.id),
-    folds: rests.map((d) => d.id),
-    folded: !!waiting && waiting.classList.contains("folded"),
-    view: document.body.dataset.view,
-    timelineFolded: !!column && column.classList.contains("folded"),
-    earlier: !!earlier && !earlier.hidden && entryAt,
   }
 }
+const place = () => ({
+  ...(pane.checkVisibility() ? placeInTurns() : left),
+  newest: blocks.length ? blocks[0].id : null,
+  turns: turns.map((t) => t.id),
+  open: turns.filter((t) => t.open).map((t) => t.id),
+  more: turns.filter((t) => moreOf(t)?.open).map((t) => t.id),
+  chats: chats.filter((d) => d.open).map((d) => d.querySelector("[id]").id),
+  cur: blocks[cur] ? blocks[cur].id : null,
+  seen,
+  card: open && current() ? current().dataset.card : null,
+  pastOpen: !!pastList && pastList.open,
+  rests: rests.filter((d) => d.open).map((d) => d.id),
+  folds: rests.map((d) => d.id),
+  folded: !!waiting && waiting.classList.contains("folded"),
+  view: document.body.dataset.view,
+  timelineFolded: !!column && column.classList.contains("folded"),
+  earlier: !!earlier && !earlier.hidden && entryAt,
+})
 const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(place())) } catch {} }
 addEventListener("pagehide", save)
 document.addEventListener("visibilitychange", () => { if (document.hidden) save() })
@@ -850,17 +859,18 @@ const restore = (s) => {
   // a fold the save did not know stays as rendered
   rests.forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })
   if (foldTimelineButton) foldTimeline(!!s.timelineFolded)
-  setView(s.view ?? "turns")
   const anchor = s.anchor && document.getElementById(s.anchor)
-  const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(anchor) + s.into; reach() }
+  const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(anchor) + s.into }
   go()
+  if (arrival?.type === "reload") setView(s.view ?? "turns")
   // the web fonts land after the first layout and move every block: until the reader moves, the place is set again
   let moved = false
   for (const ev of ["wheel", "touchstart", "keydown", "mousedown"]) addEventListener(ev, () => (moved = true), { once: true, capture: true })
-  document.fonts.ready.then(() => { if (!moved) go() })
-  addEventListener("load", () => { if (!moved) go() })
+  document.fonts.ready.then(() => { if (!moved) { go(); reach() } })
+  addEventListener("load", () => { if (!moved) { go(); reach() } })
 }
 
+setView("turns")
 let saved = null
 try { saved = JSON.parse(sessionStorage.getItem(KEY)) } catch {}
 seen = saved ? saved.seen : null
