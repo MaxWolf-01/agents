@@ -172,7 +172,8 @@ function read(file: string): Message | undefined {
 	}
 }
 
-const directory = () => path.join(process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"), "mx", "pi-inbox");
+/** Where every message waits. */
+export const directory = () => path.join(process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"), "mx", "pi-inbox");
 const thisProcess = () => ({ pid: String(process.pid), began: began(process.pid)! });
 
 /** The messages in `inbox` that are the holder's to give, the letters left out, oldest first, each now its own; and whether one may be later. */

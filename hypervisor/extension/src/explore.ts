@@ -5,8 +5,10 @@ import { Type } from "typebox";
 import { detectSupportedImageMimeTypeFromFile, defineTool, resizeImage, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { absolute, inside, shown } from "./paths.ts";
 import { run } from "./run.ts";
-import type { SessionConfig } from "./sessions.ts";
-import { answer } from "./tools.ts";
+import type { Config } from "./config.ts";
+
+/** A tool's answer: the text it printed, or `(nothing)`. */
+export const answer = (text: string) => ({ content: [{ type: "text" as const, text: text.trimEnd() || "(nothing)" }], details: undefined });
 
 /**
  * The denied roots under home, as ruled under `hypervisor-property-checks` D5: keys, credential stores, browser
@@ -70,8 +72,8 @@ const LINE_CHARS = 200;
 const NOTES = 50;
 const MEMEX_MS = 300_000;
 
-export type ReadToolsConfig = Pick<SessionConfig, "home"> &
-	Partial<Pick<SessionConfig, "store">> & {
+export type ReadToolsConfig = Pick<Config, "home"> &
+	Partial<Pick<Config, "store">> & {
 		/** The memex program, `memex` on `PATH` unless named. */
 		memex?: string;
 	};

@@ -30,7 +30,7 @@ export interface Seen {
  * Install it before importing the code it watches, so a binding taken at load is the watched one.
  * A program run with a callback prints what `reply` gives for its launch and its stdin, nothing by default.
  */
-export function watchEffects(writable: string, reply: (launch: Launch, input: string) => string = () => "") {
+export function watchEffects(writable: string[], reply: (launch: Launch, input: string) => string = () => "") {
 	let watching = true;
 	const stray: Seen = { launches: [], writes: [] };
 	let seen = stray;
@@ -105,7 +105,7 @@ export function watchEffects(writable: string, reply: (launch: Launch, input: st
 			if (watching) {
 				const paths = targets(args).map(resolved);
 				seen.writes.push(...paths);
-				const outside = paths.find((p) => p === "fd" || !under(p, writable));
+				const outside = paths.find((p) => p === "fd" || !writable.some((dir) => under(p, dir)));
 				if (outside) throw Object.assign(new Error(`EACCES: watched write to ${outside}`), { code: "EACCES" });
 			}
 			const result = original.apply(this, args);

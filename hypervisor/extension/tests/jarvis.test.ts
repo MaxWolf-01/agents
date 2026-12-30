@@ -1,5 +1,5 @@
-// The seam to Jarvis: a message tell_jarvis sends lands in Jarvis's inbox, and what Jarvis leaves in its outbox
-// reaches the hypervisor's inbox by `hv fetch`. ssh is a stand-in on PATH that runs the real mailbox script, the key's
+// The seam to Jarvis: a message hv jarvis sends lands in Jarvis's inbox, and what Jarvis leaves in its outbox
+// reaches the hypervisor by `hv fetch`. ssh is a stand-in on PATH that runs the real mailbox script, the key's
 // forced command, against a workspace in a scratch directory, as sshd would with the request in SSH_ORIGINAL_COMMAND.
 
 import assert from "node:assert/strict";
@@ -9,10 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
-import { inbox } from "../src/inbox.ts";
-import { fetchFromJarvis, type JarvisConfig } from "../src/jarvis.ts";
-import { jarvisTool } from "../src/tools.ts";
-import { resultText } from "./helpers.ts";
+import { fetchFromJarvis, type JarvisConfig, tellJarvis } from "../src/jarvis.ts";
 
 const MAILBOX = fileURLToPath(new URL("../../jarvis-mailbox", import.meta.url));
 /** The biggest report the mailbox takes: its `max_bytes`. */
@@ -54,10 +51,10 @@ function mailbox(workspace: string, request: string | undefined, input = "") {
 	return spawnSync(MAILBOX, { env, input, encoding: "utf8" });
 }
 
-test("a message tell_jarvis sends waits in Jarvis's inbox as one report from the hypervisor, whole and as written", async () => {
+test("a message hv jarvis sends waits in Jarvis's inbox as one report from the hypervisor, whole and as written", async () => {
 	const { config, workspace } = laptopAndJarvis();
 	const message = "max's thesis deadline moved to 2026-11-20 (from the jku mail he forwarded).\nPut it in his calendar. — ü ✓";
-	const answer = resultText(await jarvisTool(config).execute("call", { message } as never, undefined, undefined, undefined as never));
+	const answer = await tellJarvis(config, message);
 	const reports = readdirSync(path.join(workspace, "inbox"));
 	assert.equal(reports.length, 1, "one report, and no dotfile left behind");
 	assert.match(reports[0], /^hypervisor-.*\.md$/);
@@ -65,7 +62,7 @@ test("a message tell_jarvis sends waits in Jarvis's inbox as one report from the
 	assert.ok(answer.includes(reports[0]), "the hypervisor learns under what name it waits");
 });
 
-test("Jarvis's messages, left while the laptop was off, reach the hypervisor's inbox from jarvis, oldest first, and leave the outbox", async () => {
+test("Jarvis's messages, left while the laptop was off, are left for the hypervisor oldest first, each with when Jarvis wrote it, and leave the outbox", async () => {
 	const { config, workspace, store, outbox } = laptopAndJarvis();
 	mkdirSync(outbox, { recursive: true });
 	// Named against their age, so the order can only come from when Jarvis wrote them.
@@ -75,14 +72,17 @@ test("Jarvis's messages, left while the laptop was off, reach the hypervisor's i
 	utimesSync(path.join(outbox, "b-earlier.md"), new Date("2026-10-13T21:00:00Z"), new Date("2026-10-13T21:00:00Z"));
 	writeFileSync(path.join(outbox, ".being-written.md"), "half a mess");
 
-	assert.equal(await fetchFromJarvis(config, inbox(store)), 2);
-	assert.match(inbox(store).statusLine(Date.parse("2026-10-14T09:00:00Z")) ?? "", /^Unread in your inbox: jarvis 2 messages, .*, 12h to 1h old\.$/);
-	assert.deepEqual(await inbox(store).read({ from: "jarvis" }), [
-		"[jarvis] (sent Tue, 13 Oct 2026, 23:00 CEST) max asked me to tell you: no coding on Sunday.",
-		"[jarvis] (sent Wed, 14 Oct 2026, 10:00 CEST) The thesis deadline is in your calendar now.",
+	const left: { at: string; text: string }[] = [];
+	const leave = async (message: (typeof left)[0]) => void left.push(message);
+	await assert.rejects(fetchFromJarvis(config, () => Promise.reject(new Error("no inbox"))), /no inbox/);
+	assert.equal(readdirSync(outbox).length, 3, "what could not be left stays");
+	assert.equal(await fetchFromJarvis(config, leave), 2);
+	assert.deepEqual(left, [
+		{ at: "2026-10-13T21:00:00.000Z", text: "max asked me to tell you: no coding on Sunday." },
+		{ at: "2026-10-14T08:00:00.000Z", text: "The thesis deadline is in your calendar now." },
 	]);
 	assert.deepEqual(readdirSync(outbox), [".being-written.md"], "a message Jarvis is still writing stays for the next fetch");
-	assert.equal(await fetchFromJarvis(config, inbox(store)), 0, "a fetched message arrives once");
+	assert.equal(await fetchFromJarvis(config, leave), 0, "a fetched message arrives once");
 	assert.equal(mailbox(workspace, "fetch").stdout, "", "and an outbox Jarvis never made fetches nothing");
 });
 
@@ -101,12 +101,12 @@ test("the mailbox key runs tell, fetch and delete of an outbox message, and refu
 test("an empty message and one over the mailbox's limit leave nothing in Jarvis's inbox", async () => {
 	const { config, workspace } = laptopAndJarvis();
 	for (const input of ["", "x".repeat(MAX_BYTES + 1)]) assert.notEqual(mailbox(workspace, "tell", input).status, 0);
-	await assert.rejects(jarvisTool(config).execute("call", { message: "  \n" } as never, undefined, undefined, undefined as never) as Promise<unknown>, /empty/);
+	await assert.rejects(tellJarvis(config, "  \n"), /empty/);
 	assert.deepEqual(readdirSync(path.join(workspace, "inbox")), []);
 });
 
-test("without its key, tell_jarvis says where the key should be", async () => {
+test("without its key, hv jarvis says where the key should be", async () => {
 	const { config } = laptopAndJarvis();
 	const missing = { ...config, key: path.join(dir, "no-such-key") };
-	await assert.rejects(jarvisTool(missing).execute("call", { message: "hi" } as never, undefined, undefined, undefined as never) as Promise<unknown>, /no mailbox key at .*no-such-key/);
+	await assert.rejects(tellJarvis(missing, "hi"), /no mailbox key at .*no-such-key/);
 });

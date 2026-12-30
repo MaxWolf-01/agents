@@ -14,9 +14,10 @@
 #
 # A profile only pi-optchat has written is copied to `<profile>.before-memtree` beside it before the start.
 # `hv explore N [direction] [options]` runs explore steps in the TUI, starting it when it does not run (`hv explore --help`).
-# `hv tell [--ping] <message>` leaves the hypervisor a message; orchestrators run it to report back (`hv tell --help`). A ping
-# reaches it only while it runs, so `hv tell --ping` starts it, in its window, when it does not run, and takes nobody there.
+# To mx it is a session as any other: `sessions tell --to hypervisor` reaches it, and with `--wake` runs `hv start`, which
+# starts it in its window and takes nobody there. `hv tell [--ping]` is that for a script (`hv tell --help`).
 # `hv rank` has it rank what waits on max now, starting it when it does not run (`hv rank --help`).
+# `hv waiting`, `hv judge`, `hv say` and `hv jarvis` are what it works by itself, beside mx's own commands (each takes --help).
 # `hv fetch` brings Jarvis's messages to the hypervisor into its inbox; a timer runs it (`hv fetch --help`).
 # `hv talk` opens a talk by voice about what waits on max (`hv talk --help`); OpenAI's key comes from his secrets unless $OPENAI_API_KEY is set.
 # `hv mail` prints what the hypervisor and Jarvis sent each other, as one timeline (`hv mail --help`).
@@ -31,6 +32,8 @@ memory=$store/optchat/profiles/$profile
 account=$(cat "$store/account" 2>/dev/null) || account=personal
 creds=$HOME/.dotfiles/secrets/creds/env
 export PI_CODING_AGENT_DIR=$store/optchat-pi
+# The id mx knows it by, as extension/src/config.ts works it out.
+session=hypervisor-$(printf %s "$memory" | sha256sum | head -c 12)
 
 # The pane pi runs in, as `<pane id> <pid>`; nothing where it does not run. Told by what a pane was started with: one
 # that tmux-resurrect brought back was started with a shell, and max may split the window beside pi.
@@ -57,6 +60,31 @@ sign_in() {
 	' "$token_file" || exit 1
 }
 
+# Leaves the hypervisor the message on stdin, as `sessions tell` does, whose --wake and --sender it takes.
+# Where mx has no record of it, as before its first start on this version, the store's old inbox takes the message, which that
+# start empties (extension/src/inbox.ts) and an older version still running reads.
+tell() {
+	local ids=${XDG_STATE_HOME:-$HOME/.local/state}/mx/sessions/ids
+	if [[ -e $ids/$session ]]; then
+		HV_STORE=$store "$here/../mx/adapters/sessions" tell --to "$session" "$@"
+		return
+	fi
+	local ping=false from= name
+	while [[ $# -gt 0 ]]; do
+		case $1 in
+		--wake) ping=true; shift ;;
+		--sender) from=$2; shift 2 ;;
+		esac
+	done
+	[[ -n $from || -z ${TMUX_PANE:-} ]] || from=$(tmux display-message -p -t "$TMUX_PANE" '#{session_name}:#{window_name}' 2>/dev/null)
+	name=$(printf '%015d-%s' "$(date +%s%3N)" "$$").json
+	mkdir -p "$store/inbox"
+	jq -Rs --arg at "$(date -u +%FT%T.%3NZ)" --arg from "${from:-$PWD}" --argjson ping "$ping" '{$at, $from, text: sub("\\s+$"; ""), $ping}' >"$store/inbox/.$name"
+	mv "$store/inbox/.$name" "$store/inbox/$name"
+	echo "Left for the hypervisor."
+	! $ping || running || "$here/hv" start
+}
+
 detached=
 again= # the pane pi has just ended in, to start it again there
 if [[ ${1:-} == account ]]; then
@@ -81,34 +109,62 @@ if [[ ${1:-} == account ]]; then
 fi
 if [[ ${1:-} == tell ]]; then
 	shift
-	HV_STORE=$store node "$extension/src/hv-tell.ts" "$@" || exit
-	if [[ ${1:-} != --ping ]] || running; then exit 0; fi
-	detached=1
-	set --
+	options=()
+	while [[ ${1:-} == --* || ${1:-} == -h ]]; do
+		case $1 in
+		--ping) options+=(--wake); shift ;;
+		--sender) options+=(--sender "${2:?hv tell: --sender needs a name}"); shift 2 ;;
+		*)
+			cat <<-EOF
+				usage: hv tell [--ping] [--sender NAME] <message>...   (or the message on stdin)
+
+				Leaves the hypervisor a message, as sessions tell --to hypervisor does: what happened, and where max should look. It
+				waits in its inbox until it opens it. With --ping it reaches it at once, starting a turn, and the hypervisor too where it
+				does not run, in its tmux window and taking nobody there: for what needs max, or what the hypervisor asked for.
+				It is from the session it is sent in, else from the tmux window or the directory, unless --sender names another.
+			EOF
+			[[ $1 == --help || $1 == -h ]]
+			exit
+			;;
+		esac
+	done
+	message=$*
+	[[ -n $message || -t 0 ]] || message=$(cat)
+	[[ -n ${message//[[:space:]]/} ]] || { echo "hv tell: the message is empty; hv tell --help" >&2; exit 2; }
+	tell "${options[@]}" <<<"$message"
+	exit
 fi
 if [[ ${1:-} == rank ]]; then
-	shift
-	if [[ $# -eq 0 ]] && ! running && ! tmux list-sessions >/dev/null 2>&1; then
+	if [[ $# -gt 1 ]]; then
+		cat <<-EOF
+			usage: hv rank
+
+			Has the hypervisor rank what waits on max now, whether or not anything came since the last ranking, and starts it, in its
+			tmux window and taking nobody there, when it does not run. The next ranking a change brings then waits its time from this
+			one. The container hub's rank button runs it (container-hub --rank).
+
+			It refuses to start the hypervisor where no tmux server runs: one started here would come up before the saved sessions do,
+			and would end with whatever ran this command.
+		EOF
+		[[ $2 == --help || $2 == -h ]]
+		exit
+	fi
+	if ! running && ! tmux list-sessions >/dev/null 2>&1; then
 		echo "hv: the hypervisor does not run, and no tmux server does to start it in; open a terminal with tmux first" >&2
 		exit 1
 	fi
-	HV_STORE=$store node "$extension/src/hv-rank.ts" "$@" || exit
-	if [[ $# -gt 0 ]] || running; then exit 0; fi
-	detached=1
-	set --
+	tell --wake --sender "what waits on max" <<<"max wants it ranked now, by your skill ranking."
+	exit
 fi
-if [[ ${1:-} == fetch ]]; then
+if [[ ${1:-} =~ ^(fetch|mail|waiting|judge|say|jarvis)$ ]]; then
+	command=$1
 	shift
-	HV_STORE=$store exec node "$extension/src/hv-fetch.ts" "$@"
-fi
-if [[ ${1:-} == mail ]]; then
-	shift
-	HV_STORE=$store exec node "$extension/src/hv-mail.ts" "$@"
+	HV_STORE=$store HV_PROFILE=$profile exec node "$extension/src/hv-$command.ts" "$@"
 fi
 if [[ ${1:-} == talk ]]; then
 	shift
 	[[ -d $extension/node_modules/ws ]] || npm ci --prefix "$extension" --no-audit --no-fund
-	export HV_STORE=$store HV_PROFILE=$profile HV=$here/hv
+	export HV_STORE=$store HV_PROFILE=$profile
 	talk=(node "$extension/src/hv-talk.ts" "$@")
 	if [[ ${1:-} =~ ^(--help|-h)$ ]]; then exec "${talk[@]}"; fi
 	mkdir -p "$PI_CODING_AGENT_DIR"
@@ -122,9 +178,15 @@ if [[ ${1:-} == talk ]]; then
 	exec "${talk[@]}"
 fi
 
+if [[ ${1:-} == start && $# -eq 1 ]]; then
+	! running || exit 0
+	detached=1
+	set --
+fi
+
 # Anything else would start the TUI, which a typo, or a timer running a subcommand this hv lacks, must not.
 if [[ $# -gt 0 && $1 != explore ]]; then
-	echo "hv: no command $1; hv alone starts the hypervisor or attaches to it, beside hv account, hv tell, hv rank, hv talk, hv fetch, hv mail and hv explore (each takes --help)" >&2
+	echo "hv: no command $1; hv alone starts the hypervisor or attaches to it, beside hv start, hv account, hv tell, hv rank, hv waiting, hv judge, hv say, hv jarvis, hv talk, hv fetch, hv mail and hv explore (each takes --help)" >&2
 	exit 2
 fi
 

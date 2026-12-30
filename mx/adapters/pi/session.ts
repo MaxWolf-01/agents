@@ -27,7 +27,7 @@ type Answer = { context?: string; shown?: string; refuse?: string; called?: stri
 
 export default (pi: ExtensionAPI) => keepsRecord(pi);
 
-/** A pi each of whose starts goes on with one session of mx's, though pi's own is new: its id, what it is called and the command that starts it. */
+/** A pi each of whose starts goes on with one session of mx's, though pi's own is new: its id, what it is called and the command that starts it. Its prompt says who it is, so nothing else tells it. */
 export type Lasting = { session: string; title: string; start: string[] };
 
 export function keepsRecord(pi: ExtensionAPI, lasting?: Lasting) {
@@ -75,8 +75,7 @@ export function keepsRecord(pi: ExtensionAPI, lasting?: Lasting) {
 	/** Has the record there, by its name, before a first prompt: others write to the session as soon as it runs. pi would wait for it. */
 	const begun = async (ctx: ExtensionContext) => {
 		came = {};
-		const { context, refuse } = await hook(ctx, "input", { prompt: "" });
-		tell = context ?? tell;
+		const { refuse } = await hook(ctx, "input", { prompt: "" });
 		if (refuse) show(ctx, refuse);
 		await hook(ctx, "agent_settled");
 	};
@@ -110,7 +109,7 @@ export function keepsRecord(pi: ExtensionAPI, lasting?: Lasting) {
 		}
 		const offer = came.reason === "new" && came.previous ? await offered(ctx, came.previous) : undefined;
 		came = {};
-		tell = [context ?? tell, offer].filter(Boolean).join("\n\n");
+		if (!lasting) tell = [context ?? tell, offer].filter(Boolean).join("\n\n");
 		if (kept.delete(session)) return { action: "transform", text: event.text, images };
 	});
 	pi.on("before_agent_start", () => {
