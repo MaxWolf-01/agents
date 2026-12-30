@@ -76,7 +76,10 @@ def checkpoint(event: Event) -> None:
     now, mark = heard(tokens, told, marks)
     if now != told:
         seen.parent.mkdir(parents=True, exist_ok=True)
+        first = seen.stat().st_mtime if 0 < told < now else None
         seen.write_text(str(now))
+        if first is not None:
+            os.utime(seen, (first, first))
     if mark is None:
         return log("checkpoint", session, decision="quiet", tokens=tokens, told=now)
     event.answer(context=note(tokens, mark, marks, worker))
@@ -84,12 +87,12 @@ def checkpoint(event: Event) -> None:
 
 
 def told_file(session: str) -> Path:
-    """Holds the highest mark the session was told of, 0 or no file for none, and was written as it was told."""
+    """Holds the highest mark the session was told of, 0 or no file for none; its time is when it was told of the first of them."""
     return state() / "checkpoints" / session
 
 
 def told_at(session: str) -> float | None:
-    """When the session was last told of a mark its context still stands past, None where it stands past none."""
+    """When the session was told of the first mark its context still stands past, None where it stands past none."""
     said = told_file(session)
     try:
         return said.stat().st_mtime if int(said.read_text()) else None
@@ -168,16 +171,23 @@ def after(event: Event, session: str, mode: str = "after") -> None:
     """Hand the fresh session the continuation that `session`, which it was cleared from, wrote last, else its page."""
     if (handoffs := handoffs_of(event.cwd)) is None:
         return log(mode, event.session, decision="quiet", why="no agent repo", cwd=str(event.cwd), ended=session)
-    if (latest := continuation(handoffs, session)) is None:
-        if not (pages_directory(home(), session) / "turns").is_dir():
-            return log(mode, event.session, decision="quiet", why="no handoff or page of the ended session", ended=session)
-        event.answer(context=f"The user cleared the context before this one, {session}, which wrote no handoff; the session goes on. First run "
-                     f"`{PICKUP} --after {session}`, which links the session pages and prints what that context left open.")
-        return log(mode, event.session, decision="said", why="no handoff of the ended session", ended=session)
-    # the pickup line, as /mx:handoff gives it to the user to type
-    event.answer(context=f"Continue from {latest}: first run `{PICKUP} {latest}`, which prints the handoff in full, retires it "
-                 f"and links the session pages.")
-    log(mode, event.session, decision="said", handoff=str(latest), ended=session)
+    latest = continuation(handoffs, session)
+    if not (says := goes_on(session, latest)):
+        return log(mode, event.session, decision="quiet", why="no handoff or page of the ended session", ended=session)
+    event.answer(context=says)
+    log(mode, event.session, decision="said", ended=session, **({"handoff": str(latest)} if latest else {"why": "no handoff of the ended session"}))
+
+
+def goes_on(session: str, latest: Path | None) -> str:
+    """What the fresh context is told of the one before it, `session`, and the handoff that one wrote last; empty where it
+    left nothing to go on from."""
+    if latest:  # the pickup line, as /mx:handoff gives it to the user to type
+        return (f"Continue from {latest}: first run `{PICKUP} {latest}`, which prints the handoff in full, retires it "
+                f"and links the session pages.")
+    if not (pages_directory(home(), session) / "turns").is_dir():
+        return ""
+    return (f"The user cleared the context before this one, {session}, which wrote no handoff; the session goes on. First run "
+            f"`{PICKUP} --after {session}`, which links the session pages and prints what that context left open.")
 
 
 def main() -> None:

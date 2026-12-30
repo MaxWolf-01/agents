@@ -119,8 +119,25 @@ def test_a_session_is_told_of_a_mark_once_and_another_on_its_own_account(tmp_pat
     assert "natural point" in hears(400_000)
     assert [hears(499_999), hears(500_000) != "", hears(599_999), "now" in hears(600_000), hears(900_000)] == ["", True, "", True, ""]
     assert hears(30_000) == "" and "natural point" in hears(410_000), "a compaction, and the way back up"
-    assert "natural point" in hears(410_000, session="s2")
+    other = hook("checkpoint", event(transcript, session="s2", name="UserPromptSubmit"))
+    assert other["hookEventName"] == "UserPromptSubmit" and "natural point" in context(other)
     assert [l["session_id"] for l in logged(tmp_path) if l["decision"] == "said"] == ["s1"] * 4 + ["s2"]
+
+
+def test_a_mark_said_again_leaves_the_time_of_the_first(tmp_path: Path, hook: Callable[..., dict]) -> None:
+    """A handoff committed after the first mark is one the session was asked for, whatever marks it passed since."""
+    transcript = tmp_path / "s1.jsonl"
+
+    def stands_at(tokens: int) -> float | None:
+        transcript.write_text(turn("assistant", cache_read_input_tokens=tokens))
+        hook("checkpoint", event(transcript))
+        return checkpoint.told_at("s1")
+
+    assert stands_at(410_000) is not None
+    os.utime(checkpoint.told_file("s1"), (1000, 1000))
+    assert (stands_at(510_000), stands_at(610_000)) == (1000, 1000)
+    assert stands_at(30_000) is None
+    assert stands_at(410_000) > 1000, "a compaction, and the way back up"
 
 
 def test_a_record_no_reading_can_trust_counts_as_never_told(tmp_path: Path, hook: Callable[..., dict]) -> None:
@@ -294,7 +311,7 @@ def test_the_plugin_registers_the_three_hooks_and_hands_the_pair_one_pid(tmp_pat
 
 
 @pytest.mark.starts_process
-def test_a_clear_with_no_handoff_goes_on_from_the_page_and_with_none_or_in_no_project_from_nothing(
+def test_a_clear_with_no_continuation_or_no_project_hands_the_fresh_session_nothing(
         repo: Path, tmp_path: Path, hook: Callable[..., dict], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     handoff(repo, "2026-09-26-other.md", "someone-else")
@@ -304,9 +321,13 @@ def test_a_clear_with_no_handoff_goes_on_from_the_page_and_with_none_or_in_no_pr
         assert hook("started", {"session_id": "new-1", "source": "clear", "cwd": str(cwd)}, "4242") == {}
     assert [l["why"] for l in logged(tmp_path) if l["hook"] == "started"] == ["no handoff or page of the ended session"] * 2 + ["no agent repo"]
     assert f"no agent repo found from {tmp_path}" in hook.stderr
+
+
+def test_a_session_cleared_with_no_handoff_goes_on_from_its_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    assert checkpoint.goes_on("old-1", None) == ""
     (tmp_path / "claude" / "session-pages" / "old-1" / "turns").mkdir(parents=True)
-    hook("ended", {"session_id": "old-1", "reason": "clear"}, "4242")
-    assert "/pickup.py --after old-1`" in context(hook("started", {"session_id": "new-1", "source": "clear", "cwd": str(repo)}, "4242"))
+    assert "/pickup.py --after old-1`" in checkpoint.goes_on("old-1", None)
 
 
 if __name__ == "__main__":
