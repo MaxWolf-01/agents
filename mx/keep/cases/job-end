@@ -14,7 +14,7 @@ tell=$(jq -r .tell <<< "$KEEP_ABOUT") && command=$(jq -r .command <<< "$KEEP_ABO
 end=$(keep step "$work" command -- bash -c "$command"$'\necho "exit $?"')
 case $? in
     0) end=${end##*$'\n'} ;;
-    3) end="cut off" ;;  # never run twice
+    97) end="cut off" ;;  # never run twice
     *) exit 75 ;;
 esac
 message=$(jq -nc --arg body "Job $id: $end" '{$body}') || exit 75

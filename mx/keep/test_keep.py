@@ -3,10 +3,10 @@ cut, a filter that hangs or the watch is in test_keep_full_path.py. Run: pytest 
 
 import json
 import os
-import random
 import shutil
 import sqlite3
 import subprocess
+import tempfile
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -14,10 +14,11 @@ from pathlib import Path
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from hypothesis.stateful import RuleBasedStateMachine, invariant, rule, run_state_machine_as_test
 
 import keep as module
 from cut_checks import zeroed
-from keep import CutOff, Damaged, Keep, Work, main
+from keep import CutOff, Keep, Work, main
 
 NOON = 1_800_000_000.0
 
@@ -96,9 +97,13 @@ def test_a_program_that_fails_is_tried_later_each_time_and_set_aside_after_five(
 
 def test_a_program_that_says_not_now_is_tried_as_often_as_it_takes(kept: Keep, clock: Callable) -> None:
     kept.put("job:a", go=["prog"])
-    for day in range(1, 8):
+    at, waits = 0.0, []
+    for _ in range(8):
         assert kept.go("job:a", lambda *_: (75, "pc is off")) == "put off"
-        clock(day * 86400)
+        waits.append(kept.show("job:a")["due"] - NOON - at)
+        at += waits[-1]
+        clock(at)
+    assert waits == [60, 300, 1800, *[7200] * 5]
     assert kept.go("job:a", lambda *_: (0, "")) == "ended"
 
 
@@ -312,7 +317,7 @@ def test_whatever_block_is_damaged_nothing_older_than_the_copy_is_lost(kept: Kee
     assert late > len(whole) // 4096 / 2, "what was written after the copy is read from what is whole"
 
 
-@settings(max_examples=60)
+@settings(max_examples=60, deadline=None)
 @given(st.data())
 def test_a_few_changed_bytes_never_make_a_record_another(tmp_path_factory: pytest.TempPathFactory, data: st.DataObject) -> None:
     kept = Keep(tmp_path_factory.mktemp("kept") / "keep")
@@ -326,22 +331,35 @@ def test_a_few_changed_bytes_never_make_a_record_another(tmp_path_factory: pytes
     assert there(kept, was) == set(was) and kept.state("numbers") == {"highest": 7}
 
 
-@pytest.mark.parametrize("at", [16, 18, 19, 47, 56], ids=["page size", "write version", "read version", "schema format", "encoding"])
-def test_a_header_that_says_something_else_is_noticed(kept: Keep, at: int) -> None:
+@pytest.mark.parametrize(("at", "bits"), [(16, 16), (18, 16), (19, 16), (47, 16), (59, 3)], ids=["page size", "write version", "read version", "schema format", "encoding"])
+def test_a_header_that_says_something_else_is_noticed(kept: Keep, at: int, bits: int) -> None:
     was = filled(kept, 12)
     kept.store.copy()
     raw = bytearray(kept.store.number_file().read_bytes())
-    raw[at] ^= 16
+    raw[at] ^= bits
     kept.store.number_file().write_bytes(raw)
-    assert there(kept, was) == set(was) and kept.put("mail:new")
+    assert there(kept, was) == set(was) and kept.put("mail:new") and kept.unfinished("keep:damaged-")
 
 
-def test_a_record_whose_name_is_damaged_is_not_taken_for_one_that_never_was(kept: Keep) -> None:
+@pytest.mark.parametrize(("was", "now"), [(b"workmail:first", b"workmail:worst"), (b"workmail:first", b"wormmail:first")], ids=["name", "kind"])
+@pytest.mark.parametrize("ask", [lambda kept: not kept.put("mail:first"), lambda kept: kept.unfinished("mail:"), lambda kept: kept.find("first")],
+                         ids=["put", "list", "show"])
+def test_a_damaged_record_is_not_taken_for_one_that_never_was(kept: Keep, was: bytes, now: bytes, ask: Callable) -> None:
     kept.put("mail:first")
     kept.store.copy()
     file = kept.store.number_file()
-    file.write_bytes(file.read_bytes().replace(b"mail:first", b"mail:worst"))
-    assert not kept.put("mail:first")
+    raw = file.read_bytes()
+    assert raw.count(was) == 1
+    file.write_bytes(raw.replace(was, now))
+    assert ask(kept)
+
+
+def test_a_copy_that_was_killed_is_cleared_away_by_the_next(kept: Keep) -> None:
+    kept.put("mail:a")
+    for pid in (os.getpid(), 4194305):  # the second above the kernel's highest
+        (kept.at / f".copy.db-{pid}-x").touch()
+    kept.store.copy()
+    assert [one.name for one in kept.at.glob(".copy.db-*")] == [f".copy.db-{os.getpid()}-x"], "another's that is still being made stays"
 
 
 def test_a_record_that_is_there_twice_is_damage_and_is_one_again(kept: Keep) -> None:
@@ -354,10 +372,11 @@ def test_damage_that_the_error_itself_cannot_be_read_for_is_noticed(kept: Keep) 
     was = filled(kept, 12)
     kept.store.copy()
     raw = bytearray(kept.store.number_file().read_bytes())
-    for at, bits in ((18, 1), (32, 1), (3812, 128)):  # SQLite's message quotes the third
-        raw[at] ^= bits
+    raw[raw.index(b"CREATE TABLE kept") + 3] ^= 128  # SQLite's message quotes it
     kept.store.number_file().write_bytes(raw)
     assert there(kept, was) == set(was)
+    [said] = kept.unfinished("keep:damaged-")
+    assert "codec can't decode" in said["why"]
 
 
 def test_without_a_copy_what_can_be_read_is_saved(kept: Keep) -> None:
@@ -402,15 +421,26 @@ def test_a_damaged_database_never_takes_the_place_of_the_copy(kept: Keep) -> Non
     assert there(kept, was) == set(was)
 
 
-def test_one_that_another_replaces_meanwhile_is_not_replaced_again(kept: Keep) -> None:
-    kept.put("job:a")
+def test_two_that_find_the_damage_at_once_replace_the_database_once(kept: Keep, monkeypatch: pytest.MonkeyPatch) -> None:
+    kept.put("mail:a")
+    kept.store.copy()
+    zeroed(kept.store.number_file(), 0)
+    opened, both, first = module.connected, threading.Barrier(2, timeout=60), threading.local()
 
-    def how(db: sqlite3.Connection) -> int:
-        if not (kept.at / "2").exists():
-            shutil.copytree(kept.at / "1", kept.at / "2")
-            raise Damaged("as whoever was first found it")
-        return kept.store.number()
-    assert kept.store.using(how) == 2 and stand(kept) == {"job:a": "message"}
+    def together(*how: object) -> sqlite3.Connection:
+        if not hasattr(first, "is_past"):
+            first.is_past = True
+            both.wait()
+        return opened(*how)
+    monkeypatch.setattr(module, "connected", together)
+    gave = []
+    each = [threading.Thread(target=lambda: gave.append(kept.show("mail:a"))) for _ in range(2)]
+    for one in each:
+        one.start()
+    for one in each:
+        one.join()
+    monkeypatch.setattr(module, "connected", opened)
+    assert len(gave) == 2 and all(gave) and stand(kept) == {"mail:a": "message", "keep:damaged-1": "set aside"}
 
 
 def test_only_the_last_damaged_one_is_left_beside(kept: Keep) -> None:
@@ -418,35 +448,30 @@ def test_only_the_last_damaged_one_is_left_beside(kept: Keep) -> None:
         kept.put("mail:a")
         zeroed(kept.store.number_file(), 0)
     kept.put("mail:a")
-    assert sorted(one.name for one in kept.at.iterdir() if one.name.isdigit()) == ["3", "4"]
+    left = [Path(work["why"].rpartition(" is in ")[2]).exists() for work in kept.unfinished("keep:damaged-")]
+    assert left[-1] and not any(left[:-1])
 
 
-def failure(name: str) -> sqlite3.OperationalError:
-    why = sqlite3.OperationalError(name)
-    why.sqlite_errorcode = getattr(sqlite3, name, 0)
-    return why
-
-
-@pytest.mark.parametrize(("name", "damaged"), [("SQLITE_BUSY", False), ("SQLITE_FULL", False), ("SQLITE_READONLY", False), ("SQLITE_CANTOPEN", False),
-                                               ("SQLITE_ERROR", False), ("SQLITE_IOERR_WRITE", False), ("SQLITE_IOERR_READ", True), ("SQLITE_CORRUPT", True),
-                                               ("SQLITE_NOTADB", True), ("no such table: kept", True)])
-def test_only_damage_counts_as_damage(name: str, damaged: bool) -> None:
-    assert module.is_damage(failure(name)) is damaged
-
-
-def test_a_failure_that_is_no_damage_reaches_the_caller_and_replaces_nothing(kept: Keep, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_full_disk_is_an_error_and_replaces_nothing(kept: Keep, monkeypatch: pytest.MonkeyPatch) -> None:
     kept.put("mail:a")
-    monkeypatch.setattr(module, "write", lambda *_, **__: (_ for _ in ()).throw(failure("SQLITE_FULL")))
-    with pytest.raises(sqlite3.OperationalError):
-        kept.put("mail:b")
-    monkeypatch.undo()
-    assert [one.name for one in Keep(kept.at).at.iterdir() if one.name.isdigit()] == ["1"] and set(stand(Keep(kept.at))) == {"mail:a"}
+    opened = module.connected
+    monkeypatch.setattr(module, "connected", lambda *how: (db := opened(*how), db.execute("PRAGMA max_page_count = 1"))[0])
+    with pytest.raises(sqlite3.OperationalError, match="full"):
+        kept.put("mail:b", "x" * 100_000)
+    monkeypatch.setattr(module, "connected", opened)
+    assert stand(kept) == {"mail:a": "message"}, "with no word of damage"
 
 
 def test_a_disk_that_damages_whatever_it_is_given_is_an_error(kept: Keep, monkeypatch: pytest.MonkeyPatch) -> None:
     kept.put("mail:a")
-    monkeypatch.setattr(module, "read", lambda *_: (_ for _ in ()).throw(Damaged("again")))
-    with pytest.raises(Damaged):
+    opened = module.connected
+
+    def damaged(at: Path, *how: str) -> sqlite3.Connection:
+        if at.parent.name.isdigit():
+            zeroed(at, 0)
+        return opened(at, *how)
+    monkeypatch.setattr(module, "connected", damaged)
+    with pytest.raises(sqlite3.DatabaseError):
         kept.show("mail:a")
 
 
@@ -512,7 +537,13 @@ def test_the_steps_and_the_failures_of_a_piece_of_work_are_shown(kept: Keep, sai
     work.begin("two")
     kept.go("job:a", lambda *_: (1, "no line"))
     text = said("show", "a")[1]
-    assert "set aside" in text and "finished, gave gave this" in text and "not finished" in text and "`keep again job:a`" in text
+    assert "set aside" in text and "finished, gave gave this" in text and "not finished" in text and "`keep again job:a --cut` runs `two`" in text
+    kept.again("job:a", cut=True)
+    for _ in range(5):
+        kept.go("job:a", lambda *_: (1, "no line"))
+    assert "`keep again job:a` takes it up" in said("show", "a")[1]
+    kept.again("job:a")
+    work.begin("two")
     assert "one two…" in said("list")[1]
 
 
@@ -546,7 +577,7 @@ def test_the_commands_of_a_shell_do_as_the_calls_do(kept: Keep, said: Callable, 
         main(["step", "job:a", "one", "--begin"])
     monkeypatch.setenv("KEEP_WORK", "job:a")
     assert said("step", "job:a", "one", "--begin") == (0, '{"finished": false, "gave": null}')
-    assert said("step", "job:a", "one", "--begin")[0] == 3
+    assert said("step", "job:a", "one", "--begin")[0] == 97
     assert said("step", "job:a", "one", "--failed")[0] == 0
     assert said("step", "job:a", "one", "--begin")[0] == 0
     assert said("step", "job:a", "one", "--gave", "text") == (0, "")
@@ -563,23 +594,66 @@ def test_the_commands_of_a_shell_do_as_the_calls_do(kept: Keep, said: Callable, 
         main(["put", "a b"])
 
 
-def test_a_random_run_of_calls_keeps_what_a_dictionary_would(kept: Keep) -> None:
-    """The store against the simplest one there is, with a copy and a damaged database thrown in, after which only the notice is new."""
-    draw, there = random.Random(3), {}
-    for _ in range(300):
-        name = f"mail:{draw.randrange(12)}"
-        match draw.choice(["put", "put", "done", "change", "ruin"]):
-            case "put":
-                assert kept.put(name, "x" * draw.randrange(3000)) is (name not in there)
-                there.setdefault(name, True)
-            case "done":
-                assert kept.done(name) is there.get(name, False)
-                there[name] = False if name in there else there.pop(name, None)
-                there = {one: how for one, how in there.items() if how is not None}
-            case "change":
-                assert kept.change("n", lambda old: (old or 0) + 1) == there.get("n", 0) + 1
-                there["n"] = there.get("n", 0) + 1
-            case "ruin" if draw.random() < 0.2:
-                kept.store.copy()
-                zeroed(kept.store.number_file(), draw.randrange(kept.store.number_file().stat().st_size // 4096))
-        assert {work["name"] for work in kept.unfinished("mail:")} == {one for one, how in there.items() if how is True}
+class AgainstADictionary(RuleBasedStateMachine):
+    """The store against the simplest one there is. After damage each record is as it was, or as the last copy had it."""
+
+    NAMES = st.sampled_from([f"mail:{n}" for n in range(6)])
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.at = Path(tempfile.mkdtemp())
+        self.kept, self.now, self.copied = Keep(self.at / "keep"), {}, {}
+
+    def teardown(self) -> None:
+        shutil.rmtree(self.at)
+
+    @rule(name=NAMES, about=st.integers(0, 3000))
+    def put(self, name: str, about: int) -> None:
+        assert self.kept.put(name, "x" * about) is (name not in self.now)
+        self.now.setdefault(name, (about, False))
+
+    @rule(name=NAMES)
+    def done(self, name: str) -> None:
+        about, ended = self.now.get(name, (0, True))
+        assert self.kept.done(name) is not ended
+        if name in self.now:
+            self.now[name] = (about, True)
+
+    @rule()
+    def change(self) -> None:
+        self.now["n"] = self.now.get("n", 0) + 1
+        assert self.kept.change("n", lambda old: (old or 0) + 1) == self.now["n"]
+
+    @rule()
+    def copy(self) -> None:
+        self.kept.store.copy()
+        self.copied = dict(self.now)
+
+    @rule(where=st.floats(0, 1, exclude_max=True))
+    def ruin(self, where: float) -> None:
+        if not (file := self.kept.store.number_file()).exists():
+            return
+        zeroed(file, int(where * (file.stat().st_size // 4096)))
+        notices = len(self.kept.unfinished("keep:damaged-"))
+        after = self.stands()
+        for name in {*self.now, *after}:
+            assert after.get(name) in (self.now.get(name), self.copied.get(name)), name
+        if after != self.now:
+            assert notices
+        self.now = after
+        self.copy()
+
+    def stands(self) -> dict:
+        works = {name: self.kept.show(name) for name in {*self.now, *self.copied} - {"n"}}
+        count = self.kept.state("n")
+        return {name: (len(work["about"]), bool(work["ended"])) for name, work in works.items() if work} | ({"n": count} if count else {})
+
+    @invariant()
+    def is_as_the_dictionary(self) -> None:
+        assert self.stands() == self.now
+        assert {work["name"] for work in self.kept.unfinished("mail:")} == {name for name, how in self.now.items() if name != "n" and not how[1]}
+
+
+@pytest.mark.usefixtures("kept")
+def test_a_run_of_calls_keeps_what_a_dictionary_would() -> None:
+    run_state_machine_as_test(AgainstADictionary, settings=settings(max_examples=40, stateful_step_count=25, deadline=None))

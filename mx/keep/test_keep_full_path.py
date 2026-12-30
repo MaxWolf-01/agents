@@ -42,6 +42,25 @@ def run(command: str, **how: object) -> subprocess.CompletedProcess:
     return subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=PATIENCE, **how)
 
 
+def ended(*pids: int) -> None:
+    """Waits for processes that are nobody's children here."""
+    for pid in pids:
+        with contextlib.suppress(ProcessLookupError):
+            fd = os.pidfd_open(pid)
+            assert select.select([fd], [], [], PATIENCE)[0], f"process {pid} has not ended"
+            os.close(fd)
+
+
+def woken(pid: int) -> tuple:
+    """What a process has done so far, which stays as it is while it sleeps."""
+    return Path(f"/proc/{pid}/stat").read_text().split()[13:15], re.findall(r"voluntary_ctxt_switches:\s+(\d+)", Path(f"/proc/{pid}/status").read_text())
+
+
+def later() -> dict:
+    """An environment in which whatever was put off is due."""
+    return {**os.environ, "KEEP_NOW": str(time.time() + 3600)}
+
+
 class Signals:
     """What a program under test says, a line each, waited for and not looked for."""
 
@@ -115,8 +134,7 @@ def test_processes_killed_at_random_lose_and_double_nothing() -> None:
 @pytest.mark.starts_process
 def test_a_command_that_was_killed_is_told_as_cut_off_and_not_run_again(world: Path) -> None:
     run("on pc job-end run a s@laptop 'echo ran >> $WORLD/effects; kill -KILL $$'")
-    time.sleep(0.5)  # past the first of KEEP_WAITS
-    run("on pc keep go; on laptop session s")
+    run("on pc keep go; on laptop session s", env=later())
     assert (world / "effects").read_text() == "ran\n" and json.loads((world / "laptop/s.jsonl").read_text())["body"] == "Job a: cut off"
 
 
@@ -125,8 +143,7 @@ def test_a_command_that_was_killed_is_told_as_cut_off_and_not_run_again(world: P
 def test_a_wait_whose_command_was_killed_is_not_over_and_is_taken_up_again(world: Path) -> None:
     run("on pc hv-wait.ts on b 'merge it' bash -c '[ -e $WORLD/second ] || { touch $WORLD/second; kill -KILL $$; }; echo ended'")
     assert "wait:b  put off" in run("on pc keep go").stdout and run("on pc keep list mail:").stdout == "nothing unfinished\n"
-    time.sleep(0.5)
-    run("on pc keep go; on pc session hypervisor")
+    run("on pc keep go; on pc session hypervisor", env=later())
     assert json.loads((world / "pc/hypervisor.jsonl").read_text())["body"] == "ended Your note: merge it"
 
 
@@ -207,26 +224,22 @@ def test_the_watch_goes_on_with_what_is_new_due_or_cut_off_and_sleeps_meanwhile(
     run(f"keep put cut:1 --go {program}")
     for pid in signals.next().split():
         os.kill(int(pid), signal.SIGKILL)
-    assert signals.next(), "it was started again"
-    until = time.monotonic() + PATIENCE
-    while run("keep list; ls $KEEP_DIR").stdout.split("\n")[0] != "nothing unfinished" or not (world / "keep" / COPY).exists():
-        assert time.monotonic() < until
-    time.sleep(1)  # what the last end set going is through
-    before = Path(f"/proc/{one.pid}/stat").read_text().split()[13:15], re.findall(r"voluntary_ctxt_switches:\s+(\d+)", Path(f"/proc/{one.pid}/status").read_text())
-    time.sleep(2)
-    assert before == (Path(f"/proc/{one.pid}/stat").read_text().split()[13:15], re.findall(r"voluntary_ctxt_switches:\s+(\d+)", Path(f"/proc/{one.pid}/status").read_text())), \
-        "with nothing to do it never woke"
+    assert signals.next() == "again"
+    until, before = time.monotonic() + PATIENCE, ()
+    while before != (before := woken(one.pid)):
+        assert time.monotonic() < until, "with nothing to do it never slept"
+        time.sleep(2)  # real time, since that nothing wakes it is what is asked
+    assert run("keep list").stdout == "nothing unfinished\n" and (world / "keep" / COPY).exists()
 
 
 @pytest.mark.starts_process
 def test_there_is_one_watch_and_it_outlives_a_program_that_leaves_a_process_behind(world: Path, signals: Signals, watch: Callable) -> None:
     one = watch()
-    run(f"keep put left:1 --go \"bash -c 'sleep 600 & echo \\$! > {signals.at}; exit 75'\"")
-    left = int(signals.next())
+    run(f"keep put left:1 --go \"bash -c 'sleep 600 & echo \\$! \\$PPID > {signals.at}; exit 75'\"")
+    left, its_go = map(int, signals.next().split())
     try:
-        until = time.monotonic() + PATIENCE
-        while run("keep show left:1 --json | jq .off").stdout != "1\n":
-            assert time.monotonic() < until, "its program never ended"
+        ended(its_go)
+        assert run("keep show left:1 --json | jq .off").stdout == "1\n"
         second = watch()
         assert second.wait(PATIENCE) == 1 and "another watch runs here" in second.stderr.read() and one.poll() is None
         assert "left:1  running" in run("keep list left:").stdout, "what was left behind holds it"
@@ -257,13 +270,18 @@ def service(world: Path) -> Iterator[Callable[..., subprocess.CompletedProcess]]
 
 @pytest.mark.user_systemd
 @pytest.mark.starts_process
-def test_the_service_goes_on_after_a_kill_and_a_new_version_leaves_what_runs_alone(world: Path, signals: Signals, service: Callable) -> None:
+def test_the_service_goes_on_after_a_kill_and_moves_to_a_new_version_leaving_what_runs_alone(world: Path, signals: Signals, service: Callable) -> None:
     assert (started := service("start")).returncode == 0, started.stderr
     os.mkfifo(world / "go-on")
     keep = Keep()
     keep.put("long:1", go=["bash", "-c", f"echo began > {signals.at}; read < {world}/go-on; echo ended > {signals.at}"])
     assert signals.next() == "began"
-    assert service("restart").returncode == 0  # as `install` does
+    (world / "newer").symlink_to(KEEP.parents[1])
+    service.unit.write_text(service.unit.read_text().replace(f"{KEEP.parents[1]}/bin", f"{world}/newer/bin"))
+    for asked in (["daemon-reload"], ["restart", service.unit.name]):  # as `install` does
+        subprocess.run(["systemctl", "--user", *asked], check=True, timeout=PATIENCE)
+    runs = subprocess.run(["systemctl", "--user", "show", "--value", "--property=MainPID", service.unit.name], capture_output=True, text=True, check=True).stdout.strip()
+    assert f"{world}/newer/bin/keep" in Path(f"/proc/{runs}/cmdline").read_text()
     service("kill", "--signal=KILL", "--kill-whom=main")
     keep.put("short:1", go=["bash", "-c", f"echo again > {signals.at}"])
     assert signals.next() == "again"

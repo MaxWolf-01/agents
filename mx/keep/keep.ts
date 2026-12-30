@@ -9,7 +9,7 @@ const KEEP = path.join(import.meta.dirname, "../bin/keep");
 
 function keep(...args: string[]): string {
 	const { status, stdout, stderr, error } = spawnSync(KEEP, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-	if (status === 3) throw new CutOff(stderr.trim());
+	if (status === 97) throw new CutOff(stderr.trim());
 	if (error || status) throw error ?? new Error(stderr.trim());
 	return stdout;
 }

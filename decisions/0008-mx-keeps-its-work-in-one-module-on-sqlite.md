@@ -18,10 +18,12 @@ max ruled on 2026-12-30 that it is SQLite "only if it's the better choice, right
 - One database, with a rollback journal that is emptied at each commit, and `synchronous=FULL`.
 - Every record carries a checksum, and a database that is damaged is replaced by what can be read of it and of the last copy.
 - The table has no index: a changed byte in one hid records from every lookup, and SQLite said nothing.
-  A lookup that finds nothing looks through the whole database before it says so.
+  A lookup that finds nothing, and every list, looks through the whole database before it answers.
 - A copy is made by SQLite's own backup.
   Nothing else copies the database: a backup, and another machine, take that copy.
 - One service per user and machine, `keep watch`, starts again what nobody holds, and makes the copy.
+  It starts a program with the `PATH` of whoever asked for the work, since a service has one of its own.
+- The service runs from the newest mx: `mx/adapters/install` puts it there, and a session's hook moves it where Claude Code updated mx by itself.
 - What failed five times with no step finished between, and what was cut off in a step nobody can judge, is set aside and stands in the hub's list.
 - Tickets stay Markdown.
 
@@ -41,5 +43,5 @@ max ruled on 2026-12-30 that it is SQLite "only if it's the better choice, right
 
 - A program in another language starts a Python for each change: 65 ms on a quiet machine, 0.35 s on a full one.
 - One writer at a time for all of mx on a machine, for as long as the disk takes to force a write.
-- A lookup reads the whole table: 1 ms at 300 records, 25 ms at the 15,000 a full month may hold, and more where it finds nothing.
+- A lookup reads the whole table: 1 ms at 300 records, 25 ms at the 15,000 a full month may hold, and more for a list or where it finds nothing.
 - A damaged database can cost what was written in the ten minutes since the last copy, and sets aside the unfinished work that only the copy still had, since it may have gone on.

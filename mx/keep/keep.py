@@ -16,7 +16,7 @@ nobody holds: after a crash, after a boot, and when it is due.
                           for the program that `go` runs. Runs COMMAND once and prints what it printed; a finished step prints that
                           again and runs nothing. A step that was cut off in its middle may have happened: with --again it is run
                           again, with --seen CMD answers (exit 0 and the step's output, or not 0 where it has not happened), and with
-                          neither `step` exits 3 and runs nothing. It exits 3 as well where COMMAND is killed.
+                          neither `step` exits 97 and runs nothing. It exits 97 as well where COMMAND is killed.
                           --file, once for each, names a file that COMMAND writes: it is forced to the disk before the step counts as
                           finished. Without it a power cut can keep the step and take the file.
                           For a step that is no command: --begin before it, then --gave TEXT, or --failed where it can be done again.
@@ -40,8 +40,8 @@ nobody holds: after a crash, after a boot, and when it is due.
 JSON schemas. list: [WORK]. show: WORK, or {"name", "state": JSON} of a state.
 
     WORK = {"name", "stands": "running"|"ready"|"cut off"|"due"|"put off"|"set aside"|"message"|"ended", "about": JSON, "go": [str],
-            "asked", "due": epoch|null, "steps": {step: {"began", "again", "ended", "gave"}}, "fails", "off", "aside": bool,
-            "why": str|null, "ended": epoch|null, "by": {"pid", "born"}|null}
+            "asked", "due": epoch|null, "steps": {step: {"began", "again", "ended", "gave"}}, "fails", "off", "aside": epoch|null,
+            "path": the PATH it was asked for with, "why": str|null, "ended": epoch|null, "by": {"pid", "born"}|null}
 
 A database that is damaged is noticed by whatever reads it next. What can be read of it is kept, the rest comes from the last copy, the
 damaged file stays beside the new one, and a piece of work named `keep:damaged-…` that is set aside says so.
@@ -87,7 +87,7 @@ KEPT = 30 * 86400  # seconds a finished name is remembered, so that a second put
 COPY_EVERY = 600  # seconds between two copies, and so what a damaged database can cost at most
 GAP = 10_000  # rows in turn that cannot be read before the end of a damaged table is taken to be reached
 NOT_NOW = 75  # sysexits.h, EX_TEMPFAIL
-CUT = 3
+CUT = 97  # none that a command of mx's exits with
 COPY = "copy.db"
 IN_A_HOME = Path(".local/state/mx/keep")
 F_OFD_GETLK, F_OFD_SETLK, TFD_TIMER_CANCEL_ON_SET = 36, 37, 2  # Linux's, which the Pythons uv installs do not name
@@ -120,15 +120,14 @@ def on_disk(at: Path) -> None:
 
 # --- the store: `change` changes one record, which is on the disk when it returns
 
-# No index: one that is damaged hides a record and nobody notices, and to look at each of 15,000 takes 25 ms.
+# No index, which damage could make hide a record (ADR 0008).
 SCHEMA = "CREATE TABLE kept(id INTEGER PRIMARY KEY, kind TEXT, name TEXT, ended REAL, sum INTEGER, record TEXT)"
 ROW = "kind, name, ended, sum, record"
 
 
 def connected(at: Path, how: str = "mode=rw") -> sqlite3.Connection:
-    """A rollback journal and no write-ahead log: up to SQLite 3.51.2 two that write to a log at one instant can damage the database
-    (https://www.sqlite.org/wal.html#walresetbug), and which SQLite a machine's Python brings is not ours to say. The journal is emptied and
-    not deleted, since at FULL its deletion is not forced to the disk (https://www.sqlite.org/pragma.html#pragma_synchronous)."""
+    """With no write-ahead log, for https://www.sqlite.org/wal.html#walresetbug (ADR 0008). The journal is emptied and not deleted, since at
+    FULL its deletion is not forced to the disk (https://www.sqlite.org/pragma.html#pragma_synchronous)."""
     db = sqlite3.connect(f"file:{quote(str(at.absolute()))}?{how}", uri=True, isolation_level=None, timeout=30)
     try:
         for pragma in ("journal_mode = TRUNCATE", "synchronous = FULL", "cell_size_check = ON"):
@@ -153,10 +152,14 @@ def write(db: sqlite3.Connection, kind: str, name: str, record: dict, new: bool 
         raise Damaged(f"{name} is not there once")
 
 
-def parsed(kind: str, name: str, ended: float | None, its_sum: int, record: str) -> dict:
+def parsed(*row: object) -> dict:
+    return json.loads(as_written(*row))
+
+
+def as_written(kind: str, name: str, ended: float | None, its_sum: int, record: str) -> str:
     if summed(kind, name, ended, record) != its_sum:
         raise Damaged(f"the record of {name} is not as it was written")
-    return json.loads(record)
+    return record
 
 
 def is_damage(why: Exception) -> bool:
@@ -189,11 +192,11 @@ def readable(db: sqlite3.Connection) -> Iterator[tuple[str, str, dict]]:
 
 
 def looked_through(db: sqlite3.Connection) -> None:
-    """Raises where any of it is damaged."""
+    """Raises where any of it is damaged. What nobody finds, or what stands in no list, is what a damaged record may hide."""
     if (said := db.execute("PRAGMA integrity_check(1)").fetchone()[0]) != "ok":
         raise Damaged(said)
     for row in db.execute(f"SELECT {ROW} FROM kept"):
-        parsed(*row)
+        as_written(*row)
 
 
 class Store:
@@ -227,7 +230,10 @@ class Store:
 
     def named(self, part: str) -> list[tuple[str, str]]:
         """The kind and the name of each record that has this in its name, the unfinished first."""
-        return self.using(lambda db: db.execute("SELECT kind, name FROM kept WHERE instr(name, ?) ORDER BY ended, name", (part,)).fetchall())
+        def those(db: sqlite3.Connection) -> list[tuple[str, str]]:
+            looked_through(db)
+            return db.execute("SELECT kind, name FROM kept WHERE instr(name, ?) ORDER BY ended, name", (part,)).fetchall()
+        return self.using(those)
 
     def forget(self, before: float) -> None:
         self.using(lambda db: db.execute("DELETE FROM kept WHERE ended < ?", (before,)), alone=True)
@@ -238,7 +244,11 @@ class Store:
 
         def copied(db: sqlite3.Connection) -> None:
             seen = self.number_file().stat()
-            fd, part = tempfile.mkstemp(dir=to.parent, prefix=f".{to.name}-")
+            begun = f".{to.name}-"
+            for one in to.parent.glob(f"{begun}*"):  # left by a copy that was killed
+                if not Path("/proc", one.name.removeprefix(begun).partition("-")[0]).exists():
+                    one.unlink(missing_ok=True)
+            fd, part = tempfile.mkstemp(dir=to.parent, prefix=f"{begun}{os.getpid()}-")
             os.close(fd)
             try:
                 with contextlib.closing(connected(Path(part))) as copy:
@@ -328,7 +338,7 @@ class Store:
                 said = (f"the database was damaged ({why}): {len(saved)} records were read from it and {len(copied)} are as the last copy had them, "
                         f"{self.copied_at()}. What was written after that and is not among those read is lost. The damaged one is in {self.at / str(was)}")
                 name = f"keep:damaged-{was}"
-                write(db, "work", name, {**fresh(name, None, [], None), "aside": True, "why": said})
+                write(db, "work", name, {**fresh(name, None, [], None), "aside": now(), "why": said})
                 print(f"keep: {said}", file=sys.stderr)
             db.execute("COMMIT")
         on_disk(part)
@@ -349,7 +359,6 @@ class Store:
 
 
 def read(db: sqlite3.Connection, kind: str, name: str) -> dict | None:
-    """None only where all of the database is as it was written: damage may hide what is asked for."""
     if row := db.execute(f"SELECT {ROW} FROM kept WHERE kind = ? AND name = ?", (kind, name)).fetchone():
         return parsed(*row)
     looked_through(db)
@@ -357,8 +366,17 @@ def read(db: sqlite3.Connection, kind: str, name: str) -> dict | None:
 
 
 def unfinished(db: sqlite3.Connection, prefix: str = "") -> list[dict]:
+    looked_through(db)
     rows = db.execute(f"SELECT {ROW} FROM kept WHERE kind = 'work' AND ended IS NULL AND substr(name, 1, ?) = ? ORDER BY name", (len(prefix), prefix))
     return [parsed(*row) for row in rows]
+
+
+def stands_in(at: Path) -> list[Path]:
+    """The files of which one changes, or comes to be, with what `set_aside` reads there."""
+    if not at.is_dir():
+        return [at]
+    store = Store(at)
+    return [store.number_file(), at / str(store.number() + 1)]
 
 
 def set_aside(at: Path) -> list[dict]:
@@ -377,15 +395,16 @@ def set_aside(at: Path) -> list[dict]:
 
 
 def fresh(name: str, about: object, go: list[str], due: float | None) -> dict:
-    return {"name": name, "about": about, "go": go, "asked": now(), "due": due, "steps": {}, "by": None, "fails": 0, "off": 0, "why": None,
-            "aside": False, "ended": None}
+    """The service has a PATH of its own, and starts what somebody asked for with theirs."""
+    return {"name": name, "about": about, "go": go, "path": os.environ.get("PATH", ""), "asked": now(), "due": due, "steps": {}, "by": None, "fails": 0,
+            "off": 0, "why": None, "aside": None, "ended": None}
 
 
 def from_a_copy(kind: str, record: dict) -> dict:
     """Work may have gone on since, or ended, and nobody knows how far."""
     if kind == "state" or record["ended"] or not record["go"]:
         return record
-    return {**record, "aside": True, "why": "the database was damaged, and this is how the last copy had it: it may have gone on since"}
+    return {**record, "aside": now(), "why": "the database was damaged, and this is how the last copy had it: it may have gone on since"}
 
 
 def unknown(work: dict) -> str | None:
@@ -402,7 +421,7 @@ def taken(work: dict, by: dict) -> dict:
 
 def failed(work: dict, why: str) -> dict:
     fails = work["fails"] + 1
-    return {**work, "by": None, "fails": fails, "why": why, "due": now() + WAITS[min(fails, len(WAITS)) - 1], "aside": fails >= FAILS}
+    return {**work, "by": None, "fails": fails, "why": why, "due": now() + WAITS[min(fails, len(WAITS)) - 1], "aside": now() if fails >= FAILS else None}
 
 
 def left(work: dict, code: int, said: str) -> dict:
@@ -412,8 +431,15 @@ def left(work: dict, code: int, said: str) -> dict:
     if code == NOT_NOW:
         return {**work, "by": None, "off": work["off"] + 1, "why": said, "due": now() + WAITS[min(work["off"], len(WAITS) - 1)]}
     if code > 0 and (step := unknown(work)):  # killed by a signal, it had no say in that yet, and has when it runs again
-        return {**work, "by": None, "aside": True, "why": f"`{step}` was cut off, and whether it happened is not known"}
+        return {**work, "by": None, "aside": now(), "why": f"`{step}` was cut off, and whether it happened is not known"}
     return failed(work, said or f"exit {code}")
+
+
+def ways_on(work: dict) -> str:
+    """How work that is set aside goes on, for the one who has to say so."""
+    name = work["name"]
+    again = f"`keep again {name} --cut` runs `{step}` once more" if (step := unknown(work)) else f"`keep again {name}` takes it up"
+    return f"{again}, `keep done {name}` ends it."
 
 
 def stands(work: dict, held: bool) -> str:
@@ -486,7 +512,7 @@ class Keep:
 
     def again(self, name: str, cut: bool = False) -> bool:
         return bool(self._change("work", name, lambda old: None if not old or old["ended"] else {
-            **old, "aside": False, "fails": 0, "due": None, "steps": {step: one for step, one in old["steps"].items() if not cut or "ended" in one}}))
+            **old, "aside": None, "fails": 0, "due": None, "steps": {step: one for step, one in old["steps"].items() if not cut or "ended" in one}}))
 
     def change(self, name: str, how: Callable[[object], object]) -> object:
         """What `how` makes of the state. Nobody waits for it: it is called again where another changed the state meanwhile."""
@@ -587,6 +613,8 @@ class Keep:
     def watch(self) -> None:  # pragma: no cover: starts processes and waits on them; test_the_watch_* hold it, and its decisions are next_of's
         if (_lock := self.lock("watch")) is None:
             raise SystemExit("keep: another watch runs here")
+        if sys.version_info < (3, 13):
+            raise SystemExit(f"keep: the watch needs Python 3.13, and the python3 on its PATH is {sys.version.split()[0]}")
         with contextlib.suppress(FileExistsError):
             os.mkfifo(self.at / "poke")
         poke = os.open(self.at / "poke", os.O_RDWR | os.O_NONBLOCK)
@@ -642,7 +670,7 @@ def command() -> Path:  # pragma: no cover: what a watch and a `go` start; test_
 
 def ran(work: dict, fd: int) -> tuple[int, str]:  # pragma: no cover: runs the program; test_keep_full_path.py holds it
     env = {**os.environ, "KEEP_WORK": work["name"], "KEEP_FD": str(fd), "KEEP_ABOUT": json.dumps(work["about"], ensure_ascii=False),
-           "PATH": f"{command().parent}:{os.environ.get('PATH', '')}"}
+           "PATH": f"{command().parent}:{work['path']}"}
     with tempfile.TemporaryFile() as err:  # not a pipe, which a server it leaves behind would keep open
         try:
             code = subprocess.run([*work["go"], work["name"]], env=env, pass_fds=[fd], stdin=subprocess.DEVNULL, stderr=err).returncode
@@ -762,7 +790,7 @@ def shown(work: dict, paint: Callable[[str, str], str]) -> str:
             ("tries", (work["fails"] or work["off"]) and f"failed {work['fails']} times, put off {work['off']} times"),
             ("about", work["about"] is not None and text(work["about"])),
             *((f"step {name}", f"{when(one['began'])}, " + (f"finished, gave {text(one['gave'])}" if "ended" in one else "not finished")) for name, one in work["steps"].items())]
-    ways = {"set aside": f"`keep again {work['name']}` takes it up, `keep done {work['name']}` ends it.", "message": f"`keep done {work['name']}` ends it.",
+    ways = {"set aside": ways_on(work), "message": f"`keep done {work['name']}` ends it.",
             "ended": ""}.get(work["stands"], f"`keep go {work['name']}` goes on with it now, `keep done {work['name']}` ends it.")
     return "\n".join([f"{paint(ACCENT, work['name'])}  {paint(COLOURS.get(work['stands'], DIM), said_of(work))}",
                       *(f"  {paint(DIM, label.ljust(8))} {value}" for label, value in rows if value), *([ways] if ways else [])])
