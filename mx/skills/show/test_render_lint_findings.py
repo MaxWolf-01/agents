@@ -140,6 +140,11 @@ def test_a_narrower_width_that_is_not_narrower_than_the_given_one_is_skipped():
     assert widths_read(tab) == [600, 400]
 
 
+def test_a_page_past_one_screen_fails_only_where_it_has_to_be_taken_in_at_once():
+    assert [(f["kind"], f["by"]) for f in lint(Tab(tall=1300), one_screen=True, narrow=True)] == [("scrolls", 400)]
+    assert lint(Tab(tall=900), one_screen=True) == [] and lint(Tab(tall=1300)) == []
+
+
 def test_a_query_and_a_fragment_go_on_the_address(tmp_path):
     tab = Tab()
     lint(tab, f"{tmp_path}/page.html?theme=night#row-3")
