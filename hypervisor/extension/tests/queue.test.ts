@@ -168,6 +168,25 @@ test("two judge calls of one turn keep each other's judgments, and a judgment go
 	assert.deepEqual(Object.keys(hub.file()), [NOTICE]);
 });
 
+test("a judgment of a kind this process does not know, or that a hub does not list, stays in the file as it was, whatever else is judged or gone", async (t) => {
+	const hub = await standInHub(t, { "/api/hub": withTracked([]) });
+	await hub.start();
+	await hub.waiting();
+	await hub.judge(judgment(NOTICE), judgment(KEY));
+	const newer = { [`letter/${SESSION}`]: { urgent: 1, important: 2, why: "It is new.", step: "Read it.", at: "2026-12-30T13:53:00Z", of: "0123456789abcdef", kind: "letter", left: true, shade: "blue" } };
+	const older = { [TICKET]: { urgent: 1, important: 1, why: "Small.", step: "Read it.", at: "2026-12-30T13:53:00Z", of: "0123456789abcdef" } };
+	writeFileSync(path.join(hub.store, "judgments.json"), JSON.stringify({ ...hub.file(), ...newer, ...older }));
+
+	hub.answers["/api/hub"] = index([ASKS[0]]);
+	await hub.judge(judgment(NOTICE));
+	assert.deepEqual(Object.keys(hub.file()).sort(), [NOTICE, ...Object.keys({ ...newer, ...older })].sort(), "a hub from before the tickets says nothing of them");
+	hub.answers["/api/hub"] = withTracked([]);
+	const watch = watchQueue(hub.config, hub.store, () => true, assert.ifError);
+	t.after(() => watch.stop());
+	assert.ok(await until(() => !(TICKET in hub.file())), "one that lists them says that this one is gone");
+	assert.deepEqual(Object.fromEntries(Object.entries(hub.file()).filter(([id]) => id !== NOTICE)), newer);
+});
+
 /**
  * The watch beside a hub whose answers the test sets, on a clock the test moves. `took` gives what it asked since the last
  * call, each the start of a turn unless `opened.memory` is false; `state` is how the ranking stands, as the hub reads it.

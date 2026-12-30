@@ -35,6 +35,8 @@ interface Held extends Judgment {
 	at: string;
 	/** The item as it was judged, by its `version`: under another, the item has changed since. */
 	of: string;
+	/** The item's kind, which a version that knows none of that name leaves the judgment by; judgments from before it was kept lack it. */
+	kind?: string;
 	/** Left out of the queue (`leftOut`). */
 	left?: true;
 }
@@ -112,6 +114,8 @@ export interface Queue {
 	sessions: Session[];
 	peers: string[];
 	silent: string[];
+	/** The kinds that a hub which answered lists nothing of, not even that there is none, as one from before them does. */
+	untold: Item["kind"][];
 }
 
 /** The judgments' file in the store, which the hub is started with (dotfiles, nix/home/hosts/zephyrus.nix). */
@@ -181,6 +185,10 @@ interface Ask {
 	links?: { text: string; href: string }[];
 }
 
+/** Where a hub's index lists the items of each kind. */
+const LISTED_IN: Record<Item["kind"], keyof HubIndex> = { question: "units", todo: "units", life: "life", ticket: "tracked", finding: "tracked" };
+const KINDS = Object.keys(LISTED_IN) as Item["kind"][];
+
 /** Everything that waits on max: this host's items and those of the hosts its hub relays, each with its judgment. */
 export async function waiting(config: HubConfig, store: string): Promise<Queue> {
 	const own = await get(config, "/api/hub");
@@ -190,7 +198,7 @@ export async function waiting(config: HubConfig, store: string): Promise<Queue> 
 	const held = judgments(store);
 	const sessions = [sessionsOf(own), ...answered.map(({ index, peer }) => sessionsOf(index, peer))].flat();
 	const all = once([itemsOf(own), ...answered.map(({ index, peer }) => itemsOf(index, peer))].flat()).map((item) => (held[item.id]?.of === item.version ? { ...item, judged: held[item.id], lapses: lapse(item, held[item.id]) } : item));
-	return { items: all.filter((item) => !item.away), away: all.filter((item) => item.away), sessions, peers, silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable) };
+	return { items: all.filter((item) => !item.away), away: all.filter((item) => item.away), sessions, peers, silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable), untold: KINDS.filter((kind) => [own, ...answered.map(({ index }) => index)].some((index) => !index[LISTED_IN[kind]])) };
 }
 
 /** Each thing once, though two hosts read its tracker, as the one has it that keeps a mark of his; and no ticket whose every question a session asks, since he answers it there. */
@@ -270,16 +278,20 @@ export function judge(store: string, queue: Queue, given: Given[], now: number, 
 	const changed = given.filter(({ id, of }) => items.has(id) && stamp(items.get(id)!) !== of).map(({ id }) => id);
 	const judged = given
 		.filter(({ id }) => !gone.includes(id) && !changed.includes(id))
-		.map(({ id, urgent, important, why, step }) => [id, { urgent, important, why: line(why), step: line(step), at: new Date(now).toISOString(), of: items.get(id)!.version }] as const);
+		.map(({ id, urgent, important, why, step }) => [id, { urgent, important, why: line(why), step: line(step), at: new Date(now).toISOString(), of: items.get(id)!.version, kind: items.get(id)!.kind }] as const);
 	rewrite(store, (held) => laid({ ...held, ...Object.fromEntries(judged) }, queue), wait);
 	return { gone, changed };
 }
 
-/** The judgments that still hold: those of an item that waits as it was judged, or will again, and of one a silent host may still have. */
+/** The judgments that still hold: those of an item that waits as it was judged, or will again, and of one that may wait where this process does not see it: on a silent host, of a kind it does not know, or of one a hub does not list. */
 function standing(held: Record<string, Held>, queue: Queue): Record<string, Held> {
 	const versions = new Map([...queue.items, ...queue.away].map((item) => [item.id, item.version]));
-	return Object.fromEntries(Object.entries(held).filter(([id, { of }]) => (versions.has(id) ? versions.get(id) === of : queue.silent.length > 0)));
+	const seen = (kind: string) => !queue.silent.length && KINDS.some((known) => known === kind && !queue.untold.includes(known));
+	return Object.fromEntries(Object.entries(held).filter(([id, { of, kind }]) => (versions.has(id) ? versions.get(id) === of : !seen(kind ?? kindIn(id)))));
 }
+
+/** The kind an id names (`Item.id`); a question's and a to-do's are spelled alike. */
+const kindIn = (id: string) => KINDS.find((kind) => id.startsWith(`${kind}/`)) ?? "question";
 
 /** The judgments that still hold, each saying whether the queue leaves its item out. */
 function laid(held: Record<string, Held>, queue: Queue): Record<string, Held> {
