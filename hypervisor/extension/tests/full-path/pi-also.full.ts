@@ -31,7 +31,7 @@ after(async () => {
 		tmux("kill-server");
 	} catch {}
 	await anthropic.close();
-	rmSync(home, { recursive: true, force: true });
+	rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); // pi writes until it has ended
 });
 
 /** The first request pi makes once `start` has started it, whole. */
