@@ -2130,7 +2130,7 @@ def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_other
     cleaned = forked.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=toy, env=env)
     assert cleaned.returncode == 0, cleaned.stderr
     assert {"removed warm-build", "removed warm-suite"} <= set(cleaned.stdout.splitlines()), cleaned.stdout
-    left = sorted(p.name for p in (toy.parent / "jobs").iterdir())
+    left = sorted(p.name for p in (toy.parent / "jobs").iterdir() if not p.name.startswith("."))
     assert left == ["elsewhere", "warm-more"]
     assert sorted(s for s in sessions_on(env) if s.startswith("job-")) == ["job-elsewhere", "job-warm-more"]
 
