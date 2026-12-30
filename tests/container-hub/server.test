@@ -1404,7 +1404,11 @@ exec {shutil.which("curl")} "$@"
     check("...as is a unit the hub does not hold, and the loose pages, which have no session", (404, 404),
           (staged({"unit": "99999999-0000-4000-8000-000000000099", "staged": kept})[0], staged({"unit": "loose"})[0]))
     gone = "99999999-0000-4000-8000-000000000098"
-    (hub.kept.state / "staged" / f"{gone}.json").write_text(json.dumps(kept))
+    last = page(HOME / "notes/gone.html")
+    open_page(last, gone)
+    staged({"unit": gone, "staged": kept})
+    last.unlink()
+    check("a unit whose last page is deleted is let go of", 404, http_view(gone)[0])
     check("...but what was staged in a unit the hub let go of is there for the session that goes on from it, and can be taken out",
           ((200, {"staged": kept}), (200, {"ok": True}), 404),
           (staged({"unit": gone}), staged({"unit": gone, "staged": None}), staged({"unit": gone})[0]))

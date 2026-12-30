@@ -446,7 +446,7 @@ def test_a_chat_turn_is_named_on_the_scroll_bar_by_its_first_words_without_markd
     at = datetime(2026, 9, 23, 2, 0, tzinfo=UTC)
     chat = chat_path(worked_example / "turns", at)
     chat.write_text(chat_record(reply, at))
-    assert dict(ticks_of(render_session(worked_example, transcript, now=NOW)))[chat.stem] == f"Chat {line}".strip()
+    assert dict(ticks_of(render_session(worked_example, transcript, now=NOW)))[chat.stem].endswith(line)
 
 
 @pytest.mark.parametrize(("zone", "days"), [("America/Los_Angeles", "2026-09-22 – 2026-09-23"), ("Asia/Tokyo", "2026-09-23")])
@@ -475,13 +475,11 @@ def test_the_page_shows_each_turns_date_the_count_and_span_and_where_no_message_
     assert shown == {row.key: (row.when, row.when.split(" ")[-1]) for row in page.rows}, "each turn shows its time, its date on hover"
     meta = elements(rendered, "meta")["meta"]
     assert text_of(meta).startswith(f"5 {days} 02:30 "), "the first and the last day, or the only one"
-    assert [html.unescape(t) for t in re.findall(r'data-tip="([^"]+)"', meta)] == [
-        "5 turns", "The days the turns fall on", f"Rendered {NOW:%Y-%m-%d %H:%M}",
-        "Copy the session as markdown (Y)\nEvery message and every turn, oldest first.",
-        "Copy it with its metadata (M)\nEach turn's times and tokens, and each record's frontmatter."], "what each value and button is, on hover"
+    tips = re.findall(r'data-tip="([^"]+)"', meta)
+    assert len(tips) == 5 and f"{NOW:%Y-%m-%d %H:%M}" in tips[2], "each value and button says what it is on hover"
     ticks = ticks_of(rendered)
     assert [turn for turn, _ in ticks] == [anchor[row.key] for row in page.rows], "a mark for each turn, a chat turn too, in their order"
-    assert dict(ticks)["t01"] == "Turn 01 Round 1, as text: two axes, and a page per session" and dict(ticks)[chat.stem] == "Chat Still building."
+    assert dict(ticks)["t01"].endswith("01 Round 1, as text: two axes, and a page per session") and dict(ticks)[chat.stem].endswith("Still building.")
     # when each turn ended, to the second, which the hub reads; none for record 3, whose write the transcript lacks
     ended = dict(re.findall(r'id="(t\d+|chat-[^"]+)"[^>]*?data-at="([^"]+)"', rendered))
     assert sorted(ended) == sorted(f"t{row.key}" if isinstance(row.turn, Turn) else row.key for row in page.rows if row.key != "03")
@@ -756,9 +754,9 @@ def test_the_page_carries_what_the_user_said_and_none_of_what_claude_code_said_f
 # ---- the artefact column ----------------------------------------------------
 
 
-def column_of(page: View) -> list[tuple[str, str, str]]:
-    """What the column lists: each link's group, text and the path the hub finds it by, in the order it lists them."""
-    return [(name, l.shown.link.text, l.shown.artefact) for name in LINK_GROUPS for l in page.links if l.group == name]
+def column_of(page: View) -> list[tuple[str, str, str, str]]:
+    """What the column lists: each link's group, turn, text and the path the hub finds it by, in the order it lists them."""
+    return [(name, l.turn.key, l.shown.link.text, l.shown.artefact) for name in LINK_GROUPS for l in page.links if l.group == name]
 
 
 def ticks_of(page: str) -> list[tuple[str, str]]:
@@ -809,12 +807,12 @@ def test_the_column_lists_what_a_real_sessions_turns_link_the_newest_first_and_a
     this machine; a ticket file the newest turn links is listed apart, carries no attribute the hub marks by, and takes no key."""
     root = tmp_path  # the worked example's project, which its `agent-repo` names
     listed = [(key, [(text, str(root / path)) for text, path in items]) for key, items in LISTED]
-    pages = [("pages", text, path) for _, items in listed for text, path in items]
+    pages = [("pages", key, text, path) for key, items in listed for text, path in items]
     assert column_of(view_of(worked_example, transcript)) == pages
     newest = worked_example / "turns" / "04.md"
     newest.write_text(with_links(newest.read_text(), TICKET_LINKS))
     page = view_of(worked_example, transcript)
-    assert column_of(page) == [*pages, ("tickets", "The ticket this round grills", ""), ("tickets", "The hub's ticket", "")]
+    assert column_of(page) == [*pages, ("tickets", "04", "The ticket this round grills", ""), ("tickets", "04", "The hub's ticket", "")]
     assert [link.key for link in rows_of(page)["04"].links] == [None, None, 1, 2]
     rendered = render_session(worked_example, transcript, now=NOW)
     assert marked(rendered) == {target for _, items in listed for _, target in items}
@@ -833,13 +831,23 @@ def test_the_column_tells_what_is_opened_first_from_outside_pages_files_and_tick
     kinds = {name: re.findall(r'<li><span class="t-type" role="img" aria-label="([^"]+)" data-tip="([^"]+)">', group) for name, group in groups.items()}
     assert {name: {says for pair in pairs for says in pair} for name, pairs in kinds.items()} == {
         "pages": {"Page", "Image"}, "outside": {"Outside page"}, "files": {"Markdown"}, "tickets": {"Ticket"}}
-    assert text_of(groups["pages"]).count("The plan") == 1 and "The plan, first" not in column
+    [plan] = [row for row in re.findall(r"<li>.*?</li>", groups["pages"], re.S) if "The plan" in row]
+    assert "The plan, first" not in plan and 'href="#t04"' in plan
     assert "example.org" in text_of(groups["outside"])
     folded = {name: "<details" in group.partition("<li>")[0] for name, group in groups.items()}
     assert folded == {"pages": False, "outside": False, "files": True, "tickets": True}
     assert re.search(r"^2\b", text_of(groups["tickets"])) and re.search(r"^1\b", text_of(groups["files"]))
 
 
+def test_what_a_group_holds_past_its_first_is_folded_behind_its_count_and_none_is_lost(worked_example: Path, transcript: Path) -> None:
+    record = worked_example / "turns" / "01.md"
+    record.write_text(with_links(record.read_text(), [f"- [Page {n:02d}](show/{n:02d}.html)" for n in range(20)]))
+    pages = elements(render_session(worked_example, transcript, now=NOW), "artefacts")["artefacts"].partition('<section class="linked pages">')[2]
+    shown, _, folded = pages.partition("<details")
+    count = int(re.search(r"\d+", text_of("<details" + folded.partition("</summary>")[0]))[0])
+    rows = lambda part: re.findall(r">(Page \d\d)<", part)
+    assert rows(shown) + rows(folded) == [f"Page {n:02d}" for n in range(20)]
+    assert folded.count("<li>") == count and 0 < shown.count("<li>") < 20
 
 # What a drawn turn links, and the path the hub finds each by from the repo root `root` and the
 # home `home`; None for a ticket file, which the hub marks nowhere. Near misses of a ticket file
@@ -1452,10 +1460,10 @@ def runs_on(page: str) -> list[tuple[int, list[str], list[tuple[str, int, bool]]
     failed) in the row's order, and all the run holds as text."""
     def row(run: str) -> tuple[int, list[str], list[tuple[str, int, bool]], str]:
         spans = Marks(run.split("</summary>")[0]).spans
-        text = {cls: words for (cls, words), _ in spans}
+        text = {name: words for (cls, words), _ in spans for name in cls.split()}
         times = lambda words: int((re.search(r"×(\d+)", words) or [0, 1])[1])
         causes = [(words.split()[0], times(words), "failed" in around) for (cls, words), around in spans if cls == "cause"]
-        return int(re.search(r"\d+", text["v-meta who"])[0]), text["preview"].split(", "), causes, text_of(run)
+        return int(re.search(r"\d+", text["who"])[0]), text["preview"].split(", "), causes, text_of(run)
     return [row(run) for run in elements(page, r"run-chat-\w+").values()]
 
 

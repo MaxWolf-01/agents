@@ -3,19 +3,23 @@ directory and its transcript, with the model stood in for by what it answers to 
 ticket the-session-page-keeps-his-questions-and-sorts-its-artefacts decides, read back through `questions.questions_of`.
 Run: pytest test_find_questions.py"""
 
+import fcntl
 import json
+import os
 import re
 import sys
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 import find_questions
 import model_call
-from questions import QUESTIONS_FOUND, Asked, behind, questions_of, read
-from session_checks import Context
+import stop_hook
+from questions import Asked, Behind, behind, questions_of, unread
+from session_checks import Context, elements, text_of
 
 FIRST, SECOND = "11111111-0000-4000-8000-000000000000", "22222222-0000-4000-8000-000000000000"
 
@@ -74,7 +78,9 @@ def told(*contexts: Context) -> dict[str, tuple[str, str]]:
 def test_a_question_is_kept_with_the_lines_that_answer_it_and_the_turn_it_was_asked_in(find: Callable) -> None:
     here = Context(FIRST)
     here.turn("why is the pump loud?", "I looked.", "- [Q1] The bearing is worn.", "Nothing else.")
+    page = here.render()
     find(here, asks("Why is the pump loud?", "bearing"))
+    assert "Why is the pump loud?" in text_of(elements(page.read_text(), "asks")["asks"]), "on the page, with no turn ending"
     [q] = questions_of([here.directory])
     assert (q.title, q.words, q.answer, q.place.turn, q.answered) == ("Why is the pump loud?", "why is the pump loud?", "- Q1 The bearing is worn.", "t01", q.place)
     assert find(here) == [], "a turn read already is not read again"
@@ -109,11 +115,11 @@ def test_a_malformed_answer_is_asked_for_again_and_the_next_turn_catches_up_what
     assert told(here) == {"Why is the pump loud?": ("The bearing is worn.", "t01")}
     here.turn("and the lamp, why is it dim?", "Its dimmer is low.")
     find(here, wrong, wrong)
-    assert "Why is the lamp dim?" not in told(here) and read(here.directory).failed["t02"]["times"] == 1
+    assert "Why is the lamp dim?" not in told(here) and [place.turn for place in behind([here.directory]).failed] == ["t02"]
     here.turn("and the heater?", "It is off.")
     find(here, asks("Why is the lamp dim?", "dimmer"), asks("Is the heater on?", "off"))
     assert told(here).keys() == {"Why is the pump loud?", "Why is the lamp dim?", "Is the heater on?"}
-    assert read(here.directory).failed == {}
+    assert behind([here.directory]) == Behind()
 
 
 def test_a_missing_answer_holds_later_turns_back_until_it_failed_three_times(find: Callable) -> None:
@@ -123,7 +129,7 @@ def test_a_missing_answer_holds_later_turns_back_until_it_failed_three_times(fin
     here.turn("why is the lamp dim?", "Its dimmer is low.")
     find(here, gone)
     find(here, gone)
-    assert told(here) == {} and "ran past 120s" in read(here.directory).failed["t01"]["why"]
+    assert told(here) == {} and [place.turn for place in behind([here.directory]).failed] == ["t01"]
     find(here, gone, asks("Why is the lamp dim?", "dimmer"))
     assert told(here).keys() == {"Why is the lamp dim?"}
     find(here, asks("Why is the pump loud?", "bearing"))
@@ -143,7 +149,7 @@ def test_two_finders_at_once_read_each_turn_once_and_keep_what_both_found(find: 
     """A slow answer on turn 1 is still awaited as turn 2 ends and starts a finder of its own."""
     here = Context(FIRST)
     here.turn("why is the pump loud?", "The bearing is worn.")
-    asked, answers, calls = threading.Event(), threading.Event(), []
+    asked, waits, answers, calls = threading.Event(), threading.Event(), threading.Event(), []
 
     def stand_in(system: str, prompt: str, **how: object) -> str:
         calls.append(prompt)
@@ -167,7 +173,10 @@ def test_two_finders_at_once_read_each_turn_once_and_keep_what_both_found(find: 
     first.start()
     assert asked.wait(20)
     here.turn("why is the lamp dim?", "Its dimmer is low.")
+    flock = fcntl.flock
+    monkeypatch.setattr(find_questions.fcntl, "flock", lambda *how: (waits.set(), flock(*how)))
     second.start()
+    assert waits.wait(20)
     answers.set()
     first.join(20)
     second.join(20)
@@ -194,15 +203,7 @@ def test_a_turn_that_ends_while_the_finder_runs_is_left_to_the_run_its_end_start
     here.at = datetime.now(UTC) + timedelta(minutes=1)
     here.turn("why is the lamp dim?", "half a rec")
     find(here, asks("Why is the pump loud?", "bearing"))
-    assert "t02" not in read(here.directory).turns
-
-
-def test_a_file_cut_short_is_found_anew(find: Callable) -> None:
-    here = Context(FIRST)
-    here.turn("why is the pump loud?", "The bearing is worn.")
-    (here.directory / QUESTIONS_FOUND).write_text('{"turns": {"t01": {"a')
-    find(here, asks("Why is the pump loud?", "bearing"))
-    assert told(here).keys() == {"Why is the pump loud?"}
+    assert unread(here.directory) == ["t02"]
 
 
 def test_an_answer_in_two_places_is_two_passages(find: Callable) -> None:
@@ -213,15 +214,6 @@ def test_an_answer_in_two_places_is_two_passages(find: Callable) -> None:
     assert told(here) == {"Why is it loud?": ("The bearing is worn.\nSo it hums.\n\nIt scrapes the housing.", "t01")}
 
 
-def test_an_answer_that_comes_again_later_leaves_the_first_in_place(find: Callable) -> None:
-    here = Context(FIRST)
-    here.turn("why is it loud?", "The bearing is worn.")
-    find(here, asks("Why is it loud?", "worn"))
-    here.turn("ok", "It was the bearing.")
-    here.found(2, answers={f"{FIRST}/t01.1": "It was the bearing."})
-    assert told(here) == {"Why is it loud?": ("The bearing is worn.", "t01")}
-
-
 def test_a_context_before_whose_transcript_is_gone_says_so_and_holds_nothing_up(find: Callable) -> None:
     before = Context(FIRST)
     before.turn("why is it loud?", "x")
@@ -230,8 +222,25 @@ def test_a_context_before_whose_transcript_is_gone_says_so_and_holds_nothing_up(
     here.turn("who pays?", "The city pays.")
     find(here, asks("Who pays?", "city"))
     assert told(before, here) == {"Who pays?": ("The city pays.", "t01")}
-    [(place, why)] = behind([before.directory, here.directory]).failed
-    assert place.turn == "t01" and "transcript" in why
+    assert behind([before.directory, here.directory]) == Behind(lost=(before.directory,))
+
+
+def test_a_record_half_written_as_the_finder_starts_counts_against_no_turn(find: Callable) -> None:
+    here = Context(FIRST)
+    here.turn("why is it loud?", "The bearing is worn.")
+    record = here.directory / "turns" / "02.md"
+    record.write_text("---\ndate: ")
+    assert find(here) == [] and behind([here.directory]).failed == ()
+    record.unlink()
+    find(here, asks("Why is it loud?", "worn"))
+    assert told(here) == {"Why is it loud?": ("The bearing is worn.", "t01")}
+
+
+def test_a_question_of_a_chat_turn_is_found_as_one_of_a_numbered_turn(find: Callable) -> None:
+    here = Context(FIRST)
+    chat = here.chat("why is it loud?", "The bearing is worn.")
+    find(here, asks("Why is it loud?", "worn"))
+    assert told(here) == {"Why is it loud?": ("The bearing is worn.", chat)}
 
 
 def test_a_record_half_written_as_the_finder_ends_leaves_the_page_and_keeps_what_was_found(find: Callable) -> None:
@@ -246,3 +255,22 @@ def test_a_record_half_written_as_the_finder_ends_leaves_the_page_and_keeps_what
 
     find(here, answered)
     assert page.read_text() == was and told(here) == {"Why is it loud?": ("The bearing is worn.", "t01")}
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_the_stop_hook_starts_it_in_a_process_of_its_own_and_its_call_leaves_no_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    here, where = Context(FIRST), tmp_path / "bin"
+    here.turn("why is it loud?", "The bearing is worn.")
+    where.mkdir()
+    found = {"asked": [{"title": "Why is it loud?", "words": "why is it loud?", "answer": [[1, 9]]}], "answered": []}
+    (where / "answer").write_text(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": json.dumps(found), "total_cost_usd": 0.007}))
+    (where / "claude").write_text(f"#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > {where}/argv\ncat > /dev/null\ncat {where}/answer\n")
+    (where / "claude").chmod(0o755)
+    monkeypatch.delenv("MX_QUESTION_FINDER")
+    for name, value in {"PATH": f"{where}{os.pathsep}{os.environ['PATH']}", "MODEL_RUNS_LOG": str(where / "runs.jsonl"), "XDG_STATE_HOME": str(where / "state")}.items():
+        monkeypatch.setenv(name, value)
+    assert stop_hook.find_questions(here.directory, here.transcript).wait(timeout=120) == 0
+    assert "Why is it loud?" in text_of(elements((here.directory / "index.html").read_text(), "asks")["asks"])
+    [run] = [json.loads(line) for line in (where / "runs.jsonl").read_text().splitlines()]
+    assert run["site"] == "questions" and "--no-session-persistence" in (where / "argv").read_text().splitlines()

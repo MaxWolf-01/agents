@@ -94,11 +94,6 @@ def test_a_call_that_gave_no_line_leaves_the_turn_as_it_was_and_says_why_in_the_
     assert entry["verb"] == "now-line" and entry["why"]
 
 
-@pytest.mark.parametrize("site", model_call.MODELS)
-def test_the_calls_made_at_every_turn_alone_leave_no_session(site: str) -> None:
-    assert ("--unsaved" in model_call.command_of("the system", site, "low", 45)) == (site in ("now-line", "questions"))
-
-
 def test_the_hook_starts_the_script_on_the_sessions_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def in_this_process(argv: list[str], **_: object) -> None:
         monkeypatch.setattr(sys, "argv", argv[1:])

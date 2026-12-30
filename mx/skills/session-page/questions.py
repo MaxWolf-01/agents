@@ -10,7 +10,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 QUESTIONS_FOUND = "questions.json"
-CARRIED = "00.md"  # under a session's `turns/`, the record a pickup writes, which is no turn of the session's own
+# Under a session's `turns/`, the record of what the page of the session before left open, which `pickup.py` writes and no
+# turn of the session's own does. Its questions and to-dos keep their tags, so the session's own number on from them.
+CARRIED = "00.md"
 
 
 @dataclass(frozen=True)
@@ -42,28 +44,27 @@ class Found:
     """What one context's file holds, by the id of a turn's block."""
 
     turns: dict[str, dict]  # a turn that was read: `at`, `asked` (title, words, answer), `answered` (question, answer)
-    failed: dict[str, dict]  # a turn whose reading failed and has not succeeded since: `times`, `why`
+    failed: dict[str, int]  # how often a turn's reading has failed that has not succeeded since
+    lost: bool = False  # the transcript of the context is not on this host, so its other turns cannot be read
 
 
 def read(directory: Path) -> Found:
-    """A file that does not parse is as good as none: the finder reads the turns again."""
     try:
-        held = json.loads((directory / QUESTIONS_FOUND).read_text())
-        return Found(held["turns"], held["failed"])
-    except (OSError, ValueError, KeyError, TypeError):
+        return Found(**json.loads((directory / QUESTIONS_FOUND).read_text()))
+    except FileNotFoundError:
         return Found({}, {})
 
 
 def dumped(found: Found) -> str:
-    return json.dumps({"turns": found.turns, "failed": found.failed}, ensure_ascii=False, indent=1) + "\n"
+    return json.dumps(vars(found), ensure_ascii=False, indent=1) + "\n"
 
 
 def with_turn(found: Found, turn: str, entry: dict) -> Found:
-    return Found(found.turns | {turn: entry}, {k: v for k, v in found.failed.items() if k != turn})
+    return replace(found, turns=found.turns | {turn: entry}, failed={k: v for k, v in found.failed.items() if k != turn})
 
 
-def with_failure(found: Found, turn: str, why: str) -> Found:
-    return replace(found, failed=found.failed | {turn: {"times": found.failed.get(turn, {}).get("times", 0) + 1, "why": why}})
+def with_failure(found: Found, turn: str) -> Found:
+    return replace(found, failed=found.failed | {turn: found.failed.get(turn, 0) + 1})
 
 
 def unread(directory: Path) -> list[str]:
@@ -76,14 +77,16 @@ def unread(directory: Path) -> list[str]:
 class Behind:
     """What keeps the list of questions from being whole."""
 
-    failed: tuple[tuple[Place, str], ...] = ()  # each turn that could not be read, and why
+    failed: tuple[Place, ...] = ()  # each turn that could not be read, and is tried again
     waiting: int = 0  # turns nobody has tried yet, where that is more than the one whose end starts the finder
+    lost: tuple[Path, ...] = ()  # each context with turns nobody read, whose transcript is gone
 
 
 def behind(contexts: Iterable[Path]) -> Behind:
-    left = [(Place(directory, turn), read(directory).failed.get(turn)) for directory in contexts for turn in unread(directory)]
-    untried = sum(failed is None for _, failed in left)
-    return Behind(tuple((place, failed["why"]) for place, failed in left if failed), untried if untried > 1 else 0)
+    left = [(directory, read(directory), turns) for directory in contexts if (turns := unread(directory))]
+    failed = tuple(Place(directory, turn) for directory, found, turns in left if not found.lost for turn in turns if turn in found.failed)
+    untried = sum(len(turns) for _, found, turns in left if not found.lost) - len(failed)
+    return Behind(failed, untried if untried > 1 else 0, tuple(directory for directory, found, _ in left if found.lost))
 
 
 def questions_of(contexts: Iterable[Path]) -> tuple[Asked, ...]:

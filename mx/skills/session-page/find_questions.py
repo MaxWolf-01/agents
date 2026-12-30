@@ -24,6 +24,7 @@ import re
 import sys
 import textwrap
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -76,23 +77,21 @@ def catch_up(context: Path, transcript: Path | None, contexts: list[Path], began
     """Read the context's unread turns. `contexts` are those whose open questions a turn may answer, its own last."""
     if not (left := set(unread(context))):
         return
-    found = read(context)
+    transcript = transcript or transcript_of(context.parent.parent, context.name)
+    found = replace(read(context), lost=transcript is None)
+    if transcript is None:
+        return write_whole(context / QUESTIONS_FOUND, dumped(found))
     try:
-        if (transcript := transcript or transcript_of(context.parent.parent, context.name)) is None:
-            raise FileNotFoundError("the session's transcript is not on this host")
         session = read_session(context, transcript)
-    except (RecordError, OSError) as e:
-        for turn in left:
-            found = with_failure(found, turn, str(e)[:300])
-        write_whole(context / QUESTIONS_FOUND, dumped(found))
+    except (RecordError, OSError) as e:  # a record being written: the end of its turn starts another run
         return session_log.log(context.name, questions="no turn read", why=str(e)[:300])
     turns = [t for t in in_order(list(session.turns), list(session.chats)) if block_id(t) in left and (t.written is None or t.written <= began)]
-    tried = lambda t: found.failed.get(block_id(t), {}).get("times", 0) >= TRIES
+    tried = lambda t: found.failed.get(block_id(t), 0) >= TRIES
     for turn in sorted(turns, key=tried):
         try:
             entry = look_through(turn, [q for q in questions_of(contexts) if not q.answer])
         except (*model_call.FAILED, ValueError) as e:
-            found = with_failure(found, block_id(turn), str(e)[:300])
+            found = with_failure(found, block_id(turn))
             session_log.log(context.name, questions="turn not read", turn=block_id(turn), why=str(e)[:300])
         else:
             found = with_turn(found, block_id(turn), entry)

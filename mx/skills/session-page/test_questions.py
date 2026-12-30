@@ -5,7 +5,7 @@ Run: pytest test_questions.py"""
 
 import re
 
-from questions import questions_of, dumped, read, with_failure
+from questions import Found, questions_of, dumped, read, with_failure
 from session_checks import Context, anchors, elements, text_of
 
 FIRST, SECOND = "11111111-0000-4000-8000-000000000000", "22222222-0000-4000-8000-000000000000"
@@ -47,17 +47,35 @@ def test_a_question_of_the_context_before_leads_to_that_contexts_page_and_so_do_
     assert FIRST[:8] in re.search(r'data-words="([^"]*)"', found["Is the lamp on?"])[1], "asked again, it says whose turn it was"
 
 
-def test_the_page_says_which_turn_was_not_read_and_why_and_how_many_wait() -> None:
+def test_the_page_says_which_turn_was_not_read_and_how_many_wait() -> None:
     here = Context(FIRST)
     for _ in range(3):
         here.turn("a", "x")
     here.found(1, ("Why is the pump loud?", ""))
     said = lambda: text_of(elements(here.render().read_text(), "asks")["asks"])
     assert "2 turns" in said()
-    (here.directory / "questions.json").write_text(dumped(with_failure(read(here.directory), "t02", "ran past 120s")))
-    assert "turn 02" in said() and "ran past 120s" in said() and "turns" not in said(), "the newest turn is being read as the page is written"
+    (here.directory / "questions.json").write_text(dumped(with_failure(read(here.directory), "t02")))
+    assert "turn 02" in said() and "turns" not in said(), "the newest turn is being read as the page is written"
     here.found(2)
     assert "turn 02" not in said()
+
+
+def test_a_question_asked_in_a_chat_turn_leads_to_it_and_its_icon_says_what_it_is() -> None:
+    here = Context(FIRST)
+    chat = here.chat("why?", "The bearing is worn.")
+    here.found(chat, ("Why is the pump loud?", "The bearing is worn."))
+    row = rows(here.render().read_text())["Why is the pump loud?"]
+    assert [a["href"] for a, _ in anchors(row)] == [f"#{chat}"]
+    assert re.search(r'<span class="v-num ask-turn" role="img" aria-label="[^"]*chat[^"]*" data-tip="[^"]*bearing', row)
+
+
+def test_a_context_whose_transcript_is_gone_is_named_as_one_whose_questions_may_be_missing() -> None:
+    before = Context(FIRST)
+    before.turn("a", "x")
+    (before.directory / "questions.json").write_text(dumped(Found({}, {}, lost=True)))
+    here = Context(SECOND, day=1, before=FIRST)
+    here.turn("go on", "x")
+    assert FIRST[:8] in text_of(elements(here.render().read_text(), "asks")["asks"])
 
 
 def test_a_page_with_no_question_holds_no_list() -> None:

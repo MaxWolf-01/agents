@@ -1115,7 +1115,7 @@ with sync_playwright() as pw:
         TURNS = '''(() => { const said = document.querySelector("#turns-pane .fold-head.at")
           return [document.querySelector(".blk.cur")?.id.replace(/^t/, ""), said ? ["more", ...(said.parentElement.open ? ["open"] : [])] : []] })()'''
         out["turns"] = []
-        for key in ("j", "j", "Enter", "j", "j", "j", "k"):
+        for key in ("j", "j", "Enter", "o", "o", "j", "j", "j", "k"):
             page.keyboard.press(key)
             out["turns"].append(page.evaluate(TURNS))
         out["A"] = []
@@ -2109,7 +2109,7 @@ def test_every_fold_is_one_kind_of_row_that_its_columns_keys_stop_at_and_open(wa
     assert [step[0] for step in tasks[:5]] == ["A1", "1 more", "1 more", "answered 1", "answered 1"], "a closed fold's head is the last stop"
     assert [step[1] for step in tasks[4:8]] == [False, True, False, True], "Enter, o, Enter"
     assert tasks[8][0] == "Q1" and tasks[9] == ["answered 1", True] and tasks[10] == ["answered 1", False], "into what it holds, back, and closed"
-    assert seen["turns"] == [["02", []], ["02", ["more"]], ["02", ["more", "open"]], [newer, []], [older, []], ["01", []], [older, []]]
+    assert seen["turns"] == [["02", []], ["02", ["more"]], ["02", ["more", "open"]], ["02", ["more"]], ["02", ["more", "open"]], [newer, []], [older, []], ["01", []], [older, []]]
     assert seen["A"] == [["answered 1", True], ["answered 1", True], ["answered 1", False]], "it shows the list where the tasks are out of view, and closes one in view"
     assert seen["marked"] == [True] * 2, "a head the keys are on looks unlike itself without them, in each column"
     assert seen["tabbed"] == [False, True], "Enter on a control Tab came to from a fold's head is the control's"

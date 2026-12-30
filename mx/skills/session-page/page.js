@@ -358,7 +358,7 @@ const fetchBrought = async () => {
       }
       await stageOn(session, doc)
     } catch (e) {
-      // a session whose unit the hub let go of has nothing left to bring
+      // a session whose unit the hub let go of with nothing staged there has nothing to bring
       if (!e.message.startsWith("no unit")) say(`what was staged on the page before may not all be here: ${e.message}`)
     }
   }
@@ -766,7 +766,7 @@ if (waiting) {
   // a click and Tab put the keys on a fold's head as ] does, and Tab takes them on to the next control, whose Enter is its own
   waiting.addEventListener("focusin", (e) => {
     if (isHead(e.target)) at = stops().indexOf(e.target)
-    else if (e.target !== waiting && current() && isHead(current())) at = -1
+    else if (e.target !== waiting && current() && (isHead(current()) || e.target.closest("#asks"))) at = -1
     else return
     draw()
   })

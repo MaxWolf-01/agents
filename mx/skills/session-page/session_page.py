@@ -73,7 +73,7 @@ from house_css import SCRIPTS, house_css  # noqa: E402
 from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
 from session_dir import AGENT_REPO, ARTEFACTS, FORKED_FROM, MADE_IN, NOTES, PAGES, SESSIONS, agent_repo_at, agent_repo_of, pages_directory  # noqa: E402  where the session's directory sits
 from found_threads import Thread, Threads, read as read_threads  # noqa: E402  what the context before left without a home
-from questions import Asked, Behind, Place, behind, questions_of  # noqa: E402  what the user asked to understand something, as find_questions.py found it
+from questions import CARRIED, Asked, Behind, Place, behind, questions_of  # noqa: E402  what the user asked to understand something, as find_questions.py found it
 from session_plan import PLAN, PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the tasks column draws
 
 PAGE = "index.html"  # the rendered page, in the session's own directory
@@ -85,9 +85,6 @@ LOG = "tool-calls.js"
 # handoff skill's `pickup.py` writes once. The link forward from that session's page is read from
 # it, not written.
 PREVIOUS = "previous"
-# Under a session's `turns/`, the record of what the page of the session before left open, which `pickup.py` writes and no
-# turn of the session's own does. Its questions and to-dos keep their tags, so the session's own number on from them.
-CARRIED = "00.md"
 CARRIED_ITEM = re.compile(r"^- \[([^\]]+)\]", re.M)  # the handle a question or a to-do of that record opens with
 # Each `previous` this process has read, by path: the file's identity, size and change times as it
 # was read, and the session it named. `successors` asks every session beside the one being read
@@ -2252,17 +2249,17 @@ def column(v: View, now: datetime) -> str:
   </aside>"""
 
 
-# What the column lists, in its order: how many of a group show before the rest is asked for, and what the rest is called,
-# for one and for more.
-LINK_GROUPS = {"pages": (8, "more", "more"), "outside": (5, "more", "more"), "files": (0, "file", "files"), "tickets": (0, "ticket", "tickets")}
+# What the column lists, in its order, and how many of a group show before the rest is asked for.
+LINK_GROUPS = {"pages": 8, "outside": 5, "files": 0, "tickets": 0}
 
 
 def link_group(name: str, items: list[Linked]) -> str:
-    most, one, many = LINK_GROUPS[name]
+    most = LINK_GROUPS[name]
     rows = lambda some: f'<ul>{"".join(map(link_row, some))}</ul>'
     rest = items[most:]
     icon = ICONS[artefact_type(rest[0].shown.link.path)[0]] if rest and not most else ""
-    folded = (f'<details class="more-links" id="links-{name}"><summary class="fold-head">{FOLD_CHEVRON}{icon}<span>{len(rest)} {one if len(rest) == 1 else many}</span></summary>'
+    called = "more" if most else name.removesuffix("s") if len(rest) == 1 else name
+    folded = (f'<details class="more-links" id="links-{name}"><summary class="fold-head">{FOLD_CHEVRON}{icon}<span>{len(rest)} {called}</span></summary>'
               f'{rows(rest)}</details>') if rest else ""
     return f'\n    <section class="linked {name}">{rows(items[:most]) if items[:most] else ""}{folded}</section>' if items else ""
 
@@ -2381,7 +2378,6 @@ ICONS = {
     "what": svg('<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>'),
     "pin": svg('<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>', 15),
     "again": svg('<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>', 14),
-    "search": svg('<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>', 15),
     "clock": svg('<path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/>', 14),
     "person": svg('<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>', 14),
     "agent": svg('<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>', 14),
@@ -2558,25 +2554,21 @@ def answered_list(session: Session) -> str:
 # ---- what the user asked to understand something ----------------------------------
 
 
-SEARCHED = 8  # questions, past which the list has a search field
-
-
 def asks_list(v: View) -> str:
     """The questions the user asked to understand something, each opening to their words, its answer and the turn it came
     from. asks.js orders them, pins them and stages one to be asked again."""
     if not v.asked and v.behind == Behind():
         return ""
-    says = f"Search your {len(v.asked)} questions"
-    find = f'<label class="find">{ICONS["search"]}<input type="search" id="asks-find" aria-label="{says}" placeholder="{says}"></label>' if len(v.asked) > SEARCHED else ""
-    before = [context.name for context in dict.fromkeys(q.place.context for q in v.asked) if context != v.session.directory]
+    before = [context.name for context in sessions_before(v.session.directory)]
     return (f'<section class="asks" id="asks" aria-labelledby="asks-title" data-before="{esc(json.dumps(before))}"><h3 class="v-meta" id="asks-title">what you asked</h3>'
-            f'{find}{behind_line(v.behind)}<div class="asks-list" id="asks-list">{"".join(ask_row(q, v.session.directory) for q in v.asked)}</div></section>')
+            f'{behind_line(v.behind)}<div class="asks-list" id="asks-list">{"".join(ask_row(q, v.session.directory) for q in v.asked)}</div></section>')
 
 
 def behind_line(b: Behind) -> str:
-    lines = [f"No look for questions in {named_turn(place)}: {why}. The end of the next turn tries again." for place, why in b.failed[:1]]
+    lines = [f"The look for questions in {named_turn(place)} failed. The end of the next turn tries again." for place in b.failed[:1]]
     lines += [f"{len(b.failed) - 1} more turns could not be read either."] * (len(b.failed) > 1)
     lines += [f"{b.waiting} turns are still to be looked through for questions."] * bool(b.waiting)
+    lines += [f"Questions of session {context.name[:8]} may be missing: its transcript is not on this machine." for context in b.lost]
     return f'<p class="asks-behind">{esc(" ".join(lines))}</p>' if lines else ""
 
 
@@ -2593,10 +2585,10 @@ def ask_row(q: Asked, own: Path) -> str:
     answer = f'<div class="prose">{answer_html(q.answer, q.answered.context, own)}</div>' if q.answered else '<p class="ask-none">No answer yet.</p>'
     return f"""
 <details class="ask" data-ask="{esc(q.id)}" data-turn="{q.place.turn if here else ""}" data-from="{"" if here else f"before the handoff, {q.at[:10]}"}" data-answered="{int(bool(q.answer))}" data-words="{esc(f"Again, from {named_turn(q.place)}{came}: {q.words}")}">
-  <summary><span class="v-num ask-turn"{tip(f"{named_turn(q.place)[0].upper()}{named_turn(q.place)[1:]}{came}{chr(10)}{headline_of(q.place)}")}>{q.place.number or ICONS["note"]}</span><span class="ask-state" role="img"></span><span class="ask-title"><span class="ask-q">{strip_links(inline(q.title, paths=False))}</span>{"" if q.answer else ' <span class="ask-says">no answer yet</span>'}</span><button type="button" class="ib ask-pin" data-ask-act="pin" aria-keyshortcuts="s">{ICONS["pin"]}</button></summary>
+  <summary><span class="v-num ask-turn"{"" if q.place.number else ' role="img" aria-label="a chat turn"'}{tip(f"{named_turn(q.place)[0].upper()}{named_turn(q.place)[1:]}{came}{chr(10)}{headline_of(q.place)}")}>{q.place.number or ICONS["note"]}</span><span class="ask-state" role="img"></span><span class="ask-title"><span class="ask-q">{strip_links(inline(q.title, paths=False))}</span>{"" if q.answer else ' <span class="ask-says">no answer yet</span>'}</span><button type="button" class="ib ask-pin" data-ask-act="pin" aria-keyshortcuts="s">{ICONS["pin"]}</button></summary>
   <div class="ask-body"><p class="ask-words">{esc(q.words)}</p>{answer}
   <p class="ask-places">{places}</p>
-  <p class="ask-acts"><button type="button" class="ask-act" data-ask-act="pin"></button><button type="button" class="ask-act" data-ask-act="again" aria-keyshortcuts="w">{ICONS["again"]}<span></span></button></p></div>
+  <p class="ask-acts"><button type="button" class="ask-act" data-ask-act="pin">{ICONS["pin"]}<span></span></button><button type="button" class="ask-act" data-ask-act="again" aria-keyshortcuts="w">{ICONS["again"]}<span></span></button></p></div>
 </details>"""
 
 

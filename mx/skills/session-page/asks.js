@@ -4,7 +4,7 @@
 // A question is pinned until the reader marks it seen, which is a press of its own: opening one only reads it.
 // `state.asks[id]`: {seen: marked seen, read: opened with its answer there}. `state.again[id]`: the text that asks it again.
 const asks = (() => {
-  const box = document.getElementById("asks"), list = document.getElementById("asks-list"), find = document.getElementById("asks-find")
+  const box = document.getElementById("asks"), list = document.getElementById("asks-list")
   const review = document.getElementById("review")
   const rows = box ? [...list.querySelectorAll(".ask")] : []  // the newest turn first, as rendered
   const idOf = (row) => row.dataset.ask
@@ -36,23 +36,25 @@ const asks = (() => {
   }
   const pin = (row) => {
     const shown = seen(), next = shown[shown.indexOf(row) + 1] || shown[shown.indexOf(row) - 1], held = row.contains(document.activeElement)
-    if (mark(row, { seen: pinned(row) }) && held) (next || row).querySelector("summary").focus({ preventScroll: true })
+    if (!mark(row, { seen: pinned(row) })) return
+    if (!pinned(row)) row.open = false
+    if (held) (next || row).querySelector("summary").focus({ preventScroll: true })
   }
+
+  const putBack = new Set()  // rows a reload opened again, whose answer may be new to the reader
 
   // ---- the list
 
   const SHOWN = 8  // of the pinned ones and of the seen ones, before the rest is asked for
   const whole = new Set()  // the groups shown whole
   const seen = () => rows.filter((row) => row.checkVisibility()).sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1))
-  const words = () => (find ? find.value.toLowerCase().split(/\s+/).filter(Boolean) : [])
-  const holds = (row, wanted) => { const text = row.textContent.toLowerCase(); return wanted.every((w) => text.includes(w)) }
   const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls, textContent: text })
 
   const order = () => {
-    const wanted = words(), out = []
+    const out = []
     for (const group of ["pinned", "seen"]) {
-      const some = rows.filter((row) => pinned(row) === (group === "pinned") && holds(row, wanted))
-      const cut = wanted.length || whole.has(group) ? some.length : SHOWN
+      const some = rows.filter((row) => pinned(row) === (group === "pinned"))
+      const cut = whole.has(group) ? some.length : SHOWN
       if (out.length && some.length) out.push(el("div", "t-gap", ""))
       let from = ""
       some.slice(0, cut).forEach((row) => {
@@ -65,7 +67,6 @@ const asks = (() => {
         out.push(more)
       }
     }
-    if (wanted.length && !out.length) out.push(el("p", "ask-none", "None of them holds these words."))
     return out
   }
   const same = (now) => now.length === list.children.length && now.every((x, i) => x === list.children[i])
@@ -83,7 +84,8 @@ const asks = (() => {
     set(row.querySelector(".ask-state"), ...MEANS[as])
     const [icon, word] = row.querySelectorAll('[data-ask-act="pin"]'), act = row.querySelector('[data-ask-act="again"]')
     set(icon, up ? "Pinned: mark it seen" : "Seen: pin it again", up ? "It stays above the others until you mark it seen, opened or not. s does it too." : "It goes back above the ones you have seen. s does it too.")
-    word.textContent = up ? "mark seen" : "pin again"
+    word.lastElementChild.textContent = up ? "mark seen" : "pin again"
+    word.dataset.tip = icon.dataset.tip
     act.classList.toggle("on", staged)
     act.setAttribute("aria-pressed", staged)
     act.lastElementChild.textContent = staged ? "goes with your next message" : "ask again with your next message"
@@ -92,8 +94,6 @@ const asks = (() => {
   const drawAll = () => { if (box) { rows.forEach(drawRow); drawList(); window.dispatchEvent(new Event("asks")) } }
 
   if (box) {
-    find?.addEventListener("input", drawList)
-    find?.addEventListener("keydown", (e) => { if (e.key === "Escape") { find.value = ""; drawList(); find.blur() } })
     // a click on a control in the row's head opens and closes nothing
     list.addEventListener("click", (e) => {
       const act = e.target.closest("[data-ask-act]")
@@ -103,7 +103,7 @@ const asks = (() => {
       act.dataset.askAct === "pin" ? pin(row) : again(row)
     })
     rows.forEach((row) => row.addEventListener("toggle", () => {
-      if (row.open && row.dataset.answered === "1" && !marks(row).read) read.then(() => mark(row, { read: true }))
+      if (!putBack.delete(row) && row.dataset.answered === "1" && !marks(row).read) read.then(() => mark(row, { read: true }))
       refade()
     }))
   }
@@ -136,7 +136,7 @@ const asks = (() => {
   const titleOf = (id) => rows.find((row) => idOf(row) === id)?.querySelector(".ask-q").textContent || "your question"
   const reviewed = () => Object.entries(state.again).map(([id, text]) =>
     `<div class="again" data-again="${esc(id).replace(/"/g, "&quot;")}"><textarea class="note-in" rows="2" aria-label="ask again: ${esc(titleOf(id)).replace(/"/g, "&quot;")}">${esc(text)}</textarea>` +
-    `<button type="button" class="ask-act">take it out</button></div>`).join("")
+    `<button type="button" class="ask-act" data-tip="Take it out\nIt stays in the list of what you asked.">${rows[0]?.querySelector('[data-ask-act="again"] svg').outerHTML || ""}take it out</button></div>`).join("")
   const editing = () => !!document.activeElement?.closest?.(".again textarea")
   review.addEventListener("input", (e) => {
     const one = e.target.closest(".again")
@@ -154,8 +154,13 @@ const asks = (() => {
   review.addEventListener("focusout", (e) => {
     if (!e.target.closest(".again textarea")) return
     for (const [id, text] of Object.entries(state.again)) if (!text.trim()) { delete state.again[id]; persist() }
-    setTimeout(() => { if (!reloadWouldLose()) { draw(); if (hub) parent.pageFree?.(window) } })
+    setTimeout(settle)
   })
+  const settle = () => {
+    // a redraw between a button's press and its release takes the click
+    if (review.matches(":active")) return addEventListener("pointerup", () => setTimeout(settle), { once: true })
+    if (!reloadWouldLose()) { draw(); if (hub) parent.pageFree?.(window) }
+  }
   review.addEventListener("click", (e) => {
     const b = e.target.closest(".again .ask-act")
     if (!b || reading()) return
@@ -187,6 +192,6 @@ const asks = (() => {
   return {
     draw: drawAll, key, texts, reviewed, editing, sent, bring, step: () => step(1), rows, stateOf, MEANS,
     open: () => rows.filter((row) => row.open).map(idOf),
-    reopen: (ids) => rows.forEach((row) => { if (ids.includes(idOf(row))) row.open = true }),
+    reopen: (ids) => rows.forEach((row) => { if (ids.includes(idOf(row)) && !row.open) { putBack.add(row); row.open = true } }),
   }
 })()

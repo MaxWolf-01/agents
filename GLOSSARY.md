@@ -330,7 +330,8 @@ _Avoid_: session artifact, transcript, notebook, log
 
 **Question of understanding**:
 A question the user asks a session in order to understand something, as against one that asks for work or answers the session's own.
-_Avoid_: user question, ask, open question
+_Avoid_: user question, open question
+_In code_: `Asked`, `asks`
 
 **Turn notes**:
 What a session hands over of one turn for its page: the facts, the user's calls with their options, the to-dos and the artefacts, in no reader's words yet.

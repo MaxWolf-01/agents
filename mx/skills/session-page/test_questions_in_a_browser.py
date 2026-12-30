@@ -15,7 +15,7 @@ from session_checks import Context, hub_tab
 pytestmark = pytest.mark.full_path
 
 SHOW = Path(__file__).resolve().parents[1] / "show"
-FIRST, SECOND = "11111111-0000-4000-8000-000000000000", "22222222-0000-4000-8000-000000000000"
+FIRST, SECOND, THIRD = "11111111-0000-4000-8000-000000000000", "22222222-0000-4000-8000-000000000000", "33333333-0000-4000-8000-000000000000"
 
 # `list` reads the questions as the user does: those in view, in their order, each with its turn, its state's words and
 # whether it is pinned.
@@ -58,6 +58,13 @@ with sync_playwright() as pw:
     def shown():
         settle()
         return frame().evaluate(LIST)
+    def again_loaded():  # the page in the tab, over what the hub kept of it
+        page.evaluate("kept = saved.at(-1) ?? kept")
+        frame().evaluate("window.old = true")
+        with page.expect_event("framenavigated"):
+            frame().evaluate("setTimeout(() => location.reload())")
+        frame().wait_for_function("!window.old && document.readyState === 'complete'")
+        settle()
     press = page.tap if phone else page.click
     out = {}
     exec(steps)
@@ -104,17 +111,16 @@ ask("lamp").locator("summary").click()
 out["opened"] = shown()
 ask("lamp").locator("summary [data-ask-act=pin]").click()
 out["seen"] = shown()
-out["still open"] = ask("lamp").get_attribute("open")
+out["put away"] = ask("lamp").get_attribute("open")
 page.reload()
 out["reloaded"] = shown()
-out["open after the reload"] = ask("lamp").get_attribute("open")
 ask("lamp").locator("summary [data-ask-act=pin]").click()
 out["pinned again"] = shown()
 """)
     assert out["first"] == [["Is the lamp on?", FRESH, PINNED], ["Who pays?", NONE, PINNED], ["Why is the pump loud?", FRESH, PINNED]]
     assert out["opened"] == [["Is the lamp on?", READ, PINNED], *out["first"][1:]], "read, and where it was"
     assert out["seen"] == [*out["first"][1:], ["Is the lamp on?", READ, SEEN]]
-    assert out["reloaded"] == out["seen"] and out["still open"] == out["open after the reload"] == ""
+    assert out["reloaded"] == out["seen"] and out["put away"] is None
     assert out["pinned again"] == out["opened"]
 
 
@@ -151,10 +157,8 @@ out["list"] = shown()
 out["batch"] = frame().evaluate("waitingBatch()")
 out["left there"] = page.evaluate("Object.values(elsewhere)[0].again")
 out["kept here"] = page.evaluate("saved.at(-1)")
-page.evaluate("kept = saved.at(-1)")
 page.evaluate("Object.values(elsewhere)[0].asks = {}")
-frame().evaluate("location.reload()")
-page.wait_for_timeout(300)
+again_loaded()
 out["reloaded"] = shown()
 """, tab=hub_tab(page, None, {FIRST: before}))
     assert out["list"] == [["Is it raining?", FRESH, PINNED], ["Is the lamp on?", FRESH, PINNED], ["Who pays?", NONE, PINNED], ["Why is the pump loud?", READ, SEEN]]
@@ -171,7 +175,7 @@ ask("Who pays").locator("summary").click()
 out["says"] = [again().inner_text(), again().get_attribute("data-tip")]
 again().click(); settle()
 out["staged"] = [frame().evaluate("waitingBatch()"), frame().evaluate("waitingStaged()"), again().get_attribute("aria-pressed")]
-frame().evaluate("location.reload()"); page.wait_for_timeout(300); settle()
+again_loaded()
 out["reloaded"] = frame().evaluate("waitingBatch()")
 again().click(); settle()
 out["taken out"] = [frame().evaluate("waitingBatch()"), frame().evaluate("waitingStaged()"), again().get_attribute("aria-pressed")]
@@ -189,7 +193,7 @@ again().click(); settle()
 frame().click("[data-act=review]")
 frame().click("#review .again button")
 out["out in the review"] = [frame().evaluate("waitingBatch()"), frame().locator("#review .again").count()]
-""".replace('frame().evaluate("location.reload()")', 'page.evaluate("kept = saved.at(-1)"); frame().evaluate("location.reload()")'), tab=hub_tab(page, None))
+""", tab=hub_tab(page, None))
     word, tip = out["says"]
     assert "message" in word and "message" in tip, "where it goes is said by its label and on hover"
     assert out["staged"][0].endswith("so who pays?") and "turn 02" in out["staged"][0] and out["staged"][1:] == [1, "true"]
@@ -220,40 +224,39 @@ page.keyboard.press("Escape"); out["Escape"] = at()
 
 @pytest.mark.starts_process
 def test_every_symbol_of_the_list_says_what_it_means_on_hover_and_to_a_screen_reader() -> None:
-    page = three_turns().render()
-    out = drive(page, """
+    here = three_turns()
+    here.found(here.chat("message", "x"), ("Is it raining?", "No."))
+    out = drive(here.render(), """
 settle()
 ask("pump").locator("summary").click()
 out["symbols"] = page.evaluate('''() => [...document.querySelectorAll("#asks svg, #asks .ask-state")].filter((x) => x.checkVisibility()).map((x) => {
-  const said = x.closest("[data-tip]"), words = x.closest("a, button")?.innerText.trim() || x.closest(".find")?.querySelector("input").ariaLabel
-  return [!!said || !!words, !!(words || x.ariaLabel || x.closest("[aria-label]"))] })''')
+  const words = x.closest("a, button")?.innerText.trim()
+  return [!!(x.closest("[data-tip]")?.dataset.tip || words), !!(words || x.ariaLabel || x.closest("[aria-label]"))] })''')
 ask("Who pays").locator(".ask-state").hover()
-page.wait_for_function("document.querySelector('.tip.on')")
-out["tip"] = page.inner_text(".tip.on")
+tip = lambda says: page.wait_for_function("(says) => document.querySelector('.tip.on')?.textContent.startsWith(says)", arg=says)
+tip("No answer yet")
+pin = ask("lamp").locator("summary [data-ask-act=pin]")
+pin.hover(); tip("Pinned")
+pin.click(); settle()
+page.mouse.move(0, 0)
+pin.hover(); tip("Seen")
 """)
     assert len(out["symbols"]) >= 6 and all(hover and reader for hover, reader in out["symbols"])
-    assert out["tip"].startswith("No answer yet")
 
 
 @pytest.mark.starts_process
-def test_many_questions_show_the_newest_and_the_rest_on_demand_or_by_a_search() -> None:
+def test_many_questions_show_the_newest_and_the_rest_on_demand() -> None:
     here = Context(FIRST)
     for n in range(1, 13):
         here.turn(f"message {n}", "x")
-        here.found(n, (f"What is number {n:02d}?", f"It is the {'pump' if n == 2 else 'lamp'}."))
+        here.found(n, (f"What is number {n:02d}?", "It is the lamp."))
     out = drive(here.render(), """
 out["first"] = shown()
 page.click(".ask-more")
 out["all"] = shown()
-page.reload()
-page.fill("#asks-find", "PUMP it")
-out["found"] = shown()
-page.fill("#asks-find", "no such words")
-out["none"] = [shown(), page.inner_text("#asks-list")]
 """)
     assert [t for t, _, _ in out["first"]] == [f"What is number {n:02d}?" for n in range(12, 4, -1)]
-    assert len(out["all"]) == 12 and [t for t, _, _ in out["found"]] == ["What is number 02?"], "by the words of its answer"
-    assert out["none"][0] == [] and out["none"][1]
+    assert [t for t, _, _ in out["all"]] == [f"What is number {n:02d}?" for n in range(12, 0, -1)]
 
 
 @pytest.mark.starts_process
@@ -264,9 +267,10 @@ page.tap("#views [data-view=tasks]")
 ask("pump").locator("summary").tap()
 out["sizes"] = page.evaluate('''() => [...document.querySelectorAll("#asks :is(summary, button, a)")].filter((x) => x.checkVisibility()).map((x) => Math.round(x.getBoundingClientRect().height))''')
 out["wide"] = page.evaluate("[...document.querySelectorAll('#asks *')].every((x) => x.getBoundingClientRect().right <= innerWidth + 1)")
-ask("pump").locator(".ask-body [data-ask-act=pin]").tap()
 ask("pump").locator("[data-ask-act=again]").tap()
+ask("pump").locator(".ask-body [data-ask-act=pin]").tap()
 out["list"], out["batch"] = shown(), page.evaluate("waitingBatch()")
+ask("pump").locator("summary").tap()
 ask("pump").locator(".ask-go").tap()
 settle()
 out["view"] = page.get_attribute("body", "data-view")
@@ -293,6 +297,7 @@ settle()
 @pytest.mark.starts_process
 def test_the_scroll_bar_marks_each_turn_and_where_the_user_asked_and_says_so_on_hover_and_to_a_screen_reader() -> None:
     here = three_turns()
+    here.found(2, ("Who pays?", ""), ("Who comes?", "The plumber."))
     here.turn("message 4", *["A line of the turn.\n"] * 40)
     out = drive(here.render(), MARK + """
 out["marks"] = page.evaluate("[...document.querySelectorAll('#strip .tick')].map((t) => [t.getAttribute('href'), t.dataset.state ?? null, t.getAttribute('aria-label')])")
@@ -304,18 +309,21 @@ for n in (4, 3, 2):
 page.mouse.move(300, 300)
 out["left"] = CARD()
 ask("lamp").locator("summary").click()
+ask("Who comes").locator("summary").click()
 settle()
+out["two"] = page.get_attribute("#strip [href='#t02']", "data-state")
 page.mouse.move(*mark(3))
 out["read"] = [page.get_attribute("#strip [href='#t03']", "data-state"), CARD()]
 """)
-    assert [[turn, state] for turn, state, _ in out["marks"]] == [["#t04", None], ["#t03", "fresh"], ["#t02", "none"], ["#t01", "fresh"]]
+    assert [[turn, state] for turn, state, _ in out["marks"]] == [["#t04", None], ["#t03", "fresh"], ["#t02", "fresh"], ["#t01", "fresh"]]
     assert out["order"] == sorted(out["order"]) and len(set(out["order"])) == 4
     said = {turn: words for turn, _, words in out["marks"]}
     assert "Turn 02" in said["#t02"] and "Who pays?" in said["#t02"] and NONE in said["#t02"]
     plain, fresh, none = out["cards"]
     assert "Turn 04" in plain and "no question" in plain
     assert all(words in fresh for words in ("Turn 03", "Turn 3", "Is the lamp on?", FRESH)), "the turn, its headline, the question and what the mark means"
-    assert "Who pays?" in none and NONE in none
+    assert all(words in none for words in ("Who pays?", NONE, "Who comes?", FRESH)), "each question of the turn"
+    assert out["two"] == "none", "an answer not opened yet is marked before a question with none, and that before one opened"
     assert out["left"] is None
     assert out["read"][0] == "read" and READ in out["read"][1]
 
@@ -402,7 +410,8 @@ press("#links-tickets > summary")
 out["opened"] = names()
 page.reload()
 out["reloaded"] = names()
-colour = lambda text: page.locator("#artefacts a.artefact", has_text=text).evaluate("(a) => getComputedStyle(a).color")
+colour = lambda text: page.locator("#artefacts a.artefact", has_text=text).evaluate('''(a) => { const of = (ink) => { a.parentElement.style.color = ink; const c = getComputedStyle(a.parentElement).color; a.parentElement.style.color = ""; return c }
+  return ["--accent", "--body", "--muted"].find((ink) => of(`var(${ink})`) === getComputedStyle(a).color) }''')
 out["colours"] = [colour(text) for text in ("The plan", "The sheet", "The ticket")]
 # the hub's mark goes in right before the link
 out["marked"] = page.evaluate('''() => { const a = document.querySelector("#artefacts a.artefact"), was = a.getBoundingClientRect().top
@@ -415,4 +424,75 @@ out["view"] = page.get_attribute("body", "data-view")
 """, phone=phone)
     assert out["first"] == ["The plan", "The sheet"] and out["opened"] == out["reloaded"] == [*out["first"], "The ticket"]
     assert out["marked"], "the hub's mark stands beside the link, on its line"
-    assert len(set(out["colours"])) == 3 and out["view"] == "turns"
+    assert out["colours"] == ["--accent", "--body", "--muted"] and out["view"] == "turns"
+
+
+@pytest.mark.starts_process
+def test_what_was_marked_on_a_page_that_asked_nothing_comes_along_from_the_middle_of_a_chain_of_handoffs() -> None:
+    three_turns()
+    middle = Context(SECOND, day=1, before=FIRST)
+    middle.turn("go on", "x")
+    here = Context(THIRD, day=2, before=SECOND)
+    here.turn("and on", "x")
+    pump = f"{FIRST}/t01.1"
+    out = drive(here.render(), """
+out["list"], out["batch"] = shown(), frame().evaluate("waitingBatch()")
+""", tab=hub_tab(here.render(), None, {SECOND: {"staged": {}, "sent": {}, "asks": {pump: {"seen": True}}, "again": {pump: "Again: why?"}}}))
+    assert out["list"][-1] == ["Why is the pump loud?", FRESH, SEEN] and out["batch"] == "Again: why?"
+
+
+@pytest.mark.starts_process
+def test_an_answer_that_comes_while_its_question_is_open_is_not_opened_yet() -> None:
+    here = three_turns()
+    page = here.render()
+    first = page.with_name("first.html")
+    first.write_text(page.read_text())
+    here.turn("message 4", "The city.")
+    here.found(4, answers={f"{FIRST}/t02.1": "The city."})
+    here.render()
+    out = drive(first, f"""
+ask("Who pays").locator("summary").click()
+page.goto({page.as_uri()!r})
+settle()
+out["answered"] = [ask("Who pays").get_attribute("open"), shown()[1]]
+ask("Who pays").locator("summary").click()
+out["put away"] = shown()[1]
+""")
+    assert out["answered"] == ["", ["Who pays?", FRESH, PINNED]] and out["put away"] == ["Who pays?", READ, PINNED]
+
+
+@pytest.mark.starts_process
+def test_a_button_of_the_review_takes_its_first_press_after_a_question_was_edited() -> None:
+    page = three_turns().render()
+    out = drive(page, """
+settle()
+ask("Who pays").locator("summary").click()
+ask("Who pays").locator("[data-ask-act=again]").click(); settle()
+frame().click("[data-act=review]")
+frame().locator("#review .again textarea").fill("Again: who?")
+box = frame().locator("#review .again button").bounding_box()
+page.mouse.move(box["x"] + 5, box["y"] + 5)
+page.mouse.down()
+frame().evaluate("new Promise((done) => setTimeout(() => requestAnimationFrame(done), 50))")  # as long as a finger holds it
+page.mouse.up(); settle()
+out["batch"] = frame().evaluate("waitingBatch()")
+""", tab=hub_tab(page, None))
+    assert out["batch"] == ""
+
+
+@pytest.mark.starts_process
+def test_with_the_focus_in_a_question_no_key_acts_on_the_task_the_keys_were_on() -> None:
+    here = three_turns()
+    here.turn("message 4", "", "## Questions", "", "- [Q1] **Which pump?** Pick one.", "  - (a) The old one.", "  - (b) The new one.")
+    out = drive(here.render(), """
+settle()
+page.keyboard.press("]")
+out["on the task"] = page.locator(".t-row.at").count()
+page.keyboard.press("U"); page.keyboard.press("Enter")
+ask("lamp").locator(".ask-body [data-ask-act=again]").focus()
+page.keyboard.press("a")
+page.keyboard.press("Enter"); settle()
+out["batch"] = page.evaluate("waitingBatch()")
+""")
+    assert out["on the task"] == 1
+    assert "lamp" in out["batch"] and "Q1" not in out["batch"], "Enter presses the button, and a letter picks no option"

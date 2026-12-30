@@ -19,7 +19,7 @@ import pytest
 from hypothesis import strategies as st
 
 from questions import QUESTIONS_FOUND, dumped, read, with_turn
-from session_page import PAGE, PREVIOUS, Row, View, account, agent_repo_of, pages_directory, read_session, render_session, view
+from session_page import PAGE, PREVIOUS, Row, View, account, agent_repo_of, chat_path, chat_record, pages_directory, read_session, render_session, view
 
 SESSION = "e5ca76dc-3093-419b-aa93-b8eb8f35811f"  # the session the worked example is of
 # the sessions the hooks leave alone are marked in the environment, and the suite runs in one of
@@ -164,12 +164,23 @@ class Context:
         (self.directory / "turns" / f"{self.count:02d}.md").write_text(
             f"---\ndate: {ended:%Y-%m-%d}\nwritten: {ended.isoformat()}\n---\n\n# Turn {self.count}\n\n## Details\n\n" + "\n".join(lines) + "\n")
 
-    def found(self, turn: int, *asked: tuple[str, str], answers: dict[str, str] | None = None) -> None:
+    def chat(self, said: str, reply: str) -> str:
+        """A turn answered in chat alone; the id of its block."""
+        self.at += timedelta(minutes=10)
+        self.ended = self.at + timedelta(minutes=5)
+        with self.transcript.open("a") as f:
+            f.write(json.dumps({"type": "user", "uuid": f"c{self.at:%H%M}", "timestamp": self.at.isoformat(), "message": {"role": "user", "content": said}}) + "\n")
+        path = chat_path(self.directory / "turns", self.ended)
+        path.write_text(chat_record(reply, self.ended))
+        return path.stem
+
+    def found(self, turn: int | str, *asked: tuple[str, str], answers: dict[str, str] | None = None) -> None:
         """What the finder keeps of the turn: each question asked in it, with its answer, and each one of an earlier turn it answered, by its id."""
-        entry = {"at": (self.ended - timedelta(minutes=10 * (self.count - turn))).isoformat(),
+        ago = 0 if isinstance(turn, str) else self.count - turn
+        entry = {"at": (self.ended - timedelta(minutes=10 * ago)).isoformat(),
                  "asked": [{"title": title, "words": f"so {title.lower()}", "answer": answer} for title, answer in asked],
                  "answered": [{"question": question, "answer": answer} for question, answer in (answers or {}).items()]}
-        kept = with_turn(read(self.directory), f"t{turn:02d}", entry)
+        kept = with_turn(read(self.directory), turn if isinstance(turn, str) else f"t{turn:02d}", entry)
         (self.directory / QUESTIONS_FOUND).write_text(dumped(kept))
 
     def render(self) -> Path:
