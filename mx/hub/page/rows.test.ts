@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { all, click, texts, unit } from "./fixtures.ts";
 import { VIEW, type Placed } from "./rail.ts";
-import { besides, foundRows, hostMoves, jobsUnread, killed, listed, peek, unitRow, type Rail, type RailDo, type Start } from "./rows.ts";
+import { besides, foundRows, hostMoves, jobsUnread, killed, listed, peek, planList, rowKey, unitRow, type Rail, type RailDo, type Start } from "./rows.ts";
 import { mark, saidLine } from "./sessions.ts";
 import { dayClock } from "./times.ts";
 import { h, text, type El } from "./view.ts";
@@ -208,6 +208,12 @@ const start = (over: Partial<Start> = {}): Start => ({ ask: "k1", host: "pc", pr
 test("a start has a row in the project its session will join, saying what its host is at", () => {
   const rows = listed(rail({ starts: [start()], units: [unit("a", { number: 1 })] }));
   expect([order(rows), texts(div(rows), "span.phase")]).toEqual([["# alpha", "a", "Mend it"], ["loading the project's environment"]]);
+  const waiting = listed(rail({ starts: [start({ phase: "reading", title: "Linked session", prompt: "" })] }));
+  expect([order(waiting), texts(div(waiting), "span.phase")]).toEqual([["# alpha", "Linked session"], ["started, waiting for the hub to read it"]]);
+});
+
+test("a session waited for in its next context keeps the one row it has", () => {
+  expect(order(listed(rail({ starts: [start({ phase: "reading", unit: "b", listed: true })], units: [unit("a", { number: 1 })] })))).toEqual(["# alpha", "a"]);
 });
 
 test("a failed start says why, and offers the form again until a session came of it, and its dismissal", () => {
@@ -230,4 +236,26 @@ test("a row's detail holds what the row has no room for, its tree and whole sess
   expect(detail.children.map((c) => text(c)).slice(0, 3)).toEqual(["A long title", "waiting for CI", "idle, nothing on its page waits on you"]);
   expect([click(detail, "span.tree"), click(detail, "span.session")]).toEqual([{ copy: "map-columns" }, { copy: "a1b2c3d4-0000" }]);
   expect(text(peek(unit("x", { session: null, state: "" }), null, false)[1]!)).toBe("pages no session opened");
+});
+
+test("a rail list patches only the rows that changed and reuses every unchanged row across updates, reorders, and size changes", () => {
+  const keyed = (rows: El<RailDo>[]) => rows.map((el, i) => ({ key: rowKey(el, i), json: JSON.stringify(el) }));
+  const num: Record<string, number> = { a: 1, b: 2, c: 3 };
+  const make = (ctxB: number, order = ["a", "b", "c"]) => keyed(listed(rail({
+    units: order.map((id) => unit(id, { number: num[id]!, context: id === "b" ? { used_percentage: ctxB, total_input_tokens: ctxB * 100 } : null })),
+  })));
+  const first = make(10);
+  expect(planList(first, make(10))).toEqual({ sameOrder: true, changed: [] });
+  expect(planList(first, make(55))).toEqual({ sameOrder: true, changed: [2] });
+  expect(planList(first, make(55, ["c", "a", "b"]))).toEqual({ sameOrder: false, keep: [0, 3, 1, null] });
+  expect(planList(first, make(10, ["a", "c"]))).toEqual({ sameOrder: false, keep: [0, 1, 3] });
+  expect([
+    rowKey(killed(rail({ units: [unit("k1", { killed: { at: NOW, cause: "oom" } })], missed: ["pc"] }))[1]!, 1),
+    rowKey(killed(rail({ units: [unit("k1", { killed: { at: NOW, cause: "oom" } })] }))[1]!, 1),
+    rowKey(listed(rail({ starts: [start()] }))[1]!, 1),
+    rowKey(hostMoves(rail({ answering: ["pc", "laptop"] }))[0]!, 0),
+    rowKey(hostMoves(rail({ answering: ["pc", "laptop"] }))[1]!, 1),
+    rowKey(h("button", { className: "more" }), 0),
+    rowKey(h("div", {}), 4),
+  ]).toEqual(["kills-missed", "k:k1", "s:k1", "h2:hosts", "m:laptop>pc", "more", "i:4"]);
 });

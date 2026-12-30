@@ -65,7 +65,7 @@ def test_a_session_that_closed_unexpectedly_is_an_ordinary_ended_one_once_it_is_
     assert w.hub.panes.set_aside({"unit": NOVICE})[0] == w.hub.kept.mark("recall", {"unit": NOVICE})[0] == 200
     assert w.view(NOVICE)["killed"] and w.view(ORCHESTRATOR)["killed"], "setting one aside is no reading of it"
     for _ in range(2):  # another tab may have marked it already
-        assert w.hub.sources.mark_read({"unit": NOVICE}) == (200, {"ok": True})
+        assert w.hub.sources.mark_read({"unit": NOVICE}) == (200, {"ok": True, "at": w.clock.now})
     assert values(w.view(NOVICE), "state", "killed", "dismissed") == ("ended", None, False)
     assert w.view(ORCHESTRATOR)["killed"]
 

@@ -26,15 +26,15 @@ misses = 7
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/session/ownership.py"]
-misses = 53
+misses = 46
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/other_hubs.py"]
-misses = 59
+misses = 51
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/session/panes.py"]
-misses = 93
+misses = 77
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/session/handoff.py"]
@@ -42,11 +42,11 @@ misses = 102
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/session/start.py"]
-misses = 105
+misses = 82
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/session/transfer.py"]
-misses = 203
+misses = 190
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/user_queue/ranking.py"]
@@ -54,7 +54,7 @@ misses = 12
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/units.py"]
-misses = 58
+misses = 57
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/session/search.py"]
@@ -62,11 +62,11 @@ misses = 13
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/file_responses.py"]
-misses = 127
+misses = 113
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/server.py"]
-misses = 489
+misses = 479
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/bin/hosts"]

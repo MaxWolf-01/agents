@@ -1617,6 +1617,8 @@ def what_a_tab_reads_as_it_opens(w: World) -> None:
     w.registered(work, w.t0 - 307, account=".claude-work")
     w.opened(w.page("show/work/index.html", "<h1>work</h1>"), work)
     fakes.kept_status(w.home, work, w.home / ".claude-work", time.time(), limits=[fakes.week_limit(10, time.time() + 3700)])
+    until(lambda: any(u["unit"] == ORCHESTRATOR and u.get("needs_you") for u in w.api("/api/hub")["units"]),
+          "the hub's index to have read the new turn record before the fresh tab opens")
     page, indexed, visited, loads, slow = w.context.new_page(), [], [], [], []
     details = Details(page)
     page.on("requestfinished", lambda r: r.url.endswith("/api/hub") and indexed.append(r))
@@ -3280,9 +3282,10 @@ def a_peers_session(w: World) -> None:
         w.context.on("request", lambda r: asked.append(urllib.parse.urlsplit(r.url).path) if "/api/" in r.url else None)
 
         def quiet() -> None:
-            """The reads the tab makes as its streams open, the relay's "reached" among them, done with."""
+            """The reads the tab makes as its streams open, the relay's "reached" among them, and the peer's paced
+            follow-up round (PACE = 2 s) done with."""
             while (before := len(asked)) or not before:
-                v.wait_for_timeout(1500)
+                v.wait_for_timeout(2500)
                 if len(asked) == before:
                     return asked.clear()
         ctx = lambda session: v.evaluate(f"document.querySelector('#units a[data-session=\"{session}\"] .ctx')?.textContent ?? null")
@@ -3794,6 +3797,34 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
         until(lambda: w.current() == lap.key, "laptop's unit")
         w.settle()
         check_in_hub("laptop", "/h/laptop", laptop, lap_md_id)
+
+
+@scenario
+def a_silent_peer_answers_within_100ms_and_says_from_when(w: World) -> None:
+    """the-hub-answers-at-once-on-a-busy-machine (AC1): with a peer that answers nothing, no read stays open in the
+    browser longer than 100 ms, and what is shown of it says from when it is."""
+    with slow_line(w) as line:
+        line.hold()
+        page = w.context.new_page()
+        page.on("pageerror", lambda e: w.errors.append(str(e)))
+        try:
+            page.goto(w.origin + "/", wait_until="commit")
+            page.wait_for_function(f"window.wc && {ON_RAIL}('laptop') === {len(FAR)}", timeout=30000)
+            reads = page.evaluate("""performance.getEntriesByType("resource")
+                .filter((e) => /^\\/h\\/laptop\\/api\\/(hub|u\\/)/.test(new URL(e.name).pathname))
+                .map((e) => ({ path: new URL(e.name).pathname, ms: e.responseEnd - e.fetchStart }))""")
+            most = max((r["ms"] for r in reads), default=-1.0)
+            check(f"every read of the silent peer finishes within 100 ms in the browser ({len(reads)} reads, max {most:.1f} ms)",
+                  (True, True),
+                  (len(reads) > 0, most < 100.0))
+            settles("what is shown of the silent peer says from when it is", True,
+                    lambda: page.evaluate("""(() => {
+                        const stale = document.getElementById('stale-hosts').textContent;
+                        const down = [...document.querySelectorAll('#aside-units h2')].map((h) => h.textContent).join('\\n');
+                        return /laptop.*as read at \\d\\d:\\d\\d/.test(stale + '\\n' + down);
+                    })()"""), within=15)
+        finally:
+            page.close()
 
 
 # ---- running them

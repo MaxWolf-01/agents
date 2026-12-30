@@ -1,4 +1,4 @@
-// translated from 0568c4a070919ef9c32740d5fce5c0665df9dfd60176c939bbc3593c16a44ab3
+// translated from 3987957587f3fa18e1d3db2a8fa6d09359bc926dcfce27a2d8ba5bc25e95d30d
 // mx/hub/page/main.ts
 import { createWorkspace, createDocument, layout as L } from "__TRELLIS__/index.js";
 
@@ -273,8 +273,9 @@ var MIN = 60;
 var HOUR = 3600;
 var DAY = 86400;
 var UNDATED = Number.MAX_VALUE;
-var LIFE_NAMES = { followup: "Jarvis", moodle: "Moodle", kusss: "KUSSS", primary: "calendar" };
+var LIFE_NAMES = { followup: "Jarvis", moodle: "Moodle", kusss: "KUSSS", primary: "calendar", unfinished: "unfinished work" };
 var lifeName = (source) => LIFE_NAMES[source] ?? source;
+var stillIs = (i) => i.source === "unfinished" ? "set aside" : "pending in lifelog";
 var QUADRANTS = [
   { place: [1, 1], name: "urgent, important", hint: "start these first" },
   { place: [0, 1], name: "important", hint: "important, not urgent: give it a time" },
@@ -311,18 +312,19 @@ function items(units, read, marking, now) {
   };
   const asked = units.filter((u) => u.session && !u.unreachable && ["idle", "busy", "waiting"].includes(u.state)).flatMap((u) => (u.asks ?? []).map((a) => item(u.host, `${keyOf(u.unit)}/${a.handle}`, a.sig, { ...a, title: a.headline, u, project: u.project || "no project", context: u.title, since: a.written || u.last || u.started || now })));
   const handles = new Set(asked.map((i) => i.handle));
+  const life = read.life.items.filter((l) => !l.at), aside = life.filter((l) => l.source === "unfinished");
   return [
     ...asked,
-    ...read.life.items.filter((l) => !l.at).map((l) => item(l.host, `life/${l.id}`, l.sig ?? "", { kind: "life", source: l.source, project: lifeName(l.source), context: lifeName(l.source), title: escaped(l.title), detail: escaped(l.detail ?? ""), due: l.due ?? null, since: l.due ?? UNDATED })),
-    ...once(read).filter((t) => !t.asks.length || !t.asks.every((handle) => handles.has(handle))).map((t) => item(t.host, t.id, t.sig, { tracked: true, kind: t.kind, project: t.of, context: t.of, says: t.says, title: escaped(t.title), detail: escaped(t.detail), recap: t.options.map((o) => `<p>${escaped(o)}</p>`).join(""), links: t.links, since: 0 }))
+    ...[...life.filter((l) => l.source !== "unfinished"), ...once(aside, (l) => read.queue[`${l.host}\x00life/${l.id}`]?.sig === l.sig)].map((l) => item(l.host, `life/${l.id}`, l.sig ?? "", { kind: "life", source: l.source, project: lifeName(l.source), context: lifeName(l.source), title: escaped(l.title), detail: escaped(l.detail ?? "").replace(/`([^`]+)`/g, "<code>$1</code>"), due: l.due ?? null, since: l.due ?? UNDATED })),
+    ...once(read.tracked.items, (t) => !!read.queue[`${t.host}\x00${t.id}`]).filter((t) => !t.asks.length || !t.asks.every((handle) => handles.has(handle))).map((t) => item(t.host, t.id, t.sig, { tracked: true, kind: t.kind, project: t.of, context: t.of, says: t.says, title: escaped(t.title), detail: escaped(t.detail), recap: t.options.map((o) => `<p>${escaped(o)}</p>`).join(""), links: t.links, since: 0 }))
   ];
 }
-function once(read) {
-  const marked = (t) => !!read.queue[`${t.host}\x00${t.id}`], held = new Map;
-  for (const t of read.tracked.items) {
-    const was = held.get(t.id);
-    if (!was || marked(t) && !marked(was))
-      held.set(t.id, t);
+function once(all, marked) {
+  const held = new Map;
+  for (const one of all) {
+    const was = held.get(one.id);
+    if (!was || marked(one) && !marked(was))
+      held.set(one.id, one);
   }
   return [...held.values()];
 }
@@ -370,6 +372,7 @@ var likely = (i, times, now) => [2, 1, 0].find((n) => {
   return !!until && !pastDeadline(i, until, now);
 }) ?? 0;
 var putOff = (i, until, late, now) => !pastDeadline(i, until, now) ? { send: { until } } : late === until ? { send: { until, past_deadline: true } } : { late: until };
+var doneKey = (i) => i.options?.some((o) => o.letter === "d") || i.tracked && i.recap?.includes("(d)") ? undefined : "d";
 var HELD = ["j", "k", "ArrowDown", "ArrowUp"];
 function queueKey(key, { list, hand, view, later = null, repeat = false }) {
   const at = list.findIndex((x) => x.id === hand), i = list[at];
@@ -392,7 +395,9 @@ function queueKey(key, { list, hand, view, later = null, repeat = false }) {
     x: () => own(({ id }) => ({ letGo: id })),
     u: () => ({ back: null }),
     r: () => own(({ id }) => ({ field: id })),
-    o: () => own(({ id }) => ({ done: id })),
+    d: () => own(({ id }) => ({ done: id })),
+    o: () => ({ unfold: true }),
+    O: () => ({ unfold: false }),
     s: () => own(({ id }) => ({ skip: id })),
     l: () => own(({ id }) => ({ later: id })),
     p: () => ({ view: view === "plan" ? "next" : "plan" }),
@@ -403,7 +408,9 @@ function queueKey(key, { list, hand, view, later = null, repeat = false }) {
     4: () => place(3),
     0: () => place(null)
   };
-  if (Object.hasOwn(keys, key))
+  if (key === "d" && i && !doneKey(i) && !i.options)
+    return "nothing";
+  if (Object.hasOwn(keys, key) && !(key === "d" && i && !doneKey(i)))
     return (repeat && !HELD.includes(key) ? null : keys[key]()) ?? "nothing";
   return i && i.options?.some((o) => o.letter === key) ? typeable(i) ? { option: i.id, letter: key } : "nothing" : null;
 }
@@ -425,7 +432,7 @@ var stopWords = (t, now) => {
   const days = (t - now) / DAY;
   return days < 2 ? clock(t * 1000) : new Date(t * 1000).toLocaleDateString([], days < 6 ? { weekday: "short" } : { day: "numeric", month: "short" });
 };
-var awayWords = (i, now) => i.act === "later" ? `until ${atWords(i.until, now)}` : `${AWAY[i.act]}${i.word ? `, ${i.word}` : ""}${i.act === "done" && i.kind === "life" ? "; still pending in lifelog" : i.tracked && i.word ? "; the next ranking carries it out" : ""}`;
+var awayWords = (i, now) => i.act === "later" ? `until ${atWords(i.until, now)}` : `${AWAY[i.act]}${i.word ? `, ${i.word}` : ""}${i.act === "done" && i.kind === "life" ? `; still ${stillIs(i)}` : i.tracked && i.word ? "; the next ranking carries it out" : ""}`;
 var gradeWords = (i) => i.placed ? `placed here by you; 0 puts it where ${i.judgment ? "its judgment has it" : "it was, not ranked yet"}` : i.judgment ? `urgent ${i.judgment.urgent} of 3, important ${i.judgment.important} of 3${i.judgment.why ? `: ${i.judgment.why}` : ""}` : "not ranked yet: 1 to 4 places it";
 
 // mx/hub/page/icons.ts
@@ -559,7 +566,7 @@ function answer(q, i) {
     ...q.later?.id === i.id ? times(q.later, i, q.now) : [h("div", { className: "q-acts" }, ...kept([
       can && button("send", "send", "types what the field holds into the session's pane, and presses Enter", { send: i.id }, "solid", "ctrl+enter"),
       can && button("attach", "upload", "a file from this device, which goes into the field as the path the hub saved it under", { upload: i.id }),
-      button("done", "done", i.kind === "life" ? "off the list, what the field holds kept as a word on it; lifelog keeps it as pending" : i.tracked ? "off the list; what the field holds is your word on it, which the hypervisor carries out at its next ranking" : `tells the session: types "${answerOf(i, "done")}" and what the field holds after it`, { done: i.id }, "", "o"),
+      button("done", "done", i.kind === "life" ? `off the list, what the field holds kept as a word on it; it is still ${stillIs(i)}` : i.tracked ? "off the list; what the field holds is your word on it, which the hypervisor carries out at its next ranking" : `tells the session: types "${answerOf(i, "done")}" and what the field holds after it`, { done: i.id }, "", doneKey(i)),
       button("skip", "skip", "to the foot of the list, for this sitting", { skip: i.id }, "", "s"),
       button("later", "later", "off the list until a time you pick, or until it changes", { later: i.id }, "", "l"),
       i.u && button("enter", "switch in", "into the session: its page, and its box to type in", { enter: i.id }, "", "enter"),
@@ -585,9 +592,14 @@ function times({ times, other, late }, i, now) {
   ]);
 }
 function unread({ read: { life, tracked, judgedFailed }, now }) {
+  const stale = (name, f) => f.read && line(`${name} cannot be read now: its items are from ${atWords(f.read, now)}`, "q-said bad", f.why);
+  const missing = tracked.failed.filter((f) => !f.read), aside = life.failed.filter((f) => f.of);
   return kept([
-    ...life.failed.map((f) => line(f.read ? `${lifeName(f.source)} cannot be read now: its items are from ${atWords(f.read, now)}` : `lifelog listed nothing from ${lifeName(f.source)}`, "q-said bad", f.why)),
-    tracked.failed.length && line(`not read: ${tracked.failed.map((f) => f.source).join(", ")}`, "q-said bad", tracked.failed.map((f) => f.why).join(`
+    ...life.failed.filter((f) => !f.of).map((f) => stale(lifeName(f.source), f) || line(`lifelog listed nothing from ${lifeName(f.source)}`, "q-said bad", f.why)),
+    aside.length && line(`the unfinished work set aside by ${aside.map((f) => f.of).join(", ")} could not be read`, "q-said bad", aside.map((f) => `${f.of}: ${f.why}`).join(`
+`)),
+    ...tracked.failed.map((f) => stale(f.source, f)),
+    missing.length && line(`not read: ${missing.map((f) => f.source).join(", ")}`, "q-said bad", missing.map((f) => f.why).join(`
 `)),
     judgedFailed.length && line("some judgments could not be read", "q-said bad", judgedFailed.join(`
 `))
@@ -623,7 +635,7 @@ function planView(q) {
     h("div", { className: "qd-body" }, h("div", {}, h("div", { className: "qd-grid" }, ...QUADRANTS.map(({ name, hint }, n) => held("qd-q", String(n), `${hint}. Drag an item here, or ${n + 1} moves the highlighted one`, name, String(n + 1), list.filter((i) => quadrantOf(i.place) === n)))), ...unplaced.length ? [held("qd-unjudged", "", "what came since the last ranking: 1 to 4 places the highlighted one", "not ranked yet", null, unplaced)] : []), h("div", { className: "q-hand" }, ...hand ? [...head(q, hand), answer(q, hand)] : [line("Nothing waits on you.", "q-empty")], ...leftLine(q), ...awayLine(q)))
   ];
 }
-var fold = (q, name, says, title, rows) => h("details", { className: "q-away", open: q.unfolded.has(name), dataset: { fold: name } }, h("summary", { className: "q", textContent: says, title }), ...rows);
+var fold = (q, name, says, title, rows) => h("details", { className: "q-away", open: q.unfolded.has(name), dataset: { fold: name } }, h("summary", { className: "q", title }, says, cap("o O")), ...rows);
 function leftLine(q) {
   const judged = leftOut(q.all), unjudged = q.all.filter((i) => i.left && !i.away).length - judged.length;
   return judged.length || unjudged ? [fold(q, "left", kept([judged.length && `${judged.length} left out`, unjudged && `${unjudged} more not ranked yet`]).join(", "), "worth less of your time than what the list holds, by the last ranking", judged.map((i) => h("div", { className: "q-gone", dataset: { id: i.id } }, h("span", { title: gradeWords(i) }, i.links?.[0] ? h("a", { href: q.url(i.links[0].href, i.host), target: "_blank", rel: "noopener", innerHTML: i.title }) : h("span", { innerHTML: i.title }), h("span", { className: "q", textContent: ` ${meta(q, i)}` }), ...i.judgment.why ? [h("span", { className: "q-why", textContent: i.judgment.why })] : []), button("enter", "put on the list", "among what is important and not urgent, where it stays until you place it anew or it changes", { place: i.id, quadrant: 1 }, "ghost"))))] : [];
@@ -2453,7 +2465,7 @@ var changedBy = (ev) => ev.units ?? (["added", "reopened", "listed", "close"].in
 var alongTo = (ev, current, gone) => ev.type === "handed-off" && ev.unit === (current ?? gone) ? ev.to : null;
 var boardOpens = (ev, hidden) => ev.by !== "user" && !hidden;
 function arrival(ev, m, s) {
-  const here = m.group === s.current, agent = ev.by === "agent", user = ev.by === "user";
+  const here = m.group === s.current && s.was === s.current, agent = ev.by === "agent", user = ev.by === "user";
   return {
     front: !s.own && (here || user),
     focus: user && !s.own && !s.phone,
@@ -2463,6 +2475,8 @@ function arrival(ev, m, s) {
   };
 }
 var wouldLose = (s) => !!(s.search || s.reply || s.form.open || s.form.prompt.trim() || s.frames || s.answers.some((a) => a?.trim()) || s.starts.some((x) => !x.error || x.prompt.trim() && !x.kept) || s.changes.some((p) => p.answered === null || p.unsent));
+var UNTOUCHED_MS = 10 * 60000;
+var reloadsIn = (s) => s.pictured || s.hidden ? 0 : Math.max(0, UNTOUCHED_MS - s.untouched);
 var nextToLoad = (waiting, coming, of) => {
   const busy = new Set(coming.map((f) => of(f).peer));
   if (busy.has(null))
@@ -3402,6 +3416,12 @@ var KEY_ACTS = {
 };
 var acted = 0;
 addEventListener("pointerdown", () => acted++, true);
+var touchedAt = performance.now();
+var reloadTimer;
+var hearTouches = (win) => ["keydown", "pointerdown", "wheel"].forEach((type) => win.addEventListener(type, () => {
+  touchedAt = performance.now();
+}, { capture: true, passive: true }));
+hearTouches(window);
 function onKey(e) {
   acted++;
   document.body.classList.toggle("keys-held", e.ctrlKey && e.altKey);
@@ -3712,6 +3732,7 @@ function catchLinks(win, view) {
   if (caught.has(doc))
     return;
   caught.add(doc);
+  hearTouches(win);
   const G = () => view.params.group;
   const here = () => win.location.href.split("#")[0];
   win.addEventListener("click", (e) => {
@@ -4068,24 +4089,31 @@ var types = {
 var pressing = null;
 var railDue = false;
 $("rail").addEventListener("pointerdown", (e) => {
-  pressing = e.button <= 1 ? "pointer" : null;
+  pressing = e.button <= 1 ? { by: "pointer" } : null;
 }, true);
 $("rail").addEventListener("keydown", (e) => {
   if (e.key === " " && e.target.closest("button"))
-    pressing = "key";
+    pressing = { by: "key" };
 }, true);
 addEventListener("click", () => {
   pressing = null;
 }, true);
-var released = () => pressing && setTimeout(() => {
-  pressing = null;
-  if (railDue)
-    render();
-});
-for (const type of ["pointerup", "pointercancel", "blur"])
+var released = () => {
+  const press = pressing;
+  if (press)
+    setTimeout(() => {
+      if (pressing && pressing !== press)
+        return;
+      pressing = null;
+      if (railDue)
+        render();
+    });
+};
+for (const type of ["pointerup", "pointercancel"])
   addEventListener(type, released);
+addEventListener("blur", () => pressing?.by === "pointer" && document.hasFocus() || released());
 addEventListener("keyup", (e) => e.key === " " && released(), true);
-addEventListener("pointermove", (e) => e.buttons & 5 || pressing === "key" || released(), true);
+addEventListener("pointermove", (e) => e.buttons & 5 || pressing?.by === "key" || released(), true);
 function render() {
   drawConn();
   if (!ws)
@@ -4737,6 +4765,11 @@ function onQueue(what, e) {
     localStorage.setItem("hub:queue:view", on);
     drawQueue(true);
     return (Q.open ? overlay.querySelector(".qc") : queueRoot).focus();
+  }
+  if (act === "unfold") {
+    for (const fold of document.querySelectorAll(".q-away"))
+      fold.open = on;
+    return drawQueue(true);
   }
   if (act === "back") {
     const i = on ? itemOf(on) : lastActed(queued, Q.last);
@@ -6907,6 +6940,10 @@ function newCode(ev, host) {
 function mayReloadTab() {
   if (!codeDue || reloadTabWouldLose())
     return;
+  clearTimeout(reloadTimer);
+  const wait = reloadsIn({ pictured: HOLDS_TAB, hidden: document.hidden, untouched: performance.now() - touchedAt });
+  if (wait)
+    return void (reloadTimer = setTimeout(mayReloadTab, wait));
   if (HOLDS_TAB)
     location.replace(location.pathname + location.search);
   else
@@ -6915,6 +6952,7 @@ function mayReloadTab() {
 for (const type of ["input", "focusout"])
   document.addEventListener(type, () => setTimeout(mayReloadTab), true);
 $("starter").addEventListener("toggle", mayReloadTab);
+document.addEventListener("visibilitychange", mayReloadTab);
 function reloadTabWouldLose() {
   const frames = [...document.querySelectorAll("iframe")].some((f) => {
     try {
@@ -7053,6 +7091,7 @@ async function heard(ev, host = home) {
     return layOver(ev.unit.includes("/") ? hostOf2(ev.unit) : null, ev);
   const inLayout = !!ws?.view(vid(ev.unit, ev.id));
   const own = pending.has(ownOpens.get(vid(ev.unit, ev.id)));
+  const was = current;
   await refresh(changedBy(ev), host);
   if (!ws)
     return;
@@ -7069,7 +7108,7 @@ async function heard(ev, host = home) {
     return apply();
   if (m.kind === "session")
     return render();
-  const does = arrival(ev, m, { current, title: titleOf(m), of: unit(m.group)?.title ?? m.group, own, inLayout, phone: phone() });
+  const does = arrival(ev, m, { current, was, title: titleOf(m), of: unit(m.group)?.title ?? m.group, own, inLayout, phone: phone() });
   apply({ select: does.front ? m.id : undefined });
   const v = ws.view(m.id);
   if (v && does.reload)

@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Callable
 
 from ..disk_watch import ASK_WAIT, Disk, Memo, NONE_YET
-from ..hub_state import Kept, LOOSE, key_path, read_json, write_json
-from .facts import RUNNING, Sources, said_command
+from ..hub_state import Kept, LOOSE, UNITS, key_path, read_json, write_json
+from .facts import REGISTRY, RUNNING, Sources, said_command
 from ..pages import Pages
 from .ownership import Owner
 from .panes import Panes
@@ -498,7 +498,8 @@ class Handoff:
                 return 502, {"error": failed}
             if working:
                 self.keep(entry, asked=asked)
-            return 200, {"asked": offered, "pane": pane, "queued": working}
+            self.disk.watch.ask(key, REGISTRY)
+            return 200, {"asked": offered, "pane": pane, "queued": working, "at": self.clock.time()}
         if self.unheard(entry) and not shown["unheard"]:
             return 409, {"error": "a command the session left in the background still runs, and the new context would not hear of its end; "
                                   "hand off again to do it all the same"}
@@ -521,16 +522,17 @@ class Handoff:
             return 409, {"error": f"/clear typed into {pane}, but {why}; nothing more typed"}
         session = self.went[key] = new["session"]
         self.pages.adopt(session, str(Path(state["path"]).parent.parent / "tickets"))
+        self.disk.watch.ask(key, session, REGISTRY, UNITS)
         pane, why = self.panes.pane_in(new)
         if not pane:
-            return 409, {"error": f"/clear typed, and session {session[:8]} started, but {why}; nothing more typed", "unit": session}
+            return 409, {"error": f"/clear typed, and session {session[:8]} started, but {why}; nothing more typed", "unit": session, "at": self.clock.time()}
         with self.panes.typing, typist.typing:
             if read and not typist.holds_nothing(pane):  # typed since the /clear, which the user sends themselves
                 return 409, {"error": f"the input box in tmux pane {pane} holds something, so the new context was not told to go on; "
-                                      "it picks the handoff up with the next message", "unit": session}
+                                      "it picks the handoff up with the next message", "unit": session, "at": self.clock.time()}
             if failed := self.typed_step(new, pane, self.pickup_line(state["path"], jobs, typist.quoted), f"the pickup line into {pane}, for session {session}", typed):
-                return 502, {"error": failed, "unit": session}
-        return 200, {"unit": session, "view": "/u/" + key_path(session), "pane": pane, "handoff": state["path"]}
+                return 502, {"error": failed, "unit": session, "at": self.clock.time()}
+        return 200, {"unit": session, "view": "/u/" + key_path(session), "pane": pane, "handoff": state["path"], "at": self.clock.time()}
 
     def say(self, body: dict) -> tuple[int, dict]:
         """Type the user's words into the unit's session (`Panes.type_into`), into the context it goes on in where a hand-off of it
