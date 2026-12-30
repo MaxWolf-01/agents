@@ -25,7 +25,7 @@ bash -c "$*"
 """
 ROOT = Path(__file__).resolve().parents[3]
 SHELL = """{ inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
-  outputs = { nixpkgs, ... }: { devShells = nixpkgs.lib.mapAttrs (_: pkgs: { default = pkgs.mkShellNoCC { packages = [ pkgs.hello ]; }; }) nixpkgs.legacyPackages; }; }
+  outputs = { nixpkgs, ... }: { devShells = nixpkgs.lib.mapAttrs (_: pkgs: { default = pkgs.mkShellNoCC { packages = [ pkgs.hello pkgs.python3 ]; }; }) nixpkgs.legacyPackages; }; }
 """
 # Room on a machine, whose home holds a pipe named `full` while it has none.
 ROOM = """#!/usr/bin/env bash
@@ -106,10 +106,10 @@ def left_on(repo: Path, machine: str) -> list[str]:
 def test_a_command_runs_on_the_commit_there_and_its_status_output_and_files_are_here_afterwards(repo: Path) -> None:
     (repo / "kept.txt").write_text("not committed\n")
     done = run(repo, "--bring", "made", "--bring", "never", "sh", "-c",
-               'cat kept.txt; echo "$HOME"; git status --porcelain; mkdir made; echo it > made/file; touch "$TMPDIR/left"; echo "$TMPDIR" > made/tmp; '
+               'cat kept.txt; echo "$HOME"; as=written; echo "${as%ten}"; git status --porcelain; mkdir made; echo it > made/file; touch "$TMPDIR/left"; echo "$TMPDIR" > made/tmp; '
                "exit 7")
     assert done.returncode == 7, done.stderr
-    assert "committed\n" in done.stdout and "not committed" not in done.stdout and str(repo.parent / "machines/plain") in done.stdout
+    assert "committed\n" in done.stdout and "\nwrit\n" in done.stdout and "not committed" not in done.stdout and str(repo.parent / "machines/plain") in done.stdout
     assert (repo / "made/file").read_text() == "it\n"
     assert "1 uncommitted changes here are not in" in done.stderr and "left no never on agent@plain" in done.stderr
     log = next((repo.parent / "state/run-checks").glob("*/1.log"))
@@ -213,7 +213,7 @@ def test_a_landings_check_leaves_this_machine_only_with_the_dev_shell_that_bring
         commit(repo, "flake.lock", (ROOT / "flake.lock").read_text())
         commit(repo, "flake.nix", SHELL)
     said("git", "checkout", "-q", "-b", "feature", cwd=repo)
-    commit(repo, "Makefile", f"check:\n\t@{'hello && [ "$$(dirname "$$TMPDIR")" = /tmp ] &&' if shell else '! command -v hello &&'} echo \"$$HOME\" > '{repo.parent}/checked-on'\n")
+    commit(repo, "Makefile", f"check:\n\t@{'hello && [ "$$(dirname "$$TMPDIR")" = /tmp ] && python3 -c "import importlib.util as u; assert u.find_spec(\'check_needs\')" &&' if shell else '! command -v hello &&'} echo \"$$HOME\" > '{repo.parent}/checked-on'\n")
     said("git", "checkout", "-q", "main", cwd=repo)
     landed = subprocess.run([str(COMMAND.with_name("mq")), "merge", "feature", "--into", "main"], cwd=repo, input="it lands\n", capture_output=True, text=True, timeout=90)
     assert landed.returncode == 0, landed.stderr

@@ -57,8 +57,11 @@ HOSTS = str(HERE.parents[1] / "bin" / "hosts")
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "run-checks"
 LEFT = STATE / "left"  # a file for each run still to be ended on a machine that did not answer, named by its tree and holding the host
 LOG_DAYS = 30
-# `nix develop` makes a TMPDIR inside the one it is given, too long a path for the sockets that tests put in it.
-DEV_SHELL = ("sh", "-c", """exec nix --extra-experimental-features 'nix-command flakes' develop --command env TMPDIR="$TMPDIR" "$@\"""", "sh")
+# `nix develop` makes a TMPDIR inside the one it is given, too long a path for the sockets that tests put in it, and a shell
+# with a Python replaces PYTHONPATH, where the mark's plugin is.
+DEV_SHELL = ("sh", "-c", r"""exec nix --extra-experimental-features 'nix-command flakes' develop --command env TMPDIR="$TMPDIR" \
+    sh -c 'exec env PYTHONPATH="$0${PYTHONPATH:+:$PYTHONPATH}" "$@"' "${CHECK_REPORT%/report}/plugin" "$@"
+""", "sh")
 LOOK = 30  # seconds between two looks for a machine that has room, which has no way to say so
 REST = 300  # seconds at most between two tries to end what is left on a silent machine
 UNPLACED, WAITS = 1, 3  # `hosts place`'s exits where no machine ever could, and where one may later
@@ -78,7 +81,7 @@ export PYTHONPATH=$tree/plugin${PYTHONPATH:+:$PYTHONPATH} PYTEST_ADDOPTS="-p che
 if command -v room > /dev/null && room list > /dev/null 2>&1; then room=(env "MX_RUN=$worker" room run --needs "${mem:-HEAVYG}" --as "$as" --) mem=
 else room=(); fi
 if systemctl --user show-environment > /dev/null 2>&1; then
-    held=(systemd-run --user --scope --quiet --collect --unit="$unit" -p TimeoutStopSec=10)
+    held=(systemd-run --user --scope --quiet --collect --expand-environment=no --unit="$unit" -p TimeoutStopSec=10)
     [ -z "$mem" ] || held+=(-p "MemoryMax=$mem" -p MemorySwapMax=0)
 elif [ -n "$mem" ]; then
     echo "run-checks: no room and no user systemd manager here, either of which would hold the run to $mem" >&2; exit 125

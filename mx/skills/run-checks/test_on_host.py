@@ -187,6 +187,20 @@ def test_a_tree_nobody_removed_goes_with_the_next_run_unless_its_own_still_runs(
     assert sorted(path.name for path in runs.iterdir()) == ["new", "running", "young"]
 
 
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_run_is_removed_once_everything_it_started_has_ended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-30: a suite still ending wrote into the tree while it was removed, which failed."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    os.mkfifo(tmp_path / "up")
+    host = on_host.this_host()
+    on_host.make(host, "t")
+    on_host.start(host, "t", "bash -c 'trap \"sleep 0.5; exit\" TERM; echo $$ > ~/up; while :; do sleep 0.1; done'; :", as_worker=False)
+    child = (tmp_path / "up").read_text().strip()
+    assert on_host.remove(host, "t")
+    assert not Path(f"/proc/{child}").exists() and not (tmp_path / ".cache/mx-runs/t").exists()
+
+
 def commit(repo: Path, message: str) -> str:
     git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", message)
     return git(repo, "rev-parse", "HEAD")

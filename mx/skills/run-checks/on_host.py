@@ -135,9 +135,12 @@ STATUS = f'[ -d "$HOME" ] || exit 1; cd ~/{RUNS}/"$1" 2> /dev/null || {{ echo {G
 # one, ends what its process group does not hold, and does so for a run that was cut off too.
 REMOVE = f"""[ -d "$HOME" ] || exit 1; cd ~/{RUNS}/"$1" 2> /dev/null || {{ echo removed; exit 0; }}
 exec 7>> writing; flock -n 7 || {{ kill "$(< writing)"; flock 7; }}
-exec 9>> lock; flock -n 9 || kill -TERM -- "-$(< pid)"
+exec 9>> lock; group=; flock -n 9 || {{ group=$(< pid); kill -TERM -- "-$group"; }}
 [ ! -e stop ] || bash stop
-flock -w 10 9 || kill -KILL -- "-$(< pid)"
+if [ -n "$group" ]; then  # looked at again and again, since nothing tells of the end of a group that is not one's own
+    for _ in {{1..100}}; do kill -0 -- "-$group" 2> /dev/null || break; sleep 0.1; done
+    kill -KILL -- "-$group" 2> /dev/null; flock 9
+fi
 rm -rf -- ~/{RUNS}/"$1" && echo removed"""
 
 
