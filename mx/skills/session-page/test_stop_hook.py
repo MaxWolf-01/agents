@@ -1476,7 +1476,7 @@ def handed_over(first_turn: tuple[Path, Path], run: Callable[[dict], None], caps
 
 
 def links_to(page: Path) -> list[str]:
-    """The sessions a page links to, each once: the line under its title and an end of its timeline both link it."""
+    """The sessions a page links to, each once: the line under its title and an end of its links both link it."""
     return list(dict.fromkeys(re.findall(r'href="file://[^"]*/([^"/]+)/index\.html"', page.read_text())))
 
 

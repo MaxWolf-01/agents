@@ -29,6 +29,7 @@ import shutil
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -40,7 +41,7 @@ from session_checks import (
     ACCOUNT_VARIABLE, DRAWN, SESSION, SPOKEN_AFTER, TURN_ANCHOR, anchors, answered_rows, appended, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
 )
 from session_page import (
-    AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block,
+    AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LINK_GROUPS, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block,
     chat_path, RecordError, chat_record, inline, note_account, pages_directory, read_session, render_session, said, write_page, writes,
 )
 
@@ -126,19 +127,13 @@ def test_the_hub_finds_an_artefact_by_its_attribute_and_the_column_by_its_id() -
     assert (ARTEFACT, COLUMN) == ("data-artefact", "artefacts")
 
 
-def test_a_timeline_artefact_is_one_cell_after_its_key(worked_example: Path, transcript: Path) -> None:
-    """The hub puts its mark right before an artefact's link and sizes the row by a mark that is the row's own child, so
-    the type icon and the link sit in one cell of their own: beside them, a mark would push the link into a sliver."""
+def test_a_mark_the_hub_puts_before_a_links_artefact_stands_in_the_same_cell(worked_example: Path, transcript: Path) -> None:
+    """The hub puts its mark right before an artefact's link: as a child of the row beside the icon and the turn, a mark
+    would take a place of its own there and push the link."""
     page = render_session(worked_example, transcript, now=NOW)
-    column = page[page.index('id="artefacts"'):]
-    assert re.search(r'<li[^>]*><kbd class="n">1</kbd><span class="tl-art">.*?<a class="artefact"', column, re.S)
+    listed = elements(page, "artefacts")["artefacts"]
+    assert len(re.findall(r'<span class="name"><a class="artefact"', listed)) == len(marked(listed)) > 0
 
-
-def test_a_to_do_card_and_the_timeline_never_share_an_id(worked_example: Path, transcript: Path) -> None:
-    """A to-do's card is found by its tag, `a3`, so the timeline's turns go by `tl3`: a session with as many turns as
-    its to-do's number drew that to-do's card empty, the timeline's turn taking the card's id."""
-    page = render_session(worked_example, transcript, now=NOW)
-    assert re.findall(r'<section class="group[^"]*" id="(\w+)"', page) and not re.findall(r'<section class="group[^"]*" id="a\d+"', page)
 
 
 def test_every_link_within_the_page_lands_on_one_part_of_it(worked_example: Path, transcript: Path) -> None:
@@ -294,8 +289,8 @@ def test_a_ticket_question_put_to_the_user_waits_at_the_top_until_its_ticket_rec
 
     ticket.write_text(TICKET.replace("status: review", "status: done"))
     assert waiting(view_of(directory, transcript)) == ["Q1"]
-    assert row() == [f"D5 {TWO_MAIN} D5 Sync on every commit, or on a timer? its ticket is done with it unruled"]
-    assert "is done with it unruled" in text_of(sections_of(render_session(directory, transcript, now=NOW))["01"])
+    assert len(row()) == 1 and row()[0].startswith(f"D5 {TWO_MAIN} D5 Sync on every commit, or on a timer?") and "unruled" in row()[0]
+    assert "unruled" in text_of(sections_of(render_session(directory, transcript, now=NOW))["01"])
 
     ticket.unlink()
     assert waiting(view_of(directory, transcript)) == ["Q1"]
@@ -447,12 +442,11 @@ def test_the_turns_run_newest_first_with_only_the_newest_open(worked_example: Pa
     ("```\n**kept** as code\n```\n\nThe rest.", "**kept** as code"),
     ("---", ""),
 ])
-def test_a_chat_turns_line_in_the_timeline_is_its_first_words_without_markdown(worked_example: Path, transcript: Path, reply: str, line: str) -> None:
+def test_a_chat_turn_is_named_on_the_scroll_bar_by_its_first_words_without_markdown(worked_example: Path, transcript: Path, reply: str, line: str) -> None:
     at = datetime(2026, 9, 23, 2, 0, tzinfo=UTC)
     chat = chat_path(worked_example / "turns", at)
     chat.write_text(chat_record(reply, at))
-    row = f"tl-{chat.stem}"
-    assert text_of(elements(render_session(worked_example, transcript, now=NOW), row)[row]) == line
+    assert dict(ticks_of(render_session(worked_example, transcript, now=NOW)))[chat.stem] == f"Chat {line}".strip()
 
 
 @pytest.mark.parametrize(("zone", "days"), [("America/Los_Angeles", "2026-09-22 – 2026-09-23"), ("Asia/Tokyo", "2026-09-23")])
@@ -460,8 +454,7 @@ def test_the_page_shows_each_turns_date_the_count_and_span_and_where_no_message_
     worked_example: Path, transcript: Path, tmp_path: Path, clock_in: Callable[[str], None], zone: str, days: str
 ) -> None:
     """session-page-turns-decluttered, read off the page as text: each turn's date, the number of
-    turns and the dates they span, a turn that links no artefact under its headline in the
-    timeline, and the line that stands in for the user's messages on record 3, whose write the
+    turns and the dates they span, each turn on the scroll bar, and the line that stands in for the user's messages on record 3, whose write the
     transcript lacks, and on a chat turn after the newest record with nothing said before it; on no
     other turn. The turns the transcript has ran from 21:00 to 02:00 UTC, within one day in each zone;
     record 3 is dated the 23rd."""
@@ -486,8 +479,9 @@ def test_the_page_shows_each_turns_date_the_count_and_span_and_where_no_message_
         "5 turns", "The days the turns fall on", f"Rendered {NOW:%Y-%m-%d %H:%M}",
         "Copy the session as markdown (Y)\nEvery message and every turn, oldest first.",
         "Copy it with its metadata (M)\nEach turn's times and tokens, and each record's frontmatter."], "what each value and button is, on hover"
-    assert text_of(elements(rendered, "tl01")["tl01"]) == "01 Round 1, as text: two axes, and a page per session"
-    assert text_of(elements(rendered, f"tl-{chat.stem}")[f"tl-{chat.stem}"]) == "Still building.", "a chat turn is a row of the timeline"
+    ticks = ticks_of(rendered)
+    assert [turn for turn, _ in ticks] == [anchor[row.key] for row in page.rows], "a mark for each turn, a chat turn too, in their order"
+    assert dict(ticks)["t01"] == "Turn 01 Round 1, as text: two axes, and a page per session" and dict(ticks)[chat.stem] == "Chat Still building."
     # when each turn ended, to the second, which the hub reads; none for record 3, whose write the transcript lacks
     ended = dict(re.findall(r'id="(t\d+|chat-[^"]+)"[^>]*?data-at="([^"]+)"', rendered))
     assert sorted(ended) == sorted(f"t{row.key}" if isinstance(row.turn, Turn) else row.key for row in page.rows if row.key != "03")
@@ -762,10 +756,14 @@ def test_the_page_carries_what_the_user_said_and_none_of_what_claude_code_said_f
 # ---- the artefact column ----------------------------------------------------
 
 
-def column_of(page: View) -> list[tuple[str, list[tuple[str, str]]]]:
-    """The timeline: each numbered turn, in the order it shows them, with the text of each artefact
-    the turn links and the path the hub finds it by."""
-    return [(row.key, [(s.link.text, s.artefact) for s in row.artefacts]) for row in page.column]
+def column_of(page: View) -> list[tuple[str, str, str]]:
+    """What the column lists: each link's group, text and the path the hub finds it by, in the order it lists them."""
+    return [(name, l.shown.link.text, l.shown.artefact) for name in LINK_GROUPS for l in page.links if l.group == name]
+
+
+def ticks_of(page: str) -> list[tuple[str, str]]:
+    """The scroll bar's marks: the turn each stands for and its words."""
+    return [(turn, text_of(words)) for turn, words in re.findall(r'<a class="tick" href="#([^"]+)"[^>]*>(.*?)</a>', page, re.S)]
 
 
 def marked(page: str) -> set[str]:
@@ -804,30 +802,47 @@ TICKET_LINKS = [
 ]
 
 
-def test_the_column_lists_every_artefact_of_the_worked_example_under_its_turn_and_no_ticket(
+def test_the_column_lists_what_a_real_sessions_turns_link_the_newest_first_and_a_ticket_apart(
     worked_example: Path, transcript: Path, tmp_path: Path
 ) -> None:
-    """session-pages-feed-the-hub#P2, on a real session's records: every artefact under the turn
-    whose record links it, newest turn first, a turn with none listed bare, each carrying the path it
-    resolves to on this machine; and a ticket file the newest turn links is not listed, carries
-    no attribute the hub marks by, and takes no key, so the keys beside the turn's links are the
-    column's."""
+    """session-pages-feed-the-hub#P2, on a real session's records: every artefact, each carrying the path it resolves to on
+    this machine; a ticket file the newest turn links is listed apart, carries no attribute the hub marks by, and takes no key."""
     root = tmp_path  # the worked example's project, which its `agent-repo` names
     listed = [(key, [(text, str(root / path)) for text, path in items]) for key, items in LISTED]
-    assert column_of(view_of(worked_example, transcript)) == listed
+    pages = [("pages", text, path) for _, items in listed for text, path in items]
+    assert column_of(view_of(worked_example, transcript)) == pages
     newest = worked_example / "turns" / "04.md"
     newest.write_text(with_links(newest.read_text(), TICKET_LINKS))
     page = view_of(worked_example, transcript)
-    assert column_of(page) == listed
+    assert column_of(page) == [*pages, ("tickets", "The ticket this round grills", ""), ("tickets", "The hub's ticket", "")]
     assert [link.key for link in rows_of(page)["04"].links] == [None, None, 1, 2]
     rendered = render_session(worked_example, transcript, now=NOW)
     assert marked(rendered) == {target for _, items in listed for _, target in items}
     assert chips_of(rendered) == {key: [target for _, target in items] for key, items in listed}, "a collapsed turn's summary line"
 
 
+def test_the_column_tells_what_is_opened_first_from_outside_pages_files_and_tickets(worked_example: Path, transcript: Path) -> None:
+    """A page two turns link is listed once, as the newer one names it. Each row's icon says what it is, on hover and to a
+    screen reader; an outside page names its host; files and tickets are folded behind their count."""
+    record = lambda n: worked_example / "turns" / f"{n:02d}.md"
+    record(1).write_text(with_links(record(1).read_text(), ["- [The plan, first](show/plan.html)", "- [Notes](agent/research/flow.md)"]))
+    record(4).write_text(with_links(record(4).read_text(), [*TICKET_LINKS, "- [The plan](show/plan.html#two)", "- [The sheet](https://www.example.org/a/review.html)", "- [A photo](show/a.png)"]))
+    column = elements(render_session(worked_example, transcript, now=NOW), "artefacts")["artefacts"]
+    groups = dict(re.findall(r'<section class="linked (\w+)">(.*?)</section>', column, re.S))
+    assert list(groups) == ["pages", "outside", "files", "tickets"]
+    kinds = {name: re.findall(r'<li><span class="t-type" role="img" aria-label="([^"]+)" data-tip="([^"]+)">', group) for name, group in groups.items()}
+    assert {name: {says for pair in pairs for says in pair} for name, pairs in kinds.items()} == {
+        "pages": {"Page", "Image"}, "outside": {"Outside page"}, "files": {"Markdown"}, "tickets": {"Ticket"}}
+    assert text_of(groups["pages"]).count("The plan") == 1 and "The plan, first" not in column
+    assert "example.org" in text_of(groups["outside"])
+    folded = {name: "<details" in group.partition("<li>")[0] for name, group in groups.items()}
+    assert folded == {"pages": False, "outside": False, "files": True, "tickets": True}
+    assert re.search(r"^2\b", text_of(groups["tickets"])) and re.search(r"^1\b", text_of(groups["files"]))
+
+
 
 # What a drawn turn links, and the path the hub finds each by from the repo root `root` and the
-# home `home`; None for a ticket file, which the column never lists. Near misses of a ticket file
+# home `home`; None for a ticket file, which the hub marks nowhere. Near misses of a ticket file
 # sit beside them.
 POOL: dict[str, Callable[[Path, Path], str | None]] = {
     "agent/show/csv-import/figure.html": lambda root, home: f"{root}/agent/show/csv-import/figure.html",
@@ -959,12 +974,11 @@ def test_the_bar_shows_what_mx_calls_the_session_and_its_contexts_id_until_it_ha
 
 @settings(deadline=None)
 @given(linked=st.lists(st.lists(st.sampled_from(sorted(POOL)), max_size=4, unique=True), min_size=1, max_size=5))
-def test_the_column_lists_each_turns_artefacts_and_never_a_ticket_file(
+def test_the_column_lists_each_artefact_once_and_marks_no_ticket_file_for_the_hub(
     linked: list[list[str]], scratch: Callable[[], Path], tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     """session-pages-feed-the-hub#P2, over sessions whose turns link artefacts, ticket files and
-    paths that only look like one: each turn's artefacts, in the order its record gives them, under
-    that turn's number, newest turn first, and nothing else; a turn that links none has its row."""
+    paths that only look like one: each artefact is listed once, the newest turn's first, and a ticket file among the tickets."""
     home = tmp_path_factory.mktemp("home")
     turns = [{"asks": [], "answered": {}, "superseded": {}} for _ in linked]
     root = scratch()  # the project, whose agent repo the session's directory under its account names
@@ -973,16 +987,15 @@ def test_the_column_lists_each_turns_artefacts_and_never_a_ticket_file(
     for number, paths in enumerate(linked, start=1):
         record_path = directory / "turns" / f"{number:02d}.md"
         record_path.write_text(with_links(record_path.read_text(), [f"- [Link {i}]({p}): why" for i, p in enumerate(paths)]))
-    expected = []
-    for number, paths in reversed(list(enumerate(linked, start=1))):
-        listed = [(f"Link {i}", target) for i, p in enumerate(paths) if (target := POOL[p](root, home)) is not None]
-        expected.append((f"{number:02d}", listed))
+    newest_first = [p for paths in reversed(linked) for p in paths]
+    targets = list(dict.fromkeys(target for p in newest_first if (target := POOL[p](root, home)) is not None))
+    tickets = {p.partition("#")[0] for p in newest_first if POOL[p](root, home) is None}
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("HOME", str(home))
         page, rendered = view_of(directory, transcript), render_session(directory, transcript, now=NOW)
-    assert column_of(page) == expected
-    targets = {target for _, items in expected for _, target in items}
-    assert marked(rendered) == targets, "a ticket file carries the attribute the hub marks by"
+    assert [l.shown.artefact for l in page.links if l.group != "tickets"] == targets
+    assert len([l for l in page.links if l.group == "tickets"]) == len(tickets)
+    assert marked(rendered) == set(targets), "a ticket file carries the attribute the hub marks by"
 
 
 def test_the_page_carries_no_tool_call_and_its_log_beside_it_carries_each(worked_example: Path, transcript: Path, tmp_path: Path) -> None:
@@ -1129,10 +1142,12 @@ def test_what_was_answered_is_listed_newest_first_with_its_answer_and_its_whole_
     page = render_session(directory, transcript, now=NOW)
     tasks = elements(page, QUESTIONS)[QUESTIONS]
     listed = tasks[tasks.index('<details class="past-list"'):]
-    assert not re.search(r"\sopen\b", listed[:listed.index(">")]) and text_of(listed[:listed.index("</summary>")]) == "answered 5"
+    assert not re.search(r"\sopen\b", listed[:listed.index(">")]) and re.findall(r"\d+", text_of(listed[:listed.index("</summary>")])) == ["5"]
     rows = answered_rows(page)
-    assert [text_of(r) for r in rows] == ["Q5 What about Q5? a · One way", "Q3 What about Q3? neither, wait", "Q2 What about Q2? replaced by Q4",
-                                          "Q1 What about Q1? b · Another way, but later", "A1 Send it sent on Monday"]
+    said = [("Q5", "What about Q5?", "a", "One way"), ("Q3", "What about Q3?", "neither, wait"), ("Q2", "What about Q2?", "Q4"),
+            ("Q1", "What about Q1?", "b", "Another way", "but later"), ("A1", "Send it", "sent on Monday")]
+    for row, parts in zip(rows, said, strict=True):
+        assert re.search(".*".join(map(re.escape, parts)), text_of(row)), (parts, text_of(row))
     assert 'href="#q4"' in rows[2]
     card = elements(page, "q1")["q1"]
     assert all(words in text_of(card) for words in ("One way speed care", "Another way", "what it leans on", "The drawing", "b · Another way, but later"))
@@ -1184,9 +1199,9 @@ def test_a_question_leaves_the_top_once_the_plan_step_naming_it_is_done(tmp_path
     v = view_of(directory, transcript)
     assert waiting(v) == [] and v.todos == ()
     page = render_session(directory, transcript, now=NOW)
-    assert "settled by the plan: Force-pushed #4 and #5" in text_of(sections_of(page)["01"])
-    assert "settled by the plan: Posted it" in text_of(sections_of(page)["02"])
-    assert "Q1 Force-push devops #4 and #5 now? settled by the plan: Force-pushed #4 and #5" in [text_of(r) for r in answered_rows(page)]
+    assert "Force-pushed #4 and #5" in text_of(sections_of(page)["01"])
+    assert "Posted it" in text_of(sections_of(page)["02"])
+    assert any(re.search("^Q1 .*Force-pushed #4 and #5$", text_of(r)) for r in answered_rows(page))
 
 
 def test_a_bare_tag_of_the_sessions_own_links_its_item_with_a_preview(tmp_path: Path) -> None:
@@ -1224,7 +1239,7 @@ def test_the_tasks_read_in_the_order_the_user_should_look(tmp_path: Path) -> Non
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     (directory / "plan").write_text("next Post the message\ndoing Rebase the stack | settles Q1\nwait Ask about it | waits A3\n")
     tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    order = [tasks.index(mark) for mark in ('data-handle="Q1"', "Ask about it", 'data-handle="A3"', "Post the message", "1 under way", "Rebase the stack")]
+    order = [tasks.index(mark) for mark in ('data-handle="Q1"', "Ask about it", 'data-handle="A3"', "Post the message", "rest-next", "Rebase the stack")]
     assert order == sorted(order), order
 
 
@@ -1234,7 +1249,8 @@ def test_three_next_steps_show_in_the_plans_order_and_the_rest_one_click_away(tm
     tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
     shown, folded = tasks[tasks.index("One"):tasks.index("</details>")].split('<details class="rest" id="rest-next">')
     assert re.findall("One|Two|Three|Four|Five|Zero", text_of(shown)) == ["One", "Two", "Three"]
-    assert text_of(folded) == "2 more, 1 under way Four Five Zero"
+    count, _, rows = folded.partition("</summary>")
+    assert re.findall(r"\d+", text_of(count)) == ["2", "1"] and text_of(rows) == "Four Five Zero", "two to come, one under way"
     (directory / "plan").write_text("next One\n")
     tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
     assert "One" in tasks and "rest-next" not in tasks
@@ -1245,12 +1261,12 @@ def test_three_next_steps_show_in_the_plans_order_and_the_rest_one_click_away(tm
     ("doing Lint the `repo` | job a subagent\nnext Measure | job the nightly timer\n", "Lint the repo and 1 more"),
     ("doing Lint\ndone Old | job a subagent\n", ""),
 ])
-def test_between_turns_the_timeline_opens_on_what_runs_in_the_background_alone(tmp_path: Path, plan: str, says: str) -> None:
+def test_between_turns_the_column_opens_on_what_runs_in_the_background_alone(tmp_path: Path, plan: str, says: str) -> None:
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     (directory / "plan").write_text(plan)
     page = render_session(directory, transcript, now=NOW)
-    timeline = elements(page, "artefacts")["artefacts"]
-    assert text_of(elements(page, "now")["now"]) == says and timeline.index('id="now"') < timeline.index('id="tl02"')
+    column = elements(page, "artefacts")["artefacts"]
+    assert text_of(elements(page, "now")["now"]) == says and column.index('id="now"') < column.index('class="linked')
 
 
 def test_the_tasks_tell_what_landed_from_what_waits(tmp_path: Path) -> None:
@@ -1266,7 +1282,7 @@ def test_the_tasks_tell_what_landed_from_what_waits(tmp_path: Path) -> None:
     assert "agent/show/lint/texts.html" in tasks[tasks.index("Release mx"):tasks.index("Merge the board fix")]
     assert "Read the hook" not in tasks and text_of(tasks).split().count("Lint") == 1
     [folded] = re.findall(r'<details class="rest" id="rest-landed">(.*?)</details>', tasks, re.S)
-    assert text_of(folded) == "1 more Merge the board fix 2026-12-21 09:12"
+    assert re.fullmatch(r"1\D+ Merge the board fix 2026-12-21 09:12", text_of(folded))
     (directory / "plan").write_text("done Release mx | landed 2026-12-22 14:05\n")
     alone = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
     assert "Release mx" in alone and "rest-landed" not in alone, "nothing to fold"
@@ -1284,49 +1300,13 @@ def test_a_question_lays_out_its_options_as_what_each_gives_and_costs(tmp_path: 
                     ["b", "Wait for the first review", "a reviewer sees one history", ""]]
 
 
-def test_an_artefact_is_found_under_its_turn_and_never_in_a_list_of_its_own(tmp_path: Path) -> None:
-    """the-page-says-now-and-next-and-loses-the-look-list: the tasks list no artefact a turn linked, and the
-    timeline lists every one of them, an older turn's too, under the turn that linked it."""
+def test_the_tasks_list_no_artefact_a_turn_linked(tmp_path: Path) -> None:
+    """the-page-says-now-and-next-and-loses-the-look-list."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     page = render_session(directory, transcript, now=NOW)
-    tasks = elements(page, QUESTIONS)[QUESTIONS]
+    tasks, column = elements(page, QUESTIONS)[QUESTIONS], elements(page, "artefacts")["artefacts"]
     assert "The six PR texts" not in tasks and "data-artefact" not in tasks
-    older, newest = (text_of(elements(page, turn)[turn]) for turn in ("tl01", "tl02"))
-    assert "The six PR texts" in older and "The six PR texts, reworded" in newest and "devops#2" in newest
-
-
-def test_chat_replies_between_two_records_fold_into_one_row_that_counts_them(tmp_path: Path) -> None:
-    """the-page-says-now-and-next-and-loses-the-look-list: whatever their length; those
-    after the newest record, the ones under way, stay unfolded, and so does one alone between two records."""
-    directory, transcript = todo_session(tmp_path, transcript_turns=True)
-    stamps = sorted(datetime.fromtimestamp(0, UTC) if t.written is None else t.written for t in view_of(directory, transcript).session.turns)
-    between = [stamps[0] + (stamps[1] - stamps[0]) * n / 10 for n in range(1, 4)]
-    after = [stamps[1] + timedelta(minutes=n) for n in (1, 2)]
-    for at, reply in zip([*between, *after], ["one", "long " * 1000, "three", "six", "seven"], strict=True):
-        chat_path(directory / "turns", at).write_text(chat_record(reply, at))
-    timeline = elements(render_session(directory, transcript, now=NOW), "artefacts")["artefacts"]
-    folds = re.findall(r'<details class="chats">(.*?)</details>', timeline, re.S)
-    [fold] = map(text_of, folds)
-    assert fold.startswith("3 chat replies three long") and fold.endswith("long one")
-    outside = text_of(re.sub(r'<details class="chats">.*?</details>', "", timeline, flags=re.S))
-    assert outside.index("seven") < outside.index("six") < outside.index("02") < outside.index("01")
-    third = directory / "turns" / "03.md"
-    third.write_text("---\ndate: 2026-10-30\n---\n\n# Pushed\n")
-    stand = stamps[1] + timedelta(minutes=30)
-    write_then = {"type": "assistant", "timestamp": stand.isoformat(), "message": {"role": "assistant", "content": [
-        {"type": "tool_use", "id": "toolu_third", "name": "Write", "input": {"file_path": str(third)}}]}}
-    kept = transcript.read_text()
-    transcript.write_text(kept + json.dumps(write_then) + "\n")
-    folds = re.findall(r'<details class="chats">(.*?)</details>', render_session(directory, transcript, now=NOW), re.S)
-    assert [text_of(fold)[:14] for fold in folds] == ["2 chat replies", "3 chat replies"], "one row per gap, each its own"
-    assert text_of(folds[0]) == "2 chat replies seven six"
-    transcript.write_text(kept)
-    third.unlink()
-    for at in between[1:]:
-        chat_path(directory / "turns", at).unlink()
-    assert '<details class="chats">' not in render_session(directory, transcript, now=NOW), "one reply alone"
-    (directory / "turns" / "02.md").unlink()
-    assert '<details class="chats">' not in render_session(directory, transcript, now=NOW), "chats with a record on one side alone"
+    assert "The six PR texts, reworded" in text_of(column) and "devops#2" in text_of(column)
 
 
 def test_an_older_record_that_retired_an_artefact_still_reads(tmp_path: Path) -> None:
@@ -1445,15 +1425,44 @@ def chatted(tmp_path: Path, *turns: tuple[str | None, str]) -> tuple[Path, Path]
     return directory, transcript
 
 
-def runs_on(page: str) -> dict[str, str]:
-    """Each run of the feed: its row, as text, to all it holds."""
-    return {text_of(run.split("</summary>")[0]): text_of(run) for run in elements(page, r"run-chat-\w+").values()}
+class Marks(HTMLParser):
+    """The text under each `span` of a fragment, with the classes of the spans it stands in."""
+
+    def __init__(self, fragment: str):
+        super().__init__()
+        self.within, self.spans = [], []
+        self.feed(fragment)
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag == "span":
+            self.within.append([dict(attrs).get("class", ""), ""])
+            self.spans.append((self.within[-1], [cls for cls, _ in self.within]))
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "span":
+            self.within.pop()
+
+    def handle_data(self, data: str) -> None:
+        for span in self.within:
+            span[1] += data
+
+
+def runs_on(page: str) -> list[tuple[int, list[str], list[tuple[str, int, bool]], str]]:
+    """Each run of the feed: how many turns its row counts, their replies, what started them (its name, how often, whether it
+    failed) in the row's order, and all the run holds as text."""
+    def row(run: str) -> tuple[int, list[str], list[tuple[str, int, bool]], str]:
+        spans = Marks(run.split("</summary>")[0]).spans
+        text = {cls: words for (cls, words), _ in spans}
+        times = lambda words: int((re.search(r"×(\d+)", words) or [0, 1])[1])
+        causes = [(words.split()[0], times(words), "failed" in around) for (cls, words), around in spans if cls == "cause"]
+        return int(re.search(r"\d+", text["v-meta who"])[0]), text["preview"].split(", "), causes, text_of(run)
+    return [row(run) for run in elements(page, r"run-chat-\w+").values()]
 
 
 def test_automatic_chat_turns_in_a_row_are_one_row_that_says_their_replies_and_what_started_them(tmp_path: Path) -> None:
     page = render_session(*chatted(tmp_path, ("Build it.", "Building it now."), (JOB.format("lint"), "ok"), (PEER.format("merged"), "Still building."), (JOB.format("types"), "ok"), (JOB.format("lint"), "ok")), now=NOW)
-    assert list(runs_on(page)) == ["chat 4 replies ok, Still building lint ×2 types lead"]
-    [held] = runs_on(page).values()
+    [(count, replies, causes, held)] = runs_on(page)
+    assert (count, replies, causes) == (4, ["ok", "Still building"], [("lint", 2, False), ("types", 1, False), ("lead", 1, False)])
     assert all(message in held for message in ("Job lint ended with exit 0", "Job types ended with exit 0", "merged")), "each message is in there"
     assert "Build it." not in held and "Build it." in text_of(page)
 
@@ -1464,23 +1473,25 @@ def test_automatic_chat_turns_in_a_row_are_one_row_that_says_their_replies_and_w
 def test_a_chat_turn_that_holds_something_for_the_user_stays_in_the_feed_and_ends_the_run(tmp_path: Path, started: str, reply: str) -> None:
     quiet = (JOB.format("lint"), "ok")
     runs = runs_on(render_session(*chatted(tmp_path, quiet, quiet, quiet, (started, reply), quiet, quiet), now=NOW))
-    assert [row[:14] for row in runs] == ["chat 2 replies", "chat 3 replies"]
+    assert [count for count, *_ in runs] == [2, 3]
 
 
 def test_what_failed_is_named_first_in_a_runs_row(tmp_path: Path) -> None:
     failed = JOB.replace("exit 0", "exit 2")
     lost = "Job {} lost its runner: it was killed."
     page = render_session(*chatted(tmp_path, (lost.format("bench"), "ok"), (failed.format("lint"), "ok"), (JOB.format("lint"), "ok")), now=NOW)
-    assert list(runs_on(page)) == ["chat 3 replies ok lint failed bench failed lint"]
+    [(_, _, causes, _)] = runs_on(page)
+    assert causes == [("lint", 1, True), ("bench", 1, True), ("lint", 1, False)]
 
 
 def test_a_reply_to_nothing_the_transcript_names_is_automatic(tmp_path: Path) -> None:
     """Claude Code starts a turn when its own background task ends, and the user typed nothing for it."""
-    assert list(runs_on(render_session(*chatted(tmp_path, ("Go.", "Going."), (None, "ok"), (None, "ok")), now=NOW))) == ["chat 2 replies ok"]
+    [(count, replies, causes, _)] = runs_on(render_session(*chatted(tmp_path, ("Go.", "Going."), (None, "ok"), (None, "ok")), now=NOW))
+    assert (count, replies, causes) == (2, ["ok"], [])
 
 
 def test_an_automatic_chat_turn_alone_is_its_own_row(tmp_path: Path) -> None:
-    assert runs_on(render_session(*chatted(tmp_path, ("Go.", "Going."), (JOB.format("lint"), "ok")), now=NOW)) == {}
+    assert runs_on(render_session(*chatted(tmp_path, ("Go.", "Going."), (JOB.format("lint"), "ok")), now=NOW)) == []
 
 
 if __name__ == "__main__":

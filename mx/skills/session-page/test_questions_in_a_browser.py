@@ -276,3 +276,137 @@ out["turn"] = page.evaluate('''() => { const t = document.getElementById("t01"),
     assert min(out["sizes"]) >= 40 and out["wide"]
     assert out["list"][-1] == ["Why is the pump loud?", READ, SEEN] and "pump" in out["batch"]
     assert (out["view"], out["turn"]) == ("turns", [True, True])
+
+
+# where the scroll bar has the mark of a turn, by its number
+MARK = """
+def mark(n):
+    r = page.locator(f"#strip [href='#t{n:02d}']").bounding_box()
+    return r["x"] + r["width"] / 2, r["y"] + r["height"] / 2
+CARD = lambda: page.inner_text("#strip-card") if page.is_visible("#strip-card") else None
+AT = '''() => { const p = document.getElementById("turns-pane"), top = p.getBoundingClientRect().top + 7
+  return [[...p.querySelectorAll("[data-block]")].find((b) => b.getBoundingClientRect().bottom > top).id, Math.round(p.scrollTop)] }'''
+settle()
+"""
+
+
+@pytest.mark.starts_process
+def test_the_scroll_bar_marks_each_turn_and_where_the_user_asked_and_says_so_on_hover_and_to_a_screen_reader() -> None:
+    here = three_turns()
+    here.turn("message 4", *["A line of the turn.\n"] * 40)
+    out = drive(here.render(), MARK + """
+out["marks"] = page.evaluate("[...document.querySelectorAll('#strip .tick')].map((t) => [t.getAttribute('href'), t.dataset.state ?? null, t.getAttribute('aria-label')])")
+out["order"] = [mark(n)[1] for n in (4, 3, 2, 1)]
+out["cards"] = []
+for n in (4, 3, 2):
+    page.mouse.move(*mark(n))
+    out["cards"].append(CARD())
+page.mouse.move(300, 300)
+out["left"] = CARD()
+ask("lamp").locator("summary").click()
+settle()
+page.mouse.move(*mark(3))
+out["read"] = [page.get_attribute("#strip [href='#t03']", "data-state"), CARD()]
+""")
+    assert [[turn, state] for turn, state, _ in out["marks"]] == [["#t04", None], ["#t03", "fresh"], ["#t02", "none"], ["#t01", "fresh"]]
+    assert out["order"] == sorted(out["order"]) and len(set(out["order"])) == 4
+    said = {turn: words for turn, _, words in out["marks"]}
+    assert "Turn 02" in said["#t02"] and "Who pays?" in said["#t02"] and NONE in said["#t02"]
+    plain, fresh, none = out["cards"]
+    assert "Turn 04" in plain and "no question" in plain
+    assert all(words in fresh for words in ("Turn 03", "Turn 3", "Is the lamp on?", FRESH)), "the turn, its headline, the question and what the mark means"
+    assert "Who pays?" in none and NONE in none
+    assert out["left"] is None
+    assert out["read"][0] == "read" and READ in out["read"][1]
+
+
+@pytest.mark.starts_process
+def test_a_click_on_the_scroll_bar_goes_to_the_turn_and_a_drag_moves_the_turns() -> None:
+    here = Context(FIRST)
+    for n in range(1, 31):
+        here.turn(f"message {n}", *["A line of the turn.\n"] * 40)
+    out = drive(here.render(), MARK + """
+page.mouse.click(*mark(12))
+settle()
+out["clicked"] = page.evaluate(AT)[0]
+page.keyboard.press("N")
+settle()
+bar, before = page.locator("#strip").bounding_box(), page.evaluate(AT)[1]
+x, y = bar["x"] + 9, bar["y"] + 10
+page.mouse.move(x, y)
+page.mouse.down()
+page.mouse.move(x, y + bar["height"] / 2, steps=5)
+settle()
+out["dragged"] = [page.evaluate(AT)[1] - before, page.evaluate("document.getElementById('turns-pane').scrollHeight / 2")]
+page.mouse.up()
+settle()
+out["let go"], held = page.evaluate(AT), out["dragged"][0] + before
+out["stays"] = abs(out["let go"][1] - held) < 2
+out["cursor"] = page.get_attribute("#strip .tick.cur", "href")
+page.mouse.wheel(0, -300)
+settle()
+out["wheel"] = page.evaluate(AT)[1] - out["let go"][1]
+""")
+    assert out["clicked"] == "t12"
+    moved, half = out["dragged"]
+    assert abs(moved - half) < half * 0.05, "the thumb stays under the pointer: half the bar is half the turns"
+    assert out["stays"] and out["cursor"] == f"#{out['let go'][0]}", "a drag ends where it was let go, and the cursor follows as after a scroll"
+    assert out["wheel"] == -300
+
+
+@pytest.mark.starts_process
+def test_by_touch_on_a_phone_a_finger_down_the_scroll_bar_moves_the_turns_and_names_them() -> None:
+    here = Context(FIRST)
+    for n in range(1, 31):
+        here.turn(f"message {n}", *["A line of the turn.\n"] * 40)
+    here.found(20, ("Who pays?", ""))
+    out = drive(here.render(), MARK + """
+bar = page.locator("#strip").bounding_box()
+out["bar"] = [bar["width"], bar["x"] + bar["width"]]
+out["text"] = page.evaluate("Math.max(...[...document.querySelectorAll('#t30 .prose p')].map((p) => p.getBoundingClientRect().right))") <= bar["x"]
+devtools = context.new_cdp_session(page)
+touch = lambda kind, *at: devtools.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": x, "y": y} for x, y in at]})
+x, y = mark(20)
+touch("touchStart", (x, y - 60))
+for step in range(0, 61, 10):
+    touch("touchMove", (x, y - 60 + step))
+settle()
+out["card"], box = CARD(), page.locator("#strip-card").bounding_box()
+out["card in view"] = box["x"] >= 0 and box["x"] + box["width"] <= bar["x"]
+out["moved"] = page.evaluate(AT)[1]
+touch("touchEnd")
+settle()
+out["after"] = CARD()
+page.touchscreen.tap(*mark(5))
+settle()
+out["tapped"] = page.evaluate(AT)[0]
+""", phone=True)
+    assert out["bar"] == [24, 390] and out["text"], "under a finger, and clear of the turns' words"
+    assert "Who pays?" in out["card"] and out["card in view"] and out["moved"] > 0
+    assert out["after"] is None and out["tapped"] == "t05"
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("phone", [False, True])
+def test_a_link_leads_to_its_turn_and_the_folded_ones_stay_as_the_user_left_them(phone: bool) -> None:
+    here = Context(FIRST)
+    here.turn("one", "x", "\n## Links\n\n- [The ticket](agent/tickets/pump.md)\n- [The plan](show/plan.html)\n- [The sheet](https://www.example.org/sheet)\n")
+    for n in range(2, 12):
+        here.turn(f"message {n}", *["A line of the turn.\n"] * 20)
+    out = drive(here.render(), """
+if phone:
+    page.tap("#views [data-view=links]")
+names = lambda: page.evaluate("[...document.querySelectorAll('#artefacts a.artefact')].filter((a) => a.checkVisibility()).map((a) => a.textContent)")
+out["first"] = names()
+press("#links-tickets > summary")
+out["opened"] = names()
+page.reload()
+out["reloaded"] = names()
+colour = lambda text: page.locator("#artefacts a.artefact", has_text=text).evaluate("(a) => getComputedStyle(a).color")
+out["colours"] = [colour(text) for text in ("The plan", "The sheet", "The ticket")]
+page.locator("#artefacts li", has_text="The plan").locator(".turn-ref").click()
+page.wait_for_function("document.querySelector('#t01').open")
+out["view"] = page.get_attribute("body", "data-view")
+""", phone=phone)
+    assert out["first"] == ["The plan", "The sheet"] and out["opened"] == out["reloaded"] == [*out["first"], "The ticket"]
+    assert len(set(out["colours"])) == 3 and out["view"] == "turns"

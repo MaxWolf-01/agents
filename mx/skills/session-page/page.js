@@ -1,5 +1,5 @@
 // The session page's keys, the same as diffview's where diffview has one; `?` on the page lists them.
-// The window never scrolls: the turns scroll in their own pane, and so do the timeline and the
+// The window never scrolls: the turns scroll in their own pane, and so do the links and the
 // band of what waits on the reader, so every scroll here targets one of them.
 const root = document.documentElement
 const reduce = matchMedia("(prefers-reduced-motion: reduce)")
@@ -67,34 +67,18 @@ const keepInView = (box, el, head = 0) => {
 }
 
 let cur = -1
-let onFold = null  // the fold whose head the cursor is on: one inside the turn at `cur`, or a run of chat replies, here or in the timeline, that starts there
-// the cursor's turn is marked in the timeline too, and kept in the timeline's view
-const group = (b) => (!b ? null : b.matches("details.turn") ? document.getElementById("tl" + b.id.slice(1)) : document.getElementById("tl-" + b.id))
+let onFold = null  // the fold whose head the cursor is on: one inside the turn at `cur`, or a run of chat replies that starts there
+const ticks = [...document.querySelectorAll("#strip .tick")]  // the turns' marks on their scroll bar, in the order of `blocks`
 const columnHead = column.querySelector(".column-head")
 const headOf = (fold) => fold.querySelector(":scope > .fold-head")
-// The timeline's run of chat replies opens and closes the runs beside it; one of those opens the timeline's too, where
-// j and k then find its replies.
-const flipFold = (fold) => {
-  fold.open = !fold.open
-  if (fold.matches(".chats")) runs.filter((run) => chatsOf(run.querySelector("[data-block]")) === fold).forEach((run) => (run.open = fold.open))
-  else if (fold.matches(".run") && fold.open) chatsOf(fold.querySelector("[data-block]"))?.setAttribute("open", "")
-}
-const chatsOf = (b) => group(b)?.closest(".chats") ?? null
-document.addEventListener("click", (e) => {
-  const head = e.target.closest?.(":is(.run, .chats) > .fold-head")
-  if (head) { e.preventDefault(); flipFold(head.parentElement) }
-})
+const flipFold = (fold) => (fold.open = !fold.open)
 const mark = () => {
   const onRun = shutOver(blocks[cur]) ?? (onFold?.matches(".run") ? onFold : null)
   blocks.forEach((b, n) => b.classList.toggle("cur", n === cur))
   pane.querySelectorAll(".fold-head").forEach((h) => h.classList.toggle("at", h.parentElement === onFold || h.parentElement === onRun))
-  // a chat turn folded among others is marked on their row
-  const row = group(blocks[cur]), run = row?.closest(".chats"), g = run && (!run.open || run === onFold) ? headOf(run) : row
-  column.querySelectorAll(".group").forEach((el) => el.classList.toggle("cur", el === g))
-  if (g) keepInView(column, g, columnHead.offsetHeight)
+  ticks.forEach((t, n) => t.classList.toggle("cur", n === cur))
 }
-const chats = [...column.querySelectorAll(".chats")]
-for (const d of [...chats, ...runs]) d.addEventListener("toggle", mark)
+for (const d of runs) d.addEventListener("toggle", mark)
 const focusBlock = (i, how, fold = null) => {
   if (!blocks.length) return
   cur = Math.max(0, Math.min(blocks.length - 1, i))
@@ -105,11 +89,6 @@ const focusBlock = (i, how, fold = null) => {
   scrollTo(offsetIn(box) - MARGIN, how)
 }
 document.addEventListener("focusin", (e) => {
-  if (e.target.matches?.(".chats > .fold-head")) {
-    onFold = e.target.parentElement
-    cur = blocks.findIndex((b) => group(b)?.closest(".chats") === onFold)
-    return mark()
-  }
   if (e.target.matches?.(".run > .fold-head")) {
     onFold = runOf(e.target)
     cur = blocks.indexOf(onFold.querySelector("[data-block]"))
@@ -118,17 +97,14 @@ document.addEventListener("focusin", (e) => {
   const b = e.target.closest && e.target.closest("[data-block]")
   if (!b) return
   const n = blocks.indexOf(b)
-  if (e.target.matches(".fold-head")) onFold = e.target.parentElement
-  else if (n !== cur || !onFold?.matches(".chats")) onFold = null
+  onFold = e.target.matches(".fold-head") ? e.target.parentElement : null
   cur = n
   mark()
 })
-// What j and k step through: each turn, an open one's folds after it, and the head of a run of chat replies, here or in the
-// timeline, which stands for the replies while it is closed. The timeline's stands for those in no run here. Where the
-// timeline is folded or a phone hides it, it is no stop.
+// What j and k step through: each turn, an open one's folds after it, and the head of a run of chat replies, which stands
+// for the replies while it is closed.
 const walk = (met = new Set()) => blocks.flatMap((b, i) => {
-  const chat = group(b)?.closest(".chats"), run = chat && headOf(chat).checkVisibility() ? chat : null
-  const fold = runOf(b) ?? run
+  const fold = runOf(b)
   const starts = fold && !met.has(fold) ? [{ i, fold }] : []
   met.add(fold)
   if (fold && !fold.open) return starts
@@ -139,14 +115,14 @@ const walk = (met = new Set()) => blocks.flatMap((b, i) => {
 const stand = (list) => {
   const n = list.findIndex((s) => s.i === cur && s.fold === onFold)
   if (n >= 0) return n
-  const over = shutOver(blocks[cur]) ?? chatsOf(blocks[cur])
+  const over = shutOver(blocks[cur])
   return list.findIndex((s) => (over && s.fold === over) || (s.i === cur && !s.fold))
 }
 const foldHere = () => { const list = walk(); return onFold ?? list[stand(list)]?.fold ?? null }
 const stepTo = (by) => {
   const list = walk(), to = list[cur < 0 ? 0 : Math.max(0, Math.min(list.length - 1, stand(list) + by))]
   if (!to) return
-  if (!to.fold || to.fold.matches(".chats, .run")) return focusBlock(to.i, undefined, to.fold)
+  if (!to.fold || to.fold.matches(".run")) return focusBlock(to.i, undefined, to.fold)
   cur = to.i
   follow = "cursor"
   headOf(to.fold).focus({ preventScroll: true })
@@ -572,13 +548,13 @@ const openReview = () => {
   review.focus({ preventScroll: true })
 }
 
-// q and the head's chevron fold the tasks to their head, which gives the timeline their room
+// q and the head's chevron fold the tasks to their head, which gives the links their room
 const foldButton = document.getElementById("fold-tasks")
 const fold = (on = !waiting.classList.contains("folded")) => {
   waiting.classList.toggle("folded", on)
   foldButton.setAttribute("aria-expanded", !on)
   foldButton.setAttribute("aria-label", on ? "show the tasks" : "fold the tasks")
-  foldButton.dataset.tip = on ? "Show the tasks" : "Fold the tasks\nThe timeline gets the room."
+  foldButton.dataset.tip = on ? "Show the tasks" : "Fold the tasks\nThe links get the room."
   refade()
 }
 
@@ -751,16 +727,18 @@ const rowAct = (row, act) => {
   else if (act === "wait") waitWhat(h)
   else toggle(h, "act", act)
 }
-// Q and the timeline head's chevron fold the timeline to a strip, which gives the turns, and a page beside them, its room
-const foldTimelineButton = document.getElementById("fold-timeline")
-const foldTimeline = (on = !column.classList.contains("folded")) => {
+// Q and the links' head's chevron fold them to a strip, which gives the turns, and a page beside them, its room
+const foldLinksButton = document.getElementById("fold-links")
+const foldLinks = (on = !column.classList.contains("folded")) => {
   column.classList.toggle("folded", on)
-  foldTimelineButton.setAttribute("aria-expanded", !on)
-  foldTimelineButton.setAttribute("aria-label", on ? "show the timeline" : "fold the timeline")
-  foldTimelineButton.dataset.tip = on ? "Show the timeline" : "Fold the timeline\nThe turns get the room."
+  foldLinksButton.setAttribute("aria-expanded", !on)
+  foldLinksButton.setAttribute("aria-label", on ? "show the links" : "fold the links")
+  foldLinksButton.dataset.tip = on ? "Show the links" : "Fold the links\nThe turns get the room."
   refade()
 }
-foldTimelineButton?.addEventListener("click", () => foldTimeline())
+const linkFolds = [...column.querySelectorAll(".more-links")]
+linkFolds.forEach((d) => d.addEventListener("toggle", refade))
+foldLinksButton?.addEventListener("click", () => foldLinks())
 
 // the tasks' clicks and the dialog's, which sits outside the column over the whole window
 const onTasks = (e) => {
@@ -796,7 +774,7 @@ if (waiting) {
 }
 draw()
 
-// ---- a phone: the turns, the tasks or the timeline, one at a time; a tap on a name shows it and puts the others away
+// ---- a phone: the turns, the tasks or the links, one at a time; a tap on a name shows it and puts the others away
 const views = [...document.querySelectorAll("#views button")]
 let left = null  // the reader's place in the turns as another view took them away, whose hidden pane has none
 const setView = (view) => {
@@ -861,7 +839,7 @@ const place = () => ({
   turns: turns.map((t) => t.id),
   open: turns.filter((t) => t.open).map((t) => t.id),
   more: turns.filter((t) => moreOf(t)?.open).map((t) => t.id),
-  chats: chats.filter((d) => d.open).map((d) => d.querySelector("[id]").id),
+  linkFolds: linkFolds.filter((d) => d.open).map((d) => d.id),
   runs: runs.filter((d) => d.open).map((d) => d.id),
   cur: blocks[cur] ? blocks[cur].id : null,
   seen,
@@ -872,7 +850,7 @@ const place = () => ({
   folds: rests.map((d) => d.id),
   folded: !!waiting && waiting.classList.contains("folded"),
   view: document.body.dataset.view,
-  timelineFolded: !!column && column.classList.contains("folded"),
+  linksFolded: !!column && column.classList.contains("folded"),
   earlier: !!earlier && !earlier.hidden && entryAt,
 })
 const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(place())) } catch {} }
@@ -884,7 +862,7 @@ const restore = (s) => {
   const known = new Set(s.turns), open = new Set(s.open)
   turns.forEach((t) => { if (known.has(t.id)) t.open = open.has(t.id) })
   turns.forEach((t) => { if ((s.more || []).includes(t.id)) moreOf(t)?.setAttribute("open", "") })
-  chats.forEach((d) => { d.open = (s.chats || []).includes(d.querySelector("[id]").id) })
+  linkFolds.forEach((d) => { d.open = (s.linkFolds || []).includes(d.id) })
   runs.forEach((d) => { d.open = (s.runs || []).includes(d.id) })
   const follows = s.caughtUp && blocks.length > 0 && blocks[0].id !== s.newest
   cur = s.cur && !follows ? blocks.findIndex((b) => b.id === s.cur) : -1
@@ -894,7 +872,7 @@ const restore = (s) => {
   asks.reopen(s.asks || [])
   // a fold the save did not know stays as rendered
   rests.forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })
-  if (foldTimelineButton) foldTimeline(!!s.timelineFolded)
+  if (foldLinksButton) foldLinks(!!s.linksFolded)
   const anchor = s.anchor && document.getElementById(s.anchor)
   const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(boxOf(anchor)) + s.into; reach() }
   go()
@@ -1186,12 +1164,12 @@ document.addEventListener("keydown", (e) => {
     if (!(e.target.closest && e.target.closest(".pane, .column, .tasks"))) { scrollByKey(e.key); e.preventDefault() }
     return
   }
-  if (e.key === "g") { gg(() => { scrollTo(0); cur = -1; onFold = null; mark(); document.activeElement.blur(); column.scrollTo({ top: 0, behavior: behavior() }) }); return }
+  if (e.key === "g") { gg(() => { scrollTo(0); cur = -1; onFold = null; mark(); document.activeElement.blur() }); return }
   const focused = blocks[cur]
   switch (e.key) {
     case "j": stepTo(1); break
     case "k": stepTo(-1); break
-    case "G": focusBlock(blocks.length - 1); column.scrollTo({ top: column.scrollHeight, behavior: behavior() }); break
+    case "G": focusBlock(blocks.length - 1); break
     case "N": toNewest(); break
     case "n": if (current() && !isPast(current()) && !isHead(current())) note(current()); else say("no item in focus: ] picks one"); break
     case "t": if (numbers.length) { typed = ""; say("turn …", true) } break
@@ -1206,7 +1184,7 @@ document.addEventListener("keydown", (e) => {
     } break
     case "U": if (asks.rows.length) { setView("tasks"); fold(false); asks.step() } else say("no question of yours found yet"); break
     case "q": if (waiting) fold(); break
-    case "Q": if (foldTimelineButton) foldTimeline(); break
+    case "Q": if (foldLinksButton) foldLinks(); break
     case "r": if (waiting) openReview(); break
     case "Enter": { const f = foldHere(); if (f) flipFold(f); else if (focused && focused.matches("details")) focused.open = !focused.open; break }
     case "o": {
@@ -1232,8 +1210,7 @@ document.addEventListener("keydown", (e) => {
     default: {
       if (!/^[1-9]$/.test(e.key)) return
       const turn = focused && focused.matches("details.turn") ? focused : turns[0]
-      const g = group(turn)
-      const link = g && g.querySelectorAll("a[data-artefact]")[+e.key - 1]
+      const link = turn?.querySelectorAll(".links a[data-artefact]")[+e.key - 1]
       if (link) link.click()  // a click, so whatever handles one on the page handles the key too
       else say(`turn ${turn ? turn.id.slice(1) : ""} has no artefact ${e.key}`)
     }
