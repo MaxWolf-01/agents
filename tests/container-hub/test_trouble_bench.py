@@ -69,6 +69,12 @@ def test_named_filters_ordinary_and_expected_log_lines() -> None:
         "starting from nothing: what the hub last read is not to be read (KeyError: 'context')"
     ]
     assert tb.named(log, r"\bfar\b|starting from nothing") == []
+    kept_short_expects = tb.TROUBLES["kept-short"].expects
+    assert tb.named("letting go of kept unit abc: KeyError: 'context'\n", kept_short_expects) == []
+    assert tb.named(log, kept_short_expects) == [
+        "peer far did not answer in time",
+        "starting from nothing: what the hub last read is not to be read (KeyError: 'context')",
+    ]
 
 
 def test_misled_flags_lost_doubled_and_wrongly_failed_prompts() -> None:

@@ -1035,9 +1035,11 @@ IN_TAB = """if (window === top) {
   B.mark = () => B.asks.length;
   B.answer = (path, from, ms) => B.until(() => { const a = B.asks.slice(from).find((a) => a.path === path);
     return a && (a.failed ? { failed: true } : a.answered && { ok: a.status === 200, status: a.status }); }, ms);
-  const drawn = () => { const rows = [...document.querySelectorAll('#units .nav[data-session]')].filter((b) => live.has(b.dataset.session));
-    if (rows.length >= live.size) B.rail = now(); else requestAnimationFrame(drawn); };
-  drawn(); }"""
+  const drawn = () => { if (B.rail) return; const rows = [...document.querySelectorAll('#units .nav[data-session]')].filter((b) => live.has(b.dataset.session));
+    if (rows.length >= live.size) { B.rail = now(); mo.disconnect(); } };
+  const mo = new MutationObserver(drawn);
+  const watch = () => { drawn(); if (!B.rail && document.documentElement) mo.observe(document.documentElement, { childList: true, subtree: true }); else if (!B.rail) setTimeout(watch, 20); };
+  watch(); }"""
 
 
 class Work:
@@ -1354,7 +1356,7 @@ def rewritten(change: Callable[[dict], object]) -> Callable[[Path], None]:
 for name, says, expects, change in (
         ("kept-torn", "the read the hub kept is cut in half", "starting from nothing", lambda kept: os.truncate(kept, kept.stat().st_size // 2)),
         ("kept-old", "the read the hub kept is an older version's", "starting from nothing", rewritten(lambda held: held.update(version=0))),
-        ("kept-short", "the read the hub kept lacks one field of one unit", "",
+        ("kept-short", "the read the hub kept lacks one field of one unit", r"^letting go of kept unit ",
          rewritten(lambda held: next(u for u in held["read"][0]["units"] if "context" in u).pop("context")))):
     TROUBLES[name] = Trouble(contextmanager(kept_read(change)), says, away=True, expects=expects)
 
