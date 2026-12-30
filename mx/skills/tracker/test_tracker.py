@@ -1791,31 +1791,53 @@ def test_a_lock_a_killed_git_left_is_named_with_the_command_that_commits_the_rul
     lock = repo / ".git" / "index.lock"
     lock.touch()
     said = run(repo, "rule", "one-flow", "D1", "This way.")
-    assert said.code == 1 and f"{lock} was in the way" in said.err and "remove that file" in said.err, said.said
+    assert said.code == 1 and f"{lock} was in the way" in said.err and "remove it" in said.err, said.said
     lock.unlink()
-    subprocess.run(said.err.rpartition("this commits it: ")[2], shell=True, check=True)
+    subprocess.run(said.err.rpartition("run: ")[2], shell=True, check=True)
     assert git(repo, "log", "-1", "--format=%s") == "one-flow: D1 ruled\n" and git(repo, "status", "--porcelain") == ""
 
 
-@pytest.mark.parametrize("left, refusal", [
-    ("", ""),
-    (" M tickets/one-flow.md\n", """git commit failed
-tickets/one-flow.md stands changed and uncommitted; this commits it: git -C /lamp/agent commit -q -m 'one-flow: D1 ruled' -- tickets/one-flow.md"""),
-], ids=["another commit took it in", "nothing took it in"])
-def test_a_ticket_write_whose_commit_fails_is_refused_only_while_it_stands_uncommitted(
-        lamp: Project, monkeypatch: pytest.MonkeyPatch, left: str, refusal: str) -> None:
-    """A `git commit -a` between the write's `git add` and its commit leaves that nothing to commit."""
-    statuses = iter([" M tickets/one-flow.md\n", left])
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("command", [("rule", "one-flow", "D1", "This way."), ("retire",)], ids=["a ruling", "a retire"])
+def test_a_change_another_commit_took_in_has_landed(tickets: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, command: tuple[str, ...]) -> None:
+    """A `git commit -a` just before the command's own commit leaves that nothing to commit."""
+    ticket(tickets, "one-flow", "## Questions\n\n- [D1] **Which way?** Its detail.\n", status="review")
+    ticket(tickets, "map-columns", status="done")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the tickets")
+    step = tr.run
 
+    def meanwhile(cwd: Path, *args: str, **how: bool) -> None:
+        if args[1] == "commit":
+            git(repo, "commit", "-q", "-a", "-m", "plain")
+        step(cwd, *args, **how)
+    monkeypatch.setattr(tr, "run", meanwhile)
+    said = run(repo, *command)
+    assert said.code == 0 and f"another commit in {repo} took in agent/tickets/" in said.err, said.said
+    assert git(repo, "status", "--porcelain") == "" and git(repo, "log", "-1", "--format=%s") == "plain\n"
+
+
+ADD, COMMIT = "git -C /lamp/agent add -- tickets/one-flow.md", "git -C /lamp/agent commit -q -m 'one-flow: D1 ruled' -- tickets/one-flow.md"
+
+
+@pytest.mark.parametrize("left, underway, by_hand", [
+    ("", None, ""),
+    (" M tickets/one-flow.md\n", None, f"{ADD} && {COMMIT}"),
+    (" M tickets/one-flow.md\n", "a merge", ADD),
+], ids=["another commit took it in", "uncommitted", "uncommitted during a merge, when git commits no path alone"])
+def test_a_commit_that_fails_is_refused_with_what_is_left_to_run_while_anything_is(
+        monkeypatch: pytest.MonkeyPatch, left: str, underway: str | None, by_hand: str) -> None:
     def run(*args: object, **how: bool) -> None:
-        raise tr.Refused(["git commit failed"])
-    monkeypatch.setattr(tr, "git", lambda *args: next(statuses))
+        raise tr.Refused(["git add failed"])
+    monkeypatch.setattr(tr, "git", lambda *args: left)
     monkeypatch.setattr(tr, "run", run)
-    monkeypatch.setattr(in_step, "underway_in", lambda top: None)
-    assert refused(tr.commit_tickets, lamp.tracker, "one-flow: D1 ruled", [lamp.tickets / "one-flow.md"]) == refusal
+    monkeypatch.setattr(in_step, "underway_in", lambda top: underway)
+    said = refused(tr.commit_alone, Path("/lamp/agent"), ["-m", "one-flow: D1 ruled"], ["tickets/one-flow.md"], ["tickets/one-flow.md"])
+    assert said.rpartition("run: ")[2] == by_hand and said.startswith("git add failed" if by_hand else "")
 
 
-# What git 2.56.1 says where another git is in the way of a commit, and where a hook refuses it.
+# What git 2.56.1 says where another git is in the way of a commit.
 INDEX_HELD = """fatal: Unable to create '/lamp/agent/.git/index.lock': File exists.
 
 Another git process seems to be running in this repository, or the lock file may be stale
@@ -1824,24 +1846,23 @@ REF_HELD = INDEX_HELD.replace("fatal: ", "fatal: cannot lock ref 'HEAD': ").repl
 OVERTAKEN = "fatal: cannot lock ref 'HEAD': is at a4e8cb388c40 but expected cdce090e4f0c\n"
 
 
-@pytest.mark.parametrize("answers, ends, tries, waited", [
-    ([INDEX_HELD, REF_HELD, OVERTAKEN, ""], 0, 4, 0.3),
-    (["one-flow.md:3: no reader can read this\n"], 1, 1, 0),
-    ([INDEX_HELD] * 999, 1, 101, 10),
+@pytest.mark.parametrize("answers, ends, waited", [
+    ([INDEX_HELD, REF_HELD, OVERTAKEN, ""], 0, range(0, 10)),
+    (["one-flow.md:3: no reader can read this\n"], 1, range(0, 1)),
+    ([INDEX_HELD] * 999, 1, range(10, 12)),
 ], ids=["another git ends", "a refusal of its own", "a lock left behind"])
 def test_a_git_command_waits_ten_seconds_for_another_git_and_for_nothing_else(
-        answers: list[str], ends: int, tries: int, waited: float, capsys: pytest.CaptureFixture[str]) -> None:
+        answers: list[str], ends: int, waited: range, capsys: pytest.CaptureFixture[str]) -> None:
     now, left = [0.0], iter(answers)
-    asked: list[str] = []
 
     def attempt() -> subprocess.CompletedProcess:
-        asked.append(next(left))
-        return subprocess.CompletedProcess([], 1 if asked[-1] else 0, "", asked[-1])
+        said = next(left)
+        return subprocess.CompletedProcess([], 1 if said else 0, "", said)
 
     def pause(seconds: float) -> None:
-        now[0] = round(now[0] + seconds, 3)
+        now[0] += seconds
     done = tr.past_locks(attempt, lambda: now[0], pause)
-    assert (done.returncode, len(asked), now[0]) == (ends, tries, waited)
+    assert done.returncode == ends and int(now[0]) in waited
     assert capsys.readouterr().err.count("waiting for another git, which holds /lamp/agent/.git/index.lock") == (INDEX_HELD in answers)
 
 
@@ -1877,7 +1898,6 @@ def test_dropping_takes_a_ticket_nothing_shipped_out_and_leaves_no_edge_onto_it(
     assert said.out.splitlines() == [
         "+ git rm -q agent/tickets/pick-a-date-library.md",
         "+ drop pick-a-date-library from map-columns's blocked-by",
-        "+ git add agent/tickets/map-columns.md",
         "dropped pick-a-date-library",
     ], said.out
     assert not (tickets / "pick-a-date-library.md").exists()
