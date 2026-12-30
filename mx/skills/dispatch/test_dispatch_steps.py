@@ -738,6 +738,13 @@ def test_a_resumed_worker_is_sent_the_message_alone_unless_its_context_changed(l
     assert "DISPATCH_HARNESS=claude DISPATCH_DEFAULT_HARNESS=claude" in started(world)[0]
 
 
+def test_a_worker_spawned_before_there_were_trials_is_resumed_on_no_side() -> None:
+    world = resuming()
+    world.files.pop(ROUND / f"tried-{SLUG}", None)
+    assert world.play("ctl", "resume", SLUG, "opus") == 0
+    assert world.files[ROUND / f"tried-{SLUG}"] == "", "the host is sent the file, so it has to be there"
+
+
 def test_a_resume_whose_options_are_refused_leaves_the_ticket_and_the_host_as_they_were() -> None:
     world = on_far(tickets=[a_ticket(SLUG, "review")], answers={"dispatch-ctl resume-options": Done(1, "dispatch-ctl: a resume says why\n")})
     assert world.play("ctl", "resume", SLUG, "opus", "--because", "first") == 1
