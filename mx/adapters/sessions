@@ -229,15 +229,17 @@ def inbox(which: tyro.conf.Positional[str] = "", all: bool = False) -> None:
         all: Open every message.
     """
     letters = base_harness.letters()
+    if not letters and not which:
+        return print("Nothing waits in the inbox.")
     if not which and not all:
         for one in letters:
             minutes = int(time.time() - one.at) // 60
             age = f"{minutes} min" if minutes < 60 else f"{minutes // 60} h" if minutes < 2880 else f"{minutes // 1440} d"
             print(f"{one.id}  {one.sender}  {len(one.body.encode())} B  {age} old  {one.subject}")
-        return None if letters else print("Nothing waits in the inbox.")
+        return
     chosen = [one for one in letters if all or which in (one.id, one.sender, one.sender.split(" ")[0])]
     if not chosen:
-        sys.exit(f"no unread message {which}: `sessions inbox` lists what waits" if which else "nothing waits in the inbox")
+        sys.exit(f"no unread message {which}: `sessions inbox` lists what waits")
     for one in chosen:
         one.open()
     print("\n\n".join(f"[{one.sender}] (sent {time.strftime('%a %Y-%m-%d %H:%M %Z', time.localtime(one.at))}) {one.body}" for one in chosen))

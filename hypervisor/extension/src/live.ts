@@ -28,7 +28,7 @@ import { WORK_RESULT } from "./transcript.ts";
 
 const HV = fileURLToPath(new URL("../../hv", import.meta.url));
 /** A command whose output is what others told the hypervisor, which memory keeps whole. */
-const OPENS_INBOX = /^\s*sessions inbox\b/;
+const OPENS_INBOX = /\bsessions inbox\b/;
 
 /** Under `config.home`'s `.local/share/hypervisor-inputs/`: max's messages. Under `config.store`: `inbox.jsonl`, a line for each take of its messages that failed; `explore.jsonl`, what explore runs found; `alive`, `last-turn` and `downtime-notice.txt`, what each turn's opening is told from (`turns.ts`), and `time.jsonl`, a line for each write of theirs that failed; `judgments.json`, the place of each thing that waits on max, and `ranking.json`, how the ranking of them stands (`queue.ts`), and `queue.jsonl`, a line for each failure to follow the hub. `config.clock` tells the time. `optchat/profiles/<config.profile>/`, by default `hv`'s, is the hypervisor's memory, its usage log among it, and lies where pi-optchat kept it. `config.hub` is where the container hub listens, by default its socket in `config.home`. */
 export function live(config: Config & { profile?: string; hub?: HubConfig; clock?: () => number }): (pi: ExtensionAPI) => void {
