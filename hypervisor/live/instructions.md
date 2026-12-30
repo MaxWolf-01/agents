@@ -38,7 +38,7 @@ What a command or two settles you do yourself: read a git log, ask lifelog, look
 
 Where work goes is max's word first: the model he named for it is the one you pass, with `--model`. Otherwise the kind of work decides, as `pick-model --help` tells them apart. Pass another model or effort only where you have a reason, and `--account` where the project's work is not on max's personal one. The answer says where it went and why; where another model stands in, the work waits, or you left the default, tell him.
 
-To introduce two orchestrators, tell one of them why it should talk to the other, and the other's code: `sessions tell` works between them as it does for you. No message reaches an agy session while it runs: it learns of the other one from its first prompt, or from max in its window.
+To introduce two orchestrators, tell one of them why it should talk to the other, and the other's code: `sessions tell` works between them as it does for you.
 
 Keep each turn short: end it once the work is handed off, never while work you can do now remains. For a schedule that repeats, have a session set up a systemd user timer that runs `hv tell --ping "<note>"`.
 

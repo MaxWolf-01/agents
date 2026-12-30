@@ -141,8 +141,8 @@ NAMED = $(if $(filter command line,$(origin TESTS)),$(strip $(TESTS)))
 # The hypervisor extension's full-path checks, which drive real tmux and a real pi TUI.
 EXTENSION_FULL_PATH := $(wildcard $(EXTENSION)/tests/full-path/*.full.ts)
 # What bun runs: the CLI library's (a real zsh asked for completions, a second repo that installs this one, the library in
-# Blood compared with it), and those of pi's extension, a real pi in tmux.
-BUN_FULL_PATH := $(wildcard mx/cli/*.full.ts mx/adapters/pi/*.full.ts)
+# Blood compared with it), two machines' jobs, and those of pi's extension, a real pi in tmux.
+BUN_FULL_PATH := $(wildcard mx/cli/*.full.ts mx/job/*.full.ts mx/adapters/pi/*.full.ts)
 
 # A test run writes each stage's whole output to TEST_LOG and prints a few lines of its own, one
 # `ERROR <test> - <reason>` line per failure among them (tools/run_stage). Every stage runs, so one run names
@@ -168,7 +168,7 @@ BUN_STAGE = $(STAGE) bun $(TEST_LOG) $(BUN_ERRORS) $(CONTAINED) $(BUN) test --ti
 # What the fast suite runs, by the runner of each: the whole of it, or what TESTS names.
 FAST_PYTEST = $(if $(NAMED),$(filter-out %.ts,$(NAMED)),mx/ tests/)
 FAST_NODE = $(if $(NAMED),$(filter $(EXTENSION)/%.ts,$(NAMED)),"$(EXTENSION)/tests/**/*.test.ts")
-FAST_BUN = $(if $(NAMED),$(patsubst %,./%,$(filter-out $(EXTENSION)/%,$(filter %.ts,$(NAMED)))),./mx/cli ./mx/adapters/pi ./tools)
+FAST_BUN = $(if $(NAMED),$(patsubst %,./%,$(filter-out $(EXTENSION)/%,$(filter %.ts,$(NAMED)))),./mx/cli ./mx/job ./mx/adapters/pi ./tools)
 
 # The fast suite, its stages side by side; the type check belongs to the whole suite alone. A shell starts a background
 # command deaf to Ctrl-C, hence the trap.
