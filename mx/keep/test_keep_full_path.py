@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 import cut_checks
+import keep_service
 from keep import COPY, UNCHANGED, Keep, connected, looked_through, unfinished
 
 HERE = Path(__file__).resolve().parent
@@ -234,6 +235,50 @@ def test_there_is_one_watch_and_it_outlives_a_program_that_leaves_a_process_behi
 
 
 # --- as the plugin brings it
+
+
+@pytest.fixture
+def service(world: Path) -> Iterator[Callable[..., subprocess.CompletedProcess]]:
+    """`systemctl --user` on the unit `install` writes, under a name of its own and with its work in the world."""
+    unit = world / f"mx-keep-check-{os.getpid()}.service"
+    unit.write_text(keep_service.unit("0.0.0", KEEP.parents[1]).replace("[Service]\n", f"[Service]\nEnvironment=KEEP_DIR={world}/keep\n"))
+
+    def systemctl(*asked: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["systemctl", "--user", *asked, unit.name], capture_output=True, text=True, timeout=PATIENCE)
+    if subprocess.run(["systemctl", "--user", "--runtime", "link", unit], capture_output=True).returncode:
+        pytest.skip("no user systemd manager here")
+    systemctl.unit = unit
+    yield systemctl
+    systemctl("kill", "--signal=KILL", "--kill-whom=all")
+    systemctl("stop")
+    systemctl("reset-failed")
+    systemctl("--runtime", "disable")
+
+
+@pytest.mark.user_systemd
+@pytest.mark.starts_process
+def test_the_service_goes_on_after_a_kill_and_a_new_version_leaves_what_runs_alone(world: Path, signals: Signals, service: Callable) -> None:
+    assert (started := service("start")).returncode == 0, started.stderr
+    os.mkfifo(world / "go-on")
+    keep = Keep()
+    keep.put("long:1", go=["bash", "-c", f"echo began > {signals.at}; read < {world}/go-on; echo ended > {signals.at}"])
+    assert signals.next() == "began"
+    assert service("restart").returncode == 0  # as `install` does
+    service("kill", "--signal=KILL", "--kill-whom=main")
+    keep.put("short:1", go=["bash", "-c", f"echo again > {signals.at}"])
+    assert signals.next() == "again"
+    assert keep.is_held("long:1")
+    with (world / "go-on").open("w") as go_on:
+        go_on.write("\n")
+    assert signals.next() == "ended"
+
+
+@pytest.mark.user_systemd
+@pytest.mark.starts_process
+def test_the_service_of_an_mx_that_cannot_run_fails_to_start(service: Callable) -> None:
+    service.unit.write_text(service.unit.read_text().replace("keep watch\n", "keep wach\n"))
+    subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
+    assert service("restart").returncode != 0
 
 
 @pytest.mark.starts_process

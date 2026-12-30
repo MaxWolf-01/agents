@@ -577,6 +577,7 @@ class Keep:
         timer = os.timerfd_create(time.CLOCK_REALTIME, flags=os.TFD_NONBLOCK | os.TFD_CLOEXEC)
         running: dict[str, subprocess.Popen] = {}
         rests: dict[str, float] = {}
+        ready()
 
         def lives(by: dict) -> bool:
             with contextlib.suppress(OSError):
@@ -608,6 +609,15 @@ class Keep:
             for fd in (poke, timer):
                 with contextlib.suppress(BlockingIOError, OSError):
                     os.read(fd, 4096)
+
+
+def ready() -> None:  # pragma: no cover: test_the_service_* hold it
+    """Tells systemd that the watch is on, by sd_notify(3), so that a start of one that cannot run fails."""
+    if at := os.environ.pop("NOTIFY_SOCKET", None):
+        import socket
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as told:
+            told.connect(at.replace("@", "\0", 1) if at[0] == "@" else at)
+            told.send(b"READY=1")
 
 
 def command() -> Path:

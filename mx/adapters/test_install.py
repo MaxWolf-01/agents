@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import forked
+import keep_service
 from base_harness import ADAPTERS, plugin_updates
 from installing import Failed
 
@@ -36,7 +37,7 @@ if " ".join(args) in os.environ.get("CLAUDE_FAILS", "").split(","):
     sys.exit("claude: refused")
 if args[0] == "list":
     others = [{"id": "x@builtin", "scope": "user", "version": "?"}, {"id": "theirs@project", "scope": "project", "version": "1"}]
-    print(json.dumps([{"id": i, "scope": "user", "version": v} for i, v in has.items()] + others))
+    print(json.dumps([{"id": i, "scope": "user", "version": v, "installPath": f"{home}/plugins/{v}"} for i, v in has.items()] + others))
     sys.exit()
 print("claude says", *args)
 if args[:2] == ["marketplace", "add"]:
@@ -57,6 +58,11 @@ echo "agy says $*"
 [ -z "${AGY_DOES_NOTHING:-}" ] || exit 0
 mkdir -p "$HOME/.gemini/config/plugins/mx"
 cp -r "$3/." "$HOME/.gemini/config/plugins/mx"
+"""
+# Notes what it is asked, and refuses what SYSTEMCTL_FAILS says.
+SYSTEMCTL = """#!/bin/sh
+echo "$*" >> "$HOME/systemctl.log"
+[ "$2" != "${SYSTEMCTL_FAILS:-}" ]
 """
 
 
@@ -449,3 +455,43 @@ def test_an_agy_that_leaves_the_old_plugin_is_an_error(machine: Machine) -> None
     machine.publish("1.0.2")
     done = machine.install("plugin", "agy", "--json", AGY_DOES_NOTHING="1")
     assert done.returncode == 1 and "left mx 1.0.1" in json.loads(done.stdout)["failed"][".gemini"]
+
+
+# ---- the service -------------------------------------------------------------
+
+
+def with_keep(plugin: Path) -> Path:
+    (plugin / "bin").mkdir(parents=True)
+    program(plugin / "bin/keep")
+    return plugin
+
+
+def test_the_service_runs_the_newest_mx_that_has_keep(tmp_path: Path) -> None:
+    old, new, none = with_keep(tmp_path / "old"), with_keep(tmp_path / "new"), tmp_path / "none"
+    assert keep_service.newest([("1.9.3", old), ("1.10.0", new), ("2.0.0", none)]) == ("1.10.0", new)
+    assert keep_service.newest([("2.0.0", none)]) is None
+
+
+@pytest.mark.starts_process
+def test_an_update_moves_the_service_to_the_new_mx(machine: Machine) -> None:
+    program(machine.bin / "systemctl", SYSTEMCTL)
+    at, asked = machine.home / ".config/systemd/user/mx-keep.service", machine.home / "systemctl.log"
+    for version in ("1.0.2", "1.0.3"):
+        plugin = with_keep(machine.home / ".claude/plugins" / version)
+        done = machine.install("plugin", "claude", claudes=version)
+        assert (done.returncode, done.stdout) == (0, f"ok      ~/.claude  mx {version}\n"), done.stderr
+        assert f"ExecStart={plugin}/bin/keep watch\n" in at.read_text()
+        assert asked.read_text().splitlines()[-3:] == ["--user daemon-reload", "--user enable --quiet mx-keep.service", "--user restart mx-keep.service"]
+    failed = machine.install("plugin", "claude", "--json", claudes="1.0.3", SYSTEMCTL_FAILS="restart")
+    assert failed.returncode == 1 and json.loads(failed.stdout) == {
+        "installed": {".claude": "1.0.3"}, "failed": {"mx-keep.service": "`systemctl --user restart mx-keep.service` exited 1"}}
+
+
+@pytest.mark.starts_process
+def test_a_machine_that_cannot_have_the_service_gets_the_plugin_and_is_told(machine: Machine) -> None:
+    done = machine.install("plugin", "claude")
+    assert done.returncode == 0 and "no systemd here" in done.stderr
+    program(machine.bin / "systemctl", SYSTEMCTL)
+    done = machine.install("plugin", "claude")
+    assert done.returncode == 0 and "the mx here has no `keep`" in done.stderr
+    assert not (machine.home / ".config/systemd").exists()
