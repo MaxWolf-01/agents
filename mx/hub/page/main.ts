@@ -316,17 +316,23 @@ async function bring(U, again?) {
 const laidOutOf = (peer) => laidOut().map((u) => u.unit).filter((U) => peerOf(U) === peer).sort((a, b) => +(b === current) - +(a === current));
 
 // The details a read of a host waits for; those reading.ts names are let go. A peer's are all that are due,
-// one after another (alone), the unit you are in first, each drawn as it comes. False where a newer read of the peer
-// cut it short, which is told what this one left.
+// one after another (alone), the unit you are in first and drawn at once, the rest drawn together when the read ends
+// or yields to a newer one. False where a newer read of the peer cut it short, which is told what this one left.
 async function hold(peer, again) {
   const r = readers.get(peer), mine = laidOutOf(peer), wanted = mine.filter((U) => due(U, again));
   for (const U of letGo([...details.keys()].filter((U) => peerOf(U) === peer), mine, read.units, hiddenAccounts)) details.delete(U);
   if (!peer) return await Promise.all(wanted.filter((U) => U === current || again.has(U)).map((U) => bring(U, again))), true;
+  let dirty = false;
   while (wanted.length) {
-    await bring(wanted.shift(), again);
-    derive();
-    draw();
-    if (r.next && wanted.length) return wanted.forEach((U) => r.again.add(U)), false; // each read brings one, however fast its events come
+    const U = wanted.shift();
+    await bring(U, again);
+    if (U === current) { derive(); draw(); dirty = false; }
+    else dirty = true;
+    if (r.next && wanted.length) {
+      if (dirty) { derive(); draw(); }
+      for (const left of wanted) if (again.has(left)) r.again.add(left);
+      return false; // each read brings one, however fast its events come
+    }
   }
   return true;
 }
@@ -1507,7 +1513,7 @@ const folded = new Set<string>((() => { try { return JSON.parse(localStorage.get
 const railNow = () => ({ home, hosts: read.hosts ?? [], silent: silentHosts(), missed: read.killsMissed ?? [], units: state.units, current, view: railView, starts: [...starts.values()], folded,
   endedUnfolded, leaving: new Set(leaving.keys()), arrived: new Map([...arrivals].map(([U, at]) => [U, performance.now() - at])), answering: answering(),
   moving: hostMoving.moving?.what ?? null, now: now() });
-const drawnRows = (rows) => rows.map((row) => mount(row, onRail));
+const drawnRows = (rows) => rows.map((row) => { const el = mount(row, onRail); tipped(el); return el; });
 $("rail").addEventListener("animationend", (e) => arrivals.delete(e.target.dataset?.unit));
 function fold(id) {
   if (!folded.delete(id)) folded.add(id);
@@ -1531,13 +1537,26 @@ function onRail(what, e) {
 }
 const markNow = (u) => mount(mark(u, current));
 
+const railDrawn: Record<string, string> = {};
+function drawRailList(id: string, rows: ReturnType<typeof Rows.listed>) {
+  const shown = JSON.stringify(rows);
+  if (shown === railDrawn[id]) return false;
+  railDrawn[id] = shown;
+  $(id).replaceChildren(...drawnRows(rows));
+  return true;
+}
+
 function listUnits() {
   const r = railNow(), focused = document.activeElement?.closest?.("#rail h2.section")?.dataset.section;
-  $("killed-units").replaceChildren(...drawnRows(Rows.killed(r)));
-  $("units").replaceChildren(...drawnRows(Rows.listed(r)));
-  $("aside-units").replaceChildren(...drawnRows(Rows.besides(r)));
-  $("host-moves").replaceChildren(...drawnRows(Rows.hostMoves(r)));
+  const changed = [
+    drawRailList("killed-units", Rows.killed(r)),
+    drawRailList("units", Rows.listed(r)),
+    drawRailList("aside-units", Rows.besides(r)),
+    drawRailList("host-moves", Rows.hostMoves(r)),
+  ].some(Boolean);
   $("rail").style.setProperty("--host-ch", `${Math.max(0, ...r.hosts.map((x) => x.host.length))}`);
+  if (!changed) return;
+  for (const el of document.querySelectorAll('#rail h2.section .fold[data-cap="e"]')) el.removeAttribute("data-cap");
   document.querySelector("#rail h2.section .fold")?.setAttribute("data-cap", "e"); // ctrl+alt+e's, shown with the rail's keys
   if (focused) foldOf(focused)?.focus({ preventScroll: true });
 }
@@ -2219,6 +2238,7 @@ let picked = null;
 let before = null; // what had the keyboard before the search took it, which gets it back when the search ends
 const found = () => Finding.found($("search").value, [...state.units, ...indexed()], (u) => indexes.get(u.host)?.records[u.session]);
 function listFound(hits) {
+  railDrawn["killed-units"] = railDrawn.units = railDrawn["aside-units"] = "";
   $("units").replaceChildren(...drawnRows(Rows.foundRows(railNow(), hits, picked, [...indexes].map(([host, i]) => [host, i.unread]))));
   $("killed-units").replaceChildren();
   $("aside-units").replaceChildren();
