@@ -202,7 +202,7 @@ def test_the_watch_goes_on_with_what_is_new_due_or_cut_off_and_sleeps_meanwhile(
     run(f"keep put due:1 --due @{due} --go {said('due')}")
     assert signals.next() == "due" and time.time() >= due
     program = world / "cut"
-    program.write_text(f"#!/bin/sh\necho $PPID $$ > {signals.at}\n[ -e {world}/second ] || {{ touch {world}/second; exec sleep 600; }}\n")
+    program.write_text(f"#!/bin/sh\nif mkdir {world}/began; then echo $PPID $$ > {signals.at}; exec sleep 600; fi\necho again > {signals.at}\n")
     program.chmod(0o755)
     run(f"keep put cut:1 --go {program}")
     for pid in signals.next().split():
