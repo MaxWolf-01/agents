@@ -129,12 +129,21 @@ class Reading:
 
 @dataclass(frozen=True)
 class Machine:
-    """The machine over one short span: the cores idle, or on niced work, which yields, and those on work that is not the bench's."""
+    """The machine over one short span: the cores idle, or on niced work, which yields, those on work that is not the bench's, and available host memory in MB."""
 
     start: float
     end: float
     idle: float
     foreign: float
+    avail_mb: float | None = None
+
+
+MIN_AVAIL_MB = 1024.0
+"""Host MemAvailable headroom floor in MB; below this, the bench stops rather than pushing the machine into OOM."""
+CROWDED_STOP = 5.0
+"""Seconds of sustained foreign CPU crowding before the bench stops early."""
+LOW_MEM_STOP = 1.0
+"""Seconds of sustained low host memory before the bench stops early."""
 
 
 ACTS = ("fresh", "reload", "click", "jump", "paste", "prompt")
@@ -155,6 +164,42 @@ def crowded(start: float, end: float, machine: list[Machine], cores: int) -> boo
     """Whether, for at least half of the span, others kept the machine from the bench."""
     met = [(min(end, m.end) - max(start, m.start), m) for m in machine if m.start < end and m.end > start]
     return bool(met) and 2 * sum(s for s, m in met if m.idle < 1 and m.foreign > cores / 4) >= sum(s for s, _ in met)
+
+
+def machine_full(samples: list[Machine], cores: int, min_avail_mb: float = MIN_AVAIL_MB,
+                 crowded_secs: float = CROWDED_STOP, low_mem_secs: float = LOW_MEM_STOP) -> str | None:
+    """Return a reason to stop if trailing samples show sustained memory shortage or foreign CPU crowding, else None."""
+    if not samples:
+        return None
+    low: list[Machine] = []
+    for m in reversed(samples):
+        if m.avail_mb is not None and m.avail_mb < min_avail_mb:
+            low.append(m)
+        else:
+            break
+    if len(low) >= 2 and sum(m.end - m.start for m in low) >= low_mem_secs:
+        latest = samples[-1].avail_mb
+        return f"machine short of memory ({latest / 1024:.1f} GB available, need {min_avail_mb / 1024:.1f} GB headroom)"
+    busy: list[Machine] = []
+    for m in reversed(samples):
+        if m.idle < 1 and m.foreign > cores / 4:
+            busy.append(m)
+        else:
+            break
+    span = sum(m.end - m.start for m in busy)
+    if span >= crowded_secs:
+        avg_foreign = sum(m.foreign * (m.end - m.start) for m in busy) / span
+        avg_idle = sum(m.idle * (m.end - m.start) for m in busy) / span
+        return f"machine busy with other work ({avg_foreign:.1f} of {cores} pinned cores taken, {avg_idle:.1f} idle for {span:.0f} s)"
+    return None
+
+
+def memory_short_now(min_avail_mb: float = MIN_AVAIL_MB, available_bytes: int | None = None) -> str | None:
+    """Return a reason to stop if MemAvailable is below `min_avail_mb` right now, else None."""
+    avail = mem_available_bytes() if available_bytes is None else available_bytes
+    if avail < min_avail_mb * 2**20:
+        return f"machine short of memory ({avail / 2**30:.1f} GB available, need {min_avail_mb / 1024:.1f} GB headroom)"
+    return None
 
 
 def mark(readings: list[Reading], most: float) -> str:
@@ -224,9 +269,10 @@ class Row:
     stopped: str = ""
 
 
-def judged(row: Row, away: bool) -> Row:
+def judged(row: Row, away: bool, machine_stopped: bool = False) -> Row:
     row.marks = {what: mark(row.readings[what], limit(what, away)) for what in (*ACTS, *SILENCES) if row.readings.get(what)}
-    row.marks |= {"log": "broke" if row.log or row.stopped else "held", "words": "broke" if row.words else "held"}
+    log_mark = "broke" if row.log or (row.stopped and not machine_stopped) else "untold" if machine_stopped else "held"
+    row.marks |= {"log": log_mark, "words": "broke" if row.words else "held"}
     if row.rest is not None:
         row.marks["rest"] = "broke" if row.rest > AT_REST else "held"
     return row
@@ -531,7 +577,8 @@ class Sampler:
         while not self.stop.wait(0.5):
             now = self.look()
             idle, busy, own = ((b - a) / (now[0] - was[0]) for a, b in zip(was[1:], now[1:]))
-            self.machine.append(Machine(was[0], now[0], idle, max(0.0, busy - own)))
+            avail_mb = mem_available_bytes() / 2**20
+            self.machine.append(Machine(was[0], now[0], idle, max(0.0, busy - own), avail_mb))
             self.mb.append((now[0], self.cgroup.mb("hub")))
             self.browser_mb.append((now[0], self.cgroup.mb("browser")))
             was = now
@@ -851,6 +898,12 @@ class Bed:
 
     def hub_alive(self) -> bool:
         return self.hub.proc is not None and self.hub.proc.poll() is None
+
+    def machine_status(self, immediate_mem: bool = False) -> str | None:
+        reason = machine_full(self.sampler.machine, len(os.sched_getaffinity(0)))
+        if reason:
+            return reason
+        return memory_short_now() if immediate_mem else None
 
     def browse(self, name: str) -> None:
         """The hub worked in from this browser alone, with its tabs open, the first of them the one worked in."""
@@ -1461,17 +1514,18 @@ class Stopped(BaseException):
     """Raised on SIGTERM/SIGINT/SIGHUP so the run cleans up and prints every row completed so far."""
 
 
-def under(bed: Bed, name: str, rounds: int) -> Row:
-    """The trouble or the pair made, and the hub worked in under it."""
+def under(bed: Bed, name: str, rounds: int) -> tuple[Row, str]:
+    """The trouble or the pair made, and the hub worked in under it; returns (row, machine_stop_reason)."""
     made, row = [TROUBLES[one] for one in name.split("+")], Row(name)
     away = any(one.away for one in made)
     oom_before = bed.cgroup.oom_kills()
+    machine_reason = ""
     try:
         bed.settle()
     except Exception as e:
         suffix = " (oom_kill)" if bed.cgroup.oom_kills() > oom_before else ""
         row.stopped = f"before trouble: {type(e).__name__}: {e}{suffix}"
-        return judged(row, away)
+        return judged(row, away), ""
     if name == "calm":
         for prober in bed.probers.values():
             prober.may.clear()
@@ -1492,7 +1546,15 @@ def under(bed: Bed, name: str, rounds: int) -> Row:
             start, cpu = time.monotonic(), bed.cgroup.cpu("hub")
             try:
                 for n in itertools.count(1):
+                    if reason := bed.machine_status():
+                        machine_reason = reason
+                        row.stopped = reason
+                        break
                     bed.work.round(away=away)
+                    if reason := bed.machine_status():
+                        machine_reason = reason
+                        row.stopped = reason
+                        break
                     spent = time.monotonic() - start
                     if spent > TOO_LONG or n >= rounds and spent >= LASTS and not any(on() for on in going if on):
                         break
@@ -1516,7 +1578,7 @@ def under(bed: Bed, name: str, rounds: int) -> Row:
     row.foreign = sum(m.foreign * (m.end - m.start) for m in machine) / max(sum(m.end - m.start for m in machine), 0.001)
     row.log = named(bed.hub.said(since), "|".join(one.expects for one in made if one.expects)) if bed.hub.log.exists() else []
     row.words = misled(bed.work.sent, bed.in_pane()) + bed.work.lost_drafts
-    return judged(row, away)
+    return judged(row, away, machine_stopped=bool(machine_reason)), machine_reason
 
 
 OFFLINE = "TROUBLE_BENCH_OFFLINE"
@@ -1638,10 +1700,20 @@ def run(args: Args, above: Path, began: float) -> tuple[list[Row], str, str, lis
                     else:
                         try:
                             for name in here:
-                                rows.append(under(bed, name, args.rounds))
-                                save(called)
+                                if reason := bed.machine_status(immediate_mem=True):
+                                    stopped = reason
+                                    print(f"trouble-bench: stopping early before {name}: {reason}", file=sys.stderr, flush=True)
+                                    save(called, stopped)
+                                    break
+                                row, machine_reason = under(bed, name, args.rounds)
+                                rows.append(row)
+                                save(called, machine_reason)
                                 if OFFLINE not in os.environ:
-                                    print(told(rows[-1]), file=sys.stderr, flush=True)
+                                    print(told(row), file=sys.stderr, flush=True)
+                                if machine_reason:
+                                    stopped = machine_reason
+                                    print(f"trouble-bench: stopping early after {name}: {machine_reason}", file=sys.stderr, flush=True)
+                                    break
                                 if not bed.browser_alive():
                                     try:
                                         bed.browse(bed.browser_name)
@@ -1655,14 +1727,19 @@ def run(args: Args, above: Path, began: float) -> tuple[list[Row], str, str, lis
             finally:
                 cgroup.close()
     if away and not stopped:
-        try:
-            rows += apart(args, away)
-            save(called)
-            for row in rows[-len(away):]:
-                print(told(row), file=sys.stderr, flush=True)
-        except Stopped as e:
-            stopped = str(e)
+        if reason := memory_short_now():
+            stopped = reason
+            print(f"trouble-bench: stopping early before {away[0]}: {reason}", file=sys.stderr, flush=True)
             save(called, stopped)
+        else:
+            try:
+                rows += apart(args, away)
+                save(called)
+                for row in rows[-len(away):]:
+                    print(told(row), file=sys.stderr, flush=True)
+            except Stopped as e:
+                stopped = str(e)
+                save(called, stopped)
     elif stopped:
         save(called, stopped)
     return rows, called, stopped, names

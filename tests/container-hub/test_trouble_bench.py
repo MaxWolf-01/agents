@@ -257,3 +257,43 @@ def test_report_names_stopped_reason_and_remaining_troubles() -> None:
     assert "stopped early: machine short of memory" in text
     assert "2 of 4 troubles run" in text
     assert "remaining: tests/container-hub/trouble-bench --only unread+code busy+writing" in text
+
+
+def test_machine_full_stops_on_sustained_memory_shortage_or_foreign_crowding() -> None:
+    # Healthy machine and bench's own busy spinners (idle=0, foreign ~0) never trigger.
+    own_busy = [tb.Machine(i * 0.5, (i + 1) * 0.5, idle=0.0, foreign=0.1, avail_mb=2048.0) for i in range(12)]
+    assert tb.machine_full(own_busy, cores=4) is None
+
+    # A brief 2 s foreign CPU spike does not stop the run.
+    brief_spike = [
+        tb.Machine(0.0, 0.5, idle=2.5, foreign=0.1, avail_mb=2048.0),
+        *[tb.Machine(0.5 + i * 0.5, 1.0 + i * 0.5, idle=0.1, foreign=2.8, avail_mb=2048.0) for i in range(4)],
+    ]
+    assert tb.machine_full(brief_spike, cores=4) is None
+
+    # Sustained 5 s foreign crowding stops and names pinned core share.
+    sustained_crowded = [
+        tb.Machine(0.0, 0.5, idle=2.5, foreign=0.1, avail_mb=2048.0),
+        *[tb.Machine(0.5 + i * 0.5, 1.0 + i * 0.5, idle=0.2, foreign=2.6, avail_mb=2048.0) for i in range(10)],
+    ]
+    reason = tb.machine_full(sustained_crowded, cores=4)
+    assert reason is not None and "busy with other work" in reason and "2.6 of 4" in reason
+
+    # A single low-memory sample does not stop; >= 1 s sustained low memory does.
+    one_dip = [tb.Machine(0.0, 0.5, idle=3.0, foreign=0.1, avail_mb=2048.0), tb.Machine(0.5, 1.0, idle=3.0, foreign=0.1, avail_mb=700.0)]
+    assert tb.machine_full(one_dip, cores=4) is None
+    two_low = [
+        tb.Machine(0.0, 0.5, idle=3.0, foreign=0.1, avail_mb=700.0),
+        tb.Machine(0.5, 1.0, idle=3.0, foreign=0.1, avail_mb=614.4),
+    ]
+    mem_reason = tb.machine_full(two_low, cores=4)
+    assert mem_reason is not None and "short of memory" in mem_reason and "0.6 GB" in mem_reason
+
+    assert tb.memory_short_now(available_bytes=int(1.2 * 2**30)) is None
+    assert tb.memory_short_now(available_bytes=int(0.8 * 2**30)) is not None
+
+    # Machine-stopped trouble marks log untold (exit 3), not broke (exit 1), unless hub logged an error.
+    stopped_clean = tb.judged(tb.Row(name="calm", stopped=mem_reason), away=False, machine_stopped=True)
+    assert stopped_clean.marks["log"] == "untold"
+    stopped_with_err = tb.judged(tb.Row(name="calm", stopped=mem_reason, log=["hub error"]), away=False, machine_stopped=True)
+    assert stopped_with_err.marks["log"] == "broke"
