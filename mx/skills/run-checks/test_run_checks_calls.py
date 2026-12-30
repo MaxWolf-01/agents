@@ -369,9 +369,12 @@ def test_a_check_only_a_closed_laptop_could_run_gives_no_result_and_says_why(mac
     assert code == 125 and REFUSAL in said and machines.runs == [] and machines.at == 0
 
 
+@pytest.mark.parametrize("shell", [{}, {"ROOM_MAY": "0"}])
 @pytest.mark.parametrize("args", [["--here"], ["--needs", "camera"]])
-def test_what_a_person_types_on_a_closed_laptop_starts_there_unasked(machines: Machines, call, monkeypatch: pytest.MonkeyPatch, args: list[str]) -> None:
+def test_what_a_person_types_on_a_closed_laptop_starts_there_unasked(machines: Machines, call, monkeypatch: pytest.MonkeyPatch, args: list[str], shell: dict[str, str]) -> None:
     monkeypatch.delenv("ROOM_MAY")
+    for name, value in shell.items():
+        monkeypatch.setenv(name, value)
     machines.may, machines.here = closed(machines), "camera"
     code, said, _ = call(*args, "make", "test")
     assert (code, [(run.host, run.unasked) for run in machines.runs]) == (0, [(HERE, True)]) and REFUSAL not in said
