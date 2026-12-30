@@ -304,14 +304,18 @@ def prompted_at(raw: bytes) -> float | None:
     caller's, which Claude Code 2.1.29x tells apart by the line's `origin` and `promptSource`. An earlier Claude Code
     writes neither, and its task notifications and command output are told apart by how they start. A
     /reload-plugins, which a front end types itself and which reaches no model, Claude Code 2.1.311 still writes as neither,
-    and it is none. A prompt sent while a turn runs is told to that turn, in an `attachment` line whose `commandMode` is `prompt`."""
+    and it is none. A prompt sent while a turn runs is told to that turn, in an `attachment` line whose `commandMode` is `prompt`,
+    as is a message another session sent it, told apart by its `origin` or its tag."""
     try:
         line = json.loads(raw)
     except ValueError:
         return None
     if line.get("type") == "attachment":
         told = line.get("attachment") or {}
-        return epoch_of(line.get("timestamp")) if (told.get("type"), told.get("commandMode")) == ("queued_command", "prompt") else None
+        said = told.get("prompt")
+        said = "".join(str(p.get("text") or "") for p in said if isinstance(p, dict)) if isinstance(said, list) else str(said or "")
+        by_user = (told.get("origin") or {}).get("kind", "human") == "human" and not said.lstrip().startswith("<cross-session-message")
+        return epoch_of(line.get("timestamp")) if by_user and (told.get("type"), told.get("commandMode")) == ("queued_command", "prompt") else None
     content = (line.get("message") or {}).get("content")
     if line.get("type") != "user" or line.get("isMeta") or line.get("isSidechain") or line.get("isCompactSummary"):
         return None
