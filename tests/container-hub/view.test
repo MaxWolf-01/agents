@@ -6680,8 +6680,8 @@ def in_hand(w: World):
 
 @scenario
 def a_ticket_worth_his_time_stands_in_the_queue(w: World) -> None:
-    """what-matters-reaches-max-by-itself: a proposed ticket is on the list once a judgment has it there, and is answered with
-    a word; what is left out, a retro's finding here, is in the fold at the foot, with why and a way onto the list, and what
+    """what-matters-reaches-max-by-itself: a proposed ticket graded most important is on the list, whatever the judgments' file
+    says of it, and is answered with a word; what is left out, a retro's finding here, is in the fold at the foot, with why and a way onto the list, and what
     nothing judged is counted there. A ticket whose question the session asks is no item of its own."""
     v = w.view
     w.page("board.html", "<h1>board</h1>")
@@ -6692,7 +6692,7 @@ def a_ticket_worth_his_time_stands_in_the_queue(w: World) -> None:
     w.pane()
     fakes.page(w.agent / "sessions" / ANSWERING / "turns/01.md", "---\ndate: 2026-12-17\n---\n\n# Ideas\n\n## Questions\n\n- [asked-idea D1]\n")
     (w.scratch / "judgments.json").write_text(json.dumps({
-        "ticket/alpha:retry-uploads": {"urgent": 2, "important": 3, "why": "You said on 23 Dec: 'no upload is lost'.", "step": "Read its brief."},
+        "ticket/alpha:retry-uploads": {"urgent": 2, "important": 3, "why": "You said on 23 Dec: 'no upload is lost'.", "step": "Read its brief.", "left": True},
         "finding/alpha:F9": {"urgent": 0, "important": 1, "why": "Nothing waits on it.", "step": "Say no.", "left": True}}))
     v.wait_for_function("wc.state.tracked?.items.length === 4 && Object.keys(wc.state.judged ?? {}).length === 2", timeout=10000)
     v.keyboard.press("Control+Alt+Space")

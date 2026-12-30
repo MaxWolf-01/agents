@@ -450,7 +450,7 @@ test("more to judge than one listing holds comes a part at a time, the sessions'
 	assert.ok(Buffer.byteLength(listing) < 40_000);
 });
 
-test("over any queue: at most a sitting stands, what he placed always, and nothing left out is worth more than its like that stands", () => {
+test("over any queue: at most a sitting stands and what is graded most important on top, what he placed always, and nothing left out is worth more than its like that stands", () => {
 	const grade = fc.integer({ min: 0, max: 3 });
 	const drawn = fc.record({
 		kind: fc.constantFrom("question", "life", "ticket", "finding"),
@@ -468,14 +468,17 @@ test("over any queue: at most a sitting stands, what he placed always, and nothi
 		const ranked = items.filter((item) => item.judged && !item.placed);
 		const [out, stand] = [ranked.filter(({ id }) => left.has(id)), ranked.filter(({ id }) => !left.has(id))];
 		assert.equal(out.length, left.size, "what nothing judged, or he placed, is not left out");
-		assert.ok(stand.length <= Math.max(0, SITTING - placed.length), "at most a sitting, what he placed among it");
-		for (const kept of stand) assert.ok(!out.some((item) => own(item) === own(kept) && above(item, kept)), kept.id);
+		assert.ok(!out.some(({ judged }) => judged!.important === 3), "what is graded most important always stands");
+		const lesser = stand.filter(({ judged }) => judged!.important < 3);
+		for (const item of lesser) assert.ok(stand.filter((other) => above(other, item)).length < SITTING - placed.length, `${item.id} is among the first of a sitting, what he placed among it`);
+		assert.ok(lesser.length <= Math.max(0, SITTING - placed.length));
+		for (const kept of lesser) assert.ok(!out.some((item) => own(item) === own(kept) && above(item, kept)), kept.id);
 		if (stand.length + placed.length < SITTING) assert.ok(!out.some(own), "a session's item goes only for want of room");
 		const unskipped = leftOut(items.map((item) => (own(item) ? item : { ...item, skipped: undefined })));
 		assert.deepEqual(left, unskipped, "a skip of a ticket orders, and leaves nothing out");
 		if (placed.length) return;
 		const mine = ranked.filter((item) => own(item) && item.skipped === undefined);
-		for (const item of stand.filter((item) => !own(item) && mine.length)) assert.ok(mine.filter((other) => above(item, other)).length >= mine.length / 2, `${item.id} is worth more than half of what else waits`);
+		for (const item of lesser.filter((item) => !own(item) && mine.length)) assert.ok(mine.filter((other) => above(item, other)).length >= mine.length / 2, `${item.id} is worth more than half of what else waits`);
 	}), { numRuns: 1000 });
 });
 
@@ -485,7 +488,19 @@ test("what he skips in a full queue goes to its foot, not out of it", async (t) 
 	const hub = await standInHub(t, { "/api/hub": index(asks, [], { queue: { [at(1)]: { act: "skip", until: NOW / 1000 + HOUR } } }) }, () => NOW);
 	await hub.start();
 	await hub.waiting();
-	await hub.judge(...asks.map((_, n) => judgment(at(n + 1), { urgent: n === SITTING ? 0 : 3, important: 3 })));
+	await hub.judge(...asks.map((_, n) => judgment(at(n + 1), { urgent: 3, important: 2 })));
 	assert.deepEqual(ids(await hub.waiting()).map((line) => line.split(",")[0]).at(-1), at(1));
 	assert.equal(hub.file()[at(SITTING + 1)]!.left, true);
+});
+
+test("an exam still weeks away stands on top of a full queue, and a thing worth less makes no room for itself", async (t) => {
+	const asks = Array.from({ length: SITTING + 1 }, (_, n) => ({ ...ASKS[0], handle: `Q${n + 1}`, written: 1_798_100_000 + n }));
+	const at = (n: number) => `${SESSION}/Q${n}`;
+	const hub = await standInHub(t, { "/api/hub": index(asks, LIFE) }, () => NOW);
+	await hub.start();
+	await hub.waiting();
+	await hub.judge(...asks.map((_, n) => judgment(at(n + 1), { urgent: 3, important: 2 })), judgment(THESIS, { urgent: 1, important: 3 }));
+	const standing = ids(await hub.waiting()).map((line) => line.split(",")[0]);
+	assert.deepEqual(standing, [...asks.slice(0, SITTING).map((_, n) => at(n + 1)), THESIS]);
+	assert.deepEqual(Object.entries(hub.file()).filter(([, { left }]) => left).map(([id]) => id), [at(SITTING + 1)]);
 });

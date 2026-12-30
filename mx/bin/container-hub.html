@@ -3655,7 +3655,8 @@ function queueItems() {
     const mark = kept && kept.sig === sig ? kept : {};
     const judgment = read.judged?.[local] ?? null, act = mark.until <= now() ? undefined : mark.act;
     out.push({ tracked: false, ...item, host, local, id, sig, judgment, act, until: mark.until, word: mark.word, actedAt: mark.at ?? now(),
-      left: !mark.place && (judgment ? judgment.left : !!item.tracked),
+      // what is graded most important stands, whatever an older judgments file says of it
+      left: !mark.place && (judgment ? judgment.left && judgment.important < 3 : !!item.tracked),
       away: act in AWAY, skipped: act === "skip" ? mark.until : 0, placed: !!mark.place,
       place: mark.place ?? graded(judgment), score: judgment ? judgment.urgent + judgment.important : 0 });
   };

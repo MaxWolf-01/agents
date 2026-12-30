@@ -22,7 +22,7 @@ An item comes with its id, what an answer unblocks as the session that asks says
 whole, with what it rests on. \`of\` is the item as it stands, which hv judge takes back.
 
 --left-out lists what is judged and the queue leaves out, the highest first, in a line each: a ticket or a finding that is not
-worth more than the middle of what else waits, and whatever comes after the first ${SITTING}.`;
+worth more than the middle of what else waits, and whatever comes after the first ${SITTING}. What is graded important 3 is never left out.`;
 
 /** The list, or the item `id` whole. */
 export async function listed(hub: HubConfig, store: string, id: string | undefined, now: number): Promise<string> {

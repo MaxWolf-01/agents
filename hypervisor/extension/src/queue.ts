@@ -201,7 +201,7 @@ function once(items: Item[]): Item[] {
 	return [...held.values()].filter(({ asks }) => !asks?.length || !asks.every((handle) => asked.has(handle)));
 }
 
-/** How many ranked things the queue holds: half an hour of his, at the 145 s he takes from a message to one session to the next to another (agent/research/33-maxs-time-with-agents-measured). */
+/** How many ranked things the queue holds, beside those graded most important: half an hour of his, at the 145 s he takes from a message to one session to the next to another (agent/research/33-maxs-time-with-agents-measured). */
 export const SITTING = 12;
 
 /** Whether nobody but the tracker brings it up: such a thing stands in the queue only once it is judged worth it. */
@@ -228,6 +228,7 @@ export const byPlace = (a: Item, b: Item) => (a.skipped ?? 0) - (b.skipped ?? 0)
 /**
  * The ids of the judged things the queue leaves out: a ticket or a finding not worth more than the middle of what else waits, or,
  * where nothing else does, worth starting on neither ground; and what comes after the first `SITTING`, what he placed himself among them.
+ * What is graded most important stands whatever came before it: a deadline is graded urgent only once it is near.
  */
 export function leftOut(items: Item[]): Set<string> {
 	const judged = items.filter((item) => item.judged).toSorted(worth);
@@ -237,7 +238,7 @@ export function leftOut(items: Item[]): Set<string> {
 	const placed = items.filter((item) => item.placed);
 	const ranked = judged.filter((item) => !item.placed);
 	const standing = new Set(ranked.filter(enters).slice(0, Math.max(0, SITTING - placed.length)));
-	return new Set(ranked.filter((item) => !standing.has(item)).map(({ id }) => id));
+	return new Set(ranked.filter((item) => !standing.has(item) && item.judged!.important < 3).map(({ id }) => id));
 }
 
 /** Whether the hypervisor has to judge `item`: nothing did as it stands, or its deadline has come much closer since. */
