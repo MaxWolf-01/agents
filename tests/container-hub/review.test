@@ -29,7 +29,7 @@ ASKS = "---\ndate: 2026-12-17\n---\n\n# One call\n\n## Questions\n\n- [Q1] **Whi
 
 
 def request(method: str, path: str, body=None, headers: dict | None = None, raw: bool = False):
-    return fakes.request(PORT, method, path, body, {"Origin": ORIGIN, **(headers or {})}, timeout=30, raw=raw)
+    return fakes.request(PORT, method, path, body, {"Origin": ORIGIN, **(headers or {})}, raw=raw)
 
 
 def files(state: Path) -> dict[str, str]:

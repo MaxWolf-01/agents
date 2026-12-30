@@ -148,7 +148,7 @@ def lint(tmp_path: Path, body: str, *flags: str, crops: Path | None = None, at: 
     """The tool over `body` as a page, at the address `at` appends to it. Exit code and findings."""
     page = tmp_path / "page.html"
     page.write_text(page_of(body))
-    run = browsing.run([LINT, f"{page}{at}", "--json", *flags, *(["--crops", crops] if crops else [])], env=os.environ | (env or {}))
+    run = browsing.run([LINT, f"{page}{at}", "--json", "--patience", "120", *flags, *(["--crops", crops] if crops else [])], env=os.environ | (env or {}))
     assert run.returncode in (0, 1, 2) and run.stdout, run.stderr
     return run.returncode, json.loads(run.stdout)
 

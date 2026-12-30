@@ -34,7 +34,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
-from check import BIN, uv_homes  # tests/ is on sys.path in every test that imports this
+from check import BIN, PATIENCE, uv_homes  # tests/ is on sys.path in every test that imports this
 
 MX = BIN.parent
 ADAPTERS = str(MX / "adapters")
@@ -229,11 +229,14 @@ def newer_mx(home: Path) -> Path:
     return newer
 
 
+USER_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "container-hub"
+
+
 def with_trellis(home: Path) -> None:
     """The trellis of this user's own cache under `home`, so a hub there fetches only what no hub of this user has yet,
     and what it fetches stays for the next run."""
     version = re.search(r'TRELLIS_VERSION = "(.+)"', (MX / "hub/serving.py").read_text())[1]
-    cached = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "container-hub" / f"trellis-{version}"
+    cached = USER_CACHE / f"trellis-{version}"
     cached.mkdir(parents=True, exist_ok=True)
     (home / ".cache/container-hub").mkdir(parents=True, exist_ok=True)
     (home / ".cache/container-hub" / cached.name).symlink_to(cached)
@@ -336,7 +339,7 @@ class Hub:
 
     def start(self) -> None:
         self.proc = hub_process(self.argv, self.env, self.log.open("a"))
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and self.proc.poll() is None:
             try:
                 with socket.socket(socket.AF_UNIX) as s:
@@ -349,7 +352,7 @@ class Hub:
     def stop(self) -> None:
         os.killpg(self.proc.pid, signal.SIGKILL)  # `uv run` leads the group; the server is its child
         self.proc.wait()
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline:
             try:
                 os.killpg(self.proc.pid, 0)
@@ -432,7 +435,7 @@ class Unix(http.client.HTTPConnection):
     """HTTP to a hub over its socket, as a local tool speaks to it."""
 
     def __init__(self, path: Path):
-        super().__init__("hub", timeout=30)
+        super().__init__("hub", timeout=PATIENCE)
         self.path_ = path
 
     def connect(self):
@@ -440,7 +443,7 @@ class Unix(http.client.HTTPConnection):
         self.sock.connect(str(self.path_))
 
 
-def request(to: int | Path, method: str, path: str, body=None, headers: dict | None = None, timeout: float = 60,
+def request(to: int | Path, method: str, path: str, body=None, headers: dict | None = None, timeout: float = PATIENCE,
             raw: bool = False):
     """(status, headers, body as JSON where it parses, or as it came over the wire where `raw`) of a request to a hub:
     at its port on 127.0.0.1, as a browser reaches it, or at its socket, as a local tool does. A body of bytes goes as

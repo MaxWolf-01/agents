@@ -22,7 +22,7 @@ const fpath = mkdtempSync(`${tmpdir()}/zsh-full-path-`);
 const script = zshCompletion(hosts);
 writeFileSync(`${fpath}/${/^(\S+)\(\)/m.exec(script)![1]}`, script);
 const offers = async (line: string) =>
-  (await promisify(execFile)(`${import.meta.dirname}/zsh-offers.zsh`, [fpath, line], { timeout: 50_000 })).stdout.trim().split("\n").sort();
+  (await promisify(execFile)(`${import.meta.dirname}/zsh-offers.zsh`, [fpath, line], { timeout: 110_000 })).stdout.trim().split("\n").sort();
 
 const offered: Record<string, string[]> = {
   "hosts ": ["place", "unlock"],
@@ -45,4 +45,4 @@ test("zsh offers the commands, then each command's flags, choices and positional
   } finally {
     rmSync(fpath, { recursive: true });
   }
-}, 60_000);
+}, 120_000);

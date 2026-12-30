@@ -23,7 +23,8 @@ import pytest
 import browsing
 
 SKIPPED = 77
-SECONDS = 1800
+SECONDS = int(os.environ.get("CHECK_LIMIT", "1200")) * 9 // 10
+"""Seconds a script has, less than the check that runs it (Makefile, CHECK_LIMIT), whose end leaves nothing of what the script said."""
 SCENARIO = re.compile(r"^@scenario\ndef (\w+)", re.M)
 KILL_AFTER = 10
 # With the user bus in reach, tmux asks systemd to move a pane's process by its number in the namespace, which systemd reads
