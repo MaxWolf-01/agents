@@ -248,7 +248,7 @@ def test_what_a_killed_run_left_of_its_environments_goes_as_the_next_starts_and_
 
 
 # What names a check of every kind to `make test-full-path`, whose pytest stage starts none of them here.
-OF_EVERY_KIND = "TESTS=tools/none.py hypervisor/extension/none.test.ts mx/cli/none.test.ts"
+OF_EVERY_KIND = "TESTS=tools/none.py hypervisor/extension/none.full.ts mx/cli/none.full.ts"
 
 
 def suite_run(tmp_path: Path, beside: str, target: str = "test", named: str = "TESTS=") -> list[str]:
@@ -269,6 +269,8 @@ def test_a_stage_that_fails_beside_a_passing_pytest_fails_the_suite(tmp_path: Pa
     run = subprocess.run(suite_run(tmp_path, f"sh {tmp_path / 'fails'}", *suite), cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert run.returncode != 0
     assert "pytest: passed" in run.stdout and "ERROR beside - exited 4" in run.stdout
+    fast = subprocess.run(suite_run(tmp_path, f"sh {tmp_path / 'fails'}", "test", "TESTS=hypervisor/extension/none.full.ts"), cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert fast.returncode == 0, f"the fast suite starts a full-path check: {fast.stdout}"
 
 
 @pytest.mark.starts_process
