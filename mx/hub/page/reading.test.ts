@@ -32,6 +32,10 @@ test("the ranking is that of the one host that ranks, while it answers", () => {
   expect([both({}, { ranking }).ranking, both({ ranking: null }, { ranking, unreachable: { at: 1 } }).ranking]).toEqual([{ ...ranking, host: "laptop" }, null]);
 });
 
+test("the hosts that record no session that closes unexpectedly are named, one that does not answer aside", () => {
+  expect([both({ kills_missed: true }, { kills_missed: true }), both({ kills_missed: false }, { kills_missed: true, unreachable: { at: 1 } })].map((w) => w.killsMissed)).toEqual([["pc", "laptop"], []]);
+});
+
 test("a read lets go the details of the units out of the layout, but for a hidden account's, whose pages are back as you show it", () => {
   const units = [row("shown"), row("out"), row("hidden", { account: "/work" }), row("loose", { account: null })];
   expect(letGo(["shown", "out", "hidden", "loose", "gone"], ["shown"], units, new Set(["/work"]))).toEqual(["out", "loose", "gone"]);

@@ -6,14 +6,14 @@ import { contextUse } from "./limits.ts";
 import { pickedIn, type Findable } from "./finding.ts";
 import { fresh, keepsPin, viewGroup, type Placed, type View } from "./rail.ts";
 import type { Whole } from "./reading.ts";
-import { copyWords, forkedWords, forkTitle, mark, notAnswering, paneRefusal, readyToHandOff, releasedWords, resumable, resumeTitle, runs, saidLine, unreadJobs } from "./sessions.ts";
+import { copyWords, forkedWords, forkTitle, killedWords, mark, notAnswering, paneRefusal, readyToHandOff, releasedWords, resumable, resumeTitle, runs, saidLine, unreadJobs } from "./sessions.ts";
 import { ago, dayClock } from "./times.ts";
 import { type Child, type El, h, kept, type Props } from "./view.ts";
 
 /** What a click on the rail does, by the unit, the start's ask or the text it is about. */
 export type RailDo =
   | { go: string } | { pick: string } | { pin: string } | { close: string } | { resume: string } | { fork: string }
-  | { back: string } | { list: string; listed: boolean } | { copy: string } | { fold: string } | { ended: true }
+  | { read: string } | { back: string } | { list: string; listed: boolean } | { copy: string } | { fold: string } | { ended: true }
   | { again: string } | { dismiss: string } | { move: [from: string, to: string] };
 type Row = El<RailDo>;
 
@@ -41,6 +41,8 @@ export interface Rail {
   hosts: Whole["hosts"];
   /** Those the tab says do not answer. */
   silent: Whole["hosts"];
+  /** Those that record no session that closes unexpectedly. */
+  missed: readonly string[];
   /** In the rail's order. */
   units: readonly Placed[];
   current: string | null;
@@ -92,6 +94,7 @@ function facts(r: Rail, u: Placed): Row[] {
     name && !(u.called && name === id8) && (name === id8 ? copyable("sid", name, u.session!, `session ${u.session}: a click copies it`)
       : copyable("sid", name, name, "the session's name: a click copies it")),
     u.unreachable && u.copy && span("copy", `copy, ${u.copy.state} ${dayClock(u.copy.at * 1000)}`, copyWords(u.copy)),
+    u.started_by && span("starter", `by ${u.started_by}`, `started by the session ${u.started_by}`),
     u.forked && span("forked", `forked on ${u.forked.on}`, forkedWords(u.forked)),
     u.released && span("released", `released to ${u.released.to}`, releasedWords(u.released)),
   ]);
@@ -112,10 +115,11 @@ function asideActs(u: Placed): Row {
 const nav = (props: Props<RailDo>, marked: Row, title: string, badged: Row[], cap: Row, said: Row[]): Row =>
   h("button", props, marked, span("name", title), h("span", { className: "badges" }, ...badged), cap, h("span", { className: "icons" }, ...said));
 
+const resumeButton = (u: Placed): Row => h("button", { className: "resume", textContent: "resume", title: resumeTitle(u), do: { resume: u.unit } });
+
 /** The unit's row; in the search's list its click goes to it from there, the one enter goes to marked. */
 export function unitRow(r: Rail, u: Placed, search?: { picked: boolean }): Row {
   const key = !!u.number && u.number < 10, arrived = r.arrived.get(u.unit), looks = kept(["unit", !u.number && "quiet", u.unlisted && "unlisted", arrived !== undefined && "landed"]);
-  const offer = (textContent: string, title: string, does: RailDo) => h("button", { className: "resume", textContent, title, do: does });
   const tools = kept<Row>([
     keepsPin(u) && iconButton("pin", u.place ? `pinned to ${u.place}: click to unpin` : "pin to the first free place on top (ctrl+alt+p, then a number, picks the place)",
       { pin: u.unit }, { className: u.place ? "pin on" : "pin" }),
@@ -128,8 +132,8 @@ export function unitRow(r: Rail, u: Placed, search?: { picked: boolean }): Row {
       do: search ? { pick: u.unit } : { go: u.unit } }, mark(u, r.current), u.title, badges(r, u),
     h("kbd", { className: "cap", ...(key && { textContent: u.number!, title: `ctrl+alt+${u.number}` }) }), facts(r, u)),
     ...(tools.length ? [h("span", { className: "tools" }, ...tools)] : []),
-    ...(u.dismissed ? [asideActs(u)] : resumable(u) ? [offer("resume", resumeTitle(u), { resume: u.unit })] : []),
-    ...(u.unreachable && u.copy && !u.forked ? [offer(`fork onto ${r.home}`, forkTitle(u, r.home), { fork: u.unit })] : []));
+    ...(u.dismissed ? [asideActs(u)] : resumable(u) ? [resumeButton(u)] : []),
+    ...(u.unreachable && u.copy && !u.forked ? [h<RailDo>("button", { className: "resume", textContent: `fork onto ${r.home}`, title: forkTitle(u, r.home), do: { fork: u.unit } })] : []));
 }
 
 const START_PHASES = { asked: "asking the hub to start it", environment: "loading the project's environment", session: "waiting for the session to register" };
@@ -156,6 +160,27 @@ function section(r: Rail, id: string, label: string, rows: Row[], count = rows.l
   return [h("h2", { className: "section", dataset: { section: id } }, h("button", { type: "button", className: "fold", ariaExpanded: String(!shut), do: { fold: id },
     title: shut ? `${count} folded away: a click shows them` : "a click folds this away to its heading" },
   span("label", label), ...(shut ? [span("count", String(count))] : []))), ...(shut ? [] : rows)];
+}
+
+/** One that closed unexpectedly: its name and when, and under them the cause and what is to be done of it. A click resumes it where it can be. */
+function killedRow(r: Rail, u: Placed): Row {
+  const resumes = resumable(u);
+  return h("div", { className: "unit quiet died", dataset: { unit: u.unit } },
+    nav({ className: `nav${u.unit === r.current ? " current" : ""}`, dataset: { session: u.session! }, do: resumes ? { resume: u.unit } : { go: u.unit },
+      ...(resumes && { title: "a click resumes it in a new tmux window" }) },
+    h("span", { className: "mark" }), u.title, [span("when", dayClock(u.killed!.at * 1000))], h("kbd", { className: "cap" }), [span("cause", u.killed!.cause)]),
+    h("span", { className: "died-acts" }, ...(resumes ? [resumeButton(u)] : []),
+      ...(u.unreachable ? [] : [h<RailDo>("button", { className: "mark-read", textContent: "mark read", do: { read: u.unit },
+        title: "take it off this list, among the ended: its page and transcript stay" })])));
+}
+/** Those that closed unexpectedly, the last first, one pinned on top among them; over them the hosts that record none, which stand there while
+ * the rows are folded away too. */
+export function killed(r: Rail): Row[] {
+  const units = r.units.filter((u) => u.killed).sort((a, b) => b.killed!.at - a.killed!.at), command = "systemctl --user start killed-sessions";
+  if (!units.length && !r.missed.length) return [];
+  const [heading, ...rows] = section(r, "killed", "closed unexpectedly", units.map((u) => killedRow(r, u)));
+  return [heading!, ...(r.missed.length ? [h("span", { className: "kills-missed" }, `not recording on ${r.missed.join(", ")}`,
+    copyable("", command, command, `starts what records them, run on ${r.missed.join(" and on ")}: a click copies it`))] : []), ...rows];
 }
 
 /** The project a session in `path` joins on the rail, as the hub names it: its directory's name, a leading dot dropped. */
@@ -187,8 +212,8 @@ export function besides(r: Rail): Row[] {
     return units.length || always ? section(r, id, label, draw(units), units.length) : [];
   };
   return [...r.silent.flatMap((x) => list(`down:${x.host}`, notAnswering(x.host, x.unreachable!), (u) => u.host === x.host && !!u.session && u.state !== "ended", rows, true)),
-    ...list("loose", "no session", (u) => !u.session), ...list("ended", "ended", (u) => u.state === "ended" && !u.dismissed, ended),
-    ...list("aside", "set aside", (u) => u.dismissed && (!u.unreachable || u.state === "ended"))];
+    ...list("loose", "no session", (u) => !u.session), ...list("ended", "ended", (u) => u.state === "ended" && !u.dismissed && !u.killed, ended),
+    ...list("aside", "set aside", (u) => u.dismissed && !u.killed && (!u.unreachable || u.state === "ended"))];
 }
 
 /** What the search finds, in the list's stead, and how many transcripts each host has yet to read. */
@@ -218,11 +243,12 @@ export const jobsUnread = (units: readonly Placed[]): string =>
 
 /** A row's detail, beside the rail while the pointer rests on it: its whole title, its status line, its state in words, its tree and session
  * id, and when the hub first saw it. */
-export function peek(u: Placed, current: string | null): Row[] {
+export function peek(u: Placed, current: string | null, manyHosts: boolean): Row[] {
   const said = saidLine(u);
   return [span("title", u.title), ...(said ? [span("said", said)] : []),
-    span("state", mark(u, current).props.title || (u.state === "ended" ? "ended" : u.session ? "" : "pages no session opened")),
+    span("state", mark(u, current).props.title || (u.killed ? killedWords(u, manyHosts) : u.state === "ended" ? "ended" : u.session ? "" : "pages no session opened")),
     h("span", { className: "ids" }, ...kept<Row>([
+      u.killed && u.called && copyable("called", u.called, u.called, "what the session is called: a click copies it"),
       u.tree && copyable("tree", u.tree, u.tree, `the tree it works on${u.repo ? ` in ${u.repo}` : ""}: a click copies it`),
       u.session && copyable("session", u.session, u.session, "a click copies the session id"),
       u.started && span("started", `first seen ${dayClock(u.started * 1000)}`)]))];

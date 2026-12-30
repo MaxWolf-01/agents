@@ -50,6 +50,9 @@ export const resumeTitle = (u: Placed): string => `resume it in a new tmux windo
 export const forkTitle = (u: Placed, home: string): string =>
   `a new session on ${home}, under a new id, from the history in ${u.host}'s copy; ${u.copy ? copyWords(u.copy) : ""}`;
 
+export const killedWords = (u: Placed, manyHosts: boolean): string =>
+  `closed unexpectedly at ${dayClock(u.killed!.at * 1000)}${manyHosts ? ` on ${u.host}` : ""}: ${u.killed!.cause}`;
+
 /** The dot beside "hub": slow where a peer answers too slowly, else gone where one does not answer, each named with why. */
 export const connShown = (peers: readonly { host: string; unreachable: Pick<Unreachable, "why" | "slow"> }[]): { state: "slow" | "gone" | ""; title: string } => ({
   state: peers.some((h) => h.unreachable.slow) ? "slow" : peers.length ? "gone" : "",

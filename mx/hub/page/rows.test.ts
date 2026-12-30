@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import { all, click, texts, unit } from "./fixtures.ts";
 import { VIEW, type Placed } from "./rail.ts";
-import { besides, foundRows, hostMoves, jobsUnread, listed, peek, unitRow, type Rail, type RailDo, type Start } from "./rows.ts";
+import { besides, foundRows, hostMoves, jobsUnread, killed, listed, peek, unitRow, type Rail, type RailDo, type Start } from "./rows.ts";
 import { mark, saidLine } from "./sessions.ts";
 import { dayClock } from "./times.ts";
 import { h, text, type El } from "./view.ts";
 
 const NOW = 1_800_000_000, HOST = { host: "pc", unreachable: null };
-const rail = (over: Partial<Rail> = {}): Rail => ({ home: "pc", hosts: [HOST], silent: [], units: [], current: null, view: VIEW, starts: [], folded: new Set(), endedUnfolded: false,
+const rail = (over: Partial<Rail> = {}): Rail => ({ home: "pc", hosts: [HOST], silent: [], missed: [], units: [], current: null, view: VIEW, starts: [], folded: new Set(), endedUnfolded: false,
   leaving: new Set(), arrived: new Map(), answering: ["pc"], moving: null, now: NOW, ...over });
 const job = (what: string, watcher = false) => ({ what, command: `run ${what}`, at: NOW, watcher });
 const row = (over: Partial<Placed> = {}, r = rail()) => unitRow(r, unit("a1b2c3d4-0000", { panes: ["%1"], number: 1, ...over }));
@@ -142,6 +142,45 @@ test("under the numbered stand the silent hosts' sessions, the loose pages, the 
   expect(order(besides(rail({ silent })))).toEqual(["# laptop answers too slowly"]);
 });
 
+// ---- those that closed unexpectedly
+
+const AT = NOW - 600, died = (key: string, over: Partial<Placed> = {}) => unit(key, { state: "ended", killed: { at: AT, cause: "out of memory" }, resume: "opus", ...over });
+
+test("those that closed unexpectedly stand in a list of their own, the last first, one pinned, set aside or off the list among them, and in no other", () => {
+  const units = [died("p", { number: 1, place: 1, killed: { at: AT - 5, cause: "x" } }), died("a"), died("s", { dismissed: true, unlisted: true, killed: { at: AT + 5, cause: "y" } }), unit("e", { state: "ended" })];
+  const r = rail({ units });
+  expect([order(killed(r)), order(listed(r)), order(besides(r))]).toEqual([["# closed unexpectedly", "s", "a", "p"], ["p"], ["# ended", "e"]]);
+  expect([order(killed(rail({ units, folded: new Set(["killed"]) }))), killed(rail({ units: units.slice(3) }))]).toEqual([["# closed unexpectedly3"], []]);
+});
+
+test("...each saying when and of what, a click on it or its button resuming it, and one that takes it off as read", () => {
+  const rows = div(killed(rail({ units: [died("a")] })));
+  expect([texts(rows, "span.when"), texts(rows, "span.cause")]).toEqual([[dayClock(AT * 1000)], ["out of memory"]]);
+  expect([click(rows, "button.nav"), click(rows, "button.resume"), click(rows, "button.mark-read", "mark read")]).toEqual([{ resume: "a" }, { resume: "a" }, { read: "a" }]);
+});
+
+test("...and one whose host does not answer is gone to, with nothing to do of it there", () => {
+  const rows = div(killed(rail({ units: [died("a", { unreachable: { at: 5 }, host: "laptop" })] })));
+  expect([click(rows, "button.nav"), all(rows, "span.died-acts button")]).toEqual([{ go: "a" }, []]);
+});
+
+test("a host that records none is named over them, its command copied by a click, also with none to list or the rows folded", () => {
+  const missed = ["pc", "laptop"], alone = killed(rail({ missed })), folded = killed(rail({ missed, units: [died("a")], folded: new Set(["killed"]) }));
+  expect(alone.map((x) => text(x))).toEqual(["closed unexpectedly", "not recording on pc, laptopsystemctl --user start killed-sessions"]);
+  expect(all(div(alone), "span").find((x) => x.props.do)!.props.do).toEqual({ copy: "systemctl --user start killed-sessions" });
+  expect(folded.map((x) => x.props.className)).toEqual(["section", "kills-missed"]);
+});
+
+test("the detail of one that closed unexpectedly says so, on which host where there are several, with what it is called", () => {
+  const u = died("a", { called: "k7m4" }), says = `${dayClock(AT * 1000)}`;
+  expect([text(peek(u, null, false)[1]!), text(peek(u, null, true)[1]!)]).toEqual([`closed unexpectedly at ${says}: out of memory`, `closed unexpectedly at ${says} on pc: out of memory`]);
+  expect(click(div(peek(u, null, false)), "span.called")).toEqual({ copy: "k7m4" });
+});
+
+test("a session another one started names that one", () => {
+  expect([texts(row({ started_by: "k7m4" }), "span.starter"), texts(row({ started_by: "" }), "span.starter")]).toEqual([["by k7m4"], []]);
+});
+
 test("the ended list shows its five latest and the unit you are in, the rest folded under how many more", () => {
   const units = Array.from({ length: 8 }, (_, i) => unit(`e${i}`, { state: "ended" })), rows = besides(rail({ units, current: "e7" }));
   expect(order(rows)).toEqual(["# ended", "e0", "e1", "e2", "e3", "e4", "e7", "2 more"]);
@@ -184,8 +223,8 @@ test("every session of a host moves to another by a click asked again, offered w
 });
 
 test("a row's detail holds what the row has no room for, its tree and whole session id copied by a click", () => {
-  const detail = div(peek(unit("a1b2c3d4-0000", { tree: "map-columns", repo: "alpha", status_line: "waiting for CI", started: NOW, title: "A long title" }), null));
+  const detail = div(peek(unit("a1b2c3d4-0000", { tree: "map-columns", repo: "alpha", status_line: "waiting for CI", started: NOW, title: "A long title" }), null, false));
   expect(detail.children.map((c) => text(c)).slice(0, 3)).toEqual(["A long title", "waiting for CI", "idle, nothing on its page waits on you"]);
   expect([click(detail, "span.tree"), click(detail, "span.session")]).toEqual([{ copy: "map-columns" }, { copy: "a1b2c3d4-0000" }]);
-  expect(text(peek(unit("x", { session: null, state: "" }), null)[1]!)).toBe("pages no session opened");
+  expect(text(peek(unit("x", { session: null, state: "" }), null, false)[1]!)).toBe("pages no session opened");
 });

@@ -31,6 +31,9 @@ test("a session that takes no words says why, and where to go", () => {
 
 test("an ended session offers its resume, one whose host is down a fork from its copy, which asks where the copy may be behind", () => {
   expect(does(seen(answering({ state: "ended" })), "resume")).toEqual({ resume: true });
+  const died = answering({ state: "ended", killed: { at: at(9, 5), cause: "out of memory" } });
+  expect([line(seen(died)), line(seen(died, { net: { ...NET, peers: [] } })), does(seen(died), "resume")])
+    .toEqual(["the session closed unexpectedly at Oct 14, 09:05 on pc: out of memory.resume", "the session closed unexpectedly at Oct 14, 09:05: out of memory.resume", { resume: true }]);
   const down = seen(answering({ host: "laptop", unreachable: { at: null }, copy: { state: "idle", at: at(9, 5) } }), { answering: ["pc"] });
   expect(line(down)).toEndWith("when its turn had ended with nothing left running, so the copy is complete unless someone typed into it since.fork onto pc");
   expect(does(down, "fork onto pc")).toEqual({ fork: null });

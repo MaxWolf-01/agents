@@ -94,7 +94,7 @@ const silentHosts = () => unanswered().filter((h) => peerReads.has(h.host) || la
 
 let ws = null;
 let codeDue = false; // a tab that runs other code than the hub serves now; read by mayReloadTab, which a change the hub answers while the tab first reads it calls
-let read: Whole = { units: [], usage: [], hosts: [], queue: {}, life: { items: [], failed: [] }, judged: {}, judgedFailed: [], ranking: null }; // the hub's last index (/api/hub), every account's units in it
+let read: Whole = { units: [], usage: [], hosts: [], queue: {}, life: { items: [], failed: [] }, judged: {}, judgedFailed: [], ranking: null, killsMissed: [] }; // the hub's last index (/api/hub), every account's units in it
 let ownRead = null; // this hub's own part of it, as /api/hub answered it, the numbers told since laid over it
 const details = new Map(); // /api/u/<key> of each unit the tab lays out: its pages and members, which the index leaves out
 let state: Pick<Shown, "units" | "members"> = { units: [], members: [] }; // those answers as the tab shows them: the shown accounts', with the user's changes
@@ -586,6 +586,10 @@ function setAside(U, aside) {
     aside ? "dismiss" : "recall", { unit: U }, aside && ((a) => asideSaid(U, title, a)));
   apply();
   if (!aside) note(`${title} back`);
+}
+function markRead(U) {
+  local((s) => { const u = s.units.find((x) => x.unit === U); if (u) u.killed = null; }, "mark-read", { unit: U });
+  render();
 }
 async function forceAside(U) {
   asideArmed = null;
@@ -1428,7 +1432,7 @@ function render() {
 
 // What the rail draws from, and what a click on it does (rows.ts).
 const folded = new Set<string>((() => { try { return JSON.parse(localStorage.getItem("hub:folded")) ?? []; } catch { return []; } })()); // this browser profile's
-const railNow = () => ({ home, hosts: read.hosts ?? [], silent: silentHosts(), units: state.units, current, view: railView, starts: [...starts.values()], folded,
+const railNow = () => ({ home, hosts: read.hosts ?? [], silent: silentHosts(), missed: read.killsMissed ?? [], units: state.units, current, view: railView, starts: [...starts.values()], folded,
   endedUnfolded, leaving: new Set(leaving.keys()), arrived: new Map([...arrivals].map(([U, at]) => [U, performance.now() - at])), answering: answering(),
   moving: hostMoving.moving?.what ?? null, now: now() });
 const drawnRows = (rows) => rows.map((row) => mount(row, onRail));
@@ -1442,7 +1446,7 @@ function fold(id) {
 const foldOf = (id) => document.querySelector(`#rail h2[data-section="${CSS.escape(id)}"] .fold`);
 const RAIL_ACTS: Record<NameOf<Rows.RailDo>, (on: any, what: any, e: any) => unknown> = {
   go: frameUnit, pick: (U) => goFromSearch(found().find((u) => u.unit === U)), pin: (U) => doPin(Pins.toggled(state.units, U, now())), close: (U) => paneKey(closePanes, U), resume: (U) => paneKey(resumeIn, U),
-  fork: (U) => paneKey(forkIn, U), back: (U) => doAside(Aside.broughtBack(unit(U))), list: (U, { listed }) => doAside(Aside.listed(unit(U), listed)), copy: (value, _, e) => copy(value, window, e.currentTarget), fold,
+  read: markRead, fork: (U) => paneKey(forkIn, U), back: (U) => doAside(Aside.broughtBack(unit(U))), list: (U, { listed }) => doAside(Aside.listed(unit(U), listed)), copy: (value, _, e) => copy(value, window, e.currentTarget), fold,
   ended: () => { endedUnfolded = !endedUnfolded; render(); }, again: (id) => startAgain(starts.get(id)),
   dismiss: (id) => { starts.delete(id); render(); mayReloadTab(); }, move: ([from, to]) => moveHost(from, to),
 };
@@ -1455,6 +1459,7 @@ const markNow = (u) => mount(mark(u, current));
 
 function listUnits() {
   const r = railNow(), focused = document.activeElement?.closest?.("#rail h2.section")?.dataset.section;
+  $("killed-units").replaceChildren(...drawnRows(Rows.killed(r)));
   $("units").replaceChildren(...drawnRows(Rows.listed(r)));
   $("aside-units").replaceChildren(...drawnRows(Rows.besides(r)));
   $("host-moves").replaceChildren(...drawnRows(Rows.hostMoves(r)));
@@ -1465,22 +1470,23 @@ function listUnits() {
 
 // A row's detail, beside the rail, half a second after the pointer comes to rest on it: its whole title, its status
 // line, its state in words, its tree and session id, each of which a click copies, and when the hub first saw it.
-let peeked = null, peekTimer = null;
+let peeked = null, peekTimer = null; // the row's selector, since a unit can have two: its place on top, and among those that closed unexpectedly
+const railRow = (box) => box && `.unit${box.classList.contains("died") ? ".died" : ":not(.died)"}[data-unit="${CSS.escape(box.dataset.unit)}"]`;
 function drawPeek() {
-  const u = peeked && unit(peeked), box = peeked && document.querySelector(`#rail .unit[data-unit="${CSS.escape(peeked)}"]`);
+  const box = peeked && document.querySelector<HTMLElement>(`#rail ${peeked}`), u = box && unit(box.dataset.unit);
   if (!u || !box || phone()) return $("peek").classList.remove("on");
   const p = $("peek");
-  p.replaceChildren(...drawnRows(Rows.peek(u, current)));
+  p.replaceChildren(...drawnRows(Rows.peek(u, current, peers.length > 0)));
   const rail = $("rail").getBoundingClientRect(), row = box.getBoundingClientRect();
   p.style.left = `${rail.right + 6}px`;
   p.style.top = `${Math.max(8, Math.min(row.top, innerHeight - p.offsetHeight - 8))}px`;
   p.classList.add("on");
 }
-function peekAt(U) {
+function peekAt(row) {
   clearTimeout(peekTimer);
-  if (U === peeked) return;
-  if (!U) { peekTimer = setTimeout(() => { peeked = null; drawPeek(); }, 150); return; }
-  peekTimer = setTimeout(() => { peeked = U; drawPeek(); }, peeked ? 0 : 500);
+  if (row === peeked) return;
+  if (!row) { peekTimer = setTimeout(() => { peeked = null; drawPeek(); }, 150); return; }
+  peekTimer = setTimeout(() => { peeked = row; drawPeek(); }, peeked ? 0 : 500);
 }
 addEventListener("pointerdown", () => { pinning = false; }, true);
 
@@ -1529,7 +1535,7 @@ for (const host of [$("rail"), $("peek"), $("view-filter")]) {
   host.addEventListener("mouseover", (e) => tipAt(e.target.closest("[data-tip]")));
   host.addEventListener("mouseleave", () => tipAt(null));
 }
-$("rail").addEventListener("mouseover", (e) => peekAt(e.target.closest(".unit")?.dataset.unit ?? null));
+$("rail").addEventListener("mouseover", (e) => peekAt(railRow(e.target.closest(".unit[data-unit]"))));
 $("rail").addEventListener("mouseleave", () => peekAt(null));
 $("peek").addEventListener("mouseover", () => clearTimeout(peekTimer));
 $("peek").addEventListener("mouseleave", () => peekAt(null));
@@ -2129,6 +2135,7 @@ let before = null; // what had the keyboard before the search took it, which get
 const found = () => Finding.found($("search").value, [...state.units, ...indexed()], (u) => indexes.get(u.host)?.records[u.session]);
 function listFound(hits) {
   $("units").replaceChildren(...drawnRows(Rows.foundRows(railNow(), hits, picked, [...indexes].map(([host, i]) => [host, i.unread]))));
+  $("killed-units").replaceChildren();
   $("aside-units").replaceChildren();
 }
 function startSearch() {
@@ -2648,7 +2655,7 @@ async function enterAgain(box) {
 
 async function sendToPane(box, body, route, { text, typed, then }) {
   if (box.sending) return { ok: false, error: "a send is under way" };
-  const { state, say } = Box.boxState(unit(box.unit));
+  const { state, say } = Box.boxState(unit(box.unit), enterSends(), peers.length > 0);
   if (state === "blocked" || state === "none") { tell(box, say, true); return { ok: false, error: say }; }
   box.sending = true;
   const answer = await post(hostOf(box.unit), route, body);

@@ -3,7 +3,7 @@ import type { Handoff } from "./contract.ts";
 import { leftWords, paneWords, stillRun, type Closing } from "./aside.ts";
 import { keyIn, type Net } from "./hosts.ts";
 import { needs, type Placed } from "./rail.ts";
-import { copyWords, forkedWords, forkTitle, notAnswering, paneRefusal, releasedWords, resumeTitle } from "./sessions.ts";
+import { copyWords, forkedWords, forkTitle, killedWords, notAnswering, paneRefusal, releasedWords, resumeTitle } from "./sessions.ts";
 import { dayClock } from "./times.ts";
 import { h, type El } from "./view.ts";
 
@@ -22,12 +22,13 @@ export interface Box {
 
 /** Whether the box sends, and what it says where it does not. Nothing goes to a session blocked in its terminal: what it waits on (a
  * permission prompt, a question, a dialog) is answered there. */
-export function boxState(u: Box["u"], enter = true): { state: "none" | "blocked" | "working" | "waiting"; say: string; title?: string } {
+export function boxState(u: Box["u"], enter = true, manyHosts = false): { state: "none" | "blocked" | "working" | "waiting"; say: string; title?: string } {
   const none = (say: string) => ({ state: "none" as const, say });
   if (!u?.session) return none("");
   if (u.forked) return none(forkedWords(u.forked));
   if (u.released) return none(releasedWords(u.released));
   if (u.unreachable) return none(`${notAnswering(u.host, u.unreachable)}${u.copy ? `. ${copyWords(u.copy)}` : ", so nothing reaches the session until it does."}`);
+  if (u.killed) return none(`the session ${killedWords(u, manyHosts)}.`);
   if (u.state === "ended") return none("the session has ended, so there is nothing to type into.");
   if (u.untyped) return none(`No input box: ${u.untyped}.`);
   if (!u.pane) return none("No input box. The session runs in no tmux pane, so the hub has nowhere to type; answer it in its terminal.");
@@ -50,7 +51,7 @@ function instead({ u, net, answering, units }: Box): El<BoxDo>[] {
 }
 /** What stands under the box: what it says of its session, the answers staged on the session's page, and what else can be done. */
 export function under(b: Box, staged: number): (El<BoxDo> | string)[] {
-  const { state, say } = boxState(b.u, b.enter), key = b.enter ? "enter" : "↑";
+  const { state, say } = boxState(b.u, b.enter, b.net.peers.length > 0), key = b.enter ? "enter" : "↑";
   return [...(say ? [say] : []), ...(staged && state !== "none" ? [
     h("span", { className: "staged", textContent: `${say ? " · " : ""}${staged} staged: ${key} shows them with your text, ${key} again sends both` }),
     button("send the text alone", { alone: true }, "ctrl+enter; the answers stay staged", "alone")] : []), ...instead(b)];
