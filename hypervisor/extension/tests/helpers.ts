@@ -32,10 +32,7 @@ export function waits(store: string, where: { home?: string; read?: boolean } = 
 	return names.map((name) => JSON.parse(readFileSync(path.join(dir, name), "utf8"))).sort((a, b) => (a.id < b.id ? -1 : 1)).map(({ from, body }) => `[${from}] ${body}`);
 }
 
-/**
- * Resolves once `check` holds, looking every 10 ms, or after `within` ms with whether it held.
- * The deadline ends a wait that never ends: on a disk busy with others' writes, one fsync can take seconds, and a turn makes several.
- */
+/** Resolves once `check` holds, looking every 10 ms, or after `within` ms, which end a wait that never ends, with whether it held. */
 export async function until(check: () => boolean | Promise<boolean>, within = 120_000): Promise<boolean> {
 	for (const end = Date.now() + within; ; await sleep(10)) {
 		if (await check()) return true;
