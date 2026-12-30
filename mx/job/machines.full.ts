@@ -8,9 +8,10 @@ import path from "node:path";
 
 const BIN = path.resolve(import.meta.dirname, "../bin");
 const HERE = `${userInfo().username}@${hostname()}`;
-const THERE = "agent@pc";
+const AWAY = "away.invalid"; // which no machine that runs this is called
+const THERE = `agent@${AWAY}`;
 const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "job-machines-")));
-const [home, away, lines] = [path.join(dir, "here"), path.join(dir, "pc"), path.join(dir, "lines")];
+const [home, away, lines] = [path.join(dir, "here"), path.join(dir, "away"), path.join(dir, "lines")];
 const uv = (what: string) => execFileSync("uv", [what, "dir"], { encoding: "utf8" }).trim();
 const env = (of: string): Record<string, string> => ({
   PATH: `${path.join(dir, of === home ? "bin" : "no-way-in")}:${BIN}:${process.env.PATH}`, HOME: of, MX_MACHINE: of === home ? HERE : THERE, LANG: "C.UTF-8", TMUX_TMPDIR: path.join(of, "tmux"), SHELL: "/bin/sh",
@@ -26,7 +27,7 @@ for (const of of [home, away]) {
 for (const made of ["bin", "no-way-in", "lines"]) mkdirSync(path.join(dir, made));
 writeFileSync(path.join(dir, "no-way-in/ssh"), "#!/bin/sh\nexit 255\n");
 chmodSync(path.join(dir, "no-way-in/ssh"), 0o755);
-writeFileSync(path.join(dir, "machines.json"), JSON.stringify([{ name: "pc", workers: [{ user: "agent" }] }, { name: hostname(), workers: [{ user: userInfo().username }] }]));
+writeFileSync(path.join(dir, "machines.json"), JSON.stringify([{ name: AWAY, workers: [{ user: "agent" }] }, { name: hostname(), workers: [{ user: userInfo().username }] }]));
 // Like ssh, it holds the only ends of the pipes to there, so killing it is a lost line; and a login there greets on stderr. While `down` is there, no line comes about or fails.
 writeFileSync(path.join(dir, "bin/ssh"), `#!${process.execPath}
 import { spawn } from "node:child_process";
@@ -96,13 +97,13 @@ const plain = (text: string) =>
 test("log, wait, stop, probe and running say the same of a job here and there, and exit the same", async () => {
   const lived = ["--", "sh", "-c", "seq 30; exec sleep 100"];
   const failed = ["--", "sh", "-c", "seq 30; sleep 1.2; exit 7"];
-  await Promise.all([job("run", "here-lives", ...lived), job("run", "there-lives", "--on", "pc", ...lived), job("run", "here-fails", ...failed), job("run", "there-fails", "--on", "pc", ...failed)]);
+  await Promise.all([job("run", "here-lives", ...lived), job("run", "there-lives", "--on", AWAY, ...lived), job("run", "here-fails", ...failed), job("run", "there-fails", "--on", AWAY, ...failed)]);
   const asked = [["wait", "fails"], ["log", "fails"], ["log", "fails", "all"], ["probe", "fails"], ["log", "lives", "3"], ["probe", "lives"], ["wait", "lives", "--watch", "^30$"],
     ["wait", "lives", "--deadline", "1"], ["wait", "lives", "--stall", "1"], ["stop", "fails"], ["stop", "lives"], ["wait", "lives"], ["rm", "fails"], ["rm", "lives"]];
   const codes: (number | null)[] = [];
   for (const [command, name, ...more] of asked) {
     // Asked by the name alone, and by the whole one.
-    const at = name === "lives" ? [`@${HERE}`, codes.length % 2 ? "@pc" : `@${THERE}`] : ["", ""];
+    const at = name === "lives" ? [`@${HERE}`, codes.length % 2 ? `@${AWAY}` : `@${THERE}`] : ["", ""];
     const [here, there] = await Promise.all([job(command!, `here-${name}${at[0]}`, ...more), job(command!, `there-${name}${at[1]}`, ...more)]);
     expect(alike(there)).toEqual(alike(here));
     expect([here.out + here.err, there.out + there.err]).toEqual([expect.stringContaining(HERE), expect.stringContaining(THERE)]);
@@ -110,7 +111,7 @@ test("log, wait, stop, probe and running say the same of a job here and there, a
   }
   expect(codes).toEqual([1, 0, 0, 0, 0, 0, 3, 5, 2, 64, 0, 1, 0, 0]);
 
-  await Promise.all([job("run", "here-listed", ...lived), job("run", "there-listed", "--on", "pc", ...lived)]);
+  await Promise.all([job("run", "here-listed", ...lived), job("run", "there-listed", "--on", AWAY, ...lived)]);
   const listed = (await job("running")).out.split("\n").filter((line) => line.includes("listed")).map(plain);
   expect(listed).toEqual([listed[0]!, listed[0]!]);
   const machines = JSON.parse((await job("running", "--json")).out).map((each: { job: string; machine: string }) => [each.job, each.machine]);
@@ -119,7 +120,7 @@ test("log, wait, stop, probe and running say the same of a job here and there, a
 });
 
 test("a name both machines hold is answered with both, until one lets it go", async () => {
-  await Promise.all([job("run", "both", "--on", "pc", "--", "true"), job("run", "both", "--", "true")]);
+  await Promise.all([job("run", "both", "--on", AWAY, "--", "true"), job("run", "both", "--", "true")]);
   const both = await job("log", "both");
   expect(both.code).toBe(64);
   for (const whole of [`both@${HERE} `, `both@${THERE} `]) expect(both.err).toContain(whole);
@@ -132,7 +133,7 @@ test("a name both machines hold is answered with both, until one lets it go", as
 });
 
 test("a wait goes on after a lost line, ends with the job, and one that is killed leaves nothing there", async () => {
-  await job("run", "lost", "--on", "pc", "--", "sh", "-c", "until [ -e go ]; do sleep 0.1; done; exit 3");
+  await job("run", "lost", "--on", AWAY, "--", "sh", "-c", "until [ -e go ]; do sleep 0.1; done; exit 3");
   const waits = start(["wait", "lost"]);
   const first = await reached("lost");
   process.kill(first, "SIGKILL");
@@ -143,7 +144,7 @@ test("a wait goes on after a lost line, ends with the job, and one that is kille
   expect(out).toStartWith(`done lost on ${THERE}  exit=3`);
   expect(err).toStartWith(`job: ${THERE} is out of reach, and last answered on `);
 
-  await job("run", "left", "--on", "pc", "--", "sleep", "100");
+  await job("run", "left", "--on", AWAY, "--", "sleep", "100");
   const left = start(["wait", "left"]);
   const line = path.join(lines, String(await reached("left")));
   const leader = Number(/^leads (\d+)/.exec(readFileSync(line, "utf8"))![1]);
@@ -156,7 +157,7 @@ test("a wait goes on after a lost line, ends with the job, and one that is kille
 });
 
 test("a wait whose job was replaced while the line was lost does not tell the later run's end", async () => {
-  await job("run", "again", "--on", "pc", "--", "sleep", "100");
+  await job("run", "again", "--on", AWAY, "--", "sleep", "100");
   const waits = start(["wait", "again"]);
   const first = await reached("again");
   writeFileSync(path.join(dir, "down"), "");
@@ -201,12 +202,12 @@ test("a machine that does not answer holds up no command on a job of this one, a
 
 test("a call there gives its output and exit as one here does, and an interrupt stops its command", async () => {
   expect((await job("call", "in", "--on", HERE, "--cwd", "/", "--", "pwd")).out).toBe("/\n");
-  const [here, there] = await Promise.all([job("call", "c", "--", "sh", "-c", "printf 'a\\377b'; exit 9"), job("call", "c", "--on", "pc", "--", "sh", "-c", "printf 'a\\377b'; exit 9")]);
+  const [here, there] = await Promise.all([job("call", "c", "--", "sh", "-c", "printf 'a\\377b'; exit 9"), job("call", "c", "--on", AWAY, "--", "sh", "-c", "printf 'a\\377b'; exit 9")]);
   expect(there).toEqual(here);
   expect(there.code).toBe(9);
   expect((await job("probe", "c")).code).toBe(64);
 
-  const call = start(["call", "cut", "--on", "pc", "--", "sleep", "100"]);
+  const call = start(["call", "cut", "--on", AWAY, "--", "sleep", "100"]);
   await waitingLine("cut");
   call.child.kill("SIGINT");
   expect((await call.ended).code).toBe(130);
@@ -237,7 +238,7 @@ beforeAll(() => {
 });
 
 test("a job there tells its end to the session here, over a line that only this side can open", async () => {
-  const { out } = await asAgent("run", "tells", "--on", "pc", "--", "sh", "-c", "until [ -e tell ]; do sleep 0.1; done; exit 3");
+  const { out } = await asAgent("run", "tells", "--on", AWAY, "--", "sh", "-c", "until [ -e tell ]; do sleep 0.1; done; exit 3");
   expect(out).toContain("a message will say when it ends");
   writeFileSync(path.join(away, "tell"), "");
   await until(path.join(home, MX, "mail"), () => mail()[0], true);
@@ -259,22 +260,22 @@ const link = () => until(lines, () => readdirSync(lines).map(Number).find((pid) 
 
 test("a line cut while the job runs is opened again, and a job whose runner was killed there is told as cut off, once", async () => {
   read();
-  await asAgent("run", "killed", "--on", "pc", "--", "sh", "-c", "until [ -e killed ]; do sleep 0.1; done");
+  await asAgent("run", "killed", "--on", AWAY, "--", "sh", "-c", "until [ -e killed ]; do sleep 0.1; done");
   process.kill(await link(), "SIGKILL");
   const pid = Number(/^pid=(\d+)/m.exec(readFileSync(path.join(away, ".local/state/jobs/killed/meta"), "utf8"))![1]);
   process.kill(pid, "SIGKILL");
   await outcome();
   writeFileSync(path.join(away, "killed"), "");
   settled();
-  expect(mail()).toEqual([expect.stringMatching(/^Job killed on agent@pc (lost its runner|was cut off)$/)]); // by whether its pane was gone yet
+  expect(mail()).toEqual([expect.stringMatching(/^Job killed on agent@away\.invalid (lost its runner|was cut off)$/)]); // by whether its pane was gone yet
   expect((await start(["mail", "--plain"], away).ended).out).toBe("no mail waiting\n");
 });
 
 test("a call left running there has its end told, and one the session waited for has not", async () => {
   read();
-  const { out } = await asAgent("call", "slow", "--on", "pc", "--within", "0", "--", "sh", "-c", "until [ -e slow ]; do sleep 0.1; done; exit 4");
+  const { out } = await asAgent("call", "slow", "--on", AWAY, "--within", "0", "--", "sh", "-c", "until [ -e slow ]; do sleep 0.1; done; exit 4");
   expect(out).toEndWith("ends it, and a message will say when it ends\n");
-  await asAgent("run", "seen", "--on", "pc", "--", "sh", "-c", "until [ -e seen ]; do sleep 0.1; done; exit 5");
+  await asAgent("run", "seen", "--on", AWAY, "--", "sh", "-c", "until [ -e seen ]; do sleep 0.1; done; exit 5");
   const waits = asAgent("wait", "seen");
   await reached("seen");
   writeFileSync(path.join(away, "seen"), "");
