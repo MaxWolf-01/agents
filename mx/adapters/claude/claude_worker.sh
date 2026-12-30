@@ -1,6 +1,6 @@
-# Claude Code's side of a dispatch worker, sourced by dispatch-ctl for a spawn, by run-worker.sh
-# for the run, and by `hosts`, which asks harness_mode and harness_ready on every machine with `worker_host.sh`'s variables alone. Every `<adapter>_worker.sh` defines the functions below, which read the variables of
-# the script that sourced them.
+# Claude Code's side of a dispatch worker, sourced by dispatch-ctl for a spawn and by run-worker.sh for the run.
+# `hosts` asks its harness_mode and harness_ready on every machine, where only `worker_host.sh`'s variables and `mode` are set.
+# Every `<adapter>_worker.sh` defines the functions below, which read the variables of the script that sourced them.
 
 # The permission mode of a worker whose spawn names none.
 harness_mode() { if [ -n "$isolated" ]; then echo bypassPermissions; else echo auto; fi; }
