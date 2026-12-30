@@ -198,7 +198,7 @@ class Units:
             of = {page_context(m): Path(m["path"]) for m in reversed(kept) if page_context(m)}
             there = (of.get(c) or next((d / "index.html" for d in self.pages.page_dirs(c)), None) for c in contexts)
             session_page = next((p for p in there if p and p.is_file()), session_page)
-        stands_for = lambda m: stand_in(m) or m["url"] != real.url and page_context(m) in contexts
+        stands_for = lambda m: stand_in(m) or m["url"] != real.url and page_context(m) in contexts[1:]
         if session_page and session_page.is_file() and not unkept and (real := self.pages.page_of_path(session_page)) and any(map(stands_for, kept)):
             # what stood for the session page goes once that is there, which takes its place as it stood, open or minimized
             with self.kept.lock:

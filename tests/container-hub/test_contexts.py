@@ -72,6 +72,18 @@ def test_a_unit_shows_the_page_of_the_context_before_until_the_new_one_has_its_o
     assert (unit["session_page"]["url"], [m["url"] for m in unit["members"] if m["kind"] == "session"]) == (second, [second])
 
 
+def test_a_session_moved_to_another_profile_keeps_its_page_as_the_member_it_was(w: InProcess, alpha: Path) -> None:
+    before = [m["id"] for m in w.view(FIRST)["members"]]
+    was = w.home / ".claude/session-pages" / FIRST
+    moved = w.home / ".claude-other/session-pages" / FIRST
+    page(moved / "index.html")
+    (moved / "session.md").write_text((was / "session.md").read_text())
+    (w.home / ".claude-other/projects").mkdir()
+    (w.home / ".claude/sessions").rename(w.home / ".claude-other/sessions")
+    unit = w.view(FIRST)
+    assert unit["session_page"]["url"] == served((moved / "index.html").resolve()) and [m["id"] for m in unit["members"]] == before
+
+
 def test_a_session_with_no_page_yet_goes_on_under_a_stand_in_of_its_own(w: InProcess, alpha: Path) -> None:
     recorded_as(w.home, "w2f9mffffffffff2", OTHER)
     (w.home / ".claude/sessions" / f"{OTHER[:8]}.json").unlink()
