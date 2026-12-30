@@ -17,15 +17,15 @@ const USAGE = { input_tokens: 17, output_tokens: 5, cache_read_input_tokens: 432
  * The Anthropic messages endpoint, answering each request with what `answer` makes of it, as a stream of the events
  * the real one sends, with the headers `headers` gives. Every request is kept in `requests`, in order.
  */
-export async function standInAnthropic(answer: (request: Request) => Reply, headers: () => Record<string, string> = () => ({})) {
+export async function standInAnthropic(answer: (request: Request) => Reply | Promise<Reply>, headers: () => Record<string, string> = () => ({})) {
 	const requests: Request[] = [];
 	const server = http.createServer((req, res) => {
 		const chunks: Buffer[] = [];
 		req.on("data", (chunk: Buffer) => chunks.push(chunk));
-		req.on("end", () => {
+		req.on("end", async () => {
 			const request = JSON.parse(Buffer.concat(chunks).toString()) as Request;
 			requests.push(request);
-			const reply = answer(request);
+			const reply = await answer(request);
 			const late = setTimeout(() => {
 				if ("status" in reply) {
 					res.writeHead(reply.status, { "content-type": "application/json" });

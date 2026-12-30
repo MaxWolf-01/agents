@@ -703,12 +703,12 @@ def test_session_page_prints_where_the_next_record_goes(
 
 
 def test_the_turns_carry_no_heading_and_the_column_heading_no_rule(worked_example: Path, transcript: Path) -> None:
-    """Pins the format: the turns open on the first turn, and the timeline's heading is the column's
+    """Pins the format: the turns open on the first turn, and the links' heading is the column's
     first element."""
     page = render_session(worked_example, transcript, now=NOW)
     turns = re.search(r'<section class="turns"[^>]*>(.*?)<(?:details|article)', page, re.S).group(1)
     assert turns.strip() == ""
-    assert re.search(r'<aside class="column"[^>]*>\s*<div class="column-head"><h2 [^>]*id="column-title">Timeline</h2>', page)
+    assert re.search(r'<aside class="column"[^>]*>\s*<div class="column-head"><h2 [^>]*id="column-title">', page)
 
 
 def did(at: str, *blocks: dict) -> str:

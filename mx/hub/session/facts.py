@@ -11,8 +11,8 @@ from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
-from .loads import BIN, SKILLS
-from .disk import ASK_WAIT, Disk, Memo, refusal, still_runs
+from ..mx_programs import BIN, SKILLS
+from ..disk_watch import ASK_WAIT, Disk, Memo, refusal, still_runs
 
 
 @dataclass

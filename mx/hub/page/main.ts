@@ -2283,7 +2283,7 @@ function markSessionPage(doc, U) {
   const listed = Pages.unlinked(net(), u.pages), section = doc.getElementById("hub-unlinked");
   if (section?.dataset.listed !== listed?.props.dataset.listed) {
     section?.remove();
-    // above the link to the session this one continued, which closes the timeline
+    // above the link to the session this one continued, which closes the column
     if (listed) column.insertBefore(mount(listed), column.querySelector(":scope > .tl-end.previous"));
   }
   const marks = Pages.marksOf(u, state.members);

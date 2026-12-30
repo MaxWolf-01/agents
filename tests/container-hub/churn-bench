@@ -516,7 +516,7 @@ def profile(p: Profile) -> None:
         os.environ.clear()
         os.environ.update(env)
         hub = loaded(p.hub, scratch)
-        from hub.serving import gzipped_json
+        from hub.file_responses import gzipped_json
         from hub.units import rail_index
 
         hub.disk.watch.start()
@@ -561,7 +561,7 @@ def loaded(path: Path, scratch: Path):
     for name in [name for name in sys.modules if name.partition(".")[0] == "hub"]:
         del sys.modules[name]
     sys.path.insert(0, str(path.resolve().parent.parent))
-    from hub.loads import load_programs
+    from hub.mx_programs import load_programs
     from hub.server import Hub, Settings
 
     settings = Settings(**{**fakes.SETTINGS, "state": (scratch / "state").resolve(), "copies": scratch / "copies", "tmux_socket": scratch / "no-tmux.sock"})
@@ -577,7 +577,7 @@ def rounds(r: Rounds) -> None:
         import fakes  # noqa: E402  (staged put it on the path)
 
         hub, home, agent = loaded(r.hub, scratch), Path(env["HOME"]), Path(meta["agent"])
-        from hub.serving import gzipped_json
+        from hub.file_responses import gzipped_json
         from hub.units import rail_index
 
         hub.disk.watch.start()

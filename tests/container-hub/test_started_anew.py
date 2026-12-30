@@ -10,7 +10,7 @@ import pytest
 import fakes
 from fakes import InProcess, Reads, page
 from hub_checks import NOVICE, ORCHESTRATOR, SPIKER, STRANGER, WORKER, iso, line, transcript_of, written
-from hub.owner import RELEASE
+from hub.session.ownership import RELEASE
 
 ENDS, RESUMED, BLOCKED, STAYS, BEGINS = ORCHESTRATOR, WORKER, SPIKER, STRANGER, NOVICE
 

@@ -67,7 +67,7 @@ class Agy:
         return json.loads(self.capsys.readouterr().out or "{}")
 
     def turn_ended(self) -> dict:
-        return self.run(lambda: stop_hook.end_turn(json.load(sys.stdin), lambda page: f"would open {page}", lambda *_: None), "PostInvocation")
+        return self.run(lambda: stop_hook.end_turn(json.load(sys.stdin), lambda page: f"would open {page}", lambda *_: None, lambda *_: None), "PostInvocation")
 
     def write(self, path: Path, text: str) -> dict:
         """The agent wrote a file with its own tool; what comes back with the call's result."""

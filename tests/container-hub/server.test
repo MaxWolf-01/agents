@@ -49,9 +49,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (a hub in this process, its clock, and the world it reads)
 from check import BIN, PATIENCE, bin_module, check, finish, free_port, let_on, named, needs, run_scenario, scenario, settles, skipped, until  # noqa: E402
 from fakes import GZIP, READER, page, served, ticket  # noqa: E402
-from hub.owner import USER  # noqa: E402
-from hub.serving import TRELLIS_VERSION  # noqa: E402
-from hub.starts import BUSY  # noqa: E402
+from hub.session.ownership import USER  # noqa: E402
+from hub.file_responses import TRELLIS_VERSION  # noqa: E402
+from hub.session.start import BUSY  # noqa: E402
 from hub.units import KEEP_EVERY  # noqa: E402
 
 needs("tmux")
@@ -1403,6 +1403,15 @@ exec {shutil.which("curl")} "$@"
     check("...and something other than an object is refused", 400, staged({"unit": ANSWERER, "staged": "Q13: a"})[0])
     check("...as is a unit the hub does not hold, and the loose pages, which have no session", (404, 404),
           (staged({"unit": "99999999-0000-4000-8000-000000000099", "staged": kept})[0], staged({"unit": "loose"})[0]))
+    gone = "99999999-0000-4000-8000-000000000098"
+    last = page(HOME / "notes/gone.html")
+    open_page(last, gone)
+    staged({"unit": gone, "staged": kept})
+    last.unlink()
+    check("a unit whose last page is deleted is let go of", 404, http_view(gone)[0])
+    check("...but what was staged in a unit the hub let go of is there for the session that goes on from it, and can be taken out",
+          ((200, {"staged": kept}), (200, {"ok": True}), 404),
+          (staged({"unit": gone}), staged({"unit": gone, "staged": None}), staged({"unit": gone})[0]))
     # the words in a box, as any browser open on the session reads them
     draft = lambda body, t=token: request("POST", "/api/draft", body, {"Origin": ORIGIN, "X-Hub-Token": t})
     words = "half a thought about Friday"
