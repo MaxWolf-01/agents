@@ -18,7 +18,8 @@ The list is a directory which the machine's config makes with a file `lock` in i
 runtime directory; ROOM_DIR names another. On a machine without one nothing waits: `room run` runs its command as it is.
 
 A machine whose config puts a file `by-word` beside the lock takes agents' work only while it is open: from `room open` until the time
-that names, `room close`, or the moment it goes on battery, whichever comes first. What runs by then goes on to its end. Closed, it
+that names or `room close`, and never on battery: what watches its power runs `room close`, so mains does not open it again.
+What runs by then goes on to its end. Closed, it
 takes such work only while no other machine answers. Its heavy runs go one at a time, whoever asked, and in the slice of the user's
 systemd that the file names, whose limits hold them; an empty file names none.
 
@@ -129,7 +130,7 @@ class May:
     def run(self, _: Sequence[str]) -> int:
         said = may()
         if self.as_json:
-            print(json.dumps(asdict(said)))
+            print(json.dumps({"may": said.may, **asdict(said)}))
         if not said.may:
             print(refusal(self.label, said), file=sys.stderr)
         return 0 if said.may else CLOSED
@@ -167,7 +168,7 @@ class List:
 
 @dataclass(frozen=True)
 class Admit:
-    """Whether the worker NAME may start here now; one that may counts as young from then on.
+    """Whether the worker NAME may start here now, by `room may` and by the room there is; one that may counts as young from then on.
 
     Exit 3: not now, stderr says why. Exit 4: this machine keeps no list.
     """
@@ -178,9 +179,10 @@ class Admit:
     def run(self, _: Sequence[str]) -> int:
         if not kept():
             return 4
+        said = may()
         with locked(fcntl.LOCK_EX):
             now = time.time()
-            if why := no_worker(machine(), now, self.name):
+            if why := closed(said) or no_worker(machine(), now, self.name):
                 print(f"room: no room for {self.name} on {os.uname().nodename}: {why}", file=sys.stderr)
                 return 3
             for old in DIR.glob(f"{getpass.getuser()}.*.start"):
@@ -218,11 +220,15 @@ class Open:
 
 @dataclass(frozen=True)
 class Close:
-    """Close this machine for agents' work. What runs here goes on to its end. Exit 4: it keeps no list."""
+    """Close this machine for agents' work. What runs here goes on to its end.
+
+    Exit 2: it takes work at any time. Exit 4: it keeps no list."""
 
     def run(self, _: Sequence[str]) -> int:
         if not kept():
             return 4
+        if by_word() is None:
+            die(f"{os.uname().nodename} takes work at any time, and nothing closes it")
         (DIR / "open").unlink(missing_ok=True)
         print(f"{os.uname().nodename} is closed for work")
         return 0
@@ -322,7 +328,6 @@ class Share:
 
     slice: str
     most: float  # GiB
-    free: float  # GiB
 
 
 @dataclass(frozen=True)
@@ -332,10 +337,10 @@ class Allowed:
     why: Literal["always", "open", "alone", "closed"]
     open_until: int | None = None
     others: tuple[str, ...] = ()
-    may: bool = field(init=False)
 
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "may", self.why != "closed")
+    @property
+    def may(self) -> bool:
+        return self.why != "closed"
 
 
 @dataclass(frozen=True)
@@ -398,7 +403,7 @@ def turns(here: Machine, at: float) -> tuple[str | None, dict[str, str]]:
             why[run.id] = f"{kept_for} goes first"
         elif starts:
             why[run.id] = "after the one before it"
-        elif reason := no_turn(here, run) or no_room(here, at, run.needs, run.processes):
+        elif reason := no_turn(here) or no_room(here, at, run.needs, run.processes):
             why[run.id] = reason
             kept_for = called(run) if here.first(run) else None
         else:
@@ -406,12 +411,10 @@ def turns(here: Machine, at: float) -> tuple[str | None, dict[str, str]]:
     return starts, why
 
 
-def no_turn(here: Machine, run: Heavy) -> str | None:
-    """Why a machine that takes work by word, which takes one heavy run at a time and holds it to a share, does not start this one."""
+def no_turn(here: Machine) -> str | None:
+    """Why a machine that takes work by word, which takes one heavy run at a time, starts none now."""
     if here.by_word and here.now:
         return f"{called(here.now[0])} is under way, and this machine takes one heavy run at a time"
-    if here.share and here.share.free < run.needs:
-        return f"{here.share.free:.1f}G is free for it in {here.share.slice}, and it needs {run.needs:g}G"
     return None
 
 
@@ -570,9 +573,13 @@ def readings() -> list[dict]:
     return json.loads(done.stdout)
 
 
+def closed(said: Allowed) -> str | None:
+    return None if said.may else f"closed for agents' work while {' or '.join(said.others)} answers"
+
+
 def refusal(what: str, said: Allowed) -> str:
     name, run = os.uname().nodename, f"`{what}`" if what else "this"
-    return (f"Refused on {name}: {run} is a test suite, a build or another heavy run, and {name} is closed for agents' work while {' or '.join(said.others)} answers. "
+    return (f"Refused on {name}: {run} is a test suite, a build or another heavy run, and {name} is {closed(said)}. "
             f"Run it there: `hosts` says which has room and as whom, ssh gets you there, and a worker goes there with `dispatch`. "
             f"Do not look for a way around this; where the run can only happen here, ask the user to open {name} (`hosts open {name} --until HH:MM`).")
 
@@ -752,12 +759,9 @@ def share() -> Share | None:
     """The slice that holds this machine's heavy runs, where its config names one with a limit of its memory."""
     if not (slice := by_word()):
         return None
-    shown = subprocess.run(["systemctl", "--user", "show", slice, "-p", "MemoryMax", "-p", "ControlGroup"], capture_output=True, text=True, check=False)
-    said = dict(line.split("=", 1) for line in shown.stdout.splitlines())
-    if not said.get("MemoryMax", "").isdigit():
-        return None
-    most, at = int(said["MemoryMax"]) / GIB, said.get("ControlGroup")
-    return Share(slice, most, max(0, most - holds(CGROUPS / at.lstrip("/") if at else None)))
+    shown = subprocess.run(["systemctl", "--user", "show", slice, "-p", "MemoryMax", "--value"], capture_output=True, text=True, check=False)
+    most = shown.stdout.strip()
+    return Share(slice, int(most) / GIB) if most.isdigit() else None
 
 
 def zfs_cache() -> float:

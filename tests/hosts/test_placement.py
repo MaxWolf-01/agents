@@ -230,6 +230,7 @@ UNTIL = 1798664400
     pytest.param(["agent@desk"], "max@desk", [desk(until=UNTIL), r("agent@pc", room=FULL)], id="open, while the others are full"),
     pytest.param(["agent@pc", "agent@desk"], "max@desk", [desk(until=UNTIL), r("agent@pc", room=keeps())], id="open, after one that has room"),
     pytest.param([], "max@desk", [desk(until=UNTIL, runs=("dispatch-lamp-a",)), r("agent@pc", room=FULL)], id="open, with its one worker"),
+    pytest.param(["agent@desk"], "max@desk", [desk(until=UNTIL, runs=("dispatch-lamp-a",)), r("agent@pc", state="unreachable")], id="open, with one worker, once none answers"),
     pytest.param([], "max@desk", [desk(until=UNTIL, worker="it runs on battery"), r("agent@pc", room=FULL)], id="open, without room"),
 ])
 def test_a_machine_that_takes_work_by_word_takes_a_worker_while_open_or_while_no_other_answers(

@@ -552,14 +552,16 @@ def refusal(r: Reading, first: bool = False, unlisted: bool = False) -> str | No
 
 
 def by_word(r: Reading, readings: Sequence[Reading]) -> str | None:
-    """Why a machine that takes agents' work only while it is open takes no worker, though it may have room: open, it takes one,
-    and closed, one only while no other machine answers. The machine that asks answers itself."""
+    """Why a machine that takes agents' work only while it is open takes no worker, though it may have room: while any other machine answers, it takes one where it is open,
+    and none where it is closed. The machine that asks answers itself."""
     if not (r.room and r.room.get("by_word")):
+        return None
+    others = sorted(({o.host for o in readings if o.state != "unreachable"} | {here().partition("@")[2]}) - {r.host})
+    if not others:
         return None
     if r.room["open_until"]:
         return "it is open for one worker, and one runs there" if any(o.runs for o in readings if o.host == r.host) else None
-    others = sorted(({o.host for o in readings if o.state != "unreachable"} | {here().partition("@")[2]}) - {r.host})
-    return f"closed for work while {' or '.join(others)} answers" if others else None
+    return f"closed for work while {' or '.join(others)} answers"
 
 
 def opening(r: Reading) -> str:

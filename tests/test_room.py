@@ -174,6 +174,7 @@ def test_on_battery_it_is_closed_and_does_not_open(desk: Path, monkeypatch: pyte
 
 def test_a_machine_that_takes_work_at_any_time_is_not_opened(kept: Path, in_process: Callable, says: Callable) -> None:
     assert in_process(room.main, "open", "--until", "22:00").returncode == 2 and says() == (False, None)
+    assert in_process(room.main, "close").returncode == 2, "it would go on taking work"
 
 
 @pytest.fixture
@@ -222,27 +223,28 @@ def test_its_heavy_runs_go_into_the_slice_it_names_and_ask_for_no_more_than_that
     assert slice() == "--slice=room.slice"
     (kept / "by-word").write_text("agentwork.slice\n")
     assert slice() == "--slice=agentwork.slice"
-    here = replace(XMG19, by_word=True, share=room.Share("agentwork.slice", 8, 3.5))
+    here = replace(XMG19, by_word=True, share=room.Share("agentwork.slice", 8))
     asked = lambda needs: room.asked_for(room.Run(needs), ["make", "test"], here, "lamp")  # noqa: E731
     assert (asked("3G").limit, asked("6G").limit) == (6, 8)
     with pytest.raises(SystemExit):
         asked("9G")
     assert "never has more than 8.0G for one run" in capsys.readouterr().err
-    assert room.turns(on(here, heavy("a")), NOW) == (None, {"a": "3.5G is free for it in agentwork.slice, and it needs 4G"})
-    assert room.turns(on(here, heavy("a", needs=3)), NOW)[0] == "a"
+    assert room.turns(on(here, heavy("a", needs=8)), NOW)[0] == "a", "one that takes the whole of it starts"
 
 
-@pytest.mark.parametrize(("shown", "share"), [
-    ("MemoryMax=8589934592\nControlGroup=\n", (8, 8)), ("MemoryMax=8589934592\nControlGroup=/work.slice\n", (8, 5)), ("MemoryMax=infinity\nControlGroup=\n", None), ("", None)],
-    ids=["nothing runs in it", "3G held in it", "it has no limit", "no systemd of the user's"])
-def test_what_is_free_in_the_slice_is_its_limit_less_what_it_holds(desk: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shown: str, share: tuple | None) -> None:
+@pytest.mark.parametrize(("shown", "share"), [("8589934592\n", room.Share("work.slice", 8)), ("infinity\n", None), ("", None)],
+                         ids=["8G", "it has no limit", "no systemd of the user's"])
+def test_the_most_a_run_may_have_is_the_limit_of_the_slice(desk: Path, monkeypatch: pytest.MonkeyPatch, shown: str, share: room.Share | None) -> None:
     (desk / "by-word").write_text("work.slice")
-    (tmp_path / "work.slice").mkdir()
-    (tmp_path / "work.slice/memory.current").write_text(str(4 * 2**30))
-    (tmp_path / "work.slice/memory.stat").write_text(f"inactive_file {2**30}\nactive_file 0\n")
-    monkeypatch.setattr(room, "CGROUPS", tmp_path)
     monkeypatch.setattr(room.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, shown))
-    assert room.share() == (share and room.Share("work.slice", *share))
+    assert room.share() == share
+
+
+def test_a_worker_is_let_in_only_where_the_machine_takes_agents_work(desk: Path, others: dict[str, str], in_process: Callable) -> None:
+    refused = in_process(room.main, "admit", "dispatch-lamp-a")
+    assert refused.returncode == 3 and refused.stderr.endswith("closed for agents' work while pc answers\n") and not room.machine().workers
+    in_process(room.main, "open", "--until", "22:00")
+    assert in_process(room.main, "admit", "dispatch-lamp-a").returncode == 0
 
 
 def test_a_run_that_waited_is_refused_where_the_machine_closed_meanwhile(desk: Path, others: dict[str, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, in_process: Callable) -> None:

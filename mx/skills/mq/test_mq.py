@@ -80,8 +80,8 @@ def test_an_agents_check_runs_as_a_heavy_run_and_is_refused_where_the_machine_ta
     monkeypatch.delenv("ROOM_MAY", raising=False)
     assert mq.as_it_may_run("make test", "master") == "make test" and not asked, "a person's"
     monkeypatch.setenv("ROOM_MAY", "1")
-    assert [mq.as_it_may_run(check, "master") for check in ("true", "")] == ["true", ""] and not asked, "nothing is checked here"
-    assert shlex.split(mq.as_it_may_run("make a && make b", "master"))[1:] == ["run", "--as", "make a && make b", "--", "/bin/sh", "-c", "make a && make b"]
+    assert [mq.as_it_may_run(check, "master") for check in ("true", "", "bin/run-checks make test")] == ["true", "", "bin/run-checks make test"] and not asked, "nothing is checked here"
+    assert shlex.split(mq.as_it_may_run("make a && make b", "master")) == ["env", "-u", "ROOM_MAY", str(mq.ROOM), "run", "--as", "make a && make b", "--", "/bin/sh", "-c", "make a && make b"]
     code = 3
     with pytest.raises(mq.Outcome) as refused:
         mq.as_it_may_run("make test", "master")

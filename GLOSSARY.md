@@ -206,9 +206,10 @@ How a machine that someone sits at takes agents' work: only while the user has o
 _In code_: `by-word`, `by_word`
 _Avoid_: last resort, manual, opt-in
 
-**Open / closed**:
-Whether a machine that takes work by word takes it now because the user said so: open until a time they named, closed from then on, by their word or on battery.
-_Avoid_: available, enabled, unlocked (a machine whose home is encrypted is unlocked)
+**Open machine**:
+A machine that takes work by word and takes it now because the user said so; any other time it is a closed one.
+_In code_: `open_until`
+_Avoid_: open (bare; a ticket is open too), available, unlocked (a machine whose home is encrypted is unlocked)
 
 **Worker queue**:
 The workers of every machine that have not started yet, in the order they start.
