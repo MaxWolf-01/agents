@@ -759,6 +759,8 @@ class Commit:
     at: int
     message: str
     paths: tuple[str, ...]
+    texts: tuple[bytes | None, ...]
+    """What each path held then."""
 
 
 class Git:
@@ -784,7 +786,7 @@ class Git:
 
     def commit(self, repo: Path, message: str, at: int, paths: tuple[str, ...]) -> None:
         held = self.repos[repo.resolve()]
-        held.append(Commit(f"{len(held) + 1:040x}", at, message, paths))
+        held.append(Commit(f"{len(held) + 1:040x}", at, message, paths, tuple((repo / p).read_bytes() if (repo / p).is_file() else None for p in paths)))
         written = repo / ".git" / "refs" / "heads" / "main.lock"
         written.write_text(held[-1].sha + "\n")
         written.rename(written.with_suffix(""))
@@ -801,6 +803,12 @@ class Git:
             case ("-c", "core.quotePath=false", "log", "--all", "--format=%x1e%ct%x1f%(trailers:key=Session,valueonly,separator=%x20)", "--name-only"):
                 return "".join(f"\x1e{one.at}\x1f{' '.join(re.findall(r'^Session: (.+)$', one.message, re.M))}\n\n"
                                + "".join(f"{path}\n" for path in one.paths) for one in reversed(commits))
+            case ("log", "-1", "--format=%ct", "--", path):
+                return next((f"{one.at}\n" for one in reversed(commits) if path in one.paths), "")
+            case ("status", "--porcelain", "--", path):
+                last = next((dict(zip(one.paths, one.texts))[path] for one in reversed(commits) if path in one.paths), None)
+                now = (cwd / path).read_bytes() if (cwd / path).is_file() else None
+                return "" if last == now else f"{'??' if last is None else ' M' if now is not None else ' D'} {path}\n"
             case ("ls-files", "--error-unmatch", "--", path):
                 return f"{path}\n" if repo and any(repo / held == Path(path).resolve() for one in commits for held in one.paths) else ""
         import pytest

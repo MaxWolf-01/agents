@@ -23,6 +23,7 @@ test("a page you open has the keyboard, but one this tab opened itself, which ma
 test("a peer's event is keyed and addressed as this tab has that host's units", () => {
   expect(toldBy(NET, "laptop", { type: "added", unit: "u", units: ["u", "v"], url: "/f/a.html", id: "p" }))
     .toEqual({ type: "added", unit: "laptop/u", units: ["laptop/u", "laptop/v"], url: "/h/laptop/f/a.html", id: "p" });
+  expect(toldBy(NET, "laptop", { type: "handed-off", unit: "u", to: "v" })).toEqual({ type: "handed-off", unit: "laptop/u", to: "laptop/v" });
   expect(toldBy(NET, "laptop", { type: "disk" })).toEqual({ type: "disk" });
 });
 test("an event names the units to read again, by its list or by the page it is of", () => {

@@ -1,6 +1,7 @@
 """Handing a session off: what its box offers, the /clear, and the line that picks the handoff up; and mx's reload, typed into
 each session once a newer mx is installed."""
 
+import contextlib
 import math
 import os
 import re
@@ -23,6 +24,11 @@ RELOAD_EVERY = 15  # seconds between two looks at every session, where the hub c
 RELOADS = ("reloads",)
 """The disk watch's reader of what makes a session due a reload: the registry, each account's installed mx, and the mx
 each session runs."""
+CARRY_OUT = ("kept-hand-offs",)
+"""The disk watch's reader of what the kept hand-offs wait for."""
+HELD_EVERY = 15.0
+"""Seconds between two tries of a kept hand-off that is due and was refused, as over a draft in the session's input box, which
+no file tells the end of; and between two looks at the kept ones where the hub cannot hear the disk."""
 
 REQUESTS = {
     "write": "/mx:handoff Write the handoff for the session that takes over from this one, "
@@ -51,6 +57,10 @@ class Handoff:
         """`reloaded.json` could not be read at the start: no reload is typed, so nothing is written over marks unseen."""
         self.clear_wait = clear_wait
         self.handing_off = threading.Lock()  # one at a time: a second click would type a second /clear into the new session
+        self.kept_heard = self.disk.watch.apart(CARRY_OUT)
+        """Set once a kept hand-off may have come due, or one was kept."""
+        self.at_work = contextlib.nullcontext
+        """Entered while a kept hand-off is carried out, so that a restart cuts none in half."""
         self.panes_held: dict[tuple, tuple[float, float]] = {}
         """When tmux was last asked whether a session's registry entry runs in the tmux pane it names, by that entry's pane and
         process, and how long until it is asked again: never, once it does, a pane holding its process for the process's life;
@@ -153,14 +163,13 @@ class Handoff:
         return line
 
     def handoff_offer(self, entry: dict | None, memo: Memo, jobs: list[dict]) -> dict | None:
-        """What a unit's box offers its session, where it runs idle in a pane the hub can type into, in a project with an
-        agent repo: {"offer": "hand-off"} with its committed handoff, "behind" where a prompt came after that commit,
+        """What a unit's box offers its session, at work or not, where it runs in a pane the hub can type into, in a project
+        with an agent repo: {"offer": "hand-off"} with its committed handoff, "behind" where a prompt came after that commit,
         {"offer": "update"} with one edited since, or {"offer": "write"}; a handoff as {"path", "url"}; and the "jobs" a
         hand-off carries to the new session (`carried_jobs`), where there are any, or "unheard" where the new session would not
-        hear how what this one left running ended (`unheard`). Looked for only where the registry names
-        a pane and the session is idle as its unit shows it, as one idle but for a run it left in the background is: a
-        /clear keeps that running."""
-        if not entry or self.panes.untyped(entry) or self.sources.shown_state(entry, memo) != "idle" or not entry["pane"]:
+        hear how what this one left running ended (`unheard`); and "kept", what of a kept hand-off the box shows
+        (`record_of`). Looked for only where the registry names a pane."""
+        if not entry or self.panes.untyped(entry) or not entry["pane"]:
             return None
         try:
             offer = self.handoff_state(entry, memo)
@@ -168,6 +177,8 @@ class Handoff:
                 return None
             if offer["offer"] == "hand-off" and self.unheard(entry):
                 offer = {**offer, "unheard": True}
+            if shown := {k: v for k, v in self.record_of(entry).items() if k in ("waits", "held", "failed")}:
+                offer = {**offer, "kept": shown}
             return {**offer, "jobs": carried} if (carried := carried_jobs(jobs)) else offer
         except OSError:
             return None
@@ -176,16 +187,17 @@ class Handoff:
         """Whether something the session left running in the background would tell its end to nobody after a /clear."""
         return entry["status"] == "background" and not self.sources.adapter_at(entry["account"]).CLEAR_CARRIES
 
-    def handoff_state(self, entry: dict, memo: Memo) -> dict | None:
+    def handoff_state(self, entry: dict, memo: Memo, wait: bool = False) -> dict | None:
         """The session's handoff, and so what may be done with it: the newest one naming it, in the agent repo
         of its working directory (where the mx plugin's own hook, `checkpoint.py started`, looks) or any other its
         transcript names. It is handed off from while it is committed and unedited since, which `pickup.py` asks; it is
-        behind where the user prompted the session after its last commit. None where neither has one, outside any project
+        behind where the user prompted the session after its last commit, or asked it for a newer one, which may still be
+        queued there. With `wait`, git's answers are waited on, as an action does. None where neither has one, outside any project
         with an agent repo."""
         if not entry.get("cwd"):
             return None
         session = entry["session"]
-        handoffs, read = self.handoffs_dir(str(entry["cwd"])), self.sources.transcript_read(session, memo)
+        handoffs, read = self.handoffs_dir(str(entry["cwd"]), wait), self.sources.transcript_read(session, memo)
         if handoffs is NONE_YET:  # the box offers nothing until it is looked for
             return None
         if not handoffs and not read.handoffs:
@@ -199,21 +211,21 @@ class Handoff:
             return None
         if not newest:
             return {"offer": "write"}
-        at, prompted = self.committed_at(newest), read.prompted
+        at, prompted = self.committed_at(newest, wait), max(read.prompted or 0, self.record_of(entry).get("asked", 0))
         if at is NONE_YET:
             return None
         if at is None:
             return {"offer": "update", "path": str(newest), "url": self.pages.page_of_path(newest).url, "at": at}
         return {"offer": "hand-off", "path": str(newest), "url": self.pages.page_of_path(newest).url, "at": at,
-                "behind": prompted is not None and prompted >= at}
+                "behind": prompted >= at}
 
-    def handoffs_dir(self, cwd: str):
+    def handoffs_dir(self, cwd: str, wait: bool = False):
         """The handoffs directory of a session's working directory, as the hook module last found it (`tracker root`),
         NONE_YET before it has. A working directory's agent repo does not move; one in none is looked for again once one
         may have appeared (agent_marks)."""
         key = ("handoffs", cwd)
         held = self.disk.behind.peek(key)
-        return self.disk.behind.get(key, held[0] if held and held[1] else self.agent_marks(cwd), lambda: self.found_handoffs(cwd), NONE_YET)
+        return self.disk.behind.get(key, held[0] if held and held[1] else self.agent_marks(cwd), lambda: self.found_handoffs(cwd), NONE_YET, wait)
 
     def found_handoffs(self, cwd: str) -> Path | None:
         try:
@@ -228,7 +240,7 @@ class Handoff:
         session again at each of them."""
         return tuple(self.disk.exists(d / name) for d in (Path(cwd), *Path(cwd).parents) for name in (".git", "agent/tickets"))
 
-    def committed_at(self, handoff: Path):
+    def committed_at(self, handoff: Path, wait: bool = False):
         """When the handoff was last committed in its agent repo, as git last said (Behind), NONE_YET before it has; None
         where it never was, or is edited since, which `pickup.py` refuses. Asked of git again only once the file or the
         repo's index has changed, so a handoff left standing costs the rail's reads no git."""
@@ -239,7 +251,7 @@ class Handoff:
             key = tuple((s.st_mtime_ns, s.st_size) for s in (handoff.stat(), (agent / ".git" / "index").stat()))
         except OSError:  # no index of its own to watch (a worktree's agent repo): asked every time
             key = None
-        return self.disk.behind.get(("committed", handoff), key, lambda: self.asked_committed(agent, f"handoffs/{handoff.name}"), NONE_YET)
+        return self.disk.behind.get(("committed", handoff), key, lambda: self.asked_committed(agent, f"handoffs/{handoff.name}"), NONE_YET, wait)
 
     def asked_committed(self, agent: Path, name: str) -> float | None:
         when = self.sources.git(agent, "log", "-1", "--format=%ct", "--", name, timeout=ASK_WAIT).strip()
@@ -265,23 +277,108 @@ class Handoff:
 
     def in_its_pane(self, entry: dict) -> bool:
         try:
-            return bool(self.panes.pane_in(entry)[0])
+            return self.front_end.base_harness.holds(entry["pane"], int(entry["pid"]), self.panes.tmux)
         except (OSError, subprocess.TimeoutExpired):  # no tmux on PATH, or a server that does not answer
             return False
 
-    def hand_off(self, body: dict) -> tuple[int, dict]:
-        """Do what the box offered (hand_off_in), and say in one line of the hub's log what was typed where and how it
-        ended, whatever it ended in."""
+    # ---- a hand-off kept until it can be carried out
+
+    def records_file(self) -> Path:
+        return self.kept.state / "hand-offs.json"
+
+    def records(self) -> dict[str, dict]:
+        """What the hub keeps of hand-offs, by session: its process ("pid", "began"), and of "asked", when a request for a
+        handoff was last queued in it; "waits", since when a hand-off is kept; "held", why that one, due, was refused last;
+        "failed", what one carried out came to where it stopped after its /clear."""
+        self.disk.looked(self.records_file())
+        return read_json(self.records_file()) or {}
+
+    def record_of(self, entry: dict) -> dict:
+        """What is kept for the session of a registry entry, for as long as its process runs: a session resumed later is
+        handed off by no press from before. A failure is its process's, which the /clear gave another session."""
+        of = {s: r for s, r in self.records().items() if (r["pid"], r["began"]) == (entry["pid"], entry["began"])}
+        return of.get(entry["session"]) or next((r for r in of.values() if "failed" in r), {})
+
+    def keep(self, entry: dict, **said) -> None:
+        """Change what is kept for the entry's session, None dropping a field, and let go of what another session of its
+        process had and of every process that ended."""
+        runs = lambda r: (now := self.front_end.base_harness.began(int(r["pid"]))) is not None and r["began"] in (None, now)
+        of = {"pid": entry["pid"], "began": entry["began"]}
+        with self.kept.lock:
+            held = self.records()
+            mine = {k: v for k, v in {**held.get(entry["session"], {}), **of, **said}.items() if v is not None or k in of}
+            others = {s: r for s, r in held.items() if s != entry["session"] and runs(r) and (r["pid"], r["began"]) != (entry["pid"], entry["began"])}
+            write_json(self.records_file(), {**others, **({entry["session"]: mine} if mine.keys() - of.keys() else {})})
+
+    def keep_handing_off(self) -> None:
+        """From the hub's start, carry out each kept hand-off once it is due (`due`): looked at whenever the disk watch hears
+        a file change that one waits on."""
+        while True:
+            self.kept_heard.clear()  # before the look: a change heard during it is looked at again
+            refused = self.carry_round()
+            self.kept_heard.wait(None if self.disk.watch.on and not refused else HELD_EVERY)
+            time.sleep(self.disk.SETTLE)  # a turn that ends on a queued prompt starts the next at once
+
+    def carry_round(self) -> bool:
+        """Carry out what is due; whether some of it was refused, or could not be read, and is to be tried again."""
+        try:
+            for _ in range(3):
+                with self.disk.reading:
+                    self.disk.looking.passing = False
+                    due = self.disk.watch.read(CARRY_OUT, self.due)
+                    if not (self.disk.watch.fresh or self.disk.looking.passing):
+                        break
+                    self.disk.watch.fresh.clear()
+                self.disk.behind.settled(ASK_WAIT)  # an answer of git's tells the reads of the hub alone
+        except Exception as e:  # a file changing under the read
+            print(f"kept hand-offs: {e}", file=sys.stderr, flush=True)
+            return True
+        return any([self.carried_out(entry, offer) for entry, offer in due])
+
+    def due(self) -> list[tuple[dict, dict]]:
+        """Each session a hand-off is kept for whose turn has ended, whose handoff is fresh and which leaves nothing running
+        unheard, as its registry entry and what its box offers."""
+        live, found = self.sources.registry(), []
+        for session in self.records():
+            if not (entry := live.get(session)) or "waits" not in self.record_of(entry) or self.sources.shown_state(entry, Memo()) != "idle":
+                continue
+            offer = self.handoff_state(entry, Memo())
+            if offer and offer["offer"] == "hand-off" and not offer["behind"] and not self.unheard(entry):
+                found.append((entry, offer))
+        return found
+
+    def carried_out(self, entry: dict, offer: dict) -> bool:
+        """Carry out a kept hand-off, and tell the tabs of the session it started; whether it was refused with nothing
+        typed, and so stays kept."""
         typed: list[str] = []
+        with self.at_work():
+            try:
+                status, answer = self.hand_off({"unit": entry["session"], **offer}, typed, kept=True)
+            except Exception as e:
+                status, answer = 500, {"error": repr(e)}
+            if status != 200 and typed:
+                self.keep(entry, waits=None, held=None, failed=f"{answer['error']}; the handoff is {offer['path']}")
+            elif status != 200 and "waits" in (was := self.record_of(entry)) and was.get("held") != answer["error"]:
+                self.keep(entry, held=answer["error"])
+            if new := answer.get("unit"):
+                self.kept.broadcast({"type": "handed-off", "unit": entry["session"], "to": new})
+        return status != 200 and not typed
+
+    # ---- a click
+
+    def hand_off(self, body: dict, typed: list[str] | None = None, kept: bool = False) -> tuple[int, dict]:
+        """Do what the box offered (hand_off_in), and say in one line of the hub's log what was typed where and how it
+        ended, whatever it ended in. `kept`: one kept, carried out, which waits for another under way."""
+        typed = [] if typed is None else typed
         ended = "raised"
         try:
             if why := self.owner.elsewhere_refusal(str(body["unit"])):
                 status, answer = 409, {"error": why}
-            elif not self.handing_off.acquire(blocking=False):
+            elif not self.handing_off.acquire(blocking=kept):
                 status, answer = 409, {"error": "another hand-off is under way; try again once it is done"}
             else:
                 try:
-                    status, answer = self.hand_off_in(body["unit"], {k: body.get(k) for k in ("offer", "path", "at", "behind", "unheard")}, typed)
+                    status, answer = self.hand_off_in(body["unit"], {k: body.get(k) for k in ("offer", "path", "at", "behind", "unheard")}, typed, kept)
                 except (OSError, subprocess.TimeoutExpired) as e:  # no tmux on PATH, or a server that does not answer
                     status, answer = 502, {"error": f"tmux: {e}"}
                 finally:
@@ -295,23 +392,37 @@ class Handoff:
             print(f"hand-off of {body.get('unit')}, offered {body.get('offer')}: {', then '.join(typed) or 'typed nothing'}; {ended}",
                   file=sys.stderr, flush=True)
 
-    def hand_off_in(self, key: str, shown: dict, typed: list[str]) -> tuple[int, dict]:
+    def hand_off_in(self, key: str, shown: dict, typed: list[str], kept: bool) -> tuple[int, dict]:
         """Do what the box offered, where the session and its handoff are still as they were then: hand off from a fresh
-        handoff, or ask for one. Each step is checked before it, and one refused types nothing more; each one typed is
+        handoff, or ask for one. At work, a request waits its turn in the session, where its base harness queues, and a
+        hand-off is kept, until it is due or taken back. Each step is checked before it, and one refused types nothing more; each one typed is
         added to `typed`."""
         entry = self.sources.registry().get(key) if key != LOOSE else None
         if not entry:
             return 409, {"error": "the session has ended"}
-        if self.sources.shown_state(entry, Memo()) != "idle":
+        offered, record = shown["offer"], self.record_of(entry)
+        if kept and "waits" not in record:
+            return 409, {"error": "it was taken back"}
+        if offered == "take-back":
+            if not record.keys() & {"waits", "failed"}:
+                return 409, {"error": "no hand-off of the session is kept"}
+            self.keep(entry, waits=None, held=None, failed=None)
+            return 200, {"taken_back": True}
+        working = self.sources.shown_state(entry, Memo()) != "idle"
+        queues = entry["status"] != "waiting" and self.sources.adapter_at(entry["account"]).QUEUES
+        if working and (kept or offered != "hand-off" and not queues):
             doing = f"blocked in its terminal ({entry.get('waiting_for') or 'waiting'})" if entry.get("status") == "waiting" else "working"
             return 409, {"error": f"the session is {doing}; try again once it is idle"}
-        state = self.handoff_state(entry, Memo())
+        state = self.handoff_state(entry, Memo(), wait=True)
         if not state:
             return 409, {"error": "the session's working directory is in no project with an agent repo, where its handoff would go"}
+        if working and offered == "hand-off" and state["offer"] != "write":
+            self.keep(entry, waits=self.clock.time(), held=None, failed=None)
+            self.kept_heard.set()
+            return 200, {"kept": True}
         pane, why = self.panes.pane_in(entry)
         if not pane:
             return 409, {"error": why}
-        offered = shown["offer"]
         # a handoff committed again since may say what the user never read
         taken = {"write": ("write",), "update": ("update", "hand-off"), "hand-off": ("hand-off",)}.get(offered, ())
         if state["offer"] not in taken or any(state.get(k) != shown.get(k) for k in ("path", "at", "behind")):
@@ -319,13 +430,20 @@ class Handoff:
         if offered != "hand-off":
             if failed := self.typed_step(entry, pane, REQUESTS[offered].format(path=state.get("path")), f"the {offered} request into {pane}", typed):
                 return 502, {"error": failed}
-            return 200, {"asked": offered, "pane": pane}
+            if working:
+                self.keep(entry, asked=self.clock.time())
+            return 200, {"asked": offered, "pane": pane, "queued": working}
         if self.unheard(entry) and not shown["unheard"]:
             return 409, {"error": "a command the session left in the background still runs, and the new session would not hear of its end; "
                                   "hand off again to do it all the same"}
         jobs = carried_jobs(self.sources.session_jobs(self.sources.running_jobs(wait=True), self.sources.registry()).get(entry["session"], []))
-        if failed := self.typed_step(entry, pane, "/clear", f"/clear into {pane}", typed):
-            return 502, {"error": failed}
+        typist = self.panes.terminal(entry)
+        with self.panes.typing, typist.typing:
+            if kept and not typist.holds_nothing(pane):  # nobody looks on, so none is typed over a draft
+                return 409, {"error": f"the input box in tmux pane {pane} holds something"}
+            if failed := self.typed_step(entry, pane, "/clear", f"/clear into {pane}", typed):
+                return 502, {"error": failed}
+        self.keep(entry, asked=None, waits=None, held=None, failed=None)
         new, why = self.cleared(entry)
         if not new:
             return 409, {"error": f"/clear typed into {pane}, but {why}; nothing more typed"}

@@ -6,13 +6,15 @@ export interface Told {
   type: string;
   id?: string;
   unit?: string;
+  /** The unit a session was handed off to. */
+  to?: string;
   units?: string[];
   url?: string;
   by?: string;
   [more: string]: unknown;
 }
 /** A peer's event, as this tab keys and addresses it. */
-export const toldBy = (net: Net, host: string, ev: Told): Told => ({ ...ev, ...(ev.unit && { unit: keyIn(net, host, ev.unit) }),
+export const toldBy = (net: Net, host: string, ev: Told): Told => ({ ...ev, ...(ev.unit && { unit: keyIn(net, host, ev.unit) }), ...(ev.to && { to: keyIn(net, host, ev.to) }),
   ...(ev.units && { units: ev.units.map((k) => keyIn(net, host, k)) }), ...(ev.url && { url: under(net, host, ev.url) }) });
 /** An event for the pages in the tab's frames alone, which changes nothing of the hub's index. */
 export const forPages = (ev: Told): boolean => ["page", "landscape", "landscape-view"].includes(ev.type);
