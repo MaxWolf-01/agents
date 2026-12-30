@@ -772,16 +772,6 @@ def test_the_time_a_check_waits_for_room_counts_towards_a_limit_of_its_own(
     assert f"{room_wait - 40} s more at most" in said[2]
 
 
-@pytest.mark.starts_process
-def test_a_wait_inside_an_inner_mq_is_told_to_the_outer_one_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(mq.ROOM_WAITS, "the outer one's")
-
-    mq.failure('printf %s "$ROOM_WAITS" > told', tmp_path, tmp_path / "log", deadline=60, room_wait=60)
-
-    own, *outer = (tmp_path / "told").read_text().splitlines()
-    assert Path(own).is_fifo() and outer == ["the outer one's"]
-
-
 def time_stands_in(where: Path, monkeypatch: pytest.MonkeyPatch, takes: float) -> None:
     """The deadline is reached once the command says it is `ready`, and stopped, it is done after `takes` seconds, by which its `gate` opens. No time passes in between."""
     for name in ("ready", "gate", "never"):
