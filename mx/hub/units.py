@@ -371,7 +371,8 @@ class Units:
         """The open questions and to-dos as the session page's cards hold them, rendered by its own reader as it renders the
         page, so that a link resolves from the session's repo root: each one's handle, its kind, its headline, detail,
         recap and what an answer unblocks as HTML, a question's options and what the session would take, and the artefacts it leans on as the page links
-        them. Where the record asking it was written, by its file's time, is when it last changed. One of a
+        them. When the record asking it was written, by its file's time, is when it last changed, in whichever of the session's
+        contexts that was. One of a
         kind without a field has it empty."""
         if not questions and not todos:
             return []
@@ -385,7 +386,8 @@ class Units:
                               "href": self.page_reader.href(self.page_reader.ticket_path(ticket.split()[0]), session.root, session.directory)})
             named = getattr(item, "named", None)
             detail = getattr(item, "detail", "") or (named.detail if named and not hasattr(item, "detail") else "")
-            written, headline = turn.written.timestamp() if turn.written else 0, self.page_reader.inline(item.headline)
+            since, headline = turn.since.get(item.handle, turn.written), self.page_reader.inline(item.headline)
+            written = since.timestamp() if since else 0
             return {"handle": item.handle, "kind": kind, "written": written, "headline": headline,
                     "sig": signed(headline, [o.letter for o in getattr(item, "options", ())], written), "detail": self.page_reader.inline(detail),
                     "recap": self.page_reader.block(item.recap) if getattr(item, "recap", "") else "",
@@ -912,8 +914,13 @@ class Units:
     def go_on(self, sessions: dict[str, dict], live: dict[str, dict]) -> set[str]:
         """The unit of each session's contexts before the one it runs in goes on as that one's; the sessions of which one
         did. A context that still runs keeps its unit."""
-        return {session for session in sessions if (contexts := self.sources.contexts_before(session))
-                for before in reversed(contexts) if before not in live and self.pages.go_on(session, before, contexts)}
+        moved = set()
+        for session in sessions:
+            contexts = self.sources.contexts_before(session)
+            for before in reversed(contexts):
+                if before not in live and self.pages.go_on(session, before, contexts):
+                    moved.add(session)
+        return moved
 
     def adopt_running(self, live: dict[str, dict]) -> bool:
         """Make a unit of every running session that has none, a session started in a terminal included, under the

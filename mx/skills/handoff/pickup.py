@@ -124,7 +124,7 @@ def pick_up(handoff: Path, renders: Callable[..., object], starts: Callable[...,
     say(f"linked: {linked}")
     which, missing = recorded(text)
     say(f"recorded: {which}")
-    brought, _ = brings(continues(text))
+    brought = brings(continues(text))
     held = git(handoff, "rev-parse", "HEAD").stdout.strip()
     retired, failed = retire(handoff)
     say(f"retired: {retired}")
@@ -135,10 +135,10 @@ def pick_up(handoff: Path, renders: Callable[..., object], starts: Callable[...,
     return failed
 
 
-def go_on_after(session: str, renders: Callable[..., object]) -> None:
+def go_on_after(session: str, renders: Callable[..., object], ask: Ask = asked) -> None:
     linked, before = link(session)
     say(f"linked: {linked}")
-    brought, _ = brings(session)
+    brought = brings(session, ask)
     render_with(renders, before)
     print(brought or f"The context before, {session}, left nothing open.\n", end="")
 
@@ -162,18 +162,18 @@ def preview(session: str, ask: Ask = asked) -> None:
     print(said(left, f"`turns/{CARRIED}` in this session's directory"), end="")
 
 
-def brings(before: str, ask: Ask = asked) -> tuple[str, Path | None]:
-    """What the session `before` left open, as the text that goes before its handoff, and the record of it on
-    this session's page, where that can take it. A page that cannot be read keeps no handoff from being picked up."""
+def brings(before: str, ask: Ask = asked) -> str:
+    """What the context `before` left open, as the text that goes before its handoff, put on this session's page where
+    that can take it. A page that cannot be read keeps no handoff from being picked up."""
     if not before or before == session_id():
-        return "", None
+        return ""
     try:
         left = left_open(before, ask)
     except (RecordError, OSError) as e:
         say(f"left open: not known: {e}")
-        return "", None
+        return ""
     record = put_on_page(left)
-    return f"{told}\n" if (told := said(left, str(record or ""))) else "", record
+    return f"{told}\n" if (told := said(left, str(record or ""))) else ""
 
 
 def read_for_threads(handoff: Path, held: str, before: str, starts: Callable[..., str]) -> str:

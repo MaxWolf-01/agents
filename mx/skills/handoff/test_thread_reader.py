@@ -602,7 +602,7 @@ def test_a_reader_that_does_not_start_is_said_and_the_handoff_stands(home: Path,
     handoff.write_text(f"---\nsession: {OLD}\n---\n\nThe dimmer is next.\n")
     asked: list[str] = []
     monkeypatch.setattr(pickup, "git", lambda _, verb, *args: asked.append(verb) or subprocess.CompletedProcess([], 0, "", ""))
-    monkeypatch.setattr(pickup, "brings", lambda text: ("", home / "session-pages" / NEW / "turns" / "00.md"))
+    monkeypatch.setattr(pickup, "brings", lambda text: "")
     jobs.why, drawn = "no tmux", []
     assert not pickup.pick_up(handoff, lambda *pages: drawn.append(tasks(home)), lambda *job: asked.append("the reader") or jobs(*job))
     assert asked.index("commit") < asked.index("the reader"), "which commits in the same repo, and git refuses one of two at once"

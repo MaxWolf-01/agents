@@ -239,7 +239,7 @@ def test_the_hub_tabs_are_told_when_an_item_is_back(w: InProcess, typed: list[st
 
 def test_marks_from_before_the_acts_had_names_still_hold(w: InProcess, typed: list[str]) -> None:
     sig = actions.waiting(index(w))[TODO]["sig"]
-    write_json(w.hub.acts.marks_file(), {TODO: {"sig": sig, "at": NOON, "dismissed": True, "place": [1, 1]}})
+    write_json(w.hub.kept.marks_file(), {TODO: {"sig": sig, "at": NOON, "dismissed": True, "place": [1, 1]}})
     assert marks(w) == {TODO: {"act": "let-go", "place": [1, 1]}}
 
 
@@ -364,7 +364,7 @@ MOVES = st.lists(st.tuples(st.sampled_from([TODO, LANDLORD]), st.sampled_from([
 def test_after_any_acts_the_session_knows_done_from_not_done(w: InProcess, typed: list[str], moves: list) -> None:
     """What the session was last told of its to-do is what the hub holds of it, and nothing it was told twice."""
     w.clock.now = NOON
-    write_json(w.hub.acts.marks_file(), {})
+    write_json(w.hub.kept.marks_file(), {})
     typed.clear()
     for key, body, later in moves:
         w.clock.tick(later)

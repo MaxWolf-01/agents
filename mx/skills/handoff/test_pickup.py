@@ -141,22 +141,6 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
 
 
 @pytest.mark.starts_process
-def test_a_context_cleared_with_no_handoff_is_gone_on_from(agent: Path, pages: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("HOME", str(agent.parent))
-    before = pages / "old-1"
-    (before / "turns").mkdir(parents=True)
-    (before / "index.html").touch()
-    (before / "session.md").write_text("# The ledger\n")
-    (before / "turns" / "07.md").write_text("---\ndate: 2026-10-05\n---\n\n# Two banks\n\n## To do\n\n- [A3] **Ask the bank for its statements**\n")
-    rendered: list[Path] = []
-    pickup.go_on_after("old-1", lambda *directories: rendered.extend(directories))
-    new = pages / "new-1"
-    assert "- A3 **Ask the bank for its statements**" in capsys.readouterr().out and "[A3]" in (new / "turns" / "00.md").read_text()
-    assert [(new / name).read_text() for name in ("previous", "session.md")] == ["old-1\n", "# The ledger\n"] and not (new / "handoff.md").exists()
-    assert rendered == [new, before]
-
-
-@pytest.mark.starts_process
 @pytest.mark.parametrize("marker, value", [("DISPATCH_WORKLOG", "/tmp/log"), ("CLAUDE_CODE_SESSION_ATTENDED", "0"),
                                            ("CLAUDE_CODE_SESSION_ID", "")], ids=["a worker", "a print-mode session", "no session"])
 def test_a_worker_a_print_mode_session_or_no_session_links_nothing(agent: Path, pages: Path, monkeypatch: pytest.MonkeyPatch, marker: str, value: str) -> None:

@@ -65,15 +65,23 @@ class Kept:
         return {"key": key, "session": None if key == LOOSE else key, "roots": {}, "members": [], "visited": 0,
                 "dismissed": 0, "started": self.clock.time()}
 
+    def marks_file(self) -> Path:
+        """The user's marks on what waits on them, by item id (`user_queue.actions.Acts.marks`)."""
+        return self.state / "queue.json"
+
     def goes_on(self, data: dict, key: str) -> None:
-        """The unit `data` is kept under `key` from now on, with the words in its box, unless the box there holds some. What is
-        staged on its session page stays under the key before, where the next page takes it from."""
+        """The unit `data` is kept under `key` from now on, with the marks on what it asks and the words in its box, before
+        those the box there holds. What is staged on its session page stays under the key before, where the next page takes
+        it from."""
         before = data["key"]
         self.save({**data, "key": key})
         words, there = self.under_way_file("draft", before), self.under_way_file("draft", key)
-        if words.exists() and not there.exists():
-            there.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(words, there)
+        if held := read_json(words):
+            write_json(there, "\n\n".join(filter(None, [held, read_json(there)])))
+            words.unlink()
+        marks = read_json(self.marks_file()) or {}
+        if of := [item for item in marks if item.rpartition("/")[0] == before]:
+            write_json(self.marks_file(), {**{f"{key}/{item.rpartition('/')[2]}": marks[item] for item in of}, **{i: m for i, m in marks.items() if i not in of}})
         self.state_file(before).unlink(missing_ok=True)
 
     def join(self, q: queue.Queue) -> None:

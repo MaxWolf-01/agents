@@ -793,6 +793,7 @@ class Turn:
     lead: str = ""  # the lines under the headline, as markdown: what the user reads without opening anything
     details: str = ""  # the `## Details` section, as markdown
     notes: str = ""  # what the agent handed the narrator for it, as markdown; empty where it wrote the record itself
+    since: dict[str, datetime] = field(default_factory=dict)  # of what `CARRIED` took over, by handle: when the record that asked it was written
     # the record's frontmatter: the tag of a question or to-do this turn cleared, to the option's
     # letter or the user's own words, and to the tag of the one that replaced it
     answered: dict[str, str] = field(default_factory=dict)
@@ -923,7 +924,7 @@ def own_records(directory: Path) -> list[Path]:
 
 
 def read_turn(path: Path) -> Turn:
-    front, body, offset = read_frontmatter(path, required={"date"}, allowed={"date", "answered", "superseded", STAMP})
+    front, body, offset = read_frontmatter(path, required={"date"}, allowed={"date", "answered", "superseded", STAMP, SINCE})
     headline, sections = split_sections(path, body, offset, {LEAD, "Questions", "To do", "Links", "Details"})
     return Turn(
         number=int(path.stem),
@@ -936,6 +937,7 @@ def read_turn(path: Path) -> Turn:
         lead=sections.get(LEAD, (0, ""))[1],
         details=sections.get("Details", (0, ""))[1],
         written=read_time(path, front, STAMP) if STAMP in front else None,
+        since={handle: read_time(path, front[SINCE], handle) for handle in front.get(SINCE) or {}},
         **settled_in(path, front),
     )
 
@@ -968,6 +970,7 @@ def settled_in(path: Path, front: dict) -> dict[str, dict[str, str]]:
 # which the Stop hook stamps from the file's modification time as the turn that wrote it ends: a
 # copy of the session's directory keeps the stamp and loses the file's times.
 STAMP = "written"
+SINCE = "since"
 
 
 def stamp_written(session: "Session") -> list[Path]:

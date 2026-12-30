@@ -111,7 +111,7 @@ class Acts:
                 marks = {k: m for k, m in self.marks().items() if max(m.get("at", 0), m.get("until", 0)) > now - MARK_KEPT and k != kept_as}
                 if after:
                     marks[kept_as] = {"sig": item.get("sig"), "at": now, **after}
-                write_json(self.marks_file(), marks)
+                write_json(self.kept.marks_file(), marks)
         except Refused as e:
             return e.status, e.said
         finally:
@@ -122,13 +122,10 @@ class Acts:
         held = self.standing({k.removeprefix(prefix): m for k, m in marks.items() if k.startswith(prefix)}, items)
         return 200, {"ok": True, "queue": held, "mark": held.get(key)}
 
-    def marks_file(self) -> Path:
-        return self.kept.state / "queue.json"
-
     def marks(self) -> dict[str, dict]:
         """What the acts left of the items, by item id: {"sig", "at", "act"?, "until"?, "word"?, "place"?}. "sig" is the item
         as it stood at the act; `standing` tells which still hold."""
-        marks = read_json(self.marks_file())
+        marks = read_json(self.kept.marks_file())
         if not isinstance(marks, dict):
             return {}
         # a mark from before the acts had names

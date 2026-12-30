@@ -1,9 +1,12 @@
 """A session's unit as the session goes on in another context: one place on the rail, and one address, for all of them."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
+
+import left_open
 
 from fakes import InProcess, page, served, ticket
 from fakes import recorded as recorded_as
@@ -139,3 +142,32 @@ def test_a_session_that_ended_is_found_by_an_earlier_context_in_its_latest(w: In
         page(w.home / ".claude/projects/-alpha" / f"{context}.jsonl", json.dumps({"type": "user", "sessionId": context, "cwd": str(alpha), "entrypoint": "cli", "message": {"content": "go"}}) + "\n")
     w.hub.kept.state_file(FIRST).unlink()
     assert w.hub.unit_answer(FIRST)[1]["unit"] == SECOND
+
+
+@pytest.mark.parametrize("carried", [False, True], ids=["on the page before", "once the new page has taken it over"])
+def test_a_question_put_off_stays_so_in_the_context_the_session_goes_on_in(
+        w: InProcess, alpha: Path, monkeypatch: pytest.MonkeyPatch, carried: bool) -> None:
+    rendered(w, FIRST, "Map the columns", questions=("Q1",))
+    asked = w.view(FIRST)["asks"][0]
+    assert w.hub.acts.act({"act": "later", "id": f"{FIRST}/Q1", "until": "an hour"})[0] == 200
+    cleared(w, FIRST, SECOND)
+    if carried:
+        pages = w.home / ".claude/session-pages"
+        rendered(w, SECOND, "Map the columns")
+        (pages / SECOND / "previous").write_text(f"{FIRST}\n")
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(w.home / ".claude"))
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SECOND)
+        assert left_open.put_on_page(left_open.left_open(FIRST, lambda *_: "HOST\tBASE\tTICKET\tLAST\tAT\n"))
+        os.utime(pages / SECOND / "turns/00.md", (w.clock.now + 60,) * 2)
+    [now] = w.view(SECOND)["asks"]
+    assert values(now, "handle", "written") == values(asked, "handle", "written")
+    assert [(key, mark["act"]) for key, mark in w.hub.acts.marks_of(w.hub.units.hub_view()).items()] == [(f"{SECOND}/Q1", "later")]
+
+
+def test_the_words_in_the_box_of_both_contexts_are_kept(w: InProcess, alpha: Path) -> None:
+    cleared(w, FIRST, SECOND, recorded=False)
+    w.view(SECOND)
+    w.hub.kept.under_way("draft", str, {"unit": SECOND, "draft": "and the other half"})
+    recorded_as(w.home, SESSION, FIRST, SECOND)
+    w.view(SECOND)
+    assert w.hub.kept.under_way("draft", str, {"unit": SECOND}) == (200, {"draft": "half a thought\n\nand the other half"})
