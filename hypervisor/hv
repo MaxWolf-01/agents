@@ -17,7 +17,7 @@
 # To mx it is a session as any other: `sessions tell --to hypervisor` reaches it, and with `--wake` runs `hv start`, which
 # starts it in its window and takes nobody there. `hv tell [--ping]` is that for a script (`hv tell --help`).
 # `hv rank` has it rank what waits on max now, starting it when it does not run (`hv rank --help`).
-# `hv waiting`, `hv judge`, `hv say` and `hv jarvis` are what it works by itself, beside mx's own commands (each takes --help).
+# `hv waiting`, `hv judge`, `hv matters`, `hv say` and `hv jarvis` are what it works by itself, beside mx's own commands (each takes --help).
 # `hv fetch` brings Jarvis's messages to the hypervisor into its inbox; a timer runs it (`hv fetch --help`).
 # `hv talk` opens a talk by voice about what waits on max (`hv talk --help`); OpenAI's key comes from his secrets unless $OPENAI_API_KEY is set.
 # `hv mail` prints what the hypervisor and Jarvis sent each other, as one timeline (`hv mail --help`).
@@ -156,7 +156,7 @@ if [[ ${1:-} == rank ]]; then
 	tell --wake --sender "what waits on max" <<<"max wants it ranked now, by your skill ranking."
 	exit
 fi
-if [[ ${1:-} =~ ^(fetch|mail|waiting|judge|say|jarvis)$ ]]; then
+if [[ ${1:-} =~ ^(fetch|mail|waiting|judge|matters|say|jarvis)$ ]]; then
 	command=$1
 	shift
 	HV_STORE=$store HV_PROFILE=$profile exec node "$extension/src/hv-$command.ts" "$@"
@@ -186,7 +186,7 @@ fi
 
 # Anything else would start the TUI, which a typo, or a timer running a subcommand this hv lacks, must not.
 if [[ $# -gt 0 && $1 != explore ]]; then
-	echo "hv: no command $1; hv alone starts the hypervisor or attaches to it, beside hv start, hv account, hv tell, hv rank, hv waiting, hv judge, hv say, hv jarvis, hv talk, hv fetch, hv mail and hv explore (each takes --help)" >&2
+	echo "hv: no command $1; hv alone starts the hypervisor or attaches to it, beside hv start, hv account, hv tell, hv rank, hv waiting, hv judge, hv matters, hv say, hv jarvis, hv talk, hv fetch, hv mail and hv explore (each takes --help)" >&2
 	exit 2
 fi
 

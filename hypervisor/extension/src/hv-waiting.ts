@@ -1,24 +1,48 @@
 // `hv waiting`: what waits on max, as the hypervisor reads it before it judges it (`hv judge`).
 
 import { homedir } from "node:os";
-import { type HubConfig, hubOf, open, shownItem, stamp, waiting } from "./queue.ts";
+import { matters, worded } from "./hv-matters.ts";
+import { byPlace, type HubConfig, hubOf, type Item, open, SITTING, shownItem, stamp, stands, waiting } from "./queue.ts";
 import { command } from "./said.ts";
 
-const USAGE = `usage: hv waiting [id]
+/** How much a listing shows of what is to judge: with the queue, less than the 50 KB that pi hands on of a command's output. */
+const AT_ONCE = 30;
 
-What waits on max, in his hub's queue: the open questions and to-dos of his sessions and the things of his life with a
-deadline. Without an id, everything, what is to judge first, each with its id, what an answer unblocks as the session that asks
-says it, and the judgment of it, then in a line each what he put off, is done with or let go. With an id, that item whole, with
-what it rests on. \`of\` is the item as it stands, which hv judge takes back.`;
+const USAGE = `usage: hv waiting [id | --left-out]
+
+What waits on max, in his hub's queue: the open questions and to-dos of his sessions, the things of his life with a deadline,
+the tickets that are proposed or have a question no session asks, and the findings of the retros that nothing has taken up.
+
+Without an argument: what he said matters to him now (hv matters), then what is to judge, at most ${AT_ONCE} at a time, then what stands
+in the queue, each with its id, what an answer unblocks as the session that asks says it, and the judgment of it, then in a
+line each what he put off, is done with, his word on it, or let go. With an id, that item whole, with what it rests on. \`of\` is
+the item as it stands, which hv judge takes back.
+
+--left-out lists what is judged and the queue leaves out, the highest first, in a line each: a ticket or a finding that is not
+worth more than the middle of what else waits, and whatever comes after the first ${SITTING}.`;
 
 /** The list, or the item `id` whole. */
 export async function listed(hub: HubConfig, store: string, id: string | undefined, now: number): Promise<string> {
 	const { items, away, silent } = await waiting(hub, store);
 	const missing = silent.length ? [`No answer from ${silent.join(", ")}: what waits there is missing here.`] : [];
-	const chosen = id === undefined ? [...items.filter((item) => open(item, now)), ...items.filter((item) => !open(item, now))] : [...items, ...away].filter((item) => item.id === id);
-	const none = id === undefined ? "Nothing waits on max." : `Nothing with the id ${id} waits on max; hv waiting lists what does.`;
-	const off = id === undefined ? away.map((item) => `${item.id}, off his list, ${item.away}: ${item.title}`) : [];
-	return [...(chosen.length ? chosen.map((item) => `${shownItem(item, now, id !== undefined)}\n  of: ${stamp(item)}`) : [none]), ...(off.length ? [off.join("\n")] : []), ...missing].join("\n\n");
+	const whole = (item: Item) => `${shownItem(item, now, id !== undefined)}\n  of: ${stamp(item)}`;
+	const left = items.filter((item) => !stands(item) && !open(item, now)).toSorted(byPlace);
+	if (id === "--left-out") return [left.map((item) => `${item.id}, urgent ${item.judged!.urgent}, important ${item.judged!.important}: ${item.title}. ${item.judged!.why}`).join("\n") || "The queue leaves nothing out.", ...missing].join("\n\n");
+	if (id !== undefined) return [[...items, ...away].filter((item) => item.id === id).map(whole)[0] ?? `Nothing with the id ${id} waits on max; hv waiting lists what does.`, ...missing].join("\n\n");
+
+	const toJudge = items.filter((item) => open(item, now));
+	const standing = items.filter((item) => stands(item) && !open(item, now));
+	const words = matters(store).map(worded);
+	return [
+		...(words.length ? [`What max said matters to him now, the latest first:\n${words.join("\n")}`] : []),
+		...toJudge.slice(0, AT_ONCE).map(whole),
+		...(toJudge.length > AT_ONCE ? [`${toJudge.length - AT_ONCE} more are to judge. Once these are judged, hv waiting shows the next.`] : []),
+		...standing.map(whole),
+		...(items.length ? [] : ["Nothing waits on max."]),
+		...(away.length ? [away.map((item) => `${item.id}, off his list, ${item.away}: ${item.title}`).join("\n")] : []),
+		...(left.length ? [`The queue leaves out ${left.length}; hv waiting --left-out lists them.`] : []),
+		...missing,
+	].join("\n\n");
 }
 
 if (import.meta.main) await command(USAGE, (args) => args.length <= 1, ([id], store) => listed(hubOf(homedir()), store, id, Date.now()));
