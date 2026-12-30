@@ -85,7 +85,7 @@ function connect() {
 	socket.onmessage = ({ data }) => {
 		if (typeof data !== "string") return playing?.play(data);
 		const message = JSON.parse(data);
-		({ offer, accept, stream, hush: () => playing?.hush(), hangup, state: ({ view }) => draw(view), show, over })[message.type]?.(message);
+		({ offer, accept, stream, hush: () => playing?.hush(), hangup, state: ({ view }) => draw(view), show, over, unheard })[message.type]?.(message);
 	};
 }
 const tell = (message) => socket?.readyState === WebSocket.OPEN && socket.send(JSON.stringify(message));
@@ -106,6 +106,11 @@ function stop() {
 	const last = socket;
 	socket = undefined;
 	last?.close();
+}
+
+/** He said so aloud. A click on the button lets a sound out that the browser had kept back. */
+function unheard() {
+	refused("You said that you hear nothing. Turn up this computer's sound, or choose where it comes out, then click.");
 }
 
 function over({ view }) {

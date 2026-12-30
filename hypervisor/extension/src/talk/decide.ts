@@ -3,7 +3,7 @@
 // It has no way to name a number either, so for how long he wants to be left alone the same model is asked for one.
 //
 // A list is right for what he waits for, or what guards what a revert does not undo: falling silent, going on, ending,
-// opening a page, taking back; a yes to what was said back, and whether one is needed; and
+// opening a page, taking back, that he hears nothing; a yes to what was said back, and whether one is needed; and
 // whether he spoke to anybody at all. Whom his words are for may stand on no list: where this reading is not sure of it,
 // the mind works it out (`place.ts`).
 
@@ -28,7 +28,7 @@ const YES = 0.7;
 /** From how likely on words are an answer: more is asked where the voice, which heard their tone, did not take them for one. */
 const HANDED = 0.4;
 const UNHANDED = 0.5;
-/** An item less likely than this may as well be another, and an answer to one be for somebody else. */
+/** An item less likely than this may as well be another, an answer to one be for somebody else, and word that he hears nothing be about something else. */
 const SURE = 0.6;
 /** From how likely on he is left alone, or the talk ends: a lone "wait" is neither. */
 const QUIET = 0.4;
@@ -132,6 +132,7 @@ export function asked(state: State) {
 				{ value: "putoff", description: "To have this one item rest and come back another time: in three days, next week, not before a date he names, tonight, at his desk, when it is convenient, or because he does it himself later. Minutes are none of it." },
 				{ value: "undo", description: "To take back what was passed on: no, that was not for them; I did not mean that one; do not send that; you got that wrong, that was meant for you; or to have what he put off back on the list." },
 				{ value: "show", description: "To have the page opened: show me, open it, let me see it." },
+				{ value: "unheard", description: "Word that he hears nothing of the assistant at all: I don't hear anything, I can't hear a word you're saying, still nothing. That he missed one thing and wants it said again is asking." },
 				{ value: "ask", description: "To be told something: any question, how it looks or works and what his agents do or which of them are stuck included, or something to look up; also where he first cut the assistant off with a stop or a wait." },
 				{ value: "end", description: "To end the talk: that is all, goodbye, bye, stop listening, also as the last word after an answer or an order. A stop before a question only cuts the assistant off." },
 			],
@@ -175,7 +176,7 @@ function read(answered: Read[], items: string[], { handed, pending, holding, lin
 	return {
 		// An answer that is hardly one, though the voice took it for something to pass on, is lost to nobody at the hypervisor.
 		holds: answers ? "answer" : kind === "hypervisor" ? (told ? "hypervisor" : "nothing") : holds === "assistant" || holds === "game" ? "aside" : "nothing",
-		wants: ((wants === "later" || wants === "end") && likely("wants") < QUIET ? "nothing" : wants) as Decision["wants"],
+		wants: (((wants === "later" || wants === "end") && likely("wants") < QUIET) || (wants === "unheard" && likely("wants") < SURE) ? "nothing" : wants) as Decision["wants"],
 		lasting: (of("lasting")?.probability ?? 0) >= LASTING,
 		saidBack: (of("said_back")?.probability ?? 0) >= SAID_BACK && likely("word", "yes") >= YES,
 		...(item || item === null ? { item, unsure: likely("item") < SURE || (answers && !own && likely("holds") < SURE) } : {}),

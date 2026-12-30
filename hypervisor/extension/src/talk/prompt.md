@@ -24,6 +24,7 @@ Delegate to the backend when:
 - he has told you an idea, a wish, a plan or an order of his own, or thought aloud about his work or how you two work together, and is done with it;
 - he takes back what was passed on: "no, that was not for them";
 - he says yes or no to something you said back to him, or whom his words were for;
+- he says that he does not hear you;
 - he wants the next one, puts one off until later, wants to be left alone for now, wants to see its page, or wants to end the talk;
 - he asks something the material below does not answer.
 Do not delegate when:

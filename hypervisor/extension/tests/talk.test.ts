@@ -87,7 +87,7 @@ async function talking(t: TestContext, answers: object, reads: Partial<Decision>
 			pageOf: (href) => `https://hub/f${new URL(href).pathname}`,
 		},
 		undefined as never,
-		{ state: (view) => views.push(view), show: ({ href }) => shown.push(href), hangup() {}, over: (view) => views.push(view) },
+		{ state: (view) => views.push(view), show: ({ href }) => shown.push(href), unheard: () => void shown.push("he hears nothing"), hangup() {}, over: (view) => views.push(view) },
 	);
 	/** Runs the clock forward until `done`. */
 	const pass = async (what: string, done: () => unknown) => {
@@ -662,6 +662,21 @@ test("what he puts off goes by the item the mind names, and to the hypervisor as
 	assert.deepEqual([putoffs(off), waits.pending?.answer.item], [[["a", "Ship it, and the notes next week.", "off"]], "a"], "also where the answer waits for his yes");
 });
 
+test("where he hears nothing the voice falls silent at once and the page says so, and what he had answered still goes its way", async (t) => {
+	const { hub, shown, pass, has, hears, talk, lines, given } = await talking(t, {}, [{ holds: "answer" }, { holds: "aside", wants: "unheard" }]);
+	await pass("the first item", has("Does a third failure tell the user?"));
+	hears().said("Should a third failure tell the user?");
+	hears().heard("Yes.");
+	await pass("the reading", has(/^read/));
+	const told = given.length;
+	hears().heard("I don't hear a word you're saying.");
+	await pass("the end", () => shown.includes("he hears nothing"));
+	await talk.over;
+	assert.equal(lines.length, 1, "the line is closed");
+	assert.ok(!given.slice(told).some((text) => /^(instruct|tell|open)/.test(text)), "nothing more is said to him");
+	assert.deepEqual(hub.posted.map(({ text }) => String(text).split("\n")[0]), ["Q1: Yes."]);
+});
+
 test("the mind is given his words with all that waits, and points at what they are for by numbers; he hears that by its name", async (t) => {
 	const { hub, given, told, pass, has, hears, talk } = await talking(t, {}, [{ holds: "hypervisor" }, { holds: "hypervisor" }], { places: ['Here: {"to": 2, "from": 3, "settled": true}'] });
 	await pass("the first item", has("Does a third failure tell the user?"));
@@ -859,9 +874,9 @@ test("a question goes to the mind with the item it is about, and its answer over
 
 test("the-hypervisor-is-talked-to-by-voice#P2: what the reading model answers holds an answer back where a revert may not undo it, and lets it go only on a clear yes to what was said back", async (t) => {
 	/** What `decide` makes of the model's likelihoods: of an answer, of the second item, of its lasting, of a yes, and of its having been said back. */
-	const reads = async (state: State, { answer = 0, holds = answer > 0.5 ? "answer" : "sound", wants = "nothing", item = "1", lasting = 0, word = "neither", yes = 0, back = 0 }: { answer?: number; holds?: string; wants?: string; item?: string; lasting?: number; word?: string; yes?: number; back?: number }) => {
+	const reads = async (state: State, { answer = 0, holds = answer > 0.5 ? "answer" : "sound", wants = "nothing", item = "1", lasting = 0, word = "neither", yes = 0, back = 0, sure = 1 }: { answer?: number; holds?: string; wants?: string; item?: string; lasting?: number; word?: string; yes?: number; back?: number; sure?: number }) => {
 		const choice = (name: string, choice: string, value: string, probability: number) => ({ name, choice, probabilities: [{ value, probability }] });
-		const answers = [choice("holds", holds, holds, answer), choice("wants", wants, wants, 1), choice("item", item, item, 1), { name: "lasting", probability: lasting }, choice("word", word, "yes", yes), { name: "said_back", probability: back }];
+		const answers = [choice("holds", holds, holds, answer), choice("wants", wants, wants, sure), choice("item", item, item, 1), { name: "lasting", probability: lasting }, choice("word", word, "yes", yes), { name: "said_back", probability: back }];
 		const names = new Set(asked(state).questions.map(({ name }) => name));
 		t.mock.method(globalThis, "fetch", async () => Response.json({ answers: answers.filter(({ name }) => names.has(name)) }));
 		return decide(state, { key: "none" });
@@ -887,6 +902,7 @@ test("the-hypervisor-is-talked-to-by-voice#P2: what the reading model answers ho
 	assert.deepEqual(await said({ word: "yes", yes: 0.55, back: 0.9 }), { answers: false, word: "yes", saidBack: false });
 	assert.deepEqual(await said({ word: "changed" }), { answers: true, word: undefined, saidBack: false });
 	assert.deepEqual([await reads(fresh, { answer: 0.55 }), await reads(fresh, { answer: 0.9 })].map(({ unsure }) => unsure), [true, false], "what is hardly an answer may be for somebody else");
+	assert.deepEqual([(await reads(fresh, { wants: "unheard" })).wants, (await reads(fresh, { wants: "unheard", sure: 0.5 })).wants], ["unheard", "nothing"], "a talk is not stopped on a guess");
 	const whom = { ...held, pending: { ...held.pending!, whom: true } };
 	const names = await reads(whom, { answer: 0.9, item: "2", word: "yes" });
 	assert.deepEqual([names.holds, names.item, names.word], ["answer", "b", "yes"], "he was asked whom he meant, and names another");

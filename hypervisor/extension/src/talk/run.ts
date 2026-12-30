@@ -17,6 +17,8 @@ export interface Screen {
 	/** The talk as it stands, at every change. */
 	state(view: View): void;
 	show(page: { href: string; text: string }): void;
+	/** He hears nothing: the page says what to press. */
+	unheard(): void;
 	/** The line is gone: whatever carried its sound is let go. */
 	hangup(): void;
 	/** The talk is over, and the microphone closes. */
@@ -252,6 +254,8 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 				// Where the mind does not say, he is asked.
 				return void config.mind.place(question).then(read).catch((error: Error) => (log({ unplaced: error.message }), {})).then((place) => dispatch({ type: "placed", placing, place }));
 			}
+			case "unheard":
+				return screen.unheard();
 			case "end":
 				return void end(effect.farewell);
 		}

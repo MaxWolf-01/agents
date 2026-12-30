@@ -57,7 +57,7 @@ export interface Decision {
 	word?: "yes" | "no";
 	saidBack?: boolean;
 	/** What else he wants. */
-	wants: "nothing" | "next" | "later" | "show" | "ask" | "end" | "putoff" | "undo";
+	wants: "nothing" | "next" | "later" | "show" | "ask" | "end" | "putoff" | "undo" | "unheard";
 	/** For "later": how many minutes, where he said. */
 	minutes?: number;
 	/** Whether his answer says that the thing is done already. */
@@ -155,6 +155,8 @@ export type Effect =
 	| { type: "ask"; ask: string; item?: string; words: string }
 	/** Asks the mind whom his words are for. */
 	| { type: "place"; placing: Placing }
+	/** Shows on the page that he hears nothing, and what to do about it. */
+	| { type: "unheard" }
 	/** The talk is over: at once, or once the voice has said its `farewell`. */
 	| { type: "end"; farewell: boolean };
 
@@ -501,6 +503,12 @@ const without = <T>(all: Record<string, T>, ...ids: string[]): Record<string, T>
 const hush = (state: State, minutes: number | undefined, now: number): State => ({ ...state, current: undefined, hushed: true, quietUntil: now + (minutes ? minutes * 60_000 : LATER_MS) });
 
 function decided(state: State, read: Decision, now: number): [State, Effect[]] {
+	if (read.wants === "unheard") {
+		// Whatever is said to him, he does not hear it.
+		const [last, before] = decided(state, { ...read, wants: "nothing" }, now);
+		const [over, after] = stopped(last);
+		return [over, [...before.filter(({ type }) => type === "deliver"), { type: "unheard" }, ...after]];
+	}
 	// What was passed on is passed on, however it is read again.
 	const decision: Decision = lastOf(state, "max")!.n > state.taken || read.holds === "aside" ? read : { ...read, holds: "nothing" };
 	const about = decision.item ?? state.current;
