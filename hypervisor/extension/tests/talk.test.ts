@@ -998,7 +998,7 @@ test("the-hypervisor-is-talked-to-by-voice#P4: while no line is open the microph
 	assert.equal(mic.hear(1, -20).sound, 0);
 });
 
-test("a game that hums on is the room, and he is heard over it", () => {
+test("a machine that hums on is the room, and he is heard over it", () => {
 	const mic = microphone();
 	mic.hear(20, -35);
 	const before = mic.stirs();

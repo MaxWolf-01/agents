@@ -40,7 +40,7 @@ order or thinking aloud goes to that window in your words, and it starts for it.
 A browser may keep the page silent until you click it; no talk begins before you can hear it.
 Say "I don't hear anything" where you still hear nothing: the talk stops, and the page says what to press.
 The microphone is open while the page says so, from two rising notes to two falling ones. Ctrl+c here, "end" on the
-page or closing it ends the talk. The page's ? says how to hear the voice over a game in your headset.
+page or closing it ends the talk.
 
   --try          open the page without starting a talk, to set how loud the voice is
   --voice NAME   who hears and speaks; a line to it is open, and paid for, only while one of you has something to say
