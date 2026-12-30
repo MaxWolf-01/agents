@@ -182,6 +182,45 @@ def test_a_machine_out_of_reach_is_told_after_ten_minutes_and_then_tried_seldom(
     assert world[LAP].reads() == [id]
 
 
+def taken_over(world: World) -> dict:
+    """PC has the session from LAP, which has not heard of it, and what it is to be told should LAP not answer."""
+    world.takes(PC, LAP)
+    told = {"id": "pickup.1", "about": "", "from": "pickup", "subject": f"{LAP} does not answer", "body": "- job `build`", "at": 1.0, "wake": True}
+    with world[PC].here():
+        base_harness.unless_answered(SESSION, LAP, told)
+    return told
+
+
+def test_a_session_taken_from_a_machine_that_does_not_answer_is_told_so_at_the_first_try_and_once(world: World, clock: Clock, dials: Callable) -> None:
+    told, mail = taken_over(world), []
+    dials(lambda: failed(255, NO_ROUTE))
+
+    def during() -> None:
+        mail.append(world[PC].reads())
+        if len(mail) == 3:
+            dials(lambda: There(world, LAP, PC))
+
+    clock.during = during
+    with world[PC].here():
+        link.main(["keep", LAP])
+        assert base_harness.claims() == []
+    assert mail == [[told["id"]], [], []]
+    assert (PC, "wake", SESSION, told["id"]) in world.woken
+
+
+@pytest.mark.parametrize("answers", ["with a link", "with an older mx"])
+def test_a_session_taken_from_a_machine_that_answers_is_told_nothing_of_it(world: World, clock: Clock, dials: Callable, answers: str) -> None:
+    taken_over(world)
+    heard = lambda: There(world, LAP, PC)
+    old = lambda: failed(link.USAGE, b"job answers\n")
+    dials(heard) if answers == "with a link" else dials(old, heard)
+    with world[PC].here():
+        link.main(["keep", LAP])
+        base_harness.unless_answered(SESSION, LAP, {"id": "late"})  # as from a pickup the link was quicker than
+        assert base_harness.claims() == []
+    assert world[PC].mail() == []
+
+
 def test_a_suspended_machine_counts_no_silence(world: World, clock: Clock, dials: Callable) -> None:
     world.asks(LAP, PC, "build")
     world.talks(LAP, PC)

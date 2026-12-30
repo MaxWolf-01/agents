@@ -226,7 +226,9 @@ def dials(hold: Hold, peer: str) -> None:
         end, why = dialled(hold, peer)
         if end == "done":
             return
-        if end != "silent":
+        if end == "silent":
+            crossing.tell_unanswered(peer, wake)
+        else:
             silent = 0.0
         if time.monotonic() - began >= PING:
             tries = 0

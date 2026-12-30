@@ -14,7 +14,9 @@ a dispatched worker or a print-mode session link nothing.
 
 mx's record of the session that wrote the handoff goes on in this context. Where another context picked it up before,
 this is a session of its own that names that one. One of a session of another machine takes that session over, where that
-machine answers, and else makes one of its own.
+machine answers, and else makes one of its own. Where it does not answer, the first thing printed is which machine that
+is and which jobs the session had open there, as of its copy here; where that shows only once the machine is dialled,
+in the background, a message tells the session (`out_of_reach.py`).
 
 Before a handoff another session wrote comes what that session left open, where it left anything: the
 questions, to-dos and plan steps its page holds open, its jobs that still run, and the dispatched workers it has not
@@ -54,9 +56,10 @@ import yaml
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "session-page"), str(Path(__file__).resolve().parents[2] / "adapters")]
 import session_log  # noqa: E402
-from base_harness import called, picked_up, session_id, transcript_of, within  # noqa: E402
+from base_harness import by_context, called, moved_away, picked_up, session_id, transcript_of, within  # noqa: E402
 import crossing  # noqa: E402
 import found_threads  # noqa: E402
+import out_of_reach  # noqa: E402
 from left_open import ASK_S, BIN, CARRIED, Ask, asked, left_open, line_of, put_on_page, said  # noqa: E402
 from live_hook import locked  # noqa: E402
 from session_dir import left_alone  # noqa: E402
@@ -109,7 +112,8 @@ def pick_up(handoff: Path, renders: Callable[..., object], starts: Callable[...,
     text = handoff.read_text()
     linked, before = link(text)
     say(f"linked: {linked}")
-    say(f"recorded: {recorded(text)}")
+    which, missing = recorded(text)
+    say(f"recorded: {which}")
     brought, record = brings(text)
     reading = read_for_threads(handoff, continues(text), starts)
     if pages := [d for d in (record and record.parents[1], before) if d]:
@@ -117,7 +121,7 @@ def pick_up(handoff: Path, renders: Callable[..., object], starts: Callable[...,
     retired, failed = retire(handoff)
     say(f"retired: {retired}")
     # the status comes first: a tool that cuts a long output short keeps its start
-    print(brought + reading + text, end="" if text.endswith("\n") else "\n", flush=True)
+    print(missing + brought + reading + text, end="" if text.endswith("\n") else "\n", flush=True)
     return failed
 
 
@@ -208,21 +212,27 @@ def link(text: str) -> tuple[str, Path | None]:
     return f"{directory / PREVIOUS} names {before}, whose page is rendered again in the background, linking forward", page
 
 
-def recorded(text: str) -> str:
-    """Go on as the session whose context wrote the handoff, and say which that is. What fails here keeps no handoff from
-    being picked up."""
-    before = continues(text)
+def recorded(text: str) -> tuple[str, str]:
+    """Go on as the session whose context wrote the handoff; which that is, and what this session is told of a machine that
+    does not answer. What fails here keeps no handoff from being picked up."""
+    before, now, missing = continues(text), time.time(), ""
     try:
         with within(4):
-            record = picked_up(session_id(), before, time.time()) if before else None
+            away = moved_away(by_context(before), before) if before else None
+            record = picked_up(session_id(), before, now) if before else None
     except Exception as why:
-        return f"nothing: {type(why).__name__}: {why}"
+        return f"nothing: {type(why).__name__}: {why}", ""
     if not record:
-        return "nothing: the handoff continues no session, this runs in none, or mx's records are off"
+        return "nothing: the handoff continues no session, this runs in none, or mx's records are off", ""
+    try:
+        with within(4):
+            missing = out_of_reach.missing(away, now) if away else ""
+    except Exception as why:
+        say(f"what may be missing: not known: {type(why).__name__}: {why}")
     with contextlib.suppress(Exception):  # a machine it was taken over from is to let go of it
         crossing.start_links()
     whose = f", which comes from {record['origin']['session'] or record['origin']['context']}" if record["origin"] else ""
-    return f"this is session {called(record)}, with the id {record['id']}{whose}"
+    return f"this is session {called(record)}, with the id {record['id']}{whose}", missing
 
 
 def continues(text: str) -> str:

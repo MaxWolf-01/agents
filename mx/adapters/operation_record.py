@@ -40,7 +40,7 @@ import time
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import chain, pairwise
 from pathlib import Path
 
@@ -527,8 +527,7 @@ def arrived(context: str, copied: Path) -> dict | None:
 def brought(record: dict, copied: Path) -> dict:
     here = record_in(records(), record["id"]) or record
     moves = max(record["machine"]["moves"], here["machine"]["moves"]) + 1
-    home = copied.parents[len(IN_A_HOME.parts) - 1]
-    claim(record["id"], f"{home.name}@{home.parent.name}", moves)
+    claim(record["id"], machine_of(copied.parents[len(IN_A_HOME.parts) - 1]), moves)
     (records() / "ids" / record["id"]).unlink(missing_ok=True)  # it may have been joined to another here, and that one to it there
     for id, code in given_up(copied)[record["id"]].items():
         lead(id, record["id"])
@@ -538,8 +537,13 @@ def brought(record: dict, copied: Path) -> dict:
 
 def answering(record: dict, now: float) -> Path | None:
     """The copy of the records of the machine that has a session, where it answers."""
-    return next((home / IN_A_HOME for home in copied_homes() if now - pulled_at(home) < ANSWERS_WITHIN and
-                 record_in(home / IN_A_HOME, record["id"]) == record), None)
+    home = copy_with(record)
+    return home / IN_A_HOME if home and now - pulled_at(home) < ANSWERS_WITHIN else None
+
+
+def copy_with(record: dict) -> Path | None:
+    """The newest copy of a home that holds this very record."""
+    return max((home for home in copied_homes() if record_in(home / IN_A_HOME, record["id"]) == record), key=pulled_at, default=None)
 
 
 def let_go(id: str) -> dict | None:
@@ -566,6 +570,7 @@ class Claim:
     session: str
     to: str
     moves: int
+    unanswered: dict | None = field(default=None, compare=False)  # a message (`mailbox.py`) for the session, should `to` not answer
 
 
 def machine() -> str:
@@ -614,7 +619,15 @@ def stays(context: str) -> None:
 
 
 def claim(id: str, to: str, moves: int) -> None:
-    written(records() / "claims" / f"{id}:{to}.json", json.dumps({"session": id, "to": to, "moves": moves}))
+    path = records() / "claims" / f"{id}:{to}.json"
+    written(path, json.dumps(loaded_json(path) | {"session": id, "to": to, "moves": moves}))
+
+
+def unless_answered(id: str, to: str, message: dict | None) -> None:
+    """Have the session told this if `to` does not answer; nothing where it has heard of the session already."""
+    path = records() / "claims" / f"{id}:{to}.json"
+    if said := loaded_json(path):
+        written(path, json.dumps(said | {"unanswered": message}))
 
 
 def claims() -> list[Claim]:
@@ -622,7 +635,7 @@ def claims() -> list[Claim]:
     for path in sorted((records() / "claims").glob("*.json")):
         try:
             said = json.loads(path.read_text())
-            found.append(Claim(str(said["session"]), str(said["to"]), int(said["moves"])))
+            found.append(Claim(str(said["session"]), str(said["to"]), int(said["moves"]), said.get("unanswered")))
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return found
@@ -639,6 +652,11 @@ def claim_heard(id: str, by: str, moves: int) -> None:
 def copied_homes() -> list[Path]:
     """The copy of each user's home on each other machine, `<host>/<user>`."""
     return [path.with_name(path.name.removesuffix(".pulled.json")) for path in sorted((Path.home() / COPIES).glob("*/*.pulled.json"))]
+
+
+def machine_of(copied: Path) -> str:
+    """The machine a copied home is of, as `machine` names it."""
+    return f"{copied.name}@{copied.parent.name}"
 
 
 def pulled_at(copied: Path) -> float:
