@@ -344,6 +344,12 @@ def test_a_record_whose_name_is_damaged_is_not_taken_for_one_that_never_was(kept
     assert not kept.put("mail:first")
 
 
+def test_a_record_that_is_there_twice_is_damage_and_is_one_again(kept: Keep) -> None:
+    kept.put("job:a", go=["prog"])
+    kept.store.using(lambda db: db.execute(f"INSERT INTO kept({module.ROW}) SELECT {module.ROW} FROM kept"), alone=True)
+    assert kept.done("job:a") and kept.unfinished("job:") == [] and kept.unfinished("keep:")
+
+
 def test_damage_that_the_error_itself_cannot_be_read_for_is_noticed(kept: Keep) -> None:
     was = filled(kept, 12)
     kept.store.copy()
