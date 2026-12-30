@@ -8,9 +8,9 @@ import threading
 import urllib.parse
 from pathlib import Path
 
-from .disk import Disk, refusal, still_runs
-from .kept import Kept
-from .sources import Tracker
+from ..disk_watch import Disk, refusal, still_runs
+from ..hub_state import Kept
+from ..session.facts import Tracker
 
 
 GRADES = range(4)
@@ -29,14 +29,14 @@ deadline, one that ends in "opens" is nothing to do, and any other is a session 
 APPOINTMENTS_AHEAD = 2 * 86400.0
 """Seconds ahead an appointment is listed; a deadline is listed up to two weeks ahead, the calendar query's reach."""
 LIFE_SOURCES = {
-    "calendar": "SELECT calendar, title, epoch(start_at) AS start FROM calendar WHERE NOT dropped AND NOT all_day AND "
-                "start_at BETWEEN now() AND now() + INTERVAL 14 DAY ORDER BY start_at",
+    "calendar": ("calendar", "SELECT calendar, title, epoch(start_at) AS start FROM calendar WHERE NOT dropped AND NOT all_day AND "
+                "start_at BETWEEN now() AND now() + INTERVAL 14 DAY ORDER BY start_at"),
     # Jarvis's follow-ups that surface within a week
-    "followup": "SELECT title, epoch(CAST(next_surface AS TIMESTAMP)) AS due FROM followups "
-                "WHERE status = 'pending' AND next_surface <= current_date + INTERVAL 7 DAY ORDER BY next_surface",
+    "followup": ("followups", "SELECT title, epoch(CAST(next_surface AS TIMESTAMP)) AS due FROM followups "
+                "WHERE status = 'pending' AND next_surface <= current_date + INTERVAL 7 DAY ORDER BY next_surface"),
 }
-"""Each source of life items, by the query of lifelog's views that lists them (`lifelog <view> --help` has a view's
-columns)."""
+"""Each source of life items: the view of lifelog's that holds it, and the query that lists them (`lifelog <view> --help` has
+a view's columns). An item's id begins with its source."""
 
 DETAIL = 600
 """How many characters of a ticket's brief or a finding are listed: its file, which the item links, has the rest."""
@@ -58,10 +58,11 @@ class Queue:
         """The command that runs lifelog, which `sql --json <query>` follows; none where this hub lists no life items (--lifelog)."""
         self.employers, self.report_page = employers, report_page
         self.life = {"items": [], "failed": [], "at": None}
-        """The life items as lifelog last listed them, the sources that failed then and why, and when that was."""
+        """The life items, each source's as lifelog last listed them; the sources that failed when last asked, why, and when each
+        was last read ("read", None for never); and when lifelog was last asked, None before the first time."""
         self.life_asking = threading.Lock()
-        self.life_changed = lambda: None
-        """Called once lifelog lists something else."""
+        self.life_asked = lambda: None
+        """Called once lifelog was asked."""
 
     def judgments(self) -> dict:
         """The judgments --judgments holds, by item id: {"urgent", "important", "why", "step", "left"}, the two grades of GRADES,
@@ -143,33 +144,46 @@ class Queue:
                              links=[link("the finding", report.with_name("report.html"), e.anchor)])
                 for e in entries if page.classify_state(e.state)[0] in UNTAKEN]
 
-    def life_answer(self) -> dict:
+    def life_answer(self) -> dict | None:
         """The life items as last listed, asking lifelog again in the background once they are LIFE_EVERY old: a read of the
-        hub never waits on it. Empty where this hub lists none."""
+        hub never waits on it. Empty where this hub lists none, and None until lifelog was first asked: the hypervisor takes an
+        empty list for one whose items are gone."""
         if self.lifelog and (self.life["at"] is None or self.clock.time() - self.life["at"] > LIFE_EVERY) and self.life_asking.acquire(blocking=False):
             threading.Thread(target=self.refresh_life, daemon=True).start()
-        return dict(self.life)
+        return None if self.lifelog and self.life["at"] is None else dict(self.life)
 
-    def refresh_life(self) -> None:
-        """Every source asked once, and the hub tabs told where what lifelog lists changed."""
+    def refresh_life(self, run=subprocess.run) -> None:
+        """Every source asked once, and the hub tabs told where what lifelog lists changed. A source that fails keeps its items."""
         try:
             items, failed = [], []
-            for source, query in LIFE_SOURCES.items():
+            read_before = {f["source"]: f.get("read") for f in self.life["failed"]}
+            for source in LIFE_SOURCES:
+                held = [i for i in self.life["items"] if i["id"].startswith(f"{source}:")]
                 try:
-                    items += self.life_items(source, self.lifelog_rows(query))
+                    items += self.life_read(source, len(held), run)
                 except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as e:
-                    failed.append({"source": source, "why": str(e)[-300:]})
+                    items += held
+                    failed.append({"source": source, "why": str(e)[-300:], "read": read_before.get(source, self.life["at"])})
             changed = (items, failed) != (self.life["items"], self.life["failed"])
             self.life.update(items=items, failed=failed, at=self.clock.time())
+            self.life_asked()
             if changed:
-                self.life_changed()
                 self.kept.broadcast({"type": "life"})
         finally:
             self.life_asking.release()
 
-    def lifelog_rows(self, query: str) -> list[dict]:
+    def life_read(self, source: str, held: int, run) -> list[dict]:
+        """A source's items now. Several gone at once from a view without a single row, past or done ones included, are lost
+        data and no empty list: ValueError."""
+        view, query = LIFE_SOURCES[source]
+        rows = self.lifelog_rows(query, run)
+        if not rows and held > 1 and not self.lifelog_rows(f"SELECT 1 AS held FROM {view} LIMIT 1", run):
+            raise ValueError(f"lifelog's {view} view is empty, past and done entries included, where {held} were listed before")
+        return self.life_items(source, rows)
+
+    def lifelog_rows(self, query: str, run) -> list[dict]:
         """A query's rows, as `lifelog sql --json` prints them: a JSON array, or an object a line."""
-        done = subprocess.run([*self.lifelog, "sql", "--json", query], capture_output=True, text=True, timeout=LIFE_WAIT)
+        done = run([*self.lifelog, "sql", "--json", query], capture_output=True, text=True, timeout=LIFE_WAIT)
         if done.returncode:
             raise ValueError(f"lifelog exited {done.returncode}: {done.stderr.strip() or done.stdout.strip()}")
         text = done.stdout.strip()

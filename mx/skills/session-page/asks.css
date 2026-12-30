@@ -1,0 +1,45 @@
+/* What the reader asked, under their tasks: a row its turn, its state, its title and its pin. */
+.asks { margin-top: 1.6rem; }
+.asks > h3 { font-weight: 400; margin-bottom: 0.2rem; }
+.asks-behind { margin: 0.3rem 0 0.6rem; color: var(--muted); font-size: 0.86rem; line-height: 1.45; overflow-wrap: anywhere; }
+.ask > summary { display: grid; grid-template-columns: 1.6rem 0.8rem minmax(0, 1fr) auto; gap: 0.3rem; align-items: baseline; padding: 0.3rem 0.45rem; margin: 0 -0.45rem; border-radius: var(--radius); font-size: 0.93rem; line-height: 1.38; color: var(--strong); cursor: pointer; list-style: none; }
+.ask > summary::-webkit-details-marker { display: none; }
+.ask > summary:hover { background: color-mix(in srgb, var(--wash) 55%, transparent); }
+.ask > summary:focus-visible { outline: none; background: var(--wash); }
+.ask.seen:not([open]) > summary { color: var(--muted); }
+.ask-turn { color: var(--muted); font-size: 0.8rem; }
+.ask-turn .ico { width: 12px; height: 12px; }
+.ask-title { min-width: 0; overflow-wrap: anywhere; }
+.ask-says { color: var(--muted); font-size: 0.86rem; }
+.ask-state { position: relative; width: 9px; height: 9px; box-sizing: border-box; border-radius: 50%; align-self: start; margin-top: 0.4em; background: color-mix(in srgb, var(--muted) 45%, transparent); }
+.ask-state::after { content: ""; position: absolute; inset: -0.5rem; } /* room for the pointer: the mark itself is small */
+[data-state="fresh"] .ask-state { background: var(--accent); }
+[data-state="none"] .ask-state { border: 1.5px solid var(--accent-2); background: none; }
+.ask .ask-pin { align-self: start; width: 1.5rem; height: 1.5rem; margin: -0.1rem -0.2rem 0 0; color: var(--accent); }
+.ask-pin .ico { fill: currentColor; }
+.ask.seen .ask-pin { color: var(--muted); }
+.ask.seen .ask-pin .ico { fill: none; }
+.ask-from { margin: 0.7rem 0 0.1rem; }
+.asks-earlier { margin-top: 0.8rem; }
+.asks-earlier > .fold-head:focus-visible { outline: none; background: var(--wash); }
+.ask-more { display: block; width: 100%; min-height: 2rem; padding: 0; border: 0; background: none; color: var(--muted); font: 400 0.86rem/1.4 var(--font-body); text-align: left; cursor: pointer; }
+.ask-more:hover { color: var(--accent); }
+.ask-body { padding: 0.1rem 0 1rem 2.75rem; }
+.ask-words { margin: 0 0 0.6rem; padding-left: 0.7rem; border-left: 2px solid var(--edge); color: var(--muted); font-size: 0.86rem; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-line; }
+.ask-body .prose { font-size: 0.95rem; line-height: 1.5; overflow-wrap: anywhere; }
+.ask-body .prose :is(h1, h2, h3) { font-size: 1em; }
+.ask-body .prose :is(pre, table) { display: block; max-width: 100%; box-sizing: border-box; overflow-x: auto; }
+.ask-none { color: var(--muted); font-size: 0.93rem; }
+.ask-places, .ask-acts { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin-top: 0.6rem; }
+.ask-go, .ask-act { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0; border: 0; background: none; color: var(--muted); font: 400 0.86rem/1.4 var(--font-body); text-decoration: none; cursor: pointer; transition: color 150ms; }
+.ask-act { color: var(--body); }
+:is(.ask-go, .ask-act):hover, .ask-act.on { color: var(--accent); }
+.again { display: flex; align-items: flex-start; gap: 0.8rem; margin-top: 0.7rem; max-width: 60rem; }
+.again .note-in { flex: 1; min-width: 0; border-color: var(--edge); field-sizing: content; }
+.again .note-in:focus { border-color: var(--accent); }
+@media (max-width: 44rem) {
+  .ask > summary { min-height: 2.6rem; padding: 0.55rem 0.45rem; box-sizing: border-box; }
+  .ask .ask-pin { width: 2.6rem; height: 2.6rem; margin: -0.6rem -0.4rem -0.5rem 0; }
+  .asks-earlier > .fold-head { min-height: 2.6rem; }
+  .ask-more, .ask-go, .ask-act { min-height: 2.6rem; }
+}

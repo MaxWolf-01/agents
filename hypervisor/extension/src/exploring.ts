@@ -134,8 +134,8 @@ function current(week: Week | undefined, now: number): Week | undefined {
 	return week && week.resets > now ? week : undefined;
 }
 
-/** Registers `/explore` with pi. */
-export function exploring(pi: ExtensionAPI, config: RunConfig): void {
+/** Registers `/explore` with pi. What it answers with says whether a run is under way, between two of its steps too; `over` is called once a run has ended. */
+export function exploring(pi: ExtensionAPI, config: RunConfig, over = () => {}): () => boolean {
 	/** The week as this process's replies last gave it. */
 	let replied: Week | undefined;
 	const journal = (line: StepLine | EndLine) => append(config.store, "explore.jsonl", { at: new Date().toISOString(), ...line });
@@ -243,6 +243,7 @@ export function exploring(pi: ExtensionAPI, config: RunConfig): void {
 		const share = used ? ` The week is at ${Math.round(used.used)}%.` : request.untilWeek !== undefined ? " The week's quota was never read, so --until-week stopped nothing." : "";
 		await journal({ run: current.started, ended: stopped, steps: current.taken, tokens, ...(used ? { week: Math.round(used.used) } : request.untilWeek !== undefined ? { week: "unread" } : {}) }).catch(() => {});
 		ctx.ui.notify(`explore run ended after ${current.taken} ${current.taken === 1 ? "step" : "steps"}, ${tokens} tokens: stopped by ${stopped}.${share}`, "info");
+		over();
 	};
 
 	pi.registerCommand("explore", {
@@ -255,4 +256,5 @@ export function exploring(pi: ExtensionAPI, config: RunConfig): void {
 			void explore(request, ctx);
 		},
 	});
+	return () => run !== undefined;
 }

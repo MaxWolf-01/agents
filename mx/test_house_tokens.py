@@ -16,7 +16,7 @@ WRITTEN = {str(path.relative_to(ROOT)): path.read_bytes().decode(errors="ignore"
            and path.parent != house_css.SCHEMES and not path.name.startswith("test_") and not path.name.endswith(".test.ts")}
 OWN = {
     "mx/bin/ratings.html": "the page white of what it frames, and a sample of the day and the night an image is judged on",
-    "mx/hub/serving.py": "a strip in a page of any origin, which may hold no tokens",
+    "mx/hub/file_responses.py": "a strip in a page of any origin, which may hold no tokens",
 }
 COLOUR = re.compile(r"(?<![\w&])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b(?!-)|\b(?:rgb|hsl|hwb|oklch|oklab)a?\([\d.]", re.I)
 NO_COLOUR = re.compile(r"var\(--[\w-]+,[^()]*\)|mask(?:-image)?:.*")  # what stands in on a page with no tokens, and what a mask is drawn in

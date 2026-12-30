@@ -168,6 +168,62 @@ test("two judge calls of one turn keep each other's judgments, and a judgment go
 	assert.deepEqual(Object.keys(hub.file()), [NOTICE]);
 });
 
+test("a judgment outlasts a time its item's source cannot be read, whether the hub lists the item meanwhile or not, and goes with an item gone from a source that was read", async (t) => {
+	const rent = { id: "followup:Pay the rent", source: "followup", title: "Pay the rent", detail: "", due: 1_798_400_000 };
+	const RENT = `life/${rent.id}`;
+	const life = (items: object[], failed: object[] = []) => ({ ...index([ASKS[0]]), life: { items, failed } });
+	const hub = await standInHub(t, { "/api/hub": life([LIFE[0], rent]) });
+	await hub.start();
+	await hub.waiting();
+	await hub.judge(judgment(NOTICE), judgment(THESIS), judgment(RENT));
+
+	const failure = { source: "followup", why: "timed out" };
+	hub.answers["/api/hub"] = life([LIFE[0], rent], [{ ...failure, read: NOW / 1000 }]);
+	assert.match(await hub.waiting(), /lifelog's followup cannot be read now: its items here are from Thu, 24 Dec 2026, 13:00 CET\.$/);
+	hub.answers["/api/hub"] = life([LIFE[0]], [failure]);
+	assert.match(await hub.waiting(), /lifelog's followup cannot be read now: its items are missing here\.$/, "a hub from before it kept them");
+	hub.answers["/api/hub"] = life([], [failure]);
+	await hub.judge(judgment(NOTICE));
+	assert.deepEqual(Object.keys(hub.file()), [NOTICE, RENT], "the calendar was read");
+	hub.answers["/api/hub"] = { ...life([]), peers: ["pc"] };
+	hub.answers["/h/pc/api/hub"] = { ...index([]), life: { items: [], failed: [failure] } };
+	await hub.judge(judgment(NOTICE));
+	assert.deepEqual(Object.keys(hub.file()), [NOTICE, RENT], "a peer's source");
+	const unasked = { items: [], failed: [], at: null };
+	for (const said of [null, unasked]) {
+		hub.answers["/api/hub"] = { ...life([]), life: said };
+		await hub.judge(judgment(NOTICE));
+		assert.deepEqual(Object.keys(hub.file()), [NOTICE, RENT], "a hub, or one from before null, that has not asked lifelog yet");
+	}
+
+	hub.answers["/api/hub"] = life([rent]);
+	assert.match(await hub.waiting({ id: RENT }), /judged 0m ago/);
+	hub.answers["/api/hub"] = { ...life([]), life: { ...unasked, at: 1 }, peers: ["pc"] };
+	hub.answers["/h/pc/api/hub"] = { ...index([]), life: unasked };
+	await hub.judge(judgment(NOTICE));
+	assert.deepEqual(Object.keys(hub.file()), [NOTICE], "a host given no lifelog keeps nothing");
+});
+
+test("a judgment of a kind this process does not know, or that a hub does not list, stays in the file as it was, whatever else is judged or gone", async (t) => {
+	const hub = await standInHub(t, { "/api/hub": withTracked([]) });
+	await hub.start();
+	await hub.waiting();
+	await hub.judge(judgment(NOTICE), judgment(KEY));
+	assert.deepEqual([hub.file()[NOTICE]!.kind, hub.file()[KEY]!.kind], ["question", "todo"], "by which an older process will leave a new kind's");
+	const newer = { [`letter/${SESSION}`]: { urgent: 1, important: 2, why: "It is new.", step: "Read it.", at: "2026-12-30T13:53:00Z", of: "0123456789abcdef", kind: "letter", left: true, shade: "blue" } };
+	const older = { [TICKET]: { urgent: 1, important: 1, why: "Small.", step: "Read it.", at: "2026-12-30T13:53:00Z", of: "0123456789abcdef" } };
+	writeFileSync(path.join(hub.store, "judgments.json"), JSON.stringify({ ...hub.file(), ...newer, ...older }));
+
+	hub.answers["/api/hub"] = index([ASKS[0]]);
+	await hub.judge(judgment(NOTICE));
+	assert.deepEqual(Object.keys(hub.file()).sort(), [NOTICE, ...Object.keys({ ...newer, ...older })].sort(), "a hub from before the tickets says nothing of them");
+	hub.answers["/api/hub"] = withTracked([]);
+	const watch = watchQueue(hub.config, hub.store, () => true, assert.ifError);
+	t.after(() => watch.stop());
+	assert.ok(await until(() => !(TICKET in hub.file())), "one that lists them says that this one is gone");
+	assert.deepEqual(Object.fromEntries(Object.entries(hub.file()).filter(([id]) => id !== NOTICE)), newer);
+});
+
 /**
  * The watch beside a hub whose answers the test sets, on a clock the test moves. `took` gives what it asked since the last
  * call, each the start of a turn unless `opened.memory` is false; `state` is how the ranking stands, as the hub reads it.

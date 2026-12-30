@@ -97,7 +97,7 @@ def load(clock: Clock, state: Path, **settings) -> "server.Hub":
     """A hub on `clock`, keeping its units under `state`, made from these settings over a hub's that reaches no peer and pulls nothing.
     Its reads wait on the child processes they ask (Behind.waits), since a check reads right after the write it checks; latency.test's do not.
     It counts no agent hours, which a clock moved on would ask for at every hour."""
-    from hub.loads import load_programs
+    from hub.mx_programs import load_programs
     from hub.server import Hub, Settings  # which a check that starts a hub's process alone has no packages for
 
     hub = Hub(Settings(**{**SETTINGS, "copies": Path.home() / ".local/share/session-copies", **settings, "state": state}),
@@ -235,7 +235,7 @@ USER_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / 
 def with_trellis(home: Path) -> None:
     """The trellis of this user's own cache under `home`, so a hub there fetches only what no hub of this user has yet,
     and what it fetches stays for the next run."""
-    version = re.search(r'TRELLIS_VERSION = "(.+)"', (MX / "hub/serving.py").read_text())[1]
+    version = re.search(r'TRELLIS_VERSION = "(.+)"', (MX / "hub/file_responses.py").read_text())[1]
     cached = (USER_CACHE / f"trellis-{version}").resolve()
     cached.mkdir(parents=True, exist_ok=True)
     (home / ".cache/container-hub").mkdir(parents=True, exist_ok=True)
@@ -759,6 +759,8 @@ class Commit:
     at: int
     message: str
     paths: tuple[str, ...]
+    texts: tuple[bytes | None, ...]
+    """What each path held then."""
 
 
 class Git:
@@ -784,7 +786,7 @@ class Git:
 
     def commit(self, repo: Path, message: str, at: int, paths: tuple[str, ...]) -> None:
         held = self.repos[repo.resolve()]
-        held.append(Commit(f"{len(held) + 1:040x}", at, message, paths))
+        held.append(Commit(f"{len(held) + 1:040x}", at, message, paths, tuple((repo / p).read_bytes() if (repo / p).is_file() else None for p in paths)))
         written = repo / ".git" / "refs" / "heads" / "main.lock"
         written.write_text(held[-1].sha + "\n")
         written.rename(written.with_suffix(""))
@@ -801,6 +803,12 @@ class Git:
             case ("-c", "core.quotePath=false", "log", "--all", "--format=%x1e%ct%x1f%(trailers:key=Session,valueonly,separator=%x20)", "--name-only"):
                 return "".join(f"\x1e{one.at}\x1f{' '.join(re.findall(r'^Session: (.+)$', one.message, re.M))}\n\n"
                                + "".join(f"{path}\n" for path in one.paths) for one in reversed(commits))
+            case ("log", "-1", "--format=%ct", "--", path):
+                return next((f"{one.at}\n" for one in reversed(commits) if path in one.paths), "")
+            case ("status", "--porcelain", "--", path):
+                last = next((dict(zip(one.paths, one.texts))[path] for one in reversed(commits) if path in one.paths), None)
+                now = (cwd / path).read_bytes() if (cwd / path).is_file() else None
+                return "" if last == now else f"{'??' if last is None else ' M' if now is not None else ' D'} {path}\n"
             case ("ls-files", "--error-unmatch", "--", path):
                 return f"{path}\n" if repo and any(repo / held == Path(path).resolve() for one in commits for held in one.paths) else ""
         import pytest
@@ -808,7 +816,7 @@ class Git:
 
 
 class InProcess(World):
-    """A World whose hub starts no process: git, `tracker data`, diffview, `job running` and what /proc says of a session's
+    """A World whose hub starts no process: git, `tracker data` and `tracker root`, diffview, `job running` and what /proc says of a session's
     process are answered in this one. So a session's process is this test's own, a dispatched worker's the one that started it
     (`worker`), and an ended one no process at all."""
 
@@ -826,6 +834,7 @@ class InProcess(World):
     def loaded(self, state: Path, **settings) -> "server.Hub":
         hub = super().loaded(state, **settings)
         hub.sources.git, hub.sources.tracker_data, hub.serving.run_diffview, hub.sources.dispatched = self.answers, tracker_data, self.diffview, self.workers.__contains__
+        hub.handoff.found_handoffs = found_handoffs
         hub.sources.listed_jobs = lambda: listed_jobs(hub.sources.job_state)
         hub.moves.front_end.crossing.started = lambda *args: self.linked.append(args)
         return hub
@@ -858,6 +867,12 @@ def diffview_page(root: Path, *paths: str) -> str:
     """As much of a diffview page as the hub reads: the files it shows of the repo at `root`."""
     data = {"sources": [{"kind": "git", "root": str(root), "files": [{"path": path} for path in paths]}]}
     return f"<!doctype html><script>const DATA = {json.dumps(data)};</script>"
+
+
+def found_handoffs(cwd: str) -> Path | None:
+    """Where the handoffs of a working directory go, as `tracker root` finds the agent repo it is in or beneath."""
+    agent = next((d / "agent" for d in (Path(cwd), *Path(cwd).parents) if (d / "agent/tickets").is_dir()), None)
+    return agent and agent.resolve() / "handoffs"
 
 
 def tracker_data(agent: Path) -> dict:

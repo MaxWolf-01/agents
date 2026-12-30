@@ -9,7 +9,7 @@ import pytest
 
 import may_miss
 
-HUB, HOSTS, DISK, UNITS = "mx/bin/container-hub", "mx/bin/hosts", "mx/hub/disk.py", "mx/hub/units.py"
+HUB, HOSTS, DISK, UNITS = "mx/bin/container-hub", "mx/bin/hosts", "mx/hub/disk_watch.py", "mx/hub/units.py"
 
 
 @pytest.mark.parametrize(("base", "tree", "said"), [

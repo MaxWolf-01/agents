@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from fakes import MX, InProcess, page
-from hub.owner import USER
+from hub.session.ownership import USER
 from hub.server import ROUTES
 from hub.units import rail_index
 from hub_checks import ORCHESTRATOR, SPIKER, note_of, titled

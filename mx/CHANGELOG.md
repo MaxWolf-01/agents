@@ -1,3 +1,16 @@
+## 1.6.0
+
+- The hypervisor takes on its changed code by itself, and leaves alone what a newer one wrote
+  The hypervisor, a long-running AI assistant session in a terminal window, now restarts itself in the same window when its own code changes on disk. It first test-starts the new code. If that fails, it shows a warning and keeps running the old version. Otherwise it waits until no turn, shell command or exploration run is under way and the input box is empty, so a restart does not cut off work or lose a draft. Separately, saved priority judgments now survive when the running version does not recognise an item's type or a host does not list that type.
+- The hub's modules are named after what they hold, in two folders
+  Fourteen of the hub's modules have new names, nine of them in the folders `session/` and `user_queue/`; `mx/hub/moves.py`, say, is `mx/hub/session/transfer.py`. The modules differ only in their imports, and the hub does nothing differently.
+- The session page keeps what max asked, and sorts what it links
+  The web page that shows a user's session with a coding agent now lists every question they asked in order to understand something, with the answer and a link to its turn. After each turn, a background model call finds these. Questions stay pinned until marked seen, and can be asked again. A handoff clears the list: what was answered before it stands in one closed fold, unless it is pinned from there, and a question still open stays in the list. The timeline column is gone: a scroll bar marks each turn and where questions were asked, and a column groups links by type.
+- A test run of a few files asks for the memory those files need
+  Test runs here wait until the machine has enough free memory, based on what earlier runs used. Runs limited to some test files used to share one history whichever files they named, so a large run could inflate the next small one's request. Each set of files now has its own history, and a new set gets an estimate from related runs. Runs cut short by a signal no longer count unless they exceeded their estimate. The full-path tests now ask for 8 GB until measured, up from 4.
+- A queue takes what a newer one sends, and a keeper that fails is told from a silent one
+  Several machines share one queue of workers waiting to start, and a central machine, pc, keeps the order. If pc answers with an error, the other machines now keep their own workers waiting and show the error. Before, they treated an error as silence and after three minutes started workers out of order, as a laptop did when pc's older version rejected a field it sent. Machines now ignore and log fields they don't recognise, so different versions can work together. The cost is that while pc's queue is broken but answering, other machines' workers wait until someone repairs it or starts them by hand.
+
 ## 1.5.0
 
 - A question holds only what decides it, and marks the asker's pick

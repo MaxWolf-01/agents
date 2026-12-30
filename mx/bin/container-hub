@@ -220,8 +220,8 @@ that version's skills and hooks, and mx tells the agent at its next prompt what 
 the hub's log.
 
 A unit's box can also hand its session off to a new session in the same pane, from the session's handoff
-(/mx:handoff). It does so where the session runs idle in a pane the box can type into, in a project with an agent
-repo. A session idle but for a job of its own, or for what its base harness runs in the background for it, counts: a
+(/mx:handoff). It does so where the session runs in a pane the box can type into, in a project with an agent
+repo. A session idle but for a job of its own, or for what its base harness runs in the background for it, counts as idle: a
 /clear keeps those running. The handoff is the one a /clear would hand the new session. It sits in the agent repo of the
 session's working directory, and mx's own hook (`handoff/checkpoint.py`) finds it.
 
@@ -238,6 +238,10 @@ A click on update or write types one request, `/mx:handoff` with what to do, and
 commits before the next click hands off. A click on hand off types `/clear` into the pane. It waits up to --clear-wait
 seconds for the registry entry of the same process to name a new session that is not working, then types `continue`,
 which that session answers by picking the handoff up. Those two lines are all it types.
+While the session is at work, a request waits its turn there, as anything typed into it does, and the handoff counts as
+stale until it is committed after the request; a base harness that queues nothing is asked only once it is idle. A click on hand
+off is kept, over a restart of the hub too, and carried out once the turn has ended and the handoff is fresh, unless it
+is taken back in the box first; it types over no draft in the session's input box.
 What the session's base harness runs in the background ends unheard where that tells only the session the /clear left,
 where nobody sees it: the box says so and hands off at a second click, and the rail does not mark the session ready.
 The box says, beside its offer, which jobs the hand-off carries over: each whose end is told to the new session.
@@ -245,7 +249,7 @@ The line that picks the handoff up names them.
 The new session is a unit from then, its session page a stand-in until it renders one, and the hub tab goes to it; the
 old one is among the ended.
 
-A step is refused, said in the box, and nothing more typed, where the session is working or blocked, its pane no
+A step is refused, said in the box, and nothing more typed, where a request finds the session blocked, its pane no
 longer holds it, its handoff is another or was committed again since the box offered it, or no new session starts in
 time.
 
@@ -417,11 +421,11 @@ import tyro
 HUB = Path(__file__).resolve().parent.parent / "hub"
 sys.path.insert(0, str(HUB.parent))
 sys.dont_write_bytecode = True  # its cache would land in mx's directory
-from hub.loads import load_adapters, load_programs, loaded_from  # noqa: E402
+from hub.mx_programs import load_adapters, load_programs, loaded_from  # noqa: E402
 from hub.unix_http import PeerConnection  # noqa: E402
 if sys.argv[1:2] not in (["open"], ["act"]):  # neither reads a session
-    from hub.kept import REVIEW_SAYS
-    from hub.loads import Programs
+    from hub.hub_state import REVIEW_SAYS
+    from hub.mx_programs import Programs
     from hub.server import SEND_WAIT, Handler, Hub, Settings, routes_help
 
 
@@ -536,7 +540,7 @@ def main(args: Args, programs: "Programs") -> None:
     threading.Thread(target=watch_disk, args=(hub, code, servers), daemon=True).start()
     hub.acts.watch_lapses()
     if not settings.review:
-        threading.Thread(target=hub.handoff.keep_plugins_current, daemon=True).start()
+        hub.handoff.start(hub.at_work)
     for server in servers[1:]:
         threading.Thread(target=server.serve_forever, daemon=True).start()
     print(f"container-hub on {args.socket}" + (f" and http://127.0.0.1:{args.port}/" if args.port else "")
@@ -898,7 +902,7 @@ class Act:
 
 
 def act_from_shell(args: Act) -> int:
-    from hub.peers import LONG_WAIT  # `open` loads no module it does not need
+    from hub.other_hubs import LONG_WAIT  # `open` loads no module it does not need
 
     asked = {"id": args.id, "act": args.act, **{k: v for k in ("until", "word") if (v := getattr(args, k)) is not None},
              **({"past_deadline": True} if args.past_deadline else {})}
