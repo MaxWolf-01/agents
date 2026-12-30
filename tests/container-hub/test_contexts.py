@@ -1,12 +1,16 @@
 """A session's unit as the session goes on in another context: one place on the rail, and one address, for all of them."""
 
+import io
 import json
 import os
+from email.message import Message
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import left_open
+from hub.server import Handler
 
 from fakes import InProcess, page, served, ticket
 from fakes import recorded as recorded_as
@@ -183,3 +187,20 @@ def test_the_words_in_the_box_of_both_contexts_are_kept(w: InProcess, alpha: Pat
     recorded_as(w.home, SESSION, FIRST, SECOND)
     w.view(SECOND)
     assert w.hub.kept.under_way("draft", str, {"unit": SECOND}) == (200, {"draft": "half a thought\n\nand the other half"})
+
+
+def test_what_a_tab_posts_under_an_earlier_name_reaches_the_unit_as_it_is_now(w: InProcess, alpha: Path) -> None:
+    cleared(w, FIRST, SECOND)
+    w.view(SECOND)
+
+    def posts(path: str, body: bytes) -> Handler:
+        request = Handler.__new__(Handler)
+        request.server, request.path, request.rfile = SimpleNamespace(hub=w.hub), path, io.BytesIO(body)
+        request.headers = Message()
+        request.headers["Content-Length"] = str(len(body))
+        return request
+
+    said = json.dumps({"unit": FIRST, "text": "go"}).encode()
+    assert (posts("/api/type", said).json()["unit"], posts("/api/staged", said).json(as_posted=True)["unit"]) == (SECOND, FIRST)
+    status, answer = posts(f"/api/drop?unit={FIRST}&name=plot.png", b"png").drop()
+    assert (status, Path(answer["path"]).parent.name, Path(answer["path"]).read_bytes()) == (200, SECOND, b"png")
