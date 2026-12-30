@@ -32,7 +32,7 @@ from check import BIN, PATIENCE, bin_module, check, finish  # noqa: E402
 from fakes import page  # noqa: E402
 from hub import disk as hub_disk  # noqa: E402
 from hub.disk import IN_Q_OVERFLOW, Inotify  # noqa: E402
-from hub.translation import Script  # noqa: E402
+from hub.translation import DIFFVIEW, Script  # noqa: E402
 from hub.units import rail_index  # noqa: E402
 
 READER = "aaaaaaaa-0000-4000-8000-000000000001"  # an orchestrator with pages open, its process this one
@@ -608,7 +608,10 @@ try:
     house.TOKENS, house.SCHEMES = Path(shutil.copy2(house.TOKENS, code)), Path(shutil.copytree(house.SCHEMES, code / "schemes"))
     house.SCRIPTS = {name: Path(shutil.copy2(file, code)) for name, file in house.SCRIPTS.items()}
     w.hub.script = Script(code.parent / "hub/page")
-    w.hub.page_code = (w.hub.tab, code.parent / "hub/page/main.ts", w.hub.streams, w.hub.programs.diffview.TEMPLATE, house.TOKENS, house.SCHEMES / "soot.css", *house.SCRIPTS.values())
+    diffviews = Script(code.parent / "diffview/page")
+    w.hub.programs.diffview.page_script = lambda: diffviews
+    w.hub.page_code = (w.hub.tab, code.parent / "hub/page/main.ts", w.hub.streams, w.hub.programs.diffview.TEMPLATE, code.parent / "diffview/page/main.ts",
+                       house.TOKENS, house.SCHEMES / "soot.css", *house.SCRIPTS.values())
     w.hub.pages_told = tuple(map(w.hub.disk.stamp, w.hub.page_code))
     watched = Watched(w)
     w.hub.kept.listeners.clear()  # code changing is heard with no tab listening
@@ -665,7 +668,7 @@ try:
     w.hub.own_code.loaded = w.hub.own_code.on_disk()
     pages = queue.Queue()  # hub-pages-reload-on-new-code: the pages' code changing is told, and runs nothing again
     w.hub.kept.page_listeners.append(pages)
-    for name, kind in (("container-hub.html", "hub"), ("container-hub-streams.js", "hub"), ("../hub/page/main.ts", "hub"), ("diffview.html", "diffview"),
+    for name, kind in (("container-hub.html", "hub"), ("container-hub-streams.js", "hub"), ("../hub/page/main.ts", "hub"), ("diffview.html", "diffview"), ("../diffview/page/main.ts", "diffview"),
                        ("tokens.css", "diffview"), ("schemes/soot.css", "diffview"), ("schemes.js", "diffview"), ("keys.js", "diffview")):
         was = w.hub.code_versions()
         with (code / name).open("a") as f:
@@ -719,7 +722,7 @@ try:
     w.opened(opened, READER)
     w.registered(READER)
     w.hub.own_code = script_module.own_code(w.hub.programs)
-    code_dirs = {str(w.hub.script.page), *(str(p.parent) for p in w.hub.own_code.files)}
+    code_dirs = {str(w.hub.script.page), str(DIFFVIEW), *(str(p.parent) for p in w.hub.own_code.files)}
     added = []
 
     class FewWatches(Inotify):

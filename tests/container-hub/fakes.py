@@ -149,11 +149,12 @@ def scrubbed(home: Path, **extra: str) -> dict[str, str]:
 
 
 def own_bin(plugin: Path, *names: str) -> Path:
-    """A bin/ of its own at `plugin`, holding these scripts of mx/bin/ to edit, with mx's adapters, skills and the hub's modules beside it."""
+    """A bin/ of its own at `plugin`, holding these scripts of mx/bin/ to edit, with mx's adapters, skills, the hub's modules and those of diffview's page beside it."""
     (plugin / "bin").mkdir(parents=True)
     (plugin / "adapters").symlink_to(ADAPTERS)
     (plugin / "skills").symlink_to(MX / "skills")
     shutil.copytree(MX / "hub", plugin / "hub", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(MX / "diffview", plugin / "diffview")
     for name in names:
         shutil.copy2(BIN / name, plugin / "bin" / name)
     return plugin / "bin"

@@ -9,7 +9,7 @@ import threading
 import zlib
 from collections.abc import Callable
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -18,10 +18,14 @@ from check import bin_module
 WAKES = 20.0   # a deadline alone: a notice comes in milliseconds
 
 
+SCRIPT = b"say('</script>')"
+
+
 @pytest.fixture(scope="module")
 def diffview() -> ModuleType:
     loaded = bin_module("diffview")
     loaded.fetch_hljs = lambda langs: ""
+    loaded.page_script = lambda: SimpleNamespace(read=lambda: SCRIPT)
     return loaded
 
 
@@ -42,6 +46,22 @@ def test_pages_rendered_anew_stay_within_the_bytes_allowed_them(diffview: Module
     monkeypatch.setattr(diffview, "ANEW_BYTES", size // 2)
     assert b"page 3" in diffview.on_current_template(pages[3]), "a page over the bound alone is answered"
     assert held() <= diffview.ANEW_BYTES
+
+
+def test_a_page_carries_its_script_which_ends_no_script_element(diffview: ModuleType, tmp_path: Path) -> None:
+    out = tmp_path / "page.html"
+    diffview.write_page(out, {"title": "a page", "sources": []}, "")
+    page = out.read_text()
+    assert r"say('<\/script>')" in page and "__PAGE__" not in page
+
+
+def test_a_page_whose_script_cannot_be_had_is_not_written_and_says_why(diffview: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def missing() -> bytes:
+        raise OSError("no bun")
+    monkeypatch.setattr(diffview, "page_script", lambda: SimpleNamespace(read=missing))
+    with pytest.raises(SystemExit, match="diffview: no bun"):
+        diffview.write_page(tmp_path / "page.html", {"title": "a page", "sources": []}, "")
+    assert not (tmp_path / "page.html").exists()
 
 
 def test_an_empty_file_an_old_page_starts_its_history_from_is_a_text_and_an_unreadable_one_is_not(diffview: ModuleType) -> None:
