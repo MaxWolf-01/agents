@@ -3,14 +3,14 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { remembering } from "../src/remembering.ts";
 import { bounded, exchange, said } from "../src/transcript.ts";
-import { tell, until, waits } from "./helpers.ts";
+import { mailboxOf, tell, until } from "./helpers.ts";
 import { load } from "./properties/stand-in.ts";
 import { isSummary, type Reply, type Request, standInAnthropic, standInModels, textOf } from "./stand-in-anthropic.ts";
 
@@ -20,6 +20,8 @@ const LIVE = path.resolve(import.meta.dirname, "../src/live.ts");
 const FIXTURE = path.resolve(import.meta.dirname, "fixtures/pi-optchat-memory");
 const GOLDEN = path.resolve(import.meta.dirname, "golden/turn.txt");
 const PERMISSIONS = readFileSync(path.resolve(import.meta.dirname, "../../../base-harness/PERMISSIONS.md"), "utf8").trimEnd();
+/** Milliseconds a reply is held back that no test waits to see: longer than any wait of `until`, which would else pass on that reply. */
+const HELD = 3_600_000;
 /** A 1x1 PNG. */
 const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
@@ -69,13 +71,15 @@ async function hypervisor(t: TestContext, answer: (request: Request, n: number) 
 			events,
 			send,
 			type: (message: string, extra: object = {}) => send({ type: "prompt", message, ...extra }),
-			settled: async (count: number) => assert.ok(await until(() => events.filter(({ type }) => type === "agent_settled").length >= count, 20_000), `${count} turns never settled: ${JSON.stringify(events.filter(({ method }) => method === "notify"))}`),
+			settled: async (count: number) => assert.ok(await until(() => events.filter(({ type }) => type === "agent_settled").length >= count), `${count} turns never settled: ${JSON.stringify(events.filter(({ method }) => method === "notify"))}`),
 			end: () => (child.stdin.end(), closed),
 			kill: (signal: NodeJS.Signals) => (child.kill(signal), closed),
 		};
 	};
 	const lines = <T>(sub: string) => readdirSync(path.join(memory, sub)).sort().flatMap((name) => readFileSync(path.join(memory, sub, name), "utf8").trim().split("\n").map((text) => JSON.parse(text) as T));
-	return { home, store, memory, turns, summaries, start, log: () => lines<Entry>("main"), pending: (kind: string) => (existsSync(path.join(memory, `pending-${kind}.json`)) ? readFileSync(path.join(memory, `pending-${kind}.json`), "utf8") : ""), usage: () => readFileSync(path.join(memory, "usage.jsonl"), "utf8").trim().split("\n").map((text) => JSON.parse(text)) };
+	/** The files of what waits in its mailbox, by name alone, since pi moves one away while it is read. */
+	const inbox = () => globSync("*.json", { cwd: mailboxOf(store, { home }) });
+	return { home, store, memory, turns, summaries, start, inbox, log: () => lines<Entry>("main"), pending: (kind: string) => (existsSync(path.join(memory, `pending-${kind}.json`)) ? readFileSync(path.join(memory, `pending-${kind}.json`), "utf8") : ""), usage: () => readFileSync(path.join(memory, "usage.jsonl"), "utf8").trim().split("\n").map((text) => JSON.parse(text)) };
 }
 
 /** What a request says, without the view. */
@@ -140,10 +144,10 @@ test("what is said is logged in order with its kind and committed, and every cal
 });
 
 test("P2: a message max typed is saved before the model answers it, and one a crash or a shutdown cut off is answered after the next start, logged once", async (t) => {
-	const hv = await hypervisor(t, (_, n) => ({ text: `made-up answer ${n}`, delay: n < 3 ? 60_000 : 0 }));
+	const hv = await hypervisor(t, (_, n) => ({ text: `made-up answer ${n}`, delay: n < 3 ? HELD : 0 }));
 	const first = hv.start();
 	first.type("what runs?");
-	assert.ok(await until(() => hv.turns.length === 1, 20_000));
+	assert.ok(await until(() => hv.turns.length === 1));
 	assert.match(hv.log()[0].text, /what runs\?/, "on disk while the model is still answering");
 	// This one waits in pi's queue behind the turn, where memory does not log it yet.
 	first.type("and what waits?", { streamingBehavior: "steer", images: [{ type: "image", data: PIXEL, mimeType: "image/png" }] });
@@ -151,7 +155,7 @@ test("P2: a message max typed is saved before the model answers it, and one a cr
 	await first.kill("SIGKILL");
 
 	const second = hv.start();
-	assert.ok(await until(() => hv.turns.length === 2, 20_000), "the next start answers without being asked");
+	assert.ok(await until(() => hv.turns.length === 2), "the next start answers without being asked");
 	assert.match(words(hv.turns[1]), /You stopped before you had answered[^]*what runs\?[^]*and what waits\?/);
 	await second.kill("SIGTERM");
 
@@ -173,10 +177,10 @@ test("P2: a message max typed is saved before the model answers it, and one a cr
 });
 
 test("a message max types, or a ping that arrives, as the hypervisor starts is sent once, and one Escape hands back to the editor is not answered by the next start", async (t) => {
-	const hv = await hypervisor(t, (_, n) => ({ text: `made-up answer ${n}`, delay: n === 1 ? 60_000 : 0 }));
+	const hv = await hypervisor(t, (_, n) => ({ text: `made-up answer ${n}`, delay: n === 1 ? HELD : 0 }));
 	tell(hv.store, { from: "agents:board-fix", text: "the migration needs max" }, hv.home);
 	const first = hv.start();
-	assert.ok(await until(() => hv.turns.length === 1, 20_000));
+	assert.ok(await until(() => hv.turns.length === 1));
 	assert.doesNotMatch(words(hv.turns[0]), /You stopped before/);
 	first.type("never mind this one", { streamingBehavior: "steer" });
 	assert.ok(await until(() => hv.pending("inputs").includes("never mind")));
@@ -189,11 +193,11 @@ test("a message max types, or a ping that arrives, as the hypervisor starts is s
 });
 
 test("a ping the hypervisor had not answered when it crashed is answered after the next start, and is in memory once, as work", async (t) => {
-	const hv = await hypervisor(t, (_, n) => ({ text: `made-up answer ${n}`, delay: n === 1 ? 60_000 : 0 }));
+	const hv = await hypervisor(t, (_, n) => ({ text: `made-up answer ${n}`, delay: n === 1 ? HELD : 0 }));
 	tell(hv.store, { from: "agents:board-fix", text: "the migration needs max" }, hv.home);
 	const first = hv.start();
-	assert.ok(await until(() => hv.turns.length === 1, 20_000));
-	assert.ok(await until(() => waits(hv.store, { home: hv.home }).length === 0), "the inbox is done with it");
+	assert.ok(await until(() => hv.turns.length === 1));
+	assert.ok(await until(() => hv.inbox().length === 0), "the inbox is done with it");
 	assert.match(words(hv.turns[0]), /Now: [^\n]*\n\[agents:board-fix\] \(sent [^)]*\) the migration needs max/);
 	await first.kill("SIGKILL");
 	const second = hv.start();
@@ -207,15 +211,15 @@ test("a ping the hypervisor had not answered when it crashed is answered after t
 const SKILLS = Object.fromEntries(["drain", "exploring", "ranking"].map((name) => [name, readFileSync(path.resolve(import.meta.dirname, "../../live", name, "SKILL.md"), "utf8").replace(/^---\n[^]*?\n---\n/, "").trim()]));
 
 test("a message that names a skill carries its text to the model once in a turn, again after a crash, and neither into memory nor into the next turn, and the prompt lists it", async (t) => {
-	const hv = await hypervisor(t, (_, n) => (n === 2 ? { tool: "date", input: { id: 0 } } : { text: `made-up answer ${n}`, delay: n === 1 ? 60_000 : 0 }));
+	const hv = await hypervisor(t, (_, n) => (n === 2 ? { tool: "date", input: { id: 0 } } : { text: `made-up answer ${n}`, delay: n === 1 ? HELD : 0 }));
 	const ping = (from: string, text: string) => tell(hv.store, { from, text }, hv.home);
 	const carried = (request: Request) => Object.entries(SKILLS).map(([name, text]) => [name, words(request).split(text).length - 1]);
 	ping("what waits on max", "1 of 2 to judge, by your skill ranking.");
 	const first = hv.start();
-	assert.ok(await until(() => hv.turns.length === 1, 20_000));
+	assert.ok(await until(() => hv.turns.length === 1));
 	assert.deepEqual(carried(hv.turns[0]), [["drain", 0], ["exploring", 0], ["ranking", 1]]);
 	ping("what waits on max", "2 of 2 to judge, by your skill ranking.");
-	assert.ok(await until(() => hv.pending("reports").includes("2 of 2")));
+	assert.ok(await until(() => hv.inbox().length === 0), "the inbox is done with both");
 	await first.kill("SIGKILL");
 
 	const second = hv.start();

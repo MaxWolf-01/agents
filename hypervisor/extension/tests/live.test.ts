@@ -101,12 +101,12 @@ test("what starts to wait in max's hub reaches the hypervisor as a report, whose
 		assert.equal(ranking().running, false);
 		assert.ok(await until(() => ranking().next === ranking().last + 3000));
 		tell(hub.store, { from: "what waits on max", text: "now" });
-		assert.ok(await until(() => ranking().running, 10_000));
+		assert.ok(await until(() => ranking().running));
 		await ends("aborted");
 		assert.ok(await until(() => ranking().next === ranking().last + 3000), "one Escape broke off");
 		// One max asks for, whose turn pi tried again after an error, is not made up for.
 		tell(hub.store, { from: "what waits on max", text: "now" });
-		assert.ok(await until(() => ranking().running, 10_000));
+		assert.ok(await until(() => ranking().running));
 		await ends("error", "stop");
 		const before = hub.reads("/api/hub");
 		for (const n of [1, 2]) {
