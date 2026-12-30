@@ -77,7 +77,7 @@ test("a message that is to wake the hypervisor starts a turn, one that came befo
 		assert.match(reports[0]!, /^\[a timer\] \(sent Mon, 16 Nov 2026, 23:05 CET\) It is noon\.$/m);
 		assert.deepEqual(waits(store, { read: true }).length, 1);
 		tell(store, { from: "agents:board-fix", text: "needs max" });
-		assert.ok(await until(() => reports.length === 2));
+		assert.ok(await until(() => reports.length === 2 && waits(store, { read: true }).length === 2));
 		assert.deepEqual([waits(store), waits(store, { read: true }).length], [["[agents:other] done"], 2]);
 	} finally {
 		await stop();

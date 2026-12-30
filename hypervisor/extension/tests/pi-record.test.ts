@@ -79,8 +79,8 @@ test("a refused prompt comes back above what was typed since, and its images go 
 
 test("a lasting session hears that its prompt was refused, and of no other", async () => {
 	const refused: string[] = [];
+	await pi("s-6").on("session_start", { reason: "startup" });
 	const window = pi("s-6", { refused: () => refused.push(window.seen.box) });
-	await window.on("session_start", { reason: "startup" });
 	await window.on("input", { text: "first" });
 	const { letGo } = heldElsewhere("s-6");
 	assert.deepEqual(refused, []);
