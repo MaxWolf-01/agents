@@ -1275,10 +1275,11 @@ def the_rail(w: World) -> None:
     w.hears(lambda: None)
     intercept(v, "**/api/hub", lambda _: None)  # what brings its pages back is no read the hub's news happens to start
     asked = []
-    intercept(v, "**/api/u/*", asked.append)  # nor one of its details, unanswered until its pages are looked for
+    intercept(v, "**/api/u/*", asked.append)  # the details of its unit, held until the look below
     account.focus()
     v.keyboard.press("Enter")
-    check("Enter on it brings them back with no read answered, though the hub was read meanwhile", 1, views())
+    check("Enter on it brings back the page the tab knew before the hub answers anything, though the hub was read meanwhile", 1, views())
+    until(lambda: asked, "the tab to ask for the details of the account's unit")
     v.unroute("**/api/u/*")
     for details in asked:
         details.continue_()
