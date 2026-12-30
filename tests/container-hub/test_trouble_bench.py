@@ -1,5 +1,6 @@
 """Fast checks of trouble-bench's judging, machine-crowding detection, formatting, and limit refusal."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -45,6 +46,10 @@ def test_crowded_detects_foreign_work_and_ignores_bench_own_busy_load() -> None:
     # Other work uses > 1 core, but pinned cores still have > 1 core idle: not crowded.
     plenty_idle = [tb.Machine(0.0, 2.0, idle=1.5, foreign=1.5)]
     assert tb.crowded(0.0, 2.0, plenty_idle, cores=4) is False
+
+    # Low host memory also marks a span crowded so memory-pressure slowdowns are untold, not broke.
+    low_mem = [tb.Machine(0.0, 2.0, idle=3.0, foreign=0.1, avail_mb=700.0)]
+    assert tb.crowded(0.0, 2.0, low_mem, cores=4) is True
 
 
 def test_mark_separates_held_broke_and_untold() -> None:
@@ -241,7 +246,7 @@ def test_parse_oom_kills_and_atomic_checkpoint(tmp_path: Path) -> None:
     out = tmp_path / "sub" / "run.json"
     tb.write_json(out, tb.payload([row], "abc1234", 12.34, stopped="", cores=4))
     assert list(out.parent.iterdir()) == [out]
-    written = __import__("json").loads(out.read_text())
+    written = json.loads(out.read_text())
     assert written["commit"] == "abc1234"
     assert written["cores"] == 4
     assert written["stopped"] == ""

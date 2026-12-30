@@ -435,7 +435,7 @@ class Line:
 
 
 class Proxy:
-    """A port in front of pc's hub that passes every connection through, until it swallows: from then on, what the hub
+    """A port in front of a hub that passes every connection through, until it swallows: from then on, what the hub
     sends on each connection open at that moment reaches nobody, the connection held open, as a stream stalls behind
     something between that stops passing its bytes. While it holds, so does each event stream opened since, which then
     never opens; once it lets go, a connection made after passes through. A request names the hub's address in place
