@@ -68,7 +68,7 @@ METER = """
 import json, sys, time
 from pathlib import Path
 used = 10 + 2 * len((Path(sys.argv[1]) / "paid").read_text().split())
-week = {"used": used, "resets_at": time.time() + 86400, "five_hour": None}
+week = {"used": used, "resets_at": time.time() + 2 * 86400, "five_hour": None}
 print(json.dumps({budget: week for budget in sys.argv[2:]}))
 """
 class Desk:
@@ -330,6 +330,106 @@ def test_a_week_at_half_a_day_before_its_reset_ends_above_90_inside_the_five_hou
     assert 90 < week.used() <= 97
 
 
+class Weeks:
+    """The budget over whole weeks run forward by a stand-in clock, its log a list: the loop's own functions say when the meter is
+    asked and what starts. max uses `his` points an hour in the first two days of a week, an item is `cost` points in
+    `lasts` seconds, and the meter fails while `fails` holds of the hours since the start."""
+
+    def __init__(self, cost: float, his: float, lasts: float = 900, fails: Callable[[float], bool] = lambda hours: False):
+        self.log, self.state, self.now, self.asked = [], drain.State(), 0.0, float("-inf")
+        self.jobs = {"reviews": drain.Job("reviews", ("x",), (BUDGET,))}
+        self.cost, self.his, self.lasts, self.fails = cost, his, lasts, fails
+        self.used, self.ended, self.rates = 0.0, [], []
+
+    def append(self, kind: str, who: str, why: str = "", **fields: object) -> None:
+        self.log.append({"at": self.now, "who": who, "type": kind, "why": why, **fields})
+        self.state.fold(self.log[-1])
+
+    def restart(self) -> None:
+        """A loop started again has what the log gives it, and asks the meter at once."""
+        self.state, self.asked = drain.State(), float("-inf")
+        for event in self.log:
+            self.state.fold(event)
+
+    def run(self, hours: float) -> None:
+        for _ in range(int(hours * 60)):
+            self.step()
+
+    def step(self) -> None:
+        self.now += 60
+        self.used += self.cost * len(self.state.runs) * 60 / self.lasts + (self.his / 60 if self.now % WEEK < 2 * 86400 else 0)
+        if self.now % WEEK == 0:
+            self.ended.append(self.used)
+            self.used = 0.0
+        for run in [r.run for r in self.state.runs.values() if self.now - r.since >= self.lasts]:
+            self.append("end", "loop", run=run, outcome="done", item=run)
+        drain.expire(self, self.now)
+        if drain.Loop.reading_due(self.state, BUDGET, self.asked, self.now) <= self.now:
+            self.asked = self.now
+            week = {"used": self.used, "resets_at": (self.now // WEEK + 1) * WEEK + self.now % 7, "five_hour": None}
+            self.append("reading", "loop", read_at=self.now, budgets={BUDGET: {"error": "signed out"} if self.fails(self.now / 3600) else week})
+        drain.use_up(self, self.now)
+        if isinstance(found := drain.decide(self.state, self.jobs, BUDGET, self.now), drain.Start):
+            self.append("start", "loop", run=str(self.now), budget=BUDGET, job=found.job, entry=found.entry)
+        if rate := drain.by_itself(self.state, BUDGET, self.now)["rate"]:
+            self.rates.append((self.now / 3600, rate))
+
+    def starts(self) -> list[float]:
+        """The hours at which items started."""
+        return [e["at"] / 3600 for e in self.log if e["type"] == "start"]
+
+
+@pytest.mark.parametrize(("cost", "dearer", "hour"), [(0.4, 0.4, 0), (4, 4, 0), (0.4, 1.6, 150), (0.4, 1.6, 166)],
+                         ids=["runs of 0.4 points", "a first run four times as dear as counted", "dearer from hour 150 on", "dearer in the last two hours"])
+def test_a_week_that_would_lapse_starts_by_itself_a_day_before_and_ends_just_below_its_cap(cost: float, dearer: float, hour: float) -> None:
+    week = Weeks(cost, his=0.3)
+    week.run(hour)
+    week.cost = dearer
+    week.run(168 - hour)
+    starts = week.starts()
+    assert 144 <= starts[0] < 144.1
+    assert 97 - 1.5 * dearer - 0.5 < week.ended[0] <= 97
+    assert week.rates[0][1] == pytest.approx((97 - 14.4) / 24, abs=0.01)
+
+
+def test_the_rate_of_a_lapsing_week_rises_with_what_is_behind() -> None:
+    # The meter fails for six hours: what was to run in them is spread over the 12 that are left.
+    week = Weeks(0.4, his=0, fails=lambda hours: 150 < hours < 156)
+    week.run(168)
+    at = lambda hour: next(rate for hours, rate in week.rates if hours >= hour)
+    assert at(149) == pytest.approx(97 / 24, rel=0.1)
+    assert at(156.1) == pytest.approx((97 - 6 * 97 / 24) / 12, rel=0.1)
+    assert not [h for h in week.starts() if 150.3 < h < 156] and 96 < week.ended[0] <= 97
+
+
+@pytest.mark.parametrize(("his", "fails"), [(0.45, lambda hours: False), (0.3, lambda hours: hours > 143), (0.3, lambda hours: hours > 143.95)],
+                         ids=["78.4 % left", "a meter that fails from the hour before", "a meter that fails minutes after it answered"])
+def test_a_week_that_does_not_meet_the_rule_or_is_not_read_starts_nothing(his: float, fails: Callable[[float], bool]) -> None:
+    week = Weeks(0.4, his, fails=fails)
+    week.run(143.9)
+    week.restart()  # which has the meter read a few minutes before the last day
+    week.run(24.1)
+    assert week.starts() == [] and not week.state.lapsing and week.ended == [pytest.approx(48 * his)]
+
+
+def test_a_cap_ends_with_its_week_and_a_plan_that_has_run_out_leaves_the_jobs_to_the_next_lapsing_week() -> None:
+    weeks = Weeks(1.6, his=0.3)
+    drain.limit(weeks, BUDGET, "max", "", rate=1.0, until=16.0, by_hand=True)
+    weeks.append("plan", "hypervisor", **{"from": None, "to": {BUDGET: [{"job": "reviews", "items": 1}]}})
+    weeks.run(2 * 168)
+    assert weeks.ended[0] <= 16.001 and 93 < weeks.ended[1] <= 97
+
+
+def test_lapsing_weeks_are_used_up_one_after_another_through_restarts_with_nobody_touching_it() -> None:
+    weeks = Weeks(0.4, his=0.3)
+    for hours in [*[50] * 10, 4]:
+        weeks.run(hours)
+        weeks.restart()
+    assert len(weeks.ended) == 3 and all(95.5 < used <= 97 for used in weeks.ended)
+    assert all(h % 168 >= 144 for h in weeks.starts())
+    assert sum(e["type"] == "lapse" for e in weeks.log) == 3 and not [e for e in weeks.log if e["type"] == "limit"]
+
+
 class Past:
     """What the log says of one job on one budget, each line at a second of its own."""
 
@@ -510,6 +610,9 @@ def test_every_change_is_a_line_that_says_who_changed_what_and_why(own) -> None:
     (("set", "agy/gemma", "--rate", "1"), "no budget agy/gemma; the budgets are claude/personal, agy/gemini, agy/3p"),
     (("set", BUDGET, "--rate", "-1"), "--rate is 0 or more"),
     (("set", BUDGET, "--until", "101"), "--until is from 0 to 100"),
+    (("set", BUDGET, "--lapse-left", "101"), "--lapse-left is from 0 to 100"),
+    (("set", BUDGET, "--lapse-hours", "169"), "--lapse-hours is from 0 to 168"),
+    (("set", "claude/personal", "--lapse-left", "50"), "claude/personal never starts by itself; agy/gemini and agy/3p do"),
     (("set", BUDGET, "--every-week", "--this-week"), "--every-week or --this-week"),
     (("plan", "[1]"), "a plan is {budget:"),
     (("plan", f'{{"{BUDGET}": [{{"job": "films"}}]}}'), "no job films; the jobs are videos"),
@@ -542,6 +645,61 @@ def test_a_budget_says_what_keeps_it_from_starting(own) -> None:
     assert says_of(own) == "paused" and says_of(own, "agy/3p") == "off: its rate is 0"
     assert own.says("log").count("paused=False -> True") == 1
     assert f"loop start run=a budget={BUDGET} job=videos" in own.says("log")
+
+
+def test_a_budget_says_whether_it_starts_by_itself_and_when_and_on_whose_word(own) -> None:
+    own.job("videos", VIDEOS)
+    now = 1_800_000_000.0
+    own.monkeypatch.setattr(drain, "time", SimpleNamespace(time=lambda: now, strftime=time.strftime, localtime=time.localtime))
+    at = lambda hours: time.strftime("%a %H:%M", time.localtime(now + hours * 3600))
+    says = lambda budget=BUDGET: json.loads(own.says("status", "--json"))["budgets"][budget]["by_itself"]["says"]
+    rule = "more than 80 % left in the last 24 h before the reset, by max's word of 2026-12-30"
+    assert says("claude/personal").startswith("never starts by itself, by an agent's call of 2026-12-30")
+    assert says() == f"starts by itself with {rule}; no reading gives the reset yet"
+    read(15, resets_in=60 * 3600)
+    assert says() == f"starts by itself {at(36)}, if there is {rule}; 85.0 % is left now"
+    read(22.4, resets_in=60 * 3600)
+    assert says() == f"does not start by itself this week, with 77.6 % left: it takes {rule}"
+    assert "more than 75 % left in the last 36 h before the reset, by ann's word of 20" in own.says(
+        "set", BUDGET, "--lapse-left", "75", "--lapse-hours", "36", "--who", "ann")
+    own.says("set", BUDGET, "--lapse-hours", "30", "--who", "bob")
+    assert "more than 75 % left, by ann's word of 2027-01-15" in says() and "in the last 30 h before the reset, by bob's word of" in says()
+    own.says("set", BUDGET, "--lapse-hours", "36", "--who", "bob")
+    read(22.4, resets_in=36 * 3600 - 60)
+    assert says().startswith("starts by itself with its next reading: it takes more than 75 % left")
+    put("lapse", budget=BUDGET, used=22.4, resets_at=drain.time.time() + 36 * 3600 - 60)
+    read(61, resets_in=12 * 3600)
+    assert says().startswith("started by itself ") and "with 77.6 % left then" in says() and says_of(own) == "videos is next"
+    assert "3 points an hour by itself until 97\n" in own.says("status")
+    own.says("set", BUDGET, "--until", "85")
+    assert "2 points an hour by itself until 85\n" in own.says("status")
+    own.says("pause", BUDGET)
+    assert says() == "does not start by itself while it is paused" and says_of(own) == "paused"
+
+
+@pytest.mark.parametrize("rate", ["0", "2"])
+def test_a_rate_set_by_hand_goes_before_the_one_of_a_lapsing_week_until_the_reset(own, rate: str) -> None:
+    own.job("videos", VIDEOS)
+    read(10)
+    put("lapse", budget=BUDGET, used=10, resets_at=drain.time.time() + 3600)
+    assert says_of(own) == "videos is next"
+    own.says("set", BUDGET, "--rate", rate, "--who", "max")
+    said = own.says("status")
+    assert f"does not start by itself this week: its rate is {rate} by max's word of 20" in said and f"; {rate} points an hour until 100\n" in said
+    assert says_of(own) == ("off: its rate is 0" if rate == "0" else "videos is next")
+    with drain.Log() as log:
+        drain.expire(log, drain.time.time() + 3601)
+        assert log.state.limits[BUDGET] == drain.Limits()
+
+
+def test_a_rate_of_0_for_every_week_keeps_a_budget_from_starting_by_itself_over_its_resets(own) -> None:
+    read(10)
+    own.says("set", BUDGET, "--rate", "0", "--every-week", "--who", "max")
+    assert "rate=0 by hand, so its week does not start by itself" in own.says("log")
+    with drain.Log() as log:
+        drain.expire(log, drain.time.time() + 3601)
+    read(10)
+    assert "does not start by itself while that stands: its rate is 0 by max's word of 20" in own.says("status")
 
 
 def test_a_plan_is_worked_through_in_its_order_and_a_job_without_one_runs_on_the_budget_it_prefers(own) -> None:
@@ -808,7 +966,7 @@ class Desktop:
             answer = self.answers[name]
             return answer(command) if callable(answer) else answer
         if name == "meter":
-            week = {"used": 10 + 2 * len(self.paid), "resets_at": self.stand.now + 86400, "five_hour": None}
+            week = {"used": 10 + 2 * len(self.paid), "resets_at": self.stand.now + 2 * 86400, "five_hour": None}
             return 0, json.dumps({budget: week for budget in command[1:]}), ""
         if name == "room":
             return 0, "{}", ""
@@ -1171,6 +1329,18 @@ def test_a_week_that_lapsed_says_what_held_its_last_day(desktop: Desktop) -> Non
     assert last["used"] == 26 and list(last["held"])[:2] == ["no work", "the 5-hour limit"]
     assert last["held"]["the 5-hour limit"] == pytest.approx(6, abs=0.2) and sum(last["held"].values()) == pytest.approx(24, abs=0.3)
     assert "the week before ended at 26.0; its last day was held by no work for 1" in desktop.own.says("status")
+
+
+def test_the_loop_starts_a_lapsing_week_when_its_last_day_begins_and_tells_the_hypervisor_once(desktop: Desktop) -> None:
+    opens = desktop.stand.now + 5 * 3600 + 600
+    desktop.answers["meter"] = lambda command: (0, json.dumps({b: {
+        "used": 10 + 2 * len(desktop.paid) if b != "agy/3p" else 60, "resets_at": opens + 86400, "five_hour": None} for b in command[1:]}), "")
+    desktop.stand.run(lambda: len(desktop.paid) == 3)
+    assert opens <= desktop.log("start")[0]["at"] < opens + 120
+    desktop.stand.run(lambda: len(desktop.paid) == 5)
+    [said] = desktop.told
+    assert said.startswith(f"The drain: {BUDGET} started by itself: 90.0 % of its week is left")
+    assert [e["budget"] for e in desktop.log("lapse")] == [BUDGET]
 
 
 def test_hours_no_loop_ran_are_put_to_no_limit(desktop: Desktop) -> None:
