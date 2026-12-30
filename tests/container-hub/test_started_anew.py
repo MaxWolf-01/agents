@@ -199,6 +199,15 @@ def test_a_read_is_written_once_for_each_change(w: InProcess, rail: list[dict]) 
     assert started(w).queue.life["items"] == [{"id": "calendar:one"}]
 
 
+def test_the_life_items_outlive_a_kept_read_of_another_version(w: InProcess, rail: list[dict]) -> None:
+    life = {"items": [{"id": "followup:Pay the rent"}], "failed": [], "at": 5}
+    w.hub.queue.life.update(life)
+    w.hub.units.keep_read(None)
+    rewrite_kept(w.hub.units.kept_read_file(), lambda held: held.update(version=0))
+    hub = started(w)
+    assert (hub.units.last, hub.queue.life) == (None, life)
+
+
 def test_a_release_of_every_session_goes_by_what_is_released_now(w: InProcess, rail: list[dict]) -> None:
     for session in (ENDS, BLOCKED, STAYS):
         w.ended(session)

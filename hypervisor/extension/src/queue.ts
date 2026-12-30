@@ -115,8 +115,18 @@ export interface Queue {
 	sessions: Session[];
 	peers: string[];
 	silent: string[];
-	/** The kinds that a hub which answered lists nothing of, not even that there is none, as one from before them does. */
+	/** The kinds that a hub which answered lists nothing of, not even that there is none, as one from before them does. Life items too while no hub has asked lifelog: an older one then answers as one that is given no lifelog, an empty list `at` null. */
 	untold: Item["kind"][];
+	/** The sources of life items that a hub could not read. */
+	unread: Unread[];
+}
+
+/** A source of life items that could not be read. */
+export interface Unread {
+	/** What the ids of its items begin with, after `life/`. */
+	source: string;
+	/** When the source was last read, in epoch seconds. Its items as of then are still listed. Null if it was never read; absent from an older hub, which lists no items of a failed source. */
+	read?: number | null;
 }
 
 /** The judgments' file in the store, which the hub is started with (dotfiles, nix/home/hosts/zephyrus.nix). */
@@ -145,7 +155,7 @@ export interface Mark {
 /** The hub's answer to `/api/hub`, as far as the queue is read from it. */
 interface HubIndex {
 	units: Unit[];
-	life?: { items: { id: string; source: string; title: string; detail?: string; at?: number; due?: number }[] };
+	life?: { items: { id: string; source: string; title: string; detail?: string; at?: number; due?: number }[]; failed?: Unread[]; at?: number | null } | null;
 	tracked?: { items: { id: string; kind: "ticket" | "finding"; of: string; title: string; detail: string; says: string; options: string[]; asks: string[]; unblocks: string; links: Item["links"] }[] };
 	queue?: Record<string, Mark>;
 	peers?: string[];
@@ -199,7 +209,16 @@ export async function waiting(config: HubConfig, store: string): Promise<Queue> 
 	const held = judgments(store);
 	const sessions = [sessionsOf(own), ...answered.map(({ index, peer }) => sessionsOf(index, peer))].flat();
 	const all = once([itemsOf(own), ...answered.map(({ index, peer }) => itemsOf(index, peer))].flat()).map((item) => (held[item.id]?.of === item.version ? { ...item, judged: held[item.id], lapses: lapse(item, held[item.id]) } : item));
-	return { items: all.filter((item) => !item.away), away: all.filter((item) => item.away), sessions, peers, silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable), untold: KINDS.filter((kind) => [own, ...answered.map(({ index }) => index)].some((index) => !index[LISTED_IN[kind]])) };
+	const indexes = [own, ...answered.map(({ index }) => index)];
+	return {
+		items: all.filter((item) => !item.away),
+		away: all.filter((item) => item.away),
+		sessions,
+		peers,
+		silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable),
+		untold: KINDS.filter((kind) => indexes.some((index) => !index[LISTED_IN[kind]]) || (kind === "life" && indexes.every(({ life }) => life?.at === null))),
+		unread: indexes.flatMap((index) => index.life?.failed ?? []),
+	};
 }
 
 /** Each thing once, though two hosts read its tracker, as the one has it that keeps a mark of his; and no ticket whose every question a session asks, since he answers it there. */
@@ -284,11 +303,12 @@ export function judge(store: string, queue: Queue, given: Given[], now: number, 
 	return { gone, changed };
 }
 
-/** The judgments that still hold: those of an item that waits as it was judged, or will again, and of one that may wait where this process does not see it: on a silent host, of a kind it does not know, or of one a hub does not list. */
+/** The judgments that still hold: those of an item that waits as it was judged, or will again, and of one that may wait where this process does not see it: on a silent host, of a kind it does not know, of one a hub does not list, or from a source of life items that could not be read. */
 function standing(held: Record<string, Held>, queue: Queue): Record<string, Held> {
 	const versions = new Map([...queue.items, ...queue.away].map((item) => [item.id, item.version]));
 	const seen = (kind: string) => !queue.silent.length && KINDS.some((known) => known === kind && !queue.untold.includes(known));
-	return Object.fromEntries(Object.entries(held).filter(([id, { of, kind }]) => (versions.has(id) ? versions.get(id) === of : !seen(kind ?? kindIn(id)))));
+	const unread = (id: string) => queue.unread.some(({ source }) => id.startsWith(`life/${source}:`));
+	return Object.fromEntries(Object.entries(held).filter(([id, { of, kind }]) => (versions.has(id) ? versions.get(id) === of : !seen(kind ?? kindIn(id)) || unread(id))));
 }
 
 /** The kind an id names (`Item.id`); a question's and a to-do's are spelled alike. */

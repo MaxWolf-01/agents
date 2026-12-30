@@ -19,7 +19,7 @@ import * as Bar from "./viewbar.ts";
 import { ACT_ICONS, icon, QUEUE_ICONS } from "./icons.ts";
 import { contextUse, limitsList, rings } from "./limits.ts";
 import * as Finding from "./finding.ts";
-import { connShown, mark, paneRefusal, silent, stateShown } from "./sessions.ts";
+import { connShown, mark, paneRefusal, silent, stateShown, turnRuns } from "./sessions.ts";
 import { dollarsExplained, givenBack, HOURS_UI, unheard } from "./hours.ts";
 import * as Start from "./start.ts";
 import { inkOf, pickRow, profileList, projectList } from "./startview.ts";
@@ -103,6 +103,7 @@ let state: Pick<Shown, "units" | "members"> = { units: [], members: [] }; // tho
 const kept = history.state as Phone.Step | null, waitingAsked = `${location.pathname}${location.hash}` === Links.WAITING;
 const { asked, current: startsIn } = Opening.starts(location.pathname, kept, localStorage.getItem("hub:current"));
 let current = startsIn;
+let goneUnit = null; // the unit that went while you were in it, which left you on the homepage
 // The accounts hidden from the rail, by their directories: this browser profile's alone. An account the hub comes to know
 // later shows until it is hidden.
 const hiddenAccounts = new Set<string>(JSON.parse(localStorage.getItem("hub:accounts:hidden") || "[]"));
@@ -316,17 +317,23 @@ async function bring(U, again?) {
 const laidOutOf = (peer) => laidOut().map((u) => u.unit).filter((U) => peerOf(U) === peer).sort((a, b) => +(b === current) - +(a === current));
 
 // The details a read of a host waits for; those reading.ts names are let go. A peer's are all that are due,
-// one after another (alone), the unit you are in first, each drawn as it comes. False where a newer read of the peer
-// cut it short, which is told what this one left.
+// one after another (alone), the unit you are in first and drawn at once, the rest drawn together when the read ends
+// or yields to a newer one. False where a newer read of the peer cut it short, which is told what this one left.
 async function hold(peer, again) {
   const r = readers.get(peer), mine = laidOutOf(peer), wanted = mine.filter((U) => due(U, again));
   for (const U of letGo([...details.keys()].filter((U) => peerOf(U) === peer), mine, read.units, hiddenAccounts)) details.delete(U);
   if (!peer) return await Promise.all(wanted.filter((U) => U === current || again.has(U)).map((U) => bring(U, again))), true;
+  let dirty = false;
   while (wanted.length) {
-    await bring(wanted.shift(), again);
-    derive();
-    draw();
-    if (r.next && wanted.length) return wanted.forEach((U) => r.again.add(U)), false; // each read brings one, however fast its events come
+    const U = wanted.shift();
+    await bring(U, again);
+    if (U === current) { derive(); draw(); dirty = false; }
+    else dirty = true;
+    if (r.next && wanted.length) {
+      if (dirty) { derive(); draw(); }
+      for (const left of wanted) if (again.has(left)) r.again.add(left);
+      return false; // each read brings one, however fast its events come
+    }
   }
   return true;
 }
@@ -356,6 +363,7 @@ function derive() {
   // the unit you are in gone (its tree retired, its pages deleted, its account hidden): the homepage
   // but not while a session sought is about to take its place
   if (begun && current && !unit(current) && !unit(foundUnit)) { // before, begin() says why
+    goneUnit = current;
     record("replaceState", { ...step(), unit: null });
     enter(null);
   }
@@ -1005,6 +1013,7 @@ function wire(iframe, view) {
     drawTools();
     showSent(view.params.group, doc);
     showRuns(view.params.group, doc);
+    tellTurn(view.params.group);
     drawPhone(); // the pages' titles are its lines'
   }
   if (view.params.kind === "board") markBoard();
@@ -1029,6 +1038,7 @@ function wireKeys(iframe, view) {
   try { doc = iframe.contentDocument; } catch { return; }
   if (!doc || keyed.has(doc)) return;
   keyed.add(doc);
+  if (!blank(iframe)) doc.addEventListener("DOMContentLoaded", () => shownOnceDrawn(iframe));
   for (const type of ["keydown", "pointerdown"]) doc.addEventListener(type, (e) => { if (e.isTrusted) gestured.set(doc, Date.now()); }, true);
   doc.addEventListener("keydown", (e) => {
     // Trellis hands the keyboard over a frame after a focus, so a key pressed right after going to another unit lands
@@ -1043,6 +1053,67 @@ function wireKeys(iframe, view) {
   }, true);
   doc.addEventListener("keyup", keysHeld, true);
   doc.addEventListener("pointerup", released, true); // a press on the rail let go over the page
+  if (HOLDS) iframe.contentWindow.navigation.addEventListener("navigate", (e) => {
+    // heard twice where the frame's empty document handed its window, and this listener, to the page
+    if (e.navigationType !== "reload" || e.defaultPrevented || reloading.has(iframe) || !uncovered(iframe)) return;
+    e.preventDefault();
+    reloadHeld(iframe);
+  });
+}
+
+// ---- a document loading anew under the picture of the one before it. A browser shows an empty frame, or an empty tab,
+// from the old document's end until the new one is drawn, so a view transition holds its picture of the tab in front
+// meanwhile (container-hub.html styles it, and ends it after a while at the latest).
+
+const HOLDS = "startViewTransition" in document && "navigation" in window;
+const HOLDS_TAB = "onpagereveal" in window; // from one document to the next, which Firefox has not
+const painted = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+// A new frame is white in either scheme until its page's styles are in, so it stays transparent until the page is drawn;
+// but for a page on another origin, which tells of nothing before its last image is in.
+const undrawn = (iframe, url) => {
+  if (new URL(url, location.href).origin !== location.origin) return;
+  iframe.classList.add("undrawn");
+  iframe.addEventListener("load", () => blank(iframe) || shownOnceDrawn(iframe));
+};
+const shownOnceDrawn = (iframe) => painted().then(() => {
+  iframe.classList.remove("undrawn");
+  tabDrawn();
+});
+// What of it is in the window: [left, top, right, bottom], null where nothing is.
+const partInSight = (el) => {
+  const r = el.getBoundingClientRect(), part = [Math.max(r.left, 0), Math.max(r.top, 0), Math.min(r.right, innerWidth), Math.min(r.bottom, innerHeight)];
+  return !document.hidden && el.checkVisibility({ visibilityProperty: true }) && part[0] < part[2] && part[1] < part[3] ? part : null;
+};
+// What lies over a frame, the queue or the board, would stand still with the picture in front of it.
+const uncovered = (iframe) => {
+  const part = partInSight(iframe), along = (from, to) => [0.05, 0.5, 0.95].map((share) => from + share * (to - from));
+  return !!part && along(part[0], part[2]).every((x) => along(part[1], part[3]).every((y) => document.elementFromPoint(x, y) === iframe));
+};
+const reloading = new Set(); // the frames whose reload is this one's own
+let holding: Promise<unknown> = Promise.resolve(); // a document has one view transition at a time
+function reloadHeld(iframe) {
+  holding = holding.then(async () => {
+    const held = document.startViewTransition();
+    await held.ready.catch(() => {}); // none for a tab gone out of sight
+    if (!iframe.isConnected) return held.skipTransition();
+    if (waitsToReload(iframe)) return held.skipTransition(); // typed into while it waited its turn
+    const r = iframe.getBoundingClientRect();
+    document.documentElement.style.setProperty("--held", `inset(${r.top}px ${innerWidth - r.right}px ${innerHeight - r.bottom}px ${r.left}px)`);
+    document.documentElement.style.setProperty("--held-for", "1.5s"); // a page may load for ever; the tab, slower to draw, has longer
+    const load = new Promise((done) => iframe.addEventListener("load", done, { once: true }));
+    reloading.add(iframe);
+    iframe.contentWindow.location.reload();
+    await Promise.race([load.then(painted), held.finished]);
+    reloading.delete(iframe);
+    held.skipTransition();
+  }).catch(() => {});
+}
+// The tab's own, which the head of the page (container-hub.html) was handed as the tab replaced the one before.
+function tabDrawn() {
+  if (!window.tabHeld || !begun && !starting() || [...loading.keys(), ...document.querySelectorAll("iframe.undrawn")].some(partInSight)) return;
+  const held = window.tabHeld;
+  window.tabHeld = null;
+  painted().then(() => held.skipTransition());
 }
 
 // Every page the hub serves calls this from its first script (container-hub puts the call there), since the page
@@ -1348,6 +1419,7 @@ function loaded(frame) {
   inLane.get(frame)?.leave();
   inLane.delete(frame);
   if (loading.delete(frame)) loadShown();
+  tabDrawn();
 }
 const blank = (iframe) => { try { return iframe.contentDocument?.URL === "about:blank"; } catch { return false; } };
 
@@ -1355,6 +1427,7 @@ function frame(element, view, { onClose }: { onClose?: () => boolean } = {}) {
   const pane = document.createElement("div");
   pane.className = "pane";
   const iframe = document.createElement("iframe");
+  undrawn(iframe, view.params.url);
   unloaded.set(iframe, view);
   framed.set(iframe, view);
   iframe.addEventListener("load", () => {
@@ -1427,7 +1500,7 @@ function render() {
   markBoard();
   drawSession();
   markSessionPages();
-  for (const U of sessionPages.keys()) { showSent(U, undefined, false); showRuns(U); sessionTools(U); }
+  for (const U of sessionPages.keys()) { showSent(U, undefined, false); showRuns(U); tellTurn(U); sessionTools(U); }
   drawTools();
   for (const [U, box] of boxes) showBox(box, unit(U));
   document.body.classList.toggle("bare", (bare() || starting()) && !floats()); // what floats is over all as it is
@@ -1443,7 +1516,7 @@ const folded = new Set<string>((() => { try { return JSON.parse(localStorage.get
 const railNow = () => ({ home, hosts: read.hosts ?? [], silent: silentHosts(), missed: read.killsMissed ?? [], units: state.units, current, view: railView, starts: [...starts.values()], folded,
   endedUnfolded, leaving: new Set(leaving.keys()), arrived: new Map([...arrivals].map(([U, at]) => [U, performance.now() - at])), answering: answering(),
   moving: hostMoving.moving?.what ?? null, now: now() });
-const drawnRows = (rows) => rows.map((row) => mount(row, onRail));
+const drawnRows = (rows) => rows.map((row) => { const el = mount(row, onRail); tipped(el); return el; });
 $("rail").addEventListener("animationend", (e) => arrivals.delete(e.target.dataset?.unit));
 function fold(id) {
   if (!folded.delete(id)) folded.add(id);
@@ -1467,13 +1540,26 @@ function onRail(what, e) {
 }
 const markNow = (u) => mount(mark(u, current));
 
+const railDrawn: Record<string, string> = {};
+function drawRailList(id: string, rows: ReturnType<typeof Rows.listed>) {
+  const shown = JSON.stringify(rows);
+  if (shown === railDrawn[id]) return false;
+  railDrawn[id] = shown;
+  $(id).replaceChildren(...drawnRows(rows));
+  return true;
+}
+
 function listUnits() {
   const r = railNow(), focused = document.activeElement?.closest?.("#rail h2.section")?.dataset.section;
-  $("killed-units").replaceChildren(...drawnRows(Rows.killed(r)));
-  $("units").replaceChildren(...drawnRows(Rows.listed(r)));
-  $("aside-units").replaceChildren(...drawnRows(Rows.besides(r)));
-  $("host-moves").replaceChildren(...drawnRows(Rows.hostMoves(r)));
+  const changed = [
+    drawRailList("killed-units", Rows.killed(r)),
+    drawRailList("units", Rows.listed(r)),
+    drawRailList("aside-units", Rows.besides(r)),
+    drawRailList("host-moves", Rows.hostMoves(r)),
+  ].some(Boolean);
   $("rail").style.setProperty("--host-ch", `${Math.max(0, ...r.hosts.map((x) => x.host.length))}`);
+  if (!changed) return;
+  for (const el of document.querySelectorAll('#rail h2.section .fold[data-cap="e"]')) el.removeAttribute("data-cap");
   document.querySelector("#rail h2.section .fold")?.setAttribute("data-cap", "e"); // ctrl+alt+e's, shown with the rail's keys
   if (focused) foldOf(focused)?.focus({ preventScroll: true });
 }
@@ -2159,6 +2245,7 @@ let picked = null;
 let before = null; // what had the keyboard before the search took it, which gets it back when the search ends
 const found = () => Finding.found($("search").value, [...state.units, ...indexed()], (u) => indexes.get(u.host)?.records[u.session]);
 function listFound(hits) {
+  railDrawn["killed-units"] = railDrawn.units = railDrawn["aside-units"] = "";
   $("units").replaceChildren(...drawnRows(Rows.foundRows(railNow(), hits, picked, [...indexes].map(([host, i]) => [host, i.unread]))));
   $("killed-units").replaceChildren();
   $("aside-units").replaceChildren();
@@ -2364,6 +2451,7 @@ function drawSession() {
     const view = { id: null, title: `session · ${u.title}`, element, params: { url: u.session_page.url, group: u.unit, kind: "session" },
       written: u.session_page.written, setBadge() {} };
     framed.set(iframe, view);
+    undrawn(iframe, view.params.url);
     loadIn(iframe, view); // the desk's other units wait on it too
     iframe.addEventListener("load", () => {
       if (blank(iframe)) return; // as mount has it
@@ -2508,7 +2596,7 @@ function actButton(className, words, title) {
 
 // Drawn again only when the offer changes, or a click asked to be confirmed.
 function showOffer(box, u) {
-  const offer = Box.offerKey(u), confirming = box.confirming?.offer === offer && performance.now() < box.confirming.until, shows = `${offer} ${confirming}`;
+  const offer = Box.offerKey(u), confirming = box.confirming?.offer === offer && performance.now() < box.confirming.until, shows = Box.offerShows(u, confirming);
   box.offer.hidden = !Box.offerOf(u);
   if (box.offer.dataset.shows === shows) return;
   box.offer.dataset.shows = shows;
@@ -2538,12 +2626,16 @@ async function requested(box, text, host, path, body, doing = null) {
 }
 
 async function handOff(box, { path, at, behind, unheard }: Partial<Handoff>, offer) {
-  const answer = await requested(box, offer === "hand-off" ? "handing off: /clear, then the new session picks up the handoff" : `asking the session to ${offer} its handoff`,
-    hostOf(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard });
+  const answer = await requested(box, Box.askingWords(offer, unit(box.unit)),
+    hostOf(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard, working: Box.working(unit(box.unit)) });
   if (!answer) return;
   const { to, said: came, refused } = Box.handed(answer, offer);
   if (!to) {
-    if (!refused) return said(box, came);
+    if (!refused) {
+      if (came) said(box, came);
+      await refresh([], hostOf(box.unit));
+      return showBox(box, unit(box.unit));
+    }
     const refusal = refuse(box, came.text, null);
     await refresh([], hostOf(box.unit));
     if (box.held === refusal) refusal.offer = Box.offerKey(unit(box.unit));
@@ -2755,6 +2847,9 @@ const sentOf = (U) => JSON.parse(localStorage.getItem(sentKey(U)) || "[]");
 const keepSent = (U, list) => list.length ? localStorage.setItem(sentKey(U), JSON.stringify(list)) : localStorage.removeItem(sentKey(U));
 const sessionDoc = (U) => {
   try { return sessionWin(U)?.document ?? null; } catch { return null; }
+};
+const tellTurn = (U) => {
+  try { sessionWin(U)?.turnTold?.(turnRuns(unit(U))); } catch {} // a page on another origin
 };
 const pageShows = (doc) => ({ yours: [...doc.querySelectorAll(".said.you .msg")].filter((m) => !m.closest("#hub-sent")).map((m) => m.textContent),
   ended: [...doc.querySelectorAll("[data-block][data-at]")].map((t) => t.dataset.at) });
@@ -3649,6 +3744,7 @@ function drawPaged() {
     // a view of no panel, as a session page's frame is: what wire() and applyZoom read of one
     const view = { id: null, title: paged.title, element: holder, params: { url: paged.url, group: paged.unit, kind: "page" }, setBadge() {} };
     framed.set(iframe, view);
+    undrawn(iframe, paged.url);
     iframe.addEventListener("load", () => wire(iframe, view));
     was ? was.replaceWith(iframe) : holder.append(iframe);
     wireKeys(iframe, view);
@@ -3792,7 +3888,8 @@ function begin(sought = false) {
   if (waits || seeking) {
     if (phone()) screen = "rail";
     waitedAt ??= acted;
-    return apply();
+    apply();
+    return tabDrawn();
   }
   begun = true;
   const { note: why, at, enters, arrived, front } = Opening.opens(tab, read.units, state.units, state.members);
@@ -3807,6 +3904,7 @@ function begin(sought = false) {
   if (front && ws.view(front)) ws.focus(front);
   if (phone()) tab.moved ? drawPhone() : startPhone(arrived);
   if (waitingAsked) openQueue();
+  painted().then(tabDrawn); // trellis mounts the pages meanwhile
 }
 if (answered) begin();
 
@@ -3814,6 +3912,7 @@ if (answered) begin();
 // reloaded once that answer is no, which the page says by calling pageFree, as a key or a click in it may end what it
 // would lose.
 const waiting = new Set<any>(); // the frames whose reload waits on pageFree, one each however often reopened meanwhile
+const waitsToReload = (iframe) => !!iframe.contentWindow.reloadWouldLose?.() && !!waiting.add(iframe);
 function reloadWhenFree(iframe) {
   if (!iframe?.isConnected) return waiting.delete(iframe);
   let w;
@@ -3821,7 +3920,7 @@ function reloadWhenFree(iframe) {
     w = iframe.contentWindow;
     // still on about:blank, its page not in yet: a reload now would cancel that load, so it waits for it
     if (w.location.href === "about:blank") return iframe.addEventListener("load", () => reloadWhenFree(iframe), { once: true });
-    if (w.reloadWouldLose?.()) return waiting.add(iframe);
+    if (waitsToReload(iframe)) return;
   } catch {
     return waiting.delete(iframe); // a page that cannot be asked is left as it is
   }
@@ -3848,7 +3947,10 @@ function newCode(ev, host?) {
 // start form closed, a start landed or its row dismissed, the hub answering a change or taking an answer of the queue's, or
 // a frame's pageFree.
 function mayReloadTab() {
-  if (codeDue && !reloadTabWouldLose()) location.reload();
+  if (!codeDue || reloadTabWouldLose()) return;
+  // no reload carries a view transition; the fragment left out, since with one this would load nothing
+  if (HOLDS_TAB) location.replace(location.pathname + location.search);
+  else location.reload();
 }
 for (const type of ["input", "focusout"]) document.addEventListener(type, () => setTimeout(mayReloadTab), true); // once the focus has moved
 $("starter").addEventListener("toggle", mayReloadTab);
@@ -3972,6 +4074,8 @@ async function heard(ev, host = home) {
   if (!ws) return; // the workspace starts on what is read by then
   const hidden = hiddenAccounts.has(read.units.find((u) => u.unit === ev.unit)?.account);
   if (ev.type === "board") return Events.boardOpens(ev, hidden) ? openBoard(ev.url, ev.unit, false) : render();
+  const along = Events.alongTo(ev, current, goneUnit);
+  if (along) return frameUnit(along);
   if (ev.type !== "added" && ev.type !== "reopened") return apply();
   const m = state.members.find((x) => x.group === ev.unit && x.mid === ev.id) ?? await memberOf(ev.unit, ev.id);
   if (!m) return apply();

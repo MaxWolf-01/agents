@@ -85,11 +85,14 @@ export interface Handoff {
   path?: string;
   url?: string;
   at?: number | null;
-  /** A prompt came after the handoff's commit. */
+  /** A prompt came after the handoff's commit, or a newer one was asked for. */
   behind?: boolean;
   /** What the session left running would tell its end to nobody. */
   unheard?: boolean;
   jobs?: { job: string; command: string }[];
+  /** A hand-off kept since `waits`, `held` where it was due and refused; `failed` where one stopped after its /clear, `asked` when a request was typed that
+   * still waits its turn. */
+  kept?: { asked?: number; waits?: number; held?: string; failed?: string };
 }
 
 /** A unit as both the index and its details have it. */
@@ -206,7 +209,8 @@ export interface LifeItem {
 }
 export interface Life {
   items: LifeItem[];
-  failed: { source: string; why: string }[];
+  /** The sources that could not be read. `read` is when one last was, in epoch seconds, and its items as of then are still listed. It is null if the source was never read, and absent from an older hub, which lists no items of a failed source. */
+  failed: { source: string; why: string; read?: number | null }[];
 }
 export type Act = "skip" | "later" | "done" | "let-go" | "place" | "take-back";
 /** What the acts left of an item, which holds while the item is as `sig` has it, its act until `until` where it has one. */
@@ -283,7 +287,8 @@ export interface Index extends Numbers {
   peers?: string[];
   /** The marks, by the item's id on this host. */
   queue?: Record<string, Mark>;
-  life?: Life;
+  /** null until the hub first asked lifelog. */
+  life?: Life | null;
   tracked?: Tracked;
   judged?: { items: Record<string, Judgment>; failed?: string | null };
   /** Null where this hub can ask for none. */

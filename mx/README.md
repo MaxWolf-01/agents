@@ -77,7 +77,7 @@ Three parts fit me alone until you change them:
 - [`.antigravity-plugin/plugin.json`](.antigravity-plugin/plugin.json): the same plugin to Antigravity, which reads the same `skills/`; the release writes its version too.
 - [`CHANGELOG.md`](CHANGELOG.md): one section per release; a session moved to a newer mx reads the sections it skipped.
 - [`bin/`](bin/): the commands skills call, on PATH in every Claude Code session with the plugin enabled (Antigravity puts no plugin's commands there, so its shell's own PATH has to), each answering `--help`: a script of its own, or the way to one in its skill.
-- [`services/`](services/): the scripts a timer or a service runs by path, on no PATH: `session-copies` pulls other hosts' sessions to this one, `workflow-retro` runs the retros that are due, `killed-sessions` writes down each session that closed unexpectedly.
+- [`services/`](services/): the scripts a timer or a service runs by path, on no PATH: `session-copies` pulls other hosts' sessions to this one, `killed-sessions` writes down each session that closed unexpectedly.
 - [`hooks/`](hooks/): `hooks.json`, which wires the session page, the context checkpoint and the update notice to Claude Code's session events, and the few hooks no skill holds.
 - [`hooks.json`](hooks.json): the same for Antigravity, which reads a plugin's hooks from here alone.
 - [`skills/`](skills/): one directory per skill, listed by kind under [Skills](#skills), plus `session-page/`, the scripts and rules behind the session page. [`skills/show/mermaid/`](skills/show/mermaid/) and [`skills/show/struktogramm/`](skills/show/struktogramm/) are skills inside a skill: `show` points to them for Mermaid diagrams, validated with Pele, and for Nassi-Shneiderman diagrams; Claude Code does not list them, and each folder imports into claude.ai as it stands.
@@ -112,7 +112,7 @@ Three parts fit me alone until you change them:
 - `queue`: the workers that wait to start on any machine, in one order, and what each waits for; a spawn hands its worker to it.
 - `room`: start a test suite or a build once the machine has room for it, and show what runs heavy there and what comes next.
 - `ratings`: rate a folder of files or texts one at a time in the browser.
-- `notify`: a desktop notification that stays up while something waits on you, with a button to its tmux session.
+- `notify`: a desktop notification that stays up while something waits on you, with a button to its tmux session; a card in the top bar where my GNOME extension [`ask-card`](https://github.com/MaxWolf-01/dotfiles/tree/master/desktop/ask-card) runs.
 - `sessions`: what this machine's sessions are and do. `sessions id` prints the id mx gave the one it runs in, whose code, its first four signs or a few more, you call it by; `sessions records` finds one on any machine by its id, a name it has or had, or a context's id, and `sessions free` lets a second window go on with it.
 - `idle-caches`: keep the prompt cache of a session alive for about four hours after its last turn, so that going on with it does not write its whole context anew, and show what that cost; it needs a timer that runs `idle-caches renew` every five minutes.
 - `session-index`: name, tag and search past Claude Code sessions.
