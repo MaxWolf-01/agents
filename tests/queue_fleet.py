@@ -315,7 +315,10 @@ class Fleet:
     def runs_on_it(self, words: list[str], **_: object) -> subprocess.CompletedProcess:
         """The commands `lead` runs on its own machine."""
         here, (command, *said) = machine(self.me), (Path(words[0]).name, *words[1:])
-        if why := self.breaks.get(called := " ".join((command, *said[:1])), ""):
+        called = " ".join((command, *said[:1]))
+        if called == "session-copies --led" and called in self.breaks:
+            return subprocess.CompletedProcess(words, 0, "", self.breaks[called])  # a source that does not answer is no failure of it
+        if why := self.breaks.get(called, ""):
             return subprocess.CompletedProcess(words, 1, "", why)
         if why is None:
             raise subprocess.TimeoutExpired(words, 1)

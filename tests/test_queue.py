@@ -638,14 +638,18 @@ def test_a_command_that_an_old_leader_refuses_goes_to_the_new_one(listed: Callab
         queue.leave(A, queue.Ended(time.time(), 0, "lamp-a started"))
     monkeypatch.setattr(queue.leading, "hear", lambda lead: queue.leading.write("heard", " ".join(lead.words)))
     monkeypatch.setattr(queue, "ask_around", lambda: queue.leading.hear(queue.leading.Lead(4, "attic", "faraway")))
-    went = []
+    queue.leading.hear(queue.leading.Lead(3, "faraway", "attic"))
+    went, under = [], []
 
     def answers(words: list[str], **_: object) -> subprocess.CompletedProcess:
         went.append(words[-2])
+        order = shlex.split(words[-1])
+        under.append(order[order.index("--") - 3:order.index("--")])
         return subprocess.CompletedProcess(words, *((94, "lead=4 attic faraway\n", "") if went[-1] == "faraway" else (0, "from attic\n", "")))
     monkeypatch.setattr(queue.subprocess, "run", answers)
     monkeypatch.setattr(queue.subprocess, "call", lambda words: answers(words).returncode)
     assert in_process(queue.main, "wait", "a").returncode == 0 and went == ["faraway", "attic"]
+    assert under == [["3", "faraway", "attic"], ["4", "attic", "faraway"]], "the lead it orders under"
 
 
 def test_a_worker_in_doubt_starts_once_each_machine_has_said_that_it_did_not_start_there(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch) -> None:

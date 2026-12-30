@@ -24,8 +24,8 @@ HYPERVISOR = Path(".local/share/hypervisor")
 INPUTS = Path(".local/share/hypervisor-inputs")
 QUEUE = Path(".local/state/mx/queue/state.json")
 DRAIN = Path(".local/state/drain/log.jsonl")
-DRAIN_RESULTS = Path(".local/state/drain/results")  # a job tells by them, and their times, what is left
-LED = (f"{STATE}/heard", f"{STATE}/began", str(QUEUE), str(DRAIN), f"{DRAIN_RESULTS}/***", f"{HYPERVISOR}/***", f"{INPUTS}/***")
+DRAIN_KEEPS = (Path(".local/state/drain/results"), Path(".local/state/drain/read-public"))  # what its jobs tell by, and by its times, what is left and what is new
+LED = (f"{STATE}/heard", f"{STATE}/began", str(QUEUE), str(DRAIN), *(f"{kept}/***" for kept in DRAIN_KEEPS), f"{HYPERVISOR}/***", f"{INPUTS}/***")
 """What moves with the lead, from a home, as rsync's filter takes it."""
 NOT_LED = (f"{HYPERVISOR}/optchat-pi/auth.json",)  # a sign-in, which each machine makes for itself
 REFUSED = 94  # `lead-number`'s exit for an order under a lead that is over

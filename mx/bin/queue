@@ -1236,7 +1236,9 @@ def changing() -> Iterator[Change]:
                 (DIR / "open").unlink(missing_ok=True)
 
 
-def load(path: Path | None = None) -> State:
+def load(path: Path | None = None, sender: str = "") -> State:
+    """The state here, or at <path> the copy of the one of <sender>, another machine, whose version may know more."""
+    known = lambda kind, said: without_unknown(said, FIELDS[kind], sender) if sender else said  # noqa: E731
     try:
         said = json.loads((path or DIR / "state.json").read_text())
     except FileNotFoundError:
@@ -1244,8 +1246,8 @@ def load(path: Path | None = None) -> State:
     if not isinstance(said["starting"], dict):  # as mx wrote it up to 2026-12-29, when one queue held every worker: [name, user@host] or null
         begun = dict([said["starting"]] if said["starting"] else [])
         said |= {"starting": {one["name"]: {"on": begun[one["name"]], "at": one["asked"]} for one in said["waiting"] if one["name"] in begun}, "deaf": [], "line": {}}
-    return State(**{**said, "waiting": tuple(item_from(one) for one in said["waiting"]), "first": tuple(said["first"]), "deaf": tuple(said["deaf"]), "doubts": {name: tuple(where) for name, where in said.get("doubts", {}).items()}, "line": Line(**said["line"]), "booted": Booted(**said.get("booted", {})),
-                    "starting": {name: Start(**begun) for name, begun in said["starting"].items()}, "ended": {name: Ended(**how) for name, how in said["ended"].items()}})
+    return State(**{**known(State, said), "waiting": tuple(item_from(known(Item, one)) for one in said["waiting"]), "first": tuple(said["first"]), "deaf": tuple(said["deaf"]), "doubts": {name: tuple(where) for name, where in said.get("doubts", {}).items()}, "line": Line(**known(Line, said["line"])), "booted": Booted(**known(Booted, said.get("booted", {}))),
+                    "starting": {name: Start(**known(Start, begun)) for name, begun in said["starting"].items()}, "ended": {name: Ended(**known(Ended, how)) for name, how in said["ended"].items()}})
 
 
 def item_from(said: Mapping) -> Item:
@@ -1257,7 +1259,7 @@ def outcome_from(said: Mapping, sender: str) -> Outcome:
     return Outcome(**{**without_unknown(said, FIELDS[Outcome], sender), "ended": ended})
 
 
-FIELDS = {kind: tuple(one.name for one in fields(kind)) for kind in (Item, Ended, Outcome)}
+FIELDS = {kind: tuple(one.name for one in fields(kind)) for kind in (State, Item, Line, Booted, Start, Ended, Outcome)}
 
 
 def without_unknown(said: Mapping, known: Collection[str], sender: str) -> dict:

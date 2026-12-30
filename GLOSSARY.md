@@ -222,13 +222,13 @@ _In code_: `keeper`
 _Avoid_: server, master, the queue's machine
 
 **Lead**:
-Being the one machine that orders the others' work: the queue keeper, on which the hypervisor and the drain run too.
+Being the one machine that orders the others' work and holds what there is only one of.
 That machine is the leader.
 _In code_: `lead`, `leading`
 _Avoid_: role, primary, master, leader election (the user moves it)
 
 **Lead number**:
-How often the lead has moved, by which a machine tells the one that leads from one that led.
+What a move of the lead is known by, higher than that of any move its machine had heard of: it tells the machine that leads from one that led.
 _In code_: `lead-number`
 _Avoid_: epoch, term, version
 

@@ -243,6 +243,8 @@ class LinesComeAndGo(RuleBasedStateMachine):
             self.every_line_is_back()
             self.fleet.now += 2 * 86400  # past every hold
             self.fleet.full = set()
+            if self.put_back and not self.fleet.leaders():
+                self.fleet.lead(PC)  # as the user has to (ADR 0010, Costs)
             for _ in range(2 * len(self.asked) + 2):
                 self.fleet.looks(LAPTOP)
                 self.fleet.looks(PC)
@@ -251,7 +253,8 @@ class LinesComeAndGo(RuleBasedStateMachine):
             for call in self.fleet.typed:
                 self.fleet.begins(call)
             self.none_has_started_twice()
-            for ask in () if self.put_back else self.asked:
+            # What was asked for on pc since the backup is gone with its disk.
+            for ask in [one for one in self.asked if one[0][-1] in "xy"] if self.put_back else self.asked:
                 assert self.fleet.made[ask] or ask in self.dropped | self.fleet.failed | self.refused, f"{ask} never started"
         finally:
             self.patch.undo()

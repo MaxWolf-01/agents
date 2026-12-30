@@ -25,7 +25,7 @@ The rest is an agent's call of the same day, which max has not confirmed.
   A machine that may not lead, as xmg19, keeps the number too, so two that cannot reach each other can hear of a move through it.
 - **After a boot a machine that led waits to be told.**
   Until another machine answers, or the user says so, it starts the workers asked for on it and gives no orders, and no hypervisor starts.
-  The boot is the moment to ask, since a machine that was off or put back has booted.
+  The boot is the moment to ask, since a machine that was off or put back has booted; one that only slept is not asked (Costs).
 - **A hand-over and a dead machine go the same way**, through the copy that `session-copies` keeps of each machine.
   A leader that answers ends its hypervisor and what its drain runs, and is copied once more. A dead one is gone on from as it was last copied, once the user has said that it is off.
 - **A machine leads from the moment it has taken the state over**, and not from when it was named.
@@ -52,10 +52,11 @@ The rest is an agent's call of the same day, which max has not confirmed.
 
 ## 5 Costs
 
-- With a dead leader, up to two minutes of the queue's moves, the hypervisor's memory and the drain's log and results are missing, and stay on its disk.
+- With a dead leader, up to two minutes of the queue's moves, the hypervisor's memory and the drain's log and what its jobs keep are missing, and stay on its disk.
   So are the earlier versions of the hypervisor's memory, whose git repository no copy holds: one copied while it is written to may be broken.
 - If the user says that a machine is off and it is only cut off, both lead until one of the others has reached it.
 - An old leader that comes back hears of the new one within two minutes, or within 30 seconds while something waits in its queue.
+  A leader that slept while another took over goes on for as long: its hypervisor with the turn it was in, its drain with the next item.
 - A machine whose disk was put back and that reaches no other starts the workers its old state lists, as it cannot ask.
   Where only some answer and none of them has had a start it does not know of, it goes on too: a sleeping laptop would hold up every worker after each boot otherwise.
 - A leader whose disk was put back to before it took over leads no more, and nobody does until the user types `lead <it>` or names another.

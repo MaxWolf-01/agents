@@ -323,7 +323,7 @@ def run_cases(work: Path) -> None:
 
     leader = homes / "leader/max"
     led = {str(write(leader / part, "{}").relative_to(leader)) for part in (
-        ".local/state/mx/lead/heard", ".local/state/mx/lead/began", ".local/state/drain/log.jsonl", ".local/state/drain/results/papers/a.md", ".local/share/hypervisor/optchat/profiles/hv/main.jsonl", ".local/share/hypervisor-inputs/a.md")}
+        ".local/state/mx/lead/heard", ".local/state/mx/lead/began", ".local/state/drain/log.jsonl", ".local/state/drain/results/papers/a.md", ".local/state/drain/read-public/reviews/list.json", ".local/share/hypervisor/optchat/profiles/hv/main.jsonl", ".local/share/hypervisor-inputs/a.md")}
     led.add(str(write(leader / ".local/state/mx/queue/state.json", json.dumps({"writes": 12, "waiting": ["newer"]}, indent=1)).relative_to(leader)))
     write(leader / ".local/share/hypervisor/optchat-pi/auth.json", "a sign-in")
     write(leader / ".local/state/mx/lead/said", "a boot")
@@ -332,13 +332,14 @@ def run_cases(work: Path) -> None:
     check("what moves with the lead is copied, the sign-in and what is the machine's own not", {*led, ".claude/projects/p/aaaa.jsonl"}, tree(root / "leader/max"))
     write(leader / ".claude/projects/p/bbbb.jsonl", "{}\n")
     write(leader / ".local/state/drain/log.jsonl", "later")
+    of_a_move = {str(write(leader / part, "{}").relative_to(leader)) for part in (".local/share/hypervisor/.git/HEAD", ".local/state/mx/sessions/ids/hypervisor-1")}
     done = pull("leader", led=True)
-    check("--led refreshes that alone and leaves the rest of the copy", (0, "later", {*led, ".claude/projects/p/aaaa.jsonl"}),
+    check("--led refreshes that alone, with the hypervisor's session and its memory's history, and leaves the rest of the copy", (0, "later", {*led, *of_a_move, ".claude/projects/p/aaaa.jsonl"}),
           (done.returncode, (root / "leader/max/.local/state/drain/log.jsonl").read_text(), tree(root / "leader/max")))
     write(leader / ".local/state/mx/queue/state.json", json.dumps({"writes": 4, "waiting": ["older"]}, indent=1))
     done = pull("leader")
     kept = root / "leader/max.led-12"
-    check("a source whose queue was written fewer times than its copy had its disk put back: what the copy held is kept, and said", (led, 12, 4, True),
+    check("a source whose queue was written fewer times than its copy had its disk put back: what the copy held is kept, and said", ({*led, ".local/share/hypervisor/.git/HEAD"}, 12, 4, True),
           (tree(kept), *(json.loads((at / ".local/state/mx/queue/state.json").read_text())["writes"] for at in (kept, root / "leader/max")), str(kept) in done.stderr))
 
     write(root / "leader/max/.local/state/drain/log.jsonl", "as a pull that broke off left it")

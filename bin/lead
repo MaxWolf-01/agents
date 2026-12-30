@@ -167,10 +167,10 @@ def take_the_lead(off: bool) -> list[str]:
         said += from_a_copy(holder)
     before = leading.began(None if holder == here() else copy_of(holder) / leading.STATE)
     stamp = f"before-lead-{lead.number}-{int(time.time())}"
-    if holder != here():
-        said += install(copy_of(holder), stamp)
+    if holder != here() and copied_at(holder):
+        said += install(copy_of(holder), stamp, holder)
     ran = holder if before else hypervisor_of_before_the_first_move(lead, holder)
-    if ran != here():
+    if ran != here() and copied_at(ran):
         said += install_hypervisor(copy_of(ran), stamp)
     leading.begin(lead)
     silent = leading.ask_around(machines, here())
@@ -198,7 +198,9 @@ def the_state(lead: Lead, known: Lead, off: bool) -> Found:
         if answer.holds is None and not off and not confirmed(holder, answer.why):
             stands = f"{' and '.join(let_go)} has let go, so nobody leads now; `lead {let_go[0]}` gives it back" if let_go else "Nothing has changed"
             fail(f"{stands}. If {holder} is off, `lead {here()} --off` goes on without it", 1)
-        if answer.holds is None and known.name == holder and known.before not in ("-", holder) and leading.began(copy_of(holder) / leading.STATE) != known.number:
+        was_named = known.name == holder and known.before not in ("-", holder)
+        seen_to_lead = leading.began(copy_of(holder) / leading.STATE) == known.number
+        if answer.holds is None and was_named and not seen_to_lead:
             at = copied_at(holder)
             said = (*said, (f"the newest copy here of what {holder} held, made {ago(at)}, does not show" if at else f"there is no copy of what {holder} held to show")
                     + f" that it took over: what it led since then, if it did, is missing and stays on {holder}'s disk")
@@ -236,8 +238,10 @@ def let_go(lead: Lead) -> dict:
     if asked_before:
         holds = known.before
     else:
-        entry = leading.leader(machines)
-        holds = here() if entry["name"] == here() and leading.began() == known.number else known.before if entry["name"] == here() else entry["name"]
+        holds = leading.leader(machines)["name"]
+        if holds == here() and leading.began() != known.number:  # named, and never took over
+            holds = known.before
+        # Before what runs here ends: a start asked for meanwhile is then refused.
         known = leading.hear(Lead(lead.number, lead.name, holds))
         if known.name != lead.name:
             fail(f"{known.name} leads, by a later move", 1)
@@ -286,12 +290,12 @@ def waiting_elsewhere(silent: Mapping[str, str | None]) -> list[str]:
 # --- what moves
 
 
-def install(copy: Path, stamp: str) -> list[str]:
-    """Takes over the queue's order and the drain's log and results from a copy; what is put aside for them."""
+def install(copy: Path, stamp: str, holder: str) -> list[str]:
+    """Takes over the queue's order and the drain's log and what its jobs keep from a copy; what is put aside for them."""
     if (copy / leading.QUEUE).exists():
         with queue.changing() as change:
-            change.to(queue.taken_over(change.state, queue.load(copy / leading.QUEUE), hosts.here()))
-    return [line for part in (leading.DRAIN, leading.DRAIN_RESULTS) if (copy / part).exists() for line in put_in_place(copy / part, Path.home() / part, stamp)]
+            change.to(queue.taken_over(change.state, queue.load(copy / leading.QUEUE, holder), hosts.here()))
+    return [line for part in (leading.DRAIN, *leading.DRAIN_KEEPS) if (copy / part).exists() for line in put_in_place(copy / part, Path.home() / part, stamp)]
 
 
 def hypervisor_of_before_the_first_move(lead: Lead, holder: str) -> str:
@@ -299,7 +303,7 @@ def hypervisor_of_before_the_first_move(lead: Lead, holder: str) -> str:
     for entry in hosts.machines():
         if entry.get("queue") and entry["name"] not in (here(), holder) and ask_to_let_go(entry, lead).holds:
             refresh(entry)
-    stores = {one["name"]: (Path.home() if one["name"] == here() else copy_of(one["name"])) / leading.HYPERVISOR for one in hosts.machines() if one.get("queue")}
+    stores = {one["name"]: (Path.home() if one["name"] == here() else copy_of(one["name"])) / leading.HYPERVISOR for one in hosts.machines() if one.get("queue") and (one["name"] == here() or copied_at(one["name"]))}
     return max([here(), *stores], key=lambda name: last_written(stores[name]))
 
 

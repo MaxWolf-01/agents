@@ -352,8 +352,10 @@ COMMANDS = {"run": Run, "set": Set, "prompt": Prompt, "plan": Plan, "status": St
 
 def main() -> None:
     args = sys.argv[1:] or ["status"]
-    if args[0] not in ("-h", "--help", "meter", "run", "_item", "_let-go") and (host := elsewhere()):
-        go_to(host, args)
+    while args[0] not in ("-h", "--help", "meter", "run", "_item", "_let-go") and (host := elsewhere()):
+        code = there(host, args)
+        if code != leading.REFUSED or elsewhere() == host:
+            sys.exit(code)
     if args[0] == "_let-go":
         let_go()
         return
@@ -415,14 +417,22 @@ def let_go() -> None:
             await_end(run)
 
 
-def go_to(host: str, args: list[str]) -> NoReturn:
-    """Becomes the same command on `host`. A shell that ssh starts for one command has no Nix profile on its PATH, where uv is."""
+def there(host: str, args: list[str]) -> int:
+    """The same command on `host`, as an order under the lead known here: its exit, or `leading.REFUSED` where that one knows of a
+    later lead, which this machine then has heard of too. A shell that ssh starts for one command has no Nix profile on its PATH, where uv is."""
     here = Path(__file__).resolve()
     if not here.is_relative_to(Path.home()):
         die(f"{here} is not under the home directory, so {host} has none at the same place")
     command = shlex.join([f"DRAIN_WHO={WHO}", str(here.relative_to(Path.home())), *args])
     remote = f'PATH="$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:$PATH" env {command}'
-    os.execvp("ssh", ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30", host, remote])
+    order = shlex.join(leading.numbered(leading.heard(), ["sh", "-c", remote]))
+    try:
+        code = subprocess.call(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30", host, order])
+    except KeyboardInterrupt:
+        return 130
+    if code == leading.REFUSED:
+        leading.ask_around(leading.listed(), os.uname().nodename)
+    return code
 
 
 def die(message: str) -> NoReturn:
@@ -1046,6 +1056,7 @@ class Loop:
         self.lead = lead and Inotify(lead, Inotify.PUT_THERE)
         if self.lead:
             self.selector.register(self.lead.fd, selectors.EVENT_READ, "lead")
+            self.led_away = elsewhere() is not None  # it may have moved before the watch was there
         self.woken, self.wake = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
         self.selector.register(self.woken, selectors.EVENT_READ, "wake")
         closed_with(self, self.woken, self.wake)  # not at the end of `loop`: a thread of `watch` may still write to `wake`
@@ -1053,7 +1064,7 @@ class Loop:
         self.watched: set[str] = set()
         self.probes: dict[object, Probe] = {}
         self.asked: dict[object, float] = {}
-        self.ending = False
+        self.ending = self.led_away
 
     def loop(self) -> None:
         signal.set_wakeup_fd(self.wake)
