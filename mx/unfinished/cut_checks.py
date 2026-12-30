@@ -39,7 +39,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import unfinished as module  # noqa: E402
-from unfinished import Unfinished, Work  # noqa: E402
+from unfinished import States, Unfinished, Work  # noqa: E402
 
 START = 1_800_000_000
 MACHINES = ("pc", "laptop")
@@ -347,17 +347,17 @@ def calls(case: str) -> None:
     if case == "calls-normal":
         durable = module.connected
         module.connected = lambda *args: (db := durable(*args), db.execute("PRAGMA synchronous = NORMAL"))[0]
-    unfinished = Unfinished()
+    unfinished, states = Unfinished(), States()
     os.environ["UNFINISHED_WORK"] = "a:1"
     held = Work(unfinished, "a:1")
     count = lambda old: {"highest": old["highest"] + 1 if old else 1}
     ruined = lambda: zeroed(unfinished.store.number_file(), 0)
-    steps = [lambda: unfinished.put("a:1", {"n": 1}, ["true"]), lambda: unfinished.put("a:2", None, ["true"], START + 60), lambda: unfinished.change("numbers", count),
-             lambda: held.begin("one"), lambda: held.finish("one", "gave"), lambda: unfinished.change("numbers", count),
+    steps = [lambda: unfinished.put("a:1", {"n": 1}, ["true"]), lambda: unfinished.put("a:2", None, ["true"], START + 60), lambda: states.change("numbers", count),
+             lambda: held.begin("one"), lambda: held.finish("one", "gave"), lambda: states.change("numbers", count),
              lambda: unfinished.put("a:3", {"body": "x" * 9000}), lambda: unfinished.end("a:1"), lambda: unfinished.put("a:1"), lambda: unfinished.end("a:3"), lambda: unfinished.end("a:2")]
     if case == "damaged":
-        steps = [lambda: unfinished.put("a:1", {"n": 1}), lambda: unfinished.put("a:2", {"body": "x" * 9000}), lambda: unfinished.change("numbers", count), unfinished.store.copy, ruined,
-                 lambda: unfinished.put("a:3"), lambda: unfinished.change("numbers", count), lambda: unfinished.end("a:1"), unfinished.store.copy, ruined, lambda: unfinished.end("a:2")]
+        steps = [lambda: unfinished.put("a:1", {"n": 1}), lambda: unfinished.put("a:2", {"body": "x" * 9000}), lambda: states.change("numbers", count), unfinished.store.copy, ruined,
+                 lambda: unfinished.put("a:3"), lambda: states.change("numbers", count), lambda: unfinished.end("a:1"), unfinished.store.copy, ruined, lambda: unfinished.end("a:2")]
     with open(Path(os.environ["WORLD"]) / "returned", "a") as file:
         for call in steps:
             call()
@@ -372,7 +372,7 @@ def zeroed(file: Path, block: int) -> None:
 
 
 def all_there(unfinished: Unfinished) -> dict:
-    return {**{name: unfinished.show(name) for name in ("a:1", "a:2", "a:3")}, "numbers": unfinished.state("numbers"),
+    return {**{name: unfinished.show(name) for name in ("a:1", "a:2", "a:3")}, "numbers": States(unfinished.at).show("numbers"),
             "unfinished": sorted(work["name"] for work in unfinished.all("a:"))}
 
 

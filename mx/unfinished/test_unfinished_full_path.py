@@ -162,17 +162,17 @@ def test_a_step_that_was_cut_off_is_done_once_its_caller_has_looked(world: Path)
 
 @pytest.mark.starts_process
 def test_a_filter_that_hangs_holds_up_nobody_and_one_that_fails_changes_nothing(world: Path, signals: Signals) -> None:
-    run("unfinished change n -- echo 1")
-    hangs = subprocess.Popen(["unfinished", "change", "n", "--", "sh", "-c", f"cat; echo waits > {signals.at}; read -r _ < {world}/never"], stdout=subprocess.DEVNULL, start_new_session=True)
+    run("mx-state change n -- echo 1")
+    hangs = subprocess.Popen(["mx-state", "change", "n", "--", "sh", "-c", f"cat; echo waits > {signals.at}; read -r _ < {world}/never"], stdout=subprocess.DEVNULL, start_new_session=True)
     os.mkfifo(world / "never")
     try:
         assert signals.next() == "waits"
-        assert run("unfinished put a:1 && unfinished change other -- echo 2 && unfinished change n -- jq '. + 1' && unfinished end a:1 && unfinished list").stdout == "new\n2\n2\nnothing unfinished\n"
+        assert run("unfinished put a:1 && mx-state change other -- echo 2 && mx-state change n -- jq '. + 1' && unfinished end a:1 && unfinished list").stdout == "new\n2\n2\nnothing unfinished\n"
         assert hangs.poll() is None
     finally:
         os.killpg(hangs.pid, signal.SIGKILL)
         hangs.wait()
-    assert run("unfinished change n -- sh -c 'echo 9; exit 4'").returncode == 4 and run("unfinished state n").stdout == "2\n"
+    assert run("mx-state change n -- sh -c 'echo 9; exit 4'").returncode == 4 and run("mx-state show n").stdout == "2\n"
 
 
 # --- copies

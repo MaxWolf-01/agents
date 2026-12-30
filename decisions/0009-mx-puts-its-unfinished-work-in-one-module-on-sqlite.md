@@ -14,7 +14,7 @@ max ruled on 2026-12-30 that it is SQLite "only if it's the better choice, right
 
 ## 2 Decision
 
-- One implementation, in Python with nothing but its standard library, which the other languages call as the command `unfinished`.
+- One implementation, in Python with nothing but its standard library, which the other languages call as the commands `unfinished`, for work and messages, and `mx-state`, for state.
 - One database, with a rollback journal that is emptied at each commit, and `synchronous=FULL`.
 - Every record carries a checksum, and a database that is damaged is replaced by what can be read of it and of the last copy.
 - The table has no index: a changed byte in one hid records from every lookup, and SQLite said nothing.

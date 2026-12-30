@@ -18,7 +18,7 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, rule, run_stat
 
 import unfinished as module
 from cut_checks import zeroed
-from unfinished import CutOff, Unfinished, Work, main
+from unfinished import CutOff, States, Unfinished, Work, main, state_main
 
 NOON = 1_800_000_000.0
 
@@ -45,6 +45,11 @@ def unfinished(tmp_path: Path, clock: Callable, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("UNFINISHED_DIR", str(tmp_path / "unfinished"))
     monkeypatch.delenv("UNFINISHED_WORK", raising=False)
     return Unfinished()
+
+
+@pytest.fixture
+def states(unfinished: Unfinished) -> States:
+    return States()
 
 
 def stand(unfinished: Unfinished) -> dict[str, str]:
@@ -221,31 +226,31 @@ def test_the_watch_runs_eight_at_once() -> None:
 # --- a state
 
 
-def test_a_state_changed_by_many_at_once_loses_no_change(unfinished: Unfinished) -> None:
-    each = [threading.Thread(target=lambda: [Unfinished().change("n", lambda old: (old or 0) + 1) for _ in range(10)]) for _ in range(6)]
+def test_a_state_changed_by_many_at_once_loses_no_change(states: States) -> None:
+    each = [threading.Thread(target=lambda: [States().change("n", lambda old: (old or 0) + 1) for _ in range(10)]) for _ in range(6)]
     for one in each:
         one.start()
     for one in each:
         one.join()
-    assert unfinished.state("n") == 60
+    assert states.show("n") == 60
 
 
-def test_who_changes_a_state_slowly_holds_nobody_up_and_changes_what_they_left(unfinished: Unfinished) -> None:
+def test_who_changes_a_state_slowly_holds_nobody_up_and_changes_what_they_left(states: States) -> None:
     met = []
 
     def slow(old: int | None) -> int:
         met.append(old)
         if len(met) == 1:  # meanwhile, in one thread: whatever waited for this would wait for ever
-            assert Unfinished().change("n", lambda _: 10) == 10 and Unfinished().put("job:other") and Unfinished().change("other", lambda _: 1) == 1
+            assert States().change("n", lambda _: 10) == 10 and Unfinished().put("job:other") and States().change("other", lambda _: 1) == 1
         return (old or 0) + 1
-    assert unfinished.change("n", slow) == 11 and met == [None, 10]
+    assert states.change("n", slow) == 11 and met == [None, 10]
 
 
-def test_a_change_that_fails_leaves_the_state(unfinished: Unfinished) -> None:
-    unfinished.change("n", lambda _: {"a": 1})
+def test_a_change_that_fails_leaves_the_state(states: States) -> None:
+    states.change("n", lambda _: {"a": 1})
     with pytest.raises(ZeroDivisionError):
-        unfinished.change("n", lambda _: 1 / 0)
-    assert unfinished.state("n") == {"a": 1} and unfinished.state("none") is None
+        states.change("n", lambda _: 1 / 0)
+    assert states.show("n") == {"a": 1} and states.show("none") is None
 
 
 # --- a copy
@@ -284,7 +289,7 @@ def filled(unfinished: Unfinished, n: int = 60) -> dict[str, dict]:
     """Messages, work and a state, each of a length of its own."""
     for one in range(n):
         unfinished.put(f"mail:{one}", {"body": "x" * (one * 37 % 900)})
-    unfinished.change("numbers", lambda _: {"highest": 7})
+    States(unfinished.at).change("numbers", lambda _: {"highest": 7})
     return {name: unfinished.show(name) for name in (f"mail:{one}" for one in range(n))}
 
 
@@ -305,7 +310,7 @@ def test_whatever_block_is_damaged_nothing_older_than_the_copy_is_lost(unfinishe
         shutil.rmtree(unfinished.at / "2", ignore_errors=True)
         file.write_bytes(whole)
         zeroed(file, block)
-        assert there(unfinished, was) == set(was) and unfinished.state("numbers") == {"highest": 7}, f"block {block}"
+        assert there(unfinished, was) == set(was) and States(unfinished.at).show("numbers") == {"highest": 7}, f"block {block}"
         late += unfinished.show("mail:late") is not None
         assert unfinished.put(f"new:{block}"), "it goes on"
         noticed = [work for work in unfinished.all("unfinished:damaged-")]
@@ -328,7 +333,7 @@ def test_a_few_changed_bytes_never_make_a_record_another(tmp_path_factory: pytes
     for at in data.draw(st.lists(st.integers(0, len(raw) - 1), min_size=1, max_size=5)):
         raw[at] ^= data.draw(st.integers(1, 255))
     file.write_bytes(raw)
-    assert there(unfinished, was) == set(was) and unfinished.state("numbers") == {"highest": 7}
+    assert there(unfinished, was) == set(was) and States(unfinished.at).show("numbers") == {"highest": 7}
 
 
 @pytest.mark.parametrize(("at", "bits"), [(16, 16), (18, 16), (19, 16), (47, 16), (59, 3)], ids=["page size", "write version", "read version", "schema format", "encoding"])
@@ -478,6 +483,26 @@ def test_a_disk_that_damages_whatever_it_is_given_is_an_error(unfinished: Unfini
 # --- the command
 
 
+def test_states_are_shown_and_changed_by_a_command_of_their_own_and_are_no_work(unfinished: Unfinished, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    def told(*args: str) -> object:
+        assert state_main(list(args)) == 0
+        return json.loads(capsys.readouterr().out)
+    filters = lambda code, text: monkeypatch.setattr(module.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, code, text))
+    unfinished.put("starts:job")
+    assert told("show") == {} and told("show", "starts") is None
+    filters(0, "[1, 2]")
+    assert told("change", "starts", "--", "a-filter") == [1, 2] == told("show", "starts") and told("show") == {"starts": [1, 2]}
+    filters(4, "[3]")
+    with pytest.raises(SystemExit) as left:
+        state_main(["change", "starts", "--", "a-filter"])
+    assert left.value.code == 4 and told("show", "starts") == [1, 2]
+    for wrong in (["change", "starts"], ["change", "a b", "--", "a-filter"]):
+        with pytest.raises(SystemExit):
+            filters(0, "1")
+            state_main(wrong)
+    assert told("show") == {"starts": [1, 2]} and [work["name"] for work in unfinished.find("starts")] == ["starts:job"]
+
+
 @pytest.fixture
 def said(unfinished: Unfinished, capsys: pytest.CaptureFixture) -> Callable[..., tuple[int, str]]:
     def run(*args: str) -> tuple[int, str]:
@@ -489,24 +514,19 @@ def said(unfinished: Unfinished, capsys: pytest.CaptureFixture) -> Callable[...,
 def test_one_command_finds_a_piece_of_work_by_a_part_of_its_name(unfinished: Unfinished, said: Callable) -> None:
     unfinished.put("job:build-api", {"tell": "rkft"}, ["job-end", "go"], NOON + 100_000)
     unfinished.put("job:docs", go=["job-end", "go"])
-    unfinished.change("starts:max@pc", lambda _: {"highest": 7})
     code, text = said("show", "api")
     assert code == 0 and "job:build-api  due 20" in text and "job-end go job:build-api" in text and '"tell": "rkft"' in text and "`unfinished end job:build-api`" in text
     assert json.loads(said("show", "docs", "--json")[1])["name"] == "job:docs"
-    assert said("show", "max@pc") == (0, 'starts:max@pc  state\n{\n "highest": 7\n}')
     code, text = said("show", "job:")
     assert code == 1 and "job:build-api" in text and "job:docs" in text
-    assert [one["name"] for one in json.loads(said("show", "s", "--json")[1])] == ["job:docs", "starts:max@pc"]
-    assert "starts:max@pc  state" in said("show", "s")[1]
+    assert [one["name"] for one in json.loads(said("show", "job:", "--json")[1])] == ["job:build-api", "job:docs"]
     assert said("show", "nothing") == (1, "")
     unfinished.end("job:docs")
     assert "job:docs  ended" in said("show", "docs")[1]
 
 
-def test_a_filter_and_the_command_of_a_step_give_their_result_and_their_exit(unfinished: Unfinished, said: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_command_of_a_step_gives_its_result_and_its_exit(unfinished: Unfinished, said: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
     ends = lambda code, text: monkeypatch.setattr(module.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, code, text))
-    ends(0, "[1, 2]")
-    assert said("change", "n", "--", "a-filter") == (0, "[1, 2]") and unfinished.state("n") == [1, 2]
     unfinished.put("job:a", go=["prog"])
     monkeypatch.setenv("UNFINISHED_WORK", "job:a")
     monkeypatch.setenv("UNFINISHED_FD", "0")
@@ -587,8 +607,6 @@ def test_the_commands_of_a_shell_do_as_the_calls_do(unfinished: Unfinished, said
     with pytest.raises(SystemExit, match="nothing named job:b waits here"):
         main(["resume", "job:b"])
     assert said("go", "job:b") == (0, "job:b  ended")
-    unfinished.change("n", lambda _: [1])
-    assert said("state", "n") == (0, "[1]")
     assert said("copy") == (0, str(unfinished.at / "copy.db")) and said("copy", str(tmp_path / "to.db")) == (0, str(tmp_path / "to.db"))
     with pytest.raises(SystemExit, match="bad name"):
         main(["put", "a b"])
@@ -622,7 +640,7 @@ class AgainstADictionary(RuleBasedStateMachine):
     @rule()
     def change(self) -> None:
         self.now["n"] = self.now.get("n", 0) + 1
-        assert self.unfinished.change("n", lambda old: (old or 0) + 1) == self.now["n"]
+        assert States(self.unfinished.at).change("n", lambda old: (old or 0) + 1) == self.now["n"]
 
     @rule()
     def copy(self) -> None:
@@ -645,7 +663,7 @@ class AgainstADictionary(RuleBasedStateMachine):
 
     def stands(self) -> dict:
         works = {name: self.unfinished.show(name) for name in {*self.now, *self.copied} - {"n"}}
-        count = self.unfinished.state("n")
+        count = States(self.unfinished.at).show("n")
         return {name: (len(work["about"]), bool(work["ended"])) for name, work in works.items() if work} | ({"n": count} if count else {})
 
     @invariant()

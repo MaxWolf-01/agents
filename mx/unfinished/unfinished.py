@@ -26,19 +26,16 @@ nobody holds: after a crash, after a boot, and when it is due.
     unfinished list [PREFIX] [--json] [--plain]
                               all unfinished work on this machine, whose ever it is. A step that has begun and not ended has a `…`.
     unfinished show <name> [--json] [--plain]
-                              one piece of work or one state, finished or not, by its name or any part of it. Where several match it lists
-                              them and exits 1.
-    unfinished change <state> -- FILTER
-                              gives FILTER the state as JSON (null at first) and stores what it prints, whole, or nothing where it fails,
-                              whose exit it then has. Nothing waits for FILTER: where another changed the state meanwhile, FILTER is run
-                              again on what that one left.
-    unfinished state <state>  prints it as JSON.
+                              one piece of work, finished or not, by its name or any part of it. Where several match it lists them and
+                              exits 1.
     unfinished copy [FILE]    a whole copy, made while others write, over FILE or over the machine's own, `copy.db`.
                               `unfinished watch` makes that one ten minutes after the last where anything changed. A backup takes a copy
                               and never the live file.
     unfinished watch          the service.
 
-JSON schemas. list: [WORK]. show: WORK, or {"name", "state": JSON} of a state.
+What a program has to know from one run to the next, and is no work, is a state: `mx-state --help`. Both are in one database.
+
+JSON schemas. list: [WORK]. show: WORK, or [WORK] where several match.
 
     WORK = {"name", "stands": "running"|"ready"|"cut off"|"due"|"put off"|"set aside"|"message"|"ended", "about": JSON, "go": [str],
             "asked", "due": epoch|null, "steps": {step: {"began", "again", "ended", "gave"}}, "fails", "off", "aside": epoch|null,
@@ -53,8 +50,26 @@ Examples:
 
     unfinished put job:build --go "job-end go" --about '{"tell": "rkft"}'
     unfinished show build
-    unfinished change starts -- jq '.highest += 1'
     unfinished copy /mnt/backup/unfinished.db
+"""
+
+STATE_DOC = """The states of mx's programs: what one has to know from one run to the next, and may not lose in a crash, an outage or a reboot.
+
+    mx-state show [<state>]   prints it as JSON, null where there is none; without a name, every state here by its name.
+    mx-state change <state> -- FILTER
+                              gives FILTER the state as JSON (null at first), stores what it prints, whole, and prints that. Where FILTER
+                              fails nothing is stored, and the exit is FILTER's. Nothing waits for FILTER: where another changed the state
+                              meanwhile, FILTER is run again on what that one left.
+
+They are in the database of `unfinished`, whose --help says where that is and what happens when it is damaged.
+
+JSON schema. show without a name: {name: JSON}.
+
+Examples:
+
+    mx-state change starts -- jq '.highest += 1'
+    mx-state show starts | jq .highest
+    mx-state show | jq keys
 """
 
 import contextlib
@@ -216,6 +231,9 @@ class Store:
 
     def change(self, kind: str, name: str, how: Callable[[dict | None], dict | None]) -> dict | None:
         """What `how` makes of the record, or None where it leaves it."""
+        if not NAME.fullmatch(name):
+            raise ValueError(f"bad name {name!r}")
+
         def changed(db: sqlite3.Connection) -> dict | None:
             db.execute("BEGIN IMMEDIATE")
             old = read(db, kind, name)
@@ -224,16 +242,27 @@ class Store:
                 write(db, kind, name, new or old, new=not old)
             db.execute("COMMIT")
             return new
-        return self.using(changed, alone=True)
+        new = self.using(changed, alone=True)
+        self.poke()
+        return new
+
+    def poke(self) -> None:
+        """Tells the watch that something has changed. Without one there is nobody to tell: it looks at everything as it starts."""
+        with contextlib.suppress(OSError):
+            fd = os.open(self.at / "poke", os.O_WRONLY | os.O_NONBLOCK)
+            try:
+                os.write(fd, b".")
+            finally:
+                os.close(fd)
 
     def unfinished(self, prefix: str = "") -> list[dict]:
         return self.using(lambda db: unfinished(db, prefix))
 
-    def named(self, part: str) -> list[tuple[str, str]]:
-        """The kind and the name of each record that has this in its name, the unfinished first."""
-        def those(db: sqlite3.Connection) -> list[tuple[str, str]]:
+    def named(self, kind: str, part: str = "") -> list[str]:
+        """The names that have this in them, the unfinished first."""
+        def those(db: sqlite3.Connection) -> list[str]:
             looked_through(db)
-            return db.execute("SELECT kind, name FROM records WHERE instr(name, ?) ORDER BY ended, name", (part,)).fetchall()
+            return [name for name, in db.execute("SELECT name FROM records WHERE kind = ? AND instr(name, ?) ORDER BY ended, name", (kind, part))]
         return self.using(those)
 
     def forget(self, before: float) -> None:
@@ -498,33 +527,45 @@ def next_of(works: list[dict], running: dict[str, int], rests: dict[str, float],
 # --- the module
 
 
-class Unfinished:
+def place() -> Path:
+    """Not by $XDG_STATE_HOME, which a login over ssh and a service of the same user need not both have."""
+    return Path(os.environ.get("UNFINISHED_DIR") or Path.home() / IN_A_HOME)
+
+
+class States:
     def __init__(self, at: Path | None = None):
-        # Not by $XDG_STATE_HOME, which a login over ssh and a service of the same user need not both have.
-        self.at = at or Path(os.environ.get("UNFINISHED_DIR") or Path.home() / IN_A_HOME)
-        self.store = Store(self.at)
+        self.store = Store(at or place())
 
-    def put(self, name: str, about: object = None, go: list[str] | tuple = (), due: float | None = None) -> bool:
-        """New work or a message, whether it is new. Harmless to repeat."""
-        return bool(self._change("work", name, lambda old: None if old else fresh(name, about, list(go), due)))
+    def show(self, name: str) -> object:
+        return (self.store.read("state", name) or {"state": None})["state"]
 
-    def end(self, name: str) -> bool:
-        return bool(self._change("work", name, lambda old: {**old, "ended": now()} if old and not old["ended"] else None))
-
-    def resume(self, name: str, cut: bool = False) -> bool:
-        return bool(self._change("work", name, lambda old: None if not old or old["ended"] else {
-            **old, "aside": None, "fails": 0, "due": None, "steps": {step: one for step, one in old["steps"].items() if not cut or "ended" in one}}))
+    def all(self) -> dict[str, object]:
+        return {name: self.show(name) for name in self.store.named("state")}
 
     def change(self, name: str, how: Callable[[object], object]) -> object:
         """What `how` makes of the state. Nobody waits for it: it is called again where another changed the state meanwhile."""
         while True:
             old = self.store.read("state", name)
             new = {"state": how(old and old["state"])}
-            if self._change("state", name, lambda there: new if there == old else None):
+            if self.store.change("state", name, lambda there: new if there == old else None):
                 return new["state"]
 
-    def state(self, name: str) -> object:
-        return (self.store.read("state", name) or {"state": None})["state"]
+
+class Unfinished:
+    def __init__(self, at: Path | None = None):
+        self.at = at or place()
+        self.store = Store(self.at)
+
+    def put(self, name: str, about: object = None, go: list[str] | tuple = (), due: float | None = None) -> bool:
+        """New work or a message, whether it is new. Harmless to repeat."""
+        return bool(self.store.change("work", name, lambda old: None if old else fresh(name, about, list(go), due)))
+
+    def end(self, name: str) -> bool:
+        return bool(self.store.change("work", name, lambda old: {**old, "ended": now()} if old and not old["ended"] else None))
+
+    def resume(self, name: str, cut: bool = False) -> bool:
+        return bool(self.store.change("work", name, lambda old: None if not old or old["ended"] else {
+            **old, "aside": None, "fails": 0, "due": None, "steps": {step: one for step, one in old["steps"].items() if not cut or "ended" in one}}))
 
     def show(self, name: str) -> dict | None:
         return self.store.read("work", name)
@@ -536,17 +577,9 @@ class Unfinished:
         return {**work, "stands": stands(work, self.is_held(work["name"]))}
 
     def find(self, part: str) -> list[dict]:
-        """The one work or state of this name, or all that have this in their names."""
-        found = self.store.named(part)
-        return [{"name": name, "state": self.state(name)} if kind == "state" else self.standing(self.show(name))
-                for kind, name in [one for one in found if one[1] == part] or found]
-
-    def _change(self, kind: str, name: str, how: Callable[[dict | None], dict | None]) -> dict | None:
-        if not NAME.fullmatch(name):
-            raise ValueError(f"bad name {name!r}")
-        changed = self.store.change(kind, name, how)
-        self.poke()
-        return changed
+        """The one of this name, or all that have this in their names."""
+        found = self.store.named("work", part)
+        return [self.standing(self.show(name)) for name in ([part] if part in found else found)]
 
     # --- holding
 
@@ -581,26 +614,17 @@ class Unfinished:
         if (fd := self.lock(name)) is None:
             return "running"
         try:
-            work = self._change("work", name, lambda old: old and not old["ended"] and not old["aside"] and taken(old, process(os.getpid())) or None)
+            work = self.store.change("work", name, lambda old: old and not old["ended"] and not old["aside"] and taken(old, process(os.getpid())) or None)
             if work is None:
                 return "ended" if (old := self.show(name)) is None or old["ended"] else stands(old, False)
             if not work["aside"]:
                 code, said = (run or ran)(work, fd)
-                work = self._change("work", name, lambda old: None if old["ended"] else left(old, code, said)) or self.show(name)
+                work = self.store.change("work", name, lambda old: None if old["ended"] else left(old, code, said)) or self.show(name)
             return stands(work, False)
         finally:
             os.close(fd)
 
     # --- what starts the rest again
-
-    def poke(self) -> None:
-        """Tells the watch that something has changed. Without one there is nobody to tell: it looks at everything as it starts."""
-        with contextlib.suppress(OSError):
-            fd = os.open(self.at / "poke", os.O_WRONLY | os.O_NONBLOCK)
-            try:
-                os.write(fd, b".")
-            finally:
-                os.close(fd)
 
     def copy_in_time(self) -> list[float]:
         """Makes the copy that is due, and says when the next is."""
@@ -743,7 +767,7 @@ class Work:
         def how(work: dict) -> dict:
             steps = {name: was for name, was in work["steps"].items() if name != step}
             return {**work, **also, "steps": {**steps, step: one} if one else steps}
-        self.unfinished._change("work", self.name, how)
+        self.unfinished.store.change("work", self.name, how)
 
 
 # --- the command
@@ -769,23 +793,18 @@ def said_of(work: dict) -> str:
 def listed(works: list[dict], paint: Callable[[str, str], str]) -> str:
     rows = [("NAME", "STANDS", "ASKED", "STEPS", "WHY")]
     for work in works:
-        if "state" in work:
-            rows.append((work["name"], "state", "-", "-", ""))
-            continue
         steps = [name if "ended" in one else f"{name}…" for name, one in work["steps"].items()]
         rows.append((work["name"], said_of(work), when(work["asked"]), " ".join(steps) or "-", work["why"] or ""))
     widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
     lines = [[cell.ljust(width) for cell, width in zip(row, widths, strict=True)] for row in rows]
     drawn = [paint(DIM, "  ".join(lines[0]).rstrip())]
-    drawn += ["  ".join((paint(ACCENT, name), paint(COLOURS.get(work.get("stands"), DIM), stand), *rest)).rstrip()
+    drawn += ["  ".join((paint(ACCENT, name), paint(COLOURS.get(work["stands"], DIM), stand), *rest)).rstrip()
               for work, (name, stand, *rest) in zip(works, lines[1:], strict=True)]
     return "\n".join(drawn)
 
 
 def shown(work: dict, paint: Callable[[str, str], str]) -> str:
     text = lambda value: value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=1).replace("\n", "\n" + " " * 11)
-    if "state" in work:
-        return f"{paint(ACCENT, work['name'])}  state\n{json.dumps(work['state'], ensure_ascii=False, indent=1)}"
     rows = [("why", work["why"]), ("asked", when(work["asked"])), ("due", work["due"] and when(work["due"])), ("ended", work["ended"] and when(work["ended"])),
             ("goes on", work["go"] and shlex.join([*work["go"], work["name"]])), ("held by", work["by"] and f"process {work['by']['pid']}"),
             ("tries", (work["fails"] or work["off"]) and f"failed {work['fails']} times, put off {work['off']} times"),
@@ -816,8 +835,6 @@ def arguments() -> "argparse.ArgumentParser":
     verb("resume", "name", cut=on)
     verb("list", "[prefix]", json=on, plain=on)
     verb("show", "name", json=on, plain=on)
-    verb("change", "state")
-    verb("state", "state")
     verb("copy", "[file]")
     verb("watch")
     return parser
@@ -827,8 +844,13 @@ def moment(text: str) -> float:
     return float(text[1:]) if text[0] == "@" else now() + float(text)
 
 
+def parted(args: list[str]) -> tuple[list[str], list[str]]:
+    """What stands before `--`, and the command after it."""
+    return (args[:args.index("--")], args[args.index("--") + 1:]) if "--" in args else (args, [])
+
+
 def main(args: list[str]) -> int:
-    args, after = (args[:args.index("--")], args[args.index("--") + 1:]) if "--" in args else (args, [])
+    args, after = parted(args)
     given = arguments().parse_args(args)
     try:
         return did(Unfinished(), given, after)
@@ -860,10 +882,6 @@ def did(unfinished: Unfinished, given: "argparse.Namespace", after: list[str]) -
                 print("unfinished: no `unfinished watch` runs here, so none of it goes on by itself", file=sys.stderr)
         case "show":
             return show(unfinished.find(given.name), given)
-        case "change":
-            print(json.dumps(unfinished.change(given.state, lambda old: filtered(old, after)), ensure_ascii=False))
-        case "state":
-            print(json.dumps(unfinished.state(given.state), ensure_ascii=False))
         case "copy":
             print(unfinished.store.copy(Path(given.file) if given.file else None))
         case "watch":  # pragma: no cover: runs until it is killed
@@ -881,6 +899,24 @@ def show(found: list[dict], given: "argparse.Namespace") -> int:
         print(f"unfinished: {len(found)} have {given.name} in their names; `unfinished show` takes any of them", file=sys.stderr)
         print(json.dumps(found, ensure_ascii=False) if given.json else listed(found, painter(given.plain)))
     return 1
+
+
+def state_main(args: list[str]) -> int:
+    import argparse
+    args, by = parted(args)
+    parser = argparse.ArgumentParser(prog="mx-state", description=STATE_DOC, formatter_class=argparse.RawDescriptionHelpFormatter, usage="mx-state <command> ...")
+    commands = parser.add_subparsers(dest="verb", required=True, metavar="command", help=argparse.SUPPRESS)
+    for verb, many in (("show", "?"), ("change", None)):
+        commands.add_parser(verb, description=STATE_DOC, formatter_class=argparse.RawDescriptionHelpFormatter).add_argument("state", nargs=many)
+    given, states = parser.parse_args(args), States()
+    if given.verb == "change" and not by:
+        parser.error("change takes a FILTER after `--`")
+    try:
+        gave = states.change(given.state, lambda old: filtered(old, by)) if given.verb == "change" else states.show(given.state) if given.state else states.all()
+    except ValueError as why:
+        raise SystemExit(f"mx-state: {why}") from None
+    print(json.dumps(gave, ensure_ascii=False))
+    return 0
 
 
 def filtered(old: object, by: list[str]) -> object:  # pragma: no cover: runs the filter; test_a_filter_* hold it
