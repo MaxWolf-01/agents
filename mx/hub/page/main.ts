@@ -1472,7 +1472,7 @@ const released = () => pressing && setTimeout(() => { // after the click
   if (railDue) render();
 });
 for (const type of ["pointerup", "pointercancel"]) addEventListener(type, released);
-// A page framed here that takes the keyboard blurs this window too, and ends no press of the pointer.
+// A page framed here that takes the keyboard blurs this window too. The pointer's release still comes here; a key's goes to that page.
 addEventListener("blur", () => (pressing === "pointer" && document.hasFocus()) || released());
 addEventListener("keyup", (e) => e.key === " " && released(), true);
 addEventListener("pointermove", (e) => (e.buttons & 5) || pressing === "key" || released(), true); // let go where no event of it came here

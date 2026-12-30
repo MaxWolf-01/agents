@@ -2989,7 +2989,7 @@ class Laptop:
         self.received, recorder = w.scratch / "lap-received", w.scratch / "recorder.py"
         recorder.write_text("import os, sys, tty\ntty.setraw(0)\nos.write(1, b'\\x1b[?2004h')\nout = open(sys.argv[1], 'ab', buffering=0)\n"
                             "while data := os.read(0, 4096):\n    out.write(data)\n")
-        w.tmux("-f", "/dev/null", "new-session", "-d", "-s", "lap", "-x", "100", "-y", "20", "-c", self.home, f"exec {sys.executable} {recorder} {self.received}")
+        w.tmux("-f", "/dev/null", "new-session", "-d", "-s", "lap", "-x", "100", "-y", "20", f"exec {sys.executable} {recorder} {self.received}")
         self.pane, pid = w.tmux("display-message", "-p", "-t", "lap:", "#{pane_id} #{pane_pid}").split()
         (self.home / ".claude/sessions" / f"{pid}.json").write_text(json.dumps({
             "pid": int(pid), "procStart": started(pid), "sessionId": PEER, "status": "idle", "statusUpdatedAt": int(w.t0 * 1000) - 50_000,
