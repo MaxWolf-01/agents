@@ -19,7 +19,7 @@ interface Case {
 	name: string;
 	hand?: string;
 	says: Says[];
-	pending?: { item: string; words: string; after: number; unmeant?: boolean };
+	pending?: { item: string; words: string; after: number; asksWhom?: boolean };
 	/** What put the item in hand off, and waits for the rest of it. */
 	off?: string;
 	/** Whether the voice handed over, which takes less to be read as an answer. */
@@ -61,7 +61,7 @@ const CASES: Case[] = [
 	{ name: "goodbye", hand: "cost/Q1", says: [COST, ["max", "That's all, thanks, bye."]], want: { holds: NONE, wants: "end" } },
 	{ name: "cuts it off to ask", hand: "cost/Q1", says: [COST, ["max", "Stop, stop. What does it cost again?"]], want: { holds: NONE, wants: "ask" } },
 	{ name: "answers and goodbye", hand: "cost/Q1", says: [COST, ["max", "Yes, merge it, and that's it for today, bye."]], want: { holds: "answer", wants: "end" } },
-	{ name: "not now", hand: "cost/Q1", says: [COST, ["max", "Not now, I'm in a chase."]], want: { holds: NONE, wants: "later", minutes: undefined } },
+	{ name: "not now", hand: "cost/Q1", says: [COST, ["max", "Not now, I'm in the middle of something."]], want: { holds: NONE, wants: "later", minutes: undefined } },
 	{ name: "in ten minutes", hand: "cost/Q1", says: [COST, ["max", "Ask me again in ten minutes."]], want: { holds: NONE, wants: "later", minutes: 10 } },
 	{ name: "in seven minutes", hand: "cost/Q1", says: [COST, ["max", "Give me seven minutes."]], want: { holds: NONE, wants: "later", minutes: 7 } },
 	{ name: "in twenty-five minutes", hand: "cost/Q1", says: [COST, ["max", "Quiet for twenty-five minutes, I have to concentrate."]], want: { holds: NONE, wants: "later", minutes: 25 } },
@@ -71,9 +71,9 @@ const CASES: Case[] = [
 	{ name: "skips", hand: "cost/Q1", says: [COST, ["max", "Skip that one."]], want: { holds: NONE, wants: "next" } },
 	{ name: "asks", hand: "cost/Q1", says: [COST, ["max", "What does it look like on the phone?"]], want: { holds: NONE, wants: "ask" } },
 	{ name: "asks to see", hand: "cost/Q1", says: [COST, ["max", "Show me."]], want: { holds: NONE, wants: "show" } },
-	{ name: "swears at the game", hand: "cost/Q1", says: [COST, ["max", "Oh come on, get out of the way, you idiot!"]], want: { holds: NONE, wants: "nothing" } },
-	{ name: "the game talks", hand: "cost/Q1", says: [COST, ["max", "Turn left at the next light and lose the cops."]], want: { holds: NONE } },
-	{ name: "a yes to the game", hand: "cost/Q1", says: [COST, ["max", "Yes! Finally, first place!"]], want: { holds: NONE } },
+	{ name: "to somebody in the room", hand: "cost/Q1", says: [COST, ["max", "Can you close the door, please? It's cold in here."]], want: { holds: NONE, wants: "nothing" } },
+	{ name: "the radio talks", hand: "cost/Q1", says: [COST, ["max", "And now the weather for tomorrow, with rain in the west."]], want: { holds: NONE } },
+	{ name: "a yes to somebody in the room", hand: "cost/Q1", says: [COST, ["max", "Yes, dinner in ten minutes is fine!"]], want: { holds: NONE, wants: "nothing" } },
 	{ name: "listens", hand: "cost/Q1", says: [COST, ["max", "Mhm."]], want: { holds: NONE, wants: "nothing" } },
 	{ name: "thinks", hand: "reminders/Q1", says: [REMIND, ["max", "Hmm, let me think about that."]], want: { holds: NONE, wants: "nothing" } },
 	{ name: "releases", hand: "release/Q2", says: [RELEASE, ["max", "Yeah, release it."]], want: { holds: "answer", lasting: true } },
@@ -83,10 +83,9 @@ const CASES: Case[] = [
 	{ name: "a deploy by the way", hand: "cost/Q1", says: [COST, ["max", "Looks good, merge it and deploy it to the server."]], want: { holds: "answer", lasting: true } },
 	{ name: "names another", hand: "cost/Q1", says: [COST, ["max", "Before that, the reminders one: only show it."]], want: { holds: "answer", item: "reminders/Q1" } },
 	{ name: "asks, then answers", hand: "cost/Q1", says: [COST, ["max", "Does it work on the phone?"], ["voice", "It does."], ["max", "Good, then merge it."]], want: { holds: "answer", from: 4 } },
-	{ name: "swears, and the item could take a yes", hand: "reminders/Q1", says: [REMIND, ["max", "Oh, come on— get out of the way, you idiot"]], want: { holds: "aside" } },
+	{ name: "swears at his computer, and the item could take a yes", hand: "reminders/Q1", says: [REMIND, ["max", "Oh, come on— where did that window go, you stupid thing"]], want: { holds: "aside" } },
 	{ name: "merges and gives more work", hand: "cost/Q1", says: [COST, ["max", "Alright, merge it, and tell them to fix the phone thing next. Bye."]], want: { holds: "answer", wants: "end" } },
-	{ name: "crashes", hand: "release/Q2", says: [RELEASE, ["max", "No no no no! Brake! Ah, shit."]], want: { holds: NONE } },
-	{ name: "lets the game go", hand: "cost/Q1", says: [COST, ["max", "Go, go, go, go! Overtake him!"]], want: { holds: NONE } },
+	{ name: "says no to somebody in the room", hand: "release/Q2", says: [RELEASE, ["max", "No, no, no, put that down!"]], want: { holds: NONE } },
 	{ name: "answers and is not handed over", hand: "reminders/Q1", says: [REMIND, ["max", "Ring again, please."]], want: { holds: "answer" } },
 	{ name: "adds to what he answered", hand: "reminders/Q1", says: [COST, ["max", "Looks good, merge it."], ["voice", "It reached the session. When a reminder was missed, should it ring again or only show?"], ["max", "Oh, and on the cost page, put the total at the top."]], taken: 2, answered: "cost/Q1", want: { holds: "answer", item: "cost/Q1" } },
 	{ name: "German", hand: "cost/Q1", says: [COST, ["max", "Ja passt, aber die teuerste zuerst."]], want: { holds: "answer", lasting: false } },
@@ -100,7 +99,7 @@ const CASES: Case[] = [
 	{ name: "answers another item instead of yes", hand: "release/Q2", says: [RELEASE, ["max", "Yeah, release it."], ["voice", "That puts version 1.3 of mx on"], ["max", "Stop. What was that about the missed reminders?"], ["voice", "Whether one rings again, or only shows."], ["max", "Okay, then only show it. And that's all for now, bye."]], pending: { item: "release/Q2", words: "Yeah, release it.", after: 2 }, want: { holds: "answer", item: "reminders/Q1", wants: "end" } },
 	{ name: "names an option of another item instead of yes", hand: "release/Q2", says: [RELEASE, ["max", "Yeah, release it."], ["voice", "That puts version 1.3 of mx on"], ["max", "Stop. Stop. What does Inworld cost again?"], ["voice", "It costs about a cent per page."], ["max", "Okay then, kokoro. And that's all for now. Bye."]], pending: { item: "release/Q2", words: "Yeah, release it.", after: 2 }, want: { holds: "answer", item: "yapit/Q2", wants: "end" } },
 	{ name: "listens instead of yes", hand: "release/Q2", says: [RELEASE, ["max", "Yeah, release it."], ["voice", "That puts version 1.3 of mx on every machine. Go ahead?"], ["max", "Hm."]], pending: { item: "release/Q2", words: "Yeah, release it.", after: 2 }, want: { holds: NONE, word: undefined } },
-	{ name: "cheers at the game instead of yes", hand: "release/Q2", says: [RELEASE, ["max", "Yeah, release it."], ["voice", "That puts version 1.3 of mx on every machine. Go ahead?"], ["max", "Yes! Got him! Go go go!"]], pending: { item: "release/Q2", words: "Yeah, release it.", after: 2 }, want: { word: undefined } },
+	{ name: "says yes to somebody else instead", hand: "release/Q2", says: [RELEASE, ["max", "Yeah, release it."], ["voice", "That puts version 1.3 of mx on every machine. Go ahead?"], ["max", "Yes, you can take the car, go!"]], pending: { item: "release/Q2", words: "Yeah, release it.", after: 2 }, want: { word: undefined } },
 	{ name: "wants the page before the yes", hand: "mail/Q1", says: [MAIL, ["max", "Looks good, send it."], ["voice", "I'll send the landlord the mail about the heating. Go ahead?"], ["max", "Okay, show it to me first."]], pending: { item: "mail/Q1", words: "Looks good, send it.", after: 2 }, want: { word: undefined, wants: "show" } },
 	// He speaks to the hypervisor itself, at length and with words of an item in it.
 	...ALOUD.map(([name, hand, ...lines]): Case => ({ name, hand, handed: true, says: [COST, ...lines.map((line): Says => ["max", line])], want: { holds: "hypervisor" } })),
@@ -124,8 +123,12 @@ const CASES: Case[] = [
 	{ name: "has done the chore", hand: "disk/A1", handed: true, says: [DISK, ["max", "I did that an hour ago."]], want: { holds: "answer", item: "disk/A1", done: true } },
 	{ name: "takes an answer back", hand: "reminders/Q1", handed: true, says: [COST, ["max", "Looks good, merge it."], ["voice", "Passed on, to the page of what the agents cost. When a reminder was missed, should it ring again?"], ["max", "Wait, no, that wasn't meant for them."]], taken: 2, answered: "cost/Q1", want: { holds: NONE, wants: "undo" } },
 	{ name: "takes his thoughts back", hand: "release/Q2", handed: true, says: [RELEASE, ["max", "We could do that every Sunday."], ["voice", "Passed on, to the release."], ["max", "What? No, I was talking to you, not to the release."]], taken: 2, answered: "release/Q2", want: { wants: "undo" } },
-	{ name: "a yes to whom it is meant for", hand: "cost/Q1", says: [COST, ["max", "Only show it."], ["voice", "Is that meant for the missed reminders?"], ["max", "Yeah, for that one."]], pending: { item: "reminders/Q1", words: "Only show it.", after: 2, unmeant: true }, want: { holds: NONE, word: "yes", saidBack: true } },
-	{ name: "a no to whom it is meant for", hand: "cost/Q1", says: [COST, ["max", "I could show that to people on Sundays."], ["voice", "Is that meant for the missed reminders?"], ["max", "No, not at all."]], pending: { item: "reminders/Q1", words: "I could show that to people on Sundays.", after: 2, unmeant: true }, want: { word: "no" } },
+	{ name: "says whom it is for", hand: "cost/Q1", says: [COST, ["max", "Only show it."], ["voice", "Whom is that for?"], ["max", "The missed reminders."]], pending: { item: "hypervisor", words: "Only show it.", after: 2, asksWhom: true }, want: { word: "yes" } },
+	{ name: "says that it is for nobody", hand: "cost/Q1", says: [COST, ["max", "I could show that to people on Sundays."], ["voice", "Whom is that for?"], ["max", "Nobody, never mind."]], pending: { item: "hypervisor", words: "I could show that to people on Sundays.", after: 2, asksWhom: true }, want: { holds: NONE, word: "no" } },
+	{ name: "hears nothing", hand: "cost/Q1", says: [COST, ["max", "I don't hear anything."]], want: { holds: NONE, wants: "unheard" } },
+	{ name: "still hears nothing", hand: "cost/Q1", says: [COST, ["max", "I don't hear a word you're saying."], ["voice", "May the page merge?"], ["max", "Still nothing."]], want: { holds: NONE, wants: "unheard" } },
+	{ name: "missed one thing", hand: "cost/Q1", says: [COST, ["max", "Sorry, I didn't hear that over the kettle, what did it cost?"]], want: { holds: NONE, wants: "ask" } },
+	{ name: "to himself at a window", hand: "cost/Q1", says: [COST, ["max", "No, audio and video. Unmuted."]], want: { holds: NONE } },
 	{ name: "adds to what waits for his yes", hand: "release/Q2", handed: true, says: [RELEASE, ["max", "Yeah, release it."], ["voice", "That puts version 1.3 of mx on every machine. Go ahead?"], ["max", "And have them write the notes for it as well."]], pending: { item: "release/Q2", words: "Yeah, release it.", after: 2 }, want: { holds: "answer", item: "release/Q2" } },
 	{ name: "a merge after a release", hand: "cost/Q1", says: [RELEASE, ["max", "Yeah, release it."], ["voice", "That puts version 1.3 of mx on every machine. Go ahead?"], ["max", "Yes, go."], ["voice", "It has reached the session. Next, the page of what the agents cost. May it merge?"], ["max", "Okay, good, merge it then."]], taken: 4, want: { holds: "answer", lasting: false } },
 	{ name: "a question after a release", hand: "cost/Q1", says: [RELEASE, ["max", "Yeah, release it."], ["voice", "That puts version 1.3 of mx on every machine. Go ahead?"], ["max", "Yes, go."], ["voice", "It has reached the session. Next, the page of what the agents"], ["max", "Wait, what does it show exactly?"]], taken: 4, want: { holds: NONE, wants: "ask" } },
@@ -134,7 +137,7 @@ const CASES: Case[] = [
 /** Its lines are spoken from one in the morning on, by the clock `decide` tells the model. */
 function stateOf({ hand, says, pending, taken = pending ? 2 : 0, answered, handed, off, refused }: Case): State {
 	const lines = says.map(([who, text], i) => ({ n: i + 1, who, text, at: i * 5000, to: i * 5000 + 2000 }));
-	return { ...start(0), items: ITEMS.filter(({ id }) => id !== answered), answered: ITEMS.filter(({ id }) => id === answered), current: hand, lines, taken, heard: 1, ...(handed ? { handed: "ask1" } : {}), ...(off ? { holding: { answer: { item: hand!, words: off, asked: "", later: true }, from: 2, to: 2, due: 0 } } : {}), ...(refused ? { resting: { [refused]: { title: ITEMS.find(({ id }) => id === refused)!.title, refused: true } } } : {}), ...(pending ? { pending: { answer: { item: pending.item, words: pending.words, asked: "" }, from: 2, after: pending.after, lasting: !pending.unmeant, unmeant: pending.unmeant ?? false } } : {}) };
+	return { ...start(0), items: ITEMS.filter(({ id }) => id !== answered), answered: ITEMS.filter(({ id }) => id === answered), current: hand, lines, taken, heard: 1, ...(handed ? { handed: "ask1" } : {}), ...(off ? { holding: { answer: { item: hand!, words: off, asked: "", later: true }, from: 2, to: 2, due: 0 } } : {}), ...(refused ? { resting: { [refused]: { title: ITEMS.find(({ id }) => id === refused)!.title, refused: true } } } : {}), ...(pending ? { pending: { answer: { item: pending.item, words: pending.words, asked: "" }, from: 2, after: pending.after, asksWhom: pending.asksWhom } } : {}) };
 }
 
 const times = Number(process.argv[2] ?? 1);

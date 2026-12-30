@@ -1,11 +1,11 @@
 // The hosts' indexes made into the one the tab draws.
-import type { Counted, Details, Index, Judgment, Life, LifeItem, Mark, Member, Numbers, Ranking, Row, Unreachable, Usage } from "./contract.ts";
+import type { Counted, Details, Index, Judgment, Life, LifeItem, Mark, Member, Numbers, Ranking, Row, Tracked, TrackedItem, Unreachable, Usage } from "./contract.ts";
 import { hosted, type Net } from "./hosts.ts";
 
 /** A unit of the index as the tab has it: keyed and addressed by its host, unreachable where that host does not answer. */
 export type Hosted = Row & { host: string; unreachable?: Unreachable | null };
 
-export interface Whole extends Omit<Index, "units" | "queue" | "life" | "judged" | "ranking" | "kills_missed" | "agent_hours"> {
+export interface Whole extends Omit<Index, "units" | "queue" | "life" | "tracked" | "judged" | "ranking" | "kills_missed" | "agent_hours"> {
   units: Hosted[];
   /** With the host that counted them. */
   agent_hours?: Counted | null;
@@ -13,6 +13,7 @@ export interface Whole extends Omit<Index, "units" | "queue" | "life" | "judged"
   /** The marks by the item's host and its id there. */
   queue: Record<string, Mark>;
   life: { items: (LifeItem & { host: string })[]; failed: Life["failed"] };
+  tracked: { items: (TrackedItem & { host: string })[]; failed: Tracked["failed"] };
   judged: Record<string, Judgment>;
   judgedFailed: string[];
   ranking: (Ranking & { host: string }) | null;
@@ -42,13 +43,6 @@ export const overtaken = <C extends { what: string; body: { unit?: string } }>(p
 const newest = <T>(all: T[], newer: (a: T, b: T) => boolean): T | null =>
   all.reduce<T | null>((a, b) => (a === null || newer(b, a) ? b : a), null);
 
-/** A worker's home is copied to each of your machines, and what was set aside in it listed by the hub of each: here once, by the host that
- * keeps an act on it, where one does. */
-function once(items: Whole["life"]["items"], queue: Whole["queue"]): Whole["life"]["items"] {
-  const oneOf = (id: string) => { const twins = items.filter((l) => l.id === id); return twins.find((l) => queue[`${l.host}\u0000life/${id}`]?.sig === l.sig) ?? twins[0]; };
-  return items.filter((l) => l.source !== "keep" || oneOf(l.id) === l);
-}
-
 /** Every host's units in one index. An account's usage is the account's, not the host's, so its row is the one whose limits came last on
  * any host: a host whose sessions on the account have been idle for days still holds a reading from back then. */
 export function merged(net: Net, own: Index, others: [host: string, index: Index][]): Whole {
@@ -59,7 +53,6 @@ export function merged(net: Net, own: Index, others: [host: string, index: Index
     for (const a of index.usage) if (!usage.has(a.account) || (a.at ?? -Infinity) > (usage.get(a.account)!.at ?? -Infinity)) usage.set(a.account, a);
   }
   const every: [string, Index][] = [[net.home, own], ...others];
-  const queue = Object.fromEntries(every.flatMap(([host, i]) => Object.entries(i.queue ?? {}).map(([id, m]) => [`${host}\u0000${id}`, m])));
   return {
     ...own, units, usage: [...usage.values()],
     // the quota spender runs on one host; where two hold a state, the newer
@@ -68,8 +61,9 @@ export function merged(net: Net, own: Index, others: [host: string, index: Index
     agent_hours: newest(every.flatMap(([host, i]) => (i.agent_hours ? [{ ...i.agent_hours, host }] : [])),
       (a, b) => a.read.length > b.read.length || (a.read.length === b.read.length && a.at > b.at)),
     accounts: Object.assign({}, ...others.map(([, i]) => i.accounts), own.accounts),
-    queue,
-    life: { items: once(every.flatMap(([host, i]) => (i.life?.items ?? []).map((l) => ({ ...l, host }))), queue), failed: every.flatMap(([, i]) => i.life?.failed ?? []) },
+    queue: Object.fromEntries(every.flatMap(([host, i]) => Object.entries(i.queue ?? {}).map(([id, m]) => [`${host}\u0000${id}`, m]))),
+    life: { items: every.flatMap(([host, i]) => (i.life?.items ?? []).map((l) => ({ ...l, host }))), failed: every.flatMap(([, i]) => i.life?.failed ?? []) },
+    tracked: { items: every.flatMap(([host, i]) => (i.tracked?.items ?? []).map((t) => ({ ...t, host }))), failed: every.flatMap(([, i]) => i.tracked?.failed ?? []) },
     // a judgment is by the item's id alone: one host's file judges the items of every host
     judged: Object.assign({}, ...every.map(([, i]) => i.judged?.items)),
     // what ranks it runs on one host too, which is asked only while it answers

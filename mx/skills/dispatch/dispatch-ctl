@@ -62,9 +62,6 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 manifest=$here/manifest
 runner=${DISPATCH_RUNNER:-run-worker.sh}
 case $runner in /*) ;; *) runner=$here/$runner ;; esac
-# A host whose record says isolated: true is itself the boundary around its worker.
-isolated=
-[ "$(sed -n '2,/^---$/s/^isolated: *//p' "$HOME/HOST.md" 2> /dev/null | head -1)" != true ] || isolated=1
 effort=${DISPATCH_EFFORT:-}
 # The number `queue` gave this start (`start-numbers`), none for a spawn past it.
 read -r start_by start_number start_settled <<< "${QUEUE_START:-}"
@@ -161,7 +158,7 @@ name_taken() { tmux has-session -t "=$name:" 2> /dev/null; }
 # Loads <harness>'s side of a worker, the harness_* functions `<harness>_worker.sh` defines in its adapter.
 load_worker() { # <harness>
     local side
-    side=$(tar -xOf "$here/adapters.tar" "adapters/$1/$1_worker.sh" 2> /dev/null) || die "no worker of $1's in $here/adapters.tar"
+    side=$(tar -xOf "$here/adapters.tar" adapters/worker_host.sh "adapters/$1/$1_worker.sh" 2> /dev/null) || die "no worker of $1's in $here/adapters.tar"
     source /dev/stdin <<< "$side"
 }
 

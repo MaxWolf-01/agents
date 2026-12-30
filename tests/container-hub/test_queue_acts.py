@@ -16,11 +16,11 @@ from hypothesis import strategies as st
 import keep
 from check import bin_module
 from fakes import InProcess, load, page
-from hub import acts
-from hub.kept import write_json
-from hub.owner import USER
-from hub.queue import signed
+from hub.hub_state import write_json
+from hub.session.ownership import USER
 from hub.units import disk_event
+from hub.user_queue import actions
+from hub.user_queue.ranking import signed
 from keep import Keep
 
 command = bin_module("container-hub")
@@ -110,7 +110,7 @@ def test_a_question_a_to_do_and_a_thing_of_his_life_take_each_act_and_give_it_ba
     ("2027-03-27 12:00", {"an hour": "27 13:00", "tonight": "27 20:00", "tomorrow": "28 09:00", "three days": "30 09:00", "a week": "03 09:00"}),
 ], ids=["at noon", "in the evening", "up past midnight", "before the clocks change"])
 def test_the_named_times_are_his_day(w: InProcess, now: str, expected: dict) -> None:
-    times = acts.later_times(datetime.fromisoformat(now).timestamp())
+    times = actions.later_times(datetime.fromisoformat(now).timestamp())
     assert {name: at and local(at) for name, at in times.items()} == expected
 
 
@@ -196,7 +196,7 @@ def test_an_item_is_under_one_act_and_keeps_its_place(w: InProcess, typed: list[
 def test_a_skip_holds_for_the_sitting(w: InProcess, typed: list[str]) -> None:
     act(w, TODO, "place", place=[1, 1])
     act(w, TODO, "skip")
-    w.clock.tick(acts.SKIP_HOLDS)
+    w.clock.tick(actions.SKIP_HOLDS)
     assert marks(w) == {TODO: {"place": [1, 1]}}
 
 
@@ -229,7 +229,7 @@ def test_the_hub_tabs_are_told_when_an_item_is_back(w: InProcess, typed: list[st
 
         start = cancel = lambda self: None
 
-    monkeypatch.setattr(acts.threading, "Timer", Timer)
+    monkeypatch.setattr(actions.threading, "Timer", Timer)
     told: list[dict] = []
     act(w, TODO, "later", until=NOON + 700)
     monkeypatch.setattr(w.hub.kept, "broadcast", told.append)
@@ -242,7 +242,7 @@ def test_the_hub_tabs_are_told_when_an_item_is_back(w: InProcess, typed: list[st
 
 
 def test_marks_from_before_the_acts_had_names_still_hold(w: InProcess, typed: list[str]) -> None:
-    sig = acts.waiting(index(w))[TODO]["sig"]
+    sig = actions.waiting(index(w))[TODO]["sig"]
     write_json(w.hub.acts.marks_file(), {TODO: {"sig": sig, "at": NOON, "dismissed": True, "place": [1, 1]}})
     assert marks(w) == {TODO: {"act": "let-go", "place": [1, 1]}}
 

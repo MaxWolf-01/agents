@@ -17,9 +17,9 @@ export function standIn(fields: Record<PropertyKey, unknown>): any {
 
 /**
  * An extension loaded as pi loads it, through to session start, into a stand-in for pi that keeps the tools it
- * registers, the tools active, and its event handlers.
+ * registers, the tools active, and its event handlers. `more` is what its context has beside the usual.
  */
-export async function load(extension: (pi: ExtensionAPI) => void, cwd: string) {
+export async function load(extension: (pi: ExtensionAPI) => void, cwd: string, more: Record<string, unknown> = {}) {
 	const tools = new Map<string, ToolDefinition>();
 	const handlers = new Map<string, Handler[]>();
 	const state = { active: [...PI_ACTIVE] };
@@ -46,7 +46,7 @@ export async function load(extension: (pi: ExtensionAPI) => void, cwd: string) {
 	};
 	const pi = standIn(api) as ExtensionAPI;
 	extension(pi);
-	const context = standIn({ cwd, hasUI: false, mode: "tui", model: standIn({ id: "claude-opus-5-5" }), thinkingLevel: "low", sessionManager: standIn({ getEntries: () => [] }) });
+	const context = standIn({ cwd, hasUI: false, mode: "tui", model: standIn({ id: "claude-opus-5-5" }), thinkingLevel: "low", sessionManager: standIn({ getEntries: () => [] }), ...more });
 	for (const handler of handlers.get("session_start") ?? []) await handler(standIn({ type: "session_start", reason: "startup", previousSessionFile: undefined }), context);
 	return { tools, active: state.active, handlers, context };
 }

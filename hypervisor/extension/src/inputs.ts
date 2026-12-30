@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { shown } from "./paths.ts";
@@ -7,6 +8,19 @@ import { shown } from "./paths.ts";
  * explorer's read tools deny, so the hypervisor can read one back by line range like any other file.
  */
 const INPUTS = ".local/share/hypervisor-inputs";
+
+/** The last `many` messages kept in `home`, the latest first, each with when it was typed. */
+export function typed(home: string, many: number): { file: string; at: string; text: string }[] {
+	const dir = path.join(home, INPUTS);
+	let names: string[];
+	try {
+		names = readdirSync(dir);
+	} catch {
+		return [];
+	}
+	const numbers = names.flatMap((name) => /^(\d+)\.txt$/.exec(name)?.[1] ?? []).map(Number).toSorted((a, b) => b - a);
+	return numbers.slice(0, many).map((n) => path.join(dir, `${n}.txt`)).map((file) => ({ file, at: statSync(file).mtime.toISOString(), text: readFileSync(file, "utf8") }));
+}
 
 /** The line `save` puts under max's message, naming its file. */
 const SAVED = /\n\n\(saved as [^\n]*\/\d+\.txt\)$/;

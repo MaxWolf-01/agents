@@ -48,11 +48,15 @@ pkgs.testers.runNixOSTest {
     environment.systemPackages = with pkgs; [ tmux perl procps util-linux ];
   };
   testScript = ''
+    import base64
     import os
     import time
 
     machine.wait_for_unit("multi-user.target")
-    machine.copy_from_host_via_shell(os.environ["JOB"], "/root/bin/job")
+    with open(os.environ["JOB"], "rb") as job:
+        text = base64.b64encode(job.read()).decode()
+    # Each part a command of its own: Linux takes 128 KiB in one argument, which copy_from_host_via_shell puts a whole file in.
+    machine.succeed("mkdir -p /root/bin", *(f"echo {text[at:at + 96_000]} | base64 -d >> /root/bin/job" for at in range(0, len(text), 96_000)))
     machine.succeed("chmod +x /root/bin/job")
     machine.succeed("systemd-run --unit=suspends --setenv=HOME=/root --setenv=PATH=/root/bin:$PATH bash ${script}")
     while "suspended" not in machine.send_monitor_command("info status"):

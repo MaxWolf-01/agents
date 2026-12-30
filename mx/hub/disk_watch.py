@@ -275,6 +275,7 @@ class Behind:
 
     def failure(self, key) -> str | None:
         """Why the last ask of `key` failed; None where it gave an answer, or none has ended yet."""
+        self.disk.watch.used(("behind", key))
         with self.lock:
             return self.failed[key][3] if key in self.failed else None
 

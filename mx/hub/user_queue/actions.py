@@ -8,12 +8,12 @@ import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .kept import Kept, REVIEW_SAYS, read_json, write_json
-from .owner import Owner
-from .peers import LONG_WAIT, Peers, RELAY
-from .panes import Panes
-from .queue import Queue
-from .units import Units
+from ..hub_state import Kept, REVIEW_SAYS, read_json, write_json
+from ..session.ownership import Owner
+from ..other_hubs import LONG_WAIT, Peers, RELAY
+from ..session.panes import Panes
+from .ranking import Queue
+from ..units import Units
 
 
 ACTS = ("skip", "later", "done", "let-go", "place", "take-back")
@@ -52,7 +52,7 @@ class Acts:
 
     def act(self, body: dict) -> tuple[int, dict]:
         """An act on an item of this host's, or, asked by an id that waits only on a peer, on that peer's."""
-        items, key = waiting({"units": self.units.hub_view()["units"], "life": self.queue.listed()}), str(body.get("id"))
+        items, key = waiting({**self.units.hub_view(), "life": self.queue.listed()}), str(body.get("id"))
         if key in items:
             return self.act_on(body, items)
         for anew in (False, True):  # it may have come since a tab last read that peer
@@ -180,7 +180,8 @@ class Acts:
 def waiting(index: dict) -> dict[str, dict]:
     """What waits on the user in a hub's index (GET /api/hub), by item id. An appointment is no item."""
     asked = {f"{u['unit']}/{a['handle']}": a for u in index.get("units", []) if u.get("session") for a in u.get("asks") or []}
-    return asked | {f"life/{i['id']}": i for i in (index.get("life") or {}).get("items", []) if "due" in i}
+    life = {f"life/{i['id']}": i for i in (index.get("life") or {}).get("items", []) if "due" in i}
+    return asked | life | {i["id"]: i for i in (index.get("tracked") or {}).get("items", [])}
 
 
 def acted(mark: dict, item: dict, body: dict, now: float) -> dict:
@@ -246,7 +247,7 @@ def told(key: str, before: dict, after: dict) -> dict | None:
     """What is typed into the session that asked, as /api/type takes it, where the act is one it hears of: done, and done
     taken back."""
     unit, _, handle = key.rpartition("/")
-    if key.startswith("life/") or (before.get("act") == "done") == (after.get("act") == "done"):
+    if key.startswith(("life/", "ticket/", "finding/")) or (before.get("act") == "done") == (after.get("act") == "done"):
         return None
     if after.get("act") == "done":
         return {"unit": unit, "text": f"{handle}: done" + (f", {after['word']}" if after.get("word") else "")}

@@ -47,14 +47,10 @@ test("a queue's mark is known by its item's host, a life item names its host, an
     { items: [{ id: "l", source: "moodle", title: "L", host: "laptop" }], failed: [{ source: "lifelog", why: "gone" }] }, { "t/A1": { urgent: 2, important: 1 } }, ["unreadable"]]);
 });
 
-test("work set aside that two hosts list is there once, by the one that keeps an act on it as it stands, and what lifelog lists on both is there twice", () => {
-  const listed = (sig: string, act = {}) => ({ life: { items: [{ id: "keep:a", source: "keep", title: "a", sig: "s" }, { id: "m", source: "moodle", title: "m" }], failed: [] }, queue: { "life/keep:a": { sig, ...act } } });
-  const hosts = (own: object, theirs: object) => both(own, theirs).life.items.map((l) => [l.id, l.host]);
-  const twice = [["m", "pc"], ["m", "laptop"]], by = (host: string) => expect.arrayContaining([["keep:a", host], ...twice]);
-  for (const [own, theirs, host] of [[{ queue: {} }, { queue: {} }, "pc"], [{ queue: {} }, {}, "laptop"], [{}, {}, "pc"], [listed("before"), {}, "laptop"]] as const) {
-    const found = hosts({ ...listed("s"), ...own }, { ...listed("s"), ...theirs });
-    expect([found, found.length]).toEqual([by(host), 3]);
-  }
+test("what a tracker holds names the host that read it, and what no host could read is kept", () => {
+  const item = { id: "ticket/alpha:x", kind: "ticket" as const }, failed = [{ source: "beta", why: "gone" }];
+  expect(both({ tracked: { items: [item], failed: [] } }, { tracked: { items: [item], failed } }).tracked as unknown).toEqual({ items: [{ ...item, host: "pc" }, { ...item, host: "laptop" }], failed });
+  expect(both({}, {}).tracked).toEqual({ items: [], failed: [] });
 });
 
 test("numbers told are laid over the rows they name and leave the rest", () => {

@@ -3,9 +3,10 @@
 import { followQueue, type HubConfig, type Item, type Queue } from "../queue.ts";
 import { act } from "../acts.ts";
 import { overview } from "./sessions.ts";
-import { type Decision, due, type Effect, type Event, HYPERVISOR, itemOf, left, materialOf, opensWith, start, type State, step, toBrief, type Waiting } from "./core.ts";
+import { type Answer, type Decision, due, type Effect, type Event, HYPERVISOR, itemOf, left, materialOf, opensWith, start, type State, step, toBrief, type Waiting } from "./core.ts";
 import { deliver } from "./hub.ts";
 import type { Mind } from "./mind.ts";
+import { questionOf } from "./place.ts";
 import type { Sound, Voice, VoiceLine } from "./voice.ts";
 import { type Memory, recollect } from "./talks.ts";
 import { toTell } from "./waiting.ts";
@@ -16,6 +17,8 @@ export interface Screen {
 	/** The talk as it stands, at every change. */
 	state(view: View): void;
 	show(page: { href: string; text: string }): void;
+	/** He hears nothing: the page says what to press. */
+	unheard(): void;
 	/** The line is gone: whatever carried its sound is let go. */
 	hangup(): void;
 	/** The talk is over, and the microphone closes. */
@@ -28,8 +31,8 @@ export interface View {
 	current?: { title: string; page?: { href: string; text: string } };
 	left: number;
 	quietUntil: number;
-	/** What he said that is on its way, waits for his yes, went out, was taken back, or did not go. */
-	answers: { item: string; words: string; fate: "held" | "asks" | "sending" | "sent" | "back" | "unsent"; why?: string }[];
+	/** What he said that is on its way, is being placed, waits for him to say whom it is for or for his yes, went out, was taken back, or did not go. */
+	answers: { item: string; words: string; fate: "held" | "placing" | "whom" | "asks" | "sending" | "sent" | "back" | "unsent"; why?: string }[];
 	usd: number;
 	/** What is broken, in a sentence. */
 	trouble?: string;
@@ -106,6 +109,9 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 	let lastSaid = 0;
 	let running = true;
 
+	/** What the window is told of an answer that did not arrive. */
+	const undelivered = ({ item, takesBack, later, perhaps }: Answer) =>
+		item === HYPERVISOR.id ? `max said something to you aloud${perhaps ? `, or about "${perhaps}", for nobody could tell,` : ""} and it did not reach you` : `max ${takesBack ? "took back what he had answered to" : later ? "put off" : "answered"} "${nameOf(item)}" (${item}) aloud, and ${takesBack ? "that " : "it "}did not reach ${later ? "you" : "its session"}`;
 	const nameOf = (item: string) => (item === HYPERVISOR.id ? "To the hypervisor" : (items.get(item)?.title ?? "an earlier question"));
 	const view = (): View => {
 		const current = itemOf(state, state.current);
@@ -119,7 +125,8 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 				...gone,
 				...state.unsent.map(({ answer, why }) => ({ item: nameOf(answer.item), words: answer.words, fate: "unsent" as const, why })),
 				...state.sending.map((answer) => ({ item: nameOf(answer.item), words: answer.words, fate: "sending" as const })),
-				...(state.pending ? [{ item: nameOf(state.pending.answer.item), words: state.pending.answer.words, fate: "asks" as const }] : []),
+				...state.placing.map(({ answer }) => ({ item: "", words: answer.words, fate: "placing" as const })),
+				...(state.pending ? [{ item: state.pending.asksWhom ? "" : nameOf(state.pending.answer.item), words: state.pending.answer.words, fate: state.pending.asksWhom ? ("whom" as const) : ("asks" as const) }] : []),
 				...(state.holding ? [{ item: nameOf(state.holding.answer.item), words: state.holding.answer.words, fate: "held" as const }] : []),
 			],
 			usd: spent + cost,
@@ -244,8 +251,16 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 					(error: Error) => dispatch({ type: "replied", ask: effect.ask, text: `That could not be found out: ${error.message}` }),
 				);
 			}
+			case "place": {
+				const { placing } = effect;
+				const { question, read } = questionOf(state, placing);
+				// Where the mind does not say, he is asked.
+				return void config.mind.place(question).then(read).catch((error: Error) => (log({ unplaced: error.message }), {})).then((place) => dispatch({ type: "placed", placing, place }));
+			}
+			case "unheard":
+				return screen.unheard();
 			case "end":
-				return void end(event.type !== "stop");
+				return void end(effect.farewell);
 		}
 	};
 
@@ -342,7 +357,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		screen.hangup();
 		while (underWay.size) await Promise.all(underWay.values());
 		for (const { answer, why } of state.unsent) {
-			await config.tell(`max ${answer.takesBack ? "took back what he had answered to" : answer.later ? "put off" : "answered"} "${nameOf(answer.item)}" (${answer.item}) aloud, and ${answer.takesBack ? "that " : "it "}did not reach ${answer.later ? "you" : "its session"}: ${why}. His words: "${answer.words}"`).catch(() => {});
+			await config.tell(`${undelivered(answer)}: ${why}. His words: "${answer.words}"`).catch(() => {});
 		}
 		const last = view();
 		log({ over: last });

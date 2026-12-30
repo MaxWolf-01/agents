@@ -508,20 +508,20 @@ def test_started_by_its_path_it_says_what_it_does(in_process: Callable[..., subp
 
 
 def test_it_ends_where_it_cannot_hear_of_the_sessions(world: World, in_process: Callable[..., subprocess.CompletedProcess]) -> None:
-    from hub import disk
+    from hub import disk_watch
 
     def refuses(*_: object) -> int:
         raise OSError(errno.ENOSPC, "no space left on device")
-    add = disk.Inotify.add
+    add = disk_watch.Inotify.add
     one = said_in(world)
     world.watches()
     one.killed()  # so that the next start writes it down, in a directory that is new to its watch
     with world.patch.context() as patch:
-        patch.setattr(disk.Inotify, "add", lambda watch, directory: refuses() if directory.endswith("/killed") and os.path.isdir(directory) else add(watch, directory))
+        patch.setattr(disk_watch.Inotify, "add", lambda watch, directory: refuses() if directory.endswith("/killed") and os.path.isdir(directory) else add(watch, directory))
         assert "no longer hears of the sessions" in in_process(service.main).stderr
     assert listed() == [one.context]
     with world.patch.context() as patch:
-        patch.setattr(disk.Inotify, "__init__", refuses)
+        patch.setattr(disk_watch.Inotify, "__init__", refuses)
         assert "without inotify" in in_process(service.main).stderr
 
 

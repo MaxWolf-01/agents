@@ -9,12 +9,13 @@ MODEL_RUNS = Path(__file__).resolve().parent.parent / "model-runs" / "model-runs
 MODELS = {  # by the site that asks
     "narrator": "claude-opus-5-6",
     "critic": "claude-opus-5-6",
-    "critic-report": "claude-opus-5-6",
+    "answers": "claude-opus-5-6",
     "shown": "claude-sonnet-5-6",
     "now-line": "claude-sonnet-5-6",
+    "questions": "claude-sonnet-5-6",
 }
-UNSAVED = {"now-line"}  # the sites that ask too often to keep each call's session; agy keeps every one, so a site on a model of its leaves this set
-KINDS = {"narrator": "pass-on", "critic": "check", "critic-report": "check", "shown": "understand", "now-line": "pass-on"}
+UNSAVED = {"now-line", "questions"}  # the sites that ask too often to keep each call's session; agy keeps every one, so a site on a model of its leaves this set
+KINDS = {"narrator": "pass-on", "critic": "check", "answers": "check", "shown": "understand", "now-line": "pass-on", "questions": "understand"}
 """What a call of the site is for, as `model-runs --kind` takes it."""
 GRACE_S = 5  # for model-runs to end the call at its limit and write its line
 

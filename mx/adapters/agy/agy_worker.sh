@@ -10,12 +10,16 @@ harness_ready() {
         echo "~/HOST.md does not say isolated: true, and a worker on agy runs with its permissions skipped"
         return 1
     }
+    harness_takes_mode || return 1
+    command -v agy > /dev/null || { echo "no agy on PATH"; return 1; }
+    agy login --status > /dev/null 2>&1 || { echo "agy is not signed in; \`agy login --no-browser\` signs it in"; return 1; }
+}
+
+harness_takes_mode() {
     [ "$mode" = skip ] || {
         echo "a worker on agy runs with its permissions skipped, and this spawn's DISPATCH_PERMISSION_MODE is $mode, not skip"
         return 1
     }
-    command -v agy > /dev/null || { echo "no agy on PATH"; return 1; }
-    agy login --status > /dev/null 2>&1 || { echo "agy is not signed in; \`agy login --no-browser\` signs it in"; return 1; }
 }
 
 harness_env() { :; }

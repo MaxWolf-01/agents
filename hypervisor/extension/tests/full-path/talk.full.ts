@@ -12,12 +12,13 @@ import { after, test } from "node:test";
 import { WebSocket } from "ws";
 import { ask } from "../../src/talk/hub.ts";
 import { changesTool } from "../../src/talk/mind.ts";
-import { startTalk, type View } from "../../src/talk/run.ts";
+import { type Screen, startTalk, type View } from "../../src/talk/run.ts";
 import { serve } from "../../src/talk/server.ts";
 import type { Hears } from "../../src/talk/voice.ts";
 import { say } from "../../src/talk/word.ts";
 import { resultText, until } from "../helpers.ts";
 import { standInAnthropic } from "../stand-in-anthropic.ts";
+import { standInGemini } from "../stand-in-gemini.ts";
 import { standInHub } from "../stand-in-hub.ts";
 import { firefox } from "./firefox.ts";
 
@@ -74,14 +75,14 @@ test("what max says to a question arrives as a prompt in the session that asked 
 			hub: { socket },
 			store: path.join(scratch, "store"),
 			tell: async () => {},
-			mind: { see() {}, radar: async () => "", brief: async () => "", answer: async () => "", close() {} },
+			mind: { see() {}, radar: async () => "", brief: async () => "", answer: async () => "", place: async () => "", close() {} },
 			voice: { open: async ({ say }, _, hears) => ((line = hears), bring(say), { instruct: bring, know() {}, tell() {}, close: () => hears.closed("closed") }) },
 			decide: async () => ({ holds: "answer", wants: "nothing" }),
 			prompt: "",
 			pageOf: (href) => href,
 		},
 		undefined as never,
-		{ state: ({ answers }) => answers.forEach((answer) => /sent$/.test(answer.fate) && settled.resolve(answer)), show() {}, hangup() {}, over() {} },
+		{ state: ({ answers }) => answers.forEach((answer) => /sent$/.test(answer.fate) && settled.resolve(answer)), show() {}, unheard() {}, hangup() {}, over() {} },
 	);
 	const late = setTimeout(() => {
 		const why = new Error(`the hub handed the talk no question, or no answer's fate, in ${DEADLINE_MS / 1000} s; the session shows\n${tmux("capture-pane", "-p", "-t", "made")}`);
@@ -130,9 +131,9 @@ test("the-hypervisor-is-talked-to-by-voice#P4, #P6: hv talk opens the microphone
 	const hub = await standInHub(t, { "/.health": { url: "http://127.0.0.1:1" }, "/api/hub": { units: [], life: { items: [] }, queue: {}, peers: [] } });
 	await hub.start();
 	const KEYS = { OPENAI_API_KEY: "sk-made-up-openai", GEMINI_API_KEY: "made-up-gemini" };
+	const google = await standInGemini(t, { key: KEYS.GEMINI_API_KEY, says: "Nothing waits on you.", refuses: 1 });
 	const store = path.join(scratch, "hv");
-	// A proxy nobody answers at: the voice's service is not reached.
-	const talk = spawn(path.join(REPO, "hypervisor/hv"), ["talk", "--voice", "gemini", "--no-open", "--port", "0", "--hub", hub.config.socket], { env: { ...env, ...KEYS, HV_STORE: store, NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: "http://127.0.0.1:1" }, stdio: ["ignore", "pipe", "pipe"] });
+	const talk = spawn(path.join(REPO, "hypervisor/hv"), ["talk", "--voice", "gemini", "--no-open", "--port", "0", "--hub", hub.config.socket], { env: { ...env, ...KEYS, HV_STORE: store, GOOGLE_GEMINI_BASE_URL: google.url }, stdio: ["ignore", "pipe", "pipe"] });
 	const out: Buffer[] = [];
 	for (const stream of [talk.stdout, talk.stderr]) stream.on("data", (chunk: Buffer) => out.push(chunk));
 	const chrome = spawn(browser, ["--headless", "--mute-audio", "--no-first-run", "--remote-debugging-port=0", `--user-data-dir=${path.join(scratch, "chrome")}`, `--mx-run=${process.env.MX_RUN ?? process.cwd()}`, "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "about:blank"], { env, stdio: ["ignore", "ignore", "pipe"] });
@@ -163,7 +164,8 @@ test("the-hypervisor-is-talked-to-by-voice#P4, #P6: hv talk opens the microphone
 	assert.equal(await shows("why", /silent until you do/), true);
 	for (const type of ["mousePressed", "mouseReleased"]) await call("Input.dispatchMouseEvent", { type, x: 200, y: 200, button: "left", clickCount: 1 }, sessionId);
 	assert.equal(await shows("state", /voice/), true);
-	assert.equal(await shows("trouble", /The voice did not start/), true);
+	assert.equal(await shows("trouble", /The voice did not start: .*exceeded your current quota/), true);
+	assert.equal(await shows("lines", /Nothing waits on you/), true);
 	await say(store, { item: "life/landlord", text: "It is due on Thursday." });
 	const track = `microphone.getAudioTracks()[0].readyState + ", " + document.title`;
 	assert.equal(await on(track), "live, ● Talk");
@@ -180,15 +182,31 @@ test("the-hypervisor-is-talked-to-by-voice#P4, #P6: hv talk opens the microphone
 	for (const key of Object.values(KEYS)) assert.ok(![...talks, Buffer.concat(out).toString()].join("\n").includes(key), `${key} is in the talk's log or its output`);
 });
 
+test("hv talk speaks with Gemini once his secrets hold the key his Cloud credit pays for, with GPT-Live until then, and with the voice he names", () => {
+	const [bin, secrets] = [path.join(scratch, "bin"), path.join(home, ".dotfiles/secrets/creds/env")];
+	for (const dir of [bin, secrets]) mkdirSync(dir, { recursive: true });
+	// Each prints what it is asked for, and what it runs prints the rest.
+	writeFileSync(path.join(bin, "with-secrets"), '#!/bin/sh\necho "secret $1"\nshift\nexec "$@"\n', { mode: 0o755 });
+	writeFileSync(path.join(bin, "node"), '#!/bin/sh\nshift\necho "talk $*"\n', { mode: 0o755 });
+	const bare = Object.fromEntries(Object.entries(env).filter(([name]) => !/_API_KEY$/.test(name)));
+	const hv = (args: string[], more = {}) => execFileSync(path.join(REPO, "hypervisor/hv"), ["talk", ...args], { env: { ...bare, ...more, HV_STORE: path.join(scratch, "voices"), PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" }).trim().split("\n");
+	assert.deepEqual(hv(["--no-open"]), ["secret openai-jarvis-voice", "talk --no-open"]);
+	writeFileSync(path.join(secrets, "gemini-cloud-credit.env"), "");
+	for (const set of [{}, { GEMINI_API_KEY: "the-free-tiers" }]) assert.deepEqual(hv(["--no-open"], set), ["secret openai-jarvis-voice", "secret gemini-cloud-credit", "talk --no-open --voice gemini"]);
+	assert.deepEqual(hv(["--voice", "gpt-live"]), ["secret openai-jarvis-voice", "talk --voice gpt-live"]);
+});
+
 const onPath = (program: string) => process.env.PATH!.split(path.delimiter).some((dir) => existsSync(path.join(dir, program)));
 
-test("the first talk on a new Firefox is heard: none begins while the page is kept silent, and one begins with a click, or once he allows the sound", { skip: onPath("firefox") ? false : "no firefox on PATH" }, async (t) => {
+test("the first talk on a new Firefox is heard: none begins while the page is kept silent, and one begins with a click, or once he allows the sound; where he says that he hears nothing, the page goes back to that button and says why", { skip: onPath("firefox") ? false : "no firefox on PATH" }, async (t) => {
 	const begun = new EventEmitter();
 	const [talks, overs]: [number[], number[]] = [[], []];
 	const tone = Buffer.from(Int16Array.from({ length: 60 * 24_000 }, (_, i) => 8000 * Math.sin((i / 24_000) * 2 * Math.PI * 300)).buffer);
+	let screen: Screen | undefined;
 	const served = await serve({
 		port: 0,
-		begin(sound) {
+		begin(sound, on) {
+			screen = on;
 			const n = talks.push(talks.length);
 			const over = Promise.withResolvers<View>();
 			sound.stream({ hears: 24_000, speaks: 24_000 }, () => {}).play(tone);
@@ -227,6 +245,10 @@ test("the first talk on a new Firefox is heard: none begins while the page is ke
 	await second;
 	assert.ok((await heard()) > 0.05, "a click lets the sound out and begins the talk");
 	assert.equal(talks.length, 2);
+
+	screen!.unheard();
+	assert.match((await shows("[data-silent]")).seen, /^Click to start the talk\nYou said that you hear nothing\./);
+	assert.ok(await until(() => overs.length === 2, DEADLINE_MS), "the voice he does not hear is over");
 });
 
 test("the mind reads what a branch changes against the main one, one file's diff of it, and that a merged one is on main", async () => {

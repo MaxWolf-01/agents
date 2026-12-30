@@ -18,7 +18,7 @@ The body is yours to write, in the shape below; [SLICING.md](SLICING.md) is how 
 
 The frontmatter's fields are `tracker get --help`'s, and `tracker new --help` says what the ones a ticket is filed with hold. Three are judgments:
 
-- **priority**: your reading of how soon the ticket matters to the user, never their chore to rank: how important it seemed in the context it came up in, and how much emphasis and enthusiasm they put behind it. An idea they only mentioned is judged the same way, never the lowest by rule.
+- **priority**: your reading of how soon the ticket matters to the user, never their chore to rank: how important it seemed in the context it came up in, and how much emphasis and enthusiasm they put behind it. An idea they only mentioned is judged the same way, never the lowest by rule. A priority whose last change quotes the user in its commit is their own: only newer words of theirs change it, quoted in the `--message`.
 - **size**: the user's own time on it, never the agent's. XS under 15 minutes, S about 20, M about an hour, L half a day, XL several sessions.
 - **needs-user**: the user is in the loop for this one, so dispatch keeps it from a worker and their ruling is what lands it.
 
@@ -50,10 +50,12 @@ One `- [Dn] **headline** detail` item each, the tag continued from the highest t
 ```markdown
 ## Questions
 
-- [D1] **Retry the upload, or fake the clock?** A retry hides a real slowdown; a fake clock makes the test say nothing about timing.
+- [D1] **Retry the upload, or fake the clock?** A retry hides a real slowdown; a fake clock makes the test say nothing about timing. My pick: the fake clock, since the slowdown has a benchmark of its own.
 - [D2] **Keep the test in the fast suite?** It takes four seconds either way.
   - Ruled 2026-09-21: keep it in the fast suite.
 ```
+
+The detail of a design or permission question ends with the asker's pick and one line of why, or says why there is none.
 
 A question is open, and in the board's needs-me group, until `tracker rule` writes the user's answer under it.
 A question with no ticket to hang on, or one a build's ruling leaves open, is filed as a proposed ticket, whose ruling is the answer.
