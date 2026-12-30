@@ -261,6 +261,8 @@ class Turn:
     prompts: tuple[str, ...]
     """What the user sent before it, oldest first."""
     chat: bool = False
+    asked: tuple[tuple[str, str], ...] = ()
+    """What the user asked in it to understand something: the question's title, and the answer the turn gave, if any."""
 
 
 @dataclass
@@ -387,7 +389,11 @@ date: {date}
         Turn(ago=3 * 60, chat=True, prompts=("how's the worker doing",),
              record="The worker on `save-and-reopen-a-view` has views saving and reopening and is on the sidebar list; "
                     "nothing waits on you yet."),
-        Turn(ago=14, prompts=("the worker is done, land it and tell me what sharing needs from me",), record="""---
+        Turn(ago=14, prompts=("the worker is done, land it and tell me what sharing needs from me. what happens when a name is already taken? "
+                                 "and does a view survive a backup",),
+             asked=(("What happens when a view's name is already taken?",
+                     "A name already taken is refused with a link to the view that has it, never overwritten."),
+                    ("Does a view survive a backup?", "")), record="""---
 date: {date}
 ---
 

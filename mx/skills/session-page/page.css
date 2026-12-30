@@ -144,7 +144,8 @@ details[open] > .fold-head .chev { transform: rotate(90deg); }
 .column li { display: flex; align-items: baseline; gap: 0.4rem; padding: 0.22rem 0; font-size: 0.88rem; line-height: 1.35; }
 .column .t-type { flex: none; align-self: flex-start; margin-top: 1px; color: var(--muted); }
 .column .t-type .ico { display: block; margin-top: 0.12em; }
-.column .name { flex: 1; min-width: 0; }
+.column .name { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.35rem; } /* a line for the hub's mark and the link, one for the host */
+.column .name a.artefact { flex: 1; min-width: 0; }
 .column a.artefact { color: var(--accent); text-decoration: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .column a.artefact:hover { text-decoration: underline; text-underline-offset: 3px; }
 .column .turn-ref { flex: none; color: var(--muted); font-size: 0.8rem; text-decoration: none; }
@@ -153,7 +154,7 @@ details[open] > .fold-head .chev { transform: rotate(90deg); }
 .column-head + .linked, .now + .linked { margin-top: 0; }
 .linked.tickets { margin-top: 0.1rem; }
 .outside a.artefact { color: var(--body); }
-.outside .host { display: block; color: var(--muted); font-size: 0.8rem; overflow-wrap: anywhere; }
+.outside .host { flex-basis: 100%; color: var(--muted); font-size: 0.8rem; overflow-wrap: anywhere; }
 .files a.artefact { color: var(--body); }
 .tickets a.artefact { color: var(--muted); }
 .more-links > .fold-head { display: flex; align-items: center; gap: 0.4rem; min-height: 1.9rem; font-size: 0.86rem; }

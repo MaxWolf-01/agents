@@ -66,3 +66,13 @@ def test_a_page_with_no_question_holds_no_list() -> None:
     assert 'id="asks"' not in here.render().read_text()
     here.found(1)
     assert 'id="asks"' not in here.render().read_text() and questions_of([here.directory]) == ()
+
+
+def test_a_question_outlives_the_record_of_its_turn() -> None:
+    here = Context(FIRST)
+    here.turn("a", "x")
+    here.turn("b", "x")
+    here.found(1, ("Why is the pump loud?", "The bearing."))
+    here.found(2)
+    (here.directory / "turns" / "01.md").unlink()
+    assert list(rows(here.render().read_text())) == ["Why is the pump loud?"]

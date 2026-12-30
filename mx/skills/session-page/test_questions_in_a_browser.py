@@ -404,9 +404,15 @@ page.reload()
 out["reloaded"] = names()
 colour = lambda text: page.locator("#artefacts a.artefact", has_text=text).evaluate("(a) => getComputedStyle(a).color")
 out["colours"] = [colour(text) for text in ("The plan", "The sheet", "The ticket")]
+# the hub's mark goes in right before the link
+out["marked"] = page.evaluate('''() => { const a = document.querySelector("#artefacts a.artefact"), was = a.getBoundingClientRect().top
+  const mark = Object.assign(document.createElement("span"), {className: "hub-mark", textContent: "●"})
+  a.before(mark)
+  return Math.abs(a.getBoundingClientRect().top - was) < 3 && mark.getBoundingClientRect().right <= a.getBoundingClientRect().left }''')
 page.locator("#artefacts li", has_text="The plan").locator(".turn-ref").click()
 page.wait_for_function("document.querySelector('#t01').open")
 out["view"] = page.get_attribute("body", "data-view")
 """, phone=phone)
     assert out["first"] == ["The plan", "The sheet"] and out["opened"] == out["reloaded"] == [*out["first"], "The ticket"]
+    assert out["marked"], "the hub's mark stands beside the link, on its line"
     assert len(set(out["colours"])) == 3 and out["view"] == "turns"

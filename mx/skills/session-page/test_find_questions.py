@@ -14,7 +14,7 @@ import pytest
 
 import find_questions
 import model_call
-from questions import QUESTIONS_FOUND, Asked, questions_of, read
+from questions import QUESTIONS_FOUND, Asked, behind, questions_of, read
 from session_checks import Context
 
 FIRST, SECOND = "11111111-0000-4000-8000-000000000000", "22222222-0000-4000-8000-000000000000"
@@ -202,3 +202,46 @@ def test_a_file_cut_short_is_found_anew(find: Callable) -> None:
     (here.directory / QUESTIONS_FOUND).write_text('{"turns": {"t01": {"a')
     find(here, asks("Why is the pump loud?", "bearing"))
     assert told(here).keys() == {"Why is the pump loud?"}
+
+
+def test_an_answer_in_two_places_is_two_passages(find: Callable) -> None:
+    here = Context(FIRST)
+    here.turn("why is it loud?", "The bearing is worn.", "", "Lunch was good.", "", "It scrapes the housing.")
+    find(here, lambda prompt: json.dumps({"asked": [{"title": "Why is it loud?", "words": "why is it loud?", "answer":
+                                                    lines_with(prompt, "scrapes") + lines_with(prompt, "worn")}], "answered": []}))
+    assert told(here) == {"Why is it loud?": ("The bearing is worn.\n\nIt scrapes the housing.", "t01")}
+
+
+def test_an_answer_that_comes_again_later_leaves_the_first_in_place(find: Callable) -> None:
+    here = Context(FIRST)
+    here.turn("why is it loud?", "The bearing is worn.")
+    find(here, asks("Why is it loud?", "worn"))
+    here.turn("ok", "It was the bearing.")
+    here.found(2, answers={f"{FIRST}/t01.1": "It was the bearing."})
+    assert told(here) == {"Why is it loud?": ("The bearing is worn.", "t01")}
+
+
+def test_a_context_before_whose_transcript_is_gone_says_so_and_holds_nothing_up(find: Callable) -> None:
+    before = Context(FIRST)
+    before.turn("why is it loud?", "x")
+    before.transcript.unlink()
+    here = Context(SECOND, day=1, before=FIRST)
+    here.turn("who pays?", "The city pays.")
+    find(here, asks("Who pays?", "city"))
+    assert told(before, here) == {"Who pays?": ("The city pays.", "t01")}
+    [(place, why)] = behind([before.directory, here.directory]).failed
+    assert place.turn == "t01" and "transcript" in why
+
+
+def test_a_record_half_written_as_the_finder_ends_leaves_the_page_and_keeps_what_was_found(find: Callable) -> None:
+    here = Context(FIRST)
+    here.turn("why is it loud?", "The bearing is worn.")
+    page = here.render()
+    was = page.read_text()
+
+    def answered(prompt: str) -> str:
+        (here.directory / "turns" / "02.md").write_text("---\ndate: ")
+        return asks("Why is it loud?", "worn")(prompt)
+
+    find(here, answered)
+    assert page.read_text() == was and told(here) == {"Why is it loud?": ("The bearing is worn.", "t01")}
