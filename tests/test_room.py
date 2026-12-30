@@ -623,12 +623,13 @@ def test_mq_counts_a_checks_wait_for_room_towards_a_limit_of_its_own(env: dict[s
         subprocess.run(["room", "order"], input=json.dumps(given), env=env, text=True, check=True)
 
     asks = "room run --needs 0.1G -- sh -c 'test -z \"$ROOM_WAITS\"'"
-    asks_further_in = f"cd {another} && {shlex.join(['mq', 'commit', '--into', 'master', '--build', 'git commit -q --allow-empty -m next', '--check', asks])}"
+    commits = "git commit -q --allow-empty -m next"
+    commits_further_in = f"cd {another} && {shlex.join(['mq', 'commit', '--into', 'master', '--needs', 'mem=1G', '--build', commits, '--check', asks])}"
 
-    def mq(check: str, *limits: str, **more: str) -> subprocess.Popen:
+    def mq(check: str, *limits: str, build: str = commits, **more: str) -> subprocess.Popen:
         # In a scope of its own, as this may run inside a heavy run, where asking is over.
         return subprocess.Popen(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "mq", "commit", "--into", "master",
-                                 "--build", "git commit -q --allow-empty -m next", "--check", check, *limits],
+                                 "--needs", "mem=1G", "--build", build, "--check", check, *limits],
                                 cwd=repo, env=env | more, stderr=subprocess.PIPE, text=True)
 
     for at in (repo, another):
@@ -636,16 +637,16 @@ def test_mq_counts_a_checks_wait_for_room_towards_a_limit_of_its_own(env: dict[s
         subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "first"], cwd=at, env=env, check=True)
     order(held={"dispatch-lamp-warm": "the test lets it go"})
 
-    # The last one asks for nothing itself: mq asks for an agent's.
-    for check, may in ((asks, "0"), (asks_further_in, "0"), ("echo ran", "1")):
-        _, said = (refused := mq(check, "--room-wait", "1", ROOM_MAY=may)).communicate(timeout=120)
-        assert refused.returncode == 1 and "had waited 1 s for room on this machine" in said, said
+    # The check of a build's own mq waits, then a check that asks for nothing itself: run-checks asks for it.
+    for build, check, may in ((commits, asks, "0"), (commits_further_in, "true", "0"), (commits, "echo ran", "1")):
+        _, said = (refused := mq(check, "--room-wait", "1", build=build, ROOM_MAY=may)).communicate(timeout=120)
+        assert refused.returncode == 1 and "had waited 1 s for room (--room-wait)" in said, said
 
     lands = mq(asks, ROOM_MAY="0")
     before = []
     for line in lands.stderr:
         before.append(line)
-        if "waits for room on this machine" in line:
+        if "its deadline stands still" in line:
             break
     order()
     _, said = lands.communicate(timeout=120)

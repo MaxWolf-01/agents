@@ -15,7 +15,7 @@ from one_machine import one_machine
 ROOT = Path(__file__).resolve().parent.parent
 RELEASE_RUNS = ("Makefile", ".githooks/pre-commit", "tools/changelog_section.py", "tools/release_check", "mx/bin/mq", "mx/skills/mq/mq.py", "mx/skills/mq/move_branch.py",
                 "mx/bin/run-checks", "mx/skills/run-checks/run_checks.py", "mx/skills/run-checks/check_runs.py",
-                "mx/skills/run-checks/check_needs.py", "mx/skills/run-checks/on_host.py", "mx/bin/hosts", "mx/hub/__init__.py", "mx/hub/translation.py",
+                "mx/skills/run-checks/check_needs.py", "mx/skills/run-checks/on_host.py", "mx/bin/hosts", "mx/bin/room", "mx/hub/__init__.py", "mx/hub/translation.py",
                 *(str(path.relative_to(ROOT)) for path in (ROOT / "mx/adapters").glob("**/*.py")))
 PLUGIN = "mx/.claude-plugin/plugin.json"
 MANIFESTS = ("mx/.antigravity-plugin/plugin.json", PLUGIN)
