@@ -240,6 +240,10 @@ _Avoid_: quota spender, usage drain (the tickets once filed for one account's la
 One subscription's week, counted in points, each a percent of it.
 _Avoid_: account (one may hold several budgets), quota
 
+**Lapsing week**:
+A budget's week of which so much is left shortly before its reset that the drain uses it up by itself.
+_Avoid_: expiring quota, leftover
+
 **Drain job**:
 A command the drain runs again and again, one item a call, on the budgets its file lists.
 _Avoid_: task, kind
