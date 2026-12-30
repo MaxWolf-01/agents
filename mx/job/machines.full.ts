@@ -2,7 +2,7 @@
 // run the real `job` in tmux servers of the check's own. Run: make test-full-path TESTS=mx/job/machines.full.ts
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 
@@ -226,15 +226,18 @@ async function asAgent(...args: string[]): Promise<Ended> {
   closeSync(fd);
   return { code, out: readFileSync(file, "utf8"), err: "" };
 }
-const mail = () => {
-  const at = path.join(home, MX, "mail", SESSION);
+const mail = (of = home) => {
+  const at = path.join(of, MX, "mail", SESSION);
   return existsSync(at) ? readdirSync(at).filter((file) => file.endsWith(".json")).map((file) => JSON.parse(readFileSync(path.join(at, file), "utf8")).subject) : [];
 };
+/** What the hub does with mx's own functions, on the machine of a home. */
+const mx = (of: string, does: string, ...args: string[]) =>
+  execFileSync("python3", ["-c", `import sys, json, pathlib; sys.path.insert(0, "${BIN}/../adapters"); import base_harness, crossing; ${does}`, ...args], { env: env(of) });
 beforeAll(() => {
   const record = { id: SESSION, code: "y6m6", names: [], contexts: [{ id: CONTEXT, harness: "claude", since: 1, why: "new" }], origin: null, held: null,
     machine: { host: hostname(), moves: 0 }, cwd: "/", runs_on: { model: "", effort: "" }, context: null };
-  execFileSync("python3", ["-c", `import sys, json; sys.path.insert(0, "${BIN}/../adapters"); import base_harness; base_harness.save(json.loads(sys.argv[1]))`, JSON.stringify(record)], { env: env(home) });
-  mkdirSync(path.join(home, MX, "mail"), { recursive: true });
+  mx(home, "base_harness.save(json.loads(sys.argv[1]))", JSON.stringify(record));
+  for (const of of [home, away]) mkdirSync(path.join(of, MX, "mail"), { recursive: true });
 });
 
 test("a job there tells its end to the session here, over a line that only this side can open", async () => {
@@ -283,4 +286,18 @@ test("a call left running there has its end told, and one the session waited for
   writeFileSync(path.join(away, "slow"), "");
   settled();
   expect(mail()).toEqual([`Job slow on ${THERE} ended with exit 4`]);
+});
+
+test("a session that moves while its job runs hears of the end where it went, once", async () => {
+  read();
+  await asAgent("run", "left", "--", "sh", "-c", "until [ -e left ]; do sleep 0.1; done; exit 6");
+  mx(home, "base_harness.let_go_to(*sys.argv[1:])", SESSION, THERE);
+  const copy = path.join(away, "copy");
+  cpSync(path.join(home, MX, "sessions"), copy, { recursive: true });
+  mx(away, "assert base_harness.arrived(sys.argv[1], pathlib.Path(sys.argv[2]))", SESSION, copy);
+  mx(home, "crossing.start_links()");
+  writeFileSync(path.join(home, "left"), "");
+  await until(path.join(away, MX, "mail"), () => mail(away)[0], true);
+  settled();
+  expect([mail(away), mail()]).toEqual([[`Job left on ${HERE} ended with exit 6`], []]);
 });
