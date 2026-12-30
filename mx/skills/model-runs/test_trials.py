@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -48,9 +49,9 @@ def cases(side: str, *outcomes: float) -> list[Case]:
 def record(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
     """What is on record of what was shown, asked and run."""
     def holds(things: list[Thing] = [], answers: list[Answer] = [], runs: list[dict] = []) -> None:  # noqa: B006
-        monkeypatch.setattr(trials.shown, "on_record", lambda since: {"things": [thing for thing in things if trials.shown.moment(thing.rounds[0].at) >= since]})
-        monkeypatch.setattr(trials.shown, "lines_of", lambda path: runs)
-        monkeypatch.setattr(trials.answers, "answers", lambda name: answers if name == "critic" else [])
+        monkeypatch.setattr(trials.shown, "on_record", lambda since, read: {"things": [thing for thing in things if trials.shown.moment(thing.rounds[0].at) >= since]})
+        monkeypatch.setattr(trials.shown, "run_log", lambda: runs)
+        monkeypatch.setattr(trials.answers, "answers", lambda name, read: answers if name == "critic" else [])
         monkeypatch.setattr(trials, "date", type("Day", (date,), {"today": classmethod(lambda cls: DAY)}))
 
     return holds
@@ -166,6 +167,16 @@ def test_a_person_reads_it_styled_and_what_is_wrong_first(tries: Callable[..., T
     assert "\x1b[31m! reader" in capsys.readouterr().out
     trials.main(["--plain"])
     assert "\x1b" not in capsys.readouterr().out
+
+
+def test_what_no_model_has_read_is_counted_with_the_command_that_has_it_read(tries: Callable[..., Trial], record: Callable[..., None], capsys: pytest.CaptureFixture[str]) -> None:
+    tries("reader", outcome="remarks", starts=date(2026, 12, 10))
+    unread = page("a", "", "new", round_(remarks=None))
+    record([replace(unread, missing=(trials.shown.NOT_READ,)), replace(unread, name="agent/show/b/index.html", missing=(trials.shown.NO_READING,))])
+    assert trials.main(["view", "reader"]) == 0
+    out = capsys.readouterr().out
+    assert "1 not read yet: `trials view reader --read` has" in out and "1 no reading of the user's words" in out
+    assert listed(capsys, "view", "reader")["trials"][0]["without_outcome"] == {trials.answers.NOT_READ: 1, "no reading of the user's words": 1}
 
 
 def test_no_trial_is_said_so(tries: Callable[..., Trial], record: Callable[..., None], capsys: pytest.CaptureFixture[str]) -> None:

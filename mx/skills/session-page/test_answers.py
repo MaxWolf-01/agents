@@ -4,7 +4,7 @@
 # ///
 """What became of the questions of a trial. Run: uv run pytest test_answers.py from the repo's root.
 
-The seam is `answers`: a log, a session's records and its transcript in, each question's answer out, the model that reads an answer
+The seam is `joined`, as `answers` calls it: a log, a session's records and its transcript in, each question's answer out, the model that reads an answer
 in free words standing in at `model_call.answer`. The oracle is agent/tickets/a-critic-reads-each-question-first.md.
 """
 
@@ -16,7 +16,7 @@ import pytest
 import model_call
 import readings
 import session_log
-from answers import Answer, answers
+from answers import NOT_READ, Answer, joined
 from session_checks import DRAWN, record
 from session_page import pages_directory
 
@@ -73,7 +73,7 @@ def test_answers_are_counted_on_the_side_the_coin_put_their_question(session: Pa
         tossed(question, critic, session, **entry)
     tossed("Q77", "weighed", session, account="mine to decide", now="")
     tossed("Q1", "weighed", session, account="it stands", now="- [Q1] …")
-    found = {a.question: (a.side, a.picked, a.why, a.failed) for a in answers("critic")}
+    found = {a.question: (a.side, a.picked, a.why, a.failed) for a in joined("critic", read=True)}
     assert found == {
         "Q1": ("with", "a", "", False), "Q2": ("with", "other", "", False), "Q3": ("with", "b", "", True), "Q4": ("without", "other", "", False),
         "Q5": ("without", "other", "", False), "Q6": ("with", "", "not answered", False), "Q7": ("without", "b", "", False),
@@ -81,14 +81,21 @@ def test_answers_are_counted_on_the_side_the_coin_put_their_question(session: Pa
     assert sorted(reader) == ["a better way has to exist", "neither, yes", "wait what"], "an answer that names its option needs no model"
     with readings.READINGS.open("a") as kept:
         kept.write('{"key": "cut short')
-    answers("critic")
+    joined("critic", read=True)
     assert len(reader) == 3, "an answer is read once"
-    assert answers("another") == []
+    assert joined("another") == []
+
+
+def test_an_answer_no_model_has_read_waits_for_one(session: Path, reader: list[str]) -> None:
+    tossed("Q1", "ran", session, said=["x"])
+    tossed("Q4", "ran", session, said=["x"])
+    assert [(a.picked, a.why) for a in joined("critic")] == [("a", ""), ("", NOT_READ)] and reader == []
+    assert [a.picked for a in joined("critic", read=True)] == ["a", "other"] == [a.picked for a in joined("critic")]
 
 
 def test_what_this_machine_cannot_read_says_so(session: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def whys() -> list[str]:
-        return [a.why for a in answers("critic")]
+        return [a.why for a in joined("critic", read=True)]
 
     tossed("Q2", "ran", session, said=["x"])
     session_log.log("gone", critic="ran", question="Q1", notes=str(session.parent / "gone" / "notes" / "01.md"), said=["x"])
@@ -97,6 +104,6 @@ def test_what_this_machine_cannot_read_says_so(session: Path, monkeypatch: pytes
         monkeypatch.setattr(model_call, "answer", lambda system, prompt, reply=reply, **call: reply)
         assert whys() == ["no reading of the answer from the model", absent]
     monkeypatch.setattr(model_call, "answer", lambda system, prompt, **call: '{"picked": "other"}')
-    assert answers("critic")[0] == Answer(DRAWN, "Q2", "with", "other")
+    assert joined("critic", read=True)[0] == Answer(DRAWN, "Q2", "with", "other")
     (session / "turns" / "01.md").write_text("no frontmatter\n")
     assert whys() == [absent, absent]

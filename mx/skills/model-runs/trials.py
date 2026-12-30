@@ -33,6 +33,11 @@ tossed for, nor a page or question whose session runs on an account other than t
 The numbers are of what this machine has on record. A thing is settled once the user's word, or a landing, says what became
 of it. While a trial runs, nothing here says which side a single thing is on.
 
+A model reads the user's words on a page and an answer that names no option, once, where --read asks for it; until then the
+thing has no outcome and counts as not read yet. What is read of transcripts, logs and trackers is kept in
+~/.cache/mx/kept.sqlite. A first run reads everything, which takes minutes on a machine with many sessions, and says so on
+stderr.
+
 JSON schema (view --json):
 
     {"trials": [{"name": str, "state": "running"|"waiting"|"ended"|"planned", "question": str, "on": str, "outcome": str, "rule": str,
@@ -52,6 +57,7 @@ Examples:
 
     trials
     trials view critic
+    trials --read
     trials --json | jq '.trials[] | select(.warnings != []) | {name, warnings}'
     trials end critic --reason "8 points lower: it reads every design question"
 """
@@ -116,16 +122,20 @@ class View:
     """As one JSON object."""
     plain: FlagCreatePairsOff[bool] = False
     """Without colour, as where the output is no terminal."""
+    read: FlagCreatePairsOff[bool] = False
+    """Have a model read the user's words on each thing it has not read them on yet: up to 90 s each, 8 at a time."""
 
     def run(self) -> int:
         trials, unreadable = [t for t in trial.readable() if self.name in ("", t.name)], trial.checked()
         if self.name and not trials:
             return refused(f"no trial {self.name} that can be read; {named()}")
-        found = {"trials": [reported(t, cases) for t, cases in zip(trials, cases_of(trials), strict=True)], "unreadable": unreadable}
+        found = {"trials": [reported(t, cases) for t, cases in zip(trials, cases_of(trials, self.read), strict=True)], "unreadable": unreadable}
         if self.json:
             print(json.dumps(found, ensure_ascii=False, indent=1))
         else:
             print(told(found, colour=sys.stdout.isatty() and not self.plain and "NO_COLOR" not in os.environ))
+            if unread := sum(t["without_outcome"][answers.NOT_READ] for t in found["trials"]):
+                print(f"\n{unread} not read yet: `trials view{self.name and ' '}{self.name} --read` has a model read the user's words on them")
         return 0
 
 
@@ -180,17 +190,17 @@ def named() -> str:
 # ---- what became of the things --------------------------------------------------
 
 
-def cases_of(trials: list[Trial]) -> list[list[Case]]:
+def cases_of(trials: list[Trial], read: bool) -> list[list[Case]]:
     """Each trial's things. What was shown is read once for all of them."""
     seen = [t for t in trials if t.on in ("page", "build") and t.starts <= date.today()]
-    things = shown.on_record(datetime.combine(min(t.starts for t in seen), time(), UTC))["things"] if seen else []
-    runs = shown.lines_of(shown.RUNS) if seen else []
-    return [asked(t) if t.on == "question" else judged(t, things, runs) for t in trials]
+    things = shown.on_record(datetime.combine(min(t.starts for t in seen), time(), UTC), read)["things"] if seen else []
+    runs = shown.run_log() if seen else []
+    return [asked(t, read) if t.on == "question" else judged(t, things, runs) for t in trials]
 
 
-def asked(t: Trial) -> list[Case]:
+def asked(t: Trial, read: bool) -> list[Case]:
     return [Case(f"{a.session} {a.question}", a.side, None if a.why else float(a.picked == "other"), a.picked == "other", a.why, a.failed)
-            for a in answers.answers(t.name)]
+            for a in answers.answers(t.name, read)]
 
 
 def judged(t: Trial, things: list[shown.Thing], runs: list[dict]) -> list[Case]:
@@ -214,7 +224,7 @@ def case_of(t: Trial, thing: shown.Thing) -> Case:
     back = shown.back(thing)
     if not shown.settled(thing):
         return Case(name, thing.tried[t.name], sent_back=back, why={"waiting": "waiting for the user", "lay": "the user said nothing of it",
-                                                   "": "no reading of the user's words"}.get(thing.became, "sent back by an agent and not done yet"), ended_as=came_to)
+                                                   "": answers.NOT_READ if shown.NOT_READ in thing.missing else "no reading of the user's words"}.get(thing.became, "sent back by an agent and not done yet"), ended_as=came_to)
     if t.outcome == "rounds" and thing.became in ("sent back", "waiting"):
         return Case(name, thing.tried[t.name], sent_back=back, why="sent back and not done yet", ended_as=came_to)
     outcome = {"sent-back": float(back), "rounds": float(len(thing.rounds)), "remarks": next(iter(map(float, shown.remarks([thing]))), None)}[t.outcome]

@@ -12,8 +12,12 @@ repo's `prototypes/` is a prototype; a build is a ticket that reached review.
 
 A page's round ends when it is shown again after a change, a build's when its ticket goes back to be worked on. Their words
 on a page are what they said in its session until the next turn's record, whichever of that turn's pages they are about; a
-model reads which, and what they come to, once per page and wording, and only a run under the account a session ran under
-has its words read. On a build they are what its ticket records as the user's.
+model reads which, and what they come to, once per page and wording, where --read asks for it; until then the page counts as
+not read yet. Only a run under the account a session ran under has its words read. On a build they are what its ticket
+records as the user's.
+
+What is read of transcripts, logs and trackers is kept in ~/.cache/mx/kept.sqlite and read on from there. A first run reads
+everything, which takes minutes on a machine with many sessions, and says so on stderr.
 
 `became`: `took`; `dropped`; `sent back`, where their last word asks for a change nobody has shown them yet; `landed`, a
 build merged with no word of theirs on record; `waiting`, a build still in review; `lay`, a page they said nothing about.
@@ -35,6 +39,7 @@ things they criticise on a page that round, null on a build. `came_to` says how 
 Examples:
 
     shown --by model
+    shown --read --since 2026-12-01
     shown --by effort --kind build --since 2026-12-01
     shown --json | jq '.things[] | select(.became == "dropped") | .rounds[-1].words'
 """
@@ -48,7 +53,7 @@ import subprocess
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import Executor, ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from itertools import takewhile
@@ -59,16 +64,18 @@ from typing import Annotated, Literal
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), *(str(Path(__file__).resolve().parents[2] / at) for at in ("adapters", "skills/model-runs"))]
 
+import kept  # noqa: E402
+import kept_transcripts  # noqa: E402
 import model_call  # noqa: E402
 import readings  # noqa: E402
 import session_log  # noqa: E402
-from base_harness import entries_from_the_start, home, homes, read_transcript, recorded_sessions, transcript_of  # noqa: E402
+from base_harness import entries_from_the_start, home, homes  # noqa: E402
 from front_end import homes_in  # noqa: E402
 from session_page import (  # noqa: E402
     AGENT_REPO, PAGES, RecordError, Session, linked_by, made_page, read_session, said,
 )
 from session_dir import page_name  # noqa: E402
-from transcripts import JOB_SAYS, SHELLS, WRITES, loaded  # noqa: E402
+from transcripts import JOB_SAYS, SHELLS, WRITES  # noqa: E402
 import trial  # noqa: E402
 
 RUNS = Path(os.environ.get("MODEL_RUNS_LOG") or Path.home() / "logs" / "agent" / "runs.jsonl")  # the run log
@@ -138,6 +145,7 @@ class Showing:
     mx: str
     skills: str
     digest: str  # of its content; empty where the log has none
+    path: str  # as the turn's record has it
     written: tuple[Call, ...]  # the calls that wrote it, up to `at`, oldest first
 
 
@@ -145,6 +153,7 @@ NO_MAKER = "no model: no call of the session that showed it, or of its subagents
 NO_WORKER = "no model: no worker run of its ticket is in the run log"
 NO_MX = "no mx version: neither a log nor its transcript names one"
 NO_READER = "no reader: no line of the run log names it"
+NOT_READ = "no outcome yet: no model has read their words, which --read has it do"
 NO_READING = "no outcome: the model gave no reading of their words"
 OTHERS_WORDS = "no outcome: their words are of another account's session, which only a run under that account has read"
 
@@ -157,18 +166,20 @@ def main() -> None:
         kind: Kind | None = None,
         by: By | None = None,
         json: Annotated[bool, tyro.conf.FlagCreatePairsOff] = False,
-    ) -> tuple[str, Kind | None, By | None, bool]:
+        read: Annotated[bool, tyro.conf.FlagCreatePairsOff] = False,
+    ) -> tuple[str, Kind | None, By | None, bool, bool]:
         """
         Args:
             since: What was first shown on or after this day; the last 30 days where not given.
             kind: Pages, prototypes or builds alone.
             by: Compare what a word of theirs or a landing settled, by who or what made its first round, or by its reader or kind.
             json: Print the whole record as one JSON object.
+            read: Have a model read their words on each page it has not read them on yet, up to 90 s a page and 8 at a time.
         """
-        return since, kind, by, json
+        return since, kind, by, json, read
 
-    day, kind, what, as_json = tyro.cli(command, description=__doc__)
-    record = on_record(moment(f"{day}T00:00:00+00:00") if day else datetime.now(UTC) - timedelta(days=30))
+    day, kind, what, as_json, read = tyro.cli(command, description=__doc__)
+    record = on_record(moment(f"{day}T00:00:00+00:00") if day else datetime.now(UTC) - timedelta(days=30), read)
     things = [t for t in record["things"] if kind in (None, t.kind)]
     if as_json:
         missing: dict[str, Counter] = defaultdict(Counter)
@@ -179,6 +190,8 @@ def main() -> None:
         print(told(things, what) if what else counted(things))
         if not what:
             print(*(f"{n} sessions not read: {why}" for why, n in record["unread_sessions"].items()), sep="\n")
+        if unread := sum(NOT_READ in t.missing for t in things):
+            print(f"\n{unread} not read yet: `shown --read{day and ' --since '}{day}` has a model read their words on them")
 
 
 def told_of(tried: dict[str, str]) -> dict[str, str]:
@@ -186,64 +199,133 @@ def told_of(tried: dict[str, str]) -> dict[str, str]:
     return {name: side for name, side in tried.items() if trial.ending(name)}
 
 
-def on_record(since: datetime) -> dict:
+def on_record(since: datetime, read: bool = False) -> dict:
     """`joined`, its transcripts read side by side."""
     with ProcessPoolExecutor(6, get_context("fork")) as pool:
-        return joined(since, pool.map)
+        return joined(since, read, pool)
 
 
-def joined(since: datetime, each: Callable = map) -> dict:
-    """The whole record since a moment, as the JSON schema has it, its things as Things. `each` maps a function over the
-    transcripts, which are up to hundreds of MB."""
+def joined(since: datetime, read: bool = False, pool: Executor | None = None) -> dict:
+    """The whole record since a moment, as the JSON schema has it, its things as Things. What is not kept yet is read in
+    `pool`; `read` has a model read their words where none has."""
+    logged = logged_pages(kept.lines_of("log of pages shown", session_log.LOG, CODE, lambda line: "shown" in line))
+    recorded = transcripts()
+    runs = with_tickets(sorted(run_log(), key=lambda run: run["at"]), {session: path.parent.name for (_, session), path in recorded.items()})
+    run_in = {session: path for (_, session), path in recorded.items()}
+    unversioned = {str(run_in[run["session"]]) for run in runs if run["site"] == "worker" and not run.get("mx") and run["at"] >= stamp(since) and run["session"] in run_in}
+    versions = kept.every("transcripts for the mx they name", {path: f"{kept_transcripts.CODE} {kept.stats([Path(path)])}" for path in unversioned}, first_version, pool)
+    runs = [run | {"mx": {"version": versions[path]}} if (path := str(run_in.get(run["session"]))) in unversioned and not run.get("mx") else run for run in runs]
     directories = recent(since)
-    logged = logged_pages(session_log.entries())
-    kept = transcripts()
-    runs = with_tickets(sorted(lines_of(RUNS), key=lambda run: run["at"]), {session: path.parent.name for session, path in kept.items()})
-    unversioned = [run for run in runs if run["site"] == "worker" and not run.get("mx") and run["at"] >= stamp(since) and run["session"] in kept]
-    for run, version in zip(unversioned, each(first_version, [kept[run["session"]] for run in unversioned]), strict=True):
-        run["mx"] = {"version": version}
-    worklogs = sorted((one for log in WORKLOGS.glob("*/*.log") for one in started_in(log.read_text(errors="replace"))), key=lambda one: one["at"])
-    sessions = list(each(shown_in, directories, [logged] * len(directories)))
+    forget_gone()
+    found = shown_in_each({directory: recorded.get((directory.parent.parent, directory.name)) for directory in directories}, pool)
     agents = trackers(directories)
     projects = {run["repo"] for run in runs} | {agent.parent.name for agent in agents}
     by_page: dict[tuple[str, str], list[Showing]] = defaultdict(list)
-    for one in sorted((one for found in sessions if not isinstance(found, str) for one in found), key=lambda one: one.at):
+    for one in sorted((with_log(one, logged) for held in found if not isinstance(held, str) for one in held if page_of(Path(one.path))), key=lambda one: one.at):
         by_page[project_of(one.checkout, projects), one.page].append(one)
-    with ThreadPoolExecutor(8) as beside:  # each waits on the model
-        things = list(beside.map(lambda of: page_thing(*of, by_page[of], runs, read_by_model), by_page))
+    things = pages(by_page, runs, read)
+    worklogs = begun(pool)
     for agent in agents:
-        things += builds(agent.parent.name, steps(ticket_log(agent)), runs, worklogs)
+        things += builds(agent.parent.name, steps_of(agent), runs, worklogs)
     things = sorted((t for t in things if t.rounds[0].at >= stamp(since)), key=lambda t: t.rounds[0].at)
-    return {"since": stamp(since), "unread_sessions": Counter(found for found in sessions if isinstance(found, str)), "things": things}
+    return {"since": stamp(since), "unread_sessions": Counter(held for held in found if isinstance(held, str)), "things": things}
+
+
+def pages(by_page: dict[tuple[str, str], list[Showing]], runs: list[dict], read: bool) -> list[Thing]:
+    """Each page as one thing. Those whose words no model has read yet say so, unless it is to `read` them now."""
+    held, unread, own = readings.kept(), {}, home()
+    of_page: dict[str, list[dict]] = defaultdict(list)  # the runs that may be of each page, by its ticket or its name
+    for run in runs:
+        of_page[run["ticket"] if run["site"] == "worker" else page_name(Path(run.get("about") or ""))].append(run)
+
+    def thing(project: str, page: str) -> Thing:
+        return page_thing(project, page, by_page[project, page], [*of_page[ticket_of(page)], *of_page[page]], reading)
+
+    def reading(page: str, told: list[Showing]) -> dict | str:
+        key, prompt = asked_of(page, told)
+        if key in held:
+            return held[key]
+        if any(one.account != own for one in told):
+            return OTHERS_WORDS
+        unread[key] = lambda: read_by_model(key, page, prompt, len(told))
+        return NOT_READ
+
+    things = [thing(*of) for of in by_page]
+    if read and unread:
+        held |= {key: one or NO_READING for key, one in readings.read_now(unread, "pages").items()}
+        things = [thing(*of) for of in by_page]
+    return things
 
 
 # ---- what is on this machine ------------------------------------------------
 
 
-def lines_of(path: Path) -> list[dict]:
-    """The JSON objects of a log; none where there is no log."""
-    try:
-        with path.open(errors="replace") as lines:
-            return [line for line in loaded(lines) if isinstance(line, dict)]
-    except OSError:
-        return []
+CODE = kept.code(*(Path(__file__).parent / name for name in ("shown.py", "session_page.py", "kept_transcripts.py")))
 
 
-def shown_in(directory: Path, logged: dict[tuple[str, int, str], dict]) -> list[Showing] | str:
-    """The showings of one session's directory, or why they cannot be read."""
-    if (transcript := transcript_of(directory.parent.parent, directory.name)) is None:
-        return "its transcript is not on this machine"
+def run_log() -> list[dict]:
+    """The run log's lines of what this joins and of what a trial put on a side."""
+    return kept.lines_of("run log", RUNS, CODE, lambda line: line["site"] in ("worker", "review", "cold-read") or bool(line.get("tried")))
+
+
+def begun(pool: Executor | None) -> list[dict]:
+    """Every worker's start, oldest first."""
+    found = kept.every("worklogs", {str(log): f"{CODE} {kept.stats([log])}" for log in WORKLOGS.glob("*/*.log")}, started, pool)
+    return sorted((one | {"at": moment(one["at"])} for held in found.values() for one in held), key=lambda one: one["at"])
+
+
+def started(log: str) -> list[dict]:
+    return [one | {"at": stamp(one["at"])} for one in started_in(Path(log).read_text(errors="replace"))]
+
+
+def shown_in_each(sessions: dict[Path, Path | None], pool: Executor | None) -> list[list[Showing] | str]:
+    """The showings of each session's directory, or why they cannot be read."""
+    marks = {json.dumps([str(directory), str(transcript)]): f"{CODE} {kept.stats([*read_of(directory), transcript, *subagents(transcript)])}"
+             for directory, transcript in sessions.items() if transcript}
+    found = kept.every("sessions", marks, shown_in, pool)
+    return [held if isinstance(held, str) else [showing(one) for one in held] for held in found.values()] + ["its transcript is not on this machine"] * (len(sessions) - len(marks))
+
+
+def forget_gone() -> None:
+    """Drop the words of transcripts that are deleted by now."""
+    kept.forget(kept_transcripts.KIND, lambda transcript: not Path(transcript).exists())
+    kept.forget("sessions", lambda session: not Path(json.loads(session)[1]).exists())
+
+
+def read_of(directory: Path) -> list[Path]:
+    """The files of a session's directory that say what its turns showed and asked."""
+    return [directory / "session.md", directory / AGENT_REPO, *sorted(directory.glob("turns/*.md"))]
+
+
+def subagents(transcript: Path) -> list[Path]:
+    return sorted(transcript.with_suffix("").glob("subagents/**/*.jsonl"))
+
+
+def shown_in(session: str) -> list[dict] | str:
+    """The showings of one session, as they are kept, or why they cannot be read."""
+    directory, transcript = map(Path, json.loads(session))
+    entries = kept_transcripts.cut_down(transcript)
     try:
-        session = read_session(directory, transcript)
+        read = read_session(directory, transcript, entries=entries)
     except RecordError:
         return "a record of it does not parse"
-    entries = read_transcript(transcript)
-    pages = {page.rpartition("/")[2] for turn in session.turns for path in linked_by(session, turn, there=False) if (page := page_of(path))}
-    calls = list(calls_in(entries))
-    for subagent in transcript.with_suffix("").glob("subagents/**/*.jsonl"):
-        if any(name in subagent.read_text(errors="replace") for name in pages):
-            calls += calls_in(read_transcript(subagent))
-    return showings(session, directory.parent.parent, entries, sorted(calls, key=lambda call: call.at), list(versions_in(entries)), logged)
+    calls = [call for of in (entries, *map(kept_transcripts.cut_down, subagents(transcript))) for call in calls_in(of)]
+    versions = [(moment(one["timestamp"]), one["mx"]) for one in entries if "mx" in one]
+    return [asdict(one) | {"account": str(one.account), "at": one.at.isoformat(), "written": [asdict(call) | {"at": call.at.isoformat(), "given": {}} for call in one.written]}
+            for one in showings(read, directory.parent.parent, entries, sorted(calls, key=lambda call: call.at), versions)]
+
+
+def showing(held: dict) -> Showing:
+    """A showing as it was before it was kept, but for what its calls were given."""
+    return Showing(**held | {"account": Path(held["account"]), "at": datetime.fromisoformat(held["at"]), "words": tuple(held["words"]),
+                             "written": tuple(Call(**call | {"at": datetime.fromisoformat(call["at"])}) for call in held["written"])})
+
+
+def with_log(one: Showing, logged: dict[tuple[str, int, str], dict]) -> Showing:
+    """With what the log says of it, which is content and version as they were."""
+    line = logged.get((one.session, one.turn, one.path), {})
+    mx = line.get("mx") or {}
+    return replace(one, mx=mx.get("version") or one.mx, skills=mx.get("skills", ""), digest=line.get("digest", ""))
 
 
 def logged_pages(log: list[dict]) -> dict[tuple[str, int, str], dict]:
@@ -255,9 +337,25 @@ def recent(since: datetime) -> list[Path]:
     return sorted(d for one in dict.fromkeys(homes()) for d in (one / PAGES).glob("*") if any(r.stat().st_mtime >= since.timestamp() for r in d.glob("turns/[0-9]*.md")))
 
 
-def ticket_log(agent: Path) -> str:  # pragma: no cover: starts git, which test_the_command_reads_a_machines_sessions_and_a_trackers_history_as_git_prints_it holds
-    return subprocess.run(["git", "-C", str(agent), "log", "--reverse", "--date-order", "-p", "-U0", "--format=%x01%ct", "--", "tickets"],
-                          capture_output=True, text=True, errors="replace").stdout
+def git(agent: Path, *args: str, given: str = "") -> str:  # pragma: no cover: starts git, which test_the_command_reads_a_machines_sessions_and_a_trackers_history_as_git_prints_it holds
+    return subprocess.run(["git", "-C", str(agent), *args], input=given, capture_output=True, text=True, errors="replace").stdout
+
+
+def steps_of(agent: Path) -> list[Step]:
+    """The changes to each ticket of a tracker, in the order of its history. A commit is read once."""
+    head = f"{CODE} {git(agent, 'rev-parse', 'HEAD').strip()}"
+    was = kept.get("tracker", str(agent))
+    if was and was[0] == head:
+        commits = was[1]
+    else:
+        held = dict(was[1]) if was and was[0].split()[0] == CODE else {}
+        order = git(agent, "log", "--reverse", "--date-order", "--format=%H", "--", "tickets").split()
+        new = "\n".join(commit for commit in order if commit not in held)
+        log = git(agent, "log", "--no-walk=unsorted", "--stdin", "-p", "-U0", "--format=%x01%H %ct", "--", "tickets", given=new) if new else ""
+        held |= dict.fromkeys(new.split(), []) | {commit[:commit.index(" ")]: [asdict(step) | {"at": step.at.timestamp()} for step in steps(f"\x01{commit.partition(' ')[2]}")] for commit in log.split("\x01")[1:]}
+        commits = [[commit, held[commit]] for commit in order]
+        kept.put("tracker", str(agent), head, commits)
+    return [Step(**step | {"at": datetime.fromtimestamp(step["at"], UTC), "words": tuple(step["words"])}) for _, changes in commits for step in changes]
 
 
 def trackers(directories: list[Path]) -> list[Path]:
@@ -266,14 +364,14 @@ def trackers(directories: list[Path]) -> list[Path]:
     return sorted(repo for repo in repos if (repo / "tickets").is_dir() and repo.is_relative_to(Path.home()))
 
 
-def transcripts() -> dict[str, Path]:
-    """Every transcript on this machine by its session, the other hosts' copies among them."""
-    return {one.id: one.transcript for where in (*homes(), *(one for user in COPIES.glob("*/*/") for one in homes_in(user))) for one in recorded_sessions(where)}
+def transcripts() -> dict[tuple[Path, str], Path]:
+    """Every transcript on this machine by its home and session, the other hosts' copies among them."""
+    return kept_transcripts.newest([*homes(), *(one for user in COPIES.glob("*/*/") for one in homes_in(user))])
 
 
-def first_version(transcript: Path) -> str:
+def first_version(transcript: str) -> str:
     """The first mx version a transcript names, which is what a run that ends with its turn started on."""
-    return next((version for _, version in versions_in(entries_from_the_start(transcript))), "")
+    return next((version for _, version in versions_in(entries_from_the_start(Path(transcript)))), "")
 
 
 # ---- pages ------------------------------------------------------------------
@@ -283,28 +381,25 @@ HEREDOC = re.compile(r"^(.*)<<-?\s*(['\"]?)(\w+)\2(.*)\n([\s\S]*?)^\s*\3$", re.M
 RUNS_CODE = re.compile(r"\b(python3?|uv|node|bun)\b|[\w-]\.(py|ts|js|sh)\b")
 WRITES_FILE = re.compile(r"write_text|writeFile|\.write\(|open\([^)\n]*,\s*['\"][wa]")
 ONLY_LOOKS = re.compile(r"cold.read|render.lint|playwright|chromium|file://")
-MX_NAMED = re.compile(r"/mx/(\d+\.\d+\.\d+)/")
 
 
-def showings(session: Session, home: Path, entries: list[dict], calls: list[Call], versions: list[tuple[datetime, str]], logged: dict[tuple[str, int, str], dict]) -> list[Showing]:
-    """Each page each turn of the session showed. `calls` are its and its subagents', oldest first, `versions` is each mx version its transcript names and when, `logged`
-    the log's shown pages by session, turn and path."""
+def showings(session: Session, home: Path, entries: list[dict], calls: list[Call], versions: list[tuple[datetime, str]]) -> list[Showing]:
+    """Each page each turn of the session showed. `calls` are its and its subagents', oldest first, `versions` is each mx version its
+    transcript names and when."""
     # a Claude Code transcript holds a job's messages as the user's
     told = [(at, text) for at, text in said(entries) if not JOB_SAYS.match(text)]
     ends = sorted(item.written for item in (*session.turns, *session.chats) if item.written)
     out = []
     for turn in session.turns:
-        if turn.written is None:
+        if turn.written is None or ".html" not in turn.path.read_text():  # rendering a record to find its links takes 15 ms
             continue
         at = turn.written.astimezone(UTC)
         until = next((end for end in ends if end > turn.written), datetime.max.replace(tzinfo=UTC))
         words = tuple(text for when, text in told if at < when <= until)
-        for page, path in {page: str(path) for path in linked_by(session, turn, there=False) if (page := page_of(path))}.items():
-            line = logged.get((session.id, turn.number, path), {})
-            mx = line.get("mx") or {}
+        for page, path in {page: str(path) for path in linked_by(session, turn, there=False) if path.suffix == ".html" and (page := page_name(path))}.items():
             out.append(Showing(
                 page, checkout_of(path, page), session.id, home, turn.number, at, turn.headline, words,
-                mx.get("version") or last(versions, at) or "", mx.get("skills", ""), line.get("digest", ""),
+                last(versions, at) or "", "", "", path,
                 tuple(call for call in calls if call.at <= at and wrote(call, page))))
     return out
 
@@ -362,12 +457,12 @@ def names(text: str, page: str) -> bool:
 
 def versions_in(entries: Iterable[dict]) -> Iterable[tuple[datetime, str]]:
     """Each version of mx a transcript's entries name in a path of its install, with when."""
-    return ((moment(e["timestamp"]), found[1]) for e in entries if "timestamp" in e and (found := MX_NAMED.search(json.dumps(e))))
+    return ((moment(e["timestamp"]), found[1]) for e in entries if "timestamp" in e and (found := kept_transcripts.MX_NAMED.search(json.dumps(e))))
 
 
-def page_thing(project: str, page: str, told: list[Showing], runs: list[dict], reading: Callable[[str, list[Showing]], dict | None]) -> Thing:
+def page_thing(project: str, page: str, told: list[Showing], runs: list[dict], reading: Callable[[str, list[Showing]], dict | str]) -> Thing:
     """The page as one thing, its showings over every session, oldest first, put into rounds. `reading`
-    says what their words come to."""
+    says what their words come to, or why nothing says so."""
     slug = ticket_of(page)
     works = [run for run in runs if slug and run["site"] == "worker" and run["ticket"] == slug and run["repo"] == project]
     merged: list[Showing] = []
@@ -378,8 +473,8 @@ def page_thing(project: str, page: str, told: list[Showing], runs: list[dict], r
             merged.append(one)
     missing, rounds, before = [], [], datetime.min.replace(tzinfo=UTC)
     read = reading(page, merged) if any(one.words for one in merged) else {"became": "lay", "sent_back": [], "remarks": [0] * len(merged)}
-    if read is None:
-        missing.append(NO_READING if all(one.account == home() for one in merged) else OTHERS_WORDS)
+    if isinstance(read, str):
+        read = missing.append(read)
     for n, one in enumerate(merged):
         worker = next((run for run in reversed(works) if before < moment(run["at"]) <= one.at), None)
         own = one.written[-1] if one.written else None
@@ -436,26 +531,26 @@ Answer with one JSON object: {"remarks":[<how many, one number for each round>],
 OUTCOMES = ("took", "dropped", "sent back", "lay")
 
 
-def read_by_model(page: str, told: list[Showing]) -> dict | None:
-    """What the model reads in their words on the page, `sent_back` counted from 0; None where it gave no reading. A reading
-    is kept, so the same words under the same prompt are read once. An account's words go to no other's model."""
+def asked_of(page: str, told: list[Showing]) -> tuple[str, str]:
+    """What a model is asked of their words on the page, and the key its reading is kept by."""
     rounds = "\n\n".join(f"Round {n}, {stamp(one.at)}\nThe turn: {one.headline}\nHe said:\n" + ("\n---\n".join(one.words)[:4000] or "(nothing)")
                          for n, one in enumerate(told, 1))
     prompt = f"The page: {page}\n\n{rounds}"
-    key = hashlib.sha256(f"{model_call.MODELS['shown']}\0{READ}\0{prompt}".encode()).hexdigest()[:16]
-    if (kept := readings.kept().get(key)) is None:
-        if any(one.account != home() for one in told):
-            return None
-        try:
-            reply = model_call.answer(READ, prompt, site="shown", effort="low", timeout_s=90)
-            kept = json.loads(reply[reply.index("{"):reply.rindex("}") + 1])
-            kept = {"became": kept["became"], "sent_back": [int(n) - 1 for n in kept["sent_back"]], "remarks": [int(n) for n in kept["remarks"]]}
-        except (*model_call.FAILED, ValueError, KeyError, TypeError):
-            return None
-        if kept["became"] not in OUTCOMES or len(kept["remarks"]) != len(told):
-            return None
-        readings.keep(key, model_call.MODELS["shown"], page=page, **kept)
-    return kept
+    return hashlib.sha256(f"{model_call.MODELS['shown']}\0{READ}\0{prompt}".encode()).hexdigest()[:16], prompt
+
+
+def read_by_model(key: str, page: str, prompt: str, rounds: int) -> dict | None:
+    """What the model reads in their words on the page, `sent_back` counted from 0; None where it gave no reading."""
+    try:
+        reply = model_call.answer(READ, prompt, site="shown", effort="low", timeout_s=90)
+        given = json.loads(reply[reply.index("{"):reply.rindex("}") + 1])
+        given = {"became": given["became"], "sent_back": [int(n) - 1 for n in given["sent_back"]], "remarks": [int(n) for n in given["remarks"]]}
+    except (*model_call.FAILED, ValueError, KeyError, TypeError):
+        return None
+    if given["became"] not in OUTCOMES or len(given["remarks"]) != rounds:
+        return None
+    readings.keep(key, model_call.MODELS["shown"], page=page, **given)
+    return given
 
 
 # ---- builds -----------------------------------------------------------------

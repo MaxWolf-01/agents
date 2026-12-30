@@ -97,6 +97,15 @@ def lasted(transcript: Path, key: str) -> int | None:
         return None
 
 
+def lines_between(path: Path, start: int, end: int) -> Iterator[str]:
+    """The lines from one byte of the file to another, each the start of a line."""
+    with path.open("rb") as f:
+        f.seek(start)
+        while start < end and (line := f.readline(end - start)):
+            start += len(line)
+            yield line.decode(errors="replace")
+
+
 def lines_from_the_end(path: Path) -> Iterator[bytes]:
     """Read a block at a time, since a transcript grows to megabytes and what is asked of its end is in its last
     lines."""

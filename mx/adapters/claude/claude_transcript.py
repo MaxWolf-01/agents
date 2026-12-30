@@ -16,6 +16,9 @@ PEER = re.compile(r"<cross-session-message\b([^>]*)>\n?(.*?)(?:\n?</cross-sessio
 FROM_NAME = re.compile(r'\bfrom-name="([^"]+)"')
 
 
+LINE_BY_LINE = True
+
+
 def entries(lines: Iterable[dict], transcript: Path) -> Iterator[dict]:
     return (line | keys if (keys := added(line)) else line for line in lines)
 

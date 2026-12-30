@@ -322,10 +322,12 @@ def read_session(
     *,
     registered: dict[str, str] | None = None,
     resolve_tickets: Callable[[Path], Callable[[str, str], qualified.Named | None]] = qualified.resolver,
+    entries: list[dict] | None = None,
 ) -> "Session":
     """The session `directory` holds, with each turn's messages read from `transcript`. `pending`
     is entries the transcript does not hold yet, read as though it ended on them: Claude Code writes
-    a tool call there only after the call's PostToolUse hooks have run.
+    a tool call there only after the call's PostToolUse hooks have run. `entries` is the transcript's
+    where the caller has read it.
 
     Where there is no `session.md` yet, the title is the one the base harness keeps for the session;
     where it names no `repo`, the repo is the directory the session started
@@ -337,7 +339,7 @@ def read_session(
     front, title, _ = read_record(
         directory / "session.md", allowed={"session", "repo"}, sections={"Brief"},
     ) if (directory / "session.md").exists() else ({}, "", {})
-    entries = read_transcript(transcript) + list(pending)
+    entries = (read_transcript(transcript) if entries is None else entries) + list(pending)
     agent = agent_repo_of(directory)
     # A directory tied to no agent repo is one made by hand: its paths are read from where the session
     # started, else from the directory itself, so its page renders with links that may lead nowhere.
