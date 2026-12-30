@@ -1055,7 +1055,7 @@ class Units:
         """What a listener has seen of the hub: digests of the rail's index and of each unit's details, and the numbers
         themselves (ROW), which change at every step of a session's turn and at every visit, and redraw only the rail. The
         index is digested in no order and unnumbered: the tab orders and numbers the units itself."""
-        if self.stale:
+        if self.stale and self.last:
             return self.last_digest or self.view_digest_of(*self.last)
         with self.disk.reading:
             self.read_hub()
