@@ -71,7 +71,7 @@
     else if (asks.here()) asks.step(by)
     else if (!log.stepLive(by)) stepTo(by)
   }
-  const letGo = () => { cur = -1; onFold = null; mark(); focus()?.blur() }
+  const letGo = () => { follow = "cursor"; cur = -1; onFold = null; mark(); focus()?.blur() }
   const ends = (first) => {
     if (log.keyed()) return first ? log.first() : log.last()
     if (!first) return focusBlock(blocks.length - 1)
@@ -102,7 +102,7 @@
   const letters = [...new Set([...rows, ...pastRows].flatMap((row) => [...(row.dataset.options ?? "")]))].filter((key) => key !== "o").sort()
   const isDo = (row) => row.dataset.kind === "do" || isPast(row)
   const nth = (key) => {
-    if (open) return cardOf(current())?.querySelectorAll(".links a")[key - 1]?.click()
+    if (open && !reviewing) return cardOf(current())?.querySelectorAll(".links a")[key - 1]?.click()
     const turn = turnHere(), link = turn?.querySelectorAll(".links a[data-artefact]")[key - 1]
     if (link) link.click()  // a click, so whatever handles one on the page handles the key too
     else say(`turn ${turn ? numberOf(turn) : ""} has no artefact ${key}`)
@@ -120,7 +120,7 @@
     { group: "move", key: "Escape", short: "leave", does: "leave what is open or in hand: a note, a card, the log, the tasks, the turn", at: () => !!leaving(), names: true, run: () => leaving()() },
 
     { group: "tasks", key: ["]", "["], short: "next, previous item", does: "next or previous item of the tasks, or card", at: () => stops().length > 0 && !reviewing, run: (e) => (inBand() ? band(e) : toTasks(Math.max(at, 0))) },
-    ...(letters.length ? [{ group: "tasks", key: letters, short: "pick", does: "pick that option of the question", at: onItem((row) => row.dataset.options, "[data-act=note]"), run: band }] : []),
+    ...letters.map((key) => ({ group: "tasks", key, short: `pick ${key}`, does: `pick option ${key} of the question`, at: onItem((row) => (row.dataset.options ?? "").includes(key), `[data-pick="${key}"]`), run: band })),
     { group: "tasks", key: "d", short: "done", does: "the to-do is done", at: onItem(isDo, "[data-act=done]"), run: band },
     { group: "tasks", key: "x", short: "dismiss", does: "dismiss the to-do", at: onItem(isDo, "[data-act=dismissed]"), run: band },
     { group: "tasks", key: "n", short: "note", does: "a note on the item, from anywhere on the page", at: shown(() => item() && !open && item().querySelector("[data-act=note]")), run: () => {
@@ -164,7 +164,7 @@
 
     ...schemeKeys.map((entry) => ({ group: "page", ...entry })),
   ]
-  // any key but those that name a turn ends the naming
+  // any key of the page's but those that name a turn ends the naming
   const ending = (entry) => (entry.names || !entry.run ? entry : { ...entry, run: (e) => { unnamed(); entry.run(e) } })
   pageKeys(list.map(ending), "Session page", {
     of: "a turn, then what is folded in it; an item's card; the log's lines, then what each asked for and got; the whole page with nothing in hand",

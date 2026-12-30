@@ -184,7 +184,7 @@ with sync_playwright() as pw:
 
     elif scenario == "detail":
         # what is open after each key: the turns, what is folded in one, and the folds of the other two columns
-        context, page = open_page(1400, 800)
+        context, page = open_page(1400, 400)
         out["steps"] = []
         for key in args["keys"]:
             page.click(key[6:]) if key.startswith("click:") else page.keyboard.press(key)
@@ -1127,6 +1127,8 @@ with sync_playwright() as pw:
         for hidden in (True, True, False):
             if hidden:
                 hide()
+            if not hidden:
+                page.keyboard.press("o")
             page.keyboard.press("A")
             assert page.is_visible(".past-list > .fold-head"), "A leaves the list out of view"
             out["A"].append(page.evaluate(AT))
@@ -1292,8 +1294,10 @@ with sync_playwright() as pw:
             out["back"] = in_sight(f"{CARD} .staged")
             frame.tap("#card-dialog .card-top [data-key='\\]']")
             out["next"] = frame.evaluate("document.querySelector('#card-dialog .card:not([hidden])').id")
-            frame.evaluate("addEventListener('click', (e) => { if (e.target.matches('a.open')) { e.preventDefault(); window.went = e.target.href } })")
+            frame.evaluate("addEventListener('click', (e) => { if (e.target.matches('a.open')) { e.preventDefault(); window.went.push([e.target.href, e.shiftKey]) } }); window.went = []")
             frame.tap("#q2 .keys-row:not(.past-keys) [data-key=p]")
+            page.keyboard.press("p")
+            page.keyboard.press("P")
             out["went"] = frame.evaluate("window.went")
             frame.tap("#card-dialog .card-top [data-key='\\]']")
             frame.tap("#a1 [data-key=d]")
@@ -1584,9 +1588,9 @@ def test_the_chips_and_keys_work_in_a_browser(rendered: tuple[Path, Path]) -> No
 def test_o_opens_one_more_level_and_O_closes_one_of_what_is_in_hand_or_of_the_whole_page(waiting_page: Path) -> None:
     """In hand: the turn the reader is on; an item of the tasks, whose level is its card; nothing, once Escape let go of it."""
     folded_page(waiting_page, "---\ndate: 2026-10-30\nanswered:\n  Q1: a\n---\n\n# Again\n\nIt is done.\n\n## Details\n\n- how it went\n")
-    seen = probe(waiting_page, "detail", keys=["o", "o", "O", "O", "G", "o", "O", "O", "Escape", "o", "O", "]", "o", "O", "O"])
+    seen = probe(waiting_page, "detail", keys=["o", "o", "O", "O", "G", "o", "O", "O", "Escape", "o", "O", "]", "o", "O", "O", "A", "o", "]", "o", "O", "O", "Escape", "G", "End", "Escape", "o", "o"])
     turns, inner, beside = seen["count"]
-    all_turns, everything, less, least, on, one, shut, _, let_go, again, _, item, card, no_card, still = seen["steps"]
+    all_turns, everything, less, least, on, one, shut, _, let_go, again, _, item, card, no_card, still, _, listed, _, old, shut_card, shut_list, *_, after_scroll = seen["steps"]
     assert inner and beside > 1, "the page holds no second level, or no folds beside the turns"
     assert (len(all_turns["turns"]), all_turns["beside"]) == (turns, beside) and all_turns["inner"] < inner, all_turns
     assert (len(everything["turns"]), everything["inner"]) == (turns, inner), everything
@@ -1595,6 +1599,8 @@ def test_o_opens_one_more_level_and_O_closes_one_of_what_is_in_hand_or_of_the_wh
     assert on["at"] == "t01" and one["turns"] == ["t01"] and one["beside"] == 0 and shut["turns"] == [], (on, one, shut)
     assert let_go["at"] is None and len(again["turns"]) == turns, (let_go, again)
     assert [step["card"] for step in (item, card, no_card, still)] == [None, "a1", None, None]
+    assert (old["card"], shut_card["card"], listed["beside"], shut_card["beside"], shut_list["beside"]) == ("q1", None, 1, 1, 0), "an answered item, then the list it is in"
+    assert (len(after_scroll["turns"]), after_scroll["inner"]) == (turns, inner), "what was let go after a scroll is not in hand again"
     assert card["turns"] == item["turns"] and still["turns"] == item["turns"], "with an item in hand the turns stay as they are"
 
 
@@ -1798,7 +1804,7 @@ def test_the_panes_hold_at_every_width(long_session: tuple[Path, Path], width: i
 @pytest.mark.parametrize("width", WIDTHS)
 def test_the_row_gone_to_is_in_view_and_its_card_opens_alone_in_a_crowded_column(crowded: Path, width: int) -> None:
     """With fourteen questions waiting, each with a card longer than a screen, ] goes into the tasks
-    on the first row and on through them: the sixth is in the column's view, and Enter opens its
+    on the first row and on through them: the sixth is in the column's view, and o opens its
     card alone, holding the keys, its headline in view."""
     seen = probe(crowded, "crowded", width=width, presses=6)
     assert seen["row"]["inView"] and seen["row"]["rows"] == 1, seen["row"]
@@ -2127,7 +2133,7 @@ def test_every_fold_is_one_kind_of_row_that_its_columns_keys_stop_at_and_open(wa
     assert [step[1] for step in tasks[4:8]] == [False, True, False, True], "o, O, o"
     assert tasks[8][0] == "Q1" and tasks[9] == ["answered 1", True] and tasks[10] == ["answered 1", False], "into what it holds, back, and closed"
     assert seen["turns"] == [["02", []], ["02", ["more"]], ["02", ["more", "open"]], ["02", ["more"]], ["02", ["more", "open"]], [newer, []], [older, []], ["01", []], [older, []]]
-    assert seen["A"] == [["answered 1", False]] * 3, "it goes to the list, out of view or in it, and leaves opening it to o"
+    assert seen["A"] == [["answered 1", False], ["answered 1", False], ["answered 1", True]], "it goes to the list, out of view or in it, and leaves it open or closed"
     assert seen["marked"] == [True] * 2, "a head the keys are on looks unlike itself without them, in each column"
     assert seen["tabbed"] == [False, True], "Enter on a control Tab came to from a fold's head is the control's"
 
@@ -2249,7 +2255,8 @@ def test_the_log_shows_three_levels_and_takes_the_keys_to_walk_and_open_its_line
     seen = probe(page, "log_keys", width=width, walk=[
         ["tab", "Tab"], ["first", "j"], ["o", "o"], ["j", "j"], ["step", "o"], ["step shut", "O"], ["stretch shut", "O"],
         ["steps", "k o"], ["walked", "G"], ["everything", "g k o"], ["reloaded", "reload"],
-        ["one less", "Tab O"], ["least", "O"], ["bottom", "G"], ["up", "k"], ["top", "G g"], ["line", "Tab click:.stretch-head"], ["shut", "click:.stretch-head"], ["clicked", "click:[data-level=steps]"], ["back", "Tab j j j"]])
+        ["one less", "Tab O"], ["least", "O"], ["bottom", "G"], ["up", "k"], ["top", "G g"],
+        ["some", "o k O"], ["part", "j o j o k k k o"], ["less", "O"], ["none", "O"], ["line", "Tab click:.stretch-head"], ["shut", "click:.stretch-head"], ["clicked", "click:[data-level=steps]"], ["back", "Tab j j j"]])
     stretches, calls = ["The page is found. It is red. Now I am making it green.", "Run the suite"], [str(page.parent.name) + "/turns/04.md", "/repo/lines.py", "/repo/page.css"]
     lines = lambda name: [line if "/turns/" not in line else calls[0] for line in seen[name]["lines"]]
     assert (seen["opened"]["level"], lines("opened"), seen["opened"]["said"]) == ("summary", stretches, []), "it opens at summary, the newest on top"
@@ -2269,7 +2276,11 @@ def test_the_log_shows_three_levels_and_takes_the_keys_to_walk_and_open_its_line
     assert [seen[name]["cur"] for name in ("bottom", "up", "top")] == [stretches[1:], stretches[:1], stretches[:1]], "G, k and g"
     assert (lines("line"), seen["line"]["cur"], seen["line"]["keyed"]) == (lines("o"), stretches[:1], True), "a click opens a line and takes the keys"
     assert lines("shut") == stretches
-    assert seen["clicked"]["level"] == "steps"
+    assert lines("some") == stretches, "O closes what one line has open"
+    assert (lines("part"), seen["part"]["details"]) == (lines("steps"), 1), "o opens what one line lacks, and closes nothing"
+    assert (seen["less"]["level"], lines("less"), seen["less"]["details"]) == ("steps", lines("steps"), 0)
+    assert (seen["none"]["level"], lines("none")) == ("summary", stretches)
+    assert (seen["clicked"]["level"], seen["clicked"]["cur"]) == ("steps", stretches[:1]), "the keys stay on their line as the level changes"
     assert (seen["back"]["which"], seen["back"]["level"], seen["back"]["keyed"]) == ("03", "steps", False), "one choice for every turn"
     assert not [state["over"] for state in seen.values() if state["over"]], "a line leaves the window"
 
@@ -2587,7 +2598,7 @@ def test_by_touch_alone_a_question_is_opened_answered_sent_and_left(tmp_path: Pa
     assert text("review") == ["Q1: b, after Friday\n\nand go", "↵ send", "Esc back"], seen
     assert text("back") == ["staged: b · Wait for the first review · note: after Friday"], seen
     assert seen["left_for"] == turns, "a card opened from a turn is left for the turns"
-    assert seen["next"] == "q2" and seen["went"].endswith("agent/show/lint/diff.html") and text("done") == ["staged: done"], seen
+    assert seen["next"] == "q2" and [shifted for _, shifted in seen["went"]] == [False, False, True] and all(to.endswith("agent/show/lint/diff.html") for to, _ in seen["went"]) and text("done") == ["staged: done"], seen
     assert text("sent") == ["sentQ1 b · Wait for the first review, after Friday"], seen
     assert seen["sent_on"] == {"shown": ["open-questions"], "marked": ["Tasks 2"]} == seen["reloaded"], seen
     assert seen["left"] and seen["turns_kept"] == seen["turns_scrolled"] > 0, seen

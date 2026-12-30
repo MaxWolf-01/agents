@@ -487,20 +487,23 @@ const log = (() => {
     set open(on) {
       const line = lines()[at]
       if (on !== this.open) flip(el)
+      if (!line) return queueMicrotask(levelled)  // once every line has moved
       const all = lines()
       point(all.includes(line) ? all.indexOf(line) : all.indexOf(line.closest(".stretch")))
     },
   })
-  // the whole log opens a level that some line lacks, and closes one that some line has
-  const wholeLevels = (how) => [["steps", "summary", ".stretch"], ["everything", "steps", ".step"]].map(([opened, closed, which]) => ({
-    get open() { return [...panel.querySelectorAll(which)][how]((el) => el.classList.contains("open")) },
-    set open(on) { setLevel(on ? opened : closed) },
-  }))
+  // the whole log moved by a level its lines now agree on is at that level, which is kept for the other turns
+  const levelled = () => {
+    const agree = (which, open) => [...panel.querySelectorAll(which)].every((el) => el.classList.contains("open") === open)
+    const to = LEVELS.find((l) => agree(".stretch", l !== "summary") && agree(".step", l === "everything"))
+    if (to && to !== level) setLevel(to)
+  }
   const detail = () => {
-    const line = lines()[at]
-    if (!line) return [wholeLevels("every"), wholeLevels("some")]
-    const steps = line.matches(".step") ? [line] : [...line.querySelectorAll(".step")], stretch = lineLevel(line.closest(".stretch"))
-    return steps.length ? steps.map((step) => [stretch, lineLevel(step)]) : [[stretch]]
+    const line = lines()[at], stretches = line ? [line.closest(".stretch")] : [...panel.querySelectorAll(".stretch")]
+    return stretches.flatMap((el) => {
+      const steps = line?.matches(".step") ? [line] : [...el.querySelectorAll(".step")]
+      return steps.length ? steps.map((step) => [lineLevel(el), lineLevel(step)]) : [[lineLevel(el)]]
+    })
   }
 
   return {
