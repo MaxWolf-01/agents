@@ -1,0 +1,66 @@
+/// What `cli.ts` does not have, and ../../blood.full.ts so cannot compare: commands of commands, and integers from 0.
+namespace compare.gitlet
+
+/// Add a remote.
+@derive(tool.Args)
+pub struct Add {
+    /// its name.
+    @tool.Args(pos: true)
+    name: str
+}
+
+/// Remove a remote.
+@derive(tool.Args)
+pub struct Remove {
+    /// its name.
+    @tool.Args(pos: true)
+    name: str
+}
+
+/// The remotes.
+@derive(tool.Args)
+pub enum RemoteHost { Add(Add), Remove(Remove) }
+
+/// Show what changed.
+@derive(tool.Args)
+pub struct Status {
+    /// at most this many lines.
+    @tool.Args(short: "n")
+    lines: u64 = 20
+}
+
+/// A small git.
+@derive(tool.Args)
+pub enum Git { @tool.Args(own: true) Status(Status), RemoteHost(RemoteHost) }
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Tty } fails { std.sys.IoError } {
+    tool.main<Git>("gitlet") { _, _ => 0 }?
+}
+
+priv fn on(argv: Vec<str>) -> str {
+    match move tool.answer<Git>("gitlet", argv, tool.Screen {}) {
+        .Run { args, .. } => match args {
+            .Status(s) => "status ${s.lines}",
+            .RemoteHost(.Add(a)) => "add ${a.name}",
+            .RemoteHost(.Remove(r)) => "remove ${r.name}",
+        },
+        .Say { code, out, err } => "$code out:$out err:$err",
+    }
+}
+
+test "commands nest" {
+    assert on(["remote-host", "remove", "origin"]) == "remove origin"
+    assert on(["remote-host", "add", "origin"]) == "add origin"
+    assert on(["-n3"]) == "status 3"
+    assert on([]) == "status 20"
+    assert on(["remote-host"]) == "2 out: err:error gitlet remote-host: missing a command: add, remove\ngitlet remote-host --help says what it takes\n"
+    assert on(["remote-host", "rmeove", "x"]) == "2 out: err:error gitlet remote-host: unknown command rmeove; did you mean remove?\ngitlet remote-host --help says what it takes\n"
+    assert on(["remote-host", "--help"]).contains("Usage: gitlet remote-host COMMAND [options]")
+}
+
+test "an unsigned field takes integers from 0" {
+    assert on(["--lines", "0x10"]) == "status 16"
+    assert on(["--lines", "0x20000000000001"]) == "status 9007199254740993"
+    assert on(["--lines", "0xFFFFFFFFFFFFFFFF"]) == "status 18446744073709551615"
+    for text in ["-1", "1.5", "", "many", "18446744073709551616"] { assert on(["--lines=$text"]).contains("--lines: expected an integer from 0; got \"$text\"") }
+}

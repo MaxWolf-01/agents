@@ -5,8 +5,8 @@ import { EventEmitter } from "node:events";
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { inbox } from "./inbox.ts";
 import { hubOf } from "./queue.ts";
 import { run } from "./run.ts";
 import { ask } from "./talk/hub.ts";
@@ -19,6 +19,8 @@ import type { Sound } from "./talk/voice.ts";
 import { VOICES } from "./talk/voices.ts";
 import { hearWords, type Words } from "./talk/word.ts";
 
+/** The `hv` script, which tells the hypervisor's window of a message and starts it where it does not run. */
+const HV = fileURLToPath(new URL("../../hv", import.meta.url));
 /** How many of the last talks the page shows. */
 const SHOWN = 10;
 
@@ -70,11 +72,9 @@ if (import.meta.main) {
 	if (missing || !key || !store) fail(`${missing} is not set; start it as hv talk`);
 	const hub = values.hub ? { socket: values.hub } : hubOf(homedir());
 	const { url: hubUrl } = (await ask(hub, "GET", "/.health").catch((error) => fail(`${error.message}; what waits on you is its queue`))) as { url: string };
-	// hv tells its window of a message and starts it where it does not run; without hv the message waits in the inbox.
-	const { HV: hv, PI_CODING_AGENT_DIR: agentDir = path.join(store, "optchat-pi"), HV_PROFILE: profile } = process.env;
+	const { PI_CODING_AGENT_DIR: agentDir = path.join(store, "optchat-pi"), HV_PROFILE: profile } = process.env;
 	const tell = async (text: string, waits = false) => {
-		if (hv) await run(hv, ["tell", ...(waits ? [] : ["--ping"])], { input: text });
-		else await inbox(store).post({ at: new Date().toISOString(), from: "max, by voice", text, ...(waits ? {} : { ping: true }) });
+		await run(HV, ["tell", ...(waits ? [] : ["--ping"])], { input: text });
 	};
 	const thinks = await mind({ home: homedir(), store, hub, agentDir, profile, tell }).catch((error) => fail(`the hypervisor's mind does not open: ${error.message}`));
 	const voice = chosen.voice({ ...process.env } as Record<string, string>);

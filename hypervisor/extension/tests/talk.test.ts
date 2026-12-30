@@ -18,7 +18,7 @@ import { startTalk, type View } from "../src/talk/run.ts";
 import { serve } from "../src/talk/server.ts";
 import { logTo, memoryOf } from "../src/talk/talks.ts";
 import type { Hears, Voice } from "../src/talk/voice.ts";
-import { hearWords, type Words } from "../src/talk/word.ts";
+import { hearWords, say, type Words } from "../src/talk/word.ts";
 import { standInHub } from "./stand-in-hub.ts";
 
 const [APP, WORK, SMALL] = ["efefefef-0000-4000-8000-000000000001", "efefefef-0000-4000-8000-000000000002", "efefefef-0000-4000-8000-000000000003"];
@@ -276,7 +276,7 @@ test("what he puts off goes to the hypervisor's window in his words, and the tal
 	assert.match(told.join("\n"), new RegExp(`puts this off.*"Does a third failure tell the user\\?" \\(${APP}/Q1\\)\\. Not before the first of March\\.`, "s"));
 	assert.deepEqual([waits, hub.posted], [[], []], "which starts a turn there, and only there it is put off");
 	assert.ok(!given.some((text) => /off his list|first of March/.test(text) && !text.startsWith("read")), "nobody claims that it is done");
-	await hub.tellTalk({ id: `${APP}/Q1`, text: "It is due on Thursday." });
+	await say(hub.store, { item: `${APP}/Q1`, text: "It is due on Thursday." });
 	await pass("why not", has(/did NOT put "Does a third failure tell the user\?" off as he wanted, for this: It is due on Thursday\./));
 	hears().heard("All the same.");
 	await pass("the reading, told of the refusal with the form in hand", has(/^read.*Merge the triage form\? \(the one in hand\).*He put \\"Does a third failure tell the user\?\\" off, and was told why that was not done.*All the same/s));
@@ -291,7 +291,7 @@ test("what he puts off goes to the hypervisor's window in his words, and the tal
 	assert.deepEqual(hub.posted, [{ path: "/api/queue", id: `${WORK}/Q1`, act: "done", word: "I merged it this morning." }]);
 	talk.stop();
 	await talk.over;
-	await assert.rejects(hub.tellTalk({ id: `${APP}/Q1`, text: "It is due on Thursday." }), /no talk runs now/);
+	await assert.rejects(say(hub.store, { item: `${APP}/Q1`, text: "It is due on Thursday." }), /no talk runs now/);
 });
 
 test("what he put off he has back: from his list once it is off it, and from the hypervisor's window before", async (t) => {

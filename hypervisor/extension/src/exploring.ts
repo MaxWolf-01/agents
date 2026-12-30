@@ -2,8 +2,8 @@
 // profile, so what they find lands in the memory max talks to. Each step's message says it is one, toward what, and
 // where the run stands against what stops it. A run stops before the next step at the first of: N steps taken, its
 // token cap spent, the week's quota used to its share, a step that failed, or a message from max, who is back and whose
-// turn comes first. The week's quota is read from the rate-limit headers of the hypervisor's replies. While a run is in
-// flight, start_session and tell_session are blocked; that bash starts or messages no session either, its skill alone asks.
+// turn comes first. The week's quota is read from the rate-limit headers of the hypervisor's replies. That a run starts
+// and messages no session, its skill alone asks.
 
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -17,9 +17,6 @@ export const USAGE =
 	"usage: /explore N [direction] [--tokens T] [--until-week P]\n" +
 	"Runs up to N explore steps, toward the direction or the default goal of the skill exploring. --tokens caps the run's price-weighted tokens " +
 	"(one uncached Opus input token each, memory's summaries included); --until-week stops it once P% of the week's quota is used.";
-
-/** The tools a run blocks: no session is started or messaged while max is away. */
-const BLOCKED = ["start_session", "tell_session"];
 
 /** The price of one uncached Opus input token, the unit of a token cap. */
 const OPUS_INPUT = 4 / 1e6;
@@ -76,8 +73,6 @@ interface Run {
 	request: Request;
 	/** When it started, as an ISO date: its name in the journal. */
 	started: string;
-	/** Whether its first step is under way: until then, the turn in flight is not the run's, and its tool calls are not blocked. */
-	begun: boolean;
 	taken: number;
 	interrupted: boolean;
 }
@@ -168,15 +163,13 @@ export function exploring(pi: ExtensionAPI, config: RunConfig): void {
 		if (run && event.source !== "extension" && event.text.trim()) run.interrupted = true;
 		return { action: "continue" };
 	});
-	pi.on("tool_call", (event) => {
-		if (run?.begun && BLOCKED.includes(event.toolName)) return { block: true, reason: "An explore run is in flight: read and delegate, and start or message no session while max is away." };
-		return undefined;
-	});
 	pi.on("agent_end", (event) => {
 		// The step's reply follows its own message. A message that joined the turn after that reply, max's or a ping's, is
 		// not the step's: the step ends before it.
 		const own = event.messages.findLastIndex((m) => m.role === "user" && sent !== undefined && textOf(m.content) === sent);
 		const replied = event.messages.findIndex((m, i) => i > own && m.role === "assistant");
+		// Nor is a turn that a message of max's or a ping's began before pi had settled.
+		if (own < 0 && event.messages.slice(0, Math.max(replied, 0)).some((m) => m.role === "user" || m.role === "custom")) return;
 		const joined = event.messages.findIndex((m, i) => i > replied && (m.role === "user" || m.role === "custom"));
 		const last = event.messages.slice(0, replied < 0 || joined < 0 ? undefined : joined).findLast((m) => m.role === "assistant");
 		if (last?.role !== "assistant") return;
@@ -208,7 +201,7 @@ export function exploring(pi: ExtensionAPI, config: RunConfig): void {
 	};
 
 	const explore = async (request: Request, ctx: ExtensionContext) => {
-		const current: Run = { request, started: new Date().toISOString(), begun: false, taken: 0, interrupted: false };
+		const current: Run = { request, started: new Date().toISOString(), taken: 0, interrupted: false };
 		run = current;
 		let stopped = "";
 		try {
@@ -217,10 +210,7 @@ export function exploring(pi: ExtensionAPI, config: RunConfig): void {
 				// A turn in flight, max's or a ping's, ends before the next step starts, so the step's turn is the step's alone.
 				// One in flight when the run was asked for is not the run's: the run begins once it ends.
 				while (!ctx.isIdle()) await sleep(IDLE_POLL_MS);
-				if (!current.begun) {
-					current.begun = true;
-					current.started = new Date().toISOString();
-				}
+				if (!current.taken) current.started = new Date().toISOString();
 				const before = spent(current.started) ?? 0;
 				stopped = stopBefore(current, before, replied, Date.now()) ?? "";
 				if (stopped) break;

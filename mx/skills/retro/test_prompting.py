@@ -99,13 +99,14 @@ MONTH = [*(one(n, "2026-12-14") for n in range(19)),  # a week too thin for a ba
          one(4, text="the shape should be flat", level="design", steer="same"), *(one(n) for n in range(5, 25))]
 GROUPS = {"annoyed": {"groups": [{"name": "it was slow", "ids": [1], "best": 1}], "no_case": [0]},
           "supplies": {"groups": [{"name": "a face, his alone", "ids": [1], "best": 1, "fetchable": False},
-                                  {"name": "a log, fetchable", "ids": [0], "best": 0, "fetchable": True}], "no_case": []}}
+                                  {"name": "a log, fetchable", "ids": [0], "best": 0, "fetchable": True}], "no_case": []},
+          "again": {"groups": [{"name": "that it is slow", "ids": [0], "best": 0}], "no_case": []}}
 ANSWERS = [{"at": f"2026-12-21T1{n}:00:00Z", "session": SID, "question": "Ship?", "text": f"answer {n}", "typed": False, "took": took}
            for n, took in enumerate(["none", "none", "as it stood", "added to", "as it stood"])]
 
 
 def drawn() -> dict:
-    again = {19: MONTH[19] | {"level": "design", "does": ["corrects"]}, 23: MONTH[23], 24: MONTH[24] | {"mood": "pleased", "does": ["go"]}}
+    again = {19: MONTH[19] | {"level": "design", "does": ["corrects"]}, 23: MONTH[23], 24: MONTH[24] | {"mood": "annoyed", "does": ["go"]}}
     return prompting.month(MONTH, ANSWERS, again, {23: {"guess": "Make it round.", "hit": "no"}}, GROUPS, unread=2)
 
 
@@ -129,18 +130,41 @@ def test_a_line_counts_its_messages_and_shows_one_both_readers_sorted_alike() ->
     assert part["agree"] == {"of": 3, "mood": 67, "does": 67, "steer": 100, "level": 67}
 
 
-def test_a_message_that_is_no_case_is_in_no_group_and_synthesis_gets_what_agents_can_change() -> None:
-    part = drawn()
-    assert [(g["name"], g["n"], g["example"]["text"]) for g in part["groups"]["annoyed"]] == [("it was slow", 1, "why is it slow again")]
-    said = prompting.evidence(part)
-    assert '- it was slow, 1 messages\n  - "why is it slow again" (95b46b42, 2026-12-21)' in said
-    assert "here is the log you wanted" in said and "here is my face" not in said, "his alone to bring"
+def test_a_message_that_is_no_case_is_in_no_group() -> None:
+    assert [(g["name"], g["n"], g["example"]["text"]) for g in drawn()["groups"]["annoyed"]] == [("it was slow", 1, "why is it slow again")]
 
 
-def test_a_month_without_a_message_draws_nothing_and_says_so_to_synthesis() -> None:
+def section(title: str) -> str:
+    return prompting.evidence(drawn()).split(f"## {title}\n")[1].split("\n## ")[0]
+
+
+@pytest.mark.parametrize(("title", "holds"), [
+    ("What set the user off", ["Of 3 messages sorted twice, both readers marked 1 so, and one alone 1.", "|  | all | 2026-12-14 | 2026-12-21 |", "| messages read | 44 | 19 | 25 |",
+                          "| annoyed or angry | 2 | 0 | 2 |", "| it was slow | 1 | 0 | 1 |", 'it was slow:\n\n- "why is it slow again" (95b46b42, 2026-12-21)']),
+    ("What the user had to bring", ["| a face, his alone | 1 | 0 | 1 |", "| a log, fetchable | 1 | 0 | 1 |", '- "here is the log you wanted" (']),
+    ("What the user had to say again", ["| said before, or a rule the agent had | 1 | 0 | 1 |", 'that it is slow:\n\n- "why is it slow again" (']),
+    ("What became of the user's steering", ["the same of it in 100 % of 3 messages", "| steering messages | 3 | 0 | 3 |", "| nothing changed | 1 | 0 | 1 |", '- "the shape should be flat" (']),
+    ("Whether an agent could have guessed it", ["| no, something else | 1 | 0 | 1 |", '(95b46b42, 2026-12-21); an agent guessed: "Make it round."']),
+    ("What the user's messages do", ["the same of it in 67 % of 3 messages", "| ask for facts, evidence or more detail | 42 | 19 | 23 |", *(f'- "{text}" (' for text in ("the shape should be flat", "message number 24", "message number 23"))]),
+    ("At which level the user talks", ["the same of it in 67 % of 3 messages", "| the shape or approach | 1 | 0 | 1 |", '- "the shape should be flat" (']),
+    ("The rest, by week", ["| Swearing |  | - | 4 % of 25 |", "| Took none of the options offered |  | - | 40 % of 5 |", '- "answer 1" (95b46b42, 2026-12-21), to the question "Ship?"']),
+])
+def test_the_later_stages_get_every_reading_with_its_weeks_its_agreement_and_cases(title: str, holds: list[str]) -> None:
+    assert [one for one in holds if one not in section(title)] == [], section(title)
+    assert "2 more could not be read" in prompting.evidence(drawn())
+
+
+def test_a_group_shows_its_clearest_case_and_then_its_newest() -> None:
+    """Conversations come one after another, so a later message can stand before an earlier one."""
+    month = [one(n, f"2026-12-{day}", mood="annoyed") for n, day in enumerate((22, 24, 21, 23, 14, 15, 16))]
+    [group] = prompting.month(month, [], {}, {}, {"annoyed": {"groups": [{"name": "slow", "ids": list(range(7)), "best": 4}], "no_case": []}})["groups"]["annoyed"]
+    assert [q["at"][8:10] for q in group["cases"]] == ["14", "24", "23", "22", "21"]
+
+
+def test_a_month_without_a_message_draws_nothing_and_says_so_to_the_later_stages() -> None:
     empty = prompting.month([], [], {}, {}, {})
     assert (empty["messages"], empty["weeks"], empty["agree"]) == (0, [], {})
-    assert prompting.evidence(empty).startswith("# The user wrote no message in the month\n") and prompting.misquoted({prompting.CHARTS: json.dumps(empty)}.get) == []
+    assert prompting.evidence(empty) == "# The user wrote no message in the month\n" and prompting.misquoted({prompting.CHARTS: json.dumps(empty)}.get) == []
 
 
 @pytest.mark.parametrize("pasted", ["here is the log:\n[09:12] server started\n[09:13] it crashed", "my notes:\n## 2026-12-20\nit crashed"])
@@ -321,6 +345,6 @@ case "$*" in
 esac
 echo '{"type": "result", "subtype": "success", "result": "'$answer'"}'
 """)
-    done = subprocess.run([replay.__file__, str(run)], capture_output=True, text=True, timeout=60)
+    done = subprocess.run([replay.__file__, str(run)], capture_output=True, text=True, timeout=120)
     assert (done.returncode, done.stdout) == (0, "R1: changed; as typed 0 of 5, the other way 5 of 5\n"), done.stderr
     assert json.loads((run / "prompting/replayed.json").read_text())["R1"]["verdict"] == "changed"

@@ -46,8 +46,8 @@ export async function load(extension: (pi: ExtensionAPI) => void, cwd: string) {
 	};
 	const pi = standIn(api) as ExtensionAPI;
 	extension(pi);
-	const context = standIn({ cwd, hasUI: false });
-	for (const handler of handlers.get("session_start") ?? []) await handler(standIn({ type: "session_start", reason: "startup" }), context);
+	const context = standIn({ cwd, hasUI: false, mode: "tui", model: standIn({ id: "claude-opus-5-5" }), thinkingLevel: "low", sessionManager: standIn({ getEntries: () => [] }) });
+	for (const handler of handlers.get("session_start") ?? []) await handler(standIn({ type: "session_start", reason: "startup", previousSessionFile: undefined }), context);
 	return { tools, active: state.active, handlers, context };
 }
 

@@ -237,6 +237,26 @@ class Sources:
             found[s.id] = {**entry, "processes": [*found.get(s.id, {}).get("processes", []), entry]}
         return found
 
+    def killed_sessions(self, memo: Memo) -> dict[str, dict]:
+        """The sessions of this host that closed unexpectedly, that a front end shows, by their ids."""
+        return memo.once("killed", lambda: {record["id"]: record for record in self.front_end.killed.killed_sessions() if record["harness"] in self.front_end.SHOWN})
+
+    def death(self, session: str, memo: Memo) -> dict | None:
+        """What the unit of a session that closed unexpectedly shows of its end: a reader of its own, so that a death has that session's unit read again alone."""
+        record = memo.once(("killed", session), lambda: self.killed_sessions(memo).get(session))
+        return record and {"at": record["at"], "cause": record["cause"]}
+
+    def recorder(self) -> dict:
+        """The service that writes down the sessions that close unexpectedly: "missed", whether they go unrecorded though this host has a unit for
+        it, and "pid", its process while it runs."""
+        pid = self.front_end.killed.watched_by()
+        return {"missed": pid is None and self.front_end.killed.installed(), "pid": pid}
+
+    def mark_read(self, body: dict) -> tuple[int, dict]:
+        if (session := str(body["unit"])) in {record["id"] for record in self.front_end.killed.killed_sessions()}:
+            self.front_end.killed.drop_killed(session)
+        return 200, {"ok": True}
+
     def transcript(self, session: str, memo: Memo) -> Path | None:
         """A session's transcript, where there still is one."""
         if session in self.transcripts and self.disk.stamp(self.transcripts[session]) is None:  # cleaned away, or moved to another account
@@ -414,17 +434,16 @@ class Sources:
         """Whether a directory is one of this host's accounts, however it is spelled."""
         return account_of(path) in (account_of(a) for a in self.accounts())
 
-    def called(self, session: str | None, records: Path | None = None) -> str:
-        """The code of the session a context is of, in this host's records or the given ones; "" where they have none."""
-        record = session and self.front_end.base_harness.by_context(session, records)
-        return record["code"] if record else ""
+    def recorded(self, session: str | None, records: Path | None = None) -> dict[str, str]:
+        """What this host's records, or the given ones, say of the session a context is of: the code it is called by, and
+        what the session that started it is called; "" for what they do not have."""
+        base_harness = self.front_end.base_harness
+        record = session and base_harness.by_context(session, records)
+        return {"called": record["code"], "started_by": base_harness.started_by(record, records)} if record else {"called": "", "started_by": ""}
 
     def dispatched(self, pid: int) -> bool:
         """A dispatched worker's process: it stays on the mx its run started with, and its environment says it is one."""
-        try:
-            return any(v.startswith(b"DISPATCH_WORKLOG=") for v in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"))
-        except OSError:
-            return False
+        return self.front_end.base_harness.dispatched(pid)
 
     def own_transcripts(self, session: str) -> list[Path]:
         """This host's own transcripts of a session, one per account and directory that ran it."""

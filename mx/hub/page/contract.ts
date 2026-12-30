@@ -98,12 +98,16 @@ export interface Unit {
   title: string;
   short: string | null;
   called: string;
+  /** What the session that started it is called, "" where none did. */
+  started_by?: string;
   tree: string | null;
   repo: string | null;
   /** The directory the session was started in, empty where that is not known; left out of a session shown from its copy. */
   cwd?: string;
   project: string | null;
   state: string;
+  /** Where its session closed unexpectedly, until it is resumed or marked read: when, and of what. */
+  killed?: { at: number; cause: string } | null;
   waiting_for: string | null;
   pane: string | null;
   panes: unknown[];
@@ -258,6 +262,8 @@ export interface Index extends Numbers {
   judged?: { items: Record<string, Judgment>; failed?: string | null };
   /** Null where this hub can ask for none. */
   ranking?: Ranking | null;
+  /** Whether those that close unexpectedly go unrecorded, though this host has a unit for what records them. */
+  kills_missed?: boolean;
   unreachable?: Unreachable | null;
 }
 

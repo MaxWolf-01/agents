@@ -221,8 +221,8 @@
   .unit .called { color: var(--body); }
   .unit .sid { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   /* the session's name: a click copies it, the row staying where it is */
-  .unit [data-copy], #peek [data-copy] { cursor: pointer; border-radius: 3px; transition: color 150ms; }
-  .unit [data-copy]:hover, #peek [data-copy]:hover { color: var(--strong); text-decoration: underline dotted; text-underline-offset: 2px; }
+  :is(.unit, .kills-missed, #peek) [data-copy] { cursor: pointer; border-radius: 3px; transition: color 150ms; }
+  :is(.unit, .kills-missed, #peek) [data-copy]:hover { color: var(--strong); text-decoration: underline dotted; text-underline-offset: 2px; }
   /* the pin and the ✕ while the pointer is on the entry, stacked in the gutter under its mark, where no text runs; a pinned unit's pin always, filled */
   .unit .tools { position: absolute; top: 25px; left: 0; width: 8px; display: flex; flex-direction: column; align-items: center; } /* the mark's own column, so each sits on its axis */
   .unit .tools button { display: inline-flex; padding: 1px; border-radius: 3px; color: var(--muted); visibility: hidden; transition: color 150ms; }
@@ -347,7 +347,8 @@
     border: 1px solid var(--edge); border-radius: var(--radius); color: var(--body); transition: color 150ms, border-color 150ms; }
   #start-button:hover { color: var(--accent); border-color: var(--accent); }
   #start-button svg.i { width: 15px; height: 15px; }
-  #units > h2:first-child { margin-top: 12px; }
+  #units > h2:first-child, #killed-units > h2 { margin-top: 12px; }
+  #killed-units:not(:empty) { margin-bottom: 12px; }
   /* the pins on top end where the rows without one start */
   .unit:has(.pin.on) + .unit:not(:has(.pin.on)) { margin-top: 12px; }
   #home-entry { margin-top: 20px; }
@@ -367,7 +368,19 @@
   .aside-acts button:is(:hover, :focus-visible) { color: var(--accent); }
   .aside-acts button[aria-disabled="true"] { opacity: 0.4; color: var(--muted); cursor: default; }
   .aside-acts svg.i { width: 14px; height: 14px; }
-  .unit .copy, .unit .forked, .unit .released { color: var(--muted); }
+  .unit .copy, .unit .forked, .unit .released, .unit .starter { color: var(--muted); }
+  /* one that closed unexpectedly: its name and when, and under them the cause, which wraps on under its two acts */
+  .unit.died .icons { display: block; min-height: 20px; }
+  .unit.died .icons::before { content: ""; float: right; width: 128px; height: 17px; }
+  .unit.died .cause { display: inline; white-space: normal; line-height: 1.75; }
+  .died-acts { position: absolute; right: 7px; top: 24px; display: flex; align-items: center; gap: 10px; color: var(--muted); }
+  .died-acts button { display: inline-flex; border-radius: var(--radius); transition: color 150ms; }
+  .died-acts .resume { margin: 0; padding: 1px 6px; border: 1px solid var(--edge); color: var(--body); }
+  .died-acts button:is(:hover, :focus-visible) { color: var(--accent); text-decoration: none; }
+  .died-acts .resume:hover { border-color: var(--accent); }
+  .died-acts .mark-read { font: 10.5px/1.4 var(--font-mono); }
+  .kills-missed { display: block; padding-bottom: 6px; font: 10.5px/1.45 var(--font-mono); color: var(--accent-2); overflow-wrap: anywhere; }
+  .kills-missed [data-copy] { display: block; color: var(--muted); }
   /* moving every idle or ended session of one host to another, at the rail's foot */
   .move-host { display: block; margin: 2px 0; padding: 2px 0; font: 11px/1.4 var(--font-mono); color: var(--muted); text-align: left; }
   .move-host:hover, .move-host:focus-visible, .move-host.armed { color: var(--accent); text-decoration: underline; }
@@ -791,6 +804,10 @@
   body.phone #rail .nav .name { font-size: 16px; }
   body.phone #rail .unit .icons, body.phone #rail .unit .badges { font-size: 12px; }
   body.phone .aside-acts button { padding: 8px; }
+  body.phone .unit.died .icons { min-height: 34px; }
+  body.phone .unit.died .icons::before { width: 150px; height: 34px; }
+  body.phone .died-acts { top: 35px; }
+  body.phone .died-acts button { padding: 8px; }
   body.phone .aside-acts svg.i { width: 18px; height: 18px; }
   body.phone #rail .unit .cap:not(:empty) { visibility: visible; }
   body.phone :is(#search, .reply textarea, #start-line, #start-prompt, #starter .other, .q-answer .q-field) { font-size: 16px; }
@@ -1020,6 +1037,7 @@
     id="start-button" data-cap="c" title="start a session (ctrl+alt+c)" aria-label="start a session" aria-controls="starter"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button></div>
   <div id="view" hidden></div>
   <div id="jobs-unread" role="status"></div>
+  <div id="killed-units"></div>
   <button id="hypervisor-off" hidden></button>
   <div id="units"></div>
   <div id="aside-units"></div>

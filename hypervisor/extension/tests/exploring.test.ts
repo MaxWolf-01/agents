@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { type JournalLine, parse, stepMessage, stopBefore } from "../src/exploring.ts";
+import { exploring, type JournalLine, parse, stepMessage, stopBefore } from "../src/exploring.ts";
 import { found } from "../src/hv-explore.ts";
 import { lines } from "../src/journal.ts";
 import { weekFromHeaders } from "../src/quota.ts";
@@ -66,10 +66,9 @@ function answer(request: Request) {
 	const last = request.messages.at(-1)!;
 	const result = Array.isArray(last.content) && last.content.find((b) => b.type === "tool_result");
 	if (f.name === "failing") return { status: 400, error: "the stand-in refuses" };
-	// max's turn, in flight when /explore arrives: in one he writes again, in the other it starts a session.
+	// max's turn, in flight when /explore arrives: in one he writes again, in the other it calls a tool.
 	if (f.name === "called-off" && f.requests.length === 1) return { text: "noted", delay: 400 };
-	if (f.name === "busy" && f.requests.length === 1) return { tool: "start_session", input: { dir: "~", name: "x", prompt: "y", kind: "code" }, delay: 400 };
-	if (f.tool && !result) return { tool: f.tool, input: { dir: "~", name: "x", prompt: "y", kind: "code" } };
+	if (f.name === "busy" && f.requests.length === 1) return { tool: "date", input: { id: 0 }, delay: 400 };
 	return { text: `finding ${f.requests.length}: ${result ? JSON.stringify(result.content) : "max reads papers on ALife"}`, delay: f.name === "interrupted" ? 400 : 0 };
 }
 
@@ -150,7 +149,6 @@ before(async () => {
 	runs.set("steps", await explore(fixture("steps"), "3", "papers", "on", "open-ended", "ALife"));
 	runs.set("tokens", await explore(fixture("tokens"), "5", "--tokens", "1500"));
 	runs.set("headers", await explore(fixture("headers", { headers: { "anthropic-ratelimit-unified-7d-utilization": "0.96", "anthropic-ratelimit-unified-7d-reset": String(Math.round(now / 1000) + 86400) } }), "5", "--until-week", "95"));
-	runs.set("blocked", await explore(fixture("blocked", { tool: "start_session" }), "1"));
 	runs.set("unread", await explore(fixture("unread"), "1", "--until-week", "95"));
 	notes = await notified(fixture("interrupted"), ["5"], { interrupt: true });
 	runs.set("busy", (await notified(fixture("busy"), ["1"], { busy: "max here, what is in flight?" })).join("\n"));
@@ -209,13 +207,6 @@ test("a step's message says where the run stands against every budget asked for,
 	assert.match(stepMessage(request, 4, 41000, { used: 99, resets: now - 1 }, now), /the week not read yet, the run stops at 90%\.$/);
 });
 
-test("a run starts no session: start_session is refused while it is in flight", () => {
-	const [, second] = fixtures.get("blocked")!.requests;
-	assert.ok(second, runs.get("blocked")!);
-	assert.match(JSON.stringify(second.messages.at(-1)), /An explore run is in flight: read and delegate, and start or message no session/);
-	assert.match(runs.get("blocked")!, /stopped by 1 step\./);
-});
-
 test("a message from max ends the run after the step in flight", async () => {
 	assert.match(notes.at(-1)!, /^explore run ended after 1 step, .*: stopped by a message from max\./);
 	const requests = fixtures.get("interrupted")!.requests;
@@ -226,11 +217,10 @@ test("a message from max ends the run after the step in flight", async () => {
 	assert.match(step.finding, /^finding 1: max reads papers/, "the step's finding, not the reply to max that joined its turn");
 });
 
-test("a run asked for while max's turn is in flight begins once that turn ends, leaves its tool calls alone, and journals its own step's finding", async () => {
+test("a run asked for while max's turn is in flight begins once that turn ends, and journals its own step's finding", async () => {
 	const requests = fixtures.get("busy")!.requests;
 	assert.equal(requests.length, 3, runs.get("busy") ?? "");
 	assert.match(said(requests[0]!).at(-1)!, /^(.*\n)?Now: [^\n]*\n\nmax here, what is in flight\?/);
-	assert.doesNotMatch(JSON.stringify(requests[1]!.messages.at(-1)), /explore run is in flight/, "max's start_session ran");
 	assert.equal(stepSaid(requests[2]!), "Explore step 1 of at most 1, toward the default goal, by your skill exploring.", "the step is a turn of its own");
 	const [step] = await journal("busy");
 	assert.ok(step && "finding" in step);
@@ -242,6 +232,31 @@ test("a message from max while the run waits for his turn ends it before its fir
 	assert.match(runs.get("called-off")!, /^explore run ended after 0 steps, .*: stopped by a message from max\./m);
 	const requests = fixtures.get("called-off")!.requests;
 	assert.ok(!requests.some((r) => said(r).some((text) => /^Explore/.test(text))), "no step was sent");
+});
+
+test("a turn that a message of max's begins before pi has settled the step's is not the step's", async () => {
+	const store = fixture("overtaken").store;
+	type Handler = (event: object) => unknown;
+	const handlers = new Map<string, Handler[]>();
+	const fire = (type: string, event: object = {}) => handlers.get(type)?.forEach((handler) => handler({ type, ...event }));
+	const says = (role: string, text: string) => ({ role, content: [{ type: "text", text }] });
+	const pi = {
+		on: (type: string, handler: Handler) => handlers.set(type, [...(handlers.get(type) ?? []), handler]),
+		async sendUserMessage(text: string) {
+			fire("agent_start");
+			await new Promise(setImmediate);
+			fire("agent_end", { messages: [says("user", text), says("assistant", "the step's finding")] });
+			fire("input", { source: "interactive", text: "max here" });
+			fire("agent_end", { messages: [says("user", "max here"), says("assistant", "the reply to max")] });
+			fire("agent_settled");
+		},
+		registerCommand: (_name: string, { handler }: { handler: (args: string, ctx: object) => void }) => (explores = handler),
+	};
+	let explores!: (args: string, ctx: object) => void;
+	exploring(pi as never, { store, usage: path.join(store, "usage.jsonl") });
+	await new Promise<void>((ended) => explores("3", { isIdle: () => true, ui: { notify: (note: string) => note.startsWith("explore run ended") && ended() } }));
+	const [step, end] = await journal("overtaken");
+	assert.deepEqual([(step as { finding: string }).finding, (end as { ended: string }).ended], ["the step's finding", "a message from max"]);
 });
 
 test("a step that fails stops the run, and says so", async () => {

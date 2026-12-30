@@ -45,7 +45,7 @@ from pathlib import Path
 import tyro
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check import Skip, expect, finish, free_port, needs, prop, run_properties  # noqa: E402
+from check import PATIENCE, Skip, expect, finish, free_port, needs, prop, run_properties  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "bin/container-hub-address"
@@ -109,19 +109,21 @@ def site(tmp: Path) -> None:
                            start_new_session=True)
     try:
         base = f"http://127.0.0.1:{port}"
-        for _ in range(240):
+        deadline = time.monotonic() + PATIENCE
+        while True:
             try:
-                urllib.request.urlopen(base + "/", timeout=2)
+                urllib.request.urlopen(base + "/", timeout=PATIENCE)
                 break
             except urllib.error.HTTPError:
                 break
             except OSError:
                 expect(dev.poll() is None, f"wrangler dev exited {dev.returncode}")
+                expect(time.monotonic() < deadline, f"wrangler dev did not answer within {PATIENCE} s")
                 time.sleep(0.5)
         page = (out / "public/index.html").read_bytes()
         for path, status in (("/", 200), ("/nope", 404), ("/wrangler.json", 404)):
             try:
-                r = urllib.request.urlopen(base + path, timeout=10)
+                r = urllib.request.urlopen(base + path, timeout=PATIENCE)
                 got, headers, body = r.status, r.headers, r.read()
             except urllib.error.HTTPError as e:
                 got, headers, body = e.code, e.headers, e.read()
@@ -134,7 +136,7 @@ def site(tmp: Path) -> None:
     finally:
         os.killpg(dev.pid, signal.SIGTERM)
         try:
-            dev.wait(timeout=20)
+            dev.wait(timeout=PATIENCE)
         except subprocess.TimeoutExpired:
             os.killpg(dev.pid, signal.SIGKILL)
 
@@ -284,11 +286,11 @@ def page(tmp: Path) -> None:
                 tab.goto(origin + "/")
                 tab.wait_for_function(f"() => !location.href.startsWith('{origin}') || "
                                       "/^No hub|does not let/.test(document.getElementById('status')?.textContent)",
-                                      timeout=15_000)
+                                      timeout=1000 * PATIENCE)
                 if case.late:
                     serve(Hub, case.hubs[0])
                     grant("granted")
-                    tab.wait_for_url(url(case.hubs[0]), timeout=15_000)
+                    tab.wait_for_url(url(case.hubs[0]), timeout=1000 * PATIENCE)
                 tab.wait_for_timeout(300)
                 if case.ends.isdigit():
                     target = url(case.hubs[int(case.ends)])

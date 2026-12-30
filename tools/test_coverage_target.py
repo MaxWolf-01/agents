@@ -18,7 +18,7 @@ def test_coverage_of_the_named_test_files_reports_short_of_the_threshold_and_pas
         done = subprocess.run(["make", "coverage", "TESTS=mx/skills/mq/test_mq.py"], cwd=ROOT,
                               capture_output=True, text=True, timeout=300)
         assert Path(another_runs.name).exists(), "the run deleted another's data"
-    assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
+    assert done.returncode == 0, done.stdout.split(" tests coverage ")[0] + done.stderr
     total = re.search(r"^TOTAL\s.*\s(\d+)%$", done.stdout, re.M)
     assert total and int(total.group(1)) < 100, done.stdout[-2000:]
     assert "2 files skipped due to complete coverage" in done.stdout, "mx/hub/__init__.py, which holds no code, and mq.py, whose lines run on forks and in processes of their own alike"

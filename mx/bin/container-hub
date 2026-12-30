@@ -28,7 +28,11 @@ place. Under them the other units whose sessions run, in the order the hub first
 joins at the foot. Only a session blocked in its terminal (red) or with a `--tty` job waiting on you (purple) rises,
 to the top of that list, and goes back to its place once it no longer waits. They are numbered on from the highest
 place pinned. A unit whose session's process has exited leaves the numbers for the ended list, and gets one again
-when the session is resumed; a pinned one keeps its place, ended or not, until it is unpinned.
+when the session is resumed; a pinned one keeps its place, ended or not, until it is unpinned. One whose session
+closed unexpectedly, as `mx/services/killed-sessions` found where it runs, is listed above all of them, a pinned one
+there too, the last first, with when it closed and of what, until a click resumes it or marks it read; marked read, it
+is an ended one like any other. A line there names each host that has a unit for that service and does not run it, with
+the command that starts it.
 Ctrl+alt+d sets the unit you are in aside, and pressed in a unit set aside, brings it back, as the arrow on its row
 does, resuming its session where that was closed: one set aside is out of the numbers and unpinned, under every other
 row, the latest used first, running or ended, until you bring it back, resume it, pin it or send it a prompt. Setting it
@@ -902,7 +906,8 @@ def act_from_shell(args: Act) -> int:
         return 1
     said = json.loads(answer)
     if status != 200:
-        print(f"container-hub act: {said.get('error') or f'the hub answered {status}'}", file=sys.stderr)
+        why = said.get("error") or f"the hub answered {status}"
+        print(f"container-hub act: {why}{'; --past-deadline puts it off all the same' if said.get('past_deadline') else ''}", file=sys.stderr)
         for key, title in (said.get("waits") or {}).items():
             print(f"  {key}  {html.unescape(re.sub('<[^>]*>', '', title or ''))}", file=sys.stderr)
         return 1

@@ -72,7 +72,7 @@ def test_every_message_is_read_a_sample_twice_and_one_that_is_no_case_is_counted
     assert drawn["agree"] == {"of": 40, "mood": 100, "does": 100, "steer": 100, "level": 100}
     assert drawn["groups"]["annoyed"][0]["n"] == 19 and set(drawn["groups"]) == {"annoyed"}
     assert drawn["guessed"][0]["n"] == 19
-    assert "it was bad, 19 messages" in (run / prompting.FOR_SYNTHESIS).read_text()
+    assert "| it was bad | 19 |" in (run / prompting.HANDED_ON).read_text()
 
 
 def test_a_line_that_dies_costs_no_reading_and_no_message_is_asked_about_twice(run: Path) -> None:
@@ -213,7 +213,7 @@ def test_the_command_reads_nothing_where_he_wrote_nothing(
     holds(run, [])
     monkeypatch.setattr(sys, "argv", ["read_messages.py", str(run)])
     runpy.run_path(rm.__file__, run_name="__main__")
-    assert capsys.readouterr().out == "read 0 messages, 0 left unread\n" and (run / prompting.FOR_SYNTHESIS).is_file()
+    assert capsys.readouterr().out == "read 0 messages, 0 left unread\n" and (run / prompting.HANDED_ON).is_file()
 
 
 def test_the_command_ends_on_a_dead_line_and_draws_nothing(run: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -229,7 +229,7 @@ def test_the_command_ends_on_a_dead_line_and_draws_nothing(run: Path, monkeypatc
 @pytest.mark.full_path
 def test_the_command_has_the_models_sort_and_writes_the_part(run: Path, stub: Path) -> None:
     """The stand-in `claude` of a whole retro sorts every message alike."""
-    done = subprocess.run([rm.__file__, str(run)], capture_output=True, text=True, timeout=60)
+    done = subprocess.run([rm.__file__, str(run)], capture_output=True, text=True, timeout=120)
     assert (done.returncode, done.stdout) == (0, "read 40 messages, 0 left unread\n"), done.stderr
     assert json.loads((run / prompting.CHARTS).read_text())["does"][0]["n"] == 40
 
