@@ -234,7 +234,7 @@ async function readHost(peer, r) {
     // a host that does not answer, or has not yet, keeps what was kept of its units
     if (kind && !read.units.some((u) => u.unit === U) && !(read.hosts ?? []).some((h) => h.host === hostOf(U) && unreadHost(h))) localStorage.removeItem(k);
   }
-  if (peer) { if (needDerive) draw(); }
+  if (peer) { if (needDerive || !begun) draw(); }
   else {
     if (ws) begin(); // the tab's first read found the hub restarting: it starts on the first that answers
     // what a host that does not answer shows is this hub's to say, from what it keeps and copied of it
@@ -355,20 +355,19 @@ async function hold(peer, again) {
     if (pick.length) await Promise.all(pick.map((U) => bring(U, again)));
     return { ok: true, changed: pick.length > 0 };
   }
-  let dirty = false, changed = false;
+  let dirty = false;
   while (wanted.length) {
     const U = wanted.shift();
     await bring(U, again);
-    changed = true;
     if (U === current) { derive(); draw(); dirty = false; }
     else dirty = true;
     if (r.next && wanted.length) {
       if (dirty) { derive(); draw(); }
       for (const left of wanted) if (again.has(left)) r.again.add(left);
-      return { ok: false, changed }; // each read brings one, however fast its events come
+      return { ok: false, changed: false }; // each read brings one, however fast its events come
     }
   }
-  return { ok: true, changed };
+  return { ok: true, changed: dirty };
 }
 
 // The rest of this host's details, one after another, which leaves the browser's connections to what you do meanwhile,
@@ -512,13 +511,19 @@ const boardUnit = () => [current, handed?.unit].map(unit).find((u) => u?.board &
 // or loses included; anything else keeps the panels it framed.
 let applying = false;
 let rebuilding = false; // the workspace tells of every page it mounts and every badge set: the tab is drawn once, at the end
+function batch(fn: () => void) {
+  const was = rebuilding;
+  rebuilding = true;
+  try { fn(); } finally { rebuilding = was; }
+  if (!was) render();
+}
 let lastLayoutDoc = null;
 let lastLayoutSig = "";
 function apply({ select }: { select?: string } = {}) {
   const before = ws.getDocument();
   const top = floats();
   const sig = Layout.layoutSignature({ units: state.units, members: state.members, current, net: net(), top: top ? { over, ...top } : null });
-  if (!select && before === lastLayoutDoc && sig === lastLayoutSig) return rebuilding ? undefined : render();
+  if (!select && before === lastLayoutDoc && sig === lastLayoutSig) return render();
   // a unit alone in the layout framed whole reads as no framing at all; a unit with nothing open had no framing, and
   // gets one with its first pane
   const onUnit = current && (ws.navigation.framed === unitFramed || !Layout.nodeOf(before, current));
@@ -537,16 +542,14 @@ function apply({ select }: { select?: string } = {}) {
   if (layout(doc) === layout(before)) {
     lastLayoutDoc = before;
     lastLayoutSig = sig;
-    return rebuilding ? undefined : render();
+    return render();
   }
   doc.navigation = { ...before.navigation };
   // a page with the keyboard leaving the layout would take the keyboard out of the tab, where no focus() reaches it
   const active = document.activeElement?.closest?.("[data-trellis-content]")?.dataset.trellisContent;
   if (active && !doc.views[active]) document.activeElement.blur();
   // the camera still frames what it framed before, which may be a unit you just left; that is no move of yours
-  const wasRebuilding = rebuilding;
-  rebuilding = true;
-  try {
+  batch(() => {
     applying = true;
     try { ws.setDocument(doc, { animate: false }); } finally { applying = false; }
     // The panel the camera framed went with the page closed in it, one trellis framed on its own (a click on a panel
@@ -560,25 +563,23 @@ function apply({ select }: { select?: string } = {}) {
     }
     if (leftMaximized()) restore();
     else if (onUnit || (current && lost)) frameCurrent();
-  } finally { rebuilding = wasRebuilding; }
-  lastLayoutDoc = ws.getDocument();
-  lastLayoutSig = sig;
-  if (!wasRebuilding) render();
+    lastLayoutDoc = ws.getDocument();
+    lastLayoutSig = sig;
+  });
 }
 
 function frameUnit(U) {
   const known = unit(U);
   if (!known) return note(`no orchestrator ${U}`);
-  const wasRebuilding = rebuilding;
-  rebuilding = true;
-  try {
+  batch(() => {
     enter(U);
     if (!known.number) apply(); // an ended or dismissed unit joins the layout while you are in it
-    if (phone()) { rebuilding = wasRebuilding; return showScreen("session"); }
-    frameCurrent();
-    focusIn(U);
-  } finally { rebuilding = wasRebuilding; }
-  if (!wasRebuilding) render();
+    if (!phone()) frameCurrent();
+  });
+  if (phone()) return showScreen("session");
+  const was = rebuilding;
+  rebuilding = true;
+  try { focusIn(U); } finally { rebuilding = was; }
 }
 
 // The previous or next unit on the rail, wrapping round; from outside the numbers, the first or the last.
@@ -624,7 +625,7 @@ function enter(U) {
     (lacks && peerOf(U) ? refresh([], hostOf(U)) : bring(U)).then(() => { derive(); apply(); if (current === U && acted === at) focusIn(U); });
   // an unnumbered unit leaves the layout with you, and an open board is the new unit's tree's
   if ((left && !unit(left)?.number) || (over === "board" && boardOf() !== board)) apply();
-  else if (!rebuilding) render();
+  else render();
 }
 
 function nextNewUnit() {
@@ -1569,6 +1570,7 @@ function drawStale() {
 }
 
 function render() {
+  if (rebuilding) return;
   drawConn();
   if (!ws) return;
   railDue = !!pressing;
@@ -1598,8 +1600,10 @@ function render() {
   drawTools();
   for (const [U, box] of boxes) showBox(box, unit(U));
   document.body.classList.toggle("bare", (bare() || starting()) && !floats()); // what floats is over all as it is
-  if (queuedFor[0] !== state || queuedFor[1] !== read || queuedFor[2] !== Q.marking) {
+  const t = now();
+  if (queuedFor[0] !== state || queuedFor[1] !== read || queuedFor[2] !== Q.marking || t >= queuedUntil) {
     queuedFor = [state, read, Q.marking];
+    queuedUntil = Queue.nextExpiry(read, Q.marking, t);
     queued = queueItems();
   }
   drawHome();
@@ -1643,7 +1647,7 @@ function drawRailList(id: string, rows: ReturnType<typeof Rows.listed>) {
   const prev = railDrawn[id] ?? [];
   const next = rows.map((row, i) => ({ key: Rows.rowKey(row, i), json: JSON.stringify(row) }));
   const plan = Rows.planList(prev, next);
-  if (plan.sameOrder) {
+  if ("changed" in plan) {
     if (!plan.changed.length) return false;
     for (const i of plan.changed) {
       const el = drawnRow(rows[i]);
@@ -1652,8 +1656,9 @@ function drawRailList(id: string, rows: ReturnType<typeof Rows.listed>) {
     }
     return true;
   }
+  const { keep: keepIdx } = plan;
   const built = rows.map((row, j) => {
-    const keep = plan.keep[j];
+    const keep = keepIdx[j];
     return { ...next[j], el: keep !== null ? prev[keep].el : drawnRow(row) };
   });
   railDrawn[id] = built;
@@ -1661,11 +1666,11 @@ function drawRailList(id: string, rows: ReturnType<typeof Rows.listed>) {
   return true;
 }
 
-let lastRailState = null, lastRailRead = null, lastRailKey = "";
+let lastRailUnits: Shown["units"] | null = null, lastRailRead: Whole | null = null, lastRailKey = "";
 function listUnits() {
-  const railKey = `${current ?? ""}\u0000${endedUnfolded}\u0000${hostMoving.moving?.what ?? ""}\u0000${[...folded].join(",")}\u0000${[...leaving.keys()].join(",")}\u0000${Math.floor(now() / 30)}\u0000${JSON.stringify(railView)}`;
-  if (!starts.size && !arrivals.size && state === lastRailState && read === lastRailRead && railKey === lastRailKey) return;
-  lastRailState = state;
+  const railKey = `${current ?? ""}\u0000${endedUnfolded}\u0000${hostMoving.moving?.what ?? ""}\u0000${[...folded].join(",")}\u0000${[...leaving.keys()].join(",")}\u0000${[...late].join(",")}\u0000${starts.size}\u0000${arrivals.size}\u0000${Math.floor(now() / 30)}\u0000${JSON.stringify(railView)}`;
+  if (!starts.size && !arrivals.size && state.units === lastRailUnits && read === lastRailRead && railKey === lastRailKey) return;
+  lastRailUnits = state.units;
   lastRailRead = read;
   lastRailKey = railKey;
   const r = railNow(), focused = document.activeElement?.closest?.("#rail h2.section")?.dataset.section;
@@ -1922,7 +1927,8 @@ const Q: { from?: any; view: Queueview.Queue["view"]; [state: string]: any } = {
   later: null, // the item being put off (Queue.Later), with `input`, its field for any other time, and `read`, settled once its times are read
 };
 let queued = []; // the items as the last render built them, which the home's entry and the queue's draw read
-let queuedFor: [any, any, any] = [null, null, null];
+let queuedFor: [typeof state | null, typeof read | null, ReadonlyMap<string, Queue.Marking> | null] = [null, null, null];
+let queuedUntil = Infinity;
 const queueItems = () => Queue.items(state.units, read, Q.marking, now());
 const queueNow = () => ({ all: queued, read, view: Q.view, project: Q.project, hand: Q.sel, asked: Q.asked, later: Q.later, unfolded: Q.unfolded, sent: Q.sent, failed: Q.failed, current, now: now(), url: tabUrl });
 const itemOf = (id) => queued.find((i) => i.id === id);
@@ -2285,6 +2291,7 @@ async function sortPurposes(host) {
 function showLimits(open = $("usage").hidden) {
   $("usage").hidden = !open;
   $("limits").setAttribute("aria-expanded", String(open));
+  if (open) drawUsage();
   tipAt(null); // a ring's words are in what opened
 }
 $("limits").onclick = () => showLimits();
@@ -2292,12 +2299,13 @@ document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#limits
 
 let limitsDrawn = "", usageDrawn = "";
 function drawUsage() {
-  const plans = { usage: read.usage ?? [], spender: read.spender, accounts: accounts(), hidden: hiddenAccounts, names: read.accounts ?? {}, now: now() };
+  const plans = { usage: read.usage ?? [], spender: read.spender, accounts: accounts(), hidden: hiddenAccounts, names: read.accounts ?? {}, now: Math.floor(now() / 60) * 60 };
   const ringNodes = rings(plans), ringShown = JSON.stringify(ringNodes);
   if (ringShown !== limitsDrawn) {
     limitsDrawn = ringShown;
     $("limits").replaceChildren(...ringNodes.map((r) => mount(r)));
   }
+  if ($("usage").hidden) return;
   const listNodes = limitsList(plans), listShown = JSON.stringify(listNodes);
   if (listShown !== usageDrawn) {
     usageDrawn = listShown;
@@ -2375,7 +2383,9 @@ let picked = null;
 let before = null; // what had the keyboard before the search took it, which gets it back when the search ends
 const found = () => Finding.found($("search").value, [...state.units, ...indexed()], (u) => indexes.get(u.host)?.records[u.session]);
 function listFound(hits) {
-  railDrawn["killed-units"] = railDrawn.units = railDrawn["aside-units"] = [];
+  railDrawn["killed-units"] = [];
+  railDrawn.units = [];
+  railDrawn["aside-units"] = [];
   lastRailKey = "";
   $("units").replaceChildren(...drawnRows(Rows.foundRows(railNow(), hits, picked, [...indexes].map(([host, i]) => [host, i.unread]))));
   $("killed-units").replaceChildren();
@@ -4045,7 +4055,7 @@ $("app").addEventListener("click", (e) => {
 });
 window.ws = ws;
 window.wc = { get state() { return state; }, get current() { return current; }, get sending() { return sending; } };
-ws.subscribe(() => rebuilding || render());
+ws.subscribe(() => render());
 ws.on("surfaces", labelTabs); // a new tab gets its key as soon as it exists
 // Framing by hand (a gesture, Esc, a double-click) moves you between units too. Framing the whole layout goes to the
 // homepage, unless the layout is one unit's alone: then it is that unit's, and restoring a panel maximized in it
@@ -4057,7 +4067,7 @@ ws.on("navigate", (framed) => {
   if (!framed || framed === "root") return enter(unitAt(ws.getDocument().root?.id) === current ? current : null);
   const U = unitAt(framed);
   if (U) enter(U);
-  if (!rebuilding) render();
+  render();
 });
 // The page that has the keyboard has it again after a reload of the tab.
 const HAD_KEYBOARD = "hub:had-keyboard";

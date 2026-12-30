@@ -105,14 +105,21 @@ test("a page minimized gives the keyboard to the panel nearest its own", () => {
   expect(nearestTo(at("", 0, 0).r, [])).toBeNull();
 });
 
-test("layoutSignature is unchanged when only rail fields (state, context, last) change, and changes when members, titles, laid-out units, or floats change", () => {
+test("a layout's signature stays put when only rail fields move, and changes when pages, titles, laid-out units, or floats do", () => {
   const u1 = unit("a", { number: 1, first: 1, state: "busy", context: { used_percentage: 10, total_input_tokens: 1000 } });
   const u1Updated = unit("a", { number: 1, first: 1, state: "idle", context: { used_percentage: 80, total_input_tokens: 9000 }, last: 500 });
   const u2 = unit("b", { number: 2, first: 2 });
   const p1 = page("plan", "a");
-  const base = layoutSignature({ units: [u1, u2], members: [p1], current: "a", net: NET, top: null });
-  expect(layoutSignature({ units: [u1Updated, u2], members: [p1], current: "a", net: NET, top: null })).toBe(base);
-  expect(layoutSignature({ units: [u1, u2], members: [p1, page("diff", "a", { lane: "code" })], current: "a", net: NET, top: null })).not.toBe(base);
-  expect(layoutSignature({ units: [u1, u2], members: [p1], current: "a", net: NET, top: { over: "board", id: "b1", url: "/b" } })).not.toBe(base);
-  expect(layoutSignature({ units: [u1], members: [p1], current: "a", net: NET, top: null })).not.toBe(base);
+  const sig = (over: Partial<Parameters<typeof layoutSignature>[0]> = {}) =>
+    layoutSignature({ units: [u1, u2], members: [p1], current: "a", net: NET, top: null, ...over });
+  const base = sig();
+  expect(sig({ units: [u1Updated, u2] })).toBe(base);
+  expect(sig({ members: [p1, page("diff", "a", { lane: "code" })] })).not.toBe(base);
+  expect(sig({ members: [page("plan", "a", { title: "renamed" })] })).not.toBe(base);
+  expect(sig({ members: [page("plan", "a", { url: "/f/other.html" })] })).not.toBe(base);
+  expect(sig({ members: [page("plan", "a", { lane: "code" })] })).not.toBe(base);
+  expect(sig({ members: [page("plan", "a", { closed: true })] })).not.toBe(base);
+  expect(sig({ members: [page("plan", "a", { tab: "refuses framing" })] })).not.toBe(base);
+  expect(sig({ top: { over: "board", id: "b1", url: "/b" } })).not.toBe(base);
+  expect(sig({ units: [u1] })).not.toBe(base);
 });

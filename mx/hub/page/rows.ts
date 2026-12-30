@@ -290,29 +290,23 @@ export function rowKey(row: Row, index: number): string {
   return `i:${index}`;
 }
 
-export interface ListPlan {
-  sameOrder: boolean;
-  changed: number[];
-  keep: (number | null)[];
-}
+export type ListPlan =
+  | { sameOrder: true; changed: number[] }
+  | { sameOrder: false; keep: (number | null)[] };
 
 /** Diffs a keyed list against what is on screen: unchanged rows keep their index in `keep`, and `changed` names only those that must be mounted. */
 export function planList(prev: readonly KeyedRow[], next: readonly KeyedRow[]): ListPlan {
   const sameOrder = prev.length === next.length && prev.every((p, i) => p.key === next[i]!.key);
-  const changed: number[] = [], keep: (number | null)[] = [];
   if (sameOrder) {
-    for (let i = 0; i < next.length; i++) {
-      if (prev[i]!.json === next[i]!.json) keep.push(i);
-      else { keep.push(null); changed.push(i); }
-    }
-    return { sameOrder: true, changed, keep };
+    const changed: number[] = [];
+    for (let i = 0; i < next.length; i++) if (prev[i]!.json !== next[i]!.json) changed.push(i);
+    return { sameOrder: true, changed };
   }
-  const byKey = new Map<string, number>();
+  const byKey = new Map<string, number>(), keep: (number | null)[] = [];
   for (let i = 0; i < prev.length; i++) if (!byKey.has(prev[i]!.key)) byKey.set(prev[i]!.key, i);
   for (let j = 0; j < next.length; j++) {
     const i = byKey.get(next[j]!.key);
-    if (i !== undefined && prev[i]!.json === next[j]!.json) keep.push(i);
-    else { keep.push(null); changed.push(j); }
+    keep.push(i !== undefined && prev[i]!.json === next[j]!.json ? i : null);
   }
-  return { sameOrder: false, changed, keep };
+  return { sameOrder: false, keep };
 }

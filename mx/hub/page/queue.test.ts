@@ -346,3 +346,10 @@ test("the queue is drawn anew for what of it changed, and for each minute gone",
   const q = queue(THREE, JUDGED);
   expect([shownOf(q) === shownOf({ ...q }), shownOf(q) === shownOf({ ...q, hand: id("Q2") }), shownOf(q) === shownOf({ ...q, now: NOW + 61 }), shownOf(q) === shownOf({ ...q, later: TIMES }), shownOf(q) === shownOf({ ...q, asked: { at: 1, last: null, on: false } })]).toEqual([true, false, false, false, false]);
 });
+
+test("the next expiry of the queue is the earliest future until across hub marks and local ones", () => {
+  const r = read({ queue: { a: { until: NOW - 10 }, b: { until: NOW + 300 } } });
+  const marking = new Map([["c", { mark: { until: NOW + 120 }, answered: null }]]);
+  expect(Queue.nextExpiry(r, marking, NOW)).toBe(NOW + 120);
+  expect(Queue.nextExpiry(read(), new Map(), NOW)).toBe(Infinity);
+});

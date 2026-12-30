@@ -133,7 +133,7 @@ test("readingRetry returns only the reading units and search hit belonging to th
   expect(readingRetry(units, null, "laptop", NET)).toEqual({ units: ["laptop/b"], found: false });
 });
 
-test("freshDraws skips a redraw when fresh only settles visits already laid over, and draws on unread flip, start landing, or other settled changes", () => {
+test("a fresh event skips redrawing when it only settles visits already laid over, and draws on unread flips, landed starts, or other changes", () => {
   expect(freshDraws([], false, false, false)).toBe(false);
   expect(freshDraws([{ what: "visit", refused: false }], false, false, false)).toBe(false);
   expect(freshDraws([{ what: "visit", refused: true }], false, false, false)).toBe(true);
