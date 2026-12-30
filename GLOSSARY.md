@@ -221,6 +221,16 @@ The one machine that holds the order of the worker queue, where queue moves are 
 _In code_: `keeper`
 _Avoid_: server, master, the queue's machine
 
+**Lead**:
+The part of the one machine that orders the others' work: it is the queue keeper, and the hypervisor and the drain run there.
+_In code_: `lead`, `leading`
+_Avoid_: role, primary, master, leader election (the user moves it)
+
+**Lead number**:
+How often the lead has moved, by which a machine tells the one that leads from one that led.
+_In code_: `lead-number`
+_Avoid_: epoch, term, version
+
 **Start number**:
 What the target knows one start of a queued worker by: it takes each once, and refuses one it was asked about and had not begun.
 _In code_: `start-numbers`
