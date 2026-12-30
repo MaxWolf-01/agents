@@ -267,16 +267,18 @@ A piece of work a program must finish once and only once, whatever crashes meanw
 _In code_: `keep`
 _Avoid_: job (a command run in the background), task, queue item
 
-**Step**:
+**Work step**:
 A part of kept work that is done once and whose result is remembered.
-_Avoid_: stage, checkpoint
+_In code_: `step`
+_Avoid_: step (bare, where what comes next could be meant), stage, checkpoint
 
-**Cut off**:
-Stopped in the middle by a kill, a crash or a power cut, so that nobody knows whether the step it was in happened.
-_Avoid_: failed (which is known)
+**Cut-off work**:
+Kept work stopped in the middle by a kill, a crash or a power cut, so that nobody knows whether the work step it was in happened.
+_Avoid_: failed work (whose end is known), lost work
 
-**Set aside**:
+**Work set aside**:
 Kept work that does not go on until the user says so.
+_In code_: `aside`
 _Avoid_: dead letter, blocked, put off (which goes on by itself)
 
 ### Sessions
