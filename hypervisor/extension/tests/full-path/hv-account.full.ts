@@ -40,7 +40,7 @@ after(async () => {
 		run("tmux", "kill-server");
 	} catch {}
 	await anthropic.close();
-	rmSync(dir, { recursive: true, force: true });
+	rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); // pi writes until it has ended
 });
 
 test("hv account starts the running hypervisor again on the other account, with its memory open, and leaves a shell beside it alone", { timeout: 180_000 }, async () => {

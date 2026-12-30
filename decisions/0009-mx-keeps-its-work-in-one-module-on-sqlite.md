@@ -1,4 +1,4 @@
-# 8. mx keeps its work in one module, on SQLite
+# 9. mx keeps its work in one module, on SQLite
 
 Date: 2026-12-30
 
@@ -25,6 +25,8 @@ max ruled on 2026-12-30 that it is SQLite "only if it's the better choice, right
   It starts a program with the `PATH` of whoever asked for the work, since a service has one of its own.
 - The service runs from the newest mx: `mx/adapters/install` puts it there, and a session's hook moves it where Claude Code updated mx by itself.
 - What failed five times with no step finished between, and what was cut off in a step nobody can judge, is set aside and stands in the hub's list.
+- The programs move to it one at a time, `start-numbers` first.
+  Until its turn comes each keeps its files as before, a session's mailbox (ADR 0008) among them.
 - Tickets stay Markdown.
 
 ## 3 Non-goals

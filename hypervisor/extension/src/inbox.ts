@@ -1,9 +1,9 @@
-// What waits for the hypervisor in mx's inbox for pi's sessions (mx/adapters/pi/inbox.ts), as the hypervisor and its memory read it.
+// What waits for the hypervisor in its mailbox (mx/adapters/pi/inbox.ts), as the hypervisor and its memory read it.
 
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, watch, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, watch } from "node:fs";
 import path from "node:path";
-import { directory, type Message, sentAt } from "../../../mx/adapters/pi/inbox.ts";
+import { leave, type Message, sentAt } from "../../../mx/adapters/pi/inbox.ts";
 import { age, formatLocal } from "./time.ts";
 
 /** How a message names the skill its turn goes by (`skills.ts`). `bin/drain` and `hv` word theirs so too. */
@@ -27,13 +27,12 @@ export function statusLine(letters: Message[], now = Date.now()): string | undef
 }
 
 /**
- * Moves what waits in the inbox `store` had of its own, before the hypervisor was a session of mx's, into mx's, for `session`,
+ * Moves what waits in the inbox `store` had of its own, before the hypervisor was a session of mx's, to the mailbox of `session`,
  * now and as more comes, until the function it returns is called. `hv tell` still leaves a message there while mx has no
  * record of the hypervisor: beside one that an older version runs, and until a first start has its record.
  */
 export function emptiesOldInbox(store: string, session: string, failed: (error: unknown) => void): () => void {
 	const old = path.join(store, "inbox");
-	mkdirSync(directory(), { recursive: true });
 	mkdirSync(path.join(old, "read"), { recursive: true });
 	const look = () => {
 		try {
@@ -52,12 +51,10 @@ function moves(old: string, session: string): void {
 	for (const [n, name] of names.entries()) {
 		const told = parsed(readFileSync(path.join(old, name), "utf8"));
 		if (told) {
+			const at = Date.parse(told.at) || Date.now();
 			// Those of one millisecond keep their order.
-			const id = `${BigInt(Date.parse(told.at) || Date.now()) * 1_000_000n + BigInt(n)}-${randomBytes(4).toString("hex")}`;
-			const message: Message = { id, from: told.from, subject: told.text.trim().split("\n")[0]!.slice(0, 80), body: told.text, ...(told.ping ? {} : { wake: false }) };
-			const partial = path.join(directory(), `.${id}`);
-			writeFileSync(partial, JSON.stringify(message));
-			renameSync(partial, path.join(directory(), `${session}@0@0@${id}.json`));
+			const id = `${BigInt(at) * 1_000_000n + BigInt(n)}-${randomBytes(4).toString("hex")}`;
+			leave(session, { id, from: told.from, subject: told.text.trim().split("\n")[0]!.slice(0, 80), body: told.text, at: at / 1000, wake: told.ping === true, ...(!told.ping && { letter: true }) });
 		}
 		renameSync(path.join(old, name), path.join(old, "read", name));
 	}

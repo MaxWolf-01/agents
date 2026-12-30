@@ -120,13 +120,13 @@ def on_disk(at: Path) -> None:
 
 # --- the store: `change` changes one record, which is on the disk when it returns
 
-# No index, which damage could make hide a record (ADR 0008).
+# No index, which damage could make hide a record (ADR 0009).
 SCHEMA = "CREATE TABLE kept(id INTEGER PRIMARY KEY, kind TEXT, name TEXT, ended REAL, sum INTEGER, record TEXT)"
 ROW = "kind, name, ended, sum, record"
 
 
 def connected(at: Path, how: str = "mode=rw") -> sqlite3.Connection:
-    """With no write-ahead log, for https://www.sqlite.org/wal.html#walresetbug (ADR 0008). The journal is emptied and not deleted, since at
+    """With no write-ahead log, for https://www.sqlite.org/wal.html#walresetbug (ADR 0009). The journal is emptied and not deleted, since at
     FULL its deletion is not forced to the disk (https://www.sqlite.org/pragma.html#pragma_synchronous)."""
     db = sqlite3.connect(f"file:{quote(str(at.absolute()))}?{how}", uri=True, isolation_level=None, timeout=30)
     try:

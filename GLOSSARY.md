@@ -201,6 +201,16 @@ _Avoid_: heavy job, check (which is any check)
 Whether a machine can take one more heavy run or worker now, by its own word.
 _Avoid_: slot, capacity
 
+**By word**:
+How a machine that someone sits at takes agents' work: only while the user has opened it, or while no other machine answers.
+_In code_: `by-word`, `by_word`
+_Avoid_: last resort, manual, opt-in
+
+**Open machine**:
+A machine that takes work by word and takes it now because the user said so; any other time it is a closed one.
+_In code_: `open_until`
+_Avoid_: open (bare; a ticket is open too), available, unlocked (a machine whose home is encrypted is unlocked)
+
 **Worker queue**:
 The workers of every machine that have not started yet, in the order they start.
 _In code_: `queue`
@@ -302,6 +312,21 @@ _Avoid_: short form, short id, handle, number, code (bare, where source code cou
 **Session record**:
 What mx keeps of a session on the machine it runs on: its id, its code, its names, every context it has had, and which process goes on with it.
 _Avoid_: registry entry (a base harness's of a process), transcript
+
+**Mailbox**:
+The unread messages of one session, kept until it has read them.
+_Avoid_: inbox, queue
+_In code_: `mailbox`, `mail/<session id>`
+
+**Letter**:
+A message that starts no turn and waits in the mailbox until its session chooses to open it.
+_Avoid_: quiet message, unwaked message
+_In code_: `letter`
+
+**Machine link**:
+The connection two machines hold while a session on one waits for something from the other.
+_Avoid_: tunnel, sync
+_In code_: `link.py`, `crossing.py`
 
 **Session closed unexpectedly**:
 A session that ended without the user ending it, and has not gone on since: something killed it, or it failed.
