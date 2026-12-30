@@ -86,6 +86,10 @@ export function shownOf(read: Whole, details: ReadonlyMap<string, Details & { ho
   return { ...read, units, members: units.flatMap((u) => ((u as Partial<Details>).members ?? []).map((m) => ({ ...m, id: vid(u.unit, m.id), mid: m.id, group: u.unit }))) };
 }
 
+/** The units of `held` whose details a read lets go: neither laid out nor a hidden account's, whose pages are back as you show it. */
+export const letGo = (held: Iterable<string>, laidOut: readonly string[], units: readonly Pick<Hosted, "unit" | "account">[], hidden: ReadonlySet<string>): string[] =>
+  [...held].filter((U) => !laidOut.includes(U) && !hidden.has(units.find((u) => u.unit === U)?.account ?? ""));
+
 /** Whether the tab lacks a unit's details as its host's index has them: it holds none, or others than the index names (a hub of another
  * version names none, and an event `named` the unit as changed), or what was kept from before the host answered. Those `asked` for since that
  * index are as new as it, and a unit that left the tab meanwhile lacks none. */

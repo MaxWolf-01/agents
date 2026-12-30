@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { index, NET, row } from "./fixtures.ts";
-import { lacks, merged, NOT_READ, overtaken, visitedAt, withNumbers, shownOf } from "./reading.ts";
+import { lacks, letGo, merged, NOT_READ, overtaken, visitedAt, withNumbers, shownOf } from "./reading.ts";
 
 const both = (own: object, theirs: object) => merged(NET, index([], own), [["laptop", index([], theirs)]]);
 
@@ -30,6 +30,11 @@ test("of two quota spenders the newer shows, and of two counts of the hours the 
 test("the ranking is that of the one host that ranks, while it answers", () => {
   const ranking = { on: true, running: false, last: 1, next: 2, every: 3 };
   expect([both({}, { ranking }).ranking, both({ ranking: null }, { ranking, unreachable: { at: 1 } }).ranking]).toEqual([{ ...ranking, host: "laptop" }, null]);
+});
+
+test("a read lets go the details of the units out of the layout, but for a hidden account's, whose pages are back as you show it", () => {
+  const units = [row("shown"), row("out"), row("hidden", { account: "/work" }), row("loose", { account: null })];
+  expect(letGo(["shown", "out", "hidden", "loose", "gone"], ["shown"], units, new Set(["/work"]))).toEqual(["out", "loose", "gone"]);
 });
 
 test("a queue's mark is known by its item's host, a life item names its host, and a judgment holds on every host", () => {

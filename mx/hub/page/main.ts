@@ -39,7 +39,7 @@ import * as Events from "./events.ts";
 import { fitted as fittedIn, isStep, percent, scaledAbout, sizeOf, stepped } from "./zoom.ts";
 import { mount } from "./mount.ts";
 import { ago as agoAt } from "./times.ts";
-import { type Shown, type Whole, lacks, merged, NOT_READ, overtaken, shownOf, vid, visitedAt, withNumbers } from "./reading.ts";
+import { type Shown, type Whole, lacks, letGo, merged, NOT_READ, overtaken, shownOf, vid, visitedAt, withNumbers } from "./reading.ts";
 
 const RESTART = "__RESTART__"; // the hub writes in the command that brings it back
 const CODE = "__CODE__"; // the version of the code this tab runs, as the hub names it (newCode)
@@ -312,12 +312,12 @@ async function bring(U, again?) {
 }
 const laidOutOf = (peer) => laidOut().map((u) => u.unit).filter((U) => peerOf(U) === peer).sort((a, b) => +(b === current) - +(a === current));
 
-// The details a read of a host waits for; those of units no longer laid out are let go. A peer's are all that are due,
+// The details a read of a host waits for; those reading.ts names are let go. A peer's are all that are due,
 // one after another (alone), the unit you are in first, each drawn as it comes. False where a newer read of the peer
 // cut it short, which is told what this one left.
 async function hold(peer, again) {
   const r = readers.get(peer), mine = laidOutOf(peer), wanted = mine.filter((U) => due(U, again));
-  for (const U of details.keys()) if (peerOf(U) === peer && !mine.includes(U)) details.delete(U);
+  for (const U of letGo([...details.keys()].filter((U) => peerOf(U) === peer), mine, read.units, hiddenAccounts)) details.delete(U);
   if (!peer) return await Promise.all(wanted.filter((U) => U === current || again.has(U)).map((U) => bring(U, again))), true;
   while (wanted.length) {
     await bring(wanted.shift(), again);
@@ -361,7 +361,7 @@ function toggleAccount(account) {
   localStorage.setItem("hub:accounts:hidden", JSON.stringify([...hiddenAccounts]));
   derive();
   apply();
-  // a read made while it was hidden let its units' details go
+  // what changed in its units meanwhile, which no read asks for while it is hidden
   for (const peer of new Set(laidOut().filter((u) => due(u.unit)).map((u) => peerOf(u.unit)))) peer ? refresh([], peer) : fill();
 }
 
