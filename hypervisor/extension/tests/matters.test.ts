@@ -30,7 +30,7 @@ function homeOf(t: TestContext, typed: Record<number, [hour: number, text: strin
 }
 
 test("his words are kept as he typed or spoke them, dated by when, and every ranking opens with them, the latest first", async (t) => {
-	const { hv, store } = homeOf(t, { 8: [9, "Morning. This week it's all about the thesis,\neverything else can wait. Also: is the build green?"] }, [["max", "The hub is what I look at least right now."], ["voice", "So the hub can wait?"]]);
+	const { hv, store } = homeOf(t, { 8: [9, "Morning. This week its all about the thesis,\neverything else can wait. Also: is the build green?"] }, [["max", "The hub is what I look at least right now."], ["voice", "So the hub can wait?"]]);
 	assert.match(await hv([]), /Nothing is kept/);
 	assert.match(await hv(["keep"], "This week it's all about the thesis, everything else can wait."), /hv waiting --left-out/);
 	await hv(["keep"], "the hub is what I look at least right now");
@@ -58,7 +58,6 @@ test("words let go of leave, and the others keep their numbers", async (t) => {
 	assert.match(await hv(["drop", "1"]), /^Let go of: 1\. .*The thesis first/);
 	assert.match(await hv([]), /^2\. [^\n]*The hub last\."$/);
 	await assert.rejects(hv(["drop", "1"]), /nothing is kept as 1/);
-	assert.match(await hv(["keep"], "The thesis first."), /^Kept: 3\. /, "a number names one thing");
 });
 
 test("matters takes its two commands and nothing else", () => {

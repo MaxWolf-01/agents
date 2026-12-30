@@ -13,10 +13,13 @@ const USAGE = `usage: hv waiting [id | --left-out]
 What waits on max, in his hub's queue: the open questions and to-dos of his sessions, the things of his life with a deadline,
 the tickets that are proposed or have a question no session asks, and the findings of the retros that nothing has taken up.
 
-Without an argument: what he said matters to him now (hv matters), then what is to judge, at most ${AT_ONCE} at a time, then what stands
-in the queue, in its order, each with its id, what an answer unblocks as the session that asks says it, and the judgment of it, then in a
-line each what he put off, is done with, his word on it, or let go. With an id, that item whole, with what it rests on. \`of\` is
-the item as it stands, which hv judge takes back.
+Without an argument, in this order:
+  what he said matters to him now (hv matters)
+  what is to judge, at most ${AT_ONCE} at a time
+  what stands in the queue, the highest first and what he skipped last
+  in a line each, what he put off, let go, or is done with, and his word on that
+An item comes with its id, what an answer unblocks as the session that asks says it, and its judgment. With an id, that item
+whole, with what it rests on. \`of\` is the item as it stands, which hv judge takes back.
 
 --left-out lists what is judged and the queue leaves out, the highest first, in a line each: a ticket or a finding that is not
 worth more than the middle of what else waits, and whatever comes after the first ${SITTING}.`;

@@ -219,23 +219,25 @@ export function quadrant(item: Item): number {
 }
 const score = (item: Item) => (item.judged ? item.judged.urgent + item.judged.important : 0);
 
-/** Below 0 where `a` is worth his time before `b`. */
-const worth = (a: Item, b: Item) => quadrant(a) - quadrant(b) || score(b) - score(a);
+/** Below 0 where `a` is worth his time before `b`; of two graded alike, what a session or his life asks comes before what a tracker holds. */
+const worth = (a: Item, b: Item) => quadrant(a) - quadrant(b) || score(b) - score(a) || +tracked(a) - +tracked(b) || (a.since ?? 0) - (b.since ?? 0);
 
-/** The order of his queue: what he skipped last, and of two worth the same, what a session or his life asks before what a tracker holds. */
-export const byPlace = (a: Item, b: Item) => (a.skipped ?? 0) - (b.skipped ?? 0) || worth(a, b) || +tracked(a) - +tracked(b) || (a.since ?? 0) - (b.since ?? 0);
+/** The order of his queue: what he skipped last. */
+export const byPlace = (a: Item, b: Item) => (a.skipped ?? 0) - (b.skipped ?? 0) || worth(a, b);
 
 /**
  * The ids of the judged things the queue leaves out: a ticket or a finding not worth more than the middle of what else waits, or,
- * where nothing else does, worth starting on neither ground; and what comes after the first `SITTING`.
+ * where nothing else does, worth starting on neither ground; and what comes after the first `SITTING`, what he placed himself among them.
  */
 export function leftOut(items: Item[]): Set<string> {
-	const judged = items.filter((item) => item.judged).toSorted(byPlace);
+	const judged = items.filter((item) => item.judged).toSorted(worth);
 	const others = judged.filter((item) => !tracked(item) && item.skipped === undefined);
 	const middle = others[Math.floor(others.length / 2)];
 	const enters = (item: Item) => !tracked(item) || (middle ? worth(item, middle) < 0 : quadrant(item) < 3);
-	const standing = new Set(judged.filter(enters).slice(0, SITTING));
-	return new Set(judged.filter((item) => !standing.has(item)).map(({ id }) => id));
+	const placed = items.filter((item) => item.placed);
+	const ranked = judged.filter((item) => !item.placed);
+	const standing = new Set(ranked.filter(enters).slice(0, Math.max(0, SITTING - placed.length)));
+	return new Set(ranked.filter((item) => !standing.has(item)).map(({ id }) => id));
 }
 
 /** Whether the hypervisor has to judge `item`: nothing did as it stands, or its deadline has come much closer since. */

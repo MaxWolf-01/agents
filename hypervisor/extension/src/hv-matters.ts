@@ -66,7 +66,7 @@ export function drop(store: string, n: number): Words {
 }
 
 /** His words without what a transcription or a quotation may write another way. */
-const plain = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `.replace(/^ {2}$/, "");
+const plain = (text: string) => ` ${text.toLowerCase().replace(/['’]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `.replace(/^ {2}$/, "");
 
 /** When and where he last said `words`, typed or in a talk. */
 function whereSaid(home: string, store: string, words: string): Pick<Words, "at" | "from"> | undefined {

@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type TestContext, test } from "node:test";
+import fc from "fast-check";
 import { type After, type Item, judge, leftOut, SITTING, stamp, waiting, watchQueue } from "../src/queue.ts";
 import { toTell } from "../src/talk/waiting.ts";
 import { until } from "./helpers.ts";
@@ -414,16 +415,17 @@ test("a ticket stands in the queue once it is judged worth more than the middle 
 });
 
 test("the queue's middle moves with what waits, without a judgment", async (t) => {
-	const items = [tracked(TICKET)];
+	const items = [tracked(TICKET), tracked(FINDING)];
 	const hub = await ranked(t, { "/api/hub": withTracked(items) });
 	await hub.start();
 	await hub.pinged();
 	await hub.waiting();
-	await hub.judge(judgment(NOTICE, { urgent: 3, important: 3 }), judgment(KEY, { urgent: 3, important: 3 }), judgment(TICKET, { urgent: 0, important: 2 }));
+	await hub.judge(judgment(NOTICE, { urgent: 3, important: 3 }), judgment(KEY, { urgent: 3, important: 3 }), judgment(TICKET, { urgent: 0, important: 2 }), judgment(FINDING, { urgent: 1, important: 1 }));
 	assert.equal(hub.file()[TICKET]!.left, true);
 	hub.answers["/api/hub"] = { ...withTracked(items), units: [] };
 	hub.tell("disk");
 	assert.ok(await until(() => hub.file()[TICKET]!.left === undefined));
+	assert.equal(hub.file()[FINDING]!.left, true, "with nothing else to measure by, what is worth starting on no ground stays out");
 });
 
 test("his word on a ticket, which no session hears, brings a ranking that carries it out, once", async (t) => {
@@ -448,29 +450,42 @@ test("more to judge than one listing holds comes a part at a time, the sessions'
 	assert.ok(Buffer.byteLength(listing) < 40_000);
 });
 
-test("over any queue: at most a sitting stands, nothing left out is worth more than a thing of its sort that stands, and only a ticket or finding is held to the middle", () => {
-	// A generator of its own: the seed names the queue that fails.
-	const drawn = (seed: number) => {
-		let state = seed;
-		const upTo = (n: number) => (state = (state * 48_271) % 2_147_483_647) % n;
-		return Array.from({ length: upTo(30) }, (_, n) => {
-			const kind = (["question", "life", "ticket", "finding"] as const)[upTo(4)]!;
-			return { id: `${kind}/${n}`, kind, judged: upTo(5) ? { urgent: upTo(4), important: upTo(4) } : undefined } as Item;
-		});
-	};
+test("over any queue: at most a sitting stands, what he placed always, and nothing left out is worth more than its like that stands", () => {
+	const grade = fc.integer({ min: 0, max: 3 });
+	const drawn = fc.record({
+		kind: fc.constantFrom("question", "life", "ticket", "finding"),
+		judged: fc.option(fc.record({ urgent: grade, important: grade }), { nil: undefined, freq: 5 }),
+		placed: fc.option(fc.tuple(fc.integer({ min: 0, max: 1 }), fc.integer({ min: 0, max: 1 })), { nil: undefined, freq: 1 }),
+		skipped: fc.option(fc.integer({ min: 1, max: 9 }), { nil: undefined, freq: 1 }),
+	});
 	const own = ({ kind }: Item) => kind === "question" || kind === "life";
 	const both = ({ judged }: Item) => [+(judged!.important >= 2) * 2 + +(judged!.urgent >= 2), judged!.urgent + judged!.important] as const;
 	const above = (a: Item, b: Item) => both(a)[0] > both(b)[0] || (both(a)[0] === both(b)[0] && both(a)[1] > both(b)[1]);
-	for (let seed = 1; seed <= 500; seed++) {
-		const items = drawn(seed);
+	fc.assert(fc.property(fc.array(drawn, { maxLength: 40 }), (list) => {
+		const items = list.map((one, n) => ({ id: `${one.kind}/${n}`, ...one }) as unknown as Item);
 		const left = leftOut(items);
-		const judged = items.filter((item) => item.judged);
-		const [out, stand] = [judged.filter(({ id }) => left.has(id)), judged.filter(({ id }) => !left.has(id))];
-		assert.ok(stand.length <= SITTING, `seed ${seed}`);
-		assert.ok([...left].every((id) => judged.some((item) => item.id === id)), `seed ${seed}: what nothing judged is not left out`);
-		for (const kept of stand) assert.ok(!out.some((item) => own(item) === own(kept) && above(item, kept)), `seed ${seed}: ${kept.id}`);
-		if (stand.length < SITTING) assert.ok(!out.some(own), `seed ${seed}: a session's item goes only for want of room`);
-		const mine = judged.filter(own);
-		for (const item of stand.filter((item) => !own(item) && mine.length)) assert.ok(mine.filter((other) => above(item, other)).length >= mine.length / 2, `seed ${seed}: ${item.id} is worth more than half of what else waits`);
-	}
+		const placed = items.filter((item) => item.placed);
+		const ranked = items.filter((item) => item.judged && !item.placed);
+		const [out, stand] = [ranked.filter(({ id }) => left.has(id)), ranked.filter(({ id }) => !left.has(id))];
+		assert.equal(out.length, left.size, "what nothing judged, or he placed, is not left out");
+		assert.ok(stand.length <= Math.max(0, SITTING - placed.length), "at most a sitting, what he placed among it");
+		for (const kept of stand) assert.ok(!out.some((item) => own(item) === own(kept) && above(item, kept)), kept.id);
+		if (stand.length + placed.length < SITTING) assert.ok(!out.some(own), "a session's item goes only for want of room");
+		const unskipped = leftOut(items.map((item) => (own(item) ? item : { ...item, skipped: undefined })));
+		assert.deepEqual(left, unskipped, "a skip of a ticket orders, and leaves nothing out");
+		if (placed.length) return;
+		const mine = ranked.filter((item) => own(item) && item.skipped === undefined);
+		for (const item of stand.filter((item) => !own(item) && mine.length)) assert.ok(mine.filter((other) => above(item, other)).length >= mine.length / 2, `${item.id} is worth more than half of what else waits`);
+	}), { numRuns: 1000 });
+});
+
+test("what he skips in a full queue goes to its foot, not out of it", async (t) => {
+	const asks = Array.from({ length: SITTING + 1 }, (_, n) => ({ ...ASKS[0], handle: `Q${n + 1}` }));
+	const at = (n: number) => `${SESSION}/Q${n}`;
+	const hub = await standInHub(t, { "/api/hub": index(asks, [], { queue: { [at(1)]: { act: "skip", until: NOW / 1000 + HOUR } } }) }, () => NOW);
+	await hub.start();
+	await hub.waiting();
+	await hub.judge(...asks.map((_, n) => judgment(at(n + 1), { urgent: n === SITTING ? 0 : 3, important: 3 })));
+	assert.deepEqual(ids(await hub.waiting()).map((line) => line.split(",")[0]).at(-1), at(1));
+	assert.equal(hub.file()[at(SITTING + 1)]!.left, true);
 });
