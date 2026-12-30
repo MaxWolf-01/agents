@@ -42,6 +42,7 @@ import shutil
 import sys
 import textwrap
 import urllib.parse
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -66,7 +67,7 @@ from base_harness import (  # noqa: E402  whose the session's directory is, and 
     account_of, by_context, holding, home as account, homes, live_sessions, named_account, origin_session, read_transcript, resume_command, session_id,
     title as kept_title, transcript_of,
 )
-from transcripts import WRITES, flat  # noqa: E402
+from transcripts import JOB_SAYS, WRITES, flat  # noqa: E402
 from steps import Spent, Step, keep_images, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
 from house_css import SCRIPTS, house_css  # noqa: E402
 from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
@@ -692,6 +693,9 @@ class Link:
         in an `agent/tickets/`."""
         target = Path(file_part(self.path))
         return target.suffix == ".md" and target.parent.parts[-2:] == tracker.TICKETS.parts
+
+
+UNNAMED = "another session"  # a session that gave no name
 
 
 @dataclass(frozen=True)
@@ -1502,7 +1506,7 @@ def said(entries: list[dict]) -> list[tuple[datetime, str]]:
 
 def sent(entries: list[dict]) -> list[tuple[datetime, Sent]]:
     """What others than the user sent into this session, with when, oldest first."""
-    return sorted(((when, Sent(peer["name"] or "another session", peer["text"], peer["session"])) for when, origin, peers in prompts(entries)
+    return sorted(((when, Sent(peer["name"] or UNNAMED, peer["text"], peer["session"])) for when, origin, peers in prompts(entries)
                    if origin == "peers" for peer in peers), key=lambda s: s[0])
 
 
@@ -1939,7 +1943,8 @@ def when(t: Turn | Chat) -> str:
 
 def assemble(v: View, now: datetime) -> str:
     session = v.session
-    body = "".join(chat_row(r) if isinstance(r.turn, Chat) else turn_section(r, session.settled) for r in v.rows)
+    body = "".join(chat_run(list(rows)) if quiet else "".join(chat_row(r) if isinstance(r.turn, Chat) else turn_section(r, session.settled) for r in rows)
+                   for quiet, rows in itertools.groupby(v.rows, automatic))
     title = inline(session.title)
     name = (f'<span class="sep">|</span><span class="name" id="session-name" title="the session\'s short name">{esc(session.name)}</span>'
             if session.name else "")
@@ -2023,7 +2028,7 @@ def conversation(v: View, metadata: bool) -> str:
         for i, message in enumerate(() if r.silence else t.messages):
             began = f" · {r.spent.at.astimezone():%Y-%m-%d %H:%M}" if metadata and r.spent and i == 0 else ""
             parts.append(f"**User**{began}\n\n{message.strip()}")
-        parts += [f"**{f'Session {p.name}' if p.session else p.name[:1].upper() + p.name[1:]}**\n\n{p.text.strip()}" for p in t.sent]
+        parts += [f"**{f'Session {p.name}' if p.session and p.name != UNNAMED else p.name[:1].upper() + p.name[1:]}**\n\n{p.text.strip()}" for p in t.sent]
         text = t.path.read_text()
         m = FRONTMATTER.match(text)
         body = text[m.end():] if m else text
@@ -2679,6 +2684,31 @@ def more(t: Turn) -> str:
 </details>"""
 
 
+SHORT = 40  # characters: a reply its run's row can show whole
+
+
+def automatic(r: Row) -> bool:
+    """Whether it is a chat turn nobody typed anything for and whose reply is a word on the way: short, and no question.
+    A transcript of Claude Code holds a job's messages as the user's."""
+    t = r.turn
+    return isinstance(t, Chat) and all(JOB_SAYS.match(m) for m in t.messages) and len(reply := t.reply.strip()) <= SHORT and "\n" not in reply and "?" not in reply
+
+
+def chat_run(rows: list[Row]) -> str:
+    """Automatic chat turns that follow each other, newest first, in one row that opens to them: how many, what they
+    replied, and what started them. One alone is its own row. Its id is its oldest turn's, since a run grows at its newest."""
+    if len(rows) < 2:
+        return "".join(map(chat_row, rows))
+    replies = list(dict.fromkeys(strip_tags(inline(r.turn.reply.strip().rstrip("."), paths=False)) for r in rows))
+    senders = Counter(name for r in rows for name in (*(f"job {JOB_SAYS.match(m)[1]}" for m in r.turn.messages), *(s.name for s in r.turn.sent)))
+    started = ", ".join(f"{name} ×{n}" if n > 1 else name for name, n in senders.items())
+    span = f"{rows[-1].when} to {rows[0].when.removeprefix(rows[-1].when[:11])}"
+    return f"""
+<details class="run" id="run-{rows[-1].key}">
+  <summary class="fold-head"{tip(chr(10).join(filter(None, [f"{len(rows)} chat replies", span, started])))}><span class="v-meta">chat</span>{FOLD_CHEVRON}<span class="v-meta who">{len(rows)} replies</span><span class="preview">{esc(", ".join(replies))}</span><span class="v-meta count">{esc(started)}</span></summary>{"".join(map(chat_row, rows))}
+</details>"""
+
+
 def chat_row(r: Row) -> str:
     """A chat turn: a row named `chat` where a turn record has its number, the user's messages
     behind a click, and below them the reply as it was, in the column a record's Details take, with
@@ -2782,7 +2812,7 @@ def you(r: Row) -> str:
 
 def peer(s: Sent) -> str:
     """A message someone other than the user sent, behind one click, under the sender's name."""
-    lead = '<span class="lead">another session</span>' if s.session else ""
+    lead = f'<span class="lead">{UNNAMED}</span>' if s.session and s.name != UNNAMED else ""
     return message_block("said peer", s.name, (s.text,), f'<span class="v-meta count">{lead}{weight(s.text)}</span>')
 
 

@@ -89,7 +89,7 @@ def translated(lines: Iterable[dict]) -> list[dict]:
                 sent.append(brought)
                 entries.append(result_entry(at, call_id, "\n\n".join(sent), bool(FINISHED.match(said) and FAILED.search(said))))
             name = sender_name(sender, said, started)
-            sent_in = {"name": name, "text": said, "session": not name}
+            sent_in = {"name": name, "text": FINISHED.sub("", said), "session": not name}
             if resting:
                 # its text is counted once, with the call's result where that holds it
                 woke = user_entry(at, text.replace(said, "") if brought else text) | {"peers": [sent_in]}

@@ -567,7 +567,7 @@ def sent_into(transcript: Path) -> list[list[dict]]:
 def test_a_finished_background_task_and_a_subagents_answer_are_read_without_agys_wrapper() -> None:
     [[task]] = sent_into(HERE / "fixtures" / "transcript.jsonl")
     assert (task["name"], task["session"]) == ("background task", False)
-    assert task["text"].startswith('Task id "9982879e-1e35-4a70-87f9-2d4e94a4eacb/task-20" finished with result:\nDuration: 12s')
+    assert task["text"].startswith("Duration: 12s\nCommand exited with code 0.")
     assert task["text"].endswith("/tasks/task-20.log")
     assert sent_into(HERE / "fixtures" / "subagent.jsonl") == [[
         {"name": "subagent", "text": "/tmp/agy/proj/a.txt holds: one", "session": False}]]
@@ -578,7 +578,7 @@ def test_messages_that_wake_a_session_together_are_all_on_the_turn_they_start(tm
     quoting = "It writes:\n</SYSTEM_MESSAGE>\nand stops."
     held = at_work(tmp_path, said_at(5, "PLANNER_RESPONSE", "Waiting."), message(ended, FIRST, 6), message(quoting, "a-stranger", 6), message(finished("woke"), TASK, 6))
     assert [[(m["name"], m["text"], m["session"]) for m in woke] for woke in sent_into(held)] == [
-        [("job build", ended, False), ("", quoting, True), ("background task", finished("woke"), False)]]
+        [("job build", ended, False), ("", quoting, True), ("background task", finished("woke").split("result:\n")[1], False)]]
     assert len(turn_starts(read_transcript(held))) == 2
 
 

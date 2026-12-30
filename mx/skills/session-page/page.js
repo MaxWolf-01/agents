@@ -37,6 +37,12 @@ const blocks = [...pane.querySelectorAll("[data-block]")]
 const turns = blocks.filter((b) => b.matches("details.turn"))
 const newest = [...document.querySelectorAll("[data-newest]")]
 
+// automatic chat turns that follow each other are folded into a run, whose head stands for them while it is closed
+const runs = [...pane.querySelectorAll(".run")]
+const runOf = (b) => b?.closest(".run") ?? null
+const shutOver = (b) => { const run = runOf(b); return run && !run.open ? run : null }
+const boxOf = (b) => shutOver(b) ?? b
+
 // ---- the pane's scroll: where a block sits in it, and which block the reader is on
 
 const MARGIN = 6  // the px kept above a block scrolled to the top of the pane
@@ -47,11 +53,11 @@ let follow = "cursor"
 const scrollTo = (top, how = behavior()) => { follow = "cursor"; pane.scrollTo({ top, behavior: how }) }
 const atTop = () => {
   const top = pane.getBoundingClientRect().top + MARGIN
-  return blocks.find((b) => b.getBoundingClientRect().bottom > top + 1)
+  return blocks.find((b) => boxOf(b).getBoundingClientRect().bottom > top + 1)
 }
 const inView = () => {
   const p = pane.getBoundingClientRect()
-  return blocks.find((b) => { const r = b.getBoundingClientRect(); return r.bottom > p.top + MARGIN && r.top < p.bottom - MARGIN })
+  return blocks.find((b) => { const r = boxOf(b).getBoundingClientRect(); return r.bottom > p.top + MARGIN && r.top < p.bottom - MARGIN })
 }
 // a scroll inside `box` that brings `el` into its view, a third of the way down, where it is out of it;
 // higher where that would cut off its bottom
@@ -61,35 +67,52 @@ const keepInView = (box, el, head = 0) => {
 }
 
 let cur = -1
-let onFold = null  // the fold whose head the cursor is on: one inside the turn at `cur`, or a run of chat replies in the timeline that starts there
+let onFold = null  // the fold whose head the cursor is on: one inside the turn at `cur`, or a run of chat replies, here or in the timeline, that starts there
 // the cursor's turn is marked in the timeline too, and kept in the timeline's view
 const group = (b) => (!b ? null : b.matches("details.turn") ? document.getElementById("tl" + b.id.slice(1)) : document.getElementById("tl-" + b.id))
 const columnHead = column.querySelector(".column-head")
 const headOf = (fold) => fold.querySelector(":scope > .fold-head")
-const flipFold = (fold) => { fold.open = !fold.open }
+// The timeline's run of chat replies opens and closes the runs beside it; one of those opens the timeline's too, where
+// j and k then find its replies.
+const flipFold = (fold) => {
+  fold.open = !fold.open
+  if (fold.matches(".chats")) runs.filter((run) => chatsOf(run.querySelector("[data-block]")) === fold).forEach((run) => (run.open = fold.open))
+  else if (fold.matches(".run") && fold.open) chatsOf(fold.querySelector("[data-block]"))?.setAttribute("open", "")
+}
+const chatsOf = (b) => group(b)?.closest(".chats") ?? null
+document.addEventListener("click", (e) => {
+  const head = e.target.closest?.(":is(.run, .chats) > .fold-head")
+  if (head) { e.preventDefault(); flipFold(head.parentElement) }
+})
 const mark = () => {
+  const onRun = shutOver(blocks[cur]) ?? (onFold?.matches(".run") ? onFold : null)
   blocks.forEach((b, n) => b.classList.toggle("cur", n === cur))
-  pane.querySelectorAll(".fold-head").forEach((h) => h.classList.toggle("at", h.parentElement === onFold))
+  pane.querySelectorAll(".fold-head").forEach((h) => h.classList.toggle("at", h.parentElement === onFold || h.parentElement === onRun))
   // a chat turn folded among others is marked on their row
   const row = group(blocks[cur]), run = row?.closest(".chats"), g = run && (!run.open || run === onFold) ? headOf(run) : row
   column.querySelectorAll(".group").forEach((el) => el.classList.toggle("cur", el === g))
   if (g) keepInView(column, g, columnHead.offsetHeight)
 }
 const chats = [...column.querySelectorAll(".chats")]
-chats.forEach((d) => d.addEventListener("toggle", mark))
+for (const d of [...chats, ...runs]) d.addEventListener("toggle", mark)
 const focusBlock = (i, how, fold = null) => {
   if (!blocks.length) return
-  onFold = fold
   cur = Math.max(0, Math.min(blocks.length - 1, i))
+  const b = blocks[cur], box = fold?.matches(".run") ? fold : boxOf(b)
+  ;(box.matches("details") ? box.querySelector(":scope > summary") : box).focus({ preventScroll: true })
+  onFold = fold ?? shutOver(b)  // which the focus sets too, but not in a view a phone does not show
   mark()
-  const b = blocks[cur]
-  ;(b.matches("details") ? b.querySelector(":scope > summary") : b).focus({ preventScroll: true })
-  scrollTo(offsetIn(b) - MARGIN, how)
+  scrollTo(offsetIn(box) - MARGIN, how)
 }
 document.addEventListener("focusin", (e) => {
   if (e.target.matches?.(".chats > .fold-head")) {
     onFold = e.target.parentElement
     cur = blocks.findIndex((b) => group(b)?.closest(".chats") === onFold)
+    return mark()
+  }
+  if (e.target.matches?.(".run > .fold-head")) {
+    onFold = runOf(e.target)
+    cur = blocks.indexOf(onFold.querySelector("[data-block]"))
     return mark()
   }
   const b = e.target.closest && e.target.closest("[data-block]")
@@ -100,12 +123,16 @@ document.addEventListener("focusin", (e) => {
   cur = n
   mark()
 })
-// What j and k step through: each turn, an open one's folds after it, and in the timeline's order the head of a run of
-// chat replies, which stands for the replies while it is closed. Where the timeline is folded or a phone hides it, there is no such stop.
+// What j and k step through: each turn, an open one's folds after it, and the head of a run of chat replies, here or in the
+// timeline, which stands for the replies while it is closed. Where the timeline is folded or a phone hides it, there is no such stop.
 const walk = () => blocks.flatMap((b, i) => {
   const chat = group(b)?.closest(".chats"), run = chat && headOf(chat).checkVisibility() ? chat : null
   const starts = run && group(blocks[i - 1])?.closest(".chats") !== run ? [{ i, fold: run }] : []
   if (run && !run.open) return starts
+  const quiet = runOf(b)
+  // two heads that start at one reply are one stop
+  if (quiet && runOf(blocks[i - 1]) !== quiet) starts.splice(0, 1, { i, fold: quiet })
+  if (shutOver(b)) return starts
   const inside = b.matches("details:not([open])") ? [] : [...b.querySelectorAll("details:has(> .fold-head)")]
   return [...starts, { i, fold: null }, ...inside.map((fold) => ({ i, fold }))]
 })
@@ -113,14 +140,17 @@ const walk = () => blocks.flatMap((b, i) => {
 const stand = (list) => {
   const n = list.findIndex((s) => s.i === cur && s.fold === onFold)
   if (n >= 0) return n
-  const run = group(blocks[cur])?.closest(".chats")
-  return list.findIndex((s) => (run && s.fold === run) || (s.i === cur && !s.fold))
+  if (onFold?.matches(".chats")) return list.findIndex((s) => s.i === cur)
+  const at = (over) => (over ? list.findIndex((s) => s.fold === over) : -1), quiet = at(shutOver(blocks[cur]))
+  if (quiet >= 0) return quiet
+  const run = at(chatsOf(blocks[cur]))
+  return run >= 0 ? run : list.findIndex((s) => s.i === cur && !s.fold)
 }
 const foldHere = () => { const list = walk(); return list[stand(list)]?.fold ?? null }
 const stepTo = (by) => {
   const list = walk(), to = list[cur < 0 ? 0 : Math.max(0, Math.min(list.length - 1, stand(list) + by))]
   if (!to) return
-  if (!to.fold || to.fold.matches(".chats")) return focusBlock(to.i, undefined, to.fold)
+  if (!to.fold || to.fold.matches(".chats, .run")) return focusBlock(to.i, undefined, to.fold)
   cur = to.i
   follow = "cursor"
   headOf(to.fold).focus({ preventScroll: true })
@@ -772,6 +802,8 @@ const reveal = (id, how) => {
   setView("turns")
   const turn = el.closest("details.turn")
   if (turn) turn.open = true
+  const run = shutOver(el.closest("[data-block]"))
+  if (run && !el.matches(".run")) flipFold(run)
   scrollTo(offsetIn(el) - MARGIN, how)
   const b = el.closest("[data-block]")
   if (b) { cur = blocks.indexOf(b); onFold = null; mark() }
@@ -800,13 +832,14 @@ const place = () => {
   return {
     top: pane.scrollTop <= 1,
     newest: blocks.length ? blocks[0].id : null,
-    caughtUp: blocks.length > 0 && blocks[0].getBoundingClientRect().bottom > pane.getBoundingClientRect().top + MARGIN,
+    caughtUp: blocks.length > 0 && boxOf(blocks[0]).getBoundingClientRect().bottom > pane.getBoundingClientRect().top + MARGIN,
     anchor: b ? b.id : null,
-    into: b ? pane.getBoundingClientRect().top - b.getBoundingClientRect().top : 0,
+    into: b ? pane.getBoundingClientRect().top - boxOf(b).getBoundingClientRect().top : 0,
     turns: turns.map((t) => t.id),
     open: turns.filter((t) => t.open).map((t) => t.id),
     more: turns.filter((t) => moreOf(t)?.open).map((t) => t.id),
     chats: chats.filter((d) => d.open).map((d) => d.querySelector("[id]").id),
+    runs: runs.filter((d) => d.open).map((d) => d.id),
     cur: blocks[cur] ? blocks[cur].id : null,
     seen,
     card: open && current() ? current().dataset.card : null,
@@ -828,6 +861,7 @@ const restore = (s) => {
   turns.forEach((t) => { if (known.has(t.id)) t.open = open.has(t.id) })
   turns.forEach((t) => { if ((s.more || []).includes(t.id)) moreOf(t)?.setAttribute("open", "") })
   chats.forEach((d) => { d.open = (s.chats || []).includes(d.querySelector("[id]").id) })
+  runs.forEach((d) => { d.open = (s.runs || []).includes(d.id) })
   const follows = s.caughtUp && blocks.length > 0 && blocks[0].id !== s.newest
   cur = s.cur && !follows ? blocks.findIndex((b) => b.id === s.cur) : -1
   mark()
@@ -837,7 +871,7 @@ const restore = (s) => {
   rests.forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })
   if (foldTimelineButton) foldTimeline(!!s.timelineFolded)
   const anchor = s.anchor && document.getElementById(s.anchor)
-  const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(anchor) + s.into; reach() }
+  const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(boxOf(anchor)) + s.into; reach() }
   go()
   // the web fonts land after the first layout and move every block: until the reader moves, the place is set again
   let moved = false
