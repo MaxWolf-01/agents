@@ -3,7 +3,7 @@
 // so is the hub.
 
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import http from "node:http";
 import path from "node:path";
@@ -11,14 +11,16 @@ import { EventEmitter, once } from "node:events";
 import { test, type TestContext } from "node:test";
 import vm from "node:vm";
 import { WebSocket } from "ws";
-import { type Answer, type Decision, due, type Effect, type Event, HYPERVISOR, RESTS_MS, start, type State, step } from "../src/talk/core.ts";
+import { type Answer, type Decision, due, type Effect, type Event, HIMSELF, HYPERVISOR, RESTS_MS, start, type Place, type Placing, type State, step } from "../src/talk/core.ts";
 import { asked, decide } from "../src/talk/decide.ts";
+import { mind } from "../src/talk/mind.ts";
 import { names } from "../src/talk/names.ts";
 import { startTalk, type View } from "../src/talk/run.ts";
 import { serve } from "../src/talk/server.ts";
 import { logTo, memoryOf } from "../src/talk/talks.ts";
 import type { Hears, Voice } from "../src/talk/voice.ts";
 import { hearWords, say, type Words } from "../src/talk/word.ts";
+import { standInAnthropic } from "./stand-in-anthropic.ts";
 import { standInHub } from "./stand-in-hub.ts";
 
 const [APP, WORK, SMALL] = ["efefefef-0000-4000-8000-000000000001", "efefefef-0000-4000-8000-000000000002", "efefefef-0000-4000-8000-000000000003"];
@@ -35,8 +37,8 @@ const INDEX = {
 	peers: [],
 };
 
-/** A talk with a stand-in voice, on a clock run forward. `reads` is what each reading of his words answers, in turn; the first `refused` lines do not open, and what is for the hypervisor gets there once it `arrives`. */
-async function talking(t: TestContext, answers: object, reads: Partial<Decision>[], { refused = 0, dir = "", radar = "", arrives = Promise.resolve() } = {}) {
+/** A talk with a stand-in voice, on a clock run forward. `reads` is what each reading of his words answers, and `places` what the mind says of whom they are for, in turn; the first `refused` lines do not open, and what is for the hypervisor gets there once it `arrives`. */
+async function talking(t: TestContext, answers: object, reads: Partial<Decision>[], { refused = 0, dir = "", radar = "", arrives = Promise.resolve(), places = [] as string[] } = {}) {
 	const hub = await standInHub(t, { "/api/hub": INDEX, "/api/token": { token: "t" }, "/api/type": { ok: true }, "/api/queue": { ok: true, mark: null }, ...answers });
 	await hub.start();
 	await hub.waiting();
@@ -76,7 +78,7 @@ async function talking(t: TestContext, answers: object, reads: Partial<Decision>
 			hub: hub.config,
 			store: hub.store,
 			tell: (text, wait) => arrives.then(() => void (told.push(text), wait && waits.push(text))),
-			mind: { see() {}, radar: async () => radar, brief: async ({ title }) => `Read ahead on "${title}".`, answer: async (_, about) => `Looked up on "${about?.title}".`, close() {} },
+			mind: { see() {}, radar: async () => radar, brief: async ({ title }) => `Read ahead on "${title}".`, answer: async (_, about) => `Looked up on "${about?.title}".`, place: async (question) => (take("place")(question), places.shift() ?? '{"to": "hypervisor"}'), close() {} },
 			voice,
 			words,
 			decide: async (state: State) => (take("read")(asked(state)), { holds: "nothing", wants: "nothing", ...reads.shift() }),
@@ -238,7 +240,7 @@ test("what he adds to an answer that waits for his yes joins it whole, also wher
 
 test("what is let go unanswered, with what he had added to it, is part of no later answer", () => {
 	const answer = { item: "a", words: "Do it.", asked: "" };
-	const open = heard(["Do it.", "Every week.", "Hm."], { line: "open", heard: 3, read: 2, reading: 3, seen: 2, fresh: 3, taken: 1, pending: { answer, from: 1, after: 1, lasting: false, unmeant: true }, holding: { answer: { ...answer, words: "Do it. Every week." }, from: 1, to: 2, due: 0 } });
+	const open = heard(["Do it.", "Every week.", "Hm."], { line: "open", heard: 3, read: 2, reading: 3, seen: 2, fresh: 3, taken: 1, pending: { answer, from: 1, after: 1, whom: true }, holding: { answer: { ...answer, words: "Do it. Every week." }, from: 1, to: 2, due: 0 } });
 	const [rested, [gone]] = step(open, { type: "tick" }, 60_000);
 	assert.ok(gone?.type === "deliver" && gone.answer.item === HYPERVISOR.id && gone.answer.words === "Do it. Every week.", JSON.stringify(gone));
 	const [next] = step(rested, { type: "decided", heard: 3, decision: { holds: "hypervisor", from: 2, wants: "nothing" } }, 60_001);
@@ -271,6 +273,7 @@ const MARCH = Date.parse("2027-03-01T08:00:00Z") / 1000;
 test("what he puts off goes to the hypervisor's window in his words, and the talk goes on; he hears why it was not put off, and until when once his list has it", async (t) => {
 	const { hub, given, told, waits, pass, has, hears, talk } = await talking(t, {}, [{ holds: "aside", wants: "putoff" }, { holds: "aside", wants: "putoff", item: `${APP}/Q1` }, { holds: "answer", done: true }]);
 	await pass("the first item", has("Does a third failure tell the user?"));
+	hears().said("Should a third failure tell the user?");
 	hears().heard("Not before the first of March.");
 	await pass("the next item", has(/Bring this up now.*Merge the triage form/s));
 	assert.match(told.join("\n"), new RegExp(`puts this off.*"Does a third failure tell the user\\?" \\(${APP}/Q1\\)\\. Not before the first of March\\.`, "s"));
@@ -298,6 +301,7 @@ test("what he put off he has back: from his list once it is off it, and from the
 	const { hub, told, pass, has, hears, talk } = await talking(t, {}, [{ holds: "aside", wants: "putoff" }, { holds: "aside", wants: "undo" }, { holds: "aside", wants: "putoff" }, { holds: "aside", wants: "undo" }]);
 	const next = has(/Bring this up now.*Merge the triage form/s);
 	await pass("the first item", has("Does a third failure tell the user?"));
+	hears().said("Should a third failure tell the user?");
 	hears().heard("Next week.");
 	await pass("the next item", next);
 	hub.answers["/api/hub"] = marked({ act: "later", until: MARCH });
@@ -346,6 +350,7 @@ test("a new talk remembers the last: what he answered then is not brought up unt
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
 		const { pass, has, hears, talk } = await talking(t, {}, [{ holds: "aside", wants: "putoff" }], { dir });
 		await pass("the first item", has("Does a third failure tell the user?"));
+		hears().said("Should a third failure tell the user?");
 		hears().heard("Tomorrow.");
 		await pass("word that the hypervisor has it", has(/are with you in your window now/));
 		talk.stop();
@@ -543,15 +548,172 @@ test("what he takes back while an answer waits for his yes is that answer, and n
 	}
 });
 
-test("what he confirmed for an item and then takes back goes to the hypervisor, but for what a revert does not undo", () => {
+test("what went to an item and he then takes back goes to the hypervisor, but for what a revert does not undo", () => {
 	for (const lasting of [false, true]) {
-		const [asks] = run(heard([], { line: "open" }), [says("Plan the week like that."), 0], [reads("answer", { unsure: true, lasting }), 1000], [{ type: "tick" }, 9000]);
-		const [yes, out] = run(asks, [{ type: "said", text: "Is that meant for merge the form?" }, 10_000], [says("Yes."), 12_000], [reads("nothing", { word: "yes", saidBack: true }), 13_000]);
+		const [first, sent] = run(heard([], { line: "open" }), [says("Plan the week like that."), 0], [reads("answer", { lasting }), 1000], [{ type: "tick" }, 9000]);
+		const [yes, out] = lasting ? run(first, [{ type: "said", text: "I plan the week like that. Go ahead?" }, 10_000], [says("Yes."), 12_000], [reads("nothing", { word: "yes", saidBack: true }), 13_000]) : [first, sent];
 		const [answer]: Answer[] = delivered(out);
 		const [, back] = run(yes, [{ type: "sent", answer: answer! }, 14_000], [says("No, that was not for them."), 16_000], [reads("aside", { wants: "undo" }), 17_000]);
 		const words = "Plan the week like that.";
 		assert.deepEqual(wentTo(back), [["a", words, true], ...(lasting ? [] : [[HYPERVISOR.id, words, false]])]);
 	}
+});
+
+/** The talk after `lines`, each read as `read`, once the mind was asked whom they are for; and what it was asked. */
+const asking = (lines: string[], read: Partial<Decision>, state = heard([], { line: "open" })): [State, Placing] => {
+	const [asks, out] = run(state, ...lines.flatMap((text, i): [Event, number][] => [[says(text), i * 3000], [reads("answer", read), i * 3000 + 1000]]), [{ type: "tick" }, 60_000]);
+	assert.deepEqual(wentTo(out), [], "nothing goes out before the mind has said whom it is for");
+	assert.match(JSON.stringify(out), /whom it is for is being looked at/, "and he hears at once that it is looked at");
+	return [asks, out.find((effect) => effect.type === "place")!.placing];
+};
+const place = (placing: Placing, place: Place): [Event, number] => [{ type: "placed", placing, place }, 65_000];
+
+test("whom his words are for is asked of the mind where the reading is not sure, names what was not spoken of, or finds no item; and not where he answers what was brought up", () => {
+	asking(["Yes, do that."], { unsure: true });
+	asking(["Yes, do that."], { item: "b" });
+	asking(["Yes, do that."], { item: null });
+	const [, sure] = run(heard([], { line: "open" }), [says("Yes, do that."), 0], [reads("answer"), 1000], [{ type: "tick" }, 9000]);
+	assert.deepEqual(wentTo(sure), [["a", "Yes, do that.", false]]);
+});
+
+test("what he says has shipped already needs no yes, and is marked done where it was for an item; what is still to be done waits for his yes", () => {
+	for (const [to, went] of [["b", "b"], [HYPERVISOR.id, HYPERVISOR.id]] as const) {
+		const [asks, placing] = asking(["That's shipping already."], { item: "b", lasting: true, unsure: true });
+		assert.deepEqual(delivered(run(asks, place(placing, { to, done: true }))[1]).map(({ item, words, done }) => [item, words, done ?? false]), [[went, "That's shipping already.", to === "b"]]);
+	}
+	const [asks, placing] = asking(["Ship that."], { item: "b", lasting: true });
+	const [waits, back] = run(asks, place(placing, { to: "b" }));
+	assert.deepEqual([wentTo(back), waits.pending?.answer.item], [[], "b"]);
+	assert.match(JSON.stringify(back), /cannot be taken back.*Release it\?/);
+	const [, sent] = run(waits, [{ type: "said", text: "It goes to every machine. Go ahead?" }, 66_000], [says("Yes."), 68_000], [reads("nothing", { word: "yes", saidBack: true }), 69_000]);
+	assert.deepEqual(wentTo(sent), [["b", "Ship that.", false]]);
+});
+
+test("an answer read as done and as what a revert does not undo is the mind's to settle, though its item was spoken of", () => {
+	const [asks, placing] = asking(["I've released that, and now tell everybody."], { done: true, lasting: true });
+	assert.deepEqual(wentTo(run(asks, place(placing, { to: "a" }))[1]), []);
+});
+
+test("what he thought aloud before an answer goes to the hypervisor, and the answer alone to its item, but for what waits for his yes", () => {
+	const lines = ["We could plan the week.", "And those are merged already."];
+	const [asks, placing] = asking(lines, { item: null });
+	assert.deepEqual(wentTo(run(asks, place(placing, { to: "a", from: 2, done: true }))[1]), [[HYPERVISOR.id, lines[0], false], ["a", lines[1], false]]);
+	const [lasting, all] = asking(lines, { item: null, lasting: true });
+	const [waits, out] = run(lasting, place(all, { to: "a", from: 2, done: true }));
+	assert.deepEqual([wentTo(out), waits.pending?.answer.words], [[], lines.join(" ")]);
+});
+
+test("what he said to himself goes to nobody, and a talk he was ending then ends", () => {
+	const [asks, placing] = asking(["No, the left window."], { item: null });
+	const [after, out] = run(asks, place(placing, { to: HIMSELF }));
+	assert.deepEqual([out.map(({ type }) => type), after.placing], [["know"], []]);
+	assert.equal(run({ ...asks, ending: true }, place(placing, { to: HIMSELF }))[0].over, true);
+});
+
+test("where the mind cannot tell he is asked once, his word goes along to it, and what nobody can tell the hypervisor has, with what it may be about", () => {
+	const [asks, first] = asking(["Take the first one."], { item: "b" });
+	const [asked, question] = run(asks, place(first, {}));
+	assert.match(JSON.stringify(question), /Ask him in one short sentence whom or what that is for/);
+	const [again, out] = run(asked, [says("The form."), 70_000], [reads("nothing", { word: "yes" }), 71_000], [{ type: "tick" }, 75_000]);
+	const { placing } = out.find((effect) => effect.type === "place")!;
+	assert.deepEqual([placing.answer.words, placing.asked], ["Take the first one. The form.", true]);
+	assert.deepEqual(wentTo(run(again, place(placing, { to: "a" }))[1]), [["a", "Take the first one. The form.", false]]);
+	const [, given] = run(again, place(placing, {}));
+	assert.deepEqual(wentTo(given), [[HYPERVISOR.id, "Take the first one. The form.", false]]);
+	const [, none] = run(asked, [says("Nobody, never mind."), 70_000], [reads("nothing", { word: "no" }), 71_000]);
+	assert.deepEqual(wentTo(none), []);
+	assert.match(JSON.stringify(none), /Nothing was sent of/);
+	const [, left] = run(asked, [{ type: "closed" }, 70_000]);
+	assert.deepEqual(delivered(left).map(({ item, words, perhaps }) => [item, words, perhaps]), [[HYPERVISOR.id, "Take the first one.", "Release it?"]]);
+	const [, lasting] = run({ ...asked, lasting: [1] }, [{ type: "closed" }, 70_000]);
+	assert.deepEqual(wentTo(lasting), [], "but what a revert does not undo goes nowhere");
+});
+
+test("what he says while the mind looks goes with it where that could not tell; he takes back what it looks at, and a talk that stops leaves it with the hypervisor", () => {
+	const [asks, placing] = asking(["Those are fine."], { unsure: true });
+	const more: [Event, number][] = [[says("The form, I mean."), 61_000], [reads("answer"), 62_000]];
+	const [joined, out] = run(run(asks, ...more)[0], [{ type: "placed", placing, place: {} }, 62_500], [{ type: "tick" }, 70_000]);
+	assert.deepEqual([joined.placing[0]?.answer.words, wentTo(out)], ["Those are fine. The form, I mean.", []]);
+	const [longer] = run(asks, ...more, [{ type: "placed", placing, place: {} }, 62_500], [says("Merge them."), 63_000], [reads("answer"), 64_000], [{ type: "tick" }, 70_000]);
+	assert.equal(longer.placing[0]?.answer.words, "Those are fine. The form, I mean. Merge them.");
+	const [undone, said] = run(asks, [says("No, forget that."), 61_000], [reads("aside", { wants: "undo" }), 62_000]);
+	assert.match(JSON.stringify(said), /Nothing was sent of/);
+	assert.deepEqual(run(undone, place(placing, { to: "a" }))[1], []);
+	assert.deepEqual(wentTo(run(asks, [{ type: "stop" }, 61_000])[1]), [[HYPERVISOR.id, "Those are fine.", false]]);
+	assert.equal(run({ ...asks, lasting: [1] }, [{ type: "stop" }, 61_000])[0].unsent.length, 1);
+});
+
+test("what a revert does not undo is let go, and he is told, where he has gone on to something else by the time its item is known", () => {
+	const [asks, placing] = asking(["Ship that."], { item: "b", lasting: true });
+	const [held] = run(asks, [says("The form is fine."), 61_000], [reads("answer"), 62_000]);
+	const [, out] = run(held, [{ type: "placed", placing, place: { to: "b" } }, 62_500]);
+	assert.deepEqual(wentTo(out), []);
+	assert.match(JSON.stringify(out), /Nothing was sent of .{0,3}Ship that/);
+});
+
+test("what he puts off goes by the item the mind names, and to the hypervisor as his words where that is none", () => {
+	const [asks, placing] = asking(["That one next week."], { holds: "aside", wants: "putoff", item: "b", unsure: true });
+	assert.deepEqual(putoffs(run(asks, place(placing, { to: "a" }))[1]), [["a", "That one next week.", "off"]]);
+	assert.deepEqual(putoffs(run(asks, place(placing, { to: HYPERVISOR.id }))[1]), [[HYPERVISOR.id, "That one next week.", "answer"]]);
+	const [both, beside] = asking(["Blue, and the rest next week."], { wants: "putoff", item: "b" });
+	assert.deepEqual(putoffs(run(both, place(beside, { to: "a" }))[1]), [["a", "Blue, and the rest next week.", "off"], ["a", "Blue, and the rest next week.", "answer"]]);
+	const [ships, lasting] = asking(["Ship it, and the notes next week."], { wants: "putoff", item: "b", lasting: true });
+	const [waits, off] = run(ships, place(lasting, { to: "a" }));
+	assert.deepEqual([putoffs(off), waits.pending?.answer.item], [[["a", "Ship it, and the notes next week.", "off"]], "a"], "also where the answer waits for his yes");
+});
+
+test("the mind is given his words with all that waits, and points at what they are for by numbers; he hears that by its name", async (t) => {
+	const { hub, given, told, pass, has, hears, talk } = await talking(t, {}, [{ holds: "hypervisor" }, { holds: "hypervisor" }], { places: ['Here: {"to": 2, "from": 3, "settled": true}'] });
+	await pass("the first item", has("Does a third failure tell the user?"));
+	hears().said("Should a third failure tell the user?");
+	hears().heard("A map of all this would be nice.");
+	await pass("the first reading", has(/^read/));
+	hears().heard("And the form, that's being merged already.");
+	await pass("the question to the mind", has(/^place/));
+	const question = given.find((text) => text.startsWith("place"))!;
+	for (const text of ["1. Does a third failure tell the user? (brought up last)", "2. Merge the triage form?", "3. Which grey?", "1 the voice: Should a third", "2 max: A map of all this", "lines 2, 3 for"]) assert.ok(question.includes(text), `${text} is not in ${question}`);
+	await pass("both words", () => told.length && hub.posted.length);
+	assert.match(told[0]!, /max said to you: A map of all this would be nice\.\n/);
+	assert.deepEqual(hub.posted, [{ path: "/api/queue", id: `${WORK}/Q1`, act: "done", word: "And the form, that's being merged already." }]);
+	await pass("its name", has(/"Merge the triage form\?" is marked done/));
+	talk.stop();
+	await talk.over;
+});
+
+test("the mind that says whom his words are for has his sessions and his memory at hand, and no way to pass anything on itself", async (t) => {
+	const dir = mkdtempSync(path.join(tmpdir(), "mind-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	writeFileSync(path.join(dir, "auth.json"), JSON.stringify({ anthropic: { type: "api_key", key: "made-up" } }));
+	const model = await standInAnthropic(() => ({ text: '{"to": 1}' }));
+	t.after(() => model.close());
+	const real = globalThis.fetch;
+	t.mock.method(globalThis, "fetch", (url: string | URL | Request, init?: RequestInit) => {
+		const { pathname, search } = new URL(url instanceof Request ? url.url : url);
+		return real(`${model.url}${pathname}${search}`, init);
+	});
+	const thinks = await mind({ home: dir, store: dir, hub: { socket: path.join(dir, "none") }, agentDir: dir, tell: async () => assert.fail("it passed something on") });
+	t.after(() => thinks.close());
+	thinks.see([], [], "max: Yesterday it was the form.");
+	assert.deepEqual(await Promise.all([thinks.place("Whom is line 1 for?"), thinks.place("Whom is line 2 for?")]), ['{"to": 1}', '{"to": 1}']);
+	assert.equal(model.requests.length, 2);
+	for (const { tools, messages } of model.requests) {
+		assert.ok(tools!.some(({ name }) => name === "sessions") && !tools!.some(({ name }) => name === "tell_hypervisor"), "it can look, and hand nothing on");
+		assert.equal(JSON.stringify(messages).match(/Whom is line/g)?.length, 1, "each question stands alone");
+		assert.match(JSON.stringify(messages), /His open sessions, 0.*Whom is line \d for/s);
+		assert.match(JSON.stringify(messages), /Yesterday it was the form/);
+	}
+});
+
+test("where the mind fails, he is asked whom his words are for", async (t) => {
+	const { pass, has, hears, talk, told, views } = await talking(t, {}, [{ holds: "answer", item: `${WORK}/Q1` }], { places: ["I would say the form."] });
+	await pass("the first item", has("Does a third failure tell the user?"));
+	hears().said("Should a third failure tell the user?");
+	hears().heard("Yes, do that.");
+	await pass("the question", has(/^instruct.*Ask him in one short sentence whom or what that is for/s));
+	assert.equal(views.at(-1)!.answers.at(-1)!.fate, "whom");
+	talk.stop();
+	await talk.over;
+	assert.match(told[0]!, /Yes, do that\..*Nobody could tell whom he said it to; it may be about "Merge the triage form\?"/s);
 });
 
 test("a word that takes an answer back and is refused leaves its item open", () => {
@@ -677,7 +839,7 @@ test("words read as an aside and handed over turn out to answer the second item:
 		{ type: "handed", ask: "ask1" },
 		{ type: "decided", heard: 2, decision: { holds: "answer", item: "b", from: 1, wants: "nothing" } },
 	];
-	const [waited, told] = reads(heard(lines, { ...open, taken: 1, lasting: [1], pending: { answer, from: 1, after: 1, lasting: true, unmeant: false } }), ...events);
+	const [waited, told] = reads(heard(lines, { ...open, taken: 1, lasting: [1], pending: { answer, from: 1, after: 1 } }), ...events);
 	assert.ok(told.some((effect) => effect.type === "instruct" && effect.text.includes('Nothing was sent on "Merge the form?"')), "what waited for his yes is told as not sent");
 	const [held, sent] = reads(heard(lines, { ...open, holding: { answer, from: 1, to: 1, due: 9000 } }), ...events);
 	assert.deepEqual(sent.flatMap((effect) => (effect.type === "deliver" ? [[effect.answer.item, effect.answer.words]] : [])), [["a", "Release it."]]);
@@ -715,7 +877,7 @@ test("the-hypervisor-is-talked-to-by-voice#P2: what the reading model answers ho
 	assert.equal(await kind("Sunday.", { holds: "hypervisor" }), "nothing", "nor is a fragment passed on");
 	assert.equal(await kind("Sunday.", { holds: "hypervisor" }, { handed: "ask1" }), "hypervisor", "but where the voice took it for something to pass on");
 	assert.equal(await kind(thought, { holds: "answer", answer: 0.01 }, { handed: "ask1" }), "hypervisor", "nor is what is hardly an answer lost");
-	const held = heard(["Release it.", "Yes."], { taken: 1, pending: { answer: { item: "a", words: "Release it.", asked: "" }, from: 1, after: 1, lasting: true, unmeant: false } });
+	const held = heard(["Release it.", "Yes."], { taken: 1, pending: { answer: { item: "a", words: "Release it.", asked: "" }, from: 1, after: 1 } });
 	const said = async (given: object) => {
 		const { holds, word, saidBack } = await reads(held, { answer: 0.9, ...given });
 		return { answers: holds === "answer", word, saidBack };
@@ -724,9 +886,14 @@ test("the-hypervisor-is-talked-to-by-voice#P2: what the reading model answers ho
 	assert.deepEqual(await said({ word: "yes", yes: 0.9, back: 0.1 }), { answers: false, word: "yes", saidBack: false });
 	assert.deepEqual(await said({ word: "yes", yes: 0.55, back: 0.9 }), { answers: false, word: "yes", saidBack: false });
 	assert.deepEqual(await said({ word: "changed" }), { answers: true, word: undefined, saidBack: false });
+	assert.deepEqual([await reads(fresh, { answer: 0.55 }), await reads(fresh, { answer: 0.9 })].map(({ unsure }) => unsure), [true, false], "what is hardly an answer may be for somebody else");
+	const whom = { ...held, pending: { ...held.pending!, whom: true } };
+	const names = await reads(whom, { answer: 0.9, item: "2", word: "yes" });
+	assert.deepEqual([names.holds, names.item, names.word], ["answer", "b", "yes"], "he was asked whom he meant, and names another");
+	assert.match(JSON.stringify(asked({ ...fresh, placing: [{ answer: { item: "a", words: "Those are fine.", asked: "" }, from: 1, to: 1 }] }).input), /Whom he said .{0,3}Those are fine/);
 	const [form, release] = held.items;
-	const gone = asked({ ...held, items: [release!], answered: [form!], pending: { ...held.pending!, unmeant: true } });
-	assert.match(gone.questions.find(({ name }) => name === "said_back")!.instructions, /meant for "Merge the form\?"/, "also of an item that left the queue since he answered it");
+	const gone = asked({ ...held, items: [release!], answered: [form!], pending: held.pending });
+	assert.match(JSON.stringify(gone.questions), /said_back/, "also of an item that left the queue since he answered it");
 });
 
 test("he is left alone for as many minutes as he says, whatever the number, and for twenty where he says none", async (t) => {

@@ -24,6 +24,8 @@ export interface Mind {
 	brief(item: Item): Promise<string>;
 	/** The answer to what he asked, `about` the item in hand, as the voice says it. */
 	answer(question: string, about: Item | undefined, talk: { who: "max" | "voice"; text: string }[]): Promise<string>;
+	/** The answer to a question on whom his words are for, by what waits on him, his sessions and the memory (`place.ts`). */
+	place(question: string): Promise<string>;
 	close(): void;
 }
 
@@ -42,6 +44,8 @@ const MODEL = "claude-sonnet-5-6";
 /** How long an answer may take before he is told that it takes longer. */
 const ANSWER_MS = 45_000;
 const BRIEF_MS = 90_000;
+/** How long it may look for whom his words are for before he is asked. */
+const PLACE_MS = 20_000;
 const SEARCH_MS = 4000;
 /** For how long what was read of an item or of the memory counts as how things stand. */
 const FRESH_MS = 10 * 60_000;
@@ -112,10 +116,11 @@ export async function mind(config: MindConfig): Promise<Mind> {
 
 	/** What is known of one item: what was read for one question is there for the next. */
 	const threads = new Map<string, Thread>();
-	const threadOf = (about?: Item, purpose = ""): Thread => {
+	let placed = 0;
+	const threadOf = (about?: Item, purpose = "", tools = customTools): Thread => {
 		const { at, done } = load();
 		const key = `${about ? `${about.id} ${about.version}` : purpose} ${at}`;
-		const session = () => done.then(() => createAgentSession({ cwd: home, agentDir, modelRuntime: runtime, model, thinkingLevel: "off", noTools: "builtin", customTools, resourceLoader, settingsManager, sessionManager: SessionManager.inMemory(home) })).then(({ session }) => session);
+		const session = () => done.then(() => createAgentSession({ cwd: home, agentDir, modelRuntime: runtime, model, thinkingLevel: "off", noTools: "builtin", customTools: tools, resourceLoader, settingsManager, sessionManager: SessionManager.inMemory(home) })).then(({ session }) => session);
 		return threads.get(key) ?? threads.set(key, { session: session(), last: Promise.resolve(), first: about ? `${told(about)}\n\n` : "", past: "" }).get(key)!;
 	};
 	const turn = (thread: Thread, ask: string, ms: number): Promise<string> => {
@@ -165,6 +170,8 @@ export async function mind(config: MindConfig): Promise<Mind> {
 			}
 			return turn(thread, `${overview(sessions, order)}\n\nThe talk now:\n${talk.map(({ who, text }) => `${who === "max" ? "max" : "the voice"}: ${text}`).join("\n")}\n\nmax says: "${question}"\n\n${ANSWER}`, ANSWER_MS);
 		},
+		// Each in a thread of its own, since two may be asked at once. It passes nothing on itself: the talk does, by its answer.
+		place: (question) => turn(threadOf(undefined, `place ${placed++}`, customTools.filter(({ name }) => name !== "tell_hypervisor")), `${overview(sessions, order)}\n\n${question}`, PLACE_MS),
 		close() {
 			for (const { session } of threads.values()) void session.then((open) => open.abort().finally(() => open.dispose())).catch(() => {});
 			threads.clear();

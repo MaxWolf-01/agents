@@ -6,6 +6,7 @@ import { overview } from "./sessions.ts";
 import { type Decision, due, type Effect, type Event, HYPERVISOR, itemOf, left, materialOf, opensWith, start, type State, step, toBrief, type Waiting } from "./core.ts";
 import { deliver } from "./hub.ts";
 import type { Mind } from "./mind.ts";
+import { whom } from "./place.ts";
 import type { Sound, Voice, VoiceLine } from "./voice.ts";
 import { type Memory, recollect } from "./talks.ts";
 import { toTell } from "./waiting.ts";
@@ -28,8 +29,8 @@ export interface View {
 	current?: { title: string; page?: { href: string; text: string } };
 	left: number;
 	quietUntil: number;
-	/** What he said that is on its way, waits for his yes, went out, was taken back, or did not go. */
-	answers: { item: string; words: string; fate: "held" | "asks" | "sending" | "sent" | "back" | "unsent"; why?: string }[];
+	/** What he said that is on its way, is being placed, waits for him to say whom it is for or for his yes, went out, was taken back, or did not go. */
+	answers: { item: string; words: string; fate: "held" | "placing" | "whom" | "asks" | "sending" | "sent" | "back" | "unsent"; why?: string }[];
 	usd: number;
 	/** What is broken, in a sentence. */
 	trouble?: string;
@@ -119,7 +120,8 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 				...gone,
 				...state.unsent.map(({ answer, why }) => ({ item: nameOf(answer.item), words: answer.words, fate: "unsent" as const, why })),
 				...state.sending.map((answer) => ({ item: nameOf(answer.item), words: answer.words, fate: "sending" as const })),
-				...(state.pending ? [{ item: nameOf(state.pending.answer.item), words: state.pending.answer.words, fate: "asks" as const }] : []),
+				...state.placing.map(({ answer }) => ({ item: "", words: answer.words, fate: "placing" as const })),
+				...(state.pending ? [{ item: state.pending.whom ? "" : nameOf(state.pending.answer.item), words: state.pending.answer.words, fate: state.pending.whom ? ("whom" as const) : ("asks" as const) }] : []),
 				...(state.holding ? [{ item: nameOf(state.holding.answer.item), words: state.holding.answer.words, fate: "held" as const }] : []),
 			],
 			usd: spent + cost,
@@ -244,8 +246,14 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 					(error: Error) => dispatch({ type: "replied", ask: effect.ask, text: `That could not be found out: ${error.message}` }),
 				);
 			}
+			case "place": {
+				const { placing } = effect;
+				const { question, read } = whom(state, placing);
+				// Where the mind does not say, he is asked.
+				return void config.mind.place(question).then(read).catch((error: Error) => (log({ unplaced: error.message }), {})).then((place) => dispatch({ type: "placed", placing, place }));
+			}
 			case "end":
-				return void end(event.type !== "stop");
+				return void end(effect.farewell);
 		}
 	};
 
