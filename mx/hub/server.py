@@ -755,7 +755,8 @@ class Hub:
                              start_wait=settings.start_wait)
         self.moves = Moves(self.kept, self.sources, self.pages, self.owner, self.peers, self.panes, self.starts,
                            front_end=programs.front_end, clock=clock, pull=settings.pull)
-        self.queue = Queue(self.disk, self.kept, clock=clock, judgments=settings.judgments, rank=settings.rank, lifelog=settings.lifelog)
+        self.queue = Queue(self.disk, self.kept, clock=clock, judgments=settings.judgments, rank=settings.rank, lifelog=settings.lifelog,
+                           employers=programs.employers, report_page=programs.report_page)
         self.units = Units(self.disk, self.kept, self.sources, self.pages, self.owner, self.panes, self.handoff, self.starts,
                            self.queue, front_end=programs.front_end, page_reader=programs.page_reader,
                            diffview=programs.diffview, clock=clock)
@@ -1156,8 +1157,8 @@ ROUTES = (
     Route("POST", "/api/queue", lambda h: h.hub.acts.act(h.json()), token=True,
           review=True,
           doc="""{"id", "act", "sig"?, "until"?, "past_deadline"?, "word"?, "place"?}: an act on an item of what waits on
-          the user. Its id is <unit key>/<handle> for a question or to-do of a session's, life/<id> for a life item, as
-          GET /api/hub lists them; one that waits on a peer alone is acted on there. With "sig", the item's as listed, an
+          the user. Its id is <unit key>/<handle> for a question or to-do of a session's, life/<id> for a life item, and
+          as "tracked" has it for a ticket or a finding, as GET /api/hub lists them; one that waits on a peer alone is acted on there. With "sig", the item's as listed, an
           item changed since is left alone (409). The acts, of which an item is under one at most:
           "skip", to the foot of the list for 12 hours; "later", off the list "until" a name GET /api/later lists, an ISO
           8601 time or epoch seconds, refused past the item's deadline (409, with "past_deadline", the deadline)
@@ -1192,9 +1193,13 @@ ROUTES = (
           {"sig", "at", "act"?, "until"?, "word"?, "place"?}, an item off the list under "later", "done" and "let-go";
           "life", the life items lifelog lists where this hub reads it
           (--lifelog): {"items": [{"id", "source", "title", "detail", "at" or "due", "sig"}], "failed":
-          [{"source", "why"}], "at"}, "at" an appointment's start and "due" a deadline; "judged",
+          [{"source", "why"}], "at"}, "at" an appointment's start and "due" a deadline; "tracked", what waits on the
+          user in the trackers whose board a unit shows, an employer's left out: {"items": [{"id", "kind": "ticket" or
+          "finding", "of": the repo, "title", "detail", "says", "options": what it asks, "asks": the handles a session asks
+          those under, "unblocks", "links", "sig"}], "failed": [{"source", "why"}]}, a ticket that is proposed or has an open
+          question, and a finding of the retro's report that nothing has taken up; "judged",
           the judgments of the queue's items --judgments holds: {"items": {id: {"urgent",
-          "important", "why", "step"}}, "failed"}; "ranking", how the ranking that writes them stands, null where this hub can
+          "important", "why", "step", "left"}}, "failed"}; "ranking", how the ranking that writes them stands, null where this hub can
           ask for none (--rank): {"on": whether what ranks runs, "running": whether a ranking is under way, "pid", "last",
           "next", "every"}, the last four as --rank says, null before the first; "kills_missed", whether those that close
           unexpectedly go unrecorded though this host has a unit for `killed-sessions`, since that does not run."""),
@@ -1229,7 +1234,7 @@ ROUTES = (
           "last", "number", "status_line", "needs_you" ({"questions", "todos", "unseen"},
           where it needs you), "asks" (its session page's open questions and to-dos while it runs,
           as its cards hold them: [{"handle", "kind", "written", "headline", "sig", "detail",
-          "recap", "unblocks", "options": [{"letter", "text"}], "links": [{"text", "href"}]}], the words HTML), "tty_job" (the --tty job it started that waits on you, the one
+          "recap", "unblocks", "options": [{"letter", "text"}], "links": [{"text", "href"}]}], the words HTML), "tty_job" (the job it started that waits on you, the one
           waiting longest: {"job", "command", "at"}), "board", "worked_on" (the tickets the board
           marks),
           "dismissed", "unlisted" (dismissed, and taken off the rail's list of those), "pinned"

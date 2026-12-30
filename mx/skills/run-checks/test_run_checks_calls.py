@@ -106,7 +106,7 @@ class Machines:
         self.away: dict[str, tuple[float, float]] = {}
         """From when to when one does not answer."""
         self.does: dict[str, list] = {}
-        """What the runs on each do, one after the other: seconds that pass, what is printed, an exit status."""
+        """What the runs on each do, one after the other: seconds that pass, what is printed, a call made, an exit status."""
         self.here = "x86_64 nix mem=8G"
         self.dirty = ""
         self.in_shell = False
@@ -146,7 +146,7 @@ class Machines:
         if args[0] == "offers":
             return subprocess.CompletedProcess(args, 0 if self.here else 1, self.here, "" if self.here else "no such machine")
         needs = {need for need in args if need in ("gpu", "camera")}
-        could = [dict(target=name, offers=offers, most_kb=32 * 1048576, state="unreachable" if self.is_away(name) else "up",
+        could = [dict(target=name, offers=offers, for_one_kb=32 * 1048576, state="unreachable" if self.is_away(name) else "up",
                       refusal="unreachable" if self.is_away(name) else "0G is free" if self.at < self.room_from.get(name, 0) else None,
                       closed="closed" if self.is_closed(name) else None)
                  for name, offers in self.offers.items() if needs <= set(offers)]
@@ -197,6 +197,8 @@ class Machines:
                     does.insert(0, step - left)
             elif isinstance(step, BaseException):
                 raise step
+            elif callable(step):
+                step()
             elif isinstance(step, int) or step in ("", on_host.GONE):
                 self.ended[tree] = str(step)
             else:
@@ -590,6 +592,57 @@ def test_a_run_that_waits_for_room_starts_on_the_machine_that_has_it_first(machi
     code, said, out = call("make", "test")
     assert (code, out) == (0, "it ran\n") and [(run.host, run.at) for run in machines.runs] == [(PLAIN, 0), (GPUS, 120)]
     assert machines.trees == machines.left == [] and "and waits there: 0G is free" in said and "room: make test waits for room" in said
+
+
+@pytest.fixture
+def stands_still(machines: Machines, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callable[[], None]]:
+    """Notes in its `seen`, when called and at each look for a machine, the time and whether the caller's clock stands still:
+    whether the FIFO that ROOM_WAITS names, as `mq` does, is held open."""
+    fifo, seen = tmp_path / "waits", []
+    os.mkfifo(fifo)
+    monkeypatch.setenv("ROOM_WAITS", str(fifo))
+    reader = [os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)]
+
+    def note() -> None:
+        try:
+            while held := bool(os.read(reader[0], 4096)):
+                pass
+        except BlockingIOError:
+            held = True
+        seen.append((machines.at, held))
+        if not held:  # read as `mq` reads it: opened anew once nobody holds it
+            os.close(reader[0])
+            reader[0] = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+
+    monkeypatch.setattr(run_checks, "hosts", lambda *args: note() or machines.hosts(*args))
+    note.seen = seen
+    yield note
+    os.close(reader[0])
+
+
+def test_the_callers_clock_stands_still_while_the_check_waits_for_room_and_goes_on_as_it_runs(machines: Machines, call, stands_still) -> None:
+    machines.room_from = {PLAIN: 500, GPUS: 1e6}
+    machines.does = {PLAIN: ["room: make test waits for room\n", 500.0, stands_still, run_checks.STARTS, 5.0, stands_still, 600.0, stands_still, 0]}
+    assert call("make", "test").code == 0
+    looks, runs = stands_still.seen[:-2], stands_still.seen[-2:]
+    assert len(looks) > 10 and all(held for _, held in looks) and runs == [(505, False), (1105, False)]
+    assert "ROOM_WAITS" not in os.environ, "the run here would tell of its own wait, beside one that goes on elsewhere"
+
+
+def test_the_callers_clock_stands_still_while_no_machine_can_take_the_check(machines: Machines, call, stands_still) -> None:
+    machines.away, machines.does = {GPUS: (0, 1000)}, {GPUS: [run_checks.STARTS, 5.0, stands_still, 0]}
+    assert call("--needs", "gpu", "make", "test").code == 0
+    *looks, runs = stands_still.seen
+    assert looks[-1][0] >= 1000 and all(held for _, held in looks) and not runs[1]
+
+
+def test_the_callers_clock_goes_on_over_a_cut_line_and_stands_still_once_the_check_needs_another_machine(machines: Machines, call, stands_still) -> None:
+    machines.away, machines.room_from = {PLAIN: (100, 1e6)}, {GPUS: 1000}
+    machines.does = {PLAIN: [run_checks.STARTS, 50.0, stands_still, 9000.0], GPUS: [900.0, stands_still, run_checks.STARTS, 5.0, stands_still, 0]}
+    assert call("make", "test").code == 0
+    first, runs, *lost, again = stands_still.seen
+    assert (first[1], runs, again[1]) == (True, (50, False), False)
+    assert lost[0][0] >= 100 + SILENT and lost[-1][0] >= 1000 and all(held for _, held in lost[1:])
 
 
 def test_a_machine_that_finds_room_after_all_keeps_the_run_from_the_others(machines: Machines, call) -> None:

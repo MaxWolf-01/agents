@@ -82,6 +82,7 @@ Three parts fit me alone until you change them:
 - [`hooks.json`](hooks.json): the same for Antigravity, which reads a plugin's hooks from here alone.
 - [`skills/`](skills/): one directory per skill, listed by kind under [Skills](#skills), plus `session-page/`, the scripts and rules behind the session page. [`skills/show/mermaid/`](skills/show/mermaid/) and [`skills/show/struktogramm/`](skills/show/struktogramm/) are skills inside a skill: `show` points to them for Mermaid diagrams, validated with Pele, and for Nassi-Shneiderman diagrams; Claude Code does not list them, and each folder imports into claude.ai as it stands.
 - [`adapters/`](adapters/): one directory per base harness, holding what mx knows of it, behind the interface `base_harness.py` names.
+- [`trials/`](trials/): one file per trial of a change to mx on your own work, which `trials` reads.
 - [`assets/`](assets/): the images this README embeds, rendered from [`../docs/figures/`](../docs/figures/).
 - [`docs/`](docs/): how the parts work in depth.
 - `test_*.py`: checks over every skill and script, run by `make check` in the repo root.
@@ -97,8 +98,8 @@ Three parts fit me alone until you change them:
 - `run-checks`: run a command on a commit on a machine that has what it needs, a GPU say, and get its status and output here.
 - `session-page`: the session page of the session that runs it, and the narrator that writes a turn of it.
 - `session-message`: give an agent's session a message from outside it, as `job` does when a job ends.
-- `critic-report`: whether the user rejects fewer of the design questions a critic read first.
-- `shown`: every page, prototype and build you were shown, with what made and read it, your words on each round, and what became of it; `--by model` compares them, and `--by page-reader` the two page readers a coin decides between.
+- `trials`: the changes to mx that a coin tries on your work, each with what it asks, how its sides stand and what it can still show; `trials end` ends one on every machine, and `trials check` refuses one that could show nothing.
+- `shown`: every page, prototype and build you were shown, with what made and read it, your words on each round, and what became of it; `--by model` compares them.
 - `render-lint`, `house-css`, `cold-read`, `browsers`, `blind-test`: lint a rendered page, put the house's fonts and tokens into one, have a model that did not make a page, a document or a source file name what a person would stop at in it, list or kill the browsers a run launched, and render a blind test (`/mx:show`, `/mx:grilling`).
 - `glossary-lint`: check a `GLOSSARY.md` (`/mx:domain-modelling`).
 - `change-summary`: a cold reader's summary of a diff, for a PR (`/mx:github`).

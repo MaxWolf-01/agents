@@ -3,8 +3,7 @@ answers missing from it. CRITIC.md is its system prompt.
 
 It sees the question, what it rests on and the text of its artefacts, and nothing of the session. Its answers go into
 the notes under HEADING (`section`), where the session weighs them before the record is written.
-Whether a question gets a critic is a trial (model-runs/trial.py) whose coin its session and tag fix (`tossed`), so that
-the answers to questions that had one can be held against the answers to those that had none (critic_report.py).
+Whether a question gets a critic is the trial `critic` (model-runs/trial.py), whose coin its session and tag fix (`tossed`).
 """
 
 import re
@@ -24,7 +23,6 @@ TIMEOUT_S = 15  # with model_call.GRACE_S, the 20 seconds more a turn may take f
 ANSWERS = 5
 ARTEFACT_CHARS = 20_000  # of one artefact
 
-TRIAL, WITH, WITHOUT = "critic", "with", "without"
 KINDS = ("design", "permission", "fact")  # of a question, which RULES.md tells apart
 HEADING = "## Answers a critic found missing"
 ITEM = re.compile(r"- (Q\d+), asked with ((?:\([a-z]\) ?)+)$")
@@ -53,14 +51,9 @@ class Weighed:
     account: str  # what the session took, what it dropped and why; empty until it has said
 
 
-def tossed(session: str, tag: str) -> bool:
-    """Whether the coin gives this question a critic."""
-    return trial.heads(f"{session} {tag}")
-
-
-def on(read: bool) -> dict:
-    """What the log's line on a question the coin decided says of its side."""
-    return trial.on(TRIAL, WITH if read else WITHOUT)
+def tossed(session: str, tag: str, where: Path) -> trial.Toss:
+    """Whether the question, asked of the work at `where`, gets a critic."""
+    return trial.toss("critic", f"{session} {tag}", False, where)
 
 
 def missing(question: str, artefacts: dict[str, Path]) -> list[str]:

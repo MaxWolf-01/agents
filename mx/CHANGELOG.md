@@ -1,5 +1,9 @@
 ## 1.4.0
 
+- The two-machine checks of job no longer wait out a change bun does not tell of
+  The wait in `mx/job/machines.full.ts` looks again twice a second besides at each change, since bun 1.4.5's `fs.watch` drops a file's second change close behind the first, which node does not. The check of a lost line failed once by it in the runs of 1.4.0, 100 s late. A fix to a test alone, reviewed by session rr7k, whose point on the listeners is in it; the file passed three times on pc.
+- Automatic "ok" turns fold into one row, and an icon says who sent a message
+  Chat turns that nobody typed for and that only say "ok" or the like stand as one closed row: how many, what they replied, what started them, a failure first. A click, Enter or a link opens it to each message and reply. Who sent a message is an icon with its word on hover: you, a job, a background task, a subagent, another session; a job or a session keeps its name beside it, and a job's message no longer stands under "you". An Antigravity session's page shows the message that started a turn, and its log what each slow command and subagent came to.
 - On a phone a question can be opened, answered and left by touch
   On a phone the session page opens on the newest turn, with Turns, Tasks and Timeline as three names in a row, one tap apart, in place of an icon nobody found. A question fills the screen under a row that stays in sight, with the items before and after it and a close button, and the words at its foot are buttons. What was picked stands above those buttons, and after a send the tasks show what went. A chat turn's line in the timeline shows no stray markdown, and the tool-call log can be closed by touch. At desk width the page is as before, but for that line, and the card's words can be clicked there too.
 - Two commits at once in an agent repo both land

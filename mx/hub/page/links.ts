@@ -1,6 +1,6 @@
 // What a link clicked in a page does.
 import type { Listed } from "./contract.ts";
-import { base, hostIn, hostOf, keyIn, toHost, type Net } from "./hosts.ts";
+import { base, hostIn, hostOf, keyIn, peerOf, toHost, unitAt, type Net } from "./hosts.ts";
 import type { Placed } from "./rail.ts";
 
 /** A page on another origin that refuses to be framed, as its unit lists it. */
@@ -39,8 +39,8 @@ export const WAITING = "/#waiting";
 /** A link the tab follows itself, asking the hub nothing: the list of what waits on you, or a unit by its address. */
 export function within(net: Net, href: string, U: string | null): { waiting: true } | { go: string } | null {
   if (href === net.origin + WAITING) return { waiting: true };
-  const { host, target } = targetOf(net, href, U), key = target.match(/^\/u\/([^/?#]+)$/)?.[1];
-  return key ? { go: keyIn(net, host, decodeURIComponent(key)) } : null;
+  const { host, target } = targetOf(net, href, U), key = /[?#]/.test(target) ? null : unitAt(target), peer = peerOf(key);
+  return key ? { go: peer && net.peers.includes(peer) ? key : keyIn(net, host, key) } : null;
 }
 
 /** What the hub made of a link (POST /api/open), its unit and addresses as this tab has them. */

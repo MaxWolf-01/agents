@@ -97,6 +97,12 @@ class Build:
     """Tickets in the big agent repo."""
     pack_mb: int = 360
     """MB of incompressible files in the big agent repo's history."""
+    long: int = 100
+    """How many sessions, the first ones, have a long transcript."""
+    long_kb: int = 100
+    """KB of a long transcript."""
+    short_kb: int = 10
+    """KB of every other transcript."""
     seed: int = 1
 
 
@@ -261,10 +267,10 @@ def build(b: Build) -> None:
             fakes.page(d / "turns" / f"{n:02d}.md", f"---\ndate: 2026-10-07\n---\n\n# turn {n} of session {i}\n")
         lines = [{"type": "user", "sessionId": s, "cwd": str(code), "gitBranch": "master", "entrypoint": "cli",
                   "timestamp": "2026-11-01T09:00:00.000Z", "message": {"role": "user", "content": "go"}}]
-        lines += [{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "x" * 400}]}}
-                  for _ in range(200 if i < 100 else 20)]
-        lines += [{"type": "ai-title", "aiTitle": f"session {i}"}, fakes.TURN_END]
-        fakes.page(home / ".claude" / "projects" / f"-{repo}" / f"{s}.jsonl", "".join(json.dumps(x) + "\n" for x in lines))
+        said = json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "x" * 400}]}}) + "\n"
+        ends = [{"type": "ai-title", "aiTitle": f"session {i}"}, fakes.TURN_END]
+        fakes.page(home / ".claude" / "projects" / f"-{repo}" / f"{s}.jsonl", "".join(json.dumps(x) + "\n" for x in lines)
+                   + said * ((b.long_kb if i < b.long else b.short_kb) * 1000 // len(said)) + "".join(json.dumps(x) + "\n" for x in ends))
         for p in (d / "index.html", *shown):
             hub.serving.open_page({"target": str(p), "session": s}, origins, from_page=False)
     (b.world / "world.json").write_text(json.dumps({"agent": str(agent), "base": git(agent, "rev-parse", "HEAD").strip(),
@@ -324,7 +330,7 @@ GROWS = ("projects", "session-pages")
 
 
 @contextmanager
-def staged(world: Path, live: int):
+def staged(world: Path, live: int, link: bool = False):
     """The world as a hub starts on it: a fresh copy of its state, the big agent repo at its built commit, the
     transcripts and session pages as built, and the first `live` sessions running, every one with a statusline file. Yields the copy's directory, the hub's environment
     and what `build` recorded."""
@@ -335,12 +341,13 @@ def staged(world: Path, live: int):
     home, agent = world / "home", Path(meta["agent"])
     scratch, built = world / "run", world / "built"
     shutil.rmtree(scratch, ignore_errors=True)
+    copy = os.link if link else shutil.copy2
     if not built.exists():
         for grows in GROWS:
-            shutil.copytree(home / ".claude" / grows, built / grows)
+            shutil.copytree(home / ".claude" / grows, built / grows, copy_function=copy)
     for grows in GROWS:  # which `rounds` writes in
         shutil.rmtree(home / ".claude" / grows)
-        shutil.copytree(built / grows, home / ".claude" / grows)
+        shutil.copytree(built / grows, home / ".claude" / grows, copy_function=copy)
     shutil.copytree(world / "state", scratch / "state", symlinks=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "MX_", "GIT_", "XDG_", "CONTAINER_HUB", "TMUX", "JOB_", "DISPATCH_"))}
     env.update(HOME=str(home), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")

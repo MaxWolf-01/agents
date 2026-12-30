@@ -14,6 +14,7 @@ import sys
 import time
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager, nullcontext
+from datetime import date
 from pathlib import Path
 
 import hypothesis
@@ -21,6 +22,7 @@ import pytest
 
 import base_harness
 import browsing
+import trial
 
 pytest_plugins = ["check_needs", "pytester"]
 
@@ -117,6 +119,37 @@ def starts_no_process_unmarked(request: pytest.FixtureRequest) -> Iterator[None]
     if marked and not starts and passed:
         pytest.fail("starts no process any more: take its @pytest.mark.starts_process off, or this case out of the mark's cases",
                     pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def no_trial_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What mx tries on the user, and whose account this machine works on, decide nothing in a check that does not ask."""
+    monkeypatch.setattr(trial, "TRIALS", Path("/nonexistent/trials"))
+    monkeypatch.setattr(trial, "host_account", lambda: trial.PERSONAL)
+
+
+@pytest.fixture
+def tries(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., trial.Trial]:
+    """Writes a trial that began long ago, in a home of the check's own, and hands it back as it is read: one on pages with one
+    option, `new`, which gets half of them, but for the fields given."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(trial, "TRIALS", tmp_path / "trials")
+    trial.TRIALS.mkdir()
+
+    def write(name: str, **fields: object) -> trial.Trial:
+        given = {"question": "Is it better?", "on": "page", "outcome": "sent-back", "rule": "Better: it stays.", "starts": date(2026, 12, 1),
+                 "ends": date(2027, 1, 30), "default": {"name": "old"}, "options": {"new": {"share": 0.5}}} | fields
+        (trial.TRIALS / f"{name}.toml").write_text("".join(f"{key} = {inline(value)}\n" for key, value in given.items() if value is not None))
+        return trial.read(trial.TRIALS / f"{name}.toml")
+
+    return write
+
+
+def inline(value: object) -> str:
+    """A value as TOML has it on one line."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{json.dumps(key)} = {inline(one)}" for key, one in value.items()) + "}"
+    return value.isoformat() if isinstance(value, date) else json.dumps(value)
 
 
 @pytest.fixture(autouse=True)

@@ -104,7 +104,7 @@ main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr) auto var(-
 .pane { flex: 1; min-height: 0; overflow-y: auto; padding: 0.4rem var(--pad) 0; }
 .turns { max-width: var(--page); padding-bottom: 3rem; }
 /* one rule between what sits above the turns and the first turn: the band's or the title's border */
-.turns > .turn:first-child { border-top: 0; }
+.turns > :is(.turn, .run):first-child { border-top: 0; }
 
 /* No pane shows a scrollbar; a fade marks an edge with more behind it (page.js sets fade-t and
    fade-b, and --head keeps a sticky heading out of the top fade). */
@@ -475,9 +475,29 @@ button.id:hover { color: var(--accent); }
 .chat-head:empty { display: none; }
 .reply { grid-column: 2 / -1; }
 
+:is(.run, .said) > summary .failed { color: var(--accent-2); }
+/* automatic chat turns in one row, its words in the column of the turns' own; open, the turns follow under it as they do in the feed */
+.run { border-top: 1px solid var(--edge); }
+.run:last-child, .run > .turn:last-child { border-bottom: 0; }
+.turns > .run:last-child { border-bottom: 1px solid var(--edge); }
+.run > summary { position: relative; display: grid; grid-template-columns: calc(var(--rail) - 0.45rem) auto auto minmax(3rem, 1fr) fit-content(55%); column-gap: 0; align-items: baseline; padding: 0.75rem 0.45rem 0.75rem 0; margin-right: -0.45rem; border-radius: var(--radius); }
+.run > summary .chev { align-self: center; margin: -3px 0.6rem 0 0.45rem; }
+.run > summary .who { color: inherit; margin-right: 0.6rem; }
+.run > summary :is(.preview, .count) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.run > summary .preview { font-size: 0.92em; }
+.run > summary .count { margin-left: 1rem; }
+.run > summary.at { background: var(--wash); }
+.run:has(> summary.at) > .blk.cur::before { display: none; }
+.run > summary.at::before { content: ""; position: absolute; left: -1rem; top: 0.35rem; bottom: 0.35rem; width: 2px; border-radius: 1px; background: var(--accent); }
+
 .said > summary { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; column-gap: 0.6rem; align-items: baseline; padding: 0.4rem 0.45rem; margin: 0 -0.45rem; border-radius: var(--radius); }
 .said > summary .chev { align-self: center; margin-top: -3px; }
-.said > summary .who { color: inherit; }
+.said > summary .who { color: inherit; min-width: 0; }
+.sender { display: inline-flex; align-items: center; gap: 0.4em; min-width: 0; vertical-align: bottom; }
+.sender .ico { display: block; }
+.sender .own { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run .cause { margin-left: 0.8em; }
+.run .cause .own { max-width: 10rem; }
 .said > summary.at { background: var(--wash); }
 .said.you > .fold-head { color: var(--accent); }
 .said.peer > .fold-head:not(:hover) { color: var(--body); }
@@ -571,8 +591,8 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
 }
 @media (max-width: 50rem) {
   :root { --rail: 5rem; }
-  .blk.cur::before { left: -0.75rem; }
-  .said > summary .count .lead { display: none; }
+  .blk.cur::before, .run > summary.at::before { left: -0.75rem; }
+  .sender .own { max-width: 7rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }

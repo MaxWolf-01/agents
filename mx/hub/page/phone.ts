@@ -12,7 +12,8 @@ export interface Paged {
 }
 /** A step of the browser's history, which the back gesture comes back to. */
 export interface Step {
-  screen: Screen;
+  /** null at the desk, which shows them all. */
+  screen: Screen | null;
   unit: string | null;
   page: Paged | null;
   /** What waits on you is open over it. */

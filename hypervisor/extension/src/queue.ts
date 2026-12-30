@@ -1,8 +1,9 @@
-// What waits on max: the container hub's queue of the sessions' open questions and to-dos and of his life items, which the
-// hypervisor judges. The hub (dotfiles, bin/container-hub, whose --help gives its API) lists the items at `/api/hub`, tells
-// over an event stream when they change, and shows each at the place a judgment gives it. The judgments are one file
-// in the store, which this module alone writes, in the hypervisor's process and in `hv judge`'s, and the hub reads (its --judgments); beside it, in another, the hub reads
-// when the last ranking was and when the next one is due.
+// What waits on max: the container hub's queue of the sessions' open questions and to-dos, of his life items, and of the
+// tickets and the retros' findings that wait on him, which the hypervisor judges. The hub (mx/bin/container-hub, whose --help
+// gives its API) lists the items at `/api/hub`, tells over an event stream when they change, and shows each at the place a
+// judgment gives it. The judgments are one file in the store, which this module alone writes, in the hypervisor's process and
+// in `hv judge`'s, and the hub reads (its --judgments); beside it, in another, the hub reads when the last ranking was and
+// when the next one is due.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -34,14 +35,16 @@ interface Held extends Judgment {
 	at: string;
 	/** The item as it was judged, by its `version`: under another, the item has changed since. */
 	of: string;
+	/** Left out of the queue (`leftOut`). */
+	left?: true;
 }
 
 /** One thing that waits on max. */
 export interface Item {
-	/** The key the hub looks its judgment up by: `<unit key>/<handle>`, or `life/<id>`. */
+	/** The key the hub looks its judgment up by: `<unit key>/<handle>`, `life/<id>`, or `ticket/` or `finding/` and `<repo>:<slug or id>`. */
 	id: string;
-	kind: "question" | "todo" | "life";
-	/** The project and session that ask, or the life item's source. */
+	kind: "question" | "todo" | "life" | "ticket" | "finding";
+	/** The project and session that ask, the life item's source, or a tracker's repo with how the item stands there. */
 	from: string;
 	title: string;
 	detail: string;
@@ -54,6 +57,8 @@ export interface Item {
 	due?: number;
 	/** What it leans on, its page first. */
 	links: { text: string; href: string }[];
+	/** The handles a session asks a ticket's open questions under. */
+	asks?: string[];
 	/** Where an answer goes: the asking session's unit, on the peer that has it, and the item's handle there; and where that session works, on which tickets. None for a life item. */
 	asked?: { unit: string; handle: string; peer?: string; dir?: string; tickets: string[] };
 	/** The quadrant max put it in himself: urgent and important, each 0 or 1. */
@@ -65,6 +70,8 @@ export interface Item {
 	lapses?: number;
 	/** What took it off his list for now, in words; none while it is on it. */
 	away?: string;
+	/** His word on it, where he called it done with one. */
+	said?: string;
 	/** Until when, in epoch seconds, he skipped it: it comes after the others. */
 	skipped?: number;
 }
@@ -134,6 +141,7 @@ export interface Mark {
 interface HubIndex {
 	units: Unit[];
 	life?: { items: { id: string; source: string; title: string; detail?: string; at?: number; due?: number }[] };
+	tracked?: { items: { id: string; kind: "ticket" | "finding"; of: string; title: string; detail: string; says: string; options: string[]; asks: string[]; unblocks: string; links: Item["links"] }[] };
 	queue?: Record<string, Mark>;
 	peers?: string[];
 	unreachable?: unknown;
@@ -152,6 +160,7 @@ interface Unit {
 	called?: string;
 	status_line?: string;
 	last?: number;
+	started?: number;
 	waiting_for?: string | null;
 	tty_job?: unknown;
 	runs?: unknown[];
@@ -180,8 +189,60 @@ export async function waiting(config: HubConfig, store: string): Promise<Queue> 
 	const answered = theirs.flatMap((index, i) => (index && !index.unreachable ? [{ index, peer: peers[i] }] : []));
 	const held = judgments(store);
 	const sessions = [sessionsOf(own), ...answered.map(({ index, peer }) => sessionsOf(index, peer))].flat();
-	const all = [itemsOf(own), ...answered.map(({ index, peer }) => itemsOf(index, peer))].flat().map((item) => (held[item.id]?.of === item.version ? { ...item, judged: held[item.id], lapses: lapse(item, held[item.id]) } : item));
+	const all = once([itemsOf(own), ...answered.map(({ index, peer }) => itemsOf(index, peer))].flat()).map((item) => (held[item.id]?.of === item.version ? { ...item, judged: held[item.id], lapses: lapse(item, held[item.id]) } : item));
 	return { items: all.filter((item) => !item.away), away: all.filter((item) => item.away), sessions, peers, silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable) };
+}
+
+/** Each thing once, though two hosts read its tracker, as the one has it that keeps a mark of his; and no ticket whose every question a session asks, since he answers it there. */
+function once(items: Item[]): Item[] {
+	const asked = new Set(items.flatMap((item) => (item.asked ? [item.asked.handle] : [])));
+	const marked = (item: Item) => Boolean(item.away || item.placed || item.skipped);
+	const held = new Map<string, Item>();
+	for (const item of items) if (!held.has(item.id) || (marked(item) && !marked(held.get(item.id)!))) held.set(item.id, item);
+	return [...held.values()].filter(({ asks }) => !asks?.length || !asks.every((handle) => asked.has(handle)));
+}
+
+/** How many ranked things the queue holds, beside those graded most important: half an hour of his, at the 145 s he takes from a message to one session to the next to another (agent/research/33-maxs-time-with-agents-measured). */
+export const SITTING = 12;
+
+/** Whether nobody but the tracker brings it up: such a thing stands in the queue only once it is judged worth it. */
+const tracked = ({ kind }: Item) => kind === "ticket" || kind === "finding";
+
+/** Whether `item` is in his queue: what he placed himself, what is judged and not left out, and what a session or his life brings from the start. */
+export const stands = (item: Item) => item.placed !== undefined || (item.judged ? !item.judged.left : !tracked(item));
+
+/** The hub's quadrants in its reading order, by his own placing before the judgment; what nothing placed comes last. */
+export function quadrant(item: Item): number {
+	const place = item.placed ?? (item.judged && [+(item.judged.urgent >= 2), +(item.judged.important >= 2)]);
+	if (!place) return 4;
+	const [urgent, important] = place;
+	return important ? (urgent ? 0 : 1) : urgent ? 2 : 3;
+}
+const score = (item: Item) => (item.judged ? item.judged.urgent + item.judged.important : 0);
+
+/** When it was asked, or by when it is due; what nothing dates comes last. */
+const dated = (item: Item) => item.since ?? item.due ?? Number.MAX_VALUE;
+
+/** Below 0 where `a` is worth his time before `b`, as the hub's page has it (mx/hub/page/queue.ts); of two graded alike, what a session or his life asks comes before what a tracker holds. */
+const worth = (a: Item, b: Item) => quadrant(a) - quadrant(b) || score(b) - score(a) || +tracked(a) - +tracked(b) || dated(a) - dated(b);
+
+/** The order of his queue: what he skipped last. */
+export const byPlace = (a: Item, b: Item) => (a.skipped ?? 0) - (b.skipped ?? 0) || worth(a, b);
+
+/**
+ * The ids of the judged things the queue leaves out: a ticket or a finding not worth more than the middle of what else waits, or,
+ * where nothing else does, worth starting on neither ground; and what comes after the first `SITTING`, what he placed himself among them.
+ * What is graded most important stands whatever came before it: a deadline is graded urgent only once it is near.
+ */
+export function leftOut(items: Item[]): Set<string> {
+	const judged = items.filter((item) => item.judged).toSorted(worth);
+	const others = judged.filter((item) => !tracked(item) && item.skipped === undefined);
+	const middle = others[Math.floor(others.length / 2)];
+	const enters = (item: Item) => !tracked(item) || (middle ? worth(item, middle) < 0 : quadrant(item) < 3);
+	const placed = items.filter((item) => item.placed);
+	const ranked = judged.filter((item) => !item.placed);
+	const standing = new Set(ranked.filter(enters).slice(0, Math.max(0, SITTING - placed.length)));
+	return new Set(ranked.filter((item) => !standing.has(item) && item.judged!.important < 3).map(({ id }) => id));
 }
 
 /** Whether the hypervisor has to judge `item`: nothing did as it stands, or its deadline has come much closer since. */
@@ -210,7 +271,7 @@ export function judge(store: string, queue: Queue, given: Given[], now: number, 
 	const judged = given
 		.filter(({ id }) => !gone.includes(id) && !changed.includes(id))
 		.map(({ id, urgent, important, why, step }) => [id, { urgent, important, why: line(why), step: line(step), at: new Date(now).toISOString(), of: items.get(id)!.version }] as const);
-	rewrite(store, (held) => ({ ...standing(held, queue), ...Object.fromEntries(judged) }), wait);
+	rewrite(store, (held) => laid({ ...held, ...Object.fromEntries(judged) }, queue), wait);
 	return { gone, changed };
 }
 
@@ -218,6 +279,14 @@ export function judge(store: string, queue: Queue, given: Given[], now: number, 
 function standing(held: Record<string, Held>, queue: Queue): Record<string, Held> {
 	const versions = new Map([...queue.items, ...queue.away].map((item) => [item.id, item.version]));
 	return Object.fromEntries(Object.entries(held).filter(([id, { of }]) => (versions.has(id) ? versions.get(id) === of : queue.silent.length > 0)));
+}
+
+/** The judgments that still hold, each saying whether the queue leaves its item out. */
+function laid(held: Record<string, Held>, queue: Queue): Record<string, Held> {
+	const kept = standing(held, queue);
+	const left = leftOut(queue.items.map((item) => ({ ...item, judged: kept[item.id] })));
+	const listed = new Set(queue.items.map(({ id }) => id));
+	return Object.fromEntries(Object.entries(kept).map(([id, { left: was, ...one }]) => [id, (listed.has(id) ? left.has(id) : was) ? { ...one, left: true } : one]));
 }
 
 /** How often, and how long apart, the file's writer is waited for: it holds it for one read and one write, so after some 2 s it was killed at it. */
@@ -325,15 +394,17 @@ export function watchQueue(config: HubConfig, store: string, ask: (text: string)
 		store,
 		(queue) => {
 			const held = judgments(store);
-			if (Object.keys(standing(held, queue)).length < Object.keys(held).length) rewrite(store, (held) => standing(held, queue));
+			if (JSON.stringify(laid(held, queue)) !== JSON.stringify(held)) rewrite(store, (held) => laid(held, queue));
 
 			const now = clock();
 			// What he skipped is set aside for this sitting, so it brings no ranking until that is over.
 			const unjudged = queue.items.filter((item) => open(item, now) && item.skipped === undefined);
-			toJudge = unjudged.map((item) => [item.id, item.version, item.judged?.at].join(" "));
+			// No session hears his word on a ticket or a finding. Once it is carried out the thing changes or goes, and his mark with it.
+			const words = queue.away.filter((item) => tracked(item) && item.said);
+			toJudge = [...unjudged.map((item) => [item.id, item.version, item.judged?.at].join(" ")), ...words.map((item) => [item.id, item.version, item.said].join(" "))];
 			// One that is due stays due since the same moment, or each look would write another one down, which the hub tells on as a change to look at.
 			due = toJudge.some((key) => !ranked.has(key)) ? Math.min(due, Math.max(now, last + EVERY_MS)) : Infinity;
-			if (due <= now && !running && ask(`${unjudged.length} of ${queue.items.length} to judge, ${by("ranking")}.`)) taken();
+			if (due <= now && !running && ask(`${unjudged.length} of ${queue.items.length} to judge${words.length ? `, and max's word on ${words.length} to carry out` : ""}, ${by("ranking")}.`)) taken();
 			tell();
 			const next = Math.min(due > now ? due : Infinity, ...queue.items.flatMap((item) => (item.lapses !== undefined && item.lapses > now ? [item.lapses] : [])));
 			cancel();
@@ -440,7 +511,7 @@ function itemsOf(index: HubIndex, peer?: string): Item[] {
 					recap: plain(ask.recap),
 					options: ask.options.map((o) => `(${o.letter}) ${plain(o.text)}`),
 					unblocks: plain(ask.unblocks ?? ""),
-					since: ask.written || undefined,
+					since: ask.written || unit.last || unit.started || undefined,
 					links: (ask.links ?? []).map(({ text, href }) => ({ text: plain(text), href })),
 					asked: { unit: unit.unit, handle: ask.handle, ...dirOf(unit), tickets: unit.worked_on ?? [], ...(peer === undefined ? {} : { peer }) },
 				}),
@@ -449,9 +520,10 @@ function itemsOf(index: HubIndex, peer?: string): Item[] {
 	const life = (index.life?.items ?? [])
 		.filter((item) => !item.at)
 		.map((item) => versioned({ id: `life/${item.id}`, kind: "life" as const, from: item.source, title: item.title, detail: item.detail ?? "", recap: "", options: [], unblocks: "", due: item.due ?? undefined, links: [] }));
-	return [...asked, ...life].map((item) => {
+	const trackers = (index.tracked?.items ?? []).map(({ id, kind, of, title, detail, says, options, asks, unblocks, links }) => versioned({ id, kind, from: `${of}, ${says}`, title, detail, recap: "", options, unblocks, links, asks }));
+	return [...asked, ...life, ...trackers].map((item) => {
 		const mark = index.queue?.[item.id];
-		return { ...item, away: awayBy(mark), ...(mark?.act === "skip" ? { skipped: mark.until } : {}), ...(mark?.place ? { placed: mark.place } : {}) };
+		return { ...item, away: awayBy(mark), ...(mark?.act === "done" && mark.word ? { said: mark.word } : {}), ...(mark?.act === "skip" ? { skipped: mark.until } : {}), ...(mark?.place ? { placed: mark.place } : {}) };
 	});
 }
 
@@ -473,7 +545,7 @@ function sessionsOf(index: HubIndex, peer?: string): Session[] {
 			short: unit.short ?? "",
 			project: unit.project ?? "",
 			state: unit.tty_job ? "waiting" : unit.state!,
-			stuck: unit.tty_job ? "a job of its own waits on what he types into it" : (unit.waiting_for ?? ""),
+			stuck: unit.tty_job ? "a job of its own waits on him" : (unit.waiting_for ?? ""),
 			said: plain(unit.status_line ?? ""),
 			working: Boolean(unit.runs?.length || unit.background?.some(({ watcher }) => !watcher)),
 			jobs: unit.background?.length ?? 0,
@@ -498,7 +570,7 @@ function versioned(item: Omit<Item, "version" | "judged">): Item {
 const judgments = (store: string) => kept<Record<string, Held>>(store, JUDGMENTS);
 
 /** What the store's file `name` holds; an empty object before it is first written. */
-function kept<T extends object>(store: string, name: string): T {
+export function kept<T extends object>(store: string, name: string): T {
 	try {
 		return JSON.parse(readFileSync(path.join(store, name), "utf8"));
 	} catch (error) {
@@ -508,7 +580,7 @@ function kept<T extends object>(store: string, name: string): T {
 }
 
 /** Replaces the store's file `name` whole, so the hub never reads half of it. */
-function replace(store: string, name: string, held: object) {
+export function replace(store: string, name: string, held: object) {
 	mkdirSync(store, { recursive: true });
 	const file = path.join(store, name);
 	writeFileSync(`${file}.tmp`, `${JSON.stringify(held, null, 2)}\n`);

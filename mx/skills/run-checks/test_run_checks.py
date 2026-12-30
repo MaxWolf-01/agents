@@ -284,6 +284,29 @@ def test_a_landing_on_a_closed_laptop_is_refused_an_agent_and_let_through_for_a_
 @pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.user_systemd
+def test_a_landings_deadline_stands_still_while_its_check_waits_for_room(repo: Path, laptop: Callable[..., list[str]]) -> None:
+    if subprocess.run(laptop("open", "--until", time.strftime("%H:%M", time.localtime(time.time() + 3600)))).returncode == 3:
+        pytest.skip("this machine runs on battery")
+    fifo = repo.parent / "go"
+    os.mkfifo(fifo)
+    under_way = subprocess.Popen(laptop("run", "--needs", "0.1G", "--", "sh", "-c", f"echo up; cat {fifo}"), env=os.environ | {"ROOM_MAY": "0"}, stdout=subprocess.PIPE, text=True)
+    assert under_way.stdout.readline() == "up\n"
+    call = subprocess.Popen([str(COMMAND.with_name("mq")), "commit", "--into", "main", "--build", "git -c commit.gpgsign=false commit -q --allow-empty -m new", "--needs", "mem=1G",
+                             "--check", "echo it ran"], cwd=repo, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
+    said = []
+    for line in call.stderr:
+        said.append(line)
+        if "room: echo it ran waits for room" in line:
+            break
+    assert any(line.startswith("mq: `echo it ran` waits for room, 7200 s more at most, and its deadline stands still") for line in said), said
+    fifo.write_text("")
+    _, err = call.communicate(timeout=240)
+    assert under_way.wait(60) == 0 and call.returncode == 0 and "mq: `echo it ran` waits for room no longer, after " in err, err
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.user_systemd
 def test_a_check_a_person_sends_to_a_laptop_that_closes_is_refused_there_until_it_opens(repo: Path, laptop: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch) -> None:
     """The laptop is agent@plain here, and the call comes from a machine that takes any run."""
     opens = laptop("open", "--until", time.strftime("%H:%M", time.localtime(time.time() + 3600)))

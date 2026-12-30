@@ -25,6 +25,9 @@ systemd that the file names, whose limits hold them; an empty file names none.
 
 With ROOM_MAY=1 in its environment, as what runs an agent's commands sets it, every `room run` is one with --may.
 
+ROOM_WAITS, in the environment of a run, names FIFOs, one a line, that tell their readers of the wait: a run that waits writes
+a line to each and holds it open until it starts or ends. The command does not get the variable.
+
 Examples:
 
     room run --needs 4G -- make test
@@ -36,6 +39,7 @@ Examples:
 """
 
 import contextlib
+import errno
 import fcntl
 import getpass
 import json
@@ -80,6 +84,7 @@ LAST = 5  # runs that say what the next one needs
 GONE = 60  # seconds without a look, after which a run that waits, stopped by a Ctrl-Z say, holds up nobody
 LOOK = 5  # seconds between two looks at the machine: nothing tells when memory comes free
 SAMPLE = 2  # seconds between two readings of what a run holds: the kernel's own peak counts file cache, which it takes back when it wants
+WAITS = "ROOM_WAITS"  # in the environment: the FIFOs whose readers are told of a wait
 UNIT = "room-"  # what the scope of a heavy run is named by
 
 
@@ -143,10 +148,10 @@ class List:
     JSON (--json), memory in GiB and times in seconds since the epoch; "of" is the worker a run belongs to, as its tmux
     session is named, or null outside one, "worker" why no worker may start now, or null where one may, and "first_worker" the same for one that is
     first in the order, which the runs that wait hold up only where one of them is first too, "spare" the most a heavy run
-    asked for now could need and start at once, 0 where it would wait whatever it needs, and "battery" whether the machine runs on one:
+    asked for now could need and start at once, 0 where it would wait whatever it needs, "most_for_one" the most one could ever be given, and "battery" whether the machine runs on one:
 
         {"worker": str|null, "first_worker": str|null, "by_word": whether agents' work comes here only while it is open, "open_until": int|null,
-         "spare": float, "battery": bool, "free": float, "most": float, "running": int, "threads": int,
+         "spare": float, "battery": bool, "free": float, "most": float, "most_for_one": float, "running": int, "threads": int,
          "now": [{"label", "project", "of": str|null, "needs": float, "holds": float, "since": int}],
          "next": [{"label", "project", "of": str|null, "needs": float, "since": int, "why": str}],
          "order": {"first": [str], "held": {str: str}}}
@@ -374,9 +379,9 @@ class Machine:
         return self.orders.get(run.user, Order()).held.get(run.of or "")
 
 
-def most_for_one(most: float) -> float:
+def most_for_one(here: Machine) -> float:
     """The most one run can ever be given."""
-    return most - most / KEEP
+    return min(here.most - here.most / KEEP, here.share.most if here.share else math.inf)
 
 
 def no_room(here: Machine, at: float, needs: float, processes: int = 0) -> str | None:
@@ -452,7 +457,7 @@ def called(run: Heavy) -> str:
 
 def needs_now(asked: float, last: Sequence[float], most: float) -> float:
     """What a run needs, in half GiB: what its last runs held and a tenth more, else what stands beside its command."""
-    return min(math.ceil(max(last) * 1.1 * 2) / 2 if last else asked, most_for_one(most))
+    return min(math.ceil(max(last) * 1.1 * 2) / 2 if last else asked, most)
 
 
 def unasked(ended: int, limit: float) -> str:
@@ -467,6 +472,7 @@ def unasked(ended: int, limit: float) -> str:
 
 def heavy(asked: Run, command: list[str]) -> int:  # pragma: no cover: becomes the command; test_a_heavy_run_* hold it
     leave_own_environment(os.environ)
+    fifos = os.environ.pop(WAITS, "").splitlines()
     if not kept() or own_cgroup().name.startswith(UNIT):
         return become(command)
     asked = replace(asked, may=asked.may or os.environ.get("ROOM_MAY") == "1")
@@ -475,7 +481,7 @@ def heavy(asked: Run, command: list[str]) -> int:  # pragma: no cover: becomes t
         return CLOSED
     mine = asked_for(asked, command, machine(), project_here())
     with entered(mine) as entry:
-        wait_for_room(mine, entry, asked.may)
+        wait_for_room(mine, entry, fifos, asked.may)
         # Its own process goes into the scope and keeps the entry's lock, so nothing is on the list that does not run.
         os.set_inheritable(entry, True)
         inside = [sys.executable, os.path.realpath(__file__), "__started", str(entry), *command]
@@ -487,11 +493,11 @@ def asked_for(asked: Run, command: Sequence[str], here: Machine, project: str) -
     if not (size := re.fullmatch(r"(\d+(?:\.\d+)?)G", asked.needs)):
         die(f"--needs takes GiB, as in 4G, not {asked.needs}")
     beside = float(size[1])
-    most = min(most_for_one(here.most), here.share.most if here.share else here.most)
+    most = most_for_one(here)
     if beside > most:
         die(f"it needs {beside:g}G, and {os.uname().nodename} never has more than {most:.1f}G for one run")
     label = " ".join((asked.label or " ".join(command)).split())
-    needs = min(needs_now(beside, measured().get(f"{project}: {label}", ()), here.most), most)
+    needs = needs_now(beside, measured().get(f"{project}: {label}", ()), most)
     # Never under twice the number beside the command: a few small runs of it say nothing of a large one.
     limit = min(2 * max(needs, beside), here.share.most if here.share else math.inf)
     return Heavy(uuid.uuid4().hex, getpass.getuser(), label, project, worker(os.environ), needs, limit,
@@ -534,7 +540,7 @@ def started(entry: int, command: list[str]) -> int:  # pragma: no cover: runs th
         remember(f"{mine.project}: {mine.label}", max(most, mine.limit) if ended else most)
     if ended:
         print(f"room: the kernel ended {ended} of its processes: it took more than {mine.limit:g}G. Its next run asks for "
-              f"{needs_now(0, [mine.limit], machine().most):g}G and may take twice that.", file=sys.stderr)
+              f"{needs_now(0, [mine.limit], most_for_one(machine())):g}G and may take twice that.", file=sys.stderr)
     listed(mine.id).unlink(missing_ok=True)
     return code if code >= 0 else 128 - code
 
@@ -547,8 +553,8 @@ def become(command: list[str]) -> NoReturn:  # pragma: no cover: becomes the com
         sys.exit(127 if isinstance(failed, FileNotFoundError) else 126)
 
 
-def wait_for_room(mine: Heavy, entry: int, only_where_it_may: bool = False) -> None:
-    said = None
+def wait_for_room(mine: Heavy, entry: int, fifos: Sequence[str], only_where_it_may: bool = False) -> None:
+    said, held_open = None, []
     while True:
         with locked(fcntl.LOCK_EX):
             os.utime(entry)
@@ -559,13 +565,29 @@ def wait_for_room(mine: Heavy, entry: int, only_where_it_may: bool = False) -> N
         if (reason := why.get(mine.id, "")) != said:
             if said is None:
                 print(f"room: {mine.label} waits for room: {reason}. `room list` shows what runs heavy here and what comes next.", file=sys.stderr, flush=True)
+                held_open = told_of_a_wait(fifos)
             said = reason
         time.sleep(LOOK)
     if said is not None and only_where_it_may and not (now := may()).may:
         print(refusal(mine.label, now), file=sys.stderr)
         sys.exit(CLOSED)
+    for fifo in held_open:
+        os.close(fifo)
     if said is not None:
         print(f"room: {mine.label} starts, after {span(time.time() - mine.asked)}", file=sys.stderr, flush=True)
+
+
+def told_of_a_wait(fifos: Sequence[str]) -> list[int]:
+    """Those of the FIFOs that somebody reads, open and with a line in each. The kernel closes them for a run that is killed."""
+    held_open = []
+    for path in fifos:
+        try:
+            held_open.append(os.open(path, os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC))
+            os.write(held_open[-1], b"waits\n")
+        except OSError as failed:
+            if failed.errno not in (errno.ENXIO, errno.EPIPE):  # nobody reads it
+                print(f"room: {path}, named in {WAITS}, is not told of the wait: {failed.strerror}", file=sys.stderr, flush=True)
+    return held_open
 
 
 def may() -> Allowed:
@@ -853,7 +875,7 @@ def as_data(here: Machine, at: float) -> dict:
     def one(run: Heavy, **more: object) -> dict:
         return {"label": run.label, "project": run.project, "of": run.of, "needs": run.needs, **more}
     return {"worker": no_worker(here, at), "first_worker": no_worker(here, at, first=True), "by_word": here.by_word, "open_until": here.open_until and int(here.open_until),
-            "spare": round(spare(here, at), 1), "battery": here.battery, "free": round(here.free, 1), "most": round(here.most, 1), "running": here.running, "threads": here.threads,
+            "spare": round(spare(here, at), 1), "battery": here.battery, "free": round(here.free, 1), "most": round(here.most, 1), "most_for_one": math.floor(10 * most_for_one(here)) / 10, "running": here.running, "threads": here.threads,
             "now": [one(h, holds=round(h.holds, 1), since=int(h.started or 0)) for h in here.now],
             "next": [one(h, since=int(h.asked), why=why.get(h.id, "it starts")) for h in here.next],
             "order": {"first": list(mine.first), "held": dict(mine.held)}}

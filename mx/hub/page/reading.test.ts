@@ -47,6 +47,12 @@ test("a queue's mark is known by its item's host, a life item names its host, an
     { items: [{ id: "l", source: "moodle", title: "L", host: "laptop" }], failed: [{ source: "lifelog", why: "gone" }] }, { "t/A1": { urgent: 2, important: 1 } }, ["unreadable"]]);
 });
 
+test("what a tracker holds names the host that read it, and what no host could read is kept", () => {
+  const item = { id: "ticket/alpha:x", kind: "ticket" as const }, failed = [{ source: "beta", why: "gone" }];
+  expect(both({ tracked: { items: [item], failed: [] } }, { tracked: { items: [item], failed } }).tracked as unknown).toEqual({ items: [{ ...item, host: "pc" }, { ...item, host: "laptop" }], failed });
+  expect(both({}, {}).tracked).toEqual({ items: [], failed: [] });
+});
+
 test("numbers told are laid over the rows they name and leave the rest", () => {
   const told = withNumbers(index([row("a"), row("b")], { accounts: { x: "one" }, spender: { at: "1" } }), { usage: [{ account: "x", at: 9, limits: [] }], accounts: { y: "two" }, rows: { b: { last: 7 } } });
   expect([told.units.map((u) => u.last), told.usage[0]!.at, told.accounts, told.spender]).toEqual([[0, 7], 9, { x: "one", y: "two" }, null]);

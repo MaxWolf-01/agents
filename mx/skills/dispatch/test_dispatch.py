@@ -520,6 +520,7 @@ def skill_copy(toy: Path) -> Path:
     (skill / "run-checks").symlink_to(SKILL.parent / "run-checks")
     (skill / "model-runs").mkdir()
     shutil.copy(SKILL.parent / "model-runs" / "model-runs", skill / "model-runs" / "model-runs")
+    (skill / "model-runs" / "trial.py").symlink_to(SKILL.parent / "model-runs" / "trial.py")
     (toy.parent / "bin").mkdir(exist_ok=True)
     for command in ("job", "room"):
         (toy.parent / "bin" / command).symlink_to(SKILL.resolve().parents[1] / "bin" / command)
@@ -1383,6 +1384,26 @@ def test_a_worker_lists_only_the_skills_worker_skills_names_and_reaches_every_fi
         "./.claude-plugin/plugin.json", "./skills/dispatch/worker-skills", "./skills/grilling/DESIGN.md",
         "./skills/session-page/RULES.md", "./skills/testing/SKILL.md", "./skills/testing/SKILL.md: the testing skill"]
     assert not (runner / "run-1.plugin").exists(), "the worker's view of the install outlived its run"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_worker_under_a_trial_reads_its_text_and_is_told_of_no_trial(tmp_path: Path, runner: Path) -> None:
+    """The text stands where the skill's own did, the skill's other files beside it, and the run's line names the side."""
+    plugin = mx(tmp_path)
+    (plugin / "skills" / "testing").mkdir()
+    for name in ("SKILL.md", "DEEPER.md"):
+        (plugin / "skills" / "testing" / name).write_text(f"the installed {name}")
+    (plugin / "skills" / "dispatch" / "worker-skills").write_text("testing\n")
+    (runner / "skill-warm-preset").write_text("the text on trial")
+    (runner / "tried-warm-preset").write_text(json.dumps({"trial": "terse", "side": "short", "changes": "skills/testing/SKILL.md", "value": "short.md"}))
+    viewed, seen = tmp_path / "viewed", tmp_path / "seen"
+    claude = VIEWING_CLAUDE.replace("OUT", str(viewed)).replace("#!/bin/sh\n", f"#!/bin/sh\nenv | grep terse >> {seen}\n", 1)
+    log = tmp_path / "runs.jsonl"
+    run_worker(runner, claude=claude, DISPATCH_PLUGIN_DIR=str(plugin), MODEL_RUNS_LOG=str(log))
+    assert "./skills/testing/SKILL.md: the text on trial" in viewed.read_text() and "./skills/testing/DEEPER.md" in viewed.read_text()
+    assert (plugin / "skills" / "testing" / "SKILL.md").read_text() == "the installed SKILL.md"
+    assert {json.dumps(json.loads(line)["tried"]) for line in log.read_text().splitlines()} == {'{"terse": "short"}'} and seen.read_text() == ""
 
 
 @pytest.mark.starts_process
@@ -4457,7 +4478,7 @@ def test_a_spawn_without_a_host_is_placed_and_prints_the_readings_it_chose_from(
     assert spawned.returncode == 0, spawned.stderr
     assert f"placing warm-preset on {HERE}" in spawned.stderr
     assert "placing from these readings:\n  agent@far  0 of 8 slots held" in spawned.stderr
-    assert placer_calls(toy) == ["place personal"]
+    assert placer_calls(toy) == ["place personal --harness claude"]
     waited(toy)
     assert run(toy, "ctl", "probe").stdout.startswith(f"{HERE}  dispatch-lamp-warm-preset exited")
 
@@ -4557,7 +4578,7 @@ def test_a_placed_spawn_waits_while_no_machine_can_take_it(toy: Path, staged: Pa
         clock.advance(dispatch_steps.SLOT_WAIT)
         assert spawning.wait(timeout=120) == 0, err.read_text()
         assert f"placing warm-preset on {HERE}" in err.read_text()
-        assert set(placer_calls(toy)) == {"place personal"} and len(placer_calls(toy)) >= 3
+        assert set(placer_calls(toy)) == {"place personal --harness claude"} and len(placer_calls(toy)) >= 3
         waited(toy)
     finally:
         stopped(spawning)

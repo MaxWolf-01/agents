@@ -19,6 +19,7 @@ import landing
 from dispatch_checks import AGENT, FAR, LAMP, ME, World, a_repo, a_ticket
 from dispatch_steps import Done
 from history import InMemory
+from trial import Worked
 
 SLUG = "warm-preset"
 BRANCH = f"refs/heads/ticket/{SLUG}"
@@ -504,15 +505,15 @@ def test_a_ticket_naming_a_repo_the_list_lacks_starts_no_worker() -> None:
 
 def test_a_placed_spawn_takes_its_account_from_the_flag_else_the_environment() -> None:
     world = spawning()
-    world.answers["hosts place"] = f"{FAR}\tisolated\n"
+    world.answers |= {"hosts place": f"{FAR}\tisolated\n", "runs-on gemini-4-neon": "agy\n"}
     asked = []
     for env, flags in (({}, []), ({"DISPATCH_ACCOUNT": "work"}, []), ({"DISPATCH_ACCOUNT": "work"}, ["--account", "other", "--needs", "gpu", "--needs", "display"])):
         world.env = env
         world.recorded()
-        assert world.play("ctl", *flags, "spawn", SLUG, "opus") == 0
+        assert world.play("ctl", *flags, "spawn", SLUG, "gemini-4-neon") == 0
         assert world.said == [f"placing {SLUG} on {FAR}"] and world.runs == [("main", SLUG, FAR)]
         asked += [line for line in world.ran if line.startswith("hosts place")]
-    assert asked == ["hosts place personal", "hosts place work", "hosts place other --needs gpu --needs display"]
+    assert asked == ["hosts place personal --harness agy", "hosts place work --harness agy", "hosts place other --needs gpu --needs display --harness agy"]
 
 
 @pytest.mark.parametrize("code, says", [
@@ -561,12 +562,12 @@ def test_a_spawn_on_the_machine_it_named_waits_there_and_keeps_its_record() -> N
 def test_a_spawn_without_a_host_is_handed_to_the_queue_with_what_starts_it_later() -> None:
     world = spawning(env={"PATH": "/bin", "DISPATCH_EFFORT": "low", "SECRET": "x"}, session="s1", runner="/w/runner")
     world.files[Path("/w/runner")] = ""
-    world.answers["^queue add"] = 0
-    assert world.play("ctl", "--account", "work", "--needs", "gpu", "--setup-cmd", "make it", "spawn", SLUG, "opus", "--kind", "make") == 0
+    world.answers |= {"^queue add": 0, "runs-on gemini-4-neon": "agy\n"}
+    assert world.play("ctl", "--account", "work", "--needs", "gpu", "--setup-cmd", "make it", "spawn", SLUG, "gemini-4-neon", "--kind", "make") == 0
     assert world.given[-1].command == (
-        "queue", "add", f"dispatch-lamp-{SLUG}", "--account", "work", "--needs", "gpu", "--",
-        "env", "PATH=/bin", "DISPATCH_EFFORT=low", "DISPATCH_RUNNER=/w/runner", "DISPATCH_SESSION=s1", "DISPATCH_QUEUED=main",
-        "/mx/skills/dispatch/dispatch.py", "ctl", "--host", "{}", "--setup-cmd", "make it", "spawn", SLUG, "opus", "--kind", "make")
+        "queue", "add", f"dispatch-lamp-{SLUG}", "--account", "work", "--needs", "gpu", "--harness", "agy", "--",
+        "env", "PATH=/bin", "DISPATCH_EFFORT=low", "DISPATCH_RUNNER=/w/runner", "DISPATCH_SESSION=s1", "DISPATCH_QUEUED=main", "DISPATCH_ACCOUNT=work",
+        "/mx/skills/dispatch/dispatch.py", "ctl", "--host", "{}", "--setup-cmd", "make it", "spawn", SLUG, "gemini-4-neon", "--kind", "make")
     assert (started(world), world.runs, world.waits) == ([], [], [])
 
 
@@ -574,6 +575,15 @@ def test_a_spawn_the_queue_does_not_take_starts_nothing_and_says_so() -> None:
     world = spawning()
     world.answers["^queue add"] = 1
     assert (world.play("ctl", "--needs", "gpu", "spawn", SLUG, "opus"), world.said, started(world)) == (1, [f"`queue add` failed, so {SLUG} is not started"], [])
+
+
+def test_a_spawn_in_a_permission_mode_its_base_harness_has_no_worker_in_is_refused_before_the_queue() -> None:
+    world = spawning(env={"DISPATCH_PERMISSION_MODE": "auto"})
+    world.answers |= {"^queue add": 0, "harness_takes_mode": Done(1, "it runs with its permissions skipped\n")}
+    assert (world.play("ctl", "spawn", SLUG, "gemini-4-neon"), world.said) == (1, [f"dispatch-lamp-{SLUG} cannot run on gemini-4-neon here: it runs with its permissions skipped"])
+    assert not [line for line in world.ran if line.startswith("queue")]
+    world.answers["harness_takes_mode"] = 0
+    assert world.play("ctl", "spawn", SLUG, "opus") == 0
 
 
 def test_a_spawn_with_no_message_stays_out_of_the_queue() -> None:
@@ -639,6 +649,71 @@ def test_a_probe_names_the_workers_of_this_checkout_that_wait() -> None:
                                                                    waits("dispatch-lamp-c", at=Path("/w/lamp-2")), waits("dispatch-lamp-d", source=FAR)]})})
     assert world.play("ctl", "probe") == 0
     assert world.printed == ["queue  dispatch-lamp-a waits  (xmg19: it is full)", "queue  dispatch-lamp-b waits  (xmg19: it is full)"]
+
+
+# ---- a trial on builds -------------------------------------------------------------------------
+
+
+GIVEN = {
+    "the model": (Worked("small", "sonnet", "model", "claude-sonnet-5-6"), "claude-sonnet-5-6 --kind make --effort high"),
+    "the effort": (Worked("calm", "low", "effort", "low"), "opus --kind make --effort low"),
+    "a skill's text": (Worked("terse", "short", "skills/testing/SKILL.md", "terse/testing.md"), "opus --kind make --effort high"),
+    "the default": (Worked("calm", "high", "effort", None), "opus --kind make --effort high"),
+}
+
+
+@pytest.mark.parametrize("worked, args", GIVEN.values(), ids=GIVEN)
+def test_what_a_trial_gives_a_worker_stays_with_the_ticket_through_its_resumes(worked: Worked, args: str) -> None:
+    """The trial, its file and its text gone meanwhile. The commands are echoed to the dispatcher, so none names the side."""
+    world, text = spawning(worked=worked), Path("/mx/trials/terse/testing.md")
+    world.files[text] = "Test less."
+    for name in ("code", "agent"):
+        world.held[FAR, name] = {f"ticket/{SLUG}": "base"}
+    asked = (SLUG, "opus", "--effort", "high", "--kind", "make")
+
+    def held() -> None:
+        [line] = started(world)
+        assert sorted(line.partition(f"{SLUG} ")[2].replace(" --because comments", "").split()) == sorted(args.split())
+        [copied] = [one for one in world.ran if one.startswith("scp") and str(ROUND / f"tried-{SLUG}") in one]
+        assert json.loads(world.files[ROUND / f"tried-{SLUG}"])["side"] == worked.side
+        assert (str(ROUND / f"skill-{SLUG}") in copied) == (worked.trial == "terse")
+        assert worked.trial != "terse" or world.files[ROUND / f"skill-{SLUG}"] == "Test less."
+        assert f"under the trial {worked.trial}" in world.said[-1] and not any(f"{worked.trial}={worked.side}" in one for one in [*world.ran, *world.said])
+
+    assert world.play("ctl", "--host", FAR, "spawn", *asked) == 0
+    held()
+    assert (world.tossed[0].ticket, world.tossed[0].picked) == (f"lamp {SLUG}", {"model": "opus", "effort": "high"})
+    world.worked = None
+    del world.files[text]
+    assert world.play("ctl", "resume", *asked, "--because", "comments") == 0
+    held()
+    assert len(world.tossed) == 1, "a resume tosses nothing"
+    assert world.play("ctl", "--host", FAR, "spawn", *asked) == 0
+    assert world.files[ROUND / f"tried-{SLUG}"] == "", "one begun anew is under what runs now"
+
+
+def test_a_wait_says_that_its_ticket_is_under_a_trial() -> None:
+    """A start the queue made said so to the queue's log alone."""
+    world = on_far()
+    world.recorded(("main", SLUG, FAR))
+    assert world.play("wait", SLUG) == 0 and world.said == []
+    world.files[ROUND / f"tried-{SLUG}"] = json.dumps({"trial": "calm", "side": "low", "changes": "effort", "value": "low"})
+    assert world.play("wait", SLUG) == 0
+    assert [f"{SLUG} is under the trial calm" in said for said in world.said] == [True]
+
+
+@pytest.mark.parametrize("host, listed, spawns, tried", [
+    (FAR, "personal", "work", True), (FAR, "work", "personal", False), (FAR, None, "personal", True), (FAR, None, "work", False)])
+def test_only_a_build_on_the_users_own_account_is_tried_on(host: str, listed: str | None, spawns: str, tried: bool) -> None:
+    """The account the host works on, else the spawn's."""
+    world = spawning(env={"DISPATCH_ACCOUNT": spawns}, worked=Worked("calm", "low", "effort", "low"))
+    world.answers["^hosts targets"] = json.dumps([{"target": FAR, "account": listed}])
+    assert world.play("ctl", "--host", host, "spawn", SLUG, "opus") == 0
+    assert ("--effort low" in started(world)[0], bool(world.files[ROUND / f"tried-{SLUG}"])) == (tried, tried)
+    assert world.tossed[-1].picked["effort"] == "medium"
+    world = spawning(installed=False, env={"DISPATCH_ACCOUNT": spawns}, worked=world.worked)
+    assert world.play("ctl", "--host", host, "spawn", SLUG, "opus") == 0
+    assert ("--effort low" in started(world)[0]) == (spawns == "personal"), "with no machines list, the spawn's"
 
 
 # ---- resume ----------------------------------------------------------------------------------

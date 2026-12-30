@@ -113,6 +113,8 @@ class World:
     on_stdout: list[str] = field(default_factory=list)  # the commands whose own output went there
     boards: int = 0
     followed: steps.Follow | None = None
+    worked: object = None  # the `trial.Worked` a trial gives its workers
+    tossed: list[steps.Tossed] = field(default_factory=list)
     aside: int = 0  # how deep in steps whose output goes to stderr
 
     def lists(self, name: str, repo: InMemory, top: str = "", trunk: str = "main", check: str = "", setup: str = "") -> InMemory:
@@ -306,6 +308,10 @@ class World:
 
     def on_installed(self, step: steps.Installed) -> bool:
         return self.installed
+
+    def on_tossed(self, step: steps.Tossed) -> object:
+        self.tossed.append(step)
+        return self.worked
 
     def on_terminal(self, step: steps.Terminal) -> tuple[int, int] | None:
         return self.terminal

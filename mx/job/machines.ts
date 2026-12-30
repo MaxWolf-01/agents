@@ -239,8 +239,8 @@ async function call(w: World, m: string, args: string[]): Promise<number> {
   const read = await w.ask(m, "read", [name]);
   if (read.code !== null && end.code === 4 && read.code !== 0) throw new Refused(`${m}: ${name} was removed before this call saw its end`, 4);
   if (read.code !== 0) throw new Refused(`${silence(w, m, read)}; \`job log ${name}@${m}\` shows its output once it is back`, OUT_OF_REACH);
-  const [status, tty] = read.out.toString().split("\n", 2) as [string, string];
-  const log = read.out.subarray(Buffer.byteLength(`${status}\n${tty}\n`));
+  const [status, asks] = read.out.toString().split("\n", 2) as [string, string];
+  const log = read.out.subarray(Buffer.byteLength(`${status}\n${asks}\n`));
   const exit = /exit=(\d+)/.exec(status)?.[1];
   const chars = [...log.toString()].length;
   const long = (before: string, after: string) => {
@@ -262,7 +262,11 @@ async function call(w: World, m: string, args: string[]): Promise<number> {
   give("", " so far");
   if (log.length && chars <= 10000 && log.at(-1) !== 10) w.out("\n");
   const attaches = `job-${name}${name.includes(".") ? ":" : ""}`; // tmux reads a dot in a bare name as the start of a pane's
-  const state = tty === "1" ? `waits for input in its pane, which \`ssh -t ${m} tmux attach -t ${attaches}\` reaches` : `is still running after ${within}s`;
+  const waits: Record<string, string> = {
+    typed: `waits for input in its pane, which \`ssh -t ${m} tmux attach -t ${attaches}\` reaches`,
+    touch: "waits for a touch of the user's security key",
+  };
+  const state = waits[asks] ?? `is still running after ${within}s`;
   const asker = w.asks(m);
   const told = asker !== "" && (await w.ask(m, "tell", [asker, name], { within: ANSWER })).code === 0;
   if (asker) w.asks(m, told ? name : "");
@@ -420,7 +424,7 @@ function clock(at: number): string {
 
 const MARK = "job answers\n"; // on stdout and on stderr, after whatever the login wrote there
 const FIRST = readFileSync(path.join(import.meta.dirname, "there.sh"), "utf8");
-const THERE = {
+export const THERE = {
   /** A command about the jobs there, asked for by its command line. */
   job: `${FIRST}JOB_STATE_DIR=$jobs exec "$job" "$@"`,
   /** The start of one, asked for by the address of the session an agent was spawned for, that of the session that hears of its end, each or nothing, and its command line. */
@@ -447,10 +451,13 @@ wait "$waits"
 code=$?
 kill "$!" 2>/dev/null
 exit "$code"`,
-  /** All of one, asked for by its name: its status line, whether it asks in its pane, and its log as it is. */
+  /**
+   * All of one, asked for by its name: its status line, what it waits for the user with (`typed`, `touch` or nothing), and
+   * its log as it is. A `job` whose meta has no `asks` says `tty=1` once its command has asked.
+   */
   read: `${FIRST}cd "$jobs/$1" || exit 1
 echo "$(cat status 2>/dev/null)"
-sed -n 's/^tty=//p;/^tty=/q' meta
+echo "$(sed -n '/^cmd=/q;s/^asks=//p;s/^tty=1$/typed/p' meta)"
 cat log`,
 };
 export type What = keyof typeof THERE;

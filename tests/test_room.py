@@ -6,8 +6,10 @@ The rule is held by calls on a machine as data; the oracle is the ticket's page.
 on a list of their own.
 """
 
+import contextlib
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -69,6 +71,11 @@ def test_there_is_room_where_memory_is_free_and_a_heavy_run_beside_another_leave
 ])
 def test_a_machine_says_what_a_heavy_run_asked_for_now_would_start_with(spare: float, here: Machine) -> None:
     assert room.spare(here, NOW) == spare
+
+
+def test_a_machine_gives_one_run_no_more_than_its_slice_holds_nor_the_eighth_that_stays_free() -> None:
+    assert room.most_for_one(on()) == 19.25
+    assert room.most_for_one(on(by_word=True, share=room.Share("agentwork.slice", 8))) == 8
 
 
 # --- whose turn it is
@@ -277,10 +284,10 @@ def test_a_run_that_waited_is_refused_where_the_machine_closed_meanwhile(desk: P
     monkeypatch.setattr(room.time, "sleep", lambda seconds: (desk / "open").unlink(missing_ok=True))
     mine = room.asked_for(room.Run(), ["make", "test"], XMG19, "lamp")
     with room.entered(mine) as entry, pytest.raises(SystemExit) as refused:
-        room.wait_for_room(mine, entry, only_where_it_may=True)
+        room.wait_for_room(mine, entry, [], only_where_it_may=True)
     assert refused.value.code == 3 and "Refused on desk: `make test`" in capsys.readouterr().err
     with room.entered(mine) as entry:
-        room.wait_for_room(mine, entry)
+        room.wait_for_room(mine, entry, [])
     assert "make test starts, after" in capsys.readouterr().err, "one a person asked for goes on"
 
 
@@ -304,7 +311,7 @@ def test_the_list_is_the_machines_else_the_users_own(tmp_path: Path) -> None:
     pytest.param(19.25, [40], id="never more than the machine can give"),
 ])
 def test_what_a_run_needs_is_corrected_by_what_its_last_runs_held(needs: float, last: list[float]) -> None:
-    assert room.needs_now(4, last, 22) == needs
+    assert room.needs_now(4, last, 19.25) == needs
 
 
 @pytest.fixture
@@ -384,7 +391,7 @@ def test_a_run_waits_for_its_turn_says_what_for_and_starts(kept: Path, monkeypat
     monkeypatch.setattr(room.time, "sleep", waited.append)
     mine = room.asked_for(room.Run(), ["make", "test"], XMG19, "lamp")
     with room.entered(mine) as entry:
-        room.wait_for_room(mine, entry)
+        room.wait_for_room(mine, entry, [])
         assert [run.started is not None for run in room.entries()] == [True]
     said = capsys.readouterr().err.splitlines()
     assert len(waited) == 3 and len(said) == 2, "one line as it begins to wait, one as it starts"
@@ -396,8 +403,34 @@ def test_a_run_that_finds_room_at_once_says_nothing(kept: Path, monkeypatch: pyt
     monkeypatch.setattr(room, "memory", lambda: (22, 20))
     mine = room.asked_for(room.Run(), ["make", "test"], XMG19, "lamp")
     with room.entered(mine) as entry:
-        room.wait_for_room(mine, entry)
+        room.wait_for_room(mine, entry, [])
     assert capsys.readouterr().err == ""
+
+
+def test_a_run_that_waits_holds_each_fifo_it_was_given_open_until_it_starts(
+        kept: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    fifos = [str(tmp_path / name) for name in ("unread", "inner", "outer")]
+    for fifo in fifos:
+        os.mkfifo(fifo)
+    readers = [os.open(fifo, os.O_RDONLY | os.O_NONBLOCK) for fifo in fifos[1:]]
+    free = iter([3, 4, 20])  # it waits for another reason at the second look
+    monkeypatch.setattr(room, "memory", lambda: (22, next(free)))
+    seen = []
+
+    def sleep(_: float) -> None:
+        for reader in readers:
+            with contextlib.suppress(BlockingIOError):  # raised where a writer has it open and no more to read
+                seen.append(os.read(reader, 100))
+
+    monkeypatch.setattr(room.time, "sleep", sleep)
+    mine = room.asked_for(room.Run(), ["make", "test"], XMG19, "lamp")
+    with room.entered(mine) as entry:
+        room.wait_for_room(mine, entry, [str(tmp_path / "gone"), *fifos])
+    assert seen == [b"waits\n"] * 2 and [os.read(reader, 100) for reader in readers] == [b""] * 2
+    said = capsys.readouterr().err
+    assert f"room: {tmp_path}/gone, named in ROOM_WAITS, is not told of the wait" in said and "unread" not in said
+    for reader in readers:
+        os.close(reader)
 
 
 def test_the_list_says_what_runs_heavy_what_comes_next_and_why(kept: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable) -> None:
@@ -413,7 +446,7 @@ def test_the_list_says_what_runs_heavy_what_comes_next_and_why(kept: Path, monke
     said = json.loads(in_process(room.main, "list", "--json").stdout)
     assert [(run["of"], run["holds"]) for run in said["now"]] == [("dispatch-lamp-hub", 3.2)]
     assert [run["why"] for run in said["next"]] == ["17.2G is free for it, and it needs 30G", "it starts"]
-    assert (said["worker"], said["most"], said["order"]) == ("2 heavy runs wait here already", 22, {"first": [], "held": {}})
+    assert (said["worker"], said["most"], said["most_for_one"], said["order"]) == ("2 heavy runs wait here already", 22, 19.2, {"first": [], "held": {}})
 
 
 def test_a_worker_is_let_in_counts_as_young_and_a_held_one_is_not(kept: Path, in_process: Callable) -> None:
@@ -578,6 +611,47 @@ def test_a_heavy_run_ends_with_the_worker_that_started_it(env: dict[str, str], t
     assert subprocess.run(["systemctl", "--user", "is-active", scope], capture_output=True, text=True).stdout.strip() == "inactive"
 
 
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+@pytest.mark.starts_process
+def test_mq_counts_a_checks_wait_for_room_towards_a_limit_of_its_own(env: dict[str, str], tmp_path: Path) -> None:
+    repo, another = tmp_path / "repo", tmp_path / "another"
+    env |= {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "TMPDIR": str(tmp_path)} | {
+        f"GIT_{who}_{what}": "t@t" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
+
+    def order(**given: object) -> None:
+        subprocess.run(["room", "order"], input=json.dumps(given), env=env, text=True, check=True)
+
+    asks = "room run --needs 0.1G -- sh -c 'test -z \"$ROOM_WAITS\"'"
+    asks_further_in = f"cd {another} && {shlex.join(['mq', 'commit', '--into', 'master', '--build', 'git commit -q --allow-empty -m next', '--check', asks])}"
+
+    def mq(check: str, *limits: str, **more: str) -> subprocess.Popen:
+        # In a scope of its own, as this may run inside a heavy run, where asking is over.
+        return subprocess.Popen(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "mq", "commit", "--into", "master",
+                                 "--build", "git commit -q --allow-empty -m next", "--check", check, *limits],
+                                cwd=repo, env=env | more, stderr=subprocess.PIPE, text=True)
+
+    for at in (repo, another):
+        subprocess.run(["git", "init", "-q", "-b", "master", at], env=env, check=True)
+        subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "first"], cwd=at, env=env, check=True)
+    order(held={"dispatch-lamp-warm": "the test lets it go"})
+
+    # The last one asks for nothing itself: mq asks for an agent's.
+    for check, may in ((asks, "0"), (asks_further_in, "0"), ("echo ran", "1")):
+        _, said = (refused := mq(check, "--room-wait", "1", ROOM_MAY=may)).communicate(timeout=120)
+        assert refused.returncode == 1 and "had waited 1 s for room on this machine" in said, said
+
+    lands = mq(asks, ROOM_MAY="0")
+    before = []
+    for line in lands.stderr:
+        before.append(line)
+        if "waits for room on this machine" in line:
+            break
+    order()
+    _, said = lands.communicate(timeout=120)
+    assert lands.returncode == 0 and "waits for room no longer" in said, "".join(before) + said
+
+
 @pytest.mark.parametrize(("said", "answer"), [("room: the kernel ended a process here\n", "room: the kernel ended a process here"), ("", None)])
 def test_the_hook_hands_its_agent_what_room_says_of_its_cgroup(
         monkeypatch: pytest.MonkeyPatch, in_process: Callable, said: str, answer: str | None) -> None:
@@ -633,8 +707,9 @@ def test_on_a_machine_that_takes_work_by_word_a_heavy_run_is_held_by_its_slice_a
     def run(*command: str, **more: str) -> subprocess.CompletedProcess:
         return subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--", "room", *command], env=held | more, capture_output=True, text=True, timeout=120)
     assert f"/{slice}/room-" in run("run", "--needs", "0.1G", "--", "cat", "/proc/self/cgroup").stdout, "a person's run goes whether it is open or not"
-    refused = run("run", "--may", "--needs", "0.1G", "--", "echo", "ran")
+    refused = run("run", "--may", "--needs", "0.1G", "--", "echo", "ran", ROOM_WAITS="/nowhere")
     assert (refused.returncode, refused.stdout) == (3, "") and "while other answers" in refused.stderr
+    assert "told of the wait" not in refused.stderr, "it never waited"
     assert run("open", "--until", time.strftime("%H:%M", time.localtime(time.time() + 3600))).returncode == 0
     assert run("run", "--needs", "0.1G", "--", "echo", "ran", ROOM_MAY="1").stdout == "ran\n"
 

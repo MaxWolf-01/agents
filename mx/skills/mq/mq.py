@@ -7,7 +7,7 @@
 
 Each target branch has one queue. Requests into one target land one at a time, in the order they were queued; requests into different targets run at the same time. A call queues its request, says on stderr at once whether it is running or at which position it waits and behind what, says so again when its turn comes, and returns when the request has landed or been refused. A call that is killed gives up its place. `status` lists the queues without joining one.
 
-In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. The commit is then checked by `run-checks` (`run-checks --help`), in a fresh clone of it on the machine that is best at that moment, this one among them, or on this one where the repo does not say what the check uses: a setup command installs the project's environment there, and the check runs after it. A setup that changes a tracked file, as one that rewrites a lockfile does, makes the request red before the check runs, each changed path in the reason; ignored and untracked files do not count. A repo says it with the dev shell of its `flake.nix`, which brings the tools: both commands run in it, on any machine that has nix. A repo without one is checked here until it has one, since nobody has said what its check uses. `commit --needs` adds what no flake brings, as memory or a GPU. It starts on the first of them that has room for it, and on this one where no other answers. An agent's request (ROOM_MAY=1 in the environment) whose check this machine would have to run and does not take now (`room may`) is refused with that reason; a person's is not. The check `true` sends nothing anywhere. Every command mq runs on this machine gets the caller's environment, less what `uv run` set for mq's own Python, so a project's tools find the project's environment and never mq's. A green check moves the target from that tip to the new commit. A setup, check or build still running at --deadline is stopped with its process group, which is killed where that does not end it, and its request is refused; a process it moved to a session of its own, as a daemon does, runs on. Nothing a request runs on this machine can use the queues of its repo: any mq call made on them, `status` included, is refused. A tip that moved in the meantime sends the request round again on the new tip.
+In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. The commit is then checked by `run-checks` (`run-checks --help`), in a fresh clone of it on the machine that is best at that moment, this one among them, or on this one where the repo does not say what the check uses: a setup command installs the project's environment there, and the check runs after it. A setup that changes a tracked file, as one that rewrites a lockfile does, makes the request red before the check runs, each changed path in the reason; ignored and untracked files do not count. A repo says it with the dev shell of its `flake.nix`, which brings the tools: both commands run in it, on any machine that has nix. A repo without one is checked here until it has one, since nobody has said what its check uses. `commit --needs` adds what no flake brings, as memory or a GPU. It starts on the first of them that has room for it, and on this one where no other answers. An agent's request (ROOM_MAY=1 in the environment) whose check this machine would have to run and does not take now (`room may`) is refused with that reason; a person's is not. The check `true` sends nothing anywhere. Every command mq runs on this machine gets the caller's environment, less what `uv run` set for mq's own Python, so a project's tools find the project's environment and never mq's. A green check moves the target from that tip to the new commit. A setup, check or build still running at --deadline is stopped with its process group, which is killed where that does not end it, and its request is refused; a process it moved to a session of its own, as a daemon does, runs on. The time a build waits for room in a `room run`, and a check for a machine that has room and answers, does not count towards --deadline: --room-wait limits it, and stderr says when such a wait begins and ends. Nothing a request runs on this machine can use the queues of its repo: any mq call made on them, `status` included, is refused. A tip that moved in the meantime sends the request round again on the new tip.
 
 Every checkout that has the target out follows it to the new commit and keeps its uncommitted changes. A checkout with an uncommitted change to a file the new commits also changed is not touched: its HEAD is detached at the old tip, and `git checkout <target>` there catches it up once that change is out of the way.
 
@@ -20,7 +20,7 @@ The landed commit's id goes to stdout, progress and refusals to stderr.
 Exit codes:
 
 - 0: landed.
-- 1: refused for another reason, which stderr gives, a check that exited 125 for want of a result among them; the target is unchanged.
+- 1: refused for another reason, which stderr gives, a check that exited 125 for want of a result and a wait for room past --room-wait among them; the target is unchanged.
 - 2: usage error.
 - 3: conflict: the branch does not merge into the target's tip; the target is unchanged.
 - 4: red: the setup or the check failed or was still running at --deadline, or the setup changed a tracked file; the target is unchanged, and that command's whole output stays in the file stderr names.
@@ -28,7 +28,7 @@ Exit codes:
 JSON schema (merge and commit, --json), on stdout for every outcome but a usage error:
 
     {"outcome": "landed|conflict|red|refused", "target": "str", "commit": "the landed commit, or null",
-     "reason": "str, empty for landed", "conflicts": ["path"], "tail": "the failed command's last lines",
+     "reason": "str, empty for landed", "conflicts": ["path"], "tail": "the last lines of the command that failed or was stopped",
      "log": "the whole output of a setup or check that did not pass, a path, or null", "followed": ["checkout"],
      "left": [{"checkout": "path", "at": "the old tip its HEAD is detached at", "why": "str"}]}
 
@@ -61,7 +61,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated
@@ -94,12 +94,12 @@ if [ -n "$setup" ]; then
 fi
 exec timeout --kill-after=30 "$deadline" sh -c "$check"
 """
-FINDS_WITHIN = 2 * 3600
-"""Seconds run-checks has for a machine to have room and to answer, beside those for the setup and the check, each of which may run twice where a machine is lost."""
 GRACE = 30
 """Seconds a stopped check or build has to end before it is killed. An mq it runs in another repo gets a part of them for its own check, and ends only once `move_branch.move` is done: killed before that, it leaves that repo's checkouts behind their branch."""
 RUNS_FOR = "MX_MQ_RUNS_FOR"
 """In the environment of everything a request runs: the git directory of each repo whose queue waits for it, one a line."""
+ROOM_WAITS = "ROOM_WAITS"
+"""In the environment of each command a request runs: the FIFOs that a `room run` in it (`room --help`), and `run-checks` for the check it sent, hold open while they wait, one a line: this mq's, then those of each mq whose check runs this one."""
 
 
 @dataclass
@@ -120,6 +120,9 @@ class Merge:
 
     deadline: int = 3600
     """Seconds the setup and the check may each run before it is stopped."""
+
+    room_wait: int = 7200
+    """Seconds the setup and the check may wait together for a machine that has room and answers, before they are stopped."""
 
     json: bool = False
     """Print the outcome as JSON on stdout."""
@@ -146,6 +149,9 @@ class Commit:
 
     deadline: int = 3600
     """Seconds the build, the setup and the check may each run before it is stopped. The time a machine takes to be free counts for none of them."""
+
+    room_wait: int = 7200
+    """Seconds the build may wait for room on this machine, and the setup and the check together for a machine that has room and answers, before they are stopped."""
 
     json: bool = False
     """Print the outcome as JSON on stdout."""
@@ -187,8 +193,8 @@ def main(args: "Merge | Commit | Status") -> int:
         if isinstance(args, Merge):
             what, candidate = args.branch, merging(args.branch, args.into, sys.stdin.read())
         else:
-            what, candidate = args.build, building(args.build, args.into, args.deadline)
-        result = land(args.into, what, candidate, args.check, args.setup, args.deadline, lambda tree: machine_for(getattr(args, "needs", ()), on_host.has_dev_shell(tree, "HEAD")))
+            what, candidate = args.build, building(args.build, args.into, args.deadline, args.room_wait)
+        result = land(args.into, what, candidate, args.check, args.setup, args.deadline, args.room_wait, lambda tree: machine_for(getattr(args, "needs", ()), on_host.has_dev_shell(tree, "HEAD")))
     except Outcome as refusal:
         result = refusal
     report(result)
@@ -221,7 +227,7 @@ def report(result: Outcome) -> None:
     if result.tail:
         print(result.tail, file=sys.stderr)
     if result.log:
-        say(f"the failed command's whole output: {result.log}")
+        say(f"the command's whole output: {result.log}")
     for left in result.left:
         say(f"{left['checkout']} did not follow and its HEAD is detached at {left['at']}, the old tip: {left['why']}. "
             f"With that out of the way, `git checkout {result.target}` there catches it up.")
@@ -257,10 +263,10 @@ def merging(branch: str, target: str, message: str) -> Candidate:
     return merge
 
 
-def building(command: str, target: str, deadline: int) -> Candidate:
+def building(command: str, target: str, deadline: int, room_wait: int) -> Candidate:
     def build(tree: Path, scratch: Path, tip: str) -> None:
-        if failed := failure(command, tree, scratch / "build.log", deadline):
-            raise Outcome("refused", target, reason=f"on {target} at {tip}, `{command}` {failed}", tail=tail(scratch / "build.log"))
+        if failed := failure(command, tree, scratch / "build.log", deadline, room_wait):
+            raise Outcome("refused", target, reason=f"on {target} at {tip}, `{command}` {failed.how}", tail=tail(scratch / "build.log"))
         head = git("rev-parse", "HEAD", cwd=tree).stdout.strip()
         if head == tip or git("merge-base", "--is-ancestor", tip, head, cwd=tree).returncode:
             raise Outcome("refused", target, reason=f"`{command}` left HEAD at {head}, which adds no commit to {target} at {tip}")
@@ -268,7 +274,7 @@ def building(command: str, target: str, deadline: int) -> Candidate:
     return build
 
 
-def land(target: str, what: str, candidate: Candidate, check: str, setup: str, deadline: int, machine: Callable[[Path], list[str]]) -> Outcome:
+def land(target: str, what: str, candidate: Candidate, check: str, setup: str, deadline: int, room_wait: int, machine: Callable[[Path], list[str]]) -> Outcome:
     ref = f"refs/heads/{target}"
     found = git("rev-parse", "--path-format=absolute", "--git-common-dir")
     if found.returncode or git("rev-parse", "--verify", "-q", ref).returncode:
@@ -297,10 +303,10 @@ def land(target: str, what: str, candidate: Candidate, check: str, setup: str, d
                     note(check=command, log=str(log))
                     installs = setup or default_setup(tree)
                     say(f"checking {new} with `{command}`{f' after `{installs}`' if installs else ''}, its output in {log}")
-                    if failed := failed_check(new, tree, log, installs, command, deadline, machine(tree)):
+                    if failed := failed_check(new, tree, log, installs, command, deadline, room_wait, machine(tree)):
                         kept = tempfile.mkstemp(prefix="mq-", suffix=".log")[1]
                         shutil.move(log, kept)
-                        raise Outcome("refused" if failed.endswith(GAVE_NONE) else "red", target, reason=f"on {what} on top of {target} at {tip}, {failed}", tail=tail(Path(kept)), log=kept)
+                        raise Outcome(failed.outcome, target, reason=f"on {what} on top of {target} at {tip}, {failed.how}", tail=tail(Path(kept)), log=kept)
                 try:
                     moved = move_branch.move(ref, tip, new, f"mq: {what}")
                 except move_branch.Refused as refusal:
@@ -329,15 +335,16 @@ def discard(tree: Path, scratch: Path) -> None:
         say(f"{scratch} could not be deleted whole; what is left of it is yours to delete")
 
 
-def failed_check(commit: str, tree: Path, log: Path, setup: str, check: str, deadline: int, machine: list[str]) -> str:
-    """Which of the commit's setup and check failed on the machine they ran on, and how; empty where both passed. What
+def failed_check(commit: str, tree: Path, log: Path, setup: str, check: str, deadline: int, room_wait: int, machine: list[str]) -> Failure | None:
+    """Which of the commit's setup and check failed on the machine they ran on, and how; None where both passed. What
     `run-checks` itself says, the tests it ran elsewhere among it, goes to this call's stderr."""
     asked = shlex.join([RUN_CHECKS, *machine, "--as", check, "--commit", commit, "bash", "-c", SET_UP_AND_CHECK, "mq", str(deadline), commit, setup, check])
-    failed = failure(asked, tree, log, 4 * deadline + FINDS_WITHIN, held_to=deadline, errors_apart=True)
+    # Four times: the setup and the check, each of which runs again where its machine is lost.
+    failed = failure(asked, tree, log, 4 * deadline, room_wait, held_to=deadline, called=check)
     if failed and (said := re.search(rf"^{re.escape(SETUP_SAYS.format(commit))} (exited|changed) (.*)$", log.read_text(errors="replace"), re.M)):
         how = f"changed tracked files, which would land without the change: {said[2]}" if said[1] == "changed" else overdue(deadline) if int(said[2]) in RAN_OUT else "failed"
-        return f"`{setup}` {how}"
-    return failed and f"`{check}` {failed}"
+        return Failure(f"`{setup}` {how}")
+    return failed and replace(failed, how=f"`{check}` {failed.how}")
 
 
 @contextmanager
@@ -470,37 +477,89 @@ def running_for() -> list[str]:
     return list(filter(None, os.environ.get(RUNS_FOR, "").split("\n")))
 
 
-def failure(command: str, tree: Path, log: Path, deadline: int, held_to: int = 0, errors_apart: bool = False) -> str:
-    """How the command failed, empty where it exits 0. `held_to` is the deadline a `timeout` inside it keeps, where one does. Its stderr goes to the log too, or with `errors_apart` to this call's. It runs in a process group of its own, which goes with this process when it is stopped."""
+@dataclass
+class Failure:
+    how: str
+    outcome: str = "red"
+
+
+def failure(command: str, tree: Path, log: Path, deadline: float, room_wait: float, held_to: int = 0, called: str = "") -> Failure | None:
+    """How the command failed, None where it exits 0. `held_to` is the deadline a `timeout` inside it keeps, where one does. `called` is what to say of it for a command that speaks for itself: its stderr goes to this call's then, and else to the log. It runs in a process group of its own, which goes with this process when it is stopped."""
+    waits = log.with_name("room-waits")
+    waits.unlink(missing_ok=True)
+    os.mkfifo(waits)
     with open(log, "wb") as out:
         # Held back until the `try` that ends the command, since a signal before it would leave the command running.
         unheld = signal.pthread_sigmask(signal.SIG_BLOCK, move_branch.ENDINGS)
-        process = subprocess.Popen(command, shell=True, cwd=tree, stdin=subprocess.DEVNULL, stdout=out, stderr=None if errors_apart else subprocess.STDOUT, start_new_session=True,
+        process = subprocess.Popen(command, shell=True, cwd=tree, stdin=subprocess.DEVNULL, stdout=out, stderr=None if called else subprocess.STDOUT, start_new_session=True,
+                                   env={**os.environ, ROOM_WAITS: "\n".join(filter(None, [str(waits), os.environ.get(ROOM_WAITS)]))},
                                    preexec_fn=lambda: let_through(unheld))
         try:
             signal.pthread_sigmask(signal.SIG_SETMASK, unheld)
-            if ended(process.pid, deadline):
+            overran = past_a_limit(called or command, process.pid, waits, deadline, room_wait)
+            if not overran:
                 return said_by(process.wait(), held_to)
             end(process)
-            return cut_off(deadline, held_to)
+            return stopped(overran, held_to)
         except BaseException:
             end(process)
             raise
 
 
-def said_by(status: int, held_to: int) -> str:
+def stopped(overran: Failure, held_to: int) -> Failure:
+    """A command with a `timeout` inside had each of its steps stopped at the deadline, so what took the whole of its time was machines that were lost."""
+    return Failure(GAVE_NONE, "refused") if held_to and overran.outcome == "red" else overran
+
+
+def said_by(status: int, held_to: int) -> Failure | None:
     if held_to and status in RAN_OUT:
-        return overdue(held_to)
-    return {0: "", 125: GAVE_NONE}.get(status, "failed")
+        return Failure(overdue(held_to))
+    return {0: None, 125: Failure(GAVE_NONE, "refused")}.get(status, Failure("failed"))
 
 
-def cut_off(deadline: int, held_to: int) -> str:
-    """Why a command was ended at `deadline`: with one that a `timeout` inside it keeps, it waited for a machine all along."""
-    return GAVE_NONE if held_to else overdue(deadline)
-
-
-def overdue(deadline: int) -> str:
+def overdue(deadline: float) -> str:
     return f"was still running after {deadline} s and was killed"
+
+
+def past_a_limit(command: str, pid: int, waits: Path, deadline: float, room_wait: float) -> Failure | None:
+    """Which limit the command reached, None once it has ended. Its time counts towards `room_wait` while a wait holds the FIFO open, else towards `deadline`."""
+    ran = waited = 0.0
+    waiting = False
+    fifo = reading(waits)
+    try:
+        while True:
+            since = time.monotonic()
+            if ended(pid, room_wait - waited if waiting else deadline - ran, fifo):
+                return None
+            took = time.monotonic() - since
+            if waiting:
+                waited += took
+            else:
+                ran += took
+            if waiting and waited >= room_wait:
+                return Failure(f"had waited {room_wait} s for room (--room-wait) and was stopped, though nothing in it is known to have failed; "
+                               "`room list` on its machine shows what runs heavy there", "refused")
+            if ran >= deadline:
+                return Failure(overdue(deadline))
+            try:
+                held = bool(os.read(fifo, 4096))
+            except BlockingIOError:  # held open, with no new line in it
+                continue
+            if held and not waiting:
+                say(f"`{command}` waits for room, {room_wait - waited:.0f} s more at most, and its deadline stands still")
+            if waiting and not held:
+                say(f"`{command}` waits for room no longer, after {waited:.0f} s of waiting in all")
+            if not held:
+                # Once its writers are gone a FIFO reads as ended until it is opened anew; the old one stays open until then, which keeps a line written in between.
+                fifo, old = reading(waits), fifo
+                os.close(old)
+            waiting = held
+    finally:
+        os.close(fifo)
+
+
+def reading(fifo: Path) -> int:
+    return os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
 
 
 def let_through(mask: set[signal.Signals]) -> None:  # pragma: no cover: runs between fork and exec; test_a_call_signalled_at_an_edge_of_its_check_ends_with_it holds it
@@ -534,12 +593,11 @@ def running(group: int) -> list[int]:
     return pids
 
 
-def ended(pid: int, within: float) -> bool:
-    """Whether the process has ended, waiting up to that many seconds for it."""
-    ready = [pid]
+def ended(pid: int, within: float, *or_read: int) -> bool:
+    """Whether the process has ended, waiting for it up to that many seconds or until one of the files can be read."""
     with suppress(ProcessLookupError), open(os.pidfd_open(pid)) as process:
-        ready = select.select([process], [], [], max(0, within))[0]
-    return bool(ready)
+        return process in select.select([process, *or_read], [], [], max(0, within))[0]
+    return True
 
 
 def tail(log: Path) -> str:

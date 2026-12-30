@@ -314,8 +314,10 @@ def test_a_message_another_session_sent_is_on_its_turn_under_that_sessions_name(
     t = tmp_path / "t.jsonl"
     t.write_text(transcript.read_text() + "".join(json.dumps(e) + "\n" for e in entries))
     page = view_of(worked_example, t)
-    assert {row.key: [(s.name, s.text) for s in row.turn.sent] for row in page.rows if row.turn.sent} == {
+    assert {row.key: [(s.who, s.text) for s in row.turn.sent] for row in page.rows if row.turn.sent} == {
         "03": [("agents-d2", "merged, the tree is yours"), ("another session", "me too")], "04": [("agents-d2", "ruled good to ship, dispatch both")]}
+    copied = session_page.conversation(page, metadata=False)
+    assert "**Session agents-d2**\n\nmerged, the tree is yours" in copied and "**Another session**\n\nme too" in copied
     said = messages_of(page)
     assert {key: [m[: len(s)] for m, s in zip(said[key], start)] for key, start in SAMPLE.items()} == SAMPLE
     assert {key: len(m) for key, m in said.items()} == {key: len(start) for key, start in SAMPLE.items()}

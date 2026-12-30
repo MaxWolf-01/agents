@@ -15,6 +15,8 @@ A line that drops, or this machine asleep, costs nothing: the run goes on there,
 
 A pytest test says what it needs with `@pytest.mark.needs("gpu")`, and `-m gpu` selects it; run-checks loads the mark's plugin itself. The tests that need what the first machine did not offer run next, alone, by the same command, on a machine that offers it, and ask for the memory that they need themselves, not for what the whole command did. Those that no other machine could run go to this one whatever `room may` says. A test that needs `gpu` is always one of them, unless the command was placed for it. The end says which tests went where, and names each that skipped itself, with its reason. A test that no machine could run fails the call, by name. Another test runner takes part through CHECK_OFFERS, CHECK_REPORT and CHECK_ONLY, as check_needs.py beside this script describes.
 
+ROOM_WAITS in the environment names FIFOs, as `room --help` has it: this holds them open for as long as the command runs on no machine, whether it waits for room on one or for one that takes it.
+
 Exit codes: the command's own; where every run passed and a test found no machine, 1; 125 where there is no result, as after a wrong option, which stderr explains.
 
 Examples:
@@ -41,8 +43,11 @@ import time
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field, replace
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 from queue import Empty, SimpleQueue
+from types import ModuleType
 from typing import Annotated, Literal, NoReturn, TextIO
 
 import tyro
@@ -130,6 +135,8 @@ class Options:
 
 def main() -> int:
     on_host.leave_uvs_environment(os.environ)
+    # Told by this call alone: a run that waits here may have another beside it that goes on elsewhere.
+    told = os.environ.pop("ROOM_WAITS", "").splitlines()
     if sys.argv[1:] == ["__end-what-is-left"]:
         return end_what_is_left()
     given, command = split(sys.argv[1:])
@@ -155,7 +162,7 @@ def main() -> int:
     in_shell = on_host.has_dev_shell(top, commit)
     asked = Asked(on_host.home_of(top), commit, (*(DEV_SHELL if in_shell else ()), *command), (*options.needs, *(("nix",) if in_shell else ())), options.bring, options.here, options.label or " ".join(command),
                   options.account or os.environ.get("DISPATCH_ACCOUNT") or base_harness.session_account() or "personal", options.eta)
-    runs = carried_out(asked, top)
+    runs = carried_out(asked, top, Wait(told))
     print("\n".join(f"run-checks: {line}" for line in summary(runs)), file=sys.stderr)
     return verdict(runs)
 
@@ -235,7 +242,7 @@ def run_of(kept: dict) -> Run:
                | {"ran": tuple(kept["ran"]), "skipped": tuple(map(tuple, kept["skipped"]))})
 
 
-def carried_out(asked: Asked, top: Path) -> list[Run]:
+def carried_out(asked: Asked, top: Path, wait: Wait) -> list[Run]:
     """Every run of the call, those an earlier one of the same started included."""
     home = STATE / asked.key
     forget_old_logs()
@@ -249,7 +256,7 @@ def carried_out(asked: Asked, top: Path) -> list[Run]:
         try:
             on_a_stop(stop)
             while upcoming := next_run(asked.needs, state.runs):
-                out = Out(asked, top, state, upcoming)
+                out = Out(asked, top, state, upcoming, wait)
                 state.runs.append(out.result())
                 state.keep()
             on_a_stop(signal.SIG_IGN)  # the result is there, and only to be told
@@ -327,7 +334,7 @@ class Tried:
         needs, only = self.upcoming.needs, self.upcoming.only
         if only:
             on_host.write(host, tree, "only", "".join(f"{test.id}\n" for test in only))
-        held, most = held_to(needs), (self.machine["most_kb"] or 0) // 1048576
+        held, most = held_to(needs), (self.machine["for_one_kb"] or 0) // 1048576
         # The tests left ask for little, so one that needs more is left again and asks for that. Their label is their own,
         # since `room` takes what a run of that name held for what the next one needs.
         label, most = (f"{asked.label}, the tests left", min(most, HEAVY)) if only else (asked.label, most)
@@ -363,11 +370,25 @@ class Tried:
         return False
 
 
+class Wait:
+    """What tells the readers of `fifos` (ROOM_WAITS, `room --help`) of the time in which the command runs nowhere."""
+
+    def __init__(self, fifos: Sequence[str]) -> None:
+        self.fifos, self.held = fifos, []
+
+    def goes_on(self, waits: bool) -> None:
+        if waits and not self.held and self.fifos:
+            self.held = room_itself().told_of_a_wait(self.fifos)
+        elif not waits:
+            while self.held:
+                os.close(self.held.pop())
+
+
 class Out:
     """The run that is out, on as many machines as it is tried on."""
 
-    def __init__(self, asked: Asked, top: Path, state: State, upcoming: Next) -> None:
-        self.asked, self.top, self.state, self.upcoming = asked, top, state, upcoming
+    def __init__(self, asked: Asked, top: Path, state: State, upcoming: Next, wait: Wait) -> None:
+        self.asked, self.top, self.state, self.upcoming, self.wait = asked, top, state, upcoming, wait
         self.patient = not any(run.status for run in state.runs)
         self.news: SimpleQueue = SimpleQueue()
         self.failed: dict[str, str] = {}
@@ -394,6 +415,7 @@ class Out:
         looked = -LOOK
         while True:
             now, tries = time.monotonic(), [one.now for one in self.tries]
+            self.wait.goes_on(not any(one.phase == "runs" and lives(one, now) for one in tries))
             want = wanted(tries, now)
             if want and now - looked >= LOOK:
                 looked = now
@@ -663,7 +685,7 @@ def this_machine(needs: Sequence[str]) -> dict | None:
     most = max((int(word[4:-1]) for word in offers if word.startswith("mem=")), default=0)
     if held_to(needs) > most or any(need not in offers for need in needs if "=" not in need):
         return None
-    return {"target": on_host.this_host(), "offers": [word for word in offers if "=" not in word], "most_kb": most * 1048576, "refusal": None}
+    return {"target": on_host.this_host(), "offers": [word for word in offers if "=" not in word], "for_one_kb": most * 1048576, "refusal": None}
 
 
 def of_an_agent() -> bool:
@@ -685,6 +707,16 @@ def hosts(*args: str) -> subprocess.CompletedProcess[str]:
 
 def room(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([shutil.which("room") or ROOM, *args], capture_output=True, text=True)
+
+
+def room_itself() -> ModuleType:
+    """`room` as a module, for the one way there is to tell of a wait."""
+    sys.dont_write_bytecode = True  # its directory is on PATH
+    loader = SourceFileLoader("room", ROOM)
+    module = module_from_spec(spec_from_loader("room", loader))
+    sys.modules["room"] = module  # where its dataclasses look themselves up
+    loader.exec_module(module)
+    return module
 
 
 def show(new: bytes) -> None:

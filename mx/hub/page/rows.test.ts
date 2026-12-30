@@ -35,8 +35,10 @@ test("a session's name stands in its id's place, and what mx calls it beside, ea
   expect(all(row({ called: "k7m4" }), "span.sid")).toEqual([]);
 });
 
-test("a click on a row goes to its unit", () => {
-  expect(click(row(), "button.nav")).toEqual({ go: "a1b2c3d4-0000" });
+test("a row is a link to its session, whose click goes there in this tab", () => {
+  expect(click(row(), "a.nav")).toEqual({ go: "a1b2c3d4-0000" });
+  const died = killed(rail({ units: [unit("k", { state: "ended", killed: { at: NOW, cause: "x" } })] })), found = foundRows(rail(), [unit("laptop/f")], null, []);
+  expect([row(), div(died), div(found)].map((r) => all(r, "a.nav")[0]!.props.href)).toEqual(["/u/a1b2c3d4-0000", "/u/k", "/u/laptop/f"]);
 });
 
 test("a row shows its number's key only up to 9", () => {
@@ -96,7 +98,7 @@ test("a turn record unseen fills no mark of the unit you are in", () => {
   expect([marks(u), marks(u, "a")]).toEqual([["needs"], []]);
 });
 
-test("a --tty job waiting on you draws its mark alone, whatever else the session waits for, which its words still say", () => {
+test("a job waiting on you draws its mark alone, whatever else the session waits for, which its words still say", () => {
   const u = { tty_job: { job: "apt", command: "sudo apt-get install -y pcscd", at: 0 }, needs_you: { questions: 1, todos: 0, unseen: false } };
   const line = "job apt waits for you: sudo apt-get install -y pcscd";
   expect([marks(u), marks({ ...u, state: "waiting" }), says(u), saidLine(unit("a", u)), texts(row(u), "span.tty")])
@@ -157,12 +159,12 @@ test("those that closed unexpectedly stand in a list of their own, the last firs
 test("...each saying when and of what, a click on it or its button resuming it, and one that takes it off as read", () => {
   const rows = div(killed(rail({ units: [died("a")] })));
   expect([texts(rows, "span.when"), texts(rows, "span.cause")]).toEqual([[dayClock(AT * 1000)], ["out of memory"]]);
-  expect([click(rows, "button.nav"), click(rows, "button.resume"), click(rows, "button.mark-read", "mark read")]).toEqual([{ resume: "a" }, { resume: "a" }, { read: "a" }]);
+  expect([click(rows, "a.nav"), click(rows, "button.resume"), click(rows, "button.mark-read", "mark read")]).toEqual([{ resume: "a" }, { resume: "a" }, { read: "a" }]);
 });
 
 test("...and one whose host does not answer is gone to, with nothing to do of it there", () => {
   const rows = div(killed(rail({ units: [died("a", { unreachable: { at: 5 }, host: "laptop" })] })));
-  expect([click(rows, "button.nav"), all(rows, "span.died-acts button")]).toEqual([{ go: "a" }, []]);
+  expect([click(rows, "a.nav"), all(rows, "span.died-acts button")]).toEqual([{ go: "a" }, []]);
 });
 
 test("a host that records none is named over them, its command copied by a click, also with none to list or the rows folded", () => {
@@ -196,7 +198,7 @@ test("one taken off the list leaves it, its row there a while longer to put it b
 
 test("the search's rows go to what they name from there, the one enter goes to marked, and say what is left to read", () => {
   const hits = [unit("a"), unit("b")], rows = foundRows(rail(), hits, "b", [["pc", 0], ["laptop", 12]]);
-  expect(all(div(rows), "button.picked").map((b) => b.props.do)).toEqual([{ pick: "b" }]);
+  expect(all(div(rows), "a.picked").map((b) => b.props.do)).toEqual([{ pick: "b" }]);
   expect([text(rows.at(-1)!), texts(div(foundRows(rail(), [], null, [])), "div.found-none")]).toEqual(["reading laptop's transcripts, 12 to go", ["no session matches"]]);
 });
 
@@ -213,7 +215,7 @@ test("a failed start says why, and offers the form again until a session came of
   expect([texts(failed, "span.phase"), click(failed, "button.again"), click(failed, "button.close", "dismiss")]).toEqual([["not started: no such model"], { again: "k1" }, { dismiss: "k1" }]);
   expect(all(failed, "button.nav")[0]!.props.title).toBe(`failed start: ${error}\n~/repos/.alpha · claude · work · opus · high · auto\nfirst prompt: Mend it\nall of it`);
   const landed = div(listed(rail({ starts: [start({ error, unit: "a" })], units: [unit("a", { number: 1 })] })));
-  expect([all(landed, "button.again"), click(landed, "div.failed button.nav")]).toEqual([[], { go: "a" }]);
+  expect([all(landed, "button.again"), click(landed, "div.failed a.nav")]).toEqual([[], { go: "a" }]);
 });
 
 test("every session of a host moves to another by a click asked again, offered while this host and another answer", () => {

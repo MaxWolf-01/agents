@@ -8,7 +8,7 @@ what waits.
 
 Each machine keeps the workers asked for on it, and it alone starts them, so none starts twice. Their order across all
 machines is kept on one, the keeper, whose entry in the machines list names it (`hosts --help`: "queue"): it says which starts next, and where.
-A worker starts on the first machine that offers what it needs and says it has room, in the order `hosts place` gives; one
+A worker starts on the first machine that offers what it needs, can run its base harness and says it has room, in the order `hosts place` gives; one
 that finds none lets those behind it past. A machine that takes work by word is asked for one worker while it is open (`hosts open`),
 and else only while no other machine answers.
 
@@ -30,7 +30,7 @@ Examples:
 
     queue
     queue --json | jq '.waiting[] | {name, why}'
-    queue add dispatch-lamp-hub --needs gpu -- dispatch ctl --host {} spawn hub opus
+    queue add dispatch-lamp-hub --needs gpu --harness claude -- dispatch ctl --host {} spawn hub opus
     queue wait dispatch-lamp-hub --deadline 3600
     queue first yapit-release
     queue hold lamp-hub lamp-menu --until yapit-training
@@ -128,7 +128,7 @@ class Add:
     to start on. It runs on this machine, in the directory this runs in, and exits 0 once the worker runs, 3 where that
     machine has no room after all, 255 where the line to it was lost.
 
-    Exit 1: it waits already.
+    Exit 1: it waits already, no machine's entry names its account, or no machine could take it, as the machines say now.
     """
 
     name: Positional[str]
@@ -137,12 +137,17 @@ class Add:
     """The account it runs on."""
     needs: Annotated[tuple[str, ...], UseAppendAction, arg(metavar="CAPABILITY")] = ()
     """A capability it needs, as `hosts place` takes it."""
+    harness: Annotated[str, arg(metavar="BASE-HARNESS")] = ""
+    """The base harness it runs on, as `hosts place` takes it. A worker that waits already goes on waiting if every machine loses its login."""
 
     def run(self, command: Sequence[str]) -> int:
         if not command:
             die("add takes the command that starts it after `--`, `{}` being the user@host")
         item = Item(self.name, time.time(), hosts.here(), os.getcwd(), os.environ.get("SSH_AUTH_SOCK", ""), self.account, self.needs, tuple(command),
-                    ("env", f"PATH={os.environ['PATH']}", str(Path(__file__).resolve())))
+                    ("env", f"PATH={os.environ['PATH']}", str(Path(__file__).resolve())), self.harness)
+        if why := hosts.no_such_account(hosts.worker_entries(), self.account) or no_machine(item, look()):
+            print(f"queue: {called(self.name)} is not taken: {why}", file=sys.stderr)
+            return 1
         with changing() as change:
             if self.name in [one.name for one in change.state.waiting]:
                 print(f"queue: {self.name} waits already", file=sys.stderr)
@@ -444,6 +449,7 @@ class Item:
     needs: tuple[str, ...]
     command: tuple[str, ...]
     by: tuple[str, ...] = ()  # what runs `queue` there, where an ssh command may find less than whoever asked
+    harness: str = ""  # the base harness it runs on; empty for one that was asked for without it
 
     @property
     def checkout(self) -> str:
@@ -593,17 +599,24 @@ def turns(state: State, readings: Sequence[Reading], not_now: Mapping[str, str] 
         tied = state.only.get(item.name)
         on = [r for r in possible if tied in (None, r.host)]
         first = item.name in state.first
-        said = {r.target: hosts.refusal(r, first) or hosts.by_word(r, readings, begun_on) or not_now.get(r.target) or kept.get(r.host) for r in on}
+        said = {r.target: hosts.cannot_run(r, item.harness) or hosts.refusal(r, first) or hosts.by_word(r, readings, begun_on) or not_now.get(r.target) or kept.get(r.host) for r in on}
         fits = sorted((r for r in on if not said[r.target]), key=hosts.rank)
         if fits:
             why[item.name] = "after the one before it" if start else "it starts"
             start = start or (item, fits[0].target)
         elif on:
             why[item.name] = "; ".join(f"{r.host}: {said[r.target]}" for r in on)
-            kept |= {r.host: f"{called(item.name)} goes first" for r in on if first}
+            kept |= {r.host: f"{called(item.name)} goes first" for r in on if first and not hosts.cannot_run(r, item.harness)}
         else:
             why[item.name] = f"it may go to {tied} alone, which does not offer what it needs"
     return Turns(start, tuple(never), why)
+
+
+def no_machine(item: Item, readings: Sequence[Reading]) -> str | None:
+    """Why no machine takes <item>, not even later, as they are now; None where one may."""
+    if possible := [r for r in readings if hosts.could_ever(r, item.account, item.needs, item.source)]:
+        return (why := hosts.none_runs(possible, item.harness)) and f"no machine can run a worker on {item.harness}: {why}"
+    return f"no machine could ever take it: none on account {item.account} offers {' '.join(item.needs) or 'to run workers'}"
 
 
 def settled(state: State, readings: Sequence[Reading], at: float, waited: Collection[str] = ()) -> State:
@@ -735,8 +748,7 @@ def one_look() -> State:
         state = load()
         now = turns(state, readings, not_now, later)
         for item in now.never:
-            leave(item.name, Ended(time.time(), 1, f"no machine could ever take {called(item.name)}: none on account {item.account} offers "
-                                                   f"{' '.join(item.needs) or 'to run workers'}", asked=item.asked))
+            leave(item.name, Ended(time.time(), 1, f"{called(item.name)} left the queue: {no_machine(item, readings)}", asked=item.asked))
         if not now.start:
             if now.never:
                 continue
@@ -1120,7 +1132,9 @@ class Watch:
 def look() -> list[Reading]:
     """What every machine says now."""
     entries = hosts.worker_entries()
-    return [hosts.reading(entry, answer) for entry, answer in zip(entries, hosts.probe_all(entries))]
+    # A worker that starts where it was asked for finds its programs on the PATH it was asked for with.
+    paths = {one.source: word.removeprefix("PATH=") for one in load().waiting for word in one.by if word.startswith("PATH=")}
+    return [hosts.reading(entry, answer) for entry, answer in zip(entries, hosts.probe_all(entries, paths))]
 
 
 # --- what a reader sees
