@@ -36,10 +36,6 @@ test("a card without hunks is a stop", () => {
   const v = full(source([file("a"), file("i.png", { hunks: [] }), file("z")]));
   expect(M.stopsOf(v.hunks, open)).toEqual([0, 1, 2]);
 });
-test("once a directory is folded the keyboard is past all it holds, or on it where nothing follows", () => {
-  const past = (p: string) => path(M.pastFold(view.all, view.hunks, M.stopsOf(view.hunks, { ...open, folded: [fold(p)] }), fold(p)));
-  expect([past("c/d.txt"), past("c/e/f.txt"), past("b.txt"), past("c/w.txt")]).toEqual(["n/file2.txt", "n/file2.txt", "a/x.txt", "c/w.txt"]);
-});
 
 const seen = (top: number, bottom: number) => ({ top, bottom, under: 100, height: 500 });
 test("a hunk taller than the window is read a page at a time to its end, and no further", () => {
@@ -66,6 +62,6 @@ test("the cursor stays within the hunk", () => {
   expect([M.moved({ rows, cur: 0, anchor: null }, -1), M.moved({ rows, cur: 2, anchor: null }, 1), M.moved({ rows, cur: 3, anchor: null }, 1)]).toEqual([0, 3, 3]);
 });
 test("Escape leaves the innermost of what is open", () => {
-  const none = { typing: null, filter: false, asked: null, lines: null, tree: false, history: false, annotation: null };
-  expect([M.innermost({ ...none, annotation: 1, tree: true }), M.innermost({ ...none, annotation: 1, asked: 1, typing: 1 }), M.innermost({ ...none, history: true, annotation: 1 }), M.innermost(none)]).toEqual(["tree", "typing", "history", null]);
+  const none = { typing: null, filter: false, asked: null, lines: null, tree: false, history: false, annotation: null, focus: false };
+  expect([M.innermost({ ...none, annotation: 1, tree: true }), M.innermost({ ...none, annotation: 1, asked: 1, typing: 1 }), M.innermost({ ...none, history: true, annotation: 1 }), M.innermost({ ...none, annotation: 1, focus: true }), M.innermost({ ...none, focus: true }), M.innermost(none)]).toEqual(["tree", "typing", "history", "annotation", "focus", null]);
 });

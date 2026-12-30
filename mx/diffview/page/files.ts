@@ -92,8 +92,7 @@ export function treeOf(files: readonly FileDiff[]): Dir {
 
 // ---- folded directories
 
-/** A directory folded in the tree and on the page, in the changed files of a source or in its untouched ones. The root has no row in the
- * tree, so folding it takes its own files alone. */
+/** A directory folded in the tree and on the page, in the changed files of a source or in its untouched ones. */
 export interface Fold {
   si: number;
   changed: boolean;
@@ -102,8 +101,7 @@ export interface Fold {
 export const foldKey = (fold: Fold): string => [fold.si, fold.changed, fold.dir].join(":");
 /** The directory a file stands in, as the tree heads it. */
 export const foldOf = (x: Placed): Fold => ({ si: x.si, changed: changed(x.f), dir: dirOfPath(x.f.path) });
-export const holds = (fold: Fold, x: Placed): boolean => x.si === fold.si && changed(x.f) === fold.changed
-  && (fold.dir ? x.f.path.startsWith(fold.dir) : !x.f.path.includes("/"));
+export const holds = (fold: Fold, x: Placed): boolean => x.si === fold.si && changed(x.f) === fold.changed && x.f.path.startsWith(fold.dir);
 /** The outermost folded directory a file is in. */
 export function foldHolding(folded: Iterable<Fold>, x: Placed): Fold | null {
   let out: Fold | null = null;

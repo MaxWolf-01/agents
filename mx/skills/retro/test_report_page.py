@@ -576,6 +576,22 @@ with sync_playwright() as pw:
     page.goto(f"http://127.0.0.1:{server.server_port}/{page_path}")
     page.wait_for_selector(".row")
     page.keyboard.press("j")
+    levels = lambda: [page.locator("body.open").count(), page.locator("#sh-body details[open]").count()]
+    seen["levels"] = [levels()]
+    for key in "oOOoO":
+        page.keyboard.press(key)
+        seen["levels"].append(levels())
+    seen["shut, in hand"] = page.locator("#v-grouped .row.sel").count()
+    page.keyboard.press("j")
+    seen["on from it"] = page.inner_text("#pos")
+    page.keyboard.press("Escape")
+    page.keyboard.press("o")
+    folds = page.locator(".wrap details")
+    seen["more areas"] = page.get_attribute("#more", "aria-expanded")
+    seen["whole page"] = [levels()[0], folds.count() > 0 and folds.count() == page.locator(".wrap details[open]").count()]
+    page.keyboard.press("O")
+    seen["whole page"].append(page.locator(".wrap details[open]").count())
+    page.keyboard.press("j")
     seen["pos"] = page.inner_text("#pos")
     seen["timeline"] = page.inner_text("#sh-body .tl")
     page.keyboard.press("j")
@@ -629,6 +645,9 @@ with sync_playwright() as pw:
     page.keyboard.press("ArrowRight")
     page.keyboard.press("Enter")
     seen["bar"] = [page.inner_text("#pos"), page.inner_text("#sh-body h3"), page.locator("#sh-body .said").count()]
+    page.keyboard.press("O")
+    page.keyboard.press("o")
+    seen["bar again"] = page.inner_text("#pos")
     page.keyboard.press("Escape")
     seen["bar closed"] = page.locator("body.open").count()
     seen["rulings"] = page.locator(".page-card details").count()
@@ -687,12 +706,17 @@ def test_the_page_in_a_browser_opens_entries_shows_their_timeline_and_artefacts_
     (agent / "show/hub").mkdir(parents=True)
     (agent / "show/hub/before-after.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>')
     (agent / "retro/report.md").write_text(SECOND.replace(
-        "- **Code lens**: architecture\n", "- **Code lens**: architecture\n- **Artefacts**: `show/hub/before-after.svg`\n", 1))
+        "- **Code lens**: architecture\n", "- **Code lens**: architecture\n- **Artefacts**: `show/hub/before-after.svg`\n", 1).replace(
+        "- **Cause**: `mx/skills/dispatch/SKILL.md:42`\n", "- **Cause**: `mx/skills/dispatch/SKILL.md:42`\n\n#### Evidence and references\n\n- twelve runs\n", 1))
     (agent / "retro/prompting.json").write_text(json.dumps(CHARTS))
     report_page.render(agent / "retro/report.md", agent / "retro/report.html")
     done = browsing.run(["probe", agent, "retro/report.html"], code=PROBE)
     assert done.returncode == 0, done.stderr[-2000:]
     seen = json.loads(done.stdout)
+    assert seen["levels"] == [[1, 0], [1, 1], [1, 0], [0, 0], [1, 0], [0, 0]], "the entry, then its evidence, and back"
+    assert seen["shut, in hand"] == 1 and seen["on from it"].startswith("F3")
+    assert seen["more areas"] == "true"
+    assert seen["whole page"] == [0, True, 0]
     assert seen["pos"].startswith("F1 · dispatch")
     assert seen["timeline"] == "2026-10-12 live → 2026-10-19 taken up as faster-suite"
     assert seen["third"].startswith("A1 · hub") and seen["images"] == ["../show/hub/before-after.svg"]
@@ -709,7 +733,7 @@ def test_the_page_in_a_browser_opens_entries_shows_their_timeline_and_artefacts_
     assert alone < every and picked == alone + 1, "a chosen area stays in sight once the rest fold away"
     assert seen["by weight"] == [True, "by weight"]
     assert seen["bar of messages"] == ["week of 5 Oct", "Annoyed or angry", 2]
-    assert seen["bar"] == ["week of 19 Oct", "Annoyed or angry", 5] and seen["bar closed"] == 0
+    assert seen["bar"] == ["week of 19 Oct", "Annoyed or angry", 5] and seen["bar again"] == "week of 19 Oct" and seen["bar closed"] == 0
     assert seen["errors"] == []
 
 

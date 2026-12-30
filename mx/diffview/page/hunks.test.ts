@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { edited, file, full, grown, lines, numbers, source } from "./fixtures.ts";
-import { applyHunks, closeWhole, expandAbove, expandBelow, gapAbove, gapBelow, gapsOf, joined, nothingToOpen, openWhole, reopen, rowsOf, widened } from "./hunks.ts";
+import { edited, file, full, grown, lines, numbers, source, untouched } from "./fixtures.ts";
+import { applyHunks, closeWhole, expandAbove, expandBelow, gapAbove, gapBelow, gapsOf, joined, nothingToOpen, opensWhole, openWhole, reopen, rowsOf, widened } from "./hunks.ts";
 
 const gaps = (f: ReturnType<typeof grown>["f"]) => [...f.hunks.map((_, hi) => gapAbove(f, hi)), gapBelow(f, f.hunks.length - 1)];
 
@@ -37,6 +37,15 @@ test("the whole file opens to its last line, and closing it goes back to what wa
   expect(gaps(f)).toEqual([0, 33, 17]);
   const bare = grown();
   expect(closeWhole(bare.f, openWhole(bare.f, undefined, bare.texts))).toBeNull();
+});
+test("a file has more to open while a gap is left, more to close once all of it is open, and neither where its hunks are the whole of it", () => {
+  const { f, texts } = grown(), bare = grown().f;
+  expect(opensWhole(f)).toBe(true);
+  openWhole(f, undefined, texts);
+  expect([gaps(f), opensWhole(f)]).toEqual([[0, 0, 0], true]);
+  delete bare.length;
+  const tail = untouched("t", lines(9), 1, 8), all = untouched("w", lines(9), 1, 9);
+  expect([opensWhole(bare), opensWhole(file("i", { hunks: [], length: 3 })), opensWhole(tail), opensWhole(all)]).toEqual([false, false, true, false]);
 });
 test("what was opened is opened again on the page's next load, and a hunk the diff lost is passed over", () => {
   const { f, texts } = grown(), opened = widened(widened(widened(undefined, 0, 16, 0), 0, 0, 20), 1, 13, 0);

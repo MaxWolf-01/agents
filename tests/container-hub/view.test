@@ -2114,7 +2114,8 @@ def the_queue(w: World) -> None:
     off = lambda: v.locator("#queue-overlay .q-gone > span").all_text_contents()
     settles("...whose time puts it off, though a judgment came meanwhile, the keyboard on the list", (1, second, "qc", True),
             lambda: (cards(), hand(), v.evaluate("document.activeElement.className"), bool(re.search(r"^Which layout does the picker take\? until .*(2 Jan|Jan 2).* 10:30$", (off() or [""])[0]))))
-    v.locator("#queue-overlay .q-away summary").click()
+    folded = lambda key: (v.keyboard.press(key), v.locator("#queue-overlay .q-away").evaluate("(el) => !el.open"))[1]
+    check("O folds what is off the list, and o unfolds it", [True, False, True, False], [folded(k) for k in "OoOo"])
     v.keyboard.press("p")
     v.keyboard.press("p")
     v.locator("#queue-overlay .q-gone button").click()  # in sight only where what is off the list stayed unfolded
@@ -2168,13 +2169,13 @@ def the_queue(w: World) -> None:
     v.keyboard.type("the second it is")
     v.keyboard.press("Escape")
     intercept(v, "**/api/queue", lambda r: r.fulfill(status=409, json={"error": "the session is blocked in its terminal"}))
-    v.keyboard.press("o")
+    v.keyboard.press("d")
     settles("done that the hub refuses is back in hand, the reason said and its word still in the field", (2, True, "the second it is", "not done: the session is blocked in its terminal"),
             lambda: (rows(), v.locator("#queue-overlay .q-drow.current", has_text=first).count() == 1, field.input_value(), v.locator("#queue-overlay .q-said.bad:not([role])").text_content()))
     v.unroute("**/api/queue")
     before = len(p.arrived())
     with v.expect_response("**/api/queue"):  # which the hub gives once the pane took the words: until then it refuses another act
-        v.keyboard.press("o")
+        v.keyboard.press("d")
     settles("done takes it off the list, its word in the session's pane", (1, True), lambda: (rows(), b"Q1: done, the second it is" in p.arrived()[before:]))
     with v.expect_response("**/api/queue"):
         v.keyboard.press("u")
@@ -2225,6 +2226,8 @@ def what_the_queue_leaves_out(w: World) -> None:
     v.keyboard.press("p")
     settles("what is left out stays unfolded over a redraw, what is off the list folded", {"left": True, "away": False},
             lambda: v.evaluate("Object.fromEntries([...document.querySelectorAll('#queue-overlay details')].map((d) => [d.dataset.fold, d.open]))"))
+    both = lambda key: (v.keyboard.press(key), v.evaluate("[...document.querySelectorAll('#queue-overlay details')].map((d) => d.open)"))[1]
+    check("o unfolds both folds, O folds both", [[True, True], [False, False], [True, True]], [both(k) for k in "oOo"])
     v.locator("#queue-overlay .q-gone button", has_text="put on the list").click()
     settles("its button puts it on the list", ({"place": [0, 1]}, ["blue-buttons"]), lambda: (kept("blue-buttons"), v.locator("#queue-overlay .q-card h3").all_text_contents()))
 

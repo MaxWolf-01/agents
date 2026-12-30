@@ -195,8 +195,11 @@ export const putOff = (i: Item, until: number, late: number | null, now: number)
 export type QueueDo =
   | { hand: string } | { option: string; letter: string } | { send: string } | { upload: string } | { done: string } | { enter: string } | { pane: string } | { open: string }
   | { skip: string } | { later: string } | { closeLater: string } | { otherTime: string } | { typedTime: string } | { putOff: string; until: number } | { putOffTo: string; stop: number | null }
-  | { letGo: string } | { back: string | null } | { place: string; quadrant: number | null } | { field: string } | { view: "plan" | "next" } | { project: string } | { rank: true } | { close: true };
+  | { letGo: string } | { back: string | null } | { place: string; quadrant: number | null } | { field: string } | { view: "plan" | "next" } | { project: string } | { rank: true } | { unfold: boolean } | { close: true };
 
+/** The key that says an item is done: none where it shows an option lettered so. A press then picks a session's; a ticket's stands in its
+ * question's words, where no key picks. */
+export const doneKey = (i: Item): string | undefined => (i.options?.some((o) => o.letter === "d") || (i.tracked && i.recap?.includes("(d)")) ? undefined : "d");
 const HELD = ["j", "k", "ArrowDown", "ArrowUp"];
 /** What a key does on the list, the item `hand` in hand; null where the key is none of the list's, "nothing" where it is and does nothing now.
  * Held down, only a move repeats: x would let go of one after another. The item in hand being put off (`later`), the keys of its times come first. */
@@ -209,11 +212,12 @@ export function queueKey(key: string, { list, hand, view, later = null, repeat =
   const keys: Record<string, () => QueueDo | null> = {
     j: () => move(1), ArrowDown: () => move(1), k: () => move(-1), ArrowUp: () => move(-1), Enter: () => own(({ id }) => ({ enter: id })),
     g: () => own((x) => (x.u ? { pane: x.id } : null)), v: () => own(({ id }) => ({ open: id })), x: () => own(({ id }) => ({ letGo: id })), u: () => ({ back: null }),
-    r: () => own(({ id }) => ({ field: id })), o: () => own(({ id }) => ({ done: id })), s: () => own(({ id }) => ({ skip: id })), l: () => own(({ id }) => ({ later: id })),
+    r: () => own(({ id }) => ({ field: id })), d: () => own(({ id }) => ({ done: id })), o: () => ({ unfold: true }), O: () => ({ unfold: false }), s: () => own(({ id }) => ({ skip: id })), l: () => own(({ id }) => ({ later: id })),
     p: () => ({ view: view === "plan" ? "next" : "plan" }), n: () => ({ rank: true }),
     1: () => place(0), 2: () => place(1), 3: () => place(2), 4: () => place(3), 0: () => place(null),
   };
-  if (Object.hasOwn(keys, key)) return (repeat && !HELD.includes(key) ? null : keys[key]!()) ?? "nothing";
+  if (key === "d" && i && !doneKey(i) && !i.options) return "nothing";
+  if (Object.hasOwn(keys, key) && !(key === "d" && i && !doneKey(i))) return (repeat && !HELD.includes(key) ? null : keys[key]!()) ?? "nothing";
   return i && i.options?.some((o) => o.letter === key) ? (typeable(i) ? { option: i.id, letter: key } : "nothing") : null;
 }
 const timesKey = (key: string, id: string, late: number | null): QueueDo | null =>

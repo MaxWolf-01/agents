@@ -41,9 +41,6 @@ test("a folded directory takes its subdirectories, not the untouched section's d
   expect(held("c/d.txt")).toEqual(["c/d.txt", "c/z.txt", "c/e/f.txt"]);
   expect(held("c/w.txt")).toEqual(["c/w.txt"]);
 });
-test("the root has no row in the tree, so folding it takes its own files alone", () => {
-  expect(held("b.txt")).toEqual(["b.txt", "Makefile"]);
-});
 test("of two folded directories a file is in, the outer one stands for it", () => {
   const inner = foldOf(at("c/e/f.txt")), outer = foldOf(at("c/d.txt"));
   expect(foldHolding([inner, outer], at("c/e/f.txt"))).toEqual(outer);
