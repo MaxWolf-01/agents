@@ -303,11 +303,11 @@ class Handoff:
         """Change what is kept for the entry's session, None dropping a field, and let go of what another session of its
         process had and of every process that ended."""
         runs = lambda r: (now := self.front_end.base_harness.began(int(r["pid"]))) is not None and r["began"] in (None, now)
-        of = {"pid": entry["pid"], "began": entry["began"]}
+        of = {k: entry[k] for k in ("pid", "began")}
         with self.kept.lock:
             held = self.records()
             mine = {k: v for k, v in {**held.get(entry["session"], {}), **of, **said}.items() if v is not None or k in of}
-            others = {s: r for s, r in held.items() if s != entry["session"] and runs(r) and (r["pid"], r["began"]) != (entry["pid"], entry["began"])}
+            others = {s: r for s, r in held.items() if s != entry["session"] and runs(r) and {k: r[k] for k in of} != of}
             write_json(self.records_file(), {**others, **({entry["session"]: mine} if mine.keys() - of.keys() else {})})
 
     def keep_handing_off(self) -> None:

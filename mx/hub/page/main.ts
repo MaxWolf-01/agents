@@ -2541,8 +2541,11 @@ async function handOff(box, { path, at, behind, unheard }: Partial<Handoff>, off
   if (!answer) return;
   const { to, said: came, refused } = Box.handed(answer, offer);
   if (!to) {
-    if (!refused && came) said(box, came);
-    if (!refused) return refresh([], hostOf(box.unit)).then(() => showBox(box, unit(box.unit)));
+    if (!refused) {
+      if (came) said(box, came);
+      await refresh([], hostOf(box.unit));
+      return showBox(box, unit(box.unit));
+    }
     const refusal = refuse(box, came.text, null);
     await refresh([], hostOf(box.unit));
     if (box.held === refusal) refusal.offer = Box.offerKey(unit(box.unit));
