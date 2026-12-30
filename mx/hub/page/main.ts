@@ -1463,19 +1463,23 @@ const types = {
 
 // A press on the rail holds the rail's redraw until the click it makes has landed, which a row drawn anew under the pointer
 // would never hear, the middle button's too. So does Space on a button of it, which acts as the key is let go.
-let pressing: "pointer" | "key" | null = null, railDue = false;
-$("rail").addEventListener("pointerdown", (e) => { pressing = e.button <= 1 ? "pointer" : null; }, true);
-$("rail").addEventListener("keydown", (e) => { if (e.key === " " && e.target.closest("button")) pressing = "key"; }, true);
+let pressing: { by: "pointer" | "key" } | null = null, railDue = false;
+$("rail").addEventListener("pointerdown", (e) => { pressing = e.button <= 1 ? { by: "pointer" } : null; }, true);
+$("rail").addEventListener("keydown", (e) => { if (e.key === " " && e.target.closest("button")) pressing = { by: "key" }; }, true);
 addEventListener("click", () => { pressing = null; }, true);
-const released = () => pressing && setTimeout(() => { // after the click
-  pressing = null;
-  if (railDue) render();
-});
+const released = () => {
+  const press = pressing;
+  if (press) setTimeout(() => { // after the click, whose work may outlast the start of the next press
+    if (pressing && pressing !== press) return;
+    pressing = null;
+    if (railDue) render();
+  });
+};
 for (const type of ["pointerup", "pointercancel"]) addEventListener(type, released);
 // A page framed here that takes the keyboard blurs this window too. The pointer's release still comes here; a key's goes to that page.
-addEventListener("blur", () => (pressing === "pointer" && document.hasFocus()) || released());
+addEventListener("blur", () => (pressing?.by === "pointer" && document.hasFocus()) || released());
 addEventListener("keyup", (e) => e.key === " " && released(), true);
-addEventListener("pointermove", (e) => (e.buttons & 5) || pressing === "key" || released(), true); // let go where no event of it came here
+addEventListener("pointermove", (e) => (e.buttons & 5) || pressing?.by === "key" || released(), true); // let go where no event of it came here
 
 function render() {
   drawConn();
