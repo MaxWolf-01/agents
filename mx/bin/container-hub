@@ -376,8 +376,10 @@ on the work of the employer whose profile it is, its name alone where left out: 
 "colour": blue, violet, cyan, rose or olive, "hidden": whether the form leaves it out}, ...}}, `~` the home directory.
 Without that file, each account directory with sessions is a profile.
 
-What waits on you, the open questions and to-dos of every host's sessions and the things of your life lifelog lists, is
-one list, over any view (ctrl+alt+space), in the home and on a phone in its bar. Its acts are those of POST /api/queue
+What waits on you is one list: the open questions and to-dos of every host's sessions, the things of your life lifelog
+lists, and, once the ranking has found them worth your time beside those, the tickets that are proposed or hold a question
+no session asks, and what a retro found that nothing has taken up. What the ranking left out is folded at its foot. It is
+drawn over any view (ctrl+alt+space), in the home and on a phone in its bar. Its acts are those of POST /api/queue
 (below), each a button and a key there; `container-hub act` (its own --help) does the same from a shell.
 
 Examples:
@@ -469,9 +471,10 @@ class Args:
     """lifelog's project directory. With it, the hub lists lifelog's appointments, deadlines and follow-ups among what
     waits on the user. Give it only on the host that holds lifelog's sources: a hub that relays this one shows them."""
     judgments: Path | None = None
-    """A JSON file of judgments of the queue's items, by item id: {"urgent", "important", "why", "step"}, the grades 0
-    to 3, why the item sits there, and the first small step to start it with. An item's id is <unit key>/<handle> for
-    a session's question or to-do, and life/<id> for a life item as /api/hub lists it. It judges the items of every
+    """A JSON file of judgments of the queue's items, by item id: {"urgent", "important", "why", "step",
+    "left"}, the grades 0 to 3, why the item sits there, the first small step to start it with, and true where the queue
+    leaves it out. An item's id is <unit key>/<handle> for a session's question or to-do, and life/<id>,
+    ticket/<repo>:<slug> or finding/<repo>:<id> for the others, as /api/hub lists them. It judges the items of every
     host a hub tab shows, so give it on one host. The hub reads it again as it changes; an item it does not judge the
     tab shows as not ranked yet."""
     rank: str = ""
@@ -881,9 +884,9 @@ class Act:
     """
 
     id: tyro.conf.Positional[str]
-    """The item: <unit key>/<handle> for a session's question or to-do, life/<id> for a thing of the user's life."""
+    """The item: <unit key>/<handle> for a session's question or to-do, life/<id> for a thing of the user's life, ticket/<repo>:<slug> for a ticket, finding/<repo>:<id> for a retro's finding."""
     act: tyro.conf.Positional[Literal["skip", "later", "done", "let-go", "take-back"]]
-    """skip: to the foot of the list for 12 hours. later: off the list until --until. done: off the list, the asking session told so with --word. let-go: off the list, its session not told. take-back: undoes any of these. Each holds until the item changes."""
+    """skip: to the foot of the list for 12 hours. later: off the list until --until. done: off the list, the asking session told so with --word; on a ticket or a finding, the word is what the hypervisor carries out. let-go: off the list, its session not told. take-back: undoes any of these. Each holds until the item changes."""
     until: str | None = None
     """For later: "an hour", "tonight", "tomorrow", "three days", "a week", or an ISO 8601 time, in the host's zone where it names none."""
     past_deadline: bool = False

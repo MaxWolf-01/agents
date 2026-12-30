@@ -969,6 +969,10 @@
     .q-stop:disabled { cursor: default; } .q-stop:disabled > * { opacity: 0.45; }
     .q-acts .q-when { width: auto; padding: 4px 8px; font: 12px/1.5 var(--font-mono); }
     .q-gone { display: flex; justify-content: space-between; gap: 1em; align-items: center; color: var(--muted); font-size: 13.5px; }
+    .q-gone > button { flex: none; white-space: nowrap; }
+    .q-gone + .q-gone:has(.q-why) { margin-top: 10px; }
+    .q-gone a { color: var(--body); text-decoration: none; } .q-gone a:hover { color: var(--accent); text-decoration: underline; }
+    .q-gone .q-why { display: block; margin: 0; color: var(--muted); font-size: inherit; }
 
     /* the next view: a few cards, the one in hand open */
     .qv[data-view="next"], .qc[data-view="next"] .qc-body { max-width: 46em; }
