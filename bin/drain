@@ -1277,7 +1277,6 @@ class Loop:
 
         return answer
 
-
     def unheard(self, budget: str, name: str, error: str) -> None:
         """What a job with `due` had waiting still waits while the connection is gone."""
         with self.log as log:
