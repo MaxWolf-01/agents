@@ -33,6 +33,9 @@ The rest is an agent's call of the same day, which max has not confirmed.
 - **The old leader keeps its state** until the new one has it, and what the new one had of its own is put beside it.
 - **A disk that was put back is known by the start numbers.**
   A target remembers the highest start each machine made (ADR 0006), so a machine that finds higher ones than its own has lost what it knew, and a worker it still lists starts only once each target has said that it does not run it.
+- **What `unfinished` keeps (ADR 0009) stays on its machine.**
+  Of what is in it today, `start-numbers` is about the starts made on that machine, whoever leads: a new leader that took it over would refuse starts, or call some made, that it never had.
+  The queue, the hypervisor and the drain keep nothing there yet.
 - **What waits on a dead machine stays listed**, and starts there once it is back, since its checkout is there.
 - **Before the first move nothing is different**: the first machine in the list with a `queue` leads, and the hypervisor and the drain run where they are set up, once another machine has answered since the boot.
   The first move finds the hypervisor by the memory that was written last.
@@ -64,4 +67,6 @@ The rest is an agent's call of the same day, which max has not confirmed.
 - A leader whose disk was put back to before it took over leads no more, and nobody does until the user types `lead <it>` or names another.
 - A leader that boots with no other machine up starts no hypervisor until the user types `lead <it>`.
 - The hypervisor's memory is copied every two minutes to each machine that pulls from the leader.
+- Once the queue, the hypervisor or the drain keeps its state by `unfinished`, that state has to move with the lead and the rest of the same database has to stay, which copying a file cannot do.
+  That program's move to it has to bring a way to hand over its part.
 - Each machine that may lead needs the queue's and the drain's service, and the hypervisor's sign-in, set up beforehand.
