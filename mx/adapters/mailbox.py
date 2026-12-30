@@ -215,7 +215,7 @@ def deposit(session_id: str, message: dict) -> Path:
     """Store `message` in `session_id`'s mailbox, replacing an earlier message with the same `about` where newer."""
     folder = box(resolve_session(session_id))
     path = folder / mail_filename(str(message.get("about", "")), str(message["id"]))
-    payload = {key: value for key, value in message.items() if value or key not in ("machine", "status", "letter")} | {
+    payload = message | {
         "id": str(message["id"]),
         "about": str(message.get("about", "")),
         "from": str(message.get("from", "")),
