@@ -162,6 +162,15 @@ def test_every_bun_test_file_of_a_run_is_held_to_the_makefiles_deadline(tmp_path
     assert (tmp_path / "log").read_text().count("timed out after 50ms") == 2
 
 
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_long_output_is_read_in_a_nix_dev_shell_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-30: the dev shell exports the variable the script kept the output in, and no program takes that much environment."""
+    monkeypatch.setenv("out", "/nix/store/outputs")
+    run = stage(tmp_path, "build", "s/^FAILED /ERROR /p", sys.executable, "-c", "print('x' * 3_000_000); print('FAILED one'); raise SystemExit(3)")
+    assert (run.returncode, run.stdout.splitlines()[1:], run.stderr) == (3, ["ERROR one"], "")
+
+
 def stage(cwd: Path, name: str, errors: str, *command: str, flags: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
     return subprocess.run([str(STAGE), *flags, name, "log", errors, *command], cwd=cwd, capture_output=True, text=True)
 

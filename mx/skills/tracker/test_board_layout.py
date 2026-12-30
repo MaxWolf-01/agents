@@ -54,7 +54,6 @@ copies skips, since the graph it is there to check never draws.
 import json
 import os
 import re
-import shutil
 import subprocess
 from collections.abc import Callable
 from datetime import datetime
@@ -157,9 +156,6 @@ def named(found: dict[int, list[dict]]) -> str:
 @pytest.mark.parametrize("view", VIEWS)
 @pytest.mark.parametrize("width", WIDTHS)
 def test_nothing_on_the_board_overlaps_or_escapes_its_box_at_any_width_in_either_scheme(transcribed: Demo, tmp_path: Path, path_with: Callable[..., Path], width: int, view: str) -> None:
-    for tool in ("uv", "chromium"):
-        if not shutil.which(tool):
-            pytest.skip(f"no {tool} to render the page with")
     out = tmp_path / "board.html"
     Briefing(SAID, WRITTEN, "abc-123", WRITTEN, WRITTEN, 2).write(cache_path(out))
     render(transcribed.root, transcribed.repo, out)
@@ -186,9 +182,6 @@ def test_defects_put_back_into_the_board_are_reported_at_every_band_width(transc
     """A width where a defect goes unreported is a width the Property is not checked at, whatever
     the clean run above says. The oracle is each defect itself, named by the element it was measured
     on: any other finding, an unmeasurable page among them, leaves the width unchecked."""
-    for tool in ("uv", "chromium"):
-        if not shutil.which(tool):
-            pytest.skip(f"no {tool} to render the page with")
     out = tmp_path / "board.html"
     render(transcribed.root, transcribed.repo, out)
     assert band_edges(out.read_text()) == WIDTHS, "the rendered board cuts bands its stylesheet does not"
@@ -245,9 +238,6 @@ def test_every_mark_shows_its_words_on_hover_inside_the_viewport(transcribed: De
     Three of those, the scheme, the anchor and the graph, are what the layout check above assumes
     of its eight pages; the fourth, that ?graph opened the overlay on a graph rather than on the
     placeholder, belongs to the graph probe below."""
-    for tool in ("uv", "chromium"):
-        if not shutil.which(tool):
-            pytest.skip(f"no {tool} to render the page with")
     out = tmp_path / "board.html"
     render(transcribed.root, transcribed.repo, out)  # no briefing: the board's own count
     seen = probe(out, width, cut_off(offline, tmp_path))
@@ -337,9 +327,6 @@ def test_the_preview_opens_the_graph_at_full_size_over_the_board_and_in_a_window
     one the preview's column shrinks it below. The window of its own is a page of its own, so its
     layout is handed to render-lint here rather than through the matrix above, which only reaches
     pages on disk."""
-    for tool in ("uv", "chromium"):
-        if not shutil.which(tool):
-            pytest.skip(f"no {tool} to render the page with")
     out = tmp_path / "board.html"
     Briefing(SAID, WRITTEN, "abc-123", WRITTEN, WRITTEN, 2).write(cache_path(out))
     render(transcribed.root, transcribed.repo, out)
@@ -384,7 +371,7 @@ def test_the_preview_opens_the_graph_at_full_size_over_the_board_and_in_a_window
 
     keys = seen["keys"]
     assert keys["f_opened"] and keys["esc_closed"], f"f and Escape: {keys}"
-    assert keys["row_still_open"], "Escape folded the row behind the overlay instead of closing the overlay"
+    assert keys["in_hand"][0] and keys["in_hand"][0] == keys["in_hand"][1], "Escape let go of the row behind the overlay as well"
 
     buttons = seen["buttons"]
     assert buttons["full_opened"], "the preview's full button did not open the overlay"
@@ -439,13 +426,45 @@ def test_the_preview_opens_the_graph_at_full_size_over_the_board_and_in_a_window
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+def test_o_opens_one_more_level_of_the_row_in_hand_or_of_the_whole_board_and_shift_o_closes_one(transcribed: Demo, tmp_path: Path) -> None:
+    out = tmp_path / "board.html"
+    render(transcribed.root, transcribed.repo, out)
+    done = browsing.run([HERE / "board_probe_keys.py", out, OPENED, KIN, "saved-views"])
+    assert done.returncode == 0, f"probe: {done.stderr.strip()[-3000:]}"
+    seen = json.loads(done.stdout)
+    assert seen["errors"] == []
+
+    # the group, the row, its comments: one level a press, and nothing past either end
+    shut, group, row, comments = [False, False, False], [True, False, False], [True, True, False], [True, True, True]
+    assert seen["row"] == [row, comments, row, group, shut, shut, group, row]
+    # the group, the parent ticket's row, the row; it has no comments
+    assert seen["kin"] == [[True] * n + [False] * (3 - n) + [None] for n in (3, 2, 1, 0, 0, 1, 2, 3)]
+    assert [seen["row in hand"], seen["kin in hand"]] == [OPENED, KIN], "a row closed away with its group is no longer in hand"
+
+    groups, rows, commented, hidden = zip(*seen["whole"], strict=True)
+    every = [counted[0][1] for counted in (groups, rows, commented)]
+    assert [n for n, _ in groups] == [every[0] - 2, *[every[0]] * 5, 0, 0], "the done group and the commits start folded"
+    # after the third press the rows folded under a parent ticket's are open too, beside the comments
+    top = rows[2][0]
+    assert 0 < top < every[1]
+    assert [n for n, _ in rows] == [0, 0, top, every[1], top, 0, 0, 0]
+    assert [n for n, _ in commented] == [0, 0, 0, every[2], 0, 0, 0, 0]
+    assert all(opened == 0 < all_ for opened, all_ in hidden), "a row of a hidden tree opened"
+    *_, matching, _, missed = seen["filtered"]
+    assert matching[0] > 0 and missed[0] == 0 < missed[1], "a row the filter hides opened, or none that it shows"
+
+    assert seen["other keys"] == [seen["kin"][-1]] * 5
+    assert seen["enter after a click"] == [True, True, True], "Enter acted on the row last clicked"
+    assert seen["let go"] == [None, [True, True, True, None]], "Escape lets go of the row and leaves it open"
+    assert [seen["typed"], seen["cleared"]] == ["oO", ""]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
 def test_an_engine_changed_from_its_pin_is_refused_and_the_board_says_the_engine_did_not_load(transcribed: Demo, tmp_path: Path) -> None:
     """The ticket's acceptance criterion: a file whose bytes differ from its pinned hash is refused,
     the graph does not draw, the board says so the way it says the engine did not load, and the rest
     of the board works."""
-    for tool in ("uv", "chromium"):
-        if not shutil.which(tool):
-            pytest.skip(f"no {tool} to render the page with")
     out = tmp_path / "board.html"
     render(transcribed.root, transcribed.repo, out)
     done = browsing.run([HERE / "board_probe_tampered.py", out, "/pele.global.js", tmp_path / "changed"])
@@ -465,9 +484,6 @@ def test_an_engine_changed_from_its_pin_is_refused_and_the_board_says_the_engine
 def test_an_open_tab_says_the_board_is_stale_while_the_watchers_passes_fail(transcribed: Demo, tmp_path: Path) -> None:
     """`board-watcher-restarts-on-new-code#P3`: the note shows in a tab already open, without
     reloading it, and goes when the stamp file drops the mark."""
-    for tool in ("uv", "chromium"):
-        if not shutil.which(tool):
-            pytest.skip(f"no {tool} to render the page with")
     out = tmp_path / "board.html"
     render(transcribed.root, transcribed.repo, out)
     drawn = Path(f"{out}.stamp.js").read_text()

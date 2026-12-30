@@ -86,6 +86,7 @@ class Call:
     by: str
     number: int
     settled: int
+    lowest: int  # that of the starts in doubt on its target as it was made, itself among them
 
     @property
     def maker(self) -> str:
@@ -113,6 +114,7 @@ class Fleet:
         self.runs: list[tuple[str, str, float]] = []  # each worker that runs: its name, where, since when
         self.began: list[tuple[str, str, float]] = []  # those that ran at any time, as the logs there tell
         self.numbers = {target: Numbers() for target in TARGETS}
+        self.lowest: Counter[tuple[str, str]] = Counter()  # by target and who asks: the lowest number in doubt there when the target last heard from it
         self.spawning: list[Call] = []  # the starts whose line was lost and that are still at it there
         self.typed: list[Call] = []  # those that ended with the line of their runner typed, which its pane has yet to read
         self.late_starts: list[Call] = []  # those that have not arrived, or arrive again
@@ -195,12 +197,21 @@ class Fleet:
         """A start gets to its target, and there it begins, is still at it, or ends before it began."""
         if not self.numbers[call.target].take(call.by, call.number, call.settled, call.maker):
             return
+        self.target_hears(call.target, call.by, call.lowest)
         if goes == "is still at it":
             self.spawning.append(call)
         elif goes == "ends, its line typed":
             self.typed.append(call)
         elif goes == "begins":
             self.begins(call)
+
+    def in_doubt(self, target: str) -> int:
+        """The lowest number, or the next one where a worker is asked about that a disk put back left in doubt."""
+        state = queue.load()
+        return min((one.number for one in state.starting.values() if one.number and one.on == target), default=state.number + 1)
+
+    def target_hears(self, target: str, by: str, lowest: int) -> None:
+        self.lowest[target, by] = max(self.lowest[target, by], lowest)
 
     def begins(self, call: Call) -> None:
         if self.numbers[call.target].begin(call.by, call.number):
@@ -213,7 +224,7 @@ class Fleet:
         if self.me == LAPTOP and not self.told_to:
             self.by_itself.append(item.name)
         by, number, settled = number.split()
-        call = Call((item.name, item.asked), target, by, int(number), int(settled))
+        call = Call((item.name, item.asked), target, by, int(number), int(settled), self.in_doubt(target))
         fate = self.fates.pop(0) if self.fates else "runs"
         self.now += 5
         if self.meanwhile:
@@ -245,6 +256,7 @@ class Fleet:
             return None
         by, number, settled, *_ = start
         said = self.numbers[target].ask(by, int(number), int(settled), lambda maker: maker in [one.maker for one in self.spawning])
+        self.target_hears(target, by, self.in_doubt(target))
         if said == "not" and any((name, on) == (start[3], target) and since >= self.now - int(start[4]) for name, on, since in self.began):
             said = "started"  # by its log there, where its number is none that was taken
         return None if self.unheard and self.unheard.pop(0) else said

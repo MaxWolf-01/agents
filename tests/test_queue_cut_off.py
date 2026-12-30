@@ -24,6 +24,7 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, 
 
 from queue_fleet import LAPTOP, MACHINES, ON, PC, TARGETS, Fleet, Numbers, machine, queue
 
+
 @pytest.fixture
 def fleet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fleet:
     monkeypatch.setattr(queue, "DIR", tmp_path / "pc")
@@ -37,6 +38,8 @@ LOSS = st.sampled_from(["", "", "", "", "before", "after", "late", "fails"])
 # Weighted to the starts that got there though the starter cannot know: those are the ones that could be made twice.
 FATE = st.sampled_from(["the starter is gone, its line typed", "the line is lost, and it arrives late", "the line is lost, and it arrives late", "it runs, and arrives again", "the line is lost after", "the line is lost after", "the line is lost after", "the starter is gone after", "the line is lost, and it is still at it", "the line is lost, and it is still at it",
                         "runs", "runs", "it is full", "it fails", "the line is lost before", "the starter is gone before"])
+MOVES = {"first": lambda name: queue.First((name,)), "hold": lambda name: queue.Hold((name,), until="07:30"), "only": lambda name: queue.Only((name,), on="pc"),
+         "go": lambda name: queue.Go((name,)), "drop": lambda name: queue.Drop(name)}
 
 
 class LinesComeAndGo(RuleBasedStateMachine):
@@ -143,12 +146,11 @@ class LinesComeAndGo(RuleBasedStateMachine):
     def a_pane_reads_the_line_typed_into_it(self) -> None:
         self.fleet.begins(self.fleet.typed.pop(0))
 
-    @rule(move=st.sampled_from([lambda name: queue.First((name,)), lambda name: queue.Hold((name,), until="07:30"), lambda name: queue.Only((name,), on="pc"),
-                                lambda name: queue.Go((name,)), lambda name: queue.Drop(name)]), name=st.sampled_from("abcxy"))
-    def pc_makes_a_move(self, move: object, name: str) -> None:
+    @rule(move=st.sampled_from(sorted(MOVES)), name=st.sampled_from("abcxy"))
+    def pc_makes_a_move(self, move: str, name: str) -> None:
         before = self.fleet.asks(PC)
         with self.fleet.as_(PC), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(SystemExit):
-            move(name).run([])
+            MOVES[move](name).run([])
         self.dropped |= before - self.fleet.asks(PC)
 
     @rule(name=st.sampled_from(ON[LAPTOP]), loss=LOSS)
@@ -234,8 +236,11 @@ class LinesComeAndGo(RuleBasedStateMachine):
 
     @invariant()
     def a_target_keeps_no_more_than_may_be_asked_about(self) -> None:
+        """A target forgets only when it hears from who asks, and a start in doubt there by then holds every later one."""
         most = max(len(names) for names in ON.values()) + 1  # those that wait there, and the last one made
-        assert all(len(taken) <= most for numbers in self.fleet.numbers.values() for taken in numbers.taken.values())
+        for target, numbers in self.fleet.numbers.items():
+            for by, taken in numbers.taken.items():
+                assert len([one for one in taken if one < self.fleet.lowest[target, by]]) < most, "the lowest in doubt is one of them"
 
     def teardown(self) -> None:
         """At the end every line is back, there is room, and each worker still wanted starts."""
@@ -263,6 +268,29 @@ class LinesComeAndGo(RuleBasedStateMachine):
 
 TestNoWorkerStartsTwice = LinesComeAndGo.TestCase
 TestNoWorkerStartsTwice.settings = settings(max_examples=300, stateful_step_count=30, deadline=None)
+
+
+def test_a_start_still_at_it_holds_the_later_ones_on_its_own_target() -> None:
+    state = LinesComeAndGo()
+    try:
+        state.lines_go_and_come(down=[("pc", "laptop"), ("laptop", "xmg19")], locked=False)
+        state.a_worker_is_asked_for(on=LAPTOP, which=0, loss="")
+        state.the_laptop_is_cut_off_for_long(fate="the line is lost, and it is still at it", stays_down=False)
+        for _ in range(4):
+            state.a_worker_is_asked_for(on=LAPTOP, which=1, loss="")
+            state.the_laptop_is_cut_off_for_long(fate="runs", stays_down=False)
+        kept = state.fleet.numbers[LAPTOP].taken
+        assert len(kept[LAPTOP]) == 5
+        state.a_target_keeps_no_more_than_may_be_asked_about()
+        state.a_start_still_at_it_gets_there_or_not(goes="begins")
+        state.the_laptop_is_cut_off_for_long(fate="runs", stays_down=False)
+        assert state.fleet.waits(LAPTOP) == []
+        state.a_target_keeps_no_more_than_may_be_asked_about()
+        state.a_worker_is_asked_for(on=LAPTOP, which=1, loss="")
+        state.the_laptop_is_cut_off_for_long(fate="runs", stays_down=False)
+        assert len(kept[LAPTOP]) == 1, "the last one made"
+    finally:
+        state.teardown()
 
 
 # --- a machine cut off
@@ -374,6 +402,55 @@ def test_a_start_whose_line_was_lost_lets_the_next_one_past(fleet: Fleet) -> Non
     fleet.cut()
     fleet.looks(LAPTOP)
     assert set(fleet.made.values()) == {1} and fleet.waits(LAPTOP) == []
+
+
+@pytest.fixture
+def x_waits_on_the_laptop_alone(fleet: Fleet) -> Fleet:
+    """The laptop is cut off from pc, starts its own by now, and finds no room for x."""
+    fleet.cut(("laptop", "pc"))
+    fleet.full = set(TARGETS)
+    fleet.add(LAPTOP, "x")
+    for _ in range(queue.ALONE // queue.LOOK + 1):
+        fleet.looks(LAPTOP)
+        fleet.now += queue.LOOK
+    return fleet
+
+
+def test_a_start_in_doubt_on_a_silent_machine_holds_no_numbers_on_another(x_waits_on_the_laptop_alone: Fleet) -> None:
+    fleet = x_waits_on_the_laptop_alone
+    fleet.full, fleet.stays_down = set(), True
+    fleet.fates = ["the line is lost, and it arrives late"] * 2
+    fleet.looks(LAPTOP)
+    fleet.add(LAPTOP, "y")
+    fleet.looks(LAPTOP)
+    on_xmg19, on_the_laptop = fleet.late_starts
+    assert (on_xmg19.target, on_the_laptop.target) == ("agent@xmg19", LAPTOP)
+    fleet.arrives(on_the_laptop, "begins")
+    assert fleet.made.total() == 0, "refused, with no later number there yet"
+    for _ in range(6):
+        fleet.now += queue.LOOK
+        fleet.add(LAPTOP, "y")
+        fleet.looks(LAPTOP)
+    assert fleet.why(LAPTOP) == {"x": "it may have started on agent@xmg19, which does not answer"} and fleet.made.total() == 6
+    assert len(fleet.numbers[LAPTOP].taken[LAPTOP]) == 1, "the last one made"
+    fleet.cut()
+    fleet.looks(LAPTOP)
+    fleet.arrives(on_xmg19, "begins")
+    assert fleet.made.total() == 6
+
+
+def test_two_starts_in_doubt_on_one_machine_are_both_known_there(x_waits_on_the_laptop_alone: Fleet) -> None:
+    fleet = x_waits_on_the_laptop_alone
+    fleet.full = {LAPTOP}
+    fleet.fates, fleet.unheard = ["the line is lost after"] * 2, [True] * 9
+    fleet.looks(LAPTOP)
+    fleet.add(LAPTOP, "y")
+    fleet.looks(LAPTOP)
+    assert fleet.why(LAPTOP) == dict.fromkeys("xy", "starting on agent@xmg19") and fleet.unheard
+    fleet.unheard = []
+    for _ in range(2):
+        fleet.looks(LAPTOP)
+    assert fleet.waits(LAPTOP) == [] and list(fleet.made.values()) == [1, 1]
 
 
 def test_pc_hears_what_the_laptop_started_meanwhile_and_a_hold_of_its_checkout_reaches_it(fleet: Fleet) -> None:

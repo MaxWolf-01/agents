@@ -2,12 +2,13 @@
 
 import json
 import os
+import re
 import select
-import shlex
 import shutil
 import signal
 import subprocess
 import sys
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,10 +16,24 @@ import pytest
 
 import forked
 import mq
+from one_machine import one_machine
 
 SCRIPT = Path(__file__).resolve().parent / "mq.py"
 ENV = {**{name: value for name, value in os.environ.items() if name != "ROOM_MAY"}, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+# `run-checks` without its machines: the command, on a clone of the commit, and all of it gone when this is stopped.
+RUN_CHECKS = """#!/usr/bin/env bash
+while [ "$1" != --commit ]; do shift; done
+export TMPDIR=$(mktemp -d)
+trap 'trap "" TERM HUP INT; pkill -TERM -s 0; wait; rm -rf "$TMPDIR"; exit 143' TERM HUP INT
+git clone -q . "$TMPDIR/src" && git -C "$TMPDIR/src" checkout -q --detach "$2" && cd "$TMPDIR/src" || exit 125
+shift 2
+"$@" & wait $!; status=$?
+rm -rf "$TMPDIR"
+exit $status
+"""
 
 
 STARTED: list[subprocess.Popen[str]] = []
@@ -41,6 +56,8 @@ def repo(tmp_path: Path) -> Path:
     repo = tmp_path / "a:repo"  # a colon, which would split its path in a list joined as PATH is
     repo.mkdir()
     (tmp_path / "scratch").mkdir()
+    (tmp_path / "run-checks").write_text(RUN_CHECKS)
+    (tmp_path / "run-checks").chmod(0o755)
     git(repo, "init", "-q", "-b", "master")
     write(repo, "base.txt", "base\n")
     return repo
@@ -74,20 +91,6 @@ def test_a_conflict_leaves_the_target_where_it_was_and_names_the_paths(repo: Pat
     assert "conflict" in run.stderr and "base file.txt" in run.stderr
 
 
-def test_an_agents_check_runs_as_a_heavy_run_and_is_refused_where_the_machine_takes_none(monkeypatch: pytest.MonkeyPatch) -> None:
-    code, asked = 0, []
-    monkeypatch.setattr(mq.subprocess, "run", lambda command, **_: asked.append(command[1:]) or subprocess.CompletedProcess(command, code, "", "Refused on desk\n"))
-    monkeypatch.delenv("ROOM_MAY", raising=False)
-    assert mq.as_it_may_run("make test", "master") == "make test" and not asked, "a person's"
-    monkeypatch.setenv("ROOM_MAY", "1")
-    assert [mq.as_it_may_run(check, "master") for check in ("true", "", "bin/run-checks make test")] == ["true", "", "bin/run-checks make test"] and not asked, "nothing is checked here"
-    assert shlex.split(mq.as_it_may_run("make a && make b", "master")) == ["env", "-u", "ROOM_MAY", str(mq.ROOM), "run", "--as", "make a && make b", "--", "/bin/sh", "-c", "make a && make b"]
-    code = 3
-    with pytest.raises(mq.Outcome) as refused:
-        mq.as_it_may_run("make test", "master")
-    assert (refused.value.outcome, refused.value.tail) == ("refused", "Refused on desk") and asked[-1] == ["may", "--as", "make test"]
-
-
 @pytest.mark.full_path
 @pytest.mark.starts_process
 def test_an_agents_landing_is_refused_before_its_setup_while_the_machine_takes_no_heavy_run(repo: Path, tmp_path: Path) -> None:
@@ -117,25 +120,25 @@ def test_a_red_check_leaves_the_target_where_it_was_and_gives_the_checks_tail(re
     assert run.returncode == 4
     assert git(repo, "rev-parse", "master") == before
     result = json.loads(run.stdout)
-    assert (result["outcome"], result["tail"]) == ("red", "the suite says no")
-    assert Path(result["log"]).read_text() == "the suite says no\n"
+    assert (result["outcome"], result["tail"]) == ("red", "the installer talks\nthe suite says no")
+    assert Path(result["log"]).read_text() == "the installer talks\nthe suite says no\n"
     assert "the suite says no" in run.stderr
 
-    run = queue(repo, "merge", "feature", "--into", "master", "--setup", "echo a stale lockfile; exit 1", "--check", "true", "--json")
+    run = queue(repo, "merge", "feature", "--into", "master", "--setup", "echo a stale lockfile; exit 1", "--check", f"touch {repo.parent}/checked", "--json")
 
     assert run.returncode == 4, "a tree that cannot be set up is red too"
     assert git(repo, "rev-parse", "master") == before
     result = json.loads(run.stdout)
-    assert (result["outcome"], result["tail"]) == ("red", "a stale lockfile")
+    assert result["outcome"] == "red" and re.fullmatch(r"a stale lockfile\nmq: the setup of [0-9a-f]+ exited 1", result["tail"]) and "exit 1` failed" in result["reason"]
 
     setup = "echo resolved; echo fresh > base.txt; git mv feature.txt 'moved feature.txt'; touch untracked"
-    run = queue(repo, "merge", "feature", "--into", "master", "--setup", setup, "--check", "touch ../../../checked", "--json")
+    run = queue(repo, "merge", "feature", "--into", "master", "--setup", setup, "--check", f"touch {repo.parent}/checked", "--json")
 
     assert run.returncode == 4, "a setup that changes tracked files is red, since they land without the change"
     assert git(repo, "rev-parse", "master") == before
     assert not (repo.parent / "checked").exists()
     result = json.loads(run.stdout)
-    assert (result["outcome"], result["tail"]) == ("red", "resolved")
+    assert result["outcome"] == "red" and re.fullmatch(r"resolved\nmq: the setup of [0-9a-f]+ changed .*", result["tail"], re.S)
     assert result["reason"].endswith(": base.txt, feature.txt, moved feature.txt")
 
 
@@ -214,20 +217,13 @@ def test_the_check_defaults_to_the_makefiles_check_target_then_its_test_target(r
 
 @pytest.mark.parametrize(("files", "setup"), [
     ({"Makefile": "install:\n\tuv sync\ncheck:\n"}, "make install"),
-    ({"Makefile": "install:\n\tnpm ci\n", "flake.nix": "{}"}, "nix develop -c make install"),
-    ({"Makefile": "check:\n", "flake.nix": "{}"}, ""),
+    ({"Makefile": "check:\n"}, ""),
     ({"justfile": "install:\n"}, ""),
 ])
-def test_the_setup_defaults_to_the_makefiles_install_target_in_the_dev_shell_of_a_flake(tmp_path: Path, files: dict[str, str], setup: str) -> None:
+def test_the_setup_defaults_to_the_makefiles_install_target(tmp_path: Path, files: dict[str, str], setup: str) -> None:
     for name, text in files.items():
         (tmp_path / name).write_text(text)
     assert mq.default_setup(tmp_path) == setup
-
-
-def test_what_uv_set_to_run_mq_leaves_its_environment_and_the_callers_stays() -> None:
-    env = {"VIRTUAL_ENV": "/cache/mq-1", "UV": "/bin/uv", "UV_RUN_RECURSION_DEPTH": "1", "UV_OFFLINE": "1", "PATH": "/cache/mq-1/bin:/home/me/bin:/usr/bin"}
-    mq.leave_mqs_own_environment(env)
-    assert env == {"UV_OFFLINE": "1", "PATH": "/home/me/bin:/usr/bin"}
 
 
 @pytest.mark.full_path
@@ -235,9 +231,9 @@ def test_what_uv_set_to_run_mq_leaves_its_environment_and_the_callers_stays() ->
 def test_a_check_runs_in_the_environment_its_setup_installed_not_the_one_uv_made_for_mq(repo: Path) -> None:
     """2026-12-21, yapit: the check's tools found mq's virtualenv and resolved the project's imports against its packages.
     mq is started by its path, so uv makes that virtualenv."""
-    write(repo, "Makefile", "install:\n\t@touch installed\ncheck:\n\t@test -f installed && env > ../../../seen\n")
+    write(repo, "Makefile", f"install:\n\t@touch installed\ncheck:\n\t@test -f installed && env > '{repo.parent}/seen'\n")
     branch(repo, "feature", "feature.txt")
-    callers = {name: value for name, value in env(repo).items() if name not in ("VIRTUAL_ENV", "UV", "UV_RUN_RECURSION_DEPTH")}
+    callers = {name: value for name, value in env(repo).items() if name not in ("VIRTUAL_ENV", "UV", "UV_RUN_RECURSION_DEPTH", "MQ_RUN_CHECKS")}
 
     run = subprocess.run([SCRIPT, "merge", "feature", "--into", "master"], cwd=repo, env=callers, input="a merge\n", capture_output=True, text=True)
 
@@ -256,7 +252,7 @@ def test_a_setup_that_only_makes_ignored_and_untracked_files_lands_whatever_git_
     write(repo, ".gitattributes", "crlf.txt text\n")
     build = "echo 2 > version; git add version; git commit -q -m release; echo left over >> base.txt"
 
-    run = queue(repo, "commit", "--into", "master", "--build", build, "--setup", "mkdir .venv; touch .venv/lib untracked", "--check", "test -f .venv/lib -a -f untracked")
+    run = queue(repo, "commit", "--into", "master", "--build", build, "--setup", "mkdir .venv; touch .venv/lib untracked", "--check", "test -f .venv/lib -a -f untracked", real=True)
 
     assert run.returncode == 0, run.stderr
     assert run.stdout.strip() == git(repo, "rev-parse", "master")
@@ -485,6 +481,37 @@ def test_a_command_builds_the_commit_on_the_tip_and_runs_again_on_a_tip_that_mov
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_check_runs_through_run_checks_on_the_commit_that_lands(repo: Path, tmp_path: Path) -> None:
+    branch(repo, "feature", "feature.txt")
+    says = f'{{ pwd; git rev-parse HEAD; }} > "{tmp_path}/checked"'
+
+    for call in (("commit", "--build", "git commit -q --allow-empty -m release"), ("merge", "feature")):
+        run = queue(repo, *call, "--into", "master", "--check", says, real=True)
+        assert run.returncode == 0, run.stderr
+        where, checked = (tmp_path / "checked").read_text().split("\n")[:2]
+        assert (Path(where).is_relative_to(tmp_path / "home/.cache/mx-runs"), checked) == (True, git(repo, "rev-parse", "master"))
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_commits_check_past_its_deadline_is_stopped_where_it_runs(repo: Path, tmp_path: Path) -> None:
+    run = queue(repo, "commit", "--into", "master", "--build", "git commit -q --allow-empty -m release", "--deadline", "5",
+                "--check", "echo stuck here; sleep 300", real=True)
+    assert run.returncode == 4 and "was still running after 5 s and was killed" in run.stderr and "stuck here" in run.stderr
+    assert not list((tmp_path / "home/.cache/mx-runs").iterdir())
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_commit_no_machine_can_check_is_refused_and_not_red(repo: Path) -> None:
+    before = git(repo, "rev-parse", "master")
+    run = queue(repo, "commit", "--into", "master", "--build", "git commit -q --allow-empty -m release", "--needs", "camera", "--check", "make check", real=True)
+    assert (run.returncode, git(repo, "rev-parse", "master")) == (1, before)
+    assert "gave no result" in run.stderr and "does not offer camera" in run.stderr
+
+
+@pytest.mark.starts_process
 @pytest.mark.parametrize(("build", "reason"), [
     ("echo no compiler; exit 1", "no compiler"),
     ("true", "adds no commit to master"),
@@ -561,14 +588,17 @@ def test_a_caller_stopped_as_its_scratch_worktree_is_made_leaves_none(repo: Path
 
 
 @pytest.mark.starts_process
-def test_a_call_under_nohup_lives_through_a_hangup(repo: Path) -> None:
+def test_a_call_under_nohup_lives_through_a_hangup(repo: Path, tmp_path: Path) -> None:
     tip = branch(repo, "feature", "feature.txt")
-    hangs_up = "kill -s HUP -- -$(ps -o pgid= -p $PPID | tr -d ' ')"
+    os.mkfifo(tmp_path / "gate")
     before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
     try:
-        run = start(repo, "merge", "feature", "--into", "master", "--check", hangs_up)
+        run = start(repo, "merge", "feature", "--into", "master", "--check", f"cat {tmp_path}/gate")
     finally:
         signal.signal(signal.SIGHUP, before)
+    until(run, "checking")
+    os.killpg(run.pid, signal.SIGHUP)
+    (tmp_path / "gate").write_text("")
 
     assert finish(run) == 0
     assert git(repo, "rev-parse", "master^2") == tip
@@ -586,11 +616,12 @@ def test_a_killed_callers_request_holds_nobody_up(repo: Path, tmp_path: Path) ->
     until(killed, "checking")
     with open(held) as held_open_by_the_check:
         os.killpg(killed.pid, signal.SIGKILL)
-        finish(killed)
+        killed.wait()
         listed_after_the_kill = queue(repo, "status", "--json").stdout
         run = queue(repo, "merge", "next", "--into", "master", "--check", "true")
         gate.write_text("")
         held_open_by_the_check.read()
+        killed.stderr.read()  # to its end, once what runs the check has ended too
 
     assert json.loads(listed_after_the_kill) == [], "a request with no caller is in no list"
     assert run.returncode == 0 and "running now: next into master" in run.stderr
@@ -606,7 +637,7 @@ def test_a_call_from_a_check_or_a_build_is_refused_in_the_repo_whose_queue_runs_
     branch(repo, "other", "other.txt")
     before = git(repo, "rev-parse", "master", "dev")
 
-    checked = queue(repo, "merge", "feature", "--into", "master", "--check", f"echo m | {SCRIPT} {call}")
+    checked = queue(repo, "merge", "feature", "--into", "master", "--check", f"cd '{repo}' && echo m | {SCRIPT} {call}")
     built = queue(repo, "commit", "--into", "master", "--build", f"echo m | {SCRIPT} {call}")
 
     assert (checked.returncode, built.returncode) == (4, 1)
@@ -692,6 +723,12 @@ def test_a_command_that_ignores_being_stopped_is_killed(tmp_path: Path, monkeypa
     assert mq.failure(command, tmp_path, tmp_path / "log", deadline=60, room_wait=60) == mq.Failure("was still running after 60 s and was killed")
 
 
+def test_a_check_whose_steps_keep_their_own_deadline_is_never_red_for_the_whole_of_its_time() -> None:
+    overdue, waited = mq.Failure("was still running after 240 s and was killed"), mq.Failure("had waited 60 s", "refused")
+    assert mq.stopped(overdue, held_to=60) == mq.Failure("gave no result", "refused") and mq.stopped(overdue, held_to=0) == overdue
+    assert mq.stopped(waited, held_to=60) == waited
+
+
 @pytest.mark.starts_process
 @pytest.mark.parametrize(("queues", "finishes"), [("a repo", True), ("another\na repo", False)], ids=["the outer mq's", "an inner mq's"])
 def test_a_stopped_command_has_time_to_finish_and_one_an_inner_mq_runs_has_less(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queues: str, finishes: bool) -> None:
@@ -724,7 +761,7 @@ sys.exit(mq.main(mq.Merge("feature", "master", check=check)))"""
 
 
 @pytest.mark.starts_process
-@pytest.mark.parametrize(("when", "check"), [("as it is forked", "exec cat {}"), ("as it has started", "exec cat {}"), ("as it has ended", "true")])
+@pytest.mark.parametrize(("when", "check"), [("as it is forked", "exec cat {}"), ("as it has started", "exec cat {}"), ("as it has ended", ":")])
 def test_a_call_signalled_at_an_edge_of_its_check_ends_with_it(repo: Path, tmp_path: Path, when: str, check: str) -> None:
     """The leak check fails this where the check is left running."""
     branch(repo, "feature", "feature.txt")
@@ -760,10 +797,34 @@ def test_a_build_past_its_deadline_is_refused(repo: Path, tmp_path: Path) -> Non
     assert "was still running after 1 s and was killed" in run.stderr
 
 
+@pytest.mark.parametrize(("status", "held_to", "says"), [
+    (0, 60, None), (1, 60, mq.Failure("failed")), (125, 60, mq.Failure("gave no result", "refused")), (124, 0, mq.Failure("failed")),
+    (124, 60, mq.Failure("was still running after 60 s and was killed")), (137, 60, mq.Failure("was still running after 60 s and was killed"))])
+def test_a_check_is_judged_by_its_exit(status: int, held_to: int, says: mq.Failure | None) -> None:
+    assert mq.said_by(status, held_to) == says
+
+
+def test_a_check_leaves_this_machine_only_where_the_repos_dev_shell_brings_its_tools() -> None:
+    assert mq.machine_for((), in_shell=True) == [] and mq.machine_for((), in_shell=False) == ["--here"]
+    assert mq.machine_for(("mem=16G",), in_shell=True) == ["--needs", "mem=16G"]
+
+
+@pytest.mark.parametrize(("line", "says"), [
+    ("the suite says no", "`make check` failed"),
+    ("mq: the setup of c0ffee exited 3", "`make install` failed"),
+    ("mq: the setup of c0ffee exited 124", "`make install` was still running after 60 s and was killed"),
+    ("mq: the setup of c0ffee changed a lock, uv.lock", "`make install` changed tracked files, which would land without the change: a lock, uv.lock"),
+    ("mq: the setup of another exited 3", "`make check` failed")])
+def test_a_red_check_names_the_step_that_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, line: str, says: str) -> None:
+    (tmp_path / "log").write_text(f"before\n{line}\n")
+    monkeypatch.setattr(mq, "failure", lambda *_, **__: mq.Failure("failed"))
+    assert mq.failed_check("c0ffee", tmp_path, tmp_path / "log", "make install", "make check", 60, 60, []) == mq.Failure(says)
+
+
 @pytest.mark.parametrize(("room_wait", "stopped_at", "last_words", "outcome"), [
     (100, 60 + 95, ["mq: `make check` waits for room no longer"], mq.Failure("was still running after 60 s and was killed")),
-    (90, 59 + 90, [], mq.Failure("had waited 90 s for room on this machine (--room-wait) and was stopped, though nothing in it is known to have failed; "
-                    "`room list` shows what runs heavy here", "refused")),
+    (90, 59 + 90, [], mq.Failure("had waited 90 s for room (--room-wait) and was stopped, though nothing in it is known to have failed; "
+                    "`room list` on its machine shows what runs heavy there", "refused")),
 ], ids=["its waits stay under their limit", "its waits reach their limit"])
 def test_the_time_a_check_waits_for_room_counts_towards_a_limit_of_its_own(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, room_wait: int, stopped_at: int, last_words: list[str], outcome: mq.Failure) -> None:
@@ -801,7 +862,7 @@ def test_the_time_a_check_waits_for_room_counts_towards_a_limit_of_its_own(
 
     assert now[0] == stopped_at
     said = capsys.readouterr().err.splitlines()
-    waits = "mq: `make check` waits for room on this machine"
+    waits = "mq: `make check` waits for room"
     assert [line.split(",")[0] for line in said] == [waits, "mq: `make check` waits for room no longer", waits, *last_words]
     assert f"{room_wait - 40} s more at most" in said[2]
 
@@ -836,19 +897,27 @@ def time_stands_in(where: Path, monkeypatch: pytest.MonkeyPatch, takes: float) -
     monkeypatch.setattr(mq, "time", SimpleNamespace(monotonic=lambda: now[0]))
 
 
-def queue(repo: Path, *args: str, message: str = "a merge\n") -> subprocess.CompletedProcess[str]:
-    return forked.run([SCRIPT, *args], cwd=repo, env=env(repo), input=message)
+def queue(repo: Path, *args: str, message: str = "a merge\n", real: bool = False) -> subprocess.CompletedProcess[str]:
+    """A call, whose check goes through the real `run-checks` where the test is of what that joins."""
+    return forked.run([SCRIPT, *args], cwd=repo, env=env(repo) | ({"MQ_RUN_CHECKS": ""} if real else {}), input=message)
 
 
 def start(repo: Path, *args: str) -> subprocess.Popen[str]:
     """A call left running, in a process group of its own: the script runs under `uv run`, so the group is the call.
     A shell's background job, as a test run can be, passes SIGINT on ignored."""
+    make_mqs_environment()
     run = subprocess.Popen([str(SCRIPT), *args], cwd=repo, env=env(repo), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                            start_new_session=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
     STARTED.append(run)
     run.stdin.write("a merge\n")
     run.stdin.close()
     return run
+
+
+@cache
+def make_mqs_environment() -> None:
+    """uv locks a script's environment in TMPDIR, which each repo here has its own of, so two calls would make it at once and one start without a Python."""
+    subprocess.run([SCRIPT, "--help"], env=ENV, stdout=subprocess.DEVNULL, check=True)
 
 
 def until(run: subprocess.Popen[str], word: str) -> str:
@@ -858,7 +927,7 @@ def until(run: subprocess.Popen[str], word: str) -> str:
         if word in line:
             return line
         said.append(line)
-    raise AssertionError(f"the run ended without saying {word!r}: {''.join(said)}")
+    raise AssertionError(f"the run ended without saying {word!r}, exited {run.wait()} and said: {''.join(said)}")
 
 
 def finish(run: subprocess.Popen[str]) -> int:
@@ -867,7 +936,7 @@ def finish(run: subprocess.Popen[str]) -> int:
 
 
 def env(repo: Path) -> dict[str, str]:
-    return {**ENV, "TMPDIR": str(repo.parent / "scratch")}
+    return {**ENV, **one_machine(repo.parent / "home"), "TMPDIR": str(repo.parent / "scratch"), "MQ_RUN_CHECKS": str(repo.parent / "run-checks")}
 
 
 def branch(repo: Path, name: str, path: str) -> str:

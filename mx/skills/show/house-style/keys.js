@@ -21,7 +21,19 @@
    With Ctrl held a key shows to the right of its control, which keeps 1.5rem free there; inside data-keys="below", for
    controls that stand closer, it hangs under its control, several of them in a stack. A key with no control in sight
    stands in a panel along the window's foot, in columns by group.
-   A letter the browser takes on Ctrl acts only without Ctrl, and shows dashed. */
+   A letter the browser takes on Ctrl acts only without Ctrl, and shows dashed.
+
+   `o` opens one more level of detail and `O` closes one, on every page that has some; no page binds either itself.
+   A page whose only detail is its <details> says nothing. Any other says what it has in a third argument:
+
+     pageKeys([…], "Herbarium", { of: "sheet, then its notes", hand: () => picked && [picked, picked.notes], all: () => sheets.map((s) => [s, s.notes]) })
+
+   A thing is the list of its levels, outermost first. A level is a <details>, or any object whose `open` can be read
+   and set, and null where this thing lacks a level the others have.
+   hand   the thing in hand, null where none is, and the pair then acts on all of them
+   all    every thing on the page; its <details> where left out
+   of     the levels, in words, for the card
+   group  as for a key */
 {
   // With Ctrl held, Chromium or Firefox closes, opens or quits on these, most before the page hears of it.
   const BROWSERS_OWN = ["w", "t", "n", "q", "W", "N", "P"]
@@ -79,7 +91,31 @@
   /* entries under the group each names, in the order the groups first come up; those that name none come last */
   const grouped = (entries) => [...Map.groupBy(entries, ({ group }) => group ?? "")].sort(([a], [b]) => !a - !b)
 
-  window.pageKeys = (page, title = document.title) => {
+  /* Detail: which level of a thing the next press moves, -1 for none. What is open inside a closed level is out of sight, so it takes no press. */
+  const nextLevel = (levels, opens) => {
+    const closed = levels.findIndex((level) => level && !level.open)
+    return opens ? closed : levels.findLastIndex((level, n) => level && (closed < 0 || n < closed))
+  }
+  /* The outermost level that is closed anywhere opens everywhere, or the innermost that is open anywhere closes. */
+  const moveDetail = (things, opens) => {
+    const levels = things.map((thing) => nextLevel(thing, opens)).filter((n) => n >= 0)
+    if (!levels.length) return
+    const at = levels.reduce((a, b) => (opens ? Math.min(a, b) : Math.max(a, b)))
+    // asked again for each, since things can share a level that the one before has moved
+    for (const thing of things) if (nextLevel(thing, opens) === at) thing[at].open = opens
+  }
+  const pageDetails = () => [...document.querySelectorAll("details")].filter((el) => !el.closest("dialog") && !el.querySelector("details")).map((el) => {
+    const levels = []
+    for (let level = el; level; level = level.parentElement.closest("details")) levels.unshift(level)
+    return levels
+  }).filter(([outermost]) => outermost.checkVisibility())
+  const detailEntry = ({ of, hand = () => null, all = pageDetails, group }) => ({
+    key: ["o", "O"], short: "more, less", group, at: true,
+    does: `open one more level of detail, or close one${of ? `: ${of}` : ""}`,
+    run: (e) => { if (!e.repeat) { const held = hand(); moveDetail(held ? [held] : all(), e.key === "o") } },
+  })
+
+  window.pageKeys = (page, title = document.title, detail = document.querySelector("details") && {}) => {
     const words = document.querySelector("template#about")?.content.cloneNode(true)
     const scheme = document.querySelector("#scheme")
     if (!words || !scheme) throw new Error(`pageKeys: the page has no ${words ? "#scheme, the scheme button" : "template#about"}`)
@@ -95,7 +131,9 @@
     button.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/></svg>`
 
     const group = page.find(({ at }) => at === "#scheme")?.group
-    const list = [...page, { key: "?", short: "about", does: "about this page, and its keys", group, at: () => (card.open ? close : button) }]
+    const own = page.find(({ key }) => [key].flat().some((k) => k === "o" || k === "O"))
+    if (own) throw new Error(`pageKeys: o and O open and close detail on every page, so "${own.does}" needs another key`)
+    const list = [...page, ...(detail ? [detailEntry(detail)] : []), { key: "?", short: "about", does: "about this page, and its keys", group, at: () => (card.open ? close : button) }]
       .map(({ key, ...rest }) => ({ ...rest, keys: [key].flat() }))
     for (const { keys, does, at, run } of list) for (const key of keys) {
       if (!key || !does || !at) throw new Error(`pageKeys: ${key || does} needs a key, what it does and where it shows`)

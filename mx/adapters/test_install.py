@@ -12,7 +12,8 @@ from pathlib import Path
 import pytest
 
 import forked
-from base_harness import ADAPTERS, plugin_updates
+import unfinished_service
+from base_harness import ADAPTERS, mx_installed, plugin_updates
 from installing import Failed
 
 INSTALL = Path(__file__).resolve().parent / "install"
@@ -36,7 +37,7 @@ if " ".join(args) in os.environ.get("CLAUDE_FAILS", "").split(","):
     sys.exit("claude: refused")
 if args[0] == "list":
     others = [{"id": "x@builtin", "scope": "user", "version": "?"}, {"id": "theirs@project", "scope": "project", "version": "1"}]
-    print(json.dumps([{"id": i, "scope": "user", "version": v} for i, v in has.items()] + others))
+    print(json.dumps([{"id": i, "scope": "user", "version": v, "installPath": f"{home}/plugins/{v}"} for i, v in has.items()] + others))
     sys.exit()
 print("claude says", *args)
 if args[:2] == ["marketplace", "add"]:
@@ -57,6 +58,11 @@ echo "agy says $*"
 [ -z "${AGY_DOES_NOTHING:-}" ] || exit 0
 mkdir -p "$HOME/.gemini/config/plugins/mx"
 cp -r "$3/." "$HOME/.gemini/config/plugins/mx"
+"""
+# Notes what it is asked, and refuses what SYSTEMCTL_FAILS says.
+SYSTEMCTL = """#!/bin/sh
+echo "$*" >> "$HOME/systemctl.log"
+[ "$2" != "${SYSTEMCTL_FAILS:-}" ]
 """
 
 
@@ -121,7 +127,7 @@ def test_a_fresh_home_gets_agys_instructions_and_status_line(home: Path) -> None
 
 
 def test_a_fresh_home_gets_pis_instructions_and_its_extensions(home: Path) -> None:
-    assert Pi().run() == {}
+    assert Pi().run() == {} and ADAPTERS["pi"].mx_in(home / ".pi/agent") is None
     assert leads_to(home / ".pi/agent/AGENTS.md") == Path("base-harness/AGENTS.md")
     assert leads_to(home / ".pi/agent/APPEND_SYSTEM.md") == Path("base-harness/PERMISSIONS.md")
     assert leads_to(home / ".pi/agent/extensions/mx-job.ts") == Path("mx/adapters/pi/job.ts")
@@ -449,3 +455,95 @@ def test_an_agy_that_leaves_the_old_plugin_is_an_error(machine: Machine) -> None
     machine.publish("1.0.2")
     done = machine.install("plugin", "agy", "--json", AGY_DOES_NOTHING="1")
     assert done.returncode == 1 and "left mx 1.0.1" in json.loads(done.stdout)["failed"][".gemini"]
+
+
+# ---- the service -------------------------------------------------------------
+
+
+def with_unfinished(plugin: Path) -> Path:
+    (plugin / "bin").mkdir(parents=True)
+    program(plugin / "bin/unfinished")
+    return plugin
+
+
+def test_the_service_runs_the_newest_mx_that_has_unfinished(tmp_path: Path) -> None:
+    old, new, none = with_unfinished(tmp_path / "old"), with_unfinished(tmp_path / "new"), tmp_path / "none"
+    assert unfinished_service.newest([("1.9.3", old), ("1.10.0", new), ("2.0.0", none)]) == ("1.10.0", new)
+    assert unfinished_service.newest([("2.0.0", none)]) is None
+
+
+def test_the_service_moves_with_the_mx_and_starts_anew(home: Path) -> None:
+    program(home.parent / "bin/systemctl")
+    asked = []
+    for version in ("1.0.2", "1.0.3"):
+        plugin = with_unfinished(home / version)
+        assert unfinished_service.put_in_place([(version, plugin)], ask=lambda *command: asked.append(command[2:])) == {}
+        assert f"ExecStart={plugin}/bin/unfinished watch\n" in unit(home)
+    assert asked == [("daemon-reload",), ("enable", "--quiet", "unfinished-work.service"), ("restart", "unfinished-work.service")] * 2
+
+
+def unit(home: Path) -> str:
+    return (home / ".config/systemd/user/unfinished-work.service").read_text()
+
+
+def test_the_service_follows_an_mx_that_claude_code_put_beside_its_own(home: Path, capsys: pytest.CaptureFixture) -> None:
+    old, new, elsewhere = with_unfinished(home / "cache/1.0.9"), with_unfinished(home / "cache/1.0.10"), with_unfinished(home / "checkout/1.0.11")
+    unfinished_service.follow("1.0.10", new)
+    assert not (home / ".config").exists(), "only `install` puts it in place"
+    program(home.parent / "bin/systemctl")
+    unfinished_service.put_in_place([("1.0.9", old)], ask=lambda *_: None)
+
+    def refused(*command: str) -> None:
+        raise Failed("exited 1")
+    for version, plugin in (("1.0.9", old), ("1.0.11", elsewhere)):
+        unfinished_service.follow(version, plugin, ask=refused)
+    assert f"ExecStart={old}/bin/" in unit(home) and "exited 1" not in capsys.readouterr().err
+    unfinished_service.follow("1.0.10", new, ask=refused)
+    assert f"ExecStart={new}/bin/" in unit(home) and "exited 1" in capsys.readouterr().err
+
+
+def test_a_user_whose_services_end_with_the_login_is_told(home: Path, capsys: pytest.CaptureFixture) -> None:
+    program(home.parent / "bin/systemctl")
+    plugin = with_unfinished(home / "mx")
+    for there in (home / "no", home):
+        unfinished_service.put_in_place([("1.0.9", plugin)], ask=lambda *_: None, lingers=there)
+    assert capsys.readouterr().err.count("enable-linger") == 1
+
+
+def test_a_service_that_does_not_start_is_a_failure_by_its_name(home: Path) -> None:
+    program(home.parent / "bin/systemctl")
+
+    def refused(*command: str) -> None:
+        raise Failed("exited 1")
+    assert unfinished_service.put_in_place([("1.0.2", with_unfinished(home / "mx"))], ask=refused) == {"unfinished-work.service": "exited 1"}
+
+
+def test_a_machine_that_cannot_have_the_service_is_told_why(home: Path, capsys: pytest.CaptureFixture) -> None:
+    assert unfinished_service.put_in_place([("1.0.2", with_unfinished(home / "mx"))]) == {} and "no systemd here" in capsys.readouterr().err
+    program(home.parent / "bin/systemctl")
+    assert unfinished_service.put_in_place([("1.0.2", home / "older")]) == {} and "the mx here keeps no unfinished work" in capsys.readouterr().err
+    assert not (home / ".config/systemd").exists()
+
+
+def test_a_home_whose_base_harness_is_gone_keeps_no_other_mx_from_being_found(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def gone(home: Path) -> None:
+        raise Failed("claude is not on PATH")
+    monkeypatch.setattr(ADAPTERS["claude"], "mx_in", gone)
+    (home / ".claude/plugins").mkdir(parents=True)
+    (home / ".claude/plugins/installed_plugins.json").touch()
+    manifest = home / ".gemini/config/plugins" / MANIFESTS[".gemini"]
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps({"version": "1.0.2"}))
+    assert mx_installed() == [("1.0.2", home / ".gemini/config/plugins/mx")]
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_an_update_brings_the_service_along(machine: Machine) -> None:
+    program(machine.bin / "systemctl", SYSTEMCTL)
+    plugin = with_unfinished(machine.home / ".claude/plugins/1.0.2")
+    done = machine.install("plugin", "claude", "--json", SYSTEMCTL_FAILS="restart")
+    assert f"ExecStart={plugin}/bin/unfinished watch\n" in (machine.home / ".config/systemd/user/unfinished-work.service").read_text()
+    assert (machine.home / "systemctl.log").read_text().splitlines()[-1] == "--user restart unfinished-work.service"
+    assert done.returncode == 1 and json.loads(done.stdout) == {
+        "installed": {".claude": "1.0.2"}, "failed": {"unfinished-work.service": "`systemctl --user restart unfinished-work.service` exited 1"}}

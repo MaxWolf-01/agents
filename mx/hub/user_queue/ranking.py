@@ -1,4 +1,4 @@
-"""The queue of what waits on the user: its judgments, the ranking that writes them, the life items lifelog lists, what waits in
+"""The queue of what waits on the user: its judgments, the ranking that writes them, the life items lifelog lists, the work `unfinished` has set aside, what waits in
 the trackers, and how an item is signed."""
 
 import json
@@ -11,6 +11,7 @@ from pathlib import Path
 from ..disk_watch import Disk, refusal, still_runs
 from ..hub_state import Kept
 from ..session.facts import Tracker
+from ..session.ownership import USER, Owner
 
 
 GRADES = range(4)
@@ -40,16 +41,18 @@ a view's columns). An item's id begins with its source."""
 
 DETAIL = 600
 """How many characters of a ticket's brief or a finding are listed: its file, which the item links, has the rest."""
+TRACKED_KINDS = ("ticket", "finding")
+"""The kinds of item a tracker holds; an item's id begins with its kind."""
 UNTAKEN = ("live", "back")
 """The states of a retro's finding that nothing has taken up."""
 
 
 class Queue:
-    """The judgments of what waits on the user, the ranking that writes them, and the life items."""
+    """The judgments of what waits on the user, the ranking that writes them, the life items, and the work that was set aside."""
 
-    def __init__(self, disk: Disk, kept: Kept, *, clock, judgments: Path | None, rank: str, lifelog: tuple[str, ...],
+    def __init__(self, disk: Disk, kept: Kept, owner: Owner, *, unfinished, clock, judgments: Path | None, rank: str, lifelog: tuple[str, ...],
                  employers, report_page):
-        self.disk, self.kept, self.clock = disk, kept, clock
+        self.disk, self.kept, self.owner, self.unfinished, self.clock = disk, kept, owner, unfinished, clock
         self.judgments_file = judgments
         """The file the judgments of the queue's items are read from (--judgments); None where this hub reads none."""
         self.rank_command = rank
@@ -63,6 +66,13 @@ class Queue:
         self.life_asking = threading.Lock()
         self.life_asked = lambda: None
         """Called once lifelog was asked."""
+        self.waits: dict | None = None
+        """What `tracked` last answered, here or in a hub before this one; None where neither did."""
+        self.waits_at: float | None = None
+        """When a hub before this one read `waits`; None once this one did."""
+        self.stood: dict[str, float | None] = {}
+        """When what `waits` answers for was last read, by what the ids of its items begin with (`ids_of`), None for never.
+        What did not fail then was still read as it stood until the next answer."""
 
     def judgments(self) -> dict:
         """The judgments --judgments holds, by item id: {"urgent", "important", "why", "step", "left"}, the two grades of GRADES,
@@ -104,27 +114,58 @@ class Queue:
         why = refusal(self.rank_command, run)
         return (200, {"ok": True}) if why is None else (502, {"error": why})
 
-    def tracked(self, trackers: dict[Path, Tracker]) -> dict:
-        """What waits on the user in these trackers, by their agent directories: {"items", "failed"}, as GET /api/hub documents them."""
+    def tracked(self, trackers: dict[Path, Tracker | None], unread: dict[Path, str], unlisted: str) -> dict | None:
+        """What waits on the user in these trackers, by their agent directories, as GET /api/hub documents it.
+        `unread` names the repo of each that has given no answer yet, and `unlisted` says why units that may show others cannot be listed.
+        Until each has answered or failed, the answer before stands, a hub's before this one too.
+        That is None where there was none, since the hypervisor takes an item missing from a list for one that is gone."""
+        failing = {start for f in (self.waits or {"failed": []})["failed"] for start in f.get("ids", [])}
+        stood = {start: read if start in failing else self.waits_at or self.clock.time() for start, read in self.stood.items()}
         self.disk.looked(self.employers.PROFILES)
         try:
             them = self.employers.employers()
         except ValueError as e:
-            return {"items": [], "failed": [{"source": "the trackers", "why": str(e)}]}
-        items, failed = [], []
-        for agent, tracker in trackers.items():
-            if self.employers.owns(them, agent):
+            return self.answered([], [], [("the trackers", str(e), sorted(stood) or [f"{kind}/" for kind in TRACKED_KINDS])], stood)
+        ours = {agent: tracker for agent, tracker in trackers.items() if not self.employers.owns(them, agent)}
+        items, repos, failed = [], [], []
+        for agent, tracker in ours.items():
+            if tracker is None:
                 continue
+            repos.append(tracker.repo)
             if why := self.disk.behind.failure(("tracker", agent)):
-                failed.append({"source": f"the tickets of {agent.parent.name}", "why": why})
+                failed.append((f"the tracker of {tracker.repo}", why, [f"ticket/{tracker.repo}:"]))
             items += [self.ticket_item(tracker, t) for t in tracker.waits]
             report = tracker.agent / "retro" / "report.md"
             if self.disk.is_file(report):
                 try:
                     items += self.finding_items(tracker, report)
                 except (OSError, ValueError) as e:
-                    failed.append({"source": f"the retro's report of {agent.parent.name}", "why": str(e)})
-        return {"items": items, "failed": failed}
+                    failed.append((f"the retro's report of {tracker.repo}", str(e), [f"finding/{tracker.repo}:"]))
+        whys = {agent: self.disk.behind.failure(("tracker", agent)) for agent in unread.keys() & ours.keys() if unread[agent] not in repos}
+        if None in whys.values():
+            return self.waits
+        for agent, why in sorted(whys.items()):
+            repos.append(repo := unread[agent])
+            failed.append((f"the tracker of {repo}", why, ids_of(repo)))
+        if unlisted and (lost := sorted(stood.keys() - {start for repo in repos for start in ids_of(repo)})):
+            failed.append(("what a session that cannot be listed shows", unlisted, lost))
+        return self.answered(items, repos, failed, stood)
+
+    def answered(self, items: list[dict], repos: list[str], failed: list[tuple[str, str, list[str]]], stood: dict[str, float | None]) -> dict:
+        """The answer of `tracked`: the `items` read of these `repos`, and of what `failed`, each its name, why and what the ids of its items begin with, the items of the answer before."""
+        missing, listed = {start for _, _, ids in failed for start in ids}, {i["id"] for i in items}
+        held = [i for i in (self.waits or {"items": []})["items"] if i["id"].startswith(tuple(missing)) and i["id"] not in listed]
+        self.waits = {"items": items + held, "read": sorted({repo for repo in repos if missing.isdisjoint(ids_of(repo))}),
+                      "failed": [{"source": source, "why": why, "ids": ids, "read": min((stood[i] for i in ids if stood.get(i)), default=None)}
+                                 for source, why, ids in failed]}
+        self.stood = {start: stood.get(start) if start in missing else self.clock.time() for start in {*missing, *(i for repo in repos for i in ids_of(repo))}}
+        self.waits_at = None
+        return self.waits
+
+    def take_up(self, waits: dict | None, stood: dict[str, float | None] | None, at: float) -> None:
+        """Go on from what a hub before this one answered of the trackers at `at`; one from before `stood` says by its items alone what it read."""
+        self.waits, self.waits_at = waits, at
+        self.stood = stood if stood is not None else {start: at for i in (waits or {"items": []})["items"] for start in ids_of(i["of"])}
 
     def ticket_item(self, tracker: Tracker, t: dict) -> dict:
         plain = self.report_page.plain
@@ -152,6 +193,21 @@ class Queue:
             threading.Thread(target=self.refresh_life, daemon=True).start()
         return None if self.lifelog and self.life["at"] is None else dict(self.life)
 
+    def set_aside(self) -> tuple[list[dict], list[dict]]:
+        """What `unfinished` has set aside, which goes on once the user says so, as items like a life item, and where it could not be read. This
+        machine's own is read as it stands, a worker's in the copy of its home; another machine's of the user's, its own hub lists."""
+        in_a_home, host = self.unfinished.IN_A_HOME, self.owner.sources.host
+        places = [(host, USER, Path.home() / in_a_home), *((*of, home / in_a_home / self.unfinished.COPY) for *of, home in self.owner.workers_homes())]
+        items, failed = [], []
+        for host, user, at in places:
+            for file in self.unfinished.stands_in(at):
+                self.disk.looked(file)
+            try:
+                items += [set_aside_item(host, user, work, self.unfinished.ways_on(work)) for work in self.unfinished.set_aside(at)]
+            except (OSError, ValueError, KeyError, TypeError, *self.unfinished.FAILS_BY) as why:  # a worker's home holds what the worker put there
+                failed.append({"source": "unfinished", "of": f"{user}@{host}", "why": str(why)})
+        return items, failed
+
     def refresh_life(self, run=subprocess.run) -> None:
         """Every source asked once, and the hub tabs told where what lifelog lists changed. A source that fails keeps its items."""
         try:
@@ -164,7 +220,7 @@ class Queue:
                 except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as e:
                     items += held
                     failed.append({"source": source, "why": str(e)[-300:], "read": read_before.get(source, self.life["at"])})
-            changed = (items, failed) != (self.life["items"], self.life["failed"])
+            changed = self.life["at"] is None or (items, failed) != (self.life["items"], self.life["failed"])  # until the first answer the index has no life items, set-aside work among them
             self.life.update(items=items, failed=failed, at=self.clock.time())
             self.life_asked()
             if changed:
@@ -212,9 +268,28 @@ class Queue:
         return {**item, "at": start}
 
 
+def ids_of(repo: str) -> list[str]:
+    """What the ids of the items in a repo's tracker begin with."""
+    return [f"{kind}/{repo}:" for kind in TRACKED_KINDS]
+
+
 def signed(*parts) -> str:
     """An item as it stands, which a mark on it is kept with: the parts as JSON, a whole number without its point."""
     return json.dumps([int(p) if isinstance(p, float) and p.is_integer() else p for p in parts], ensure_ascii=False, separators=(",", ":"))
+
+
+def with_set_aside(life: dict | None, view: dict) -> dict | None:
+    """The life items, and among them the work that was set aside, as a read of the hub has it; None until lifelog was first asked (life_answer)."""
+    if life is None:
+        return None
+    items, failed = view["set_aside"]
+    return {**life, "items": [*life["items"], *items], "failed": [*life["failed"], *failed]}
+
+
+def set_aside_item(host: str, user: str, work: dict, ways_on: str) -> dict:
+    name, where = work["name"], f"on {host}" if user == USER else f"as {user} on {host}"
+    return {"id": f"unfinished:{user}@{host}/{name}", "source": "unfinished", "title": name, "due": None, "sig": signed(name, work["aside"]),
+            "detail": f"{work['why']}. This unfinished work was set aside {where}, where {ways_on}"}
 
 
 def tracked_item(kind: str, tracker: Tracker, name: str, *, title: str, detail: str, says: str, options: list[str], asks: list[str], unblocks: str,

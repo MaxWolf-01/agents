@@ -23,6 +23,9 @@ from typing import NoReturn
 
 SKIPPED = 77
 
+# What a file starts by name is this tree's own command, never the installed plugin's.
+os.environ["PATH"] = f"{Path(__file__).resolve().parents[1] / 'mx/bin'}{os.pathsep}{os.environ['PATH']}"
+
 OUT = sys.stdout
 """Captured at import, so a file that swallows what the code under test prints still reports here."""
 
@@ -106,7 +109,8 @@ def skip(why: str) -> NoReturn:
 
 
 def needs(*tools: str) -> None:
-    """Skips the file unless every tool named is on PATH."""
+    """Skips the file unless every tool named is on PATH. The line is the file's `needs` mark too (conftest.py), so it
+    starts at the margin."""
     for tool in tools:
         if not shutil.which(tool):
             skip(f"{tool} is not on PATH")

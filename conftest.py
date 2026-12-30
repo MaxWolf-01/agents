@@ -24,6 +24,11 @@ import base_harness
 import browsing
 import trial
 
+pytest_plugins = ["check_needs", "pytester"]
+
+# What a test starts by name is this tree's own command, never the installed plugin's.
+os.environ["PATH"] = f"{Path(__file__).parent / 'mx/bin'}{os.pathsep}{os.environ['PATH']}"
+
 # An example that took long says how busy the machine is: Hypothesis would fail one that took 200 ms, and a test slow to draw its examples.
 hypothesis.settings.register_profile("mx", deadline=None, suppress_health_check=[hypothesis.HealthCheck.too_slow])
 hypothesis.settings.load_profile("mx")

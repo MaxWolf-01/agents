@@ -1472,7 +1472,7 @@ const ACT = {
       t = land.threads.find((t) => t.id === id);
     if (!t) return;
     S.hist.push(leave());
-    Object.assign(S, { view: "land", one: null, sel: null, thread: id, find: "" });
+    Object.assign(S, { view: "land", one: null, sel: null, thread: id, find: "", all: false });
     chrome();
     legend();
     sidebar();
@@ -1482,6 +1482,7 @@ const ACT = {
   },
   back: () => {
     const h = S.hist.pop();
+    S.all = false;
     if (h) {
       Object.assign(S, { sel: h.sel, thread: h.thread, one: h.one });
     } else Object.assign(S, { sel: null, thread: null, one: null, show: [] });
@@ -1499,7 +1500,7 @@ const ACT = {
       S.find = "";
       chrome();
     }
-    Object.assign(S, { sel: null, thread: null, one: null, show: [], hist: [] });
+    Object.assign(S, { sel: null, thread: null, one: null, show: [], hist: [], all: false });
     sidebar();
     url();
     if (S.view === "land") fly(home());
@@ -1524,6 +1525,7 @@ const ACT = {
   },
   one: (v) => {
     S.one = v === undefined || v === "" ? null : +v;
+    S.all = false;
     S.sel = null;
     S.hist = [];
     sidebar();
@@ -1572,7 +1574,7 @@ addEventListener("change", (e) => {
   document.querySelector(`[data-ch="${c}"]`)?.focus();
 });
 $("find").addEventListener("input", (e) => {
-  Object.assign(S, { find: e.target.value, sel: null, thread: null, show: [] });
+  Object.assign(S, { find: e.target.value, sel: null, thread: null, show: [], all: false });
   if (S.view === "hour") {
     Object.assign(S, { view: "land", one: null });
     all();
@@ -1767,7 +1769,7 @@ pageKeys([
   { key: ["Enter", "l"], short: "into it", does: "goes into it", group: "list", at: () => nth(S.row) ?? nth(0) },
   { key: "h", short: "back", does: "goes back", group: "list", at: () => side.querySelector(".back") },
   { key: "Escape", short: "the whole", does: "back to the whole", group: "list", at: true, run: () => (document.activeElement?.blur(), ACT.out()) },
-  { key: "o", short: "open it", does: "opens the ticket or session itself", group: "list", at: () => side.querySelector(".go a") },
+  { key: "p", short: "its page", does: "opens the ticket or session itself, in a tab", group: "list", at: () => side.querySelector(".go a") },
   { key: "e", short: "an hour in it", does: "an hour in this thread", group: "list", at: () => q("[data-act=sitting]") },
   ...["1", "2", "3", "4", "5"].map((key, i) => ({
     key,
@@ -1791,7 +1793,19 @@ pageKeys([
   { key: "f", short: "find", does: "find a ticket or session; enter goes to the first", group: "page", at: "#find" },
   { ...schemeKeys[0], key: ["t", "i"], group: "page" },
   { ...schemeKeys[1], group: "page" },
-]);
+], undefined, {
+  of: "the rest of a list cut short, then into the row in hand, or the first; and back out",
+  group: "list",
+  hand: () => {
+    const row = nth(S.row) ?? nth(0), out = side.querySelector(".back:not([data-act=all])"), cut = side.querySelector("[data-act=all]");
+    return [
+      out ? { get open() { return true; }, set open(_) { out.click(); } } : null,
+      S.all || (cut && S.row < 0) ? { get open() { return S.all; }, set open(on) { S.all = on; sidebar(); } } : null,
+      // a ticket's rows are its neighbours, none of them inside it
+      row && !S.sel ? { get open() { return false; }, set open(_) { row.click(); } } : null,
+    ];
+  },
+});
 
 // ---- the drawings: a new one comes in under the reader's hand, who keeps the place, the thread and the thing they are at
 const ME = Math.random().toString(36).slice(2), // which page moved the view

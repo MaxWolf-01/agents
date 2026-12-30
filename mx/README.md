@@ -82,6 +82,7 @@ Three parts fit me alone until you change them:
 - [`hooks.json`](hooks.json): the same for Antigravity, which reads a plugin's hooks from here alone.
 - [`skills/`](skills/): one directory per skill, listed by kind under [Skills](#skills), plus `session-page/`, the scripts and rules behind the session page. [`skills/show/mermaid/`](skills/show/mermaid/) and [`skills/show/struktogramm/`](skills/show/struktogramm/) are skills inside a skill: `show` points to them for Mermaid diagrams, validated with Pele, and for Nassi-Shneiderman diagrams; Claude Code does not list them, and each folder imports into claude.ai as it stands.
 - [`adapters/`](adapters/): one directory per base harness, holding what mx knows of it, behind the interface `base_harness.py` names.
+- [`unfinished/`](unfinished/): the module that keeps unfinished work and state, behind `unfinished` and `mx-state`, for Python and TypeScript, and the checks that cut a run off at every change to the disk; the install runs `unfinished watch` as a service of your systemd user manager, `unfinished-work`.
 - [`trials/`](trials/): one file per trial of a change to mx on your own work, which `trials` reads.
 - [`assets/`](assets/): the images this README embeds, rendered from [`../docs/figures/`](../docs/figures/).
 - [`docs/`](docs/): how the parts work in depth.
@@ -95,6 +96,7 @@ Three parts fit me alone until you change them:
 - `dispatch`: the orchestrator's side of dispatch (`/mx:dispatch`).
 - `review`: the reviewers of one code review (`/mx:code-review`).
 - `mq`: the merge queue, which lands a merge or a release on a branch, built and checked outside every checkout, one at a time per branch.
+- `run-checks`: run a command on a commit on a machine that has what it needs, a GPU say, and get its status and output here.
 - `session-page`: the session page of the session that runs it, and the narrator that writes a turn of it.
 - `session-message`: give an agent's session a message from outside it, as `job` does when a job ends.
 - `trials`: the changes to mx that a coin tries on your work, each with what it asks, how its sides stand and what it can still show; `trials end` ends one on every machine, and `trials check` refuses one that could show nothing.
@@ -110,6 +112,8 @@ Three parts fit me alone until you change them:
 - `diffview`: render a diff as one review page.
 - `hosts`: the machines that run workers, what each has free, and where the next worker goes, from a list in `~/.config/machines.json`.
 - `queue`: the workers that wait to start on any machine, in one order, and what each waits for; a spawn hands its worker to it.
+- `unfinished`: the unfinished work of mx's programs, which no crash loses, finished once and only once, and `unfinished show`, which finds a piece of it by any part of its name.
+- `mx-state`: what mx's programs have to know from one run to the next, and may not lose in a crash either, in the same database.
 - `room`: start a test suite or a build once the machine has room for it, and show what runs heavy there and what comes next.
 - `ratings`: rate a folder of files or texts one at a time in the browser.
 - `notify`: a desktop notification that stays up while something waits on you, with a button to its tmux session; a card in the top bar where my GNOME extension [`ask-card`](https://github.com/MaxWolf-01/dotfiles/tree/master/desktop/ask-card) runs.

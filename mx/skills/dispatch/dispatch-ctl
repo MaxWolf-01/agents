@@ -37,7 +37,7 @@
 #                 worktrees and bare-repo branches, forgets the run. Exit 1:
 #                 git could not delete the worktree; or, untouched, one
 #                 with a stray repo or change; --force deletes them.
-# init, bare, resume-options
+# init, resume-options
 #                 `dispatch`'s own.
 # A host needs git, tmux and jq; spawn also uv and the model's base harness
 # (`adapters/runs-on`), logged in; exit 1 says what it lacks.
@@ -162,9 +162,8 @@ load_worker() { # <harness>
     source /dev/stdin <<< "$side"
 }
 
-# init <repo> <base> [git-dir] [worktrees-dir] [agent-dir] [agent-base]: writes config, creates
-# the bare repos, installs the commit hook, `job` and `room`. The dirs default to this
-# host's ~/repos/dispatch; agent-base is the agent repo's own base branch.
+# init <repo> <base> [git-dir] [worktrees-dir] [agent-dir] [agent-base]: writes config, installs
+# the commit hook, `job` and `room`. The dirs default to this host's ~/repos/dispatch; agent-base is the agent repo's own base branch.
 init() {
     repo=$1 base=$2
     git_dir=${3:-$HOME/repos/dispatch/$repo.git}
@@ -176,9 +175,6 @@ init() {
         "$repo" "$base" "$git_dir" "$agent_dir" "$agent_base" "$worktrees" > "$here/config"
     # Every scratch dir, with its prompts and worklogs, readable by this user alone.
     chmod 700 "$(dirname "$here")"
-    # Empty: history arrives by push from the orchestrator, so this host holds no credentials.
-    [ -d "$git_dir" ] || run git init -q --bare "$git_dir"
-    [ -d "$agent_dir" ] || run git init -q --bare "$agent_dir"
     # The tracker's hook refuses a report commit the import would refuse; another hook stays.
     hooks=$(git -C "$agent_dir" rev-parse --path-format=absolute --git-path hooks) || die "no git repo at $agent_dir"
     if [ ! -e "$hooks/pre-commit" ]; then
@@ -270,14 +266,6 @@ cut_whole() { # <git dir> <worktree>
 # The bare repo a listed repo has on this host, when the orchestrator names none.
 bare_of() { echo "$(dirname "$git_dir")/$repo-$1.git"; } # <name>
 
-# bare <name>...: the bare repo of each listed repo named, beside the code repo's.
-bare() {
-    load
-    for one; do
-        [ -d "$(bare_of "$one")" ] || run git init -q --bare "$(bare_of "$one")" || die "could not create $(bare_of "$one")"
-    done
-}
-
 # Rewrites the record from this spawn's --repo groups and removes, with its branch, each worktree
 # the new record drops. Refuses, changing nothing, when a dropped one holds an uncommitted change
 # or a commit its base lacks.
@@ -363,7 +351,10 @@ take_options() {
 spawn() {
     take_options "$@"; set -- "${positional[@]}"
     load; names "$1"
-    [ -z "$start_by" ] || "$here/start-numbers" take "$start_by" "$start_number" "$start_settled" $$ || die "$name is not started"
+    local python
+    { python=$(type -P python3) && "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))'; } || python=$(uv python find '>=3.11' 2> /dev/null) ||
+        die "no python3 of 3.11 or later on PATH here, and none that uv has installed"
+    [ -z "$start_by" ] || "$python" "$here/start-numbers" take "$start_by" "$start_number" "$start_settled" $$ || die "$name is not started"
     model=$2 session_id=${3:-}
     [ -f "$prompt" ] || die "no prompt at $prompt"
     [ -f "$context" ] || die "no context at $context; \`dispatch ctl\` stages one with every spawn and resume"
@@ -415,7 +406,7 @@ spawn() {
         DISPATCH_CPU_WEIGHT="$cpu_weight" DISPATCH_KIND="$kind" ${because:+DISPATCH_BECAUSE="$because"} DISPATCH_PLUGIN_DIR="$plugin_dir" DISPATCH_CONTEXT="$context" \
         bash "$runner" "$prompt" "$slug" "$model" "$run_id" ${session_id:+"$session_id"}
     line=${own_env:+$own_env }${line% }
-    [ -z "$start_by" ] || line="$(printf '%q ' bash "$here/start-numbers" begin "$start_by" "$start_number")&& $line"
+    [ -z "$start_by" ] || line="$(printf '%q ' "$python" "$here/start-numbers" begin "$start_by" "$start_number")&& $line"
     run tmux -S "$own_socket" send-keys -t "$own_pane" -l "$line" &&
         run tmux -S "$own_socket" send-keys -t "$own_pane" Enter ||
         die "could not type into the pane the spawn made in $name; where that pane is closed, close the session, then spawn or resume again"
@@ -496,7 +487,7 @@ find_plugin() {
         plugin_dir=$( (
             flock 9
             if ! cmp -s "$here/stamp" "$here/mx-$harness"; then
-                update_mx >&2 || echo "spawn: the mx update on $harness failed; $name runs on the mx this host has" >&2
+                update_mx >&2 || echo "spawn: the mx update on $harness failed, or its service did, as said above; $name runs on the mx this host has" >&2
                 cp "$here/stamp" "$here/mx-$harness"
             fi
             harness_mx
@@ -730,7 +721,6 @@ remove_worktrees() {
 cmd=${1:-}
 case $cmd in
     init)       shift; init "$@" ;;
-    bare)       shift; bare "$@" ;;
     spawn)      shift; spawn "$@" ;;
     wait)       shift; wait_ "$@" ;;
     stop)       shift; stop "$@" ;;

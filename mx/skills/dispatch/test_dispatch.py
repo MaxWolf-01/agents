@@ -517,6 +517,7 @@ def skill_copy(toy: Path) -> Path:
     (skill / "dispatch" / "dispatch.py").symlink_to(DISPATCH)
     # The tracker dispatch imports, and the commit hook it stages, are this repo's own.
     (skill / "tracker").symlink_to(SKILL.parent / "tracker")
+    (skill / "run-checks").symlink_to(SKILL.parent / "run-checks")
     (skill / "model-runs").mkdir()
     shutil.copy(SKILL.parent / "model-runs" / "model-runs", skill / "model-runs" / "model-runs")
     (skill / "model-runs" / "trial.py").symlink_to(SKILL.parent / "model-runs" / "trial.py")
@@ -524,8 +525,9 @@ def skill_copy(toy: Path) -> Path:
     for command in ("job", "room"):
         (toy.parent / "bin" / command).symlink_to(SKILL.resolve().parents[1] / "bin" / command)
     (skill / "dispatch" / "run-worker.sh").write_text(RUNNER)
-    if not (toy.parent / "adapters").exists():
-        (toy.parent / "adapters").symlink_to(SKILL.resolve().parents[1] / "adapters")
+    for part in ("adapters", "unfinished"):
+        if not (toy.parent / part).exists():
+            (toy.parent / part).symlink_to(SKILL.resolve().parents[1] / part)
     return skill / "dispatch" / "dispatch.py"
 
 
@@ -1711,6 +1713,7 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
 
 @pytest.mark.full_path
 @pytest.mark.starts_process
+@pytest.mark.needs("agy", "agy-login")
 def test_a_real_agy_workers_shell_has_default_sighup_and_no_model_runs_log(tmp_path: Path, runner: Path) -> None:
     """In a real Antigravity worker, SIGHUP is not ignored and MODEL_RUNS_LOG is unset, while the
     worker's own run is still logged."""
@@ -3490,6 +3493,8 @@ def ctl_with_job(toy: Path, path: str, *args: str) -> subprocess.CompletedProces
     (scratch / "manifest").write_text("dispatch-lamp-warm-preset\trun-1\n")
     (scratch / "run-1.status").write_text("exit=0\n")
     ctl = ["bash", str(scratch / "dispatch-ctl")]
+    for bare in ("lamp.git", "lamp-agent.git"):
+        git(toy.parent, "init", "-q", "--bare", str(repos / bare))
     init = ["init", "lamp", "main", str(repos / "lamp.git"), str(repos), str(repos / "lamp-agent.git"), "main"]
     env = {**environment(toy), "PATH": path}
     said = subprocess.run([*ctl, *init], capture_output=True, text=True, env=env, timeout=120)
@@ -3684,6 +3689,19 @@ def test_a_wait_on_a_slot_is_said_and_ends_that_long_after_it_began(capsys: pyte
 
     dispatch.act(dispatch_steps.Wait(60, "slot", "no slot free"), dispatch.Shell(Stopped(), contextlib.ExitStack()))
     assert waits == [(1060, "slot", "dispatch: no slot free\n")]
+
+
+@pytest.mark.parametrize(("refuses", "answered"), [(None, True), ("could not make repos/dispatch/toy.git on ada@lamp: disk full", False)])
+def test_a_bare_repo_a_host_does_not_make_is_answered_as_missing_with_the_reason_said(
+        shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path, refuses: str | None, answered: bool) -> None:
+    def ran(step: str, *_: object) -> str:
+        if refuses:
+            raise SystemExit(refuses)
+        return ""
+
+    monkeypatch.setattr(dispatch.on_host, "ran", ran)
+    assert dispatch.act(dispatch_steps.BareRepo("ada@lamp", tmp_path, "repos/dispatch/toy.git"), shell) is answered
+    assert ("disk full" in capsys.readouterr().err) is not answered
 
 
 def test_a_stamp_is_of_what_dispatch_stages_and_a_setup_line_is_no_part_of_it(shell: dispatch.Shell) -> None:
@@ -4759,6 +4777,22 @@ def test_a_start_that_was_given_up_or_made_before_starts_no_worker(toy: Path, st
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+def test_a_start_is_numbered_by_the_python_uv_has_where_the_machines_own_is_older(toy: Path, staged: Path) -> None:
+    older = toy.parent / "older"
+    older.mkdir()
+    (older / "python3").write_text("#!/bin/sh\nexit 1\n")
+    (older / "python3").chmod(0o755)
+    managed = subprocess.run(["uv", "python", "dir"], capture_output=True, text=True, check=True).stdout.strip()
+    env = environment(toy, QUEUE_START="max@laptop 9 9", UV_PYTHON_INSTALL_DIR=managed)
+    env["PATH"] = f"{older}:{env['PATH']}"
+    made = spawn(toy, staged, "warm-preset", "Work it.\n", env=env)
+    assert made.returncode == 0, made.stderr
+    waited(toy)
+    assert start_numbers(staged, environment(toy), "ask", "max@laptop", "9", "9", NAME_OF_NONE, "0") == "answer=started\n"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
 def test_a_start_given_up_while_its_pane_had_yet_to_read_the_line_starts_no_worker(toy: Path, staged: Path) -> None:
     slow, starts, ran = (toy.parent / name for name in ("slow-shell", "starts", "ran"))
     os.mkfifo(starts)
@@ -4776,6 +4810,7 @@ def test_a_start_given_up_while_its_pane_had_yet_to_read_the_line_starts_no_work
         assert time.monotonic() < until and spawns.poll() is None, "the line was never typed"
         time.sleep(0.05)
     assert start_numbers(staged, env, *question) == "answer=starting\n"
+    assert start_numbers(staged, env, "ask", "max@pc", "1", "0", "dispatch-lamp-warm-preset", "60") == "answer=starting\n", "by an mx that gives no number"
     os.killpg(spawns.pid, signal.SIGKILL)
     spawns.wait()
     assert start_numbers(staged, env, *question) == "answer=not\n"

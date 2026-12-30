@@ -34,6 +34,7 @@ Examples:
     hosts --watch
     hosts agent@xmg19
     hosts place personal --needs gpu
+    hosts offers notify-send
     hosts unlock xmg19
     hosts open laptop --until 22:00
 """
@@ -125,11 +126,12 @@ class Place:
     could.
 
     A spawn asks for capabilities by name, and a machine's are read off it where they are facts: its
-    architecture (`x86_64`), `gpu`, and `mem=<N>G`, met where the workers may use N GiB; the entry's `has` adds to
-    them and its `withholds` takes from them. A machine that neither says whether it has room (`room`) nor counts
-    slots (`host-slots`) is never chosen, only named, unless it is this one and no machines list exists. One that takes
-    agents' work only while it is open (`hosts open`) is chosen for one worker at a time then, and otherwise only while no
-    other machine answers. An account that no machine's entry names is refused, unless none names any.
+    architecture (`x86_64`), `gpu`, `kvm`, a command on the worker user's PATH by its name (`notify-send`), and
+    `mem=<N>G`, met where one heavy run may get N GiB; the entry's `has` adds to them and its `withholds` takes from
+    them. A machine that neither says whether it has room (`room`) nor counts slots (`host-slots`) is never chosen,
+    only named, unless it is this one and no machines list exists. One that takes agents' work only while it is open
+    (`hosts open`) is chosen for one worker at a time then, and otherwise only while no other machine answers. An account
+    that no machine's entry names is refused, unless none names any.
 
     Placement keeps the hosts up on that account that offer every capability asked for and have room for one more
     worker: as the machine itself says, or, where it does not, with a slot and 2G free. Of those it puts any host on a
@@ -138,40 +140,74 @@ class Place:
     waited least for a CPU in the last 10 s (/proc/pressure/cpu), then the one holding fewer slots. Load average
     overstates a machine running many processes that its workers' CPU weights keep responsive; pressure measures how
     long its tasks waited for a CPU.
+
+    With --heavy it is a heavy run (`room run`) that is placed instead of a worker: on a host that says it would start
+    one of that size at once. A host on battery takes none while another could, now or later.
+
+    JSON (--json): the reading of every host that could take it, now or later, best first, each as `hosts --json` gives
+    it, less its description, with "for_one_kb": the most memory one heavy run may ever get there, "refusal": why it has no room for it now, or null, and "closed": why it takes none by
+    word (`hosts open`), or null; its offers name a command only where --needs asked for it.
     """
 
     account: Annotated[Positional[str], arg(metavar="ACCOUNT")]
     """The account the spawn runs on."""
-    needs: Annotated[tuple[str, ...], UseAppendAction, arg(metavar="CAPABILITY")] = ()
+    needs: Annotated[tuple[str, ...], UseAppendAction, arg(metavar="NEED")] = ()
     """A capability the spawn needs: a word, or mem=<N>G."""
     harness: Annotated[str, arg(metavar="BASE-HARNESS")] = ""
     """The base harness the worker runs on (`claude`, `agy`): only a host that can run one on it and is signed in for it is chosen."""
+    heavy: Annotated[int, arg(metavar="GIB")] = 0
+    """Place a heavy run that needs this much memory, and no worker."""
+    as_json: Annotated[bool, arg(name="json")] = False
+    """The readings of the hosts that could take it, as JSON."""
 
     def run(self) -> NoReturn:
         for need in self.needs:
-            if not re.fullmatch(r"[a-z0-9_-]+|mem=[0-9]+G", need):
+            if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*|mem=[0-9]+G", need):
                 die("--needs takes a capability: a word, or mem=<N>G")
         entries = worker_entries()
         if why := no_such_account(entries, self.account):
             print(f"hosts: {why}", file=sys.stderr)
             sys.exit(1)
-        readings = [reading(e, a) for e, a in zip(entries, probe_all(entries))]
+        readings = [reading(e, a) for e, a in zip(entries, probe_all(entries, needs=self.needs, workers=not self.heavy))]
         print("hosts: placing from these readings:", file=sys.stderr)
         print(show(readings, self.harness), file=sys.stderr)
         unlisted = any(e.get("unlisted") for e in entries)
-        chosen, code = place(readings, self.account, self.needs, self.harness, unlisted)
-        for target, isolated in chosen:
-            print(f"{target}\t{'isolated' if isolated else 'not isolated'}")
+        chosen, code = place(readings, self.account, self.needs, self.harness, unlisted, self.heavy)
+        if self.as_json:
+            print(json.dumps([asdict(r) | {"for_one_kb": for_one_kb(r), "refusal": why, "closed": closed} for r, why, closed in takers(readings, self.account, self.needs, unlisted, self.heavy, self.harness)]))
+        else:
+            print("".join(f"{target}\t{'isolated' if isolated else 'not isolated'}\n" for target, isolated in chosen), end="")
+        asked_for = "a heavy run" if self.heavy else "a worker"
         offering = f" that offers {' '.join(self.needs)}" if self.needs else ""
         if code == 3:
-            print(f"hosts: no host on account {self.account}{offering} can take a worker now; "
+            print(f"hosts: no host on account {self.account}{offering} can take {asked_for} now; "
                   "the readings above say why", file=sys.stderr)
         elif why := none_runs([r for r in readings if could_ever(r, self.account, self.needs, here(), unlisted)], self.harness):
             print(f"hosts: no host on account {self.account}{offering} can run a worker on {self.harness}: {why}", file=sys.stderr)
         elif code == 1:
-            print(f"hosts: no host on account {self.account}{offering} takes workers; the readings above say why",
+            print(f"hosts: no host on account {self.account}{offering} ever could take {asked_for}; the readings above say why",
                   file=sys.stderr)
         sys.exit(code)
+
+
+@dataclass(frozen=True)
+class Offers:
+    """What this machine offers the user running this, one capability a line, `mem=<N>G` for the most memory one heavy run may get.
+
+    It is read as `hosts place` reads it, by this user's entry in the machines list, and off the machine alone where
+    there is no entry.
+    """
+
+    words: Annotated[Positional[tuple[str, ...]], arg(metavar="COMMAND")] = ()
+    """A command to name among them where it is on PATH."""
+
+    def run(self) -> None:
+        listed = worker_entries() if MACHINES.exists() else []
+        user, _, host = here().partition("@")
+        entry = next((e for e in listed if target(e) == here()), {"user": user, "host": host})
+        read = reading(entry, probe(entry, needs=self.words, workers=False))
+        most = for_one_kb(read)
+        print("\n".join([*read.offers, *([f"mem={most // 1048576}G"] if most else [])]))
 
 
 @dataclass(frozen=True)
@@ -248,7 +284,7 @@ class Backups:
         backups()
 
 
-COMMANDS = {"view": View, "place": Place, "unlock": Unlock, "open": Open, "close": Close, "targets": Targets, "backups": Backups}
+COMMANDS = {"view": View, "place": Place, "offers": Offers, "unlock": Unlock, "open": Open, "close": Close, "targets": Targets, "backups": Backups}
 
 
 def main() -> None:
@@ -331,6 +367,8 @@ echo "cores=$(nproc)"
 [ -d "$HOME" ] || echo "locked=1"
 awk -F': ' '/^model name/ {print "cpu=" $2; exit}' /proc/cpuinfo
 echo "arch=$(uname -m)"
+[ ! -w /dev/kvm ] || echo "kvm=1"
+for word; do command -v "$word" > /dev/null 2>&1 && echo "command=$word"; done
 awk '$1 == "some" {sub("avg10=", "", $2); print "pressure=" $2}' /proc/pressure/cpu
 awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{print "memtotal_kb=" t; print "memavail_kb=" a}' /proc/meminfo
 # Every user's sessions share user.slice's ceiling, the workers' among them.
@@ -427,11 +465,15 @@ def reach(target: str) -> list[str]:
     return [] if target == here() else ["ssh", *SSH_OPTS, target]
 
 
-def probe(entry: dict, path: str = "") -> Answer:
+def probe(entry: dict, path: str = "", needs: tuple[str, ...] = (), workers: bool = True) -> Answer:
+    """What the machine says of itself, which of `needs` are commands there, and, for `workers`, which base harnesses run there."""
+    words = [need for need in needs if "=" not in need]
+    # Without TMUX, which would name the caller's tmux server and not the user's default one.
+    there = [*(reach(target(entry)) or ["env", "-u", "TMUX"]), "bash", "-s", *(["--", *words] if words else [])]
     # stderr is kept, not discarded: an unauthorized key and a machine that is off both produce no output, and only
     # the error tells you which one you are looking at. One of them you can fix in a minute.
     try:
-        done = subprocess.run([*reach(target(entry)), "bash", "-s"], input=REMOTE_PROBE + ready_probe(path),
+        done = subprocess.run(there, input=REMOTE_PROBE + (ready_probe(path) if workers else "exit 0\n"),
                               capture_output=True, text=True, errors="replace", check=False, timeout=PROBE_SECONDS)
     except subprocess.TimeoutExpired:
         return Answer({}, f"it did not answer the probe within {PROBE_SECONDS} s")
@@ -440,10 +482,10 @@ def probe(entry: dict, path: str = "") -> Answer:
     return Answer(parse(done.stdout), done.stderr)
 
 
-def probe_all(entries: list[dict], paths: Mapping[str, str] = {}) -> list[Answer]:
+def probe_all(entries: list[dict], paths: Mapping[str, str] = {}, needs: tuple[str, ...] = (), workers: bool = True) -> list[Answer]:
     """Each host's answer; <paths> gives the PATH a spawn would have there, by user@host, where it is not the one a probe has."""
     with ThreadPoolExecutor(max_workers=len(entries)) as pool:
-        return list(pool.map(lambda entry: probe(entry, paths.get(target(entry), "")), entries))
+        return list(pool.map(lambda entry: probe(entry, paths.get(target(entry), ""), needs, workers), entries))
 
 
 # --- a reading
@@ -532,6 +574,7 @@ def capabilities(entry: dict, answer: Answer) -> list[str]:
     less its withholds."""
     probed = [answer.get("arch")] if answer.get("arch") else []
     probed += ["gpu"] if answer.all("gpu") else []
+    probed += [*(["kvm"] if answer.get("kvm") else []), *answer.all("command")]
     return sorted(set(probed + list(entry.get("has") or [])) - set(entry.get("withholds") or []))
 
 
@@ -555,16 +598,29 @@ def here() -> str:
 
 
 def place(readings: list[Reading], account: str, needs: tuple[str, ...], harness: str = "",
-          unlisted: bool = False) -> tuple[list[tuple[str, bool]], int]:
+          unlisted: bool = False, heavy: int = 0) -> tuple[list[tuple[str, bool]], int]:
     """The user@hosts, each with whether it is isolated, a spawn on account needing every capability, its worker on
     <harness>, may start on now, best first, and the exit code `hosts place` gives: 0 for some, 3 where one may later, 1 where none ever
     could. A host that is down may take the spawn once back, unless its entry withholds what the spawn needs.
     The machine no list names needs neither a word of its own, nor slots, nor a CPU pressure reading: there is no other
     to prefer."""
-    possible = [r for r in readings if could_ever(r, account, needs, here(), unlisted)]
-    if fits := sorted((r for r in possible if not (cannot_run(r, harness) or refusal(r, unlisted=unlisted) or by_word(r, readings))), key=rank):
-        return [(r.target, r.isolated is True) for r in fits], 0
-    return [], 3 if possible and not none_runs(possible, harness) else 1
+    possible = takers(readings, account, needs, unlisted, heavy, harness)
+    if fits := [(r.target, r.isolated is True) for r, why, closed in possible if not (why or closed)]:
+        return fits, 0
+    return [], 3 if possible and not none_runs([r for r, _, _ in possible], harness) else 1
+
+
+def takers(readings: list[Reading], account: str, needs: tuple[str, ...], unlisted: bool, heavy: int, harness: str = "") -> list[tuple[Reading, str | None, str | None]]:
+    """Every machine that could take it, now or later, each with why it has no room for it now and why it takes none by word:
+    those that take it now first, then those that are up, one on battery or closed after the others, and the ones fewer heavy
+    runs wait on before the rest."""
+    said = [(r, cannot_run(r, harness) or refusal(r, unlisted=unlisted, heavy=heavy), by_word(r, readings, heavy=heavy > 0)) for r in readings if could_ever(r, account, needs, here(), unlisted)]
+
+    def order(one: tuple[Reading, str | None, str | None]) -> tuple:
+        r, why, closed = one
+        room = r.room or {}
+        return bool(why or closed), r.state != "up", bool(closed or room.get("battery")), len(room.get("next", ())) if why else 0, *rank(r)
+    return sorted(said, key=order)
 
 
 def could_ever(r: Reading, account: str, needs: tuple[str, ...], by: str, unlisted: bool = False) -> bool:
@@ -588,11 +644,13 @@ def none_runs(possible: Sequence[Reading], harness: str) -> str | None:
     return "; ".join(whys) if whys and len(whys) == len(possible) else None
 
 
-def refusal(r: Reading, first: bool = False, unlisted: bool = False) -> str | None:
-    """Why no worker, or not one that goes <first>, may start there now: the machine's own word, or, where it keeps no list
+def refusal(r: Reading, first: bool = False, unlisted: bool = False, heavy: int = 0) -> str | None:
+    """Why no worker, not one that goes <first>, or no <heavy> run of that many GiB, may start there now: the machine's own word, or, where it keeps no list
     of what it has room for, what its slots and its memory say."""
     if r.state != "up":
         return r.state
+    if heavy and r.room is not None and "spare" in r.room:  # a room of before 2026-12-30 says nothing of heavy runs
+        return "it runs on battery" if r.room["battery"] else None if r.room["spare"] >= heavy else f"{r.room['spare']:g}G is free for a heavy run, and it needs {heavy}G"
     if r.room is not None:
         return r.room["first_worker" if first else "worker"]
     if not unlisted and (r.slots_held is None or r.slots is None or r.slots_held >= r.slots):
@@ -602,17 +660,18 @@ def refusal(r: Reading, first: bool = False, unlisted: bool = False) -> str | No
     return None if unlisted or r.cpu_pressure is not None else "it does not say how long its tasks wait"
 
 
-def by_word(r: Reading, readings: Sequence[Reading], starting: Collection[str] = ()) -> str | None:
+def by_word(r: Reading, readings: Sequence[Reading], starting: Collection[str] = (), heavy: bool = False) -> str | None:
     """Why a machine that takes agents' work only while it is open takes no worker, though it may have room: while any other machine answers, it takes one where it is open,
     and none where it is closed. The machine that asks answers itself.
-    <starting> names the machines a worker is starting on, which counts as one that runs."""
+    <starting> names the machines a worker is starting on, which counts as one that runs. A <heavy> run is held up by no worker."""
     if not (r.room and r.room.get("by_word")):
         return None
     others = sorted(({o.host for o in readings if o.state != "unreachable"} | {here().partition("@")[2]}) - {r.host})
     if not others:
         return None
     if r.room["open_until"]:
-        return "it is open for one worker, and one runs there" if r.host in starting or any(o.runs for o in readings if o.host == r.host) else None
+        runs = r.host in starting or any(o.runs for o in readings if o.host == r.host)
+        return "it is open for one worker, and one runs there" if runs and not heavy else None
     return f"closed for work while {' or '.join(others)} answers"
 
 
@@ -630,8 +689,13 @@ def rank(r: Reading) -> tuple:
 
 def offers(r: Reading, need: str) -> bool:
     if m := re.fullmatch(r"mem=([0-9]+)G", need):
-        return r.most_kb is not None and r.most_kb >= int(m[1]) * 1048576
+        return (for_one_kb(r) or 0) >= int(m[1]) * GIB_KB
     return need in r.offers
+
+
+def for_one_kb(r: Reading) -> int | None:
+    """The most memory one heavy run may ever get there: the machine's word, or, where it gives none, all that the workers may use."""
+    return int(r.room["most_for_one"] * GIB_KB) if r.room and "most_for_one" in r.room else r.most_kb
 
 
 def show(readings: list[Reading], harness: str = "") -> str:

@@ -60,10 +60,10 @@ KEPT_UNIT = {
 """Fields a kept unit's row must carry, and the types they take, for the rail and its digest to hold."""
 
 REGISTRY, KILLED, RECORDER, STATUSLINES, UNITS = ("registry",), ("killed",), ("recorder",), ("statusline",), ("units",)
-SPENDER, HOURS, PURPOSES, JUDGED, RANKING, PLANS, TRACKED = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("ranking",), ("plans",), ("tracked",)
+SPENDER, HOURS, PURPOSES, JUDGED, SET_ASIDE, RANKING, PLANS, TRACKED = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("set-aside",), ("ranking",), ("plans",), ("tracked",)
 """The readers that are no unit, beside JOBS: the session registry, the sessions that closed unexpectedly and what records them, the statusline inputs and the names of the units'
 state files, which the units share, the quota spender's state, the agent hours, what they were for, the queue's
-judgments, how the ranking that writes them stands, the declared plans and what waits in the trackers. Every other reader of a read of the hub is a unit, by its key."""
+judgments, how the ranking that writes them stands, the work that was set aside, the declared plans and what waits in the trackers. Every other reader of a read of the hub is a unit, by its key."""
 
 
 class Units:
@@ -417,7 +417,8 @@ class Units:
 
     def last_read(self) -> dict:
         at, live = self.last_from  # before last: a read that ends in between is no older than they are
-        return {"at": at, "live": live, "read": self.last, "life": self.queue.life}
+        return {"at": at, "live": live, "read": self.last, "life": self.queue.life, "stood": self.queue.stood,
+                "roots": {str(agent): str(root) for agent, root in list(self.sources.roots.items())}}
 
     def read_ahead(self, key: str) -> None:
         """A unit whose state the hub wrote is read before the others in stale."""
@@ -481,11 +482,15 @@ class Units:
                 return
             life = last.get("life", {})  # whatever becomes of the units: without them, a source that fails now has none to keep
             self.queue.life.update({k: life[k] for k in self.queue.life if k in life})
+            at = last.get("at", self.clock.time())  # a hub from before these hands on what it just read
+            if last.get("read"):
+                self.queue.take_up(last["read"][0].get("tracked"), last.get("stood"), at)
+                self.sources.roots.update({Path(agent): Path(root) for agent, root in last.get("roots", {}).items()})
             if fd is None and last["version"] != READ_VERSION:
                 raise ValueError(f"version {last['version']}")
             view, details = last["read"]
             live, rows, moved, marked = self.sources.registry(), {}, set(), set()
-            at, before = last.get("at", self.clock.time()), last.get("live", live)  # a hub from before these hands on what it just read
+            before = last.get("live", live)
             if not (isinstance(view, dict) and isinstance(details, dict) and isinstance(view["units"], list)
                     and isinstance(before, dict) and isinstance(at, (int, float)) and not isinstance(at, bool)):
                 raise TypeError("malformed kept read")
@@ -506,7 +511,8 @@ class Units:
                 if is_moved:
                     moved.add(key)
                 rows[key], row_digests[key] = (row, digest), row_digest
-            view = {**view, "units": rail_order([dict(row) for row, _ in rows.values()])}
+            # one kept by a hub from before set-aside work was read has none
+            view = {**view, "set_aside": view.get("set_aside", ([], [])), "units": rail_order([dict(row) for row, _ in rows.values()])}
             details = {key: details[key] for key in rows}
             self.row_digests = row_digests
             self.view_digest_of(view, details)
@@ -645,6 +651,8 @@ class Units:
             self.common["agent_hours"] = self.disk.watch.read(HOURS, lambda: self.sources.agent_hours(self.last and self.last[0].get("agent_hours")))
         if heard is None or JUDGED in heard or "judged" not in self.common:
             self.common["judged"] = self.disk.watch.read(JUDGED, self.queue.judgments)
+        if heard is None or SET_ASIDE in heard or "set_aside" not in self.common:
+            self.common["set_aside"] = self.disk.watch.read(SET_ASIDE, self.queue.set_aside)
         if heard is None or RANKING in heard or "ranking" not in self.common:
             self.common["ranking"] = ranking = self.disk.watch.read(RANKING, self.queue.ranking)
             self.disk.watch.processes(RANKING, {ranking["pid"]} if ranking and ranking["on"] else set())
@@ -707,9 +715,11 @@ class Units:
             if row:
                 units.append(dict(row))
                 details[key] = digest
-        agents = sorted({Path(urllib.parse.unquote(u["board"].removeprefix("/f"))).parent for u in units if u["board"]})
+        shown = {Path(urllib.parse.unquote(u["board"].removeprefix("/f"))).parent for u in units if u["board"]}
+        named = {agent for key in keys if (plan := self.states.get(key, (None,))[-1]) for _, agent, _ in plan[1]}
+        agents = shown, named - shown, "\n".join(self.unlisted[key] for key in keys if key in self.unlisted)
         if heard is None or TRACKED in heard or agents != self.common.get("agents"):
-            self.common.update(agents=agents, tracked=self.disk.watch.read(TRACKED, lambda: self.queue.tracked({a: t for a in agents if (t := self.sources.tracker_of(a, memo))})))
+            self.common.update(agents=agents, tracked=self.disk.watch.read(TRACKED, lambda: self.tracked(*agents, memo)))
         gone = (self.views.keys() | self.rows.keys() | self.unlisted.keys()) - set(keys)
         if heard is None and not part:  # and what units shared that none reads any more, and the answers none asked for
             gone |= memo.unused()
@@ -731,7 +741,16 @@ class Units:
         limits = [{**row, **self.common["plans"].get(row["account"], {})} for row in usage(self.common["inputs"])]
         return {"units": rail_order(units), "usage": limits, "spender": self.common["spender"],
                 "agent_hours": (hours := self.common["agent_hours"]) and hours | {"purposes": self.common["purposes"]},
-                "tracked": self.common["tracked"], "judged": self.common["judged"], "ranking": self.common["ranking"], "kills_missed": self.common["recorder"]["missed"]}, details
+                "tracked": self.common["tracked"], "judged": self.common["judged"], "set_aside": self.common["set_aside"], "ranking": self.common["ranking"], "kills_missed": self.common["recorder"]["missed"]}, details
+
+    def tracked(self, shown: set[Path], named: set[Path], unlisted: str, memo: Memo) -> dict | None:
+        """What waits in the trackers whose board a unit shows (`shown`). One of the others its pages sit in (`named`) may be another such once
+        it is read, so it counts as unread until then."""
+        there = lambda agents: [agent for agent in sorted(agents) if self.disk.is_dir(agent / "tickets")]
+        # whether it was read, as a value of its own: a ticket changed in a tracker no unit shows then has nothing read
+        waits = [agent for agent in there(named) if memo.once((agent, "unread"), lambda agent=agent: self.sources.tracker_of(agent, memo) is None)]
+        trackers = {agent: self.sources.tracker_of(agent, memo) for agent in there(shown)} | dict.fromkeys(waits)
+        return self.queue.tracked(trackers, {agent: self.sources.repo_of(agent) for agent, tracker in trackers.items() if not tracker}, unlisted)
 
     def unit_row(self, key: str, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]], memo: Memo) -> tuple[dict | None, str | None]:
         """A unit as rows holds it."""
@@ -971,7 +990,7 @@ class Units:
         self.row_digests = held = {u["unit"]: self.row_digest(u) for u in view["units"]}
         numbers = {"usage": view["usage"], "spender": view.get("spender"), "agent_hours": view.get("agent_hours"),
                    "accounts": self.sources.account_names(view), "rows": {key: rows for key, (_, _, rows) in held.items()}}
-        index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("tracked"), view.get("judged"), view.get("ranking"), view.get("kills_missed")]
+        index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("tracked"), view.get("judged"), view.get("ranking"), view.get("kills_missed"), view.get("set_aside")]
         return {"index": hashlib.sha1(json.dumps(index, sort_keys=True).encode()).hexdigest(), "numbers": numbers, "units": details}
 
     def row_digest(self, unit: dict) -> tuple[dict, str, dict]:
@@ -1061,7 +1080,9 @@ def tracker_reads(tracker: Tracker | None, committed: list[str] | None, root: st
 
 def rail_index(view: dict) -> dict:
     """Every unit without its details, but for what the hub tab reads of them for units it does not lay out: the
-    pages that refuse to be framed, which a click anywhere checks, and the agents' opens the rail counts."""
+    pages that refuse to be framed, which a click anywhere checks, and the agents' opens the rail counts. What was set aside
+    is among the life items."""
+    view = {k: v for k, v in view.items() if k != "set_aside"}
     return {**view, "units": [{**{k: v for k, v in u.items() if k not in DETAIL},
                                "refusing": [p["url"] for p in u["pages"] if p.get("tab")],
                                "agent_opened_at": [m["at"] for m in u["members"] if m.get("by") == "agent" and m["at"] > u["visited"]]}

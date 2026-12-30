@@ -1,3 +1,44 @@
+## 1.8.0
+
+- On the board, `o` opens one more level of detail and `O` closes one
+  The levels are the row's group, its parent's row, the row and its comments; with no row in hand, the same for everything on show. `x`, `X`, `z`, Enter on a row and Escape folding it are gone, `g` alone goes to the top, and the keys and their card come from keys.js as on the other pages.
+- `o` opens one more level of detail and `O` closes one, on every page with a key list; in the hub `d` marks an item done
+  keys.js, which every page of the house takes its keys from, holds the pair, and a check refuses a page that uses these letters for anything else. diffview, the landscape, the retro's report, the talk page and the hub's list have it; `z`, `F` and "fold every file" are gone from diffview. max, 2026-12-27: "o for open and O for close"; 2026-12-30: yes to its going live (Q24).
+- The module that keeps work is real
+- A thread that a hand-off only points to in an older one gets its ticket
+  When a hand-off is picked up, the reader that files max's threads without a home also reads each older hand-off that one names, a retired one from git as it last stood, one step back. READER.md, the text that tells it what to look for, says so. On three real hand-offs of December it found the picture trial, which six hand-offs had only pointed to, in 12 of 12 readings, for about 5 cents each.
+- A middle click on the rail always opens its tab
+- The job mail test passes as any user
+- The hub tab in Firefox updates unseen
+- The order of max's list outlives a restart of the hub and a tracker that cannot be read
+  A hub that has just started had no answer from any tracker, listed their tickets and findings as none, and the hypervisor took them for gone and dropped its judgments of all of them: 338 on 2026-12-30. The hub now goes on from what the hub before it last listed until each tracker has answered or failed. A tracker that fails keeps its items, under a line that says since when. `tracked` in GET /api/hub says which trackers were read, and of what failed whose items it covers. The hypervisor drops a ticket's or finding's judgment only where its tracker was read and lacks it, and none on the word of an older hub, which does not say.
+
+## 1.7.0
+
+- Two tests that were red on a loaded machine wait for what they depend on
+  The middle press on the rail waits until the click before it has moved the keyboard, since the tab ends a held press on blur. The check of a deadline kept where the check runs has 5 s in place of 1, since mq gives a whole run four times that, its start and its report included. Each passed five times of five through run-checks; both were read by a second reader, who holds them.
+- What diffview's page decides is tested by calls
+  The script behind a diffview page, 3,000 lines inside `diffview.html`, is TypeScript modules in `mx/diffview/page/`, which take values and return values; `main.ts` alone touches the document. 165 tests call them in 0.3 s, and `page.test` keeps for the browser what only a browser shows: 23 scenarios in place of 31, about half the processor time. A page is one file as before and opens from disk. Rendering one from a checkout needs bun, which translates the script; a release carries it translated, as the hub tab's, and needs none. With neither, diffview says so and writes no page. The page looks and behaves as before: compared by picture on three real diffs, dark, light and phone width.
+- A check runs on the machine that has what it needs and has room first
+  `run-checks <command>` runs a command on a commit, in a fresh clone on the best machine at that moment, in the dev shell of the commit's flake.nix, and exits with its status. A check that waits for room starts on whichever machine has it first; one whose machine goes silent starts again elsewhere after about three minutes, and the first result counts. A test says what it needs by a mark (`needs`), and those the first machine lacks something for run next on one that has it. `mq` sends every check through it, a landing's and a release's; a repo without a dev shell is checked where its merge is made, and while a check waits for room or a machine mq's clock stands. The laptop takes a check of an agent's only while it is open or no other machine answers, and then the tests that nothing else can run; what max types himself is not refused. Dispatch and the retro send a repo to a host through the same part, and `CHECK_NEEDS` is gone.
+- fix(adapters): the transcript reader works on Python before 3.14
+  `operation_transcript.py` named `Iterable` in an annotation without importing it. Python 3.14 never reads that annotation; an older Python stops there, and `session-message address` failed with a NameError, so no end of a job reached its session.
+- Shared files survive an older version
+- Session page hears a turn start from the hub
+- A failed life source keeps its last items
+  max's list of what waits keeps his follow-ups and appointments while lifelog, his personal data store, cannot read their source, and a line over the list says which source and since when. The hypervisor keeps its judgments of them, beside an older hub too. What is gone from a source that was read leaves the list as before. Several items gone at once from a source without a single row, past and done ones included, count as lost data and stay. A hub that starts after an update keeps the life items of its last read, and says "not asked yet" where it has none.
+- A hand-off is asked for while a session works
+  The hub's box for a session shows the hand-off and its buttons while the session is at work too; before, they vanished as a turn began. "write" and "update" are typed at once, where the session queues what is typed, and the box says that it waits its turn. "hand off" is kept, can be taken back, and runs once the turn has ended and the hand-off is committed and newer than the last prompt. Right before it types /clear the hub looks once more: a draft in the input box, a new turn or a take-back stops it. If it stops after the /clear, the new session's box says so, with the hand-off's path.
+- A jump to a session and the first click in a new tab take a moment, not seconds
+  A hub tab drew its whole layout anew after it had read the details of each running session of another machine, 2 to 3 s a time with 60 of them, and rebuilt the whole rail at every visit. A jump (ctrl+alt+g), a click or a prompt made meanwhile waited for it, while the hub itself had answered in 0.1 s. The other machine's sessions are now drawn together once they are read, the one you are in at once, and a list of the rail is rebuilt only where it changed. The hub also reads the running sessions once for a jump, where it read them twice. In the trouble test on pc, 900 sessions and four tabs, the worst of three on a calm machine: a jump 0.1 s where it took 1.5 s, the first click in a tab 0.3 s where it took 7.2 s. The trouble test times a jump without its own calls to tmux.
+- Retros run only as a job of the drain
+  A retro, the review of how agents have worked on a project, is started by the drain alone, once its whole cost fits into what the drain may spend of max's own Claude week; the nightly timers are gone. The drain on pc asks the laptop once an hour which retros are due, and runs them there, where the sessions and checkouts are. `drain status` lists each one that is due and what holds it. With a rate of 0, as now, none runs. A job whose next item does not fit under the cap is passed over, and the next one goes on.
+- Pages update without a flash
+- A large heavy run gets its turn on a busy machine
+  On a machine where heavy runs wait for memory, one that finds no room lets later, smaller ones past for ten minutes only. From then on what comes free is kept for it, as long as the runs under way can be expected to end; where it could never fit beside what stays, the others go on past it, and `room list` says which of the two it is and since when.
+- An ask shows on a card in the top bar where the ask-card extension runs
+  `notify` keeps each ask as a file of fields (the job, the host, the command, the agent's session, a key icon for a touch, a text to sign) and asks the ask-card GNOME extension of dotfiles over D-Bus whether it shows it; where nobody answers, the desktop notification comes up as before. `notify yes` is what the card's yes button runs for a `touch-receipt` request: it hands back the checksum of the text the card showed, so that a yes counts only for that text. `job` passes what it knows of an ask, and names the session once it is known.
+
 ## 1.6.0
 
 - The hypervisor takes on its changed code by itself, and leaves alone what a newer one wrote

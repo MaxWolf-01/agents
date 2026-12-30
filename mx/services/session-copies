@@ -9,9 +9,9 @@ Each source is an ssh destination, `[user@]host`, optionally named: `NAME=DEST` 
 the machine's name in the machines list (`hosts --help`), where an unnamed one lands under DEST's host. From every account
 directory in the home the login lands in, the pull copies the transcripts, the session pages and the registry entry of
 each session whose process runs, and beside them the home's model run log (`logs/agent/runs.jsonl`, which `agent-hours`
-counts), mx's record of every session, the trials ended there (`trials end`) and what moves with the lead (`lead --help`), into `<root>/<name>/<user>/`, laid out as they are in the source's home.
+counts), mx's record of every session, the trials ended there (`trials end`), what moves with the lead (`lead --help`), and the copy `unfinished` makes of its database, into `<root>/<name>/<user>/`, laid out as they are in the source's home.
 What is copied of a base harness's sessions, its adapter in mx says (`COPIED`); of one whose adapter names nothing, the
-records and the registry entries alone are copied. Of the home's jobs come those whose end is still to be told, without
+records, the registry entries and `unfinished`'s copy alone are copied. Of the home's jobs come those whose end is still to be told, without
 their output, and with them the mail no session has read, which a pickup names where the source does not answer.
 Nothing else of the home comes along: no credentials, settings, plugins or registry keys, and no `.git` directory
 anywhere, but the one in the hypervisor's memory with `--led`, which the next pull without it drops. A copy mirrors its source: what the source deleted, the next pull deletes. Each pull that finishes records beside the copy, in
@@ -129,19 +129,19 @@ def main(args: Args) -> int:
             print(f"{UNIT}: another pull into {root} is running; this one leaves it to finish", file=sys.stderr)
             return 0
         try:
-            front_end = load_front_end()
+            front_end, unfinished = load("adapters", "front_end"), load("unfinished", "unfinished")
             sources = peers(args.sources + (worker_targets() if args.worker_hosts else []))
         except Exception as e:
             return report(args.run_log, "fail", str(e), {})
-        results = {(name, dest): pull_one(name, dest, root, front_end, args.led) for name, dest in sources}
+        results = {(name, dest): pull_one(name, dest, root, front_end, unfinished.IN_A_HOME / unfinished.COPY, args.led) for name, dest in sources}
     return summarise(results, args.run_log)
 
 
-def load_front_end() -> ModuleType:
-    """mx's interface to the base harnesses."""
+def load(directory: str, module: str) -> ModuleType:
+    """A module of mx's: `front_end`, its interface to the base harnesses, or `unfinished`."""
     sys.dont_write_bytecode = True  # its cache would land in mx's directory
-    sys.path[:0] = [str(MX / "adapters"), str(MX / "skills" / "model-runs")]
-    return importlib.import_module("front_end")
+    sys.path[:0] = [str(MX / directory), str(MX / "skills" / "model-runs")]
+    return importlib.import_module(module)
 
 
 def leading() -> ModuleType:
@@ -160,7 +160,7 @@ def ask_who_leads() -> None:
 
 
 def left_behind() -> ModuleType:
-    """What reads a source's jobs and mail from its copy, once `load_front_end` has run."""
+    """What reads a source's jobs and mail from its copy, once `load` has put the adapters in reach."""
     return importlib.import_module("out_of_reach")
 
 
@@ -184,7 +184,7 @@ def worker_targets() -> list[str]:
     return run.stdout.split()
 
 
-def pull_one(name: str, source: str, root: Path, front_end: ModuleType, led: bool) -> tuple[str, str]:
+def pull_one(name: str, source: str, root: Path, front_end: ModuleType, unfinished: Path, led: bool) -> tuple[str, str]:
     """(outcome, reason) of pulling one source into its copy."""
     try:
         at = time.time()
@@ -201,7 +201,7 @@ def pull_one(name: str, source: str, root: Path, front_end: ModuleType, led: boo
         if led:
             refresh_led(source, copy, front_end.base_harness)
         else:
-            pull_files(source, copy, rsync_filter(copied, front_end.base_harness, runs))
+            pull_files(source, copy, rsync_filter(copied, front_end.base_harness, runs, unfinished))
         # an entry in a copy names a session that was running when the source was probed
         front_end.drop_ended(copy, lambda pid, began: pid in processes and began in ("", processes[pid]))
         pulled = copy.with_name(f"{user}.pulled.json")  # beside the copy, where rsync --delete never reaches
@@ -293,12 +293,13 @@ def unreachable(source: str, code: int, stderr: str) -> Skipped | None:
     return Skipped(f"{source} does not answer: {stderr.strip()[-200:]}")
 
 
-def rsync_filter(copied: list, base_harness: ModuleType, runs: list[str]) -> str:
+def rsync_filter(copied: list, base_harness: ModuleType, runs: list[str], unfinished: Path) -> str:
     """What moves with the lead, what each adapter names of its sessions, mx's session records with every registry their state is read from, the
-    model run log, the trials ended there, and what `out_of_reach.py` reads of the `runs` of jobs and of the mail. A trailing slash matches a
-    directory alone, so an account directory that is a link to another is not copied twice."""
+    model run log, the trials ended there, what `out_of_reach.py` reads of the `runs` of jobs and of the mail, and `unfinished`'s copy, since its
+    database may be in the middle of a write. A trailing slash matches a directory alone, so an account directory that is a
+    link to another is not copied twice."""
     there = left_behind()
-    parts = (*(f"{there.JOBS}/{run}/{file}" for run in runs for file in there.OF_A_RUN), f"{there.JOBS}/.open/***", f"{there.MAIL}/***",
+    parts = (unfinished, *(f"{there.JOBS}/{run}/{file}" for run in runs for file in there.OF_A_RUN), f"{there.JOBS}/.open/***", f"{there.MAIL}/***",
              f"{there.AWAITED}/*.json", f"{base_harness.IN_A_HOME}/***", f"{importlib.import_module('trial').ENDED}/*.json", *(adapter.REGISTRY for adapter in base_harness.implementing("record")),
              *(part for c in copied for part in c.parts), *leading().LED)
     return "\n".join(["- .git", *(f"- /{part}" for part in leading().NOT_LED), "+ /logs/", "+ /logs/agent/", "+ /logs/agent/runs.jsonl", *included(list(parts)), "- *", ""])

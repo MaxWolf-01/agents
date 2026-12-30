@@ -63,6 +63,24 @@ def test_there_is_room_where_memory_is_free_and_a_heavy_run_beside_another_leave
     assert room.no_room(here, NOW, needs, processes) == why
 
 
+@pytest.mark.parametrize(("spare", "here"), [
+    pytest.param(17.25, on(), id="what is free, less the eighth"),
+    pytest.param(17.25, on(XMG19, heavy("a", needs=30)), id="one that waits for more than there is lets it past"),
+    pytest.param(0, on(XMG19, heavy("a", needs=30), first=("dispatch-lamp-a",)), id="one that is first does not"),
+    pytest.param(0, on(XMG19, heavy("a", started=NOW - 600, holds=4), running=13), id="the threads are taken"),
+    pytest.param(0, on(waits_for_memory=26), id="memory is waited for"),
+    pytest.param(8, on(by_word=True, share=room.Share("agentwork.slice", 8)), id="by word, no more than its slice may hold"),
+    pytest.param(0, on(XMG19, heavy("a", started=NOW - 600, holds=4), by_word=True), id="by word, beside another"),
+])
+def test_a_machine_says_what_a_heavy_run_asked_for_now_would_start_with(spare: float, here: Machine) -> None:
+    assert room.spare(here, NOW) == spare
+
+
+def test_a_machine_gives_one_run_no_more_than_its_slice_holds_nor_the_eighth_that_stays_free() -> None:
+    assert room.most_for_one(on()) == 19.25
+    assert room.most_for_one(on(by_word=True, share=room.Share("agentwork.slice", 8))) == 8
+
+
 # --- whose turn it is
 
 
@@ -384,7 +402,7 @@ def test_the_list_is_the_machines_else_the_users_own(tmp_path: Path) -> None:
     pytest.param(19.25, [40], id="never more than the machine can give"),
 ])
 def test_what_a_run_needs_is_corrected_by_what_its_last_runs_held(needs: float, last: list[float]) -> None:
-    assert room.needs_now(4, last, 22) == needs
+    assert room.needs_now(4, last, 19.25) == needs
 
 
 @pytest.fixture
@@ -630,7 +648,7 @@ def test_the_list_says_what_runs_heavy_what_comes_next_and_why(kept: Path, monke
     said = json.loads(in_process(room.main, "list", "--json").stdout)
     assert [(run["of"], run["holds"]) for run in said["now"]] == [("dispatch-lamp-hub", 3.2)]
     assert [run["why"] for run in said["next"]] == ["17.2G is free for it, and it needs 30G" + STUCK, "it starts"]
-    assert (said["worker"], said["most"], said["order"]) == ("2 heavy runs wait here already", 22, {"first": [], "held": {}})
+    assert (said["worker"], said["most"], said["most_for_one"], said["order"]) == ("2 heavy runs wait here already", 22, 19.2, {"first": [], "held": {}})
 
 
 def test_a_worker_is_let_in_counts_as_young_and_a_held_one_is_not(kept: Path, in_process: Callable) -> None:
@@ -829,12 +847,13 @@ def test_mq_counts_a_checks_wait_for_room_towards_a_limit_of_its_own(env: dict[s
         subprocess.run(["room", "order"], input=json.dumps(given), env=env, text=True, check=True)
 
     asks = "room run --needs 0.1G -- sh -c 'test -z \"$ROOM_WAITS\"'"
-    asks_further_in = f"cd {another} && {shlex.join(['mq', 'commit', '--into', 'master', '--build', 'git commit -q --allow-empty -m next', '--check', asks])}"
+    commits = "git commit -q --allow-empty -m next"
+    commits_further_in = f"cd {another} && {shlex.join(['mq', 'commit', '--into', 'master', '--needs', 'mem=1G', '--build', commits, '--check', asks])}"
 
-    def mq(check: str, *limits: str, **more: str) -> subprocess.Popen:
+    def mq(check: str, *limits: str, build: str = commits, **more: str) -> subprocess.Popen:
         # In a scope of its own, as this may run inside a heavy run, where asking is over.
         return subprocess.Popen(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "mq", "commit", "--into", "master",
-                                 "--build", "git commit -q --allow-empty -m next", "--check", check, *limits],
+                                 "--needs", "mem=1G", "--build", build, "--check", check, *limits],
                                 cwd=repo, env=env | more, stderr=subprocess.PIPE, text=True)
 
     for at in (repo, another):
@@ -842,16 +861,16 @@ def test_mq_counts_a_checks_wait_for_room_towards_a_limit_of_its_own(env: dict[s
         subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "first"], cwd=at, env=env, check=True)
     order(held={"dispatch-lamp-warm": "the test lets it go"})
 
-    # The last one asks for nothing itself: mq asks for an agent's.
-    for check, may in ((asks, "0"), (asks_further_in, "0"), ("echo ran", "1")):
-        _, said = (refused := mq(check, "--room-wait", "1", ROOM_MAY=may)).communicate(timeout=120)
-        assert refused.returncode == 1 and "had waited 1 s for room on this machine" in said, said
+    # The check of a build's own mq waits, then a check that asks for nothing itself: run-checks asks for it.
+    for build, check, may in ((commits, asks, "0"), (commits_further_in, "true", "0"), (commits, "echo ran", "1")):
+        _, said = (refused := mq(check, "--room-wait", "1", build=build, ROOM_MAY=may)).communicate(timeout=120)
+        assert refused.returncode == 1 and "had waited 1 s for room (--room-wait)" in said, said
 
     lands = mq(asks, ROOM_MAY="0")
     before = []
     for line in lands.stderr:
         before.append(line)
-        if "waits for room on this machine" in line:
+        if "its deadline stands still" in line:
             break
     order()
     _, said = lands.communicate(timeout=120)

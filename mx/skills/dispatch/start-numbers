@@ -1,94 +1,157 @@
-#!/usr/bin/env bash
-# What this machine knows of the starts the queues of other machines, or its own, have it make. Each start has a number, and a
-# machine that asks gives a higher one every time. A number is taken once, and one that was asked about and had not started a
-# worker is refused from then on, however late it arrives.
-#
-# take <by> <number> <settled> <pid>
-#                 a spawn takes its number before it does anything, <pid> being the process that makes it. Exit 1: the
-#                 number was taken before, or given up.
-# begin <by> <number>
-#                 the last step before the worker's runner. Exit 1: the number was given up since, or has begun before.
-# ask <by> <number> <settled> <name> <age>
-#                 prints `answer=started`, `answer=starting`, or `answer=not`, after which the number is refused. A start that
-#                 took no number, as one by an mx from before there were numbers, is known by what it left: a run of <name> not older
-#                 than <age> seconds, or a spawn of it that is still at it. Prints nothing where it cannot say.
-#
-# <by> is the user@host that asks, and <settled> the number below which it asks about none any more.
-#
-# A spawn runs the copy staged beside dispatch-ctl; `queue` sends this file with each question.
-set -u
+#!/usr/bin/env python3
+"""What this machine knows of the starts the queues of other machines, or its own, have it make. Each start has a number, and a machine that
+asks gives a higher one every time. A number is taken once, and one that was asked about and had not started a worker is refused from then
+on, however late it arrives.
 
-[ -d "$HOME" ] || exit 1  # a home that is still locked after a boot
-said=$1 by=$2 number=$3
-at=$HOME/.local/state/mx/starts
-file=$at/$by
-mkdir -p "$at" && exec 9>> "$at/lock" && flock 9 || exit 1
+take <by> <number> <settled> <pid>
+                a spawn takes its number before it does anything, <pid> being the process that makes it. Exit 1: the number was
+                taken before, or given up.
+begin <by> <number>
+                the last step before the worker's runner. Exit 1: the number was given up since, or has begun before.
+ask <by> <number> <settled> <name> <age>
+                prints `answer=started`, `answer=starting`, or `answer=not`, after which the number is refused. A start that took no
+                number, as one by an mx from before there were numbers, is known by what it left: a run of <name> not older than <age>
+                seconds, or a spawn of it that is still at it. Prints nothing where it cannot say.
 
-# The file: the highest number that was taken, asked about or settled, then a line for each start taken and not settled, `<number> <process>
-# taken|begun`. Every number up to the highest that has no line is refused, so a line may go once nobody asks about it.
-highest=0
-declare -A took=()
-if [ -f "$file" ]; then
-    { read -r highest; while read -r one how; do took[$one]=$how; done; } < "$file" || exit 1
-fi
+<by> is the user@host that asks, and <settled> the number below which it asks about none any more.
 
-settle() { # <number>
-    local one
-    for one in "${!took[@]}"; do [ "$one" -ge "$1" ] || unset "took[$one]"; done
-    [ "$highest" -ge $(($1 - 1)) ] || highest=$(($1 - 1))
-}
+A spawn runs the copy staged beside dispatch-ctl, with `unfinished.py` beside it; `queue` sends both with each question.
+"""
 
-# On the disk before anybody hears of it, so it holds after a power cut too.
-keep() {
-    local one text=$highest$'\n'
-    for one in "${!took[@]}"; do text+="$one ${took[$one]}"$'\n'; done
-    printf %s "$text" > "$at/.$by.new" && sync "$at/.$by.new" && mv "$at/.$by.new" "$file" && sync "$at"
-}
+import contextlib
+import fcntl
+import os
+import re
+import sys
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
 
-# A process, told from every other that had or will have its pid: by its boot and the tick it began at.
-process() { # <pid>
-    local stat
-    stat=$(cat "/proc/$1/stat" 2> /dev/null) || return 1
-    read -r -a stat <<< "${stat##*) }"
-    echo "$1/$(< /proc/sys/kernel/random/boot_id)/${stat[19]}"
-}
+try:
+    from unfinished import States, on_disk, process
+except ImportError:  # pragma: no cover: neither staged nor sent, but run in mx itself, as test_one_of_an_older_mx_* does
+    sys.path.append(str(Path(__file__).resolve().parents[2] / "unfinished"))
+    from unfinished import States, on_disk, process
 
-case $said in
-    take)
-        [ "$number" -gt "$highest" ] || { echo "start-numbers: start $number of $by was taken here before, or given up" >&2; exit 1; }
-        settle "$4"
-        highest=$number took[$number]="$(process "$5" || echo gone) taken"
-        keep || exit 1
-        ;;
-    begin)
-        [[ ${took[$number]:-} == *" taken" ]] || { echo "start-numbers: start $number of $by was given up, or has begun before" >&2; exit 1; }
-        took[$number]=${took[$number]/% taken/ begun}
-        keep || exit 1
-        ;;
-    ask)
-        settle "$4"
-        read -r process state <<< "${took[$number]:-- -}"
-        answer=not
-        if [ "$state" = begun ]; then
-            answer=started
-        elif [ "$state" = taken ]; then
-            [ "$(process "${process%%/*}")" != "$process" ] || answer=starting
-        else
-            name=$5 since=$(($(date +%s) - $6))
-            while read -r place slug; do  # a scratch directory is named <repo>-<branch>, a worker dispatch-<repo>-<slug>
-                repo=${name#dispatch-} repo=${repo%"-$slug"}
-                [[ $name != "dispatch-$repo-$slug" || $place != "$repo"-* ]] || answer=starting
-            done < <(pgrep -a -u "$(id -un)" -f '/dispatch-ctl (spawn|resume) ' | sed -nE 's#.*/([^/ ]+)/dispatch-ctl (spawn|resume) ([^ ]+).*#\1 \3#p')
-            for log in "$HOME"/.local/state/dispatch/*/"$name"-*.log; do
-                began=${log##*-} began=${began%.log}
-                [[ ! $began =~ ^[0-9]+$ || ${log##*/} != "$name-$began.log" || $began -lt $since ]] || answer=started
-            done
-        fi
-        if [ "$answer" = not ]; then
-            unset "took[$number]"
-            [ "$highest" -ge "$number" ] || highest=$number
-        fi
-        keep || exit 1
-        echo "answer=$answer"
-        ;;
-esac
+# What is known of the starts one machine asks for: {"highest": the highest number that was taken, asked about or settled,
+# "took": {number: {"process": what took it, "begun": bool}}}, the starts taken and not settled. Every number up to the highest that is not
+# among these is refused, so one may go once nobody asks about it.
+NONE = {"highest": 0, "took": {}}
+GONE = "gone"
+
+
+def settled(known: dict, below: int) -> dict:
+    return {"highest": max(known["highest"], below - 1), "took": {one: how for one, how in known["took"].items() if int(one) >= below}}
+
+
+def take(known: dict, number: int, below: int, by: str) -> dict | None:
+    if number <= known["highest"]:
+        return None
+    known = settled(known, below)
+    return {"highest": number, "took": {**known["took"], str(number): {"process": by, "begun": False}}}
+
+
+def begin(known: dict, number: int) -> dict | None:
+    if (how := known["took"].get(str(number))) is None or how["begun"]:
+        return None
+    return {**known, "took": {**known["took"], str(number): {**how, "begun": True}}}
+
+
+def ask(known: dict, number: int, below: int, name: str, age: int) -> tuple[dict, str]:
+    known = settled(known, below)
+    if how := known["took"].get(str(number)):
+        answer = "started" if how["begun"] else "starting" if named(how["process"].partition("/")[0]) == how["process"] != GONE else "not"
+    else:
+        answer = unnumbered(name, age)
+    if answer == "not":
+        known = {"highest": max(known["highest"], number), "took": {one: how for one, how in known["took"].items() if one != str(number)}}
+    return known, answer
+
+
+def named(pid: str) -> str:
+    """A process, told from every other that had or will have its pid: by its boot and the tick it began at."""
+    try:
+        return f"{pid}/{process(int(pid))['born']}"
+    except (OSError, ValueError):
+        return GONE
+
+
+def unnumbered(name: str, age: int) -> str:
+    since = int(time.time()) - age
+    logs = [re.fullmatch(rf"{re.escape(name)}-(\d+)\.log", log.name) for log in (Path.home() / ".local/state/dispatch").glob("*/*.log")]
+    if any(log and int(log[1]) >= since for log in logs):
+        return "started"
+    # A scratch directory is named <repo>-<branch>, a worker dispatch-<repo>-<slug>.
+    return "starting" if any(name == f"dispatch-{repo}-{slug}" and place.startswith(f"{repo}-") for place, slug in spawns()
+                             for repo in [name.removeprefix("dispatch-").removesuffix(f"-{slug}")]) else "not"
+
+
+def spawns() -> Iterator[tuple[str, str]]:
+    """The scratch directory and the ticket of each spawn that is at it here."""
+    for one in Path("/proc").glob("[0-9]*"):
+        with contextlib.suppress(OSError):
+            if one.stat().st_uid == os.getuid():
+                words = (one / "cmdline").read_text(errors="replace").split("\0")
+                yield from ((Path(script).parent.name, slug) for script, verb, slug in zip(words, words[1:], words[2:], strict=False)
+                            if script.endswith("/dispatch-ctl") and verb in ("spawn", "resume"))
+
+
+# --- as an mx from before `mx-state` keeps them: in ~/.local/state/mx/starts/<by> alone, the highest number and then a line for each start,
+# `<number> <process> taken|begun`. One such may make a start that this one is asked about, or ask about one that this one made, so the
+# file is read with what `mx-state` has and written with it.
+
+
+def in_file(file: Path) -> dict:
+    if not file.exists():
+        return NONE
+    highest, *lines = file.read_text().splitlines()
+    return {"highest": int(highest), "took": {number: {"process": by, "begun": how == "begun"} for number, by, how in map(str.split, lines)}}
+
+
+def for_file(known: dict) -> str:
+    return "\n".join([str(known["highest"]), *(f"{one} {how['process']} {'begun' if how['begun'] else 'taken'}" for one, how in known["took"].items())]) + "\n"
+
+
+def merged(stored: dict, file: dict) -> dict:
+    """What either knows: a number that one of them refuses is refused, and one that has begun in one of them has begun."""
+    took = {}
+    for number in stored["took"] | file["took"]:
+        said = [one["took"].get(number) for one in (stored, file) if int(number) <= one["highest"]]
+        if all(said):
+            took[number] = {"process": said[-1]["process"], "begun": any(how["begun"] for how in said)}
+    return {"highest": max(stored["highest"], file["highest"]), "took": took}
+
+
+def changed(by: str, how: Callable[[dict], tuple[dict, object]]) -> object:
+    """`how` makes of what is known what is known from then on, and what is answered: once it is on the disk."""
+    at, states = Path.home() / ".local/state/mx/starts", States()
+    at.mkdir(parents=True, exist_ok=True)
+    with open(at / "lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        known, answer = how(merged(states.show(f"starts:{by}") or NONE, in_file(at / by)))
+        (part := at / f".{by}.new").write_text(for_file(known))
+        on_disk(part)
+        states.change(f"starts:{by}", lambda _: known)
+        part.replace(at / by)
+        on_disk(at)
+    return answer
+
+
+def main(said: str, by: str, number: str, *rest: str) -> int:
+    if not Path.home().is_dir():  # still locked after a boot
+        return 1
+    if said == "ask":
+        below, name, age = rest
+        print(f"answer={changed(by, lambda known: ask(known, int(number), int(below), name, int(age)))}")
+        return 0
+
+    def how(known: dict) -> tuple[dict, bool]:
+        after = take(known, int(number), int(rest[0]), named(rest[1])) if said == "take" else begin(known, int(number))
+        return after or known, after is not None
+    if not (did := changed(by, how)):
+        print(f"start-numbers: start {number} of {by} was {'taken here before, or given up' if said == 'take' else 'given up, or has begun before'}", file=sys.stderr)
+    return 0 if did else 1
+
+
+if __name__ == "__main__":  # pragma: no cover: test_one_of_an_older_mx_* runs it
+    sys.exit(main(*sys.argv[1:]))

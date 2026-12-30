@@ -927,11 +927,10 @@ def test_a_review_on_a_gemini_model_says_that_read_judges_the_tests(repo):
 
 @pytest.mark.full_path
 @pytest.mark.starts_process
+@pytest.mark.needs("claude")
 def test_a_claude_review_from_a_linked_home_writes_both_reports_and_exits_0(repo):
     """Drives the claude on PATH from a home whose `.local` is a link, as `agy_worker.sh` builds it, against a local
     endpoint that asks each reviewer to write the report path its prompt names."""
-    if shutil.which("claude") is None:
-        pytest.skip("no claude on PATH")
     real_home = repo.parent / "real-home"
     (real_home / ".local" / "state").mkdir(parents=True)
     agy_home = repo.parent / "agy-home"

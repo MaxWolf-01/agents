@@ -34,13 +34,15 @@ max ruled the one queue, the hold of one orchestrator and the enforced asking fo
   max ruled this for the laptop on 2026-12-30.
 - Whether a machine is open stands on that machine, beside its list of heavy runs, so it holds without pc, and whatever else needs to know asks there.
   This is an agent's call of 2026-12-30, which max has not confirmed.
+- A check carries its commit with it and changes nothing else, so it may run twice and on any machine. One that waits for room starts on another machine that has it first, and one whose machine has been silent for three minutes starts on the next as well. It asks a machine that takes work by word as any heavy run does, but for the tests that no other machine offers what they need for: those start there though it is closed (max, 2026-12-30).
 - What a machine is told (an order, a hold) ends by itself unless it is told again, so a machine cut off from pc is held up by nothing.
 
 ## 3 Non-goals
 
 - Keeping the hypervisor's moves on a machine that is cut off from pc.
 - Stopping work that runs, so that something more urgent can start.
-- Moving a heavy run that waits on one machine to another that is idle: it belongs to a worker, whose files are there.
+- Moving a heavy run that a worker started and that waits on one machine to another that is idle: the worker's files are there.
+  A check that `run-checks` sends carries its commit, so it starts on whichever machine has room for it first.
 
 ## 4 Alternatives
 
@@ -75,6 +77,8 @@ max ruled the one queue, the hold of one orchestrator and the enforced asking fo
 - 2026-12-29: a target that says a start was not made refuses it from then on.
   A model of every order of events (`agent/research/48-how-durable-agent-systems-keep-their-state.md`) found the second start that a late one makes.
 - 2026-12-29: each machine keeps and starts its own workers, where pc's queue held them all, so that work starts without pc.
+- 2026-12-30: a check that waits for room starts on another machine that has it, and one whose machine has been silent for three minutes starts on the next.
+  The first version held every waiting heavy run to its machine, though a check needs nothing there but its commit.
 - 2026-12-30: the laptop takes a worker only by word, where it took one once every other machine was full.
 - 2026-12-30: a failure is told from silence.
   For 16 minutes that day pc's older queue died on a field the laptop's newer one sent, and the laptop took that for silence and started workers past the order.
