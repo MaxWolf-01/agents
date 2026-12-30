@@ -52,12 +52,13 @@ class LinesComeAndGo(RuleBasedStateMachine):
         self.fleet = Fleet(Path(self.scratch.name), self.patch)
         self.asked: set[tuple[str, float]] = set()
         self.dropped: set[tuple[str, float]] = set()
+        self.forgotten: set[tuple[str, float]] = set()  # those of them that the machine asked for them never hears of, as a leader said to be off dropped them (ADR 0010, Costs)
         self.refused: set[tuple[str, float]] = set()  # those pc did not take beside one of their name
         self.put_back = False  # whether pc's disk was, with which what was asked for since the backup is gone
 
     @rule(on=st.sampled_from([PC, LAPTOP]), which=st.integers(0, 2), loss=LOSS)
     def a_worker_is_asked_for(self, on: str, which: int, loss: str) -> None:
-        self.fleet.now += 1
+        self.fleet.now += 3  # `became` dates a start with two seconds to spare, and no spawn of a worker takes less
         self.fleet.losses = [loss]
         before = self.fleet.asks(on)
         self.fleet.add(on, ON[on][which])
@@ -151,7 +152,7 @@ class LinesComeAndGo(RuleBasedStateMachine):
         before = self.fleet.asks(PC)
         with self.fleet.as_(PC), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(SystemExit):
             MOVES[move](name).run([])
-        self.dropped |= before - self.fleet.asks(PC)
+        self.was_dropped(PC, before - self.fleet.asks(PC))
 
     @rule(name=st.sampled_from(ON[LAPTOP]), loss=LOSS)
     def one_is_dropped_on_the_laptop(self, name: str, loss: str) -> None:
@@ -159,7 +160,20 @@ class LinesComeAndGo(RuleBasedStateMachine):
         before = self.fleet.asks(LAPTOP)
         with self.fleet.as_(LAPTOP), contextlib.redirect_stderr(io.StringIO()):
             queue.Drop(name).run([])
-        self.dropped |= before - self.fleet.asks(LAPTOP)
+        self.was_dropped(LAPTOP, before - self.fleet.asks(LAPTOP))
+
+    def was_dropped(self, on: str, asks: set[tuple[str, float]]) -> None:
+        self.dropped |= asks
+        if self.heard(on) < max(self.heard(PC), self.heard(LAPTOP)):
+            self.forgotten |= asks & self.own(LAPTOP if on == PC else PC)
+
+    def heard(self, on: str) -> int:
+        with self.fleet.as_(on):
+            return queue.leading.heard().number
+
+    def own(self, on: str) -> set[tuple[str, float]]:
+        with self.fleet.as_(on):
+            return {(one.name, one.asked) for one in queue.load().waiting if one.source == on}
 
     @rule(to=st.sampled_from([PC, LAPTOP]))
     def the_lead_moves(self, to: str) -> None:
@@ -169,6 +183,8 @@ class LinesComeAndGo(RuleBasedStateMachine):
             for other in {PC, LAPTOP} - {to}:
                 if self.fleet.reaches(other):
                     self.fleet.copies(machine(other))
+                else:
+                    self.forgotten |= self.dropped & self.own(to)
         self.fleet.lead(to, off=True)
 
     @rule(on=st.sampled_from([PC, LAPTOP]))
@@ -219,7 +235,7 @@ class LinesComeAndGo(RuleBasedStateMachine):
         assert len(fleet.leaders()) == 1
         leads = f"max@{fleet.leaders()[0]}"
         left = {ask for ask in self.asked if not fleet.made[ask]} - self.dropped - self.refused
-        assert left - fleet.failed <= fleet.asks(leads) <= left
+        assert left - fleet.failed <= fleet.asks(leads) <= left | self.forgotten
         with fleet.as_(leads):
             state = queue.load()
         assert state.starting == {}
