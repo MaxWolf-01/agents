@@ -309,7 +309,7 @@ def test_a_page_whose_agy_transcript_is_gone_is_linked_to_and_left_as_it_was(
 def picked_up(agy: Agy, before: str, monkeypatch: pytest.MonkeyPatch) -> str:
     """What a pickup says of its link, in `agy`'s session on a handoff `before` wrote, and of the page before."""
     monkeypatch.chdir(agy.project)
-    said, page = pickup.link(f"---\nsession: {before}\n---\n\nGo on.\n")
+    said, page = pickup.link(str(before))
     return said + pickup.render(page)
 
 

@@ -12,7 +12,7 @@ a print-mode session and a subagent are told nothing; a dispatched worker is tol
 mark, which its contract acts on (`agent/tickets/tickets-cut-by-independent-context.md`: a long
 build hands off at 400k tokens instead of compacting); after /clear a fresh
 session in a project whose agent repo holds a continuation the cleared session wrote is handed the
-handoff skill's pickup line, and one with no such handoff is handed nothing.
+handoff skill's pickup line, and one with no such handoff goes on from the cleared session's page, where it has one.
 """
 
 import json
@@ -294,15 +294,19 @@ def test_the_plugin_registers_the_three_hooks_and_hands_the_pair_one_pid(tmp_pat
 
 
 @pytest.mark.starts_process
-def test_a_clear_with_no_continuation_or_no_project_hands_the_fresh_session_nothing(
-        repo: Path, tmp_path: Path, hook: Callable[..., dict]) -> None:
+def test_a_clear_with_no_handoff_goes_on_from_the_page_and_with_none_or_in_no_project_from_nothing(
+        repo: Path, tmp_path: Path, hook: Callable[..., dict], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     handoff(repo, "2026-09-26-other.md", "someone-else")
     (tmp_path / "bare" / "agent" / "tickets").mkdir(parents=True)  # an agent repo that never held a handoff
     for cwd in (repo, tmp_path / "bare", tmp_path):
         hook("ended", {"session_id": "old-1", "reason": "clear"}, "4242")
         assert hook("started", {"session_id": "new-1", "source": "clear", "cwd": str(cwd)}, "4242") == {}
-    assert [l["why"] for l in logged(tmp_path) if l["hook"] == "started"] == ["no handoff of the ended session", "no handoffs directory", "no handoffs directory"]
+    assert [l["why"] for l in logged(tmp_path) if l["hook"] == "started"] == ["no handoff or page of the ended session"] * 2 + ["no agent repo"]
     assert f"no agent repo found from {tmp_path}" in hook.stderr
+    (tmp_path / "claude" / "session-pages" / "old-1" / "turns").mkdir(parents=True)
+    hook("ended", {"session_id": "old-1", "reason": "clear"}, "4242")
+    assert "/pickup.py --after old-1`" in context(hook("started", {"session_id": "new-1", "source": "clear", "cwd": str(repo)}, "4242"))
 
 
 if __name__ == "__main__":

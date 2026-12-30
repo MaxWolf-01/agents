@@ -7,7 +7,8 @@
 
 After printing it, `git rm`s the handoff in the agent repo that holds it and commits that removal
 alone. Where another session wrote it, this session's directory (the one `session-page` prints) gets
-`previous`, naming that session, unless it has one already; that session's page is then rendered
+`previous`, naming that session, unless it has one already, that session's `session.md`, and the handoff as
+`handoff.md`; that session's page is then rendered
 again from its transcript, in the background, so that it links forward and says what went on here. A handoff that names no
 session or says `purpose: fork`, as older ones may, one this session wrote itself, and the pickup of
 a dispatched worker or a print-mode session link nothing.
@@ -26,6 +27,9 @@ their tags, and is rendered with them at once. No host but this machine is asked
 A job then reads that session for the threads the user raised in it that have no home, and files a ticket for each
 (`thread_reader.py`), once for a session whichever of its handoffs is picked up first. MX_THREAD_READER=off turns it off.
 
+`--after` stands in for the handoff where a context was cleared and wrote none: its page is linked and what it left open
+is printed, and nothing is retired or read for threads.
+
 What it did is said on stderr, before the handoff, with the command that shows the handoff again
 from git. Exits 1, saying why and having done nothing, where the file is no handoff directly under
 an `agent/handoffs/`, or one never committed or edited since; and where git refuses the removal or
@@ -36,6 +40,8 @@ Examples:
     pickup.py /home/u/lamp/agent/handoffs/2026-10-06-ledger.md
 
     pickup.py --preview 46944b2a-c996-4889-b308-48c1d884a675
+
+    pickup.py --after 46944b2a-c996-4889-b308-48c1d884a675
 """
 
 import contextlib
@@ -64,8 +70,8 @@ from left_open import ASK_S, BIN, CARRIED, Ask, asked, left_open, line_of, put_o
 from live_hook import locked  # noqa: E402
 from session_dir import left_alone  # noqa: E402
 from session_page import (  # noqa: E402
-    PAGE, PAGES, PREVIOUS, RecordError, account, goes_on_in, located, make_session_directory, pages_directory, predecessor, read_session,
-    taken_over, took_over, went_on_from, write_page,
+    HANDOFF, PAGE, PAGES, PREVIOUS, RecordError, account, goes_on_in, located, make_session_directory, pages_directory, predecessor, read_session,
+    sessions_before, taken_over, title_of, took_over, went_on_from, write_page,
 )
 
 
@@ -86,6 +92,8 @@ class Args:
     preview: Annotated[str, tyro.conf.arg(metavar="SESSION-ID")] = ""
     """In place of a handoff: print what the pickup of one by this session would print before it, as things stand now,
     and change nothing."""
+    after: Annotated[str, tyro.conf.arg(metavar="SESSION-ID")] = ""
+    """In place of a handoff: go on from this session's context, which was cleared and wrote none."""
 
 
 def main() -> None:
@@ -95,10 +103,12 @@ def main() -> None:
             session_log.log(directory.name, picked_up=render(directory))
         return None
     args = tyro.cli(Args, description=__doc__)
-    if (args.handoff is None) == (not args.preview):
-        sys.exit("pickup.py takes a handoff, or --preview with a session's id")
+    if sum(map(bool, (args.handoff, args.preview, args.after))) != 1:
+        sys.exit("pickup.py takes a handoff, or --preview or --after with a session's id")
     if args.preview:
         return preview(args.preview)
+    if args.after:
+        return go_on_after(args.after, start_render)
     sys.exit(1 if pick_up(args.handoff.resolve(), start_render, start_job) else 0)
 
 
@@ -110,20 +120,32 @@ def pick_up(handoff: Path, renders: Callable[..., object], starts: Callable[...,
     if refused := uncommitted(handoff):
         sys.exit(f"pickup.py: nothing done: {refused}")
     text = handoff.read_text()
-    linked, before = link(text)
+    linked, before = link(continues(text), text)
     say(f"linked: {linked}")
     which, missing = recorded(text)
     say(f"recorded: {which}")
-    brought, record = brings(text)
+    brought, record = brings(continues(text))
     held = git(handoff, "rev-parse", "HEAD").stdout.strip()
     retired, failed = retire(handoff)
     say(f"retired: {retired}")
     reading = read_for_threads(handoff, held, continues(text), starts)  # after that commit: it commits tickets in the same repo
-    if pages := [d for d in (record and record.parents[1], before) if d]:
-        renders(*pages)
+    render_with(renders, record, before)
     # the status comes first: a tool that cuts a long output short keeps its start
     print(missing + brought + reading + text, end="" if text.endswith("\n") else "\n", flush=True)
     return failed
+
+
+def go_on_after(session: str, renders: Callable[..., object]) -> None:
+    linked, before = link(session)
+    say(f"linked: {linked}")
+    brought, record = brings(session)
+    render_with(renders, record, before)
+    print(brought or f"The context before, {session}, left nothing open.\n", end="")
+
+
+def render_with(renders: Callable[..., object], record: Path | None, before: Path | None) -> None:
+    if pages := [d for d in (record and record.parents[1], before) if d]:
+        renders(*pages)
 
 
 def preview(session: str, ask: Ask = asked) -> None:
@@ -138,10 +160,9 @@ def preview(session: str, ask: Ask = asked) -> None:
     print(said(left, f"`turns/{CARRIED}` in this session's directory"), end="")
 
 
-def brings(text: str, ask: Ask = asked) -> tuple[str, Path | None]:
-    """What the session the handoff continues left open, as the text that goes before the handoff, and the record of it on
+def brings(before: str, ask: Ask = asked) -> tuple[str, Path | None]:
+    """What the session `before` left open, as the text that goes before its handoff, and the record of it on
     this session's page, where that can take it. A page that cannot be read keeps no handoff from being picked up."""
-    before = continues(text)
     if not before or before == session_id():
         return "", None
     try:
@@ -190,11 +211,10 @@ def say(line: str) -> None:
     print(f"pickup.py: {line}", file=sys.stderr, flush=True)
 
 
-def link(text: str) -> tuple[str, Path | None]:
-    """Write `previous` for this session where the handoff continues another one; what came of it, and the directory of
-    that session, whose page is to link forward."""
+def link(before: str, handoff: str = "") -> tuple[str, Path | None]:
+    """Write `previous` for this session where it goes on from another one, `before`, with that one's title and the text
+    of its `handoff`; what came of it, and the directory of that session, whose page is to link forward."""
     own = session_id()
-    before = continues(text)
     if not before:
         return "nothing: the handoff names no session, or is an older one's fork", None
     if before == own:
@@ -208,6 +228,10 @@ def link(text: str) -> tuple[str, Path | None]:
     if (directory / PREVIOUS).exists():
         return f"nothing: {directory / PREVIOUS} already names {(directory / PREVIOUS).read_text().strip()}", None
     (directory / PREVIOUS).write_text(before + "\n")
+    if handoff:
+        (directory / HANDOFF).write_text(handoff)
+    if (title := next(filter(None, map(title_of, sessions_before(directory))), "")) and not (directory / "session.md").exists():
+        (directory / "session.md").write_text(f"# {title}\n")
     if (page := went_on_from(directory)) is None:
         return f"{directory / PREVIOUS} names {before}, which has no page here to link forward", None
     return f"{directory / PREVIOUS} names {before}, whose page is rendered again in the background, linking forward", page

@@ -92,6 +92,7 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     (before / "agent-repo").write_text(f"{agent}\n")
     (before / "index.html").touch()
     (before / "turns" / "01.md").write_text("---\ndate: 2026-10-05\n---\n\n# Two banks\n\n## To do\n\n- [A3] **Ask the bank for its statements**\n")
+    (before / "session.md").write_text("---\nsession: old-1\n---\n\n# The ledger\n")
     first = pages / "old-0"  # whose to-do the session before took over, and left open too
     (first / "turns").mkdir(parents=True)
     (first / "agent-repo").write_text(f"{agent}\n")
@@ -127,6 +128,8 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
                                                                                  "D", "handoffs/2026-10-06-ledger.md"]
     assert git(agent, "status", "--porcelain", "--untracked-files=no").splitlines() == ["M  tickets/ledger.md"], "what was staged stays staged"
     assert (pages / "new-1" / "previous").read_text() == "old-1\n"
+    assert (pages / "new-1" / "handoff.md").read_text() == HANDOFF, "which the page links once it is retired"
+    assert (pages / "new-1" / "session.md").read_text() == "# The ledger\n"
     awaited("pickup.py render")
     assert re.search(r'data-to="new-1">Went on in .*>A1</a>, .*>A3</a>', (before / "index.html").read_text()), "the page before says where its to-do went"
     assert re.search(r'data-to="new-1">Went on in .*>A1</a>', (first / "index.html").read_text()), "and the one before it, where its own is now"
@@ -138,6 +141,22 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
 
 
 @pytest.mark.starts_process
+def test_a_context_cleared_with_no_handoff_is_gone_on_from(agent: Path, pages: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(agent.parent))
+    before = pages / "old-1"
+    (before / "turns").mkdir(parents=True)
+    (before / "index.html").touch()
+    (before / "session.md").write_text("# The ledger\n")
+    (before / "turns" / "07.md").write_text("---\ndate: 2026-10-05\n---\n\n# Two banks\n\n## To do\n\n- [A3] **Ask the bank for its statements**\n")
+    rendered: list[Path] = []
+    pickup.go_on_after("old-1", lambda *directories: rendered.extend(directories))
+    new = pages / "new-1"
+    assert "- A3 **Ask the bank for its statements**" in capsys.readouterr().out and "[A3]" in (new / "turns" / "00.md").read_text()
+    assert [(new / name).read_text() for name in ("previous", "session.md")] == ["old-1\n", "# The ledger\n"] and not (new / "handoff.md").exists()
+    assert rendered == [new, before]
+
+
+@pytest.mark.starts_process
 @pytest.mark.parametrize("marker, value", [("DISPATCH_WORKLOG", "/tmp/log"), ("CLAUDE_CODE_SESSION_ATTENDED", "0"),
                                            ("CLAUDE_CODE_SESSION_ID", "")], ids=["a worker", "a print-mode session", "no session"])
 def test_a_worker_a_print_mode_session_or_no_session_links_nothing(agent: Path, pages: Path, monkeypatch: pytest.MonkeyPatch, marker: str, value: str) -> None:
@@ -145,7 +164,7 @@ def test_a_worker_a_print_mode_session_or_no_session_links_nothing(agent: Path, 
     neither gets a session directory; nor does a pickup run outside any Claude Code session, which
     has no session id to name one by."""
     monkeypatch.setenv(marker, value)
-    said, page = pickup.link(HANDOFF)
+    said, page = pickup.link("old-1")
     assert said.startswith("nothing: ") and page is None
     assert not pages.exists()
 
@@ -174,7 +193,7 @@ def test_a_page_before_that_cannot_be_rendered_is_linked_to_and_left_as_it_was(a
     transcript = tmp_path / "claude-config" / "projects" / "-lamp" / "old-1.jsonl"
     transcript.parent.mkdir(parents=True)
     transcript.write_text("")
-    assert pickup.link(HANDOFF)[1] == before
+    assert pickup.link("old-1")[1] == before
     assert f"not rendered: {before / 'session.md'}" in pickup.render(before)
     assert (before / "index.html").read_text() == "the page as it was"
     assert (pages / "new-1" / "previous").read_text() == "old-1\n"

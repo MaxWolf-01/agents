@@ -18,7 +18,7 @@ every turn's end and every start: the first records the session id that just end
 process's pid, the second reads it back and looks for a handoff that session
 wrote in the agent repo of the working directory (`tracker root` finds it). With one there, the
 fresh session is handed the handoff skill's pickup line, which names `pickup.py` by its absolute
-path; with none, or nothing recorded, nothing.
+path; with none, and a page of the session that ended, the line that has `pickup.py` go on from that page; else nothing.
 <pid> is the hook shell's $PPID, which is the Claude Code process. Antigravity leaves a record behind as it
 exits, so there its start time follows the pid, which a later process may be given.
 pi names the session that a `/new` left itself, and its extension runs `after <session>` at the first prompt after it.
@@ -36,9 +36,10 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "adapters"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "session-page"), str(Path(__file__).resolve().parents[2] / "adapters")]
 
-from base_harness import Event, context_tokens, print_mode, read, state  # noqa: E402
+from base_harness import Event, context_tokens, home, print_mode, read, state  # noqa: E402
+from session_dir import pages_directory  # noqa: E402
 
 TRACKER = Path(__file__).resolve().parents[1] / "tracker" / "tracker.py"
 PICKUP = Path(__file__).resolve().parent / "pickup.py"
@@ -150,13 +151,15 @@ def started(event: Event, pid: str) -> None:
 
 
 def after(event: Event, session: str, mode: str = "after") -> None:
-    """Hand the fresh session the continuation that `session`, which it was cleared from, wrote last."""
-    cwd = event.cwd
-    handoffs = handoffs_of(cwd)
-    if handoffs is None or not handoffs.is_dir():
-        return log(mode, event.session, decision="quiet", why="no handoffs directory", cwd=str(cwd), ended=session)
+    """Hand the fresh session the continuation that `session`, which it was cleared from, wrote last, else its page."""
+    if (handoffs := handoffs_of(event.cwd)) is None:
+        return log(mode, event.session, decision="quiet", why="no agent repo", cwd=str(event.cwd), ended=session)
     if (latest := continuation(handoffs, session)) is None:
-        return log(mode, event.session, decision="quiet", why="no handoff of the ended session", ended=session)
+        if not (pages_directory(home(), session) / "turns").is_dir():
+            return log(mode, event.session, decision="quiet", why="no handoff or page of the ended session", ended=session)
+        event.answer(context=f"The user cleared the context before this one, {session}, which wrote no handoff; the session goes on. First run "
+                     f"`{PICKUP} --after {session}`, which links the session pages and prints what that context left open.")
+        return log(mode, event.session, decision="said", why="no handoff of the ended session", ended=session)
     # the pickup line, as /mx:handoff gives it to the user to type
     event.answer(context=f"Continue from {latest}: first run `{PICKUP} {latest}`, which prints the handoff in full, retires it "
                  f"and links the session pages.")

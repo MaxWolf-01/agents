@@ -85,7 +85,8 @@ LOG = "tool-calls.js"
 # handoff skill's `pickup.py` writes once. The link forward from that session's page is read from
 # it, not written.
 PREVIOUS = "previous"
-CARRIED_ITEM = re.compile(r"^- \[([^\]]+)\]", re.M)  # the handle a question or a to-do of that record opens with
+CARRIED_ITEM = re.compile(r"^- \[([^\]]+)\]", re.M)  # the handle a question or a to-do of a record opens with
+HANDOFF = "handoff.md"  # in a session's directory, the handoff its context began from, as `pickup.py` printed it
 # Each `previous` this process has read, by path: the file's identity, size and change times as it
 # was read, and the session it named. `successors` asks every session beside the one being read
 # for its `previous`, so without it a process reading N sessions reads each of those files N times.
@@ -133,8 +134,9 @@ harness that keeps none per account, under ~/.local/state/mx, the same from ever
 session works in. A new one is tied to the agent repo of the project the working directory
 is in, where the records are committed as the session ends, or as each turn does.
 
-A second line says where the next turn's notes and record go, how many records are written, and
-whether session.md is written yet.
+A second line says where the next turn's notes and record go, the tags its first question and to-do take,
+how many records this context has written, and whether session.md is written yet. Numbers and tags run on
+from the contexts the session had before this one.
 
 `narrate` has the narrator, a model that reads the page and the notes and nothing else, write the
 newest notes' record, and prints the record. It takes up to a minute, and up to three where a first
@@ -227,12 +229,23 @@ def narrate(directory: Path, session: str) -> int:
 
 
 def where_next(directory: Path) -> str:
-    """Read from file names alone, so a record that does not parse still gets its successor's path."""
-    written = numbered(directory / "turns")
-    number = int(written[-1].stem) + 1 if written else 1
-    name = f"{number:02d}.md"
+    """Read from file names and the lines that open an item, so a record that does not parse still gets its successor's path."""
+    contexts = contexts_of(directory)
+    written = own_turns(directory)
+    name = f"{max((int(p.stem) for d in contexts for p in numbered(d / 'turns')), default=0) + 1:02d}.md"
+    question, todo = (next_tag(letter, used_in(contexts)) for letter in TAG_KINDS)
     described = "session.md written" if (directory / "session.md").exists() else "session.md not yet written"
-    return f"next notes: {directory / NOTES / name} · next record: {directory / 'turns' / name} · {len(written)} written · {described}"
+    return (f"next notes: {directory / NOTES / name} · next record: {directory / 'turns' / name} · next question: {question} · "
+            f"next to-do: {todo} · {len(written)} written · {described}")
+
+
+def used_in(contexts: Iterable[Path]) -> set[str]:
+    """The tag of every question and to-do the records of the `contexts` hold."""
+    return {tag for d in contexts for p in numbered(d / "turns") for tag in CARRIED_ITEM.findall(p.read_text()) if TAG.fullmatch(tag)}
+
+
+def next_tag(letter: str, used: set[str]) -> str:
+    return f"{letter}{max((int(tag[1:]) for tag in used if tag[0] == letter), default=0) + 1}"
 
 
 def note_account(directory: Path) -> None:
@@ -898,6 +911,11 @@ def numbered(turns: Path) -> list[Path]:
     return sorted((p for p in turns.glob("*.md") if re.fullmatch(r"\d+\.md", p.name)), key=lambda p: int(p.stem))
 
 
+def own_turns(directory: Path) -> list[Path]:
+    """The records of the turns taken in `directory`'s own context."""
+    return [p for p in numbered(directory / "turns") if p.name != CARRIED]
+
+
 def own_records(directory: Path) -> list[Path]:
     """Every record the session's own turns left in its `directory`, numbered and chat ones."""
     return sorted(p for p in (directory / "turns").glob("*.md") if p.name != CARRIED)
@@ -1079,9 +1097,20 @@ def check_written(session: "Session", written: set[Path], turn: "Turn | None") -
             check_references(path)
     if turn is not None and turn.path.resolve() in written:
         check_current_forms(turn.path)
+        check_new_tags(session, turn)
         check_ticket_questions(session.root, turn)
         check_links(session.root, session.directory, turn)
         check_linked(session, turn)
+
+
+def check_new_tags(session: "Session", turn: "Turn") -> None:
+    """A tag names one question or to-do in all of the session, whichever context asked it."""
+    contexts = contexts_of(session.directory)
+    earlier = used_in(contexts[:-1])
+    for tag in (item.tag for item in (*turn.questions, *turn.todos) if not isinstance(item, TicketQuestion)):
+        if tag in earlier:
+            raise RecordError(turn.path, None, f"{tag} is a {TAG_KINDS[tag[0]][0]} of an earlier context of this session; the next free tag is "
+                                               f"{next_tag(tag[0], used_in(contexts))}")
 
 
 def check_linked(session: "Session", turn: "Turn") -> None:
