@@ -8,7 +8,7 @@
 // While pi works, the message goes in at the end of a turn, as an entry pi writes at once: Escape empties the queue that
 // `pi.sendMessage` puts it in.
 
-import { closeSync, existsSync, type FSWatcher, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, watch } from "node:fs";
+import { closeSync, existsSync, type FSWatcher, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, watch } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -328,7 +328,7 @@ export function clearMail(folders: string[], durable: boolean, held: Set<string>
 			const msg = loadMessage(full);
 			if (msg && held.has(msg.id)) {
 				if (!safe && !(safe = synced(file!))) return;
-				rmSync(full, { force: true });
+				removeHeld(full, held);
 				changed = true;
 			}
 		}
@@ -338,6 +338,22 @@ export function clearMail(folders: string[], durable: boolean, held: Set<string>
 			} catch {}
 		}
 	}
+}
+
+/** Removes the message at a path, but not one that has just taken its place, as a job's end does its reminder's. */
+function removeHeld(full: string, held: Set<string>): void {
+	const aside = path.join(path.dirname(full), `aside-${path.basename(full)}`); // read as mail too, should pi die here
+	try {
+		renameSync(full, aside);
+	} catch {
+		return;
+	}
+	if (!held.has(loadMessage(aside)?.id ?? "")) {
+		try {
+			linkSync(aside, full);
+		} catch {} // a newer one has come
+	}
+	rmSync(aside, { force: true });
 }
 
 /** Whether what the file holds is on the disk now, which pi leaves to the kernel. */

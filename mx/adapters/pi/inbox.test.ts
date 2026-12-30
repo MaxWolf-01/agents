@@ -90,6 +90,20 @@ test("readMail orders oldest first, skips held and expired messages, and clearMa
 	expect(readMail([dir], new Set(), now).map(({ id }) => id)).toEqual(["second"]);
 });
 
+test("an end that takes its reminder's place as that is removed stays", () => {
+	const about = "job:1";
+	const dir = deposit(SESSION, "1:remind:5", { about });
+	const held = new Set(["1:remind:5"]);
+	let looks = 0;
+	held.has = (id) => {
+		if (!looks++) deposit(SESSION, "1", { about }); // once the reminder was read
+		return id === "1:remind:5";
+	};
+	clearMail([dir], true, held);
+	expect(readMail([dir], new Set()).map(({ id }) => id)).toEqual(["1"]);
+	expect(readdirSync(dir)).toEqual(["about-job%3A1.json"]);
+});
+
 test("an extension that keeps its messages itself has each once, oldest first, and one it could not keep again", async () => {
 	const kept: [string, number][] = [];
 	let full = true;
