@@ -3573,8 +3573,8 @@ addEventListener("popstate", async (e) => {
   if (U && !unit(U)) {
     const why = await seek(U, here);
     if (!here()) return; // you went on meanwhile
-    if (why) {
-      note(why);
+    if (!unit(U)) { // gone, or its account hidden
+      note(why ?? `session ${keyOf(U).slice(0, 8)} is hidden on the rail`);
       record("replaceState", { ...was, unit: null });
       return goHome();
     }
