@@ -1248,6 +1248,7 @@ def test_a_real_agy_without_a_working_login_fails_and_opens_no_sign_in(tmp_path:
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("agy", "agy-login")
 def test_a_real_bare_agy_call_has_no_tool_rule_plugin_or_hook_of_the_users(tmp_path: Path, signed_in: dict[str, str]) -> None:
     """A home with a rule, a plugin and a hook of each, beside this machine's own login. agy started there by
     itself shows that they reach it."""

@@ -458,6 +458,7 @@ def test_a_held_subagent_that_overwrites_its_own_jobs_script_runs_nothing_by_it(
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("claude")
 def test_a_real_held_subagent_reads_and_writes_where_its_caller_said_and_reports(tmp_path: Path, jobs: Path) -> None:
     data, outside = tmp_path / "data", tmp_path / "outside"
     data.mkdir()
