@@ -1,6 +1,10 @@
 """What waits on the user in the trackers: the tickets and the retro's findings the hub lists beside what its sessions ask."""
 
+import gzip
 import json
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -147,10 +151,142 @@ def test_an_employers_tracker_stays_out_and_one_that_cannot_be_read_is_named(w: 
         assert shown() == ([], ["the trackers"])
         profiles.unlink()
         assert shown() == (["ticket/app:retry-uploads"], [])
+        page(profiles, "{torn")
+        assert shown() == (["ticket/app:retry-uploads"], ["the trackers"]), "what was listed as his own stays"
+        profiles.unlink()
         page(agent / "tickets/torn.md", "no ticket")
-        assert shown()[1] == ["the tickets of app"]
+        assert shown()[1] == ["the tracker of app"]
         (agent / "tickets/torn.md").unlink()
         page(agent / "retro/report.md").write_bytes(b"### F9 \xff")
         assert shown() == (["ticket/app:retry-uploads"], ["the retro's report of app"])
     finally:
         w.hub.disk.watch.off("the test is done")
+
+
+@contextmanager
+def started(w: InProcess, tracker_data: Callable[[Path], dict]) -> Iterator[Callable[[], dict | None]]:
+    """The hub started anew from what the one before it kept, its trackers read by `tracker_data` behind its reads, as they are outside
+    the tests; gives what it says of the trackers once a unit was read anew."""
+    hub = w.loaded(w.hub.kept.state)
+    hub.disk.behind.waits, hub.sources.tracker_data = False, tracker_data
+    hub.units.take_up()
+    assert hub.disk.watch.start()
+
+    def said() -> dict | None:
+        hub.units.read_hub()
+        return hub.units.last_read()["read"][0]["tracked"]
+
+    said.answered = lambda: hub.disk.behind.settled(60)
+    try:
+        yield said
+    finally:
+        hub.disk.behind.settled(60)
+        hub.disk.watch.off("the test is done")
+
+
+def ids(said: dict) -> list[str]:
+    return [item["id"] for item in said["items"]]
+
+
+def failed(said: dict) -> list[tuple]:
+    return [(f["ids"], f["read"]) for f in said["failed"]]
+
+
+def refuses(_: Path) -> dict:
+    raise RuntimeError("tracker data: timed out")
+
+
+APP = ["ticket/app:", "finding/app:"]
+
+
+@pytest.fixture
+def kept(w: InProcess, agent: Path) -> float:
+    """A ticket and a finding wait, as a hub that is gone now last read them, and when that was."""
+    filed(w, agent, "retry-uploads")
+    page(agent / "retro/report.md", REPORT.format(state="live", other="taken up as `one-retry`", seen="2026-12-25"))
+    w.rail()
+    w.hub.units.keep_read(None)
+    read_at = w.clock.now
+    w.clock.tick(60)
+    return read_at
+
+
+BOTH = ["ticket/app:retry-uploads", "finding/app:F9"]
+
+
+def of_another_version(w: InProcess) -> None:
+    file = w.hub.units.kept_read_file()
+    file.write_bytes(gzip.compress(json.dumps({**json.loads(gzip.decompress(file.read_bytes())), "version": 0}).encode()))
+
+
+@pytest.mark.parametrize("before", [lambda w: None, of_another_version], ids=["its own version's", "another version's"])
+def test_a_hub_just_started_lists_what_the_one_before_it_read_until_the_trackers_answer(w: InProcess, agent: Path, kept: float, before) -> None:
+    before(w)
+    (agent / "tickets/retry-uploads.md").unlink()
+    answers, real = threading.Event(), w.hub.sources.tracker_data
+    with started(w, lambda at: (answers.wait(60), real(at))[1]) as said:
+        try:
+            for _ in range(3):
+                now = said()
+                assert (ids(now), now["read"], failed(now)) == (BOTH, [], [(APP, kept)])
+        finally:
+            answers.set()
+        for _ in range(4):
+            said.answered()
+            now = said()
+        assert (ids(now), now["read"], now["failed"]) == (["finding/app:F9"], ["app"], []), "what is gone from the tracker once it was read is gone"
+
+
+def test_a_tracker_that_cannot_be_read_since_the_hub_started_keeps_its_items_and_says_since_when(w: InProcess, kept: float) -> None:
+    with started(w, refuses) as said:
+        for _ in range(4):
+            now = said()
+            said.answered()
+        assert (ids(now), now["read"], failed(now)) == (BOTH, [], [(APP, kept)])
+        assert now["failed"][0]["why"] == "tracker data: timed out"
+
+
+def test_a_hub_that_no_other_was_before_lists_no_trackers_until_they_answered(w: InProcess, kept: float) -> None:
+    w.hub.units.kept_read_file().unlink()
+    answers, real = threading.Event(), w.hub.sources.tracker_data
+    with started(w, lambda at: (answers.wait(60), real(at))[1]) as said:
+        try:
+            assert said() is None, "an empty list would say that nothing waits there"
+        finally:
+            answers.set()
+        for _ in range(4):
+            said.answered()
+            now = said()
+        assert (ids(now), now["read"]) == (BOTH, ["app"])
+
+
+def test_a_tracker_failing_while_the_hub_runs_says_the_time_it_was_last_read_and_only_its_own_items_stay(w: InProcess, agent: Path, kept: float) -> None:
+    said = lambda: w.hub.units.hub_view()["tracked"]
+    assert (ids(said()), said()["read"], said()["failed"]) == (BOTH, ["app"], [])
+    torn = page(agent / "tickets/torn.md", "no ticket")
+    since = w.clock.now
+    assert (ids(said()), said()["read"], failed(said())) == (BOTH, [], [(["ticket/app:"], since)])
+    w.clock.tick(60)
+    page(agent / "retro/report.md").write_bytes(b"### F9 \xff")
+    assert (ids(said()), failed(said())) == (BOTH, [(["ticket/app:"], since), (["finding/app:"], w.clock.now)])
+    torn.unlink()
+    (agent / "tickets/retry-uploads.md").unlink()
+    (agent / "retro/report.md").unlink()
+    assert (said()["items"], said()["read"], said()["failed"]) == ([], ["app"], [])
+
+
+def test_a_unit_that_cannot_be_listed_takes_no_tracker_with_it_and_one_that_is_gone_does(w: InProcess, kept: float) -> None:
+    unit_view = w.hub.units.unit_view
+    w.hub.units.unit_view = never
+    w.hub.units.views.clear()
+    assert (w.rail(), ids(w.hub.units.hub_view()["tracked"])) == ([], BOTH)
+    w.hub.units.unit_view = unit_view
+    w.ended(ORCHESTRATOR)
+    (w.hub.kept.state_file(ORCHESTRATOR)).unlink()
+    w.hub.units.adopt_running = lambda live: False
+    now = w.hub.units.hub_view()["tracked"]
+    assert (now["items"], now["read"], now["failed"]) == ([], [], []), "a tracker that is no one's any more"
+
+
+def never(*_) -> None:
+    raise RuntimeError("no view")

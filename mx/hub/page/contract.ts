@@ -268,7 +268,10 @@ export interface TrackedItem {
 }
 export interface Tracked {
   items: TrackedItem[];
-  failed: { source: string; why: string }[];
+  /** The repos whose tracker was read. A hub from before this says neither these nor whose items a failure keeps. */
+  read?: string[];
+  /** What could not be read: what the ids of its items begin with, and when it was last read, whose items then are still listed; null for never. */
+  failed: { source: string; why: string; ids?: string[]; read?: number | null }[];
 }
 
 /** What a numbers event lays over an index. */
@@ -289,7 +292,8 @@ export interface Index extends Numbers {
   queue?: Record<string, Mark>;
   /** null until the hub first asked lifelog. */
   life?: Life | null;
-  tracked?: Tracked;
+  /** null until a hub that no other was before has read the trackers. */
+  tracked?: Tracked | null;
   judged?: { items: Record<string, Judgment>; failed?: string | null };
   /** Null where this hub can ask for none. */
   ranking?: Ranking | null;

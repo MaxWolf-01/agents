@@ -481,11 +481,14 @@ class Units:
                 return
             life = last.get("life", {})  # whatever becomes of the units: without them, a source that fails now has none to keep
             self.queue.life.update({k: life[k] for k in self.queue.life if k in life})
+            at = last.get("at", self.clock.time())  # a hub from before these hands on what it just read
+            if last.get("read"):
+                self.queue.waits, self.queue.waits_at = last["read"][0].get("tracked"), at
             if fd is None and last["version"] != READ_VERSION:
                 raise ValueError(f"version {last['version']}")
             view, details = last["read"]
             live, rows, moved, marked = self.sources.registry(), {}, set(), set()
-            at, before = last.get("at", self.clock.time()), last.get("live", live)  # a hub from before these hands on what it just read
+            before = last.get("live", live)
             if not (isinstance(view, dict) and isinstance(details, dict) and isinstance(view["units"], list)
                     and isinstance(before, dict) and isinstance(at, (int, float)) and not isinstance(at, bool)):
                 raise TypeError("malformed kept read")
@@ -707,9 +710,12 @@ class Units:
             if row:
                 units.append(dict(row))
                 details[key] = digest
-        agents = sorted({Path(urllib.parse.unquote(u["board"].removeprefix("/f"))).parent for u in units if u["board"]})
+        shown = {Path(urllib.parse.unquote(u["board"].removeprefix("/f"))).parent for u in units if u["board"]}
+        named = {key: {agent for _, agent, _ in plan[1]} for key in keys if (plan := self.states.get(key, (None,))[-1])}
+        shown |= {agent for key in named.keys() & self.unlisted.keys() for agent in named[key]}
+        agents = shown, set().union(*named.values()) - shown
         if heard is None or TRACKED in heard or agents != self.common.get("agents"):
-            self.common.update(agents=agents, tracked=self.disk.watch.read(TRACKED, lambda: self.queue.tracked({a: t for a in agents if (t := self.sources.tracker_of(a, memo))})))
+            self.common.update(agents=agents, tracked=self.disk.watch.read(TRACKED, lambda: self.tracked(*agents, memo)))
         gone = (self.views.keys() | self.rows.keys() | self.unlisted.keys()) - set(keys)
         if heard is None and not part:  # and what units shared that none reads any more, and the answers none asked for
             gone |= memo.unused()
@@ -732,6 +738,15 @@ class Units:
         return {"units": rail_order(units), "usage": limits, "spender": self.common["spender"],
                 "agent_hours": (hours := self.common["agent_hours"]) and hours | {"purposes": self.common["purposes"]},
                 "tracked": self.common["tracked"], "judged": self.common["judged"], "ranking": self.common["ranking"], "kills_missed": self.common["recorder"]["missed"]}, details
+
+    def tracked(self, shown: set[Path], named: set[Path], memo: Memo) -> dict | None:
+        """What waits in the trackers whose board a unit shows (`shown`). One of the others its pages sit in (`named`) may be another such once
+        it is read, so it counts as unread until then."""
+        there = lambda agents: [agent for agent in sorted(agents) if self.disk.is_dir(agent / "tickets")]
+        # whether it was read, as a value of its own: a ticket changed in a tracker no unit shows then has nothing read
+        waits = [agent for agent in there(named) if memo.once((agent, "unread"), lambda agent=agent: self.sources.tracker_of(agent, memo) is None)]
+        trackers = {agent: self.sources.tracker_of(agent, memo) for agent in there(shown)} | dict.fromkeys(waits)
+        return self.queue.tracked(trackers, {agent: self.sources.repo_of(agent) for agent, tracker in trackers.items() if not tracker})
 
     def unit_row(self, key: str, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]], memo: Memo) -> tuple[dict | None, str | None]:
         """A unit as rows holds it."""

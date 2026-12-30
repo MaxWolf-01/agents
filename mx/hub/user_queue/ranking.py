@@ -40,6 +40,8 @@ a view's columns). An item's id begins with its source."""
 
 DETAIL = 600
 """How many characters of a ticket's brief or a finding are listed: its file, which the item links, has the rest."""
+TRACKED_KINDS = ("ticket", "finding")
+"""The kinds of item a tracker holds; an item's id begins with its kind."""
 UNTAKEN = ("live", "back")
 """The states of a retro's finding that nothing has taken up."""
 
@@ -63,6 +65,10 @@ class Queue:
         self.life_asking = threading.Lock()
         self.life_asked = lambda: None
         """Called once lifelog was asked."""
+        self.waits: dict | None = None
+        """What `tracked` last answered, here or in a hub before this one; None where neither did."""
+        self.waits_at: float | None = None
+        """When a hub before this one read `waits`; None once this one did."""
 
     def judgments(self) -> dict:
         """The judgments --judgments holds, by item id: {"urgent", "important", "why", "step", "left"}, the two grades of GRADES,
@@ -104,27 +110,57 @@ class Queue:
         why = refusal(self.rank_command, run)
         return (200, {"ok": True}) if why is None else (502, {"error": why})
 
-    def tracked(self, trackers: dict[Path, Tracker]) -> dict:
-        """What waits on the user in these trackers, by their agent directories: {"items", "failed"}, as GET /api/hub documents them."""
+    def tracked(self, trackers: dict[Path, Tracker | None], unread: dict[Path, str]) -> dict | None:
+        """What waits on the user in these trackers, by their agent directories: {"items", "read", "failed"}, as GET /api/hub documents
+        them. `unread` names the repo of each that no answer came from yet. None while nothing is known of them, not even by a hub before
+        this one: the hypervisor takes an item missing from a list for one that is gone."""
+        before, at = self.waits, self.waits_at or self.clock.time()
         self.disk.looked(self.employers.PROFILES)
         try:
             them = self.employers.employers()
         except ValueError as e:
-            return {"items": [], "failed": [{"source": "the trackers", "why": str(e)}]}
-        items, failed = [], []
-        for agent, tracker in trackers.items():
-            if self.employers.owns(them, agent):
-                continue
+            return self.told(before, at, [], [], [("the trackers", str(e), [f"{kind}/" for kind in TRACKED_KINDS])])
+        ours = {agent: tracker for agent, tracker in trackers.items() if not self.employers.owns(them, agent)}
+        items, repos, failed = [], [], []
+        for agent, tracker in {t.root: (agent, t) for agent, t in ours.items() if t}.values():
+            repos.append(tracker.repo)
             if why := self.disk.behind.failure(("tracker", agent)):
-                failed.append({"source": f"the tickets of {agent.parent.name}", "why": why})
+                failed.append((f"the tracker of {tracker.repo}", why, [f"ticket/{tracker.repo}:"]))
             items += [self.ticket_item(tracker, t) for t in tracker.waits]
             report = tracker.agent / "retro" / "report.md"
             if self.disk.is_file(report):
                 try:
                     items += self.finding_items(tracker, report)
                 except (OSError, ValueError) as e:
-                    failed.append({"source": f"the retro's report of {agent.parent.name}", "why": str(e)})
-        return {"items": items, "failed": failed}
+                    failed.append((f"the retro's report of {tracker.repo}", str(e), [f"finding/{tracker.repo}:"]))
+        whys = {agent: self.disk.behind.failure(("tracker", agent)) for agent in unread.keys() & ours.keys() if unread[agent] not in repos}
+        if before is None and None in whys.values():
+            return None
+        for agent, why in sorted(whys.items()):
+            repos.append(repo := unread[agent])
+            failed.append((f"the tracker of {repo}", why or "not read yet", [f"{kind}/{repo}:" for kind in TRACKED_KINDS]))
+        return self.told(before, at, items, repos, failed)
+
+    def told(self, before: dict | None, at: float, items: list[dict], repos: list[str], failed: list[tuple[str, str, list[str]]]) -> dict:
+        """What `tracked` answers, kept for the next: the `items` read, and of what `failed`, each (its name, why, what the ids of its items begin
+        with), the items it had `before`, with when it was last read: `at`, where it did not fail then."""
+        never, before = before is None, before or {"items": [], "failed": []}
+        failing = {prefix: f.get("read") for f in before["failed"] for prefix in f.get("ids", [])}
+        # a hub from before "read" says it by its items alone; one kind of a repo's items was read where only the other failed
+        had = {*before.get("read", [i["of"] for i in before["items"]]), *(prefix.partition("/")[2][:-1] for prefix in failing)}
+
+        def since(prefix: str) -> float | None:
+            if held := [read for one, read in failing.items() if prefix.startswith(one)]:
+                return held[0]
+            return at if not never and (prefix.endswith("/") or prefix.partition("/")[2][:-1] in had) else None
+
+        listed = {i["id"] for i in items}
+        missing = tuple(prefix for _, _, ids in failed for prefix in ids)
+        self.waits = {"items": items + [i for i in before["items"] if i["id"].startswith(missing) and i["id"] not in listed],
+                      "read": sorted({repo for repo in repos if not any(prefix.endswith(f"/{repo}:") for prefix in missing)}),
+                      "failed": [{"source": source, "why": why, "ids": ids, "read": since(ids[0])} for source, why, ids in failed]}
+        self.waits_at = None
+        return self.waits
 
     def ticket_item(self, tracker: Tracker, t: dict) -> dict:
         plain = self.report_page.plain
