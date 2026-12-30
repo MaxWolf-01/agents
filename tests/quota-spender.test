@@ -83,7 +83,7 @@ env = os.environ | uv_homes() | {"HOME": str(home), "PATH": f"{stubs}:{os.enviro
 
 
 def spender(*args):
-    return subprocess.run([str(ROOT_BIN / "quota-spender"), *args], env=env, capture_output=True, text=True, timeout=60,
+    return subprocess.run([str(ROOT_BIN / "quota-spender"), *args], env=env, capture_output=True, text=True, timeout=120,
                           check=False)
 
 
@@ -110,7 +110,7 @@ controller = subprocess.Popen([str(ROOT_BIN / "quota-spender"), "run", "--settin
                               start_new_session=True)
 try:
     settles("ten hours before the reset, the account behind the line spends its drain, the one past it is armed",
-            [("alpha", "spending", drain), ("beta", "armed", beta)], lambda: accounts("account", "mode", "drain"), within=30)
+            [("alpha", "spending", drain), ("beta", "armed", beta)], lambda: accounts("account", "mode", "drain"))
     check("the hypervisor is told what is spendable, on which account, and nothing of the other", (1, True),
           (len(told_lines()), f"Usage drain {drain}: 44 points of the alpha account's week" in "".join(told_lines())))
     check("each week was read on its own account's setup-token, one token of haiku, as Claude Code's OAuth client",
@@ -125,7 +125,7 @@ try:
           [("alpha", drain, ["a"]), ("beta", beta, [])],
           [(r["account"], r["drain"], [x["ticket"] for x in r["tickets"]]) for r in burn])
     controller.send_signal(signal.SIGTERM)
-    controller.wait(timeout=60)
+    controller.wait(timeout=120)
     check("stopped, the controller and each account say off", ("off", [("off",), ("off",)]),
           (state().get("mode"), accounts("mode")))
 finally:

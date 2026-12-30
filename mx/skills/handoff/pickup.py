@@ -109,11 +109,12 @@ def pick_up(handoff: Path, renders: Callable[..., object], starts: Callable[...,
     say(f"linked: {linked}")
     say(f"recorded: {recorded(text)}")
     brought, record = brings(text)
-    reading = read_for_threads(handoff, continues(text), starts)
-    if pages := [d for d in (record and record.parents[1], before) if d]:
-        renders(*pages)
+    held = git(handoff, "rev-parse", "HEAD").stdout.strip()
     retired, failed = retire(handoff)
     say(f"retired: {retired}")
+    reading = read_for_threads(handoff, held, continues(text), starts)  # after that commit: it commits tickets in the same repo
+    if pages := [d for d in (record and record.parents[1], before) if d]:
+        renders(*pages)
     # the status comes first: a tool that cuts a long output short keeps its start
     print(brought + reading + text, end="" if text.endswith("\n") else "\n", flush=True)
     return failed
@@ -146,7 +147,7 @@ def brings(text: str, ask: Ask = asked) -> tuple[str, Path | None]:
     return f"{told}\n" if (told := said(left, str(record or ""))) else "", record
 
 
-def read_for_threads(handoff: Path, before: str, starts: Callable[..., str]) -> str:
+def read_for_threads(handoff: Path, held: str, before: str, starts: Callable[..., str]) -> str:
     """Have the session `before`, whose handoff this one picks up, read for the user's threads without a home; what this
     session is told of it."""
     own = session_id()
@@ -164,7 +165,7 @@ def read_for_threads(handoff: Path, before: str, starts: Callable[..., str]) -> 
         say("threads: looked for already, at an earlier pickup from the same session")
         return ""
     name = f"threads-of-{before[:8]}"
-    if why := starts(name, str(READER), str(directory), str(handoff.parents[1]), git(handoff, "rev-parse", "HEAD").stdout.strip(), f"handoffs/{handoff.name}"):
+    if why := starts(name, str(READER), str(directory), str(handoff.parents[1]), held, f"handoffs/{handoff.name}"):
         found_threads.write(directory, [], failed=why)
         say(f"threads: not looked for: {why}")
         return ""

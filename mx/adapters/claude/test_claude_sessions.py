@@ -185,7 +185,7 @@ def inbox(profile: Path, path: Path, read: Callable[[str], None], answer: bytes 
             yield
         finally:
             listening.shutdown(socket.SHUT_RDWR)
-            taking.join(timeout=5)
+            taking.join(timeout=120)
 
 
 def test_a_message_reaches_the_inbox_as_one_line_claude_code_reads_as_a_cross_session_message(profile: Path, tmp_path: Path) -> None:

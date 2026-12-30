@@ -25,7 +25,8 @@ import browsing
 import check_needs
 
 SKIPPED = 77
-SECONDS = 1800
+SECONDS = int(os.environ.get("CHECK_LIMIT", "1200")) * 9 // 10
+"""Seconds a script has, less than the check that runs it (Makefile, CHECK_LIMIT), whose end leaves nothing of what the script said."""
 SCENARIO = re.compile(r"^@scenario\ndef (\w+)", re.M)
 NEEDS = re.compile(r"^needs[ (](.+)", re.M)
 KILL_AFTER = 10

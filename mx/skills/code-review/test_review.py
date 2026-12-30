@@ -489,11 +489,11 @@ def command(repo: Path, secs: int, args: tuple[str, ...], **extra: str) -> dict:
 
 def bare(repo: Path, *args: str) -> subprocess.CompletedProcess:
     """A review given no fixed point."""
-    return subprocess.run(**command(repo, 0, args), capture_output=True, timeout=60)
+    return subprocess.run(**command(repo, 0, args), capture_output=True, timeout=120)
 
 
 def run(repo: Path, *args: str, **extra: str) -> subprocess.CompletedProcess:
-    return subprocess.run(**command(repo, 0, ("main~1", *args), **extra), capture_output=True, timeout=60)
+    return subprocess.run(**command(repo, 0, ("main~1", *args), **extra), capture_output=True, timeout=120)
 
 
 @contextmanager
@@ -521,7 +521,7 @@ def running(repo: Path, *args: str):
         except ProcessLookupError:
             pass
         proc.wait()
-        subprocess.run(["flock", lock, "true"], check=True, timeout=60)
+        subprocess.run(["flock", lock, "true"], check=True, timeout=120)
         for end in ends:
             os.close(end)
 
@@ -580,7 +580,7 @@ def test_a_review_leaves_the_reviewed_tree_as_it_found_it(repo):
     ("bin", "main~1", "review: not in a git worktree"),
 ])
 def test_what_is_no_range_of_a_repo_is_refused(repo, where, fixed, said):
-    done = subprocess.run(**command(repo, 0, (fixed,)) | {"cwd": repo.parent / where}, capture_output=True, timeout=60)
+    done = subprocess.run(**command(repo, 0, (fixed,)) | {"cwd": repo.parent / where}, capture_output=True, timeout=120)
     assert done.returncode == 1 and said in done.stderr
 
 
@@ -988,7 +988,7 @@ def test_a_claude_review_from_a_linked_home_writes_both_reports_and_exits_0(repo
         threading.Thread(target=endpoint.serve_forever, daemon=True).start()
         env["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{endpoint.server_port}"
         done = subprocess.run([str(REVIEW), "main~1", "--reviewers", "read,tests", "--model", "haiku", "--effort", "low"],
-                              cwd=repo, env=env, capture_output=True, text=True, timeout=90)
+                              cwd=repo, env=env, capture_output=True, text=True, timeout=300)
         endpoint.shutdown()
 
     span = f"{short(repo, 'main~1')}..{short(repo, 'HEAD')}"

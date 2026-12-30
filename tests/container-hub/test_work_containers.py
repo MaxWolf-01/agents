@@ -575,7 +575,7 @@ def test_a_units_view_and_the_rail_are_a_function_of_what_is_on_disk_and_the_tim
                 assert by_itself == alone(before, anew), f"after {done}"
                 assert warm == cold, f"after {done}\n      kept {json.dumps(warm, sort_keys=True)}\n      anew {json.dumps(cold, sort_keys=True)}"
                 now = hub.hub.units.view_digest()
-                told, due = disk_event(heard, now), event_due(hub, before, warm)
+                told, due = disk_event([heard], now), event_due(hub, before, warm)
                 assert told == due, f"after {done}: told {told}, due {due}"
                 heard, before = now, warm
         finally:

@@ -12,10 +12,10 @@ CHANGELOG := mx/CHANGELOG.md
 # What a run starts by name is this tree's own command, never the installed plugin's.
 export PATH := $(CURDIR)/mx/bin:$(PATH)
 
-.PHONY: install packages check test test-affected test-full-path coverage version release-patch release-minor release-major release-commit release-check
+.PHONY: install browsers packages check test test-affected test-full-path coverage version release-patch release-minor release-major release-commit release-check
 
-# Puts .githooks/pre-commit, which hints where a commit breaks one sentence per line, among this clone's hooks; another pre-commit there stays and is named.
-install:
+# Fetches the browsers the checks drive, and puts .githooks/pre-commit, which hints where a commit breaks one sentence per line, among this clone's hooks; another pre-commit there stays and is named.
+install: browsers
 	@hooks=$$(git rev-parse --path-format=absolute --git-path hooks) && mkdir -p "$$hooks" && \
 	if [ ! -e "$$hooks/pre-commit" ] || cmp -s .githooks/pre-commit "$$hooks/pre-commit"; then \
 	  install -m 755 .githooks/pre-commit "$$hooks/pre-commit"; \
@@ -36,6 +36,11 @@ export npm_config_prefer_offline = true
 
 packages:
 	@[ -n "$$UV_OFFLINE" ] || tools/cache_packages.py "$(UV_RUN) true" "$(UV_COVERAGE) true" "$(RUFF) --version"
+
+# The browsers of the checks that drive nix's, fetched before the clock of a check runs. A host with no nix, or no line to fetch
+# them over, goes without: those checks skip there, or fail and say so.
+browsers:
+	@[ -n "$$UV_OFFLINE" ] || ! command -v nix >/dev/null || tools/nix_browsers.py || echo "make browsers: not fetched" >&2
 
 check: packages node_modules $(EXTENSION)/node_modules
 	@jq -e . $(PLUGIN) >/dev/null
@@ -66,7 +71,7 @@ check: packages node_modules $(EXTENSION)/node_modules
 	@tools/model_guide.py --check
 	@$(BUN) tools/typecheck_scripts
 	@$(BUN) tools/typecheck_scripts mx/adapters/pi
-	@PYTHONDONTWRITEBYTECODE=1 $(CURDIR)/mx/bin/room run --needs $(ROOM_NEEDS) --as '$(ROOM_AS)' -- $(PYTEST) -q --tb=short mx/adapters/test_adapters.py mx/test_launches.py mx/test_skill_files.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_hub_modules.py mx/test_house_tokens.py mx/test_house_schemes.py mx/test_house_keys.py mx/test_outside_styles.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_release.py tools/test_prompt_files.py tools/test_model_guide.py tools/test_run_stage.py tools/test_forked.py tools/test_browsing.py tools/test_coverage_target.py tools/test_contained_run.py tools/test_cache_packages.py tools/test_leak_check.py tools/test_process_starts.py tools/test_script_tests.py tools/test_may_miss.py tools/test_affected_tests.py tools/test_sembr.py tools/test_thread_reader_check.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
+	@PYTHONDONTWRITEBYTECODE=1 $(CURDIR)/mx/bin/room run --needs $(ROOM_NEEDS) --as '$(ROOM_AS)' -- $(PYTEST) -q --tb=short mx/adapters/test_adapters.py mx/test_launches.py mx/test_skill_files.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_hub_modules.py mx/test_house_tokens.py mx/test_house_schemes.py mx/test_house_keys.py mx/test_outside_styles.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_release.py tools/test_prompt_files.py tools/test_model_guide.py tools/test_real_gemini.py tools/test_run_stage.py tools/test_forked.py tools/test_browsing.py tools/test_coverage_target.py tools/test_contained_run.py tools/test_cache_packages.py tools/test_leak_check.py tools/test_process_starts.py tools/test_script_tests.py tools/test_may_miss.py tools/test_affected_tests.py tools/test_sembr.py tools/test_thread_reader_check.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
 	@echo "manifests parse and carry one version, hooks point at executables, every command and the install answer --help, every claude and agy launch written out under mx names what it inherits, Claude Code and agy load the core, every file agy loads fits under its cut and together in its budget, every sentence of the base harnesses' prompts stands in one file, the model guide's table is written from what pick-model decides by and says what it answers, every skill holds no ! line or allowed-tools and loads whole in Antigravity, base-harness/AGENTS.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, the hub's modules import only from those above them and assign no name again, no file outside a base harness's adapter imports it or names what it holds, no file under mx defines one name twice, only the schemes of show's house style declare the house colours, each gives every colour and is readable, no page holds a colour of its own, no page asks another host for a font or a stylesheet, a page that wears the house style's keys.js listens for no key itself, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT, a test that leaves a process running fails naming it, a .test file gets the verdict its exit and its output give it, a test starts a process only where it is marked starts_process, which no fast test gains, the set of .test files only shrinks, the sum of what files may miss in make coverage only falls, the CLI library, every bun script under tools/ and pi's extension type-check, stages sharing a log each keep their output whole, a script run on a fork ends and speaks as one started by its path, a test run asks the network for no package uv has cached, the thread reader's check tells the known from what was raised for nothing"
 
 # One test process per fast CPU thread; JOBS=1 runs them one after another. On a CPU with efficiency
@@ -76,6 +81,13 @@ check: packages node_modules $(EXTENSION)/node_modules
 ifeq ($(origin JOBS),undefined)
 JOBS := $(shell taskset -c "$$(cat /sys/devices/cpu_core/cpus 2>/dev/null)" nproc 2>/dev/null || echo auto)
 endif
+# How many of those a full-path run starts where JOBS is not set: as many as there are CPUs idle over two seconds, and four at
+# least. The recipe's own shell counts them, so after the run was given room. Its checks drive real browsers and terminals,
+# which are waited for by the clock in the end, and several runs side by side on one machine, each with a process per thread,
+# leave none of them the time.
+IDLE_JOBS = $$({ cat /proc/stat; sleep 2; cat /proc/stat; } | awk -v most=$(JOBS) '/^cpu[0-9]/ { cpus++ } \
+  /^cpu / { idle = $$5 + $$6 - idle; all = $$2 + $$3 + $$4 + $$5 + $$6 + $$7 + $$8 + $$9 - all } \
+  END { cpus /= 2; if (most == "auto") most = cpus; n = int(cpus * idle / all); if (n < 4) n = 4; print (n > most ? most : n) }')
 # What `make test-affected` measures the change from: the merge-base of this tree with BASE.
 BASE ?= master
 # Every test run runs contained: in a PID namespace of its own (bubblewrap), so whatever it started ends
@@ -88,7 +100,9 @@ BASE ?= master
 # `systemctl --user` refuses a caller in another PID namespace than the user manager's, so the checks
 # marked user_systemd, full-path checks all, run outside it, in a stage of their own, under FILE_LIMIT and OWN_ENVIRONMENTS all the same.
 FILE_LIMIT ?= 2147483648
-LIMITED = prlimit --fsize=$(FILE_LIMIT)
+# A shell starts a command behind `&` deaf to SIGINT and SIGQUIT, and so what that starts: a check that interrupts what it
+# started would then wait for it for ever.
+LIMITED = env --default-signal=INT,QUIT prlimit --fsize=$(FILE_LIMIT)
 RUNTIME_DIR := $(wildcard /run/user/$(shell id -u))
 NO_USER_BUS = $(if $(RUNTIME_DIR),--perms 0700 --tmpfs $(RUNTIME_DIR)) --setenv DBUS_SESSION_BUS_ADDRESS unix:path=/dev/null
 # A contained run is handed no variable naming a path in RUNTIME_DIR, empty there, nor one pointing at the caller's tmux server.
@@ -109,9 +123,13 @@ UV_RUN = nice -n 10 uv run --quiet --with pytest --with pytest-xdist --with hypo
 UV_PYTEST = $(UV_RUN) pytest -p no:cacheprovider
 UV_COVERAGE = $(UV_RUN) --with pytest-cov
 RUFF = uvx --quiet ruff@0.17.0
+# A check still running after CHECK_LIMIT seconds fails, by name and with where it stood, and the others run on: the process
+# it held ends, and xdist puts another in its place. A .test file is ended before that, and what it said is kept (tests/conftest.py).
+export CHECK_LIMIT ?= 1200
+UV_LIMITED = $(UV_PYTEST) -o faulthandler_timeout=$(CHECK_LIMIT) -o faulthandler_exit_on_timeout=true
 # worksteal: neighbouring checks take alike long, and the default scheduler hands a file's slow ones to one process.
 DIST = worksteal
-PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(JOBS) --dist $(DIST)
+PYTEST = $(CONTAINED) $(UV_LIMITED) -n $(or $(FREE_JOBS),$(JOBS)) --dist $(DIST)
 # A test run fills the machine for minutes, so it asks for room first (mx/bin/room), and what runs contained in one asks for none.
 # Private, as what these depend on is light.
 export ROOM_NEEDS ?= 4G
@@ -125,8 +143,8 @@ NAMED = $(if $(filter command line,$(origin TESTS)),$(strip $(TESTS)))
 
 # The hypervisor extension's full-path checks, which drive real tmux and a real pi TUI.
 EXTENSION_FULL_PATH := $(wildcard $(EXTENSION)/tests/full-path/*.full.ts)
-# What bun runs: the CLI library's, a real zsh asked for completions and a second repo that installs this one, and those of
-# pi's extension, a real pi in tmux.
+# What bun runs: the CLI library's (a real zsh asked for completions, a second repo that installs this one, the library in
+# Blood compared with it), and those of pi's extension, a real pi in tmux.
 BUN_FULL_PATH := $(wildcard mx/cli/*.full.ts mx/adapters/pi/*.full.ts)
 
 # A test run writes each stage's whole output to TEST_LOG and prints a few lines of its own, one
@@ -143,8 +161,8 @@ BUN_ERRORS := '/^\# Unhandled error/,/^error: /{s/^error: (.*)/ERROR unhandled e
 PYTEST_REPORT := -vv -rfEs --tb=short
 PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(WITH_KEYRING_BUS) $(PYTEST) $(PYTEST_REPORT)
 # pytest exits 5 when it ran nothing, as here on a tree whose files hold no such check.
-USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(OWN_ENVIRONMENTS) $(UV_PYTEST) $(PYTEST_REPORT) -m user_systemd
-NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
+USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(OWN_ENVIRONMENTS) $(UV_LIMITED) -n 1 $(PYTEST_REPORT) -m user_systemd
+NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --test-timeout=$(CHECK_LIMIT)000 --test-force-exit --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
 # BUN_TIMEOUT, in ms, ends a wait that never ends. A busy host can take longer than bun's own 5 s, and only the flag reaches every
 # file: bunfig.toml takes no timeout, and a preload's setDefaultTimeout holds for the first file alone (bun 1.4.5).
 BUN_TIMEOUT ?= 120000
@@ -202,7 +220,11 @@ test-full-path: WITH_KEYRING_BUS = $(CURDIR)/tools/with_keyring_bus
 # Each process holds one check beyond the one it runs, in the order collected, which puts the longest, those under
 # tests/, first: a check of a minute handed out last would run alone.
 test-full-path: DIST = load --maxschedchunk 1
-test-full-path: packages $(EXTENSION)/node_modules node_modules
+# The checks' scratch files, off a disk where one write can wait seconds behind other runs' (/home on xmg19: 4.3 s for 2 kB),
+# longer than some of what they drive waits for its own files, such as a prompt for its session's record.
+test-full-path: export TMPDIR = /tmp
+test-full-path: FREE_JOBS = $(if $(filter file,$(origin JOBS)),$(IDLE_JOBS))
+test-full-path: packages browsers $(EXTENSION)/node_modules node_modules
 	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '^$(EXTENSION)/.*\.ts$$'); \
 	bun=$$(printf '%s\n' $(TESTS) | grep '^mx/.*\.ts$$'); \
 	s=0; beside=; trap 'kill $$beside 2>/dev/null; exit 130' INT TERM; \
@@ -230,14 +252,12 @@ release-major: PART = major
 # What a release has to pass, run on the release commit itself, in a clone run-checks makes of it. That tree holds
 # nothing git ignores, so each release installs the extension's node_modules afresh, from the network. Never read from
 # the environment, so an exported RELEASE_CHECK cannot narrow a release.
-RELEASE_CHECK = make release-check
+RELEASE_CHECK = tools/release_check
 # The memory the whole of it asks its machine for. One that leaks far past it is ended alone (`room`), and not with the machine's other work.
 RELEASE_NEEDS = mem=16G
 
-# On a machine that takes the tests the first one left, run-checks sets CHECK_ONLY, and only their files run.
 release-check:
-	@if [ -n "$$CHECK_ONLY" ]; then $(MAKE) test test-full-path TESTS="$$(sed 's/::.*//' "$$CHECK_ONLY" | sort -u | xargs)"; \
-	else $(MAKE) check test test-full-path; fi
+	@$(RELEASE_CHECK)
 
 # The release commit lands through mq on the branch this checkout has out, and is tagged where it landed.
 release-patch release-minor release-major:

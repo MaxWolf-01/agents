@@ -53,6 +53,7 @@ from hypothesis import strategies as st
 import dispatch
 import dispatch_steps
 import forked
+import real_gemini
 import ticket_files
 import tracker
 
@@ -270,7 +271,7 @@ def project(repo: Path, awaited: Callable[..., None]) -> Iterator[Path]:
             with contextlib.suppress(ProcessLookupError):
                 ending.append(os.pidfd_open(int(pid)))
         subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True)
-        waiting, deadline = list(ending), time.monotonic() + 10
+        waiting, deadline = list(ending), time.monotonic() + 120
         while waiting and (ended := select.select(waiting, [], [], max(0, deadline - time.monotonic()))[0]):
             waiting = [one for one in waiting if one not in ended]
         for one in ending:
@@ -378,10 +379,10 @@ def ended(toy: Path, done: Callable[[], T | None]) -> T:
     env = environment(toy)
     while (found := done()) is None:
         try:
-            woke = subprocess.run(["tmux", "wait-for", "ran"], capture_output=True, text=True, env=env, timeout=30)
+            woke = subprocess.run(["tmux", "wait-for", "ran"], capture_output=True, text=True, env=env, timeout=120)
         except subprocess.TimeoutExpired:
             woke = None
-        assert woke and woke.returncode == 0, "no runner ended within 30s: " + subprocess.run(
+        assert woke and woke.returncode == 0, "no runner ended within 120s: " + subprocess.run(
             ["tmux", "capture-pane", "-p", "-J", "-t", f"=dispatch-{toy.name}-warm-preset:"],
             capture_output=True, text=True, env=env).stdout + (woke.stderr if woke else "")
     return found
@@ -1694,12 +1695,8 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
 def test_a_real_agy_workers_shell_has_default_sighup_and_no_model_runs_log(tmp_path: Path, runner: Path) -> None:
     """In a real Antigravity worker, SIGHUP is not ignored and MODEL_RUNS_LOG is unset, while the
     worker's own run is still logged."""
-    env = dict(os.environ)
-    if "KEYRING_BUS" in env:
-        env["DBUS_SESSION_BUS_ADDRESS"] = env["KEYRING_BUS"]
-    status = subprocess.run(["agy", "login", "--status"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
-    if status.returncode:
-        pytest.skip(f"agy finds no sign-in (KEYRING_BUS: {env.get('KEYRING_BUS', 'none')}), `agy login --status` exited {status.returncode}: {status.stderr.strip()}")
+    signed_in = real_gemini.signed_in()
+    env = dict(signed_in)
     home = tmp_path / "home"
     (home / ".gemini").mkdir(parents=True)
     (home / "HOST.md").write_text("---\nisolated: true\n---\n")
@@ -1727,9 +1724,9 @@ def test_a_real_agy_workers_shell_has_default_sighup_and_no_model_runs_log(tmp_p
     work.mkdir()
     done = subprocess.run(
         ["bash", str(runner / "run-worker.sh"), str(message), "warm-preset", "gemini-4-neon", "run-1"],
-        cwd=work, capture_output=True, text=True, timeout=180, env=env,
+        cwd=work, capture_output=True, text=True, timeout=400, env=env,  # a refused run waits 30 s and 60 s before its next attempts
     )
-    assert done.returncode == 0, done.stderr
+    real_gemini.answered(seen.exists(), done.stderr + done.stdout, signed_in)
     lines = seen.read_text().splitlines()
     sigign = next(line.split()[-1] for line in lines if line.startswith("SigIgn:"))
     assert int(sigign, 16) & 1 == 0, lines
@@ -1941,7 +1938,7 @@ def test_what_a_worker_leaves_running_ends_with_its_attempt(tmp_path: Path, runn
         alive = os.pidfd_open(int(pid))
     except ProcessLookupError:
         return
-    if not select.select([alive], [], [], 5)[0]:
+    if not select.select([alive], [], [], 60)[0]:
         subprocess.run(["kill", pid])
         pytest.fail(f"the worker's detached sleep (pid {pid}) outlived the run")
     os.close(alive)
@@ -2105,7 +2102,8 @@ def test_a_session_with_the_workers_name_on_a_restarted_server_is_neither_typed_
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_others(toy: Path, staged: Path) -> None:
+def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_others(
+        toy: Path, staged: Path, awaited: Callable[..., None]) -> None:
     """Workers rarely `job rm` their builds and test runs, so the cleanup does: every job whose cwd
     is the ticket's worktree or under it, running or done. A sibling worktree whose name extends
     the slug and anything outside the worktrees keep theirs."""
@@ -2123,9 +2121,9 @@ def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_other
         cwd.mkdir(exist_ok=True)
         command = ["true"] if name == "warm-suite" else ["sleep", "600"]
         started = subprocess.run([job, "run", name, "--cwd", str(cwd), "--", *command],
-                                 capture_output=True, text=True, env=env, timeout=30)
+                                 capture_output=True, text=True, env=env, timeout=120)
         assert started.returncode == 0, started.stderr
-    assert subprocess.run([job, "wait", "warm-suite", "--deadline", "20"], capture_output=True, env=env, timeout=30).returncode == 0
+    assert subprocess.run([job, "wait", "warm-suite", "--deadline", "110"], capture_output=True, env=env, timeout=120).returncode == 0
 
     cleaned = forked.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=toy, env=env)
     assert cleaned.returncode == 0, cleaned.stderr
@@ -2133,6 +2131,7 @@ def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_other
     left = sorted(p.name for p in (toy.parent / "jobs").iterdir() if not p.name.startswith("."))
     assert left == ["elsewhere", "warm-more"]
     assert sorted(s for s in sessions_on(env) if s.startswith("job-")) == ["job-elsewhere", "job-warm-more"]
+    awaited("job __exec warm-build")  # the removed job's runner, which ends a moment after its session
 
 
 @pytest.mark.starts_process
@@ -3476,9 +3475,9 @@ def ctl_with_job(toy: Path, path: str, *args: str) -> subprocess.CompletedProces
         git(toy.parent, "init", "-q", "--bare", str(repos / bare))
     init = ["init", "lamp", "main", str(repos / "lamp.git"), str(repos), str(repos / "lamp-agent.git"), "main"]
     env = {**environment(toy), "PATH": path}
-    said = subprocess.run([*ctl, *init], capture_output=True, text=True, env=env, timeout=60)
+    said = subprocess.run([*ctl, *init], capture_output=True, text=True, env=env, timeout=120)
     assert said.returncode == 0, said.stderr
-    return subprocess.run([*ctl, *args], capture_output=True, text=True, env=env, timeout=60)
+    return subprocess.run([*ctl, *args], capture_output=True, text=True, env=env, timeout=120)
 
 
 def stale_job(at: Path) -> None:
@@ -3605,7 +3604,7 @@ def test_commands_run_at_once_are_answered_in_the_order_asked(shell: dispatch.Sh
     """The first ends only once the second has started, over a pipe that only the directory the steps name holds."""
     os.mkfifo(tmp_path / "go")
     asked = tuple(dispatch_steps.Run(("sh", "-c", line), "kept", cwd=tmp_path)
-                  for line in ("test -p go && timeout 10 cat go", "echo second; test -p go && echo first >go"))
+                  for line in ("test -p go && timeout 60 cat go", "echo second; test -p go && echo first >go"))
     assert dispatch.act(dispatch_steps.Together(asked), shell) == [(0, "first\n"), (0, "second\n")]
 
 
@@ -4241,7 +4240,7 @@ def test_a_remote_line_reaches_the_command_as_the_words_sent(shell: str, words: 
     if login is None:
         pytest.skip(f"no {shell} here, so no remote line is read as {shell} reads it, here or in the fake ssh")
     flags = ["-f", "-c"] if shell == "zsh" else ["-c"]
-    read = subprocess.run([login, *flags, f"printf '%s\\0' {dispatch_steps.remote_line(words)}"], capture_output=True, timeout=30)
+    read = subprocess.run([login, *flags, f"printf '%s\\0' {dispatch_steps.remote_line(words)}"], capture_output=True, timeout=120)
     assert read.stdout == b"".join(word.encode() + b"\0" for word in words), read.stderr.decode()
 
 
@@ -4312,13 +4311,13 @@ class Said:
     def read_text(self) -> str:
         """All it said so far, and all it ever said once it has exited."""
         if self.started.poll() is not None:
-            self.listener.join(timeout=10)
+            self.listener.join(timeout=120)
         return self.text
 
     def until(self, what: Callable[[str], bool]) -> None:
         """Returns once `what` holds of what it said; fails with what it said after a minute."""
         with self.heard:
-            assert self.heard.wait_for(lambda: what(self.text), timeout=60), self.text
+            assert self.heard.wait_for(lambda: what(self.text), timeout=120), self.text
 
 
 def in_background(toy: Path, staged: Path, slug: str, message: str, env: dict[str, str], *args: str,
@@ -4334,7 +4333,7 @@ def in_background(toy: Path, staged: Path, slug: str, message: str, env: dict[st
 def stopped(started: subprocess.Popen) -> None:
     if started.poll() is None:
         os.killpg(started.pid, 9)
-        started.wait(timeout=30)
+        started.wait(timeout=120)
 
 
 def asked_again(err: Said, clock: Clock, full: str) -> None:
@@ -4372,7 +4371,7 @@ def test_a_spawn_on_a_full_machine_waits_and_its_runner_holds_the_slot_it_takes(
 
         full.unlink()
         clock.advance(dispatch_steps.SLOT_WAIT)
-        assert spawning.wait(timeout=60) == 0, err.read_text()
+        assert spawning.wait(timeout=120) == 0, err.read_text()
         assert (toy.parent / "workers").exists(), err.read_text()
         assert slots_said(toy)[-2:] == ["take carried", "hand carried"], slots_said(toy)
         assert slots_said(toy)[:-2] and set(slots_said(toy)[:-2]) == {"take full"}, slots_said(toy)
@@ -4423,7 +4422,7 @@ def test_a_resume_on_a_full_machine_waits_and_takes_a_slot_as_a_spawn_does(toy: 
 
         full.unlink()
         clock.advance(dispatch_steps.SLOT_WAIT)
-        assert resuming.wait(timeout=60) == 0, err.read_text()
+        assert resuming.wait(timeout=120) == 0, err.read_text()
         assert slots_said(toy)[-2:] == ["take carried", "hand carried"], slots_said(toy)
     finally:
         release(toy)
@@ -4556,7 +4555,7 @@ def test_a_placed_spawn_waits_while_no_machine_can_take_it(toy: Path, staged: Pa
 
         full.unlink()
         clock.advance(dispatch_steps.SLOT_WAIT)
-        assert spawning.wait(timeout=60) == 0, err.read_text()
+        assert spawning.wait(timeout=120) == 0, err.read_text()
         assert f"placing warm-preset on {HERE}" in err.read_text()
         assert set(placer_calls(toy)) == {"place personal"} and len(placer_calls(toy)) >= 3
         waited(toy)

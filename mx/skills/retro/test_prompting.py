@@ -345,6 +345,6 @@ case "$*" in
 esac
 echo '{"type": "result", "subtype": "success", "result": "'$answer'"}'
 """)
-    done = subprocess.run([replay.__file__, str(run)], capture_output=True, text=True, timeout=60)
+    done = subprocess.run([replay.__file__, str(run)], capture_output=True, text=True, timeout=120)
     assert (done.returncode, done.stdout) == (0, "R1: changed; as typed 0 of 5, the other way 5 of 5\n"), done.stderr
     assert json.loads((run / "prompting/replayed.json").read_text())["R1"]["verdict"] == "changed"

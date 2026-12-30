@@ -111,6 +111,7 @@ MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"
 MODEL, EFFORT = "claude-opus-5-6", "medium"
 TIMEOUT_S = 240
 LOADING_S = 8  # how long the page may load before the network is cut
+CLICK_S = 5  # how long a click may take, past which something else covers its control
 TALLEST = 30000  # pixels of a page that never comes to rest, which may grow for as long as it is asked
 SHOT, SHOTS = 1400, 8  # a picture's height in pixels, and how many of them the reader gets
 SCALE = 0.6  # of a picture: the reader has the words beside it, and a slow line has to carry every picture
@@ -303,7 +304,7 @@ def rendered(pw: Playwright, page: str, shots: Path) -> list[dict]:  # pragma: n
         before, here = {key(w) for w in tab.evaluate(WORDS)}, tab.url.partition("#")[0]
         clicked, loading = True, render_lint.loading_on(tab)
         try:
-            tab.locator(CONTROLS).nth(control["at"]).click(timeout=1000)
+            tab.locator(CONTROLS).nth(control["at"]).click(timeout=1000 * CLICK_S)
             render_lint.at_rest(tab, loading, look, look.patience, time.monotonic)
             stayed = tab.url.partition("#")[0] == here
             new = [w for w in tab.evaluate(WORDS) if stayed and key(w) not in seen | before]

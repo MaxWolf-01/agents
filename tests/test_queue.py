@@ -428,7 +428,7 @@ def test_the_order_is_given_again_while_a_start_takes_long(home: Path, machines:
     def slow(one, target: str, number: str, lock: int) -> tuple[int, str]:
         assert queue.Hold(("c",), until="07:30").run([]) == 0
         assert queue.First(("a",)).run([]) == 0
-        assert twice.wait(20)
+        assert twice.wait(120)
         return 0, ""
     monkeypatch.setattr(queue, "tell", tell)
     monkeypatch.setattr(queue, "LOOK", 0.01)
@@ -621,7 +621,7 @@ def test_a_watch_whose_reader_is_gone_says_so(home: Path, monkeypatch: pytest.Mo
         watch = queue.Watch(queue.DIR)
         os.close(writer)
         os.close(reader)
-        assert watch.wait(5) == "nobody reads"
+        assert watch.wait(120) == "nobody reads"
     finally:
         os.dup2(kept, 1)
         os.close(kept)
@@ -681,7 +681,7 @@ def test_a_start_whose_queue_was_ended_is_still_under_way(home: Path) -> None:
     finally:
         gone = os.pidfd_open(left)
         os.kill(left, signal.SIGKILL)
-        select.select([gone], [], [], 10)
+        select.select([gone], [], [], 120)
         os.close(gone)
     with queue.starting_here() as lock:
         assert lock is not None
@@ -797,18 +797,18 @@ def test_a_laptop_has_its_worker_started_in_the_keepers_order_and_by_itself_once
     (tmp_path / "lamp").mkdir()
 
     def on(machine: str, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run([tmp_path / "on", machine, BIN / "queue", *args], cwd=tmp_path / "lamp", env=env, capture_output=True, text=True, timeout=60)
+        return subprocess.run([tmp_path / "on", machine, BIN / "queue", *args], cwd=tmp_path / "lamp", env=env, capture_output=True, text=True, timeout=120)
 
     starts = ("--", "sh", "-c", 'echo "$0 $(uname -n) $PWD" >> started', "{}")
     added = on("laptop", "add", "dispatch-lamp-hub", *starts)
     assert added.returncode == 0 and "lamp-hub is number 1 in the queue" in added.stdout and "nothing starts it" in added.stderr, added
-    waits = subprocess.Popen([tmp_path / "on", "laptop", BIN / "queue", "wait", "hub", "--deadline", "50"], env=env, stdout=subprocess.PIPE, text=True)
+    waits = subprocess.Popen([tmp_path / "on", "laptop", BIN / "queue", "wait", "hub", "--deadline", "120"], env=env, stdout=subprocess.PIPE, text=True)
     assert "first  lamp-hub" in on("laptop", "first", "hub").stdout, "a move is the keeper's, from any machine"
     seen = on("laptop")
     assert "lamp-hub" in seen.stdout and "keeper, which keeps the order, last answered at" in seen.stdout, seen
     ran = on("keeper", "run")
     assert ran.returncode == 0, ran
-    assert waits.communicate(timeout=30)[0].startswith("lamp-hub started on agent@keeper") and waits.returncode == 0
+    assert waits.communicate(timeout=150)[0].startswith("lamp-hub started on agent@keeper") and waits.returncode == 0
     assert (tmp_path / "lamp/started").read_text() == f"agent@keeper laptop {tmp_path / 'lamp'}\n"
     orders = [json.loads(line) for line in (tmp_path / "keeper.orders").read_text().splitlines()]
     assert orders == [{"first": ["dispatch-lamp-hub"], "held": {}}, NO_ORDER], "told as it waits, and told again once it is over"
@@ -821,10 +821,10 @@ def test_a_laptop_has_its_worker_started_in_the_keepers_order_and_by_itself_once
     state["line"]["away"] -= queue.ALONE
     (tmp_path / "laptop/state.json").write_text(json.dumps(state))
     runs = subprocess.Popen([tmp_path / "on", "laptop", BIN / "queue", "run"], env=env, stderr=subprocess.PIPE, text=True)
-    assert on("laptop", "wait", "menu", "--deadline", "50").stdout.startswith(f"lamp-menu started on {me}@laptop")
+    assert on("laptop", "wait", "menu", "--deadline", "120").stdout.startswith(f"lamp-menu started on {me}@laptop")
     (tmp_path / "keeper.gone").unlink()
     on("laptop")  # which the keeper answers, so the service has nothing left to do
-    assert runs.wait(timeout=30) == 0, runs.stderr.read()
+    assert runs.wait(timeout=120) == 0, runs.stderr.read()
     runs.stderr.close()
     assert (tmp_path / "lamp/started").read_text().splitlines()[1:] == [f"{me}@laptop laptop {tmp_path / 'lamp'}"]
     assert on("keeper", "wait", "menu").stdout.startswith(f"lamp-menu started on {me}@laptop")

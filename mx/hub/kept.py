@@ -38,10 +38,10 @@ class Kept:
         self.listeners: list[queue.Queue] = []
         self.page_listeners: list[queue.Queue] = []
         """The streams of the pages' events alone (/events/pages), which every hub tab's stream carries too."""
-        # The digests of the hub each listener last saw, taken when it starts listening and moved on by every round of the
-        # disk watch: a listener hears of every change made since it started, and of nothing else. What changed before is
-        # the listener's to read once its stream is open.
-        self.seen_by: weakref.WeakKeyDictionary[queue.Queue, dict] = weakref.WeakKeyDictionary()
+        # The digests of the hub each listener may have seen: as it started listening or the last round of the disk watch told
+        # it, and as each read since found it, which a request may have shown its tab. A listener hears of every change made
+        # since it started, and of nothing else. What changed before is the listener's to read once its stream is open.
+        self.seen_by: weakref.WeakKeyDictionary[queue.Queue, list[dict]] = weakref.WeakKeyDictionary()
         self.saved = lambda key: None
         """Called with the key of each unit whose state is written."""
         self.opened: set[Path] = set()

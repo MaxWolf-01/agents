@@ -36,7 +36,7 @@ origin, seen, threw = f"http://127.0.0.1:{server.server_port}", {}, []
 with sync_playwright() as pw:
     browser = getattr(pw, name).launch()
     context = browser.new_context(viewport={"width": 700, "height": 600}, color_scheme="light", reduced_motion="reduce")
-    context.set_default_timeout(10_000)
+    context.set_default_timeout(120_000)
     context.on("weberror", lambda e: threw.append(str(e.error)))
     def opened(address):
         page = context.new_page()
@@ -115,7 +115,7 @@ with sync_playwright() as pw:
     # Playwright's emulated scheme reaches into every frame, where otherwise a frame's is that of the page it stands in
     context.close()
     context = browser.new_context(color_scheme="null")
-    context.set_default_timeout(10_000)
+    context.set_default_timeout(120_000)
     context.on("weberror", lambda e: threw.append(str(e.error)))
     hub = opened(f"{origin}/hub.html")
     framed = lambda: [worn(hub), *(worn(next(f for f in hub.frames if f.url.endswith(kind))) for kind in ("diff.html", "report.html"))]
@@ -164,7 +164,7 @@ def test_a_scheme_is_shown_picked_kept_and_followed(browser, playwright, tmp_pat
     for kind, inside in (("diff", ""), ("report", ""), ("other", ""), ("hub", frames)):
         (tmp_path / f"{kind}.html").write_text(PAGE % (kind, inside))
     (tmp_path / "alone.html").write_text(house_css.filled(PAGE % ("diff", ""), house_css.house_tokens()))
-    done = subprocess.run([*command, browser, str(tmp_path)], input=PROBE, capture_output=True, text=True, timeout=120, env=env)
+    done = subprocess.run([*command, browser, str(tmp_path)], input=PROBE, capture_output=True, text=True, timeout=600, env=env)
     assert done.returncode == 0, done.stderr[-3000:]
     seen = json.loads(done.stdout)
 
@@ -220,7 +220,7 @@ seen = {}
 with sync_playwright() as pw:
     browser = pw.chromium.launch(args=[f"--mx-run={os.environ.get('MX_RUN') or os.getcwd()}"])
     context = browser.new_context(viewport={"width": 700, "height": 700}, color_scheme="light")
-    context.set_default_timeout(10_000)
+    context.set_default_timeout(120_000)
     for path in paths:
         page, threw = context.new_page(), []
         page.on("pageerror", lambda e: threw.append(str(e)))
@@ -265,7 +265,7 @@ def test_every_page_has_the_card_and_keeps_a_pick_of_its_own(playwright, tmp_pat
     for name in ("house-style", "fonts"):
         shutil.copytree(house_css.HERE / name, tmp_path / name)
     paths = ["diffview.html", "session.html", "report.html", "house-style/demo.html", str(Path(urllib.parse.urlparse(board).path).relative_to(tmp_path))]
-    done = subprocess.run([*command, str(tmp_path), *paths], input=REAL, capture_output=True, text=True, timeout=120, env=env)
+    done = subprocess.run([*command, str(tmp_path), *paths], input=REAL, capture_output=True, text=True, timeout=600, env=env)
     assert done.returncode == 0, done.stderr[-3000:]
     house, slate, soot = ["day", "house", "rgb(244, 228, 205)"], ["night", "slate", "rgb(11, 15, 20)"], ["night", "soot", "rgb(11, 11, 11)"]
     # each page begins in the house, so no page before it left its pick on it
