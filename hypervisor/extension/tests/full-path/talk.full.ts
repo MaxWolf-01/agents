@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { after, test } from "node:test";
@@ -18,6 +18,7 @@ import type { Hears } from "../../src/talk/voice.ts";
 import { say } from "../../src/talk/word.ts";
 import { resultText, until } from "../helpers.ts";
 import { standInAnthropic } from "../stand-in-anthropic.ts";
+import { standInGemini } from "../stand-in-gemini.ts";
 import { standInHub } from "../stand-in-hub.ts";
 import { firefox } from "./firefox.ts";
 
@@ -130,9 +131,9 @@ test("the-hypervisor-is-talked-to-by-voice#P4, #P6: hv talk opens the microphone
 	const hub = await standInHub(t, { "/.health": { url: "http://127.0.0.1:1" }, "/api/hub": { units: [], life: { items: [] }, queue: {}, peers: [] } });
 	await hub.start();
 	const KEYS = { OPENAI_API_KEY: "sk-made-up-openai", GEMINI_API_KEY: "made-up-gemini" };
+	const google = await standInGemini(t, { key: KEYS.GEMINI_API_KEY, says: "Nothing waits on you.", refuses: 1 });
 	const store = path.join(scratch, "hv");
-	// A proxy nobody answers at: the voice's service is not reached.
-	const talk = spawn(path.join(REPO, "hypervisor/hv"), ["talk", "--voice", "gemini", "--no-open", "--port", "0", "--hub", hub.config.socket], { env: { ...env, ...KEYS, HV_STORE: store, NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: "http://127.0.0.1:1" }, stdio: ["ignore", "pipe", "pipe"] });
+	const talk = spawn(path.join(REPO, "hypervisor/hv"), ["talk", "--voice", "gemini", "--no-open", "--port", "0", "--hub", hub.config.socket], { env: { ...env, ...KEYS, HV_STORE: store, GOOGLE_GEMINI_BASE_URL: google.url }, stdio: ["ignore", "pipe", "pipe"] });
 	const out: Buffer[] = [];
 	for (const stream of [talk.stdout, talk.stderr]) stream.on("data", (chunk: Buffer) => out.push(chunk));
 	const chrome = spawn(browser, ["--headless", "--mute-audio", "--no-first-run", "--remote-debugging-port=0", `--user-data-dir=${path.join(scratch, "chrome")}`, `--mx-run=${process.env.MX_RUN ?? process.cwd()}`, "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "about:blank"], { env, stdio: ["ignore", "ignore", "pipe"] });
@@ -163,7 +164,8 @@ test("the-hypervisor-is-talked-to-by-voice#P4, #P6: hv talk opens the microphone
 	assert.equal(await shows("why", /silent until you do/), true);
 	for (const type of ["mousePressed", "mouseReleased"]) await call("Input.dispatchMouseEvent", { type, x: 200, y: 200, button: "left", clickCount: 1 }, sessionId);
 	assert.equal(await shows("state", /voice/), true);
-	assert.equal(await shows("trouble", /The voice did not start/), true);
+	assert.equal(await shows("trouble", /The voice did not start: .*exceeded your current quota/), true);
+	assert.equal(await shows("lines", /Nothing waits on you/), true);
 	await say(store, { item: "life/landlord", text: "It is due on Thursday." });
 	const track = `microphone.getAudioTracks()[0].readyState + ", " + document.title`;
 	assert.equal(await on(track), "live, ● Talk");
@@ -178,6 +180,21 @@ test("the-hypervisor-is-talked-to-by-voice#P4, #P6: hv talk opens the microphone
 	assert.ok(talks.join("").includes('"trouble"'), "the talk was logged");
 	assert.ok(talks.join("").includes("It is due on Thursday."), "and heard the hypervisor's window");
 	for (const key of Object.values(KEYS)) assert.ok(![...talks, Buffer.concat(out).toString()].join("\n").includes(key), `${key} is in the talk's log or its output`);
+});
+
+test("hv talk speaks with Gemini once his secrets hold the key his Cloud credit pays for, with GPT-Live until then, and with the voice he names", () => {
+	const [bin, secrets] = [path.join(scratch, "bin"), path.join(home, ".dotfiles/secrets/creds/env")];
+	for (const dir of [bin, secrets]) mkdirSync(dir, { recursive: true });
+	// Each prints what it is asked for, and what it runs prints the rest.
+	writeFileSync(path.join(bin, "with-secrets"), '#!/bin/sh\necho "secret $1"\nshift\nexec "$@"\n');
+	writeFileSync(path.join(bin, "node"), '#!/bin/sh\nshift\necho "talk $*"\n');
+	for (const name of ["with-secrets", "node"]) chmodSync(path.join(bin, name), 0o755);
+	const bare = Object.fromEntries(Object.entries(env).filter(([name]) => !/_API_KEY$/.test(name)));
+	const hv = (...args: string[]) => execFileSync(path.join(REPO, "hypervisor/hv"), ["talk", ...args], { env: { ...bare, HV_STORE: path.join(scratch, "voices"), PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" }).trim().split("\n");
+	assert.deepEqual(hv("--no-open"), ["secret openai-jarvis-voice", "talk --no-open"]);
+	writeFileSync(path.join(secrets, "gemini-cloud-credit.env"), "");
+	assert.deepEqual(hv("--no-open"), ["secret openai-jarvis-voice", "secret gemini-cloud-credit", "talk --no-open --voice gemini"]);
+	assert.deepEqual(hv("--voice", "gpt-live"), ["secret openai-jarvis-voice", "talk --voice gpt-live"]);
 });
 
 const onPath = (program: string) => process.env.PATH!.split(path.delimiter).some((dir) => existsSync(path.join(dir, program)));

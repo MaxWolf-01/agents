@@ -24,7 +24,7 @@ A script is JSON: {"items": [the hub's asks, with "unit", "project", "session"],
 
 examples:
   with-secrets openai-jarvis-voice hypervisor/talk-trial --script s.json --noise room.wav --out /tmp/t
-  with-secrets gemini with-secrets openai-jarvis-voice hypervisor/talk-trial --voice gemini --script s.json --out /tmp/t
+  with-secrets gemini-cloud-credit with-secrets openai-jarvis-voice hypervisor/talk-trial --voice gemini --script s.json --out /tmp/t
 """
 
 import argparse

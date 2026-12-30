@@ -165,13 +165,18 @@ if [[ ${1:-} == talk ]]; then
 	shift
 	[[ -d $extension/node_modules/ws ]] || npm ci --prefix "$extension" --no-audit --no-fund
 	export HV_STORE=$store HV_PROFILE=$profile
+	# Gemini is the first voice once its key is there: one of a project that is paid for, by max's Cloud credit.
+	case " $* " in
+		*" --voice "* | *" --voice="*) ;;
+		*) [[ ! -f $creds/gemini-cloud-credit.env ]] || set -- "$@" --voice gemini ;;
+	esac
 	talk=(node "$extension/src/hv-talk.ts" "$@")
 	if [[ ${1:-} =~ ^(--help|-h)$ ]]; then exec "${talk[@]}"; fi
 	mkdir -p "$PI_CODING_AGENT_DIR"
 	sign_in "$account" || true
 	# The key of the voice he named, where it is not OpenAI's.
 	case " $* " in
-		*" --voice gemini "* | *" --voice=gemini "*) [[ -n ${GEMINI_API_KEY:-} ]] || talk=(with-secrets gemini "${talk[@]}") ;;
+		*" --voice gemini "* | *" --voice=gemini "*) [[ -n ${GEMINI_API_KEY:-} ]] || talk=(with-secrets gemini-cloud-credit "${talk[@]}") ;;
 		*" --voice cascade "* | *" --voice=cascade "*) [[ -n ${ELEVENLABS_API_KEY:-} ]] || talk=(with-secrets elevenlabs "${talk[@]}") ;;
 	esac
 	[[ -n ${OPENAI_API_KEY:-} ]] || talk=(with-secrets openai-jarvis-voice "${talk[@]}")
