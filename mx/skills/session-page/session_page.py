@@ -304,7 +304,14 @@ def write_whole(path: Path, text: str) -> None:
         part.unlink(missing_ok=True)
 
 
-def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = ()) -> "Session":
+def read_session(
+    directory: Path,
+    transcript: Path,
+    pending: tuple[dict, ...] = (),
+    *,
+    registered: dict[str, str] | None = None,
+    resolve_tickets: Callable[[Path], Callable[[str, str], qualified.Named | None]] = qualified.resolver,
+) -> "Session":
     """The session `directory` holds, with each turn's messages read from `transcript`. `pending`
     is entries the transcript does not hold yet, read as though it ended on them: Claude Code writes
     a tool call there only after the call's PostToolUse hooks have run.
@@ -326,7 +333,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     root = agent.parent if agent else started_in(entries) or directory
     turns = read_turns(directory / "turns")
     chats = read_chats(directory / "turns")
-    turns = [replace(t, notes=notes_of(directory, t)) for t in held_in_tickets(turns, root / tracker.TICKETS)]
+    turns = [replace(t, notes=notes_of(directory, t)) for t in held_in_tickets(turns, root / tracker.TICKETS, resolve_tickets)]
     written = written_at(entries, directory, turns)
     turns = [replace(t, written=min(filter(None, (written.get(t.number), t.written)), default=None)) for t in turns]
     spoken = said(entries)
@@ -351,7 +358,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     others = after | ({before.name: before} if before else {})
     return Session(
         id=session,
-        name=registered_names().get(session, ""),
+        name=(registered_names() if registered is None else registered).get(session, ""),
         called=record["code"] if (record := by_context(session)) else "",
         repo=Path(str(front["repo"])) if "repo" in front else started_in(entries) or root,
         title=title or kept_title(transcript, entries) or f"session {session[:8]}",
@@ -391,12 +398,16 @@ def notes_of(directory: Path, turn: Turn) -> str:
     return re.sub(r"\A---\n.*?^---\n", "", path.read_text(), flags=re.S | re.M).strip() if path.exists() else ""
 
 
-def held_in_tickets(turns: list[Turn], tickets: Path) -> list[Turn]:
+def held_in_tickets(
+    turns: list[Turn],
+    tickets: Path,
+    make_resolver: Callable[[Path], Callable[[str, str], qualified.Named | None]] = qualified.resolver,
+) -> list[Turn]:
     """Each turn with what the tracker at `tickets` holds under every ticket's question it asks: a
     tag that names no question there, a retired ticket's or a closing comment's detail entry, is
     held as none. A ticket's question put to the user in several turns stays with the latest, which
     is the one the user is reading."""
-    resolve = qualified.resolver(tickets)
+    resolve = make_resolver(tickets)
     latest = {q.handle: t.number for t in turns for q in t.questions if isinstance(q, TicketQuestion)}
 
     def held(q: Question | TicketQuestion) -> Question | TicketQuestion:

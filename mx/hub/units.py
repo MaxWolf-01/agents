@@ -340,9 +340,10 @@ class Units:
         if (hit := self.page_said.get(directory)) and hit[0] == signature:
             return hit[1]
         written = lambda t: datetime.fromtimestamp(records[t.path].st_mtime, UTC) if t.path in records else None
+        resolve_tickets = lambda tickets: memo.for_read(("resolver", tickets.resolve()), lambda: self.page_reader.qualified.resolver(tickets))
         token = self.page_reader.FOLLOWING.set(self.following_index(memo))
         try:
-            session = self.page_reader.read_session(directory, Path(os.devnull))
+            session = self.page_reader.read_session(directory, Path(os.devnull), registered={}, resolve_tickets=resolve_tickets)
             session = replace(session, turns=tuple(replace(t, written=written(t)) for t in session.turns))
             turns = list(session.turns)
             newest = self.page_reader.in_order(turns, list(session.chats))[-1:]
@@ -352,7 +353,7 @@ class Units:
         else:
             questions = self.page_reader.open_questions(session)
             todos = self.page_reader.open_todos(session)
-            said = {"questions": len(questions), "todos": len(todos), "asks": self.asks(session, questions, todos),
+            said = {"questions": len(questions), "todos": len(todos), "asks": self.asks(session, questions, todos, memo),
                     "recorded": max((t.written.timestamp() for t in turns if t.written), default=0),
                     "status_line": "" if not newest else self.plain(first_line(newest[0].reply) if isinstance(newest[0], self.page_reader.Chat)
                                                                else newest[0].headline)}
@@ -361,12 +362,17 @@ class Units:
         self.page_said[directory] = signature, said
         return said
 
-    def asks(self, session, questions: list, todos: list) -> list[dict]:
+    def asks(self, session, questions: list, todos: list, memo: Memo | None = None) -> list[dict]:
         """The open questions and to-dos as the session page's cards hold them, rendered by its own reader as it renders the
         page, so that a link resolves from the session's repo root: each one's handle, its kind, its headline, detail,
         recap and what an answer unblocks as HTML, a question's options, and the artefacts it leans on as the page links
         them. Where the record asking it was written, by its file's time, is when it last changed. One of a
         kind without a field has it empty."""
+        if not questions and not todos:
+            return []
+        memo = Memo() if memo is None else memo
+        agent = (session.root / self.page_reader.AGENT).resolve()
+        cites = memo.for_read(("cites", agent), lambda: self.page_reader.qualified.cites(agent))
         def one(turn, item, kind: str) -> dict:
             links = [{"text": self.page_reader.strip_tags(self.page_reader.inline(link.text, paths=False)).strip() or link.path,
                       "href": self.page_reader.href(link.path, session.root, session.directory)} for link in getattr(item, "links", ())]
@@ -386,7 +392,7 @@ class Units:
         def rendered() -> list[dict]:
             self.page_reader.ROOT.set(session.root)
             self.page_reader.DIRECTORY.set(session.directory)
-            self.page_reader.NAMES.set(self.page_reader.qualified.cites(session.root / self.page_reader.AGENT))
+            self.page_reader.NAMES.set(cites)
             return [one(t, q, "question") for t, q in questions] + [one(t, d, "todo") for t, d in todos]
 
         return contextvars.copy_context().run(rendered)

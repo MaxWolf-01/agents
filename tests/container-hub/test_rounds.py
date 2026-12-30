@@ -408,3 +408,30 @@ def test_a_session_shows_a_successor_coming_and_going(w: InProcess, agent: Path)
     (other_dir / "previous").unlink()
     assert units_read(w) == {ONE}
     assert w.view(ONE)["needs_you"] == {"questions": 1, "todos": 0, "unseen": False}
+
+
+def test_a_first_read_shares_citations_per_repo_and_never_rereads_the_registry_per_page(
+    w: InProcess, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """a-first-read-grows-with-the-sessions-not-their-square: reading many sessions with open
+    questions in one agent repo builds `qualified.cites` once per repo and never calls
+    `registered_names` per page."""
+    alpha = w.repo("alpha", [("map-columns", None, ONE)])
+    sids = [f"{i:08x}-0000-4000-8000-{i:012x}" for i in range(1, 7)]
+    for i, sid in enumerate(sids):
+        d = w.home / ".claude" / PAGES / sid
+        page(d / "agent-repo", f"{alpha / 'agent'}\n")
+        page(d / "session.md", f"---\nsession: {sid}\n---\n\n# Session {i}\n")
+        w.turn_record(d, 1, f"About map-columns D1 in session {i}", questions=("Q1",), at=w.clock.tick())
+        w.opened(page(d / "index.html"), sid)
+        w.registered(sid, cwd=alpha)
+    hub = w.loaded(w.hub.kept.state)
+    cites_calls, reg_calls = [0], [0]
+    real_cites = hub.units.page_reader.qualified.cites
+    real_reg = hub.units.page_reader.registered_names
+    monkeypatch.setattr(hub.units.page_reader.qualified, "cites", lambda a: (cites_calls.__setitem__(0, cites_calls[0] + 1), real_cites(a))[1])
+    monkeypatch.setattr(hub.units.page_reader, "registered_names", lambda: (reg_calls.__setitem__(0, reg_calls[0] + 1), real_reg())[1])
+    view, _ = hub.units.hub_read()
+    assert len(view["units"]) == len(sids)
+    assert all(len(u["asks"]) == 1 for u in view["units"])
+    assert (cites_calls[0], reg_calls[0]) == (1, 0)
