@@ -2208,13 +2208,23 @@ def test_the_check_says_how_many_files_it_refused(lamp: Project) -> None:
 
 
 @pytest.mark.starts_process
-def test_a_staged_deletion_is_not_read_as_a_file(tickets: Path, repo: Path) -> None:
+def test_a_staged_deletion_is_not_read_as_a_file_and_a_deleted_handoff_is_named_by_none_after(tickets: Path, repo: Path) -> None:
     """Retiring stages removals, and the commit that carries them runs the hook like any other."""
     ticket(tickets, "one-flow")
+    ticket(tickets, "stays")
+    handoffs = tickets.parent / "handoffs"
+    handoffs.mkdir()
+    (handoffs / "2026-12-27-lamp.md").write_text("The picture trial.\n")
     git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "the ticket")
-    git(repo, "rm", "-q", "agent/tickets/one-flow.md")
+    git(repo, "commit", "-q", "-m", "the ticket and a handoff")
+    git(repo, "rm", "-q", "agent/tickets/one-flow.md", "agent/handoffs/2026-12-27-lamp.md")
     assert run(repo, "check") == Run(0, "", "")
+    git(repo, "commit", "-q", "-m", "retired and picked up")
+    handoffs.mkdir()
+    (handoffs / "2026-12-29-lamp.md").write_text("The rest: 2026-12-27-lamp.md\n")
+    git(repo, "add", "-A")
+    said = run(repo, "check")
+    assert said.code == 1 and "handoffs/2026-12-29-lamp.md:1: `2026-12-27-lamp.md` was picked up" in said.out, said.said
 
 
 def test_a_bullet_a_writer_wrapped_without_indenting_it_is_read_whole(lamp: Project) -> None:
