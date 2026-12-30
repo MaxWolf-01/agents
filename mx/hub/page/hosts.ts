@@ -25,6 +25,13 @@ export const base = (net: Net, host: string | null | undefined): string => (!hos
 export const addressOf = (U: string | null): string => (U === null ? "/" : `/u/${U.split("/").map(encodeURIComponent).join("/")}`);
 export const unitAt = (path: string): string | null => (path.startsWith("/u/") ? decodeURIComponent(path.slice(3)) : null);
 
+type Known = Pick<Row, "unit"> & Partial<Pick<Row, "called" | "contexts">>;
+/** What names a unit in every context its session goes on in: what the session is called, its key where it is called nothing. */
+export const lasting = (u: Known): string => (u.called ? [peerOf(u.unit), u.called].filter(Boolean).join("/") : u.unit);
+/** The unit a key names among these: its own, or that of the session it is the lasting name or an earlier context of. */
+export const named = <U extends Known>(units: readonly U[], key: Key): U | undefined => units.find((u) => u.unit === key)
+  ?? units.find((u) => lasting(u) === key || (peerOf(u.unit) === peerOf(key) && !!u.contexts?.includes(keyOf(key)!)));
+
 /** The peer an address of this hub's is under, or null. */
 export function hostIn(net: Net, url: unknown): string | null {
   const named = String(url).replace(net.origin, "").match(/^\/h\/([^/?#]+)\//)?.[1];

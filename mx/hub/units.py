@@ -19,7 +19,7 @@ from .disk_watch import Disk, Memo
 from .hub_state import Kept, LOOSE, write_whole
 from .session.facts import JOBS, RUNNING, Sources, Tracker, account_of, context_use, epoch_of, said_command, usage
 from .pages import (
-    Page, Pages, STAND_IN, agent_of, may_be_diffview, member_id, page_records, session_member, session_title, stand_in,
+    Page, Pages, STAND_IN, agent_of, may_be_diffview, member_id, page_context, page_records, session_member, session_title, stand_in,
     stand_in_url, title_of,
 )
 from .session.ownership import Owner, copy_mark, copy_page
@@ -40,7 +40,7 @@ UNHEARD, AHEAD, ASKED = "unheard", "ahead", "asked"
 
 KEEP_EVERY = 60.0
 """Seconds from one write of the last read to --state to the next, at least."""
-READ_VERSION = 3
+READ_VERSION = 4
 """The shape of the last read as --state keeps it; one kept in another is let go. A field of a unit's row that comes,
 goes or changes its meaning makes another."""
 
@@ -192,16 +192,19 @@ class Units:
         account = entry["account"] if entry else account_of(self.front_end.of(kept_at).home_of(kept_at)) if kept_at else None
         records = self.pages.session_dir(session, tracker, account)
         session_page = records / "index.html" if records else None
-        if session and not (session_page and session_page.is_file()):  # opened from a repo whose tracker is not the unit's
-            session_page = next((Path(m["path"]) for m in kept if m["kind"] == "session" and m.get("path")
-                                 and Path(m["path"]).parent.name == session), session_page)
-        if session_page and session_page.is_file() and any(map(stand_in, kept)) and not unkept:
-            # the stand-in goes once the session page is there, which takes its place as it stood, open or minimized
-            real = self.pages.page_of_path(session_page)
+        contexts = [session, *reversed(self.sources.contexts_before(session))] if session else []
+        if session and not (session_page and session_page.is_file()):
+            # opened from a repo whose tracker is not the unit's, or of the context before, until the one it runs in has its own
+            of = {page_context(m): Path(m["path"]) for m in reversed(kept) if page_context(m)}
+            there = (of.get(c) or next((d / "index.html" for d in self.pages.page_dirs(c)), None) for c in contexts)
+            session_page = next((p for p in there if p and p.is_file()), session_page)
+        stands_for = lambda m: stand_in(m) or m["url"] != real.url and page_context(m) in contexts
+        if session_page and session_page.is_file() and not unkept and (real := self.pages.page_of_path(session_page)) and any(map(stands_for, kept)):
+            # what stood for the session page goes once that is there, which takes its place as it stood, open or minimized
             with self.kept.lock:
                 if held := self.kept.load(key):
-                    was = next((m for m in held["members"] if stand_in(m)), None)
-                    held["members"] = [m for m in held["members"] if not stand_in(m)]
+                    was = next((m for m in held["members"] if stands_for(m)), None)
+                    held["members"] = [m for m in held["members"] if not stands_for(m)]
                     if was and all(m["url"] != real.url for m in held["members"]):
                         held["members"].append({**was, "id": member_id(real.url), "url": real.url, "path": str(real.path),
                                                 "title": title_of(real), "tracker": str(tracker.root) if tracker else was.get("tracker")})
@@ -214,7 +217,7 @@ class Units:
         state = None if not session else self.sources.shown_state(entry, memo) if entry else "ended"
         last = self.last_turn(session_page, entry, memo)
         said = self.page_says(session_page.parent if session_page and session_page.is_file() else None, memo, with_asks=state in LIVE_STATES)
-        title = ((records and session_title(records)) or (session and self.sources.transcript_read(session, memo).title) or (entry or {}).get("name")
+        title = ((records and session_title(records)) or (session_page and session_title(session_page.parent)) or (session and self.sources.transcript_read(session, memo).title) or (entry or {}).get("name")
                  or (f"session {session[:8]}" if session else "loose pages"))
         board = tracker.agent / "board.html" if tracker else None
         prompted = self.sources.transcript_read(session, memo).prompted if session else None
@@ -624,6 +627,11 @@ class Units:
             if self.adopt_running(live if heard is None or UNITS in heard else {s: live[s] for s in moved if s in live}):
                 self.common.pop("names", None)
         live = self.common["live"]
+        if gone_on := self.go_on(live if heard is None else {s: live[s] for s in (moved | heard) & live.keys()}, live):
+            self.common.pop("names", None)
+            again |= gone_on
+            for key in gone_on:  # its state file is another, which the watch hears of only by the next read
+                memo.drop((key, "trackers"))
         if heard is None or KILLED in heard:
             killed = self.disk.watch.read(KILLED, lambda: self.sources.killed_sessions(memo))
             if self.adopt({session: record["cwd"] for session, record in killed.items() if not self.kept.state_file(session).exists()}):
@@ -750,6 +758,7 @@ class Units:
                 if self.stale.get(key, UNHEARD) == UNHEARD and (row := self.rows.get(key)) and row[0]:
                     return row[0]
             live, memo, self.disk.looking.unanswered = self.sources.registry(), Memo(), False
+            self.go_on(live, live)
             self.adopt_running(live)
             view, _ = self.kept_view(key, live, memo)
             if key in self.stale and self.disk.looking.unanswered:  # no digest, so that a tab given this is told again once the answers are in
@@ -831,7 +840,8 @@ class Units:
         session, members = data.get("session"), data["members"]
         roots = sorted({m.get("tracker") for m in members} - {None})
         agents = [Path(r).parent for r in roots]
-        dirs = list(dict.fromkeys([*self.pages.page_dirs(session), *(a / "sessions" / session for a in agents),
+        before = self.sources.contexts_before(session) if session else []
+        dirs = list(dict.fromkeys([*(d for c in (session, *before) for d in self.pages.page_dirs(c)), *(a / "sessions" / session for a in agents),
                                    *(Path(m["path"]).parent for m in members if m["kind"] == "session" and m.get("path"))])) if session else []
         return (session, [(r, a, str(a / "board.html")) for r, a in zip(roots, agents)],
                 [(m["path"], self.diffview and may_be_diffview(m["path"]) and str(self.diffview.watch_path(Path(m["path"]))))
@@ -898,6 +908,12 @@ class Units:
         if not ((hit := self.watch_records.get(record)) and hit[0] == at):
             self.watch_records[record] = hit = at, self.diffview.watched_repos_in(Path(record))
         return at, tuple(self.disk.stamp(r) is not None for r in hit[1])
+
+    def go_on(self, sessions: dict[str, dict], live: dict[str, dict]) -> set[str]:
+        """The unit of each session's contexts before the one it runs in goes on as that one's; the sessions of which one
+        did. A context that still runs keeps its unit."""
+        return {session for session in sessions if (contexts := self.sources.contexts_before(session))
+                for before in reversed(contexts) if before not in live and self.pages.go_on(session, before, contexts)}
 
     def adopt_running(self, live: dict[str, dict]) -> bool:
         """Make a unit of every running session that has none, a session started in a terminal included, under the

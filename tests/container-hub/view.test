@@ -1805,6 +1805,68 @@ def a_session_has_an_address(w: World) -> None:
 
 
 @scenario
+def a_session_goes_on_in_another_context(w: World) -> None:
+    """The tab stays in the session as its context is replaced: one address, the box and the pages as they stand. Which unit
+    a key names is held by hosts.test.ts, what the hub makes of the unit by test_contexts.py."""
+    v, session, after = w.view, "k7m4xffffffffff2", session_id(0x31)
+    p = Pane(w)
+    fakes.recorded(w.home, session, ANSWERING)
+    at = lambda page=v: reading(lambda: (w.current(page), page.evaluate("location.pathname")))()
+    box = f"{BOX}.querySelector('textarea')"
+    settles("a session's address is what it is called, once that is known", (ANSWERING, "/u/k7m4"), lambda: (w.hears(lambda: None), at())[1])
+    beside = lambda: w.frame_at("/unit-1/index.html")
+    beside().evaluate("window.typed = 'a comment half typed'")
+    v.evaluate(f"{SIDEBAR_PAGE}.contentWindow.typed = 'on the page'")
+    p.focus()
+    v.keyboard.type("half a thought")
+    v.evaluate(f"{box}.dataset.same = 1")
+    until(lambda: w.api("/api/draft", {"unit": ANSWERING}).get("draft") == "half a thought", "the hub to hold the words")
+    order, steps, panes = w.rail(), v.evaluate("history.length"), v.evaluate("JSON.stringify(ws.getDocument().root)")
+
+    w.registered(after, w.t0 - 301, pid=p.pid, started=p.started, tmux=p.target)
+    (w.home / ".claude/sessions" / f"{ANSWERING[:8]}.json").unlink()
+    fakes.recorded(w.home, session, ANSWERING, after)
+    settles("the session goes on in another context, and the tab stays in it at the same address", (after, "/u/k7m4"), at)
+    w.settle()
+    check("...in its place on the rail, with no new step back", ([after if u == ANSWERING else u for u in order], steps), (w.rail(), v.evaluate("history.length")))
+    check("...its panes as they stood", panes, v.evaluate("JSON.stringify(ws.getDocument().root)"))
+    check("...no page of it loaded anew, the session's own included", ["a comment half typed", "on the page"],
+          [beside().evaluate("window.typed"), v.evaluate(f"{SIDEBAR_PAGE}.contentWindow.typed")])
+    check("...the words in its box where they were typed, the keyboard with them", ["half a thought", "1", True],
+          v.evaluate(f"[{box}.value, {box}.dataset.same, document.activeElement === {box}]"))
+    v.keyboard.type(", gone on")
+    settles("...kept for the context it is in now", "half a thought, gone on", lambda: w.api("/api/draft", {"unit": after}).get("draft"))
+
+    for context, said in ((ANSWERING, "The plan"), (after, "The build")):
+        there = w.home / ".claude/session-pages" / context
+        (there / "turns").mkdir(parents=True, exist_ok=True)
+        (there / "turns/01.md").write_text(f"---\ndate: 2026-12-27\n---\n\n# {said}\n\nDone.\n")
+        if context == after:
+            (there / "previous").write_text(ANSWERING)
+            (there / "handoff.md").write_text("# What the plan left\n")
+        render_session_page(there, w.home)
+    headlines = "[...document.querySelectorAll('.turn .hl')].map((el) => el.textContent.trim())"
+    settles("its page is the new context's once that is there", ["The build"], lambda: v.evaluate(f"{SIDEBAR_PAGE}?.contentWindow.eval({json.dumps(headlines)}) ?? null"))
+    its = w.frame_of(after)
+    its.click(".earlier-turns")
+    settles("...which goes on by the turns of the context before, in place", (["The build", "The plan"], after), lambda: (its.evaluate(headlines), w.current()))
+    its.click(".context-end .stop a")
+    settles("...and what that one handed over opens from where it ended", "What the plan left", lambda: w.frame_at("/handoff.md").locator("h1").inner_text())
+    v.keyboard.press("Control+Alt+0")
+    settles("(home)", (None, "/"), at)
+    v.go_back()
+    settles("back leads into it from a step taken before", (after, "/u/k7m4"), at)
+    v.reload()
+    v.wait_for_function("window.wc && ws.views().length > 0")
+    settles("a reload stays in it", ((after, "/u/k7m4"), "half a thought, gone on"), lambda: (at(), v.evaluate(f"{box}?.value")))
+    for named in (ANSWERING, after, "k7m4"):
+        tab = w.context.new_page()
+        tab.goto(f"{w.origin}/u/{named}")
+        settles(f"a tab opened at {named} is in it", (after, "/u/k7m4"), lambda: at(tab))
+        tab.close()
+
+
+@scenario
 def the_hub_gone_and_back(w: World) -> None:
     """What events.test.ts and reading.test.ts decide, with a real hub that freezes, dies and restarts: the order requests reach it in, the
     pages the tab loads again, and a tab whose first read finds no hub."""

@@ -81,6 +81,9 @@ const keyIn = (host, key) => Hosts.keyIn(net(), host, key);
 const base = (host) => Hosts.base(net(), host);
 const hostIn = (url) => Hosts.hostIn(net(), url);
 const under = (host, url) => Hosts.under(net(), host, url);
+// What names the unit in every context its session goes on in: its address, and what this browser keeps of it, are by that.
+const lasting = (U) => { const u = U && (Hosts.named(read.units, U) ?? unit(U)); return u ? Hosts.lasting(u) : U; };
+const viewOf = (U, mid) => vid(lasting(U), mid);
 const toHost = (host, url) => Hosts.toHost(net(), host, url);
 const hosted = (host, u) => Hosts.hosted(net(), host, u);
 const outgoing = (body) => Hosts.outgoing(net(), body);
@@ -101,7 +104,7 @@ let state: Pick<Shown, "units" | "members"> = { units: [], members: [] }; // tho
 // The unit you are in, by its session, so a reorder of the rail never moves you; null on the homepage. The tab's address
 // names it (record), and puts you there (Opening.starts).
 const kept = history.state as Phone.Step | null, waitingAsked = `${location.pathname}${location.hash}` === Links.WAITING;
-const { asked, current: startsIn } = Opening.starts(location.pathname, kept, localStorage.getItem("hub:current"));
+let { asked, current: startsIn } = Opening.starts(location.pathname, kept, localStorage.getItem("hub:current"));
 let current = startsIn;
 let goneUnit = null; // the unit that went while you were in it, which left you on the homepage
 // The accounts hidden from the rail, by their directories: this browser profile's alone. An account the hub comes to know
@@ -219,7 +222,7 @@ async function readHost(peer, r) {
   for (const k of Object.keys(localStorage)) {
     const [, kind, U] = k.match(/^hub:(panes|draft):(.*)$/s) ?? [];
     // a host that does not answer, or has not yet, keeps what was kept of its units
-    if (kind && !read.units.some((u) => u.unit === U) && !unanswered().some((h) => h.host === hostOf(U))) localStorage.removeItem(k);
+    if (kind && !read.units.some((u) => u.unit === U || Hosts.lasting(u) === U) && !unanswered().some((h) => h.host === hostOf(U))) localStorage.removeItem(k);
   }
   if (peer) draw();
   else {
@@ -354,6 +357,7 @@ async function fill() {
 // The state from the hub's last answers: a hidden account's units leave it, and with them its pages, its numbers
 // and its place in the search. The index goes over the details, which are read only when they change.
 function derive() {
+  follow();
   if (read.units.some((u) => u.unit === foundUnit)) foundUnit = null; // a unit now, resumed or a page opened in it
   state = shownOf(read, details, { hidden: hiddenAccounts, sought: foundUnit });
   for (const p of pending) p.change(state);
@@ -367,6 +371,42 @@ function derive() {
     record("replaceState", { ...step(), unit: null });
     enter(null);
   }
+}
+
+// A session gone on in another context has its unit under another key: you stay in it, its box with your words and its pages as they stand.
+// So does a tab that starts at one by its address, or by the unit it was last in.
+function follow() {
+  const units = [...read.units, ...(details.has(foundUnit) ? [details.get(foundUnit)] : [])], now = (U) => (U && Hosts.named(units, U)?.unit) ?? U;
+  for (const [U, held] of [...details]) if (now(U) !== U && !details.has(now(U))) details.set(now(U), { ...held, unit: now(U), digest: null }); // till it is read
+  for (const [U, view] of [...sessionPages]) {
+    const to = now(U);
+    if (to === U) continue;
+    sessionPages.delete(U);
+    if (sessionPages.has(to)) view.element.remove();
+    else sessionPages.set(to, Object.assign(view, { params: { ...view.params, group: to } }));
+  }
+  for (const [U, box] of [...boxes]) {
+    const to = now(U);
+    if (to === U) continue;
+    boxes.delete(U);
+    if (boxes.has(to)) syncDraft(boxes.get(to));
+    else boxes.set(to, Object.assign(box, { unit: to }));
+  }
+  for (const [id, words] of [...Q.drafts]) {
+    const [host, item] = id.split("\u0000"), at = item.lastIndexOf("/"), U = keyIn(host, item.slice(0, at)), to = now(U);
+    if (to !== U && Q.drafts.delete(id)) Q.drafts.set(`${host}\u0000${keyOf(to)}${item.slice(at)}`, words);
+  }
+  if (paged) paged = { ...paged, unit: now(paged.unit) };
+  if (handed) handed.unit = now(handed.unit);
+  foundUnit = now(foundUnit);
+  const left = current;
+  current = now(current);
+  if (!begun) return void (asked = now(asked));
+  if (current && now(history.state?.unit) === current && history.state.unit !== lasting(current)) {
+    localStorage.setItem("hub:current", lasting(current));
+    record("replaceState");
+  }
+  if (current !== left) loadShown();
 }
 
 // Every account the hub knows: those the statusline has numbers of, and those a unit's session runs under.
@@ -399,16 +439,16 @@ const titleOf = (m) => Pages.pageTitle(net(), state.units, m);
 
 const laidOut = () => Layout.laidOut(state.units, current);
 // The board floats over everything when it is open. The user's arrangement of a unit is kept in localStorage at every change.
-const stored = (U) => { try { return JSON.parse(localStorage.getItem(`hub:panes:${U}`)); } catch { return null; } };
+const stored = (U) => { try { return JSON.parse(localStorage.getItem(`hub:panes:${lasting(U)}`)); } catch { return null; } };
 function keep() {
   const doc = ws.getDocument();
   for (const u of laidOut()) {
     const kept = Layout.arrangementIn(doc, u.unit);
-    if (kept) localStorage.setItem(`hub:panes:${u.unit}`, JSON.stringify(kept));
+    if (kept) localStorage.setItem(`hub:panes:${lasting(u.unit)}`, JSON.stringify(kept));
   }
 }
 function spec(before, select) {
-  const { tree, views } = Layout.layoutOf({ units: state.units, members: state.members, current, net: net(), before, stored, select });
+  const { tree, views } = Layout.layoutOf({ units: state.units, members: state.members, current, net: net(), before: Layout.followed(before, (U) => Hosts.named(read.units, U)?.unit ?? U), stored, select });
   const toSpec = (n) => (n.kind === "split" ? L.split(n.axis, n.children.map(toSpec), { id: n.id, weights: n.weights })
     : L.panel({ id: n.id, selected: Math.max(0, n.views.indexOf(n.selected)) }, ...n.views.map((v) => { const { type, ...of } = views.get(v); return L.view(type, of); })));
   return tree && toSpec(tree);
@@ -523,8 +563,9 @@ function apply({ select }: { select?: string } = {}) {
 }
 
 function frameUnit(U) {
-  const known = unit(U);
+  const known = Hosts.named(state.units, U);
   if (!known) return note(`no orchestrator ${U}`);
+  U = known.unit;
   enter(U);
   if (!known.number) apply(); // an ended or dismissed unit joins the layout while you are in it
   if (phone()) return showScreen("session");
@@ -548,7 +589,7 @@ const visit = (key, at = now()) => unit(key)?.unreachable || unit(key)?.found ||
 
 // The steps of the browser's history, each with the address of the unit it was in. At phone width a screen is a step too
 // (showScreen); a step already at the unit, as one the browser went back to is, is not taken again.
-const step = (): Phone.Step => ({ screen, unit: current, page: paged, queue: phone() && Q.open });
+const step = (): Phone.Step => ({ screen, unit: lasting(current), page: paged, queue: phone() && Q.open });
 const record = (how: "pushState" | "replaceState", to = step()) => history[how](to, "", Hosts.addressOf(to.unit));
 
 function enter(U) {
@@ -560,8 +601,8 @@ function enter(U) {
   if (current && unit(current)) visit(current);
   const left = current;
   current = U;
-  if (!phone() && history.state?.unit !== U) record("pushState");
-  if (U) localStorage.setItem("hub:current", U);
+  if (!phone() && history.state?.unit !== lasting(U)) record("pushState");
+  if (U) localStorage.setItem("hub:current", lasting(U));
   else localStorage.removeItem("hub:current");
   if (foundUnit && foundUnit !== U) { foundUnit = null; derive(); } // a session no unit holds leaves the tab with you
   if (U) visit(U);
@@ -699,7 +740,7 @@ function userOpen(a, U) {
   // a key the user pressed may open a tab, as a click may
   if (a.tab) return openAsTab(a.url);
   U = U ?? current ?? unit(a.group)?.unit ?? numbered()[0]?.unit ?? "loose";
-  const id = vid(U, a.mid ?? a.id);
+  const id = viewOf(U, a.mid ?? a.id);
   ownOpens.set(id, local((s, at) => {
     const m = s.members.find((x) => x.id === id);
     if (m) Object.assign(m, { closed: false, at, by: "user" });
@@ -2209,7 +2250,7 @@ function readIndexes() {
   });
 }
 const indexed = () => {
-  const listed = new Set(state.units.map((u) => u.unit));
+  const listed = new Set(state.units.flatMap((u) => [u.unit, ...(u.contexts ?? []).map((c) => keyIn(u.host, c))]));
   return [...indexes.values()].flatMap((i) => i.sessions).filter((s) => !listed.has(s.unit) && !hiddenAccounts.has(s.account))
     .sort((a, b) => b.last - a.last);
 };
@@ -2225,14 +2266,14 @@ async function seek(U, wanted = () => true): Promise<string | null> {
     return `the hub did not answer for session ${short}`;
   }
   if (!wanted()) return null;
-  details.set(U, got);
-  foundUnit = U;
+  details.set(got.unit, got);
+  foundUnit = got.unit;
   derive();
   return null;
 }
 async function goFound({ unit: U }) {
   const why = unit(U) ? null : await seek(U);
-  why ? note(why) : frameUnit(U);
+  why ? note(why) : frameUnit(Hosts.named(state.units, U)?.unit ?? U);
 }
 const goTo = (u) => (u.indexed ? goFound(u) : frameUnit(u.unit));
 
@@ -2509,7 +2550,7 @@ function toNewestTurn() {
 const boxes = new Map();
 const TAB = Math.random().toString(36).slice(2); // names this tab's own changes, which the hub tells it of too
 const DRAFT_SAVE_MS = 300;
-const draftKey = (U) => `hub:draft:${U}`;
+const draftKey = (U) => `hub:draft:${lasting(U)}`;
 function keepDraft(box, wait = DRAFT_SAVE_MS) {
   box.unsaved = true;
   localStorage.setItem(draftKey(box.unit), box.area.value);
@@ -2707,7 +2748,7 @@ function boxOf(U) {
   area.addEventListener("input", () => { keepDraft(box); sessionWin(box.unit)?.waitingWords?.(); }); // the page's review shows the words below its batch
   // Only the user's own Enter sends, never one a page in the tab made up.
   area.addEventListener("keydown", (e) => {
-    const does = e.isTrusted && !e.isComposing && Box.boxKey(e, enterSends(), reviewing(U));
+    const does = e.isTrusted && !e.isComposing && Box.boxKey(e, enterSends(), reviewing(box.unit));
     if (!does) return;
     e.preventDefault();
     if (does === "leave review") closeReview(box);
@@ -2804,13 +2845,15 @@ const ofUnit = (act) => (win, ...rest) => {
   const U = unitOfPage(win);
   return U === undefined ? { ok: false, error: "no unit holds this page as its session page" } : act(U, win, ...rest);
 };
+// The context a session page is of, which its unit's session may have gone on from: what is staged is kept by the page's own.
+const pageKey = (U, win) => win.document.getElementById("session-id")?.dataset.session ?? keyOf(U);
 window.hubWaiting = {
   holds: (win) => unitOfPage(win) !== undefined,
   restaged: ofUnit((U) => showBox(boxOf(U), unit(U))), // the page has read what it staged: the box counts it
-  load: ofUnit((U) => postAlone(hostOf(U), "/api/staged", { unit: U })),
+  load: ofUnit((U, win) => postAlone(hostOf(U), "/api/staged", { unit: pageKey(U, win) })),
   save: ofUnit((U, win, doc) => {
     showBox(boxOf(U), unit(U));
-    return postAlone(hostOf(U), "/api/staged", { unit: U, staged: doc, by: TAB });
+    return postAlone(hostOf(U), "/api/staged", { unit: pageKey(U, win), staged: doc, by: TAB });
   }),
   // the same of another session's page, one that took an item over from this one or that this one took it over from; `by` no tab, so that one showing it hears
   stagedOf: ofUnit((U, win, session) => postAlone(hostOf(U), "/api/staged", { unit: session })),
@@ -2837,7 +2880,7 @@ function sendBatch(U) {
 
 // What the box sent that the session page does not show yet (sent.ts), kept per unit in localStorage, so a reload keeps it too, and dropped
 // once the session ends.
-const sentKey = (U) => `hub:sent:${U}`;
+const sentKey = (U) => `hub:sent:${lasting(U)}`;
 const sentOf = (U) => JSON.parse(localStorage.getItem(sentKey(U)) || "[]");
 const keepSent = (U, list) => list.length ? localStorage.setItem(sentKey(U), JSON.stringify(list)) : localStorage.removeItem(sentKey(U));
 const sessionDoc = (U) => {
@@ -3645,7 +3688,7 @@ function showScreen(to) {
     if (!first) return note("no orchestrator runs");
     enter(first.unit);
   }
-  const moved = screen !== to || paged || history.state?.unit !== current;
+  const moved = screen !== to || paged || history.state?.unit !== lasting(current);
   screen = to;
   paged = null;
   record(moved ? "pushState" : "replaceState");
@@ -3663,11 +3706,13 @@ function openOnPhone(U, url, title) {
 addEventListener("popstate", async (e) => {
   // an address typed that differs in its fragment alone, which the browser loads nothing for, or a step taken before the tab started
   if (!e.state || !begun) return location.reload();
-  const was: Phone.Step = e.state, U = was.unit, here = () => history.state?.unit === U;
+  const was: Phone.Step = e.state, here = () => history.state?.unit === was.unit, now = () => Hosts.named(state.units, was.unit)?.unit ?? was.unit;
+  let U = now();
   if (Q.open !== was.queue) was.queue ? openQueue({ stepped: true }) : closeQueue({ stepped: true });
   if (U && !unit(U)) {
     const why = await seek(U, here);
     if (!here()) return; // you went on meanwhile
+    U = now();
     if (!unit(U)) { // gone, or its account hidden
       note(why ?? `session ${keyOf(U).slice(0, 8)} is hidden on the rail`);
       screen = was.screen ? "rail" : null;
@@ -3682,7 +3727,7 @@ addEventListener("popstate", async (e) => {
     if (!unit(U).number) apply();
   }
   screen = was.screen ?? "rail";
-  paged = was.page ?? null;
+  paged = was.page && { ...was.page, unit: Hosts.named(state.units, was.page.unit)?.unit ?? was.page.unit };
   drawPhone();
 });
 
@@ -3958,7 +4003,7 @@ function reloadTabWouldLose() {
 async function memberOf(U, mid) {
   try {
     const m = hosted(hostOf(U), await (await ask(hostOf(U), `${base(hostOf(U))}/api/u/${encodeURIComponent(keyOf(U))}`)).json()).members?.find((x) => x.id === mid);
-    return m && { ...m, id: vid(U, m.id), mid: m.id, group: U };
+    return m && { ...m, id: viewOf(U, m.id), mid: m.id, group: U };
   } catch {
     return null;
   }
@@ -4056,12 +4101,12 @@ function listenTo(host) {
 async function heard(ev, host = home) {
   if (ev.type === "code") return newCode(ev);
   if (Events.forPages(ev)) return tellPages({ ...ev, base: base(host) });
-  if (ev.type === "under-way") return ev.by === TAB ? undefined : underWay(ev.unit, ev.kind);
+  if (ev.type === "under-way") return ev.by === TAB ? undefined : underWay(Hosts.named(read.units, ev.unit)?.unit ?? ev.unit, ev.kind);
   if (ev.type === "numbers") return layOver(null, ev);
   if (ev.type === "launch") return launchAt(ev);
   if (ev.type === "visit") return layOver(ev.unit.includes("/") ? hostOf(ev.unit) : null, ev);
-  const inLayout = !!ws?.view(vid(ev.unit, ev.id));
-  const own = pending.has(ownOpens.get(vid(ev.unit, ev.id))); // asked before the read, which may hold it and end its wait
+  const inLayout = !!ws?.view(viewOf(ev.unit, ev.id));
+  const own = pending.has(ownOpens.get(viewOf(ev.unit, ev.id))); // asked before the read, which may hold it and end its wait
   await refresh(Events.changedBy(ev), host);
   if (!ws) return; // the workspace starts on what is read by then
   const hidden = hiddenAccounts.has(read.units.find((u) => u.unit === ev.unit)?.account);

@@ -65,6 +65,17 @@ class Kept:
         return {"key": key, "session": None if key == LOOSE else key, "roots": {}, "members": [], "visited": 0,
                 "dismissed": 0, "started": self.clock.time()}
 
+    def goes_on(self, data: dict, key: str) -> None:
+        """The unit `data` is kept under `key` from now on, with the words in its box, unless the box there holds some. What is
+        staged on its session page stays under the key before, where the next page takes it from."""
+        before = data["key"]
+        self.save({**data, "key": key})
+        words, there = self.under_way_file("draft", before), self.under_way_file("draft", key)
+        if words.exists() and not there.exists():
+            there.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(words, there)
+        self.state_file(before).unlink(missing_ok=True)
+
     def join(self, q: queue.Queue) -> None:
         """The listener hears from now on: the disk watch makes a round due, which tells it what a round under way while it
         read its digest told the others."""
@@ -145,9 +156,10 @@ class Kept:
     def under_way_file(self, kind: str, key: str) -> Path:
         return self.state / kind / (key_path(key) + ".json")
 
-    def under_way(self, kind: str, keeps: type, body: dict) -> tuple[int, dict]:
+    def under_way(self, kind: str, keeps: type, body: dict, of: str | None = None) -> tuple[int, dict]:
         """What the user has under way in a unit and has not sent: the answers staged on its session page (`staged`, whose
-        shape the page's script keeps) or the words in its box (`draft`). One file per session in --state, written before
+        shape the page's script keeps) or the words in its box (`draft`). `of` is the unit where the key given is one of
+        its earlier contexts. One file per context in --state, written before
         the answer, so a crash of the browser or the laptop loses none of it, and read by any tab of any browser. It goes
         once it is dropped: null or empty.
 
@@ -155,8 +167,7 @@ class Kept:
         serves can read the stream."""
         key = str(body["unit"])
         path = self.under_way_file(kind, key)
-        # what was staged outlives its unit: the session that goes on from this one brings it along
-        if key == LOOSE or self.load(key) is None and not path.exists():
+        if key == LOOSE or self.load(of or key) is None and not path.exists():  # what was staged outlives its unit
             return 404, {"error": f"no unit {key}"}
         if kind not in body:
             return 200, {kind: read_json(path)}

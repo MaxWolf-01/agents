@@ -123,12 +123,12 @@ def opens(w: InProcess, session: str) -> dict[str, tuple[int, dict]]:
 
 @pytest.mark.parametrize("harness", ["claude", "agy", "pi"])
 def test_a_session_that_a_window_has_in_a_later_context_is_gone_to_whatever_program_runs_it(w: InProcess, windows: list[str], harness: str) -> None:
+    w.opened(page(w.home / "show/old/index.html", "<h1>old</h1>"), NOVICE)
     recorded(w.home, "k7m4xffffffffff2", NOVICE, WORKER, harness=harness, pid=os.getpid(), pane="%7")
     for way, (_, answer) in opens(w, NOVICE).items():
         assert answer.get("went") == {"host": w.hub.sources.host, "unit": WORKER} and "tmux pane %7" in answer["open"], (way, answer)
         assert "ok" not in answer, "the status says it, which the tab would read from here instead"
     assert windows == ["%7"] * 3
-    w.opened(page(w.home / "show/old/index.html", "<h1>old</h1>"), NOVICE)
     every = w.hub.moves.release({"to": "pc"}, w.hub.units.units_as)[1]["refused"]
     assert [r["error"] for r in every if r["unit"] == NOVICE] == [f"its session is open in a later context, {WORKER[:8]}"], every
 

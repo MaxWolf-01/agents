@@ -301,8 +301,10 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             self.connection.settimeout(None)
 
-    def json(self):
-        return json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+    def json(self, as_posted: bool = False):
+        """What was posted, its "unit" the one it names now but for `as_posted`."""
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        return body if as_posted else self.hub.pages.addressed(body)
 
     def query(self) -> dict[str, list[str]]:
         return urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
@@ -333,7 +335,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(None, 404)
 
     def stand_in(self) -> None:
-        view = self.hub.units.unit_read(urllib.parse.unquote(self.rest))
+        view = self.hub.units.unit_read(self.hub.pages.current(urllib.parse.unquote(self.rest)))
         self.send_page(self.hub.serving.stand_in_page(view)) if view else self.send(404, b"no such unit", "text/plain")
 
     def diff(self) -> None:
@@ -380,7 +382,8 @@ class Handler(BaseHTTPRequestHandler):
         query, size = self.query(), int(self.headers.get("Content-Length") or 0)
         if size > DROP_LIMIT:
             return 413, {"error": f"over {DROP_LIMIT // 2**20} MB; give the session its path instead"}
-        return self.hub.panes.drop(query.get("unit", [None])[0], query.get("name", [""])[0], self.rfile.read(size))
+        unit = query.get("unit", [None])[0]
+        return self.hub.panes.drop(unit and self.hub.pages.current(unit), query.get("name", [""])[0], self.rfile.read(size))
 
     def stream(self, pages: bool = False) -> None:
         """A listener goes the moment its tab closes rather than at the next write that fails. One to the pages' events
@@ -793,8 +796,11 @@ class Hub:
         self.pages_told = tuple(map(self.disk.stamp, self.page_code))
         """The pages' code on disk as every stream was last told of it."""
 
+    def staged(self, body: dict) -> tuple[int, dict]:
+        return self.kept.under_way("staged", dict, body, self.pages.current(str(body["unit"])))
+
     def unit_answer(self, key: str) -> tuple[int, dict]:
-        view = self.units.unit_read(key)
+        view = self.units.unit_read(self.pages.current(key))
         return (200, view) if view else (404, {"error": "no such unit"})
 
     def watch_step(self, longest: float | None = None) -> bool:
@@ -965,7 +971,8 @@ ROUTES = (
     Route("GET", "/", lambda h: h.tab(),
           doc="""the hub tab"""),
     Route("GET", "/u/<key>", lambda h: h.tab(),
-          doc="""the hub tab at a unit: a session id, or `loose`"""),
+          doc="""the hub tab at a unit: `loose`, or a session by the code mx gave it or the id of any
+          context it has had, as every address and every body's "unit" takes one"""),
     Route("GET", "/events", lambda h: h.stream(),
           doc="""server-sent events: something in the hub changed. One stream per browser, which its hub tabs share
           through /static/streams.js, a shared worker. A change on disk
@@ -1056,11 +1063,12 @@ ROUTES = (
     Route("POST", "/api/drop?unit=&name=", lambda h: h.drop(), token=True,
           doc="""a file's bytes, from the hub tab with its X-Hub-Token: saved, answers {"path"}. With no
           unit, it is for the first prompt of a session not started yet."""),
-    Route("POST", "/api/staged", lambda h: h.hub.kept.under_way("staged", dict, h.json()), token=True,
+    Route("POST", "/api/staged", lambda h: h.hub.staged(h.json(as_posted=True)), token=True,
           doc="""{"unit", "staged"?, "by"?}, from the hub tab with its X-Hub-Token: what the user staged on
           the items of the unit's session page, kept in --state until they send it or clear it. With
           "staged" (an object, or null to drop it) answers {"ok"}; without, {"staged"}, null where
-          none is kept. It outlives the unit, for the page of the session that goes on from this one."""),
+          none is kept. "unit" is the context the page is of, which the unit may have gone on from: the page of the next
+          context takes from there what is staged."""),
     Route("POST", "/api/draft", lambda h: h.hub.kept.under_way("draft", str, h.json()), token=True,
           doc="""{"unit", "draft"?, "by"?}, as /api/staged, for the words in the unit's box: a string, or
           null or "" to drop them. /events tells of a change to either as {"type": "under-way",
@@ -1240,7 +1248,7 @@ ROUTES = (
     Route("GET", "/api/u/<key>", lambda h: h.hub.unit_answer(urllib.parse.unquote(h.rest)),
           doc="""one unit, its "number" null (the rail's index has it), or, for a session the search lists
           that has no unit, the unit it would be, kept nowhere: {"unit", "session", "account", "title", "short", "called" (the code mx gave it, "" where it
-          has none), "started_by" (what the session that started it is called, "" where none did), "tree", "repo", "state",
+          has none), "contexts" (the ids of the contexts it had before this one, the oldest first), "started_by" (what the session that started it is called, "" where none did), "tree", "repo", "state",
           "killed" (where its session closed unexpectedly and has not gone on since (`killed-sessions --help`): {"at", "cause"},
           else null), "waiting_for",
           "untyped" (why the hub cannot type into its session, where its base harness gives no way to), "moves" (whether

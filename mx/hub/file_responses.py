@@ -322,7 +322,7 @@ class Serving:
         session = body.get("session") or None
         # a session page heads its own session's unit, wherever it was clicked; the hub tab names the unit any other link
         # was clicked in; anything else goes to the session's
-        key = page.session or (from_page and body.get("unit")) or session or LOOSE
+        key = self.pages.current(page.session or (from_page and body.get("unit")) or session or LOOSE)
         by = body.get("by") or "agent"
         if page.kind == "board":
             return 200, self.open_board(page, key, by)

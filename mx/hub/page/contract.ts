@@ -103,6 +103,8 @@ export interface Unit {
   title: string;
   short: string | null;
   called: string;
+  /** The contexts its session went on from, the oldest first; absent from a host whose hub is older. */
+  contexts?: string[];
   /** What the session that started it is called, "" where none did. */
   started_by?: string;
   tree: string | null;
