@@ -8,6 +8,7 @@ here as `hosts` reads it; mx/bin/queue itself, driven as a command with a stand-
 import json
 import os
 import select
+import shlex
 import signal
 import subprocess
 import threading
@@ -169,6 +170,8 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(queue, "tell", lambda target, order: pytest.fail(f"told {target}, a machine there may be, and no `told` stands in"))
     monkeypatch.setattr(queue, "over_ssh", lambda to, words, *_, **__: pytest.fail(f"ran {words} on {to}, a machine there may be"))
     monkeypatch.setattr(queue, "ask", lambda target, start: pytest.fail(f"asked {target}, a machine there may be"))
+    monkeypatch.setattr(queue, "highest_start", lambda target: None)
+    monkeypatch.setattr(queue.leading, "DIR", tmp_path / "lead")
     return tmp_path
 
 
@@ -582,7 +585,9 @@ def listed(home: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Path]:
 def test_the_command_acts_on_the_queues_machine_and_goes_there_from_any_other(
         listed: Callable, monkeypatch: pytest.MonkeyPatch, in_process: Callable, machines: Callable) -> None:
     went = []
-    monkeypatch.setattr(queue.subprocess, "call", lambda command, **_: went.append(command[-2:]) or 255)
+    # As an order under the lead known here, whose words come before the command's own.
+    order = lambda command: [command[-2], shlex.join(shlex.split(command[-1])[shlex.split(command[-1]).index("--") + 1:])]  # noqa: E731
+    monkeypatch.setattr(queue.subprocess, "call", lambda command, **_: went.append(order(command)) or 255)
     machines([XMG])
     assert in_process(queue.main).returncode == 4, "no list"
     listed()
@@ -641,6 +646,8 @@ def test_the_list_says_how_this_user_reaches_a_machine(listed: Callable) -> None
 def test_the_service_starts_what_waits_until_nothing_is_left(home: Path, monkeypatch: pytest.MonkeyPatch, machines: Callable) -> None:
     monkeypatch.undo()
     monkeypatch.setattr(queue, "DIR", home / "queue")
+    monkeypatch.setattr(queue.leading, "DIR", home / "lead")
+    monkeypatch.setattr(queue, "highest_start", lambda target: None)
     monkeypatch.setattr(hosts, "MACHINES", home / "none")
     waits, looks = [], iter([[reads("agent@xmg19", room="it is full")], [XMG], [XMG]])
     put(item("a"), item("b"))

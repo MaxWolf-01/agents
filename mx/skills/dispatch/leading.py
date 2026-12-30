@@ -1,0 +1,181 @@
+"""Which machine leads: it keeps the queue's order, and the hypervisor and the drain run there.
+
+Each move of the lead has a number (`lead-number`, which every login keeps the highest of). Until the first move, the first machine
+in the list with a `queue` leads, and the hypervisor and the drain run where they are set up.
+
+A machine that is named leads once it has taken over what the one before it held (`began`), and after each boot only once another machine,
+or the user, has said who leads: until then it may be an old leader that has not heard of the new one.
+"""
+
+import os
+import shlex
+import subprocess
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+SCRIPT = Path(__file__).resolve().with_name("lead-number")
+DIR = Path(os.environ.get("LEAD_DIR") or Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "mx/lead")
+STATE = Path(".local/state/mx/lead")  # DIR as it lies in another machine's home
+HYPERVISOR = Path(".local/share/hypervisor")
+INPUTS = Path(".local/share/hypervisor-inputs")
+QUEUE = Path(".local/state/mx/queue/state.json")
+DRAIN = Path(".local/state/drain/log.jsonl")
+LED = (f"{STATE}/heard", f"{STATE}/began", str(QUEUE), str(DRAIN), f"{HYPERVISOR}/***", f"{INPUTS}/***")
+"""What moves with the lead, from a home, as rsync's filter takes it."""
+NOT_LED = (f"{HYPERVISOR}/optchat-pi/auth.json",)  # a sign-in, which each machine makes for itself
+REFUSED = 94  # `lead-number`'s exit for an order under a lead that is over
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2"]
+WITHIN = 20  # seconds a machine has to say who leads
+
+
+@dataclass(frozen=True, order=True)
+class Lead:
+    number: int = 0
+    name: str = "-"
+    before: str = field(default="-", compare=False)
+
+    @property
+    def words(self) -> list[str]:
+        return [str(self.number), self.name, self.before]
+
+
+Standing = Literal["leads", "follows", "not taken over", "nobody said"]
+
+
+# --- what this machine knows
+
+
+def heard(directory: Path | None = None) -> Lead:
+    try:
+        number, name, before = ((directory or DIR) / "heard").read_text().split()
+    except FileNotFoundError:
+        return Lead()
+    return Lead(int(number), name, before)
+
+
+def began(directory: Path | None = None) -> int:
+    """The number of the last lead this machine took over; 0 where it never did."""
+    try:
+        return int(((directory or DIR) / "began").read_text())
+    except FileNotFoundError:
+        return 0
+
+
+def leader(machines: Sequence[Mapping]) -> Mapping | None:
+    """The entry of the machine that leads; None where none in the list may."""
+    may = [one for one in machines if one.get("queue")]
+    return next((one for one in may if one["name"] == heard().name), None) or next(iter(may), None)
+
+
+def standing(machines: Sequence[Mapping], here: str) -> Standing:
+    entry = leader(machines)
+    if entry and entry["name"] != here:
+        return "follows"
+    if began() != heard().number:
+        return "not taken over"
+    return "leads" if said(machines, here) else "nobody said"
+
+
+def may_run(machines: Sequence[Mapping], here: str) -> Standing:
+    """Whether the hypervisor and the drain may run here: `leads` where they may. Before the first move they run where they are set up."""
+    now = standing(machines, here)
+    return now if heard().number or now != "follows" else "leads" if said(machines, here) else "nobody said"
+
+
+def said(machines: Sequence[Mapping], here: str) -> bool:
+    """Whether another machine, or the user, has said who leads since this one booted; there may be none to ask."""
+    try:
+        return (DIR / "said").read_text() == boot() or not others(machines, here)
+    except FileNotFoundError:
+        return not others(machines, here)
+
+
+def boot() -> str:
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def others(machines: Sequence[Mapping], here: str) -> list[Mapping]:
+    return [one for one in machines if one["name"] != here and one.get("ssh")]
+
+
+# --- what it is told
+
+
+def hear(lead: Lead) -> Lead:
+    """Takes in a lead, and says the highest known here."""
+    done = subprocess.run([str(SCRIPT), *lead.words], capture_output=True, text=True, env=os.environ | {"LEAD_DIR": str(DIR)}, check=True)
+    return parsed(done.stdout) or lead
+
+
+def was_said() -> None:
+    if not (DIR / "said").exists() or (DIR / "said").read_text() != boot():
+        write("said", boot())
+
+
+def begin(lead: Lead) -> None:
+    write("began", str(lead.number))
+    was_said()
+
+
+def write(name: str, text: str) -> None:
+    DIR.mkdir(parents=True, exist_ok=True)
+    aside = DIR / f".{name}.new"
+    with aside.open("w") as out:
+        out.write(text)
+        out.flush()
+        os.fsync(out.fileno())
+    aside.replace(DIR / name)
+
+
+def parsed(out: str) -> Lead | None:
+    """What `lead-number` printed."""
+    for line in out.splitlines():
+        if line.startswith("lead="):
+            number, name, before = line.removeprefix("lead=").split()
+            return Lead(int(number), name, before)
+    return None
+
+
+Run = Callable[[str, Sequence[str]], tuple[int, str]]
+
+
+def over_ssh(to: str, words: Sequence[str]) -> tuple[int, str]:  # pragma: no cover: starts ssh; tests/lead.test holds it
+    try:
+        done = subprocess.run([*SSH, to, shlex.join(words)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=WITHIN, check=False)
+    except subprocess.TimeoutExpired:
+        return 255, f"it said nothing within {WITHIN} s"
+    return done.returncode, done.stdout if done.returncode == 0 else done.stderr
+
+
+def ask_around(machines: Sequence[Mapping], here: str, run: Run = over_ssh) -> dict[str, str | None]:
+    """Tells every other machine who leads and hears it of them, until this one and all it reaches know the highest. By name, why
+    a machine did not answer, or None where it did."""
+    asked = others(machines, here)
+    if not asked:
+        return {}
+    known, silent = heard(), {}
+    for _ in range(2):  # the second time only where one of them knew more
+        with ThreadPoolExecutor(max_workers=len(asked)) as pool:
+            answers = list(pool.map(lambda one: run(one["ssh"], numbered(known)), asked))
+        leads = [parsed(out) if code == 0 else None for code, out in answers]
+        silent = {one["name"]: None if lead else (out.strip().splitlines() or [f"exit {code}"])[-1] for one, lead, (code, out) in zip(asked, leads, answers)}
+        highest = max([known, *(lead for lead in leads if lead and may_lead(lead, machines))])
+        if any(leads):
+            was_said()
+        if highest == known:
+            break
+        known = hear(highest)
+    return silent
+
+
+def may_lead(lead: Lead, machines: Sequence[Mapping]) -> bool:
+    return lead.number == 0 or lead.name in [one["name"] for one in machines if one.get("queue")]
+
+
+def numbered(lead: Lead, command: Sequence[str] = ()) -> list[str]:
+    """`lead-number` as another machine runs it, whatever mx is there: with a command, an order under this lead."""
+    return ["bash", "-c", SCRIPT.read_text(), "lead-number", *lead.words, *(["--", *command] if command else [])]
+

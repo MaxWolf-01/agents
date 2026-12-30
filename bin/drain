@@ -42,8 +42,10 @@ Everything is one line of $DRAIN_DIR/log.jsonl (default ~/.local/state/drain), w
 The loop runs $DRAIN_TELL (default `hv tell --ping`, with the bin/hv beside this file) with a message for the hypervisor on its stdin, once when somebody but the
 hypervisor changed the prompt or a limit, and once a plan when a budget has nothing left to do.
 
-One host runs the drain. On any other, $DRAIN_HOST, or else the one line of ~/.config/drain/host, names it as ssh does, and
-every command here but `run` and `meter` runs there, from this repo at the same place under the home directory.
+One host runs the drain: the machine that leads (`lead --help`), and until the lead has moved once the one that $DRAIN_HOST, or else the one
+line of ~/.config/drain/host, names as ssh does. On any other every command here but `run` and `meter` runs there, from this repo at the same place under
+the home directory, and `drain run` waits until its machine leads. A loop whose machine leads no more ends its items, which are done
+again later, and waits likewise. Once the lead has moved, the hypervisor runs beside the drain, so $DRAIN_TELL is not read.
 
 `status --json`, and each line of `watch`:
     {"running": bool, "prompt": str, "plan": plan, "errors": [str],
@@ -92,6 +94,9 @@ import tyro
 from tyro.conf import Positional, arg, subcommand
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "mx/skills/dispatch"))
+import leading  # noqa: E402
+
 DIR = Path(os.environ.get("DRAIN_DIR") or Path.home() / ".local/state/drain")
 JOBS = Path(os.environ.get("DRAIN_JOBS") or REPO / "drain/jobs")
 LOG = DIR / "log.jsonl"
@@ -137,7 +142,15 @@ class Run:
     refuses to start."""
 
     def run(self) -> None:
-        Loop().loop()
+        if os.environ.get("DRAIN_DIR"):
+            Loop().loop()
+            return
+        wait_for_the_lead()
+        loop = Loop(leading.DIR)
+        loop.loop()
+        if loop.led_away:
+            let_go()
+            os.execv(sys.executable, [sys.executable, *sys.argv])
 
 
 @dataclass(frozen=True)
@@ -314,9 +327,11 @@ COMMANDS = {"run": Run, "set": Set, "prompt": Prompt, "plan": Plan, "status": St
 def main() -> None:
     args = sys.argv[1:] or ["status"]
     if (host := elsewhere()) and args[0] not in ("-h", "--help", "meter", "_item"):
-        if args[0] == "run":
-            die(f"the drain runs on {host}, by {'$DRAIN_HOST' if os.environ.get('DRAIN_HOST') else HOST_FILE}")
-        go_to(host, args)
+        if args[0] not in ("run", "_let-go"):
+            go_to(host, args)
+    if args[0] == "_let-go":
+        let_go()
+        return
     if args[0] == "_item":
         run_item(args[1], args[2], json.loads(args[3]), int(args[4]))
         return
@@ -338,8 +353,46 @@ def elsewhere() -> str | None:
     """The host the drain runs on, None where it is this one. A log named by $DRAIN_DIR is always read here."""
     if os.environ.get("DRAIN_DIR"):
         return None
+    if leading.heard().number:
+        entry = leading.leader(machines())
+        return None if not entry or entry["name"] == os.uname().nodename else entry["ssh"]
     named = os.environ.get("DRAIN_HOST") or (HOST_FILE.read_text() if HOST_FILE.exists() else "")
     return named.strip() or None
+
+
+def machines() -> list[dict]:
+    listed = Path(os.environ.get("MACHINES_FILE") or HOST_FILE.parents[1] / "machines.json")
+    return json.loads(listed.read_text()) if listed.exists() else []
+
+
+def may_run() -> bool:
+    """Whether the drain's loop may run here."""
+    return elsewhere() is None and leading.may_run(machines(), os.uname().nodename) == "leads"
+
+
+def wait_for_the_lead() -> None:
+    leading.DIR.mkdir(parents=True, exist_ok=True)
+    notify = Inotify(leading.DIR, Inotify.PUT_THERE)
+    if not may_run():
+        leading.ask_around(machines(), os.uname().nodename)
+    while not may_run():
+        print(f"drain: waits until this machine leads; {elsewhere() or 'nobody has said yet who does'}", file=sys.stderr, flush=True)
+        readable([notify.fd])
+        notify.drain()
+
+
+def let_go() -> None:
+    """Ends every item, once the loop that may start more has ended. A stopped item is done again later, by whichever loop comes to it."""
+    if not DIR.exists():
+        return
+    with (DIR / "loop.lock").open("a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with Log() as log:
+            runs = list(log.state.runs)
+        with ThreadPoolExecutor(len(BUDGETS) * AT_ONCE) as each:
+            list(each.map(end, runs))
+        for run in runs:
+            await_end(run)
 
 
 def go_to(host: str, args: list[str]) -> NoReturn:
@@ -922,7 +975,9 @@ class Probe:
 class Loop:
     WITHIN = 120  # seconds a probe has
 
-    def __init__(self):
+    def __init__(self, lead: Path | None = None):
+        """<lead> is the directory that tells of who leads, where the loop is to end once another machine does."""
+        self.led_away = False
         (DIR / "runs").mkdir(parents=True, exist_ok=True)
         self.held = os.open(DIR / "loop.lock", os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o600)
         for more in range(10, -1, -1):
@@ -935,12 +990,15 @@ class Loop:
                     die("a loop runs already; `drain status` shows what it does")
                 select.select([], [], [], 0.05)
         self.meter = shlex.split(os.environ.get("DRAIN_METER") or shlex.join([sys.executable, __file__, "meter"]))
-        self.teller = shlex.split(os.environ.get("DRAIN_TELL") or shlex.join([str(REPO / "bin/hv"), "tell", "--ping"]))
+        self.teller = shlex.split(os.environ.get("DRAIN_TELL") if os.environ.get("DRAIN_TELL") and not (lead and leading.heard().number) else shlex.join([str(REPO / "bin/hv"), "tell", "--ping"]))
         self.room = shlex.split(os.environ.get("DRAIN_ROOM") or shlex.join([str(REPO / "mx/bin/room"), "may", "--json"]))
         self.log = Log()
         self.selector = selectors.DefaultSelector()
         self.notify = Inotify(DIR)
         self.selector.register(self.notify.fd, selectors.EVENT_READ, "log")
+        self.lead = lead and Inotify(lead, Inotify.PUT_THERE)
+        if self.lead:
+            self.selector.register(self.lead.fd, selectors.EVENT_READ, "lead")
         self.woken, self.wake = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
         self.selector.register(self.woken, selectors.EVENT_READ, "wake")
         closed_with(self, self.woken, self.wake)  # not at the end of `loop`: a thread of `watch` may still write to `wake`
@@ -960,6 +1018,10 @@ class Loop:
                 for key, _ in self.selector.select(None if due is None else max(due - time.time(), 0)):
                     if key.data == "log":
                         self.notify.drain()
+                    elif key.data == "lead":
+                        self.lead.drain()
+                        self.led_away = elsewhere() is not None
+                        self.ending = self.ending or self.led_away
                     elif key.data == "wake":
                         os.read(key.fd, 4096)
                     else:
@@ -1449,12 +1511,13 @@ class Inotify:
     """The writes to a directory's files, as an fd to wait on; the lock of a loop that ends counts as one."""
 
     MASK = 0x2 | 0x8  # IN_MODIFY | IN_CLOSE_WRITE
+    PUT_THERE = 0x80  # IN_MOVED_TO: for files that are only ever replaced whole
 
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, mask: int = MASK):
         libc = ctypes.CDLL(None, use_errno=True)
         self.fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
         closed_with(self, self.fd)
-        if self.fd < 0 or libc.inotify_add_watch(self.fd, str(directory).encode(), self.MASK) < 0:
+        if self.fd < 0 or libc.inotify_add_watch(self.fd, str(directory).encode(), mask) < 0:
             die(f"cannot watch {directory}: {os.strerror(ctypes.get_errno())}")
 
     def drain(self) -> None:
