@@ -10,7 +10,7 @@
 // page in tool-calls.js, which the first opening loads; until then the page holds none of them. An image a result held is a file of its own, loaded as its step is opened.
 // The turn under way's are in live-calls.js, which the live hook rewrites as
 // each call starts and ends, and which the page loads again while it is in view: every POLL while a turn is under
-// way, every IDLE while none is. It runs after page.js
+// way, and while none is, every IDLE, or not at all in a hub tab, which says when one is (turnRuns). It runs after page.js
 // in the same page, and uses its `pane`, `blocks` and `typing`.
 (() => {
   const nowRow = document.getElementById("now")
@@ -18,7 +18,7 @@
   const HLJS_SRI = "sha384-RH2xi4eIQ/gjtbs9fUXM68sLSi99C7ZWBRX1vDrVv6GQXRibxXLbwO2NGZB74MbU"
   const CUT = 1500  // the characters of a request or a result a step shows until "show all"
   const POLL = 2000  // ms between two loads of the turn under way's calls
-  const IDLE = 10000  // ms between two loads while no turn is under way, which nothing else tells the page has begun
+  const IDLE = 10000  // ms between two loads while no turn is under way, where no hub tab tells the page that one began
   // How long the now line's model may trail the turn: past STANDS after the first step it did not see, its line is an
   // old one. Past QUIET with no step, or LONGEST with one still running, the turn may be over with no hook to say so,
   // or the agent be writing one long thing.
@@ -386,24 +386,31 @@
     document.querySelectorAll(".now-line").forEach((el) => { if (el.textContent !== says) el.textContent = says })
   }
 
-  // The page is a file the hub reloads as each turn renders, so nothing tells it a turn began: while it
-  // is in view, it loads the turn under way's calls again. The open log is drawn again
+  // While the page is in view, it loads the turn under way's calls again. The open log is drawn again
   // where they changed; where they did not, its running calls' times move on. The now line ages with the clock.
   // A hub tab keeps the session page of each unit it is not showing in a frame it hides, whose document
   // still counts as shown and hears nothing when the tab shows it again: a hidden frame only looks every
   // POLL whether it is shown, and stands still meanwhile.
   const shown = () => !document.hidden && (!window.frameElement || window.frameElement.checkVisibility({ visibilityProperty: true }))
   let liveWas, next = null
+  let runs = null  // whether the session is at work on a turn, by the hub tab's word; null where none gave it
+  // The hub tab calls this as the page loads and at each of its redraws. A turn the user interrupted leaves its calls
+  // in the file, so where the word is that none runs, it stands over them; the last look, hidden or not, takes in how the turn ended.
+  window.turnRuns = (on) => {
+    if (on === runs) return
+    runs = on
+    poll()
+  }
   const poll = async () => {
     const seen = shown()
-    if (seen) await tick()
+    if (seen || runs === false) await tick()
     else root.classList.remove("live")
     clearTimeout(next)  // a poll the page's coming into view started, beside the timer's: one chain goes on
-    next = setTimeout(poll, window.liveCalls || !seen ? POLL : IDLE)
+    if (runs !== false) next = setTimeout(poll, runs || window.liveCalls || !seen ? POLL : IDLE)
   }
   const tick = async () => {
     await loadLive()
-    root.classList.toggle("live", !!window.liveCalls)
+    root.classList.toggle("live", !!window.liveCalls && runs !== false)
     const live = JSON.stringify(window.liveCalls ?? null)
     drawNow()
     if (isOpen() && (target() !== shownFor || (shownFor === LIVE && live !== liveWas))) draw()

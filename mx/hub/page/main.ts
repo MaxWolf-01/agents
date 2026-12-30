@@ -19,7 +19,7 @@ import * as Bar from "./viewbar.ts";
 import { ACT_ICONS, icon, QUEUE_ICONS } from "./icons.ts";
 import { contextUse, limitsList, rings } from "./limits.ts";
 import * as Finding from "./finding.ts";
-import { connShown, mark, paneRefusal, silent, stateShown } from "./sessions.ts";
+import { connShown, mark, paneRefusal, silent, stateShown, turnRuns } from "./sessions.ts";
 import { dollarsExplained, givenBack, HOURS_UI, unheard } from "./hours.ts";
 import * as Start from "./start.ts";
 import { inkOf, pickRow, profileList, projectList } from "./startview.ts";
@@ -1005,6 +1005,7 @@ function wire(iframe, view) {
     drawTools();
     showSent(view.params.group, doc);
     showRuns(view.params.group, doc);
+    tellTurn(view.params.group);
     drawPhone(); // the pages' titles are its lines'
   }
   if (view.params.kind === "board") markBoard();
@@ -1491,7 +1492,7 @@ function render() {
   markBoard();
   drawSession();
   markSessionPages();
-  for (const U of sessionPages.keys()) { showSent(U, undefined, false); showRuns(U); sessionTools(U); }
+  for (const U of sessionPages.keys()) { showSent(U, undefined, false); showRuns(U); tellTurn(U); sessionTools(U); }
   drawTools();
   for (const [U, box] of boxes) showBox(box, unit(U));
   document.body.classList.toggle("bare", (bare() || starting()) && !floats()); // what floats is over all as it is
@@ -2816,6 +2817,10 @@ const sentOf = (U) => JSON.parse(localStorage.getItem(sentKey(U)) || "[]");
 const keepSent = (U, list) => list.length ? localStorage.setItem(sentKey(U), JSON.stringify(list)) : localStorage.removeItem(sentKey(U));
 const sessionDoc = (U) => {
   try { return sessionWin(U)?.document ?? null; } catch { return null; }
+};
+// A session page looks for its turn's calls while one runs, which this alone tells it (log.js).
+const tellTurn = (U) => {
+  try { sessionWin(U)?.turnRuns?.(turnRuns(unit(U))); } catch {} // a page on another origin
 };
 const pageShows = (doc) => ({ yours: [...doc.querySelectorAll(".said.you .msg")].filter((m) => !m.closest("#hub-sent")).map((m) => m.textContent),
   ended: [...doc.querySelectorAll("[data-block][data-at]")].map((t) => t.dataset.at) });
