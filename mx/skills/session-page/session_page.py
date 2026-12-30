@@ -91,6 +91,20 @@ CARRIED_ITEM = re.compile(r"^- \[([^\]]+)\]", re.M)  # the handle a question or 
 # was read, and the session it named. `successors` asks every session beside the one being read
 # for its `previous`, so without it a process reading N sessions reads each of those files N times.
 PREVIOUS_READ: dict[str, tuple[tuple[int, ...], str]] = {}
+
+
+@dataclass(frozen=True)
+class Following:
+    """Per-place lookups used when reading many sessions in one pass.
+    Each directory's `previous` is scanned once per place (`following_in`), and `homes` and `resolve` cache neighbourhood lookups for the pass."""
+
+    before: Callable[[Path, str], str]
+    after: Callable[[Path, str], tuple[str, ...]]
+    homes: Callable[[], Iterable[Path]] = homes
+    resolve: Callable[[Path], Path] = Path.resolve
+
+
+FOLLOWING: ContextVar[Following | None] = ContextVar("FOLLOWING", default=None)
 # A `previous` changed less than this long ago is read every time rather than remembered: a rewrite
 # within one tick of the filesystem's clock can leave its size and times as they were. Two seconds
 # is FAT's tick, the coarsest a local filesystem keeps; a network filesystem whose server's clock
@@ -300,7 +314,14 @@ def write_whole(path: Path, text: str) -> None:
         part.unlink(missing_ok=True)
 
 
-def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = ()) -> "Session":
+def read_session(
+    directory: Path,
+    transcript: Path,
+    pending: tuple[dict, ...] = (),
+    *,
+    registered: dict[str, str] | None = None,
+    resolve_tickets: Callable[[Path], Callable[[str, str], qualified.Named | None]] = qualified.resolver,
+) -> "Session":
     """The session `directory` holds, with each turn's messages read from `transcript`. `pending`
     is entries the transcript does not hold yet, read as though it ended on them: Claude Code writes
     a tool call there only after the call's PostToolUse hooks have run.
@@ -322,7 +343,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     root = agent.parent if agent else started_in(entries) or directory
     turns = read_turns(directory / "turns")
     chats = read_chats(directory / "turns")
-    turns = [replace(t, notes=notes_of(directory, t)) for t in held_in_tickets(turns, root / tracker.TICKETS)]
+    turns = [replace(t, notes=notes_of(directory, t)) for t in held_in_tickets(turns, root / tracker.TICKETS, resolve_tickets)]
     written = written_at(entries, directory, turns)
     turns = [replace(t, written=min(filter(None, (written.get(t.number), t.written)), default=None)) for t in turns]
     spoken = said(entries)
@@ -347,7 +368,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     others = after | ({before.name: before} if before else {})
     return Session(
         id=session,
-        name=registered_names().get(session, ""),
+        name=(registered_names() if registered is None else registered).get(session, ""),
         called=record["code"] if (record := by_context(session)) else "",
         repo=Path(str(front["repo"])) if "repo" in front else started_in(entries) or root,
         title=title or kept_title(transcript, entries) or f"session {session[:8]}",
@@ -387,12 +408,16 @@ def notes_of(directory: Path, turn: Turn) -> str:
     return re.sub(r"\A---\n.*?^---\n", "", path.read_text(), flags=re.S | re.M).strip() if path.exists() else ""
 
 
-def held_in_tickets(turns: list[Turn], tickets: Path) -> list[Turn]:
+def held_in_tickets(
+    turns: list[Turn],
+    tickets: Path,
+    make_resolver: Callable[[Path], Callable[[str, str], qualified.Named | None]] = qualified.resolver,
+) -> list[Turn]:
     """Each turn with what the tracker at `tickets` holds under every ticket's question it asks: a
     tag that names no question there, a retired ticket's or a closing comment's detail entry, is
     held as none. A ticket's question put to the user in several turns stays with the latest, which
     is the one the user is reading."""
-    resolve = qualified.resolver(tickets)
+    resolve = make_resolver(tickets)
     latest = {q.handle: t.number for t in turns for q in t.questions if isinstance(q, TicketQuestion)}
 
     def held(q: Question | TicketQuestion) -> Question | TicketQuestion:
@@ -436,8 +461,8 @@ def predecessor(directory: str | os.PathLike) -> str:
 def sessions_before(directory: Path) -> Iterator[Path]:
     """The directories of the sessions `directory`'s goes on from, over handoffs, the last one first; that of one which has
     none here is where it would be beside the one it handed over to."""
-    passed = {directory.name}
-    while (named := predecessor(directory)) and named not in passed:
+    following, passed = FOLLOWING.get(), {directory.name}
+    while (named := following.before(directory.parent, directory.name) if following is not None else predecessor(directory)) and named not in passed:
         passed.add(named)
         yield (directory := kept_in(directory, named))
 
@@ -487,17 +512,38 @@ def fork_of(directory: Path) -> "Fork | None":
     return Fork(host=host, session=session, page=page / PAGE, title=title_of(page), pulled=pulled)
 
 
+def following_in(place: Path, looked: Callable[[str], object] = lambda path: None) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+    """Every `previous` directly under `place` in one pass: `{session: previous}` and `{previous: (session, ...)}`."""
+    before: dict[str, str] = {}
+    after: dict[str, list[str]] = {}
+    try:
+        with os.scandir(place) as entries:
+            for entry in entries:
+                if entry.is_dir() and (named := predecessor(entry.path)):
+                    looked(os.path.join(entry.path, PREVIOUS))
+                    before[entry.name] = named
+                    if named != entry.name:
+                        after.setdefault(named, []).append(entry.name)
+    except OSError:
+        return {}, {}
+    return before, {k: tuple(sorted(v)) for k, v in after.items()}
+
+
 def successors(directory: Path) -> dict[str, Path]:
     """The directories of the sessions whose `previous` names `directory`'s, by id, wherever they are
     (`neighbourhoods`), whether or not they hold a page yet: one handoff split into several has
     several."""
-    found = {}
+    found, following = {}, FOLLOWING.get()
     for place in reversed(neighbourhoods(directory)):  # the nearest place wins for a session found twice
-        if place.is_dir():
+        if following is not None:
+            named = following.after(place, directory.name)
+        elif place.is_dir():
             # by os's own calls on strings: this runs once for every session beside each one read
             with os.scandir(place) as entries:
                 named = [e.name for e in entries if e.name != directory.name and e.is_dir() and predecessor(e.path) == directory.name]
-            found |= {name: place / name for name in named}
+        else:
+            continue
+        found |= {name: place / name for name in named}
     return found
 
 
@@ -557,9 +603,11 @@ def neighbourhoods(directory: Path) -> list[Path]:
     """Where another session's directory may sit, seen from `directory`'s: beside it; in any of
     `base_harness.homes`; and in the agent repo it commits into, where a session that ended before mx
     kept the records outside the checkout left its page."""
-    agent = agent_repo_of(directory)
-    places = [directory.parent, *(place / PAGES for place in homes()), *([agent / SESSIONS.name] if agent else [])]
-    return list({place.resolve(): place for place in places}.values())
+    agent, following = agent_repo_of(directory), FOLLOWING.get()
+    all_homes = following.homes() if following else homes()
+    resolve = following.resolve if following else Path.resolve
+    places = [directory.parent, *(place / PAGES for place in all_homes), *([agent / SESSIONS.name] if agent else [])]
+    return list({resolve(place): place for place in places}.values())
 
 
 def registered_names() -> dict[str, str]:
