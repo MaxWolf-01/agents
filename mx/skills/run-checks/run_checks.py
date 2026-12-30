@@ -7,13 +7,13 @@
 
     run-checks [options] <command> [args...]
 
-The options end at the command's first word, or at `--`. `hosts place` picks the machine, this one among them, and says what a need may be: one that would start the command at once, else the one with the shortest line, a laptop on battery last. The command starts there once that machine has room for it (`room run`), and while it waits, another that has room first gets it instead. Where no other machine answers, it runs on this one. Where this one lacks something it needs, a machine is waited for, for an hour. A call of which a run has failed waits for none. With `--here` it runs on this one without looking for another.
+The options end at the command's first word, or at `--`. `hosts place` picks the machine, this one among them, and says what a need may be: one that would start the command at once, else the one with the shortest line, a laptop on battery last. The command starts there once that machine has room for it (`room run`), and while it waits, another that has room first gets it instead. Where no other machine answers, it runs on this one. This one is asked first whether it takes a heavy run of an agent's (`room may`), as a laptop does only while no other machine answers; where it does not, the command waits for another, or ends with the reason where no other could run it. Where this one lacks something it needs, a machine is waited for, for an hour. A call of which a run has failed waits for none. With `--here` it runs on this one without looking for another, and ends with the reason where this one takes none.
 
 The command runs in a fresh clone of the commit there, with every branch and tag of this repo and none of its uncommitted or ignored files, in that user's login environment, and in this one's where the machine is this one. Where the commit has a `flake.nix` with a dev shell, the command runs in that (`nix develop`), and any machine with nix will do: nothing the flake brings has to be named as a need. What it prints is printed here as it comes. It has a TMPDIR of its own, and what it left running is ended with it. A run placed for `gpu` goes through that machine's `gpu-run`; one placed for `mem=<N>G` asks its machine for that much.
 
 A line that drops, or this machine asleep, costs nothing: the run goes on there, and this goes on waiting. So it does after SIGHUP, SIGKILL or a power cut here: the same call on the same commit waits for the same run. Once a machine has not answered for about three minutes, the command starts on another as well, from its beginning, and what it prints there is printed here. The first of them to end gives the result; the other is ended and removed once its machine answers, by a process that outlives this one. A run that was cut off, as by a reboot, starts on another machine at once. SIGINT and SIGTERM end every run. So the command has to be one that may run twice. Where no machine is left to start it on, a silent one is waited for, and after an hour this exits 125; the same call later goes on. Nothing stays on a machine but a copy of the repo's commits, which the next run is sent from.
 
-A pytest test says what it needs with `@pytest.mark.needs("gpu")`, and `-m gpu` selects it; run-checks loads the mark's plugin itself. The tests that need what the first machine did not offer run next, alone, by the same command, on a machine that offers it. A test that needs `gpu` is always one of them, unless the command was placed for it. The end says which tests went where, and names each that skipped itself, with its reason. A test that no machine could run fails the call, by name. Another test runner takes part through CHECK_OFFERS, CHECK_REPORT and CHECK_ONLY, as check_needs.py beside this script describes.
+A pytest test says what it needs with `@pytest.mark.needs("gpu")`, and `-m gpu` selects it; run-checks loads the mark's plugin itself. The tests that need what the first machine did not offer run next, alone, by the same command, on a machine that offers it, and ask for the memory that they need themselves, not for what the whole command did. Those that no other machine could run go to this one whatever `room may` says. A test that needs `gpu` is always one of them, unless the command was placed for it. The end says which tests went where, and names each that skipped itself, with its reason. A test that no machine could run fails the call, by name. Another test runner takes part through CHECK_OFFERS, CHECK_REPORT and CHECK_ONLY, as check_needs.py beside this script describes.
 
 Exit codes: the command's own; where every run passed and a test found no machine, 1; 125 where there is no result, as after a wrong option, which stderr explains.
 
@@ -55,7 +55,7 @@ import on_host  # noqa: E402
 from check_runs import (HEAVY, NO_RESULT, Next, Run, Needing, Try, beaten, chosen, counted, held_to, lives, named, next_run, next_silence,  # noqa: E402
                         offered, reported, summary, verdict, wanted)
 
-HOSTS = str(HERE.parents[1] / "bin" / "hosts")
+HOSTS, ROOM = (str(HERE.parents[1] / "bin" / name) for name in ("hosts", "room"))
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "run-checks"
 LEFT = STATE / "left"  # a file for each run still to be ended on a machine that did not answer, named by its tree and holding the host
 LOG_DAYS = 30
@@ -67,12 +67,14 @@ DEV_SHELL = ("sh", "-c", r"""exec nix --extra-experimental-features 'nix-command
 OUTLIVES = 'systemctl --user show-environment > /dev/null 2>&1 && exec systemd-run --user --scope --quiet --collect "$@"; exec "$@"'
 LOOK = 30  # seconds between two looks for a machine that has room, which has no way to say so
 REST = 300  # seconds at most between two tries to end what is left on a silent machine
+REFUSED = 3  # `room may`'s exit, and that of a `room run --may`, on a machine that takes no check of an agent's now
 UNPLACED, WAITS = 1, 3  # `hosts place`'s exits where no machine ever could, and where one may later
 STARTS = "run-checks: the command starts\n"  # in a run's log, after what its machine said while it had no room for it
 # Runs the command once the machine has room for it, given the memory it asks for, its estimate for the GPU's queue, what to
-# call it there, the worker it belongs to, and what the machine offers it. `stop` ends what is left of it, for this script and
+# call it there, the worker it belongs to, what the machine offers it, and whether it need not ask if the machine takes
+# checks at all. A `room` without --may knows no such question. `stop` ends what is left of it, for this script and
 # for `on_host.remove`. Only `room` is told the worker: whose runs are held there is said by worker.
-SCRIPT = r"""mem=$1 eta=$2 as=$3 worker=$4 CHECK_OFFERS=$5 starts=$6 at=$7; shift 7
+SCRIPT = r"""mem=$1 eta=$2 as=$3 worker=$4 CHECK_OFFERS=$5 starts=$6 at=$7 exempt=$8; shift 8
 tree=$PWD unit=mx-$(basename "$PWD") held=()
 TMPDIR=$(mktemp -d /tmp/mx-XXXXXX) || exit 125
 export TMPDIR CHECK_OFFERS CHECK_REPORT=$tree/report
@@ -81,8 +83,13 @@ echo "systemctl --user stop $unit.scope 2> /dev/null; chmod -R u+rwX $TMPDIR 2> 
 if [ -e only ]; then export CHECK_ONLY=$tree/only; else unset CHECK_ONLY; fi
 unset PYTEST_CURRENT_TEST  # a call made by a test is no part of that test's run
 export PYTHONPATH=$tree/plugin${PYTHONPATH:+:$PYTHONPATH} PYTEST_ADDOPTS="-p check_needs${PYTEST_ADDOPTS:+ $PYTEST_ADDOPTS}"
-if command -v room > /dev/null && room list > /dev/null 2>&1; then room=(env "MX_RUN=$worker" room run --needs "${mem:-HEAVYG}" --as "$as" --) mem=
-else room=(); fi
+room=() may=()
+if command -v room > /dev/null; then
+    if [ -n "$exempt" ]; then export ROOM_MAY=0
+    elif room run --help 2> /dev/null | grep -q -e --may; then may=(--may); fi
+    if room list > /dev/null 2>&1; then room=(env "MX_RUN=$worker" room run "${may[@]}" --needs "${mem:-HEAVYG}" --as "$as" --) mem=
+    elif [ ${#may[@]} != 0 ]; then room may --as "$as" || { bash stop; exit REFUSED; }; fi
+fi
 if systemctl --user show-environment > /dev/null 2>&1; then
     held=(systemd-run --user --scope --quiet --collect --expand-environment=no --unit="$unit" -p TimeoutStopSec=10)
     [ -z "$mem" ] || held+=(-p "MemoryMax=$mem" -p MemorySwapMax=0)
@@ -90,11 +97,11 @@ elif [ -n "$mem" ]; then
     echo "run-checks: no room and no user systemd manager here, either of which would hold the run to $mem" >&2; exit 125
 fi
 [ -z "$eta" ] || ! command -v gpu-run > /dev/null || held+=(gpu-run --eta "$eta" --name run-checks --)
-(cd "$at" && exec "${held[@]}" "${room[@]}" env -u MX_RUN bash -c 'printf %s "$0"; exec "$@"' "$starts" "$@")
+(cd "$at" && exec "${held[@]}" "${room[@]}" env -u MX_RUN -u ROOM_MAY bash -c 'printf %s "$0"; exec "$@"' "$starts" "$@")
 status=$?
 bash stop
 exit $status
-""".replace("HEAVY", str(HEAVY))
+""".replace("HEAVY", str(HEAVY)).replace("REFUSED", str(REFUSED))
 
 
 @dataclass(frozen=True)
@@ -320,9 +327,12 @@ class Tried:
         needs, only = self.upcoming.needs, self.upcoming.only
         if only:
             on_host.write(host, tree, "only", "".join(f"{test.id}\n" for test in only))
-        held, most = held_to(needs), self.machine["most_kb"]
-        on_host.start(host, tree, SCRIPT, f"{held}G" if held else "", asked.eta if "gpu" in needs else "", asked.label, os.environ.get("MX_RUN", ""),
-                      " ".join(offered(needs, self.machine["offers"], most and most // 1048576)), STARTS, asked.repo.name, *asked.command, as_worker=False)
+        held, most = held_to(needs), (self.machine["most_kb"] or 0) // 1048576
+        # The tests left ask for little, so one that needs more is left again and asks for that. Their label is their own,
+        # since `room` takes what a run of that name held for what the next one needs.
+        label, most = (f"{asked.label}, the tests left", min(most, HEAVY)) if only else (asked.label, most)
+        on_host.start(host, tree, SCRIPT, f"{held}G" if held else "", asked.eta if "gpu" in needs else "", label, os.environ.get("MX_RUN", ""),
+                      " ".join(offered(needs, self.machine["offers"], most)), STARTS, asked.repo.name, "exempt" if self.machine["exempt"] else "", *asked.command, as_worker=False)
 
     def look_whether_it_started(self) -> None:
         """Until the command starts, the log holds what its machine says meanwhile, which goes to stderr."""
@@ -444,6 +454,9 @@ class Out:
     def ended(self, one: Tried, status: str) -> Run | None:
         if status in ("", on_host.GONE):
             self.failed[one.host] = f"the run on {one.host} was cut off, as by a reboot there"
+        elif one.now.phase != "runs" and status == str(REFUSED) and one.host == on_host.this_host():
+            say("this machine takes the check no longer, so it goes back")
+            self.drop(one)  # and may be tried again, should no other machine answer by then
         elif one.now.phase != "runs":
             self.failed[one.host] = f"{one.host} did not start it: {last_line(one.log)}"
         else:
@@ -474,6 +487,8 @@ class Out:
         return machine is not None
 
     def try_on(self, machine: dict) -> None:
+        if machine["exempt"]:  # and with them none that another machine may offer everything for
+            self.upcoming = replace(self.upcoming, only=tuple(test for test in self.upcoming.only if {*self.upcoming.only[0].needs} <= {*test.needs}))
         host, tree = machine["target"], f"checks-{self.asked.key[:8]}-{uuid.uuid4().hex[:12]}"
         only = self.upcoming.only
         what = f" for {counted(len(only))}: {', '.join(map(named, only))}" if only else ""
@@ -507,22 +522,32 @@ class Out:
         return Run(one.host, status, str(one.log), self.upcoming.only, **reported(report, self.upcoming.only))
 
     def placed(self, tried: set[str], want: Literal["any", "at once"]) -> dict | None:
-        """The reading (`hosts place --json`) of the machine to try the run on now; without one, `more` says whether one may come."""
+        """The reading (`hosts place --json`) of the machine to try the run on now, and whether it is `exempt` from asking
+        that machine if it takes checks; without one, `more` says whether one may come."""
         needs, here, self.more = self.upcoming.needs, on_host.this_host(), False
         if self.asked.here and not self.upcoming.only:
-            return None if here in tried else self.this_machine()
+            if here not in tried and (why := refusal_here(self.asked.label)):
+                sys.exit(why)
+            return None if here in tried or not (this := self.this_machine()) else this | {"exempt": False}
         answer = hosts("place", self.asked.account, "--json", "--heavy", str(held_to(needs) or HEAVY), *(word for need in needs for word in ("--needs", need)))
         if answer.returncode not in (0, UNPLACED, WAITS):
             sys.exit(f"`hosts place` failed: {answer.stderr.strip()}")
         self.refusals, machines = answer.stderr, json.loads(answer.stdout)
+        others = [one for one in machines if one["target"] != here]
+        # A closed laptop takes a check only while no other machine answers, and these tests would then never run: nothing
+        # else, known or silent, could offer what they need. They are a few, and max ruled that they run there (2026-12-30).
+        exempt = bool(self.upcoming.only) and not others
+        now = want if self.patient else "at once"
+        machine, last_resort = chosen(machines, tried, now), False
+        if not machine and want == "any" and not chosen(machines, tried, "any") and here not in tried and len(others) == len(machines):
+            machine, last_resort = self.this_machine(), True
+        if machine and machine["target"] == here and not exempt and (why := refusal_here(self.asked.label)):
+            self.say_once(why)
+            machines, machine = others, chosen(others, tried, now)
         self.more = any(one["target"] not in tried for one in machines)
-        if machine := chosen(machines, tried, want if self.patient else "at once"):
-            return machine
-        if want == "at once" or chosen(machines, tried, "any") or here in tried or here in {one["target"] for one in machines}:
-            return None
-        if this := self.this_machine():
+        if machine and last_resort:
             say("no other machine that could run it answers, so it goes to this one")
-        return this
+        return machine and machine | {"exempt": exempt}
 
     def this_machine(self) -> dict | None:
         if not (this := this_machine(self.upcoming.needs)):
@@ -639,8 +664,20 @@ def this_machine(needs: Sequence[str]) -> dict | None:
     return {"target": on_host.this_host(), "offers": [word for word in offers if "=" not in word], "most_kb": most * 1048576, "refusal": None}
 
 
+def refusal_here(label: str) -> str:
+    """Why this machine takes no check of an agent's now, empty where it does or has a `room` that knows no such question."""
+    if "--may" not in room("run", "--help").stdout:
+        return ""
+    answer = room("may", "--as", label)
+    return "" if answer.returncode == 0 else answer.stderr.strip() or f"this machine takes no check now: `room may` exited {answer.returncode}"
+
+
 def hosts(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([HOSTS, *args], capture_output=True, text=True)
+
+
+def room(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([shutil.which("room") or ROOM, *args], capture_output=True, text=True)
 
 
 def show(new: bytes) -> None:

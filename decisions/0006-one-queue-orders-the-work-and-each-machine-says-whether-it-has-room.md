@@ -27,7 +27,7 @@ max ruled the first, the fifth and the seventh on 2026-12-28, and that work star
 - A test suite and a build ask for room too, and this is enforced: what did not ask is held to a small share of memory by the kernel.
 - A run is heavy because its caller said so by asking. Nothing guesses it from a command.
 - Room is free memory. Load holds back only a heavy run beside another one, for the deadlines of their checks: on xmg19 ssh answered in under two seconds at a load of 175.
-- A check carries its commit with it and changes nothing else, so it may run twice and on any machine. One that waits for room starts on another machine that has it first, and one whose machine has been silent for three minutes starts on the next as well.
+- A check carries its commit with it and changes nothing else, so it may run twice and on any machine. One that waits for room starts on another machine that has it first, and one whose machine has been silent for three minutes starts on the next as well. The laptop takes one only while no other machine answers, but for the tests that nothing else offers what they need for (max, 2026-12-30).
 - What a machine is told (an order, a hold) ends by itself unless it is told again, so a machine cut off from pc is held up by nothing.
 
 ## 3 Non-goals

@@ -37,6 +37,18 @@ while [ "$1" != -- ]; do [ "$1" != --as ] || as=$2; shift; done; shift
 [ ! -e ~/full ] || { echo "room: $as waits for room" >&2; cat ~/full; }
 exec "$@"
 """
+# Room on a laptop that closes as a run comes up, and writes down each run it was asked for.
+CLOSING = """#!/usr/bin/env bash
+case $* in
+    "run --help") echo "[--may]"; exit ;;
+    list*) echo '{"spare": 20, "battery": false, "free": 20, "most": 30, "worker": null, "first_worker": null, "now": [], "next": []}'; exit ;;
+    may*) [ ! -e "$ASKED" ] || { echo "room: closed" >&2; exit 3; }; exit ;;
+esac
+options=$*; echo "ROOM_MAY=$ROOM_MAY ${options%% -- *}" >> "$ASKED"
+[[ $* != *--may* ]] || { echo "room: closed" >&2; exit 3; }
+while [ "$1" != -- ]; do shift; done; shift
+exec "$@"
+"""
 TESTS = """import os, pytest
 
 @pytest.mark.needs("gpu")
@@ -209,6 +221,42 @@ def test_a_landings_check_leaves_this_machine_only_with_the_dev_shell_that_bring
     landed = subprocess.run([str(COMMAND.with_name("mq")), "merge", "feature", "--into", "main"], cwd=repo, input="it lands\n", capture_output=True, text=True, timeout=90)
     assert landed.returncode == 0, landed.stderr
     assert (repo.parent / "checked-on").read_text().strip() == str(repo.parent / checked_on)
+
+
+@pytest.fixture
+def laptop(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """This machine as a laptop with `CLOSING` and a camera, neither of which the two others have. Holds the runs `room` was asked for."""
+    here = repo.parent / "home"
+    executable(repo.parent / "own/room", CLOSING)
+    executable(repo.parent / "own/camera", "#!/bin/sh\n")
+    here.mkdir()
+    executable(repo.parent / "bin/ssh", SSH.replace("bin:$PATH", "bin:$THEIRS"))
+    for name, value in dict(HOME=here, PATH=f"{repo.parent}/own:{os.environ['PATH']}", THEIRS=os.environ["PATH"], ASKED=repo.parent / "asked", ROOM_MAY="1").items():
+        monkeypatch.setenv(name, str(value))
+    return repo.parent / "asked"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_landing_whose_check_this_machine_refuses_as_it_starts_is_not_red(repo: Path, laptop: Path) -> None:
+    said("git", "checkout", "-q", "-b", "feature", cwd=repo)
+    commit(repo, "new.txt", "new\n")
+    said("git", "checkout", "-q", "main", cwd=repo)
+    landed = subprocess.run([str(COMMAND.with_name("mq")), "merge", "feature", "--into", "main", "--check", "touch ran"], cwd=repo, input="it lands\n",
+                            capture_output=True, text=True, timeout=90)
+    assert landed.returncode == 1 and "room: closed" in landed.stderr and "gave no result" in landed.stderr, landed.stderr
+    (asked,) = laptop.read_text().splitlines()
+    assert "run --may --needs 4G" in asked and list((repo.parent / "home/.cache/mx-runs").iterdir()) == []
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_test_nothing_but_this_machine_can_run_starts_here_unasked(repo: Path, laptop: Path) -> None:
+    commit(repo, "test_t.py", TESTS.replace('needs("gpu")', 'needs("sh")').replace('os.environ["QUEUED"] == "1"', '"ROOM_MAY" not in os.environ').replace("(): pass", '(): assert "ROOM_MAY" not in os.environ', 1))
+    done = run(repo, "--needs", "mem=1G", "uv", "run", "--quiet", "--offline", "--with", "pytest", "pytest", "-q", "-p", "no:cacheprovider")
+    assert done.returncode == 0 and "ran there: test_t.py::test_photo (needs camera)" in done.stderr, done.stderr
+    (asked,) = laptop.read_text().splitlines()
+    assert asked.startswith("ROOM_MAY=0 run --needs 1G --as ") and "the tests left" in asked
 
 
 @pytest.fixture

@@ -23,6 +23,7 @@ from check_runs import SILENT
 
 COMMIT = "c0ffee" * 6
 PLAIN, GPUS, HERE = "agent@plain", "agent@gpus", "me@here"
+REFUSAL = "room: this laptop takes no heavy run while another machine answers"
 GPU_TEST = json.dumps({"test": "t.py::test_forward", "needs": ["gpu"], "here": False})
 
 
@@ -109,12 +110,16 @@ class Machines:
         self.here = "x86_64 nix mem=8G"
         self.dirty = ""
         self.in_shell = False
+        self.may: Callable[[], int] | None = None
+        """What `room may` exits with here; without it, `room` knows no such question."""
         self.fails = 0  # `hosts place`'s exit where it is none of its answers
         self.reports: list[str] = []
         self.no_send: set[str] = set()
         self.drops = ""
         """The step at which the line drops, once and for a minute."""
         self.made = {"out.xml": "file", "shots": "directory"}
+        self.only: dict[str, list[str]] = {}
+        """The tests the run in each tree is for, where it is not for all."""
         self.trees: list[tuple[str, str]] = []
         """Those not removed yet."""
         self.runs: list[SimpleNamespace] = []
@@ -143,8 +148,19 @@ class Machines:
         code = self.fails or (run_checks.UNPLACED if not could else run_checks.WAITS if could[0]["refusal"] else 0)
         return subprocess.CompletedProcess(args, code, json.dumps(could), "none takes it\n" if code else "")
 
+    def room(self, *args: str) -> subprocess.CompletedProcess[str]:
+        if args == ("run", "--help"):
+            return subprocess.CompletedProcess(args, 0, "usage: room run [--needs STR]" + (" [--may]" if self.may else ""), "")
+        assert args[:2] == ("may", "--as") and self.may
+        exits = self.may()
+        return subprocess.CompletedProcess(args, exits, "", f"{REFUSAL}\n" if exits == run_checks.REFUSED else "")
+
     def git(self, repo: Path, *args: str) -> str:
         return {"--porcelain": self.dirty, "--local-env-vars": "GIT_DIR\nGIT_CONFIG_COUNT", "--show-toplevel": str(self.repo), "--verify": COMMIT}[args[1]]
+
+    def write(self, host: str, tree: str, name: str, text: str) -> None:
+        if name == "only":
+            self.only[tree] = text.split()
 
     def make(self, host: str, tree: str) -> None:
         if self.drops == "make":
@@ -154,8 +170,9 @@ class Machines:
         self.trees.append((host, tree))
 
     def start(self, host: str, tree: str, script: str, memory: str, eta: str, label: str, worker: str, offers: str, starts: str, at: str,
-              *command: str, as_worker: bool) -> None:
-        self.runs.append(SimpleNamespace(host=host, memory=memory, eta=eta, label=label, worker=worker, offers=offers.split(), command=command, at=self.at))
+              exempt: str, *command: str, as_worker: bool) -> None:
+        self.runs.append(SimpleNamespace(host=host, memory=memory, eta=eta, label=label, worker=worker, offers=offers.split(), command=command, at=self.at,
+                                         exempt=bool(exempt), only=self.only.get(tree, [])))
 
     def followed(self, host: str, tree: str, log, show: Callable[[bytes], object]) -> str | None:
         while True:
@@ -214,13 +231,14 @@ class Machines:
 def machines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Machines]:
     clock = Clock()
     stand_in = Machines(tmp_path, clock)
-    for name in ("git", "make", "start", "followed", "on", "copy", "remove"):
+    for name in ("git", "make", "write", "start", "followed", "on", "copy", "remove"):
         monkeypatch.setattr(on_host, name, getattr(stand_in, name))
     for name, value in dict(home_of=lambda top: top, has_dev_shell=lambda top, commit: stand_in.in_shell, lacking=lambda host, tree, sent: [1_500_000],
-                            send=lambda *_: None, write=lambda *_: None, this_host=lambda: HERE, leave_uvs_environment=lambda env: None,
+                            send=lambda *_: None, this_host=lambda: HERE, leave_uvs_environment=lambda env: None,
                             answers=lambda host: not stand_in.is_away(host), hang_up=lambda: None).items():
         monkeypatch.setattr(on_host, name, value)
     monkeypatch.setattr(run_checks, "hosts", stand_in.hosts)
+    monkeypatch.setattr(run_checks, "room", stand_in.room)
     monkeypatch.setattr(run_checks, "STATE", tmp_path / "state")
     monkeypatch.setattr(run_checks, "LEFT", tmp_path / "state/left")
     monkeypatch.setattr(run_checks, "have_ended_what_is_left", lambda: None)
@@ -286,6 +304,17 @@ def test_a_test_no_machine_takes_fails_the_call_by_name(machines: Machines, call
     assert code == 1 and "ran nowhere: t.py::test_forward (needs gpu)" in said
 
 
+def test_the_tests_left_ask_for_what_they_need_and_not_for_what_the_whole_suite_did(machines: Machines, call) -> None:
+    big = dict(test="t.py::test_big", needs=["gpu", "mem=12G"])
+    machines.reports = [GPU_TEST + "\n" + json.dumps(big | {"here": False}),
+                        json.dumps({"test": "t.py::test_forward", "ran": True}) + "\n" + json.dumps(big | {"here": False}), json.dumps({"test": "t.py::test_big", "ran": True})]
+    code, said, _ = call("--needs", "mem=16G", "make", "test")
+    assert code == 0, said
+    assert [(run.host, run.memory, run.label) for run in machines.runs] == [
+        (PLAIN, "16G", "make test"), (GPUS, "", "make test, the tests left"), (GPUS, "12G", "make test, the tests left")]
+    assert "mem=4G" in machines.runs[1].offers and "mem=12G" in machines.runs[2].offers
+
+
 def test_a_call_that_failed_waits_for_no_room_for_the_tests_it_left(machines: Machines, call) -> None:
     machines.reports, machines.does[PLAIN], machines.room_from = [GPU_TEST], [run_checks.STARTS, 2], {GPUS: 60}
     code, said, _ = call("make", "test")
@@ -297,6 +326,74 @@ def test_the_tests_a_failed_run_left_go_to_this_machine_where_no_other_offers_wh
     del machines.offers[GPUS]
     code, said, _ = call("make", "test")
     assert (code, [run.host for run in machines.runs]) == (2, [PLAIN, HERE]) and "ran nowhere" not in said
+
+
+# --- a laptop, which takes a check only while no other machine answers
+
+
+def closed(machines: Machines) -> Callable[[], int]:
+    """`room may` on a closed laptop, by the rule max set on 2026-12-30."""
+    return lambda: 0 if all(map(machines.is_away, (PLAIN, GPUS))) else run_checks.REFUSED
+
+
+def test_a_check_waits_for_a_full_machine_before_a_closed_laptop_takes_it(machines: Machines, call) -> None:
+    machines.offers = {HERE: ["x86_64"], **machines.offers}
+    machines.may, machines.room_from = closed(machines), {PLAIN: 5000, GPUS: 1e6}
+    machines.does = {PLAIN: ["room: it waits\n", 5000.0, run_checks.STARTS, 0]}
+    code, said, _ = call("make", "test")
+    assert (code, [run.host for run in machines.runs]) == (0, [PLAIN]) and said.count(REFUSAL) == 1
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_closed_laptop_takes_a_check_once_no_other_machine_answers(machines: Machines, call, listed: bool) -> None:
+    machines.offers = {**machines.offers, **({HERE: ["x86_64"]} if listed else {})}
+    machines.may, machines.away = closed(machines), {PLAIN: (50, 1e6), GPUS: (600, 1e6)}
+    machines.does, machines.room_from = {PLAIN: [run_checks.STARTS, 9000.0], GPUS: ["room: it waits\n", 9000.0]}, {GPUS: 1e6}
+    code, _, _ = call("make", "test")
+    assert code == 0 and [run.host for run in machines.runs] == [PLAIN, GPUS, HERE] and 600 <= machines.runs[-1].at <= 600 + SILENT + run_checks.LOOK
+    assert not any(run.exempt for run in machines.runs)
+
+
+@pytest.mark.parametrize("args", [["--here"], ["--needs", "camera"]])
+def test_a_check_only_a_closed_laptop_could_run_gives_no_result_and_says_why(machines: Machines, call, args: list[str]) -> None:
+    machines.may, machines.here = closed(machines), "camera"
+    code, said, _ = call(*args, "make", "test")
+    assert code == 125 and REFUSAL in said and machines.runs == [] and machines.at == 0
+
+
+def test_a_question_that_fails_is_a_no(machines: Machines, call) -> None:
+    machines.may = lambda: 70
+    code, said, _ = call("--here", "make", "test")
+    assert code == 125 and "`room may` exited 70" in said and machines.runs == []
+
+
+def test_a_laptop_that_refuses_at_the_start_gives_no_red_check_and_may_take_it_later(machines: Machines, call) -> None:
+    answers = iter([0, run_checks.REFUSED])
+    machines.may, machines.does[HERE] = lambda: next(answers), [f"{REFUSAL}\n", run_checks.REFUSED]
+    code, said, _ = call("--here", "make", "test")
+    assert code == 125 and said.count(REFUSAL) == 2 and machines.trees == []
+    machines.may, machines.does[HERE] = lambda: 0, [f"{REFUSAL}\n", run_checks.REFUSED]
+    code, said, _ = call("--here", "make", "test")
+    assert code == 0 and "goes back" in said
+
+
+def test_only_the_tests_no_other_machine_could_run_start_on_a_closed_laptop_unasked(machines: Machines, call) -> None:
+    """D22: the tests of a release that need `claude-shell`, here the camera's. `plain` left one that `gpus` can run, too."""
+    needing = {"t.py::test_photo": ["camera"], "t.py::test_forward": ["gpu"], "t.py::test_film": ["camera", "gpu"]}
+    left = "\n".join(json.dumps(dict(test=test, needs=needs, here=False)) for test, needs in needing.items())
+    machines.offers[HERE], machines.may, machines.here = ["camera"], closed(machines), "camera"
+    machines.reports = [left, json.dumps({"test": "t.py::test_photo", "ran": True}), json.dumps({"test": "t.py::test_forward", "ran": True})]
+    code, said, _ = call("--needs", "mem=16G", "make", "test")
+    assert [(run.host, run.exempt, run.only, run.memory) for run in machines.runs] == [
+        (PLAIN, False, [], "16G"), (HERE, True, ["t.py::test_photo", "t.py::test_film"], ""), (GPUS, False, ["t.py::test_forward", "t.py::test_film"], "")]
+    assert code == 1 and "ran nowhere: t.py::test_film (needs camera, gpu)" in said
+
+
+def test_a_test_a_silent_machine_may_offer_what_it_needs_for_is_no_exception(machines: Machines, call) -> None:
+    machines.offers[HERE], machines.here, machines.reports = ["gpu"], "gpu", [GPU_TEST]
+    machines.may, machines.away = closed(machines), {GPUS: (0, 1e6)}
+    code, said, _ = call("make", "test")
+    assert code == 1 and [run.host for run in machines.runs] == [PLAIN] and REFUSAL in said and "ran nowhere: t.py::test_forward" in said
 
 
 # --- a machine that goes silent, dies, or has no room
