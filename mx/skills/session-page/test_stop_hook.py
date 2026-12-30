@@ -1078,7 +1078,7 @@ def test_a_turn_that_ends_on_a_chat_reply_and_wrote_no_record_gets_the_reply_as_
     said = turns_on(page)[chat.stem]
     assert said.startswith("chat "), "a chat turn shows chat where a record shows its number"
     head = re.search(r'<div class="chat-head">.*?</summary>', elements(page, chat.stem)[chat.stem], re.S).group(0)
-    assert text_of(head).startswith(f"you {SPOKEN_AFTER['message']['content']}")
+    assert 'class="said you"' in head and SPOKEN_AFTER["message"]["content"] in text_of(head)
     assert [anchor for anchor, turn in elements(page, r"t\d+").items() if re.match(r"<details\b[^>]*\bopen\b", turn)] == ["t04"]
 
 

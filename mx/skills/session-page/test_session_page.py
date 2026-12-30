@@ -1393,5 +1393,95 @@ def test_a_render_cut_short_leaves_the_page_that_stood(worked_example: Path, tra
     assert {name: (worked_example / name).read_text() for name in stood} == stood
 
 
+AGY = Path(__file__).resolve().parents[2] / "adapters" / "agy" / "fixtures" / "transcript.jsonl"
+JOB_ENDED = "Job Lint-API ended with exit 0 after 2 min: `make`. `job log Lint-API` shows its output."
+
+
+@pytest.mark.parametrize("sent, sender, icon, label, text", [
+    (None, "background task", "A background task", "**Background task**", "Command exited with code 0."),
+    (JOB_ENDED, "job Lint-API", "A job", "**Job Lint-API**", JOB_ENDED),
+], ids=["a finished task", "a job's end"])
+def test_a_turn_antigravity_started_shows_the_message_that_started_it(tmp_path: Path, sent: str | None, sender: str, icon: str, label: str, text: str) -> None:
+    """The recorded conversation's last turn was started by the message agy gave it as a background task finished, or
+    by `sent` in its place. That turn shows it under its sender, not as the user's; the one before shows the user's prompt."""
+    lines = [json.loads(line) for line in AGY.read_text().splitlines()]
+    woken = max(i for i, line in enumerate(lines) if line["type"] == "SYSTEM_MESSAGE")
+    if sent:
+        head, tail = lines[woken]["content"].split(" content=")[0], "\n</SYSTEM_MESSAGE>"
+        lines[woken]["content"] = f"{head} content={sent}{tail}"
+    transcript = tmp_path / "transcript_full.jsonl"
+    transcript.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    directory = tmp_path / "agent" / "sessions" / DRAWN
+    (directory / "turns").mkdir(parents=True)
+    for line in (lines[woken - 1], lines[-1]):
+        at = datetime.fromisoformat(line["created_at"]) + timedelta(milliseconds=500)
+        chat_path(directory / "turns", at).write_text(chat_record("ok", at))
+    last, before = view_of(directory, transcript).rows
+    assert before.turn.messages[-1].startswith("Run the shell command") and not before.turn.sent
+    assert not last.turn.messages and [s.name for s in last.turn.sent] == [sender]
+    page = render_session(directory, transcript, now=NOW)
+    drawn = elements(page, TURN_ANCHOR)[last.key]
+    shown = text_of(drawn)
+    assert f'aria-label="{icon}"' in drawn and text in shown
+    assert not any(wrong in shown for wrong in ("SYSTEM_MESSAGE", "priority=", "another session", "no message of yours"))
+    assert label in json.loads(re.search(r'<script type="application/json" id="sources">(.*?)</script>', page, re.S)[1])["session"]
+
+
+PEER = 'Another Claude session sent a message:\n<cross-session-message from-name="lead">\n{}\n</cross-session-message>'
+JOB = "Job {} ended with exit 0 after 2 min: `make`."
+
+
+def chatted(tmp_path: Path, *turns: tuple[str | None, str]) -> tuple[Path, Path]:
+    """A session of chat turns a minute apart: what started each, where the transcript has it, and its reply."""
+    directory, transcript = tmp_path / "agent" / "sessions" / DRAWN, tmp_path / "t.jsonl"
+    (directory / "turns").mkdir(parents=True)
+    lines = []
+    for n, (said_first, reply) in enumerate(turns):
+        at = datetime(2026, 10, 5, 9, n, tzinfo=UTC)
+        if said_first:
+            lines.append({"type": "user", "timestamp": at.isoformat(), "message": {"role": "user", "content": said_first}})
+        chat_path(directory / "turns", at + timedelta(seconds=30)).write_text(chat_record(reply, at + timedelta(seconds=30)))
+    transcript.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    return directory, transcript
+
+
+def runs_on(page: str) -> dict[str, str]:
+    """Each run of the feed: its row, as text, to all it holds."""
+    return {text_of(run.split("</summary>")[0]): text_of(run) for run in elements(page, r"run-chat-\w+").values()}
+
+
+def test_automatic_chat_turns_in_a_row_are_one_row_that_says_their_replies_and_what_started_them(tmp_path: Path) -> None:
+    page = render_session(*chatted(tmp_path, ("Build it.", "Building it now."), (JOB.format("lint"), "ok"), (PEER.format("merged"), "Still building."), (JOB.format("types"), "ok"), (JOB.format("lint"), "ok")), now=NOW)
+    assert list(runs_on(page)) == ["chat 4 replies ok, Still building lint ×2 types lead"]
+    [held] = runs_on(page).values()
+    assert all(message in held for message in ("Job lint ended with exit 0", "Job types ended with exit 0", "merged")), "each message is in there"
+    assert "Build it." not in held and "Build it." in text_of(page)
+
+
+@pytest.mark.parametrize("started, reply", [
+    ("And now?", "ok"), (JOB.format("build"), "The build is through; I have started the landing."), (JOB.format("build"), "Land it?"), (JOB.format("build"), "ok\n\n- one"),
+], ids=["the user typed", "a sentence to read", "a question", "more than a line"])
+def test_a_chat_turn_that_holds_something_for_the_user_stays_in_the_feed_and_ends_the_run(tmp_path: Path, started: str, reply: str) -> None:
+    quiet = (JOB.format("lint"), "ok")
+    runs = runs_on(render_session(*chatted(tmp_path, quiet, quiet, quiet, (started, reply), quiet, quiet), now=NOW))
+    assert [row[:14] for row in runs] == ["chat 2 replies", "chat 3 replies"]
+
+
+def test_what_failed_is_named_first_in_a_runs_row(tmp_path: Path) -> None:
+    failed = JOB.replace("exit 0", "exit 2")
+    lost = "Job {} lost its runner: it was killed."
+    page = render_session(*chatted(tmp_path, (lost.format("bench"), "ok"), (failed.format("lint"), "ok"), (JOB.format("lint"), "ok")), now=NOW)
+    assert list(runs_on(page)) == ["chat 3 replies ok lint failed bench failed lint"]
+
+
+def test_a_reply_to_nothing_the_transcript_names_is_automatic(tmp_path: Path) -> None:
+    """Claude Code starts a turn when its own background task ends, and the user typed nothing for it."""
+    assert list(runs_on(render_session(*chatted(tmp_path, ("Go.", "Going."), (None, "ok"), (None, "ok")), now=NOW))) == ["chat 2 replies ok"]
+
+
+def test_an_automatic_chat_turn_alone_is_its_own_row(tmp_path: Path) -> None:
+    assert runs_on(render_session(*chatted(tmp_path, ("Go.", "Going."), (JOB.format("lint"), "ok")), now=NOW)) == {}
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

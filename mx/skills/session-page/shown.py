@@ -67,7 +67,7 @@ from session_page import (  # noqa: E402
     AGENT_REPO, PAGES, RecordError, Session, linked_by, made_page, read_session, said,
 )
 from session_dir import page_name  # noqa: E402
-from transcripts import SHELLS, WRITES, loaded  # noqa: E402
+from transcripts import JOB_SAYS, SHELLS, WRITES, loaded  # noqa: E402
 import trial  # noqa: E402
 
 RUNS = Path(os.environ.get("MODEL_RUNS_LOG") or Path.home() / "logs" / "agent" / "runs.jsonl")  # the run log
@@ -273,12 +273,12 @@ RUNS_CODE = re.compile(r"\b(python3?|uv|node|bun)\b|[\w-]\.(py|ts|js|sh)\b")
 WRITES_FILE = re.compile(r"write_text|writeFile|\.write\(|open\([^)\n]*,\s*['\"][wa]")
 ONLY_LOOKS = re.compile(r"cold.read|render.lint|playwright|chromium|file://")
 MX_NAMED = re.compile(r"/mx/(\d+\.\d+\.\d+)/")
-JOB_SAYS = re.compile(r"Job \S+ (ended with exit|is still running|lost its runner)")  # `mx/bin/job`, whose messages a transcript holds as the user's
 
 
 def showings(session: Session, home: Path, entries: list[dict], calls: list[Call], versions: list[tuple[datetime, str]], logged: dict[tuple[str, int, str], dict]) -> list[Showing]:
     """Each page each turn of the session showed. `calls` are its and its subagents', oldest first, `versions` is each mx version its transcript names and when, `logged`
     the log's shown pages by session, turn and path."""
+    # a Claude Code transcript holds a job's messages as the user's
     told = [(at, text) for at, text in said(entries) if not JOB_SAYS.match(text)]
     ends = sorted(item.written for item in (*session.turns, *session.chats) if item.written)
     out = []
