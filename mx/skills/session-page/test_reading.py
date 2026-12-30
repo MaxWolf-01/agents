@@ -678,12 +678,12 @@ AT = datetime(2026, 10, 5, 9, 1, tzinfo=UTC)
 # How each row changes the worked example's four records and session.md, and the line it then
 # prints under the directory.
 NEXT = {
-    "no records yet": (shutil.rmtree, "01.md · 0 written · session.md not yet written"),
+    "no records yet": (shutil.rmtree, "01.md · next question: Q1 · next to-do: A1 · 0 written · session.md not yet written"),
     "a gap and a chat turn": (lambda d: ((d / "turns/04.md").rename(d / "turns/06.md"),
                                          chat_path(d / "turns", AT).write_text(chat_record("On it.", AT))),
-                              "07.md · 4 written · session.md written"),
+                              "07.md · next question: Q8 · next to-do: A1 · 4 written · session.md written"),
     "a record that does not parse": (lambda d: (d / "turns/04.md").write_text("no frontmatter\n"),
-                                     "05.md · 4 written · session.md written"),
+                                     "05.md · next question: Q7 · next to-do: A1 · 4 written · session.md written"),
 }
 
 

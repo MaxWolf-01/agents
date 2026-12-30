@@ -392,7 +392,7 @@ def agent_repo(own_home: Path) -> Path:
     (work / "pickup").symlink_to(ROOT / "mx/skills/handoff/pickup.py")
     (work / "hand-off").write_text("""#!/bin/sh -e
 mkdir -p agent/handoffs
-printf -- '---\\nsession: %s\\n---\\n\\n# Next\\n\\nGo on.\\n' "$(session-page --id)" > "agent/handoffs/$1.md"
+printf -- '---\\nsession: %s\\ngoes-on: here\\n---\\n\\n# Next\\n\\nGo on.\\n' "$(session-page --id)" > "agent/handoffs/$1.md"
 git -C agent add handoffs
 git -C agent commit -qm "hand off $1"
 """)
@@ -567,6 +567,32 @@ def test_a_context_cleared_after_a_handoff_is_offered_it(start: Callable[..., Re
     offered = f"Continue from {agent_repo}/handoffs/next.md: first run"
     assert any(offered in said for said in Model.heard), "the model is not told of it"
     assert window.record()["id"] == session
+
+
+@pytest.mark.starts_process
+@pytest.mark.skipif(not THERE[Claude], reason="needs claude")
+def test_a_session_goes_on_in_a_fresh_context_when_it_judges_so_with_nobody_pressing(host: Callable[..., Real], agent_repo: Path, own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a hub that runs by its path, and a context under every mark."""
+    socket = Path(os.environ["TMUX_TMPDIR"]) / "hub"
+    monkeypatch.setenv("CONTAINER_HUB_SOCKET", str(socket))
+    with (own_home / "hub.log").open("w") as log:
+        hub = subprocess.Popen([ROOT / "mx/bin/container-hub", "--socket", socket, "--url", "http://hub.invalid"], stderr=log)
+    try:
+        until(socket.exists, lambda: (own_home / "hub.log").read_text())
+        window = host(Claude)
+        assert window.says("said first")
+        session, wrote = window.record()["id"], window.context()
+        hands_off(window, agent_repo, "next")
+        told = lambda of: next((said for said in Model.heard if of in said), "")
+        until(lambda: told(f"Continue from {agent_repo}/handoffs/next.md: first run"), lambda: f"it does not go on:\n{window.screen()}\n{(own_home / 'hub.log').read_text()}")
+        assert told("can go on in a fresh context whenever you judge it worth it"), "it was not told that it may"
+        assert "said first" not in told(f"Continue from {agent_repo}/handoffs/next.md: first run"), "the context is not a fresh one"
+        assert (window.record()["id"], [c["id"] for c in window.record()["contexts"]]) == (session, [wrote, window.context()])
+        units = lambda: [u["unit"] for u in json.loads(subprocess.run(["curl", "-s", "--unix-socket", socket, "http://hub/api/hub"], capture_output=True, text=True).stdout)["units"] if u["unit"] != "loose"]
+        until(lambda: units() == [window.context()], lambda: f"the hub does not list the one session: {units()}")
+    finally:
+        hub.terminate()
+        hub.wait()
 
 
 @pytest.mark.starts_process

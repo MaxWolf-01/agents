@@ -47,6 +47,8 @@ export interface Start {
   unhide?: boolean;
   /** Callback invoked once the unit lands (e.g. handOff status/refusal). */
   onLand?: (() => void) | null;
+  /** The rail lists its session already, in the context before. */
+  listed?: boolean;
 }
 
 export interface Rail {
@@ -208,7 +210,7 @@ export const projectNamed = (path: string) => path.replace(/\/+$/, "").split("/"
 export function listed(r: Rail): Row[] {
   const numbered = r.units.filter((u) => u.number), rest = numbered.filter((u) => !u.place), pins = numbered.filter((u) => u.place);
   const groupOf = (u: Pick<Placed, "host" | "project">) => viewGroup(r.view, u);
-  const starts = r.starts.map((s) => ({ s, group: groupOf(r.units.find((u) => u.unit === s.unit) ?? { host: s.host, project: projectNamed(s.project) }) }));
+  const starts = r.starts.filter((s) => !s.listed).map((s) => ({ s, group: groupOf(r.units.find((u) => u.unit === s.unit) ?? { host: s.host, project: projectNamed(s.project) }) }));
   const groups = r.view.group ? [...new Set([...rest.map(groupOf), ...starts.map((s) => s.group)])].sort((a, b) => a.localeCompare(b)) : [""];
   return [...pins.map((u) => unitRow(r, u)), ...groups.flatMap((g) => {
     const rows = [...rest.filter((u) => groupOf(u) === g).map((u) => unitRow(r, u)), ...starts.filter((s) => s.group === g).map((s) => startRow(r, s.s))];

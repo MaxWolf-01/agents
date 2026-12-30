@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { row, NET } from "./fixtures.ts";
-import { addressOf, base, hosted, hostIn, hostOf, keyIn, keyOf, outgoing, toHost, under, unitAt } from "./hosts.ts";
+import { row, unit, NET } from "./fixtures.ts";
+import { addressOf, base, hosted, hostIn, hostOf, keyIn, keyOf, lasting, named, outgoing, toHost, under, unitAt } from "./hosts.ts";
 
 test("a unit of this host keeps its key, a peer's is keyed under its host and back", () => {
   expect([keyIn(NET, "pc", "s1"), keyIn(NET, "laptop", "s1"), keyIn(NET, "laptop", null)]).toEqual(["s1", "laptop/s1", null]);
@@ -10,6 +10,13 @@ test("a unit of this host keeps its key, a peer's is keyed under its host and ba
 test("a unit has an address of its own, a peer's under its host, and the homepage the hub's root", () => {
   expect(["s1", "laptop/s1", "a b/s1", null].map(addressOf)).toEqual(["/u/s1", "/u/laptop/s1", "/u/a%20b/s1", "/"]);
   expect(["/u/s1", "/u/laptop/s1", "/u/a%20b/s1", "/", "/landscape"].map(unitAt)).toEqual(["s1", "laptop/s1", "a b/s1", null, null]);
+});
+
+test("a session's unit has one name in every context, and is found by it, by its key and by the contexts before it, each on its own host", () => {
+  const units = [unit("c3", { called: "k7m4", contexts: ["c1", "c2"] }), unit("laptop/d2", { called: "k7m4", contexts: ["d1"] }), unit("plain")];
+  expect(units.map(lasting)).toEqual(["k7m4", "laptop/k7m4", "plain"]);
+  expect(["k7m4", "c1", "c3", "laptop/k7m4", "laptop/d1", "laptop/c1", "d1", "", null].map((key) => named(units, key)?.unit ?? null))
+    .toEqual(["c3", "c3", "c3", "laptop/d2", "laptop/d2", null, null, null, null]);
 });
 
 test("a peer's address goes through its relay and back, whole or from the root, and any other stays as it is", () => {

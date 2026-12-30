@@ -537,13 +537,14 @@ BEFORE = "46944b2a-c996-4889-b308-48c1d884a675"  # the session the worked exampl
 AFTER = "b3e0a9d2-5f17-4c8e-9e21-6a4d0c7f8e13"  # a session that continues the worked example
 
 
-def test_the_lines_under_the_title_link_the_sessions_before_after_and_forked(
+def test_the_lines_under_the_title_link_the_sessions_after_and_forked_and_the_turns_end_on_the_one_before(
     worked_example: Path, transcript: Path, tmp_path: Path, clock_in: Callable[[str], None],
 ) -> None:
     """pages-link-across-handoffs and session-page-shows-its-fork: under its title, the page names
-    the session it continues, each that continues it, and the session it forks with that session's
+    each session that continues it, and the session it forks with that session's
     host, each by its title where it has one, linked to that session's page; the forked one's is
-    the copy the forking host keeps, so the page opened from disk carries it."""
+    the copy the forking host keeps, so the page opened from disk carries it. The context before is no page of its own to
+    go to: its turns follow this one's."""
     before, after = worked_example.parent / BEFORE, worked_example.parent / AFTER
     before.mkdir()
     (before / "session.md").write_text("# Plan the ledger import\n")
@@ -557,11 +558,18 @@ def test_the_lines_under_the_title_link_the_sessions_before_after_and_forked(
     (copy / PAGE).write_text("<html></html>")
     (worked_example / FORKED_FROM).write_text(json.dumps(FORK_RECORD | {"page": str(copy)}))
     clock_in("Europe/Berlin")  # two hours ahead of the record's UTC in October
-    line = elements(render_session(worked_example, transcript, now=NOW), "handoffs")["handoffs"]
-    assert text_of(line) == "Plan the ledger import b3e0a9d2 Grill the saved views"
-    assert re.findall(r'href="([^"]+)"', line) == [(before / PAGE).as_uri(), (after / PAGE).as_uri(), (copy / PAGE).as_uri()]
+    (before / "turns").mkdir()
+    for day, name in (("2026-09-20", "01"), ("2026-09-21", "02")):
+        (before / "turns" / f"{name}.md").write_text(f"---\ndate: {day}\n---\n\n# Turn {name}\n")
+    (worked_example / "handoff.md").write_text("# Go on\n")
+    page = render_session(worked_example, transcript, now=NOW)
+    [end] = re.findall(r'<div class="context-end".*?</div>', page)
+    assert text_of(end) == "fresh context handoff before it: Plan the ledger import 2 earlier turns 2026-09-20 – 2026-09-21"
+    assert re.findall(r'href="([^"]+)"', end) == [(worked_example / "handoff.md").as_uri(), (before / PAGE).as_uri()]
+    line = elements(page, "handoffs")["handoffs"]
+    assert text_of(line) == "b3e0a9d2 Grill the saved views"
+    assert re.findall(r'href="([^"]+)"', line) == [(after / PAGE).as_uri(), (copy / PAGE).as_uri()]
     assert [html.unescape(t).split("\n") for t in re.findall(r'data-tip="([^"]+)"', line)] == [
-        ["The session this one continues", "It wrote the handoff this one picked up.", BEFORE],
         ["A session that continues this one", "It picked up a handoff this one wrote.", AFTER],
         ["Forks a session of pc", "This one started from its transcript as pulled 2026-10-23 11:12.", FORKED],
     ], "what a word said beside each link is its icon's tooltip, with the session's id"

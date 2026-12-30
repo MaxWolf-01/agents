@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { NET, unit } from "./fixtures.ts";
-import { arrangementIn, laidOut, layoutOf, layoutSignature, nearestTo, nodeOf, paneBeside, panelsOf, tabBeside, unitAt, type Arrangement, type Doc, type Laid, type Node } from "./layout.ts";
+import { arrangementIn, followed, laidOut, layoutOf, layoutSignature, nearestTo, nodeOf, paneBeside, panelsOf, tabBeside, unitAt, type Arrangement, type Doc, type Laid, type Node } from "./layout.ts";
 import type { Page } from "./pages.ts";
 
 const page = (id: string, group: string, over: Partial<Page> = {}): Page => ({ id: `${group}~${id}`, mid: id, group, url: `/f/${id}.html`, path: null, tracker: null, ticket: null, kind: "show",
@@ -46,6 +46,14 @@ test("panes resized and a page put beside another stay so, a page opened later g
 test("a reload lays a unit out as this browser kept it", () => {
   const kept = arrangementIn(arranged, "a")!;
   expect(shape(lay(three, { stored: (U) => (U === "a" ? kept : null) }).tree)).toEqual({ x: ["plan*", "diff*", "plot*"], weights: [3, 1, 2] });
+});
+
+test("a unit whose session goes on in another context keeps its panels, its pages' views and the arrangement of them", () => {
+  const as = (key: string) => ({ units: [unit(key, { number: 1, first: 1, called: "k7m4" })], current: key }), of = (key: string) => three.map((m) => ({ ...m, id: `k7m4~${m.mid}`, group: key }));
+  const first = doc(lay(of("a"), as("a"))), wide = { ...first, root: { ...(first.root as Extract<Node, { kind: "split" }>), weights: [3, 1] } };
+  const next = lay(of("c"), { ...as("c"), before: followed(wide, (U) => (U === "a" ? "c" : U)) });
+  expect(next.tree).toEqual(wide.root);
+  expect([...next.views].map(([id, v]) => [id, v.params.group])).toEqual(three.map((m) => [`k7m4~${m.mid}`, "c"]));
 });
 
 test("a page an agent puts in the other pane's lane moves there, unless it sits in a panel of the user's own", () => {

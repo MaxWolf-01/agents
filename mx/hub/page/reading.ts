@@ -1,6 +1,6 @@
 // The hosts' indexes made into the one the tab draws.
 import type { Counted, Details, Index, Judgment, Life, LifeItem, Mark, Member, Numbers, Ranking, Row, Stale, Tracked, TrackedItem, Unreachable, Usage } from "./contract.ts";
-import { hostOf, hosted, peerOf, type Net } from "./hosts.ts";
+import { hostOf, hosted, lasting, peerOf, type Net } from "./hosts.ts";
 
 /** A unit of the index as the tab has it: keyed and addressed by its host, unreachable where that host does not answer. */
 export type Hosted = Row & { host: string; unreachable?: Unreachable | null };
@@ -118,7 +118,8 @@ export function merged(net: Net, own: Index, others: [host: string, index: Index
   };
 }
 
-/** A page two orchestrators opened is a member of each unit under one id; in the layout, where a view's id is unique, it is a view of each. */
+/** A page two orchestrators opened is a member of each unit under one id; in the layout, where a view's id is unique, it is a view of each,
+ * by the unit's lasting name. */
 export const vid = (unit: string, member: string): string => `${unit}~${member}`;
 
 export interface Shown extends Omit<Whole, "units"> {
@@ -132,7 +133,7 @@ export function shownOf(read: Whole, details: ReadonlyMap<string, Details & { ho
   const extra = sought ? details.get(sought) : undefined;
   const units = [...read.units, ...(extra ? [{ ...extra, number: null, found: true } as unknown as Shown["units"][number]] : [])]
     .filter((u) => u.account === null || !hidden.has(u.account)).map((u) => ({ ...details.get(u.unit), ...u }));
-  return { ...read, units, members: units.flatMap((u) => ((u as Partial<Details>).members ?? []).map((m) => ({ ...m, id: vid(u.unit, m.id), mid: m.id, group: u.unit }))) };
+  return { ...read, units, members: units.flatMap((u) => ((u as Partial<Details>).members ?? []).map((m) => ({ ...m, id: vid(lasting(u), m.id), mid: m.id, group: u.unit }))) };
 }
 
 /** The units of `held` whose details a read lets go: neither laid out nor a hidden account's, whose pages are back as you show it. */

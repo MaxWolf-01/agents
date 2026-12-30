@@ -61,11 +61,32 @@
     if (integrity) Object.assign(s, { integrity, crossOrigin: "anonymous" })
     document.head.append(s)
   })
+  // the steps of an earlier context's turns by the file they are in, each file read once; undefined until it is, null where there is none
+  const earlier = new Map()
+  const loadEarlier = (src) => {
+    if (earlier.has(src)) return
+    earlier.set(src, undefined)
+    reads = reads.then(async () => {
+      const own = window.toolCalls
+      window.toolCalls = null
+      await script(src).catch(() => {})
+      for (const steps of Object.values(window.toolCalls ?? {})) for (const s of steps) if (s.images) s.images = s.images.map((image) => new URL(image, src).href)
+      earlier.set(src, window.toolCalls)
+      window.toolCalls = own
+      if (isOpen()) draw()
+    })
+  }
+  const stepsOf = (b) => {
+    if (!b.dataset.calls) return window.toolCalls?.[b.id]
+    loadEarlier(b.dataset.calls)
+    return earlier.get(b.dataset.calls)?.[b.dataset.turn]
+  }
+  let reads = Promise.resolve()  // one file after the other, since each sets the same `toolCalls`
   let loading = false, settled = false  // whether tool-calls.js was asked for, and whether it came or failed
   const load = () => {
     if (loading) return
     loading = true
-    script(nowRow.dataset.src).catch(() => {}).finally(() => { settled = true; if (isOpen() && shownFor !== LIVE) draw() })
+    reads = script(nowRow.dataset.src).catch(() => {}).finally(() => { settled = true; if (isOpen() && shownFor !== LIVE) draw() })
     script(HLJS, HLJS_SRI).then(() => panel.querySelectorAll("pre.code").forEach(colourOnSight), () => {})
   }
   // the turn under way's calls as the file has them now, null with none under way; no file is none either
@@ -182,7 +203,7 @@
   const label = (b) => {
     if (b === LIVE) return '<span class="now-line"></span>'
     if (!b) return "no turn yet"
-    return `<span class="v-num">${b.matches("details.turn") ? b.id.slice(1) : "chat"}</span> ${esc(gist(b))}`
+    return `<span class="v-num">${b.matches("details.turn") ? numberOf(b) : "chat"}</span> ${esc(gist(b))}`
   }
   const gist = (b) => ticks[blocks.indexOf(b)].querySelector(".hl").textContent
   let shownFor = null
@@ -262,7 +283,7 @@
     if (!same) { turned = new Set(); colours.clear() }
     shownFor = now
     panel.dataset.level = level
-    const steps = (shownFor === LIVE ? window.liveCalls.steps : window.toolCalls && shownFor && window.toolCalls[shownFor.id]) || []
+    const steps = (shownFor === LIVE ? window.liveCalls.steps : shownFor && stepsOf(shownFor)) || []
     shownSteps = steps
     const did = steps.filter((s) => s.kind !== "said")
     const first = did[0], last = did[did.length - 1]
@@ -270,9 +291,10 @@
     const began = shownFor === LIVE && (window.liveCalls.heard?.[0] ?? first)
     const span = began ? running(began) : !first ? "" : `<span class="took" data-tip="From the first step to the last">${took(secs(first.at, last.done || last.at))}</span>`
     const work = stretches(steps, shownFor === LIVE)
+    const from = shownFor?.dataset?.calls, calls = from ? earlier.get(from) : settled ? window.toolCalls ?? null : undefined
     const empty = shownFor === LIVE ? "no tool calls yet"
-      : !settled ? "loading the tool calls…"
-      : !window.toolCalls ? "the tool calls are not beside this page: the next turn's render writes them"
+      : calls === undefined ? "loading the tool calls…"
+      : !calls ? from ? "the tool calls are not beside that turn's page" : "the tool calls are not beside this page: the next turn's render writes them"
       : "no tool calls for this turn"
     panel.innerHTML = `
       <div class="log-head">

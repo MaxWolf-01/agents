@@ -167,11 +167,11 @@ CATCH_LINKS = r"""<script>(() => {
   try { caught = top.wcCatch; } catch {}
   if (caught) { try { caught(window); } catch {} return; }
   const relay = location.pathname.match(/^\/h\/[^/]+(?=\/)/)?.[0] ?? "";
-  addEventListener("DOMContentLoaded", () => {
-    for (const a of document.querySelectorAll('a[href^="file:" i]')) {
-      try { const u = new URL(a.href); a.href = `${relay}/f${u.pathname}${u.search}${u.hash}`; } catch {}
-    }
-  });
+  const FILE = 'a[href^="file:" i]';
+  const served = (a) => { try { const u = new URL(a.href); a.href = `${relay}/f${u.pathname}${u.search}${u.hash}`; } catch {} };
+  addEventListener("DOMContentLoaded", () => document.querySelectorAll(FILE).forEach(served));
+  // one a script put there since, as it is about to be followed
+  for (const ev of ["pointerdown", "focusin", "click"]) addEventListener(ev, (e) => { const a = e.target.closest?.(FILE); if (a) served(a); }, true);
 })();</script>""".encode()
 # The call goes after a byte order mark and a doctype; ahead of either, it would put the page in quirks mode.
 FIRST = re.compile(rb"(?:\xef\xbb\xbf)?(?:(?:\s|<!--.*?-->)*<!doctype[^>]*>)?", re.I | re.S)
@@ -322,7 +322,7 @@ class Serving:
         session = body.get("session") or None
         # a session page heads its own session's unit, wherever it was clicked; the hub tab names the unit any other link
         # was clicked in; anything else goes to the session's
-        key = page.session or (from_page and body.get("unit")) or session or LOOSE
+        key = self.pages.current(page.session or (from_page and body.get("unit")) or session or LOOSE)
         by = body.get("by") or "agent"
         if page.kind == "board":
             return 200, self.open_board(page, key, by)

@@ -699,7 +699,7 @@ while data := os.read(0, 4096):
         (said.parent / f"{CARRIED}.jsonl").write_text(json.dumps({"type": "user", "sessionId": CARRIED}) + "\n")
         status_code, answer = asked("hand-off")
         carried_line = hub.handoff.pickup_line(str(handoff.resolve())).encode() + (
-            b" The session before you left these jobs running, and a message from each tells you its end: `kappa-bench` "
+            b" The context before you left these jobs running, and a message from each tells you its end: `kappa-bench` "
             b"(`python bench.py '/tmp/bench.png'`).")
         check("...and then types the line that picks up the handoff, naming each of those jobs; pasted as text, though a "
               "command names an image", (200, CARRIED, pasted(b"/clear", carried_line)),
@@ -724,7 +724,7 @@ while data := os.read(0, 4096):
         then.write_text("{}")
         status_code, answer = asked("hand-off")
         check("no new session in the registry within the wait is refused, with only "
-              "the /clear typed", (409, True, pasted(b"/clear")), (status_code, "no new session" in answer.get("error", ""), got(pasted(b"/clear"))))
+              "the /clear typed", (409, True, pasted(b"/clear")), (status_code, "no new context" in answer.get("error", ""), got(pasted(b"/clear"))))
         check("...its log naming the /clear it typed, and why it typed nothing more",
               [f"hand-off of {CONTINUER}, offered hand-off: /clear into {pane}; refused (409): {answer.get('error')}"], logged)
         typed_in.write_bytes(b"")

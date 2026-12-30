@@ -240,8 +240,8 @@ def test_what_was_left_open_stays_on_its_page_while_a_program_with_no_pages_has_
         patch.delenv("CLAUDE_CODE_SESSION_ID")
         for name, value in {"PI_SESSION_ID": NEW, "PI_CODING_AGENT": "true", "MX_PI_PID": str(os.getpid())}.items():
             patch.setenv(name, value)
-        printed, record = pickup.brings(f"---\nsession: {OLD}\n---\n\n# Next\n", no_runs)
-    assert "- Q3 **Which bank first?**" in printed and record is None
+        printed = pickup.brings(OLD, no_runs)
+    assert "- Q3 **Which bank first?**" in printed and "This session's page does not hold them" in printed
     assert waiting(before) == ["Q3", "Q4", "A1", "A2"]
     later = session(NEXT, previous=NEW)
     assert put_on_page(left_open(NEW, no_runs)) is not None
@@ -333,6 +333,32 @@ def test_a_page_that_continues_another_session_is_left_as_it_is(session: Session
     new = session(NEW, previous=NEXT)
     assert put_on_page(left_open(OLD, no_runs)) is None
     assert list((new / "turns").iterdir()) == [] and not (new / "plan").exists()
+
+
+def test_numbers_and_tags_run_on_from_the_contexts_before(session: Session) -> None:
+    session(OLD, ASKED, ASKED_LATER)
+    new = session(NEW, previous=OLD)
+    put_on_page(left_open(OLD, no_runs))
+    said = session_page.where_next(new)
+    assert "/turns/03.md" in said and "next question: Q6 · next to-do: A3 · 0 written" in said
+    last = session(NEXT, previous=NEW)
+    (new / "turns" / "03.md").write_text("---\ndate: 2026-12-22\nanswered:\n  Q5: a\n---\n\n# Third\n\n## To do\n\n- [A3] **Pay the bank**\n")
+    assert "next question: Q6 · next to-do: A4" in session_page.where_next(last), "over a context that asked nothing itself"
+    assert "/turns/04.md" in session_page.where_next(last)
+
+
+def test_a_tag_of_an_earlier_context_is_no_new_questions_even_once_settled(session: Session) -> None:
+    session(OLD, ASKED, "---\ndate: 2026-12-21\nanswered:\n  Q3: a\n---\n\n# Settled\n")
+    new = session(NEW, previous=OLD)
+
+    def asks(tag: str) -> None:
+        (new / "turns" / "03.md").write_text(f"---\ndate: 2026-12-22\n---\n\n# Third\n\n## Questions\n\n- [{tag}] **Which file?**\n  - (a) one\n  - (b) two\n")
+        page = page_of(new)
+        session_page.check_written(page, {new / "turns" / "03.md"}, page.turns[-1])
+
+    with pytest.raises(session_page.RecordError, match="Q3 is a question of an earlier context of this session; the next free tag is Q5"):
+        asks("Q3")
+    asks("Q5")
 
 
 def test_a_second_handoff_of_the_same_session_brings_nothing_twice(session: Session) -> None:
@@ -451,11 +477,39 @@ def test_a_preview_with_nothing_to_print_says_why(session: Session, in_process: 
     assert (done.returncode, done.stdout) == (0, "") and why in done.stderr
 
 
+def test_a_context_cleared_with_no_handoff_is_gone_on_from(session: Session, home: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(home.parent / "lamp")
+    before = session(OLD, ASKED)
+    (before / "session.md").write_text("# The ledger\n")
+    new = session(NEW)
+    rendered: list[Path] = []
+    pickup.go_on_after(OLD, lambda *directories: rendered.extend(directories), no_runs)
+    assert "- A1 **Ask the bank for its statements**" in capsys.readouterr().out and waiting(new) == ["Q3", "Q4", "A1", "A2"]
+    assert [(new / name).read_text() for name in ("previous", "session.md")] == [f"{OLD}\n", "# The ledger\n"] and not (new / "handoff.md").exists()
+    assert rendered == [new, before]
+
+
+def test_what_is_taken_over_twice_keeps_when_it_was_first_asked(session: Session) -> None:
+    asked = session(OLD, ASKED, ASKED_LATER) / "turns"
+    os.utime(asked / "01.md", (1000, 1000))
+    os.utime(asked / "02.md", (2000, 2000))
+    for id, previous in ((NEW, OLD), (NEXT, NEW)):
+        put = session(id, previous=previous)
+        put_on_page(left_open(previous, no_runs))
+    assert {handle: at.timestamp() for handle, at in page_of(put).turns[0].since.items()} == {"Q3": 1000, "Q4": 1000, "A1": 1000, "A2": 1000, "Q5": 2000}
+
+
+def test_a_session_told_to_go_on_after_itself_is_brought_nothing(
+        session: Session, in_process: Callable[..., subprocess.CompletedProcess]) -> None:
+    session(NEW, ASKED)
+    assert in_process(pickup.main, "--after", NEW).stdout == f"The context before, {NEW}, left nothing open.\n"
+
+
 def test_a_page_before_that_does_not_parse_holds_no_handoff_up(
         session: Session, in_process: Callable[..., subprocess.CompletedProcess], capsys: pytest.CaptureFixture[str]) -> None:
     (session(OLD, ASKED) / "session.md").write_text("# The ledger\n\n## No such section\n")
     session(NEW, previous=OLD)
-    assert pickup.brings(f"---\nsession: {OLD}\npurpose: continuation\n---\n\n# Next\n", no_runs) == ("", None)
+    assert pickup.brings(OLD, no_runs) == ""
     assert "left open: not known" in capsys.readouterr().err
     assert "does not parse" in in_process(lambda: pickup.preview(OLD, no_runs)).stderr
 
@@ -464,12 +518,12 @@ def test_a_fork_brings_nothing(session: Session) -> None:
     """Its side-quest is out of the scope of what that page holds."""
     session(OLD, ASKED)
     session(NEW)
-    assert pickup.brings(f"---\nsession: {OLD}\npurpose: fork\n---\n\n# Aside\n", no_runs) == ("", None)
+    assert pickup.brings(pickup.continues(f"---\nsession: {OLD}\npurpose: fork\n---\n\n# Aside\n"), no_runs) == ""
 
 
 def test_a_command_with_neither_a_handoff_nor_a_session_to_preview_is_refused(in_process: Callable[..., subprocess.CompletedProcess]) -> None:
     done = in_process(pickup.main)
-    assert done.returncode == 1 and "takes a handoff, or --preview" in done.stderr
+    assert done.returncode == 1 and "takes a handoff, or --preview or --after" in done.stderr
 
 
 if __name__ == "__main__":

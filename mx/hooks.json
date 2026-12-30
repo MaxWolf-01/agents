@@ -88,11 +88,21 @@
     "SessionStart": [
       {
         "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_when.py context-new ./skills/handoff/checkpoint.py start",
+        "timeout": 10
+      },
+      {
+        "type": "command",
         "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_when.py context-new ./skills/handoff/checkpoint.py started \"$PPID-$(cut -d' ' -f22 /proc/$PPID/stat)\"",
         "timeout": 30
       }
     ],
     "PreInvocation": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_when.py context-new ./skills/handoff/checkpoint.py start",
+        "timeout": 10
+      },
       {
         "type": "command",
         "command": "env -u CLAUDE_CODE_SESSION_ID ./skills/handoff/checkpoint.py checkpoint",

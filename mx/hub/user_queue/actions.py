@@ -9,9 +9,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ..hub_state import Kept, REVIEW_SAYS, read_json, write_json
+from ..session.handoff import Handoff
 from ..session.ownership import Owner
 from ..other_hubs import LONG_WAIT, Peers, RELAY
-from ..session.panes import Panes
 from .ranking import Queue, with_set_aside
 from ..units import Units
 
@@ -44,8 +44,8 @@ class Refused(Exception):
 class Acts:
     """Every act on what waits on the user, here or on a peer, and the marks they leave."""
 
-    def __init__(self, kept: Kept, owner: Owner, peers: Peers, panes: Panes, queue: Queue, units: Units, *, clock):
-        self.kept, self.owner, self.peers, self.panes, self.queue, self.units, self.clock = kept, owner, peers, panes, queue, units, clock
+    def __init__(self, kept: Kept, owner: Owner, peers: Peers, handoff: Handoff, queue: Queue, units: Units, *, clock):
+        self.kept, self.owner, self.peers, self.handoff, self.queue, self.units, self.clock = kept, owner, peers, handoff, queue, units, clock
         self.under_way: set[str] = set()
         """The items an act is under way on: one that types into a session takes seconds, and a second would type it twice."""
         self.lapsing: threading.Timer | None = None
@@ -103,7 +103,7 @@ class Acts:
             if says := told(key, before, after):
                 if self.kept.review:
                     return 403, {"error": REVIEW_SAYS}
-                status, said = self.panes.type_into(says)
+                status, said = self.handoff.say(says)
                 if status != 200:
                     return status, {**said, "error": f"its session was not told: {said['error']}"}
             with self.kept.lock:
@@ -111,7 +111,7 @@ class Acts:
                 marks = {k: m for k, m in self.marks().items() if max(m.get("at", 0), m.get("until", 0)) > now - MARK_KEPT and k != kept_as}
                 if after:
                     marks[kept_as] = {"sig": item.get("sig"), "at": now, **after}
-                write_json(self.marks_file(), marks)
+                write_json(self.kept.marks_file(), marks)
         except Refused as e:
             return e.status, e.said
         finally:
@@ -122,13 +122,10 @@ class Acts:
         held = self.standing({k.removeprefix(prefix): m for k, m in marks.items() if k.startswith(prefix)}, items)
         return 200, {"ok": True, "queue": held, "mark": held.get(key)}
 
-    def marks_file(self) -> Path:
-        return self.kept.state / "queue.json"
-
     def marks(self) -> dict[str, dict]:
         """What the acts left of the items, by item id: {"sig", "at", "act"?, "until"?, "word"?, "place"?}. "sig" is the item
         as it stood at the act; `standing` tells which still hold."""
-        marks = read_json(self.marks_file())
+        marks = read_json(self.kept.marks_file())
         if not isinstance(marks, dict):
             return {}
         # a mark from before the acts had names

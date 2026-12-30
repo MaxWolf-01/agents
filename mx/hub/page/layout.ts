@@ -1,7 +1,7 @@
 // Where the pages of the units stand in the workspace, rebuilt from the state at every change.
 import type { Row } from "./contract.ts";
 import { pageTitle, shown, type Page } from "./pages.ts";
-import type { Net } from "./hosts.ts";
+import { lasting, type Net } from "./hosts.ts";
 import type { Placed } from "./rail.ts";
 
 /** The workspace's document, as trellis has it. */
@@ -46,7 +46,8 @@ function groupOf(doc: Doc, n: Node): string | null {
   const score = new Map<string, number>();
   for (const v of leaves(n)) {
     const g = doc.views[v]?.params.group;
-    if (g) score.set(g, (score.get(g) ?? (n.id === `g:${g}` || n.id.startsWith(`p:${g}:`) ? 0.5 : 0)) + 1);
+    const name = v.slice(0, v.lastIndexOf("~")); // the unit's lasting one (vid)
+    if (g) score.set(g, (score.get(g) ?? (n.id === `g:${name}` || n.id.startsWith(`p:${name}:`) ? 0.5 : 0)) + 1);
   }
   return [...score].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 }
@@ -99,13 +100,13 @@ const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
 
 /** A page goes into its pane's panel. A pane without one gets one, among the unit's columns in pane order, as wide beside them as the pane
  * is by default. */
-function placed(tree: Node | null, U: string, m: Page, paneAt: PaneAt): Node {
-  const pane = paneOf(m), id = `p:${U}:${pane}`, weight = (n: Node) => PANE_WEIGHT[PANES[rankOf(n, paneAt)]!];
+function placed(tree: Node | null, name: string, m: Page, paneAt: PaneAt): Node {
+  const pane = paneOf(m), id = `p:${name}:${pane}`, weight = (n: Node) => PANE_WEIGHT[PANES[rankOf(n, paneAt)]!];
   const panel: Panel = { kind: "panel", id, views: [m.id], selected: m.id };
   if (!tree) return panel;
   if (find(tree, id)) return within(tree, id, m.id);
-  const row: Split = tree.kind === "split" && tree.axis === "x" && tree.id === `g:${U}` ? tree
-    : { kind: "split", id: `g:${U}`, axis: "x", children: [tree], weights: [weight(tree)] };
+  const row: Split = tree.kind === "split" && tree.axis === "x" && tree.id === `g:${name}` ? tree
+    : { kind: "split", id: `g:${name}`, axis: "x", children: [tree], weights: [weight(tree)] };
   const after = row.children.findIndex((c) => rankOf(c, paneAt) > PANES.indexOf(pane)), at = after < 0 ? row.children.length : after;
   const scale = sum(row.weights) / sum(row.children.map(weight));
   return { ...row, children: row.children.toSpliced(at, 0, panel), weights: row.weights.toSpliced(at, 0, PANE_WEIGHT[pane] * scale) };
@@ -115,13 +116,17 @@ const within = (n: Node, id: string, view: string): Node =>
 
 /** A unit's pages in the arrangement kept of it: a page no longer shown leaves it, a page not in it goes to its pane's panel, and so does
  * one an agent has put in a lane of the other pane since, unless it sits in a panel of the user's own. */
-function treeOf(U: string, pages: readonly Page[], kept: Arrangement | null): Node | null {
+function treeOf(name: string, pages: readonly Page[], kept: Arrangement | null): Node | null {
   const panes = new Map(pages.map((m) => [m.id, paneOf(m)])), paneAt = (v: string) => panes.get(v)!;
-  const moved = (v: string, panel: Panel) => panel.id.startsWith(`p:${U}:`) && !!kept!.panes?.[v] && kept!.panes[v] !== panes.get(v);
+  const moved = (v: string, panel: Panel) => panel.id.startsWith(`p:${name}:`) && !!kept!.panes?.[v] && kept!.panes[v] !== panes.get(v);
   let tree = kept && prune(kept.tree, (v, panel) => panes.has(v) && !moved(v, panel));
-  for (const m of pages) if (!tree || !leaves(tree).includes(m.id)) tree = placed(tree, U, m, paneAt);
+  for (const m of pages) if (!tree || !leaves(tree).includes(m.id)) tree = placed(tree, name, m, paneAt);
   return tree;
 }
+
+/** The document with each page in the unit that `now` says its unit is by now. */
+export const followed = (doc: Doc, now: (U: string) => string): Doc => ({ ...doc, views: Object.fromEntries(Object.entries(doc.views).map(([id, v]) =>
+  [id, v.params.group ? { ...v, params: { ...v.params, group: now(v.params.group) } } : v])) });
 
 /** What the workspace holds of a page. */
 export interface View {
@@ -142,11 +147,12 @@ function visibleViews(s: { units: readonly Placed[]; members: readonly Page[]; c
     if (!list) byGroup.set(m.group, list = []);
     list.push(m);
   }
-  return laidOut(s.units, s.current).map(({ unit: U }) => {
+  return laidOut(s.units, s.current).map((u) => {
+    const U = u.unit;
     const pages = (byGroup.get(U) ?? []).sort((a, b) => a.first - b.first);
     const views: View[] = pages.map((m) => ({ type: m.lane === "code" ? "diff" : "page", id: m.id, title: pageTitle(s.net, s.units, m),
       params: { url: m.url, group: U, ticket: m.ticket, kind: m.kind, pane: paneOf(m) } }));
-    return { unit: U, pages, views };
+    return { unit: U, lasts: lasting(u), pages, views };
   });
 }
 
@@ -166,9 +172,9 @@ export function layoutOf(s: { units: readonly Placed[]; members: readonly Page[]
   select?: string | undefined }): Laid {
   const inFront = (n: Node): Node => n.kind === "split" ? { ...n, children: n.children.map(inFront) } : n.views.includes(s.select!) ? { ...n, selected: s.select! } : n;
   const views = new Map<string, View>();
-  const rows = visibleViews(s).flatMap(({ unit: U, pages, views: unitViews }) => {
+  const rows = visibleViews(s).flatMap(({ unit: U, lasts, pages, views: unitViews }) => {
     for (const v of unitViews) views.set(v.id, v);
-    const tree = treeOf(U, pages, arrangementIn(s.before, U) ?? s.stored(U));
+    const tree = treeOf(lasts, pages, arrangementIn(s.before, U) ?? s.stored(U));
     return tree ? [inFront(tree)] : [];
   });
   if (rows.length < 2) return { tree: rows[0] ?? null, views };

@@ -44,6 +44,11 @@ def said(minute: int, text: object, **more: object) -> dict:
     return {"type": "user", "timestamp": at(minute), "message": {"content": text}, "origin": {"kind": "human"}} | more
 
 
+def queued(minute: int, text: object, mode: str, **more: object) -> dict:
+    """What a turn under way was told."""
+    return {"type": "attachment", "timestamp": at(minute), "attachment": {"type": "queued_command", "prompt": text, "commandMode": mode} | more}
+
+
 def request(**params: object) -> dict:
     return {"type": "api-request", "params": params}
 
@@ -92,8 +97,14 @@ def test_a_line_caught_half_written_is_read_once_it_is_whole(account: Path) -> N
     (said(5, "what was said so far", isCompactSummary=True), False),
     ({"type": "user", "timestamp": at(5), "message": {"content": "<task-notification>x</task-notification>"}}, False),
     ({"type": "user", "timestamp": at(5), "message": {"content": "<local-command-stdout>x</local-command-stdout>"}}, False),
+    (queued(5, "one more thing", "prompt"), True),
+    (queued(5, "<task-notification>x</task-notification>", "task-notification"), False),
+    (queued(5, '<cross-session-message from-name="lead">\nmerged\n</cross-session-message>', "prompt"), False),
+    (queued(5, [{"type": "text", "text": '<cross-session-message from-name="lead">\nmerged\n</cross-session-message>'}], "prompt"), False),
+    (queued(5, "merged", "prompt", origin={"kind": "peer"}), False),
 ], ids=["typed", "naming its type twice", "in blocks", "by an older Claude Code", "a notification", "a hook's", "a tool's result", "no text", "a reload", "undated", "cut",
-        "a compaction's summary", "an older Claude Code's notification", "an older one's command output"])
+        "a compaction's summary", "an older Claude Code's notification", "an older one's command output",
+        "while a turn ran", "a notification while a turn ran", "another session's while a turn ran", "another session's in blocks", "another session's by its origin"])
 def test_a_session_was_prompted_when_its_user_last_wrote(account: Path, line: dict | str, counts: bool) -> None:
     path = wrote(account, ONE, said(1, "start"), line)
     assert read(path).prompted == epoch(5 if counts else 1)

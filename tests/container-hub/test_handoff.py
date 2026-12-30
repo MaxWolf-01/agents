@@ -4,15 +4,20 @@ import contextlib
 import os
 import queue
 import subprocess
+import threading
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
+import fakes
 from fakes import InProcess, page, started
-from hub_checks import ORCHESTRATOR, TREE, WORKER, prompted, transcript_of, written
+from hub_checks import NOVICE, ORCHESTRATOR, TREE, WORKER, line, prompted, transcript_of, written
 
 HANDOFF = "handoffs/2026-12-30-columns.md"
+BESIDE = os.getppid()
+"""A process that runs for as long as this one."""
 
 
 class Terminal:
@@ -22,6 +27,9 @@ class Terminal:
 
     def __init__(self):
         self.sent: list[str] = []
+        self.said: list[tuple[str, str]] = []
+        """The start of each text sent, up to its colon, and the session it was sent to."""
+        self.of = ""
         self.draft, self.fails = "", ""
         self.cleared: Callable[[], None] = lambda: None
         self.looked_at: Callable[[], object] = lambda: None
@@ -38,6 +46,7 @@ class Terminal:
         if self.fails and text != "/clear":
             return self.fails
         self.sent.append(text)
+        self.said.append((text.split(":")[0], self.of))
         if text == "/clear":
             self.cleared()
         return ""
@@ -57,8 +66,16 @@ class Desk:
 
     def runs_on(self, hub) -> None:
         self.hub = self.w.hub = hub
-        self.patch.setattr(hub.panes, "terminal", lambda entry: self.terminal)
-        self.patch.setattr(hub.panes, "tmux", lambda *_, **__: subprocess.CompletedProcess("tmux", 0, str(self.pid), ""))
+        self.patch.setattr(hub.panes, "terminal", self.terminal_of)
+        self.patch.setattr(hub.panes, "tmux", lambda *args, **__: subprocess.CompletedProcess("tmux", 0, str(BESIDE if "%8" in args else self.pid), ""))
+
+    def terminal_of(self, entry: dict) -> Terminal:
+        self.terminal.of = entry["session"]
+        return self.terminal
+
+    def runs_beside(self, session: str) -> None:
+        """Another session runs idle in a pane of its own."""
+        self.w.registered(session, pid=BESIDE, started=started(BESIDE), tmux="columns:@1.%8", cwd=self.alpha)
 
     def runs(self, status: str, session: str = ORCHESTRATOR, **more) -> None:
         self.w.registered(session, status, pid=self.pid, started=started(self.pid), file="the-process", tmux="columns:@0.%7", cwd=self.alpha, **more)
@@ -66,8 +83,8 @@ class Desk:
     def says(self, at: float, text: str = "go on") -> None:
         written(transcript_of(self.w, ORCHESTRATOR), prompted(at, text))
 
-    def commits_handoff(self, at: float) -> None:
-        page(self.handoff, f"---\nsession: {ORCHESTRATOR}\n---\n\n# As of {at}\n")
+    def commits_handoff(self, at: float, goes_on: bool = False) -> None:
+        page(self.handoff, f"---\nsession: {ORCHESTRATOR}\n{'goes-on: here' * goes_on}\n---\n\n# As of {at}\n")
         self.w.answers.commit(self.alpha / "agent", "handoff", int(at), (HANDOFF,))
 
     def box(self, session: str = ORCHESTRATOR) -> dict:
@@ -79,6 +96,12 @@ class Desk:
     def looks(self) -> bool:
         """The hub looks at what it keeps, as it does once it hears of a change."""
         return self.hub.handoff.carry_round(self.hub.at_work)
+
+    def renews(self) -> list[str]:
+        """What it types once it has kept one itself."""
+        self.looks()
+        self.looks()
+        return [text.split(":")[0] for text in self.terminal.sent]
 
 
 @pytest.fixture
@@ -291,3 +314,176 @@ def test_a_hand_off_is_kept_and_taken_back_while_another_session_is_handed_off(d
     desk.commits_handoff(desk.w.clock.now - 50)
     with desk.hub.handoff.handing_off:
         assert (desk.press("hand-off")[0], desk.press("take-back")[0]) == (200, 200)
+
+
+# ---- one nobody pressed
+
+
+def test_a_session_goes_on_in_a_fresh_context_once_it_has_committed_a_handoff_that_says_so(desk: Desk) -> None:
+    now = desk.w.clock.now
+    assert (desk.renews(), "kept" in desk.box()) == ([], False), "it has written none"
+    desk.commits_handoff(now - 40, goes_on=True)
+    assert (desk.renews(), desk.box()["kept"]) == ([], {"waits": now}), "its turn goes on"
+    desk.runs("idle")
+    assert desk.renews() == ["/clear", f"Continue from {desk.handoff.resolve()}"]
+
+
+@pytest.mark.parametrize("why", ["it does not say that the session goes on", "a dispatched worker's"])
+def test_any_other_handoff_waits_for_a_press(desk: Desk, why: str) -> None:
+    if why == "a dispatched worker's":
+        desk.w.workers.add(desk.pid)
+    desk.commits_handoff(desk.w.clock.now - 40, goes_on=why == "a dispatched worker's")
+    desk.runs("idle")
+    assert (desk.renews(), desk.box()["offer"], "kept" in desk.box()) == ([], "hand-off", False)
+
+
+def test_a_session_outside_any_project_goes_on_from_a_handoff_it_wrote_in_one(desk: Desk) -> None:
+    now = desk.w.clock.now
+    desk.commits_handoff(now - 40, goes_on=True)
+    written(transcript_of(desk.w, ORCHESTRATOR), line(type="assistant", message={"content": [{"type": "tool_use", "name": "Write", "input": {"file_path": str(desk.handoff)}}]}))
+    desk.w.registered(ORCHESTRATOR, "idle", pid=desk.pid, started=started(desk.pid), file="the-process", tmux="columns:@0.%7", cwd=desk.w.home)
+    assert desk.renews()[:1] == ["/clear"]
+
+
+def test_a_message_sent_after_the_handoff_was_committed_keeps_the_context_until_the_handoff_has_it(desk: Desk) -> None:
+    now = desk.w.clock.now
+    desk.commits_handoff(now - 40, goes_on=True)
+    desk.says(now - 30, "one more thing")
+    desk.runs("idle")
+    assert desk.renews() == []
+    desk.commits_handoff(now - 20, goes_on=True)
+    assert desk.renews()[:1] == ["/clear"]
+
+
+@pytest.mark.parametrize("ended", ["taken back", "failed"])
+def test_a_change_of_context_taken_back_or_failed_is_tried_again_from_a_newer_handoff_alone(desk: Desk, ended: str) -> None:
+    now = desk.w.clock.now
+    desk.commits_handoff(now - 40, goes_on=True)
+    if ended == "taken back":
+        desk.renews()
+        assert desk.press("take-back")[0] == 200
+        desk.runs("idle")
+    else:
+        desk.runs("idle")
+        with desk.patch.context() as lost:
+            lost.setattr(desk.terminal, "paste", lambda *_: desk.hub.handoff.front_end.base_harness.NotTaken("not taken"))
+            desk.renews()
+        assert desk.box()["kept"]["failed"].startswith("not taken")
+    assert desk.renews() == []
+    desk.commits_handoff(now - 20, goes_on=True)
+    assert desk.renews()[:1] == ["/clear"]
+
+
+def test_what_was_taken_back_stays_so_in_a_session_resumed_since(desk: Desk) -> None:
+    now = desk.w.clock.now
+    desk.commits_handoff(now - 40, goes_on=True)
+    desk.renews()
+    assert desk.press("take-back")[0] == 200
+    desk.pid = BESIDE
+    desk.runs("idle")
+    assert desk.renews() == []
+    desk.commits_handoff(now - 20, goes_on=True)
+    assert desk.renews()[:1] == ["/clear"]
+
+
+def test_a_message_sent_as_a_change_of_context_is_due_goes_to_the_new_one_though_its_record_is_late(desk: Desk) -> None:
+    now = desk.w.clock.now
+    desk.commits_handoff(now - 40, goes_on=True)
+    desk.runs("idle")
+    desk.hub.disk.SETTLE = 0
+    assert desk.hub.handoff.say({"unit": ORCHESTRATOR, "text": "and the footer"}) == (200, {"ok": True, "pane": "%7", "at": now})
+    assert desk.terminal.said == [("/clear", ORCHESTRATOR), ("Continue from " + str(desk.handoff.resolve()), WORKER), ("and the footer", WORKER)]
+
+
+def test_an_answer_from_the_queue_as_a_change_of_context_is_due_goes_to_the_new_one(desk: Desk) -> None:
+    now = desk.w.clock.now
+    pages = desk.w.home / ".claude/session-pages" / ORCHESTRATOR
+    desk.w.turn_record(pages, 1, "Two layouts", todos=("A1",))
+    desk.w.opened(page(pages / "index.html"), ORCHESTRATOR)
+    desk.commits_handoff(now - 40, goes_on=True)
+    desk.runs("idle")
+    desk.hub.disk.SETTLE = 0
+    assert desk.hub.acts.act({"id": f"{ORCHESTRATOR}/A1", "act": "done"})[0] == 200
+    assert desk.terminal.said[-1] == ("A1", WORKER)
+
+
+@pytest.mark.parametrize("to", [ORCHESTRATOR, WORKER], ids=["by the context that went", "by the new one"])
+def test_a_message_sent_while_a_change_of_context_runs_goes_to_the_new_one_after_what_starts_it(desk: Desk, to: str) -> None:
+    desk.commits_handoff(desk.w.clock.now - 50)
+    desk.runs("idle")
+    waits = threading.Event()
+    wait_for = desk.hub.handoff.changed.wait_for
+    desk.patch.setattr(desk.hub.handoff.changed, "wait_for", lambda over: wait_for(lambda: over() or waits.set()))
+    with ThreadPoolExecutor() as pool:
+        def changes() -> int:
+            desk.runs("busy", WORKER)  # its start's hooks run
+            sent = pool.submit(desk.hub.handoff.say, {"unit": to, "text": "and the footer"})
+            assert waits.wait(20), "the message waits for the change"
+            desk.runs("idle", WORKER)
+            return sent.result(timeout=20)[0]
+        change: list[Future] = []
+        desk.terminal.cleared = lambda: change.append(pool.submit(changes))
+        assert (desk.press("hand-off")[0], change[0].result()) == (200, 200)
+    assert desk.terminal.said == [("/clear", ORCHESTRATOR), ("Continue from " + str(desk.handoff.resolve()), WORKER), ("and the footer", WORKER)]
+
+
+def test_a_message_to_another_session_waits_for_no_change_of_context(desk: Desk) -> None:
+    desk.commits_handoff(desk.w.clock.now - 50)
+    desk.runs("idle")
+    desk.runs_beside(NOVICE)
+    with ThreadPoolExecutor() as pool:
+        def clears() -> int:
+            status, _ = desk.hub.handoff.say({"unit": NOVICE, "text": "and the footer"})
+            desk.runs("idle", WORKER)
+            return status
+        sent: list[Future] = []
+        desk.terminal.cleared = lambda: sent.append(pool.submit(clears))
+        assert (desk.press("hand-off")[0], sent[0].result()) == (200, 200)
+    assert [text.split(":")[0] for text in desk.terminal.sent] == ["/clear", "and the footer", f"Continue from {desk.handoff.resolve()}"]
+
+
+def test_a_message_to_a_context_that_still_runs_beside_the_next_one_goes_to_it(desk: Desk) -> None:
+    fakes.recorded(desk.w.home, "k7m4xffffffffff2", ORCHESTRATOR, WORKER)
+    desk.runs_beside(WORKER)
+    assert desk.hub.handoff.say({"unit": ORCHESTRATOR, "text": "and the footer"})[0] == 200
+    assert desk.terminal.said == [("and the footer", ORCHESTRATOR)]
+
+
+def test_a_press_hands_off_in_a_pane_whose_input_box_cannot_be_read(desk: Desk) -> None:
+    desk.commits_handoff(desk.w.clock.now - 50)
+    desk.runs("idle")
+    desk.patch.setattr(desk.terminal, "holds_nothing", lambda pane: False)
+    assert desk.press("hand-off")[0] == 200
+    assert [text for text, _ in desk.terminal.said] == ["/clear", f"Continue from {desk.handoff.resolve()}"]
+
+
+def test_what_is_typed_in_the_terminal_while_the_context_changes_stays_in_its_input_box(desk: Desk) -> None:
+    now = desk.w.clock.now
+    desk.commits_handoff(now - 40, goes_on=True)
+    desk.runs("idle")
+    desk.terminal.cleared = lambda: (desk.runs("idle", WORKER), setattr(desk.terminal, "draft", "half a thou"))
+    assert desk.renews() == ["/clear"]
+    assert "picks the handoff up with the next message" in desk.box(WORKER)["kept"]["failed"]
+
+
+def test_a_handoff_written_and_committed_at_work_is_heard_and_a_step_of_the_turn_is_not(desk: Desk) -> None:
+    disk, heard, now = desk.hub.disk, desk.hub.handoff.kept_heard, desk.w.clock.now
+    index = desk.alpha / "agent/.git/index"
+    index.parent.mkdir(exist_ok=True)
+
+    def hears(step: Callable[[], object]) -> bool:
+        desk.looks()
+        heard.clear()
+        step()
+        with disk.reading:
+            disk.watch.drain()
+        return heard.is_set()
+
+    desk.says(now - 60)
+    assert disk.watch.start()
+    try:
+        assert not hears(lambda: desk.says(now - 50))
+        assert hears(lambda: page(desk.handoff, f"---\nsession: {ORCHESTRATOR}\ngoes-on: here\n---\n"))
+        assert hears(lambda: index.write_text("committed"))
+    finally:
+        disk.watch.off("the test is done")

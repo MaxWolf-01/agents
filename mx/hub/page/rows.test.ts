@@ -212,6 +212,10 @@ test("a start has a row in the project its session will join, saying what its ho
   expect([order(waiting), texts(div(waiting), "span.phase")]).toEqual([["# alpha", "Linked session"], ["started, waiting for the hub to read it"]]);
 });
 
+test("a session waited for in its next context keeps the one row it has", () => {
+  expect(order(listed(rail({ starts: [start({ phase: "reading", unit: "b", listed: true })], units: [unit("a", { number: 1 })] })))).toEqual(["# alpha", "a"]);
+});
+
 test("a failed start says why, and offers the form again until a session came of it, and its dismissal", () => {
   const error = "not started: no such model; pick another", failed = div(listed(rail({ starts: [start({ error })] })));
   expect([texts(failed, "span.phase"), click(failed, "button.again"), click(failed, "button.close", "dismiss")]).toEqual([["not started: no such model"], { again: "k1" }, { dismiss: "k1" }]);

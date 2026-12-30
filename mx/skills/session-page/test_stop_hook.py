@@ -1465,7 +1465,7 @@ def handed_over(first_turn: tuple[Path, Path], run: Callable[[dict], None], caps
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", FRESH)
 
     def read(front: str) -> Path:
-        read.said, page = pickup.link(carrying(front))
+        read.said, page = pickup.link(pickup.continues(carrying(front)))
         if page:
             read.said += pickup.render(page)
         run(payload(directory, said, reply="On it."))
@@ -1632,7 +1632,7 @@ def test_a_handoff_two_sessions_picked_up_links_forward_to_both(
     theirs.write_text(json.dumps(FIRST_PROMPT | {"sessionId": second}) + "\n")
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", second)
     after = tied(directory.parent / second)
-    pickup.render(pickup.link(carrying(CONTINUATION))[1])
+    pickup.render(pickup.link(pickup.continues(carrying(CONTINUATION)))[1])
     run(payload(after, theirs, reply="On it."))
     assert links_to(before / PAGE) == sorted([FRESH, second])
 

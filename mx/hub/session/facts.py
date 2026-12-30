@@ -235,9 +235,12 @@ class Sources:
         return repo_name(code.parent / agent.name if (code := self.git_dir(agent.parent)) else agent.resolve())
 
     def session_tickets(self, agent: Path, session: str, memo: Memo, wait: bool = False) -> list[str]:
-        """The tickets a session's commits in an agent repo touched, the most recent first (session_log): a reader of the log
-        of its own, so that a commit has the unit of the session that made it read again alone."""
-        return memo.once((agent, "log", session), lambda: self.session_log(agent, memo, wait)[1].get(session, []))
+        """The tickets a session's commits in an agent repo touched, the most recent first, those of its latest context before
+        those of the ones before it (session_log): a reader of the log of its own, so that a commit has the unit of the session
+        that made it read again alone."""
+        contexts = [session, *reversed(self.contexts_before(session))]
+        return memo.once((agent, "log", session), lambda: list(dict.fromkeys(
+            slug for context in contexts for slug in self.session_log(agent, memo, wait)[1].get(context, []))))
 
     def shown_state(self, entry: dict, memo: Memo) -> str:
         """A running session's state as its unit shows it: a session whose turn ended on a shell or an agent
@@ -463,12 +466,23 @@ class Sources:
         """Whether a directory is one of this host's accounts, however it is spelled."""
         return account_of(path) in (account_of(a) for a in self.accounts())
 
-    def recorded(self, session: str | None, records: Path | None = None) -> dict[str, str]:
-        """What this host's records, or the given ones, say of the session a context is of: the code it is called by, and
-        what the session that started it is called; "" for what they do not have."""
+    def recorded(self, session: str | None, records: Path | None = None) -> dict:
+        """What this host's records, or the given ones, say of the session a context is of: the code it is called by, what
+        the session that started it is called, "" for what they do not have, and the contexts it went on from."""
         base_harness = self.front_end.base_harness
         record = session and base_harness.by_context(session, records)
-        return {"called": record["code"], "started_by": base_harness.started_by(record, records)} if record else {"called": "", "started_by": ""}
+        return {"called": record["code"] if record else "", "started_by": base_harness.started_by(record, records) if record else "",
+                "contexts": went_on_from(record, session) if record else []}
+
+    def contexts_of(self, named: str) -> list[str]:
+        """Every context of the session that `named` is a context, the id or the code of, the newest last."""
+        record = self.front_end.base_harness.by_context(named)
+        return [c["id"] for c in record["contexts"]] if record else []
+
+    def contexts_before(self, session: str) -> list[str]:
+        """The contexts the session of a context went on from to that one, the oldest first."""
+        record = self.front_end.base_harness.by_context(session)
+        return went_on_from(record, session) if record else []
 
     def dispatched(self, pid: int) -> bool:
         """A dispatched worker's process: it stays on the mx its run started with, and its environment says it is one."""
@@ -477,6 +491,13 @@ class Sources:
     def own_transcripts(self, session: str) -> list[Path]:
         """This host's own transcripts of a session, one per account and directory that ran it."""
         return self.front_end.written(session)
+
+
+def went_on_from(record: dict, context: str) -> list[str]:
+    """The contexts a session had before `context`, each once, the oldest first; none where the record lacks that one."""
+    ids = [c["id"] for c in record["contexts"]]
+    last = len(ids) - 1 - ids[::-1].index(context) if context in ids else 0
+    return [c for c in dict.fromkeys(ids[:last]) if c != context]
 
 
 def git_env() -> dict[str, str]:
