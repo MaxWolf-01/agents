@@ -122,8 +122,8 @@ NAMED = $(if $(filter command line,$(origin TESTS)),$(strip $(TESTS)))
 
 # The hypervisor extension's full-path checks, which drive real tmux and a real pi TUI.
 EXTENSION_FULL_PATH := $(wildcard $(EXTENSION)/tests/full-path/*.full.ts)
-# What bun runs: the CLI library's, a real zsh asked for completions and a second repo that installs this one, and those of
-# pi's extension, a real pi in tmux.
+# What bun runs: the CLI library's (a real zsh asked for completions, a second repo that installs this one, the library in
+# Blood compared with it), and those of pi's extension, a real pi in tmux.
 BUN_FULL_PATH := $(wildcard mx/cli/*.full.ts mx/adapters/pi/*.full.ts)
 
 # A test run writes each stage's whole output to TEST_LOG and prints a few lines of its own, one
