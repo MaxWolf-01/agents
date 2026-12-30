@@ -162,24 +162,22 @@ def over_ssh(to: str, words: Sequence[str]) -> tuple[int, str]:  # pragma: no co
 def ask_around(machines: Sequence[Mapping], here: str, run: Run = over_ssh) -> dict[str, str | None]:
     """Tells every other machine who leads and hears it of them, until this one and all it reaches know the highest. By name, why
     a machine did not answer, or None where it did."""
-    asked = others(machines, here)
-    if not asked:
-        return {}
-    known, silent = heard(), {}
-    for _ in range(2):  # the second time only where one of them knew more
-        with ThreadPoolExecutor(max_workers=len(asked)) as pool:
-            answers = list(pool.map(lambda one: run(one["ssh"], numbered(known)), asked))
-        leads = [parsed(out) if code == 0 else None for code, out in answers]
-        silent = {one["name"]: None if lead else (out.strip().splitlines() or [f"exit {code}"])[-1] for one, lead, (code, out) in zip(asked, leads, answers)}
-        highest = max([known, *(lead for lead in leads if lead and may_lead(lead, machines))])
-        new = highest != known
-        if new:
-            known = hear(highest)
-        if any(leads):  # after what they said is taken in, since what waits to hear who leads goes on at this
-            was_said()
-        if not new:
-            break
-    return silent
+    asked, before = others(machines, here), heard()
+    silent = ask_once(asked, machines, run)
+    return silent if heard() == before else ask_once(asked, machines, run)  # one of them knew more, which the others have yet to hear
+
+
+def ask_once(asked: Sequence[Mapping], machines: Sequence[Mapping], run: Run) -> dict[str, str | None]:
+    known = heard()
+    with ThreadPoolExecutor(max_workers=len(asked) or 1) as pool:
+        answers = list(pool.map(lambda one: run(one["ssh"], numbered(known)), asked))
+    leads = [parsed(out) if code == 0 else None for code, out in answers]
+    highest = max([known, *(lead for lead in leads if lead and may_lead(lead, machines))])
+    if highest != known:
+        hear(highest)
+    if any(leads):  # after what they said is taken in, since what waits to hear who leads goes on at this
+        was_said()
+    return {one["name"]: None if lead else (out.strip().splitlines() or [f"exit {code}"])[-1] for one, lead, (code, out) in zip(asked, leads, answers)}
 
 
 def may_lead(lead: Lead, machines: Sequence[Mapping]) -> bool:
