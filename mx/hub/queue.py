@@ -1,14 +1,16 @@
-"""The queue of what waits on the user: its judgments, the ranking that writes them, the life items lifelog lists, and how an
-item is signed."""
+"""The queue of what waits on the user: its judgments, the ranking that writes them, the life items lifelog lists, what waits in
+the trackers, and how an item is signed."""
 
 import json
 import re
 import subprocess
 import threading
+import urllib.parse
 from pathlib import Path
 
 from .disk import Disk, refusal, still_runs
 from .kept import Kept
+from .sources import Tracker
 
 
 GRADES = range(4)
@@ -36,11 +38,17 @@ LIFE_SOURCES = {
 """Each source of life items, by the query of lifelog's views that lists them (`lifelog <view> --help` has a view's
 columns)."""
 
+DETAIL = 600
+"""How many characters of a ticket's brief or a finding are listed: its file, which the item links, has the rest."""
+UNTAKEN = ("live", "back")
+"""The states of a retro's finding that nothing has taken up."""
+
 
 class Queue:
     """The judgments of what waits on the user, the ranking that writes them, and the life items."""
 
-    def __init__(self, disk: Disk, kept: Kept, *, clock, judgments: Path | None, rank: str, lifelog: tuple[str, ...]):
+    def __init__(self, disk: Disk, kept: Kept, *, clock, judgments: Path | None, rank: str, lifelog: tuple[str, ...],
+                 employers, report_page):
         self.disk, self.kept, self.clock = disk, kept, clock
         self.judgments_file = judgments
         """The file the judgments of the queue's items are read from (--judgments); None where this hub reads none."""
@@ -48,6 +56,7 @@ class Queue:
         """The command that has what waits ranked now (--rank)."""
         self.lifelog = lifelog
         """The command that runs lifelog, which `sql --json <query>` follows; none where this hub lists no life items (--lifelog)."""
+        self.employers, self.report_page = employers, report_page
         self.life = {"items": [], "failed": [], "at": None}
         """The life items as lifelog last listed them, the sources that failed then and why, and when that was."""
         self.life_asking = threading.Lock()
@@ -55,8 +64,8 @@ class Queue:
         """Called once lifelog lists something else."""
 
     def judgments(self) -> dict:
-        """The judgments --judgments holds, by item id: {"urgent", "important", "why", "step"}, the two grades of GRADES,
-        a line on why the item sits there, and the first small step to start it with. "failed" says why the file, or an
+        """The judgments --judgments holds, by item id: {"urgent", "important", "why", "step", "left"}, the two grades of GRADES,
+        a line on why the item sits there, the first small step to start it with, and whether it was left out of the queue. "failed" says why the file, or an
         entry of it, was not read; an item with no judgment is unjudged."""
         if self.judgments_file is None or self.disk.stamp(self.judgments_file) is None:
             return {"items": {}, "failed": None}
@@ -66,7 +75,8 @@ class Queue:
             return {"items": {}, "failed": f"{self.judgments_file}: {e}"}
         if not isinstance(held, dict):
             return {"items": {}, "failed": f"{self.judgments_file}: no object of judgments by item id"}
-        items = {k: {"urgent": j["urgent"], "important": j["important"], "why": j.get("why") or "", "step": j.get("step") or ""}
+        items = {k: {"urgent": j["urgent"], "important": j["important"], "why": j.get("why") or "", "step": j.get("step") or "",
+                     "left": j.get("left") is True}
                  for k, j in held.items() if judged(j)}
         unread = sorted(held.keys() - items.keys())
         return {"items": items, "failed": f"{self.judgments_file}: no grades of 0 to 3 in {', '.join(unread)}" if unread else None}
@@ -92,6 +102,45 @@ class Queue:
             return 409, {"error": "a ranking is under way"}
         why = refusal(self.rank_command, run)
         return (200, {"ok": True}) if why is None else (502, {"error": why})
+
+    def tracked(self, trackers: dict[Path, Tracker | None]) -> dict:
+        """What waits on the user in these trackers, by their agent directories, one not read yet None: {"items", "failed"}, as GET
+        /api/hub documents them."""
+        try:
+            them = self.employers.employers()
+        except ValueError as e:
+            return {"items": [], "failed": [{"source": "the trackers", "why": str(e)}]}
+        items, failed = [], []
+        for agent, tracker in trackers.items():
+            if self.employers.owns(them, agent):
+                continue
+            if why := self.disk.behind.failure(("tracker", agent)):
+                failed.append({"source": f"the tickets of {agent.parent.name}", "why": why})
+            if tracker is None:
+                continue
+            items += [self.ticket_item(tracker, t) for t in tracker.waits]
+            report = tracker.agent / "retro" / "report.md"
+            if self.disk.is_file(report):
+                items += self.finding_items(tracker, report)
+        return {"items": items, "failed": failed}
+
+    def ticket_item(self, tracker: Tracker, t: dict) -> dict:
+        plain = self.report_page.plain
+        return tracked_item("ticket", tracker, t["slug"], title=plain(t["title"] or t["slug"]), detail=cut(plain(t["brief"])),
+                            says=f"{t['status']}, priority {t['priority']}, size {t['size']}",
+                            options=[f"({q['tag']}) {plain(q['headline'])} {plain(q['detail'])}".strip() for q in t["questions"]],
+                            asks=[f"{t['slug']} {q['tag']}" for q in t["questions"]],
+                            unblocks=f"{', '.join(t['holds'])} wait{'s' if len(t['holds']) == 1 else ''} for it" if t["holds"] else "",
+                            links=[link("the ticket", tracker.root / f"{t['slug']}.md")])
+
+    def finding_items(self, tracker: Tracker, report: Path) -> list[dict]:
+        """The entries of a retro's report that nothing has taken up, in the order of its weighing."""
+        page = self.report_page
+        entries = [e for e in page.parse(report.read_text())[4] if e.kind != "dismissed"]
+        return [tracked_item("finding", tracker, e.id, title=page.plain(e.title), detail=cut(said_of(page.plain(e.body))),
+                             says=f"retro finding {e.id}, {e.rank} of {len(entries)} in the retro's order", options=[], asks=[], unblocks="",
+                             links=[link("the finding", report.with_name("report.html"), e.anchor)])
+                for e in entries if page.classify_state(e.state)[0] in UNTAKEN]
 
     def life_answer(self) -> dict:
         """The life items as last listed, asking lifelog again in the background once they are LIFE_EVERY old: a read of the
@@ -151,6 +200,26 @@ class Queue:
 def signed(*parts) -> str:
     """An item as it stands, which a mark on it is kept with: the parts as JSON, a whole number without its point."""
     return json.dumps([int(p) if isinstance(p, float) and p.is_integer() else p for p in parts], ensure_ascii=False, separators=(",", ":"))
+
+
+def tracked_item(kind: str, tracker: Tracker, name: str, *, title: str, detail: str, says: str, options: list[str], asks: list[str], unblocks: str,
+                 links: list[dict]) -> dict:
+    """An item of a tracker's, signed by what the user is shown of it to rule on: `says` moves with a priority set anew or another finding's rank."""
+    return {"id": f"{kind}/{tracker.repo}:{name}", "kind": kind, "of": tracker.repo, "title": title, "detail": detail, "says": says,
+            "options": options, "asks": asks, "unblocks": unblocks, "links": links, "sig": signed(title, detail, options)}
+
+
+def link(text: str, path: Path, anchor: str = "") -> dict:
+    return {"text": text, "href": f"file://{urllib.parse.quote(str(path))}{'#' + anchor if anchor else ''}"}
+
+
+def said_of(body: str) -> str:
+    """A finding without its non-goals and all that follows them, given on one line."""
+    return re.split(r" ?(?:Non-goals:|#### )", body, maxsplit=1)[0]
+
+
+def cut(text: str) -> str:
+    return text if len(text) <= DETAIL else f"{text[:DETAIL].rstrip()}…"
 
 
 def judged(j) -> bool:
