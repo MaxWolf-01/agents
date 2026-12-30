@@ -999,8 +999,11 @@ class Loop:
                 found = decide(log.state, jobs, budget, now)
                 if isinstance(found, Wait):
                     return found.until
-                if not (now < (due := self.asked.get("room", 0.0) + POLL) and "room" not in self.probes):
-                    return self.ask_room()
+                if "room" in self.probes:
+                    return None
+                if (due := self.asked.get("room", 0.0) + POLL) <= now:
+                    self.ask_room()
+                    return now + POLL
                 if log.state.shut:
                     return due
                 run = f"{time.strftime('%Y%m%dT%H%M%S', time.localtime(now))}-{uuid.uuid4().hex[:6]}"
@@ -1108,8 +1111,7 @@ class Loop:
                 if log.state.shut != shut:
                     log.append("room", "loop", shut=shut)
 
-        if "room" not in self.probes:
-            self.ask("room", self.room, answer)
+        self.ask("room", self.room, answer)
 
     def read_meter(self, now: float) -> float | None:
         """Asks for the budgets whose reading is due, a command for each base harness's, and says when the next is."""

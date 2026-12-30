@@ -172,8 +172,7 @@ def test_on_battery_it_is_closed_and_does_not_open(desk: Path, monkeypatch: pyte
     assert refused.returncode == 3 and "it runs on battery" in refused.stderr
 
 
-def test_a_machine_that_takes_work_at_any_time_is_not_opened(kept: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable, says: Callable) -> None:
-    monkeypatch.setattr(room, "entries", lambda: iter(()))
+def test_a_machine_that_takes_work_at_any_time_is_not_opened(kept: Path, in_process: Callable, says: Callable) -> None:
     assert in_process(room.main, "open", "--until", "22:00").returncode == 2 and says() == (False, None)
 
 

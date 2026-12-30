@@ -351,7 +351,7 @@ class Machine:
     orders: Mapping[str, Order] = field(default_factory=dict)  # by user: one user's order holds no other's runs
     by_word: bool = False  # whether it takes agents' work only while it is open
     open_until: float | None = None
-    share: "Share | None" = None  # what its heavy runs are held to together with what else is in there
+    share: Share | None = None  # what its heavy runs are held to together with what else is in there
 
     @property
     def now(self) -> list[Heavy]:
