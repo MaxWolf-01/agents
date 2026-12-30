@@ -66,10 +66,10 @@ const graded = (j: Judgment | null): Place | null => (j ? [+(j.urgent >= 2), +(j
 export const quadrantOf = (place: Place | null): number => (place ? QUADRANTS.findIndex((q) => q.place[0] === place[0] && q.place[1] === place[1]) : QUADRANTS.length);
 
 /** Every item. What the rail shows already (a session blocked in its terminal, a job waiting on a touch, a turn to read) is none, and an
- * appointment is a time to be somewhere (`appointments`). `marking` holds each mark sent and not yet answered, laid over the hub's. */
-export function items(units: readonly Placed[], read: Read, marking: ReadonlyMap<string, Mark>, now: number): Item[] {
+ * appointment is a time to be somewhere (`appointments`). `marking` is laid over the hub's marks. */
+export function items(units: readonly Placed[], read: Read, marking: ReadonlyMap<string, Marking>, now: number): Item[] {
   const item = (host: string, local: string, sig: string, of: Pick<Item, "kind" | "title" | "detail" | "project" | "context" | "since"> & Partial<Item>): Item => {
-    const id = `${host}\u0000${local}`, kept = marking.get(id) ?? read.queue[id], mark: Mark = kept && kept.sig === sig ? kept : {};
+    const id = `${host}\u0000${local}`, kept = marking.get(id)?.mark ?? read.queue[id], mark: Mark = kept && kept.sig === sig ? kept : {};
     const judgment = read.judged[local] ?? null, act = (mark.until ?? Infinity) <= now ? undefined : mark.act;
     return { ...of, id, host, local, sig, judgment, act, until: mark.until, word: mark.word, actedAt: mark.at ?? now, away: !!act && act in AWAY,
       skipped: act === "skip" ? mark.until ?? Infinity : 0, placed: !!mark.place, place: mark.place ?? graded(judgment), score: judgment ? judgment.urgent + judgment.important : 0 };
@@ -109,8 +109,18 @@ export function marked(i: Item, kept: Mark | undefined, act: Act, { past_deadlin
 }
 const REFUSED: Record<Act, string> = { skip: "not skipped", later: "not put off", done: "not done", "let-go": "not let go", place: "not placed", "take-back": "not taken back" };
 export const refusedWords = (act: Act, error: string): string => `${REFUSED[act]}: ${error}`;
-/** The marks still under way once `mark` is answered: one made of the item meanwhile stays, laid over the hub's until its own answer. */
-export const stillMarking = (marking: ReadonlyMap<string, Mark>, id: string, mark: Mark): ReadonlyMap<string, Mark> => new Map([...marking].filter(([of, m]) => of !== id || m !== mark));
+/** A mark made in this tab, laid over the hub's until a read that started after its answer: an older one may hold what the mark replaced.
+ * `answered` is when it was, null until then. */
+export interface Marking {
+  mark: Mark;
+  answered: number | null;
+}
+/** Once `sent` is answered it stays as its host `kept` it, or goes where that refused it (null); one made of the item meanwhile stays as it is. */
+export const settled = (marking: ReadonlyMap<string, Marking>, id: string, sent: Marking, kept: Marking | null): ReadonlyMap<string, Marking> =>
+  new Map([...marking].flatMap(([of, m]) => (of !== id || m !== sent ? [[of, m] as const] : kept ? [[of, kept] as const] : [])));
+/** What is still laid over the marks of a read of `host` that started then. */
+export const stillMarking = (marking: ReadonlyMap<string, Marking>, host: string, started: number): ReadonlyMap<string, Marking> =>
+  new Map([...marking].filter(([id, { answered }]) => answered === null || answered >= started || !id.startsWith(`${host}\u0000`)));
 /** A host answers an act with every mark it keeps, which replace what the tab had of that host's. */
 export const answered = (queue: Read["queue"], host: string, marks: Record<string, Mark>): Read["queue"] => ({
   ...Object.fromEntries(Object.entries(queue).filter(([id]) => !id.startsWith(`${host}\u0000`))), ...Object.fromEntries(Object.entries(marks).map(([id, m]) => [`${host}\u0000${id}`, m])) });

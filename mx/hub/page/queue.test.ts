@@ -59,14 +59,24 @@ test("a mark holds while its item is as it was, and lapses once it changes", () 
 test("a mark sent is laid over the hub's until it answers with every one it keeps", () => {
   const i = queue(THREE, JUDGED).all[0]!, sent = Queue.marked(i, { sig: "as it was", place: [0, 0] }, "let-go", {}, NOW);
   expect(sent).toEqual({ sig: i.sig, at: NOW, act: "let-go" });
-  expect(Queue.items(THREE, read(), new Map([[i.id, sent]]), NOW).map((x) => x.away)).toEqual([true, false, false]);
+  expect(Queue.items(THREE, read(), new Map([[i.id, { mark: sent, answered: null }]]), NOW).map((x) => x.away)).toEqual([true, false, false]);
   expect(Queue.answered({ "pc\u0000old": {}, "laptop\u0000kept": {} }, "pc", { new: { at: 1 } })).toEqual({ "laptop\u0000kept": {}, "pc\u0000new": { at: 1 } });
 });
 
-test("an item marked again before its first mark is answered keeps the second", () => {
-  const i = queue(THREE, JUDGED).all[0]!, other = { sig: "o" }, first = Queue.marked(i, undefined, "let-go", {}, NOW), second = Queue.marked(i, first, "take-back", {}, NOW);
-  const left = Queue.stillMarking(new Map([[i.id, second], ["other", other]]), i.id, first);
-  expect([left.get(i.id), Queue.stillMarking(left, i.id, second)]).toEqual([second, new Map([["other", other]])]);
+const sent = (mark: Mark, answered: number | null = null): Queue.Marking => ({ mark, answered });
+test("an item marked again before its first mark is answered keeps the second, answered or refused", () => {
+  const i = queue(THREE, JUDGED).all[0]!, other = sent({ sig: "o" }), first = sent(Queue.marked(i, undefined, "let-go", {}, NOW)), second = sent(Queue.marked(i, first.mark, "take-back", {}, NOW));
+  const both = new Map([[i.id, second], ["other", other]]), kept = sent({ sig: i.sig, at: NOW + 1 }, 500);
+  expect([Queue.settled(both, i.id, first, kept), Queue.settled(both, i.id, first, null)]).toEqual([both, both]);
+  expect([Queue.settled(both, i.id, second, kept).get(i.id), Queue.settled(both, i.id, second, null)]).toEqual([kept, new Map([["other", other]])]);
+});
+
+test("a mark stays over a read that began before its answer, which still holds the one it replaced, until one that began after", () => {
+  const let_go: Mark = { sig: "Q1 as signed", at: NOW, act: "let-go" }, stale = read({ queue: { [id("Q1")]: let_go } }), back = new Map([[id("Q1"), sent({ sig: "Q1 as signed", at: NOW + 1 }, 500)]]);
+  const away = (started: number, host = "pc") => Queue.items(THREE, stale, Queue.stillMarking(back, host, started), NOW)[0]!.away;
+  expect([away(499), away(501), away(501, "laptop")]).toEqual([false, true, false]);
+  const unanswered = new Map([[id("Q1"), sent({ sig: "Q1 as signed" })]]);
+  expect(Queue.stillMarking(unanswered, "pc", 501)).toEqual(unanswered);
 });
 
 test("an act ends the one before it, a place outlasts them all, and a place ends none", () => {
@@ -82,7 +92,7 @@ test("the skipped stand at the foot, of their quadrant and of the few to start n
   const at = (now: number) => ({ ...queue([session(asks)], read({ judged, queue: marks })), all: Queue.items([session(asks)], read({ judged, queue: marks }), new Map(), now) });
   expect([heads(at(NOW)), heads({ ...at(NOW), view: "plan" }, "section[data-drop=0]"), heads(at(NOW + 61))]).toEqual([["Q3?", "Q4?", "Q2?"], ["Q3?", "Q2?", "Q1?"], ["Q2?", "Q3?", "Q4?"]]);
   const just = Queue.marked(at(NOW).all[2]!, undefined, "skip", {}, NOW); // sent, and not answered yet: behind those the hub has skipped
-  expect(Queue.waiting(Queue.items([session(asks)], read({ judged, queue: marks }), new Map([[id("Q3"), just]]), NOW), "").map((i) => i.handle)).toEqual(["Q2", "Q1", "Q3", "Q4"]);
+  expect(Queue.waiting(Queue.items([session(asks)], read({ judged, queue: marks }), new Map([[id("Q3"), sent(just)]]), NOW), "").map((i) => i.handle)).toEqual(["Q2", "Q1", "Q3", "Q4"]);
 });
 
 test("an item put off is back at its time", () => {

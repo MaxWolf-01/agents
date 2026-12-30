@@ -131,14 +131,15 @@ document.body.classList.toggle("phone", phone()); // before the first read of th
 
 // A change made here waits on the hub. It stays laid over every state read until a read that started after
 // the hub answered it, which holds it already. One the hub never got is sent again once the hub is back; one
-// it refused goes with the next read.
+// it refused goes with the next read. Laid over many times, it is given the one moment it was made at.
 const pending = new Set<any>();
 function local(change, what, body, then = null) {
-  const p = { change, what, body, then, answered: null, unsent: false };
+  const at = now(), p = { change: (s) => change(s, at), what, body, then, answered: null, unsent: false };
   pending.add(p);
-  change(state);
+  p.change(state);
   renumber(state);
   send(p);
+  return p;
 }
 // What this browser's hub tabs ask of a peer goes one request at a time of each `kind`: a "read", which the relay gives up
 // within seconds, a "change" or a "page", which it waits on for minutes. A browser opens at most six connections to one
@@ -210,6 +211,7 @@ async function readHost(peer, r) {
   if (peer) draw();
   if (!(await hold(peer, again))) return { newer: r.next }; // for who asked; awaited here, it would wait on this read
   for (const p of answered) pending.delete(p);
+  Q.marking = Queue.stillMarking(Q.marking, peer ?? home, started);
   derive();
   if (peer) settled.add(peer);
   for (const k of Object.keys(localStorage)) {
@@ -672,18 +674,17 @@ function markBoard() {
 
 // The user opens a page: it is in the layout and focused now; the hub adds it to the unit behind. The hub's word of
 // it focuses nothing again, since the user may have moved on by then.
-const ownOpens = new Map(); // view id -> when this tab opened it
+const ownOpens = new Map(); // view id -> this tab's last opening of it, as `pending` holds it
 function userOpen(a, U) {
   // a key the user pressed may open a tab, as a click may
   if (a.tab) return openAsTab(a.url);
   U = U ?? current ?? unit(a.group)?.unit ?? numbered()[0]?.unit ?? "loose";
   const id = vid(U, a.mid ?? a.id);
-  ownOpens.set(id, performance.now());
-  local((s) => {
+  ownOpens.set(id, local((s, at) => {
     const m = s.members.find((x) => x.id === id);
-    if (m) Object.assign(m, { closed: false, at: now(), by: "user" });
-    else s.members.push({ id, mid: a.mid ?? a.id, url: a.url, group: U, ticket: a.ticket, kind: a.kind, lane: a.lane, title: a.title, first: now(), at: now(), by: "user", closed: false });
-  }, "open", { unit: U, target: a.url, title: a.title, by: "user" });
+    if (m) Object.assign(m, { closed: false, at, by: "user" });
+    else s.members.push({ id, mid: a.mid ?? a.id, url: a.url, group: U, ticket: a.ticket, kind: a.kind, lane: a.lane, title: a.title, first: at, at, by: "user", closed: false });
+  }, "open", { unit: U, target: a.url, title: a.title, by: "user" }));
   apply({ select: id });
   if (U !== current) frameUnit(U);
   ws.focus(id);
@@ -867,7 +868,7 @@ function close(id) {
   const el = document.querySelector(`[data-trellis-part="panel"][data-panel="${CSS.escape(view.panelId)}"]`);
   const r = el?.getBoundingClientRect();
   const member = state.members.find((x) => x.id === id);
-  if (member) local((s) => { const m = s.members.find((x) => x.id === id); if (m) Object.assign(m, { closed: true, closed_at: now() }); }, "close", { unit: member.group, id: member.mid });
+  if (member) local((s, at) => { const m = s.members.find((x) => x.id === id); if (m) Object.assign(m, { closed: true, closed_at: at }); }, "close", { unit: member.group, id: member.mid });
   apply();
   // another unit's panel taking the keyboard would take the camera, and you with it, into that unit
   const U = view.params.group;
@@ -1695,7 +1696,7 @@ const Q: { from?: any; view: Queueview.Queue["view"]; [state: string]: any } = {
   drafts: new Map(), // item id → what is typed in its field
   fields: new Map(), // item id → its field, drawn again as the same element, since a file being saved goes into it
   asked: null, // a ranking asked for (Ranking.Asked), until it begins
-  marking: new Map(), // item id → the mark sent and not yet answered, laid over the hub's
+  marking: new Map() as ReadonlyMap<string, Queue.Marking>, // item id → the mark made here
   unfolded: false, // whether what is off the list is unfolded
   later: null, // the item being put off (Queue.Later), with `input`, its field for any other time, and `read`, settled once its times are read
 };
@@ -1706,19 +1707,19 @@ const itemOf = (id) => queued.find((i) => i.id === id);
 
 // An act, laid over the hub's marks at once and sent to the item's host. One it refuses puts the item back, in hand, saying why.
 async function actOn(i, act: Act, more: Queue.More = {}) {
-  const mark = Queue.marked(i, Q.marking.get(i.id) ?? read.queue[i.id], act, more, now());
-  Q.marking = new Map(Q.marking).set(i.id, mark);
+  const sent = { mark: Queue.marked(i, Q.marking.get(i.id)?.mark ?? read.queue[i.id], act, more, now()), answered: null };
+  Q.marking = new Map(Q.marking).set(i.id, sent);
   Q.failed.delete(i.id);
   if (Q.later?.id === i.id) Q.later = null;
   drawQueue(true);
   const a = await inTurn(i.host, () => post(i.host, "/api/queue", { id: i.local, sig: i.sig, act, ...more }));
   if (a.ok) read.queue = Queue.answered(read.queue, i.host, a.queue);
-  else if (Q.marking.get(i.id) === mark) { // else you acted on it again meanwhile
+  else if (Q.marking.get(i.id) === sent) { // else you acted on it again meanwhile
     Q.sel = i.id;
     Q.failed.set(i.id, Queue.refusedWords(act, a.error));
     note(Q.failed.get(i.id));
   }
-  Q.marking = Queue.stillMarking(Q.marking, i.id, mark);
+  Q.marking = Queue.settled(Q.marking, i.id, sent, a.ok ? { mark: a.queue[i.local] ?? {}, answered: performance.now() } : null);
   drawQueue(true);
   return a.ok;
 }
@@ -3915,6 +3916,7 @@ async function heard(ev, host = home) {
   if (ev.type === "launch") return launchAt(ev);
   if (ev.type === "visit") return layOver(ev.unit.includes("/") ? hostOf(ev.unit) : null, ev);
   const inLayout = !!ws?.view(vid(ev.unit, ev.id));
+  const own = pending.has(ownOpens.get(vid(ev.unit, ev.id))); // asked before the read, which may hold it and end its wait
   await refresh(Events.changedBy(ev), host);
   if (!ws) return; // the workspace starts on what is read by then
   const hidden = hiddenAccounts.has(read.units.find((u) => u.unit === ev.unit)?.account);
@@ -3923,8 +3925,6 @@ async function heard(ev, host = home) {
   const m = state.members.find((x) => x.group === ev.unit && x.mid === ev.id) ?? await memberOf(ev.unit, ev.id);
   if (!m) return apply();
   if (m.kind === "session") return render(); // its sidebar's, never the layout's; drawSession reloads it once rewritten
-  const own = performance.now() - (ownOpens.get(m.id) ?? -Infinity) < 5000;
-  ownOpens.delete(m.id);
   const does = Events.arrival(ev, m, { current, title: titleOf(m), of: unit(m.group)?.title ?? m.group, own, inLayout, phone: phone() });
   apply({ select: does.front ? m.id : undefined });
   const v = ws.view(m.id);

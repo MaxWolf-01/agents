@@ -17,7 +17,7 @@ test("a page an agent opens again is loaded anew, unless its frame is new", () =
 });
 test("a page you open has the keyboard, but one this tab opened itself, which may have given it away since, and on the phone", () => {
   expect(arrival(user, page("b"), seen)).toEqual({ front: true, focus: true, reload: false, marked: false, note: "you opened plan" });
-  expect([arrival(user, page(), { ...seen, own: true }).focus, arrival(user, page(), { ...seen, phone: true }).focus]).toEqual([false, false]);
+  expect([arrival(user, page(), { ...seen, own: true }), arrival(user, page(), { ...seen, phone: true })]).toMatchObject([{ front: false, focus: false }, { front: true, focus: false }]);
 });
 
 test("a peer's event is keyed and addressed as this tab has that host's units", () => {

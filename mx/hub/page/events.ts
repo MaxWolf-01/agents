@@ -31,11 +31,11 @@ export interface Arrival {
   marked: boolean;
   note: string;
 }
-/** `own` is a page you opened in this tab just now, which has the keyboard already or gave it away since; `inLayout` one that was in the
+/** `own` is a page you opened in this tab, which is in front already or gave the keyboard away since; `inLayout` one that was in the
  * layout before, a page back from minimized being in a new frame, which loads it anew. */
 export function arrival(ev: Told, m: Pick<Page, "group" | "tab">, s: { current: string | null; title: string; of: string; own: boolean; inLayout: boolean; phone: boolean }): Arrival {
   const here = m.group === s.current, agent = ev.by === "agent", user = ev.by === "user";
-  return { front: here || user, focus: user && !s.own && !s.phone, reload: s.inLayout && agent && ev.type === "reopened", marked: here && !user,
+  return { front: !s.own && (here || user), focus: user && !s.own && !s.phone, reload: s.inLayout && agent && ev.type === "reopened", marked: here && !user,
     note: `${agent ? `${s.of} opened` : "you opened"} ${s.title}${m.tab ? ", which refuses to be framed and is listed on its session page" : ""}${agent && !here ? " (new there)" : ""}` };
 }
 
