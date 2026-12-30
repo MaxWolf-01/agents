@@ -238,3 +238,44 @@ def test_a_call_that_hangs_up_ends_what_it_started_and_starts_nothing_more(monke
     assert ended == [["ssh", "a"]]
     with pytest.raises(SystemExit, match="the call is over"):
         on_host.begun(["ssh", "b"])
+
+
+def test_a_repo_has_a_dev_shell_where_the_commits_flake_names_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    commands = Commands(monkeypatch, {"c0ffee:flake.nix": "outputs = _: { devShells = {}; };"})
+    assert on_host.has_dev_shell(Path("/r"), "c0ffee") and not on_host.has_dev_shell(Path("/r"), "a commit with no flake")
+    commands.prints = {"c0ffee:flake.nix": "outputs = _: { nixosConfigurations = {}; };"}
+    assert not on_host.has_dev_shell(Path("/r"), "c0ffee"), "a flake that only configures machines brings no tools"
+
+
+def test_a_step_whose_caller_is_stopped_ends_its_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    step = Mock(communicate=Mock(side_effect=[KeyboardInterrupt, ("", "")]))
+    monkeypatch.setattr(on_host, "begun", lambda *_, **__: step)
+    with pytest.raises(KeyboardInterrupt):
+        on_host.ran("send it", ["git"])
+    assert step.kill.called
+
+
+@pytest.fixture
+def follower(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """A command that prints `a line` and says `ssh says` on its stderr."""
+    ours, theirs = os.pipe()
+    os.write(theirs, b"a line\n")
+    os.close(theirs)
+    running = Mock(stdout=os.fdopen(ours, "rb"), returncode=255)
+    monkeypatch.setattr(on_host, "begun", lambda command, stdin, stdout, stderr: stderr.write(b"ssh says\n") and running)
+    return running
+
+
+def test_what_a_connection_says_is_shown_once_it_has_ended(follower: Mock, capsys: pytest.CaptureFixture) -> None:
+    heard: list[tuple[bytes, str]] = []
+    assert on_host.heard(["ssh"], lambda new: heard.append((new, capsys.readouterr().err))) == 255
+    assert heard == [(b"a line\n", "")] and capsys.readouterr().err == "ssh says\n"
+
+
+def test_a_caller_stopped_while_it_follows_a_run_leaves_no_connection(follower: Mock) -> None:
+    def stopped(new: bytes) -> None:
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        on_host.heard(["ssh"], stopped)
+    assert follower.kill.called and follower.stdout.closed
