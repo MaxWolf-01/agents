@@ -1,11 +1,12 @@
-"""The sessions on this host that closed unexpectedly and have not gone on since, as `mx/services/killed-sessions` writes them down.
+"""The sessions on this host that closed unexpectedly, as `mx/services/killed-sessions` writes them down, until each goes on or
+the user has read of it.
 
 Each is a `<id>.json` under `killed_directory()`:
 
-    {"id": str, "harness": str, "home": str, "cwd": str, "name": str, "at": float, "cause": str, "seen"?: true}
+    {"id": str, "harness": str, "home": str, "cwd": str, "name": str, "at": float, "cause": str}
 
 `id` is its context's, as its base harness has it, `name` what the user knew it by, `at` when it ended and `cause` what ended it,
-in words. `seen` is there once the user has looked at it.
+in words.
 """
 
 import os
@@ -34,13 +35,6 @@ def keep_killed(record: dict) -> None:
 
 def drop_killed(session: str) -> None:
     (killed_directory() / f"{session}.json").unlink(missing_ok=True)
-
-
-def see_killed(until: float) -> None:
-    """The user has looked at those that ended by then."""
-    for record in killed_sessions():
-        if record["at"] <= until and not record.get("seen"):
-            keep_killed(record | {"seen": True})
 
 
 def watched_file() -> Path:

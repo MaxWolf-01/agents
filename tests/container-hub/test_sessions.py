@@ -50,7 +50,7 @@ def test_a_killed_session_shows_when_it_died_and_of_what_until_it_is_resumed(w: 
     assert w.view(ORCHESTRATOR) is None, "it opened no page"
     w.killed(ORCHESTRATOR, at=w.clock.now - 60, cause="the machine ran out of memory", cwd=alpha)
     unit = w.view(ORCHESTRATOR)
-    assert values(unit, "state", "number", "killed") == ("ended", None, {"at": w.clock.now - 60, "cause": "the machine ran out of memory", "seen": False})
+    assert values(unit, "state", "number", "killed") == ("ended", None, {"at": w.clock.now - 60, "cause": "the machine ran out of memory"})
     assert unit["members"][0]["tracker"] == str(alpha / "agent/tickets"), "under the tracker of the repo it worked in"
     w.killed(ORCHESTRATOR, cause="exited with error 3")
     assert w.view(ORCHESTRATOR)["killed"]["cause"] == "exited with error 3"
@@ -58,24 +58,23 @@ def test_a_killed_session_shows_when_it_died_and_of_what_until_it_is_resumed(w: 
     assert values(w.view(ORCHESTRATOR), "state", "killed") == ("idle", None)
 
 
-def test_a_killed_session_set_aside_is_let_go_of(w: InProcess) -> None:
+def test_a_session_that_closed_unexpectedly_is_an_ordinary_ended_one_once_it_is_marked_read(w: InProcess) -> None:
     w.opened(page(w.home / "show/old/index.html"), NOVICE)
     for session in (ORCHESTRATOR, NOVICE):
         w.killed(session)
-        assert w.view(session)["killed"]
-        assert w.hub.panes.set_aside({"unit": session}) == (200, {"ok": True, "closed": []})
-    assert w.view(ORCHESTRATOR) is None
-    assert values(w.view(NOVICE), "killed", "dismissed") == (None, True)
-    assert list((w.home / ".local/state/mx/killed").iterdir()) == []
+    assert w.hub.panes.set_aside({"unit": NOVICE})[0] == w.hub.kept.mark("recall", {"unit": NOVICE})[0] == 200
+    assert w.view(NOVICE)["killed"] and w.view(ORCHESTRATOR)["killed"], "setting one aside is no reading of it"
+    for _ in range(2):  # another tab may have marked it already
+        assert w.hub.sources.mark_read({"unit": NOVICE}) == (200, {"ok": True})
+    assert values(w.view(NOVICE), "state", "killed", "dismissed") == ("ended", None, False)
+    assert w.view(ORCHESTRATOR)["killed"]
 
 
-def test_the_killed_sessions_the_user_has_looked_at_are_seen_and_one_killed_since_is_not(w: InProcess) -> None:
-    w.killed(NOVICE, at=w.clock.now - 60)
-    w.killed(ORCHESTRATOR, at=w.clock.now)
-    seen = lambda: {session: w.view(session)["killed"]["seen"] for session in (NOVICE, ORCHESTRATOR)}
-    assert seen() == {NOVICE: False, ORCHESTRATOR: False}
-    assert w.hub.sources.saw_killed({"unit": NOVICE, "at": w.clock.now - 60}) == (200, {"ok": True})
-    assert seen() == {NOVICE: True, ORCHESTRATOR: False}
+def test_marking_read_takes_away_no_file_but_a_record_of_theirs(w: InProcess) -> None:
+    other = page(w.home / ".local/state/mx/other.json", "{}")
+    w.killed(NOVICE)
+    w.hub.sources.mark_read({"unit": "../other"})
+    assert other.exists()
 
 
 def test_a_host_that_has_a_unit_for_what_records_the_killed_and_does_not_run_it_says_so(w: InProcess) -> None:

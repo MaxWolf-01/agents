@@ -32,10 +32,10 @@ joined to it at a pickup, and `origin` is what a fork came from:
                    "origin": {"session": "str", "context": "str"}, "held": {"pid": "int", ...}, ...}]}
 
 `killed`, each session of this host that closed unexpectedly and has not gone on since, the last first, as long as
-`mx/services/killed-sessions` runs here, whose --help says which count. `at` is when it ended, `cause` what ended it, in words, `seen` there once the user has looked at it in the hub, and `resume` the shell command that goes on with it
+`mx/services/killed-sessions` runs here, whose --help says which count. `at` is when it ended, `cause` what ended it, in words, and `resume` the shell command that goes on with it
 where it ran, or from anywhere once that directory is gone. Where the service does not run, stderr says so:
 
-    [{"id": "str", "harness": "str", "home": "str", "cwd": "str", "name": "str", "at": "float", "cause": "str", "seen"?: true, "resume": "str"}]
+    [{"id": "str", "harness": "str", "home": "str", "cwd": "str", "name": "str", "at": "float", "cause": "str", "resume": "str"}]
 
 `open` and `one-shot`, how to start a session (`env` is what differs from the caller's environment, null for a variable
 to unset; `held` is what stops the session from an action nobody wants: its base harness's judge of each call, a list

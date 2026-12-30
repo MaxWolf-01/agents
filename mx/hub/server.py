@@ -989,11 +989,12 @@ ROUTES = (
     Route("POST", "/api/dismiss", lambda h: h.hub.panes.set_aside(h.json()), token=True,
           doc="""{"unit", "force"?}, from the hub tab with its X-Hub-Token: set the unit aside, out of the
           numbers and unpinned until the user brings it back, pins it, resumes it or sends its session a
-          prompt, let go of a killed one, and close its session as /api/close-panes does, answering as it does. One whose turn is
+          prompt, and close its session as /api/close-panes does, answering as it does. One whose turn is
           under way or that left a command or an agent running in the background is set aside but left
           running, answering {"closed": [], "runs": [what still runs, in words]}, unless "force"."""),
-    Route("POST", "/api/saw-killed", lambda h: h.hub.sources.saw_killed(h.json()), token=True,
-          doc="""{"at"}, from the hub tab with its X-Hub-Token: the user looked at the sessions that closed unexpectedly by then."""),
+    Route("POST", "/api/mark-read", lambda h: h.hub.sources.mark_read(h.json()), token=True,
+          doc="""{"unit"}, from the hub tab with its X-Hub-Token: the user has read that its session closed unexpectedly, which makes
+          it an ended one like any other."""),
     Route("POST", "/api/recall", lambda h: h.hub.kept.mark("recall", h.json()),
           review=True,
           doc="""{"unit"}: bring a unit set aside back into the numbers."""),
@@ -1210,7 +1211,7 @@ ROUTES = (
           doc="""one unit, its "number" null (the rail's index has it), or, for a session the search lists
           that has no unit, the unit it would be, kept nowhere: {"unit", "session", "account", "title", "short", "called" (the code mx gave it, "" where it
           has none), "tree", "repo", "state", "killed" (where its session closed unexpectedly and has not gone on since
-          (`killed-sessions --help`): {"at", "cause", "seen", whether the user has looked at it}, else null), "waiting_for",
+          (`killed-sessions --help`): {"at", "cause"}, else null), "waiting_for",
           "untyped" (why the hub cannot type into its session, where its base harness gives no way to), "moves" (whether
           its base harness's sessions move to another host or profile),
           "pane", "panes" (every pane its session's processes run in, as the registry names them),
