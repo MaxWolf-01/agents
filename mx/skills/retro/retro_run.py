@@ -164,6 +164,8 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
     repo = repo.expanduser().resolve()
     if not repo.is_dir():
         sys.exit(f"{repo} does not exist")
+    if check and (not after_merges or resume):
+        sys.exit("--check goes with --after-merges and without --resume")
     kind = kind_of(repo)
     agent = main_checkout(repo / "agent")
     runs = run_commits(agent)
@@ -661,8 +663,6 @@ class Args:
 
 if __name__ == "__main__":
     args = tyro.cli(Args, description=__doc__.format(backstop=BACKSTOP.days, apart=APART.days, untold=UNTOLD))
-    if args.check and (not args.after_merges or args.resume):
-        sys.exit("--check goes with --after-merges and without --resume")
     run_retro(args.repo, args.data, args.homes, parse_time(args.since) if args.since else None, args.focus, args.seed,
               resume=args.resume, after_merges=args.after_merges, model=args.model, effort=args.effort, first_weeks=args.first_weeks,
               place=args.place, stages_only=args.stages_only, send_at_most=args.send_at_most, unprompted=args.unprompted, check=args.check)

@@ -542,6 +542,8 @@ def test_a_gated_repo_retro_counts_the_merges_into_the_trunk_of_every_repo_its_t
     assert checked(1) == {"due": True, "starts": True, "why": "1 merges into its trunks since 2026-10-05T00:00:00Z"}
     assert checked(2) == {
         "due": False, "starts": False, "why": "1 of 2 merges into its trunks since 2026-10-05T00:00:00Z, and its 14-day backstop falls due at 2026-10-19T00:00:00Z"}
+    with pytest.raises(SystemExit, match="--check goes with --after-merges"):
+        retro_run.run_retro(code, tmp_path / "data", [], SINCE, until=FIRST, check=True)
     assert not (tmp_path / "data/dotfiles/runs.log").exists(), "a check leaves no line"
     assert gated(2) == "skipped: 1 of 2 merges into its trunks since 2026-10-05T00:00:00Z, and its 14-day backstop falls due at 2026-10-19T00:00:00Z"
     with (tmp_path / "data/dotfiles/runs.log").open("a") as log:

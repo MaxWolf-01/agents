@@ -1242,6 +1242,18 @@ def test_what_is_due_says_what_it_waits_for_where_the_plan_puts_it_last_or_leave
         assert f"  the retro of dotfiles: 12 merges into its trunks\n  held on claude/personal: {why}\n" in own.says("status")
 
 
+def test_what_is_due_says_that_its_job_is_set_aside(own) -> None:
+    own.job("retros", RETROS)
+    own.says("set", "claude/personal", "--rate", "1000")
+    read(10, budget="claude/personal")
+    for i in range(15):
+        put("start", run=str(i), budget="claude/personal", job="retros", entry=None)
+        put("end", run=str(i), outcome="failed", item=str(i // 3), title=None, error="signed out")
+    read(10, budget="claude/personal")
+    put("left", job="retros", budget="claude/personal", **DUE)
+    assert "  held on claude/personal: it is set aside\n" in own.says("status")
+
+
 def test_what_falls_due_is_counted_and_shown_as_held_while_the_rate_is_0_and_starts_once_there_is_one(desktop: Desktop) -> None:
     own, runs = desktop.own, []
     own.job("retros", RETROS)
