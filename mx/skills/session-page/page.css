@@ -174,7 +174,7 @@ details[open] > .fold-head .chev { transform: rotate(90deg); }
 #hub-unlinked { margin-top: 0.9rem; }
 #hub-unlinked .turn-ref, #hub-unlinked .n { display: none; }
 #hub-unlinked .hl { color: var(--muted); font-size: 0.86rem; }
-/* the sessions this one continued and was continued in, at the column's ends */
+/* the sessions this one was continued in, at the column's head */
 .column .tl-end { display: flex; align-items: baseline; gap: 0.4rem; margin: 0 0 0.9rem 0.15rem; color: var(--muted); font-size: 0.8rem; line-height: 1.4; text-decoration: none; transition: color 150ms; }
 .column .tl-end svg { flex: none; align-self: center; }
 .column .tl-end .title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
