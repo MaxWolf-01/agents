@@ -224,3 +224,36 @@ def test_escaped_processes_flags_any_process_outside_browser_cgroup() -> None:
     assert tb.escaped_processes(expected, escaped) == {
         200: ("chromium", "user.slice/user-1001.slice/user@1001.service/app.slice/app-org.chromium.Chromium-200.scope")
     }
+
+
+def test_parse_oom_kills_and_atomic_checkpoint(tmp_path: Path) -> None:
+    events = "low 0\nhigh 12\nmax 3\noom 2\noom_kill 4\noom_group_kill 0\n"
+    assert tb.parse_oom_kills(events) == 4
+    assert tb.parse_oom_kills("low 0\nhigh 0\n") == 0
+
+    row = tb.judged(tb.Row(name="calm", readings={"fresh": [tb.Reading(0.0, 0.5)]}), away=False)
+    out = tmp_path / "sub" / "run.json"
+    tb.write_json(out, tb.payload([row], "abc1234", 12.34, stopped="", cores=4))
+    assert list(out.parent.iterdir()) == [out]
+    written = __import__("json").loads(out.read_text())
+    assert written["commit"] == "abc1234"
+    assert written["cores"] == 4
+    assert written["stopped"] == ""
+    assert [t["name"] for t in written["troubles"]] == ["calm"]
+
+
+def test_report_names_stopped_reason_and_remaining_troubles() -> None:
+    done = tb.judged(tb.Row(name="calm", readings={"fresh": [tb.Reading(0.0, 0.4)]}), away=False)
+    died = tb.judged(tb.Row(name="peer-silent", stopped="the work: RuntimeError: browser died (oom_kill)"), away=False)
+    text = tb.report(
+        [done, died],
+        "abc1234",
+        42.0,
+        plain=True,
+        stopped="machine short of memory (0.6 GB available, need 1.0 GB headroom)",
+        planned=["calm", "peer-silent", "unread+code", "busy+writing"],
+    )
+    assert "peer-silent: the work: RuntimeError: browser died (oom_kill)" in text
+    assert "stopped early: machine short of memory" in text
+    assert "2 of 4 troubles run" in text
+    assert "remaining: tests/container-hub/trouble-bench --only unread+code busy+writing" in text

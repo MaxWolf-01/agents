@@ -30,7 +30,7 @@ Needs nix (the browsers), tmux, bwrap, taskset and `systemd-run --user`, which h
 
 JSON schema (--json); a reading's times are seconds since its trouble began, and `done` is false where it was given up on:
 
-    {"commit": "str", "cores": int, "seconds": float, "properties": {"P1": "held|broke|untold", ...},
+    {"commit": "str", "cores": int, "seconds": float, "stopped": "str", "properties": {"P1": "held|broke|untold", ...},
      "troubles": [{"name": "str", "seconds": float, "readings": {"fresh|reload|click|jump|paste|prompt|health|api":
        [{"start": float, "end": float, "done": bool, "crowded": bool}]}, "marks": {"fresh|...|rest|log|words": "held|broke|untold"},
        "cpu": float, "rest": float | null, "mb": float, "browser_mb": float, "log": ["str"], "words": ["str"], "foreign": float, "stopped": "str"}]}
@@ -264,6 +264,36 @@ def table(rows: list[Row], plain: bool) -> str:
 # --- the machine
 
 
+def parse_oom_kills(text: str) -> int:
+    """Read the `oom_kill` count from cgroup v2 `memory.events` text."""
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == "oom_kill":
+            return int(parts[1])
+    return 0
+
+
+def payload(rows: list[Row], called: str, seconds: float, stopped: str = "", cores: int | None = None) -> dict:
+    """The JSON object emitted for a run, whole or partial."""
+    of = verdicts([row.marks for row in rows])
+    return {
+        "commit": called,
+        "cores": len(os.sched_getaffinity(0)) if cores is None else cores,
+        "seconds": round(seconds, 1),
+        "stopped": stopped,
+        "properties": of,
+        "troubles": [asdict(row) for row in rows],
+    }
+
+
+def write_json(path: Path, data: dict) -> None:
+    """Write JSON atomically so a crash or kill leaves the last completed row intact."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data) + "\n")
+    tmp.replace(path)
+
+
 def parse_bytes(spec: str) -> int:
     """Parse a systemd-style memory limit (e.g. 4G, 7G, 512M) into bytes."""
     m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([KMGT]?)i?B?\s*", spec, re.IGNORECASE)
@@ -405,6 +435,11 @@ class Cgroup:
                 with contextlib.suppress(OSError):
                     total_kb += int(Path(f"/proc/{pid}/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 1024
         return total_kb / 1024
+
+    def oom_kills(self, part: str = "") -> int:
+        with contextlib.suppress(OSError):
+            return parse_oom_kills((self.at / part / "memory.events").read_text())
+        return 0
 
     def freeze(self, part: str, on: bool) -> None:
         (self.at / part / "cgroup.freeze").write_text(str(int(on)))
@@ -674,6 +709,8 @@ class Bed:
         self.peer_live = min(60, max(1, self.live * 6 // 10))
         self.home, self.sessions, self.closing = Path(env["HOME"]), {}, []
         self.playwright = self.browser = self.context = None
+        self.browser_name = "chromium"
+        self.tabs = []
         try:
             self.make(scratch, env, mx)
         except BaseException:
@@ -804,8 +841,20 @@ class Bed:
             self.playwright = None
         self.cgroup.kill_part("browser")
 
+    def browser_alive(self) -> bool:
+        if self.browser is None or self.context is None:
+            return False
+        try:
+            return bool(self.browser.is_connected())
+        except Exception:
+            return False
+
+    def hub_alive(self) -> bool:
+        return self.hub.proc is not None and self.hub.proc.poll() is None
+
     def browse(self, name: str) -> None:
         """The hub worked in from this browser alone, with its tabs open, the first of them the one worked in."""
+        self.browser_name = name
         self.close_browser()
         tag = f"{os.getpid()}-{name}-{next(self.numbers)}"
         # Chromium asks systemd over D-Bus for a scope of its own unless D-Bus and XDG_RUNTIME_DIR are withheld.
@@ -842,10 +891,15 @@ class Bed:
         raise TimeoutError(f"no hub tab that shows the sessions: {self.hub.said()[-600:]}")
 
     def settle(self) -> None:
-        """Until the hub answers at once and has nothing left to do; one that does not get there is started anew."""
+        """Until the hub answers at once and has nothing left to do; a dead hub or browser is started anew."""
+        if not self.hub_alive():
+            self.hub.kill()
+            self.hub.start()
         for left in (90, 0):
             deadline, quiet = time.monotonic() + (left or 180), 0
             while time.monotonic() < deadline and quiet < 2:
+                if not self.hub_alive():
+                    break
                 cpu = self.cgroup.cpu("hub")
                 time.sleep(0.7)
                 quiet = quiet + 1 if self.cgroup.cpu("hub") - cpu < 0.15 and self.hub.answers(1) else 0
@@ -855,12 +909,23 @@ class Bed:
                 raise TimeoutError(f"no quiet hub, even started anew: {self.hub.said()[-600:]}")
             self.hub.kill()
             self.hub.start()
+        if not self.browser_alive():
+            self.browse(self.browser_name)
+            return
         for i, tab in enumerate(self.tabs):
             with contextlib.suppress(PlaywrightError):
                 if tab.evaluate("document.querySelector('#session-box .reply') && window.bench?.rail"):
                     continue
-            tab.close()
-            self.tabs[i] = self.opened(churn.sid(i % self.live))
+            if not self.browser_alive():
+                self.browse(self.browser_name)
+                return
+            with contextlib.suppress(PlaywrightError):
+                tab.close()
+            try:
+                self.tabs[i] = self.opened(churn.sid(i % self.live))
+            except (PlaywrightError, TimeoutError):
+                self.browse(self.browser_name)
+                return
 
     def close(self) -> None:
         for step in reversed(self.closing):
@@ -921,10 +986,13 @@ class Work:
         """`attempt`, given the ms left, tried until it says it is done."""
         start = time.monotonic()
         while (left := start + GIVE_UP - time.monotonic()) > 0:
-            with contextlib.suppress(PlaywrightError):  # the tab reloaded under it, or found no hub
+            try:
                 if attempt(max(1, int(1000 * left))):
                     self.readings[act].append(Reading(start, time.monotonic()))
                     return True
+            except PlaywrightError:  # the tab reloaded under it, or the browser died
+                if not self.bed.browser_alive():
+                    raise RuntimeError("browser died") from None
             time.sleep(0.02)
         self.readings[act].append(Reading(start, time.monotonic(), done=False))
         return False
@@ -935,6 +1003,8 @@ class Work:
         self.click(tab, churn.sid(1 + 7 * n % max(1, bed.live - 1)))
         with contextlib.suppress(PlaywrightError):
             tab.evaluate("([s, ms]) => bench.click(s, ms)", [bed.pane, 1000 * GIVE_UP])
+        if not bed.browser_alive():
+            raise RuntimeError("browser died")
         self.timed("jump", lambda ms: self.jump(tab, ms))
         self.timed("paste", lambda ms: self.pasted(tab, ms))
         self.prompt(tab, f"prompt {id(self) % 10**6}-{n}", away=away)
@@ -943,7 +1013,8 @@ class Work:
             self.timed("fresh", lambda ms: self.drawn(fresh, lambda: fresh.goto(bed.origin + "/", wait_until="commit", timeout=ms), ms))
             self.timed("reload", lambda ms: self.drawn(fresh, lambda: fresh.reload(wait_until="commit", timeout=ms), ms))
         finally:
-            fresh.close()
+            with contextlib.suppress(PlaywrightError):
+                fresh.close()
 
     def click(self, tab, session: str) -> None:
         self.timed("click", lambda ms: tab.evaluate("([s, ms]) => bench.click(s, ms)", [session, ms]))
@@ -976,7 +1047,12 @@ class Work:
             if left <= 0:
                 break
             try:
-                tab.evaluate("(words) => bench.write(words)", text)
+                if not tab.evaluate("(words) => bench.write(words)", text):
+                    if away:
+                        time.sleep(0.05)
+                        continue
+                    self.readings["prompt"].append(Reading(start, time.monotonic(), done=False))
+                    return
                 mark = tab.evaluate("bench.mark()")
                 sent_at = time.monotonic()
                 if attempt == 0:
@@ -984,6 +1060,8 @@ class Work:
                 tab.keyboard.press("Enter")
                 answer = tab.evaluate("([from, ms]) => bench.answer('/api/type', from, ms)", [mark, max(1, int(1000 * left))])
             except PlaywrightError:
+                if not bed.browser_alive():
+                    raise RuntimeError("browser died") from None
                 if away:
                     time.sleep(0.05)
                     continue
@@ -1074,29 +1152,38 @@ def calm(bed: Bed) -> Iterator[None]:
 @trouble("the second host takes each request and answers nothing", expects=FAR)
 def peer_silent(bed: Bed) -> Iterator[None]:
     bed.line.set("silent")
-    yield
-    bed.line.set("well")
+    try:
+        yield
+    finally:
+        bed.line.set("well")
 
 
 @trouble("the second host answers 2 s late, at 100 KB/s", expects=FAR)
 def peer_slow(bed: Bed) -> Iterator[None]:
     bed.line.set("slow")
-    yield
-    bed.line.set("well")
+    try:
+        yield
+    finally:
+        bed.line.set("well")
 
 
 @trouble("the second host refuses", expects=FAR)
 def peer_refuses(bed: Bed) -> Iterator[None]:
     bed.line.set("down")
-    yield
-    bed.line.set("well")
+    try:
+        yield
+    finally:
+        bed.line.set("well")
 
 
 @trouble("the second host goes and comes back every 3 s, refusing and then silent", expects=FAR)
 def peer_comes_and_goes(bed: Bed) -> Iterator[Going]:
     turn = lambda how: lambda: (bed.line.set(how), time.sleep(3))
-    with behind(*map(turn, ("down", "well", "silent", "well") * 2)) as going:
-        yield going
+    try:
+        with behind(*map(turn, ("down", "well", "silent", "well") * 2)) as going:
+            yield going
+    finally:
+        bed.line.set("well")
 
 
 @trouble("no route but the loopback, and a DNS that answers nothing", expects=FAR)
@@ -1136,13 +1223,15 @@ def code(bed: Bed) -> Iterator[Going]:
 @trouble("two clients ask for the whole index and read none of it")
 def unread(bed: Bed) -> Iterator[None]:
     held = []
-    for _ in range(2):
-        held.append(one := socket.socket(socket.AF_UNIX))
-        one.connect(str(bed.hub.sock))
-        one.sendall(b"GET /api/hub HTTP/1.1\r\nHost: hub\r\n\r\n")
-    yield
-    for one in held:
-        one.close()
+    try:
+        for _ in range(2):
+            held.append(one := socket.socket(socket.AF_UNIX))
+            one.connect(str(bed.hub.sock))
+            one.sendall(b"GET /api/hub HTTP/1.1\r\nHost: hub\r\n\r\n")
+        yield
+    finally:
+        for one in held:
+            one.close()
 
 
 def start_again(bed: Bed, meanwhile: Callable[[], object] = lambda: None) -> None:
@@ -1220,7 +1309,8 @@ def streams_cut(bed: Bed) -> Iterator[Going]:
         with behind(*[cut] * 5) as going:
             yield going
     finally:
-        bed.tabs.pop(0).close()
+        with contextlib.suppress(PlaywrightError):
+            bed.tabs.pop(0).close()
         bed.origin = direct
         proxy.close()
 
@@ -1234,18 +1324,23 @@ def suspended(bed: Bed) -> Iterator[None]:
     bed.settle()
     for prober in bed.probers.values():
         prober.may.clear()
-    wait_for(lambda: not any(p.asked for p in bed.probers.values()), "end of the probes under way")
-    for part in ("browser", "hub"):
-        bed.cgroup.freeze(part, True)
-    time.sleep(3)
-    os.truncate(ahead, 3600)
-    for part in ("hub", "browser"):
-        bed.cgroup.freeze(part, False)
-    for prober in bed.probers.values():
-        prober.may.set()
-    yield
-    bed.hub.kill()
-    bed.hub.start()
+    try:
+        wait_for(lambda: not any(p.asked for p in bed.probers.values()), "end of the probes under way")
+        for part in ("browser", "hub"):
+            bed.cgroup.freeze(part, True)
+        time.sleep(3)
+        os.truncate(ahead, 3600)
+    finally:
+        for part in ("hub", "browser"):
+            with contextlib.suppress(OSError):
+                bed.cgroup.freeze(part, False)
+        for prober in bed.probers.values():
+            prober.may.set()
+    try:
+        yield
+    finally:
+        bed.hub.kill()
+        bed.hub.start()
 
 
 @trouble("40 sessions write at once, each every second")
@@ -1269,11 +1364,13 @@ def writing(bed: Bed) -> Iterator[None]:
     writers = [threading.Thread(target=write, args=(i,), daemon=True) for i in range(1, count + 1)]
     for one in writers:
         one.start()
-    yield
-    stop.set()
-    for i, one in enumerate(writers, 1):
-        one.join()
-        bed.register(churn.sid(i), bed.sessions[churn.sid(i)].pid)
+    try:
+        yield
+    finally:
+        stop.set()
+        for i, one in enumerate(writers, 1):
+            one.join()
+            bed.register(churn.sid(i), bed.sessions[churn.sid(i)].pid)
 
 
 @trouble("100 sessions end within a second")
@@ -1333,17 +1430,21 @@ def successor(bed: Bed) -> Iterator[Going]:
             and tab.evaluate("([s, ms]) => bench.until(() => window.wc?.current === s && !!bench.row(s), ms).then(Boolean)", [session, ms]))
 
     bed.work.click = click
-    yield
-    for session in [s for s in bed.sessions if int(s[:8], 16) >= 500_000]:
-        bed.end(session)
+    try:
+        yield
+    finally:
+        for session in [s for s in bed.sessions if int(s[:8], 16) >= 500_000]:
+            bed.end(session)
 
 
 @trouble("the ten tabs are Firefox's")
 def firefox(bed: Bed) -> Iterator[None]:
     bed.browse("firefox")
     bed.settle()
-    yield
-    bed.browse("chromium")
+    try:
+        yield
+    finally:
+        bed.browse("chromium")
 
 
 PAIRS = ("peer-silent+code", "unread+code", "busy+code", "busy+writing", "busy+cold", "busy+peer-silent")
@@ -1356,23 +1457,35 @@ SHORT = ("calm", "peer-silent", "unread+code", "kept-short", "busy+writing")
 # --- a run
 
 
+class Stopped(BaseException):
+    """Raised on SIGTERM/SIGINT/SIGHUP so the run cleans up and prints every row completed so far."""
+
+
 def under(bed: Bed, name: str, rounds: int) -> Row:
     """The trouble or the pair made, and the hub worked in under it."""
     made, row = [TROUBLES[one] for one in name.split("+")], Row(name)
-    bed.settle()
+    away = any(one.away for one in made)
+    oom_before = bed.cgroup.oom_kills()
+    try:
+        bed.settle()
+    except Exception as e:
+        suffix = " (oom_kill)" if bed.cgroup.oom_kills() > oom_before else ""
+        row.stopped = f"before trouble: {type(e).__name__}: {e}{suffix}"
+        return judged(row, away)
     if name == "calm":
         for prober in bed.probers.values():
             prober.may.clear()
-        time.sleep(1)
-        cpu, start = bed.cgroup.cpu("hub"), time.monotonic()
-        time.sleep(12)
-        row.rest = (bed.cgroup.cpu("hub") - cpu) / (time.monotonic() - start)
-        for prober in bed.probers.values():
-            prober.may.set()
-    since, bed.work = bed.hub.log.stat().st_size, Work(bed)
+        try:
+            time.sleep(1)
+            cpu, start = bed.cgroup.cpu("hub"), time.monotonic()
+            time.sleep(12)
+            row.rest = (bed.cgroup.cpu("hub") - cpu) / (time.monotonic() - start)
+        finally:
+            for prober in bed.probers.values():
+                prober.may.set()
+    since, bed.work = bed.hub.log.stat().st_size if bed.hub.log.exists() else 0, Work(bed)
     start = end = time.monotonic()
     took = 0.0
-    away = any(one.away for one in made)
     try:
         with contextlib.ExitStack() as stack:
             going = [stack.enter_context(one.make(bed)) for one in made]
@@ -1387,7 +1500,12 @@ def under(bed: Bed, name: str, rounds: int) -> Row:
                 row.stopped = f"the work: {type(e).__name__}: {e}"
             end, took = time.monotonic(), bed.cgroup.cpu("hub") - cpu
     except Exception as e:
+        end = time.monotonic()
         row.stopped = f"the trouble: {type(e).__name__}: {e}"
+    if bed.cgroup.oom_kills() > oom_before and "oom_kill" not in row.stopped:
+        row.stopped = f"{row.stopped} (oom_kill)" if row.stopped else "killed for want of memory (oom_kill)"
+    elif not row.stopped and not bed.browser_alive():
+        row.stopped = "browser died"
     readings = {**bed.work.readings, **{what: silences(prober.between(start, end)) for what, prober in bed.probers.items()}}
     machine = [m for m in bed.sampler.machine if m.end > start and m.start < end]
     cores = len(os.sched_getaffinity(0))
@@ -1396,7 +1514,7 @@ def under(bed: Bed, name: str, rounds: int) -> Row:
     row.mb = max((mb for at, mb in bed.sampler.mb if start <= at <= end), default=0.0)
     row.browser_mb = max((mb for at, mb in bed.sampler.browser_mb if start <= at <= end), default=0.0)
     row.foreign = sum(m.foreign * (m.end - m.start) for m in machine) / max(sum(m.end - m.start for m in machine), 0.001)
-    row.log = named(bed.hub.said(since), "|".join(one.expects for one in made if one.expects))
+    row.log = named(bed.hub.said(since), "|".join(one.expects for one in made if one.expects)) if bed.hub.log.exists() else []
     row.words = misled(bed.work.sent, bed.in_pane()) + bed.work.lost_drafts
     return judged(row, away)
 
@@ -1478,15 +1596,26 @@ class Args:
     """Print JSON instead of the table."""
     plain: bool = False
     """Print the table as tab-separated text."""
+    out: Path | None = None
+    """Write JSON here after each trouble finishes, so completed rows survive a crash or kill."""
 
 
-def run(args: Args, above: Path) -> tuple[list[Row], str]:
+def run(args: Args, above: Path, began: float) -> tuple[list[Row], str, str, list[str]]:
     names = list(args.only or (SHORT if args.short else FULL))
     if unknown := [one for name in names for one in name.split("+") if one not in TROUBLES]:
         sys.exit(f"trouble-bench: no trouble {', '.join(unknown)}; there are {', '.join(TROUBLES)}")
     away = [name for name in names if "offline" in name.split("+")] if OFFLINE not in os.environ else []
-    here, rows = [name for name in names if name not in away], []
+    here, rows, stopped = [name for name in names if name not in away], [], ""
     args.world.mkdir(parents=True, exist_ok=True)
+    checkpoint = args.world / "last-run.json" if OFFLINE not in os.environ else None
+
+    def save(called_name: str, reason: str = "") -> None:
+        data = payload(rows, called_name, time.monotonic() - began, reason)
+        if args.out is not None:
+            write_json(args.out.expanduser(), data)
+        if checkpoint is not None:
+            write_json(checkpoint, data)
+
     with (args.world / "lock").open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1498,21 +1627,45 @@ def run(args: Args, above: Path) -> tuple[list[Row], str]:
             cgroup = Cgroup(above)
             try:
                 with churn.staged(world, 0) as (scratch, env, _):
-                    bed = Bed(args, cgroup, scratch, env, args.world / "mx")
                     try:
-                        for name in here:
-                            rows.append(under(bed, name, args.rounds))
-                            if OFFLINE not in os.environ:
-                                print(told(rows[-1]), file=sys.stderr, flush=True)
-                    finally:
-                        bed.close()
+                        bed = Bed(args, cgroup, scratch, env, args.world / "mx")
+                    except Stopped as e:
+                        stopped = str(e)
+                        save(called, stopped)
+                    except Exception as e:
+                        stopped = f"startup: {type(e).__name__}: {e}"
+                        save(called, stopped)
+                    else:
+                        try:
+                            for name in here:
+                                rows.append(under(bed, name, args.rounds))
+                                save(called)
+                                if OFFLINE not in os.environ:
+                                    print(told(rows[-1]), file=sys.stderr, flush=True)
+                                if not bed.browser_alive():
+                                    try:
+                                        bed.browse(bed.browser_name)
+                                    except Exception as e:
+                                        print(f"trouble-bench: browser restart deferred ({type(e).__name__}: {e})", file=sys.stderr, flush=True)
+                        except Stopped as e:
+                            stopped = str(e)
+                            save(called, stopped)
+                        finally:
+                            bed.close()
             finally:
                 cgroup.close()
-    if away:
-        rows += apart(args, away)
-        for row in rows[-len(away):]:
-            print(told(row), file=sys.stderr, flush=True)
-    return rows, called
+    if away and not stopped:
+        try:
+            rows += apart(args, away)
+            save(called)
+            for row in rows[-len(away):]:
+                print(told(row), file=sys.stderr, flush=True)
+        except Stopped as e:
+            stopped = str(e)
+            save(called, stopped)
+    elif stopped:
+        save(called, stopped)
+    return rows, called, stopped, names
 
 
 def told(row: Row) -> str:
@@ -1521,14 +1674,20 @@ def told(row: Row) -> str:
     return f"{row.name}: {row.seconds:.0f} s{', ' + row.stopped if row.stopped else ''}, {'not held: ' + ', '.join(broke) if broke else 'held'}"
 
 
-def report(rows: list[Row], called: str, seconds: float, plain: bool) -> str:
+def report(rows: list[Row], called: str, seconds: float, plain: bool, stopped: str = "", planned: list[str] | None = None) -> str:
     plain = plain or not sys.stdout.isatty() or "NO_COLOR" in os.environ
-    lines = [table(rows, plain), ""]
+    lines = [table(rows, plain), ""] if rows else []
     for row in rows:
         lines += [f"{row.name}: {said}" for said in (*([row.stopped] if row.stopped else []), *row.words, *dict.fromkeys(row.log))]
     of = verdicts([row.marks for row in rows])
     lines += [f"{p}: {how}" + (f" in {', '.join(row.name for row in rows if any(row.marks.get(w) == how for w, q in PROPERTY.items() if q == p))}" if how != "held" else "")
               for p, how in of.items()]
+    if stopped:
+        done = {row.name for row in rows}
+        left = [name for name in (planned or []) if name not in done]
+        lines.append(f"stopped early: {stopped} ({len(rows)} of {len(planned) if planned else len(rows)} troubles run)")
+        if left:
+            lines.append(f"remaining: tests/container-hub/trouble-bench --only {' '.join(left)}")
     foreign = max((row.foreign for row in rows), default=0.0)
     pinned = len(os.sched_getaffinity(0))
     lines += [f"{called}, {len(rows)} troubles in {seconds:.0f} s on {pinned} of {os.cpu_count()} cores, up to {foreign:.1f} of them on other work"]
@@ -1549,7 +1708,7 @@ def main() -> None:
     for name in [k for k in os.environ if k.startswith(("CLAUDE", "DISPATCH_", "TMUX", "JOB_", "MX_"))]:  # a session under a worker's is a worker's
         del os.environ[name]
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(sig, lambda *_: sys.exit("trouble-bench: stopped"))
+        signal.signal(sig, lambda n, _: (_ for _ in ()).throw(Stopped(f"interrupted by {signal.Signals(n).name}")))
     import fakes
     from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
@@ -1558,13 +1717,12 @@ def main() -> None:
         silent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         silent.bind(("127.0.0.1", 53))
     began = time.monotonic()
-    rows, called = run(args, above)
+    rows, called, stopped, planned = run(args, above, began)
     seconds, of = time.monotonic() - began, verdicts([row.marks for row in rows])
-    pinned = len(os.sched_getaffinity(0))
-    print(json.dumps({"commit": called, "cores": pinned, "seconds": round(seconds, 1), "properties": of, "troubles": [asdict(row) for row in rows]})
-          if args.json else report(rows, called, seconds, args.plain))
+    print(json.dumps(payload(rows, called, seconds, stopped))
+          if args.json else report(rows, called, seconds, args.plain, stopped, planned))
     sys.stdout.flush()
-    sys.exit(1 if "broke" in of.values() else 3 if "untold" in of.values() else 0)
+    sys.exit(1 if "broke" in of.values() else 3 if ("untold" in of.values() or stopped) else 0)
 
 
 if __name__ == "__main__":
