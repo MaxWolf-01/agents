@@ -14,7 +14,7 @@ naming the file and the line.
 
 Examples:
 
-    tracker check                        # the staged ticket files and reports: what the commit hook runs
+    tracker check                        # the staged ticket files, reports and handoffs: what the commit hook runs
     tracker check agent/tickets/one-flow.md
     tracker root                         # where this project's ticket files are written
     tracker repos                        # the repos its tickets land in beside the code repo
@@ -45,7 +45,6 @@ import datetime
 import difflib
 import fcntl
 import json
-import os
 import re
 import subprocess
 import sys
@@ -67,7 +66,6 @@ from ticket_files import (  # beside this script
 
 MQ = Path(__file__).resolve().parents[1] / "mq/mq.py"
 UNCHECKED = "Unchecked: a program filed this, and nobody has looked yet whether its work is finished or has a home."
-HANDOFF = re.compile(r"(?:(?<![\w.-])[~/][\w.@~/-]*/)?(?<![\w-])handoffs/(?P<name>[\w.-]+\.md)\b")  # one named by its path, short of the revision git shows it at
 LOGS = "logs"  # under the user's home: where an untracked file goes when it leaves the tree
 # What `hook` installs: each hook's name, the file beside this one it is, and what it runs.
 HOOKS = {"pre-commit": ("pre-commit", "tracker check"), "post-commit": ("post-commit", "tracker sync --here"),
@@ -93,14 +91,14 @@ def check(paths: Annotated[list[Path], tyro.conf.Positional] = []) -> int:
     """Refuse every ticket file that says something no reader can read, one `file:line: message` per
     finding, and every ticket file staged on a `ticket/<slug>` branch whatever it says, since a
     ticket file is written in the agent repo's main checkout and on no ticket branch. With no paths,
-    the staged ticket files and the staged reports, which is what the commit hook runs; a commit in
+    the staged ticket files, reports and handoffs, which is what the commit hook runs; a commit in
     a repo with no tracker has nothing to check and is refused nothing.
 
     A report is `show/<slug>/report.md` beside the tracker, refused what `import` would refuse of
     it, so a worker's commit of one is refused at the lines the import would name.
 
-    A staged handoff, `handoffs/<name>.md` beside the tracker, is refused each line that names a
-    handoff no longer there: what stands only in one already picked up has no home.
+    A handoff is `handoffs/<name>.md` beside the tracker, refused each line that names one already
+    picked up there: what stands only in that one has no home.
 
     Args:
         paths: the ticket files to check; they are read as the tracker their directory holds.
@@ -116,22 +114,24 @@ def check(paths: Annotated[list[Path], tyro.conf.Positional] = []) -> int:
             tracker = staged(staged_tracker(Path.cwd()))
         except Refused:
             return 0
-        said = checked(tracker, staged_paths(tracker.root), staged_reports(tracker.root), ticket_branch_out(tracker.root), *staged_handoffs(tracker.root))
+        handoffs = staged_handoffs(tracker.root)
+        said = checked(tracker, staged_paths(tracker.root), staged_reports(tracker.root), ticket_branch_out(tracker.root),
+                       handoffs=handoffs, retired=retired_handoffs(tracker.root) if handoffs else ())
     for line in said:
         print(line)
     return 1 if said else 0
 
 
 def checked(tracker: Tracker, files: Sequence[Path], reports: Sequence[tuple[Path, str]] = (), built: str | None = None,
-            handoffs: Sequence[tuple[Path, str]] = (), waiting: Collection[str] = ()) -> list[str]:
+            handoffs: Sequence[tuple[Path, str]] = (), retired: Collection[str] = ()) -> list[str]:
     """What `check` says of the ticket files at `files`, the staged `reports` and the staged `handoffs`,
-    where those named in `waiting` are still to be picked up: a line per refusal and the count of the
+    where those named in `retired` were picked up: a line per refusal and the count of the
     files refused, nothing where every one is taken. Ticket files staged on the ticket branch `built`
     are refused whatever they say."""
     if files and built:
         raise Refused([f"{file}:1: {built} is a ticket branch, and a ticket file is written in the agent repo's main checkout, never on one" for file in files])
     found = [refusals_of(tracker.at_path(path), tracker) for path in dict.fromkeys(files)] + [report_refusals(path, text, tracker) for path, text in reports]
-    found += [handoff_refusals(path, text, waiting) for path, text in handoffs]
+    found += [handoff_refusals(path, text, retired) for path, text in handoffs]
     refused = [said for said in found if said]
     count = [f"{len(refused)} file{'s' if len(refused) > 1 else ''} refused"] if refused else []
     return [str(refusal) for said in refused for refusal in said] + count
@@ -1321,11 +1321,11 @@ def report_refusals(path: Path, text: str, tracker: Tracker) -> list[Refusal | s
     return with_report_in(ticket, text, path, tracker)[1]
 
 
-def handoff_refusals(path: Path, text: str, waiting: Collection[str]) -> list[Refusal | str]:
-    """The lines of a handoff that send its reader to one already picked up, in this repo or, by an absolute path, in another."""
-    return [Refusal(path, at, f"`{named[0]}` was picked up and is gone: give each thread it still holds its home, and write here what else the next context needs of it")
-            for at, line in enumerate(text.splitlines(), 1) for named in HANDOFF.finditer(line)
-            if named["name"] not in waiting and not (named[0].startswith(("/", "~")) and os.path.exists(os.path.expanduser(named[0])))]
+def handoff_refusals(path: Path, text: str, retired: Collection[str]) -> list[Refusal | str]:
+    """The lines of a handoff that send its reader to one already picked up, by its name with or without a path."""
+    lines = list(enumerate(text.splitlines(), 1))
+    return [Refusal(path, at, f"`{name}` was picked up and is gone: give each thread it still holds its home, and write here what else the next context needs of it")
+            for at, line in lines for name in sorted(retired) if name in line]
 
 
 def with_report(text: str, ticket: Ticket, report: Report) -> str:
@@ -1761,13 +1761,24 @@ def staged_reports(root: Path) -> list[tuple[Path, str]]:
             if Path(name).parent.parent == show and Path(name).name == "report.md"]
 
 
-def staged_handoffs(root: Path) -> tuple[list[tuple[Path, str]], set[str]]:
-    """The handoffs this commit writes, each with the text the index holds, and the names of all it leaves."""
+def staged_handoffs(root: Path) -> list[tuple[Path, str]]:
+    """The handoffs this commit writes, each with the text the index holds. One that a merge brings in as the other side has it
+    was written there."""
     top = toplevel(root)
-    where = str((root.parent / "handoffs").relative_to(top))
-    listed = named(git(top, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--", where))
-    return ([(top / name, git(top, "show", f":{name}")) for name in listed if name.endswith(".md")],
-            {Path(name).name for name in named(git(top, "ls-files", "-z", "--", where))})
+    sides = ["HEAD", "MERGE_HEAD"] if tried(top, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0 else [""]
+    changed = [named(git(top, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", *filter(None, [side]), "--", handoffs_in(root))) for side in sides]
+    return [(top / name, git(top, "show", f":{name}")) for name in changed[0] if all(name in names for names in changed)]
+
+
+def retired_handoffs(root: Path) -> set[str]:
+    """The name of each handoff a commit took out, but for those the index has again."""
+    top = toplevel(root)
+    gone = git(top, "log", "--diff-filter=D", "--no-renames", "--name-only", "-z", "--format=", "--", handoffs_in(root))
+    return {Path(name).name for name in {*named(gone)} - {*named(git(top, "ls-files", "-z", "--", handoffs_in(root)))}}
+
+
+def handoffs_in(root: Path) -> str:
+    return str((root.parent / "handoffs").relative_to(toplevel(root)))
 
 
 def staged_paths(root: Path) -> list[Path]:

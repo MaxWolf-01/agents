@@ -33,7 +33,7 @@ Write what the next context needs and neither the preview, the tracker, git nor 
 2. **Every open thread.** What the user approved of it, and what holds it ("after this has landed", "let's postpone this"), each in their words, or that nothing does. What nothing holds, the next context starts or dispatches at once, to brainstorm, prototype or build. What they have not approved it builds to be shown, and lands only on their yes. Each of N successors is told which threads are its own.
 3. **What you understood.** How the user wants the work done, which calls are yours and unconfirmed, what you doubt.
 4. **What was tried and dropped, and what went wrong**, with the reason, and each trap ahead, with the way around it.
-5. **Peers**, if there were any: what each session it exchanged messages with, by its code (`sessions records` has it), still expects of it, and it of them. The first to pick the handoff up goes on as this session, with its code and its mailbox; each further successor is a session of its own, which first tells its peers its code.
+5. **Peers**, if there were any: what each session it exchanged messages with, by its code (`sessions records` has it), still expects of it, and it of them. The next context goes on as this session, with its code and its mailbox. Where the pickup says instead that it is a session that comes from this one, a second successor's or one on another machine while this one is out of reach, it tells them its code first: write that beside them.
 
 ## The file
 

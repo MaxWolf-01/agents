@@ -1040,43 +1040,51 @@ def test_the_commit_hook_refuses_a_workers_report_the_import_would_and_commits_o
     assert git(agent, "show", "--name-only", "--format=", "HEAD").split() == ["show/warm-preset/report.md"]
 
 
-RETIRED = "`git -C agent show 7e7fdf4c^:handoffs/2026-12-27-lamp.md`"
-
-
 def handoff_refusals(lamp: Project, text: str) -> list[str]:
-    """What the check says of a staged handoff, where one other waits to be picked up."""
     path = lamp.tickets.parent / "handoffs" / "2026-12-29-lamp.md"
-    return tr.checked(lamp.tracker, [], handoffs=[(path, text)], waiting={path.name, "2026-12-29-shade.md"})
+    return tr.checked(lamp.tracker, [], handoffs=[(path, text)], retired={"2026-12-27-lamp.md", "2026-12-26-shade.md"})
 
 
-def test_a_handoff_that_leaves_a_thread_in_one_already_picked_up_is_refused_at_its_line(lamp: Project) -> None:
-    said = "\n".join(handoff_refusals(lamp, f"# The lamp\n\n- The dimmer is next.\n- The picture trial: {RETIRED}, MUST READ.\n"))
+@pytest.mark.parametrize("pointer", ["`git -C agent show 7e7fdf4c^:handoffs/2026-12-27-lamp.md`, MUST READ", "see 2026-12-27-lamp.md"], ids=["its commit", "its name alone"])
+def test_a_handoff_that_leaves_a_thread_in_one_already_picked_up_is_refused_at_its_line(lamp: Project, pointer: str) -> None:
+    said = "\n".join(handoff_refusals(lamp, f"# The lamp\n\n- The dimmer is next.\n- The picture trial: {pointer}.\n"))
     [(line, message)] = refused_at(said, "handoffs/2026-12-29-lamp.md")
-    assert line == "4" and "handoffs/2026-12-27-lamp.md" in message and "home" in message, said
+    assert line == "4" and "`2026-12-27-lamp.md`" in message and "home" in message, said
 
 
-@pytest.mark.parametrize("named", ["agent/handoffs/2026-12-29-shade.md", "handoffs/2026-12-29-lamp.md", "{elsewhere}/handoffs/2026-12-27-other.md",
-                                   "agent/prototypes/one-page-across-handoffs/ANSWER.md", "agent/show/dimmer/handoff.md", "`agent/handoffs/`"],
-                         ids=["one that waits", "itself", "one that waits in another repo", "a prototype on handoffs", "a worker's", "where they go"])
-def test_a_handoff_may_name_what_is_still_there(lamp: Project, tmp_path: Path, named: str) -> None:
-    other = tmp_path / "elsewhere" / "handoffs" / "2026-12-27-other.md"
-    other.parent.mkdir(parents=True)
-    other.touch()
-    assert handoff_refusals(lamp, f"See {named.format(elsewhere=other.parents[1])}.\n") == []
+@pytest.mark.parametrize("named", ["agent/handoffs/2026-12-29-shade.md", "agent/handoffs/YYYY-MM-DD-slug.md"], ids=["one that waits", "how one is named"])
+def test_a_handoff_may_name_any_other(lamp: Project, named: str) -> None:
+    assert handoff_refusals(lamp, f"See {named}.\n") == []
 
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_the_commit_hook_refuses_a_handoff_that_points_to_a_retired_one(split: Path) -> None:
+def test_the_commit_hook_refuses_a_handoff_that_points_to_a_retired_one_but_in_a_merge_that_only_brings_it(split: Path) -> None:
     agent = split / "agent"
     assert run(agent, "hook").code == 0
+    trunk = git(agent, "branch", "--show-current").strip()
     (agent / "handoffs").mkdir()
-    for name, text, taken in (("2026-12-29-shade.md", "The shade.\n", True), ("2026-12-29-lamp.md", f"The rest: {RETIRED}\n", False),
-                              ("2026-12-29-lamp.md", "The rest is agent/handoffs/2026-12-29-shade.md's.\n", True)):
+
+    def handed_off(name: str, text: str) -> subprocess.CompletedProcess:
         (agent / "handoffs" / name).write_text(text)
-        git(agent, "add", f"handoffs/{name}")
-        done = commit_with_hooks(agent, "hand off", "handoffs")
-        assert (done.returncode == 0) == taken, done.stdout + done.stderr
+        return commit_with_hooks(agent, "hand off", "handoffs")
+
+    assert handed_off("2026-12-27-lamp.md", "The picture trial.\n").returncode == 0
+    assert handed_off("2026-12-29-shade.md", "The rest: agent/handoffs/2026-12-27-lamp.md\n").returncode == 0, "it waits still"
+    git(agent, "rm", "-q", "handoffs/2026-12-27-lamp.md")
+    git(agent, "commit", "-q", "-m", "pick up handoff 2026-12-27-lamp")
+    refused = handed_off("2026-12-29-lamp.md", "The rest: `git show 7e7fdf4c^:handoffs/2026-12-27-lamp.md`\n")
+    assert refused.returncode != 0 and "handoffs/2026-12-29-lamp.md:1: `2026-12-27-lamp.md` was picked up" in refused.stdout + refused.stderr
+
+    git(agent, "checkout", "-q", "-b", "the-other-machine")
+    git(agent, "commit", "-q", "--no-verify", "-m", "a handoff no check read")
+    git(agent, "checkout", "-q", trunk)
+    (agent / "notes.txt").write_text("this side's\n")
+    git(agent, "add", "notes.txt")
+    git(agent, "commit", "-q", "-m", "a commit of this side")
+    git(agent, "merge", "-q", "--no-commit", "--no-ff", "the-other-machine")
+    merged = subprocess.run(["git", "-C", str(agent), "commit", "-q", "-m", "merge"], capture_output=True, text=True, env=with_tracker())
+    assert merged.returncode == 0, merged.stdout + merged.stderr
 
 
 def test_a_report_its_ticket_already_carries_is_not_read_into_it_again(lamp: Project) -> None:
