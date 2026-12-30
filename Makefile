@@ -152,8 +152,8 @@ BUN_STAGE = $(STAGE) bun $(TEST_LOG) $(BUN_ERRORS) $(CONTAINED) $(BUN) test --ti
 
 # What the fast suite runs, by the runner of each: the whole of it, or what TESTS names.
 FAST_PYTEST = $(if $(NAMED),$(filter-out %.ts,$(NAMED)),mx/ tests/)
-FAST_NODE = $(if $(NAMED),$(filter $(EXTENSION)/%.ts,$(NAMED)),"$(EXTENSION)/tests/**/*.test.ts")
-FAST_BUN = $(if $(NAMED),$(patsubst %,./%,$(filter-out $(EXTENSION)/%,$(filter %.ts,$(NAMED)))),./mx/cli ./mx/adapters/pi ./tools)
+FAST_NODE = $(if $(NAMED),$(filter $(EXTENSION)/%.test.ts,$(NAMED)),"$(EXTENSION)/tests/**/*.test.ts")
+FAST_BUN = $(if $(NAMED),$(patsubst %,./%,$(filter-out $(EXTENSION)/%,$(filter %.test.ts,$(NAMED)))),./mx/cli ./mx/adapters/pi ./tools)
 
 # The fast suite, its stages side by side; the type check belongs to the whole suite alone. A shell starts a background
 # command deaf to Ctrl-C, hence the trap.
