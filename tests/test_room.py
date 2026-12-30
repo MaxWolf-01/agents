@@ -318,28 +318,28 @@ def test_only_the_last_five_runs_of_the_same_command_count(kept: Path) -> None:
     assert [(run.needs, run.limit) for run in (asked("lamp"), asked("barn"), asked("new"))] == [(2.5, 8), (8, 16), (4, 8)]
 
 
-SUITE = {"": 7.6, "view": 6, "tabs": 1, "board keys": 2, "keys tabs view": 3.5, "keys tabs many": 14.2}
+SUITE = {"": [7.6, 3], "view": [6], "tabs": [1], "board keys": [2], "keys tabs view": [3.5], "keys tabs many": [14.2]}
 
 
 @pytest.mark.parametrize(("files", "ran", "needs"), [
-    pytest.param("tabs", SUITE, 1.5, id="what these files held, though a run with them in it held 14.2"),
-    pytest.param("tabs  board keys", SUITE, 3.5, id="unmeasured: what the runs that hold them between them held together"),
-    pytest.param("tabs view", SUITE, 4, id="unmeasured: no more than one run with all of them in it"),
-    pytest.param("tabs new", SUITE, 8.5, id="one file never ran: what the whole suite held"),
-    pytest.param("many", SUITE, 8.5, id="no more than the whole suite, though a run with it in held more"),
-    pytest.param("tabs new", {"tabs": 1}, 8, id="one file never ran, nor did the whole suite: the number beside the command"),
-    pytest.param("", {"tabs": 1}, 8, id="the whole suite is known by no part of it"),
-    pytest.param("keys board", SUITE, 2.5, id="in whichever order they are named"),
+    pytest.param("keys board", {"board keys": [4], "board keys tabs": [2]}, 4.5, id="what just these held, in whichever order they are named"),
+    pytest.param("tabs", {"many tabs": [14.2]}, 9, id="unmeasured, right after a large run with them in it: no more than the number beside the command"),
+    pytest.param("tabs board keys", SUITE, 4, id="unmeasured: what runs that have them all between them need together"),
+    pytest.param("keys view", {"keys": [3], "view": [3], "keys tabs view": [4]}, 4.5, id="unmeasured: no more than one run with all of them in it"),
+    pytest.param("tabs new", SUITE, 8.5, id="one file never ran: what the whole suite needs"),
+    pytest.param("tabs new", {"tabs": [1]}, 9, id="one file never ran, nor did the whole suite: the number beside the command"),
+    pytest.param("keys tabs many view", SUITE, 16, id="unmeasured: no less than some of them needed"),
+    pytest.param("", {"tabs": [1]}, 9, id="the whole suite is known by no part of it"),
 ])
-def test_a_run_of_some_files_asks_for_what_those_files_need(kept: Path, files: str, ran: dict[str, float], needs: float) -> None:
-    asked = lambda of: room.Run("8G", "make test", of=of)  # noqa: E731
-    for of, held in ran.items():
-        room.remember(room.known_by(asked(of), ["sh"], "lamp"), held)
-    room.remember(room.known_by(asked(files), ["sh"], "barn"), 19)
-    assert room.asked_for(asked(files), ["sh"], XMG19, "lamp").needs == needs
+def test_a_run_of_some_files_asks_for_what_those_files_need(kept: Path, files: str, ran: dict[str, list[float]], needs: float) -> None:
+    for of, last in ran.items():
+        for held in last:
+            room.remember(room.key_of("lamp: make test", frozenset(of.split())), held)
+    room.remember(room.key_of("barn: make test", frozenset(files.split())), 1)
+    assert room.asked_for(room.Run("9G", "make test", of=files), ["sh"], XMG19, "lamp").needs == needs
 
 
-@pytest.mark.parametrize(("files", "label"), [("", "make test"), ("tests/a.py", "make test of tests/a.py"), ("a b", "make test of 2 files")])
+@pytest.mark.parametrize(("files", "label"), [("tests/a.py", "make test of tests/a.py"), ("a b", "make test of 2 files")])
 def test_the_list_says_how_many_files_a_run_is_held_to(kept: Path, files: str, label: str) -> None:
     assert room.asked_for(room.Run(label="make test", of=files), ["sh"], XMG19, "lamp").label == label
 
@@ -600,10 +600,10 @@ def test_a_heavy_run_is_listed_held_to_its_limit_and_asks_for_more_the_next_time
     over = run("0.1G", "python3", "-c", ALLOCATE.format(2000))
     assert over.returncode == 128 + signal.SIGKILL and "room: the kernel ended 1 of its processes: it took more than 1G. Its next run asks for 1.5G" in over.stderr
     assert run("0.1G", "nosuch").returncode == 127
-    room_file = Path(env["XDG_STATE_HOME"]) / "mx/room.json"
-    before = room_file.read_text()
-    assert run("0.1G", "sh", "-c", "exit 130").returncode == 130 and room_file.read_text() == before, "one cut short was not seen whole"
-    assert run("0.1G", "true", of="b a").returncode == 0 and any(key.endswith(": suite\na\nb") for key in json.loads(room_file.read_text()))
+    needed = lambda of: json.loads(run("0.1G", "room", "list", "--json", of=of).stdout)["now"][0]["needs"]  # noqa: E731
+    assert run("0.1G", "sh", "-c", "kill -TERM $$", of="a b").returncode == 128 + signal.SIGTERM
+    assert needed("a b") == 0.1, "one cut short was not seen whole"
+    assert needed("b a") == 0.5, "it has run"
     assert run("0.1G", "sh", "-c", 'x=inner; echo "${x} $$" | grep -c "^inner [0-9]"').stdout == "1\n", "systemd-run put its own words in"
     assert not list(Path(env["ROOM_DIR"]).glob("*.run"))
 
@@ -731,3 +731,14 @@ def test_on_a_machine_that_takes_work_by_word_a_heavy_run_is_held_by_its_slice_a
 def test_without_a_list_a_heavy_run_is_its_command(tmp_path: Path) -> None:
     done = subprocess.run([BIN / "room", "run", "--", "sh", "-c", "echo ran; exit 3"], env=os.environ | {"ROOM_DIR": str(tmp_path)}, capture_output=True, text=True)
     assert (done.returncode, done.stdout, done.stderr) == (3, "ran\n", "")
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_make_asks_for_a_suite_by_the_files_it_names_and_from_within_another_target_too(tmp_path: Path) -> None:
+    (tmp_path / "sh").write_text('#!/bin/sh\necho "$ROOM_NEEDS|$ROOM_AS|$ROOM_OF"\n')
+    (tmp_path / "sh").chmod(0o755)
+    light = [word for name in ("packages", "browsers", "node_modules", "hypervisor/extension/node_modules") for word in ("-o", name)]
+    suite = shlex.join(["make", "-s", *light, "test-full-path", "TESTS=b.py a.py", f"SHELL={tmp_path}/sh"])
+    done = subprocess.run(["make", "-s", f"--eval=outer: ; @env -u MAKEFLAGS {suite}", "outer"], cwd=BIN.parent.parent, capture_output=True, text=True, timeout=120)
+    assert done.stdout.splitlines()[-1:] == ["8G|make test-full-path|b.py a.py"], done.stderr

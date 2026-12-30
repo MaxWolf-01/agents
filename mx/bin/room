@@ -13,8 +13,8 @@ one past, unless `room order` puts it first.
 
 What a run needs is the number beside its command (--needs) until it has run here: from then on it is the most memory
 its last five runs held, and a tenth more. A run held to some files (--of) is known by those files. Where just these have not run
-here yet, it needs the least that the runs measured here allow for: what one with all of them in it held, the whole command's
-among those, or what several that have them all between them held together.
+here yet, it needs the least that is known to be enough: --needs, what a run with all of them in it needs, the whole command's
+among those, or what several that have them all between them need together. It never needs less than a run of some of them.
 
 The list is a directory which the machine's config makes with a file `lock` in it: /run/room, else `room` in the user's
 runtime directory; ROOM_DIR names another. On a machine without one nothing waits: `room run` runs its command as it is.
@@ -452,19 +452,17 @@ def needs_now(asked: float, last: Sequence[float], most: float) -> float:
     return min(math.ceil(max(last) * 1.1 * 2) / 2 if last else asked, most_for_one(most))
 
 
-def held_by(key: str, runs: Mapping[str, Sequence[float]]) -> Sequence[float]:
-    """What the last runs known by that key held, else the least the others of its command allow for, if they say anything."""
-    if key in runs:
-        return runs[key]
-    whole, *files = key.split("\n")
-    if not files:
-        return ()
-    among = {frozenset(of): max(held) for name, held in runs.items() for command, *of in [name.split("\n")] if command == whole}
-    bounds = [held for of, held in among.items() if not of or of.issuperset(files)]
-    having = [[of for of in among if file in of] for file in files]
-    if all(having):
-        bounds.append(sum(among[of] for of in {min(sets, key=among.__getitem__) for sets in having}))
-    return [min(bounds)] if bounds else ()
+def needs_for(files: frozenset[str], asked: float, runs: Mapping[frozenset[str], Sequence[float]], most: float) -> float:
+    """What a run held to those files needs, by the runs of its command, each known by the files it was held to: none, where it ran whole."""
+    if files in runs or not files:
+        return needs_now(asked, runs.get(files, ()), most)
+    needed = {of: needs_now(asked, held, most) for of, held in runs.items()}
+    enough = [asked, *(needs for of, needs in needed.items() if not of or files < of)]
+    if files <= frozenset().union(*needed):
+        cheapest = {min((of for of in needed if file in of), key=needed.__getitem__) for file in files}
+        enough.append(sum(needed[of] for of in cheapest))
+    parts = [needs for of, needs in needed.items() if of and of < files]
+    return min(max(min(enough), *parts, 0), most_for_one(most))
 
 
 def unasked(ended: int, limit: float) -> str:
@@ -486,13 +484,13 @@ def heavy(asked: Run, command: list[str]) -> int:  # pragma: no cover: becomes t
     if asked.may and not (said := may()).may:
         print(refusal(asked.label or " ".join(command), said), file=sys.stderr)
         return CLOSED
-    project = project_here()
+    project, files = project_here(), files_of(asked)
     mine = asked_for(asked, command, machine(), project)
     with entered(mine) as entry:
         wait_for_room(mine, entry, fifos, asked.may)
         # Its own process goes into the scope and keeps the entry's lock, so nothing is on the list that does not run.
         os.set_inheritable(entry, True)
-        inside = [sys.executable, os.path.realpath(__file__), "__started", str(entry), known_by(asked, command, project), *command]
+        inside = [sys.executable, os.path.realpath(__file__), "__started", str(entry), key_of(f"{project}: {called_as(asked, command)}", files), *command]
         whole = in_scope(mine, own_cgroup(), inside) if user_manager() else inside
         os.execvp(whole[0], whole)
 
@@ -504,10 +502,10 @@ def asked_for(asked: Run, command: Sequence[str], here: Machine, project: str) -
     most = min(most_for_one(here.most), here.share.most if here.share else here.most)
     if beside > most:
         die(f"it needs {beside:g}G, and {os.uname().nodename} never has more than {most:.1f}G for one run")
-    label, files = called_as(asked, command), asked.of.split()
+    label, files = called_as(asked, command), files_of(asked)
+    needs = min(needs_for(files, beside, measured_of(f"{project}: {label}"), here.most), most)
     if files:
-        label += f" of {files[0] if len(files) == 1 else f'{len(files)} files'}"
-    needs = min(needs_now(beside, held_by(known_by(asked, command, project), measured()), here.most), most)
+        label += f" of {next(iter(files)) if len(files) == 1 else f'{len(files)} files'}"
     # Never under twice the number beside the command: a few small runs of it say nothing of a large one.
     limit = min(2 * max(needs, beside), here.share.most if here.share else math.inf)
     return Heavy(uuid.uuid4().hex, getpass.getuser(), label, project, worker(os.environ), needs, limit,
@@ -518,9 +516,8 @@ def called_as(asked: Run, command: Sequence[str]) -> str:
     return " ".join((asked.label or " ".join(command)).split())
 
 
-def known_by(asked: Run, command: Sequence[str], project: str) -> str:
-    """What its runs are remembered under: the project and the command on one line, and each file it is held to on one more."""
-    return "\n".join([f"{project}: {called_as(asked, command)}", *sorted(set(asked.of.split()))])
+def files_of(asked: Run) -> frozenset[str]:
+    return frozenset(asked.of.split())
 
 
 def in_scope(run: Heavy, caller: Path, command: Sequence[str]) -> list[str]:
@@ -555,7 +552,7 @@ def started(entry: int, key: str, command: list[str]) -> int:  # pragma: no cove
             code = child.wait(SAMPLE)
             break
     ended = killed(at) if at else 0
-    if at and (ended or 0 <= code < 128):  # one that a signal cut short was not seen whole
+    if at and (ended or 0 <= code < 128 or most > mine.needs):  # one that a signal cut short was not seen whole
         remember(key, max(most, mine.limit) if ended else most)
     if ended:
         print(f"room: the kernel ended {ended} of its processes: it took more than {mine.limit:g}G. Its next run asks for "
@@ -778,6 +775,17 @@ def measured() -> dict[str, list[float]]:
         return json.loads(memory_file().read_text())
     except (OSError, ValueError):
         return {}
+
+
+def key_of(command: str, files: frozenset[str]) -> str:
+    """What the runs of a project's command held to those files are kept under: the command's line, then one for each file."""
+    return "\n".join([command, *sorted(files)])
+
+
+def measured_of(command: str) -> dict[frozenset[str], list[float]]:
+    """What the last runs of a project's command held, by the files they were held to."""
+    split = [(key.split("\n"), held) for key, held in measured().items()]
+    return {frozenset(lines[1:]): held for lines, held in split if lines[0] == command}
 
 
 def remember(key: str, gib: float) -> None:
