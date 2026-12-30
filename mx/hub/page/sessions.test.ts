@@ -10,7 +10,7 @@ test("the dot beside the hub is slow where any peer answers too slowly, gone whe
   expect(connShown([peer("laptop", { why: "laptop is asleep" }), peer("desk", { slow: true })])).toEqual({ state: "slow", title: "laptop is asleep\ndesk answers too slowly" });
 });
 
-test("a turn runs while the session works or is blocked in its terminal, on a host that answers", () => {
+test("a turn runs while the session works or is blocked in its terminal, and where its host does not answer nobody knows", () => {
   expect(["busy", "waiting", "idle", "ended"].map((state) => turnRuns(unit("a", { state })))).toEqual([true, true, false, false]);
-  expect(turnRuns(unit("a", { state: "busy", unreachable: { at: 0, why: "no route" } }))).toBe(false);
+  expect(turnRuns(unit("a", { state: "busy", unreachable: { at: 0, why: "no route" } }))).toBeNull();
 });

@@ -2327,10 +2327,10 @@ def files_into_a_note_of_the_session_page(w: World) -> None:
 
 @scenario
 def a_turn_starts_on_the_session_page(w: World) -> None:
-    """The mx plugin's own session page in the tab, its clock stood in for, so that only the hub's word can have it look: a turn that starts,
-    one interrupted, and one that started while the hub was away. As a tab of its own it looks by its clock."""
+    """The mx plugin's own session page in the tab, its clock standing still, so that the hub's word alone has it look: a turn that
+    starts, one interrupted, and one that started while the hub was away. How a page looks that no hub tells, its own
+    checks hold (test_page_in_a_browser.py)."""
     v, p = w.view, with_plugin_page(w)
-    v.wait_for_function(f"!!{SIDEBAR_PAGE}?.contentWindow.turnRuns")
     live = p.session_page.with_name("live-calls.js")
 
     def calls(what: str) -> None:
@@ -2338,55 +2338,43 @@ def a_turn_starts_on_the_session_page(w: World) -> None:
         live.write_text("window.liveCalls = " + json.dumps({"heard": [{"at": at, "text": "go", "user": True}], "steps": [
             {"kind": "command", "tool": "Bash", "verb": "ran", "subject": what, "input": {}, "output": "", "failed": False, "at": at, "done": None, "id": what}]}) + "\n")
     live.write_text("window.liveCalls = null\n")
-    v.clock.install()  # the page's frame too, whose timers stand still but where run forward
+    v.clock.install()
     v.reload()
-    v.clock.run_for(5000)
     p.enter()
     page = lambda: w.frame_at(f"/{ANSWERING}/index.html")
-    doing = reading(lambda: page().evaluate("(el => el?.checkVisibility() ? el.textContent : null)(document.querySelector('#now > .now-line'))"))
+    page().evaluate("window.__mark = 1")
+    p.session_page.write_text(p.session_page.read_text() + "<!-- the turn before, rendered -->")
+    settles("(the page is loaded anew, as each turn's end has it)", True, reading(lambda: page().evaluate("!window.__mark && document.readyState === 'complete'")))
     page().click("#views [data-view=tasks]")  # which the now line stands over at the sidebar's width
+    page().press("body", "l")
+    v.clock.pause_at(datetime.fromtimestamp(v.evaluate("Date.now()") / 1000 + 1))
+    seen = lambda selector: reading(lambda: page().evaluate("(s) => (el => el?.checkVisibility() ? el.textContent : null)(document.querySelector(s))", selector))
+    doing, logged = seen("#now > .now-line"), seen("#log .which > .now-line")
     looks = []
     w.context.on("request", lambda r: looks.append(r.url) if "live-calls.js" in r.url else None)
 
     def idle_looks() -> int:
         """How often the page looks in a minute of its clock."""
-        v.clock.run_for(1000)
-        w.settle()
         before = len(looks)
         v.clock.run_for(60_000)
-        w.settle()
+        page().evaluate("1")  # what it asked for is told of by then
         return len(looks) - before
     check("while no turn runs, the page looks for none", 0, idle_looks())
     calls("make test")
     p.in_pane("busy")
-    settles("a turn's first step shows as the hub hears the session work", "make test", doing)
+    settles("a turn's first step shows as the hub hears the session work, in the open log too", ("make test", "make test"), lambda: (doing(), logged()))
     calls("make check")
     v.clock.run_for(2500)
     settles("...and the next as the page looks again", "make check", doing)
     p.in_pane("idle")
-    settles("an interrupted turn, whose calls stay in the file, is over once the hub hears so", None, doing)
+    settles("an interrupted turn, whose calls stay in the file, is over once the hub hears so, in the log too", (None, None), lambda: (doing(), logged()))
     check("...and is looked for no more", 0, idle_looks())
 
     w.kill_hub()
     calls("make lint")
     p.in_pane("busy")
     w.start_hub()
-
-    def back():
-        v.clock.run_for(1000)  # what opens a dropped stream again may be a clock of the tab's
-        return doing()
-    settles("a turn that started while the hub was away shows once it is back", "make lint", back)
-
-    live.write_text("window.liveCalls = null\n")
-    own = w.context.new_page()
-    own.clock.install()
-    own.goto(w.origin + w.session_url(p.session_page))
-    own.wait_for_function("window.liveCalls === null")
-    calls("make docs")
-    own.clock.run_for(11_000)
-    own.wait_for_function("document.querySelector('#now > .now-line').textContent === 'make docs'")
-    check("a page in a tab of its own finds a turn within its 10 s look", True, own.is_visible("#now > .now-line"))
-    own.close()
+    settles("a turn that started while the hub was away shows once it is back", "make lint", doing)
 
 
 # ---- pages on another origin, and links

@@ -2818,9 +2818,8 @@ const keepSent = (U, list) => list.length ? localStorage.setItem(sentKey(U), JSO
 const sessionDoc = (U) => {
   try { return sessionWin(U)?.document ?? null; } catch { return null; }
 };
-// A session page looks for its turn's calls while one runs, which this alone tells it (log.js).
 const tellTurn = (U) => {
-  try { sessionWin(U)?.turnRuns?.(turnRuns(unit(U))); } catch {} // a page on another origin
+  try { sessionWin(U)?.turnTold?.(turnRuns(unit(U))); } catch {} // a page on another origin
 };
 const pageShows = (doc) => ({ yours: [...doc.querySelectorAll(".said.you .msg")].filter((m) => !m.closest("#hub-sent")).map((m) => m.textContent),
   ended: [...doc.querySelectorAll("[data-block][data-at]")].map((t) => t.dataset.at) });
