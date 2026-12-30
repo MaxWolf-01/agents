@@ -2286,16 +2286,22 @@ def render_session_page(directory: Path, home: Path | None = None) -> None:
                     "python", "-c", RENDER, str(skills / "session-page"), str(skills / "show"), str(directory)], check=True, env=env)
 
 
+def with_plugin_page(w: World) -> Pane:
+    """The pane of ANSWERING, whose session page is the mx plugin's own, of one turn."""
+    p = w.pane()
+    record = p.session_page.parent / "turns" / "01.md"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
+    render_session_page(p.session_page.parent)
+    w.opened(p.session_page, ANSWERING)
+    return p
+
+
 @scenario
 def files_into_a_note_of_the_session_page(w: World) -> None:
     """question-fields-take-pasted-and-uploaded-files: a file given to a note on the mx plugin's own session page is
     saved by the hub for that session, at the desk and on a phone."""
-    p = w.pane()
-    directory = w.agent / "sessions" / ANSWERING
-    (directory / "turns").mkdir(parents=True, exist_ok=True)
-    (directory / "turns" / "01.md").write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
-    render_session_page(directory)
-    w.opened(p.session_page, ANSWERING)
+    with_plugin_page(w)
     png = b"\x89PNG"
 
     def through(tab, where: str) -> None:
@@ -2329,6 +2335,58 @@ def files_into_a_note_of_the_session_page(w: World) -> None:
         through(ph, "on a phone")
     finally:
         ph.context.close()
+
+
+@scenario
+def a_turn_starts_on_the_session_page(w: World) -> None:
+    """The mx plugin's own session page in the tab, its clock standing still, so that the hub's word alone has it look: a turn that
+    starts, one interrupted, and one that started while the hub was away. How a page looks that no hub tells, its own
+    checks hold (test_page_in_a_browser.py)."""
+    v, p = w.view, with_plugin_page(w)
+    live = p.session_page.with_name("live-calls.js")
+
+    def calls(what: str) -> None:
+        at = datetime.now().astimezone().isoformat()
+        live.write_text("window.liveCalls = " + json.dumps({"heard": [{"at": at, "text": "go", "user": True}], "steps": [
+            {"kind": "command", "tool": "Bash", "verb": "ran", "subject": what, "input": {}, "output": "", "failed": False, "at": at, "done": None, "id": what}]}) + "\n")
+    live.write_text("window.liveCalls = null\n")
+    v.clock.install()
+    v.reload()
+    p.enter()
+    page = lambda: w.frame_at(f"/{ANSWERING}/index.html")
+    page().evaluate("window.__mark = 1")
+    p.session_page.write_text(p.session_page.read_text() + "<!-- the turn before, rendered -->")
+    settles("(the page is loaded anew, as each turn's end has it)", True, reading(lambda: page().evaluate("!window.__mark && document.readyState === 'complete'")))
+    page().click("#views [data-view=tasks]")  # which the now line stands over at the sidebar's width
+    page().press("body", "l")
+    v.clock.pause_at(datetime.fromtimestamp(v.evaluate("Date.now()") / 1000 + 1))
+    seen = lambda selector: reading(lambda: page().evaluate("(s) => (el => el?.checkVisibility() ? el.textContent : null)(document.querySelector(s))", selector))
+    doing, logged = seen("#now > .now-line"), seen("#log .which > .now-line")
+    looks = []
+    w.context.on("request", lambda r: looks.append(r.url) if "live-calls.js" in r.url else None)
+
+    def idle_looks() -> int:
+        """How often the page looks in a minute of its clock."""
+        before = len(looks)
+        v.clock.run_for(60_000)
+        page().evaluate("1")  # what it asked for is told of by then
+        return len(looks) - before
+    check("while no turn runs, the page looks for none", 0, idle_looks())
+    calls("make test")
+    p.in_pane("busy")
+    settles("a turn's first step shows as the hub hears the session work, in the open log too", ("make test", "make test"), lambda: (doing(), logged()))
+    calls("make check")
+    v.clock.run_for(2500)
+    settles("...and the next as the page looks again", "make check", doing)
+    p.in_pane("idle")
+    settles("an interrupted turn, whose calls stay in the file, is over once the hub hears so, in the log too", (None, None), lambda: (doing(), logged()))
+    check("...and is looked for no more", 0, idle_looks())
+
+    w.kill_hub()
+    calls("make lint")
+    p.in_pane("busy")
+    w.start_hub()
+    settles("a turn that started while the hub was away shows once it is back", "make lint", doing)
 
 
 # ---- pages on another origin, and links
