@@ -689,7 +689,7 @@ def test_a_command_that_ignores_being_stopped_is_killed(tmp_path: Path, monkeypa
     monkeypatch.setenv(mq.RUNS_FOR, "a repo")
     time_stands_in(tmp_path, monkeypatch, takes=1000)
 
-    assert mq.failure(command, tmp_path, tmp_path / "log", deadline=60) == "was still running after 60 s and was killed"
+    assert mq.failure(command, tmp_path, tmp_path / "log", deadline=60, room_wait=60) == mq.Failure("was still running after 60 s and was killed")
 
 
 @pytest.mark.starts_process
@@ -699,7 +699,7 @@ def test_a_stopped_command_has_time_to_finish_and_one_an_inner_mq_runs_has_less(
     monkeypatch.setenv(mq.RUNS_FOR, queues)
     time_stands_in(tmp_path, monkeypatch, takes=20)
 
-    mq.failure(f'exec {sys.executable} -c "{FINISHES}"', tmp_path, tmp_path / "log", deadline=60)
+    mq.failure(f'exec {sys.executable} -c "{FINISHES}"', tmp_path, tmp_path / "log", deadline=60, room_wait=60)
 
     assert (tmp_path / "finished").exists() == finishes
 
@@ -760,20 +760,74 @@ def test_a_build_past_its_deadline_is_refused(repo: Path, tmp_path: Path) -> Non
     assert "was still running after 1 s and was killed" in run.stderr
 
 
+@pytest.mark.parametrize(("room_wait", "stopped_at", "last_words", "outcome"), [
+    (100, 60 + 95, ["mq: `make check` waits for room no longer"], mq.Failure("was still running after 60 s and was killed")),
+    (90, 59 + 90, [], mq.Failure("had waited 90 s for room on this machine (--room-wait) and was stopped, though nothing in it is known to have failed; "
+                    "`room list` shows what runs heavy here", "refused")),
+], ids=["its waits stay under their limit", "its waits reach their limit"])
+def test_the_time_a_check_waits_for_room_counts_towards_a_limit_of_its_own(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, room_wait: int, stopped_at: int, last_words: list[str], outcome: mq.Failure) -> None:
+    fifo, now, held = tmp_path / "waits", [0.0], []
+    os.mkfifo(fifo)
+
+    def asks() -> None:
+        held.append(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+        os.write(held[-1], b"waits\n")
+
+    def starts() -> None:
+        os.close(held.pop(0))
+
+    happens = iter([
+        (20, asks), (40, starts),
+        (39, asks), (30, asks), (0, starts), (25, starts),  # a second run asks before the first one starts: one wait of 55 s
+    ])
+
+    def ended(pid: int, within: float, *or_read: int) -> bool:
+        if select.select(or_read, [], [], 0)[0]:
+            return False
+        after, event = next(happens, (within, lambda: None))
+        now[0] += min(after, within)
+        if after <= within:
+            event()
+        return False
+
+    monkeypatch.setattr(mq, "ended", ended)
+    monkeypatch.setattr(mq, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    try:
+        assert mq.past_a_limit("make check", 0, fifo, 60, room_wait) == outcome
+    finally:
+        for one in held:
+            os.close(one)
+
+    assert now[0] == stopped_at
+    said = capsys.readouterr().err.splitlines()
+    waits = "mq: `make check` waits for room on this machine"
+    assert [line.split(",")[0] for line in said] == [waits, "mq: `make check` waits for room no longer", waits, *last_words]
+    assert f"{room_wait - 40} s more at most" in said[2]
+
+
+def test_a_process_gone_before_it_is_waited_for_has_ended() -> None:
+    above_every_pid = 2**22  # the kernel's PID_MAX_LIMIT
+
+    assert mq.ended(above_every_pid, within=60)
+
+
 def time_stands_in(where: Path, monkeypatch: pytest.MonkeyPatch, takes: float) -> None:
     """The deadline is reached once the command says it is `ready`, and stopped, it is done after `takes` seconds, by which its `gate` opens. No time passes in between."""
     for name in ("ready", "gate", "never"):
         os.mkfifo(where / name)
     now, waits, really_ended = [0.0], [], mq.ended
 
-    def ended(pid: int, within: float) -> bool:
+    def ended(pid: int, within: float, *or_read: int) -> bool:
         waits.append(within)
         if len(waits) == 1:
             (where / "ready").read_text()
+            now[0] = within
             return False
-        if now[0] < takes:
+        done = waits[0] + takes
+        if now[0] < done:
             now[0] += min(within, takes)
-            if now[0] < takes:
+            if now[0] < done:
                 return False
             (where / "gate").write_text("")
         return really_ended(pid, 60)

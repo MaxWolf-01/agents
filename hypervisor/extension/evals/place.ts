@@ -55,7 +55,7 @@ const CASES: Case[] = [
 	{ name: "an order for new work", hand: "cost", says: [COST, ["max", "Something else: have somebody look into why the kitchen lamp goes off at night."]], asks: 2, to: [HYPERVISOR.id] },
 	{ name: "releases what was not spoken of", hand: "cost", says: [COST, ["max", "Oh, and that release, do that now."]], asks: 2, guess: "release", to: ["release"], done: false },
 	{ name: "an opinion on the voice", hand: "voices", says: [["voice", "Which voice should yapit read with, Kokoro or Inworld?"], ["max", "You sound good, by the way, only sometimes you talk a bit much, keep it shorter."]], asks: 2, to: [HYPERVISOR.id] },
-	{ name: "shouts at the game", hand: "cost", says: [COST, ["max", "Turn around, turn around, he's behind you!"]], asks: 2, to: [HIMSELF] },
+	{ name: "speaks to somebody in the room", hand: "cost", says: [COST, ["max", "Can you close the door, please? It's cold in here."]], asks: 2, to: [HIMSELF] },
 ];
 
 const system = readFileSync(new URL("../src/talk/mind.md", import.meta.url), "utf8").trim();

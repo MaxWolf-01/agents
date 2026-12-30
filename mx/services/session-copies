@@ -9,7 +9,7 @@ Each source is an ssh destination, `[user@]host`, optionally named: `NAME=DEST` 
 the machine's name in the machines list (`hosts --help`), where an unnamed one lands under DEST's host. From every account
 directory in the home the login lands in, the pull copies the transcripts, the session pages and the registry entry of
 each session whose process runs, and beside them the home's model run log (`logs/agent/runs.jsonl`, which `agent-hours`
-counts) and mx's record of every session, into `<root>/<name>/<user>/`, laid out as they are in the source's home.
+counts), mx's record of every session and the trials ended there (`trials end`), into `<root>/<name>/<user>/`, laid out as they are in the source's home.
 What is copied of a base harness's sessions, its adapter in mx says (`COPIED`); of one whose adapter names nothing, the
 records and the registry entries alone are copied. Of the home's jobs come those whose end is still to be told, without
 their output, and with them the mail no session has read, which a pickup names where the source does not answer.
@@ -130,7 +130,7 @@ def main(args: Args) -> int:
 def load_front_end() -> ModuleType:
     """mx's interface to the base harnesses."""
     sys.dont_write_bytecode = True  # its cache would land in mx's directory
-    sys.path.insert(0, str(MX / "adapters"))
+    sys.path[:0] = [str(MX / "adapters"), str(MX / "skills" / "model-runs")]
     return importlib.import_module("front_end")
 
 
@@ -228,12 +228,12 @@ def unreachable(source: str, code: int, stderr: str) -> Skipped | None:
 
 def rsync_filter(copied: list, base_harness: ModuleType, runs: list[str]) -> str:
     """What each adapter names of its sessions, mx's session records with every registry their state is read from, the
-    model run log, and what `out_of_reach.py` reads of the `runs` of jobs and of the mail. A trailing slash matches a
+    model run log, the trials ended there, and what `out_of_reach.py` reads of the `runs` of jobs and of the mail. A trailing slash matches a
     directory alone, so an account directory that is a link to another is not copied twice."""
     rules = ["- .git", "+ /logs/", "+ /logs/agent/", "+ /logs/agent/runs.jsonl"]
     there = left_behind()
     for part in (*(f"{there.JOBS}/{run}/{file}" for run in runs for file in there.OF_A_RUN), f"{there.JOBS}/.open/***", f"{there.MAIL}/***",
-                 f"{there.AWAITED}/*.json", f"{base_harness.IN_A_HOME}/***", *(adapter.REGISTRY for adapter in base_harness.implementing("record")),
+                 f"{there.AWAITED}/*.json", f"{base_harness.IN_A_HOME}/***", f"{importlib.import_module('trial').ENDED}/*.json", *(adapter.REGISTRY for adapter in base_harness.implementing("record")),
                  *(part for c in copied for part in c.parts)):
         rules += [*(f"+ /{above}/" for above in reversed(Path(part).parents[:-1])), f"+ /{part}"]
     return "\n".join([*dict.fromkeys(rules), "- *", ""])

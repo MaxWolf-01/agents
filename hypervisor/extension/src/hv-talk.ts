@@ -40,13 +40,14 @@ order or thinking aloud goes to that window in your words, and it starts for it.
 A browser may keep the page silent until you click it; no talk begins before you can hear it.
 Say "I don't hear anything" where you still hear nothing: the talk stops, and the page says what to press.
 The microphone is open while the page says so, from two rising notes to two falling ones. Ctrl+c here, "end" on the
-page or closing it ends the talk. The page's ? says how to hear the voice over a game in your headset.
+page or closing it ends the talk.
 
   --try          open the page without starting a talk, to set how loud the voice is
   --voice NAME   who hears and speaks; a line to it is open, and paid for, only while one of you has something to say
-                   gpt-live  OpenAI, about $0.05 a minute (default)
-                   gemini    Google, about $0.04 a minute; needs GEMINI_API_KEY, of a project on the paid tier: on the
-                             free one Google improves its products with what it hears, and allows 20 lines a day
+                   gemini    Google, about $0.04 a minute, and the default once your secrets hold gemini-cloud-credit: a
+                             GEMINI_API_KEY of a project on the paid tier. On the free one Google may improve its products
+                             with what it hears, and allows 20 lines a day
+                   gpt-live  OpenAI, about $0.05 a minute; the default until then, and the one to take where Google refuses
                    cascade   ElevenLabs hears and speaks, OpenAI thinks, about $0.03 a minute; needs ELEVENLABS_API_KEY
   --port N       the port of this machine the page is on (default 8378; 0 picks one)
   --at URL       an address the page is opened at from elsewhere, a phone say: https://host.tailnet.ts.net:8378 once

@@ -321,11 +321,11 @@ def rendered(pw: Playwright, page: str, shots: Path) -> list[dict]:  # pragma: n
 def reader(prompt: str, shots: Path, because: str, page: str, run: Callable = subprocess.run, kind: str = PAGE) -> list[dict]:
     """What the reader of such a file answers to `prompt`, the pictures in `shots` open to it, as findings that name their entry by number;
     `because`, why it is asked, as `model-runs run --because` takes it."""
-    side = side_of(page) if kind == PAGE else ""
-    how = READERS[side or (TEN_QUESTIONS if kind == PAGE else kind)]
+    tossed = tossed_for(page) if kind == PAGE else trial.Toss(kind)
+    how = READERS[tossed.value]
     done = run(
         [str(MODEL_RUNS), "run", "--site", "cold-read", "--kind", "check", "--because", because, "--about", page if is_app(page) else str(Path(page).resolve()),
-         *(["--tried", f"{TRIAL}={side}"] if side else []), "--model", MODEL, "--effort", EFFORT, "--timeout", str(TIMEOUT_S),
+         *(word for name, side in tossed.tried.items() for word in ("--tried", f"{name}={side}")), "--model", MODEL, "--effort", EFFORT, "--timeout", str(TIMEOUT_S),
          "--system-prompt", instructions(how), "--inherit", "nothing", "--reads", str(shots), "--no-subagents", "--short-cache",
          "--schema", json.dumps(how.answers), "--json"],
         input=prompt, capture_output=True, text=True, cwd=shots)
@@ -460,9 +460,7 @@ class Reader:
     findings: Callable[[dict], list[dict]]
 
 
-# Which of the two reads a page is a trial on the user (model-runs/trial.py), and `shown --by page-reader` is what reads
-# it. A page nothing records what became of is on no side, an app among them, and is read by the ten questions.
-TRIAL, STRIKE_TEST, TEN_QUESTIONS = "page-reader", "strike-test", "ten-questions"
+STRIKE_TEST, TEN_QUESTIONS = "strike-test", "ten-questions"
 STRIKES = (("SKILL.md", "The strike test"),)
 PROSE = "../writing-for-humans/SKILL.md"
 COLD = ((PROSE, "The cold reader"), (PROSE, "One home per fact"))
@@ -476,10 +474,12 @@ READERS = {
 }
 
 
-def side_of(page: str) -> str:
-    """The side the coin puts a page on, the same for each of its rounds and in every worktree."""
-    name = "" if is_app(page) else page_name(Path(page).resolve())
-    return name and (TEN_QUESTIONS if trial.heads(f"{TRIAL} {name}") else STRIKE_TEST)
+def tossed_for(page: str) -> trial.Toss:
+    """Which of the two reads a page: the trial `page-reader` (model-runs/trial.py), the same for each of its rounds and in
+    every worktree. One nothing records what became of, an app among them, is under no trial."""
+    path = Path(page).resolve()
+    name = "" if is_app(page) else page_name(path)
+    return trial.toss("page-reader", name, STRIKE_TEST, path.parent) if name else trial.Toss(TEN_QUESTIONS)
 
 
 def placed(findings: list[dict], screens: list[dict]) -> list[dict]:

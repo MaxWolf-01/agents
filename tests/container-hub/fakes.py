@@ -236,10 +236,13 @@ def with_trellis(home: Path) -> None:
     """The trellis of this user's own cache under `home`, so a hub there fetches only what no hub of this user has yet,
     and what it fetches stays for the next run."""
     version = re.search(r'TRELLIS_VERSION = "(.+)"', (MX / "hub/serving.py").read_text())[1]
-    cached = USER_CACHE / f"trellis-{version}"
+    cached = (USER_CACHE / f"trellis-{version}").resolve()
     cached.mkdir(parents=True, exist_ok=True)
     (home / ".cache/container-hub").mkdir(parents=True, exist_ok=True)
-    (home / ".cache/container-hub" / cached.name).symlink_to(cached)
+    link = home / ".cache/container-hub" / cached.name
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    link.symlink_to(cached)
 
 
 def page(path: Path, body: str = "<!doctype html><p>a page</p>") -> Path:
@@ -279,14 +282,14 @@ def recorded(home: Path, session: str, *contexts: str, names: tuple[str, ...] = 
             base_harness.give(given_up[:4], given_up)
 
 
-def job(home: Path, name: str, session: str | None, tty: bool = True, pid: int | None = None,
+def job(home: Path, name: str, session: str | None, waits: str | bool = True, pid: int | None = None,
         started: str = "2026-11-01T09:00:00+00:00", command: str = "sudo apt-get install -y pcscd", ended: bool = False,
         origin: str = "", origin_agent: tuple[int, str] | None = None, agent: tuple[int, str] | None = None, call: bool = False, returned: bool = False, as_: str = "",
         until_stopped: bool = False) -> Path:
     """A job as `job` leaves it in the job state directory under `home`: the meta its runner writes on entry (`cmd_exec`
     in mx/bin/job, whose shape this copies), its note of the open run, naming
     the session that started it (none where `session` is None), the one its starter was spawned for (`origin`), the pid
-    and start of the process each ran in (`agent`, `origin_agent`; without the second, `origin` is a bare id), and whether it runs `--tty` and `--until-stopped`; the status line it
+    and start of the process each ran in (`agent`, `origin_agent`; without the second, `origin` is a bare id), whether it runs `--until-stopped`, and since when it `waits` on the user (True: since its start); the status line it
     writes on exit where the job has `ended`; and the claim a `call` makes once it has `returned` without its job.
     Its runner is this test's own process unless `pid` names another."""
     d = home / ".local/state/jobs" / name
@@ -295,7 +298,7 @@ def job(home: Path, name: str, session: str | None, tty: bool = True, pid: int |
     if returned:
         (d / "claim").mkdir(parents=True, exist_ok=True)
     page(d.parent / ".open" / f"id-{name}.{name}", "")
-    page(d / "meta", f"pid={pid or os.getpid()}\nborn={born(pid or os.getpid())}\nid=id-{name}\nstarted={started}\ncwd={home}\nawake=0\ntty={int(tty)}\nuntil_stopped={int(until_stopped)}\n"
+    page(d / "meta", f"pid={pid or os.getpid()}\nborn={born(pid or os.getpid())}\nid=id-{name}\nstarted={started}\ncwd={home}\nawake=0\nwaits={started if waits is True else waits or ''}\nasks={'typed' if waits else ''}\nuntil_stopped={int(until_stopped)}\n"
                      f"session={session or ''}\nagent={address(session, agent) if agent else ''}\nunknown=\n"
                      f"origin={address(origin, origin_agent) if origin_agent else origin}\ncall={int(call)}\nas={as_}\ncmd={command}\n")
     if ended:
@@ -430,6 +433,91 @@ class Line:
     def free(self, asked: str) -> None:
         with self.changed:
             self.changed.wait_for(lambda: not self.holds(asked))
+
+
+class Proxy:
+    """A port in front of a hub that passes every connection through, until it swallows: from then on, what the hub
+    sends on each connection open at that moment reaches nobody, the connection held open, as a stream stalls behind
+    something between that stops passing its bytes. While it holds, so does each event stream opened since, which then
+    never opens; once it lets go, a connection made after passes through. A request names the hub's address in place
+    of the proxy's, since the hub answers no Host but its own, and a stream's head the proxy's again. The hub closes every connection after one answer, so a
+    connection's first request is its only one."""
+
+    def __init__(self, to: int):
+        self.to, self.server = to, socket.create_server(("127.0.0.1", 0))
+        self.origin = f"http://127.0.0.1:{self.server.getsockname()[1]}"
+        self.ports = f":{self.server.getsockname()[1]}".encode(), f":{to}".encode()
+        self.conns, self.streams_opened, self.holding, self.refusing, self.refused = [], 0, False, None, 0
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def accept(self) -> None:
+        while True:
+            try:
+                client, _ = self.server.accept()
+            except OSError:
+                return  # closed
+            conn = {"client": client, "hub": socket.create_connection(("127.0.0.1", self.to)), "path": None,
+                    "swallowed": False, "open": True, "keepalives": 0, "events": 0}
+            self.conns.append(conn)
+            threading.Thread(target=self.pump, args=(conn, "client", "hub"), daemon=True).start()
+            threading.Thread(target=self.pump, args=(conn, "hub", "client"), daemon=True).start()
+
+    def pump(self, conn: dict, src: str, dst: str) -> None:
+        try:
+            while data := conn[src].recv(65536):
+                if src == "client" and conn["path"] is None:
+                    conn["path"] = data.split(b" ", 2)[1].decode()
+                    self.streams_opened += self.stream(conn)
+                    conn["swallowed"] = self.holding and self.stream(conn)
+                    if conn["path"] == self.refusing:  # the hub's answer to a stream it will not give
+                        self.refused += 1
+                        conn["client"].sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        break
+                if src == "client":
+                    for name in (b"127.0.0.1", b"localhost"):
+                        data = data.replace(*(name + port for port in self.ports))
+                else:
+                    if self.stream(conn):
+                        data = data.replace(*(b"Access-Control-Allow-Origin: http://127.0.0.1" + port for port in reversed(self.ports)))
+                    conn["keepalives"] += data.count(b"event: keepalive")
+                    conn["events"] += data.count(b"data: ") - data.count(b'data: {"type": "keepalive"}')
+                if not (src == "hub" and conn["swallowed"]):
+                    conn[dst].sendall(data)
+        except OSError:
+            pass
+        finally:
+            conn["open"] = False
+            for end in ("client", "hub"):
+                try:
+                    conn[end].shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    @staticmethod
+    def stream(conn: dict) -> bool:
+        return (conn["path"] or "").endswith("/events")
+
+    def swallow(self, hold: bool = False) -> None:
+        self.holding = hold
+        for conn in self.conns:
+            conn["swallowed"] = conn["swallowed"] or conn["open"]
+
+    def refuse(self, path: str | None) -> None:
+        """Every request for `path` answered with a 404 from now on, and the streams of it open now dropped; None stops."""
+        self.refusing = path
+        for conn in self.conns:
+            if path and conn["open"] and conn["path"] == path:
+                conn["client"].shutdown(socket.SHUT_RDWR)
+
+    def live(self) -> list[dict]:
+        """The event streams open through it whose bytes it passes."""
+        return [c for c in self.conns if c["open"] and not c["swallowed"] and self.stream(c)]
+
+    def close(self) -> None:
+        self.server.close()
+        for conn in self.conns:
+            for end in ("client", "hub"):
+                conn[end].close()
 
 
 class Unix(http.client.HTTPConnection):
@@ -620,7 +708,7 @@ exit 1
         frontmatter's `answered` and `superseded` each a mapping of question and to-do tags."""
         path = session_dir / "turns" / f"{number:02d}.md"
         tables = "".join(f"{name}:\n" + "".join(f"  {tag}: {value}\n" for tag, value in table.items()) for name, table in front.items())
-        asked = "\n## Questions\n\n" + "".join(f"- [{q}] **Which way, {q}?** A call only the user can make.\n  - (a) this way *my pick*\n  - (b) that way\n"
+        asked = "\n## Questions\n\n" + "".join(f"- [{q}] **Which way, {q}?** A call only the user can make.\n  - (a) this way *my pick*\n  - (b) that way\n  - Why: it is shorter\n"
                                                     for q in questions) if questions else ""
         listed = "\n## To do\n\n" + "".join(f"- [{a}] **Do {a}** outside the session.\n" for a in todos) if todos else ""
         page(path, f"---\ndate: 2026-10-07\n{tables}---\n\n# {headline}\n{asked}{listed}")
@@ -795,9 +883,9 @@ def listed_jobs(jobs: Path) -> list[dict]:
         ended = (meta.parent / "status").exists() or not Path(f"/proc/{pid}").exists() or said.get("born") != born(pid)
         if ended or said["call"] == "1" and not (meta.parent / "claim").exists():
             continue
-        listed.append({"job": meta.parent.name, "pid": pid, "tty": said["tty"] == "1", "until_stopped": said["until_stopped"] == "1", "agent": said["agent"] and json.loads(said["agent"]),
+        listed.append({"job": meta.parent.name, "pid": pid, "until_stopped": said["until_stopped"] == "1", "agent": said["agent"] and json.loads(said["agent"]),
                        "origin": said["origin"] and (json.loads(said["origin"]) if said["origin"].startswith("{") else {"session": said["origin"]}),
-                       "command": command.removesuffix("\n"), **{key: said[key] for key in ("started", "session", "as")}})
+                       "command": command.removesuffix("\n"), **{key: said[key] for key in ("started", "waits", "session", "as")}})
     return listed
 
 

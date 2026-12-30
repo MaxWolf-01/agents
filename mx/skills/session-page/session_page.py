@@ -141,8 +141,8 @@ newest notes' record, and prints the record. It takes up to a minute, and up to 
 draft does not parse.
 Where a note is unclear it writes no record: its questions are added to the notes and printed, and
 the next `narrate` writes the record from the notes as they then stand. The same goes for what a
-critic, a model that reads one design question and its artefacts, finds missing from it; which
-design questions get one is a coin toss (`critic-report` compares the two halves).
+critic, a model that reads one design question, its artefacts and the user's messages, would take out
+of it or add to it; which design questions get one is a coin toss (`trials view critic` compares the two halves).
 Where another session asked the user for a permission the notes ask for, that is printed last.
 
 Exits 1, saying why, outside a session, where the session has no directory yet and
@@ -320,10 +320,12 @@ def read_session(
     *,
     registered: dict[str, str] | None = None,
     resolve_tickets: Callable[[Path], Callable[[str, str], qualified.Named | None]] = qualified.resolver,
+    entries: list[dict] | None = None,
 ) -> "Session":
     """The session `directory` holds, with each turn's messages read from `transcript`. `pending`
     is entries the transcript does not hold yet, read as though it ended on them: Claude Code writes
-    a tool call there only after the call's PostToolUse hooks have run.
+    a tool call there only after the call's PostToolUse hooks have run. `entries` is the transcript's
+    where the caller has read it.
 
     Where there is no `session.md` yet, the title is the one the base harness keeps for the session;
     where it names no `repo`, the repo is the directory the session started
@@ -335,7 +337,7 @@ def read_session(
     front, title, _ = read_record(
         directory / "session.md", allowed={"session", "repo"}, sections={"Brief"},
     ) if (directory / "session.md").exists() else ({}, "", {})
-    entries = read_transcript(transcript) + list(pending)
+    entries = (read_transcript(transcript) if entries is None else entries) + list(pending)
     agent = agent_repo_of(directory)
     # A directory tied to no agent repo is one made by hand: its paths are read from where the session
     # started, else from the directory itself, so its page renders with links that may lead nowhere.
@@ -649,6 +651,7 @@ class Option:
     gives: str = ""
     costs: str = ""
     leads: str = ""  # what deciding it this way sets going: the work, the change, the next question
+    pick: bool = False  # the one the agent would take, marked `*my pick*`
 
 
 @dataclass(frozen=True)
@@ -662,7 +665,7 @@ class Question:
     headline: str  # the bold sentence the page shows
     detail: str  # the rest of the item, as written
     options: tuple[Option, ...] = ()
-    why: str = ""  # the `- Why:` sub-item an older record carries, its argument for the pick it marked
+    why: str = ""  # why the agent would take its pick, or why it has none, from its `- Why:` sub-item
     # A blind question's test page (`blind-test`), from the repo root or absolute: the page holds its
     # options and the agent's pick, if any, so the question carries neither.
     blind: str = ""
@@ -1238,7 +1241,7 @@ TICKET_QUESTION = re.compile(rf"({tracker.SLUG.pattern}) (D\d+)")  # a ticket's 
 TICKET_QUESTION_ITEM = re.compile(rf"- \[{TICKET_QUESTION.pattern}\](.*)")
 SUB_ITEM = re.compile(r"\s{2,}- (.*)")
 OPTION = re.compile(r"\(([a-z])\)\s+(.*)")
-PICK = re.compile(r"\s*\*my pick\*\s*")  # an older record's mark of the agent's pick, which the page no longer shows
+PICK = re.compile(r"\s*\*my pick\*\s*")  # the mark of the option the agent would take
 WHY = re.compile(r"Why:\s*(.*)")
 BLIND = re.compile(r"Blind:\s*(\S+)")
 TICKET = re.compile(rf"Ticket:\s*{TICKET_QUESTION.pattern}\s*")
@@ -1308,8 +1311,9 @@ def read_questions(path: Path, start: int, text: str) -> tuple[Question | Ticket
     A blind question carries one `Blind: path` sub-item, its test page, and no options. A line back
     at the question's indent once its sub-items began is refused: markdown would show it under the
     question, but continuing the last sub-item would put it inside that option.
-    An older record's forms still read: `*my pick*` on an option, dropped; `Why: text`; and a
-    ticket's question as `- [<ticket> D3]` alone, whose words live in its ticket (`read_session`)."""
+    `*my pick*` marks the option the agent would take, and `Why: text` says why, or why it has none.
+    An older record's form still reads: a ticket's question as `- [<ticket> D3]` alone, whose words live
+    in its ticket (`read_session`)."""
     items: list[dict | TicketQuestion] = []
     part: dict | None = None  # the item or sub-item a continuation line extends
     dash = 0  # the indent of that part's `-`, which a continuation line goes deeper than
@@ -1368,7 +1372,7 @@ def read_questions(path: Path, start: int, text: str) -> tuple[Question | Ticket
             elif (leaned := leaned_on(path, n, item, m.group(1), indent)) is not None:
                 part = leaned
             else:
-                raise RecordError(path, n, "a question's sub-item is an option `(a) text`, `Recap: text`, `Unblocks: text`, "
+                raise RecordError(path, n, "a question's sub-item is an option `(a) text`, `Why: text`, `Recap: text`, `Unblocks: text`, "
                                            "a link `[text](path): note`, `Ticket: <slug> D3` or `Blind: path`")
         elif line.startswith(" ") and part is not None and indent > dash:
             continued(part, line)
@@ -1392,7 +1396,7 @@ def read_questions(path: Path, start: int, text: str) -> tuple[Question | Ticket
         letters = [o["letter"] for o in item["options"]]
         if len(set(letters)) != len(letters):
             raise RecordError(path, item["line"], f"{item['tag']} repeats an option letter")
-        options = tuple(Option(o["letter"], PICK.sub(" ", o["text"]).strip(),
+        options = tuple(Option(o["letter"], PICK.sub(" ", o["text"]).strip(), pick=bool(PICK.search(o["text"])),
                                **{key: o.get(key, {}).get("text", "") for key in OPTION_PARTS.values()}) for o in item["options"])
         if len(options) < 2:
             raise RecordError(path, item["line"], f"{item['tag']} offers {len(options)} option{'s' * (len(options) != 1)}; a question offers at least two, `(a) text` sub-items")
@@ -1441,13 +1445,13 @@ def check_current_forms(path: Path) -> None:
     and to-dos carry what they lean on rather than link a turn for it. Checked as a record is
     written, never as the page renders, since a record is never edited and older ones predate the
     forms."""
-    section = ""
+    section, marked = "", 0
     for n, line in enumerate(path.read_text().split("\n"), start=1):
         if heading := re.match(r"##\s+(.+?)\s*$", line):
             section = heading.group(1)
-        if section == "Questions" and PICK.search(line):
-            raise RecordError(path, n, "no option is marked as yours: the user reads a marked option as one they already "
-                                       "picked. Drop *my pick*; what each option leads to, gives and costs is the argument")
+        marked = 0 if QUESTION_ITEM.fullmatch(line) else marked + bool(PICK.search(line))
+        if section == "Questions" and marked > 1:
+            raise RecordError(path, n, "a second *my pick* under one question: mark the one option you would take")
         if section == "Questions" and TICKET_QUESTION_ITEM.fullmatch(line):
             raise RecordError(path, n, "a ticket's question is put to the user as a question of the session's own, written for "
                                        "what they know now: `- [Q8] **the question** detail` with a `- Ticket: <slug> D3` sub-item")
@@ -2739,7 +2743,6 @@ def decide_card(turn: Turn, q: Question | TicketQuestion, out: Outcome | None) -
                     meta=f"{ticket_link(q, opens=True)} · {asked_in(turn, 'put to you')}",
                     keys="", opens="open the ticket" if q.named else "")
     detail = f'<p class="q-detail">{inline(q.detail)}</p>' if q.detail else ""
-    why = f'<p class="why v-small"><span class="v-meta">why</span> {inline(q.why)}</p>' if q.why else ""
     meta = (f"{for_ticket(q)} · " if q.ticket else "") + asked_in(turn)
     if q.blind:
         test = Shown(Link("open the blind test", q.blind, ""), href(q.blind), resolved(q.blind, ROOT.get()), None)
@@ -2748,7 +2751,16 @@ def decide_card(turn: Turn, q: Question | TicketQuestion, out: Outcome | None) -
                     keys="", opens="open the test", out=out, noted="the answer the test gave you")
     letters = "".join(o.letter for o in q.options)
     return card(cls="question", anchor=q.tag.lower(), handle=q.handle, kind="decide", rail=q.tag, headline=inline(q.headline),
-                meta=meta, body=detail + option_table(q, out.letter if out else "") + why + leaned(q), keys="", out=out, data={"options": letters})
+                meta=meta, body=detail + option_table(q, out.letter if out else "") + pick_line(q) + leaned(q), keys="", out=out, data={"options": letters})
+
+
+def pick_line(q: Question) -> str:
+    """What the agent would take and why, or why it has no pick, under the question's options."""
+    marked = ", ".join(o.letter for o in q.options if o.pick)
+    return f'<p class="why">{f"I would take {marked}" if marked else "No pick"}: {inline(q.why)}</p>' if q.why else ""
+
+
+MY_PICK = ' <span class="pick">my pick</span>'
 
 
 def for_ticket(q: Question) -> str:
@@ -2774,7 +2786,7 @@ def option_table(q: Question, picked: str = "") -> str:
     head = "<th></th><th>option</th>" + "".join(f"<th>{name}</th>" for _, name in columns)
     chosen = ' class="chosen"'
     rows = "".join(
-        f'<tr data-option="{o.letter}"{chosen if o.letter == picked else ""}><td class="k">{o.letter}</td><td>{inline(o.text)}</td>'
+        f'<tr data-option="{o.letter}"{chosen if o.letter == picked else ""}><td class="k">{o.letter}</td><td><span class="option">{inline(o.text)}</span>{MY_PICK if o.pick else ""}</td>'
         + "".join(f'<td class="{key[0]}">{inline(getattr(o, key))}</td>' for key, _ in columns) + "</tr>"
         for o in q.options)
     return f'<table class="opttab"><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>'
@@ -2815,7 +2827,7 @@ def options(q: Question, answer: str | None = None) -> str:
     items = []
     for o in q.options:
         state = "chosen" if answer == o.letter else "passed" if answer else ""
-        tags = '<span class="tag you">your answer</span>' if answer == o.letter else ""
+        tags = (MY_PICK if o.pick else "") + ('<span class="tag you">your answer</span>' if answer == o.letter else "")
         items.append(f'<li class="{state}">'
                      f'<span class="k v-num">{o.letter}</span><span>{inline(o.text)}{tags}</span></li>')
     return f'<ol class="opts">{"".join(items)}</ol>'

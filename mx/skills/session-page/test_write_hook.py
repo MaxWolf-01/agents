@@ -323,23 +323,23 @@ def test_a_ticket_question_ruled_while_its_turn_runs_leaves_the_turns_later_writ
 
 
 RETIRED = {
-    "an option marked as the agent's pick": (
-        "- [Q8] **Sync?**\n  - (a) Yes *my pick*\n  - (b) No\n", 2, "no option is marked as yours"),
+    "two options marked as the agent's pick": (
+        "- [Q8] **Sync?**\n  - (a) Yes *my pick*\n  - (b) No *my pick*\n", 3, "a second *my pick*"),
     "a ticket's question put as its bare handle": (
         "- [two-main-checkouts D1]\n", 1, "`- Ticket: <slug> D3` sub-item"),
     "a question sending the user to a turn for what it leans on": (
         "- [Q8] **Cut [these lines](#t03)?**\n  - (a) Yes\n  - (b) No\n", 1, "carries everything it leans on"),
 }
-CURRENT = "- [Q8] **Cut these lines?**\n  - (a) Yes\n  - (b) No\n  - Recap: the lines\n    - one\n    - two\n"
+CURRENT = "- [Q8] **Cut these lines?**\n  - (a) Yes *my pick*\n  - (b) No\n  - Recap: the lines\n    - one\n    - two\n"
 
 
 @pytest.mark.parametrize("asked, line, said", RETIRED.values(), ids=RETIRED)
 def test_a_record_written_in_a_retired_form_goes_back_with_what_replaced_it(
     asked: str, line: int, said: str, worked_example: Path, writing: Path, run: Callable[[dict], str],
 ) -> None:
-    """what-waits-on-you-rethought: no option is marked as the agent's, everything put to the user
-    is a session Qn, and a card carries what it leans on. Older records keep reading (the worked
-    example marks its picks), so only the record the turn writes is checked; the same question in
+    """what-waits-on-you-rethought: everything put to the user
+    is a session Qn, and a card carries what it leans on. A question marks one pick at most
+    (a-question-holds-only-what-decides-it D1). Older records keep reading, so only the record the turn writes is checked; the same question in
     the current form passes."""
     tickets = worked_example.parents[2] / "agent" / "tickets"
     (tickets / "two-main-checkouts.md").write_text(TICKET_ASKING)
