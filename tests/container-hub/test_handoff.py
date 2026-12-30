@@ -153,6 +153,17 @@ def test_a_kept_hand_off_waits_for_the_answer_to_a_prompt_sent_since(desk: Desk)
     assert (desk.looks(), desk.terminal.sent) == (False, [])
 
 
+def test_a_kept_hand_off_waits_for_what_would_end_unheard(desk: Desk) -> None:
+    desk.patch.setattr(desk.hub.sources.adapter_at(str(desk.w.home / ".claude")), "CLEAR_CARRIES", False)
+    desk.commits_handoff(desk.w.clock.now - 50)
+    desk.press("hand-off")
+    desk.runs("shell")
+    assert (desk.looks(), desk.box()["unheard"], desk.terminal.sent) == (False, True, [])
+    desk.runs("idle")
+    desk.looks()
+    assert desk.terminal.sent[0] == "/clear"
+
+
 def test_a_kept_hand_off_is_taken_back(desk: Desk) -> None:
     desk.commits_handoff(desk.w.clock.now - 50)
     assert desk.press("take-back")[0] == 409, "none is kept"
