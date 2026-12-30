@@ -67,15 +67,15 @@ export const needsYou = (u: Box["u"], current: string | null): boolean => !!u &&
 export type OfferDo = { read: string } | { confirm: true } | { handOff: Handoff; as: Asks };
 /** What a press asks of the hub: what the box offers, or to take a kept hand-off back. */
 export type Asks = Handoff["offer"] | "take-back";
-const OFFERS: Record<Handoff["offer"], { button: string; says: string; title: string }> = {
-  "hand-off": { button: "hand off", says: "handoff", title: "/clear in the session's pane, and the new session picks this handoff up; the tab goes with it" },
-  update: { button: "update", says: "handoff edited since its commit", title: "asks the session to bring its handoff up to date and commit it" },
-  write: { button: "write handoff", says: "no handoff yet", title: "asks the session to write its handoff and commit it" },
+const OFFERS: Record<Handoff["offer"], { button: string; title: string }> = {
+  "hand-off": { button: "hand off", title: "/clear in the session's pane, and the new session picks this handoff up; the tab goes with it" },
+  update: { button: "update", title: "asks the session to bring its handoff up to date and commit it" },
+  write: { button: "write handoff", title: "no handoff yet: asks the session to write its handoff and commit it" },
 };
 export const offerOf = (u: Box["u"]): Handoff | null => (u?.unreachable ? null : u?.handoff ?? null);
 /** Which offer it is: a refused hand-off stays said while the box offers what it offered then. */
 export const offerKey = (u: Box["u"]): string => JSON.stringify(offerOf(u) && [offerOf(u)!.offer, offerOf(u)!.path, offerOf(u)!.at, !!offerOf(u)!.behind, !!offerOf(u)!.unheard, offerOf(u)!.jobs, offerOf(u)!.kept]);
-const working = (u: Box["u"]): boolean => u?.state !== "idle";
+export const working = (u: Box["u"]): boolean => u?.state !== "idle";
 /** What a kept hand-off waits for. */
 function waitsFor(u: Box["u"], o: Handoff): string {
   const until = [working(u) && "its turn has ended", (o.behind || o.offer !== "hand-off") && "its handoff is up to date", o.unheard && "what it left running has ended"].filter(Boolean);
@@ -92,17 +92,18 @@ export function offerRow(u: Box["u"], confirming = false): El<OfferDo>[] {
   const o = offerOf(u), jobs = o?.jobs ?? [];
   if (!o) return [];
   const go = (as: Handoff["offer"], title = OFFERS[as].title): El<OfferDo> => h("button", { type: "button", textContent: OFFERS[as].button, title, do: { handOff: o, as } });
+  const request = (as: "update" | "write"): El<OfferDo> => working(u) && o.kept?.asked ? h("span", { textContent: `asked to ${as} it, which waits its turn` }) : go(as);
   const back = (textContent: string, title: string) => h("button", { type: "button", className: "behind", textContent, title, do: { handOff: o, as: "take-back" as const } });
   const failed = o.kept?.failed ? [h("span", { className: "failed", textContent: `not handed off: ${o.kept.failed}` }), back("dismiss", "you have read it")] : [];
   const carried = jobs.length ? [h("span", { className: "carries", textContent: `carries ${jobs.length} job${jobs.length > 1 ? "s" : ""}`,
     title: `a hand-off carries these to the new session, which the pickup line names:\n${jobs.map((j) => `${j.command} (${j.job})`).join("\n")}` })] : [];
   const waits = o.kept?.waits ? [h("span", { textContent: waitsFor(u, o) }), back("take back", "the session is not handed off")] : null;
-  if (!o.path) return [...failed, ...carried, ...(waits ?? []), go(o.offer, `${OFFERS[o.offer].says}: ${OFFERS[o.offer].title}`)];
+  if (!o.path) return [...failed, ...carried, ...(waits ?? []), request("write")];
   const link = h("a", { href: o.url!, textContent: "handoff", title: `${o.path}\n${o.behind ? "written before your last message" : o.offer === "update" ? "edited since its commit" : "committed"}`, do: { read: o.url! } });
-  const update = o.behind || o.offer === "update" ? [go("update")] : [];
+  const update = o.behind || o.offer === "update" ? [request("update")] : [];
   if (waits) return [link, ...carried, ...waits, ...update];
   if (working(u) && o.offer === "hand-off") return [...failed, link, ...carried, go("hand-off", `once its turn has ended and its handoff is up to date: ${OFFERS["hand-off"].title}`), ...update];
-  if (!o.behind && !o.unheard) return [...failed, link, ...carried, go(o.offer)];
+  if (!o.behind && !o.unheard) return [...failed, link, ...carried, ...(update.length ? update : [go(o.offer)])];
   const asks = h("button", { type: "button", className: "behind", textContent: confirming ? "hand off anyway? again to confirm" : OFFERS["hand-off"].button,
     title: `${o.unheard ? "a command it left running still runs, and the new session will not hear of its end\n" : ""}${OFFERS["hand-off"].title}`,
     do: confirming ? { handOff: o, as: "hand-off" as const } : { confirm: true as const } });

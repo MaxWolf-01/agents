@@ -2537,7 +2537,7 @@ async function requested(box, text, host, path, body, doing = null) {
 
 async function handOff(box, { path, at, behind, unheard }: Partial<Handoff>, offer) {
   const answer = await requested(box, Box.askingWords(offer, unit(box.unit)),
-    hostOf(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard });
+    hostOf(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard, working: Box.working(unit(box.unit)) });
   if (!answer) return;
   const { to, said: came, refused } = Box.handed(answer, offer);
   if (!to) {
@@ -3974,8 +3974,8 @@ async function heard(ev, host = home) {
   if (!ws) return; // the workspace starts on what is read by then
   const hidden = hiddenAccounts.has(read.units.find((u) => u.unit === ev.unit)?.account);
   if (ev.type === "board") return Events.boardOpens(ev, hidden) ? openBoard(ev.url, ev.unit, false) : render();
-  // a kept hand-off was carried out: you go along where you are in the session it was of, or were until it went
-  if (ev.type === "handed-off" && ev.unit === (current ?? goneUnit) && unit(ev.to)) return frameUnit(ev.to);
+  const along = Events.alongTo(ev, current, goneUnit);
+  if (along) return frameUnit(along);
   if (ev.type !== "added" && ev.type !== "reopened") return apply();
   const m = state.members.find((x) => x.group === ev.unit && x.mid === ev.id) ?? await memberOf(ev.unit, ev.id);
   if (!m) return apply();

@@ -249,7 +249,7 @@ The line that picks the handoff up names them.
 The new session is a unit from then, its session page a stand-in until it renders one, and the hub tab goes to it; the
 old one is among the ended.
 
-A step is refused, said in the box, and nothing more typed, where the session is blocked, its pane no
+A step is refused, said in the box, and nothing more typed, where a request finds the session blocked, its pane no
 longer holds it, its handoff is another or was committed again since the box offered it, or no new session starts in
 time.
 
@@ -540,8 +540,7 @@ def main(args: Args, programs: "Programs") -> None:
     threading.Thread(target=watch_disk, args=(hub, code, servers), daemon=True).start()
     hub.acts.watch_lapses()
     if not settings.review:
-        threading.Thread(target=hub.handoff.keep_plugins_current, daemon=True).start()
-        threading.Thread(target=hub.handoff.keep_handing_off, daemon=True).start()
+        hub.handoff.start(hub.at_work)
     for server in servers[1:]:
         threading.Thread(target=server.serve_forever, daemon=True).start()
     print(f"container-hub on {args.socket}" + (f" and http://127.0.0.1:{args.port}/" if args.port else "")

@@ -91,8 +91,13 @@ test("at work the box offers the same, and a press on hand off asks nothing, as 
   expect([text(at({ offer: "write" })), text(at({ offer: "update", ...PATH })), text(at({ offer: "hand-off", ...PATH }, "waiting"))]).toEqual(["write handoff", "handoffupdate", "handoffhand off"]);
   const behind = at({ offer: "hand-off", ...PATH, behind: true });
   expect([text(behind), click(behind, "button", "hand off")]).toMatchObject(["handoffhand offupdate", { as: "hand-off" }]);
-  const shows = (state: string) => B.offerShows(answering({ handoff: { offer: "hand-off", ...PATH, behind: true }, state }), false);
-  expect(shows("busy")).not.toBe(shows("idle"));
+});
+
+test("a request that waits its turn is said where its button was, until the session is idle", () => {
+  const at = (handoff: Placed["handoff"], state = "busy") => text(h("div", {}, ...B.offerRow(answering({ handoff: { ...handoff!, kept: { asked: 1 } }, state }))));
+  expect([at({ offer: "write" }), at({ offer: "update", ...PATH }), at({ offer: "hand-off", ...PATH, behind: true })])
+    .toEqual(["asked to write it, which waits its turn", "handoffasked to update it, which waits its turn", "handoffhand offasked to update it, which waits its turn"]);
+  expect(at({ offer: "write" }, "idle")).toBe("write handoff");
 });
 
 test("a kept hand-off says what it waits for, and is taken back", () => {

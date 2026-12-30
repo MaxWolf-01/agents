@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { boardOpens, arrival, changedBy, forPages, nextToLoad, toldBy, wouldLose, type Holds } from "./events.ts";
+import { alongTo, boardOpens, arrival, changedBy, forPages, nextToLoad, toldBy, wouldLose, type Holds } from "./events.ts";
 import { NET } from "./fixtures.ts";
 
 const page = (group = "a", tab: string | null = null) => ({ group, tab });
@@ -25,6 +25,10 @@ test("a peer's event is keyed and addressed as this tab has that host's units", 
     .toEqual({ type: "added", unit: "laptop/u", units: ["laptop/u", "laptop/v"], url: "/h/laptop/f/a.html", id: "p" });
   expect(toldBy(NET, "laptop", { type: "handed-off", unit: "u", to: "v" })).toEqual({ type: "handed-off", unit: "laptop/u", to: "laptop/v" });
   expect(toldBy(NET, "laptop", { type: "disk" })).toEqual({ type: "disk" });
+});
+test("a kept hand-off carried out takes you along from its session, though that has no unit any more, and from nowhere else", () => {
+  const ev = { type: "handed-off", unit: "u", to: "v" };
+  expect([alongTo(ev, "u", null), alongTo(ev, null, "u"), alongTo(ev, "w", "u"), alongTo(ev, null, null), alongTo({ type: "disk" }, "u", null)]).toEqual(["v", "v", null, null, null]);
 });
 test("an event names the units to read again, by its list or by the page it is of", () => {
   expect([changedBy({ type: "disk", units: ["u", "v"] }), changedBy({ type: "close", unit: "u" }), changedBy({ type: "sessions", unit: "u" }), changedBy({ type: "disk" })]).toEqual([["u", "v"], ["u"], [], []]);

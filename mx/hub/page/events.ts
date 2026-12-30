@@ -21,6 +21,9 @@ export const forPages = (ev: Told): boolean => ["page", "landscape", "landscape-
 /** The units whose details an event may have changed though the index names no other version of them. */
 export const changedBy = (ev: Told): string[] => ev.units ?? (["added", "reopened", "listed", "close"].includes(ev.type) && ev.unit ? [ev.unit] : []);
 
+/** The session the tab goes along to as a kept hand-off is carried out: where you are in the one it was of, or were until its unit went (`gone`). */
+export const alongTo = (ev: Told, current: string | null, gone: string | null): string | null => (ev.type === "handed-off" && ev.unit === (current ?? gone) ? ev.to! : null);
+
 /** Whether a board handed to the hub opens over the tab: your own click has been answered already, and a hidden account's agent puts nothing over it. */
 export const boardOpens = (ev: Told, hidden: boolean): boolean => ev.by !== "user" && !hidden;
 

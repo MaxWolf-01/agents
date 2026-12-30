@@ -788,7 +788,6 @@ class Hub:
         """The requests this hub works on itself, a peer's left out, until their answer starts to go out, and the kept hand-offs it
         carries out (at_work): what a restart would
         cut in half, such as a hand-off between its /clear and its pickup line."""
-        self.handoff.at_work = self.at_work
         self.answered = threading.Condition()
         """Notified as a request leaves answering or working, which change under it alone."""
         self.pages_told = tuple(map(self.disk.stamp, self.page_code))
@@ -1046,8 +1045,8 @@ ROUTES = (
           text /api/type left stuck there; only where the session is idle and its input box holds
           something. Answers as /api/type does."""),
     Route("POST", "/api/hand-off", lambda h: h.hub.handoff.hand_off(h.json()), token=True, unforked=True,
-          doc="""{"unit", "offer", "path"?, "at"?, "behind"?, "unheard"?}, from the hub tab with its X-Hub-Token: what the
-          unit's box offered, as /api/u/<key> gave its "handoff", "offer" the one clicked: "update" is
+          doc="""{"unit", "offer", "path"?, "at"?, "behind"?, "unheard"?, "working"?}, from the hub tab with its X-Hub-Token: what the
+          unit's box offered, as /api/u/<key> gave its "handoff", "working": whether it showed the session at work, "offer" the one clicked: "update" is
           also taken where it offered to hand off. "hand-off" answers {"unit", "view", "pane", "handoff"},
           "unit" the new session's, or, of a session at work, {"kept": true}: it is carried out once the turn has ended
           and the handoff is fresh, which /events tells as {"type": "handed-off", "unit", "to"}, "to" the
@@ -1261,7 +1260,7 @@ ROUTES = (
           "handoff" (what its box offers: {"offer", "path"?, "url"?, "at"?, its last commit,
           "behind"?, a prompt sent since that commit or a newer handoff asked for, "unheard"?, what it left running would tell the new
           session nothing of its end, "kept"?: {"waits"?, since when a hand-off is kept, "held"?, why it was refused though due,
-          "failed"?, where one stopped after its /clear}}, as above),
+          "failed"?, where one stopped after its /clear, "asked"?, when a request was typed that still waits its turn}}, as above),
           "background" (its session's jobs that still run, the oldest first: [{"what", the job's name,
           "command", "at", "watcher"}]), "jobs_unread" (why those could not be read, "background" as last
           read, else null), "runs" (what keeps a close from killing it without its force, in
