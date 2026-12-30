@@ -145,9 +145,8 @@ class Peers:
                     with self.lock:
                         self.failed[host] = e, wait, time.monotonic()
                         self.confirmed = {k for k in self.confirmed if k[0] != host}
-                    is_slow = self.slow(host, e)
-                    why = f"nothing within {wait:g} s" if isinstance(e, TimeoutError) else str(e) or type(e).__name__
-                    self.tell_relay(host, {"type": "unreachable", "why": f"{silent(host, is_slow)}: {why}", "slow": is_slow})
+                    is_slow, _, said = self.failure(host, e, wait)
+                    self.tell_relay(host, {"type": "unreachable", "why": said, "slow": is_slow})
             else:
                 changed = self.remember(host, path, answer) if status == 200 else False
                 with self.lock:
@@ -239,6 +238,12 @@ class Peers:
         """Whether a peer that failed to answer is slow, there but too busy: it took the request and said nothing in time,
         and was heard within SILENT_STREAM. Otherwise it is gone."""
         return isinstance(failed, TimeoutError) and time.monotonic() - self.last_heard.get(host, -math.inf) < SILENT_STREAM
+
+    def failure(self, host: str, failed: Exception, wait: float) -> tuple[bool, str, str]:
+        """Whether a failed ask was slow, its short reason, and the message shown for it."""
+        is_slow = self.slow(host, failed)
+        why = f"nothing within {wait:g} s" if isinstance(failed, TimeoutError) else str(failed) or type(failed).__name__
+        return is_slow, why, f"{silent(host, is_slow)}: {why}"
 
     def peer_answers(self, host: str) -> bool:
         """Whether the peer's hub answers at all. A socket here that refuses is a forward that is down, so no route to the

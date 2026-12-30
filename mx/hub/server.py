@@ -488,17 +488,9 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def unreachable(self, host: str, path: str, method: str, failed: Exception, wait: float) -> None:
-        """A peer that does not answer: a read the relay keeps is answered with what the peer last answered to it,
-        marked unreachable; anything else is refused, saying so, slow or gone as slow() tells."""
-        is_slow = self.hub.peers.slow(host, failed)
-        why = f"nothing within {wait:g} s" if isinstance(failed, TimeoutError) else str(failed) or type(failed).__name__
-        said = f"{silent(host, is_slow)}: {why}"
-        last = self.hub.peers.last_reads(host).get(path) if method == "GET" and kept_read(path) else None
-        if method == "GET" and kept_read(path) and (body := self.hub.units.with_copies(host, last and last["body"], path)):
-            out = {**self.hub.owner.marked(host, body), "unreachable": {"at": last and last["at"], "why": said, "slow": is_slow}}
-            if path == "/api/hub":
-                out["read_at"] = last and last["at"]
-            return self.send_json(out)
+        """A peer that does not answer (kept reads are answered by relay_kept_answer): /api/sessions and /f/ are served
+        from local copies where present; anything else is refused, saying so, slow or gone as Peers.failure tells."""
+        is_slow, why, said = self.hub.peers.failure(host, failed, wait)
         if method == "GET" and path == "/api/sessions" and (c := self.hub.owner.copy_of(host)):
             return self.send_json({**self.hub.search.copied_sessions(c), "unreachable": {"at": c.at, "why": said, "slow": is_slow}})
         if method == "GET" and path.startswith("/f/") and (local := self.hub.owner.copy_of_path(host, path.removeprefix("/f"))) and local.exists():
@@ -825,9 +817,7 @@ class Hub:
         if failed is not None:
             self.peers.ask_behind(host, asked, target, headers)
             err, wait, _ = failed
-            slow_now = self.peers.slow(host, err)
-            why = f"nothing within {wait:g} s" if isinstance(err, TimeoutError) else str(err) or type(err).__name__
-            said = f"{silent(host, slow_now)}: {why}"
+            slow_now, _, said = self.peers.failure(host, err, wait)
             if body := self.units.with_copies(host, last and last["body"], asked):
                 out = {**self.owner.marked(host, body), "unreachable": {"at": last and last["at"], "why": said, "slow": slow_now}}
                 if asked == "/api/hub":
