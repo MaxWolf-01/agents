@@ -27,8 +27,9 @@ ROOT = Path(__file__).resolve().parents[3]
 SHELL = """{ inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
   outputs = { nixpkgs, ... }: { devShells = nixpkgs.lib.mapAttrs (_: pkgs: { default = pkgs.mkShellNoCC { packages = [ pkgs.hello pkgs.python3 ]; }; }) nixpkgs.legacyPackages; }; }
 """
-# Room on a machine, whose home holds a pipe named `full` while it has none.
+# Room on a machine, whose home holds a pipe named `full` while it has none. It knows no `--may`.
 ROOM = """#!/usr/bin/env bash
+[ "$*" != "run --help" ] || exit 0
 if [ "$1" = list ]; then
     [ -e ~/full ] && spare=0 || spare=20
     echo '{"spare": '$spare', "battery": false, "free": 20, "most": 30, "worker": null, "first_worker": null, "now": [], "next": []}'; exit
