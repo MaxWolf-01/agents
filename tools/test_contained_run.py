@@ -99,6 +99,22 @@ def test_beside_systemd(): start("beside-systemd")
 """
 
 
+AT_ONCE = """
+import os
+import subprocess
+from pathlib import Path
+import pytest
+
+@pytest.mark.full_path
+def test_at_once(tmp_path):
+    def start(name):
+        (tmp_path / name).mkdir()
+        return subprocess.Popen(["{script}", "--help"], env={{**os.environ, "TMPDIR": str(tmp_path / name)}}, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    starts = [start(str(n)) for n in range(12)]
+    assert [said for run in starts if (said := run.communicate()[1]) or run.returncode] == []
+"""
+
+
 INTERRUPTING = """
 import signal
 import subprocess
@@ -288,6 +304,15 @@ def test_the_environments_uv_builds_for_scripts_go_with_the_run_and_the_users_ca
     built = [Path((tmp_path / f"{name}.prefix").read_text().strip()) for name in ("contained", "beside-systemd")]
     assert not [environment for environment in built if environment.exists() or cache in environment.parents]
     assert not [*cache.glob("environments-v2/contained-*"), *cache.glob("environments-v2/beside-systemd-*")]
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_checks_that_start_one_script_at_once_each_with_a_tmpdir_of_its_own_all_start_it(tmp_path: Path) -> None:
+    (tmp_path / "test_starting.py").write_text(AT_ONCE.format(script=ROOT / "mx/skills/mq/mq.py"))
+    done = subprocess.run(full_path_run(tmp_path, tmp_path / "test_starting.py"), cwd=ROOT, capture_output=True, text=True, timeout=300,
+                          env={name: value for name, value in os.environ.items() if name != "SCRIPT_ENVIRONMENTS_BUILT"})
+    assert done.returncode == 0, (tmp_path / "test.log").read_text()
 
 
 @pytest.mark.full_path

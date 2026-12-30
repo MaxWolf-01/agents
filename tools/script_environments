@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Usage: tools/script_environments <command>...
+#
+# Runs <command> once every tracked script that `uv run --script` starts has its environment in uv's cache.
+# What keeps two starts of a script from building its environment at once is a lock uv puts in $TMPDIR (uv 0.13.13), and
+# checks that start the same script each have a TMPDIR of their own: with no environment there yet, most of such starts fail.
+# A run inside another starts few scripts, and builds none ahead.
+# A script whose packages the cache lacks says so itself as it starts.
+set -u
+case "${1:---}" in --*) sed -n '2,/^set -u/p' "$0" | sed 's/^# \{0,1\}//;$d'; [ "${1:-}" = --help ] && exit 0; exit 2 ;; esac
+if [ -z "${SCRIPT_ENVIRONMENTS_BUILT-}" ]; then
+    export SCRIPT_ENVIRONMENTS_BUILT=1
+    git -C "$(dirname "$0")/.." grep -lzI '^# /// script$' -- ':!:*.md' ':!:test_*' ':!:**/test_*' |
+        (cd "$(dirname "$0")/.." && xargs -0 -r -n 1 -P "$(nproc)" nice -n 10 uv sync --quiet --script) >/dev/null 2>&1
+fi
+exec "$@"

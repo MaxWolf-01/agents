@@ -110,7 +110,7 @@ NO_CALLER_PATHS = $(addprefix --unsetenv ,TMUX TMUX_PANE TMUX_TMPDIR JOB_TMUX_SO
 # git's background maintenance, which no repo a check makes lives long enough to need.
 GIT_SETTINGS = --setenv GIT_CONFIG_COUNT 2 --setenv GIT_CONFIG_KEY_0 commit.gpgsign --setenv GIT_CONFIG_VALUE_0 false \
   --setenv GIT_CONFIG_KEY_1 maintenance.auto --setenv GIT_CONFIG_VALUE_1 false
-OWN_ENVIRONMENTS = $(CURDIR)/tools/own_environments
+OWN_ENVIRONMENTS = $(CURDIR)/tools/own_environments $(CURDIR)/tools/script_environments
 CONTAINED = $(LIMITED) $(OWN_ENVIRONMENTS) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc $(NO_CALLER_PATHS) $(NO_USER_BUS) $(GIT_SETTINGS)
 # The fast suite finds stand-ins that fail for the programs that are signed in on one machine and missing on the next, so what
 # it covers is the same on both.
