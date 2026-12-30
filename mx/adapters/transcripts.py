@@ -5,9 +5,10 @@ The shape is Claude Code's own: `type`, `timestamp`, and a `message` of content 
 names and fields Claude Code gives them. The session page reads its turns, steps and token counts from entries of that
 shape.
 An adapter adds what Claude Code says in wording of its own under a key of the shape's: `peers`, the messages in a prompt
-that the user did not send, each a `name`, empty where the sender gave none, a `text`, and `session`, false where the
-sender is no session but a background task, a subagent or a job; and `classifier_allowed` on a
-tool's result whose call an automatic classifier judged and let run.
+that the user did not send, each a `name`, empty where the sender gave none, a `text`, `session`, false where the
+sender is no session but a background task, a subagent or a job, and `failed`, true where it says that what it ran
+failed; `classifier_allowed` on a tool's result whose call an automatic classifier judged and let run; and `more` on one
+that goes on from the call's result before it, where any other stands for that.
 Only the standard library, since the live hook imports this on every tool call.
 """
 
@@ -26,6 +27,7 @@ SHELLS = {"Bash": "command"}
 
 # How a message of `mx/bin/job`'s opens, with the job's name.
 JOB_SAYS = re.compile(r"Job (\S+) (?:ended with exit|is still running|lost its runner)")
+JOB_FAILED = re.compile(r"Job \S+ (?:ended with exit (?!0\b)|lost its runner)")
 
 
 def parsed(lines: list[str]) -> list[dict]:

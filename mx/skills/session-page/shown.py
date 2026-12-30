@@ -278,7 +278,7 @@ MX_NAMED = re.compile(r"/mx/(\d+\.\d+\.\d+)/")
 def showings(session: Session, home: Path, entries: list[dict], calls: list[Call], versions: list[tuple[datetime, str]], logged: dict[tuple[str, int, str], dict]) -> list[Showing]:
     """Each page each turn of the session showed. `calls` are its and its subagents', oldest first, `versions` is each mx version its transcript names and when, `logged`
     the log's shown pages by session, turn and path."""
-    # a Claude Code transcript holds a job's messages as his
+    # a Claude Code transcript holds a job's messages as the user's
     told = [(at, text) for at, text in said(entries) if not JOB_SAYS.match(text)]
     ends = sorted(item.written for item in (*session.turns, *session.chats) if item.written)
     out = []

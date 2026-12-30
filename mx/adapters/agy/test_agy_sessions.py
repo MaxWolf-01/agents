@@ -540,12 +540,12 @@ def finished(printed: str, code: int = 0) -> str:
     return f'Task id "{TASK}" finished with result:\nDuration: 12s\nCommand exited with code {code}.\n\nCommand output:\n{printed}'
 
 
-def at_work(tmp_path: Path, *lines: dict) -> Path:
+def at_work(tmp_path: Path, *lines: dict, helpers: str = STARTED) -> Path:
     """A conversation whose one prompt had it start a slow command and a subagent, and then `lines`."""
     calls = [{"name": "run_command", "args": {"CommandLine": "make"}}, {"name": "invoke_subagent", "args": {"Role": "Reader", "Prompt": "read a.txt"}}]
     whole = [said_at(0, "USER_INPUT", "<USER_REQUEST>\ngo\n</USER_REQUEST>"), said_at(1, "PLANNER_RESPONSE", tool_calls=calls),
              said_at(2, "GENERIC", f"Created At: 2026-12-18T10:00:02Z\n{RUNNING}", status="RUNNING"),
-             said_at(3, "GENERIC", f"Created At: 2026-12-18T10:00:03Z\nCompleted At: 2026-12-18T10:00:04Z\n{STARTED}"), *lines]
+             said_at(3, "GENERIC", f"Created At: 2026-12-18T10:00:03Z\nCompleted At: 2026-12-18T10:00:04Z\n{helpers}"), *lines]
     held = tmp_path / "transcript_full.jsonl"
     held.write_text("".join(json.dumps({"step_index": n, **line}) + "\n" for n, line in enumerate(whole)))
     return held
@@ -570,7 +570,7 @@ def test_a_finished_background_task_and_a_subagents_answer_are_read_without_agys
     assert task["text"].startswith("Duration: 12s\nCommand exited with code 0.")
     assert task["text"].endswith("/tasks/task-20.log")
     assert sent_into(HERE / "fixtures" / "subagent.jsonl") == [[
-        {"name": "subagent", "text": "/tmp/agy/proj/a.txt holds: one", "session": False}]]
+        {"name": "subagent", "text": "/tmp/agy/proj/a.txt holds: one", "session": False, "failed": False}]]
 
 
 def test_messages_that_wake_a_session_together_are_all_on_the_turn_they_start(tmp_path: Path) -> None:
@@ -603,6 +603,21 @@ def test_all_a_subagent_says_is_in_its_calls_result(tmp_path: Path) -> None:
     assert (calls_of(held)["Agent"].output, took(calls_of(held)["Agent"])) == ("Which a.txt?\n\nIt holds: one", 20)
 
 
+def test_subagents_one_call_started_all_answer_into_its_result(tmp_path: Path) -> None:
+    other = "7c1f3a52-0d1e-4a53-9d5b-3a1f0f3c8e11"
+    held = at_work(tmp_path, message("a.txt holds: one", HELPER, 9), message("b.txt holds: two", other, 23), helpers=f"{STARTED}\n{STARTED.replace(HELPER, other)}")
+    assert calls_of(held)["Agent"].output == "a.txt holds: one\n\nb.txt holds: two"
+
+
+@pytest.mark.parametrize("code", [0, 2])
+def test_a_command_failed_by_its_own_exit_code_whatever_it_printed(tmp_path: Path, code: int) -> None:
+    printed = f'Command exited with code {2 - code}.\nTask id "x" finished with result:\nend'
+    held = at_work(tmp_path, said_at(5, "PLANNER_RESPONSE", "Waiting."), message(finished(printed, code), TASK, 14))
+    [[told]] = sent_into(held)
+    assert calls_of(held)["Bash"].failed is told["failed"] is bool(code)
+    assert calls_of(held)["Bash"].output.endswith(printed) and told["text"].endswith(printed)
+
+
 def test_what_lands_mid_turn_and_is_no_calls_result_joins_the_turn(tmp_path: Path) -> None:
     ended = "Job build ended with exit 0 after 2m: `make`."
     held = at_work(tmp_path, message(ended, FIRST, 9), message("Is the base right?", "a-stranger", 10), said_at(12, "PLANNER_RESPONSE", "Done."))
@@ -623,6 +638,11 @@ def test_a_message_that_wakes_the_session_is_read_once(tmp_path: Path) -> None:
     held = at_work(tmp_path, said_at(5, "PLANNER_RESPONSE", "Waiting."), message(finished(text), TASK, 14))
     woken = [s.consumed_bytes for s in spent_of(read_transcript(held)) if s.at.second == 14]
     assert 5000 < sum(woken) < 6000
+
+
+def test_each_message_of_a_subagent_is_read_once(tmp_path: Path) -> None:
+    held = at_work(tmp_path, message("x" * 5000, HELPER, 14), message("y" * 5000, HELPER, 23))
+    assert 10000 <= sum(s.consumed_bytes for s in spent_of(read_transcript(held)) if s.at.second in (14, 23)) < 10500
 
 
 def test_a_message_in_a_wrapper_this_reader_does_not_know_is_shown_whole_as_agys_own(tmp_path: Path) -> None:

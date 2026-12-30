@@ -124,15 +124,14 @@ document.addEventListener("focusin", (e) => {
   mark()
 })
 // What j and k step through: each turn, an open one's folds after it, and the head of a run of chat replies, here or in the
-// timeline, which stands for the replies while it is closed. Where the timeline is folded or a phone hides it, there is no such stop.
-const walk = () => blocks.flatMap((b, i) => {
+// timeline, which stands for the replies while it is closed. The timeline's stands for those in no run here. Where the
+// timeline is folded or a phone hides it, it is no stop.
+const walk = (met = new Set()) => blocks.flatMap((b, i) => {
   const chat = group(b)?.closest(".chats"), run = chat && headOf(chat).checkVisibility() ? chat : null
-  const starts = run && group(blocks[i - 1])?.closest(".chats") !== run ? [{ i, fold: run }] : []
-  if (run && !run.open) return starts
-  const quiet = runOf(b)
-  // two heads that start at one reply are one stop
-  if (quiet && runOf(blocks[i - 1]) !== quiet) starts.splice(0, 1, { i, fold: quiet })
-  if (shutOver(b)) return starts
+  const fold = runOf(b) ?? run
+  const starts = fold && !met.has(fold) ? [{ i, fold }] : []
+  met.add(fold)
+  if (fold && !fold.open) return starts
   const inside = b.matches("details:not([open])") ? [] : [...b.querySelectorAll("details:has(> .fold-head)")]
   return [...starts, { i, fold: null }, ...inside.map((fold) => ({ i, fold }))]
 })
@@ -140,13 +139,10 @@ const walk = () => blocks.flatMap((b, i) => {
 const stand = (list) => {
   const n = list.findIndex((s) => s.i === cur && s.fold === onFold)
   if (n >= 0) return n
-  if (onFold?.matches(".chats")) return list.findIndex((s) => s.i === cur)
-  const at = (over) => (over ? list.findIndex((s) => s.fold === over) : -1), quiet = at(shutOver(blocks[cur]))
-  if (quiet >= 0) return quiet
-  const run = at(chatsOf(blocks[cur]))
-  return run >= 0 ? run : list.findIndex((s) => s.i === cur && !s.fold)
+  const over = shutOver(blocks[cur]) ?? chatsOf(blocks[cur])
+  return list.findIndex((s) => (over && s.fold === over) || (s.i === cur && !s.fold))
 }
-const foldHere = () => { const list = walk(); return list[stand(list)]?.fold ?? null }
+const foldHere = () => { const list = walk(); return onFold ?? list[stand(list)]?.fold ?? null }
 const stepTo = (by) => {
   const list = walk(), to = list[cur < 0 ? 0 : Math.max(0, Math.min(list.length - 1, stand(list) + by))]
   if (!to) return

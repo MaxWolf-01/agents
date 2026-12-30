@@ -67,7 +67,7 @@ from base_harness import (  # noqa: E402  whose the session's directory is, and 
     account_of, by_context, holding, home as account, homes, live_sessions, named_account, origin_session, read_transcript, resume_command, session_id,
     title as kept_title, transcript_of,
 )
-from transcripts import JOB_SAYS, WRITES, flat  # noqa: E402
+from transcripts import JOB_FAILED, JOB_SAYS, WRITES, flat  # noqa: E402
 from steps import Spent, Step, keep_images, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
 from house_css import SCRIPTS, house_css  # noqa: E402
 from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
@@ -695,16 +695,18 @@ class Link:
         return target.suffix == ".md" and target.parent.parts[-2:] == tracker.TICKETS.parts
 
 
-UNNAMED = "another session"  # a session that gave no name
-
-
 @dataclass(frozen=True)
 class Sent:
     """A message sent into this session by another one, or by a background task, a subagent or a job."""
 
-    name: str  # the sender's
+    name: str  # the sender's; empty where a session gave none
     text: str
     session: bool  # whether another session sent it
+    failed: bool = False  # whether it says that what the sender ran failed
+
+    @property
+    def who(self) -> str:
+        return self.name or "another session"
 
 
 @dataclass(frozen=True)
@@ -1506,7 +1508,7 @@ def said(entries: list[dict]) -> list[tuple[datetime, str]]:
 
 def sent(entries: list[dict]) -> list[tuple[datetime, Sent]]:
     """What others than the user sent into this session, with when, oldest first."""
-    return sorted(((when, Sent(peer["name"] or UNNAMED, peer["text"], peer["session"])) for when, origin, peers in prompts(entries)
+    return sorted(((when, Sent(peer["name"], peer["text"], peer["session"], peer["failed"])) for when, origin, peers in prompts(entries)
                    if origin == "peers" for peer in peers), key=lambda s: s[0])
 
 
@@ -2028,7 +2030,9 @@ def conversation(v: View, metadata: bool) -> str:
         for i, message in enumerate(() if r.silence else t.messages):
             began = f" · {r.spent.at.astimezone():%Y-%m-%d %H:%M}" if metadata and r.spent and i == 0 else ""
             parts.append(f"**User**{began}\n\n{message.strip()}")
-        parts += [f"**{f'Session {p.name}' if p.session and p.name != UNNAMED else p.name[:1].upper() + p.name[1:]}**\n\n{p.text.strip()}" for p in t.sent]
+        for p in t.sent:
+            sender = f"session {p.name}" if p.session and p.name else p.who
+            parts.append(f"**{sender[0].upper()}{sender[1:]}**\n\n{p.text.strip()}")
         text = t.path.read_text()
         m = FRONTMATTER.match(text)
         body = text[m.end():] if m else text
@@ -2684,28 +2688,35 @@ def more(t: Turn) -> str:
 </details>"""
 
 
-SHORT = 40  # characters: a reply its run's row can show whole
+SHORT = 20  # characters: "ok", "Still building."; a run's row shows several of them whole
 
 
 def automatic(r: Row) -> bool:
     """Whether it is a chat turn nobody typed anything for and whose reply is a word on the way: short, and no question.
     A transcript of Claude Code holds a job's messages as the user's."""
-    t = r.turn
-    return isinstance(t, Chat) and all(JOB_SAYS.match(m) for m in t.messages) and len(reply := t.reply.strip()) <= SHORT and "\n" not in reply and "?" not in reply
+    if not isinstance(r.turn, Chat):
+        return False
+    typed = [m for m in r.turn.messages if not JOB_SAYS.match(m)]
+    reply = r.turn.reply.strip()
+    return not typed and len(reply) <= SHORT and not re.search(r"[?\n]", reply)
 
 
 def chat_run(rows: list[Row]) -> str:
     """Automatic chat turns that follow each other, newest first, in one row that opens to them: how many, what they
-    replied, and what started them. One alone is its own row. Its id is its oldest turn's, since a run grows at its newest."""
+    replied, and what started them, a failure first. One alone is its own row. Its id is its oldest turn's, since a run grows at its newest."""
     if len(rows) < 2:
         return "".join(map(chat_row, rows))
     replies = list(dict.fromkeys(strip_tags(inline(r.turn.reply.strip().rstrip("."), paths=False)) for r in rows))
-    senders = Counter(name for r in rows for name in (*(f"job {JOB_SAYS.match(m)[1]}" for m in r.turn.messages), *(s.name for s in r.turn.sent)))
-    started = ", ".join(f"{name} ×{n}" if n > 1 else name for name, n in senders.items())
+    jobs = ((f"job {JOB_SAYS.match(m)[1]}", bool(JOB_FAILED.match(m))) for r in rows for m in r.turn.messages)
+    senders = Counter([*jobs, *((s.who, s.failed) for r in rows for s in r.turn.sent)])
+    named = lambda failures: ", ".join(f"{who}{' failed' * failed}{f' ×{n}' * (n > 1)}" for (who, failed), n in senders.items() if failed == failures)
+    failed, others = named(True), named(False)
+    started = ", ".join(filter(None, [failed, others]))
+    causes = f'<span class="failed">{esc(failed)}{"," * bool(others)}</span> ' * bool(failed) + esc(others)
     span = f"{rows[-1].when} to {rows[0].when.removeprefix(rows[-1].when[:11])}"
     return f"""
 <details class="run" id="run-{rows[-1].key}">
-  <summary class="fold-head"{tip(chr(10).join(filter(None, [f"{len(rows)} chat replies", span, started])))}><span class="v-meta">chat</span>{FOLD_CHEVRON}<span class="v-meta who">{len(rows)} replies</span><span class="preview">{esc(", ".join(replies))}</span><span class="v-meta count">{esc(started)}</span></summary>{"".join(map(chat_row, rows))}
+  <summary class="fold-head"{tip(chr(10).join(filter(None, [f"{len(rows)} chat replies", span, started])))}><span class="v-meta">chat</span>{FOLD_CHEVRON}<span class="v-meta who">{len(rows)} replies</span><span class="preview">{esc(", ".join(replies))}</span><span class="v-meta count">{causes}</span></summary>{"".join(map(chat_row, rows))}
 </details>"""
 
 
@@ -2812,8 +2823,8 @@ def you(r: Row) -> str:
 
 def peer(s: Sent) -> str:
     """A message someone other than the user sent, behind one click, under the sender's name."""
-    lead = f'<span class="lead">{UNNAMED}</span>' if s.session and s.name != UNNAMED else ""
-    return message_block("said peer", s.name, (s.text,), f'<span class="v-meta count">{lead}{weight(s.text)}</span>')
+    lead = '<span class="failed">failed</span>' if s.failed else '<span class="lead">another session</span>' if s.session and s.name else ""
+    return message_block("said peer", s.who, (s.text,), f'<span class="v-meta count">{lead}{weight(s.text)}</span>')
 
 
 def message_block(cls: str, who: str, messages: tuple[str, ...], count: str) -> str:

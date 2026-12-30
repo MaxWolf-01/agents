@@ -1434,10 +1434,10 @@ def runs_on(page: str) -> dict[str, str]:
 
 
 def test_automatic_chat_turns_in_a_row_are_one_row_that_says_their_replies_and_what_started_them(tmp_path: Path) -> None:
-    page = render_session(*chatted(tmp_path, ("Build it.", "Building it now."), (JOB.format("lint"), "ok"), (PEER.format("merged"), "Still building."), (JOB.format("lint"), "ok")), now=NOW)
-    assert list(runs_on(page)) == ["chat 3 replies ok, Still building job lint ×2, lead"]
+    page = render_session(*chatted(tmp_path, ("Build it.", "Building it now."), (JOB.format("lint"), "ok"), (PEER.format("merged"), "Still building."), (JOB.format("types"), "ok"), (JOB.format("lint"), "ok")), now=NOW)
+    assert list(runs_on(page)) == ["chat 4 replies ok, Still building job lint ×2, job types, lead"]
     [held] = runs_on(page).values()
-    assert held.count("Job lint ended with exit 0") >= 2 and "merged" in held, "each message is in there"
+    assert all(message in held for message in ("Job lint ended with exit 0", "Job types ended with exit 0", "merged")), "each message is in there"
     assert "Build it." not in held and "Build it." in text_of(page)
 
 
@@ -1448,6 +1448,18 @@ def test_a_chat_turn_that_holds_something_for_the_user_stays_in_the_feed_and_end
     quiet = (JOB.format("lint"), "ok")
     runs = runs_on(render_session(*chatted(tmp_path, quiet, quiet, quiet, (started, reply), quiet, quiet), now=NOW))
     assert [row[:14] for row in runs] == ["chat 2 replies", "chat 3 replies"]
+
+
+def test_what_failed_is_named_first_in_a_runs_row(tmp_path: Path) -> None:
+    failed = JOB.replace("exit 0", "exit 2")
+    lost = "Job {} lost its runner: it was killed."
+    page = render_session(*chatted(tmp_path, (lost.format("bench"), "ok"), (failed.format("lint"), "ok"), (JOB.format("lint"), "ok")), now=NOW)
+    assert list(runs_on(page)) == ["chat 3 replies ok job lint failed, job bench failed, job lint"]
+
+
+def test_a_reply_to_nothing_the_transcript_names_is_automatic(tmp_path: Path) -> None:
+    """Claude Code starts a turn when its own background task ends, and the user typed nothing for it."""
+    assert list(runs_on(render_session(*chatted(tmp_path, ("Go.", "Going."), (None, "ok"), (None, "ok")), now=NOW))) == ["chat 2 replies ok"]
 
 
 def test_an_automatic_chat_turn_alone_is_its_own_row(tmp_path: Path) -> None:

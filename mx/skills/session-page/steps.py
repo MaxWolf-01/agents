@@ -59,8 +59,9 @@ def steps_of(entries: list[dict]) -> list[Step]:
         if entry.get("type") == "user" and isinstance(content, list) and "timestamp" in entry:
             for b in content:
                 if isinstance(b, dict) and b.get("type") == "tool_result":
+                    before = f"{results[str(b.get('tool_use_id'))]['output']}\n\n" if entry.get("more") else ""
                     results[str(b.get("tool_use_id"))] = {
-                        "output": result_text(b.get("content")), "failed": bool(b.get("is_error")),
+                        "output": before + result_text(b.get("content")), "failed": bool(b.get("is_error")),
                         "done": datetime.fromisoformat(entry["timestamp"]), "images": images_of(b.get("content"))}
     steps = []
     for entry in entries:

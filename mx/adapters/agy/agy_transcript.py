@@ -8,7 +8,7 @@ from pathlib import Path
 
 from agy import LOG, about, agy_directory, conversation_of, home
 from base_harness import loaded_json
-from transcripts import JOB_SAYS, call_entry, user_entry
+from transcripts import JOB_FAILED, JOB_SAYS, call_entry, user_entry
 
 HOLDS = ("PLANNER_RESPONSE", "USER_INPUT", "step_index", "run_command", "read_file", "invoke_subagent")
 
@@ -28,8 +28,8 @@ MESSAGE = re.compile(r"<SYSTEM_MESSAGE>\n\[Message\] timestamp=\S+ sender=(\S+) 
 # What the first result of a call that goes on without its turn names the task or the subagents by, each the sender of
 # the messages that bring the rest.
 STARTED = {"Bash": re.compile(r"Tool is running as a background task with task id: (\S+)"), "Agent": re.compile(r'"conversationId":\s*"([^"]+)"')}
-# How a background task's last message opens, and what it says of a command that failed.
-FINISHED = re.compile(r'Task id "[^"]*" finished with result:\n')
+# How a background task's last message opens, and what it says of a command that failed, above what the command printed.
+FINISHED = re.compile(r'\ATask id "[^"]*" finished with result:\n')
 FAILED = re.compile(r"^Command exited with code (?!0\.)", re.M)
 # What a tool's result opens with in an Antigravity transcript; a call still running has no second line.
 AGY_HEADER = re.compile(r"Created At: .*\n(?:Completed At: (.*)\n)?")
@@ -50,12 +50,13 @@ def entries(lines: Iterable[dict], transcript: Path) -> list[dict]:
 def translated(lines: Iterable[dict]) -> list[dict]:
     """An Antigravity transcript's lines as entries. Its results name no call: they follow the reply that made the
     calls, in the calls' order. A call is dated from its result, which holds when it began. One that goes on in the
-    background gets a second result, which stands for the first, from each message that brings what came of it.
+    background gets another result from each message that brings what came of it.
     A message that lands while the session rests starts a turn, as do those that land with it; one that lands mid-turn
     joins the turn, unless a call's result holds it."""
     entries: list[dict] = []
     open_calls: list[dict] = []  # the last reply's calls with no result yet
-    started: dict[str, tuple[str, list[str]]] = {}  # by its sender's id, the call a task or a subagent came of, and what it sent
+    started: dict[str, str] = {}  # the call each task and subagent came of, by the id it sends under
+    answered: set[str] = set()  # those of the calls a message has brought something of
     woke: dict = {}  # the entry of the message that started this turn, until the first reply
     resting = False  # whether the last reply ended its turn
     for line in lines:
@@ -78,21 +79,22 @@ def translated(lines: Iterable[dict]) -> list[dict]:
             header = AGY_HEADER.match(text)
             made = call["message"]["content"][0]
             if names := STARTED.get(made["name"]):
-                started |= {sender: (made["id"], []) for sender in names.findall(text)}
+                started |= dict.fromkeys(names.findall(text), made["id"])
             done = agy_time(line, header[1]) if header and header[1] else at
             entries.append(result_entry(done, made["id"], text[header.end():] if header else text, line["status"] in ("ERROR", "INVALID", "CANCELED")))
         elif kind == "SYSTEM_MESSAGE" and line["source"] == "SYSTEM":
-            sender, said = message(text)
+            sender, said, wrapper = message(text)
+            failed = bool(FAILED.search(said.split("\nCommand output:\n")[0]) if FINISHED.match(said) else JOB_FAILED.match(said))
             brought = brings(sender, said, started)
             if brought:
-                call_id, sent = started[sender]
-                sent.append(brought)
-                entries.append(result_entry(at, call_id, "\n\n".join(sent), bool(FINISHED.match(said) and FAILED.search(said))))
+                made = started[sender]
+                entries.append(result_entry(at, made, brought, failed) | {"more": made in answered})
+                answered.add(made)
             name = sender_name(sender, said, started)
-            sent_in = {"name": name, "text": FINISHED.sub("", said), "session": not name}
+            sent_in = {"name": name, "text": FINISHED.sub("", said), "session": not name, "failed": failed}
             if resting:
                 # its text is counted once, with the call's result where that holds it
-                woke = user_entry(at, text.replace(said, "") if brought else text) | {"peers": [sent_in]}
+                woke = user_entry(at, wrapper if brought else text) | {"peers": [sent_in]}
                 entries.append(woke)
                 resting = False
             elif woke:
@@ -116,14 +118,14 @@ def agy_request(text: str) -> str:
     return typed[1] if typed else text
 
 
-def message(text: str) -> tuple[str, str]:
-    """The sender's id and the text of a message Antigravity gave the session: no sender and the whole of it, where its
-    wrapper is another agy version's."""
+def message(text: str) -> tuple[str, str, str]:
+    """The sender's id and the text of a message Antigravity gave the session, and how agy introduces it: no sender and
+    the whole of it, where its wrapper is another agy version's."""
     found = MESSAGE.search(text)
-    return (found[1], found[2].strip()) if found else ("", text)
+    return (found[1], found[2].strip(), text[:found.start(2)]) if found else ("", text, "")
 
 
-def brings(sender: str, said: str, started: dict) -> str:
+def brings(sender: str, said: str, started: dict[str, str]) -> str:
     """What a message adds to the result of the call its sender came of: a finished task's output, or what a subagent
     says. Nothing where it is of no call the transcript holds, a job's, or a task's word before its end."""
     if sender not in started or JOB_SAYS.match(said):
@@ -131,7 +133,7 @@ def brings(sender: str, said: str, started: dict) -> str:
     return said if "/task-" not in sender else said[end.end():] if (end := FINISHED.match(said)) else ""
 
 
-def sender_name(sender: str, said: str, started: dict) -> str:
+def sender_name(sender: str, said: str, started: dict[str, str]) -> str:
     """Who sent a message, as `peers` names them. agy gives an id alone: a background task's is
     `<conversation>/task-<n>`, any other is a conversation's."""
     if not sender:

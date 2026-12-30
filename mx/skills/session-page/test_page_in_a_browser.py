@@ -1081,15 +1081,20 @@ with sync_playwright() as pw:
             page.click("#view-toggle")
         STANDS = '''(() => { const run = document.querySelector(".run"), at = document.querySelector("#turns-pane .fold-head.at")
           return {open: run.open, timeline: document.querySelector("#artefacts .chats").open, on: at ? "run" : document.querySelector(".blk.cur")?.id,
-                  seen: [...run.querySelectorAll(".reply")].filter((r) => r.checkVisibility()).length} })()'''
+                  seen: [...run.querySelectorAll(".reply")].filter((r) => r.checkVisibility()).length,
+                  held: run.querySelectorAll(".reply").length} })()'''
         def after(act):
             act()
+            # a fold's toggle event comes in a frame after the one it opened in
+            page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))))")
             return page.evaluate(STANDS)
         press = lambda *keys: lambda: [page.keyboard.press(key) for key in keys]
         out["click"] = [after(lambda: page.click(".run > summary")) for _ in range(2)]
         page.evaluate("document.querySelector('#artefacts .chats').open = false")
         out["keys"] = [after(press(*keys)) for keys in (("g", "g", "j", "j"), ("Enter",), ("j",), ("j",), ("j",), ("k", "k", "k", "Enter"))]
         out["followed"] = after(lambda: page.evaluate("(id) => document.querySelector(`#artefacts a[href='#${id}']`).click()", args["reply"]))
+        file = Path(args["file"])
+        file.write_text(args["grown"])
         out["reloaded"] = after(page.reload)
         out["wide"] = page.evaluate("document.documentElement.scrollWidth > innerWidth")
     elif scenario == "folds":
@@ -2083,13 +2088,17 @@ def test_every_fold_is_one_kind_of_row_that_its_columns_keys_stop_at_and_open(wa
 def test_a_run_of_automatic_replies_opens_at_a_click_a_key_or_a_link_to_one_of_them(waiting_page: Path, width: int) -> None:
     """The timeline's row of the same replies opens with it, so that j walks into them; a reload keeps it as it was."""
     older, newer = folded_page(waiting_page, "---\ndate: 2026-10-30\n---\n\n# Again\n\nIt is done.\n", "ok")
-    seen = probe(waiting_page, "runs", width=width, reply=older)
+    directory, transcript = waiting_page.parent, waiting_page.parents[3] / "transcript.jsonl"
+    at = max(chat.written for chat in read_session(directory, transcript).chats) + timedelta(seconds=1)
+    chat_path(directory / "turns", at).write_text(chat_record("ok", at))
+    grown = render_session(directory, transcript)
+    seen = probe(waiting_page, "runs", width=width, reply=older, file=str(waiting_page), grown=grown)
     assert [(s["open"], s["seen"], s["on"]) for s in seen["click"]] == [(True, 2, "run"), (False, 0, "run")]
     assert seen["click"][0]["timeline"]
     assert [(s["open"], s["on"]) for s in seen["keys"]] == [
         (False, "run"), (True, "run"), (True, newer), (True, older), (True, "t01"), (False, "run")], seen["keys"]
     assert (seen["followed"]["open"], seen["followed"]["on"]) == (True, older)
-    assert (seen["reloaded"]["open"], seen["reloaded"]["on"]) == (True, older)
+    assert (seen["reloaded"]["open"], seen["reloaded"]["on"], seen["reloaded"]["held"]) == (True, older, 3), "with a newer reply in it"
     assert not seen["wide"]
 
 

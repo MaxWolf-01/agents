@@ -88,9 +88,10 @@ def test_calls_made_at_once_each_get_their_own_result() -> None:
 
 def test_no_two_lines_of_one_second_fall_on_the_same_moment() -> None:
     """A record is its turn's where it was written after the prompt, which agy can date to the same second. A finished
-    task's line is both a call's result and what starts a turn, so the results are left out."""
-    results = lambda e: isinstance(e["message"]["content"], list) and any(b["type"] == "tool_result" for b in e["message"]["content"])
-    times = [datetime.fromisoformat(e["timestamp"]) for e in read_transcript(TRANSCRIPT) if e["type"] != "system" and not results(e) and all(s.said for s in steps_of([e]))]
+    task's line is both a call's result and what starts a turn, which share its moment."""
+    entries = read_transcript(TRANSCRIPT)
+    starts = {e["timestamp"] for e in entries if "peers" in e}
+    times = [datetime.fromisoformat(e["timestamp"]) for e in entries if all(s.said for s in steps_of([e])) and ("peers" in e or e["timestamp"] not in starts)]
     assert times == sorted(set(times))
 
 

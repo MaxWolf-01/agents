@@ -472,6 +472,7 @@ button.id:hover { color: var(--accent); }
 .chat-head:empty { display: none; }
 .reply { grid-column: 2 / -1; }
 
+:is(.run, .said) > summary .failed { color: var(--accent-2); }
 /* automatic chat turns in one row, its words in the column of the turns' own; open, the turns follow under it as they do in the feed */
 .run { border-top: 1px solid var(--edge); }
 .run:last-child, .run > .turn:last-child { border-bottom: 0; }
