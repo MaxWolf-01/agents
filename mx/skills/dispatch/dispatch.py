@@ -19,9 +19,8 @@ ctl [--host <host>] [--account <name>] [--needs <capability>]...
                 runs dispatch-ctl on a worker host (`dispatch ctl --help`).
                 With no --host, a spawn goes to the queue (`queue --help`),
                 or, without one, where `hosts place` puts it, on --account
-                (DISPATCH_ACCOUNT, else personal) with each --needs, and
-                only where its model can run; one that no machine takes is
-                refused. Others wait for room.
+                (DISPATCH_ACCOUNT, else personal) with each --needs.
+                Others wait for room.
                 Later commands go to the run's host.
                 `probe` with no --host first retires the run of each
                 ticket done or out of the tracker whose work merged, then
