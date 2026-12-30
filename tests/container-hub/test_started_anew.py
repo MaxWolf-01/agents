@@ -4,6 +4,7 @@ a unit itself."""
 import gzip
 import json
 import os
+from collections.abc import Callable
 
 import pytest
 
@@ -197,6 +198,23 @@ def test_a_read_is_written_once_for_each_change(w: InProcess, rail: list[dict]) 
     hub.queue.life.update(items=[{"id": "calendar:one"}])
     hub.units.keep_read(after)
     assert started(w).queue.life["items"] == [{"id": "calendar:one"}]
+
+
+@pytest.mark.parametrize("change", [lambda held: held.update(version=0), lambda held: held["read"][0].pop("units")], ids=["of another version", "its units torn"])
+def test_the_life_items_outlive_a_kept_read_whose_units_are_let_go(w: InProcess, rail: list[dict], change: Callable) -> None:
+    life = {"items": [{"id": "followup:Pay the rent"}], "failed": [], "at": 5}
+    w.hub.queue.life.update(life)
+    w.hub.units.keep_read(None)
+    rewrite_kept(w.hub.units.kept_read_file(), change)
+    hub = started(w)
+    assert (hub.units.last, hub.queue.life) == (None, life)
+
+
+@pytest.mark.parametrize("life", [None, {"items": [{}], "failed": [], "at": 5}, {"items": [], "failed": [], "at": "noon"}])
+def test_kept_life_items_no_hub_could_read_are_let_go_and_the_rail_is_not(w: InProcess, rail: list[dict], life: object) -> None:
+    rewrite_kept(w.hub.units.kept_read_file(), lambda held: held.update(life=life))
+    hub = started(w)
+    assert hub.queue.life == {"items": [], "failed": [], "at": None} and len(hub.units.last[0]["units"]) == len(rail)
 
 
 def test_a_release_of_every_session_goes_by_what_is_released_now(w: InProcess, rail: list[dict]) -> None:

@@ -466,8 +466,6 @@ class Units:
             kept = json.loads(gzip.decompress(self.kept_read_file().read_bytes()))
         except FileNotFoundError:
             return None
-        if kept["version"] != READ_VERSION:
-            raise ValueError(f"version {kept['version']}")
         return kept
 
     def take_up(self, fd: int | None = None) -> None:
@@ -482,6 +480,9 @@ class Units:
                     last = json.load(f)
             if last is None:
                 return
+            self.take_up_life(last)
+            if fd is None and last["version"] != READ_VERSION:
+                raise ValueError(f"version {last['version']}")
             view, details = last["read"]
             live, rows, moved, marked = self.sources.registry(), {}, set(), set()
             at, before = last.get("at", self.clock.time()), last.get("live", live)  # a hub from before these hands on what it just read
@@ -509,7 +510,6 @@ class Units:
             details = {key: details[key] for key in rows}
             self.row_digests = row_digests
             self.view_digest_of(view, details)
-            self.queue.life.update({k: last["life"][k] for k in self.queue.life})
         except Exception as e:  # any shape another version's code may give it
             self.row_digests.clear()
             return print(f"starting from nothing: what the hub last read is not to be read ({type(e).__name__}: {e})", file=sys.stderr, flush=True)
@@ -519,6 +519,17 @@ class Units:
         running = {key for key, (row, _) in rows.items() if row["session"] in live}
         for key in (*moved, *running, *rows):  # the order they are read anew in
             self.stale.setdefault(key, AHEAD if key in marked else UNHEARD)
+
+    def take_up_life(self, last: dict) -> None:
+        """The life items a hub before this one had, whatever becomes of its units: without them, a source that fails now has none to keep."""
+        try:
+            life = {k: last["life"][k] for k in self.queue.life}
+            if not (all(isinstance(i["id"], str) for i in life["items"]) and all(isinstance(f["source"], str) for f in life["failed"])
+                    and isinstance(life["at"], (int, float, type(None)))):
+                raise TypeError("malformed")
+        except (KeyError, TypeError) as e:
+            return print(f"letting go of the kept life items: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+        self.queue.life.update(life)
 
     def take_up_unit(self, unit: object, details: dict, live: dict, before: dict, at: float) -> tuple[str, dict, str, tuple, bool, bool] | None:
         """One kept unit, as the registry has it now and checked for the rail; None where its state file is gone."""
