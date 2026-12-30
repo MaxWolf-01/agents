@@ -118,7 +118,7 @@ class View:
     """Without colour, as where the output is no terminal."""
 
     def run(self) -> int:
-        trials, unreadable = [t for t in trial.readable() if self.name in ("", t.name)], [line for line in trial.checked()]
+        trials, unreadable = [t for t in trial.readable() if self.name in ("", t.name)], trial.checked()
         if self.name and not trials:
             return refused(f"no trial {self.name} that can be read; {named()}")
         found = {"trials": [reported(t, cases) for t, cases in zip(trials, cases_of(trials), strict=True)], "unreadable": unreadable}

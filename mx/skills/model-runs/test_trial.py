@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 import trial
-from trial import Toss, Trial, Worked, apart, by_luck, told, toss
+from trial import Toss, Trial, Worked, apart, by_luck, toss
 
 REAL = trial.TRIALS
 BUILDS = {"on": "build", "changes": "effort", "default": {"name": "medium", "value": "medium"}, "options": {"low": {"share": 0.5}}}
@@ -175,10 +175,8 @@ def test_a_difference_of_shares_has_the_interval_of_two_proportions() -> None:
     a, b = [True] * 30 + [False] * 70, [True] * 50 + [False] * 50
     difference, interval = apart(a, b)
     assert difference == pytest.approx(-0.2) and interval == pytest.approx((-0.2 - margin, -0.2 + margin))
-    assert told(a, b, points=True) == "-20 points, 95% interval -33 to -7"
-    assert told([1, 3], [4, 4]) == "-2.00, 95% interval -3.39 to -0.61"
-    assert apart([], b) == (None, None) and told(a, []) == ""
-    assert apart([1], [4, 2]) == (-2, None) and told([1], [4, 2]) == "-2.00, too few for an interval"
+    assert apart([], b) == (None, None)
+    assert apart([1], [4, 2]) == (-2, None)
 
 
 def test_a_split_far_off_its_shares_is_no_fair_coins() -> None:

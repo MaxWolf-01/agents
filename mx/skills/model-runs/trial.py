@@ -336,15 +336,6 @@ def apart(a: Sequence[float], b: Sequence[float]) -> tuple[float | None, tuple[f
     return difference, (difference - margin, difference + margin)
 
 
-def told(a: Sequence[float], b: Sequence[float], points: bool = False) -> str:
-    """The same for a person, a share's difference in points; empty where a side has nothing."""
-    difference, interval = apart(a, b)
-    if difference is None:
-        return ""
-    said = [f"{value * 100:+.0f}" if points else f"{value:+.2f}" for value in (difference, *(interval or ()))]
-    return f"{said[0]}{' points' if points else ''}, " + (f"95% interval {said[1]} to {said[2]}" if interval else "too few for an interval")
-
-
 def by_luck(counts: dict[str, int], shares: dict[str, float]) -> float:
     """How often a fair coin splits as many things at least as unevenly on the side that is furthest off its share. A very
     small one means that the toss, or what is on record of it, is broken: a sample ratio mismatch."""

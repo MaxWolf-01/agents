@@ -392,7 +392,7 @@ _Avoid_: A/B test, experiment
 _In code_: `mx/trials/`, `trial.py`
 
 **Side**:
-What a trial gives a thing: its default, which takes most of the things, or one of its options.
+What a trial gives a thing: its default or one of its options.
 _Avoid_: arm, variant, bucket, group
 
 **Living report**:
