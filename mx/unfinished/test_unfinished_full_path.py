@@ -57,6 +57,11 @@ def woken(pid: int) -> tuple:
     return Path(f"/proc/{pid}/stat").read_text().split()[13:15], re.findall(r"voluntary_ctxt_switches:\s+(\d+)", Path(f"/proc/{pid}/status").read_text())
 
 
+def standing() -> dict:
+    """An environment whose clock stands still, so that what is put off is not due however long the machine takes."""
+    return {**os.environ, "UNFINISHED_NOW": str(time.time())}
+
+
 def later() -> dict:
     """An environment in which whatever was put off is due."""
     return {**os.environ, "UNFINISHED_NOW": str(time.time() + 3600)}
@@ -141,7 +146,7 @@ def test_a_command_that_was_killed_is_told_as_cut_off_and_not_run_again(world: P
 @pytest.mark.starts_process
 def test_a_wait_whose_command_was_killed_is_not_over_and_is_taken_up_again(world: Path) -> None:
     run("on pc hv-wait.ts on b 'merge it' bash -c '[ -e $WORLD/second ] || { touch $WORLD/second; kill -KILL $$; }; echo ended'")
-    assert "wait:b  put off" in run("on pc unfinished go").stdout and run("on pc unfinished list mail:").stdout == "nothing unfinished\n"
+    assert "wait:b  put off" in run("on pc unfinished go", env=standing()).stdout and run("on pc unfinished list mail:").stdout == "nothing unfinished\n"
     run("on pc unfinished go; on pc session hypervisor", env=later())
     assert json.loads((world / "pc/hypervisor.jsonl").read_text())["body"] == "ended Your note: merge it"
 
@@ -183,7 +188,7 @@ def test_every_copy_made_while_others_write_opens_and_is_whole(world: Path) -> N
     unfinished = Unfinished(world / "unfinished")
     for n in range(300):
         unfinished.put(f"b:{n}", "x" * 300)
-    writes = f"import sys; sys.path.insert(0, {str(HERE)!r}); from unfinished import Unfinished; k = Unfinished()\nfor n in range(10**6): k.put(f'a:{{sys.argv[1]}}:{{n}}', 'x' * 300); k.done(f'a:{{sys.argv[1]}}:{{n}}') if n % 2 else None"
+    writes = f"import sys; sys.path.insert(0, {str(HERE)!r}); from unfinished import Unfinished; k = Unfinished()\nfor n in range(10**6): k.put(f'a:{{sys.argv[1]}}:{{n}}', 'x' * 300); k.end(f'a:{{sys.argv[1]}}:{{n}}') if n % 2 else None"
     writers = [subprocess.Popen([sys.executable, "-c", writes, str(n)]) for n in range(2)]
     try:
         grew = []
@@ -196,6 +201,7 @@ def test_every_copy_made_while_others_write_opens_and_is_whole(world: Path) -> N
                 found = {work["name"] for work in module.unfinished(db)}
             assert throughout <= found, f"copy {n}"
             grew.append(len(found))
+        assert [one.poll() for one in writers] == [None, None], "a writer has died"
     finally:
         for one in writers:
             one.kill()
@@ -328,4 +334,4 @@ def test_each_language_uses_it_with_nothing_but_the_plugin_and_itself(tmp_path: 
 def test_a_step_that_throws_in_typescript_is_tried_again(world: Path) -> None:
     (world / "throws.ts").write_text(f"import {{ hold }} from '{HERE}/unfinished.ts';\nhold(process.argv[2]!).step('a', () => {{ throw new Error('offline'); }});\n")
     run(f"unfinished put t:1 --go 'bun {world}/throws.ts'")
-    assert run("unfinished go t:1").stdout == "t:1  put off\n" and run("unfinished show t:1 --json | jq -c .steps").stdout == "{}\n"
+    assert run("unfinished go t:1", env=standing()).stdout == "t:1  put off\n" and run("unfinished show t:1 --json | jq -c .steps").stdout == "{}\n"

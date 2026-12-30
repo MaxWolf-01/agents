@@ -181,6 +181,23 @@ def test_work_that_somebody_holds_is_nobody_elses(unfinished: Unfinished, monkey
     assert stand(unfinished) == {"job:a": "ready"}
 
 
+def test_only_work_that_is_set_aside_is_resumed(unfinished: Unfinished, said: Callable) -> None:
+    unfinished.put("job:later", go=["prog"], due=NOON + 60)
+    unfinished.put("mail:a")
+    for name in ("job:later", "mail:a", "none"):
+        with pytest.raises(SystemExit, match=f"nothing named {name} is set aside here"):
+            main(["resume", name])
+    assert stand(unfinished) == {"job:later": "due", "mail:a": "message"}
+    zeroed(unfinished.store.number_file(), 0)
+    [notice] = unfinished.all("unfinished:damaged-")
+    assert not unfinished.resume(notice["name"]) and module.ways_on(notice) == "`unfinished end unfinished:damaged-1` ends it."
+
+
+def test_a_message_has_nothing_to_go_on_with(unfinished: Unfinished) -> None:
+    unfinished.put("mail:a")
+    assert unfinished.go("mail:a", lambda *_: pytest.fail("ran")) == "message" and unfinished.show("mail:a")["fails"] == 0
+
+
 def test_a_holder_that_died_counts_as_a_failure(unfinished: Unfinished) -> None:
     unfinished.put("job:a", go=["prog"])
     for _ in range(4):
@@ -496,10 +513,15 @@ def test_states_are_shown_and_changed_by_a_command_of_their_own_and_are_no_work(
     with pytest.raises(SystemExit) as left:
         state_main(["change", "starts", "--", "a-filter"])
     assert left.value.code == 4 and told("show", "starts") == [1, 2]
-    for wrong in (["change", "starts"], ["change", "a b", "--", "a-filter"]):
-        with pytest.raises(SystemExit):
-            filters(0, "1")
-            state_main(wrong)
+    filters(0, "1")
+    with pytest.raises(SystemExit, match="mx-state: bad name 'a b'"):
+        state_main(["change", "a b", "--", "a-filter"])
+    with pytest.raises(SystemExit):
+        state_main(["change", "starts"])
+    assert "change takes a FILTER after `--`" in capsys.readouterr().err
+    monkeypatch.setattr(module.subprocess, "run", lambda command, **_: (_ for _ in ()).throw(FileNotFoundError(2, "No such file", command[0])))
+    with pytest.raises(SystemExit, match="mx-state: .*'a-filter'"):
+        state_main(["change", "starts", "--", "a-filter"])
     assert told("show") == {"starts": [1, 2]} and [work["name"] for work in unfinished.find("starts")] == ["starts:job"]
 
 
@@ -582,10 +604,17 @@ def test_the_list_says_where_nothing_goes_on_by_itself(unfinished: Unfinished, c
     os.close(watch)
 
 
-def test_colours_are_for_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_colours_are_for_a_terminal(unfinished: Unfinished, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    def coloured(terminal: bool, *args: str) -> bool:
+        monkeypatch.setattr("sys.stdout.isatty", lambda: terminal, raising=False)
+        main([*args])
+        return "\033[" in capsys.readouterr().out
     monkeypatch.delenv("NO_COLOR", raising=False)
-    monkeypatch.setattr("sys.stdout.isatty", lambda: True, raising=False)
-    assert module.painter(plain=False)("31", "x") == "\033[31mx\033[0m" and module.painter(plain=True)("31", "x") == "x"
+    unfinished.put("mail:a")
+    for command in (["list"], ["show", "mail:a"]):
+        assert [coloured(True, *command), coloured(False, *command), coloured(True, *command, "--plain")] == [True, False, False]
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert not coloured(True, "list")
 
 
 def test_the_commands_of_a_shell_do_as_the_calls_do(unfinished: Unfinished, said: Callable, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -603,9 +632,6 @@ def test_the_commands_of_a_shell_do_as_the_calls_do(unfinished: Unfinished, said
     assert said("step", "job:a", "one", "--gave", "text") == (0, "")
     assert said("step", "job:a", "one") == (0, "text")
     assert said("end", "job:b")[0] == 0 and said("end", "job:b")[0] == 1
-    assert said("resume", "job:a")[0] == 0 and unfinished.show("job:a")["due"] is None
-    with pytest.raises(SystemExit, match="nothing named job:b waits here"):
-        main(["resume", "job:b"])
     assert said("go", "job:b") == (0, "job:b  ended")
     assert said("copy") == (0, str(unfinished.at / "copy.db")) and said("copy", str(tmp_path / "to.db")) == (0, str(tmp_path / "to.db"))
     with pytest.raises(SystemExit, match="bad name"):

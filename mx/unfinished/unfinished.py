@@ -258,11 +258,17 @@ class Store:
     def unfinished(self, prefix: str = "") -> list[dict]:
         return self.using(lambda db: unfinished(db, prefix))
 
-    def named(self, kind: str, part: str = "") -> list[str]:
-        """The names that have this in them, the unfinished first."""
+    def states(self) -> dict[str, object]:
+        def those(db: sqlite3.Connection) -> dict[str, object]:
+            looked_through(db)
+            return {row[1]: parsed(*row)["state"] for row in db.execute(f"SELECT {ROW} FROM records WHERE kind = 'state' ORDER BY name")}
+        return self.using(those)
+
+    def named(self, part: str) -> list[str]:
+        """The names of work that have this in them, the unfinished first."""
         def those(db: sqlite3.Connection) -> list[str]:
             looked_through(db)
-            return [name for name, in db.execute("SELECT name FROM records WHERE kind = ? AND instr(name, ?) ORDER BY ended, name", (kind, part))]
+            return [name for name, in db.execute("SELECT name FROM records WHERE kind = 'work' AND instr(name, ?) ORDER BY ended, name", (part,))]
         return self.using(those)
 
     def forget(self, before: float) -> None:
@@ -466,8 +472,10 @@ def left(work: dict, code: int, said: str) -> dict:
 
 
 def ways_on(work: dict) -> str:
-    """How work that is set aside goes on, for the one who has to say so."""
+    """How work that is set aside goes on, for the one who has to say so. The word of a damaged database has nothing to go on with."""
     name = work["name"]
+    if not work["go"]:
+        return f"`unfinished end {name}` ends it."
     again = f"`unfinished resume {name} --cut` runs `{step}` once more" if (step := unknown(work)) else f"`unfinished resume {name}` takes it up"
     return f"{again}, `unfinished end {name}` ends it."
 
@@ -540,7 +548,7 @@ class States:
         return (self.store.read("state", name) or {"state": None})["state"]
 
     def all(self) -> dict[str, object]:
-        return {name: self.show(name) for name in self.store.named("state")}
+        return self.store.states()
 
     def change(self, name: str, how: Callable[[object], object]) -> object:
         """What `how` makes of the state. Nobody waits for it: it is called again where another changed the state meanwhile."""
@@ -564,7 +572,7 @@ class Unfinished:
         return bool(self.store.change("work", name, lambda old: {**old, "ended": now()} if old and not old["ended"] else None))
 
     def resume(self, name: str, cut: bool = False) -> bool:
-        return bool(self.store.change("work", name, lambda old: None if not old or old["ended"] else {
+        return bool(self.store.change("work", name, lambda old: None if not old or old["ended"] or not old["aside"] or not old["go"] else {
             **old, "aside": None, "fails": 0, "due": None, "steps": {step: one for step, one in old["steps"].items() if not cut or "ended" in one}}))
 
     def show(self, name: str) -> dict | None:
@@ -578,7 +586,7 @@ class Unfinished:
 
     def find(self, part: str) -> list[dict]:
         """The one of this name, or all that have this in their names."""
-        found = self.store.named("work", part)
+        found = self.store.named(part)
         return [self.standing(self.show(name)) for name in ([part] if part in found else found)]
 
     # --- holding
@@ -614,7 +622,7 @@ class Unfinished:
         if (fd := self.lock(name)) is None:
             return "running"
         try:
-            work = self.store.change("work", name, lambda old: old and not old["ended"] and not old["aside"] and taken(old, process(os.getpid())) or None)
+            work = self.store.change("work", name, lambda old: old and old["go"] and not old["ended"] and not old["aside"] and taken(old, process(os.getpid())) or None)
             if work is None:
                 return "ended" if (old := self.show(name)) is None or old["ended"] else stands(old, False)
             if not work["aside"]:
@@ -874,7 +882,7 @@ def did(unfinished: Unfinished, given: "argparse.Namespace", after: list[str]) -
             return 0 if unfinished.end(given.name) else 1
         case "resume":
             if not unfinished.resume(given.name, given.cut):
-                raise SystemExit(f"unfinished: nothing named {given.name} waits here; `unfinished list` shows what there is")
+                raise SystemExit(f"unfinished: nothing named {given.name} is set aside here; `unfinished list` shows what there is")
         case "list":
             works = unfinished.all(given.prefix or "")
             print(json.dumps(works, ensure_ascii=False) if given.json else listed(works, painter(given.plain)) if works else "nothing unfinished")
@@ -912,8 +920,14 @@ def state_main(args: list[str]) -> int:
     if given.verb == "change" and not by:
         parser.error("change takes a FILTER after `--`")
     try:
-        gave = states.change(given.state, lambda old: filtered(old, by)) if given.verb == "change" else states.show(given.state) if given.state else states.all()
-    except ValueError as why:
+        match given.verb:
+            case "change":
+                gave = states.change(given.state, lambda old: filtered(old, by))
+            case "show" if given.state:
+                gave = states.show(given.state)
+            case _:
+                gave = states.all()
+    except (ValueError, OSError) as why:
         raise SystemExit(f"mx-state: {why}") from None
     print(json.dumps(gave, ensure_ascii=False))
     return 0
