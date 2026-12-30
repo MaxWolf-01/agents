@@ -87,6 +87,11 @@ with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"), ignore_default_args=["--hide-scrollbars"],
                                  args=[f"--mx-run={os.environ.get('MX_RUN') or os.getcwd()}", "--disable-smooth-scrolling"])
 
+    # on a phone, a tap on a view's name shows it; wider, every view is there and no name is
+    def view(page, name):
+        if page.is_visible("#views"):
+            page.click(f"#views [data-view={name}]")
+
     # reduced motion makes the page's own scrolls instant, so a reading after a key needs no wait on an animation
     def open_page(width, height, url=page_url):
         context = browser.new_context(viewport={"width": width, "height": height}, reduced_motion="reduce")
@@ -356,8 +361,6 @@ with sync_playwright() as pw:
     elif scenario == "prompt_size":
         # the size each turn's prompts show on their folded line, as far as the reader sees it
         context, page = open_page(args["width"], 800)
-        if page.locator("#view-toggle").is_visible():
-            page.click("#view-toggle")  # a phone opens on the tasks
         out["sizes"] = page.evaluate('''[...document.querySelectorAll(".rail .sent .size")]
             .filter((el) => el.checkVisibility()).map((el) => [!!el.querySelector("svg"), el.textContent])''')
     elif scenario == "layout":
@@ -367,13 +370,13 @@ with sync_playwright() as pw:
         geometry = '''(() => { const box = (s) => { const el = document.querySelector(s), r = el.getBoundingClientRect()
             return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, shown: el.checkVisibility({visibilityProperty: true})} }
           return {bar: box(".bar"), tasks: box("#open-questions"), pane: box("#turns-pane"), column: box("#artefacts"),
-                  toggle: box("#view-toggle"), height: innerHeight, width: innerWidth,
+                  names: box("#views"), height: innerHeight, width: innerWidth,
                   firstTurnBorder: getComputedStyle(document.querySelector(".turns > .blk")).borderTopWidth,
                   rows: [...document.querySelectorAll("#open-questions .t-row")].map((r) => r.getBoundingClientRect().height)} })()'''
-        out["tasks_view"] = page.evaluate(geometry)
-        if out["tasks_view"]["toggle"]["shown"]:
-            page.click("#view-toggle")
         out["top"] = page.evaluate(geometry)
+        view(page, "tasks")
+        out["row_heights"] = page.evaluate(geometry)["rows"]
+        view(page, "turns")
         out["control_top"] = page.evaluate(CONTROL)
         for _ in range(3):
             wheel(page, 4000)
@@ -396,21 +399,21 @@ with sync_playwright() as pw:
         page.keyboard.press("]")
         out["row_heights_focused"] = page.evaluate(geometry)["rows"]
         page.keyboard.press("Escape")
-        page.keyboard.press("q")
         FOLD = '''(() => ({list: document.querySelector("#open-questions .t-list").checkVisibility(),
             head: document.querySelector("#open-questions .t-head").checkVisibility(),
             column: document.getElementById("artefacts").getBoundingClientRect().top}))()'''
-        out["folded"] = page.evaluate(FOLD)
-        page.reload()
-        page.evaluate("document.fonts.ready")
-        out["folded_reloaded"] = page.evaluate(FOLD)
-        page.click("#fold-tasks")
-        out["shown"] = page.evaluate(FOLD)
+        if width > 704:  # a phone's tasks do not fold
+            page.keyboard.press("q")
+            out["folded"] = page.evaluate(FOLD)
+            page.reload()
+            page.evaluate("document.fonts.ready")
+            out["folded_reloaded"] = page.evaluate(FOLD)
+            page.click("#fold-tasks")
+            out["shown"] = page.evaluate(FOLD)
     elif scenario == "crowded":
         # the row ] goes to among many, each with a card longer than a screen, and the card Enter opens on it
         context, page = open_page(args["width"], 800)
-        if page.locator("#view-toggle").is_visible() and page.evaluate("document.body.dataset.view") != "tasks":
-            page.click("#view-toggle")
+        view(page, "tasks")
         for _ in range(args["presses"]):
             page.keyboard.press("]")
         settle(page)
@@ -471,8 +474,7 @@ with sync_playwright() as pw:
     elif scenario == "options":
         # where the first question's option words, leads to, gives and costs sit against each other, at a width
         context, page = open_page(args["width"], 900)
-        if page.locator("#view-toggle").is_visible() and page.evaluate("document.body.dataset.view") != "tasks":
-            page.click("#view-toggle")
+        view(page, "tasks")
         # n's note field on the first row, against the column's content box
         page.keyboard.press("]")
         page.keyboard.press("n")
@@ -497,8 +499,7 @@ with sync_playwright() as pw:
     elif scenario == "card_table":
         # the first to-do's card open: where its tables and their cells sit against the card and the window
         context, page = open_page(args["width"], 900)
-        if page.locator("#view-toggle").is_visible() and page.evaluate("document.body.dataset.view") != "tasks":
-            page.click("#view-toggle")
+        view(page, "tasks")
         page.click("#open-questions .t-row[data-kind=do] .qt")
         out.update(page.evaluate('''(() => { const box = (el) => { const r = el.getBoundingClientRect(); return {left: r.left, right: r.right} }
           const card = document.querySelector(".d-card")
@@ -805,8 +806,6 @@ with sync_playwright() as pw:
         for width in args["widths"]:
             for theme in ("day", "night"):
                 context, page = open_page(width, 900, f"{page_url}?theme={theme}")
-                if not page.is_visible("#turns-pane"):  # a phone opens on the tasks
-                    page.click("#view-toggle")
                 page.evaluate("document.querySelectorAll('details.turn').forEach((t) => (t.open = true))")
                 settle(page)
                 met, view = page.evaluate('''() => {
@@ -935,7 +934,9 @@ with sync_playwright() as pw:
         page.route(re.compile("^https?:"), lambda route: None)
         page.goto(page_url, wait_until="commit")
         page.wait_for_function("document.readyState === 'complete'")
+        view(page, "tasks")
         out["tasks"] = page.is_visible("#" + args["tasks"])
+        view(page, "timeline")
         out["timeline"] = page.locator("#artefacts .group:visible").count()
         page.keyboard.press("l")
         page.wait_for_selector("#log .stretch")
@@ -948,8 +949,6 @@ with sync_playwright() as pw:
         asked = []
         page.on("request", lambda r: asked.append(r.url))
         page.reload()  # so what the page loads of its own accord is asked for in front of the listener
-        if not page.is_visible("#turns-pane"):  # a phone opens on the tasks
-            page.click("#view-toggle")
         page.keyboard.press("l")
         page.wait_for_function("document.querySelector('#log .log-steps')")
         out["loaded_closed"] = [url for url in asked if url.endswith(".png")]
@@ -967,8 +966,6 @@ with sync_playwright() as pw:
     elif scenario == "log_keys":
         # Tab hands the keys to the open log and back: its lines at each level, the one the keys are on, what is open
         context, page = open_page(args["width"], 800)
-        if not page.is_visible("#turns-pane"):  # a phone opens on the tasks
-            page.click("#view-toggle")
         SHOWN = '''(() => { const log = document.getElementById("log"), seen = (el) => el.checkVisibility()
           return {which: log.querySelector(".which").textContent.split(" ")[0], keyed: log.classList.contains("keyed"),
                   level: [...log.querySelectorAll("[data-level][aria-pressed=true]")].map((b) => b.dataset.level).join(),
@@ -1083,8 +1080,7 @@ with sync_playwright() as pw:
         accent = page.evaluate("getComputedStyle(document.querySelector('.qt')).color")
         out["heads"] = []
         for fold in HEADS:
-            if not page.is_visible(f"{fold} > .fold-head"):  # a phone shows the turns or the tasks and the timeline
-                page.click("#view-toggle")
+            view(page, "turns" if fold == ".said.more" else "timeline" if fold.startswith("#artefacts") else "tasks")
             head = page.locator(f"{fold} > .fold-head")
             is_open = lambda: page.evaluate("(f) => document.querySelector(f).open", fold)
             page.mouse.move(0, 0)
@@ -1106,6 +1102,7 @@ with sync_playwright() as pw:
             page.keyboard.press(key)
             out["tasks"].append(page.evaluate(AT))
         page.keyboard.press("Escape")
+        view(page, "timeline")
         page.keyboard.press("g")
         page.keyboard.press("g")
         TURNS = '''(() => { const said = document.querySelector("#turns-pane .fold-head.at"), run = document.querySelector("#artefacts .fold-head.cur")
@@ -1116,7 +1113,7 @@ with sync_playwright() as pw:
             page.keyboard.press(key)
             out["turns"].append(page.evaluate(TURNS))
         out["A"] = []
-        hide = lambda: page.click("#view-toggle") if args["width"] < 700 else page.keyboard.press("q")
+        hide = lambda: view(page, "turns") if args["width"] < 700 else page.keyboard.press("q")
         for hidden in (True, True, False):
             if hidden:
                 hide()
@@ -1130,6 +1127,7 @@ with sync_playwright() as pw:
         page.mouse.move(0, 0)
         page.add_style_tag(content="*, *::before, *::after { transition: none !important }")
         folds = ["#rest-next", ".said.more", "#artefacts .chats"]
+        view(page, "timeline")
         page.evaluate("document.querySelector('#artefacts .chats').open = false")
         page.keyboard.press("g")  # which leaves every turn
         page.keyboard.press("g")
@@ -1145,17 +1143,19 @@ with sync_playwright() as pw:
         out["marked"] = [marked[fold] != was for fold, was in zip(folds, rest)]
         # Tab from a fold's head to a control past it
         page.focus("#rest-landed > .fold-head")
-        page.focus("#fold-tasks")
+        phone = args["width"] < 700  # whose tasks do not fold: the control past the head is the review's
+        page.focus("#open-questions [data-act=review]" if phone else "#fold-tasks")
         page.keyboard.press("Enter")
-        out["tabbed"] = [page.evaluate("document.querySelector('#rest-landed').open"), page.evaluate("document.querySelector('.tasks').classList.contains('folded')")]
-        page.keyboard.press("Enter")
+        out["tabbed"] = page.evaluate("[document.querySelector('#rest-landed').open, document.querySelector('.tasks').classList.contains('folded') || !document.querySelector('#review').hidden]")
+        page.keyboard.press("Escape" if phone else "Enter")
         page.evaluate("document.querySelector('#artefacts .chats').open = false")
+        view(page, "timeline")
         page.click("#artefacts .chats > .fold-head")
         page.keyboard.press("o")
         out["clicked"] = {"run": page.evaluate("document.querySelector('#artefacts .chats').open"),
                           "turns": page.evaluate("[...document.querySelectorAll('details.turn')].map((t) => t.open)"), "phone": None}
         if args["width"] < 700:
-            page.click("#view-toggle")
+            view(page, "turns")
             page.keyboard.press("g")
             page.keyboard.press("g")
             out["clicked"]["phone"] = []
@@ -1185,7 +1185,10 @@ with sync_playwright() as pw:
             out["says"].append(page.inner_text("#now"))
             out["over"] += page.evaluate('''(() => { const edge = (el) => (el.closest(".tasks, .column") ?? document.body).getBoundingClientRect().right
               return [...document.querySelectorAll("#now, #now *, .rest, .t-task, .t-when")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().right > edge(el) + 1).map((el) => el.outerHTML) })()''')
-        out["above"] = page.evaluate('''["#now", "#artefacts .group", "#open-questions"].map((s) => document.querySelector(s).getBoundingClientRect().top)''')
+        out["above"] = []
+        for name, first in (("timeline", "#artefacts .group"), ("tasks", "#open-questions")):
+            view(page, name)
+            out["above"].append(page.evaluate("(first) => ['#now', first].map((s) => document.querySelector(s).getBoundingClientRect().top)", first))
         page.set_viewport_size({"width": 1400, "height": 800})
         page.wait_for_selector("#artefacts > #now", state="attached")  # which the page moves there once it hears of its new width
     elif scenario == "idle":
@@ -1201,13 +1204,13 @@ with sync_playwright() as pw:
         page.wait_for_function("document.querySelector('.live .ring')")
         out["marked"] = page.evaluate("document.getAnimations().length")
     elif scenario == "phone":
-        # a phone: the page opens on the tasks and the timeline; an artefact opens from its turn there by a tap, a turn's tool calls by its
-        # button; and while the live hook's file is there, the tasks say a turn is running
+        # a phone: an artefact opens from its turn in the timeline by a tap, a turn's tool calls by its button, which a tap on a
+        # view's name leaves; and while the live hook's file is there, the timeline says a turn is running
         context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True, reduced_motion="reduce")
         serve(context, default_root())
         page = context.new_page()
         page.goto(page_url)
-        out["view"] = page.evaluate("document.body.dataset.view")
+        page.tap("#views [data-view=timeline]")
         out["between"] = page.is_visible("#now")
         Path(args["live"]).write_text(args["calls"])
         page.wait_for_function("document.querySelector('#now > .now-line').checkVisibility()")
@@ -1216,10 +1219,12 @@ with sync_playwright() as pw:
             page.tap("#artefacts a.artefact")
         out["opened"] = tab.value.url
         tab.value.close()
-        page.tap("#view-toggle")
+        page.tap("#views [data-view=turns]")
         page.tap("#t01 .turn-log")
         page.wait_for_function("document.querySelector('#log .which')")
         out["log"] = page.text_content("#log .which")
+        page.tap("#views [data-view=turns]")
+        out["left"] = not page.is_visible("#log") and page.is_visible("#turns-pane")
 
     elif scenario == "served":
         # each link clicked on a page opened alone, at each address, on a desktop and on a phone, and what it opened
@@ -1229,12 +1234,12 @@ with sync_playwright() as pw:
             for screen, options in SCREENS.items():
                 context = browser.new_context(reduced_motion="reduce", **options)
                 serve(context, default_root())
-                for name, (view, *before, link) in args["links"].items():
+                for name, (shows, *before, link) in args["links"].items():
                     page = context.new_page()
                     page.goto(address)
                     click = page.tap if screen == "phone" else page.click
-                    if screen == "phone" and page.evaluate("document.body.dataset.view") != view:
-                        click("#view-toggle")
+                    if screen == "phone":
+                        click(f"#views [data-view={shows}]")
                     for selector in before:
                         click(selector)
                     if page.get_attribute(link, "target") == "_blank":
@@ -1680,7 +1685,7 @@ def test_the_panes_hold_at_every_width(long_session: tuple[Path, Path], width: i
     """P3, P7 and what-waits-on-you-rethought's layout, at each width the hub shows the page at: the
     window never scrolls and no pane shows a scrollbar. Where three columns fit, the turns, the tasks
     and the timeline sit side by side, each full height; narrower, the tasks sit over the timeline
-    right of the turns; on a phone the page opens on the tasks and the bar's button shows the turns.
+    right of the turns; on a phone the page opens on the turns alone, the names of all three over them.
     The control to the newest turn is in view with the pane at either end, G takes the timeline to
     its end and g g to its top, and no row of the tasks changes height when it takes the focus."""
     page, _ = long_session
@@ -1691,7 +1696,7 @@ def test_the_panes_hold_at_every_width(long_session: tuple[Path, Path], width: i
     assert seen["control_top"] and seen["control_top"]["inView"], f"P3 at the top: {seen['control_top']}"
     assert seen["control_bottom"] and seen["control_bottom"]["inView"], f"P3 at the bottom: {seen['control_bottom']}"
     assert seen["timeline_at_end"] and seen["timeline_at_top"] == 0, "G and g g take the timeline to its ends"
-    assert seen["row_heights_focused"] == seen["top"]["rows"], "a row changed height as it took the focus"
+    assert seen["row_heights_focused"] == seen["row_heights"] and max(seen["row_heights"]) > 0, "a row changed height as it took the focus"
     if width > 704:
         folded, shown = seen["folded"], seen["shown"]
         assert not folded["list"] and folded["head"] and not seen["folded_reloaded"]["list"], "q folds the tasks to their head, and a reload keeps it"
@@ -1705,15 +1710,12 @@ def test_the_panes_hold_at_every_width(long_session: tuple[Path, Path], width: i
         assert pane["shown"] and pane["bottom"] >= at["height"] - 1, f"{moment}: {at}"
         if width >= 1180:
             assert pane["right"] <= tasks["left"] + 1 and tasks["right"] <= column["left"] + 1, f"{moment}: three columns: {at}"
-            assert tasks["bottom"] >= at["height"] - 1 and column["bottom"] >= at["height"] - 1 and not at["toggle"]["shown"], f"{moment}: {at}"
+            assert tasks["bottom"] >= at["height"] - 1 and column["bottom"] >= at["height"] - 1 and not at["names"]["shown"], f"{moment}: {at}"
         elif width > 704:
             assert pane["right"] <= tasks["left"] + 1 and abs(tasks["left"] - column["left"]) < 2, f"{moment}: {at}"
             assert tasks["bottom"] <= column["top"] + 1 and column["bottom"] >= at["height"] - 1, f"{moment}: the tasks over the timeline: {at}"
         else:
-            assert not tasks["shown"] and not column["shown"] and at["toggle"]["shown"], f"{moment}: the turns alone: {at}"
-    if width <= 704:
-        first = seen["tasks_view"]
-        assert first["tasks"]["shown"] and first["column"]["shown"] and not first["pane"]["shown"], f"the page opens on the tasks: {first}"
+            assert not tasks["shown"] and not column["shown"] and at["names"]["shown"], f"{moment}: the turns alone: {at}"
 
 
 @pytest.mark.starts_process
@@ -2100,8 +2102,8 @@ def test_the_now_line_is_the_models_while_it_is_current_and_else_what_a_script_c
     assert 'id="rest-landed"' in waiting_page.read_text()
     seen = probe(waiting_page, "now", width=width, live=str(waiting_page.parent / LIVE), moments=[[f"2026-12-24T10:{at}Z", d] for at, d, _ in moments])
     assert not seen["between"] and seen["over"] == []
-    now, turns, tasks = seen["above"]
-    assert 0 <= now < min(turns, 200) and (now < tasks) == (width <= 704), seen["above"]
+    (now, turns), (over, tasks) = seen["above"]
+    assert 0 <= now < min(turns, 200) and (over < tasks) == (width <= 704), seen["above"]
     for (at, _, expected), says in zip(moments, seen["says"], strict=True):
         assert says == expected, at
 
@@ -2449,14 +2451,14 @@ def test_a_sent_item_comes_back_once_a_turn_ended_after_its_send(waiting_page: P
 @pytest.mark.starts_process
 def test_on_a_phone_an_artefact_and_a_turns_tool_calls_open_by_touch_and_the_page_says_a_turn_runs(waiting_page: Path) -> None:
     """what-waits-on-you-rethought: no key reaches anything on a phone, so an artefact opens by a tap
-    on it in the timeline and a turn's tool calls by its button; the page opens on the tasks, over which it says
-    what a running turn does while the live hook's file is there."""
+    on it in the timeline and a turn's tool calls by its button, which a tap on a view's name leaves; over the timeline
+    the page says what a running turn does while the live hook's file is there."""
     calls = PREFIX + json.dumps({"prompt": "make the log live", "steps": []}) + "\n"
     seen = probe(waiting_page, "phone", live=str(waiting_page.parent / LIVE), calls=calls)
-    assert seen["view"] == "tasks" and not seen["between"], seen
+    assert not seen["between"], seen
     assert seen["now"] == "Taking up your message", seen
     assert seen["opened"].endswith("agent/show/lint/texts.html"), seen
-    assert seen["log"].startswith("01 "), seen
+    assert seen["log"].startswith("01 ") and seen["left"], seen
 
 
 @pytest.fixture
@@ -2507,7 +2509,7 @@ def test_a_page_opened_alone_over_a_hubs_address_opens_its_links_from_that_hub(t
         {"id": before.parent.name, "title": "Before", "last": "2026-12-01T10:00+01:00", "line": "What it came to.", "why": "It matters.",
          "page": str(before), "text": str(before.parent / "turns")}]}))
     page.write_text(render_session(page.parent, tmp_path / "transcript.jsonl"))
-    links = {"question": ["tasks", ".t-row[data-handle=Q1] .t-h", "#card-dialog .links a"], "turn": ["tasks", "#artefacts a.artefact"],
+    links = {"question": ["tasks", ".t-row[data-handle=Q1] .t-h", "#card-dialog .links a"], "turn": ["timeline", "#artefacts a.artefact"],
              "text": ["turns", "#t01 a.path"], "earlier": ["turns", "#earlier-open", "a.earlier-line"],
              "refused": ["turns", '#t01 a:text-is("the notes")']}
     bases = [hubs, f"{hubs}/h/laptop"]

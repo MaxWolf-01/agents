@@ -1,6 +1,6 @@
 
 /* The session page, on the house tokens read in before it. */
-:root { --size-body: 17px; --leading-body: 1.58; --rail: 5.5rem; --measure: 53rem; --page: calc(var(--rail) + var(--measure)); --column: 17.5rem; --tasks: 30rem; --pad: 1.75rem; --bar: 2.3rem; }
+:root { --size-body: 17px; --leading-body: 1.58; --rail: 5.5rem; --measure: 53rem; --page: calc(var(--rail) + var(--measure)); --column: 17.5rem; --tasks: 30rem; --pad: 1.75rem; --bar: 2.3rem; --views: 0rem; }
 
 code { font-size: max(0.84em, 0.8rem); background: var(--ground-2); padding: 0.08em 0.32em; border-radius: 3px; }
 .v-num { font-size: max(0.92em, 0.8rem); }
@@ -87,8 +87,8 @@ body { display: flex; flex-direction: column; overflow: hidden; }
   background: var(--ground); color: var(--accent); font: 500 0.8rem/1.4 var(--font-mono); white-space: nowrap; pointer-events: none; }
 
 /* Three columns where they fit: the title and the turns' pane, the tasks, the timeline, each full height
-   and scrolling on its own. Narrower, the tasks sit over the timeline in one column; on a phone the bar's
-   button shows the turns or that column. */
+   and scrolling on its own. Narrower, the tasks sit over the timeline in one column; a phone shows one of
+   the three at a time. */
 main.panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--tasks) var(--column); }
 .side { display: contents; }
 main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr) auto var(--column); }
@@ -246,8 +246,10 @@ button.id:hover { color: var(--accent); }
 .ring { display: inline-block; box-sizing: border-box; width: 0.6rem; height: 0.6rem; margin: 0 0.2rem; border-radius: 50%; border: 1.5px solid var(--accent-2); }
 .live .ring { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-2) 30%, transparent); }
 .t-gap { height: 0.9rem; }
-.tasks.folded > :not(.t-head) { display: none; }
-.tasks.folded { padding-bottom: 0; }
+@media (min-width: 44.0625rem) {
+  .tasks.folded > :not(.t-head) { display: none; }
+  .tasks.folded { padding-bottom: 0; }
+}
 .tasks.folded .when-open, .tasks:not(.folded) .when-folded { display: none; }
 /* folded beside the timeline, the tasks are a strip of their controls, what waits on the user counted on the play icon */
 @media (min-width: 73.8125rem) {
@@ -259,7 +261,7 @@ button.id:hover { color: var(--accent); }
 }
 /* The timeline folds to a strip of its head's controls and the dot of what runs now, beside the tasks or, where the tasks sit over it, under them,
    which then take the column's height; with the tasks folded too, the two strips are the whole side, and the turns
-   get its width. A phone shows the timeline as a sheet, which does not fold. */
+   get its width. On a phone neither folds: a tap on another's name puts it away. */
 .column-head .grow { flex: 1; }
 .column:not(.folded) .when-folded { display: none; }
 @media (min-width: 44.0625rem) {
@@ -513,21 +515,24 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
 .aq a { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
 .free { margin-top: 0.3rem; }
 
-/* On a phone one view at a time, the bar's button flipping them: the turns, or the tasks over the
-   timeline. The control to the newest turn moves into the bar, and what the agent does now over the tasks,
-   by log.js, which knows this width too. */
-.view-toggle { display: none; }
-body[data-view="turns"] .view-toggle .to-turns, body[data-view="tasks"] .view-toggle .to-tasks { display: none; }
+/* On a phone one view at a time, the whole of it, under a row of the three names. The control to the newest turn
+   moves into the bar, and what the agent does now over the tasks and the timeline, by log.js, which knows this width too. */
+.views { display: none; }
 @media (max-width: 44rem) {
-  :root { --pad: 1.1rem; }
+  :root { --pad: 1.1rem; --views: 2.75rem; }
+  .views { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); height: var(--views); box-sizing: border-box; border-bottom: 1px solid var(--edge); }
+  .views button { padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font: 400 0.95rem/1 var(--font-body); cursor: pointer; transition: color 150ms, border-color 150ms; }
+  .views button:hover { color: var(--accent); }
+  .views [aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--strong); font-weight: 600; }
+  .views b { color: var(--accent); font-weight: 500; }
   main.panes, main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr); }
-  body[data-view="tasks"] .left, body[data-view="turns"] .side { display: none; }
-  .side { border-left: 0; overflow-y: auto; }
-  .side .tasks { max-height: none; flex: 0 0 auto; overflow: visible; }
-  .side .column { flex: none; overflow: visible; }
-  .column-head { display: none; }
-  .side .column { padding-top: 1rem; }
-  .bar .newest, .view-toggle { display: inline-flex; }
+  body:not([data-view="turns"]) .left, body[data-view="turns"] .side, body[data-view="tasks"] .column, body[data-view="timeline"] .tasks { display: none; }
+  .side { border-left: 0; }
+  .side .tasks { flex: 1; max-height: none; border-bottom: 0; }
+  .column-head, .t-head .fold, .pn b { display: none; }
+  .t-head .ib { width: 2.5rem; height: 2.5rem; }
+  .side .column { padding-top: 1rem; --head: 0px; }
+  .bar .newest { display: inline-flex; }
   .card { grid-template-columns: 2.1rem minmax(0, 1fr); }
   .card-dialog { padding: 0; }
   .note-in { font-size: 16px; } /* iOS zooms the page into a field of smaller type */

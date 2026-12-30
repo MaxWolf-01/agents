@@ -215,6 +215,7 @@ const rows = waiting ? [...waiting.querySelectorAll(".t-row[data-handle]:not(.pa
 const pastRows = waiting ? [...waiting.querySelectorAll(".t-row.past")] : []
 const pastList = waiting && waiting.querySelector(".past-list")
 const rests = waiting ? [...waiting.querySelectorAll(".rest")] : []  // what a section folds past the rows it shows
+const waitCount = document.querySelector('#views [data-view="tasks"] b')
 const isPast = (row) => row.matches(".past")
 const isHead = (row) => row.matches(".fold-head")
 const cardOf = (row) => (row && row.dataset.card ? document.getElementById(row.dataset.card) : null)
@@ -473,6 +474,7 @@ const draw = () => {
     pastList.hidden = !past().length
     pastList.querySelector("summary b").textContent = past().length
   }
+  waitCount.textContent = list.length || ""
   const c = cardOf(current())
   waiting.querySelectorAll(".fold-head").forEach((h) => h.classList.toggle("at", h === current()))
   dialog.querySelectorAll(".card").forEach((card) => { card.hidden = reviewing || card !== c })
@@ -515,7 +517,6 @@ const openCard = (row) => {
   at = placeOf(row)
   open = true
   reviewing = false
-  setView("tasks")
   draw()
   cardOf(row).focus({ preventScroll: true })
   return true
@@ -524,7 +525,6 @@ const closeDialog = () => { open = false; reviewing = false; draw(); waiting.foc
 const openReview = () => {
   open = true
   reviewing = true
-  setView("tasks")
   draw()
   review.focus({ preventScroll: true })
 }
@@ -747,15 +747,14 @@ if (waiting) {
 }
 draw()
 
-// ---- a phone: the turns, or the tasks and the timeline, one at a time; the bar's button flips them
-const viewToggle = document.getElementById("view-toggle")
+// ---- a phone: the turns, the tasks or the timeline, one at a time; a tap on a name shows it and puts the others away
+const views = [...document.querySelectorAll("#views button")]
 const setView = (view) => {
-  // the button shows where it goes
   document.body.dataset.view = view
-  viewToggle.setAttribute("aria-label", view === "tasks" ? "the turns" : "the tasks and the timeline")
+  views.forEach((b) => b.setAttribute("aria-pressed", b.dataset.view === view))
 }
-setView("tasks")
-viewToggle.addEventListener("click", () => setView(document.body.dataset.view === "turns" ? "tasks" : "turns"))
+setView("turns")
+views.forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)))
 
 // ---- links within the page: a turn opens first, a waiting question opens in the band
 
@@ -814,6 +813,7 @@ const place = () => {
     rests: rests.filter((d) => d.open).map((d) => d.id),
     folds: rests.map((d) => d.id),
     folded: !!waiting && waiting.classList.contains("folded"),
+    view: document.body.dataset.view,
     timelineFolded: !!column && column.classList.contains("folded"),
     earlier: !!earlier && !earlier.hidden && entryAt,
   }
@@ -836,6 +836,7 @@ const restore = (s) => {
   // a fold the save did not know stays as rendered
   rests.forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })
   if (foldTimelineButton) foldTimeline(!!s.timelineFolded)
+  setView(s.view ?? "turns")
   const anchor = s.anchor && document.getElementById(s.anchor)
   const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(anchor) + s.into; reach() }
   go()
@@ -1133,7 +1134,7 @@ document.addEventListener("keydown", (e) => {
     case "N": toNewest(); break
     case "n": if (current() && !isPast(current()) && !isHead(current())) note(current()); else say("no item in focus: ] picks one"); break
     case "t": if (numbers.length) { typed = ""; say("turn …", true) } break
-    case "[": case "]": if (stops().length) { fold(false); focusRow(at < 0 ? 0 : at) } break
+    case "[": case "]": if (stops().length) { setView("tasks"); fold(false); focusRow(at < 0 ? 0 : at) } break
     case "A": if (pastList && !pastList.hidden) {
       // one the reader does not see is shown, open or not
       pastList.open = !pastList.open || open || !pastList.checkVisibility()
