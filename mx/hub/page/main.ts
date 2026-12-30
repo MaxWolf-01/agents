@@ -764,6 +764,7 @@ function route(href, U, win = window, el = null) {
       if ("go" in does) {
         const when = Links.follows(!!unit(does.go), from, current);
         if (!when) return;
+        if (when === "now") return frameUnit(does.go);
         if (!waitForUnit(does.go, { at: r.at ?? askedAt, frame: true, from })) {
           note(`session ${keyOf(does.go).slice(0, 8)} opens once the hub has read it`);
           refresh([], hostOf(does.go)); // what the tab sends next does not wait for it
