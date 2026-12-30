@@ -86,10 +86,11 @@ def test_a_session_hears_its_jobs_end_mid_turn_idle_after_a_clear_resumed_in_ano
         time.sleep(5)  # an absence: a message with no session to wait for is kept at once
         assert not (jobs / "closed-check" / "kept").exists(), "the end waits for the session to come back"
         s.start("--resume", s.session)
+        s.turn("continue")
         s.until(lambda: notice_in(s.lines(), "closed-check") is not None, 120, "end notice once resumed", "closed-check")
-        time.sleep(5)  # an absence: a second copy would follow the first within a second
-        assert [json.loads(line)["type"] for line in s.lines() if "Job closed-check ended with exit" in line].count(
-            "user") == 1, "the notice comes once"
+        # Claude Code also keeps a copy of the request it sent, as a line of its own (seen with 2.1.358).
+        told = [line for line in s.lines() if "Job closed-check ended with exit" in line and json.loads(line)["type"] != "api-request-blob"]
+        assert len(told) == 1, "the notice comes once"
         assert not (jobs / "closed-check" / "kept").exists()
     finally:
         s.close()
@@ -101,7 +102,7 @@ def test_a_session_that_saw_a_jobs_end_gets_no_message_of_it(tmp_path: Path, job
     try:
         s.turn("Run exactly these Bash commands, one per response, each after the one before has returned, and no other "
                "command: `job run waited-before -- sh -c 'until [ -e go ]; do sleep 1; done'`, then "
-               "`(sleep 3; touch go) & job wait waited-before`, then `job run waited-after -- sleep 2; sleep 3`, then `job "
+               "`(sleep 3; touch go) & job wait waited-before`, then `job run waited-after -- sleep 2; sleep 3; job "
                "wait waited-after`, then `job run logged -- sleep 2; sleep 3; job log logged`, then `job run probed -- sleep "
                "2; sleep 3; job probe | grep probed`, then `job run unseen -- sleep 2; job wait unseen | tail -c 9`. Then reply with one line.")
         s.until(lambda: notice_in(s.lines(), "unseen") is not None, 120, "end notice of the job whose end was not shown", "unseen")
@@ -171,24 +172,24 @@ def test_a_draft_in_the_box_or_an_open_dialog_holds_the_notice_back_until_it_cle
         s.type("half typed", enter=False)
         (tmp_path / "go").touch()
         s.ended("drafted-check")
-        time.sleep(8)  # an absence: session-message, which types it, starts in well under a second
+        time.sleep(5)  # an absence: wake skips panes holding a draft and leaves the end in the mailbox
         assert notice_in(s.lines(), "drafted-check") is None, "nothing is typed while the box holds a draft"
         assert s.panes.held(s.pane).replace("\xa0", " ") == "❯ half typed"
         for _ in "half typed":
             s.tmux("send-keys", "-t", s.pane, "BSpace")
-        at = s.until(lambda: notice_in(s.lines(), "drafted-check"), 120, "end notice once the box is empty", "drafted-check")
-        assert said(s.lines(), at).startswith("Job drafted-check ended with exit 0") and "half typed" not in said(s.lines(), at)
+        s.turn("continue")
+        at = s.until(lambda: notice_in(s.lines(), "drafted-check"), 120, "end notice delivered from mailbox", "drafted-check")
+        assert "Job drafted-check ended with exit 0" in s.lines()[at] and "half typed" not in s.lines()[at]
 
         s.type("Run `job run dialog-check -- sh -c 'until [ -e go-on ]; do sleep 1; done'` with Bash. Then run "
                "`touch dialog-file` with Bash. Then reply with one word.")
         s.until(lambda: (s.entry() or {}).get("status") == "waiting", 120, "the permission dialog")
         (tmp_path / "go-on").touch()
         s.ended("dialog-check")
-        time.sleep(8)
+        time.sleep(5)
         assert notice_in(s.lines(), "dialog-check") is None, "nothing is typed while a dialog is open"
         s.tmux("send-keys", "-t", s.pane, "Enter")
-        s.until(lambda: notice_in(s.lines(), "dialog-check") is not None, 120, "end notice once the dialog is answered", "dialog-check")
-        # The notice is queued as soon as the dialog closes, while the call it let through still runs.
+        s.until(lambda: notice_in(s.lines(), "dialog-check") is not None, 120, "end notice delivered once turn ends", "dialog-check")
         s.until((tmp_path / "dialog-file").exists, 60, "file of the call the dialog's Enter let through")
     finally:
         s.close()

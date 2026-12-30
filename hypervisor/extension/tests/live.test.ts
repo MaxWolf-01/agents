@@ -11,15 +11,14 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { lock } from "memtree";
 import { live } from "../src/live.ts";
 import type { HubConfig } from "../src/queue.ts";
-import { inboxOf, tell, until, waits } from "./helpers.ts";
+import { tell, until, waits } from "./helpers.ts";
 import { load } from "./properties/stand-in.ts";
 import { standInHub } from "./stand-in-hub.ts";
 
 const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-home-")));
 const stores: string[] = [];
-/** A store of the test's own, its inbox empty: one process plays every hypervisor here, so each would be handed what another left. */
+/** A store of the test's own. */
 function newStore() {
-	rmSync(inboxOf(), { recursive: true, force: true });
 	stores.push(realpathSync(mkdtempSync(path.join(tmpdir(), "hv-store-"))));
 	return stores.at(-1)!;
 }
@@ -70,12 +69,12 @@ test("a message stays in the inbox while the hypervisor's memory is not open", a
 
 test("a message that is to wake the hypervisor starts a turn, one that came before the start and one that comes after it, and a letter none", async () => {
 	const store = newStore();
-	tell(store, { from: "job build", text: "Job build ended with exit 0 after 41 s.", at: "2026-11-16T22:05:00Z" });
+	tell(store, { from: "a timer", text: "It is noon.", at: "2026-11-16T22:05:00Z" });
 	tell(store, { from: "agents:other", text: "done", letter: true });
 	const { reports, stop } = await loaded({ store });
 	try {
 		assert.equal(reports.length, 1);
-		assert.match(reports[0]!, /^\[job build\] \(sent Mon, 16 Nov 2026, 23:05 CET\) Job build ended with exit 0 after 41 s\.$/m);
+		assert.match(reports[0]!, /^\[a timer\] \(sent Mon, 16 Nov 2026, 23:05 CET\) It is noon\.$/m);
 		assert.deepEqual(waits(store, { read: true }).length, 1);
 		tell(store, { from: "agents:board-fix", text: "needs max" });
 		assert.ok(await until(() => reports.length === 2));

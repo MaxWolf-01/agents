@@ -287,7 +287,7 @@ def job(home: Path, name: str, session: str | None, tty: bool = True, pid: int |
         origin: str = "", origin_agent: tuple[int, str] | None = None, agent: tuple[int, str] | None = None, call: bool = False, returned: bool = False, as_: str = "",
         until_stopped: bool = False) -> Path:
     """A job as `job` leaves it in the job state directory under `home`: the meta its runner writes on entry (`cmd_exec`
-    in mx/bin/job, whose shape this copies), naming
+    in mx/bin/job, whose shape this copies), its note of the open run, naming
     the session that started it (none where `session` is None), the one its starter was spawned for (`origin`), the pid
     and start of the process each ran in (`agent`, `origin_agent`; without the second, `origin` is a bare id), and whether it runs `--tty` and `--until-stopped`; the status line it
     writes on exit where the job has `ended`; and the claim a `call` makes once it has `returned` without its job.
@@ -297,7 +297,8 @@ def job(home: Path, name: str, session: str | None, tty: bool = True, pid: int |
     (d / "status").unlink(missing_ok=True)
     if returned:
         (d / "claim").mkdir(parents=True, exist_ok=True)
-    page(d / "meta", f"pid={pid or os.getpid()}\nborn={born(pid or os.getpid())}\nstarted={started}\ncwd={home}\nawake=0\ntty={int(tty)}\nuntil_stopped={int(until_stopped)}\n"
+    page(d.parent / ".open" / f"id-{name}.{name}", "")
+    page(d / "meta", f"pid={pid or os.getpid()}\nborn={born(pid or os.getpid())}\nid=id-{name}\nstarted={started}\ncwd={home}\nawake=0\ntty={int(tty)}\nuntil_stopped={int(until_stopped)}\n"
                      f"session={session or ''}\nagent={address(session, agent) if agent else ''}\nunknown=\n"
                      f"origin={address(origin, origin_agent) if origin_agent else origin}\ncall={int(call)}\nas={as_}\ncmd={command}\n")
     if ended:
@@ -813,6 +814,8 @@ class InProcess(World):
 
     def __init__(self, scratch: Path):
         self.answers, self.workers = Git(), set()
+        self.linked: list[tuple[str, ...]] = []
+        """What each link was started with."""
         self.renders: list[list[str]] = []
         """What each run of diffview was asked, its options left out."""
         super().__init__(scratch=scratch)
@@ -824,6 +827,7 @@ class InProcess(World):
         hub = super().loaded(state, **settings)
         hub.sources.git, hub.sources.tracker_data, hub.serving.run_diffview, hub.sources.dispatched = self.answers, tracker_data, self.diffview, self.workers.__contains__
         hub.sources.listed_jobs = lambda: listed_jobs(hub.sources.job_state)
+        hub.moves.front_end.crossing.started = lambda *args: self.linked.append(args)
         return hub
 
     def init(self, repo: Path) -> None:

@@ -313,9 +313,10 @@ transcripts hold it. The hub tab asks the receiving host's hub, which asks the o
 panes where it is idle, waits for its process to exit, and writes the release beside its transcript, naming the
 receiving host and carrying the session's unit as the owner kept it. One session at work, blocked in its terminal, with
 something its base harness left running in the background, or running where the hub cannot close it, is refused, saying
-why. So is one, idle or ended, with a job of its own still running, a watcher too, each named, since a job stays on the
-owner and could not tell the session its end on another host; and one whose jobs could not be read. Asked for no session in
-particular, the owner releases every one of its units' sessions that is idle or ended with no job running, and refuses
+why. A job of the session's own stays on the owner and runs on, and its end follows the session (decisions/0008), but for a
+session mx keeps no record of: such a one is refused while a job of its own runs, a watcher too, each named, or where its
+jobs could not be read. Asked for no session in
+particular, the owner releases every one of its units' sessions that is idle or ended, and refuses
 each other one, for a host about to shut down. The receiving hub then pulls the owner's copy once more (--pull) and takes over each session
 whose release the copy now holds: the transcript among its own, the page directory into its own
 `session-pages/`, the unit as it was. A release whose pull did not bring it is taken over at the session's resume, from

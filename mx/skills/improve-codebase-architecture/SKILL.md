@@ -5,12 +5,10 @@ description: Scan a codebase for deepening opportunities and record them as cand
 
 # Improve Codebase Architecture
 
-Surface architectural friction and propose **deepening opportunities**: refactors that turn shallow modules into deep ones. The aim is testability and AI-navigability.
+Surface architectural friction and propose **deepening opportunities**: refactors that turn shallow modules into deep ones.
 
-It works from the project's domain model and a shared design vocabulary:
-
-- Run `/mx:codebase-design`; use its terms exactly in every suggestion.
-- The glossary's domain language names good seams; the ADRs record decisions this command leaves settled.
+Run `/mx:codebase-design` and use its terms exactly in every suggestion.
+The glossary's domain language names good seams; the ADRs record decisions this command leaves settled.
 
 ## Process
 
@@ -26,7 +24,7 @@ Then walk the codebase, exploring freely rather than by checklist, and note wher
 - Which feature, mode, option or module serves nobody, or only a case the history never shows happening (**start with the dumbest solution**), so that removing it whole would cost nothing? The removal is the candidate.
 - Where does understanding one concept require bouncing between many small modules?
 - Where do files of two modules keep changing in the same commits? Count it from the walk-back: for each pair of files, the commits that touched both. A seam most changes cross is in the wrong place; a module whose files never change together holds things that do not belong together (low **cohesion**). The counts go in the candidate's Problem.
-- Where are modules **shallow**, with an interface nearly as complex as the implementation?
+- Where are modules **shallow**?
 - Where have pure functions been extracted just for testability, but the real bugs hide in how they're called (no **locality**)?
 - Where do tightly-coupled modules leak across their seams?
 - Which parts of the codebase are untested, or hard to test through their current interface?
@@ -35,7 +33,6 @@ Then walk the codebase, exploring freely rather than by checklist, and note wher
 - Where does a seam's invariant resist being stated cleanly, or its test need heavy fakes? That is a finding about the seam.
 - Where does a comment explain a surprise in the code beside it? The surprise is the finding: code shaped so it needs no such comment is the candidate.
 - Where would a change that looks right from the one file an agent opened be wrong for the repo? The next contributor is an agent that sees only the files it opened, copies the nearest example and takes the shortest path that compiles, so both of two ways to do one task keep gaining callers, internals a caller can import become part of the interface, and lists kept in sync by hand drift apart. The candidate leaves one way, the easiest path.
-- ...
 
 The maxims of `/mx:codebase-design` ask more of a whole codebase and its history than of one diff.
 A question that meets no friction yields no candidate:
@@ -62,7 +59,7 @@ The scan is done when each maxim's question has been put to the code in scope an
 - **Problem**: why the current architecture causes friction
 - **Solution**: what would change, in plain English; the interface itself is designed with the user in step 4
 - **Benefits**: explained in terms of locality and leverage, and how tests would improve
-- **Dependency category**: which of the four in `/mx:codebase-design` the deepening falls into
+- **Dependency category**: which of the four in `/mx:codebase-design`'s DEEPENING.md
 - **Recommendation strength**: one of `Strong`, `Worth exploring`, `Speculative`
 - **Impact**: what the deepening buys against what it costs, in one line; candidates are ordered by it, in the report and in the grilling. Strength is how sure you are the deepening holds, impact what it pays
 - **ADR conflict**, when a candidate contradicts an existing ADR and the friction is real enough to warrant revisiting it: _"contradicts ADR-0007, but worth reopening because…"_. A theoretical refactor an ADR forbids stays off the list.
@@ -80,7 +77,7 @@ Build the report [REPORT.md](REPORT.md) describes.
 
 Run `/mx:grilling` through the candidates in order of impact, one grilling per candidate or group of related ones; the user's comments, on the report or in the session, pick, drop or reorder them.
 
-The grilling keeps the domain model current as it goes (`/mx:domain-modelling`). Two side effects are this skill's own:
+The grilling keeps the domain model current as it goes (`/mx:domain-modelling`).
 
-- **User rejects the candidate with a load-bearing reason?** Offer an ADR, framed as: _"Want me to record this as an ADR so future architecture reviews don't re-suggest it?"_ Offer it only when a future explorer would need the reason to avoid re-suggesting the same thing, not for an ephemeral reason ("not worth it right now") or a self-evident one.
-- **Want to explore alternative interfaces for the deepened module?** Run `/mx:codebase-design` and use its design-it-twice parallel sub-agent pattern.
+When the user rejects a candidate for a reason a later scan would need so as not to suggest it again, offer to record it as an ADR; an ephemeral reason ("not worth it right now") or a self-evident one gets none.
+To explore alternative interfaces for the deepened module, use `/mx:codebase-design`'s parallel subagents (Going deeper).

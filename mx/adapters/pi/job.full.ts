@@ -5,7 +5,7 @@ import { afterAll, expect, test } from "bun:test";
 import { Glob } from "bun";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -153,8 +153,9 @@ class Pi {
   pid = async () => Number(await tmux("display-message", "-p", "-t", this.pane, "#{pane_pid}"));
 
   inbox(): string[] {
-    const at = path.join(this.home, ".local/state/mx/pi-inbox");
-    return existsSync(at) ? readdirSync(at) : [];
+    const at = path.join(this.home, ".local/state/mx/mail");
+    if (!existsSync(at)) return [];
+    return [...new Glob("*/*.json").scanSync(at)].sort();
   }
 }
 
@@ -199,7 +200,7 @@ test.concurrent("Escape and a call's timeout end the command it runs", async () 
 }, 3 * PATIENCE);
 
 test.concurrent("a job's end reaches the session mid-turn, before the turn's answer", async () => {
-  const pi = await Pi.of("mid-turn", [ON_WORD, "touch end; until [ -n \"$(ls ~/.local/state/mx/pi-inbox)\" ]; do sleep 0.2; done"]);
+  const pi = await Pi.of("mid-turn", [ON_WORD, "touch end; until ls ~/.local/state/mx/mail/*/*.json >/dev/null 2>&1; do sleep 0.2; done"]);
   await pi.start();
   await pi.type("go");
   const request = await pi.hears(await pi.leavesRunning());
@@ -278,15 +279,14 @@ test.concurrent("a job that ended while its session was closed reaches it once i
   await pi.until("the end of the closed pi", () => !existsSync(`/proc/${pid}`));
   writeFileSync(path.join(pi.work, "end"), "");
   await pi.until("the job's message", () => pi.inbox().length === 1);
-  const waits = JSON.parse(readFileSync(path.join(pi.home, ".local/state/mx/pi-inbox", pi.inbox()[0]!), "utf8"));
-  expect([waits.from, waits.to, waits.subject]).toEqual([`job ${job}`, [session], `Job ${job} ended with exit 0`]);
+  const waits = JSON.parse(readFileSync(path.join(pi.home, ".local/state/mx/mail", pi.inbox()[0]!), "utf8"));
+  expect([waits.from, waits.subject, waits.wake]).toEqual([`job ${job}`, `Job ${job} ended with exit 0`, true]);
   const resumed = spawn("python3", ["-c", "import pty, sys; pty.spawn(sys.argv[1:])", "node", PI, "--model", "stand-in/claude-opus-5-5", "--session", session, "hello again"],
     { cwd: pi.work, env: { ...pi.env(), TERM: "xterm-256color" }, stdio: ["pipe", "ignore", "ignore"] });
   try {
-    await pi.hears(job);
-    // Of the two, a slow start puts the message first, in a turn of its own.
-    const typed = (request: Request) => request.messages.map((m) => userText(m).trim()).filter((text) => ["go", "hello again"].includes(text));
-    await pi.until("a request that holds both", () => pi.requests.some((r) => typed(r).join() === "go,hello again" && told(r).join() === job));
+    await pi.until(`the end of ${job}`, () => pi.requests.some((r) => told(r).includes(job)));
+    const request = pi.requests.find((r) => told(r).includes(job))!;
+    expect(request.messages.map(userText).map((text) => text.trim()).filter((text) => ["go", "hello again"].includes(text))).toEqual(["go", "hello again"]);
   } finally {
     resumed.kill("SIGKILL");
   }
@@ -300,13 +300,16 @@ test.concurrent("the prompt a session is resumed with is answered though a job's
   const [session, pid] = [pi.session(), await pi.pid()];
   await tmux("kill-session", "-t", "=overtaken0");
   await pi.until("the end of the closed pi", () => !existsSync(`/proc/${pid}`));
-  writeFileSync(path.join(pi.home, ".local/state/mx/pi-inbox", `${session}@${pid}@0@1.json`), JSON.stringify({ id: "1", body: "Job build ended with exit 0 after 1 s" }));
+  const mailDir = path.join(pi.home, ".local/state/mx/mail", session);
+  mkdirSync(mailDir, { recursive: true });
+  writeFileSync(path.join(mailDir, "about-job%3A1.json"), JSON.stringify({ id: "1", about: "job:1", from: "job build", subject: "Job build ended with exit 0", body: "Job build ended with exit 0 after 1 s", at: Date.now() / 1000, wake: true }));
   // pi asks the extensions of its command line about a prompt first, so the message's turn has begun when mx's is asked.
   const slow = path.join(pi.work, "slow.ts");
   writeFileSync(slow, `export default (pi) => pi.on("input", () => new Promise((resolve) => setTimeout(resolve, 3000)));`);
   await pi.start(["--session", session, "-e", slow, "hello again"]);
-  await pi.hears("build");
   await pi.until("the prompt", () => pi.requests.some((r) => userText(last(r)).trim() === "hello again"));
+  const req = pi.requests.find((r) => userText(last(r)).trim() === "hello again")!;
+  expect(told(req)).toEqual(["build"]);
 }, 3 * PATIENCE);
 
 test.concurrent("a pi killed as it answers a job's end does not hear of it again when it is resumed", async () => {

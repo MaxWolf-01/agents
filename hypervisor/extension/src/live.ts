@@ -1,5 +1,5 @@
 // The live hypervisor: this extension in pi (`hv` starts it). To mx it is a session as any other, the same one at each start:
-// it has a record, messages reach it by mx's inbox for pi, and what it does beside reading its memory it does by commands.
+// it has a record, messages reach it by its mailbox, and what it does beside reading its memory it does by commands.
 // Its tools are bash, `read` for what only a tool can show, an image, and memory's `zoom` and `date`.
 // A message that is to wake it reaches it as a report and starts a turn, as a job's end does; any other is a letter, listed on
 // the status line until it opens it with `sessions inbox`.
@@ -110,7 +110,7 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; clock
 		pi.on("session_start", () => {
 			time.started();
 			pi.setActiveTools(tools.map((tool) => tool.name));
-			const ask = (body: string) => report(delivered({ id: `${BigInt(Math.round(clock())) * 1_000_000n}-`, from: ASKS_RANKING, body }));
+			const ask = (body: string) => report(delivered({ id: "", from: ASKS_RANKING, body, at: clock() / 1000 }));
 			ranker ??= watchQueue(hub, config.store, ask, failed("queue.jsonl"), { clock });
 			try {
 				emptied ??= emptiesOldInbox(config.store, session, failed("inbox.jsonl"));
