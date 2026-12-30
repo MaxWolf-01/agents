@@ -20,7 +20,7 @@ from hub.hub_state import write_json
 from hub.session.ownership import USER
 from hub.units import disk_event
 from hub.user_queue import actions
-from hub.user_queue.ranking import signed
+from hub.user_queue.ranking import signed, with_set_aside
 from unfinished import Unfinished
 
 command = bin_module("container-hub")
@@ -83,7 +83,8 @@ def act(w: InProcess, key: str, name: str, **more) -> tuple[int, dict]:
 
 
 def index(w: InProcess) -> dict:
-    return {**w.hub.units.hub_view(), "life": w.hub.queue.life_answer()}
+    view = w.hub.units.hub_view()
+    return {**view, "life": with_set_aside(w.hub.queue.life_answer(), view)}
 
 
 def marks(w: InProcess) -> dict[str, dict]:
@@ -425,14 +426,20 @@ def test_a_copy_of_unfinished_work_that_cannot_be_read_is_named_and_the_rest_sti
     failed_five_times(Unfinished(w.home / unfinished.IN_A_HOME), "job:build")
     life = index(w)["life"]
     assert "job:build" in [i["title"] for i in life["items"]]
-    assert [f["source"] for f in life["failed"]] == ["unfinished"] and "agent@lamp" in life["failed"][0]["why"]
+    assert [(f["source"], f["of"]) for f in life["failed"]] == [("unfinished", "agent@lamp")]
 
 
 def test_a_tab_is_told_once_work_is_set_aside(w: InProcess, typed: list[str]) -> None:
     work = Unfinished(w.home / unfinished.IN_A_HOME)
     work.put("job:build", go=["job-end", "go"])
+    assert w.hub.disk.watch.start()  # as in a hub that runs, which reads again only what the kernel says has changed
     before = w.hub.units.view_digest()
     work.put("job:other", go=["job-end", "go"])
     assert disk_event([before], w.hub.units.view_digest()) is None, "work that goes on is no news"
     failed_five_times(work, "job:build")
-    assert disk_event([before], w.hub.units.view_digest())["type"] == "disk"
+    after = w.hub.units.view_digest()
+    assert disk_event([before], after)["type"] == "disk" and disk_event([after], w.hub.units.view_digest()) is None
+    work.store.copy()
+    work.store.number_file().write_bytes(b"")
+    work.show("job:build")
+    assert disk_event([after], w.hub.units.view_digest())["type"] == "disk", "a database that was damaged is another file from then on"

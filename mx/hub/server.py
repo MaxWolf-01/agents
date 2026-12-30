@@ -33,7 +33,7 @@ from .session.panes import DROP_LIMIT, Panes
 from .session.handoff import Handoff
 from .session.start import Starts
 from .session.transfer import Moves
-from .user_queue.ranking import Queue
+from .user_queue.ranking import Queue, with_set_aside
 from .user_queue.actions import Acts, later_times
 from .units import Units, disk_event, rail_index
 from .session.search import Search
@@ -1175,7 +1175,7 @@ ROUTES = (
           GET /api/hub then shows. Answers {"ok"}; 409 {"error": why} where one is under way or this hub asks for none, 502
           where the command failed."""),
     Route("GET", "/api/hub", lambda h: (200, {**rail_index(view := h.hub.units.hub_view()), "accounts": h.hub.sources.account_names(view, *h.hub.sources.accounts()), "host": h.hub.sources.host, "peers": sorted(h.hub.peers.sockets),
-                                              "queue": h.hub.acts.marks_of({**view, "life": (life := h.hub.queue.life_answer())}), "life": life}),
+                                              "queue": h.hub.acts.marks_of({**view, "life": (life := with_set_aside(h.hub.queue.life_answer(), view))}), "life": life}),
           doc="""{"units": [...], "usage": [...], "spender", "agent_hours", "accounts"}: the rail's index. Every unit, the numbered ones
           first in the rail's order, then the loose pages, then the ended, the latest turn first,
           then the dismissed, the latest used first, as /api/u/<key> has it but for its details:
@@ -1193,7 +1193,7 @@ ROUTES = (
           {"sig", "at", "act"?, "until"?, "word"?, "place"?}, an item off the list under "later", "done" and "let-go";
           "life", the life items lifelog lists where this hub reads it
           (--lifelog), and what `unfinished` has set aside, of "source" "unfinished" and with "due" null: {"items": [{"id", "source", "title", "detail", "at" or "due", "sig"}], "failed":
-          [{"source", "why"}], "at"}, "at" an appointment's start and "due" a deadline; "tracked", what waits on the
+          [{"source", "why", and for set-aside work "of": the <user>@<host> whose it is}], "at"}, "at" an appointment's start and "due" a deadline; "tracked", what waits on the
           user in the trackers whose board a unit shows, an employer's left out: {"items": [{"id", "kind": "ticket" or
           "finding", "of": the repo, "title", "detail", "says", "options": what it asks, "asks": the handles a session asks
           those under, "unblocks", "links", "sig"}], "failed": [{"source", "why"}]}, a ticket that is proposed or has an open

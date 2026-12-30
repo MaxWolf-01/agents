@@ -146,14 +146,10 @@ class Queue:
 
     def life_answer(self) -> dict:
         """The life items as last listed, asking lifelog again in the background once they are LIFE_EVERY old: a read of the
-        hub never waits on it. With them, the work that was set aside, as it is now."""
+        hub never waits on it. Empty where this hub lists none."""
         if self.lifelog and (self.life["at"] is None or self.clock.time() - self.life["at"] > LIFE_EVERY) and self.life_asking.acquire(blocking=False):
             threading.Thread(target=self.refresh_life, daemon=True).start()
-        return self.listed()
-
-    def listed(self) -> dict:
-        items, failed = self.set_aside()
-        return {**self.life, "items": [*self.life["items"], *items], "failed": [*self.life["failed"], *failed]}
+        return dict(self.life)
 
     def set_aside(self) -> tuple[list[dict], list[dict]]:
         """What `unfinished` has set aside, which goes on once the user says so, as items like a life item, and where it could not be read. This
@@ -167,7 +163,7 @@ class Queue:
             try:
                 items += [set_aside_item(host, user, work, self.unfinished.ways_on(work)) for work in self.unfinished.set_aside(at)]
             except (OSError, ValueError, KeyError, TypeError, *self.unfinished.FAILS_BY) as why:  # a worker's home holds what the worker put there
-                failed.append({"source": "unfinished", "why": f"{user}@{host}: {why}"})
+                failed.append({"source": "unfinished", "of": f"{user}@{host}", "why": str(why)})
         return items, failed
 
     def refresh_life(self) -> None:
@@ -221,6 +217,12 @@ class Queue:
 def signed(*parts) -> str:
     """An item as it stands, which a mark on it is kept with: the parts as JSON, a whole number without its point."""
     return json.dumps([int(p) if isinstance(p, float) and p.is_integer() else p for p in parts], ensure_ascii=False, separators=(",", ":"))
+
+
+def with_set_aside(life: dict, view: dict) -> dict:
+    """The life items, and among them the work that was set aside, as a read of the hub has it."""
+    items, failed = view["set_aside"]
+    return {**life, "items": [*life["items"], *items], "failed": [*life["failed"], *failed]}
 
 
 def set_aside_item(host: str, user: str, work: dict, ways_on: str) -> dict:

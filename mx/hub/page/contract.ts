@@ -206,7 +206,8 @@ export interface LifeItem {
 }
 export interface Life {
   items: LifeItem[];
-  failed: { source: string; why: string }[];
+  /** `of` is the user@host whose set-aside work could not be read. */
+  failed: { source: string; of?: string; why: string }[];
 }
 export type Act = "skip" | "later" | "done" | "let-go" | "place" | "take-back";
 /** What the acts left of an item, which holds while the item is as `sig` has it, its act until `until` where it has one. */

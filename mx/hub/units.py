@@ -63,7 +63,7 @@ REGISTRY, KILLED, RECORDER, STATUSLINES, UNITS = ("registry",), ("killed",), ("r
 SPENDER, HOURS, PURPOSES, JUDGED, SET_ASIDE, RANKING, PLANS, TRACKED = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("set-aside",), ("ranking",), ("plans",), ("tracked",)
 """The readers that are no unit, beside JOBS: the session registry, the sessions that closed unexpectedly and what records them, the statusline inputs and the names of the units'
 state files, which the units share, the quota spender's state, the agent hours, what they were for, the queue's
-judgments, the work that was set aside, how the ranking that writes them stands, the declared plans and what waits in the trackers. Every other reader of a read of the hub is a unit, by its key."""
+judgments, how the ranking that writes them stands, the work that was set aside, the declared plans and what waits in the trackers. Every other reader of a read of the hub is a unit, by its key."""
 
 
 class Units:
@@ -505,7 +505,8 @@ class Units:
                 if is_moved:
                     moved.add(key)
                 rows[key], row_digests[key] = (row, digest), row_digest
-            view = {**view, "units": rail_order([dict(row) for row, _ in rows.values()])}
+            # one kept by a hub from before set-aside work was read has none
+            view = {**view, "set_aside": view.get("set_aside", ([], [])), "units": rail_order([dict(row) for row, _ in rows.values()])}
             details = {key: details[key] for key in rows}
             self.row_digests = row_digests
             self.view_digest_of(view, details)

@@ -1,4 +1,4 @@
-// What waits on you: one item per question or to-do of every host's sessions, per life item, what lifelog lists or `unfinished` has set aside, and per ticket and retro finding that
+// What waits on you: one item per question or to-do of every host's sessions, per life item (what lifelog lists, and the work `unfinished` has set aside), and per ticket and retro finding that
 // waits on you in the trackers the hubs read. A judgment, which the hub reads,
 // grades each item; what the acts left of one (skipped, put off, done, let go, placed by hand) its host keeps, whose POST /api/queue says what
 // each does and how long it holds.

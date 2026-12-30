@@ -98,7 +98,9 @@ function times({ times, other, late }: Later, i: Item, now: number): Part[] {
 }
 
 function unread({ life, tracked, judgedFailed }: Queue["read"]): Part[] {
-  return kept([life.failed.length && line(`nothing could be listed from ${life.failed.map((f) => lifeName(f.source)).join(", ")}`, "q-said bad", life.failed.map((f) => `${f.source}: ${f.why}`).join("\n")),
+  const listed = life.failed.filter((f) => !f.of), aside = life.failed.filter((f) => f.of);
+  return kept([listed.length && line(`lifelog listed nothing from ${listed.map((f) => lifeName(f.source)).join(", ")}`, "q-said bad", listed.map((f) => `${f.source}: ${f.why}`).join("\n")),
+    aside.length && line(`the work set aside by ${aside.map((f) => f.of).join(", ")} could not be read`, "q-said bad", aside.map((f) => `${f.of}: ${f.why}`).join("\n")),
     tracked.failed.length && line(`not read: ${tracked.failed.map((f) => f.source).join(", ")}`, "q-said bad", tracked.failed.map((f) => f.why).join("\n")),
     judgedFailed.length && line("some judgments could not be read", "q-said bad", judgedFailed.join("\n"))]);
 }

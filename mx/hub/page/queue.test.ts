@@ -120,7 +120,7 @@ test("an appointment shows at its time, apart from the items, and a life item no
   const life = { items: [{ id: "c", source: "primary", title: "Dentist", detail: "Main St", at: NOW + 3 * HOUR, host: "pc" }, { id: "past", source: "primary", title: "Gone", at: NOW - HOUR, host: "pc" },
     { id: "f", source: "followup", title: "Reply <now>", due: NOW - 2 * HOUR, host: "pc" }], failed: [{ source: "moodle", why: "no login" }] };
   const q = queue(THREE, { ...JUDGED, life });
-  expect([texts(drawn(q), "span.q-appt span"), heads(q), texts(drawn(q), "p.bad")]).toEqual([["Dentist"], ["Q1?", "Q2?", "A1?"], ["nothing could be listed from Moodle"]]);
+  expect([texts(drawn(q), "span.q-appt span"), heads(q), texts(drawn(q), "p.bad")]).toEqual([["Dentist"], ["Q1?", "Q2?", "A1?"], ["lifelog listed nothing from Moodle"]]);
   const plan = drawn({ ...q, view: "plan" }), row = all(plan, "section.qd-unjudged div.q-drow")[0]!;
   expect(texts(row, "span.q-title").concat(texts(row, "span.q-meta"))).toEqual(["Reply <now>", "Jarvis · overdue 2 h"]);
 });
@@ -247,10 +247,10 @@ test("the word on what is done is what the field holds, without the handle an op
 });
 
 test("work that was set aside is in the list with the commands that go on with it, and marked done it is said to be set aside still", () => {
-  const life = { items: [{ id: "unfinished:max@pc/job:a", source: "unfinished", title: "job:a", detail: "exit 1 <x>. Set aside on pc, where `unfinished resume job:a` takes it up, `unfinished end job:a` ends it.", due: null, sig: "s", host: "pc" }], failed: [{ source: "unfinished", why: "damaged" }] };
+  const life = { items: [{ id: "unfinished:max@pc/job:a", source: "unfinished", title: "job:a", detail: "exit 1 <x>. Set aside on pc, where `unfinished resume job:a` takes it up, `unfinished end job:a` ends it.", due: null, sig: "s", host: "pc" }], failed: [{ source: "unfinished", of: "w@lamp", why: "damaged" }] };
   const over = { life, judged: { "life/unfinished:max@pc/job:a": judge(3, 3) } }, d = drawn(queue([], read(over)));
   expect([texts(d, "h3.q-head"), all(d, "p.q-detail")[0]!.props.innerHTML, texts(d, "p.bad"), all(d, "button.q-btn").filter((b) => text(b).includes("done"))[0]!.props.title]).toEqual([["job:a"],
-    "exit 1 &lt;x&gt;. Set aside on pc, where <code>unfinished resume job:a</code> takes it up, <code>unfinished end job:a</code> ends it.", ["nothing could be listed from set aside"], "off the list, what the field holds kept as a word on it; it is still set aside"]);
+    "exit 1 &lt;x&gt;. Set aside on pc, where <code>unfinished resume job:a</code> takes it up, <code>unfinished end job:a</code> ends it.", ["the work set aside by w@lamp could not be read"], "off the list, what the field holds kept as a word on it; it is still set aside"]);
   const done = queue([], read({ ...over, queue: { "pc\u0000life/unfinished:max@pc/job:a": { sig: "s", act: "done", at: 1 } } }));
   expect(texts(drawn(done), "div.q-gone span.q")).toEqual([" done; still set aside"]);
 });
