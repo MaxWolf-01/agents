@@ -13,7 +13,8 @@ that finds none lets those behind it past. A machine that takes work by word is 
 and else only while no other machine answers.
 
 Once the keeper has not answered for three minutes, or could not reach it for as long, a machine goes through its own workers in the order they came, on the
-machines it reaches itself. As soon as the keeper answers again, what has not started stands in its order as before.
+machines it reaches itself. As soon as the keeper answers again, what has not started stands in its order as before. While it answers
+with a failure, what was asked for here waits, and `queue` shows what it said.
 
 Without a move they start in the order they were asked for. `first`, `hold`, `only` and `go` change that, for a worker that waits
 or, the first two, for the heavy runs (`room --help`) of one that runs already. A move ends by itself once the worker it
@@ -55,7 +56,7 @@ import threading
 import time
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timedelta
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -97,10 +98,10 @@ SSH = ["ssh", *hosts.SSH_OPTS, "-o", "ServerAliveInterval=15", "-o", "ServerAliv
 class View:
     """The machines, what runs heavy on each and what comes next, then the workers that wait and what each waits for.
 
-    Away from the keeper this is its list, and, where it does not answer, what this machine keeps itself.
+    Away from the keeper this is its list, and, where it does not answer or fails, what this machine keeps itself.
 
     JSON (--json): {"runs": whether `queue run` is at work, "keeper": null on the keeper, elsewhere {"name", "answered": when it last did, in
-    seconds since the epoch, or null, "alone": whether this machine goes on without it}, "waiting": [{"name", "asked": seconds since the epoch, "source":
+    seconds since the epoch, or null, "alone": whether this machine goes on without it, "failed": what it said where it fails at taking in what waits here, or null}, "waiting": [{"name", "asked": seconds since the epoch, "source":
     the user@host it was asked from, "at": the directory there, "account", "needs": [str], "why": what it waits for}], "starting": {name: the user@host},
     "first": [name], "held": {name or checkout: until when}, "only": {name: machine}, "checkouts": {user@host:directory: [the workers asked
     for there that wait or run]}, "machines": [as `hosts --json`]}.
@@ -110,15 +111,22 @@ class View:
     """As JSON."""
 
     def run(self, _: Sequence[str]) -> int:
-        keeper = elsewhere()
-        if keeper and say_to(keeper) is not None:  # so that its list has what was asked for here while it was away
-            code, out = over_ssh(keeper["ssh"], ["env", "QUEUE_HERE=1", keeper["queue"], "view", *(["--json"] if self.as_json else [])])
-            if code == 0:
-                line = load().line
-                print(json.dumps(json.loads(out) | {"keeper": about(keeper, line)}, indent=2) if self.as_json else f"{out}\n{keeper_line(keeper, line)}")
-                return 0
+        keeper, failed = elsewhere(), None
+        if keeper:
+            answer = say_to(keeper)  # so that its list has what was asked for here while it was away
+            if isinstance(answer, Failed):
+                failed = answer
+            elif answer is not None:
+                code, out = over_ssh(keeper["ssh"], ["env", "QUEUE_HERE=1", keeper["queue"], "view", *(["--json"] if self.as_json else [])])
+                if code == 0:
+                    line = load().line
+                    print(json.dumps(json.loads(out) | {"keeper": about(keeper, line)}, indent=2) if self.as_json else f"{out}\n{keeper_line(keeper, line)}")
+                    return 0
+                if code != NO_SSH:
+                    print(f"queue: {keeper['name']}, which keeps the order, fails at its list, so this is what waits here alone: {out}", file=sys.stderr)
         state, readings = load(), look()
-        print(json.dumps(as_data(state, readings, at_work(), keeper), indent=2) if self.as_json else as_text(state, readings, at_work(), time.time(), keeper))
+        print(json.dumps(as_data(state, readings, at_work(), keeper, failed), indent=2) if self.as_json
+              else as_text(state, readings, at_work(), time.time(), keeper, failed))
         return 0
 
 
@@ -159,7 +167,9 @@ class Add:
         if ended := load().ended.get(self.name):  # the keeper would not have it, or it has started since
             print(f"queue: {ended.said}", file=sys.stderr)
             return 0 if ended.code == 0 else 1
-        if order is None:
+        if isinstance(order, Failed):
+            print(f"{called(self.name)} waits here until {keeper['name']}, which keeps the order, takes it; now it fails at that: {order.said}")
+        elif order is None:
             line = load().line
             when = "" if line.alone(time.time()) else f" from {clock(line.away + ALONE)} on"
             print(f"{called(self.name)} waits here: {keeper['name']}, which keeps the order, does not answer, so this machine starts it itself{when}, once it finds room")
@@ -346,10 +356,12 @@ class Told:
 
     def run(self, _: Sequence[str]) -> int:
         said = json.load(sys.stdin)
+        source = said["source"]
         with changing() as change:
-            deaf = said["source"] in change.state.deaf
-            state, refused = taken_in(change.state, said["source"], [item_from(one) for one in said["waiting"]],
-                                      {name: Ended(**how) for name, how in said["ended"].items()})
+            said = without_unknown(said, ("source", "waiting", "ended"), source)
+            deaf = source in change.state.deaf
+            state, refused = taken_in(change.state, source, [item_from(without_unknown(one, FIELDS[Item], source)) for one in said["waiting"]],
+                                      {name: Ended(**without_unknown(how, FIELDS[Ended], source)) for name, how in said["ended"].items()})
             change.to(state)
         print(json.dumps({"order": [one.name for one in state.order], "refused": refused, "reached": not deaf}))
         return 0
@@ -415,22 +427,40 @@ def is_mine(path: str) -> bool:
 
 
 def there(keeper: Mapping, args: Sequence[str], quiet: bool = False) -> int:
-    """This command on the keeper: ssh's exit, or its own; <quiet> where this machine can still answer itself."""
-    code = subprocess.call([*SSH, keeper["ssh"], shlex.join(["env", "QUEUE_HERE=1", keeper["queue"], *args])], stderr=subprocess.DEVNULL if quiet else None)
-    if code == NO_SSH and not quiet:
+    """This command on the keeper: ssh's exit, or its own; <quiet> for a `wait` this machine can still answer itself, where a keeper
+    that fails counts as one that does not answer."""
+    words = [*SSH, keeper["ssh"], shlex.join(["env", "QUEUE_HERE=1", keeper["queue"], *args])]
+    if quiet:
+        done = subprocess.run(words, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+        print(done.stdout, end="")
+        if done.stdout or done.returncode in (0, 3, 5, NO_SSH):  # a worker whose start failed is an exit 1 that says so
+            return done.returncode
+        print(f"queue: {keeper['name']}, which keeps the order, fails: {last_said(done.stderr, done.returncode)}", file=sys.stderr)
+        return NO_SSH
+    code = subprocess.call(words)
+    if code == NO_SSH:
         print(f"queue: {keeper['name']}, which keeps the order, does not answer", file=sys.stderr)
     return code
 
 
 def over_ssh(to: str, words: Sequence[str], given: str = "", within: float = 60) -> tuple[int, str]:  # pragma: no cover: starts ssh; test_a_laptop_* holds it
-    """A command on another machine: its exit, or 255 where the line did not last, and what it printed."""
+    """A command on another machine: its exit, or 255 where the line did not last, and what it printed, or, where it failed, the
+    last it said of that, all of which goes to stderr here."""
     try:
         done = subprocess.run([*SSH, to, shlex.join(words)], input=given, capture_output=True, text=True, timeout=within, check=False)
     except subprocess.TimeoutExpired:
         return NO_SSH, ""
     if done.returncode not in (0, NO_SSH):
         print(done.stderr.rstrip(), file=sys.stderr)
+        return done.returncode, last_said(done.stderr, done.returncode)
     return done.returncode, done.stdout
+
+
+def last_said(stderr: str, code: int) -> str:
+    """The line that says why a command failed: the last, as of a Python traceback, or the first in the box tyro draws, which ends in a hint."""
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    boxed = [line.strip("│ ") for line in lines if line.startswith("│")]
+    return [*boxed[:1], *lines[-1:], f"exit {code}"][0]
 
 
 # --- the rule
@@ -490,12 +520,19 @@ class Outcome:
 
 
 @dataclass(frozen=True)
+class Failed:
+    """The keeper's answer where it fails at what it is told."""
+
+    said: str
+
+
+@dataclass(frozen=True)
 class Line:
     """How a machine stands with the keeper; empty on the keeper itself."""
 
     answered: float | None = None  # when it last took in what waits here
     away: float | None = None  # since when it has not answered, or cannot reach this machine, as with its ssh key still locked after a boot
-    tried: float = 0  # when that was last so
+    tried: float = 0  # when it last did not answer, failed, or could not reach this machine
     heard: int = 0  # the last write of the state here that it knows of
 
     def alone(self, at: float) -> bool:
@@ -504,6 +541,10 @@ class Line:
     def lost(self, at: float) -> "Line":
         # Silence counts only while it is listened to: a laptop that slept knows nothing of the hours between.
         return replace(self, away=self.away if self.away is not None and 0 <= at - self.tried < SLEPT else at, tried=at)
+
+    def failed(self, at: float) -> "Line":
+        """The keeper answers, so nothing is lost but its word: this machine does not go on without it."""
+        return replace(self, away=None, tried=at)
 
 
 @dataclass(frozen=True)
@@ -780,7 +821,8 @@ def have_started(item: Item, target: str) -> Outcome:
         change.to(replace(change.state, starting={**change.state.starting, item.name: Start(target, time.time())}))
     log(f"{item.name} is to start on {target}, from {item.source}")
     code, out = over_ssh(address(item.source), [*item.by, "start", item.name, "--asked", repr(item.asked), "--on", target], within=START_LASTS + 60)
-    came = outcome_from(json.loads(out)) if code == 0 else Outcome("busy", "it does not answer")
+    came = (outcome_from(json.loads(out), item.source) if code == 0
+            else Outcome("busy", "it does not answer" if code == NO_SSH else f"it fails at that: {out}"))
     log(f"{item.name}: {came.kind} {came.said}")
     with changing() as change:
         unsure = {item.name: Start(came.said, time.time())} if came.kind == "unsure" and item in change.state.waiting else {}
@@ -903,18 +945,21 @@ def leave(name: str, how: Ended) -> Ended:
     return how
 
 
-def say_to(keeper: Mapping) -> list[str] | None:
+def say_to(keeper: Mapping) -> list[str] | Failed | None:
     """Tells the keeper what waits here and what has left since it last answered, and takes out what it refuses: its order
-    then, or None where it does not answer."""
+    then, how it failed at it, or None where it does not answer."""
     state = load()
     own = {one.name: one for one in state.waiting if one.source == hosts.here()}
     said = {"source": hosts.here(), "waiting": [asdict(one) for one in own.values()], "ended": {name: asdict(how) for name, how in state.unheard.items()}}
     code, out = over_ssh(keeper["ssh"], ["env", "QUEUE_HERE=1", keeper["queue"], "told"], json.dumps(said))
     with changing() as change:
-        if code != 0:
+        if code == NO_SSH:
             change.to(replace(change.state, line=change.state.line.lost(time.time())))
             return None
-        answer = json.loads(out)
+        if code != 0:
+            change.to(replace(change.state, line=change.state.line.failed(time.time())))
+            return Failed(out)
+        answer = without_unknown(json.loads(out), ("order", "refused", "reached"), keeper["name"])
         line = Line() if answer["reached"] else change.state.line.lost(time.time())
         now = replace(change.state, line=replace(line, answered=time.time(), heard=max(state.writes, change.state.line.heard)))
         for name, why in answer["refused"].items():
@@ -1058,8 +1103,22 @@ def item_from(said: Mapping) -> Item:
     return Item(**{**said, **{words: tuple(said.get(words, ())) for words in ("needs", "command", "by")}})
 
 
-def outcome_from(said: Mapping) -> Outcome:
-    return Outcome(**{**said, "ended": said["ended"] and Ended(**said["ended"])})
+def outcome_from(said: Mapping, sender: str) -> Outcome:
+    ended = said["ended"] and Ended(**without_unknown(said["ended"], FIELDS[Ended], sender))
+    return Outcome(**{**without_unknown(said, FIELDS[Outcome], sender), "ended": ended})
+
+
+FIELDS = {kind: tuple(one.name for one in fields(kind)) for kind in (Item, Ended, Outcome)}
+
+
+def without_unknown(said: Mapping, known: Collection[str], sender: str) -> dict:
+    """What another machine sent, without the fields only a newer version there knows. The log names each of those once, however
+    often it is sent. This machine's own state is read as it stands: written back without a field, it would have lost it."""
+    for name in sorted(said.keys() - set(known)):
+        what = f"sends `{name}`, which this version does not know"
+        if not (DIR / "log").exists() or what not in (DIR / "log").read_text():
+            log(f"{sender} {what}: taken without it")
+    return {name: value for name, value in said.items() if name in known}
 
 
 def write(path: Path, text: str) -> None:
@@ -1140,9 +1199,9 @@ def look() -> list[Reading]:
 # --- what a reader sees
 
 
-def as_data(state: State, readings: Sequence[Reading], working: bool, keeper: Mapping | None = None) -> dict:
-    now = turns(state, readings)
-    return {"runs": working, "keeper": keeper and about(keeper, state.line), "starting": {name: begun.on for name, begun in state.starting.items()},
+def as_data(state: State, readings: Sequence[Reading], working: bool, keeper: Mapping | None = None, failed: Failed | None = None) -> dict:
+    now = turns(state, readings, later=not_taken(keeper, failed))
+    return {"runs": working, "keeper": keeper and about(keeper, state.line, failed), "starting": {name: begun.on for name, begun in state.starting.items()},
             "waiting": [{"name": one.name, "asked": round(one.asked), "source": one.source, "at": one.at, "account": one.account, "needs": list(one.needs),
                          "why": waits_for(now, one)} for one in state.order],
             "first": list(state.first), "held": {one: state.until(one) for one in state.held}, "only": dict(state.only),
@@ -1150,26 +1209,33 @@ def as_data(state: State, readings: Sequence[Reading], working: bool, keeper: Ma
             "machines": [asdict(r) for r in readings]}
 
 
-def as_text(state: State, readings: Sequence[Reading], working: bool, at: float, keeper: Mapping | None = None) -> str:
+def as_text(state: State, readings: Sequence[Reading], working: bool, at: float, keeper: Mapping | None = None, failed: Failed | None = None) -> str:
     lines = [line for host in dict.fromkeys(r.host for r in readings) for line in machine_lines([r for r in readings if r.host == host])]
     lines += ["", "waiting to start" if state.waiting else "nothing waits to start"]
-    now, width = turns(state, readings), max((len(called(one.name)) for one in state.waiting), default=0)
+    now, width = turns(state, readings, later=not_taken(keeper, failed)), max((len(called(one.name)) for one in state.waiting), default=0)
     lines += [f"  {number:<2} {called(one.name):<{width}}  {hosts.span(at - one.asked):>6}   {waits_for(now, one)}" for number, one in enumerate(state.order, 1)]
     lines += ["", "moves", *(f"  {move}" for move in moves(state))] if moves(state) else []
     if state.open and not working:
         lines += ["", f"nothing starts them: no `queue run` is at work on {os.uname().nodename}"]
-    return "\n".join([*lines, *(["", keeper_line(keeper, state.line)] if keeper else [])])
+    return "\n".join([*lines, *(["", keeper_line(keeper, state.line, failed)] if keeper else [])])
 
 
-def about(keeper: Mapping, line: Line) -> dict:
-    return {"name": keeper["name"], "answered": line.answered, "alone": line.alone(time.time())}
+def not_taken(keeper: Mapping | None, failed: Failed | None) -> dict[str, str]:
+    """Why every worker asked for here waits while the keeper fails, as `turns` takes it."""
+    return {hosts.here(): f"{keeper['name']}, which keeps the order, fails"} if failed else {}
 
 
-def keeper_line(keeper: Mapping, line: Line) -> str:
-    """When the keeper last answered, and what its silence means here."""
+def about(keeper: Mapping, line: Line, failed: Failed | None = None) -> dict:
+    return {"name": keeper["name"], "answered": line.answered, "alone": line.alone(time.time()), "failed": failed and failed.said}
+
+
+def keeper_line(keeper: Mapping, line: Line, failed: Failed | None = None) -> str:
+    """When the keeper last answered, and what its silence or its failure means here."""
     days = "" if line.answered is None or time.time() - line.answered < 86400 else time.strftime(" on %Y-%m-%d", time.localtime(line.answered))
     last = f"last answered at {clock(line.answered)}{days}" if line.answered else "has not answered yet"
     said = f"{keeper['name']}, which keeps the order, {last}"
+    if failed:
+        return f"{said}; now it fails, and what was asked for here waits for it: {failed.said}"
     if line.away is None:
         return said
     return f"{said}; this machine starts what was asked for here itself{'' if line.alone(time.time()) else f' from {clock(line.away + ALONE)} on'}"

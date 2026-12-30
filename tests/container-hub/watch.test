@@ -30,8 +30,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (a hub in this process, its clock, and the world it reads)
 from check import BIN, PATIENCE, bin_module, check, finish  # noqa: E402
 from fakes import page  # noqa: E402
-from hub import disk as hub_disk  # noqa: E402
-from hub.disk import IN_Q_OVERFLOW, Inotify  # noqa: E402
+from hub import disk_watch  # noqa: E402
+from hub.disk_watch import IN_Q_OVERFLOW, Inotify  # noqa: E402
 from hub.translation import DIFFVIEW, Script  # noqa: E402
 from hub.units import rail_index  # noqa: E402
 
@@ -520,14 +520,14 @@ try:
         tries.append(asked() - calls)
     check("...the wait twice as long each time", [1, 1, 2, 2], tries)
 
-    held = {"tmux": "held:@0.%3", "pid": 1, "procStart": "1"}
-    pane_in, said_tmux = w.hub.panes.pane_in, []
-    w.hub.panes.pane_in = lambda entry: (said_tmux.append(entry) or "%3", "")
+    held = {"tmux": "held:@0.%3", "pane": "%3", "pid": 1, "procStart": "1"}
+    tmux, said_tmux = w.hub.panes.tmux, []
+    w.hub.panes.tmux = lambda *args, **_: said_tmux.append(args) or subprocess.CompletedProcess(args, 0, "1", "")
     first = w.hub.handoff.pane_held(held)
     w.clock.tick(10 ** 6)
     check("a pane found holding its session's process is asked of tmux once for that process's life", (True, True, 1),
           (first, w.hub.handoff.pane_held(held), len(said_tmux)))
-    w.hub.panes.pane_in = pane_in
+    w.hub.panes.tmux = tmux
 
     # --- ...and where a session's directory has no agent repo, whether it has one since
 
@@ -595,7 +595,7 @@ try:
     adapter = w.scratch / "front_end.py"  # not beside the hub, which would import it
     skills = fakes.MX / "skills"
     check("the hub's code is that of its modules, the session page's reader, the handoff hooks and the tracker too", set(),
-          {fakes.READER, skills / "handoff/checkpoint.py", skills / "tracker/tracker_data.py", skills / "tracker/ticket_files.py", *(fakes.MX / "hub").glob("*.py")} - set(script_module.own_code(w.hub.programs).files))
+          {fakes.READER, skills / "handoff/checkpoint.py", skills / "tracker/tracker_data.py", skills / "tracker/ticket_files.py", *(fakes.MX / "hub").rglob("*.py")} - set(script_module.own_code(w.hub.programs).files))
     own_skills = w.scratch / "plugin/skills"
     own_skills.unlink()
     shutil.copytree(skills, own_skills)
@@ -703,7 +703,7 @@ try:
         def __init__(self):
             raise OSError(errno.ENOSYS, "Function not implemented")
 
-    hub_disk.Inotify = NoInotify
+    disk_watch.Inotify = NoInotify
     check("a host with no inotify starts no watch", False, w.hub.disk.watch.start())
     polled = Watched(w, start=False)
     before = polled.reads
@@ -714,7 +714,7 @@ try:
     lines = [line for line in said() if line.startswith("watching the disk")]
     check("...and the log says why, once", ["watching the disk by reading it every 2 s: inotify: [Errno 38] Function not implemented"],
           lines)
-    hub_disk.Inotify = Inotify
+    disk_watch.Inotify = Inotify
 
     w = fakes.World()
     gamma = w.repo("gamma", [("map-columns", None, READER)])
@@ -736,7 +736,7 @@ try:
                 added.append(directory)
             return super().add(directory)
 
-    hub_disk.Inotify = FewWatches
+    disk_watch.Inotify = FewWatches
     before_lines = len(said())
     watched = Watched(w)
     check("a hub that runs out of watches stops asking for them", False, w.hub.disk.watch.on)
@@ -749,7 +749,7 @@ try:
     check("...and reads it so for the rest of its life, having said so once", (False, 1),
           (w.hub.disk.watch.on, sum(line.startswith("watching the disk") for line in said()[before_lines:])))
 
-    hub_disk.Inotify = Inotify
+    disk_watch.Inotify = Inotify
 
     # --- hub-pages-told-not-polled: a diffview page is told when what is kept beside it changes, and of nothing else
 

@@ -66,7 +66,8 @@ function answer(q: Queue, i: Item): Part {
     i.links?.length && h("div", { className: "q-links" }, ...i.links.map((l, n) => h<QueueDo>("a", { href: q.url(l.href, i.host), target: "_blank", rel: "noopener", title: `opens ${plain(l.text)} in a tab of its own` },
       h("span", {}, glyph("open")), h("span", { textContent: l.text }), ...(n ? [] : [cap("v")])))),
     i.options?.length && h("div", { className: "q-options" }, ...i.options.map((o) => h<QueueDo>("button", { className: "q-opt", do: { option: i.id, letter: o.letter },
-      title: `puts "${answerOf(i, o.letter)}" in the field, for your words after it; ctrl+enter sends it` }, h("b", { textContent: o.letter }), h("span", { innerHTML: o.text })))),
+      title: `puts "${answerOf(i, o.letter)}" in the field, for your words after it; ctrl+enter sends it` }, h("b", { textContent: o.letter }), h("span", {}, h("span", { innerHTML: o.text }), ...(o.pick ? [h("span", { className: "q-pick", textContent: "my pick" })] : []))))),
+    i.pick && h("div", { className: "q-would", innerHTML: i.pick }),
     h("slot", { dataset: { field: i.id } }), can && h("slot", { dataset: { files: i.id } }), !can && i.u && line("The session is at work: it takes an answer once its turn ends."),
     sent && line(`sent ${q.now - sent.at < 60 ? "just now" : `${agoWords(sent.at, q.now)} ago`}: ${sent.text}`), failed && line(failed, "q-said bad"),
     ...(q.later?.id === i.id ? times(q.later, i, q.now) : [h<QueueDo>("div", { className: "q-acts" }, ...kept([
@@ -96,8 +97,8 @@ function times({ times, other, late }: Later, i: Item, now: number): Part[] {
       button("later", "put off all the same", "off the list until then, past its deadline", { putOff: i.id, until: late }, "", "enter"))]);
 }
 
-function unread({ life, tracked, judgedFailed }: Queue["read"]): Part[] {
-  return kept([life.failed.length && line(`lifelog listed nothing from ${life.failed.map((f) => lifeName(f.source)).join(", ")}`, "q-said bad", life.failed.map((f) => `${f.source}: ${f.why}`).join("\n")),
+function unread({ read: { life, tracked, judgedFailed }, now }: Queue): Part[] {
+  return kept([...life.failed.map((f) => line(f.read ? `${lifeName(f.source)} cannot be read now: its items are from ${atWords(f.read, now)}` : `lifelog listed nothing from ${lifeName(f.source)}`, "q-said bad", f.why)),
     tracked.failed.length && line(`not read: ${tracked.failed.map((f) => f.source).join(", ")}`, "q-said bad", tracked.failed.map((f) => f.why).join("\n")),
     judgedFailed.length && line("some judgments could not be read", "q-said bad", judgedFailed.join("\n"))]);
 }
@@ -122,7 +123,7 @@ function nextView(q: Queue): Part[] {
     top(q, "waiting on you", next.length ? `${next.length} to start now${rest ? `, ${rest} more in the plan` : ""}${without ? `, ${without} not ranked yet` : ""}` : `${list.length} wait, ${without} of them not ranked yet`,
       button("plan", "plan", "every item on the urgent × important matrix, where you place an item or let it go", { view: "plan" }, "", "p")),
     ...(ahead.length ? [h<QueueDo>("div", { className: "q-appts" }, ...ahead.map((a) => h("span", { className: "q-appt", title: `${a.detail}, ${untilWords(a.at!, q.now)}` },
-      h("b", { className: "v-num", textContent: dayTime(a.at!, q.now) }), h("span", { textContent: a.title }))))] : []), ...unread(q.read),
+      h("b", { className: "v-num", textContent: dayTime(a.at!, q.now) }), h("span", { textContent: a.title }))))] : []), ...unread(q),
     next.length ? h("div", { className: "q-cards" }, ...next.map(card))
       : line(list.length ? "Nothing ranked is worth starting now. The plan holds the rest: place an item there to bring it here." : "Nothing waits on you.", "q-empty"), ...leftLine(q), ...awayLine(q)];
 }
@@ -139,7 +140,7 @@ function planView(q: Queue): Part[] {
     h("h3", { className: "q", title }, h("span", { className: "qd-name", textContent: name }), ...(key ? [cap(key)] : []), h("span", { className: "qd-sum", textContent: here.length || "" })), ...here.map(row));
   return [
     top(q, "plan", `${list.length} wait on you${without ? `, ${without} not ranked yet` : ""}`, button("next", "next", "the few to start now, each with why and its first step", { view: "next" }, "", "p")),
-    ...unread(q.read),
+    ...unread(q),
     h("div", { className: "qd-body" }, h("div", {},
       h("div", { className: "qd-grid" }, ...QUADRANTS.map(({ name, hint }, n) => held("qd-q", String(n), `${hint}. Drag an item here, or ${n + 1} moves the highlighted one`, name, String(n + 1), list.filter((i) => quadrantOf(i.place) === n)))),
       ...(unplaced.length ? [held("qd-unjudged", "", "what came since the last ranking: 1 to 4 places the highlighted one", "not ranked yet", null, unplaced)] : [])),

@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (a hub in this process, its clock, and the world it reads)
 from check import check, finish, until  # noqa: E402
 from fakes import page  # noqa: E402
-from hub.queue import LIFE_EVERY  # noqa: E402
+from hub.user_queue.ranking import LIFE_EVERY  # noqa: E402
 from hub.units import disk_event  # noqa: E402
 
 ASKER = "efefefef-0000-4000-8000-000000000009"
@@ -181,11 +181,11 @@ world.clock.tick(LIFE_EVERY + 1)
 read_hub()
 check("a read once they are older asks it again, and with nothing changed no one is told", (True, []),
       (runs.read_text().count("run") > asked, told))
-os.environ["ROWS"] = json.dumps({"calendar": [], "followups": None})
+os.environ["ROWS"] = json.dumps({"calendar": [{"calendar": "primary", "title": "Dentist", "start": NOW - HOUR}], "followups": None})
 world.clock.tick(LIFE_EVERY + 1)
 read_hub()
 life = read_hub()
-check("a source lifelog refuses is named with why, and the others still list theirs",
-      ([], ["followup"], True), (life["items"], [f["source"] for f in life["failed"]], "not found" in life["failed"][0]["why"]))
+check("a source lifelog refuses is named with why and keeps its items, and the others list theirs as they are now",
+      (["followup:Reply to the landlord"], ["followup"], True), ([i["id"] for i in life["items"]], [f["source"] for f in life["failed"]], "not found" in life["failed"][0]["why"]))
 
 finish()

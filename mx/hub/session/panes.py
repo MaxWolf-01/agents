@@ -8,10 +8,10 @@ import subprocess
 import threading
 from pathlib import Path
 
-from .disk import Memo
-from .kept import Kept, LOOSE, REVIEW_SAYS, key_path
-from .sources import RUNNING, Sources
-from .owner import Owner
+from ..disk_watch import Memo
+from ..hub_state import Kept, LOOSE, REVIEW_SAYS, key_path
+from .facts import RUNNING, Sources
+from .ownership import Owner
 
 
 DROP_LIMIT = 200 * 2**20
@@ -68,17 +68,18 @@ class Panes:
 
     def pane_of(self, key: str) -> tuple[dict, str | None, str]:
         """A unit's running session, and the tmux pane it takes the user's words in, or None and why it takes none now."""
-        entry = self.sources.registry().get(key) if key != LOOSE else None
+        live = self.sources.registry() if key != LOOSE else {}
+        entry = live.get(key)
         if not entry:
             return {}, None, "the session has ended"
-        return entry, *self.pane_in(entry)
+        return entry, *self.pane_in(entry, live_pids={int(p["pid"]) for e in live.values() for p in e["processes"]})
 
     def untyped(self, entry: dict) -> str | None:
         """Why the hub types into no session of the entry's base harness, where it does not."""
         adapter = self.sources.adapter_at(entry["account"])
         return None if "type" in adapter.IMPLEMENTS else f"the hub cannot type into an {adapter.NAME} session yet; answer it in its terminal"
 
-    def pane_in(self, entry: dict) -> tuple[str | None, str]:
+    def pane_in(self, entry: dict, live_pids: set[int] | None = None) -> tuple[str | None, str]:
         """The tmux pane a running session's registry entry takes the user's words in, or None and why it takes none."""
         if why := self.untyped(entry):
             return None, why
@@ -86,20 +87,22 @@ class Panes:
             return None, f"the session is blocked in its terminal ({entry.get('waiting_for') or 'waiting'}); answer it in its pane"
         if not (pane := entry["pane"]):
             return None, "the session runs in no tmux pane"
-        if not self.front_end.base_harness.holds(pane, int(entry["pid"]), self.tmux):
+        if not self.front_end.base_harness.holds(pane, int(entry["pid"]), self.tmux, live_pids):
             return None, f"tmux pane {pane} no longer holds the session"
         return pane, ""
 
     def panes_of(self, key: str) -> tuple[dict | None, list[str], str]:
         """A unit's running session, and every tmux pane holding one of its processes, in the order of their ids: none,
         and why, where no pane holds one."""
-        entry = self.sources.registry().get(key) if key != LOOSE else None
+        live = self.sources.registry() if key != LOOSE else {}
+        entry = live.get(key)
         if not entry:
             return None, [], "the session has ended"
         named = [(p["pane"], int(p["pid"])) for p in in_panes(entry)]
         if not named:
             return entry, [], "the session runs in no tmux pane"
-        held = list(dict.fromkeys(pane for pane, pid in named if self.front_end.base_harness.holds(pane, pid, self.tmux)))
+        pids = {int(p["pid"]) for e in live.values() for p in e["processes"]}
+        held = list(dict.fromkeys(pane for pane, pid in named if self.front_end.base_harness.holds(pane, pid, self.tmux, pids)))
         if not held:
             return entry, [], f"tmux pane {', '.join(dict.fromkeys(p for p, _ in named))} no longer holds the session"
         return entry, held, ""

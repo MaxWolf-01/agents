@@ -24,9 +24,11 @@ fake_notifications_start "$scratch"
 mkdir "$scratch/bin"
 cat >"$scratch/bin/tmux" <<EOF
 #!/usr/bin/env bash
+server=
+[ "\$1" != -S ] || { server="-S \$2 "; shift 2; }
 case \$1 in
     list-clients) [ -e "$scratch/no-clients" ] || printf '200 /dev/pts/7\n100 /dev/pts/3\n' ;;
-    *) echo "\$*" >>"$scratch/tmux.calls" ;;
+    *) echo "\$server\$*" >>"$scratch/tmux.calls" ;;
 esac
 EOF
 chmod +x "$scratch/bin/tmux"
@@ -40,7 +42,7 @@ chmod +x "$scratch/bin/ghostty"
 export PATH="$scratch/bin:$PATH"
 
 # The pid of the holder keeping a key's notification up, and whether it ends.
-holder() { ps -o ppid= -p "$(cut -d' ' -f1 "$XDG_RUNTIME_DIR/notify/$1")" | tr -d ' '; }
+holder() { tr '\0' '\n' <"$XDG_RUNTIME_DIR/notify/$1" | sed -n 's/^holder=//p'; }
 ended() { waitpid --exited --timeout 120 "$1" 2>/dev/null && echo yes; }
 
 # --- raise and withdraw
@@ -59,6 +61,18 @@ check "and the notification was closed by notify, not by the user" caller \
     "$(jq -r 'select(.event == "close") | .by' "$fake_notifications_log" | tail -1)"
 "$notify" withdraw nt-touch
 check "withdrawing a key not up is no error" 0 $?
+
+"$notify" raise nt-lets --host pc --command 'sudo nixos-rebuild switch' --job build --session k7m4 --touch "job-build waits for you"
+check "what an answer lets run, and where, is the body where none is given" "pc: sudo nixos-rebuild switch" "$(shown | jq -r .body)"
+"$notify" withdraw nt-lets
+await_shown 0 120 || fail "that one goes on withdraw"
+
+echo "send it" >"$scratch/text"
+mkfifo "$scratch/yes"
+"$notify" raise nt-yes --text "$scratch/text" --yes "$scratch/yes" "a text waits for your yes" 2>"$scratch/err"
+check "an ask for a yes needs the card, so without one raise exits 69" 69 $?
+check "saying so" yes "$(grep -q 'no card in the top bar' "$scratch/err" && echo yes)"
+check "and leaves nothing up" "0 " "$(shown | grep -c .) $(ls "$XDG_RUNTIME_DIR/notify")"
 
 # --- a key raised twice shows once
 
@@ -137,6 +151,12 @@ check "the button switches the tmux client touched last to the target" "switch-c
 check "go with no key does what the newest notification's button does" "switch-client -c /dev/pts/7 -t job-key" \
     "$(cat "$scratch/tmux.calls")"
 check "and leaves the notification up" 2 "$(shown | grep -c .)"
+TMUX="$scratch/tmux-socket,123,0" "$notify" raise nt-server --tmux job-build "job build waits for you"
+: >"$scratch/tmux.calls"
+"$notify" go
+check "on the tmux server the ask came from, whatever server go is run from" \
+    "-S $scratch/tmux-socket switch-client -c /dev/pts/7 -t job-build" "$(cat "$scratch/tmux.calls")"
+"$notify" withdraw nt-server
 "$notify" withdraw nt-key
 "$notify" go 2>/dev/null
 check "a notification without a button is no target for go" 1 $?

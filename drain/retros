@@ -1,0 +1,224 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["tyro"]
+# ///
+"""The retros as a job of the drain: `--left` counts those that are due, `--one` runs the first of them (`drain --help`, A job).
+
+They are the workflow retro, of this repo, and a repo retro of each project in the file --repos names: one path per line, the
+repo that holds its tracker, `~` for the home directory, `#` starting a comment. Each is due as `retro --after-merges 10` says.
+One runs at a time.
+
+A retro reads the sessions and commits into the repos of the machine it runs on. With --on that is another machine: the same
+call is made there as a job (`job --help`), from this repo at the same place under the home directory, which outlives a
+lost connection. While that machine does not answer, `--left` exits 4 and `--one` 3.
+
+`--left` prints {"new": n, "backfill": 0, "waiting": [str]}: how many would start now, and each that is due, with why it is and what
+holds it back, or why that is not known.
+A retro that ran is a line in the job run log, by `COMMAND JOB ok|fail --reason TEXT [--page REPORT]` for the COMMAND --run-log names:
+JOB is workflow-retro, or repo-retro-<the repo's directory without a leading dot>.
+
+Examples:
+
+    drain/retros --on zephylux --repos ~/.dotfiles/nix/home/repo-retros --run-log ~/.dotfiles/bin/run-log --left --budget claude/personal
+    drain/retros --repos ~/.dotfiles/nix/home/repo-retros --run-log ~/.dotfiles/bin/run-log --one --budget claude/personal
+"""
+
+import fcntl
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import IO, Literal
+
+import tyro
+
+REPO = Path(__file__).resolve().parents[1]
+RETRO = REPO / "mx/bin/retro"
+JOB = REPO / "mx/bin/job"
+LOCK = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "retro/drain.lock"
+MERGES = 10
+LEFT_WITHIN = 100  # seconds, inside the 120 the drain gives a count
+NOTHING, OFFLINE = 3, 4  # exit codes the drain knows; `retro` exits 3 too for a run that was not due
+# `job call`'s: it refuses, as it does while a retro whose caller was killed still runs; the job's runner died; no answer.
+REFUSED, DIED, OUT_OF_REACH = 64, 4, 69
+
+
+@dataclass
+class Args:
+    repos: Path
+    """The file that lists the projects with a repo retro."""
+    run_log: Path
+    """The command that writes a line in the job run log."""
+    budget: Literal["claude/personal"]
+    """The budget it runs on."""
+    unprompted: list[Path] = field(default_factory=list)
+    """`retro --unprompted`: directories whose sessions the part on how the user prompts leaves out."""
+    on: str = ""
+    """The machine whose retros these are, as `job run --on` takes it, and where the paths given here are; this one where it is left out."""
+    left: bool = False
+    """Count the retros that are due."""
+    one: bool = False
+    """Run one."""
+
+
+@dataclass(frozen=True)
+class Retro:
+    repo: Path
+
+    @property
+    def id(self) -> str:
+        return self.repo.name.lstrip(".")
+
+    @property
+    def title(self) -> str:
+        return "the workflow retro" if self.repo == REPO else f"the retro of {self.id}"
+
+    @property
+    def job(self) -> str:
+        return "workflow-retro" if self.repo == REPO else f"repo-retro-{self.id}"
+
+
+def main(args: Args) -> None:
+    if args.left == args.one:
+        sys.exit("retros: --left or --one")
+    aside = json.loads(os.environ.get("DRAIN_ASIDE") or "[]")
+    if args.on:
+        left_there(args, aside) if args.left else one_there(args, aside)
+        return
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    retros = [r for r in listed(args.repos) if r.id not in aside]
+    left_here(retros) if args.left else one_here(retros, args)
+
+
+# --- on the machine whose retros they are
+
+
+def listed(repos: Path) -> list[Retro]:
+    lines = (line.partition("#")[0].strip() for line in repos.read_text().splitlines())
+    return [Retro(REPO), *(Retro(Path(line).expanduser()) for line in lines if line)]
+
+
+def left_here(retros: list[Retro]) -> None:
+    ready, waiting = 0, []
+    for retro in retros:
+        try:
+            said = checked(retro)
+        except Failed as e:
+            waiting.append(f"whether {retro.title} is due is not known: {e}")
+            continue
+        ready += said["starts"]
+        if said["due"]:
+            waiting.append(f"{retro.title}: {said['why']}")
+    with LOCK.open("a+") as lock:
+        if not claimed(lock):
+            ready, waiting = 0, ["a retro runs, and one runs at a time", *waiting]
+    print(json.dumps({"new": ready, "backfill": 0, "waiting": waiting}))
+
+
+def one_here(retros: list[Retro], args: Args) -> None:
+    with LOCK.open("a+") as lock:
+        for retro in retros if claimed(lock) else []:
+            try:
+                starts = checked(retro)["starts"]
+            except Failed as e:
+                starts = False
+                print(f"retros: {retro.title}: {e}", file=sys.stderr)
+            if starts:
+                run(retro, args, lock.fileno())
+                return
+    sys.exit(NOTHING)
+
+
+class Failed(Exception):
+    pass
+
+
+def claimed(lock: IO[str]) -> bool:
+    """Takes the lock on running a retro here, which the retro holds too, so that it lasts where this process is killed."""
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
+def checked(retro: Retro) -> dict:
+    """What `retro --check` says of it."""
+    asked = subprocess.run([str(RETRO), str(retro.repo), "--after-merges", str(MERGES), "--check"], capture_output=True, text=True)
+    if asked.returncode:
+        raise Failed(last_line(asked.stderr) or f"`retro --check` exited {asked.returncode}")
+    return json.loads(asked.stdout)
+
+
+def run(retro: Retro, args: Args, held: int) -> None:
+    item = {"item": retro.id, "title": retro.title}
+    print(json.dumps(item), flush=True)  # what is left to read where this machine goes down meanwhile
+    options = ["--unprompted", *map(str, args.unprompted)] if args.unprompted else []
+    # Ahead of ~/.local/bin the profile's claude, which picks the login, and that login its own, whichever account the
+    # user's sessions are switched to.
+    env = {**os.environ, "PATH": f"{Path.home()}/.nix-profile/bin:{os.environ['PATH']}", "CLAUDE_ACCOUNT_SWITCH": "ignore"}
+    child = subprocess.Popen([str(RETRO), str(retro.repo), "--after-merges", str(MERGES), *options], env=env, pass_fds=[held],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    signal.signal(signal.SIGTERM, lambda *_: child.terminate())  # it ends its stage and says why, which the log below takes
+    said = last_line(child.communicate()[0]) or f"the retro exited {child.returncode} and printed nothing"
+    if child.returncode == NOTHING:
+        sys.exit(NOTHING)
+    done = child.returncode == 0
+    page = ["--page", str(retro.repo / "agent/retro/report.html")] if done else []
+    subprocess.run([str(args.run_log), retro.job, "ok" if done else "fail", "--reason", said, *page], check=True)
+    print(json.dumps(item | ({} if done else {"error": said})))
+    sys.exit(0 if done else 1)
+
+
+def last_line(said: str) -> str:
+    """The last line of a retro's output, less the time and the run's name its log lines open with."""
+    lines = [line for line in said.splitlines() if line.strip()]
+    return re.sub(r"^\d{4}-\d\d-\d\dT[\d:]{8}Z \S+ ", "", lines[-1]) if lines else ""
+
+
+# --- on the drain's machine
+
+
+def left_there(args: Args, aside: list[str]) -> None:
+    code, said, error = call("retros-left", ["--within", str(LEFT_WITHIN)], "--left", args, aside)
+    if code == OUT_OF_REACH:
+        print(f"{args.on} does not answer", file=sys.stderr)
+        sys.exit(OFFLINE)
+    if code or not said:
+        sys.exit(f"retros: {error or f'no count from {args.on}'}")
+    print(json.dumps(said))
+
+
+def one_there(args: Args, aside: list[str]) -> None:
+    # A stop reaches `job call` as well, which has to live until it has passed the stop on.
+    signal.signal(signal.SIGTERM, lambda *_: None)
+    code, said, error = call("retros", ["--no-window"], "--one", args, aside)
+    if code in (NOTHING, REFUSED, OUT_OF_REACH):
+        print(f"retros: {error}", file=sys.stderr)
+        sys.exit(NOTHING)
+    print(json.dumps(said))
+    if code:
+        sys.exit(said.get("error") or (f"it ended without a word, as {args.on} went down" if code == DIED else error or f"exit {code}"))
+
+
+def call(name: str, window: list[str], which: str, args: Args, aside: list[str]) -> tuple[int, dict, str]:
+    """The same call on the machine `args.on`, as the job `name`: its exit code, the last JSON object it printed, and what `job` said."""
+    here = Path(__file__).resolve()
+    if not here.is_relative_to(Path.home()):
+        sys.exit(f"retros: {here} is not under the home directory, so {args.on} has none at the same place")
+    unprompted = ["--unprompted", *map(str, args.unprompted)] if args.unprompted else []
+    there = ["env", f"DRAIN_ASIDE={json.dumps(aside)}", str(here.relative_to(Path.home())), which, "--budget", args.budget,
+             "--repos", str(args.repos), "--run-log", str(args.run_log), *unprompted]
+    done = subprocess.run([str(JOB), "call", name, "--on", args.on, *window, "--as", f"drain/retros {which}", "--", *there],
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    said = [line for line in done.stdout.splitlines() if line.startswith("{")]
+    return done.returncode, json.loads(said[-1]) if said else {}, done.stderr.strip()
+
+
+if __name__ == "__main__":
+    main(tyro.cli(Args, description=__doc__))

@@ -10,7 +10,7 @@ import pytest
 import fakes
 from fakes import InProcess, Reads, page
 from hub_checks import NOVICE, ORCHESTRATOR, SPIKER, STRANGER, WORKER, iso, line, transcript_of, written
-from hub.owner import RELEASE
+from hub.session.ownership import RELEASE
 
 ENDS, RESUMED, BLOCKED, STAYS, BEGINS = ORCHESTRATOR, WORKER, SPIKER, STRANGER, NOVICE
 
@@ -197,6 +197,15 @@ def test_a_read_is_written_once_for_each_change(w: InProcess, rail: list[dict]) 
     hub.queue.life.update(items=[{"id": "calendar:one"}])
     hub.units.keep_read(after)
     assert started(w).queue.life["items"] == [{"id": "calendar:one"}]
+
+
+def test_the_life_items_outlive_a_kept_read_of_another_version(w: InProcess, rail: list[dict]) -> None:
+    life = {"items": [{"id": "followup:Pay the rent"}], "failed": [], "at": 5}
+    w.hub.queue.life.update(life)
+    w.hub.units.keep_read(None)
+    rewrite_kept(w.hub.units.kept_read_file(), lambda held: held.update(version=0))
+    hub = started(w)
+    assert (hub.units.last, hub.queue.life) == (None, life)
 
 
 def test_a_release_of_every_session_goes_by_what_is_released_now(w: InProcess, rail: list[dict]) -> None:

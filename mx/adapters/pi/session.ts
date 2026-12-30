@@ -27,8 +27,8 @@ type Answer = { context?: string; shown?: string; refuse?: string; called?: stri
 
 export default (pi: ExtensionAPI) => keepsRecord(pi);
 
-/** A pi each of whose starts goes on with one session of mx's, though pi's own is new: its id, what it is called and the command that starts it. Its prompt says who it is, so nothing else tells it. */
-export type Lasting = { session: string; title: string; start: string[] };
+/** A pi each of whose starts goes on with one session of mx's, though pi's own is new: its id, what it is called and the command that starts it; `refused` is called once a prompt was refused. Its prompt says who it is, so nothing else tells it. */
+export type Lasting = { session: string; title: string; start: string[]; refused?: () => void };
 
 export function keepsRecord(pi: ExtensionAPI, lasting?: Lasting) {
 	const mine = (ctx: ExtensionContext) => lasting?.session ?? ctx.sessionManager.getSessionId();
@@ -105,6 +105,7 @@ export function keepsRecord(pi: ExtensionAPI, lasting?: Lasting) {
 			kept.set(session, images);
 			show(ctx, images.length ? `${refuse} Its images go along with your next message.` : refuse);
 			ctx.ui.setEditorText([event.text, ctx.ui.getEditorText()].filter(Boolean).join("\n"));
+			lasting?.refused?.();
 			return { action: "handled" };
 		}
 		const offer = came.reason === "new" && came.previous ? await offered(ctx, came.previous) : undefined;

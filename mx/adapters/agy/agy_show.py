@@ -33,6 +33,7 @@ ACCOUNTS = False
 NAMES_ITS_SESSIONS = True
 MOVES = False
 CLEAR_CARRIES = False
+QUEUES = True
 RELOAD = ""
 
 

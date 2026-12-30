@@ -11,7 +11,23 @@
 <link rel="stylesheet" href="/static/tokens.css">
 <script src="/static/schemes.js"></script>
 <link rel="stylesheet" href="__TRELLIS__/style.css">
+<script>
+  addEventListener("pagereveal", (e) => {
+    e.viewTransition?.ready.catch(() => {}); // a transition skipped is one that never was ready
+    if (window.navigation?.activation?.navigationType === "replace") window.tabHeld = e.viewTransition; // main.ts, tabDrawn
+    else e.viewTransition?.skipTransition(); // a step through the browser's history
+  });
+</script>
 <style>
+  /* the picture of a document that loads anew, in front of the new one until that is drawn (main.ts, reloadHeld): of the
+     tab whole, or cut to a frame of it, the rest live around it */
+  @view-transition { navigation: auto; }
+  ::view-transition { pointer-events: none; }
+  ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+  ::view-transition-old(root) { animation: held var(--held-for, 4s); mix-blend-mode: normal; z-index: 1; clip-path: var(--held, none); }
+  @keyframes held { from { opacity: 1; } to { opacity: 1; } }
+  iframe.undrawn { opacity: 0; }
+
   /* the hub's own colours beside the house palette */
   :root {
     --size-body: 15px;
@@ -555,10 +571,11 @@
   /* over the composer: the handoff on the left, the acts on the right */
   .reply .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 8px; }
   .reply .bar:not(:has(> :not([hidden]))) { display: none; }
-  .reply .handoff { flex: none; display: flex; align-items: center; gap: 8px; font: 10.5px/1.5 var(--font-mono); color: var(--muted); }
+  .reply .handoff { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font: 10.5px/1.5 var(--font-mono); color: var(--muted); }
   .reply .handoff a { color: var(--accent); text-decoration: none; } .reply .handoff a:hover { text-decoration: underline; }
   .reply .handoff button { padding: 2px 9px; white-space: nowrap; border: 1px solid var(--accent); border-radius: var(--radius); color: var(--accent); }
   .reply .handoff button:hover { background: var(--wash); }
+  .reply .handoff .failed { color: var(--accent-2); }
   .reply .handoff button.behind { border-color: var(--edge); color: var(--muted); }
   /* the acts: a file attached, its tmux pane gone to or closed; each an icon and a
      word, a rule between them, its key in its tooltip */
@@ -945,6 +962,8 @@
     .q-opt { display: grid; grid-template-columns: 1.6em 1fr; gap: 6px; padding: 4px 8px; margin: 0 -8px; border-radius: var(--radius); color: var(--body);
       font-size: 14.5px; line-height: 1.45; transition: background-color 150ms; }
     .q-opt:hover { background: var(--wash); color: var(--strong); }
+    .q-pick { margin-left: 0.5em; font: 12px/1 var(--font-mono); color: var(--accent); white-space: nowrap; }
+    .q-would { color: var(--body); font-size: 14.5px; line-height: 1.5; } .q-would p { margin: 0; }
     .q-opt b { font: 600 12px/1.9 var(--font-mono); color: var(--accent); }
     .q-field { box-sizing: border-box; width: 100%; resize: vertical; padding: 7px 9px; background: var(--ground-2); color: var(--body);
       border: 1px solid var(--edge); border-radius: var(--radius); font: 14px/1.45 var(--font-body); }

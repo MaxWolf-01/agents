@@ -111,6 +111,13 @@ test("a host whose hub signs nothing yet lists its items, and what this tab does
   expect([heads(q), Queue.marked(q.all[0]!, undefined, "let-go", {}, NOW).act]).toEqual([["Q1?"], "let-go"]);
 });
 
+test("a source of life items that cannot be read says since when its items are, by the date once that is a week ago", () => {
+  const says = (read: { read?: number | null }) => texts(drawn(queue(THREE, { ...JUDGED, life: { items: [], failed: [{ source: "followup", why: "timed out", ...read }] } })), "p.bad")[0];
+  expect(says({ read: NOW - 60 })).toBe("Jarvis cannot be read now: its items are from 07:59");
+  expect(says({ read: NOW - 9 * 24 * HOUR })).toMatch(/ from .*\b6\b/);
+  expect([says({ read: null }), says({})]).toEqual(Array(2).fill("lifelog listed nothing from Jarvis"));
+});
+
 test("a session whose hub names no questions has none", () => {
   const { asks, ...older } = session([]);
   expect(queue([older as Placed]).all).toEqual([]);
@@ -181,6 +188,12 @@ test("the item in hand shows its recap and what it leans on, linked where the hu
   const q1 = ask("Q1", { recap: "<p>One voice &amp; no more.</p>", links: [{ text: "the layouts", href: "agent/x.html" }], options: [{ letter: "a", text: "A list" }, { letter: "b", text: "A grid" }] });
   const d = drawn(queue([session([q1])], JUDGED));
   expect([texts(d, "div.q-recap"), all(d, "div.q-links a")[0]!.props.href, click(d, "button.q-opt", "A grid")]).toEqual([["One voice & no more."], "served:pc:agent/x.html", { option: id("Q1"), letter: "b" }]);
+});
+
+test("the item in hand marks the option its session would take, with why under the options", () => {
+  const q1 = ask("Q1", { options: [{ letter: "a", text: "A list", pick: true }, { letter: "b", text: "A grid" }], pick: "<p>I would take a: it <em>scans</em>.</p>" });
+  const d = drawn(queue([session([q1])], JUDGED));
+  expect([texts(d, "button.q-opt").map((t) => t.includes("my pick")), texts(d, "div.q-would")]).toEqual([[true, false], ["I would take a: it scans."]]);
 });
 
 test("a session at work takes no answer, and says so, its field there for a word on what is done", () => {

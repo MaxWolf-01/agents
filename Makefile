@@ -136,8 +136,10 @@ DIST = worksteal
 PYTEST = $(CONTAINED) $(UV_LIMITED) -n $(or $(FREE_JOBS),$(JOBS)) --dist $(DIST)
 # A test run fills the machine for minutes, so it asks for room first (mx/bin/room), and what runs contained in one asks for none.
 # Private, as what these depend on is light.
-export ROOM_NEEDS ?= 4G
-export ROOM_AS = make $@$(if $(NAMED), of some files)
+# Never read from the environment, where a make that a recipe starts finds what the outer target needs.
+export ROOM_NEEDS = $(if $(filter test-full-path,$@),8G,4G)
+export ROOM_AS = make $@
+export ROOM_OF = $(NAMED)
 test coverage test-full-path: private SHELL = $(CURDIR)/tools/heavy/sh
 CONTAINED += --setenv ROOM_DIR /dev/null
 # The test files a run is held to, where the command line names some: test runs their fast checks, test-full-path their

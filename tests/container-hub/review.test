@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (a HOME's environment, and what Claude Code leaves on disk)
 from check import check, finish, free_port, until  # noqa: E402
-from hub.panes import TMUX_COMMANDS, TMUX_READS  # noqa: E402
+from hub.session.panes import TMUX_COMMANDS, TMUX_READS  # noqa: E402
 
 SESSION = "aaaaaaaa-0000-4000-8000-000000000001"
 SCRATCH = Path(tempfile.mkdtemp(prefix="review.", dir=fakes.RUN))
