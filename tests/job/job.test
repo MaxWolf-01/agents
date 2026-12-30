@@ -14,8 +14,20 @@ job="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../mx/bin" && pwd)/job"
 export JOB_STATE_DIR
 JOB_STATE_DIR=$(mktemp -d)
 # Of this run's processes alone: another job.test on the host runs the same commands under the same names.
-pgrep() { command pgrep --env "JOB_STATE_DIR=$JOB_STATE_DIR" "$@"; }
-pkill() { command pkill --env "JOB_STATE_DIR=$JOB_STATE_DIR" "$@"; }
+# Not by procps's own --env: 4.0.4 has none, and 4.0.7 misses a process whose environment holds nix develop's buildPhase.
+pgrep() {
+    local pid found=1
+    for pid in $(command pgrep "$@"); do
+        grep -qzxF "JOB_STATE_DIR=$JOB_STATE_DIR" "/proc/$pid/environ" 2>/dev/null && echo "$pid" && found=0
+    done
+    return $found
+}
+# pkill [-<signal>] <what pgrep takes>
+pkill() {
+    local signal=-TERM pids
+    [[ $1 =~ ^-([0-9]+|[A-Z]+)$ ]] && { signal=$1; shift; }
+    pids=$(pgrep "$@") && kill "$signal" $pids
+}
 scratch=$(mktemp -d)
 # A tmux server of its own: on the user's, every job.test on the host shares the names job-jt-*, and a run that finds
 # its session taken by another leaves a job with no runner, which a wait then waits on for good.
