@@ -3,12 +3,15 @@
 // Its tools are bash, `read` for what only a tool can show, an image, and memory's `zoom` and `date`.
 // A message that is to wake it reaches it as a report and starts a turn, as a job's end does; any other is a letter, listed on
 // the status line until it opens it with `sessions inbox`.
+// Between turns it takes on its own code once that changed on disk (`newcode.ts`).
 // While it runs it follows the hub's queue of what waits on max, and starts a ranking when one is due.
 // Every turn, max's, a report's or an explore step's, opens with what `turns.ts` tells of the time, and
 // every tool result ends with when it finished and how long it took.
 // Each message max types is saved as a numbered file and reaches the hypervisor with that file's path under it, so it passes a
 // message on by path. `/explore` runs explore steps on the same memory (`exploring.ts`).
 
+// First, as its LOADED says.
+import { type Code, followCode, ownCode } from "./newcode.ts";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -30,8 +33,8 @@ const HV = fileURLToPath(new URL("../../hv", import.meta.url));
 /** A command whose output is what others told the hypervisor, which memory keeps whole. */
 const OPENS_INBOX = /\bsessions inbox\b/;
 
-/** Under `config.home`'s `.local/share/hypervisor-inputs/`: max's messages. Under `config.store`: `inbox.jsonl`, a line for each take of its messages that failed; `explore.jsonl`, what explore runs found; `alive`, `last-turn` and `downtime-notice.txt`, what each turn's opening is told from (`turns.ts`), and `time.jsonl`, a line for each write of theirs that failed; `judgments.json`, the place of each thing that waits on max, and `ranking.json`, how the ranking of them stands (`queue.ts`), and `queue.jsonl`, a line for each failure to follow the hub. `config.clock` tells the time. `optchat/profiles/<config.profile>/`, by default `hv`'s, is the hypervisor's memory, its usage log among it, and lies where pi-optchat kept it. `config.hub` is where the container hub listens, by default its socket in `config.home`. */
-export function live(config: Config & { profile?: string; hub?: HubConfig; clock?: () => number }): (pi: ExtensionAPI) => void {
+/** Under `config.home`'s `.local/share/hypervisor-inputs/`: max's messages. Under `config.store`: `inbox.jsonl`, a line for each take of its messages that failed; `explore.jsonl`, what explore runs found; `alive`, `last-turn` and `downtime-notice.txt`, what each turn's opening is told from (`turns.ts`), and `time.jsonl`, a line for each write of theirs that failed; `judgments.json`, the place of each thing that waits on max, and `ranking.json`, how the ranking of them stands (`queue.ts`), and `queue.jsonl`, a line for each failure to follow the hub, and `code.jsonl`, one for each time its code on disk could not be followed or did not start. `config.clock` tells the time. `optchat/profiles/<config.profile>/`, by default `hv`'s, is the hypervisor's memory, its usage log among it, and lies where pi-optchat kept it. `config.hub` is where the container hub listens, by default its socket in `config.home`. `config.code` is the code it runs, by default none that it follows. */
+export function live(config: Config & { profile?: string; hub?: HubConfig; clock?: () => number; code?: Code }): (pi: ExtensionAPI) => void {
 	const clock = config.clock ?? Date.now;
 	const hub = config.hub ?? hubOf(config.home);
 	const name = config.profile ?? "hv";
@@ -39,6 +42,14 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; clock
 	const session = sessionOf(config.store, name);
 	const itself = config.store === path.join(config.home, ".local/share/hypervisor") && name === "hv";
 	return (pi) => {
+		/** From when a message comes until the turn it starts has settled: pi counts as idle until that turn runs. */
+		let coming = false;
+		let following: ReturnType<typeof followCode> | undefined;
+		/** pi is about to end for the code on disk: what comes waits for the next start. */
+		let leaving = false;
+		pi.on("input", ({ source }) => {
+			coming ||= source !== "extension";
+		});
 		// Before memory's own handlers, so that a prompt mx refuses is in no memory.
 		keepsRecord(pi, { session, title: itself ? "hypervisor" : `hypervisor of ${profile}`, start: ["env", `HV_STORE=${config.store}`, `HV_PROFILE=${name}`, HV, "start"] });
 		let waiting: ReturnType<typeof handsOver> | undefined;
@@ -78,6 +89,7 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; clock
 				showed(opening);
 				return { action: "transform", text: typed };
 			}
+			coming = false;
 			ctx.ui.notify(refused, "error");
 			ctx.ui.setEditorText(event.text);
 			return { action: "handled" };
@@ -98,8 +110,10 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; clock
 		const failed = (file: string) => (error: unknown) => void append(config.store, file, { at: new Date().toISOString(), error: String(error) }).catch(() => {});
 		/** Starts a turn on what came. With no memory open none starts, and what came waits. */
 		const report = (...came: string[]) => {
+			if (leaving) return false;
 			const taken = memory.report([time.opening(), ...came].join("\n"));
 			if (taken) time.shown();
+			coming ||= taken;
 			return taken;
 		};
 		const keep = (messages: Message[]) => {
@@ -107,7 +121,7 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; clock
 			if (taken && messages.some(({ from }) => from === ASKS_RANKING)) ranker?.taken();
 			return taken;
 		};
-		pi.on("session_start", () => {
+		pi.on("session_start", (_event, ctx) => {
 			time.started();
 			pi.setActiveTools(tools.map((tool) => tool.name));
 			const ask = (body: string) => report(delivered({ id: "", from: ASKS_RANKING, body, at: clock() / 1000 }));
@@ -118,9 +132,23 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; clock
 				failed("inbox.jsonl")(error);
 			}
 			waiting ??= handsOver(session, keep, failed("inbox.jsonl"));
+			following ??= config.code && followCode(
+				config.code,
+				() => !coming && ctx.isIdle() && !ctx.hasPendingMessages() && !explores() && !ctx.ui.getEditorText().trim(),
+				() => {
+					leaving = true;
+					ctx.shutdown();
+				},
+				(error) => {
+					ctx.ui.notify(String(error), "warning");
+					failed("code.jsonl")(error);
+				},
+			);
 		});
 		pi.on("agent_settled", () => waiting?.look());
 		pi.on("session_shutdown", () => {
+			following?.stop();
+			following = undefined;
 			ranker?.stop();
 			ranker = undefined;
 			emptied?.();
@@ -128,9 +156,14 @@ export function live(config: Config & { profile?: string; hub?: HubConfig; clock
 			waiting?.stop();
 			waiting = undefined;
 		});
-		exploring(pi, { store: config.store, usage: path.join(profile, "usage.jsonl"), open });
+		const explores = exploring(pi, { store: config.store, usage: path.join(profile, "usage.jsonl"), open }, () => following?.look());
+		// Last, once all that a turn's end does is done.
+		pi.on("agent_settled", () => {
+			coming = false;
+			following?.look();
+		});
 	};
 }
 
 /** The extension as pi loads it (`pi -e`), configured as `hv` sets the environment. */
-export default live({ ...fromEnvironment(), profile: process.env.HV_PROFILE });
+export default live({ ...fromEnvironment(), profile: process.env.HV_PROFILE, code: ownCode({ ...process.env }) });
