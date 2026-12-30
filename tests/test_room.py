@@ -172,6 +172,11 @@ def test_on_battery_it_is_closed_and_does_not_open(desk: Path, monkeypatch: pyte
     assert refused.returncode == 3 and "it runs on battery" in refused.stderr
 
 
+def test_a_time_that_is_none_opens_nothing_and_says_what_one_is(desk: Path, in_process: Callable, says: Callable) -> None:
+    refused = in_process(room.main, "open", "--until", "22")
+    assert refused.returncode == 2 and "takes a time as HH:MM, not 22" in refused.stderr and says() == (True, None)
+
+
 def test_a_machine_that_takes_work_at_any_time_is_not_opened(kept: Path, in_process: Callable, says: Callable) -> None:
     assert in_process(room.main, "open", "--until", "22:00").returncode == 2 and says() == (False, None)
     assert in_process(room.main, "close").returncode == 2, "it would go on taking work"
@@ -181,7 +186,8 @@ def test_a_machine_that_takes_work_at_any_time_is_not_opened(kept: Path, in_proc
 def others(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     """What the other machines say, by name: `up` or `unreachable`. The desk itself always answers."""
     states = {"pc": "up", "xmg19": "unreachable"}
-    monkeypatch.setattr(room, "readings", lambda: [{"host": name, "state": state} for name, state in [("desk", "up"), *states.items()]])
+    said = lambda: json.dumps([{"host": name, "state": state} for name, state in [("desk", "up"), *states.items()]])  # noqa: E731
+    monkeypatch.setattr(room.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, said() if command[1:] == ["--json"] else "", ""))
     monkeypatch.setattr(room.os, "uname", lambda: os.uname_result(("Linux", "desk", "", "", "")))
     return states
 
@@ -226,6 +232,8 @@ def test_its_heavy_runs_go_into_the_slice_it_names_and_ask_for_no_more_than_that
     here = replace(XMG19, by_word=True, share=room.Share("agentwork.slice", 8))
     asked = lambda needs: room.asked_for(room.Run(needs), ["make", "test"], here, "lamp")  # noqa: E731
     assert (asked("3G").limit, asked("6G").limit) == (6, 8)
+    room.remember("lamp: make test", 12)
+    assert asked("3G").needs == 8, "though it once held more"
     with pytest.raises(SystemExit):
         asked("9G")
     assert "never has more than 8.0G for one run" in capsys.readouterr().err
@@ -610,7 +618,7 @@ def test_on_a_machine_that_takes_work_by_word_a_heavy_run_is_held_by_its_slice_a
     def run(*command: str, **more: str) -> subprocess.CompletedProcess:
         return subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--", "room", *command], env=held | more, capture_output=True, text=True, timeout=120)
     assert f"/{slice}/room-" in run("run", "--needs", "0.1G", "--", "cat", "/proc/self/cgroup").stdout, "a person's run goes whether it is open or not"
-    refused = run("run", "--needs", "0.1G", "--", "echo", "ran", ROOM_MAY="1")
+    refused = run("run", "--may", "--needs", "0.1G", "--", "echo", "ran")
     assert (refused.returncode, refused.stdout) == (3, "") and "while other answers" in refused.stderr
     assert run("open", "--until", time.strftime("%H:%M", time.localtime(time.time() + 3600))).returncode == 0
     assert run("run", "--needs", "0.1G", "--", "echo", "ran", ROOM_MAY="1").stdout == "ran\n"

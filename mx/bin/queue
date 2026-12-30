@@ -570,6 +570,7 @@ def turns(state: State, readings: Sequence[Reading], not_now: Mapping[str, str] 
     and <later> why every worker asked for on a machine is."""
     start, never, why = None, [], {}
     kept = {}  # each machine that waits for one that goes first
+    begun_on = {begun.on.partition("@")[2] for begun in state.starting.values()}
     asleep = {r.target for r in readings if r.state == "unreachable"} - {hosts.here()}
     for item in state.order:
         if begun := state.starting.get(item.name):
@@ -592,7 +593,7 @@ def turns(state: State, readings: Sequence[Reading], not_now: Mapping[str, str] 
         tied = state.only.get(item.name)
         on = [r for r in possible if tied in (None, r.host)]
         first = item.name in state.first
-        said = {r.target: hosts.refusal(r, first) or hosts.by_word(r, readings) or not_now.get(r.target) or kept.get(r.host) for r in on}
+        said = {r.target: hosts.refusal(r, first) or hosts.by_word(r, readings, begun_on) or not_now.get(r.target) or kept.get(r.host) for r in on}
         fits = sorted((r for r in on if not said[r.target]), key=hosts.rank)
         if fits:
             why[item.name] = "after the one before it" if start else "it starts"

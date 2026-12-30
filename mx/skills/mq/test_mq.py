@@ -17,7 +17,7 @@ import forked
 import mq
 
 SCRIPT = Path(__file__).resolve().parent / "mq.py"
-ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+ENV = {**{name: value for name, value in os.environ.items() if name != "ROOM_MAY"}, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
@@ -100,7 +100,7 @@ def test_an_agents_landing_is_refused_before_its_setup_while_the_machine_takes_n
     (tmp_path / "ssh").chmod(0o755)
     branch(repo, "feature", "feature.txt")
     before = git(repo, "rev-parse", "master")
-    env = {**os.environ, **ENV, "ROOM_MAY": "1", "ROOM_DIR": str(tmp_path / "list"), "MACHINES_FILE": str(tmp_path / "machines.json"), "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    env = {**ENV, "ROOM_MAY": "1", "ROOM_DIR": str(tmp_path / "list"), "MACHINES_FILE": str(tmp_path / "machines.json"), "PATH": f"{tmp_path}:{os.environ['PATH']}"}
     done = subprocess.run([SCRIPT, "merge", "feature", "--into", "master", "--check", "echo ran", "--setup", f"touch {tmp_path}/set-up"], cwd=repo, env=env, input="a merge\n",
                           capture_output=True, text=True, timeout=120)
     assert done.returncode == mq.EXIT["refused"] and "while other answers" in done.stdout + done.stderr
