@@ -69,7 +69,7 @@ async function hypervisor(t: TestContext, answer: (request: Request, n: number) 
 			events,
 			send,
 			type: (message: string, extra: object = {}) => send({ type: "prompt", message, ...extra }),
-			settled: async (count: number) => assert.ok(await until(() => events.filter(({ type }) => type === "agent_settled").length >= count, 20_000), `${count} turns never settled: ${JSON.stringify(events.filter(({ method }) => method === "notify"))}`),
+			settled: async (count: number) => assert.ok(await until(() => events.filter(({ type }) => type === "agent_settled").length >= count), `${count} turns never settled: ${JSON.stringify(events.filter(({ method }) => method === "notify"))}`),
 			end: () => (child.stdin.end(), closed),
 			kill: (signal: NodeJS.Signals) => (child.kill(signal), closed),
 		};
@@ -143,7 +143,7 @@ test("P2: a message max typed is saved before the model answers it, and one a cr
 	const hv = await hypervisor(t, (_, n) => ({ text: `made-up answer ${n}`, delay: n < 3 ? 60_000 : 0 }));
 	const first = hv.start();
 	first.type("what runs?");
-	assert.ok(await until(() => hv.turns.length === 1, 20_000));
+	assert.ok(await until(() => hv.turns.length === 1));
 	assert.match(hv.log()[0].text, /what runs\?/, "on disk while the model is still answering");
 	// This one waits in pi's queue behind the turn, where memory does not log it yet.
 	first.type("and what waits?", { streamingBehavior: "steer", images: [{ type: "image", data: PIXEL, mimeType: "image/png" }] });
@@ -151,7 +151,7 @@ test("P2: a message max typed is saved before the model answers it, and one a cr
 	await first.kill("SIGKILL");
 
 	const second = hv.start();
-	assert.ok(await until(() => hv.turns.length === 2, 20_000), "the next start answers without being asked");
+	assert.ok(await until(() => hv.turns.length === 2), "the next start answers without being asked");
 	assert.match(words(hv.turns[1]), /You stopped before you had answered[^]*what runs\?[^]*and what waits\?/);
 	await second.kill("SIGTERM");
 
@@ -176,7 +176,7 @@ test("a message max types, or a ping that arrives, as the hypervisor starts is s
 	const hv = await hypervisor(t, (_, n) => ({ text: `made-up answer ${n}`, delay: n === 1 ? 60_000 : 0 }));
 	tell(hv.store, { from: "agents:board-fix", text: "the migration needs max" }, hv.home);
 	const first = hv.start();
-	assert.ok(await until(() => hv.turns.length === 1, 20_000));
+	assert.ok(await until(() => hv.turns.length === 1));
 	assert.doesNotMatch(words(hv.turns[0]), /You stopped before/);
 	first.type("never mind this one", { streamingBehavior: "steer" });
 	assert.ok(await until(() => hv.pending("inputs").includes("never mind")));
@@ -192,8 +192,8 @@ test("a ping the hypervisor had not answered when it crashed is answered after t
 	const hv = await hypervisor(t, (_, n) => ({ text: `made-up answer ${n}`, delay: n === 1 ? 60_000 : 0 }));
 	tell(hv.store, { from: "agents:board-fix", text: "the migration needs max" }, hv.home);
 	const first = hv.start();
-	assert.ok(await until(() => hv.turns.length === 1, 20_000));
-	assert.ok(await until(() => waits(hv.store, { home: hv.home }).length === 0), "the inbox is done with it");
+	assert.ok(await until(() => hv.turns.length === 1));
+	assert.ok(await until(() => waits(hv.store, { home: hv.home, read: true }).length === 1), "the inbox is done with it");
 	assert.match(words(hv.turns[0]), /Now: [^\n]*\n\[agents:board-fix\] \(sent [^)]*\) the migration needs max/);
 	await first.kill("SIGKILL");
 	const second = hv.start();
@@ -212,10 +212,10 @@ test("a message that names a skill carries its text to the model once in a turn,
 	const carried = (request: Request) => Object.entries(SKILLS).map(([name, text]) => [name, words(request).split(text).length - 1]);
 	ping("what waits on max", "1 of 2 to judge, by your skill ranking.");
 	const first = hv.start();
-	assert.ok(await until(() => hv.turns.length === 1, 20_000));
+	assert.ok(await until(() => hv.turns.length === 1));
 	assert.deepEqual(carried(hv.turns[0]), [["drain", 0], ["exploring", 0], ["ranking", 1]]);
 	ping("what waits on max", "2 of 2 to judge, by your skill ranking.");
-	assert.ok(await until(() => hv.pending("reports").includes("2 of 2")));
+	assert.ok(await until(() => waits(hv.store, { home: hv.home, read: true }).length === 2), "the inbox is done with both");
 	await first.kill("SIGKILL");
 
 	const second = hv.start();
