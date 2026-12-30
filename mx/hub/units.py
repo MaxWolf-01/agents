@@ -367,7 +367,7 @@ class Units:
     def asks(self, session, questions: list, todos: list, memo: Memo) -> list[dict]:
         """The open questions and to-dos as the session page's cards hold them, rendered by its own reader as it renders the
         page, so that a link resolves from the session's repo root: each one's handle, its kind, its headline, detail,
-        recap and what an answer unblocks as HTML, a question's options, and the artefacts it leans on as the page links
+        recap and what an answer unblocks as HTML, a question's options and what the session would take, and the artefacts it leans on as the page links
         them. Where the record asking it was written, by its file's time, is when it last changed. One of a
         kind without a field has it empty."""
         if not questions and not todos:
@@ -387,7 +387,8 @@ class Units:
                     "sig": signed(headline, [o.letter for o in getattr(item, "options", ())], written), "detail": self.page_reader.inline(detail),
                     "recap": self.page_reader.block(item.recap) if getattr(item, "recap", "") else "",
                     "unblocks": self.page_reader.inline(getattr(item, "unblocks", "")),
-                    "options": [{"letter": o.letter, "text": self.page_reader.inline(o.text)} for o in getattr(item, "options", ())],
+                    "options": [{"letter": o.letter, "text": self.page_reader.inline(o.text), "pick": o.pick} for o in getattr(item, "options", ())],
+                    "pick": self.page_reader.pick_line(item) if getattr(item, "options", ()) else "",
                     "links": links}
 
         def rendered() -> list[dict]:

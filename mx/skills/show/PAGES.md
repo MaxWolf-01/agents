@@ -16,6 +16,12 @@ A page the reader pokes at behaves as the house style's How a UI behaves says.
 **Candidates to rule on** (`/mx:improve-codebase-architecture`): a legend for the figure marks, then one card per candidate, titled with what it proposes.
 The before and after figure is the card's centrepiece; around it impact as one line, strength and category as pills, the files, problem and solution in a sentence each, benefits as bullets of six words or fewer, an ADR conflict as a note.
 
+**A page a question links** ([`RULES.md`](../session-page/RULES.md), The notes), for a reader who has to pick and has the card beside it.
+What decides the pick stands on one screen: the options side by side, and only where they differ in what the reader would notice.
+How each works, the cases they agree on, how it was measured and what was considered and dropped are behind a click, or left out.
+`render-lint --one-screen` fails a page that runs past it.
+Where the card's option lines already say it, there is no page.
+
 **An interface, before or after it is built** ([`examples/cli-usage-scenarios-and-architecture.html`](examples/cli-usage-scenarios-and-architecture.html)), for a reader who judges the interface and trusts the code behind it.
 The interface is the commands themselves, highlighted, never a diagram of them; commands, output and comments are coloured apart.
 

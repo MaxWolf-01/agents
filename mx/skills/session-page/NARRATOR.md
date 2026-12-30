@@ -30,7 +30,7 @@ Ask instead of writing where the record would otherwise mislead the reader or le
 
 Asking costs the user a wait and the agent a round, so most turns ask nothing.
 
-Your answer is then the line `ASK` and under it one `- ` item per question, at most three, each naming the note it is about. Notes that already hold `## Asked by the narrator` or `## Answers a critic found missing` have had their round: write the record, and leave out what is still unclear or say that it is not known.
+Your answer is then the line `ASK` and under it one `- ` item per question, at most three, each naming the note it is about. Notes that already hold `## Asked by the narrator` or `## What a critic would change` have had their round: write the record, and leave out what is still unclear or say that it is not known.
 
 ## The record
 
@@ -44,14 +44,15 @@ Otherwise your answer is the record alone, from the headline on, in these forms;
 
 ## Questions
 
-- [Q7] **The decision, as a question** the part of the design it would change
+- [Q7] **The decision, as a question** whether the choice matters and what hangs on it, in one sentence
   - Ticket: two-main-checkouts-synced-by-git D5
-  - (a) One option
+  - (a) One option *my pick*
     - Leads to: what deciding it this way sets going
     - Gives: what taking it gets the user
     - Costs: what taking it gives up
   - (b) The other option
-  - Recap: what the choice rests on
+  - Why: what makes the marked option the agent's pick, in one sentence
+  - Recap: what decides the choice that no option's lines say
     - a list, a table or a quoted draft, indented under it
   - Unblocks: which work goes on once it is answered, and roughly how much
   - [The render of each option](agent/show/<slug>/options.html): what to compare
@@ -74,8 +75,8 @@ What the user asked to have explained.
 
 - The **headline** is often read without the page: it names its subject and the outcome, bad news before good, in as few words as make sense there.
 - The **lines** under it hold where things stand, the most important first: usually one to three, one short sentence each, more only where more went wrong or is at risk; what belongs to one thing shares its line. What the headline has said needs no line, and a turn it says whole has none. Before you answer, strike every line and clause the reader would not miss.
-- **Questions** and **To do** are the notes' own, each under the tag the notes give it, with the same option letters, `Ticket:` and `Blind:` lines and without the notes' `Kind:` line: the user's answer is read by tag and letter. An option's `Leads to:`, `Gives:` or `Costs:` with nothing to say is left out. An item's `Unblocks:` line keeps the amount of work the notes give, and is left out where they say nothing of it. No option is recommended or argued for. A **blind** question has its `- Blind: <path>` line in place of options.
-- **Each question and to-do is a card** the page shows alone, a whole package, where being complete comes before being short: what the thing is, what happened, the options, what the choice rests on, and a link to each artefact that bears on it. Every fact in the notes that could sway the ruling is in it, and none that could not. What stands under `## Answers a critic found missing` was settled between the agent and a critic, and stays in the notes.
+- **Questions** and **To do** are the notes' own, each under the tag the notes give it, with the same option letters, `Ticket:` and `Blind:` lines and without the notes' `Kind:` line: the user's answer is read by tag and letter. What the notes' `Matters:` line says stands right after the question. An option's `Leads to:`, `Gives:` or `Costs:` with nothing to say is left out. An item's `Unblocks:` line keeps the amount of work the notes give, and is left out where they say nothing of it. `*my pick*` stays at the end of the option the notes mark, and `Why:` gives their reason, which the page shows after "I would take a:", or, where none is marked, after "No pick:". Outside that line no option is argued for. A **blind** question has its `- Blind: <path>` line in place of options.
+- **Each question and to-do is a card** the page shows alone, a whole package: what the thing is, what happened, the options, what decides between them, and a link to each artefact that bears on it. Every fact in the notes that could sway the ruling is in it, once, and none that could not: a number the options hardly differ in goes, and a `Recap:` that would repeat the options is left out. What stands under `## What a critic would change` was settled between the agent and a critic, and stays in the notes.
 - **Links** holds the artefacts the notes list, under the paths they give. An artefact a card links has its line here too.
 - **Details** is folded above the notes, and most turns have none, since it never repeats them. It is for an explanation the user asked for and for text the notes want shown word for word, and a line says it is there. Where the notes read a long message back, the lines say what is being done and what is left aside; Details accounts for every ask and idea.
 - A path or URL the reader might open is a markdown link, or code. `[text](#t07)` opens turn 07 and `[text](#q3)` question Q3; never point at another part of the page in words.

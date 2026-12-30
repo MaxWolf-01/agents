@@ -381,6 +381,8 @@ def test_a_session_shows_a_successor_coming_and_going(w: InProcess, agent: Path)
     w.clock.tick()
     settled(w)
     assert w.view(ONE)["needs_you"] == {"questions": 1, "todos": 0, "unseen": False}
+    [ask] = w.view(ONE)["asks"]
+    assert ([(o["letter"], o["pick"]) for o in ask["options"]], "I would take a: it is shorter" in ask["pick"]) == ([("a", True), ("b", False)], True)
 
     succ_id = "cccccccc-0000-4000-8000-000000000003"
     succ = w.home / ".claude" / PAGES / succ_id
