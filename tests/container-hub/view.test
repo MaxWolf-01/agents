@@ -2120,6 +2120,8 @@ def files_into_a_note_of_the_session_page(w: World) -> None:
     def through(tab, where: str) -> None:
         tab.wait_for_function(f"!!{SIDEBAR_PAGE}?.contentWindow.waitingBatch")
         page = w.frame_at(f"/{ANSWERING}/index.html", tab)
+        if page.is_visible("#views"):  # a page this narrow opens on the turns
+            page.click("#views [data-view=tasks]")
         page.click('.t-row[data-handle="Q1"] [data-act=note]')
         note = page.locator(".note-in")
         for how in ("drop", "paste-items"):
