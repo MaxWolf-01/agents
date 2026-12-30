@@ -150,7 +150,7 @@ class Fleet:
         patch.setattr(leading, "hear", self.hear)
         patch.setattr(leading, "ThreadPoolExecutor", OneByOne)  # one stands in for all of them
         patch.setattr(queue, "ThreadPoolExecutor", OneByOne)
-        patch.setattr(leading, "ask_around", lambda machines, here, run=None, ask=leading.ask_around: ask(machines, here, self.asks_who_leads))
+        patch.setattr(leading, "ask_around", lambda machines, here, run=None, ask=leading.ask_around: ask(machines, here, run or self.asks_who_leads))
         patch.setattr(lead, "time", queue.time)
         patch.setattr(lead, "run_on", self.run_on)
         patch.setattr(lead, "subprocess", SimpleNamespace(run=self.runs_on_it, call=subprocess.call, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL))

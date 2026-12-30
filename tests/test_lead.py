@@ -456,7 +456,7 @@ def test_a_lead_that_moves_on_with_every_answer_keeps_nobody_asking(fleet: Fleet
     with fleet.as_(PC):
         rises = iter(range(1, 99))
         leading.ask_around(MACHINES[:2], "pc", lambda to, words: (0, f"lead={next(rises)} laptop pc\n"))
-        assert next(rises) < 99
+        assert 1 < leading.heard().number < 99
 
 
 # --- what one machine did that another has to hear
