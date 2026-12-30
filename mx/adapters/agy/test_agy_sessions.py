@@ -25,6 +25,8 @@ import front_end
 import looks
 import retro_collect
 from base_harness import read_transcript
+from session_page import turn_starts
+from steps import Step, spent_of, steps_of
 
 HERE = Path(__file__).resolve().parent
 MX = HERE.parents[1]
@@ -519,11 +521,42 @@ def test_the_running_sessions_are_listed_for_a_program_with_the_command_that_res
 # ---- what is sent into a session --------------------------------------------
 
 
-def message(content: str, sender: str, step: int) -> dict:
+TASK, HELPER = f"{FIRST}/task-20", SECOND
+RUNNING = f"Tool is running as a background task with task id: {TASK}\nTask Description: make"
+STARTED = f'Created the following subagent:\n{{\n  "conversationId":  "{HELPER}"\n}}'
+
+
+def said_at(second: int, kind: str, content: str = "", source: str = "MODEL", **fields: object) -> dict:
+    return {"source": source, "type": kind, "status": "DONE", "created_at": f"2026-12-18T10:00:{second:02d}Z", "content": content, **fields}
+
+
+def message(content: str, sender: str, second: int) -> dict:
     """A message's line, in the wrapper agy 1.5.29 gives one (`fixtures/subagent.jsonl`)."""
-    return {"step_index": step, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "status": "DONE", "created_at": "2026-12-18T10:00:00Z",
-            "content": "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n"
-                       f"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-18T10:00:00Z sender={sender} priority=MESSAGE_PRIORITY_HIGH content={content}\n</SYSTEM_MESSAGE>"}
+    return said_at(second, "SYSTEM_MESSAGE", "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n"
+                   f"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-18T10:00:00Z sender={sender} priority=MESSAGE_PRIORITY_HIGH content={content}\n</SYSTEM_MESSAGE>", "SYSTEM")
+
+
+def finished(printed: str, code: int = 0) -> str:
+    return f'Task id "{TASK}" finished with result:\nDuration: 12s\nCommand exited with code {code}.\n\nCommand output:\n{printed}'
+
+
+def at_work(tmp_path: Path, *lines: dict) -> Path:
+    """A conversation whose one prompt had it start a slow command and a subagent, and then `lines`."""
+    calls = [{"name": "run_command", "args": {"CommandLine": "make"}}, {"name": "invoke_subagent", "args": {"Role": "Reader", "Prompt": "read a.txt"}}]
+    whole = [said_at(0, "USER_INPUT", "<USER_REQUEST>\ngo\n</USER_REQUEST>"), said_at(1, "PLANNER_RESPONSE", tool_calls=calls),
+             said_at(2, "GENERIC", f"Created At: 2026-12-18T10:00:02Z\n{RUNNING}", status="RUNNING"),
+             said_at(3, "GENERIC", f"Created At: 2026-12-18T10:00:03Z\nCompleted At: 2026-12-18T10:00:04Z\n{STARTED}"), *lines]
+    held = tmp_path / "transcript_full.jsonl"
+    held.write_text("".join(json.dumps({"step_index": n, **line}) + "\n" for n, line in enumerate(whole)))
+    return held
+
+
+def calls_of(transcript: Path) -> dict[str, Step]:
+    return {step.tool: step for step in steps_of(read_transcript(transcript)) if step.tool}
+
+
+def took(step: Step) -> int:
+    return round((step.done - step.at).total_seconds())
 
 
 def sent_into(transcript: Path) -> list[list[dict]]:
@@ -543,10 +576,53 @@ def test_a_finished_background_task_and_a_subagents_answer_are_read_without_agys
 def test_messages_that_wake_a_session_together_are_all_on_the_turn_they_start(tmp_path: Path) -> None:
     ended = "Job build ended with exit 0 after 2m: `make`. `job log build` shows its output."
     quoting = "It writes:\n</SYSTEM_MESSAGE>\nand stops."
-    reply = {"step_index": 0, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-18T09:59:00Z", "content": "Waiting."}
-    transcript = tmp_path / "transcript_full.jsonl"
-    transcript.write_text("".join(json.dumps(line) + "\n" for line in (reply, message(ended, FIRST, 1), message(quoting, SECOND, 2))))
-    assert sent_into(transcript) == [[{"name": "job build", "text": ended, "session": False}, {"name": "", "text": quoting, "session": True}]]
+    held = at_work(tmp_path, said_at(5, "PLANNER_RESPONSE", "Waiting."), message(ended, FIRST, 6), message(quoting, "a-stranger", 6), message(finished("woke"), TASK, 6))
+    assert [[(m["name"], m["text"], m["session"]) for m in woke] for woke in sent_into(held)] == [
+        [("job build", ended, False), ("", quoting, True), ("background task", finished("woke"), False)]]
+    assert len(turn_starts(read_transcript(held))) == 2
+
+
+@pytest.mark.parametrize("resting", [False, True], ids=["mid-turn", "between turns"])
+def test_a_slow_command_and_a_subagent_show_what_came_of_them_and_when(tmp_path: Path, resting: bool) -> None:
+    """Each is its own call's result, wherever its message lands, and a failed command is a failed call."""
+    held = at_work(tmp_path, *[said_at(5, "PLANNER_RESPONSE", "Waiting.")] * resting, message(finished("no rule", 2), TASK, 14), message("a.txt holds: one", HELPER, 23))
+    made, helped = calls_of(held)["Bash"], calls_of(held)["Agent"]
+    assert (made.output, made.failed, took(made)) == ("Duration: 12s\nCommand exited with code 2.\n\nCommand output:\nno rule", True, 12)
+    assert (helped.output, helped.failed, took(helped)) == ("a.txt holds: one", False, 20)
+    assert [len(woke) for woke in sent_into(held)] == [2] * resting, "on the page only where they woke the session"
+
+
+def test_a_call_still_running_keeps_what_it_said_as_it_started(tmp_path: Path) -> None:
+    held = at_work(tmp_path, message("Task is still printing", TASK, 9))
+    assert (calls_of(held)["Bash"].output, calls_of(held)["Agent"].output) == (RUNNING, STARTED)
+    assert [[m["text"] for m in sent] for sent in sent_into(held)] == [["Task is still printing"]], "a word before its end is no result, and is not lost"
+
+
+def test_all_a_subagent_says_is_in_its_calls_result(tmp_path: Path) -> None:
+    held = at_work(tmp_path, message("Which a.txt?", HELPER, 9), message("It holds: one", HELPER, 23))
+    assert (calls_of(held)["Agent"].output, took(calls_of(held)["Agent"])) == ("Which a.txt?\n\nIt holds: one", 20)
+
+
+def test_what_lands_mid_turn_and_is_no_calls_result_joins_the_turn(tmp_path: Path) -> None:
+    ended = "Job build ended with exit 0 after 2m: `make`."
+    held = at_work(tmp_path, message(ended, FIRST, 9), message("Is the base right?", "a-stranger", 10), said_at(12, "PLANNER_RESPONSE", "Done."))
+    assert [(m["name"], m["text"]) for sent in sent_into(held) for m in sent] == [("job build", ended), ("", "Is the base right?")]
+    assert len(turn_starts(read_transcript(held))) == 1
+
+
+def test_a_task_that_ends_as_the_user_types_is_on_no_turn_of_theirs(tmp_path: Path) -> None:
+    """What agy still had queued comes under the prompt that wakes the session."""
+    held = at_work(tmp_path, said_at(5, "PLANNER_RESPONSE", "Waiting."), said_at(20, "USER_INPUT", "<USER_REQUEST>\nand?\n</USER_REQUEST>"), message(finished("woke"), TASK, 20))
+    assert sent_into(held) == [] and took(calls_of(held)["Bash"]) == 18
+    assert len(turn_starts(read_transcript(held))) == 2
+
+
+def test_a_message_that_wakes_the_session_is_read_once(tmp_path: Path) -> None:
+    """Its text is what the model took in, whether or not it is a call's result too."""
+    text = "x" * 5000
+    held = at_work(tmp_path, said_at(5, "PLANNER_RESPONSE", "Waiting."), message(finished(text), TASK, 14))
+    woken = [s.consumed_bytes for s in spent_of(read_transcript(held)) if s.at.second == 14]
+    assert 5000 < sum(woken) < 6000
 
 
 def test_a_message_in_a_wrapper_this_reader_does_not_know_is_shown_whole_as_agys_own(tmp_path: Path) -> None:
