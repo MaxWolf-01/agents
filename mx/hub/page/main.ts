@@ -39,7 +39,7 @@ import * as Events from "./events.ts";
 import { fitted as fittedIn, isStep, percent, scaledAbout, sizeOf, stepped } from "./zoom.ts";
 import { mount } from "./mount.ts";
 import { ago as agoAt } from "./times.ts";
-import { type Shown, type Whole, acceptIndex, freshened, lacks, letGo, merged, NOT_READ, overtaken, readingRetry, settledBy, shownOf, unreadHost, vid, visitedAt, withNumbers } from "./reading.ts";
+import { type Shown, type Whole, acceptIndex, freshened, lacks, letGo, merged, NOT_READ, overtaken, overtakenClose, readingRetry, settledBy, shownOf, unreadHost, vid, visitedAt, withNumbers } from "./reading.ts";
 
 const RESTART = "__RESTART__"; // the hub writes in the command that brings it back
 const CODE = "__CODE__"; // the version of the code this tab runs, as the hub names it (newCode)
@@ -748,6 +748,10 @@ function route(href, U, win = window, el = null) {
     body: JSON.stringify({ ...(hostOf(U) === host && { unit: keyOf(U) }), target, by: "user", ...(phone() && { aside: true }) }) })
     // a link to the copy of another host's session page names that host's unit (`host`), as this tab keys it
     .then((r) => r.json()).then((r) => (r.host ? { ...r, unit: keyIn(r.host, r.unit) } : hosted(host, r))).then((r) => {
+      if (r.unit && r.id && (r.action === "reopened" || r.action === "added")) {
+        for (const p of overtakenClose(pending, r.unit, r.id)) pending.delete(p);
+        keepChange(r.unit, r.at, (s) => { const m = s.members.find((x) => x.group === r.unit && x.mid === r.id); if (m) m.closed = false; });
+      }
       const does = Links.opened(r, U, phone());
       if (!does) return;
       if ("board" in does) return openBoard(does.board, U);
@@ -4050,6 +4054,9 @@ async function heard(ev, host = home) {
   if (ev.type === "fresh") return freshen(host === home ? null : host, ev);
   if (ev.type === "launch") return launchAt(ev);
   if (ev.type === "visit") return layOver(ev.unit.includes("/") ? hostOf(ev.unit) : null, ev);
+  if (ev.type === "added" || ev.type === "reopened") {
+    for (const p of overtakenClose(pending, ev.unit, ev.id)) pending.delete(p);
+  }
   const inLayout = !!ws?.view(vid(ev.unit, ev.id));
   const own = pending.has(ownOpens.get(vid(ev.unit, ev.id))); // asked before the read, which may hold it and end its wait
   await refresh(Events.changedBy(ev), host);

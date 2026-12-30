@@ -84,6 +84,10 @@ export function readingRetry(readingUnits: ReadonlySet<string>, readingFound: { 
 export const overtaken = <C extends { what: string; body: { unit?: string } }>(pending: Iterable<C>, unit: string, index?: Pick<Index, "read_at"> | null): C[] =>
   typeof index?.read_at === "number" ? [] : [...pending].filter((p) => p.what === "visit" && p.body.unit === unit);
 
+/** Pending `close` changes for `(unit, id)` overtaken by an `added` or `reopened` of the same member. */
+export const overtakenClose = <C extends { what: string; body: { unit?: string; id?: string } }>(pending: Iterable<C>, unit: string, id: string): C[] =>
+  [...pending].filter((p) => p.what === "close" && p.body.unit === unit && p.body.id === id);
+
 const newest = <T>(all: T[], newer: (a: T, b: T) => boolean): T | null =>
   all.reduce<T | null>((a, b) => (a === null || newer(b, a) ? b : a), null);
 

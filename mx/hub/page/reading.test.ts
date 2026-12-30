@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { index, NET, row } from "./fixtures.ts";
-import { acceptIndex, freshened, lacks, letGo, merged, NOT_READ, overtaken, readingRetry, settledBy, shownOf, unreadHost, visitedAt, withNumbers } from "./reading.ts";
+import { acceptIndex, freshened, lacks, letGo, merged, NOT_READ, overtaken, overtakenClose, readingRetry, settledBy, shownOf, unreadHost, visitedAt, withNumbers } from "./reading.ts";
 
 const both = (own: object, theirs: object) => merged(NET, index([], own), [["laptop", index([], theirs)]]);
 
@@ -80,9 +80,11 @@ test("a unit's details are read again when the index names others, when a hub th
 });
 
 test("a visit the hub tells of takes the place of this tab's own of that unit on an older hub, and waits for read_at on a newer one", () => {
-  const change = (what: string, unit: string) => ({ what, body: { unit } }), mine = change("visit", "a");
+  const change = (what: string, unit: string, id?: string) => ({ what, body: { unit, ...(id && { id }) } }), mine = change("visit", "a");
   expect(overtaken([mine, change("visit", "b"), change("dismiss", "a")], "a")).toEqual([mine]);
   expect(overtaken([mine], "a", { read_at: 100 })).toEqual([]);
+  const closed = change("close", "a", "m1");
+  expect(overtakenClose([closed, change("close", "a", "m2"), change("close", "b", "m1")], "a", "m1")).toEqual([closed]);
 });
 
 test("an older read_at never overwrites a newer one, nor a stale read a fresh one of the same time", () => {

@@ -642,9 +642,9 @@ class Units:
             if not self.stale:
                 self.last_from = began, self.common["live"]
             self.publish(view, details, self.last_from[0] if self.stale else began)
-            if heard != set() and (listening := [seen for q in list(self.kept.listeners) if (seen := self.kept.seen_by.get(q))]):
-                for seen in listening:  # a request may show it to that tab, and the next round find it undone
-                    seen.append(self.last_digest)
+            if heard != set():
+                for q in list(self.kept.listeners):  # a request may show it to that tab, and the next round find it undone
+                    self.kept.seen_by.setdefault(q, []).append(self.last_digest)
             self.news.set()
             return self.last
         except BaseException:  # what it took is read again, with everything else

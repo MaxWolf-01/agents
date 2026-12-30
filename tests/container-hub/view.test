@@ -1569,6 +1569,8 @@ def what_a_tab_reads_as_it_opens(w: World) -> None:
     w.registered(work, w.t0 - 307, account=".claude-work")
     w.opened(w.page("show/work/index.html", "<h1>work</h1>"), work)
     fakes.kept_status(w.home, work, w.home / ".claude-work", time.time(), limits=[fakes.week_limit(10, time.time() + 3700)])
+    until(lambda: any(u["unit"] == ORCHESTRATOR and u.get("needs_you") for u in w.api("/api/hub")["units"]),
+          "the hub's index to have read the new turn record before the fresh tab opens")
     page, indexed, visited, loads, slow = w.context.new_page(), [], [], [], []
     details = Details(page)
     page.on("requestfinished", lambda r: r.url.endswith("/api/hub") and indexed.append(r))

@@ -473,7 +473,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.unreachable(host, asked, method, e, wait)
         if status == 304:  # the browser holds the body
             return self.not_modified(got)
-        if method == "POST" and status == 200:
+        if method == "POST" and status == 200 and asked != "/api/visit":
             self.hub.peers.ask_after_write(host, posted_units(body), headers)
         extra = {k: v for k in ("Cache-Control",) if (v := got.get(k))}
         if location := got.get("Location"):

@@ -155,8 +155,6 @@ class Peers:
                         self.confirmed.add((host, path))
                     entry = self.reads.get(host, {}).get(path, {})
                     at, body = entry.get("at"), entry.get("body")
-                if was_failed:
-                    self.tell_relay(host, {"type": "reached"})
                 if changed:
                     units = [] if path == "/api/hub" else [urllib.parse.unquote(path.removeprefix("/api/u/"))]
                     self.tell_relay(host, {"type": "disk", "units": units})
@@ -212,16 +210,21 @@ class Peers:
         """Note how the peer met a request sent at `asked_at`, by time.monotonic(): with an answer, or `failed`. Whether
         it is slow now."""
         now = time.monotonic()
-        if failed is None:
-            self.last_heard[host] = now
-            self.failed.pop(host, None)
-            if now - asked_at <= READ_WAIT:
+        was_failed = False
+        with self.lock:
+            if failed is None:
+                self.last_heard[host] = now
+                was_failed = self.failed.pop(host, None) is not None
+                if now - asked_at <= READ_WAIT:
+                    self.slow_peers.discard(host)
+            elif self.slow(host, failed):
+                self.slow_peers.add(host)
+            else:
                 self.slow_peers.discard(host)
-        elif self.slow(host, failed):
-            self.slow_peers.add(host)
-        else:
-            self.slow_peers.discard(host)
-        return host in self.slow_peers
+            is_slow = host in self.slow_peers
+        if was_failed:
+            self.tell_relay(host, {"type": "reached"})
+        return is_slow
 
     def read_wait(self, host: str) -> float:
         """Seconds the peer has to answer a read."""
@@ -286,7 +289,8 @@ class Peers:
         reads, now = self.last_reads(host), self.clock.time()
         unread = []
         with self.lock:
-            body_changed = path not in reads or reads[path].get("body") != data
+            strip = lambda d: {k: v for k, v in d.items() if k not in ("read_at", "heard_at", "stale")} if isinstance(d, dict) else d
+            body_changed = path not in reads or strip(reads[path].get("body")) != strip(data)
             changed = body_changed
             reads[path] = {"at": now, "body": data}
             if path == "/api/hub":

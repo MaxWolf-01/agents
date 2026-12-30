@@ -202,7 +202,7 @@ try:
     again = {kind: request("GET", "/h/laptop" + url)[2] for kind, url in looks.items()}
     settles("looked at again unchanged, a page, the index and a unit bring no body over the laptop's socket", dict.fromkeys(looks, [0]),
             lambda: {kind: came(url)[before[kind]:] for kind, url in looks.items()})
-    without_read_at = lambda d: {k: ({kk: vv for kk, vv in v.items() if kk != "read_at"} if isinstance(v, dict) else v) for k, v in d.items()}
+    without_read_at = lambda d: {k: ({kk: vv for kk, vv in v.items() if kk not in ("read_at", "heard_at")} if isinstance(v, dict) else v) for k, v in d.items()}
     check("...each answered whole all the same", without_read_at(first), without_read_at(again))
     drawing.write_text("<!doctype html><p>drawn anew</p>")
     check("...and the page, changed there, is the new one", True, b"drawn anew" in request("GET", "/h/laptop" + looks["a page"])[2])
@@ -350,7 +350,7 @@ try:
             within=10)
     request("POST", "/api/open", {"target": str(shown), "session": SECOND}, to=laptop.socket)
     settles("...and the same stream says so and carries its events", ["reached", "added"],
-            lambda: [e["type"] for e in heard[1:][-8:] if e["type"] in ("reached", "added")][-2:])
+            lambda: [e["type"] for e in heard[1:] if e["type"] in ("reached", "added")][-2:])
     laptop.stop()
     settles("with the laptop down, its index is what it last answered, marked unreachable, its sessions not ended",
             (200, {SESSION: "idle", SECOND: "busy"}, True),
