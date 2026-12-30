@@ -51,6 +51,14 @@ ROW = ("context", "visited", "needs_you", "agent_opened_at")
 """What a unit's row of the rail's index holds that a numbers event carries whole, for the tab to lay over the index
 it holds: what the statusline's numbers and a visit change, and nothing else of the index does."""
 
+KEPT_UNIT = {
+    "session": (str, type(None)), "account": (str, type(None)), "state": (str, type(None)), "dismissed": (bool,),
+    "started": (int, float), "last": (int, float), "prompted": (int, float, type(None)), "visited": (int, float),
+    "pinned": (dict, type(None)), "context": (dict, type(None)), "needs_you": (dict, type(None)),
+    "tty_job": (dict, type(None)), "pages": (list,), "members": (list,),
+}
+"""Fields a kept unit's row must carry, and the types they take, for the rail and its digest to hold."""
+
 REGISTRY, KILLED, RECORDER, STATUSLINES, UNITS = ("registry",), ("killed",), ("recorder",), ("statusline",), ("units",)
 SPENDER, HOURS, PURPOSES, JUDGED, RANKING, PLANS = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("ranking",), ("plans",)
 """The readers that are no unit, beside JOBS: the session registry, the sessions that closed unexpectedly and what records them, the statusline inputs and the names of the units'
@@ -355,8 +363,8 @@ class Units:
 
     def hub_read(self) -> tuple[dict, dict[str, str]]:
         """hub_view, and the digest of each unit's details (DETAIL) as kept with its view: at once, as the last read had
-        them, while units are left to read anew (stale)."""
-        if self.stale:
+        them, while units are left to read anew (stale), once any unit let go of at start has been read."""
+        if self.stale and self.last:
             return self.last
         with self.disk.reading:
             return self.read_hub()
@@ -418,8 +426,8 @@ class Units:
 
     def take_up(self, fd: int | None = None) -> None:
         """Start from what a hub before this one last read, handed on in `fd` (hand_on) or else kept, each session's unit as
-        the registry has it now. What this one cannot make a rail of, a torn file or other code's, is let go, and
-        everything read before the first answer."""
+        the registry has it now.
+        A unit that cannot be taken up is let go and read before the first answer while the rest is served as kept; a whole read that cannot be made into a rail, a torn file or other code's, is let go and everything read before the first answer."""
         try:
             if fd is None:
                 last = self.last_kept()
@@ -431,28 +439,68 @@ class Units:
             view, details = last["read"]
             live, rows, moved, marked = self.sources.registry(), {}, set(), set()
             at, before = last.get("at", self.clock.time()), last.get("live", live)  # a hub from before these hands on what it just read
-            for unit in view["units"]:
-                key, session = unit["unit"], unit["session"]
-                if (state := self.disk.stamp(self.kept.state_file(key))) is None:  # gone since
+            if not (isinstance(view, dict) and isinstance(details, dict) and isinstance(view["units"], list)
+                    and isinstance(before, dict) and isinstance(at, (int, float)) and not isinstance(at, bool)):
+                raise TypeError("malformed kept read")
+            row_digests, dropped = {}, False
+            for i, unit in enumerate(view["units"]):
+                try:
+                    taken = self.take_up_unit(unit, details, live, before, at)
+                except Exception as e:
+                    name = unit["unit"] if isinstance(unit, dict) and isinstance(unit.get("unit"), str) and unit["unit"] else f"#{i}"
+                    print(f"letting go of kept unit {name}: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+                    dropped = True
                     continue
-                if state[1] > at * 1e9:
+                if taken is None:
+                    continue
+                key, row, digest, row_digest, is_marked, is_moved = taken
+                if is_marked:
                     marked.add(key)
-                if live.get(session) != before.get(session):
+                if is_moved:
                     moved.add(key)
-                    unit = self.as_registered(unit, live.get(session))
-                rows[key] = {**unit, "number": None}, details[key]
+                rows[key], row_digests[key] = (row, digest), row_digest
             view = {**view, "units": rail_order([dict(row) for row, _ in rows.values()])}
             details = {key: details[key] for key in rows}
+            self.row_digests = row_digests
             self.view_digest_of(view, details)
             self.queue.life.update({k: last["life"][k] for k in self.queue.life})
         except Exception as e:  # any shape another version's code may give it
+            self.row_digests.clear()
             return print(f"starting from nothing: what the hub last read is not to be read ({type(e).__name__}: {e})", file=sys.stderr, flush=True)
-        self.last, self.last_from = (view, details), (at, live)
+        self.last, self.last_from = None if dropped else (view, details), (at, live)
         self.common["live"] = live
         self.rows.update(rows)
         running = {key for key, (row, _) in rows.items() if row["session"] in live}
         for key in (*moved, *running, *rows):  # the order they are read anew in
             self.stale.setdefault(key, AHEAD if key in marked else UNHEARD)
+
+    def take_up_unit(self, unit: object, details: dict, live: dict, before: dict, at: float) -> tuple[str, dict, str, tuple, bool, bool] | None:
+        """One kept unit, as the registry has it now and checked for the rail; None where its state file is gone."""
+        if not isinstance(unit, dict):
+            raise TypeError(f"unit: {type(unit).__name__}")
+        key = unit["unit"]
+        if not isinstance(key, str) or not key:
+            raise TypeError(f"unit: {key!r}")
+        if (state := self.disk.stamp(self.kept.state_file(key))) is None:  # gone since
+            return None
+        for field, types in KEPT_UNIT.items():
+            value = unit[field]
+            if not isinstance(value, types) or (isinstance(value, bool) and bool not in types):
+                raise TypeError(f"{field}: {type(value).__name__}")
+        if (pinned := unit["pinned"]) is not None and not (
+            isinstance(pinned["place"], int) and not isinstance(pinned["place"], bool)
+            and isinstance(pinned["at"], (int, float)) and not isinstance(pinned["at"], bool)
+        ):
+            raise TypeError("pinned")
+        digest = details[key]
+        if not isinstance(digest, str):
+            raise TypeError(f"digest: {type(digest).__name__}")
+        is_marked, session = state[1] > at * 1e9, unit["session"]
+        is_moved = live.get(session) != before.get(session)
+        if is_moved:
+            unit = self.as_registered(unit, live.get(session))
+        row = {**unit, "number": None}
+        return key, row, digest, self.row_digest(row), is_marked, is_moved
 
     def as_registered(self, row: dict, entry: dict | None) -> dict:
         """A unit's row with what its session's registry entry says since the row was read. Whether a `busy` session's turn is
@@ -579,10 +627,13 @@ class Units:
             self.stale.pop(key)
         if part := bool(self.stale):
             self.stale.update(dict.fromkeys((moved if heard is None else again) & self.stale.keys(), AHEAD))
-            anew = next((k for k, how in list(self.stale.items()) if how == AHEAD), next(iter(self.stale)))
-            if self.stale[anew] == AHEAD:
-                self.stale[anew] = ASKED
-            again = again - self.stale.keys() | {anew}
+            if self.last is None:
+                again = again - self.stale.keys()
+            else:
+                anew = next((k for k, how in list(self.stale.items()) if how == AHEAD), next(iter(self.stale)))
+                if self.stale[anew] == AHEAD:
+                    self.stale[anew] = ASKED
+                again = again - self.stale.keys() | {anew}
             self.disk.watch.reads += 1
         self.disk.looking.unanswered = False
         units, details = [], {}
