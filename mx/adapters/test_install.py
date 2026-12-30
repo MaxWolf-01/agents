@@ -478,8 +478,37 @@ def test_the_service_moves_with_the_mx_and_starts_anew(home: Path) -> None:
     for version in ("1.0.2", "1.0.3"):
         plugin = with_keep(home / version)
         assert keep_service.put_in_place([(version, plugin)], ask=lambda *command: asked.append(command[2:])) == {}
-        assert f"ExecStart={plugin}/bin/keep watch\n" in (home / ".config/systemd/user/mx-keep.service").read_text()
+        assert f"ExecStart={plugin}/bin/keep watch\n" in unit(home)
     assert asked == [("daemon-reload",), ("enable", "--quiet", "mx-keep.service"), ("restart", "mx-keep.service")] * 2
+
+
+def unit(home: Path) -> str:
+    return (home / ".config/systemd/user/mx-keep.service").read_text()
+
+
+def test_the_service_follows_an_mx_that_claude_code_put_beside_its_own(home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    old, new, elsewhere = with_keep(home / "cache/1.0.9"), with_keep(home / "cache/1.0.10"), with_keep(home / "checkout/1.0.11")
+    keep_service.follow("1.0.10", new)
+    assert not (home / ".config").exists(), "only `install` puts it in place"
+    program(home.parent / "bin/systemctl")
+    keep_service.put_in_place([("1.0.9", old)], ask=lambda *_: None)
+
+    def put(found: list) -> dict[str, str]:
+        moved.extend(found)
+        return {"mx-keep.service": "exited 1"}
+    moved = []
+    monkeypatch.setattr(keep_service, "put_in_place", put)
+    for version, plugin in (("1.0.9", old), ("1.0.11", elsewhere), ("1.0.10", new)):
+        keep_service.follow(version, plugin)
+    assert moved == [("1.0.10", new)] and "exited 1" in capsys.readouterr().err
+
+
+def test_a_user_whose_services_end_with_the_login_is_told(home: Path, capsys: pytest.CaptureFixture) -> None:
+    program(home.parent / "bin/systemctl")
+    plugin = with_keep(home / "mx")
+    for there in (home / "no", home):
+        keep_service.put_in_place([("1.0.9", plugin)], ask=lambda *_: None, lingers=there)
+    assert capsys.readouterr().err.count("enable-linger") == 1
 
 
 def test_a_service_that_does_not_start_is_a_failure_by_its_name(home: Path) -> None:
