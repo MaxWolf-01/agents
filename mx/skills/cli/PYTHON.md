@@ -2,7 +2,7 @@
 
 All Python CLI scripts use tyro for argument parsing, never argparse, click, or fire.
 
-Standalone scripts declare tyro and their other dependencies as PEP 723 inline metadata, so `uv run` runs them without project setup. A script inside a project whose pyproject.toml already depends on tyro needs none.
+Standalone scripts declare tyro and their other dependencies as PEP 723 inline metadata; a script inside a project whose pyproject.toml already depends on tyro needs none.
 
 ## PEP 723 Inline Dependencies
 
@@ -23,7 +23,7 @@ When converting an existing script, list every third-party package its imports n
 #!/usr/bin/env -S uv run --script --quiet
 ```
 
-Without `--script`, uv ignores the inline metadata and falls back to project resolution; with no project, the shebang re-invokes `uv run` until it hits the 100-call recursion limit.
+Without `--script`, uv ignores the inline metadata; with no project, the shebang re-invokes `uv run` until it hits the 100-call recursion limit.
 
 ## Preferred Patterns
 
@@ -119,6 +119,6 @@ With `default=Config(...)` passed to `tyro.cli()`, `__post_init__` runs twice, o
 
 ## Anti-Patterns
 
-**String choices instead of Literal.** Type a choice as `Literal["a", "b"]`, not as `str` with the choices in its docstring: Literal gives type safety and completion, and tyro lists `{a,b}` in help.
+**String choices instead of Literal.** Type a choice as `Literal["a", "b"]`, not as `str` with the choices in its docstring.
 
-**Multiple `tyro.cli()` calls with `return_unknown_args`.** Handing one call's leftovers to a second is fragile; parse once, into one nested dataclass.
+**Multiple `tyro.cli()` calls with `return_unknown_args`.** Parse once, into one nested dataclass.

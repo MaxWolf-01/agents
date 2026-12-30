@@ -24,6 +24,8 @@ Beside the records, `ids/<an id>` holds the id that one leads to: a context's it
 pickup joined to another the other's. `ids/<a code>` holds the id of the session it was given to, given up since or not,
 and a line for each where two machines gave it to two.
 It is written before the record it leads to, so what a process that dies in between leaves is finished at the next prompt.
+`away/<a session's id>.json` says which other machine has a session, and `claims/<a session's id>:<a machine>.json` that
+this machine is still to hear that this one has it (`gone_to`, `Claim`).
 A reader fills in the fields a record lacks, and a writer keeps those it does not know, since sessions that run an older
 mx and a newer one share the directory. So a field keeps its shape for good, and what needs another is a new field.
 
@@ -33,14 +35,15 @@ decisions/0005 has why, and what happens where something fails.
 import fcntl
 import json
 import os
+import pwd
 import re
 import secrets
 import signal
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
 from itertools import chain, pairwise
 from pathlib import Path
 
@@ -228,6 +231,16 @@ def written(path: Path, text: str) -> None:
         file.flush()
         os.fsync(file.fileno())
     partial.replace(path)
+    fsync_dir(path.parent)
+
+
+def fsync_dir(directory: Path) -> None:
+    with suppress(OSError):
+        fd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 # ---- who holds it ----------------------------------------------------------------
@@ -359,12 +372,16 @@ def newness(record: dict) -> tuple[int, str]:
 
 
 def moved_away(record: dict | None, context: str) -> dict | None:
-    """Another machine's record of the session, where that is the newer or the only one. One known here is looked for by
+    """Another machine's record of the session, where that is the newer or the only one, or this machine's own as the machine
+    has it that it was given to, until a copy tells more. One known here is looked for by
     its own id, since a session forked from it shares its context, and since it may have gone on here in contexts the
     other never heard of."""
     copies = [found for root in roots()[1:] if (found := by_context(record["id"] if record else context, root))]
     newest = max(copies, key=newness, default=None)
-    return newest if newest and (not record or newness(newest) > newness(record)) else None
+    if newest and (not record or newness(newest) > newness(record)):
+        return newest
+    note = gone_to(record["id"]) if record else None
+    return record | {"machine": {"host": note.at.rpartition("@")[2], "moves": note.moves + 1}} if note else None
 
 
 def new_session(adapter, event, pid: int, now: float) -> dict:
@@ -541,6 +558,7 @@ def arrived(context: str, copied: Path) -> dict | None:
 def brought(record: dict, copied: Path) -> dict:
     here = record_in(records(), record["id"]) or record
     moves = max(record["machine"]["moves"], here["machine"]["moves"]) + 1
+    claim(record["id"], machine_of(copied.parents[len(IN_A_HOME.parts) - 1]), moves)
     (records() / "ids" / record["id"]).unlink(missing_ok=True)  # it may have been joined to another here, and that one to it there
     for id, code in given_up(copied)[record["id"]].items():
         lead(id, record["id"])
@@ -550,8 +568,13 @@ def brought(record: dict, copied: Path) -> dict:
 
 def answering(record: dict, now: float) -> Path | None:
     """The copy of the records of the machine that has a session, where it answers."""
-    return next((home / IN_A_HOME for home in copied_homes() if now - pulled_at(home) < ANSWERS_WITHIN and
-                 record_in(home / IN_A_HOME, record["id"]) == record), None)
+    home = copy_with(record)
+    return home / IN_A_HOME if home and now - pulled_at(home) < ANSWERS_WITHIN else None
+
+
+def copy_with(record: dict) -> Path | None:
+    """The newest copy of a home that holds this very record."""
+    return max((home for home in copied_homes() if record_in(home / IN_A_HOME, record["id"]) == record), key=pulled_at, default=None)
 
 
 def let_go(id: str) -> dict | None:
@@ -560,12 +583,111 @@ def let_go(id: str) -> dict | None:
         return save(record | {"held": None}) if (record := record_in(records(), id)) else None
 
 
+# ---- which machine has it --------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Away:
+    """Which other machine has a session, and as of how many of its moves."""
+
+    at: str
+    moves: int
+
+
+@dataclass(frozen=True)
+class Claim:
+    """That this machine has a session, which the machine `to` is still to hear."""
+
+    session: str
+    to: str
+    moves: int
+    unanswered: dict | None = field(default=None, compare=False)  # a message (`mailbox.py`) for the session, should `to` not answer
+
+
+def machine() -> str:
+    """This one, `user@host`, as `hosts targets` lists it. MX_MACHINE says it in a check, which has several on one host."""
+    return os.environ.get("MX_MACHINE") or f"{pwd.getpwuid(os.getuid()).pw_name}@{host()}"
+
+
+def gone_to(id: str) -> Away | None:
+    """The other machine that has a session, by its id; None where this one has it, and where nothing says who does.
+    A record here that has moved oftener is of a session that came back, so its one write is what brings it back."""
+    try:
+        note = json.loads((records() / "away" / f"{id}.json").read_text())
+        away = Away(str(note["at"]), int(note["moves"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    record = record_in(records(), id)
+    return None if record and record["machine"]["moves"] > away.moves else away
+
+
+def is_here(id: str) -> bool:
+    """Whether this machine has the session, and with it its mailbox."""
+    return record_in(records(), id) is not None and gone_to(id) is None
+
+
+def let_go_to(id: str, at: str, moves: int | None = None) -> bool:
+    """Write that the machine `at` has the session since its `moves`th move, by default since now; False where that
+    is known here already, or something newer. From then on this machine keeps no mailbox of it, whether or not `at` has taken it yet."""
+    if at == machine():
+        return False
+    with locked():
+        record, known = record_in(records(), id), gone_to(id)
+        here = record["machine"]["moves"] if record else 0
+        moves = here if moves is None else moves
+        if known == Away(at, moves) or moves < (known.moves if known else here):
+            return False
+        written(records() / "away" / f"{id}.json", json.dumps({"at": at, "moves": moves}))
+        return True
+
+
+def stays(context: str) -> None:
+    """Take back a session let go of here that no other machine has taken, as where a move broke off before its release was
+    written. One that took it has moved it once more."""
+    with locked():
+        if (record := by_context(context)) and (note := gone_to(record["id"])) and note.moves == record["machine"]["moves"]:
+            save(record | {"machine": {"host": host(), "moves": note.moves + 1}})
+
+
+def claim(id: str, to: str, moves: int) -> None:
+    path = records() / "claims" / f"{id}:{to}.json"
+    written(path, json.dumps(loaded_json(path) | {"session": id, "to": to, "moves": moves}))
+
+
+def unless_answered(id: str, to: str, message: dict | None) -> None:
+    """Have the session told this if `to` does not answer; nothing where it has heard of the session already."""
+    path = records() / "claims" / f"{id}:{to}.json"
+    if said := loaded_json(path):
+        written(path, json.dumps(said | {"unanswered": message}))
+
+
+def claims() -> list[Claim]:
+    found = []
+    for path in sorted((records() / "claims").glob("*.json")):
+        try:
+            said = json.loads(path.read_text())
+            found.append(Claim(str(said["session"]), str(said["to"]), int(said["moves"]), said.get("unanswered")))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return found
+
+
+def claim_heard(id: str, by: str, moves: int) -> None:
+    if any((held.session, held.to) == (id, by) and held.moves <= moves for held in claims()):
+        (records() / "claims" / f"{id}:{by}.json").unlink(missing_ok=True)
+
+
 # ---- every machine's -------------------------------------------------------------------
 
 
 def copied_homes() -> list[Path]:
     """The copy of each user's home on each other machine, `<host>/<user>`."""
     return [path.with_name(path.name.removesuffix(".pulled.json")) for path in sorted((Path.home() / COPIES).glob("*/*.pulled.json"))]
+
+
+def machine_of(copied: Path) -> str:
+    """The machine a copied home is of, as `machine` names it."""
+    return f"{copied.name}@{copied.parent.name}"
 
 
 def pulled_at(copied: Path) -> float:

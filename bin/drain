@@ -8,7 +8,7 @@
 A budget is one subscription's week: claude/personal, agy/gemini (Gemini through Antigravity), agy/3p (Claude and GPT
 through Antigravity). Its points are percent of that week. `drain run` is the loop. On each budget it starts items
 while the week stands below `until`, no faster than `rate` points an hour, at most 12 at once, never without a
-reading of the week younger than 15 minutes, and never from 85 % of the 5-hour limit on. Limits hold until the week
+reading of the week younger than 15 minutes, and never from 85 % of the 5-hour limit on. On a machine that takes agents' work by word (`room --help`), it starts one only where `room may` allows it. Limits hold until the week
 they were set in resets, and with `--every-week` over every reset.
 
 A job is a file drain/jobs/<name>.toml:
@@ -37,6 +37,7 @@ Everything is one line of $DRAIN_DIR/log.jsonl (default ~/.local/state/drain), w
     retry   {"job", "item": str|null}
     told    {"about": "change"|"dry", "upto": lines of the log it covers, "budgets": [str], "said": str}
     untold  {"error": str}
+    room    {"shut": why this machine takes no agents' work now, or null}
 
 The loop runs $DRAIN_TELL (default `hv tell --ping`, with the bin/hv beside this file) with a message for the hypervisor on its stdin, once when somebody but the
 hypervisor changed the prompt or a limit, and once a plan when a budget has nothing left to do.
@@ -408,6 +409,7 @@ class State:
     planned: int = 0  # the line the plan was written in
     dry_told: set = field(default_factory=set)  # budgets it was told have nothing left, since the plan was written
     untold: str | None = None  # why the last message did not get through
+    shut: str | None = None  # why this machine takes no agents' work, as it last said
 
     def fold(self, e: dict) -> None:
         self.lines += 1
@@ -488,6 +490,9 @@ class State:
 
     def on_untold(self, e: dict) -> None:
         self.untold = e["error"]
+
+    def on_room(self, e: dict) -> None:
+        self.shut = e["shut"]
 
     def on_left(self, e: dict) -> None:
         self.left[e["budget"], e["job"]] = {k: e[k] for k in ("new", "backfill", "error") if k in e}
@@ -931,6 +936,7 @@ class Loop:
                 select.select([], [], [], 0.05)
         self.meter = shlex.split(os.environ.get("DRAIN_METER") or shlex.join([sys.executable, __file__, "meter"]))
         self.teller = shlex.split(os.environ.get("DRAIN_TELL") or shlex.join([str(REPO / "bin/hv"), "tell", "--ping"]))
+        self.room = shlex.split(os.environ.get("DRAIN_ROOM") or shlex.join([str(REPO / "mx/bin/room"), "may", "--json"]))
         self.log = Log()
         self.selector = selectors.DefaultSelector()
         self.notify = Inotify(DIR)
@@ -993,6 +999,13 @@ class Loop:
                 found = decide(log.state, jobs, budget, now)
                 if isinstance(found, Wait):
                     return found.until
+                if "room" in self.probes:
+                    return None
+                if (due := self.asked.get("room", 0.0) + POLL) <= now:
+                    self.ask_room()
+                    return now + POLL
+                if log.state.shut:
+                    return due
                 run = f"{time.strftime('%Y%m%dT%H%M%S', time.localtime(now))}-{uuid.uuid4().hex[:6]}"
                 log.append("start", "loop", run=run, budget=budget, job=found.job, entry=found.entry)
                 try:
@@ -1084,6 +1097,21 @@ class Loop:
                 said.append(file.read().decode(errors="replace"))
         late = code == -signal.SIGKILL
         probe.answer(None if late else code, said[0], f"no answer within {self.WITHIN} s" if late else said[1].strip(), probe.asked)
+
+    def ask_room(self) -> None:
+        """Asks whether this machine takes agents' work now; the answer wakes the loop."""
+        def answer(code, out, error, asked) -> None:
+            shut = None
+            if code != 0:
+                try:
+                    shut = f"this machine is closed for agents' work while {' or '.join(json.loads(out)['others'])} answers"
+                except (ValueError, TypeError, KeyError):
+                    shut = f"it is not known whether this machine takes agents' work: {(error or f'exit {code}')[-500:]}"
+            with self.log as log:
+                if log.state.shut != shut:
+                    log.append("room", "loop", shut=shut)
+
+        self.ask("room", self.room, answer)
 
     def read_meter(self, now: float) -> float | None:
         """Asks for the budgets whose reading is due, a command for each base harness's, and says when the next is."""
@@ -1259,7 +1287,7 @@ def status(state: State, now: float) -> dict:
                       "read_at": reading.get("at"), "error": state.unread.get(b),
                       "burn": round(recent[-1][1] - recent[0][1], 2) if recent else None,
                       "items": [{"run": r.run, "job": r.job, "since": r.since} for r in state.on(b)],
-                      "says": found.why if isinstance(found, Wait) else f"{found.job} is next"}
+                      "says": found.why if isinstance(found, Wait) else state.shut or f"{found.job} is next"}
     return {"running": loop_runs(), "prompt": state.prompt, "plan": state.plan, "errors": errors, "budgets": budgets,
             "jobs": {name: {"budgets": list(job.budgets),
                             "cost": {b: round(cost, 3) for b in job.budgets if (cost := state.cost(b, name)) is not None},

@@ -22,9 +22,9 @@ Date: {YYYY-MM-DD}
 A section is there when it has something to say, and an empty one is left out.
 A decision whose problem, choice and reason fit in three sentences is one paragraph under the title: the same shape, collapsed.
 
-- **Problem**: what forced a decision, with the evidence behind each claim (dates, sizes, measurements, the source file that shows it), so the reader need not take it on trust.
-- **Decision**: one rule per bullet, so each can be checked, cited and amended on its own.
-- **Non-goals**: what the decision deliberately leaves undone or unprotected, so a reader meeting that gap knows it was chosen.
+- **Problem**: what forced a decision, with the evidence behind each claim (dates, sizes, measurements, the source file that shows it).
+- **Decision**: one rule per bullet.
+- **Non-goals**: what the decision deliberately leaves undone or unprotected.
 - **Alternatives**: each option that lost, and why it lost.
 - **Costs**: what the decision gives up or obliges from now on.
 - **Changes**: one dated line per amendment, saying what changed and why.
@@ -36,8 +36,8 @@ Earendil's RFCs ([rfc.earendil.com](https://rfc.earendil.com), RFC 0043 and 0047
 
 ## Amending
 
-An amendment rewrites the body in place, so it states only the rule that holds now, and adds a line under Changes; git keeps the old wording.
-A decision that no longer holds is deleted, so `decisions/` holds only what binds now, and its number is never reused.
+An amendment rewrites the body in place, and adds a line under Changes.
+A decision that no longer holds is deleted, and its number is never reused.
 The ADR that replaces it opens by naming it ("Replaces ADR 0004"); `git log -1 -- decisions/0004-<slug>.md` finds the deletion, and `git show <that commit>^:decisions/0004-<slug>.md` reads it.
 
 ## Numbering

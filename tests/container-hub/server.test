@@ -2205,7 +2205,7 @@ esac
         runs = lambda page: re.search(rb'<meta name="diffview-code" content="(\w+)">', page)[1].decode()
         check("...the versions the hub tab and a diffview page carry, as they are served",
               (before["hub"], before["diffview"]),
-              (re.search(rb'const CODE = "(\w+)"', request("GET", "/", origin=new_origin)[1])[1].decode(), runs(diff_page())))
+              (re.search(rb'\bCODE = "(\w+)"', request("GET", "/", origin=new_origin)[1])[1].decode(), runs(diff_page())))
         hljs_at = b'<div id="toast"></div>\n<script>'
         carried = lambda page: page.split(hljs_at, 1)[1].split(b"</script>", 1)[0]
         code_diff.write_bytes(code_diff.read_bytes().replace(hljs_at, hljs_at + b"/* the page's own */", 1))

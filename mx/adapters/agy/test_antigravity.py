@@ -55,8 +55,8 @@ def test_the_steps_of_an_agy_session_are_its_calls_each_with_its_own_result() ->
     assert steps[0].output == "Created file.\n\nHOOK SAYS: the second word must be PEAR"
     assert steps[1].input == {"file_path": "/tmp/agy/ws/e.txt", "old_string": "beta", "new_string": "PEAR"}
     assert steps[2].output == "Step was canceled"
-    assert steps[4].output.startswith("Tool is running as a background task")
-    assert [round((s.done - s.at).total_seconds()) for s in steps] == [1, 1, 1, 2, 0]
+    assert steps[4].output.startswith("Duration: 12s\nCommand exited with code 0.\n\nCommand output:\nwoke"), "what the background task printed"
+    assert [round((s.done - s.at).total_seconds()) for s in steps] == [1, 1, 1, 2, 15]
 
 
 def test_the_users_messages_are_what_they_typed_and_a_finished_background_task_starts_a_turn_of_its_own() -> None:
@@ -87,8 +87,11 @@ def test_calls_made_at_once_each_get_their_own_result() -> None:
 
 
 def test_no_two_lines_of_one_second_fall_on_the_same_moment() -> None:
-    """A record is its turn's where it was written after the prompt, which agy can date to the same second."""
-    times = [datetime.fromisoformat(e["timestamp"]) for e in read_transcript(TRANSCRIPT) if all(s.said for s in steps_of([e]))]
+    """A record is its turn's where it was written after the prompt, which agy can date to the same second. A finished
+    task's line is both a call's result and what starts a turn, which share its moment."""
+    entries = read_transcript(TRANSCRIPT)
+    starts = {e["timestamp"] for e in entries if "peers" in e}
+    times = [datetime.fromisoformat(e["timestamp"]) for e in entries if all(s.said for s in steps_of([e])) and ("peers" in e or e["timestamp"] not in starts)]
     assert times == sorted(set(times))
 
 
@@ -331,6 +334,7 @@ def test_agy_runs_each_hook_on_the_events_it_is_for() -> None:
         ("PostToolUse", "write_file|edit_file", ["write_hook.py"]),
         ("PostToolUse", "*", ["agy_live.sh"]),
         ("PostInvocation", None, ["agy_when.py", "turn-end", "stop_hook.py"]),
+        ("SessionStart", None, ["record_hook.py"]),
         ("PreInvocation", None, ["room_hook.sh"]),
         ("PreInvocation", None, ["record_hook.py"]),
         ("PostInvocation", None, ["record_hook.py"]),
@@ -348,6 +352,7 @@ ONLY = {
         "answer_hook.py": "under agy an answered item is among the answered once its turn ends",
         "self_matching_pkill.py": "it refuses a call, and on agy any answer before a call decides its permission",
         "plugin_updates.py": "agy gives a plugin no data directory to keep the version a session had in",
+        "claude_mail.sh": "agy checks mail between steps in `PreInvocation` via `record_hook.py` already",
     },
     "agy": {
         "agy_live.sh": "starts `live_hook.py`",
