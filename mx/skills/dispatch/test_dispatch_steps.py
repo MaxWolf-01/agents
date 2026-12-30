@@ -511,7 +511,7 @@ def test_a_placed_spawn_takes_its_account_from_the_flag_else_the_environment() -
         assert world.play("ctl", *flags, "spawn", SLUG, "opus") == 0
         assert world.said == [f"placing {SLUG} on {FAR}"] and world.runs == [("main", SLUG, FAR)]
         asked += [line for line in world.ran if line.startswith("hosts place")]
-    assert asked == ["hosts place personal", "hosts place work", "hosts place other --needs gpu --needs display"]
+    assert asked == ["hosts place personal --harness claude", "hosts place work --harness claude", "hosts place other --needs gpu --needs display --harness claude"]
 
 
 @pytest.mark.parametrize("code, says", [
@@ -563,7 +563,7 @@ def test_a_spawn_without_a_host_is_handed_to_the_queue_with_what_starts_it_later
     world.answers["^queue add"] = 0
     assert world.play("ctl", "--account", "work", "--needs", "gpu", "--setup-cmd", "make it", "spawn", SLUG, "opus", "--kind", "make") == 0
     assert world.given[-1].command == (
-        "queue", "add", f"dispatch-lamp-{SLUG}", "--account", "work", "--needs", "gpu", "--",
+        "queue", "add", f"dispatch-lamp-{SLUG}", "--account", "work", "--needs", "gpu", "--harness", "claude", "--",
         "env", "PATH=/bin", "DISPATCH_EFFORT=low", "DISPATCH_RUNNER=/w/runner", "DISPATCH_SESSION=s1", "DISPATCH_QUEUED=main",
         "/mx/skills/dispatch/dispatch.py", "ctl", "--host", "{}", "--setup-cmd", "make it", "spawn", SLUG, "opus", "--kind", "make")
     assert (started(world), world.runs, world.waits) == ([], [], [])

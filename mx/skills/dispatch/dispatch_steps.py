@@ -359,7 +359,8 @@ def handed_to_the_queue(here: Here, asked: Ctl) -> Steps[bool]:
     env |= {"DISPATCH_RUNNER": here.caller.runner} if here.caller.runner else {}
     env |= {SESSION: here.caller.session, QUEUED: here.base}
     setup = ("--setup-cmd", asked.setup) if asked.setup else ()
-    rc = (yield Run(("queue", "add", session_of(here, asked.name), "--account", asked.account, *asked.needs, "--",
+    harness = yield from harness_of(here, asked.args[2])
+    rc = (yield Run(("queue", "add", session_of(here, asked.name), "--account", asked.account, *asked.needs, "--harness", harness, "--",
                      "env", *(f"{key}={value}" for key, value in env.items()),
                      str(here.caller.skill / "dispatch.py"), "ctl", "--host", "{}", *setup, *asked.args))).code
     if rc not in (0, NO_QUEUE):
@@ -399,7 +400,7 @@ def spawn(here: Here, host: str, asked: Ctl) -> Steps[int]:
 
     if QUEUED in here.caller.env:  # the queue waits, not the spawn it makes
         return (yield from on(host))
-    return (yield from in_a_slot(host, asked, on))
+    return (yield from in_a_slot(here, host, asked, on))
 
 
 def resume(here: Here, host: str, asked: Ctl) -> Steps[int]:
@@ -417,16 +418,16 @@ def resume(here: Here, host: str, asked: Ctl) -> Steps[int]:
     # Before anything below can fail, so the ticket never reads as waiting in `review`.
     if one_ticket((yield from tracked(name)), name)["status"] == "review":
         yield from tracker_wrote("set", name, "status=claimed", "--message", f"claim {name}")
-    return (yield from in_a_slot(host, asked, lambda candidate: registered(
+    return (yield from in_a_slot(here, host, asked, lambda candidate: registered(
         here, candidate, "resume", name, carried(here, candidate, "resume", name, "", asked.args))))
 
 
-def in_a_slot(host: str, asked: Ctl, attempt: Callable[[str], Steps[int]]) -> Steps[int]:
+def in_a_slot(here: Here, host: str, asked: Ctl, attempt: Callable[[str], Steps[int]]) -> Steps[int]:
     """<attempt> on <host>, or on each host `hosts place` names where that is empty, until one is not
     a machine full (exit 3); once every one is, they are asked again SLOT_WAIT seconds later."""
     where = f"the machine of {host}" if host else f"any machine {asked.name} may go to"
     while True:
-        for candidate in [host] if host else (yield from place_spawn(asked.name, asked)):
+        for candidate in [host] if host else (yield from place_spawn(here, asked.name, asked)):
             if (rc := (yield from attempt(candidate))) != FULL:
                 return rc
         yield Wait(SLOT_WAIT, "slot", f"no room on {where}; looking again in {SLOT_WAIT}s")
@@ -487,9 +488,9 @@ def forward(here: Here, host: str, args: Sequence[str], env: Sequence[str] = ())
     return (yield on_host(here, host, "env", *settings, *env, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", *args, shown=True)).code
 
 
-def place_spawn(name: str, asked: Ctl) -> Steps[list[str]]:
+def place_spawn(here: Here, name: str, asked: Ctl) -> Steps[list[str]]:
     """The user@hosts `hosts place` names for this spawn, best first; none while each is full or down."""
-    placed = yield Run(("hosts", "place", asked.account, *asked.needs), "kept")
+    placed = yield Run(("hosts", "place", asked.account, *asked.needs, "--harness", (yield from harness_of(here, asked.args[2]))), "kept")
     if placed.code == 0:
         return [line.split("\t")[0] for line in placed.out.splitlines()]
     if placed.code == 3:

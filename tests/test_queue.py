@@ -29,15 +29,15 @@ LAMP = f"{HERE}:/w/lamp"  # the checkout `item` is asked for in
 
 
 def reads(target: str, *, room: str | None = None, runs: tuple[str, ...] = (), state: str = "up", account: str | None = "personal",
-          offers: tuple[str, ...] = (), pressure: float = 1, **said: object):
+          offers: tuple[str, ...] = (), pressure: float = 1, harnesses: dict[str, str | None] | None = None, **said: object):
     """A machine as `hosts` reads it; <room> is why it takes no worker now."""
     listed = {"worker": room, "first_worker": room, "now": [], "next": [], "running": 6, "threads": 12, "most": 24.0, "free": 14.0, "order": NO_ORDER, **said}
     return hosts.Reading(target, target.split("@")[1], account, True, state, None, None, list(offers), None, None, pressure, [], None, None,
-                         list(runs), listed if state == "up" else None)
+                         list(runs), listed if state == "up" else None, harnesses or {})
 
 
-def item(name: str, *, needs: tuple[str, ...] = (), source: str = HERE, at: str = "/w/lamp", command: tuple[str, ...] = ("start", "{}"), asked: float = 1000):
-    return queue.Item(f"dispatch-lamp-{name}", asked, source, at, "", "personal", needs, command, ("/mx/bin/queue",))
+def item(name: str, *, needs: tuple[str, ...] = (), source: str = HERE, at: str = "/w/lamp", command: tuple[str, ...] = ("start", "{}"), asked: float = 1000, harness: str = ""):
+    return queue.Item(f"dispatch-lamp-{name}", asked, source, at, "", "personal", needs, command, ("/mx/bin/queue",), harness)
 
 
 def waiting(*items, **moves) -> object:
@@ -83,6 +83,21 @@ def test_a_worker_no_machine_could_ever_take_is_told_from_one_that_waits() -> No
     never, waits = item("a", needs=("gpu",)), item("b", needs=("gpu",))
     assert queue.turns(waiting(never), [PC, XMG]).never == (never,)
     assert queue.turns(waiting(waits), [PC, reads("agent@xmg19", state="unreachable")]).never == ()
+
+
+NOT_ISOLATED, SIGNED_OUT = "~/HOST.md does not say isolated: true", "agy is not signed in"
+NO_AGY, AGY = {"agy": SIGNED_OUT, "claude": None}, {"agy": None, "claude": None}
+
+
+@pytest.mark.parametrize("moves", [{}, {"first": ("dispatch-lamp-a",)}], ids=["in its turn", "going first"])
+def test_a_worker_waits_for_a_machine_that_can_run_its_base_harness_and_keeps_no_other_from_the_rest(moves: dict) -> None:
+    gemini, opus = item("a", harness="agy"), item("b", harness="claude")
+    full, signed_out = reads("agent@pc", room="it is full", harnesses=AGY), reads("agent@xmg19", harnesses=NO_AGY)
+    now = queue.turns(waiting(gemini, opus, **moves), [full, signed_out])
+    assert now.start == (opus, "agent@xmg19") and now.why[A] == f"pc: it is full; xmg19: {SIGNED_OUT}"
+    assert queue.turns(waiting(gemini, **moves), [reads("agent@pc", pressure=9, harnesses=AGY), signed_out]).start == (gemini, "agent@pc")
+    lost = queue.turns(waiting(gemini, **moves), [signed_out])
+    assert (lost.start, lost.never, lost.why[A]) == (None, (), f"xmg19: {SIGNED_OUT}"), "a login that is gone may come back"
 
 
 # --- in what order, once it was moved
@@ -222,7 +237,7 @@ def test_a_worker_no_machine_could_take_leaves_with_what_it_lacked(home: Path, m
     machines([XMG])
     queue.one_look()
     assert queue.Wait("a").run([]) == 1
-    assert capsys.readouterr().out == "no machine could ever take lamp-a: none on account personal offers gpu\n"
+    assert capsys.readouterr().out == "lamp-a left the queue: no machine could ever take it: none on account personal offers gpu\n"
 
 
 @pytest.mark.parametrize(("said", "starts_now", "left_waiting"), [
@@ -264,7 +279,8 @@ def test_each_start_has_a_higher_number_and_says_which_are_settled(home: Path, m
 # --- the commands
 
 
-def test_a_worker_is_added_once_and_dropped_by_the_end_of_its_name(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_worker_is_added_once_and_dropped_by_the_end_of_its_name(home: Path, machines: Callable, capsys: pytest.CaptureFixture[str]) -> None:
+    machines([reads("agent@xmg19", offers=("gpu",))])
     add = queue.Add("dispatch-lamp-hub", needs=("gpu",))
     assert add.run(["start", "{}"]) == 0 and capsys.readouterr().out == "lamp-hub is number 1 in the queue; `queue` shows what it waits for\n"
     assert add.run(["start", "{}"]) == 1 and len(queue.load().waiting) == 1
@@ -273,6 +289,22 @@ def test_a_worker_is_added_once_and_dropped_by_the_end_of_its_name(home: Path, c
     assert queue.Wait("hub").run([]) == 1 and capsys.readouterr().out == "lamp-hub was taken out of the queue\n"
     assert queue.Wait("nosuch").run([]) == queue.Wait("hub", now=True).run([]) == 3
     assert add.run(["start", "{}"]) == 0, "one that left may come back"
+
+
+@pytest.mark.parametrize(("asked", "readings", "says"), [
+    pytest.param({"harness": "agy"}, [reads("agent@xmg19", harnesses=NO_AGY), reads(HERE, account=None, harnesses={"agy": NOT_ISOLATED})],
+                 f"no machine can run a worker on agy: agent@xmg19: {SIGNED_OUT}; {HERE}: {NOT_ISOLATED}", id="its model runs nowhere"),
+    pytest.param({"needs": ("gpu",)}, [XMG], "no machine could ever take it: none on account personal offers gpu", id="what it needs is nowhere"),
+    pytest.param({"account": "work"}, [XMG], "no machine runs workers on account work (have: helferline personal)", id="its account is no machine's"),
+    pytest.param({"harness": "agy"}, [reads("agent@xmg19", harnesses=NO_AGY), reads("agent@pc", state="unreachable")], None, id="one that is away may run it"),
+])
+def test_a_worker_no_machine_takes_is_refused_as_it_is_asked_for(
+        listed: Callable, machines: Callable, capsys: pytest.CaptureFixture[str], asked: dict, readings: list, says: str | None) -> None:
+    listed(workers=[{"user": "agent", "account": "personal"}, {"user": "hl", "account": "helferline"}, {"user": "max", "account": None}])
+    machines(readings)
+    code = queue.Add("dispatch-lamp-hub", **asked).run(["start", "{}"])
+    assert (code, capsys.readouterr().err) == ((1, f"queue: lamp-hub is not taken: {says}\n") if says else (0, ""))
+    assert [(one.name, one.harness) for one in queue.load().waiting] == ([] if says else [("dispatch-lamp-hub", "agy")])
 
 
 def test_one_that_starts_is_not_dropped_and_a_name_that_fits_two_is_refused(home: Path, capsys: pytest.CaptureFixture[str]) -> None:

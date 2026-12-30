@@ -41,6 +41,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import subprocess
 import sys
 import textwrap
@@ -64,6 +65,9 @@ WATCH_SECONDS = 10
 # A probe takes a second or two. One that has not ended by then is of a host that went away or hangs, a mount or a GPU
 # driver that never answers for one.
 PROBE_SECONDS = 30
+# A base harness that has not said by then whether it is signed in is not started on, and the rest of the probe goes on.
+READY_SECONDS = 10
+ADAPTERS = Path(__file__).resolve().parents[1] / "adapters"
 # A worker fits where this much memory is free for workers: its own few hundred MB, and room for the checks it
 # runs.
 GIB_KB = 1024 * 1024
@@ -84,7 +88,8 @@ class View:
     JSON (--json): a list of the readings placement decides from, null where a host did not answer, each with
     target, host, account, isolated, state (up, locked or unreachable), slots_held, slots, offers (a list),
     free_kb, most_kb, cpu_pressure, withholds (a list), placement, runs (the workers of this user that run there, each by
-    its tmux session), room (what `room list --json` says there, null on a machine that keeps no list), slow_line ({"cap_kbit": int, "line_kbit":
+    its tmux session), room (what `room list --json` says there, null on a machine that keeps no list), harnesses ({base harness: null
+    where a worker on it can run there, else why none can}, empty where the host is not up), slow_line ({"cap_kbit": int, "line_kbit":
     int | null} while `slow-line` caps the upload, else null) and description.
     """
 
@@ -122,7 +127,7 @@ class Place:
     them and its `withholds` takes from them. A machine that neither says whether it has room (`room`) nor counts
     slots (`host-slots`) is never chosen, only named, unless it is this one and no machines list exists. One that takes
     agents' work only while it is open (`hosts open`) is chosen for one worker at a time then, and otherwise only while no
-    other machine answers.
+    other machine answers. An account that no machine's entry names is refused, unless none names any.
 
     Placement keeps the hosts up on that account that offer every capability asked for and have room for one more
     worker: as the machine itself says, or, where it does not, with a slot and 2G free. Of those it puts any host on a
@@ -137,22 +142,30 @@ class Place:
     """The account the spawn runs on."""
     needs: Annotated[tuple[str, ...], UseAppendAction, arg(metavar="CAPABILITY")] = ()
     """A capability the spawn needs: a word, or mem=<N>G."""
+    harness: Annotated[str, arg(metavar="BASE-HARNESS")] = ""
+    """The base harness the worker runs on (`claude`, `agy`): only a host that can run one on it and is signed in for it is chosen."""
 
     def run(self) -> NoReturn:
         for need in self.needs:
             if not re.fullmatch(r"[a-z0-9_-]+|mem=[0-9]+G", need):
                 die("--needs takes a capability: a word, or mem=<N>G")
         entries = worker_entries()
+        if why := no_such_account(entries, self.account):
+            print(f"hosts: {why}", file=sys.stderr)
+            sys.exit(1)
         readings = [reading(e, a) for e, a in zip(entries, probe_all(entries))]
         print("hosts: placing from these readings:", file=sys.stderr)
         print(show(readings), file=sys.stderr)
-        chosen, code = place(readings, self.account, self.needs, unlisted=any(e.get("unlisted") for e in entries))
+        unlisted = any(e.get("unlisted") for e in entries)
+        chosen, code = place(readings, self.account, self.needs, self.harness, unlisted)
         for target, isolated in chosen:
             print(f"{target}\t{'isolated' if isolated else 'not isolated'}")
         offering = f" that offers {' '.join(self.needs)}" if self.needs else ""
         if code == 3:
             print(f"hosts: no host on account {self.account}{offering} can take a worker now; "
                   "the readings above say why", file=sys.stderr)
+        elif why := none_runs([r for r in readings if could_ever(r, self.account, self.needs, here(), unlisted)], self.harness):
+            print(f"hosts: no host on account {self.account}{offering} can run a worker on {self.harness}: {why}", file=sys.stderr)
         elif code == 1:
             print(f"hosts: no host on account {self.account}{offering} takes workers; the readings above say why",
                   file=sys.stderr)
@@ -278,6 +291,12 @@ def worker_entries() -> list[dict]:
     return entries
 
 
+def no_such_account(entries: list[dict], account: str) -> str | None:
+    """Why no spawn on <account> is taken: no entry names it, though some name one."""
+    names = sorted({e["account"] for e in entries if e.get("account")})
+    return f"no machine runs workers on account {account} (have: {' '.join(names)})" if names and account not in names else None
+
+
 def target(entry: dict) -> str:
     return f"{entry['user']}@{entry['host']}"
 
@@ -358,8 +377,22 @@ if command -v slow-line >/dev/null 2>&1 && slow_line=$(slow-line status --json 2
   echo "slow_line=$slow_line"
 fi
 tmux list-panes -a -F 'worker=#{session_name}|#{pane_current_path}' 2>/dev/null | grep '^worker=dispatch-' | sort -u
-exit 0
 """
+
+
+def ready_probe() -> str:
+    """The rest of the probe: a `harness=<name>|<why no worker on it can run there>` line for each base harness, by what a spawn in its default permission mode asks there."""
+    host = (ADAPTERS / "worker_host.sh").read_text()
+    # A program asked in a home that is not there yet makes one.
+    return "[ -d \"$HOME\" ] || exit 0\n" + "".join(f"""
+why=$(timeout {READY_SECONDS} bash -c {shlex.quote(f"{host}{side.read_text()}mode=$(harness_mode); harness_ready")} </dev/null 2>/dev/null)
+case $? in
+  0) why= ;;
+  124) why="{side.parent.name} did not say within {READY_SECONDS} s whether it is signed in" ;;
+  *) why=${{why:-it does not say why}} ;;
+esac
+echo "harness={side.parent.name}|${{why%%$'\\n'*}}"
+""" for side in sorted(ADAPTERS.glob("*/*_worker.sh"))) + "exit 0\n"
 
 
 @dataclass(frozen=True)
@@ -394,7 +427,7 @@ def probe(entry: dict) -> Answer:
     # stderr is kept, not discarded: an unauthorized key and a machine that is off both produce no output, and only
     # the error tells you which one you are looking at. One of them you can fix in a minute.
     try:
-        done = subprocess.run([*reach(target(entry)), "bash", "-s"], input=REMOTE_PROBE,
+        done = subprocess.run([*reach(target(entry)), "bash", "-s"], input=REMOTE_PROBE + ready_probe(),
                               capture_output=True, text=True, errors="replace", check=False, timeout=PROBE_SECONDS)
     except subprocess.TimeoutExpired:
         return Answer({}, f"it did not answer the probe within {PROBE_SECONDS} s")
@@ -440,6 +473,7 @@ class Reading:
     slow_line: SlowLine | None = None
     runs: list[str] = field(default_factory=list)
     room: dict | None = None
+    harnesses: dict[str, str | None] = field(default_factory=dict)
 
 
 def reading(entry: dict, answer: Answer) -> Reading:
@@ -458,6 +492,7 @@ def reading(entry: dict, answer: Answer) -> Reading:
         withholds=list(entry.get("withholds") or []), placement=entry.get("placement"),
         slow_line=parse_slow_line(answer.get("slow_line")) if up else None,
         runs=answer.all("run"), room=room,
+        harnesses={name: why or None for name, _, why in (one.partition("|") for one in answer.all("harness"))} if up else {},
     )
 
 
@@ -514,14 +549,14 @@ def here() -> str:
     return f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}"
 
 
-def place(readings: list[Reading], account: str, needs: tuple[str, ...],
+def place(readings: list[Reading], account: str, needs: tuple[str, ...], harness: str = "",
           unlisted: bool = False) -> tuple[list[tuple[str, bool]], int]:
-    """The user@hosts, each with whether it is isolated, a spawn on account needing every capability may start on
-    now, best first, and the exit code `hosts place` gives: 0 for some, 3 where one may later, 1 where none ever
+    """The user@hosts, each with whether it is isolated, a spawn on account needing every capability, its worker on
+    <harness>, may start on now, best first, and the exit code `hosts place` gives: 0 for some, 3 where one may later, 1 where none ever
     could. A host that is down may take the spawn once back, unless its entry withholds what the spawn needs.
     The machine no list names needs neither a word of its own, nor slots, nor a CPU pressure reading: there is no other
     to prefer."""
-    possible = [r for r in readings if could_ever(r, account, needs, here(), unlisted)]
+    possible = [r for r in readings if could_ever(r, account, needs, here(), unlisted) and not cannot_run(r, harness)]
     if fits := sorted((r for r in possible if not (refusal(r, unlisted=unlisted) or by_word(r, readings))), key=rank):
         return [(r.target, r.isolated is True) for r in fits], 0
     return [], 3 if possible else 1
@@ -535,6 +570,17 @@ def could_ever(r: Reading, account: str, needs: tuple[str, ...], by: str, unlist
     if r.state != "up":
         return not set(needs) & set(r.withholds)
     return (unlisted or r.room is not None or r.slots is not None) and all(offers(r, need) for need in needs)
+
+
+def cannot_run(r: Reading, harness: str) -> str | None:
+    """Why a machine that is up can run no worker on <harness> as it is now; None where it can, and where nobody can say."""
+    return r.harnesses.get(harness, f"no worker runs on {harness}") if harness and r.state == "up" else None
+
+
+def none_runs(possible: Sequence[Reading], harness: str) -> str | None:
+    """Why none of these machines can run a worker on <harness>, each with its own reason; None where one can or may."""
+    whys = [f"{r.target}: {why}" for r in possible if (why := cannot_run(r, harness))]
+    return "; ".join(whys) if whys and len(whys) == len(possible) else None
 
 
 def refusal(r: Reading, first: bool = False, unlisted: bool = False) -> str | None:
