@@ -3,6 +3,7 @@
 import json
 import os
 import select
+import shlex
 import shutil
 import signal
 import subprocess
@@ -16,7 +17,7 @@ import forked
 import mq
 
 SCRIPT = Path(__file__).resolve().parent / "mq.py"
-ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+ENV = {**{name: value for name, value in os.environ.items() if name != "ROOM_MAY"}, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
@@ -71,6 +72,39 @@ def test_a_conflict_leaves_the_target_where_it_was_and_names_the_paths(repo: Pat
     result = json.loads(run.stdout)
     assert (result["outcome"], result["conflicts"], result["commit"]) == ("conflict", ["base file.txt"], None)
     assert "conflict" in run.stderr and "base file.txt" in run.stderr
+
+
+def test_an_agents_check_runs_as_a_heavy_run_and_is_refused_where_the_machine_takes_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    code, asked = 0, []
+    monkeypatch.setattr(mq.subprocess, "run", lambda command, **_: asked.append(command[1:]) or subprocess.CompletedProcess(command, code, "", "Refused on desk\n"))
+    monkeypatch.delenv("ROOM_MAY", raising=False)
+    assert mq.as_it_may_run("make test", "master") == "make test" and not asked, "a person's"
+    monkeypatch.setenv("ROOM_MAY", "1")
+    assert [mq.as_it_may_run(check, "master") for check in ("true", "", "bin/run-checks make test")] == ["true", "", "bin/run-checks make test"] and not asked, "nothing is checked here"
+    assert shlex.split(mq.as_it_may_run("make a && make b", "master")) == ["env", "-u", "ROOM_MAY", str(mq.ROOM), "run", "--as", "make a && make b", "--", "/bin/sh", "-c", "make a && make b"]
+    code = 3
+    with pytest.raises(mq.Outcome) as refused:
+        mq.as_it_may_run("make test", "master")
+    assert (refused.value.outcome, refused.value.tail) == ("refused", "Refused on desk") and asked[-1] == ["may", "--as", "make test"]
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_an_agents_landing_is_refused_before_its_setup_while_the_machine_takes_no_heavy_run(repo: Path, tmp_path: Path) -> None:
+    (tmp_path / "list").mkdir()
+    for name in ("lock", "by-word"):
+        (tmp_path / "list" / name).touch()
+    # One other machine, which is this one under another name and so answers.
+    (tmp_path / "machines.json").write_text(json.dumps([{"name": "other", "workers": [{"user": "agent"}]}]))
+    (tmp_path / "ssh").write_text("#!/bin/sh\nexec bash -s\n")
+    (tmp_path / "ssh").chmod(0o755)
+    branch(repo, "feature", "feature.txt")
+    before = git(repo, "rev-parse", "master")
+    env = {**ENV, "ROOM_MAY": "1", "ROOM_DIR": str(tmp_path / "list"), "MACHINES_FILE": str(tmp_path / "machines.json"), "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    done = subprocess.run([SCRIPT, "merge", "feature", "--into", "master", "--check", "echo ran", "--setup", f"touch {tmp_path}/set-up"], cwd=repo, env=env, input="a merge\n",
+                          capture_output=True, text=True, timeout=120)
+    assert done.returncode == mq.EXIT["refused"] and "while other answers" in done.stdout + done.stderr
+    assert git(repo, "rev-parse", "master") == before and not (tmp_path / "set-up").exists()
 
 
 @pytest.mark.starts_process
