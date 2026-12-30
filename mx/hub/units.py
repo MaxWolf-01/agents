@@ -417,7 +417,8 @@ class Units:
 
     def last_read(self) -> dict:
         at, live = self.last_from  # before last: a read that ends in between is no older than they are
-        return {"at": at, "live": live, "read": self.last, "life": self.queue.life}
+        return {"at": at, "live": live, "read": self.last, "life": self.queue.life, "stood": self.queue.stood,
+                "roots": {str(agent): str(root) for agent, root in list(self.sources.roots.items())}}
 
     def read_ahead(self, key: str) -> None:
         """A unit whose state the hub wrote is read before the others in stale."""
@@ -483,7 +484,8 @@ class Units:
             self.queue.life.update({k: life[k] for k in self.queue.life if k in life})
             at = last.get("at", self.clock.time())  # a hub from before these hands on what it just read
             if last.get("read"):
-                self.queue.waits, self.queue.waits_at = last["read"][0].get("tracked"), at
+                self.queue.take_up(last["read"][0].get("tracked"), last.get("stood"), at)
+                self.sources.roots.update({Path(agent): Path(root) for agent, root in last.get("roots", {}).items()})
             if fd is None and last["version"] != READ_VERSION:
                 raise ValueError(f"version {last['version']}")
             view, details = last["read"]
@@ -711,9 +713,8 @@ class Units:
                 units.append(dict(row))
                 details[key] = digest
         shown = {Path(urllib.parse.unquote(u["board"].removeprefix("/f"))).parent for u in units if u["board"]}
-        named = {key: {agent for _, agent, _ in plan[1]} for key in keys if (plan := self.states.get(key, (None,))[-1])}
-        shown |= {agent for key in named.keys() & self.unlisted.keys() for agent in named[key]}
-        agents = shown, set().union(*named.values()) - shown
+        named = {agent for key in keys if (plan := self.states.get(key, (None,))[-1]) for _, agent, _ in plan[1]}
+        agents = shown, named - shown, "\n".join(self.unlisted[key] for key in keys if key in self.unlisted)
         if heard is None or TRACKED in heard or agents != self.common.get("agents"):
             self.common.update(agents=agents, tracked=self.disk.watch.read(TRACKED, lambda: self.tracked(*agents, memo)))
         gone = (self.views.keys() | self.rows.keys() | self.unlisted.keys()) - set(keys)
@@ -739,14 +740,14 @@ class Units:
                 "agent_hours": (hours := self.common["agent_hours"]) and hours | {"purposes": self.common["purposes"]},
                 "tracked": self.common["tracked"], "judged": self.common["judged"], "ranking": self.common["ranking"], "kills_missed": self.common["recorder"]["missed"]}, details
 
-    def tracked(self, shown: set[Path], named: set[Path], memo: Memo) -> dict | None:
+    def tracked(self, shown: set[Path], named: set[Path], unlisted: str, memo: Memo) -> dict | None:
         """What waits in the trackers whose board a unit shows (`shown`). One of the others its pages sit in (`named`) may be another such once
         it is read, so it counts as unread until then."""
         there = lambda agents: [agent for agent in sorted(agents) if self.disk.is_dir(agent / "tickets")]
         # whether it was read, as a value of its own: a ticket changed in a tracker no unit shows then has nothing read
         waits = [agent for agent in there(named) if memo.once((agent, "unread"), lambda agent=agent: self.sources.tracker_of(agent, memo) is None)]
         trackers = {agent: self.sources.tracker_of(agent, memo) for agent in there(shown)} | dict.fromkeys(waits)
-        return self.queue.tracked(trackers, {agent: self.sources.repo_of(agent) for agent, tracker in trackers.items() if not tracker})
+        return self.queue.tracked(trackers, {agent: self.sources.repo_of(agent) for agent, tracker in trackers.items() if not tracker}, unlisted)
 
     def unit_row(self, key: str, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]], memo: Memo) -> tuple[dict | None, str | None]:
         """A unit as rows holds it."""

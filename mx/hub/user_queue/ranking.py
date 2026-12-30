@@ -69,6 +69,9 @@ class Queue:
         """What `tracked` last answered, here or in a hub before this one; None where neither did."""
         self.waits_at: float | None = None
         """When a hub before this one read `waits`; None once this one did."""
+        self.stood: dict[str, float | None] = {}
+        """When what `waits` answers for was last read, by what the ids of its items begin with (`ids_of`), None for never.
+        What did not fail then was still read as it stood until the next answer."""
 
     def judgments(self) -> dict:
         """The judgments --judgments holds, by item id: {"urgent", "important", "why", "step", "left"}, the two grades of GRADES,
@@ -110,19 +113,22 @@ class Queue:
         why = refusal(self.rank_command, run)
         return (200, {"ok": True}) if why is None else (502, {"error": why})
 
-    def tracked(self, trackers: dict[Path, Tracker | None], unread: dict[Path, str]) -> dict | None:
-        """What waits on the user in these trackers, by their agent directories: {"items", "read", "failed"}, as GET /api/hub documents
-        them. `unread` names the repo of each that no answer came from yet. None while nothing is known of them, not even by a hub before
-        this one: the hypervisor takes an item missing from a list for one that is gone."""
-        before, at = self.waits, self.waits_at or self.clock.time()
+    def tracked(self, trackers: dict[Path, Tracker | None], unread: dict[Path, str], unlisted: str) -> dict | None:
+        """What waits on the user in these trackers, by their agent directories, as GET /api/hub documents it.
+        `unread` names the repo of each that has given no answer yet, and `unlisted` says why units that may show others cannot be listed.
+        None while nothing is known of the trackers, not even by a hub before this one: the hypervisor takes an item missing from a list for one that is gone."""
+        failing = {start for f in (self.waits or {"failed": []})["failed"] for start in f.get("ids", [])}
+        stood = {start: read if start in failing else self.waits_at or self.clock.time() for start, read in self.stood.items()}
         self.disk.looked(self.employers.PROFILES)
         try:
             them = self.employers.employers()
         except ValueError as e:
-            return self.told(before, at, [], [], [("the trackers", str(e), [f"{kind}/" for kind in TRACKED_KINDS])])
+            return self.answered([], [], [("the trackers", str(e), sorted(stood) or [f"{kind}/" for kind in TRACKED_KINDS])], stood)
         ours = {agent: tracker for agent, tracker in trackers.items() if not self.employers.owns(them, agent)}
         items, repos, failed = [], [], []
-        for agent, tracker in {t.root: (agent, t) for agent, t in ours.items() if t}.values():
+        for agent, tracker in ours.items():
+            if tracker is None:
+                continue
             repos.append(tracker.repo)
             if why := self.disk.behind.failure(("tracker", agent)):
                 failed.append((f"the tracker of {tracker.repo}", why, [f"ticket/{tracker.repo}:"]))
@@ -134,34 +140,30 @@ class Queue:
                 except (OSError, ValueError) as e:
                     failed.append((f"the retro's report of {tracker.repo}", str(e), [f"finding/{tracker.repo}:"]))
         whys = {agent: self.disk.behind.failure(("tracker", agent)) for agent in unread.keys() & ours.keys() if unread[agent] not in repos}
-        if before is None and None in whys.values():
+        if self.waits is None and None in whys.values():
             return None
         for agent, why in sorted(whys.items()):
             repos.append(repo := unread[agent])
-            failed.append((f"the tracker of {repo}", why or "not read yet", [f"{kind}/{repo}:" for kind in TRACKED_KINDS]))
-        return self.told(before, at, items, repos, failed)
+            failed.append((f"the tracker of {repo}", why or "not read yet", ids_of(repo)))
+        if unlisted and (lost := sorted(stood.keys() - {start for repo in repos for start in ids_of(repo)})):
+            failed.append(("what a session that cannot be listed shows", unlisted, lost))
+        return self.answered(items, repos, failed, stood)
 
-    def told(self, before: dict | None, at: float, items: list[dict], repos: list[str], failed: list[tuple[str, str, list[str]]]) -> dict:
-        """What `tracked` answers, kept for the next: the `items` read, and of what `failed`, each (its name, why, what the ids of its items begin
-        with), the items it had `before`, with when it was last read: `at`, where it did not fail then."""
-        before = before or {"items": [], "failed": []}
-        failing = {prefix: f.get("read") for f in before["failed"] for prefix in f.get("ids", [])}
-        # a hub from before "read" says it by its items alone; one kind of a repo's items was read where only the other failed
-        had = {*before.get("read", [i["of"] for i in before["items"]]), *(prefix.partition("/")[2][:-1] for prefix in failing)}
-
-        def since(prefix: str) -> float | None:
-            if held := [read for one, read in failing.items() if prefix.startswith(one)]:
-                return held[0]
-            repo = prefix.partition("/")[2][:-1]  # none for the prefix of every tracker's
-            return at if (repo in had if repo else had) else None
-
-        listed = {i["id"] for i in items}
-        missing = tuple(prefix for _, _, ids in failed for prefix in ids)
-        self.waits = {"items": items + [i for i in before["items"] if i["id"].startswith(missing) and i["id"] not in listed],
-                      "read": sorted({repo for repo in repos if not any(prefix.endswith(f"/{repo}:") for prefix in missing)}),
-                      "failed": [{"source": source, "why": why, "ids": ids, "read": since(ids[0])} for source, why, ids in failed]}
+    def answered(self, items: list[dict], repos: list[str], failed: list[tuple[str, str, list[str]]], stood: dict[str, float | None]) -> dict:
+        """The answer of `tracked`: the `items` read of these `repos`, and of what `failed`, each its name, why and what the ids of its items begin with, the items of the answer before."""
+        missing, listed = {start for _, _, ids in failed for start in ids}, {i["id"] for i in items}
+        held = [i for i in (self.waits or {"items": []})["items"] if i["id"].startswith(tuple(missing)) and i["id"] not in listed]
+        self.waits = {"items": items + held, "read": sorted({repo for repo in repos if missing.isdisjoint(ids_of(repo))}),
+                      "failed": [{"source": source, "why": why, "ids": ids, "read": min((stood[i] for i in ids if stood.get(i)), default=None)}
+                                 for source, why, ids in failed]}
+        self.stood = {start: stood.get(start) if start in missing else self.clock.time() for start in {*missing, *(i for repo in repos for i in ids_of(repo))}}
         self.waits_at = None
         return self.waits
+
+    def take_up(self, waits: dict | None, stood: dict[str, float | None] | None, at: float) -> None:
+        """Go on from what a hub before this one answered of the trackers at `at`; one from before `stood` says by its items alone what it read."""
+        self.waits, self.waits_at = waits, at
+        self.stood = stood if stood is not None else {start: at for i in (waits or {"items": []})["items"] for start in ids_of(i["of"])}
 
     def ticket_item(self, tracker: Tracker, t: dict) -> dict:
         plain = self.report_page.plain
@@ -247,6 +249,11 @@ class Queue:
         if feed in DEADLINE_FEEDS and re.search(r"\bopens\s*$", title, re.I) or start > self.clock.time() + APPOINTMENTS_AHEAD:
             return None
         return {**item, "at": start}
+
+
+def ids_of(repo: str) -> list[str]:
+    """What the ids of the items in a repo's tracker begin with."""
+    return [f"{kind}/{repo}:" for kind in TRACKED_KINDS]
 
 
 def signed(*parts) -> str:

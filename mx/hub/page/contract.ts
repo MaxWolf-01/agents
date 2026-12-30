@@ -292,7 +292,7 @@ export interface Index extends Numbers {
   queue?: Record<string, Mark>;
   /** null until the hub first asked lifelog. */
   life?: Life | null;
-  /** null until a hub that no other was before has read the trackers. */
+  /** null while a hub with no kept read has not read the trackers. */
   tracked?: Tracked | null;
   judged?: { items: Record<string, Judgment>; failed?: string | null };
   /** Null where this hub can ask for none. */

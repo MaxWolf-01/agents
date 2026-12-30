@@ -217,8 +217,13 @@ class Sources:
             return named
 
     def repo_of(self, agent: Path) -> str:
-        """The repo of an agent directory whose tracker was not read, as its Tracker would name it: a worktree's is its main checkout's."""
-        return repo_name((self.git_dir(agent) or agent.resolve() / ".git").parent)
+        """The repo of an agent directory whose tracker was not read, as its Tracker names it, by the root it had when last read, else
+        by git: a worktree's is its main checkout's."""
+        if root := self.roots.get(agent):
+            return repo_name(root.parent)
+        if own := self.git_dir(agent):
+            return repo_name(own.parent)
+        return repo_name(code.parent / agent.name if (code := self.git_dir(agent.parent)) else agent.resolve())
 
     def session_tickets(self, agent: Path, session: str, memo: Memo, wait: bool = False) -> list[str]:
         """The tickets a session's commits in an agent repo touched, the most recent first (session_log): a reader of the log

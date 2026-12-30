@@ -214,9 +214,38 @@ def kept(w: InProcess, agent: Path) -> float:
 BOTH = ["ticket/app:retry-uploads", "finding/app:F9"]
 
 
-def of_another_version(w: InProcess) -> None:
+def rewritten(w: InProcess, change: Callable[[dict], object]) -> None:
     file = w.hub.units.kept_read_file()
-    file.write_bytes(gzip.compress(json.dumps({**json.loads(gzip.decompress(file.read_bytes())), "version": 0}).encode()))
+    held = json.loads(gzip.decompress(file.read_bytes()))
+    change(held)
+    file.write_bytes(gzip.compress(json.dumps(held).encode()))
+
+
+def of_another_version(w: InProcess) -> None:
+    rewritten(w, lambda held: held.update(version=0))
+
+
+def of_an_older_hub(w: InProcess) -> None:
+    """The kept read as a hub from before the trackers read were named has it."""
+    rewritten(w, lambda held: (held.pop("stood"), held.pop("roots"), held["read"][0]["tracked"].pop("read")))
+
+
+def through_a_worktree(w: InProcess) -> None:
+    """The unit's pages sit in a worktree of the agent repo, which alone names the tracker once its board cannot be told."""
+    agent = w.home / "repos/app/agent"
+    linked = w.answers.worktree(agent, w.home / "app-fix/agent")
+    (linked / "tickets").mkdir(exist_ok=True)
+    state = w.hub.kept.state_file(ORCHESTRATOR)
+    state.write_text(state.read_text().replace(str(agent / "tickets"), str(linked / "tickets")))
+
+
+def through_a_worktree_of_one_repo(w: InProcess) -> None:
+    """The same where the code repo tracks `agent/` itself."""
+    (w.home / "app-fix/.git").parent.mkdir()
+    page(w.home / "app-fix/.git", f"gitdir: {w.home / 'repos/app/.git'}")
+    (w.home / "app-fix/agent/tickets").mkdir(parents=True)
+    state = w.hub.kept.state_file(ORCHESTRATOR)
+    state.write_text(state.read_text().replace(str(w.home / "repos/app/agent/tickets"), str(w.home / "app-fix/agent/tickets")))
 
 
 @pytest.mark.parametrize("before", [lambda w: None, of_another_version], ids=["its own version's", "another version's"])
@@ -237,7 +266,10 @@ def test_a_hub_just_started_lists_what_the_one_before_it_read_until_the_trackers
         assert (ids(now), now["read"], now["failed"]) == (["finding/app:F9"], ["app"], []), "what is gone from the tracker once it was read is gone"
 
 
-def test_a_tracker_that_cannot_be_read_since_the_hub_started_keeps_its_items_and_says_since_when(w: InProcess, kept: float) -> None:
+@pytest.mark.parametrize("before", [lambda w: None, of_an_older_hub, through_a_worktree, through_a_worktree_of_one_repo],
+                         ids=["as it was", "an older hub's", "through a worktree", "through a worktree of one repo"])
+def test_a_tracker_that_cannot_be_read_since_the_hub_started_keeps_its_items_and_says_since_when(w: InProcess, kept: float, before) -> None:
+    before(w)
     with started(w, refuses) as said:
         for _ in range(4):
             now = said()
@@ -258,6 +290,11 @@ def test_a_hub_that_no_other_was_before_lists_no_trackers_until_they_answered(w:
             said.answered()
             now = said()
         assert (ids(now), now["read"]) == (BOTH, ["app"])
+    with started(w, refuses) as said:
+        for _ in range(4):
+            now = said()
+            said.answered()
+        assert (ids(now), now["read"], failed(now)) == ([], [], [(APP, None)]), "one that fails keeps no other off the list"
 
 
 def test_a_tracker_failing_while_the_hub_runs_says_the_time_it_was_last_read_and_only_its_own_items_stay(w: InProcess, agent: Path, kept: float) -> None:
@@ -275,18 +312,43 @@ def test_a_tracker_failing_while_the_hub_runs_says_the_time_it_was_last_read_and
     assert (said()["items"], said()["read"], said()["failed"]) == ([], ["app"], [])
 
 
-def test_a_unit_that_cannot_be_listed_takes_no_tracker_with_it_and_one_that_is_gone_does(w: InProcess, kept: float) -> None:
-    unit_view = w.hub.units.unit_view
-    w.hub.units.unit_view = never
-    w.hub.units.views.clear()
+def test_another_failure_over_one_moves_no_time_it_was_last_read_nor_does_a_start(w: InProcess, agent: Path, kept: float) -> None:
+    said = lambda: failed(w.hub.units.hub_view()["tracked"])
+    page(agent / "retro/report.md").write_bytes(b"### F9 \xff")
+    since = w.clock.now
+    assert said() == [(["finding/app:"], since)]
+    w.clock.tick(60)
+    page(w.hub.queue.employers.PROFILES, "{torn")
+    assert said() == [(sorted(APP), since)]
+    w.clock.tick(60)
+    w.hub.queue.employers.PROFILES.unlink()
+    assert said() == [(["finding/app:"], since)]
+    w.hub.units.keep_read(None)
+    w.clock.tick(60)
+    with started(w, refuses) as started_said:
+        assert failed(started_said()) == [(APP, since)]
+
+
+def torn_state(w: InProcess) -> None:
+    state = w.hub.kept.state_file(ORCHESTRATOR)
+    held = json.loads(state.read_text())
+    state.write_text(json.dumps({**held, "members": [*held["members"], 3]}))
+
+
+def test_a_unit_that_cannot_be_listed_takes_no_tracker_with_it(w: InProcess, kept: float) -> None:
+    w.rail()
+    torn_state(w)
     assert (w.rail(), ids(w.hub.units.hub_view()["tracked"])) == ([], BOTH)
-    w.hub.units.unit_view = unit_view
+    with started(w, w.hub.sources.tracker_data) as said:
+        for _ in range(4):
+            now = said()
+            said.answered()
+        assert (ids(now), now["failed"][0]["ids"]) == (BOTH, sorted(APP)), "nor in a hub that starts with it"
+
+
+def test_a_tracker_that_is_no_ones_any_more_goes_with_its_items(w: InProcess, kept: float) -> None:
+    w.rail()
     w.ended(ORCHESTRATOR)
-    (w.hub.kept.state_file(ORCHESTRATOR)).unlink()
-    w.hub.units.adopt_running = lambda live: False
+    w.hub.kept.state_file(ORCHESTRATOR).unlink()
     now = w.hub.units.hub_view()["tracked"]
-    assert (now["items"], now["read"], now["failed"]) == ([], [], []), "a tracker that is no one's any more"
-
-
-def never(*_) -> None:
-    raise RuntimeError("no view")
+    assert (now["items"], now["read"], now["failed"]) == ([], [], [])

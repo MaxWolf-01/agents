@@ -201,6 +201,8 @@ interface Ask {
 /** Where a hub's index lists the items of each kind. */
 const LISTED_IN: Record<Item["kind"], keyof HubIndex> = { question: "units", todo: "units", life: "life", ticket: "tracked", finding: "tracked" };
 const KINDS = Object.keys(LISTED_IN) as Item["kind"][];
+/** Whether what `index` does not list under `field` is gone, but for what it says failed. */
+const tells = (index: HubIndex, field: keyof HubIndex) => Boolean(field === "tracked" ? index.tracked?.read : index[field]);
 
 /** Everything that waits on max: this host's items and those of the hosts its hub relays, each with its judgment. */
 export async function waiting(config: HubConfig, store: string): Promise<Queue> {
@@ -218,7 +220,7 @@ export async function waiting(config: HubConfig, store: string): Promise<Queue> 
 		sessions,
 		peers,
 		silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable),
-		untold: KINDS.filter((kind) => indexes.some((index) => !index[LISTED_IN[kind]] || (LISTED_IN[kind] === "tracked" && !index.tracked!.read)) || (kind === "life" && indexes.every(({ life }) => life?.at === null))),
+		untold: KINDS.filter((kind) => indexes.some((index) => !tells(index, LISTED_IN[kind])) || (kind === "life" && indexes.every(({ life }) => life?.at === null))),
 		unread: indexes.flatMap(({ life, tracked }) => [
 			...(life?.failed ?? []).map(({ source, read }) => ({ source: `lifelog's ${source}`, ids: [`life/${source}:`], read })),
 			...(tracked?.failed ?? []).flatMap(({ source, ids, read }) => (ids ? [{ source, ids, read }] : [])),

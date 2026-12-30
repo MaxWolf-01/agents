@@ -229,6 +229,8 @@ test("a judgment of a ticket or a finding falls only where its tracker was read 
 	const hub = await standInHub(t, { "/api/hub": withTracked(items) });
 	await hub.start();
 	const all = [NOTICE, TICKET, FINDING];
+	/** A question gone from every hub, so that a look goes through what failed. */
+	const gone = { [`${SESSION}/Q9`]: { urgent: 1, important: 1, why: "Small.", step: "Read it.", at: "2026-12-30T13:53:00Z", of: "0123456789abcdef", kind: "question" } };
 	const judged = async () => {
 		await hub.waiting();
 		await hub.judge(...all.map((id) => judgment(id)));
@@ -237,6 +239,7 @@ test("a judgment of a ticket or a finding falls only where its tracker was read 
 	const left = async (own: object | null | undefined, peer?: object | null) => {
 		hub.answers["/api/hub"] = index(ASKS, [], { tracked: own, peers: peer === undefined ? [] : ["pc"] });
 		hub.answers["/h/pc/api/hub"] = { ...index([]), tracked: peer };
+		writeFileSync(path.join(hub.store, "judgments.json"), JSON.stringify({ ...hub.file(), ...gone }));
 		await hub.judge(judgment(NOTICE));
 		return Object.keys(hub.file());
 	};
@@ -245,7 +248,9 @@ test("a judgment of a ticket or a finding falls only where its tracker was read 
 	await judged();
 
 	assert.deepEqual(await left(null), all, "a hub no other was before, its trackers not read yet");
-	assert.deepEqual(await left({ items: [], failed: [] }), all, "an older hub that could not read them and says nothing of it");
+	for (const failed of [[], [{ source: "the tickets of app", why: "timed out" }]]) {
+		assert.deepEqual(await left({ items: [], failed }), all, "an older hub that could not read them, whether it says so or not");
+	}
 	assert.deepEqual(await left({ ...none, failed: [failure("ticket/app:", "finding/app:")] }), all);
 	assert.deepEqual(await left({ ...none, failed: [failure("ticket/", "finding/")] }), all, "none of the trackers");
 	assert.deepEqual(await left({ ...none, read: ["app"] }, { ...none, failed: [failure("ticket/app:", "finding/app:")] }), all, "a peer that holds the tracker too");
