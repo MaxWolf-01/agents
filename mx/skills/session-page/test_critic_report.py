@@ -11,6 +11,7 @@ in free words standing in at `model_call.answer`. The oracle is agent/tickets/a-
 import json
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -84,6 +85,18 @@ def test_answers_are_counted_on_the_side_the_coin_put_their_question(session: Pa
     assert sorted(reader) == ["a better way has to exist", "neither, yes", "wait what"], "an answer that names its option needs no model"
 
 
+def test_a_day_counts_the_questions_tossed_from_then_on(session: Path) -> None:
+    """A critic that changed on a day is read apart from the one before it. Q9 supersedes Q5."""
+    for question, critic in (("Q1", "ran"), ("Q5", "not run"), ("Q3", "not run"), ("Q9", "not run")):
+        tossed(question, critic, session, **({"said": ["x"]} if critic == "ran" else {"why": "coin"}))
+    lines = [json.loads(line) for line in session_log.LOG.read_text().splitlines()]
+    days = ["2026-12-30T10:00:00+00:00", "2026-12-30T23:59:59+00:00", "2026-12-31T00:00:00+00:00", "2026-12-31T10:00:00+00:00"]
+    session_log.LOG.write_text("".join(json.dumps(line | {"ts": ts}) + "\n" for line, ts in zip(lines, days, strict=True)))
+    assert [compared(since)["with"]["answered"] for since in (None, date(2026, 12, 30), date(2026, 12, 31))] == [1, 1, 0]
+    after = compared(date(2026, 12, 31))
+    assert (after["without"]["answered"], after["asked_again"]) == (1, 1), "one that replaces a question of before is no new one"
+
+
 def test_what_this_machine_cannot_read_is_counted_and_left_out(session: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     tossed("Q2", "ran", session, said=["x"])
     session_log.log("gone", critic="ran", question="Q1", notes=str(session.parent / "gone" / "notes" / "01.md"), said=["x"])
@@ -111,6 +124,9 @@ def test_the_command_prints_the_two_shares_for_a_person_and_the_whole_report_as_
     assert "with a critic" in out and "100%" in out and "difference +100 points" in out
     report = json.loads(printed("--json"))
     assert report["with"] == {"answered": 1, "none_taken": 1, "share": 1.0} and report["without"]["share"] == 0.0
+    assert json.loads(printed("--json", "--since", "2099-01-01"))["without"]["answered"] == 0
+    with pytest.raises(SystemExit):
+        printed("--since", "yesterday")
     assert report["questions"][0] == {"session": DRAWN, "question": "Q2", "critic": True, "typed": "a better way has to exist", "picked": "other"}
 
 

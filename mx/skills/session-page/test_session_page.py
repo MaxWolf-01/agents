@@ -1042,7 +1042,8 @@ TODO_TURNS = (
     "---\ndate: 2026-10-29\n---\n\n# Unity's lint baseline cleared\n\n"
     "## Questions\n\n- [Q1] **Force-push devops #4 and #5 now?** nobody has reviewed them\n"
     "  - (a) Push now *my pick*\n    - Gives: #4 and #5 carry the rule today\n    - Costs: their old SHAs stop resolving\n"
-    "  - (b) Wait for the first review\n    - Gives: a reviewer sees one history\n\n"
+    "  - (b) Wait for the first review\n    - Gives: a reviewer sees one history\n"
+    "  - Why: nobody has built on the old SHAs\n\n"
     "## To do\n\n- [A1] **Review devops #3** at `4d7a3b8`\n\n- [A2] **Post the first #coding message** once\n  FeedbackFlow#62 is merged\n\n"
     "## Links\n\n- [The six PR texts](agent/show/lint/texts.html): Q1 leans on them\n",
     "---\ndate: 2026-10-29\nanswered:\n  A1: done\nsuperseded:\n  A2: A3\n---\n\n# devops #3 reviewed; the #coding message changed\n\n"
@@ -1274,14 +1275,23 @@ def test_the_tasks_tell_what_landed_from_what_waits(tmp_path: Path) -> None:
 
 def test_a_question_lays_out_its_options_as_what_each_gives_and_costs(tmp_path: Path) -> None:
     """The floor D3 sets: each option a row, its gives and costs in columns of their own; an option
-    that names no cost leaves its cell empty. An older record's pick mark shows nowhere: no option
-    is marked as the agent's."""
+    that names no cost leaves its cell empty. The agent's pick is marked on its option, with why right
+    under the table (a-question-holds-only-what-decides-it D1)."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     card = elements(render_session(directory, transcript, now=NOW), "q1")["q1"]
     rows = [[text_of(cell) for cell in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", row)] for row in re.findall(r"<tr.*?</tr>", card)]
     assert rows == [["", "option", "gives", "costs"],
-                    ["a", "Push now", "#4 and #5 carry the rule today", "their old SHAs stop resolving"],
+                    ["a", "Push now my pick", "#4 and #5 carry the rule today", "their old SHAs stop resolving"],
                     ["b", "Wait for the first review", "a reviewer sees one history", ""]]
+    assert "I would take a: nobody has built on the old SHAs" in text_of(card[card.index("</table>"):])
+
+
+def test_a_question_without_a_pick_says_why_it_has_none(tmp_path: Path) -> None:
+    directory, transcript = todo_session(tmp_path, transcript_turns=True)
+    record = directory / "turns" / "01.md"
+    record.write_text(record.read_text().replace(" *my pick*", ""))
+    card = text_of(elements(render_session(directory, transcript, now=NOW), "q1")["q1"])
+    assert "No pick: nobody has built on the old SHAs" in card and "my pick" not in card
 
 
 def test_an_artefact_is_found_under_its_turn_and_never_in_a_list_of_its_own(tmp_path: Path) -> None:

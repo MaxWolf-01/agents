@@ -23,6 +23,7 @@ JSON schema (--json):
 Examples:
 
     critic-report
+    critic-report --since 2027-01-01
     critic-report --json | jq '.questions[] | select(.critic and .picked == "other") | .typed'
 """
 
@@ -31,6 +32,7 @@ import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
+from datetime import date
 from pathlib import Path
 from typing import Annotated
 
@@ -71,25 +73,32 @@ class Answer:
 def main() -> None:
     import tyro
 
-    says = "Print the counts and every answer read as one JSON object."
+    def command(
+        since: Annotated[date | None, tyro.conf.arg(metavar="YYYY-MM-DD")] = None,
+        json: Annotated[bool, tyro.conf.FlagCreatePairsOff] = False,
+    ) -> tuple[date | None, bool]:
+        """
+        Args:
+            since: Count the questions whose coin was tossed on or after this day, in UTC, as after a change to what the critic does.
+            json: Print the counts and every answer read as one JSON object.
+        """
+        return since, json
 
-    def command(json: Annotated[bool, tyro.conf.FlagCreatePairsOff, tyro.conf.arg(help=says)] = False) -> bool:
-        return json
-
-    as_json = tyro.cli(command, description=__doc__)
-    report = compared()
+    since, as_json = tyro.cli(command, description=__doc__)
+    report = compared(since)
     print(json.dumps(report, ensure_ascii=False, indent=1) if as_json else told(report))
 
 
-def compared() -> dict:
-    """The report, as the JSON schema has it."""
+def compared(since: date | None = None) -> dict:
+    """The report on the questions tossed since a day, as the JSON schema has it."""
     lines = session_log.entries()
     tosses = {(e["session_id"], e["question"]): e for e in lines if side(e)}
     now = {(e["session_id"], e["question"]): e["now"] for e in lines if e.get("critic") == "weighed"}
     left = dict.fromkeys(("withdrawn", "asked_again", "unanswered", "unread"), 0)
     answers: list[tuple[dict, Session, Turn, Question, str]] = []
     sessions: dict[str, Session | None] = {}
-    for key, toss in tosses.items():
+    of_then = {key: toss for key, toss in tosses.items() if since is None or toss["ts"] >= since.isoformat()}
+    for key, toss in of_then.items():
         if now.get(key) == "":
             left["withdrawn"] += 1
             continue
@@ -115,7 +124,7 @@ def compared() -> dict:
     difference, interval = trial.apart(had, had_none)
     return {"with": counted(had), "without": counted(had_none),
             "difference": difference, "interval": interval,
-            "critic_failed": sum(toss["critic"] == "failed" for toss in tosses.values()), **left, "questions": [asdict(a) for a in read]}
+            "critic_failed": sum(toss["critic"] == "failed" for toss in of_then.values()), **left, "questions": [asdict(a) for a in read]}
 
 
 def side(line: dict) -> str:
