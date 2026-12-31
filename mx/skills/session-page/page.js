@@ -779,6 +779,10 @@ if (questionRail) {
 // ---- the answers of the contexts before this one, one context's more each time the reader asks, from that context's own page
 
 const nextAnswers = () => pastList?.querySelector(".ans-more:not([hidden])") ?? null
+const fetchedAnswers = () => {  // how many contexts' answers the reader has asked for
+  const all = [...(pastList?.querySelectorAll(".ans-more") ?? [])], next = all.indexOf(nextAnswers())
+  return next < 0 ? all.length : next
+}
 let fetching = null
 // Answers the first row it put there, null where there is none more or it could not be read.
 const moreAnswers = () => (fetching ??= (async () => {
@@ -803,21 +807,21 @@ const answersOf = (page, more) => {
   if (!groups.length) return null
   const section = Object.assign(document.createElement("section"), { className: "ans-context" })
   section.append(Object.assign(document.createElement("p"), { className: "ans-when", textContent: more.querySelector(".v-meta").textContent }), ...groups)
-  const cards = []
+  const cards = new Map()  // by the id each had on its own page
   for (const row of section.querySelectorAll(".t-row")) {
     if (!row.matches(".answered")) { row.remove(); continue }
     const card = page.getElementById(row.dataset.card)
+    cards.set(`#${card.id}`, card)
     if (document.getElementById(card.id)) card.id = `${context.slice(0, 8)}-${card.id}`
     row.dataset.card = card.id
     row.dataset.context = context
-    cards.push(card)
   }
   // what names one of these items leads to its card here, any other link to that context's page
-  for (const a of [section, ...cards].flatMap((el) => [...el.querySelectorAll("a[href]")])) {
-    const to = a.getAttribute("href"), card = cards.find((c) => `#${c.id}` === to || `#${context.slice(0, 8)}-${to.slice(1)}` === `#${c.id}`)
+  for (const a of [section, ...cards.values()].flatMap((el) => [...el.querySelectorAll("a[href]")])) {
+    const to = a.getAttribute("href"), card = cards.get(to)
     a.setAttribute("href", card ? `#${card.id}` : new URL(to, url).href)
   }
-  review.before(...cards)
+  review.before(...cards.values())
   pastRows.push(...section.querySelectorAll(".t-row"))
   tipTags(section)
   cards.forEach(tipTags)
@@ -1024,7 +1028,7 @@ const place = () => ({
   seen,
   card: open && current() ? current().dataset.card : null,
   pastOpen: !!pastList && pastList.open,
-  answers: pastList ? pastList.querySelectorAll(".ans-more").length - pastList.querySelectorAll(".ans-more:not([hidden]), .ans-more:not([hidden]) ~ .ans-more").length : 0,
+  answers: fetchedAnswers(),
   asks: asks.open(),
   rests: railFolds().filter((d) => d.open).map((d) => d.id),
   folds: railFolds().map((d) => d.id),
@@ -1039,7 +1043,7 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) save(
 
 // as many contexts' answers as were there, and the card that was open on one of them
 const again = async (s) => {
-  while (pastList.querySelectorAll(".ans-more:not([hidden]) ~ .ans-more").length >= pastList.querySelectorAll(".ans-more").length - s.answers) if (!(await moreAnswers())) break
+  while (fetchedAnswers() < s.answers) if (!(await moreAnswers())) break
   await read
   if (s.card && !open && at < 0) openCard(rowOf(s.card))
 }
