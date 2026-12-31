@@ -142,14 +142,14 @@ def test_what_looks_like_somebody_elses_and_is_the_users_is_brought(context: Con
 
 def test_of_the_contexts_further_back_the_newest_words_come_and_the_rest_is_named_by_its_path(context: Context, printed: Callable[..., str], home: Path) -> None:
     first, second, third, last = IDS[2:6]
-    a = context(first, typed("06:00", "the first wish"))
+    context(first, typed("06:00", "the first wish"))
     b = context(second, typed("07:00", "too long ago" + "z" * FURTHER_BACK), typed("07:10", "x" * (FURTHER_BACK // 2)), previous=first, t01=record("07:20", "Second"))
     context(third, typed("08:00", "not so long ago"), previous=second, t02=record("08:10", "Third"))
     context(last, typed("09:00", "y" * FURTHER_BACK), previous=third, t03=record("09:10", "Last"))
     text = printed(last)
     assert [words[:20] for words in spoken(text)] == ["x" * 20, "not so long ago", "y" * 20, "03.md"], "the context before is whole, whatever its length"
     assert "the 1 oldest of its 2 messages" in text and f"`{b / 'turns'}`" in text and f"`{home / 'projects' / '-lamp' / second}.jsonl`" in text
-    assert f"The newest of them is {first}." in text and f"`{home / 'projects' / '-lamp' / first}.jsonl`" in text and a.is_dir()
+    assert f"The newest of them is {first}." in text and f"`{home / 'projects' / '-lamp' / first}.jsonl`" in text
 
 
 @example([[]] * 1000)

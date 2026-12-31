@@ -28,8 +28,7 @@ MARK_ALONE = re.compile(r"(?:\A|\n\n)\[mx-mail:[^\]\s]+\](?=\n\n|\Z)")
 
 ABOUT = """# What was said before
 
-In the order it came: `<user>` holds what the user typed, whole, and `<record>` a turn record the agent left them, which says how things stood as it was written.
-"""
+In the order it came: `<user>` holds what the user typed, whole, and `<record>` a turn record the agent left them, which says how things stood as it was written."""
 
 
 @dataclass(frozen=True)
@@ -54,7 +53,7 @@ def said_before(context: str) -> str:
         return ""
     unheard = "" if transcript(last.name) else "\nIts transcript is not on this machine, so what the user typed in it is missing here."
     right_before = f"## The context right before this one, {last.name}\n\n{where(last)}{unheard}"
-    return "\n\n".join([ABOUT.rstrip(), *before, right_before, *(block for _, block in sorted(lines, key=lambda line: line[0]))]) + "\n\n"
+    return "\n\n".join([ABOUT, *before, right_before, *(block for _, block in sorted(lines, key=lambda line: line[0]))]) + "\n\n"
 
 
 def further_back(contexts: Iterator[Path]) -> list[str]:
@@ -145,4 +144,4 @@ def record_at(path: Path, wrote: datetime | None) -> Record:
 def chats_in(directory: Path) -> list[Record]:
     """The replies the session gave in the chat, which its Stop hook recorded."""
     return [Record(datetime.strptime(path.stem, CHAT_ID).replace(tzinfo=UTC), path, path.read_text(errors="replace").strip())
-            for path in sorted((directory / "turns").glob("chat-*.md"))]
+            for path in (directory / "turns").glob("chat-*.md")]
