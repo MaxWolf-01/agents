@@ -53,7 +53,7 @@ const ROWS: readonly Row[] = [
   { acts: { o: "openFocusedInTab" }, words: "the focused page as a browser tab" },
   { keys: "ctrl+alt+0", words: "home: the sessions by project, as the hub's name on the rail and its home entry go to" },
   { acts: { y: "turnHours" }, words: "the agent hours by week as a table, on the homepage, the keyboard on its copy, so enter copies it as text; again, back to the charts" },
-  { keys: "ctrl+alt+space", acts: { " ": "toggleQueue" }, words: "what waits on you over any view, and away again: the few to start now, or the plan on the urgent × important matrix (p swaps them, n has what waits ranked now); hold ctrl for its keys. The home's first entry opens the same in the home" },
+  { keys: "super+w", words: "what waits on you over any view, and away again: the few to start now, or the plan on the urgent × important matrix (p swaps them, n has what waits ranked now); hold ctrl for its keys. The home's first entry opens the same in the home" },
   { acts: { c: "openStarter" }, words: "start a session, on the host the form names, in a new window of its tmux session hub, as the + beside the rail's search does; esc folds the form away" },
   { keys: "type, ↑ ↓", words: "in the start form's line: find a project as fzf would, and the next, previous one found (ctrl+j / k too), which is the pick; a word naming a model, effort or mode sets it, a model with the base harness it runs on, @host a host, #profile a profile, m:name another model" },
   { keys: "tab, enter", words: "in the start form's line: take the @ or # completion offered; enter takes the project and goes to the first prompt, ↓ then to the rows" },
@@ -79,13 +79,16 @@ export function pageKeys(json: string | null | undefined): El[] {
     ...declared.keys.flatMap((k) => [h("kbd", { textContent: k.keys }), h("span", { textContent: k.does })])];
 }
 
-export type Press = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "repeat">;
+export type Press = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey" | "repeat">;
 export type KeyDo = { unit: number } | { pin: number } | { home: true } | { act: Act } | { zoom: 1 | -1 | 0 } | { card: true } | { nothing: true };
 const MODIFIERS = ["Control", "Alt", "AltGraph", "Shift", "Meta"];
 
 /** What a key does, null where it is not the hub's; whether a pin asked for still waits for its digit; and whether it puts away an image
  * looked at closer, which only the keys that zoom act on. */
 export function pressed(e: Press, pinning: boolean): { does: KeyDo | null; pinning: boolean; unlooks: boolean } {
+  // the desktop may take it before the browser sees it, and answer it itself
+  if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "w")
+    return { does: e.repeat ? { nothing: true } : { act: "toggleQueue" }, pinning: false, unlooks: true };
   const held = e.ctrlKey && e.altKey, modifier = MODIFIERS.includes(e.key), digit = held && /^Digit\d$/.test(e.code);
   const does = held ? keyOf(e, pinning) : null;
   return { does, pinning: pinning && (modifier || (digit && e.shiftKey)), unlooks: held && !modifier && !(does && "zoom" in does) };

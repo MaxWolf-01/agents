@@ -2247,7 +2247,7 @@ function drawOverlay() {
   overlay.classList.toggle("on", Q.open);
   if (!Q.open) return overlay.replaceChildren();
   const box = mount(h("div", { className: "qc", role: "dialog", ariaLabel: "what waits on you", tabIndex: 0, dataset: { keys: "", view: Q.view } }, h("div", { className: "qc-body" }),
-    h("button", { className: "qc-close", title: "closes it; ctrl+alt+space opens it again", ariaLabel: "close", do: { close: true } }, icon(QUEUE_ICONS.x, "i"), h("kbd", { className: "q-k", textContent: "esc" }))), onQueue);
+    h("button", { className: "qc-close", title: "closes it; super+w opens it again", ariaLabel: "close", do: { close: true } }, icon(QUEUE_ICONS.x, "i"), h("kbd", { className: "q-k", textContent: "esc" }))), onQueue);
   box.addEventListener("keydown", (e) => {
     if (listKeys(e) || e.key !== "Escape" || e.target.matches("textarea")) return;
     e.preventDefault();
