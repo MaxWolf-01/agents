@@ -12,8 +12,8 @@ the private repos, and neither goes anywhere else.
 
     reviews   a source file of a repo of max's that is no fork and was pushed to in the last 180
               days: its defects, each held against the file by a second run. A file that changed is read again after 30 days.
-              Never one of a repo in LEFT_OUT, and never one that holds a secret: its result says so instead.
-              Private code waits while `gh` has no login, or Antigravity's "Enable Telemetry" is on or cannot be read;
+              skilltree's go first. Never one of a repo in LEFT_OUT, and never one that holds a secret: its result says so instead.
+              Private code waits while GitHub shows `gh` no private repo of his, or Antigravity's "Enable Telemetry" is on or cannot be read;
               `drain status` says which.
     posts     a post of the feeds in the newsboat.nix of his dotfiles
     papers    a paper on arXiv of the last 30 days' digests
@@ -115,6 +115,7 @@ class Job:
     items: Callable[[float], list[Item]]
     text: Callable[[Item], str]
     read: Callable[[Item, str, str], str]  # of an item and its text, on a budget
+    secrets: Callable[[str], list[str]] = lambda text: []  # what in a text keeps it from being sent
     withheld: Callable[[float], str] = lambda within: ""  # why no private item may be sent, by an answer at most that many seconds old
 
 
@@ -136,7 +137,7 @@ def do_one(name: str, job: Job, due: list[Item], budget: str) -> None:
             print(json.dumps({"title": item.title}), flush=True)
             try:
                 text = job.text(item)
-                if found := secrets_in(text):
+                if found := job.secrets(text):
                     keep(name, item, f"Not sent to a model, since it holds what looks like a secret: {', '.join(found)}.", None)
                     continue
                 keep(name, item, job.read(item, text, budget), budget)
@@ -260,16 +261,25 @@ def ask(system: str, text: str, kind: str, budget: str) -> str:
 
 def secrets_in(text: str) -> list[str]:
     """The kind and line of each secret, none of them quoted."""
-    redactor = module("claude-redact-secrets")
+    redactor = redactor_module()
     found = {(n, f.kind) for n, line in enumerate(text.splitlines(), 1) for f in redactor.scan_line(line, Path(), n, redactor.RULES)}
-    # That reads line by line, and a key in a file spans several.
-    found |= {(text.count("\n", 0, m.start()) + 1, "private_key") for m in redactor.RULES_BY_KIND["private_key"].pattern.finditer(text)}
+    # Those rules are for transcripts, where a find is cut out: here a key may span lines and a doubtful password costs one review.
+    found |= {(text.count("\n", 0, m.start()) + 1, kind) for kind, rule in ALSO_SECRET.items() for m in rule.finditer(text)
+              if not (value := m.groupdict().get("value")) or not redactor._PLACEHOLDER.match(value)}
     return [f"{kind} on line {n}" for n, kind in sorted(found)]
 
 
-def module(name: str) -> object:
-    """A script of bin/ as a module."""
-    if name not in sys.modules:
+ALSO_SECRET = {
+    # Its text may stand in string literals or a comment, a line in each.
+    "private_key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:\\[nr]|[^A-Za-z0-9])*[A-Za-z0-9+/=]{16,}"),
+    "password": re.compile(r"""(?i)(?:password|passwd|passphrase)["']?\s*[:=]\s*["'](?P<value>[^\s"'{}$<>]{8,})["']"""),
+    "password_in_url": re.compile(r"""[a-z][a-z0-9+.-]*://[^\s/:@"'{}$<>]+:(?P<value>[^\s/:@"'{}$<>]{3,})@"""),
+}
+
+
+def redactor_module() -> object:
+    """bin/claude-redact-secrets as a module."""
+    if (name := "claude-redact-secrets") not in sys.modules:
         loader = importlib.machinery.SourceFileLoader(name, str(REPO / "bin" / name))
         made = sys.modules[name] = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
         sys.dont_write_bytecode = True  # its cache would land in bin/
@@ -280,7 +290,8 @@ def module(name: str) -> object:
 # --- reviews
 
 API = "https://api.github.com"
-# Of max's own account, by name: his secrets, his notes, Jarvis's vault, the agent repos of every project in one, and what is an employer's.
+FIRST = "skilltree"
+# What base-harness/PERMISSIONS.md keeps from Gemini, by the names under his account. agent-repos holds the agent repo of an employer's project too.
 LEFT_OUT = re.compile(r"secrets|knowledge-base|jarvis-vault|agent-repos|helferline.*|funke-.*", re.IGNORECASE)
 SOURCE = {".py", ".ts", ".tsx", ".js", ".mjs", ".sh", ".bash", ".zsh", ".nix", ".rs", ".go", ".java", ".lua", ".c", ".cpp"}
 NOT_READ = re.compile(r"(^|/)(tests?|fixtures?|vendor|node_modules|dist|build|old|archive|resources|prototypes?|examples?)/|(^|/)(test_|conftest)|\.(test|full|min|d)\.")
@@ -289,32 +300,41 @@ NOT_READ = re.compile(r"(^|/)(tests?|fixtures?|vendor|node_modules|dist|build|ol
 def repo_files(now: float) -> list[Item]:
     path = DIR / "read-public/reviews/list.json"
     before = {(i.id, i.version): i.at for i in read_list(path)} if path.exists() else None
+    listed_before = {id.partition(":")[0] for id, _ in before or {}}
     found = []
     for repo in repos():
         if repo["fork"] or repo["archived"] or stamp(repo["pushed_at"]) < now - 180 * DAY or not repo["size"]:
             continue
         name, branch, private = repo["name"], repo["default_branch"], repo["private"]
+        # Private repos come and go with the login, and what they held all along is not new.
+        first = before is None or private and name not in listed_before
         for f in json.loads(fetch(f"{API}/repos/{OWNER}/{name}/git/trees/{branch}?recursive=1", login() if private else None))["tree"]:
             if not is_source(f):
                 continue
             id, version = f"{name}:{f['path']}", f["sha"]
             url = f"https://github.com/{OWNER}/{name}/blob/{branch}/" if private else f"https://raw.githubusercontent.com/{OWNER}/{name}/{branch}/"
             found.append(Item(id, f"{name} {f['path']}", url + quote(f["path"]),
-                              0 if before is None else before.get((id, version), now), f["size"], version, private))
+                              0 if first else before.get((id, version), now), f["size"] + (name == FIRST) * 10**6, version, private))
     return found
 
 
 def repos() -> list[dict]:
     """The repos of OWNER's that may be reviewed, the private ones where there is a login. An organization's have another owner."""
     found = json.loads(fetch(f"{API}/users/{OWNER}/repos?per_page=100&type=owner"))
-    page = 1
+    with suppress(Failed):  # private_withheld says so
+        found += private_repos()
+    return [r for r in found if not LEFT_OUT.fullmatch(r["name"])]
+
+
+def private_repos() -> list[dict]:
+    found, page = [], 1
     while headers := login():
         said = json.loads(fetch(f"{API}/user/repos?visibility=private&per_page=100&page={page}", headers))
         found += [r for r in said if r["owner"]["login"] == OWNER]
         if len(said) < 100:
             break
         page += 1
-    return [r for r in found if not LEFT_OUT.fullmatch(r["name"])]
+    return found
 
 
 def login() -> dict[str, str]:
@@ -344,9 +364,17 @@ def private_withheld(within: float) -> str:
         with suppress(FileNotFoundError):
             if path.stat().st_mtime > time.time() - within:
                 return json.loads(path.read_text())
-        why = f"private repos are left out: {said}" if (said := telemetry()) else ""
+        why = f"private repos are left out: {said}" if (said := unreachable() or telemetry()) else ""
         write(path, json.dumps(why))
         return why
+
+
+def unreachable() -> str:
+    """Why GitHub shows no private repo of OWNER's, empty where it does."""
+    try:
+        return "" if private_repos() else f"GitHub shows gh's login no private repo of {OWNER}'s"
+    except Failed as e:
+        return f"GitHub refused gh's login: {e}"
 
 
 def telemetry() -> str:
@@ -482,7 +510,7 @@ def marked(said: str, text: str) -> str:
 
 
 JOBS = {
-    "reviews": Job(repo_files, source, review, private_withheld),
+    "reviews": Job(repo_files, source, review, secrets_in, private_withheld),
     "posts": Job(posts, post_text, claims()),
     "papers": Job(papers, paper_text, claims(PAPER)),
 }

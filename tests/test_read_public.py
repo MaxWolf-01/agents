@@ -43,6 +43,8 @@ def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
         desk.fetched.append(url)
         if "Authorization" in (headers or {}):
             desk.signed.append(url)
+        if "/git/blobs/" in url and "raw" not in (headers or {}).get("Accept", ""):
+            return json.dumps({"encoding": "base64"}).encode()
         said = desk.web.get(url) or desk.web.get(url.partition("?")[0], public.Failed(f"{url}: HTTP 404"))
         if isinstance(said, Exception):
             raise said
@@ -81,7 +83,7 @@ def older(desk, job: str, days: float) -> None:
 
 
 def repos(desk, *files: dict, **repo: object) -> None:
-    desk.web |= {f"{API}/user/repos": [], f"{API}/users/max/repos": [REPO | repo], f"{API}/repos/max/tool/git/trees/main": {"tree": list(files)}}
+    desk.web |= {f"{API}/user/repos": [REPO | {"name": "asleep", "private": True, "archived": True}], f"{API}/users/max/repos": [REPO | repo], f"{API}/repos/max/tool/git/trees/main": {"tree": list(files)}}
     desk.web |= {f"{RAW}/tool/main/{f['path']}": f"text of {f['path']}" for f in files}
 
 
@@ -142,7 +144,7 @@ def test_a_private_repo_of_his_is_reviewed_and_the_login_goes_to_it_alone(desk) 
     assert desk.one("reviews")[1]["item"] == "skilltree:main.py" and "private text" in desk.asked[0]
     desk.one("reviews")
     assert "text of a.py" in desk.asked[-1]
-    assert [url.partition("?")[0] for url in desk.signed] == [
+    assert list(dict.fromkeys(url.partition("?")[0] for url in desk.signed)) == [
         f"{API}/user/repos", f"{API}/repos/max/skilltree/git/trees/main", f"{API}/repos/max/skilltree/git/blobs/sha-skilltree"]
 
 
@@ -201,9 +203,30 @@ def test_without_a_login_the_public_repos_are_reviewed_and_the_count_says_so(des
     assert desk.left("reviews") == {"new": 0, "backfill": 1, "waiting": ["private repos are left out: gh has no login here"]}
 
 
+@pytest.mark.parametrize(("answer", "why"), [(public.Failed("HTTP 401"), "GitHub refused gh's login: HTTP 401"), ([], "GitHub shows gh's login no private repo of max's")])
+def test_a_login_that_reaches_no_private_repo_leaves_the_public_ones_reviewed_and_the_count_says_so(desk, answer, why: str) -> None:
+    repos(desk, blob("a.py"))
+    desk.web[f"{API}/user/repos?visibility=private&per_page=100&page=1"] = desk.web[f"{API}/user/repos"] = answer
+    assert desk.left("reviews") == {"new": 0, "backfill": 1, "waiting": [f"private repos are left out: {why}"]}
+
+
+def test_private_code_that_comes_to_a_standing_list_is_not_new_and_skilltree_goes_first(desk) -> None:
+    repos(desk, blob("large.py", size=90_000))
+    desk.login = {}
+    desk.left("reviews")
+    older(desk, "reviews", 1)
+    desk.login = {"Authorization": "Bearer key"}
+    private(desk, "jarvis", "skilltree")
+    assert desk.left("reviews") == {"new": 0, "backfill": 3}
+    assert [desk.one("reviews")[1]["item"] for _ in range(3)] == ["skilltree:main.py", "tool:large.py", "jarvis:main.py"]
+
+
 @pytest.mark.parametrize(("secret", "says"), [
     ("ghp_" + "aB3dE5gH7j" * 4, "github_token on line 2"),
-    ("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\nhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----", "private_key on line 2")])
+    ("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\nhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----", "private_key on line 2"),
+    ('-----BEGIN PRIVATE KEY-----\\n"\n  "MIIEvQIBADANBgkqhk\\n"\n  "-----END PRIVATE KEY-----', "private_key on line 2"),
+    ('DB_PASSWORD = "Tr0ub4dor&3"', "password on line 2"), ("password: 'correct-horse-battery-staple'", "password on line 2"),
+    ("postgres://max:Tr0ub4dor3xyz@db.example/app", "password_in_url on line 2")])
 def test_a_file_that_holds_a_secret_is_not_sent_and_its_result_says_where(desk, secret: str, says: str) -> None:
     repos(desk, blob("a.py", size=7000), blob("b.py"))
     text = f'import os\nheld = """{secret}"""\n'
@@ -216,18 +239,25 @@ def test_a_file_that_holds_a_secret_is_not_sent_and_its_result_says_where(desk, 
     assert desk.ends("reviews", one=True) == 3
 
 
+def test_code_that_only_speaks_of_secrets_is_sent(desk) -> None:
+    text = 'PASSWORD = "changeme"\nurl = f"postgres://{user}:{password}@db"\nif "-----BEGIN PRIVATE KEY-----" in text: pass\ntoken = os.environ["TOKEN"]\n'
+    repos(desk, blob("a.py"))
+    desk.web[f"{RAW}/tool/main/a.py"] = text
+    desk.one("reviews")
+    assert text in desk.asked[0]
+
+
 @pytest.mark.parametrize(("answer", "says"), [(True, "Google may train"), (False, ""), ("no agy here", "could not be read: no agy here")])
 def test_private_code_is_free_to_go_only_where_telemetry_reads_off(monkeypatch: pytest.MonkeyPatch, answer: bool | str, says: str) -> None:
-    class Unread(Exception):
-        pass
+    monkeypatch.setattr(sys, "path", [str(ROOT / "mx/adapters"), *sys.path])
+    import base_harness
 
-    def telemetry_on(model: str) -> bool:
+    def telemetry() -> bool:
         if isinstance(answer, str):
-            raise Unread(answer)
+            raise base_harness.Unread(answer)
         return answer
 
-    monkeypatch.setattr(sys, "path", list(sys.path))
-    monkeypatch.setitem(sys.modules, "base_harness", SimpleNamespace(Unread=Unread, telemetry_on=telemetry_on))
+    monkeypatch.setattr(base_harness.ADAPTERS["agy"], "telemetry", telemetry)
     said = public.telemetry()
     assert says in said and bool(said) == bool(says)
 
@@ -237,6 +267,7 @@ def test_the_login_is_the_one_gh_holds(monkeypatch: pytest.MonkeyPatch, token: s
     def run(command, **_):
         if token is None:
             raise FileNotFoundError("gh")
+        assert command == ["gh", "auth", "token", "--hostname", "github.com"], "a token of another host's stays here"
         return SimpleNamespace(stdout=token)
 
     monkeypatch.setattr(public.subprocess, "run", run)
