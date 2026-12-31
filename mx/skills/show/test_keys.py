@@ -20,6 +20,7 @@ PAGE = """<!doctype html><title>herbarium</title><style>%s</style>
 <button id="export">export</button> <button id="publish" disabled>publish</button> <button id="gone" hidden>gone</button> <button id="copy">copy the sheet</button>
 <ol><li id="row" style="width:20rem">h-0114</li></ol>
 <form><input id="note"><button type="button" id="save">save</button></form>
+<textarea id="remark"></textarea>
 <p data-keys="below"><button id="day">day</button><button id="week">week</button></p>
 <button id="far" style="margin-top:3000px">far</button>
 <script>%s</script><script>
@@ -37,6 +38,9 @@ pageKeys([
   { key: "f", does: "to the end", at: "#far" },
   { key: "c", does: "copy the sheet", at: "#copy" },
   { key: "ctrl+Enter", does: "save the note", at: () => document.activeElement.id === "note" ? document.getElementById("save") : null },
+  { key: [..."123456789"], does: "the nth sheet", at: true, run: (e) => did.push(e.key) },
+  { key: "Enter", typing: true, does: "keep the remark", at: () => document.activeElement.id === "remark" && document.activeElement, run: () => did.push("keep") },
+  { key: "Tab", does: "to the notes", at: () => document.activeElement.id === "day" && document.activeElement, run: () => did.push("notes") },
   { key: "i", does: "day or night", at: "#scheme" },
 ], "Herbarium")
 const refused = (entry) => { try { pageKeys([entry]) } catch (e) { return e.message } }
@@ -125,6 +129,15 @@ with sync_playwright() as pw:
     page.keyboard.press("Enter")
     page.keyboard.up("Control")
     seen["in a field"] = [page.input_value("#note"), did()]
+    page.click("#remark")
+    page.keyboard.type("on 3 scree")
+    page.keyboard.press("Shift+Enter")
+    page.keyboard.press("Enter")
+    seen["in a longer field"] = [page.input_value("#remark"), did()]
+    page.focus("#day")
+    page.keyboard.press("Tab")
+    page.keyboard.press("Shift+Tab")
+    seen["tab"] = [did(), page.evaluate("document.activeElement.id")]
     page.evaluate("document.activeElement.blur()")
 
     page.click("[aria-label='about this page, and its keys']")
@@ -166,14 +179,14 @@ def test_the_keys_shown_the_keys_that_act_and_the_keys_listed_are_the_pages_one_
     assert done.returncode == 0, done.stderr[-2000:]
     seen = json.loads(done.stdout)
 
-    assert seen["held"] == sorted(["e", "j", "↓", "⏎", "D", "w", "w", "f", "c", "i", "?"]), "neither the disabled control's key nor the hidden one's"
+    assert seen["held"] == sorted(["e", "j", "↓", "⏎", "D", "w", "w", "f", "c", "1", "9", "i", "?"]), "neither the disabled control's key nor the hidden one's"
     left, level = seen["e's chip from its control"]
     assert 0 <= left < 8 and level, "beside its control"
     assert seen["ctrl+e at once"] == [], "a Ctrl key pressed before the keys show is the browser's"
     assert seen["ctrl+c on a selection"] == ["the browser's copy"]
     assert seen["D's chip from its control"] == [True, True], "under its control, where controls stand too close for one beside"
     assert seen["dashed"] == ["w"], "the letter that is the browser's on Ctrl"
-    assert " ".join(seen["in the strip"]) == "f to the end w one week, without ctrl", "the control out of sight, and what to do about w"
+    assert " ".join(seen["in the strip"]) == "f to the end 1 to 9 the nth sheet w one week, without ctrl", "the control out of sight, and what to do about w"
     assert seen["ctrl+w"] == [], "the browser's"
     assert seen["ctrl+alt+e"] == ["export"]
     assert [seen[f"ctrl+{k}"] for k in ("e", "j", "Enter", "p", "g")] == [[["export"], 1], [["j"], 1], [["open"], 1], [[], 0], [[], 0]]
@@ -182,10 +195,12 @@ def test_the_keys_shown_the_keys_that_act_and_the_keys_listed_are_the_pages_one_
     assert seen["pressed"] == ["export", "ArrowDown", "week", "far", "scheme"]
     assert seen["held in a field"] == ["ctrl+enter"]
     assert seen["in a field"] == ["jeep", ["save"]]
+    assert seen["in a longer field"] == ["on 3 scree\n", ["keep"]]
+    assert seen["tab"] == [["notes"], "remark"], "Shift+Tab goes back, as everywhere"
 
-    listed = ["e", "p", "g", "j", "↓", "⏎", "D", "w", "f", "c", "ctrl+enter", "i", "?", "ctrl"]
+    listed = ["e", "p", "g", "j", "↓", "⏎", "D", "w", "f", "c", "ctrl+enter", "1", "9", "⏎", "tab", "i", "?", "ctrl"]
     assert seen["card"] == listed
-    assert [k for entry in seen["for the hub"]["keys"] for k in entry["keys"].split(" ")] == listed
+    assert [k for entry in seen["for the hub"]["keys"] for k in entry["keys"].split(" ") if k != "to"] == listed
     assert seen["for the hub"]["title"] == "Herbarium"
     assert seen["behind the card"] == []
     assert (seen["card after ?"], seen["card after another"]) == (0, 1)

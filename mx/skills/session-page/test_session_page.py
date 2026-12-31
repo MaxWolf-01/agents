@@ -140,9 +140,9 @@ def test_every_link_within_the_page_lands_on_one_part_of_it(worked_example: Path
     """The ids the checks find a turn and a question by are the ones the page's own links jump to,
     and each names one part: an anchor that breaks, or a part shown twice, fails here."""
     page = render_session(worked_example, transcript, now=NOW)
-    ids = re.findall(r'\bid="([^"]+)"', page)
+    markup = re.sub(r"<script>.*?</script>", "", page, flags=re.S)  # whose templates hold no link
+    ids = re.findall(r'\bid="([^"]+)"', markup)
     assert [i for i in set(ids) if ids.count(i) > 1] == []
-    markup = re.sub(r"<script>.*?</script>", "", page, flags=re.S)  # page.js and log.js, whose templates hold no link
     assert sorted({target for target in re.findall(r'href="#([^"]+)"', markup)} - set(ids)) == []
 
 

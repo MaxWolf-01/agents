@@ -50,8 +50,9 @@
 .log .step .took { flex: none; color: var(--muted); opacity: 0.7; }
 .log .step .failed { flex: none; color: var(--red); }
 .log .step .took.running { color: var(--accent); opacity: 1; }
-/* the step the keys are on, while the log holds them */
+/* what the keys are on, while the log holds them: a line, or the whole log */
 .log.keyed .log-head { border-bottom-color: var(--accent); }
+.log.keyed:not(:has(.cur)) .log-head { box-shadow: inset 2px 0 0 var(--accent); background: var(--wash-ink); }
 .log :is(.stretch.cur > .stretch-head, .step.cur > button) { box-shadow: inset 2px 0 0 var(--accent); background: var(--wash-ink); }
 .log .step.thinking .subject { font-family: var(--font-body); font-style: italic; font-size: 0.86rem; white-space: normal;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }

@@ -125,7 +125,7 @@ const asks = (() => {
     }))
   }
 
-  // ---- the keys, while the focus is in the list
+  // ---- what the keys step through, while the focus is in the list
 
   const step = (by) => {
     const all = stops(), at = document.activeElement.closest?.(".ask, .asks-earlier")?.querySelector("summary")
@@ -134,19 +134,8 @@ const asks = (() => {
     to.focus({ preventScroll: true })
     keepInView(waiting, to, waiting.querySelector(".t-head").offsetHeight)
   }
-  const key = (e) => {
-    const row = document.activeElement === foldHead ? fold : document.activeElement?.closest?.(".ask")
-    if (!row) return false
-    switch (e.key) {
-      case "j": case "k": step(e.key === "j" ? 1 : -1); return true
-      case "o": row.open = !row.open; return true
-      case "Enter": if (!document.activeElement.matches("summary")) return false; row.open = !row.open; return true
-      case "s": if (row !== fold) pin(row); return true
-      case "w": if (row !== fold) again(row); return true
-      case "Escape": document.activeElement.blur(); return true
-    }
-    return false
-  }
+  // the question the focus is in, or the fold whose head has it
+  const here = () => document.activeElement?.closest?.(".ask") ?? (foldHead && document.activeElement === foldHead ? fold : null)
 
   // ---- what is asked again, in the batch
 
@@ -162,12 +151,6 @@ const asks = (() => {
     state.again[one.dataset.again] = e.target.value
     persist()
     waitingWords()
-  })
-  review.addEventListener("keydown", (e) => {
-    if (!e.target.closest(".again textarea") || e.shiftKey || (e.key !== "Enter" && e.key !== "Escape")) return
-    e.preventDefault()
-    e.stopPropagation()
-    review.focus({ preventScroll: true })
   })
   review.addEventListener("focusout", (e) => {
     if (!e.target.closest(".again textarea")) return
@@ -208,7 +191,7 @@ const asks = (() => {
   }
 
   return {
-    draw: drawAll, key, texts, reviewed, editing, sent, bring, step: () => step(1), rows, stateOf, MEANS,
+    draw: drawAll, here, pin, again, texts, reviewed, editing, sent, bring, step, rows, stateOf, MEANS,
     open: () => ({ rows: rows.filter((row) => row.open).map(idOf), fold: !!fold?.open }),
     reopen: ({ rows: ids, fold: unfolded }) => {
       if (fold) fold.open = unfolded

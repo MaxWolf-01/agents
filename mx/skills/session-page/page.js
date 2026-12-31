@@ -1,14 +1,8 @@
-// The session page's keys, the same as diffview's where diffview has one; `?` on the page lists them.
 // The window never scrolls: the turns scroll in their own pane, and so do the links and the
 // band of what waits on the reader, so every scroll here targets one of them.
 const root = document.documentElement
 const reduce = matchMedia("(prefers-reduced-motion: reduce)")
 const behavior = () => (reduce.matches ? "auto" : "smooth")
-
-const help = document.getElementById("help")
-const toggleHelp = (on = help.hidden) => { help.hidden = !on }
-document.getElementById("keys").addEventListener("click", () => toggleHelp())
-help.addEventListener("click", (e) => { if (e.target === help) toggleHelp(false) })
 
 const toast = document.getElementById("toast")
 let toastTimer = null
@@ -19,15 +13,6 @@ const say = (text, stay = false) => {
   clearTimeout(toastTimer)
   if (!stay) toastTimer = setTimeout(() => toast.classList.remove("on"), 2200)
 }
-
-// diffview's gg: a first g arms, a second within half a second goes to the top
-let gArmed = false, gTimer = null
-const gg = (go) => {
-  if (gArmed) { clearTimeout(gTimer); gArmed = false; go() }
-  else { gArmed = true; gTimer = setTimeout(() => (gArmed = false), 500) }
-}
-const typing = (e) => e.target.matches && e.target.matches("input, textarea, select, [contenteditable]")
-const nativeKey = (e) => (e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest("button, a, summary")
 
 const pane = document.getElementById("turns-pane")
 const column = document.getElementById("artefacts")
@@ -48,7 +33,7 @@ const boxOf = (b) => shutOver(b) ?? b
 const MARGIN = 6  // the px kept above a block scrolled to the top of the pane
 const offsetIn = (el) => el.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop
 // The pane follows the cursor after a key and the reader after a scroll of theirs: a wheel, a
-// touch or a scrolling key. Only then does the turn at the top become the turn they are on.
+// touch or a scrolling key (keys.js). Only then does the turn at the top become the turn they are on.
 let follow = "cursor"
 const scrollTo = (top, how = behavior()) => { follow = "cursor"; pane.scrollTo({ top, behavior: how }) }
 const atTop = () => {
@@ -71,7 +56,6 @@ let onFold = null  // the fold whose head the cursor is on: one inside the turn 
 const ticks = [...document.querySelectorAll("#strip .tick")]  // the turns' marks on their scroll bar, in the order of `blocks`
 const columnHead = column.querySelector(".column-head")
 const headOf = (fold) => fold.querySelector(":scope > .fold-head")
-const flipFold = (fold) => (fold.open = !fold.open)
 const mark = () => {
   const onRun = shutOver(blocks[cur]) ?? (onFold?.matches(".run") ? onFold : null)
   blocks.forEach((b, n) => b.classList.toggle("cur", n === cur))
@@ -202,7 +186,6 @@ pane.addEventListener("scroll", () => {
     if (follow === "scroll") { cur = blocks.indexOf(atTop()); onFold = null; mark() }
   })
 }, { passive: true })
-const SCROLLING_KEYS = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "])
 for (const ev of ["wheel", "touchstart"]) pane.addEventListener(ev, () => (follow = "scroll"), { passive: true })
 
 // ---- the tasks: what waits on the reader, each answer staged, the batch sent as one message
@@ -215,7 +198,7 @@ for (const ev of ["wheel", "touchstart"]) pane.addEventListener(ev, () => (follo
 // sending it. Nothing reaches the session but by a send from the review.
 // Under them, folded, sits a row for each item answered already, its card read-only: the ones the
 // render knows, and each question or to-do sent since, whose row the renderer wrote hidden.
-// The head of each fold in the column is a stop of [ and ] too, which Enter or o opens and closes.
+// The head of each fold in the column is a stop of [ and ] too.
 
 const dialog = document.getElementById("card-dialog"), review = document.getElementById("review")
 const rows = waiting ? [...waiting.querySelectorAll(".t-row[data-handle]:not(.past)")] : []
@@ -235,7 +218,7 @@ const STAGED = stagedKey(document.getElementById("session-id").dataset.session)
 // brought: the contexts before this one whose marks came along
 let state = { staged: {}, sent: {}, said: {}, earlier: [], asks: {}, again: {}, brought: [] }
 let readable = true  // whether what the hub or this browser keeps could be read
-let loaded = !waiting, at = -1, open = false, reviewing = false, noting = null, noteField = null, before = "", pending = null
+let loaded = !waiting, at = -1, open = false, reviewing = false, noting = null, noteField = null, noteDone = null, before = "", pending = null
 let unfiled = 0  // the files of a note the hub has not answered for yet
 const handles = new Set(rows.map((r) => r.dataset.handle))
 
@@ -586,13 +569,6 @@ const note = (row) => {
   }
   // kept as typed, so a crash loses nothing; it belongs to the item it was opened on whatever moves
   field.addEventListener("input", () => { fit(); stage(h, { note: field.value.trim() }, false) })
-  field.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" && e.key !== "Escape") return
-    if (e.key === "Enter" && e.shiftKey) return e.stopPropagation()
-    e.preventDefault()
-    e.stopPropagation()
-    done(e.key === "Enter")
-  })
   // the note stays open while the whole window is left, for the file picker or for a file to drag in
   const left = () => !(hub ? parent.document : document).hasFocus()
   box.addEventListener("focusout", (e) => { if (noting === h && !picking && !box.contains(e.relatedTarget) && !left()) done(true) })
@@ -616,6 +592,7 @@ const note = (row) => {
   if (c) { const out = c.querySelector(".staged"); out.hidden = false; out.replaceChildren(box) }
   else { box.classList.add("t-note"); row.after(box) }
   noteField = field
+  noteDone = done
   fit()
   field.focus()
 }
@@ -665,18 +642,18 @@ const send = async () => {
   if (!r.ok) say(`not sent: ${r.error}`)
 }
 
-// A key that acts on the tasks; false where it is not theirs, so the page's own takes it.
+// What a key does on the tasks, which a click on its button on a card does too.
 const bandKey = (key) => {
   if (reviewing) {
-    if (key === "Enter") { send(); return true }
-    if (key === "Escape" || key === "r") { reviewing = false; if (!openCard(current())) closeDialog(); return true }
-    return false
+    if (key === "Enter") send()
+    else if (key === "Escape" || key === "r") { reviewing = false; if (!openCard(current())) closeDialog() }
+    return
   }
   const row = current()
   if (key === "Escape") {
     if (open) closeDialog()
     else { document.activeElement.blur(); at = -1; draw(); if (blocks[cur]) focusBlock(cur) }
-    return true
+    return
   }
   if (key === "]" || key === "[") {
     const step = key === "]" ? 1 : -1
@@ -687,44 +664,24 @@ const bandKey = (key) => {
       else if (past().length && isPast(row) === (step < 0)) { closeDialog(); focusRow(stops().indexOf(headOf(pastList))) }
     } else if (key === "[" && at <= 0) { at = 0; waiting.scrollTo({ top: 0, behavior: behavior() }); focusRow(0) }
     else focusRow(at + step)
-    return true
+    return
   }
-  if (key === "r") { openReview(); return true }
-  if (!row) return false
-  if (isHead(row)) {
-    if (key !== "Enter" && key !== "o") return false
-    flipFold(row.parentElement)
-    return true
-  }
-  if (open && /^[1-9]$/.test(key)) {
-    const link = cardOf(row) && cardOf(row).querySelectorAll(".links a")[key - 1]
-    if (link) link.click()
-    return true
-  }
+  if (key === "r") return openReview()
+  if (!row || isHead(row)) return
   const h = row.dataset.handle, kind = row.dataset.kind
-  if (key === "Enter") { if (!open) openCard(row); return true }
-  if (key === "o" || key === "O") {
-    const link = cardOf(row) && cardOf(row).querySelector("a.open")
-    // a shift click is what the hub takes for "in a browser tab of its own"
-    if (link) link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: key === "O" }))
-    return true
-  }
-  if (kind === "past") {
-    if (!"dxnwu".includes(key) && !(row.dataset.options || "").includes(key)) return false
-    say(`${h} is answered: its card is read-only`)
-    return true
-  }
-  if (kind === "decide" && key.length === 1 && (row.dataset.options || "").includes(key)) { toggle(h, "pick", key); return true }
+  // a shift click is what the hub takes for "in a browser tab of its own"
+  if (key === "p" || key === "P") return pageOf(row)?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: key === "P" }))
+  if (kind === "past") return say(`${h} is answered: its card is read-only`)
+  if ((row.dataset.options || "").includes(key)) return toggle(h, "pick", key)
   switch (key) {
-    case "d": case "x":
-      if (kind !== "do") return false
-      toggle(h, "act", key === "d" ? "done" : "dismissed"); return true
-    case "n": note(row); return true
-    case "w": waitWhat(h); return true
-    case "u": stage(h, { pick: null, act: null, note: null }); return true
+    case "d": case "x": return toggle(h, "act", key === "d" ? "done" : "dismissed")
+    case "n": return note(row)
+    case "w": return waitWhat(h)
+    case "u": return stage(h, { pick: null, act: null, note: null })
   }
-  return false
 }
+// what an item's card is about, a ticket or a test
+const pageOf = (row) => cardOf(row)?.querySelector("a.open")
 const rowAct = (row, act) => {
   const h = row.dataset.handle
   at = items().indexOf(row)
@@ -805,7 +762,7 @@ const reveal = (id, how) => {
   const turn = el.closest("details.turn")
   if (turn) turn.open = true
   const run = shutOver(el.closest("[data-block]"))
-  if (run && !el.matches(".run")) flipFold(run)
+  if (run && !el.matches(".run")) run.open = true
   scrollTo(offsetIn(el) - MARGIN, how)
   const b = el.closest("[data-block]")
   if (b) { cur = blocks.indexOf(b); onFold = null; mark() }
@@ -1024,25 +981,14 @@ const notHere = () => {
   else say(`no turn ${typed}`)
   typed = null
 }
-const byNumber = (e) => {
-  if (/^[0-9]$/.test(e.key)) typed += e.key
-  else if (e.key === "Backspace") typed = typed.slice(0, -1)
-  else if (e.key === "Enter") {
-    const key = named()
-    if (key) goTo(key)
-    else notHere()
-    return true
-  } else {
-    typed = null
-    say("")
-    return e.key === "Escape"
-  }
-  const key = named()
-  if (key && !longer()) goTo(key)
-  else if (!key && !longer()) notHere()
+const byNumber = (key) => {
+  if (key === "Enter") return named() ? goTo(named()) : notHere()
+  typed = key === "Backspace" ? typed.slice(0, -1) : typed + key
+  if (named() && !longer()) goTo(named())
+  else if (!named() && !longer()) notHere()
   else say(`turn ${typed}…`, true)
-  return true
 }
+const unnamed = () => { if (typed !== null) { typed = null; say("") } }
 
 // ---- tooltips
 
@@ -1160,24 +1106,6 @@ const showEarlier = (on = earlier.hidden, again = false) => {
 }
 const copyEarlier = (b) => { write(b.dataset.copy, earlier.hidden ? earlierOpen : b); used("copied", b.dataset.what) }
 const copyButton = (what) => earlier.querySelector(`[data-what="${what}"]`)
-// The list's keys, while it is open; the rest are the page's
-const earlierKey = (e) => {
-  switch (e.key) {
-    case "Escape": case "e": showEarlier(false); break
-    case "j": toEntry(entryAt + 1); break
-    case "k": toEntry(entryAt - 1); break
-    case "y": copyEarlier(copyButton(entries[entryAt].dataset.id)); break
-    case "i": copyEarlier(copyButton("ids")); break
-    case "Enter": {
-      if (nativeKey(e)) return false
-      const a = entries[entryAt].querySelector("a.earlier-line")
-      if (a) a.click(); else say("this session has no page")
-      break
-    }
-    default: return false
-  }
-  return true
-}
 if (earlier) {
   earlierOpen.addEventListener("click", () => showEarlier())
   addEventListener("resize", () => { if (!earlier.hidden) placeEarlier() })
@@ -1235,106 +1163,6 @@ document.addEventListener("mouseout", (e) => {
 document.addEventListener("focusin", (e) => { const el = copyable(e.target); if (el) showHint(el) })
 document.addEventListener("focusout", (e) => { const el = copyable(e.target); if (el && !el.matches(":hover")) hideHint() })
 addEventListener("scroll", hideHint, { capture: true, passive: true })
-
-// ---- the keys
-
-// Ctrl+Alt held shows each control's key over it, so a control needs no key written on it. Any other
-// key, a scroll or leaving the page takes them away: the hub's own keys are Ctrl+Alt and another key.
-let overKeys = []
-const hideKeys = () => { overKeys.forEach((k) => k.remove()); overKeys = [] }
-const showKeys = () => {
-  for (const el of document.querySelectorAll("[aria-keyshortcuts]")) {
-    const r = el.getBoundingClientRect()
-    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || r.bottom < 0 || r.top > innerHeight) continue
-    const k = Object.assign(document.createElement("kbd"), { className: "key-over", textContent: el.getAttribute("aria-keyshortcuts") })
-    Object.assign(k.style, { left: `${r.left + r.width / 2}px`, top: `${r.top + r.height / 2}px` })
-    document.body.append(k)
-    overKeys.push(k)
-  }
-}
-addEventListener("keydown", (e) => {
-  if (e.ctrlKey && e.altKey && (e.key === "Control" || e.key === "Alt")) { if (!overKeys.length) showKeys() }
-  else hideKeys()
-}, true)
-addEventListener("keyup", (e) => { if (e.key === "Control" || e.key === "Alt") hideKeys() }, true)
-addEventListener("blur", hideKeys)
-addEventListener("scroll", hideKeys, { capture: true, passive: true })
-
-// a scrolling key where nothing that scrolls has the focus scrolls the turns' pane, which the window would have
-const scrollByKey = (key) => {
-  const page = pane.clientHeight * 0.85
-  const by = { PageDown: page, " ": page, PageUp: -page, ArrowDown: 40, ArrowUp: -40 }[key]
-  if (by !== undefined) pane.scrollBy({ top: by })
-  else pane.scrollTop = key === "Home" ? 0 : pane.scrollHeight
-}
-
-document.addEventListener("keydown", (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || typing(e)) return
-  if (typed !== null && byNumber(e)) { e.preventDefault(); return }
-  if (e.key === "?") { toggleHelp(); e.preventDefault(); return }
-  if (earlier && !earlier.hidden && earlierKey(e)) { e.preventDefault(); return }
-  if (asks.key(e)) { e.preventDefault(); return }
-  if (inBand() && bandKey(e.key)) { e.preventDefault(); return }
-  if (e.key === "Escape") { toggleHelp(false); return }
-  if (nativeKey(e)) return
-  if (SCROLLING_KEYS.has(e.key)) {
-    follow = "scroll"
-    if (!(e.target.closest && e.target.closest(".pane, .column, .tasks"))) { scrollByKey(e.key); e.preventDefault() }
-    return
-  }
-  if (e.key === "g") { gg(() => { scrollTo(0); cur = -1; onFold = null; mark(); document.activeElement.blur() }); return }
-  const focused = blocks[cur]
-  switch (e.key) {
-    case "j": stepTo(1); break
-    case "k": stepTo(-1); break
-    case "G": focusBlock(blocks.length - 1); break
-    case "N": toNewest(); break
-    case "n": if (current() && !isPast(current()) && !isHead(current())) note(current()); else say("no item in focus: ] picks one"); break
-    case "t": if (numbered().length) { typed = ""; say("turn …", true) } break
-    case "[": case "]": if (stops().length) { setView("tasks"); fold(false); focusRow(at < 0 ? 0 : at) } break
-    case "A": if (pastList && !pastList.hidden) {
-      // one the reader does not see is shown, open or not
-      pastList.open = !pastList.open || open || !pastList.checkVisibility()
-      open = reviewing = false
-      setView("tasks")
-      fold(false)
-      focusRow(stops().indexOf(headOf(pastList)))
-    } break
-    case "U": if (asks.rows.length) { setView("tasks"); fold(false); asks.step() } else say("no question of yours found yet"); break
-    case "q": if (waiting) fold(); break
-    case "Q": if (foldLinksButton) foldLinks(); break
-    case "r": if (waiting) openReview(); break
-    case "Enter": { const f = foldHere(); if (f) flipFold(f); else if (focused && focused.matches("details")) focused.open = !focused.open; break }
-    case "o": {
-      const f = foldHere()
-      if (f) flipFold(f)
-      else { const open = !turns.every((t) => t.open); turns.forEach((t) => (t.open = open)) }
-      break
-    }
-    case "m": {
-      const turn = focused && focused.matches("details.turn") ? focused : turns[0], rest = turn && moreOf(turn)
-      if (rest) turn.open = rest.open = !(turn.open && rest.open)
-      else say("this turn shows all it holds")
-      break
-    }
-    case "e": if (earlier) showEarlier(); else say("no earlier session on this subject"); break
-    case "E": if (earlier) copyEarlier(copyButton("all")); else say("no earlier session on this subject"); break
-    case "y": copyTurn(focused || blocks[0]); break
-    case "Y": copySession("session"); break
-    case "M": copySession("session-meta"); break
-    case "i": flipScheme(); break
-    case "I": document.getElementById("scheme").click(); break
-    case "c": { const el = copyableAt(); if (el) write(copyText(el), el); else say("no link or code under the pointer"); break }
-    default: {
-      if (!/^[1-9]$/.test(e.key)) return
-      const turn = focused && focused.matches("details.turn") ? focused : turns[0]
-      const link = turn?.querySelectorAll(".links a[data-artefact]")[+e.key - 1]
-      if (link) link.click()  // a click, so whatever handles one on the page handles the key too
-      else say(`turn ${turn ? numberOf(turn) : ""} has no artefact ${e.key}`)
-    }
-  }
-  e.preventDefault()
-})
 
 // ---- what a page with contexts before it opens on
 

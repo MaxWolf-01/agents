@@ -3176,7 +3176,7 @@ const TOOLS_STYLE = `
   .hub-tools .zoom .pct { min-width: 4ch; text-align: center; }
   /* at phone width the bar keeps to the screen's width: no zoom, no model, and no keys, which a phone has none of;
      what is left gives way before the page's own buttons, its view toggle above all */
-  .hub-phone .hub-tools .zoom, .hub-phone .hub-tools .ran, .hub-phone kbd:not(.n), .hub-phone .bar #keys { display: none; }
+  .hub-phone .hub-tools .zoom, .hub-phone .hub-tools .ran, .hub-phone kbd:not(.n), .hub-phone .bar [aria-label^="about this page"] { display: none; }
   .hub-phone .bar { gap: 4px; padding: 0 10px; }
   .hub-phone .hub-tools { flex: 0 1 auto; min-width: 0; overflow: hidden; gap: 10px; margin-right: 0; }`;
 function sessionTools(U, doc = sessionDoc(U)) {

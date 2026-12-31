@@ -4,7 +4,7 @@
 
 code { font-size: max(0.84em, 0.8rem); background: var(--ground-2); padding: 0.08em 0.32em; border-radius: 3px; }
 .v-num { font-size: max(0.92em, 0.8rem); }
-kbd { display: inline-block; min-width: 1.35em; box-sizing: border-box; padding: 0 0.3em; border: 1px solid var(--edge); border-radius: 3px; background: var(--ground-2); font: 400 0.72rem/1.5 var(--font-mono); color: var(--muted); text-align: center; }
+kbd:where(:not(.key-chip, .page-card kbd)) { display: inline-block; min-width: 1.35em; box-sizing: border-box; padding: 0 0.3em; border: 1px solid var(--edge); border-radius: 3px; background: var(--ground-2); font: 400 0.72rem/1.5 var(--font-mono); color: var(--muted); text-align: center; }
 p, h1, h2, h3 { margin: 0; }
 .prose > * + * { margin-top: 0.7em; }
 .prose > :first-child { margin-top: 0; }
@@ -50,8 +50,6 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .bar .where .account { color: var(--accent); }
 .icon { display: inline-flex; align-items: center; padding: 0.3rem; border: 0; background: none; color: var(--muted); cursor: pointer; transition: color 150ms; }
 .icon:hover { color: var(--accent); }
-.icon kbd { font-size: 0.78rem; }
-.icon:hover kbd { color: var(--accent); border-color: var(--accent); }
 [data-theme="night"] .sun, [data-theme="day"] .moon { display: none; }
 .button { display: inline-flex; align-items: center; gap: 0.6rem; height: 2.25rem; padding: 0 0.85rem; border: 1px solid var(--edge); border-radius: var(--radius); background: none; color: var(--body); font: 400 0.9rem/1 var(--font-body); cursor: pointer; white-space: nowrap; transition: color 150ms, border-color 150ms; }
 .button:hover { border-color: var(--accent); color: var(--accent); }
@@ -59,12 +57,6 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .divider { display: flex; align-items: center; gap: 0.75rem; margin: 0 0 1.75rem; }
 .divider::after { content: ""; flex: 1; height: 1px; background: var(--edge); }
 
-.help { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: color-mix(in srgb, var(--strong) 40%, transparent); }
-.help[hidden] { display: none; }
-.help .card { background: var(--over); border: 1px solid var(--edge); border-radius: var(--radius); padding: 1.25rem 1.5rem 1rem; min-width: 20rem; }
-.help table { border-collapse: collapse; margin: 0.75rem 0; }
-.help td { padding: 0.3rem 1.5rem 0.3rem 0; font-size: 0.92rem; vertical-align: baseline; }
-.help td:first-child { white-space: nowrap; }
 .toast { position: fixed; left: 50%; bottom: 1.5rem; transform: translateX(-50%); max-width: min(40rem, calc(100vw - 3rem)); box-sizing: border-box; padding: 0.5rem 0.9rem; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--over); font: 400 0.8rem/1.5 var(--font-mono); color: var(--body); opacity: 0; pointer-events: none; transition: opacity 200ms; overflow-wrap: anywhere; }
 .toast.on { opacity: 1; }
 /* the word that rises over what a click copied and fades, as a copy button says it did */
@@ -82,10 +74,6 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 /* a count after the glyph that says what it counts: what the model consumed or produced, a prompt's messages */
 .amount { display: inline-flex; align-items: center; gap: 0.2em; white-space: nowrap; }
 .glyph { width: 1.05em; height: 1.05em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-/* a control's key over it, while Ctrl+Alt is held (page.js) */
-.key-over { position: fixed; z-index: 60; translate: -50% -50%; padding: 0.05rem 0.35rem; border: 1px solid var(--accent); border-radius: 4px;
-  background: var(--ground); color: var(--accent); font: 500 0.8rem/1.4 var(--font-mono); white-space: nowrap; pointer-events: none; }
-
 /* Three columns where they fit: the title and the turns' pane, the tasks, the links, each full height
    and scrolling on its own. Narrower, the tasks sit over the links in one column; a phone shows one of
    the three at a time. */
@@ -575,7 +563,7 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
   .card-foot, .review .keys-row { position: sticky; bottom: 0; margin: auto -1rem 0; padding: 0.5rem 1rem; border-top: 1px solid var(--edge); background: var(--ground-card); }
   .card-foot { margin-left: -3.1rem; display: flex; flex-direction: column-reverse; gap: 0.5rem; }
   .card.past .card-foot { margin-left: -4.4rem; }
-  .card.past .card-foot:not(:has([data-key="o"])) { display: none; }
+  .card.past .card-foot:not(:has([data-key="p"])) { display: none; }
   .card-body, .review .message { margin-bottom: 1rem; }
   .card-foot :is(.keys-row, .staged) { margin: 0; }
   .card-foot .staged { max-width: none; max-height: 35vh; overflow-y: auto; }

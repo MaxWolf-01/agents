@@ -174,32 +174,37 @@ with sync_playwright() as pw:
         page.keyboard.press("2")
         page.wait_for_function("document.querySelector('#toast').textContent.startsWith('turn ')")
         out["toast"] = page.text_content("#toast")
-        out["help"] = page.evaluate('''[...document.querySelectorAll("#help td:first-child")].map((td) =>
-            [...td.querySelectorAll("kbd")].map((k) => k.textContent).join(" "))''')
-        OPEN = '[...document.querySelectorAll("details.turn")].map((t) => t.open)'
-        page.keyboard.press("o")
-        out["o"] = page.evaluate(OPEN)
-        page.keyboard.press("o")
-        out["oo"] = page.evaluate(OPEN)
-        settle(page)  # the pane's scroll after o reflowed the turns would take the keys away as they show
-        OVER = '[...document.querySelectorAll(".key-over")].map((k) => k.textContent)'
+        out["help"] = page.evaluate('''[...document.querySelectorAll(".page-card dt")].map((dt) =>
+            [...dt.querySelectorAll("kbd")].map((k) => k.textContent).join(" "))''')
         page.keyboard.down("Control")
-        page.keyboard.down("Alt")
-        out["held"] = page.evaluate(OVER)
-        page.keyboard.up("Alt")
-        out["let_go"] = page.evaluate(OVER)
+        page.wait_for_selector(".key-layer:popover-open")
+        out["held"] = page.evaluate('[...document.querySelectorAll(".key-spot .key-chip")].map((k) => k.textContent)')
         page.keyboard.up("Control")
+        out["let_go"] = page.locator(".key-layer:popover-open").count()
+
+    elif scenario == "detail":
+        # what is open after each key: the turns, what is folded in one, and the folds of the other two columns
+        context, page = open_page(1400, 400)
+        out["steps"] = []
+        for key in args["keys"]:
+            page.click(key[6:]) if key.startswith("click:") else page.keyboard.press(key)
+            settle(page)
+            out["steps"].append(page.evaluate('''(() => { const open = (s) => [...document.querySelectorAll(s)].filter((d) => d.open).length
+              return {turns: [...document.querySelectorAll("details.turn[open]")].map((t) => t.id), inner: open(".turn details"), beside: open(".side details:not(.ask)"),
+                      card: document.querySelector("#card-dialog:not([hidden]) .card:not([hidden])")?.id ?? null, at: document.querySelector(".blk.cur")?.id ?? null} })()'''))
+        out["count"] = page.evaluate("[document.querySelectorAll('details.turn').length, document.querySelectorAll('.turn details').length, [...document.querySelectorAll('.side details:not(.ask)')].filter((d) => d.checkVisibility()).length]")
 
     elif scenario == "more":
         _, page = open_page(1280, 800)
         MORE = "document.querySelector('#t04 details.more').open"
         out["at first"] = page.evaluate(MORE)
-        page.keyboard.press("m")
-        out["m"] = page.evaluate(MORE)
+        page.keyboard.press("j")
+        page.keyboard.press("o")
+        out["o"] = page.evaluate(MORE)
         page.reload()
         out["reloaded"] = page.evaluate(MORE)
-        page.keyboard.press("m")
-        out["m again"] = page.evaluate(MORE)
+        page.keyboard.press("O")
+        out["O"] = page.evaluate(MORE)
 
     elif scenario == "copy-code":
         context, page = open_page(1280, 800)
@@ -370,7 +375,7 @@ with sync_playwright() as pw:
         out["control_bottom"] = page.evaluate(CONTROL)
         out["pane_at_end"] = page.evaluate('''(() => { const p = document.getElementById("turns-pane")
             return p.scrollTop > 0 && p.scrollTop + p.clientHeight >= p.scrollHeight - 1 })()''')
-        for key in ("]", "[", "Escape", "j", "k", "g", "g", "End", "PageUp", "Home"):
+        for key in ("]", "[", "Escape", "j", "k", "g", "End", "PageUp", "Home"):
             page.keyboard.press(key)
         settle(page)
         out["window"] = page.evaluate("[scrollX, scrollY, document.scrollingElement.scrollTop, document.body.scrollTop]")
@@ -392,7 +397,7 @@ with sync_playwright() as pw:
             page.click("#fold-tasks")
             out["shown"] = page.evaluate(FOLD)
     elif scenario == "crowded":
-        # the row ] goes to among many, each with a card longer than a screen, and the card Enter opens on it
+        # the row ] goes to among many, each with a card longer than a screen, and the card o opens on it
         context, page = open_page(args["width"], 800)
         view(page, "tasks")
         for _ in range(args["presses"]):
@@ -401,7 +406,7 @@ with sync_playwright() as pw:
         out["row"] = page.evaluate('''(() => { const t = document.getElementById("open-questions"), r = t.querySelector(".t-row.at")
           const a = t.getBoundingClientRect(), b = r.getBoundingClientRect()
           return {handle: r.dataset.handle, inView: b.top >= a.top - 1 && b.bottom <= a.bottom + 1, rows: t.querySelectorAll(".t-row.at").length} })()''')
-        page.keyboard.press("Enter")
+        page.keyboard.press("o")
         out.update(page.evaluate('''(() => { const box = (el) => { const r = el.getBoundingClientRect(); return {top: r.top, bottom: r.bottom} }
           const dialog = document.getElementById("card-dialog"), card = dialog.querySelector(".card:not([hidden])")
           return {title: box(card.querySelector("h3")), height: innerHeight, id: card.id,
@@ -440,7 +445,7 @@ with sync_playwright() as pw:
         step("n", "type:read", "Escape")  # a note opened and dropped
         page.reload()
         page.evaluate("document.fonts.ready")
-        step("]", "Enter")             # the reload kept the batch; the question's card opens
+        step("]", "o")                 # the reload kept the batch; the question's card opens
         step("r")
         page.evaluate("navigator.clipboard.writeText('')")
         step("Enter")
@@ -621,7 +626,7 @@ with sync_playwright() as pw:
                 out["inline"] = inner.evaluate("window.waitingBatch()")
                 # and in the to-do's card, from the picker
                 page.keyboard.press("]")
-                page.keyboard.press("Enter")
+                page.keyboard.press("o")
                 page.keyboard.press("n")
                 out["fits"].append(fits())
                 pick("f.jpg")
@@ -824,7 +829,7 @@ with sync_playwright() as pw:
         # every text the page holds that is under 12.5 px, a key's chip and a count's badge left out
         SMALL = '''() => {
           const small = {}, note = (el, text, size) => { if (parseFloat(size) < 12.5) small[`${el.localName}.${el.className?.baseVal ?? el.className}: ${text}`] = size }
-          for (const el of document.body.querySelectorAll("*:not(script, style, kbd, kbd *, .key-over, .rv b, .pn b)")) {
+          for (const el of document.body.querySelectorAll("*:not(script, style, kbd, kbd *, .rv b, .pn b)")) {
             const text = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data.trim()).join(" ").trim()
             if (text) note(el, text.slice(0, 40), getComputedStyle(el).fontSize)
             for (const part of ["::before", "::after"]) {
@@ -1072,7 +1077,7 @@ with sync_playwright() as pw:
             return page.evaluate(STANDS)
         press = lambda *keys: lambda: [page.keyboard.press(key) for key in keys]
         out["click"] = [after(lambda: page.click(".run > summary")) for _ in range(2)]
-        out["keys"] = [after(press(*keys)) for keys in (("g", "g", "j", "j"), ("Enter",), ("j",), ("j",), ("j",), ("k", "k", "k", "Enter"))]
+        out["keys"] = [after(press(*keys)) for keys in (("g", "j", "j"), ("o",), ("j",), ("j",), ("j",), ("k", "k", "k", "O"))]
         out["followed"] = after(lambda: page.evaluate("(id) => document.querySelector(`#strip a[href='#${id}']`).click()", args["reply"]))
         file = Path(args["file"])
         file.write_text(args["grown"])
@@ -1105,17 +1110,16 @@ with sync_playwright() as pw:
         AT = '''(() => { const h = document.querySelector("#open-questions .fold-head.at")
           return h ? [h.textContent.trim(), h.parentElement.open] : [document.querySelector("#open-questions .t-row.at")?.dataset.handle, null] })()'''
         out["tasks"] = []
-        for key in ("]", "]", "]", "]", "]", "Enter", "o", "Enter", "]", "[", "o"):
+        for key in ("]", "]", "]", "]", "]", "o", "O", "o", "]", "[", "O"):
             page.keyboard.press(key)
             out["tasks"].append(page.evaluate(AT))
         page.keyboard.press("Escape")
         view(page, "turns")
         page.keyboard.press("g")
-        page.keyboard.press("g")
         TURNS = '''(() => { const said = document.querySelector("#turns-pane .fold-head.at")
           return [document.querySelector(".blk.cur")?.id.replace(/^t/, ""), said ? ["more", ...(said.parentElement.open ? ["open"] : [])] : []] })()'''
         out["turns"] = []
-        for key in ("j", "j", "Enter", "o", "o", "j", "j", "j", "k"):
+        for key in ("j", "j", "o", "O", "o", "j", "j", "j", "k"):
             page.keyboard.press(key)
             out["turns"].append(page.evaluate(TURNS))
         out["A"] = []
@@ -1123,6 +1127,8 @@ with sync_playwright() as pw:
         for hidden in (True, True, False):
             if hidden:
                 hide()
+            if not hidden:
+                page.keyboard.press("o")
             page.keyboard.press("A")
             assert page.is_visible(".past-list > .fold-head"), "A leaves the list out of view"
             out["A"].append(page.evaluate(AT))
@@ -1134,7 +1140,6 @@ with sync_playwright() as pw:
         page.add_style_tag(content="*, *::before, *::after { transition: none !important }")
         folds = ["#rest-next", ".said.more"]
         page.keyboard.press("g")  # which leaves every turn
-        page.keyboard.press("g")
         rest = [look(fold) for fold in folds]
         page.keyboard.press("j")
         page.keyboard.press("j")
@@ -1289,8 +1294,10 @@ with sync_playwright() as pw:
             out["back"] = in_sight(f"{CARD} .staged")
             frame.tap("#card-dialog .card-top [data-key='\\]']")
             out["next"] = frame.evaluate("document.querySelector('#card-dialog .card:not([hidden])').id")
-            frame.evaluate("addEventListener('click', (e) => { if (e.target.matches('a.open')) { e.preventDefault(); window.went = e.target.href } })")
-            frame.tap("#q2 .keys-row:not(.past-keys) [data-key=o]")
+            frame.evaluate("addEventListener('click', (e) => { if (e.target.matches('a.open')) { e.preventDefault(); window.went.push([e.target.href, e.shiftKey]) } }); window.went = []")
+            frame.tap("#q2 .keys-row:not(.past-keys) [data-key=p]")
+            page.keyboard.press("p")
+            page.keyboard.press("P")
             out["went"] = frame.evaluate("window.went")
             frame.tap("#card-dialog .card-top [data-key='\\]']")
             frame.tap("#a1 [data-key=d]")
@@ -1554,8 +1561,8 @@ def test_the_chips_and_keys_work_in_a_browser(rendered: tuple[Path, Path]) -> No
     j and k walk the turns, marking the cursor's turn on the scroll bar (P5); 1 and 2 open the
     focused turn's first and second artefact, past the ticket file turn 04 links first, by clicking
     its link, and a number the turn has no artefact for opens nothing and says so. The key list
-    names the keys this page added (P6). The title scrolls away with the turns. o opens every turn and then closes them all (session-page-keys-and-sizes), and
-    Ctrl+Alt held shows each control's key over it, until it is let go."""
+    names the keys this page added (P6). The title scrolls away with the turns.
+    Ctrl held shows each control's key at it, until it is let go."""
     page, root = rendered
     seen = probe(page, "keys")
     assert seen["chips"] == [
@@ -1571,21 +1578,40 @@ def test_the_chips_and_keys_work_in_a_browser(rendered: tuple[Path, Path]) -> No
     assert seen["toast"] == "turn 03 has no artefact 2"
     assert seen["copied"] == SESSION, "a click on the session id did not copy it whole"
     assert seen["title_scrolls"], "the title stays put while the turns scroll"
-    for keys in ("N", "n", "t 0 7", "[ ]", "A", "q", "r", "c", "y", "Y", "M", "l", "o", "O", "Ctrl Alt"):
+    for keys in ("N", "n", "t", "] [", "A", "q", "r", "c", "y", "Y", "M", "l", "o O", "ctrl"):
         assert keys in seen["help"], f"the key list has no {keys}: {seen['help']}"
-    assert (seen["o"], seen["oo"]) == ([True] * 4, [False] * 4), "o opens every turn, then closes every turn"
-    assert {"?", "N", "r"} <= set(seen["held"]), f"Ctrl+Alt held shows each control's key over it: {seen['held']}"
-    assert seen["let_go"] == []
+    assert {"?", "N", "r"} <= set(seen["held"]), f"Ctrl held shows each control's key at it: {seen['held']}"
+    assert seen["let_go"] == 0
 
 
 @pytest.mark.starts_process
-def test_m_opens_the_rest_of_a_turn_and_a_reload_keeps_it_open(rendered: tuple[Path, Path], transcript: Path) -> None:
+def test_o_opens_one_more_level_and_O_closes_one_of_what_is_in_hand_or_of_the_whole_page(waiting_page: Path) -> None:
+    """In hand: the turn the reader is on; an item of the tasks, whose level is its card; nothing, once Escape let go of it."""
+    folded_page(waiting_page, "---\ndate: 2026-10-30\nanswered:\n  Q1: a\n---\n\n# Again\n\nIt is done.\n\n## Details\n\n- how it went\n")
+    seen = probe(waiting_page, "detail", keys=["o", "o", "O", "O", "G", "o", "O", "O", "Escape", "o", "O", "]", "o", "O", "O", "A", "o", "]", "o", "O", "O", "Escape", "G", "End", "Escape", "o", "o"])
+    turns, inner, beside = seen["count"]
+    all_turns, everything, less, least, on, one, shut, _, let_go, again, _, item, card, no_card, still, _, listed, _, old, shut_card, shut_list, *_, after_scroll = seen["steps"]
+    assert inner and beside > 1, "the page holds no second level, or no folds beside the turns"
+    assert (len(all_turns["turns"]), all_turns["beside"]) == (turns, beside) and all_turns["inner"] < inner, all_turns
+    assert (len(everything["turns"]), everything["inner"]) == (turns, inner), everything
+    assert (len(less["turns"]), less["inner"], less["beside"]) == (turns, 0, beside), less
+    assert (least["turns"], least["inner"], least["beside"]) == ([], 0, 0), least
+    assert on["at"] == "t01" and one["turns"] == ["t01"] and one["beside"] == 0 and shut["turns"] == [], (on, one, shut)
+    assert let_go["at"] is None and len(again["turns"]) == turns, (let_go, again)
+    assert [step["card"] for step in (item, card, no_card, still)] == [None, "a1", None, None]
+    assert (old["card"], shut_card["card"], listed["beside"], shut_card["beside"], shut_list["beside"]) == ("q1", None, 1, 1, 0), "an answered item, then the list it is in"
+    assert (len(after_scroll["turns"]), after_scroll["inner"]) == (turns, inner), "what was let go after a scroll is not in hand again"
+    assert card["turns"] == item["turns"] and still["turns"] == item["turns"], "with an item in hand the turns stay as they are"
+
+
+@pytest.mark.starts_process
+def test_o_opens_the_rest_of_a_turn_and_a_reload_keeps_it_open(rendered: tuple[Path, Path], transcript: Path) -> None:
     """The page reloads as each turn renders, which may be while the reader is in the notes."""
     page, _ = rendered
     (page.parent / "notes").mkdir()
     (page.parent / "notes" / "04.md").write_text("- what the round was written from\n")
     page.write_text(render_session(page.parent, transcript))
-    assert probe(page, "more") == {"at first": False, "m": True, "reloaded": True, "m again": False}
+    assert probe(page, "more") == {"at first": False, "o": True, "reloaded": True, "O": False}
 
 
 @pytest.mark.starts_process
@@ -1778,7 +1804,7 @@ def test_the_panes_hold_at_every_width(long_session: tuple[Path, Path], width: i
 @pytest.mark.parametrize("width", WIDTHS)
 def test_the_row_gone_to_is_in_view_and_its_card_opens_alone_in_a_crowded_column(crowded: Path, width: int) -> None:
     """With fourteen questions waiting, each with a card longer than a screen, ] goes into the tasks
-    on the first row and on through them: the sixth is in the column's view, and Enter opens its
+    on the first row and on through them: the sixth is in the column's view, and o opens its
     card alone, holding the keys, its headline in view."""
     seen = probe(crowded, "crowded", width=width, presses=6)
     assert seen["row"]["inView"] and seen["row"]["rows"] == 1, seen["row"]
@@ -2093,8 +2119,8 @@ def test_the_log_names_a_chat_turn_by_its_first_line_and_a_reload_keeps_each_fol
 def test_every_fold_is_one_kind_of_row_that_its_columns_keys_stop_at_and_open(waiting_page: Path, width: int) -> None:
     """the-page-says-now-and-next-and-loses-the-look-list, max on the third round: the plan's rest, what landed, the
     answered items and a turn's more. Each head opens at a click anywhere along its row and
-    answers the pointer; ] walks the tasks' heads after the items and j the turns', Enter and o open
-    and close the one the keys are on; A opens the answered ones from anywhere."""
+    answers the pointer; ] walks the tasks' heads after the items and j the turns', o opens
+    and O closes the one the keys are on; A goes to the answered ones from anywhere."""
     older, newer = folded_page(waiting_page, "---\ndate: 2026-10-30\nanswered:\n  Q1: a\n---\n\n# Again\n\nIt is done.\n\n## Details\n\n- how it went\n")
     seen = probe(waiting_page, "folds", width=width)
     names = ["more", "1 more", "1 more", "answered 1"]
@@ -2104,10 +2130,10 @@ def test_every_fold_is_one_kind_of_row_that_its_columns_keys_stop_at_and_open(wa
         assert head["chevron"] == head["ink"] and head["turned"] and head["marker"] == "none", head
     tasks = seen["tasks"]
     assert [step[0] for step in tasks[:5]] == ["A1", "1 more", "1 more", "answered 1", "answered 1"], "a closed fold's head is the last stop"
-    assert [step[1] for step in tasks[4:8]] == [False, True, False, True], "Enter, o, Enter"
+    assert [step[1] for step in tasks[4:8]] == [False, True, False, True], "o, O, o"
     assert tasks[8][0] == "Q1" and tasks[9] == ["answered 1", True] and tasks[10] == ["answered 1", False], "into what it holds, back, and closed"
     assert seen["turns"] == [["02", []], ["02", ["more"]], ["02", ["more", "open"]], ["02", ["more"]], ["02", ["more", "open"]], [newer, []], [older, []], ["01", []], [older, []]]
-    assert seen["A"] == [["answered 1", True], ["answered 1", True], ["answered 1", False]], "it shows the list where the tasks are out of view, and closes one in view"
+    assert seen["A"] == [["answered 1", False], ["answered 1", False], ["answered 1", True]], "it goes to the list, out of view or in it, and leaves it open or closed"
     assert seen["marked"] == [True] * 2, "a head the keys are on looks unlike itself without them, in each column"
     assert seen["tabbed"] == [False, True], "Enter on a control Tab came to from a fold's head is the control's"
 
@@ -2205,7 +2231,7 @@ def test_the_log_never_says_sixty_seconds(rendered: tuple[Path, Path], transcrip
             {"type": "user", "timestamp": f"2026-09-23T01:{ended}Z",
              "message": {"content": [{"type": "tool_result", "tool_use_id": name, "content": "ok"}]}}]
     write_page(read_session(page.parent, appended(transcript, tmp_path / "long.jsonl", *calls)), datetime.now())
-    took = probe(page, "log_keys", width=1400, walk=[["everything", "O O"]])["everything"]["took"]
+    took = probe(page, "log_keys", width=1400, walk=[["everything", "Tab o o"]])["everything"]["took"]
     assert {"1m 0s", "2m 0s"} <= {*took}, took
 
 
@@ -2217,9 +2243,9 @@ def test_the_log_shows_three_levels_and_takes_the_keys_to_walk_and_open_its_line
     """the-page-says-now-and-next-and-loses-the-look-list: at summary, where it opens, a line per stretch of work, named by what
     the agent said before it, or by its first call where it said none, with what kind of steps it took; at
     steps a row per step under each; at everything what each step asked for and what came back, and what the agent said
-    whole. One choice for the whole log, by the head's switch or O, kept across a reload. Tab hands the keys to the
-    log: j and k walk the lines, o and Enter open one; Tab hands them back, and j moves the turns again. The reply the
-    turn ended on is no stretch."""
+    whole. One choice for the whole log, by the head's switch or by o and O with no line in hand, kept across a reload. Tab
+    hands the keys to the log: j and k walk the lines, k past the first to the whole log, and o and O open and close the one
+    in hand; Tab hands them back, and j moves the turns again. The reply the turn ended on is no stretch."""
     page, _ = rendered
     spoken = tmp_path / "t.jsonl"
     says = lambda at, text: json.dumps({"type": "assistant", "timestamp": f"2026-09-23T01:{at}Z", "message": {"content": [{"type": "text", "text": text}]}}) + "\n"
@@ -2227,26 +2253,34 @@ def test_the_log_shows_three_levels_and_takes_the_keys_to_walk_and_open_its_line
                       + says("59:00", "It is green."))
     write_page(read_session(page.parent, spoken), datetime.now())
     seen = probe(page, "log_keys", width=width, walk=[
-        ["tab", "Tab"], ["o", "o"], ["j", "j"], ["enter", "Enter"], ["steps", "O"], ["walked", "G"], ["everything", "O"], ["reloaded", "reload"],
-        ["around", "O"], ["bottom", "Tab G"], ["up", "k"], ["top", "G g g"], ["line", "Tab click:.stretch-head"], ["shut", "click:.stretch-head"], ["clicked", "click:[data-level=steps]"], ["back", "Tab j j j"]])
+        ["tab", "Tab"], ["first", "j"], ["o", "o"], ["j", "j"], ["step", "o"], ["step shut", "O"], ["stretch shut", "O"],
+        ["steps", "k o"], ["walked", "G"], ["everything", "g k o"], ["reloaded", "reload"],
+        ["one less", "Tab O"], ["least", "O"], ["bottom", "G"], ["up", "k"], ["top", "G g"],
+        ["some", "o k O"], ["part", "j o j o k k k o"], ["less", "O"], ["none", "O"], ["line", "Tab click:.stretch-head"], ["shut", "click:.stretch-head"], ["clicked", "click:[data-level=steps]"], ["back", "Tab j j j"]])
     stretches, calls = ["The page is found. It is red. Now I am making it green.", "Run the suite"], [str(page.parent.name) + "/turns/04.md", "/repo/lines.py", "/repo/page.css"]
     lines = lambda name: [line if "/turns/" not in line else calls[0] for line in seen[name]["lines"]]
     assert (seen["opened"]["level"], lines("opened"), seen["opened"]["said"]) == ("summary", stretches, []), "it opens at summary, the newest on top"
     assert seen["opened"]["did"] == [["2 files written", "1 file read or searched"], ["1 command run"]]
-    assert (seen["tab"]["keyed"], seen["tab"]["cur"]) == (True, stretches[:1])
+    assert (seen["tab"]["keyed"], seen["tab"]["cur"], seen["first"]["cur"]) == (True, [], stretches[:1])
     assert lines("o") == [stretches[0], *calls, stretches[1]], "o opens the stretch the keys are on, and no other"
-    assert "/turns/04.md" in seen["j"]["cur"][0] and seen["j"]["details"] == 0 and seen["enter"]["details"] == 1, "j goes on into it, and Enter opens a step"
+    assert "/turns/04.md" in seen["j"]["cur"][0] and seen["j"]["details"] == 0 and seen["step"]["details"] == 1, "j goes on into it, and o opens a step"
+    assert (seen["step shut"]["details"], seen["step shut"]["cur"]) == (0, seen["j"]["cur"])
+    assert (lines("stretch shut"), seen["stretch shut"]["cur"]) == (stretches, stretches[:1]), "O closes the step, then the stretch it is in"
     assert (seen["steps"]["level"], lines("steps"), seen["steps"]["details"]) == ("steps", [stretches[0], *calls, stretches[1], "Run the suite"], 0)
-    assert seen["steps"]["cur"] == seen["enter"]["cur"], "the keys stay on their line as the level changes"
+    assert seen["steps"]["cur"] == [], "the keys stay on the whole log as its level changes"
     assert seen["walked"]["cur"] == ["Run the suite"]
     for name in ("everything", "reloaded"):
         assert (seen[name]["level"], seen[name]["details"]) == ("everything", 4), name
         assert seen[name]["said"] == ["The page is found.\n\nIt is red.", "Now I am making it green."], name
-    assert (seen["around"]["level"], lines("around")) == ("summary", stretches), "O goes round, with the keys on the turns too"
-    assert [seen[name]["cur"] for name in ("bottom", "up", "top")] == [stretches[1:], stretches[:1], stretches[:1]], "G, k and g g"
+    assert (seen["one less"]["level"], seen["one less"]["details"], seen["least"]["level"], lines("least")) == ("steps", 0, "summary", stretches)
+    assert [seen[name]["cur"] for name in ("bottom", "up", "top")] == [stretches[1:], stretches[:1], stretches[:1]], "G, k and g"
     assert (lines("line"), seen["line"]["cur"], seen["line"]["keyed"]) == (lines("o"), stretches[:1], True), "a click opens a line and takes the keys"
     assert lines("shut") == stretches
-    assert seen["clicked"]["level"] == "steps"
+    assert lines("some") == stretches, "O closes what one line has open"
+    assert (lines("part"), seen["part"]["details"]) == (lines("steps"), 1), "o opens what one line lacks, and closes nothing"
+    assert (seen["less"]["level"], lines("less"), seen["less"]["details"]) == ("steps", lines("steps"), 0)
+    assert (seen["none"]["level"], lines("none")) == ("summary", stretches)
+    assert (seen["clicked"]["level"], seen["clicked"]["cur"]) == ("steps", stretches[:1]), "the keys stay on their line as the level changes"
     assert (seen["back"]["which"], seen["back"]["level"], seen["back"]["keyed"]) == ("03", "steps", False), "one choice for every turn"
     assert not [state["over"] for state in seen.values() if state["over"]], "a line leaves the window"
 
@@ -2256,7 +2290,7 @@ def test_the_keys_stage_each_kind_of_item_and_the_review_shows_the_batch(waiting
     """work-through-what-waits-one-item-at-a-time#P2, #P4 and #P5, in the tasks of
     what-waits-on-you-rethought, on a page no hub frames: ] goes into the tasks, a letter picks and
     takes it back, d and x a to-do's, u clears; n a note that stays on the row it was opened on even
-    with a ] typed in it, Esc in a note drops the edit; a reload keeps it all; Enter opens a card; r
+    with a ] typed in it, Esc in a note drops the edit; a reload keeps it all; o opens a card; r
     reviews the batch, and Enter copies it, since no hub sends it; Esc leaves the review, the dialog,
     then the tasks; n with no item in focus says so; and r from the turns opens the review in one key."""
     seen = probe(waiting_page, "stage")
@@ -2385,7 +2419,7 @@ def test_the_list_of_earlier_sessions_opens_walks_copies_and_closes_by_key_and_s
 @pytest.mark.starts_process
 def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_to_them(waiting_page: Path, tmp_path: Path) -> None:
     """answered-questions-stay-browsable: the send moves Q1 to the answered items, with what was sent, before any
-    render; ] past the last item that waits stops on their fold, which Enter opens; Enter on one opens the whole card, the pick marked,
+    render; ] past the last item that waits stops on their fold, which o opens; o on one opens the whole card, the pick marked,
     read-only: a letter, a click on an option and the note key stage nothing. In the dialog [ and ] step from card to card, and out to the fold between both.
     A1, replaced by A2, says so, and the link in its card opens A2's."""
     directory = waiting_page.parent
@@ -2393,11 +2427,11 @@ def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_t
     waiting_page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
     seen = probe(waiting_page, "framed", root=str(directory), tab=hub_tab(waiting_page, {"staged": {}, "sent": {}}), send=True,
                  keys=["]", "a", "n", "type:on Monday", "Enter", "r"],
-                 then=["]", "]", "Enter", "]", "Enter", "b", "click:#q1 tr[data-option=b]", "n", "]", "[", "[", "[", "Enter", "]", "]", "]", "Enter", "click:#a1 .outcome a"])
+                 then=["]", "]", "o", "]", "o", "b", "click:#q1 tr[data-option=b]", "n", "]", "[", "[", "[", "o", "]", "]", "]", "o", "click:#a1 .outcome a"])
     sent, head, held, unfolded, onto, card, letter, click, note, replaced, back, up, waits, a2, led, first, second, a1, linked = seen["past"]
     listed = [["Q1", "a · Push now, on Monday"], ["A1", "replaced by A2"]]
     assert (sent["listed"], sent["count"], sent["open"], sent["at"], sent["onHead"]) == (listed, "2", False, "A2", False), sent
-    assert head == held and (head["at"], head["onHead"], head["open"]) == (None, True, False), "past the last item that waits stands the fold, closed until Enter"
+    assert head == held and (head["at"], head["onHead"], head["open"]) == (None, True, False), "past the last item that waits stands the fold, closed until o"
     assert (unfolded["onHead"], unfolded["open"]) == (True, True), unfolded
     assert onto["at"] == "Q1" and onto["atPast"] and not onto["onHead"], onto
     assert (card["card"], card["readOnly"], card["chosen"], card["outcome"]) == ("q1", True, ["a"], "a · Push now, on Monday\n\nsent"), card
@@ -2414,7 +2448,7 @@ def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_t
 def test_a_change_in_another_browser_leaves_the_keys_on_the_answered_row_they_were_on(waiting_page: Path) -> None:
     """The next letter would otherwise stage an answer on an item that waits, which the reader was not on."""
     seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, {"staged": {}, "sent": {}}), send=True,
-                 keys=["]", "a", "r"], then=["]", "Enter", "]"], elsewhere_after={"staged": {"A1": {"act": "done"}}})
+                 keys=["]", "a", "r"], then=["]", "o", "]"], elsewhere_after={"staged": {"A1": {"act": "done"}}})
     assert seen["past"][-1]["at"] == "Q1" and seen["past"][-1]["atPast"], seen["past"]
     assert seen["told_after"]["at"] == "Q1" and seen["told_after"]["atPast"], seen["told_after"]
 
@@ -2426,7 +2460,7 @@ def test_a_change_in_another_browser_leaves_the_keys_on_the_folds_head_and_close
     head = framed(["]"], {"staged": {"A1": {"act": "done"}}})
     assert (head["at"], head["onHead"]) == (None, True), head
     # A1 sent there as "wait what" is on no list until a turn says it again
-    gone = framed(["Enter"], {"sent": {"Q1": 1e13, "A1": 1e13}, "said": {"Q1": {"pick": "a"}, "A1": {"act": "wait what"}}})
+    gone = framed(["o"], {"sent": {"Q1": 1e13, "A1": 1e13}, "said": {"Q1": {"pick": "a"}, "A1": {"act": "wait what"}}})
     assert (gone["card"], gone["at"], gone["inBand"]) == (None, None, False), gone
 
 
@@ -2436,7 +2470,7 @@ def test_w_sends_wait_what_for_a_question_and_a_to_do(waiting_page: Path) -> Non
     place of a pick, which in turn takes it back; a second w takes it back too, and so does u. The open
     card shows it, and a note typed on the item goes on its line. The batch
     the send carries holds both lines; the hub's send leaves out A1's, as it does in every framed run."""
-    keys = ["]", "w", "a", "w", "Enter", "n", "type:the options read the same", "Enter", "Escape",
+    keys = ["]", "w", "a", "w", "o", "n", "type:the options read the same", "Enter", "Escape",
             "]", "w", "w", "w", "u", "w", "r"]
     seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, {"staged": {}, "sent": {}}),
                  send=True, keys=keys)
@@ -2564,7 +2598,7 @@ def test_by_touch_alone_a_question_is_opened_answered_sent_and_left(tmp_path: Pa
     assert text("review") == ["Q1: b, after Friday\n\nand go", "↵ send", "Esc back"], seen
     assert text("back") == ["staged: b · Wait for the first review · note: after Friday"], seen
     assert seen["left_for"] == turns, "a card opened from a turn is left for the turns"
-    assert seen["next"] == "q2" and seen["went"].endswith("agent/show/lint/diff.html") and text("done") == ["staged: done"], seen
+    assert seen["next"] == "q2" and [shifted for _, shifted in seen["went"]] == [False, False, True] and all(to.endswith("agent/show/lint/diff.html") for to, _ in seen["went"]) and text("done") == ["staged: done"], seen
     assert text("sent") == ["sentQ1 b · Wait for the first review, after Friday"], seen
     assert seen["sent_on"] == {"shown": ["open-questions"], "marked": ["Tasks 2"]} == seen["reloaded"], seen
     assert seen["left"] and seen["turns_kept"] == seen["turns_scrolled"] > 0, seen

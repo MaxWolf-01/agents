@@ -5,14 +5,14 @@
 // says what the agent is doing (#now), and a click there opens the log on that turn.
 // The log shows a turn at one of three levels, one choice for the whole log: a line per stretch of work,
 // named by what the agent said before it; a row per step under each; or everything, each step's
-// request and result open. O goes to the next level. Tab, or a click on a line, hands the keys to the open
-// log: j and k walk its lines, o and Enter open one, and Tab hands the keys back to the turns. The steps live beside the
+// request and result open. Tab, or a click on a line, hands the keys to the open
+// log (keys.js binds them): they are on one line, or above the first, on the whole log. The steps live beside the
 // page in tool-calls.js, which the first opening loads; until then the page holds none of them. An image a result held is a file of its own, loaded as its step is opened.
 // The turn under way's are in live-calls.js, which the live hook rewrites as
 // each call starts and ends, and which the page loads again while it is in view: every POLL while a turn is under
 // way, every IDLE while none is, but as a hub tab says where it is in one (turnTold). It runs after page.js
-// in the same page, and uses its `pane`, `blocks` and `typing`.
-(() => {
+// in the same page, and uses its `pane` and `blocks`.
+const log = (() => {
   const nowRow = document.getElementById("now")
   const HLJS = "https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"
   const HLJS_SRI = "sha384-RH2xi4eIQ/gjtbs9fUXM68sLSi99C7ZWBRX1vDrVv6GQXRibxXLbwO2NGZB74MbU"
@@ -171,7 +171,7 @@
     if (s.tool !== "Read" || !(i.offset || i.limit)) return ""
     return `<p class="path">${i.offset ? `from line ${i.offset}` : "from the top"}${i.limit ? ` · ${i.limit} lines` : ""}</p>`
   }
-  const detail = (s) => {
+  const contents = (s) => {
     const shown = pieces(s), el = Object.assign(document.createElement("div"), { className: "detail" })
     el.innerHTML = where(s) + shown.map((p) => (p.result ? `<p class="label">${s.failed ? "error" : "result"}</p>` : "") + block(p)).join("") + images(s)
     el.querySelectorAll("pre.code").forEach((pre, k) => fill(pre, shown[k].text.slice(0, CUT)))
@@ -299,8 +299,8 @@
     panel.innerHTML = `
       <div class="log-head">
         <span class="which">${label(shownFor)}</span>${span}
-        <span class="levels" role="group" aria-label="how much the log shows" aria-keyshortcuts="O">${LEVELS.map((l) =>
-          `<button type="button" data-level="${l}" aria-pressed="${l === level}" aria-label="${l}" data-tip="${SAYS[l]}${"\n"}O goes to the next level.">${icon(l)}</button>`).join("")}</span>
+        <span class="levels" role="group" aria-label="how much the log shows">${LEVELS.map((l) =>
+          `<button type="button" data-level="${l}" aria-pressed="${l === level}" aria-label="${l}" data-tip="${SAYS[l]}${"\n"}o and O go through the three, once Tab has given the log the keys.">${icon(l)}</button>`).join("")}</span>
       </div>
       <div class="log-steps">${work.length ? work.map(stretch).reverse().join("") : `<p class="log-empty">${empty}</p>`}</div>`
     drawNow()
@@ -318,7 +318,7 @@
     el.classList.toggle("open", open)
     if (!isStep || shownSteps[+el.dataset.n].kind === "thinking") return
     if (!open) return el.querySelector(".detail")?.remove()
-    if (!el.querySelector(".detail")) el.append(detail(shownSteps[+el.dataset.n]))
+    if (!el.querySelector(".detail")) el.append(contents(shownSteps[+el.dataset.n]))
   }
   function flip(el) {
     if (!el) return
@@ -339,7 +339,7 @@
     point(all.includes(line) ? all.indexOf(line) : all.indexOf(on))
   }
 
-  // ---- the keys, while the log holds them: `at` is the line they are on, -1 none yet
+  // ---- the keys, while the log holds them: `at` is the line they are on, -1 the whole log
 
   let keyed = false, at = -1
   function point(n, scroll = true) {
@@ -351,7 +351,7 @@
   function steer(on) {
     keyed = on
     panel.classList.toggle("keyed", on)
-    if (on && at < 0) at = 0
+    if (on) document.activeElement?.blur()  // or Enter would press the turn or the line that had the focus
     point(at)
   }
 
@@ -466,34 +466,48 @@
   nowRow.addEventListener("click", () => { toLive = !!window.liveCalls; isOpen() ? draw() : toggle(true) })
   poll()
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll() })
-  document.addEventListener("keydown", (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || typing(e)) return
-    if (e.key === "l") { toggle(); e.preventDefault() }
-    else if (e.key === "Escape" && isOpen()) toggle(false)
-  })
-  // ahead of page.js's keys, in the capture phase, so the log's j and k never also move the turns, and
-  // k on the newest turn goes on to the turn under way, which j leaves for the newest turn again
-  let gArmed = 0
-  addEventListener("keydown", (e) => {
-    if (!isOpen() || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return
-    if (e.key === "Tab" && !e.shiftKey) steer(!keyed)
-    else if (e.key === "O") setLevel(LEVELS[(LEVELS.indexOf(level) + 1) % LEVELS.length])
-    else if (!keyed && e.key === "k" && window.liveCalls && cursor() && cursor() === blocks[0] && !foldHere()) { toLive = true; draw() }
-    else if (!keyed && e.key === "j" && toLive && window.liveCalls) { toLive = false; draw() }
-    else if (!keyed) return
-    else if (e.key === "j") point(at + 1)
-    else if (e.key === "k") point(Math.max(0, at - 1))
-    else if (e.key === "G") point(lines().length - 1)
-    else if (e.key === "g") { if (Date.now() - gArmed < 500) { point(0); gArmed = 0 } else gArmed = Date.now() }
-    else if (e.key === "o" || e.key === "Enter") { flip(lines()[at]); point(at) }
-    else return
-    e.preventDefault()
-    e.stopImmediatePropagation()
-  }, true)
+  // k on the newest turn goes on to the turn under way, which j leaves for the newest turn again; whether it did
+  const stepLive = (by) => {
+    if (!isOpen() || !window.liveCalls || (by > 0 ? !toLive : !cursor() || cursor() !== blocks[0] || foldHere())) return false
+    toLive = by < 0
+    draw()
+    return true
+  }
   // whatever moves the page's focus (j, k, a click, n, t) moves the open log with it, off the turn under way
   new MutationObserver(() => {
     if (cursor() !== cursorWas) { cursorWas = cursor(); toLive = false }
     if (isOpen() && target() !== shownFor) draw()
   })
     .observe(pane, { subtree: true, attributes: true, attributeFilter: ["class"] })
+
+  // ---- what o and O move, as keys.js in the house style has it: a list of levels for each thing
+
+  const lineLevel = (el) => ({
+    get open() { return el.classList.contains("open") },
+    set open(on) {
+      const line = lines()[at]
+      if (on !== this.open) flip(el)
+      if (!line) return queueMicrotask(levelled)  // once every line has moved
+      const all = lines()
+      point(all.includes(line) ? all.indexOf(line) : all.indexOf(line.closest(".stretch")))
+    },
+  })
+  // the whole log moved by a level its lines now agree on is at that level, which is kept for the other turns
+  const levelled = () => {
+    const agree = (which, open) => [...panel.querySelectorAll(which)].every((el) => el.classList.contains("open") === open)
+    const to = LEVELS.find((l) => agree(".stretch", l !== "summary") && agree(".step", l === "everything"))
+    if (to && to !== level) setLevel(to)
+  }
+  const detail = () => {
+    const line = lines()[at], stretches = line ? [line.closest(".stretch")] : [...panel.querySelectorAll(".stretch")]
+    return stretches.flatMap((el) => {
+      const steps = line?.matches(".step") ? [line] : [...el.querySelectorAll(".step")]
+      return steps.length ? steps.map((step) => [lineLevel(el), lineLevel(step)]) : [[lineLevel(el)]]
+    })
+  }
+
+  return {
+    isOpen, toggle, stepLive, detail, keyed: () => keyed, steer: () => steer(!keyed),
+    step: (by) => point(at + by), first: () => point(0), last: () => point(lines().length - 1),
+  }
 })()

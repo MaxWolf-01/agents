@@ -112,6 +112,8 @@ def test_a_question_is_pinned_until_it_is_marked_seen_and_opening_it_only_reads_
     page = three_turns().render()
     out = drive(page, """
 out["first"] = shown()
+page.keyboard.press("o"); page.keyboard.press("o")
+out["all of the page"] = shown()
 ask("lamp").locator("summary").click()
 out["opened"] = shown()
 ask("lamp").locator("summary [data-ask-act=pin]").click()
@@ -123,6 +125,7 @@ ask("lamp").locator("summary [data-ask-act=pin]").click()
 out["pinned again"] = shown()
 """)
     assert out["first"] == [["Is the lamp on?", FRESH, PINNED], ["Who pays?", NONE, PINNED], ["Why is the pump loud?", FRESH, PINNED]]
+    assert out["all of the page"] == out["first"], "o on the whole page opens no question, which would mark it as read"
     assert out["opened"] == [["Is the lamp on?", READ, PINNED], *out["first"][1:]], "read, and where it was"
     assert out["seen"] == [*out["first"][1:], ["Is the lamp on?", READ, SEEN]]
     assert out["reloaded"] == out["seen"] and out["put away"] is None
@@ -216,14 +219,18 @@ settle()
 for key in ("U", "j", "j"):
     page.keyboard.press(key)
 out["head"] = at()
-page.keyboard.press("Enter"); page.keyboard.press("j"); page.keyboard.press("o"); settle()
+page.keyboard.press("o"); page.keyboard.press("j"); page.keyboard.press("o"); settle()
 out["opened"] = [at(), ask("lamp").locator(".ask-body").is_visible(), ask("lamp").locator(".ask-go").get_attribute("href"), shown()[2]]
+page.keyboard.press("O"); settle(); out["shut"] = [at(), folded()]
+page.keyboard.press("O"); settle(); out["fold shut"] = ["before the handoff" in at(), folded()]
+page.keyboard.press("o"); page.keyboard.press("j"); settle()
 page.keyboard.press("w"); settle(); out["batch"] = page.evaluate("waitingBatch()")
 page.keyboard.press("s"); settle(); out["pinned"] = [at(), shown()[1][0], folded()]
 page.keyboard.press("s"); settle(); out["last"] = [folded(), at()]
 """)
     assert "before the handoff" in out["head"]
     assert out["opened"][:2] == ["Is the lamp on?", True] and out["opened"][2].endswith("#t03") and out["opened"][3] == ["Is the lamp on?", READ, EARLIER]
+    assert out["shut"] == ["Is the lamp on?", [True, 2]] and out["fold shut"] == [True, [False, 2]], "O closes the question, then the fold it is in, whose head takes the keys"
     assert out["batch"].endswith("so is the lamp on?")
     assert out["pinned"] == ["Why is the pump loud?", "Is the lamp on?", [True, 1]], "the keys go on to the next one"
     assert out["last"] == [None, "Why is the pump loud?"], "with the fold gone, the keys stay on the question"
@@ -275,12 +282,12 @@ at = lambda: page.evaluate("document.activeElement.closest('.ask')?.querySelecto
 settle()
 page.keyboard.press("U"); out["U"] = at()
 page.keyboard.press("j"); out["j"] = at()
-page.keyboard.press("k"); page.keyboard.press("Enter"); out["Enter"] = ask("lamp").get_attribute("open")
+page.keyboard.press("k"); page.keyboard.press("o"); out["o"] = ask("lamp").get_attribute("open")
 page.keyboard.press("s"); settle(); out["s"] = [at(), shown()[-1][0]]
 page.keyboard.press("w"); settle(); out["w"] = page.evaluate("waitingBatch()")
 page.keyboard.press("Escape"); out["Escape"] = at()
 """)
-    assert (out["U"], out["j"], out["Enter"]) == ("Is the lamp on?", "Who pays?", "")
+    assert (out["U"], out["j"], out["o"]) == ("Is the lamp on?", "Who pays?", "")
     assert out["s"] == ["Who pays?", "Is the lamp on?"], "the keys go on to the next one"
     assert "who pays?" in out["w"] and out["Escape"] is None
 
@@ -471,6 +478,8 @@ names = lambda: page.evaluate("[...document.querySelectorAll('#artefacts a.artef
 out["first"] = names()
 press("#links-tickets > summary")
 out["opened"] = names()
+page.keyboard.press("O"); out["O"] = names()
+page.keyboard.press("o"); out["o"] = names()
 page.reload()
 out["reloaded"] = names()
 colour = lambda text: page.locator("#artefacts a.artefact", has_text=text).evaluate('''(a) => { const of = (ink) => { a.parentElement.style.color = ink; const c = getComputedStyle(a.parentElement).color; a.parentElement.style.color = ""; return c }
@@ -485,7 +494,7 @@ page.locator("#artefacts li", has_text="The plan").locator(".turn-ref").click()
 page.wait_for_function("document.querySelector('#t01').open")
 out["view"] = page.get_attribute("body", "data-view")
 """, phone=phone)
-    assert out["first"] == ["The plan", "The sheet"] and out["opened"] == out["reloaded"] == [*out["first"], "The ticket"]
+    assert out["first"] == ["The plan", "The sheet"] and out["opened"] == out["o"] == out["reloaded"] == [*out["first"], "The ticket"] and out["O"] == out["first"]
     assert out["marked"], "the hub's mark stands beside the link, on its line"
     assert out["colours"] == ["--accent", "--body", "--muted"] and out["view"] == "turns"
 
@@ -551,7 +560,7 @@ def test_with_the_focus_in_a_question_no_key_acts_on_the_task_the_keys_were_on()
 settle()
 page.keyboard.press("]")
 out["on the task"] = page.locator(".t-row.at").count()
-page.keyboard.press("U"); page.keyboard.press("Enter")
+page.keyboard.press("U"); page.keyboard.press("o")
 ask("lamp").locator(".ask-body [data-ask-act=again]").focus()
 page.keyboard.press("a")
 page.keyboard.press("Enter"); settle()
