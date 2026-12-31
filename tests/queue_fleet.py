@@ -152,6 +152,7 @@ class Fleet:
         patch.setattr(leading, "hear", self.hear)
         patch.setattr(leading, "ThreadPoolExecutor", OneByOne)  # one stands in for all of them
         patch.setattr(queue, "ThreadPoolExecutor", OneByOne)
+        patch.setattr(leader, "ThreadPoolExecutor", OneByOne)
         patch.setattr(leading, "ask_around", lambda machines, here, run=None, ask=leading.ask_around: ask(machines, here, run or self.asks_who_leads))
         patch.setattr(leader, "time", queue.time)
         patch.setattr(leader, "run_on", self.run_on)
@@ -296,6 +297,7 @@ class Fleet:
         known = max(leading.heard(), said)
         if known != leading.heard():
             leading.write("heard", " ".join(known.words))
+            os.utime(leading.DIR / "heard", (self.now, self.now))
         return leading.heard()
 
     def told(self, there: str, said) -> object:
@@ -309,13 +311,13 @@ class Fleet:
             return 255, "no route"
         return 0, f"lead={' '.join(self.told(there, leading.Lead(int(words[4]), *words[5:7])).words)}\n"
 
-    def run_on(self, entry: dict, words: list[str]) -> tuple[int, str]:
+    def run_on(self, entry: dict, words: list[str], within: float = 0) -> tuple[int, str]:
         there = f"max@{entry['name']}"
         if not self.reaches(there):
             return 255, "no route"
         with self.as_(there), contextlib.redirect_stderr(io.StringIO()) as err:
             try:
-                return 0, json.dumps(leader.let_go(leading.Lead(int(words[1]), words[2])))
+                return 0, json.dumps(leader.aside_here() if words == ["_aside"] else leader.let_go(leading.Lead(int(words[1]), words[2])))
             except SystemExit as ended:
                 return ended.code, err.getvalue().strip().splitlines()[-1]
 
@@ -370,7 +372,7 @@ class Fleet:
     def copies(self, name: str) -> None:
         """What `session-copies` brings here of the state of another machine."""
         copy = leader.copy_of(name)
-        for source, at in ((self.dir / name / "state.json", leading.QUEUE), *((self.dir / f"{name}-lead" / one, leading.STATE / one) for one in ("heard", "began"))):
+        for source, at in ((self.dir / name / "state.json", leading.QUEUE), *((self.dir / f"{name}-lead" / one, leading.STATE / one) for one in ("heard", "began", "moves"))):
             if source.exists():
                 (copy / at).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, copy / at)
@@ -386,6 +388,7 @@ class Fleet:
         self.memory(who).parent.mkdir(parents=True, exist_ok=True)
         with self.memory(who).open("a") as out:
             out.write(f"{what}\n")
+        os.utime(self.memory(who), (self.now, self.now))
 
     def goes_down(self, name: str) -> None:
         self.off.add(name)

@@ -110,8 +110,8 @@ def test_without_a_copy_it_says_so_and_goes_on_from_what_it_has(fleet: Fleet, be
 
 def test_a_hypervisor_that_ran_on_the_laptop_already_keeps_its_memory_at_the_first_move(fleet: Fleet) -> None:
     fleet.hypervisors = {"laptop"}
-    fleet.memory(LAPTOP).parent.mkdir(parents=True)
-    fleet.memory(LAPTOP).write_text("written since\n")
+    fleet.now += 1
+    fleet.remembers(LAPTOP, "written since")
     fleet.types_leader(LAPTOP)
     assert fleet.memory(LAPTOP).read_text() == "written since\n" and fleet.hypervisors == {"laptop"}
 
@@ -216,7 +216,7 @@ def test_two_that_cannot_reach_each_other_lead_until_a_third_reaches_both(fleet:
     assert fleet.leaders() == ["laptop"] and fleet.hypervisors == {"laptop"}
     fleet.cut()
     fleet.looks(PC)
-    kept = [json.loads(one.read_text()) for one in (fleet.dir / "pc").glob("led-until-*.json")]
+    kept = [json.loads(one.read_text()) for one in (fleet.dir / "pc").glob("state.json.before-lead-1-*")]
     assert [one["first"] for one in kept] == [["dispatch-lamp-x"]], "the moves it made alone are kept beside"
 
 
@@ -324,6 +324,126 @@ def test_the_command_typed_again_ends_a_move_that_broke_off(fleet: Fleet, monkey
         assert leading.heard() == leading.Lead(1, "laptop")
 
 
+# --- what an old leader did meanwhile
+
+
+@pytest.fixture
+def both_led(fleet: Fleet) -> Fleet:
+    """pc was copied, cut off and thought to be off. It led on for ten minutes beside the laptop, and has not heard yet."""
+    with fleet.as_(LAPTOP):
+        fleet.copies("pc")
+    fleet.cut(("pc", "laptop"), ("laptop", "xmg19"), ("pc", "xmg19"))
+    fleet.now += 60
+    fleet.types_leader(LAPTOP, off=True)
+    fleet.now += 600
+    fleet.remembers(PC, "while both led")
+    with fleet.as_(PC):
+        queue.First(("a",)).run([])
+    fleet.now += 60
+    fleet.cut()
+    return fleet
+
+
+def lies(fleet: Fleet, on: str = LAPTOP) -> dict[tuple[str, str], tuple[Path, bool, float | None, float]]:
+    """What `leader` lists that the lead went on without: by what it is and who led it, where, whether in place, from when and to when."""
+    with fleet.as_(on):
+        found, unlisted = leader.lies_aside([one for one in leader.hosts.machines() if one.get("queue") and one["name"] != on.partition("@")[2]], {})
+    assert not unlisted
+    return {(one.what, one.led_by): (Path(one.path), one.in_place, one.since, one.to) for one in found if one.new}
+
+
+def test_what_an_old_leader_did_while_both_led_is_listed_where_it_lies_before_and_after_it_leads_again(both_led: Fleet) -> None:
+    fleet, copied = both_led, both_led.now - 720
+    fleet.looks(PC)
+    heard, wrote = fleet.now, fleet.now - 60
+    listed = lies(fleet)
+    assert {what: rest for what, (_, *rest) in listed.items()} == {("queue", "pc"): [False, copied, heard], ("hypervisor", "pc"): [True, copied, wrote]}
+    assert json.loads(listed["queue", "pc"][0].read_text())["first"][0] == "dispatch-lamp-a"
+    assert (listed["hypervisor", "pc"][0] / "profiles/hv/log").read_text().endswith("while both led\n")
+
+    fleet.now += 3600
+    fleet.types_leader(PC)
+    fleet.now += 3600
+    again = lies(fleet, PC)
+    assert {what: rest for what, (_, *rest) in again.items()} == {("queue", "pc"): [False, copied, heard], ("hypervisor", "pc"): [False, copied, wrote]}
+    assert (again["hypervisor", "pc"][0] / "optchat/profiles/hv/log").read_text().endswith("while both led\n")
+    assert lies(fleet, LAPTOP) == again, "whichever machine is asked"
+    fleet.types_leader(LAPTOP)
+    assert lies(fleet) == again, "a later move does not change what it was"
+    for path, *_ in again.values():
+        (shutil.rmtree if path.is_dir() else Path.unlink)(path)
+    assert lies(fleet) == {}
+
+
+def test_an_old_leader_that_leads_again_before_it_has_stepped_down_keeps_the_moves_it_made(both_led: Fleet) -> None:
+    both_led.types_leader(PC)
+    path, _, since, to = lies(both_led, PC)["queue", "pc"]
+    assert json.loads(path.read_text())["first"][0] == "dispatch-lamp-a" and (since, to) == (both_led.now - 720, both_led.now)
+
+
+def test_an_old_leader_that_has_heard_and_not_looked_yet_is_listed_with_its_moves_in_place(both_led: Fleet) -> None:
+    with both_led.as_(LAPTOP):
+        leading.ask_around(leader.hosts.machines(), "laptop")
+    assert lies(both_led)["queue", "pc"] == (both_led.dir / "pc/state.json", True, both_led.now - 720, both_led.now)
+
+
+def test_two_messages_of_one_number_typed_on_either_side_are_both_kept(both_led: Fleet) -> None:
+    fleet = both_led
+    for on in ("pc", "laptop"):
+        at = fleet.dir / f"{on}-home" / leading.INPUTS / "451.txt"
+        at.parent.mkdir(parents=True)
+        at.write_text(f"typed on {on}")
+    with fleet.as_(PC):
+        shutil.copytree(fleet.dir / "laptop-home" / leading.INPUTS, leader.copy_of("laptop") / leading.INPUTS)
+    fleet.types_leader(PC)
+    inputs = fleet.dir / "pc-home" / leading.INPUTS
+    aside, = inputs.parent.glob(f"{inputs.name}.before-lead-*")
+    assert ((inputs / "451.txt").read_text(), (aside / "451.txt").read_text()) == ("typed on laptop", "typed on pc")
+
+
+def test_a_lead_given_there_and_back_leaves_nothing_that_the_lead_lacks(fleet: Fleet, says: Callable) -> None:
+    for to in (LAPTOP, PC, LAPTOP, PC):
+        fleet.now += 60
+        fleet.remembers(PC if to == LAPTOP else LAPTOP, "led")
+        fleet.now += 60
+        fleet.types_leader(to)
+        looks(fleet)
+    assert lies(fleet) == {}
+    assert "with nothing in them that the lead went on without" in says()[1]
+
+
+def test_what_a_machine_that_is_passed_over_did_as_leader_is_listed_once_it_is_back(fleet: Fleet) -> None:
+    for to in (LAPTOP, PC, LAPTOP):
+        fleet.types_leader(to)
+    with fleet.as_(PC):
+        shutil.rmtree(Path.home() / leader.COPIES)
+    fleet.now += 60
+    fleet.remembers(LAPTOP, "led here alone")
+    fleet.goes_down("laptop")
+    fleet.types_leader(PC, off=True)
+    fleet.boots_up("laptop")
+    fleet.now += 60
+    fleet.looks(LAPTOP)
+    assert lies(fleet, PC)["hypervisor", "laptop"] == (fleet.dir / "laptop-home" / leading.HYPERVISOR / "optchat", True, None, fleet.now - 60)
+
+
+def test_leader_alone_lists_what_lies_aside_and_names_the_machine_it_could_not_ask(both_led: Fleet, says: Callable) -> None:
+    fleet = both_led
+    fleet.looks(PC)
+    fleet.types_leader(PC)
+    fleet.goes_down("laptop")
+    kept = fleet.dir / "pc-home" / leader.COPIES / "laptop/max.led-12"
+    kept.mkdir(parents=True)
+    said = says()[1]
+    assert "what lies aside on laptop is not known: no route\n" in said
+    aside, = (fleet.dir / "pc").glob("state.json.before-lead-*")
+    assert f"  on pc, from {leader.clock(fleet.now - 720)} to {leader.clock(fleet.now)}: the queue's order and moves, in {aside}\n" in said
+    assert "nothing joins or deletes" in said and "`rm -r`" in said
+    listed = json.loads(says("--json")[1])
+    assert listed["unlisted"] == {"laptop": "no route"}
+    assert {"what": "all three", "led_by": "laptop", "on": "pc", "path": str(kept), "in_place": False, "from": None, "to": 0, "new": False} in listed["aside"]
+
+
 # --- the command line
 
 
@@ -345,9 +465,9 @@ def test_lead_alone_says_who_leads_who_answers_and_how_old_the_copies_are(fleet:
     fleet.copies("laptop")
     fleet.now += 60
     fleet.off.add("xmg19")
-    assert says() == (0, "pc leads\n  laptop: answers; its state was last copied here 60 s ago\n  xmg19: does not answer: no route\n", "")
+    assert says() == (0, "pc leads\n  laptop: answers; its state was last copied here 60 s ago\n  xmg19: does not answer: no route\nnothing lies aside\n", "")
     said = json.loads(says("--json")[1])
-    assert said == {"leads": "pc", "number": 0, "here": "leads", "machines": {"laptop": None, "xmg19": "no route"}, "copies": {"laptop": fleet.now - 60}}
+    assert said == {"leads": "pc", "number": 0, "here": "leads", "machines": {"laptop": None, "xmg19": "no route"}, "copies": {"laptop": fleet.now - 60}, "aside": [], "unlisted": {}}
 
 
 @pytest.mark.parametrize(("answer", "leads"), [("y\n", ["pc"]), ("\n", [])], ids=["yes", "nothing"])
@@ -594,7 +714,7 @@ def test_a_leader_of_a_later_number_hears_what_a_machine_had_told_the_one_before
         with queue.changing() as change:  # as one that goes on from a copy made before that
             change.to(queue.replace(change.state, ended={}))
         leading.hear(leading.Lead(1, "pc", "pc"))
-        leading.begin(leading.Lead(1, "pc"))
+        leading.begin(leading.Lead(1, "pc"), {})
     fleet.told(LAPTOP, leading.Lead(1, "pc", "pc"))
     fleet.looks(LAPTOP)
     with fleet.as_(PC):

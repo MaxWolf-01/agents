@@ -1126,11 +1126,21 @@ def say_to(keeper: Mapping) -> list[str] | Failed | None:
         for name, why in answer["refused"].items():
             if own[name] in now.waiting and name not in now.starting:
                 now = left(now, name, Ended(time.time(), 1, why, asked=own[name].asked))
-        if led_no_more(now, hosts.here()) != now:  # where both led for a while, what it did then is in no other machine's state
-            write(DIR / f"led-until-{time.strftime('%Y%m%dT%H%M%S')}.json", json.dumps(asdict(now), indent=1))
-            log(f"{keeper['name']} leads; the order and the moves as they were here are kept in {DIR}")
+        if aside := keep_what_was_led(now, lead, leading.heard_at()):
+            log(f"{keeper['name']} leads; the order and the moves as they were here are kept in {aside}")
         change.to(led_no_more(now, hosts.here()))
     return answer["order"]
+
+
+def keep_what_was_led(state: State, number: int, until: float) -> Path | None:
+    """Puts the order and the moves of a machine that led until then beside its state, for the lead of that number: where both led for a
+    while, what it did then is in no other machine's state. None where it has none."""
+    if led_no_more(state, hosts.here()) == state:
+        return None
+    aside = leading.aside(DIR / "state.json", number, until)
+    write(aside, json.dumps(asdict(state), indent=1))
+    os.utime(aside, (until, until))
+    return aside
 
 
 def send_order(readings: Sequence[Reading]) -> None:

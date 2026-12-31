@@ -1781,7 +1781,7 @@ def leads(own, name: str, number: int = 1) -> None:
     """Names the machine that leads, and lets this one have taken over whatever it is named for."""
     (own.home / "machines.json").write_text(json.dumps([{"name": one, "ssh": f"max@{one}", "queue": "/mx/bin/queue"} for one in (os.uname().nodename, "laptop")]))
     drain.leading.write("heard", f"{number} {name} pc")
-    drain.leading.begin(drain.leading.Lead(number, name))
+    drain.leading.begin(drain.leading.Lead(number, name), {})
 
 
 def test_once_the_lead_has_moved_the_drain_is_where_it_is(own) -> None:

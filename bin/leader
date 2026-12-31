@@ -17,11 +17,18 @@ Every move has a number. The machines tell each other the highest at each look o
 orders under a lower one, so an old leader that comes back stops. After a boot a leader orders nothing and starts no hypervisor until another machine has
 answered or you have typed `leader <it>`.
 
-Workers that wait on a machine that is off stay listed, and start there once it is back. What the new leader had of its own before is kept beside
-what it takes over, and named.
+Workers that wait on a machine that is off stay listed, and start there once it is back.
+
+What an old leader did while another led already is never joined to the lead, and never deleted. It stays on that machine: the queue's order and
+moves beside its state from when it hears of the new leader, the hypervisor's memory and the drain's log and results where they were until that
+machine leads again, and beside them from then on (`<name>.before-lead-<number>-<time>`). `leader` alone lists all of it, on every machine that
+answers, with the time from which the lead goes on without it and that of its last change. Once you have looked, `rm -r` is all it takes.
 
 JSON (--json): {"leads": name | null, "number": int, "here": "leads" | "follows" | "not taken over" | "nobody said", "machines": {name: null where it
-answers, else why not}, "copies": {name: when this machine last copied its state, in seconds since the epoch, or null}}.
+answers, else why not}, "copies": {name: when this machine last copied its state, in seconds since the epoch, or null}, "aside": [{"what": "queue" | "hypervisor" | "drain" |
+"all three", "led_by": name, "on": the machine it lies on, "path": str, "in_place": whether it lies where that machine would lead from,
+"from": seconds since the epoch, or null where none of it is part of the lead, "to": seconds since the epoch, "new": whether it holds anything
+the lead went on without}], "unlisted": {name: why it is not known what lies there}}.
 
 Exit 1: this machine does not lead, and what is said tells whether another does. Exit 2: it cannot, as asked for. Exit 255: the machine that is to lead does not answer.
 
@@ -40,7 +47,8 @@ import subprocess
 import sys
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, replace
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
@@ -91,6 +99,9 @@ def main() -> None:
     if given[:1] == ["_let-go"]:
         print(json.dumps(let_go(Lead(int(given[1]), given[2]))))
         return
+    if given == ["_aside"]:
+        print(json.dumps(aside_here()))
+        return
     if given == ["_may"]:
         sys.exit(may())
     args = tyro.cli(Args, args=given, description=__doc__)
@@ -111,13 +122,16 @@ def view(as_json: bool) -> None:
     silent = leading.ask_around(machines, here())
     entry, now = leading.leader(machines), leading.standing(machines, here())
     copies = {one["name"]: at if (at := copied_at(one["name"])) else None for one in machines if one.get("queue") and one["name"] != here()}
+    lies, unlisted = lies_aside([one for one in machines if one.get("queue") and one["name"] != here()], silent)
     if as_json:
-        print(json.dumps({"leads": entry and entry["name"], "number": leading.heard().number, "here": now, "machines": silent, "copies": copies}, indent=2))
+        aside = [{"from" if key == "since" else key: value for key, value in asdict(one).items() if key != "number"} | {"new": one.new} for one in lies]
+        print(json.dumps({"leads": entry and entry["name"], "number": leading.heard().number, "here": now, "machines": silent, "copies": copies, "aside": aside, "unlisted": unlisted}, indent=2))
         return
     print(f"{entry['name']} leads{NOT_YET.get(now, '')}")
     for name, why in silent.items():
         copy = "" if name not in copies else f"; its state was last copied here {ago(copies[name])}" if copies[name] else "; there is no copy of its state here"
         print(f"  {name}: {'answers' if why is None else f'does not answer: {why}'}{copy}")
+    print("\n".join(told_of(lies, unlisted)))
 
 
 NOT_YET = {"not taken over": ", but has not taken over what the one before it held: `leader` with its name does that",
@@ -142,6 +156,90 @@ def may() -> int:
     return 3 if now == "follows" else 4
 
 
+# --- what lies aside
+
+
+ALL = "all three"
+
+@dataclass(frozen=True)
+class Aside:
+    """What a machine did as it led that is not part of the lead."""
+
+    what: str
+    led_by: str
+    on: str
+    path: str
+    in_place: bool
+    since: float | None
+    """Up to when the lead has it; None where it has none of it."""
+    to: float
+    """When it was last written."""
+    number: int | None = None
+    """The lead before which it was put there; None where it lies in place."""
+
+    @property
+    def new(self) -> bool:
+        return self.to > (self.since or 0)
+
+
+def aside_here() -> dict:
+    """What lies on this machine, and the moves it knows of, by which `since_when` tells what of it is part of the lead."""
+    home, name = Path.home(), here()
+    found = []
+    for what, at in (("queue", queue.DIR / leading.QUEUE.name), ("hypervisor", home / leading.HYPERVISOR), ("hypervisor", home / leading.INPUTS), *(("drain", home / one) for one in (leading.DRAIN, *leading.DRAIN_KEEPS))):
+        found += [Aside(what, name, name, str(one), False, None, last_written(one), number) for one, number in leading.kept_aside(at).items()]
+        if leading.leader(hosts.machines())["name"] != name and (to := led_in_place(at)):
+            found.append(Aside(what, name, name, str(memory_in(at)), True, None, to))
+    found += [Aside(ALL, one.parent.name, name, str(one), False, None, last_written(one / leading.QUEUE)) for one in put_back("*")]
+    return {"moves": [asdict(one) for one in leading.moves()], "lies": [asdict(one) for one in found]}
+
+
+def led_in_place(at: Path) -> float:
+    """When what lies where a machine leads from was last led; 0 where there is none."""
+    if at.name == leading.QUEUE.name:
+        state = queue.load()
+        return leading.heard_at() if queue.led_no_more(state, hosts.here()) != state else 0
+    return last_written(at)
+
+
+def lies_aside(others: Sequence[Mapping], silent: Mapping[str, str | None]) -> tuple[list[Aside], dict[str, str]]:
+    """What lies on this machine and those of the others that answer, and why it is not known of the rest."""
+    asked = [one for one in others if silent.get(one["name"]) is None]
+    with ThreadPoolExecutor(len(asked) or 1) as pool:
+        answers = dict(zip([one["name"] for one in asked], pool.map(lambda one: run_on(one, ["_aside"], 60), asked)))
+    said = [aside_here(), *(json.loads(out) for code, out in answers.values() if code == 0)]
+    moves = [leading.Move(**move) for one in said for move in one["moves"]]
+    lies = [since_when(Aside(**one), moves) for each in said for one in each["lies"]]
+    unlisted = {one["name"]: why for one in others if (why := silent.get(one["name"]))} | {name: out for name, (code, out) in answers.items() if code}
+    return [one for one in lies if one and (one.new or not one.in_place)], unlisted
+
+
+def since_when(one: Aside, moves: Sequence[leading.Move]) -> Aside | None:
+    """The last move before it was put aside that went on from its machine's state says up to when the lead has it. None for what lies in
+    place where no machine has taken over from: it was not led."""
+    if one.what == ALL:  # to which state the disk was put back, nobody can say
+        return one
+    taken = [move for move in moves if one.led_by in move.took and (one.number is None or move.number <= one.number)]
+    if not taken:
+        return None if one.in_place else one
+    return replace(one, since=max(taken, key=lambda move: move.number).took[one.led_by] or None)
+
+
+def told_of(lies: Sequence[Aside], unlisted: Mapping[str, str]) -> list[str]:
+    new = [one for one in lies if one.new]
+    said = [f"what lies aside on {name} is not known: {why}" for name, why in unlisted.items()]
+    if new:
+        said += ["not part of the lead, which nothing joins or deletes:"]
+        said += [f"  on {one.on}, {f'from {clock(one.since)} ' if one.since else ''}to {clock(one.to)}: {WHAT[one.what].format(one.led_by)}, {'still ' if one.in_place else ''}in {one.path}" for one in new]
+        said += ["look at it on that machine, and `rm -r` what you do not need"]
+    if spare := len(lies) - len(new):
+        said += [f"{spare} more put aside, with nothing in {'it' if spare == 1 else 'them'} that the lead went on without: `leader --json | jq '.aside[] | select(.new | not)'`"]
+    return said or ["nothing lies aside"]
+
+
+WHAT = {"queue": "the queue's order and moves", "hypervisor": "the hypervisor's memory", "drain": "what the drain did", ALL: "all that {} led before its disk was put back or replaced"}
+
+
 # --- the move
 
 
@@ -149,7 +247,7 @@ def take_the_lead(off: bool) -> list[str]:
     """Gives this machine the lead; what to tell of it."""
     machines = hosts.machines()
     unheard = {name: why for name, why in leading.ask_around(machines, here()).items() if why is not None}
-    known = leading.heard()
+    known, until = leading.heard(), leading.heard_at()
     if known.number and leading.standing(machines, here()) in ("leads", "nobody said"):
         leading.was_said()
         return [f"{here()} leads already", *start_hypervisor()]
@@ -168,14 +266,15 @@ def take_the_lead(off: bool) -> list[str]:
     else:
         said += from_a_copy(holder)
     before = leading.began(None if holder == here() else copy_of(holder) / leading.STATE)
-    stamp = f"before-lead-{lead.number}-{int(time.time())}"
     if holder != here() and copied_at(holder):
-        said += install(copy_of(holder), stamp, holder)
+        said += install(copy_of(holder), lead, holder, until)
     ran, of_the_hypervisor = (holder, []) if before else hypervisor_of_before_the_first_move(lead, holder)
     said += of_the_hypervisor
     if ran != here() and copied_at(ran):
-        said += install_hypervisor(copy_of(ran), stamp)
-    leading.begin(lead)
+        said += install_hypervisor(copy_of(ran), lead)
+    left = [*found.passed_over, holder, *([] if before else [one["name"] for one in machines if one.get("queue")])]
+    took = {name: copied_at(name) for name in left if name != here()}
+    leading.begin(lead, took, [move for name in took for move in leading.moves(copy_of(name) / leading.STATE)])
     silent = leading.ask_around(machines, here())
     said += start_hypervisor()
     said += [f"{name} does not know it yet, as it does not answer: {why}. It hears it once it does" for name, why in silent.items() if why is not None]
@@ -189,14 +288,16 @@ class Found:
     let_go: bool = False
     """Whether it answered, and has let go."""
     said: tuple[str, ...] = ()
+    passed_over: tuple[str, ...] = ()
+    """The machines that were named since, and do not answer to say whether they took over."""
 
 
 def the_state(lead: Lead, known: Lead, off: bool) -> Found:
     """Goes from the machine that leads back over those that were named and never took over, each of which lets go where it answers, to the one that holds the state."""
-    holder, said, let_go = lead.before, (), []
+    holder, said, let_go, passed_over = lead.before, (), [], ()
     for _ in hosts.machines():
         if holder == here():
-            return Found(holder, said=said)
+            return Found(holder, said=said, passed_over=passed_over)
         answer = ask_to_let_go(entry_of(holder), lead)
         if answer.holds is None and not off and not confirmed(holder, answer.why):
             stands = f"{' and '.join(let_go)} has let go, so nobody leads now; `leader {let_go[0]}` gives it back" if let_go else "Nothing has changed"
@@ -207,10 +308,10 @@ def the_state(lead: Lead, known: Lead, off: bool) -> Found:
             at = copied_at(holder)
             said = (*said, (f"the newest copy here of what {holder} held, made {ago(at)}, does not show" if at else f"there is no copy of what {holder} held to show")
                     + f" that it took over: what it led since then, if it did, is missing and stays on {holder}'s disk")
-            holder = known.before
+            passed_over, holder = (*passed_over, holder), known.before
             continue
         if answer.holds in (None, holder):
-            return Found(holder, answer.holds is not None, said)
+            return Found(holder, answer.holds is not None, said, passed_over)
         let_go.append(holder)
         holder = answer.holds
     fail("no machine holds the state of the lead: each names another", 1)
@@ -286,8 +387,12 @@ def from_a_copy(holder: str) -> list[str]:
         return [f"there is no copy of what {holder} held, so {here()} goes on from what it has itself; the rest is missing until {holder} is back"]
     said = [f"{holder} is off, and {here()} goes on from its copy of {clock(at)}, made {ago(at)}",
             f"what changed on {holder} after that is missing: moves of the queue, what the hypervisor remembers, what the drain did. So are the earlier versions of the hypervisor's memory, which no copy holds. They stay on {holder}'s disk"]
-    put_back = sorted(copy_of(holder).parent.glob(f"{copy_of(holder).name}.led-*"), key=lambda one: one.stat().st_ctime)
-    return [*said, *(f"the disk of {holder} was put back or replaced on {clock(one.stat().st_ctime)}; what it had led until then is in {one}" for one in put_back)]
+    return [*said, *(f"the disk of {holder} was put back or replaced on {clock(one.stat().st_ctime)}; what it had led until then is in {one}" for one in put_back(holder))]
+
+
+def put_back(name: str) -> list[Path]:
+    """What `session-copies` kept of a machine whose disk was put back or replaced; of all of them for `*`."""
+    return sorted((Path.home() / COPIES).glob(f"{name}/{copy_of(name).name}.led-[0-9]*"), key=lambda one: one.stat().st_ctime)
 
 
 def waiting_elsewhere(silent: Mapping[str, str | None]) -> list[str]:
@@ -301,12 +406,15 @@ def waiting_elsewhere(silent: Mapping[str, str | None]) -> list[str]:
 # --- what moves
 
 
-def install(copy: Path, stamp: str, holder: str) -> list[str]:
-    """Takes over the queue's order and the drain's log and what its jobs keep from a copy; what is put aside for them."""
+def install(copy: Path, lead: Lead, holder: str, until: float) -> list[str]:
+    """Takes over the queue's order and the drain's log and what its jobs keep from a copy; what is put aside for them, this machine having led <until> then where it did."""
+    said = []
     if (copy / leading.QUEUE).exists():
         with queue.changing() as change:
+            if aside := queue.keep_what_was_led(change.state, lead.number, until):
+                said.append(kept_in(aside))
             change.to(queue.taken_over(change.state, queue.load(copy / leading.QUEUE, holder), hosts.here()))
-    return [line for part in (leading.DRAIN, *leading.DRAIN_KEEPS) if (copy / part).exists() for line in put_in_place(copy / part, Path.home() / part, stamp)]
+    return [*said, *(line for part in (leading.DRAIN, *leading.DRAIN_KEEPS) if (copy / part).exists() for line in put_in_place(copy / part, Path.home() / part, lead))]
 
 
 def hypervisor_of_before_the_first_move(lead: Lead, holder: str) -> tuple[str, list[str]]:
@@ -338,27 +446,27 @@ def unseen_hypervisor(name: str, ran: str) -> str:
     return f"{name} does not answer: {goes_on}. If {name} still runs, a hypervisor there goes on beside the one here until one of the others reaches it"
 
 
-def install_hypervisor(copy: Path, stamp: str) -> list[str]:
+def install_hypervisor(copy: Path, lead: Lead) -> list[str]:
     theirs, own = copy / leading.HYPERVISOR, Path.home() / leading.HYPERVISOR
     if not theirs.exists():
         return []
     end("the hypervisor", HV, "stop")
     signed_in = own / "optchat-pi/auth.json"
     login = signed_in.read_bytes() if signed_in.exists() else None
-    said = put_in_place(theirs, own, stamp)
+    said = put_in_place(theirs, own, lead)
     if login is not None:
         signed_in.parent.mkdir(parents=True, exist_ok=True)
         signed_in.touch(0o600)
         signed_in.write_bytes(login)
     if (copy / leading.INPUTS).exists():
-        shutil.copytree(copy / leading.INPUTS, Path.home() / leading.INPUTS, dirs_exist_ok=True)
+        said += put_in_place(copy / leading.INPUTS, Path.home() / leading.INPUTS, lead)
     bring_session(copy)
     return said
 
 
-def put_in_place(new: Path, at: Path, stamp: str) -> list[str]:
+def put_in_place(new: Path, at: Path, lead: Lead) -> list[str]:
     """Puts a copy of <new> where <at> is, whole or not at all, and what was there beside it."""
-    aside, coming = at.with_name(f"{at.name}.{stamp}"), at.with_name(f".{at.name}.coming")
+    aside, coming = leading.aside(at, lead.number, time.time()), at.with_name(f".{at.name}.coming")
     at.parent.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(coming, ignore_errors=True)
     (shutil.copytree if new.is_dir() else shutil.copy2)(new, coming)
@@ -366,11 +474,22 @@ def put_in_place(new: Path, at: Path, stamp: str) -> list[str]:
     if had:
         at.replace(aside)
     coming.replace(at)
-    return [f"what {here()} had of its own is kept in {aside}"] if had else []
+    return [kept_in(aside)] if had else []
 
 
-def last_written(directory: Path) -> float:
-    return max((path.stat().st_mtime for path in (directory / "optchat").rglob("*") if path.is_file()), default=0)
+def kept_in(aside: Path) -> str:
+    return f"what {here()} had of its own is kept in {aside}"
+
+
+def last_written(at: Path) -> float:
+    if at.is_file():
+        return at.stat().st_mtime
+    return max((path.stat().st_mtime for path in memory_in(at).rglob("*") if path.is_file()), default=0)
+
+
+def memory_in(at: Path) -> Path:
+    """What counts of a directory: of the hypervisor's its memory alone, since its sign-in renews itself."""
+    return at / "optchat" if at.name.partition(".before-lead-")[0] == leading.HYPERVISOR.name else at
 
 
 def bring_session(copy: Path) -> None:
@@ -414,10 +533,10 @@ def command_on(entry: Mapping) -> list[str]:
     return ["env", 'PATH="$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:$PATH"', str(Path(entry["queue"]).parents[2] / "bin/leader")]
 
 
-def run_on(entry: Mapping, words: Sequence[str]) -> tuple[int, str]:  # pragma: no cover: starts ssh; tests/test_leader.py's full path holds it
+def run_on(entry: Mapping, words: Sequence[str], within: float = 2 * LETS_GO + 60) -> tuple[int, str]:  # pragma: no cover: starts ssh; tests/test_leader.py's full path holds it
     """`leader` there: its exit, or 255 where the machine does not answer, and what it printed, or why it failed."""
     try:
-        done = subprocess.run([*leading.SSH, entry["ssh"], *command_on(entry), *words], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=2 * LETS_GO + 60, check=False)
+        done = subprocess.run([*leading.SSH, entry["ssh"], *command_on(entry), *words], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=within, check=False)
     except subprocess.TimeoutExpired:
         return 1, "it did not end in time"
     return done.returncode, done.stdout if done.returncode == 0 else (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[-1]

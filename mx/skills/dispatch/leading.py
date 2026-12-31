@@ -9,11 +9,12 @@ or the user, has said who leads: until then it may be an old leader that has not
 
 import json
 import os
+import re
 import shlex
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -25,7 +26,7 @@ INPUTS = Path(".local/share/hypervisor-inputs")
 QUEUE = Path(".local/state/mx/queue/state.json")
 DRAIN = Path(".local/state/drain/log.jsonl")
 DRAIN_KEEPS = (Path(".local/state/drain/results"), Path(".local/state/drain/read-public"))  # what its jobs tell by, and by its times, what is left and what is new
-LED = (f"{STATE}/heard", f"{STATE}/began", str(QUEUE), str(DRAIN), *(f"{kept}/***" for kept in DRAIN_KEEPS), f"{HYPERVISOR}/***", f"{INPUTS}/***")
+LED = (f"{STATE}/heard", f"{STATE}/began", f"{STATE}/moves", str(QUEUE), str(DRAIN), *(f"{kept}/***" for kept in DRAIN_KEEPS), f"{HYPERVISOR}/***", f"{INPUTS}/***")
 """What moves with the lead, from a home, as rsync's filter takes it."""
 NOT_LED = (f"{HYPERVISOR}/optchat-pi/auth.json",)  # a sign-in, which each machine makes for itself
 REFUSED = 94  # `lead-number`'s exit for an order under a lead that is over
@@ -42,6 +43,16 @@ class Lead:
     @property
     def words(self) -> list[str]:
         return [str(self.number), self.name, self.before]
+
+
+@dataclass(frozen=True)
+class Move:
+    """A machine that took the lead over."""
+
+    number: int
+    name: str
+    took: Mapping[str, float]
+    """The machines whose state counts no more from then on, each with the time up to which this one has it: 0 where it has none of it."""
 
 
 Standing = Literal["leads", "follows", "not taken over", "nobody said"]
@@ -70,6 +81,32 @@ def began(directory: Path | None = None) -> int:
         return int(((directory or DIR) / "began").read_text())
     except FileNotFoundError:
         return 0
+
+
+def heard_at() -> float:
+    """When this machine heard of the lead it knows; 0 where it knows of none."""
+    try:
+        return (DIR / "heard").stat().st_mtime
+    except FileNotFoundError:
+        return 0
+
+
+def moves(directory: Path | None = None) -> list[Move]:
+    """Every time the lead was taken over, as far as this machine knows."""
+    try:
+        return [Move(**one) for one in json.loads(((directory or DIR) / "moves").read_text())]
+    except FileNotFoundError:
+        return []
+
+
+def aside(at: Path, number: int, when: float) -> Path:
+    """Where what lay at <at> until the lead of that number is kept."""
+    return at.with_name(f"{at.name}.before-lead-{number}-{int(when)}")
+
+
+def kept_aside(at: Path) -> dict[Path, int]:
+    """What `aside` put beside <at>, each with its number."""
+    return {one: int(found[1]) for one in sorted(at.parent.glob(f"{at.name}.before-lead-*")) if (found := re.fullmatch(r"before-lead-(\d+)-\d+", one.name.removeprefix(f"{at.name}.")))}
 
 
 def leader(machines: Sequence[Mapping]) -> Mapping | None:
@@ -124,7 +161,10 @@ def was_said() -> None:
         write("said", boot())
 
 
-def begin(lead: Lead) -> None:
+def begin(lead: Lead, took: Mapping[str, float], known: Sequence[Move] = ()) -> None:
+    """This machine has taken the lead over, from machines that knew of the moves <known>."""
+    by_number = {one.number: one for one in [*known, *moves(), Move(lead.number, lead.name, took)]}
+    write("moves", json.dumps([asdict(by_number[number]) for number in sorted(by_number)]))
     write("began", str(lead.number))
     was_said()
 
