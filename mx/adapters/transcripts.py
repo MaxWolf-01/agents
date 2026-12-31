@@ -28,6 +28,8 @@ SHELLS = {"Bash": "command"}
 
 # How a message of `mx/bin/job`'s opens, with the job's name.
 JOB_SAYS = re.compile(r"Job (\S+) (?:ended with exit|is still running|lost its runner)")
+# What stands in a request that `mx/adapters/idle-caches` types into a session.
+ASKED_BY = "(asked by idle-caches, not by the user)"
 JOB_FAILED = re.compile(r"Job \S+ (?:ended with exit (?!0\b)|lost its runner)")
 
 
