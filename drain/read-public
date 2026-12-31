@@ -91,7 +91,7 @@ def main(args: Args) -> None:
             new = sum(i.at >= now - 7 * DAY for i in due)
             print(json.dumps({"new": new, "backfill": len(due) - new} | ({"waiting": [why]} if why else {})))
         else:
-            do_one(args.job, job, sorted(due, key=lambda i: (i.at >= now - 7 * DAY, i.weight, i.at), reverse=True), args.budget)
+            do_one(args.job, job, sorted(due, key=lambda i: (i.first, i.at >= now - 7 * DAY, i.weight, i.at), reverse=True), args.budget)
     except Offline as e:
         print(f"read-public: {e}", file=sys.stderr)
         sys.exit(OFFLINE)
@@ -108,6 +108,7 @@ class Item:
     weight: float = 0  # the greater goes first, among what is new and then among the rest
     version: str = ""
     private: bool = False
+    first: bool = False  # before what is new, too
 
 
 @dataclass(frozen=True)
@@ -318,7 +319,7 @@ def repo_files(now: float) -> list[Item]:
             id, version = f"{name}:{f['path']}", f["sha"]
             url = f"https://github.com/{OWNER}/{name}/blob/{branch}/" if private else f"https://raw.githubusercontent.com/{OWNER}/{name}/{branch}/"
             found.append(Item(id, f"{name} {f['path']}", url + quote(f["path"]),
-                              0 if first else before.get((id, version), now), f["size"] + (name == FIRST) * 10**6, version, private))
+                              0 if first else before.get((id, version), now), f["size"], version, private, name == FIRST))
     return found
 
 

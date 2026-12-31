@@ -160,6 +160,16 @@ def test_a_repo_is_read_from_dev_where_it_has_that_branch(desk, branches: list[s
     assert listed(desk) == [f"skilltree:{read}"]
 
 
+def test_skilltree_goes_before_a_file_that_just_changed(desk) -> None:
+    repos(desk, blob("a.py"))
+    private(desk, "skilltree")
+    desk.left("reviews")
+    older(desk, "reviews", 1)
+    desk.web[f"{API}/repos/max/tool/git/trees/main"] = {"tree": [blob("a.py", sha="2")]}
+    assert desk.left("reviews") == {"new": 1, "backfill": 1}
+    assert desk.one("reviews")[1]["item"] == "skilltree:main.py"
+
+
 def test_a_public_file_of_dev_is_fetched_from_dev(desk) -> None:
     repos(desk)
     desk.web |= {f"{API}/repos/max/tool/git/matching-refs/heads/dev": [{"ref": "refs/heads/dev"}], f"{API}/repos/max/tool/git/trees/dev": {"tree": [blob("a.py")]},
