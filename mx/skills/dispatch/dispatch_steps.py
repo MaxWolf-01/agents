@@ -1509,9 +1509,16 @@ def retire(here: Here, slug: str, named: Sequence[str], listed: Listed) -> Steps
     branch = f"ticket/{slug}"
     host = host_of((yield from recorded(here)), here.base, slug)
     if host:
+        failed = Say(f"{slug} is done, and its cleanup on {host} failed; `dispatch ctl cleanup {slug}` from {here.base} tries again")
+        try:
+            held = yield from held_listed(here, host, slug)
+        except Died as died:
+            yield from told(died)
+            yield failed
+            return False
         # The host's cleanup deletes every listed branch it holds; one repos: no longer names was
         # in no round, so it must be here and merged first.
-        for name in (yield from held_listed(here, host, slug)):
+        for name in held:
             if name in named:
                 continue
             repo = (yield from listed.repos()).get(name)
@@ -1525,7 +1532,7 @@ def retire(here: Here, slug: str, named: Sequence[str], listed: Listed) -> Steps
                 yield Say(f"{slug} is done, and {branch} in {name} is not merged into {' or '.join(repo.onto)}, so its run on {host} stays; `dispatch ctl cleanup {slug}` retires it once that work is merged or let go")
                 return False
         if (yield on_host(here, host, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", "cleanup", slug, shown=True)).code != 0:
-            yield Say(f"{slug} is done, and its cleanup on {host} failed; `dispatch ctl cleanup {slug}` from {here.base} tries again")
+            yield failed
             return False
         yield from pull_runs(here, host)
         yield from forget_run(here, slug)
