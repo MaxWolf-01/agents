@@ -52,7 +52,8 @@ function talk(moves: Move[]) {
 	let state: State = start(now);
 	const heard: Heard[] = [];
 	const did: { effect: Effect; heard: number; event: Event; now: number; away: Record<string, string> }[] = [];
-	const refusals: { answer: Answer; at: number; over: boolean }[] = [];
+	/** `recalled` where he had taken it back while the hub had it. */
+	const refusals: { answer: Answer; at: number; over: boolean; recalled: boolean }[] = [];
 	const arrivals: { answer: Answer; at: number }[] = [];
 	const hub: Answer[] = [];
 	/** What he put off that is with the hypervisor, and each time it was, with how much was done by then. */
@@ -103,7 +104,7 @@ function talk(moves: Move[]) {
 		const answer = hub.shift();
 		if (!answer) return;
 		if (takes) arrivals.push({ answer, at: did.length });
-		else refusals.push({ answer, at: did.length, over: state.over });
+		else refusals.push({ answer, at: did.length, over: state.over, recalled: state.recalled.includes(answer) });
 		if (takes && answer.later) {
 			if (answer.takesBack) away = Object.fromEntries(Object.entries(away).filter(([id]) => id !== answer.item));
 			else {
@@ -287,6 +288,17 @@ const orderReadAsRest: Move[] = [
 	{ do: "time passes", ms: 3000 },
 	{ do: "the mind places", to: HYPERVISOR.id, back: 0, done: false },
 ];
+/** He takes back what the hub refused while it is tried again, and the hub refuses it once more after the talk is over. */
+const takenBackThenOver: Move[] = [
+	{ do: "he speaks", names: "colour" },
+	{ do: "time passes", ms: 1000 },
+	{ do: "he is read", decision: { holds: "aside", unsure: false, lasting: false, saidBack: false, wants: "putoff", item: "colour", word: undefined, done: false, back: 0 } },
+	{ do: "time passes", ms: 3000 },
+	{ do: "the hub answers", takes: false },
+	...read({ holds: "aside", wants: "undo", item: null }),
+	...read({ holds: "nothing", wants: "unheard" }),
+	{ do: "the hub answers", takes: false },
+];
 const moves = fc.array(fc.oneof({ weight: 15, arbitrary: move.map((one) => [one]) }, { weight: 1, arbitrary: lasting }, { weight: 1, arbitrary: rests }, { weight: 3, arbitrary: readAgain }), { minLength: 10, maxLength: 80, size: "max" }).map((all) => all.flat());
 /** The items `word` was read as an answer to by then: where it was last read for itself, and wherever a later reading took it along. */
 const readFor = (readings: ReturnType<typeof talk>["readings"], word: string, at = Infinity) => {
@@ -411,10 +423,9 @@ test("the-hypervisor-is-talked-to-by-voice#P5: what the hub refused is told him 
 				assert.match(next ? spokenBy(next.effect) : "", new RegExp(`${answer.takesBack ? (answer.later ? "to stay on his list" : "was not meant for it") : answer.item === HYPERVISOR.id ? "What he said to you" : `the ${answer.item} question`}.*did NOT reach`, "s"));
 			}
 			for (const [i, { effect }] of did.entries()) if (/reached (the|its) session/.test(spokenBy(effect))) assert.ok(arrivals.some(({ at }) => at <= i), "told as arrived before it had");
-			const tookBack = did.some(({ event }) => event.type === "decided" && event.decision.wants === "undo");
-			for (const { answer, over } of refusals) {
-				// Nobody hears of what he took back once the talk is over.
-				if (over && tookBack) continue;
+			for (const { answer } of refusals) {
+				// Nobody hears of what he took back once the talk is over, however often the hub had refused it before.
+				if (refusals.some((one) => one.over && one.recalled && (["item", "words", "takesBack", "later"] as const).every((key) => one.answer[key] === answer[key]))) continue;
 				const back = did.some(({ effect }) => (effect.type === "deliver" && (effect.answer.takesBack || effect.answer.instead !== undefined) && effect.answer.words === answer.words) || ((answer.lasting || answer.later || answer.item === HYPERVISOR.id) && /is not sent any more/.test(spokenBy(effect))));
 				if (back && !answer.takesBack) continue;
 				const arrived = arrivals.some((one) => one.answer.words === answer.words);
@@ -422,7 +433,7 @@ test("the-hypervisor-is-talked-to-by-voice#P5: what the hub refused is told him 
 				assert.ok(arrived || kept, "a refused answer is kept to be tried again");
 			}
 		}),
-		{ numRuns: 1000 },
+		{ numRuns: 1000, examples: [[takenBackThenOver]] },
 	);
 });
 
