@@ -26,6 +26,7 @@ omit =
     */record_checks.py
     */retro_checks.py
     */session_checks.py
+    */page_probe.py
     # The board's browser probes: test code of test_board_layout.py's full-path checks, run by Playwright.
     mx/skills/tracker/board_probe_*.py
     # Commands no Python test calls: their checks are the .test files under tests/, which this measurement does not run.

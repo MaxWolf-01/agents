@@ -25,6 +25,7 @@ from pathlib import Path
 import pytest
 
 import pickup
+import session_checks
 import session_page
 from left_open import left_open, put_on_page, said
 from session_page import strip_tags
@@ -223,10 +224,10 @@ def test_what_two_contexts_left_unsettled_reaches_the_third(session: Session) ->
     assert [s.text for s in page_of(third).plan] == ["Map its columns", "Import the statements"]
 
 
-def column(directory: Path) -> str:
-    """The tasks column of the session's page, as it renders now."""
+def rails(directory: Path) -> str:
+    """The question rail and the agent's steps of the session's page, as it renders now."""
     page = session_page.page(page_of(directory), datetime(2026, 12, 21))
-    return page[page.index('<section class="tasks"'):page.index('id="column-title"')]
+    return "".join(session_checks.elements(page, "open-questions|right-rail").values())
 
 
 def test_what_was_left_open_stays_on_its_page_while_a_program_with_no_pages_has_the_session_and_goes_to_the_next_page(
@@ -246,23 +247,23 @@ def test_what_was_left_open_stays_on_its_page_while_a_program_with_no_pages_has_
     later = session(NEXT, previous=NEW)
     assert put_on_page(left_open(NEW, no_runs)) is not None
     assert (waiting(later), waiting(before)) == (["Q3", "Q4", "A1", "A2"], [])
-    assert re.findall(r'data-from="([^"]+)"', column(later)) == [OLD], "what was staged there is fetched past the program with no pages"
+    assert re.findall(r'data-from="([^"]+)"', rails(later)) == [OLD], "what was staged there is fetched past the program with no pages"
 
 
 def test_what_was_taken_over_waits_on_the_new_page_alone_and_the_page_before_says_where_it_went(session: Session) -> None:
     before = session(OLD, ASKED, plan=PLAN)
-    assert "Went on" not in column(before)
+    assert "Went on" not in rails(before)
     new = session(NEW, previous=OLD)
     put_on_page(left_open(OLD, no_runs))
     assert (waiting(before), waiting(new)) == ([], ["Q3", "Q4", "A1", "A2"])
-    shown = column(before)
+    shown = rails(before)
     assert shown.count("Went on in") == 1 and 'data-act="play"' not in shown, "once, and nothing to work through"
     assert re.findall(r'href="([^"]+)" data-handle="(\w+)"', shown) == [(f"{(new / 'index.html').as_uri()}#{tag.lower()}", tag) for tag in ("Q3", "Q4", "A1", "A2")]
     assert "2 plan steps" in shown and "Import the statements" not in shown
     assert "Which bank first?" not in strip_tags(shown), "its words are the new page's to show"
     (before / "turns" / "02.md").write_text(ASKED_LATER)
     assert waiting(before) == ["Q5"], "what the session asks after that is its own"
-    assert "And the third bank?" in column(before)
+    assert "And the third bank?" in rails(before)
 
 
 def test_the_page_before_follows_a_question_to_the_page_that_holds_it_now(session: Session) -> None:
@@ -271,7 +272,7 @@ def test_the_page_before_follows_a_question_to_the_page_that_holds_it_now(sessio
     second = put_on_page(left_open(OLD, no_runs)).parents[1]
     third = session(NEXT, previous=NEW)
     put_on_page(left_open(NEW, no_runs))
-    held = {tag: Path(at).parent.name for at, tag in re.findall(r'href="file://([^"#]+)#\w+" data-handle="(\w+)"', column(first))}
+    held = {tag: Path(at).parent.name for at, tag in re.findall(r'href="file://([^"#]+)#\w+" data-handle="(\w+)"', rails(first))}
     assert held == {"Q3": NEXT, "Q4": NEW, "A1": NEXT, "A2": NEXT}, "the second context answered Q4"
     assert (waiting(first), waiting(second), waiting(third)) == ([], [], ["Q3", "A1", "A2"])
     (first / "previous").write_text(f"{NEXT}\n")
@@ -286,7 +287,7 @@ def test_a_page_names_each_page_before_it_that_held_what_it_took_over(session: S
     (second / "turns" / "01.md").write_text(ASKED_LATER)
     third = session(NEXT, previous=NEW)
     put_on_page(left_open(NEW, no_runs))
-    named = {before: json.loads(html.unescape(handles)) for before, handles in re.findall(r'data-from="([^"]+)" data-handles="([^"]+)"', column(third))}
+    named = {before: json.loads(html.unescape(handles)) for before, handles in re.findall(r'data-from="([^"]+)" data-handles="([^"]+)"', rails(third))}
     assert {before: sorted(handles) for before, handles in named.items()} == {
         NEW: ["A1", "A2", "Q3", "Q4", "Q5"], OLD: ["A1", "A2", "Q3", "Q4"]}, "Q5 was first asked in the second"
 
@@ -307,7 +308,7 @@ def test_a_plan_written_after_the_handoff_was_picked_up_is_the_sessions_own_agai
     session(NEW, previous=OLD)
     put_on_page(left_open(OLD, no_runs))
     (before / "plan").write_text("doing Look at it once more\n")
-    assert "Look at it once more" in column(before) and "plan step" not in column(before)
+    assert "Look at it once more" in rails(before) and "plan step" not in rails(before)
 
 
 def test_a_page_whose_own_questions_have_the_same_tags_is_left_as_it_is(session: Session) -> None:

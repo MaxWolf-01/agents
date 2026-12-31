@@ -36,12 +36,15 @@ import pytest
 from hypothesis import given, settings, strategies as st
 
 import base_harness
+import found_threads
+import questions
 import session_page
+from found_threads import Thread
 from session_checks import (
     ACCOUNT_VARIABLE, DRAWN, SESSION, SPOKEN_AFTER, TURN_ANCHOR, anchors, answered_rows, appended, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
 )
 from session_page import (
-    AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LINK_GROUPS, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block,
+    AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LOG, PAGE, PREVIOUS, QUESTIONS, SESSIONS, Turn, View, account, account_name, block,
     chat_path, RecordError, chat_record, inline, note_account, pages_directory, read_session, render_session, said, write_page, writes,
 )
 
@@ -54,7 +57,7 @@ def waiting(page: View) -> list[str]:
 
 
 def waiting_and_cards(page: str) -> str:
-    """What waits on the user, as the page draws it: the tasks column and the dialog of their cards."""
+    """What waits on the user, as the page draws it: the question rail and the dialog of their cards."""
     return elements(page, QUESTIONS)[QUESTIONS] + elements(page, "card-dialog")["card-dialog"]
 
 
@@ -285,16 +288,18 @@ def test_a_ticket_question_put_to_the_user_waits_at_the_top_until_its_ticket_rec
     turn = text_of(sections_of(render_session(directory, transcript, now=NOW))["01"])
     assert "on every commit." in turn and "ruled 2026-10-24" in turn
     row = lambda: [text_of(r) for r in answered_rows(render_session(directory, transcript, now=NOW))]
+    marks = json.loads(html.unescape(re.search(r'data-marks="([^"]*)"', render_session(directory, transcript, now=NOW))[1]))
+    assert [(m["item"], m["kind"], m.get("answer")) for m in marks] == [("Q1", "open", None), (f"{TWO_MAIN} D5", "answered", "on every commit.")]
     assert row() == [f"D5 {TWO_MAIN} D5 Sync on every commit, or on a timer? on every commit."]
 
     ticket.write_text(TICKET.replace("status: review", "status: done"))
     assert waiting(view_of(directory, transcript)) == ["Q1"]
-    assert len(row()) == 1 and row()[0].startswith(f"D5 {TWO_MAIN} D5 Sync on every commit, or on a timer?") and "unruled" in row()[0]
+    assert row() == [], "it went with no answer"
     assert "unruled" in text_of(sections_of(render_session(directory, transcript, now=NOW))["01"])
 
     ticket.unlink()
     assert waiting(view_of(directory, transcript)) == ["Q1"]
-    assert row() == [f"D5 {TWO_MAIN} D5 no longer a question of its ticket"]
+    assert row() == []
     assert "no longer a question of its ticket" in text_of(sections_of(render_session(directory, transcript, now=NOW))["01"])
 
 
@@ -762,12 +767,16 @@ def test_the_page_carries_what_the_user_said_and_none_of_what_claude_code_said_f
     assert [noise for noise in NOT_SAID if noise in page] == []
 
 
-# ---- the artefact column ----------------------------------------------------
+# ---- the right rail's links --------------------------------------------------
 
 
-def column_of(page: View) -> list[tuple[str, str, str, str]]:
-    """What the column lists: each link's group, turn, text and the path the hub finds it by, in the order it lists them."""
-    return [(name, l.turn.key, l.shown.link.text, l.shown.artefact) for name in LINK_GROUPS for l in page.links if l.group == name]
+def to_look_at(page: str) -> dict[str, list[tuple[str, str]]]:
+    """What the right rail lists, each link's turn and text in their order: what shows at once under "", what a fold holds under its head's words."""
+    column = elements(page, COLUMN)[COLUMN]
+    rows = lambda part: re.findall(r'<li\b.*?class="artefact"[^>]*>(.*?)</a>.*?class="v-num turn-ref" href="#t(\d+)"', part, re.S)
+    parts = {text_of(head): inside for head, inside in re.findall(r"<summary.*?>(.*?)</summary>(.*?)</details>", column, re.S)}
+    listed = {"": re.sub(r"<details.*?</details>", "", column, flags=re.S), **parts}
+    return {name: [(turn, text_of(text)) for text, turn in rows(part)] for name, part in listed.items()}
 
 
 def ticks_of(page: str) -> list[tuple[str, str]]:
@@ -818,47 +827,48 @@ def test_the_column_lists_what_a_real_sessions_turns_link_the_newest_first_and_a
     this machine; a ticket file the newest turn links is listed apart, carries no attribute the hub marks by, and takes no key."""
     root = tmp_path  # the worked example's project, which its `agent-repo` names
     listed = [(key, [(text, str(root / path)) for text, path in items]) for key, items in LISTED]
-    pages = [("pages", key, text, path) for key, items in listed for text, path in items]
-    assert column_of(view_of(worked_example, transcript)) == pages
+    pages = [(key, text) for key, items in listed for text, path in items]
+    assert to_look_at(render_session(worked_example, transcript, now=NOW)) == {"": pages}
     newest = worked_example / "turns" / "04.md"
     newest.write_text(with_links(newest.read_text(), TICKET_LINKS))
-    page = view_of(worked_example, transcript)
-    assert column_of(page) == [*pages, ("tickets", "04", "The ticket this round grills", ""), ("tickets", "04", "The hub's ticket", "")]
-    assert [link.key for link in rows_of(page)["04"].links] == [None, None, 1, 2]
+    assert [link.key for link in rows_of(view_of(worked_example, transcript))["04"].links] == [None, None, 1, 2]
     rendered = render_session(worked_example, transcript, now=NOW)
+    assert to_look_at(rendered) == {"": pages, "2 tickets The ticket this round grills, The hub's ticket": [("04", "The ticket this round grills"), ("04", "The hub's ticket")]}
     assert marked(rendered) == {target for _, items in listed for _, target in items}
     assert chips_of(rendered) == {key: [target for _, target in items] for key, items in listed}, "a collapsed turn's summary line"
 
 
-def test_the_column_tells_what_is_opened_first_from_outside_pages_files_and_tickets(worked_example: Path, transcript: Path) -> None:
+def test_pages_pictures_and_outside_pages_show_and_files_and_tickets_are_folded_under_their_names(worked_example: Path, transcript: Path) -> None:
     """A page two turns link is listed once, as the newer one names it. Each row's icon says what it is, on hover and to a
-    screen reader; an outside page names its host; files and tickets are folded behind their count."""
+    screen reader; an outside page names its host."""
     record = lambda n: worked_example / "turns" / f"{n:02d}.md"
     record(1).write_text(with_links(record(1).read_text(), ["- [The plan, first](show/plan.html)", "- [Notes](agent/research/flow.md)"]))
     record(4).write_text(with_links(record(4).read_text(), [*TICKET_LINKS, "- [The plan](show/plan.html#two)", "- [The sheet](https://www.example.org/a/review.html)", "- [A photo](show/a.png)"]))
-    column = elements(render_session(worked_example, transcript, now=NOW), "artefacts")["artefacts"]
-    groups = dict(re.findall(r'<section class="linked (\w+)">(.*?)</section>', column, re.S))
-    assert list(groups) == ["pages", "outside", "files", "tickets"]
-    kinds = {name: re.findall(r'<li><span class="t-type" role="img" aria-label="([^"]+)" data-tip="([^"]+)">', group) for name, group in groups.items()}
-    assert {name: {says for pair in pairs for says in pair} for name, pairs in kinds.items()} == {
-        "pages": {"Page", "Image"}, "outside": {"Outside page"}, "files": {"Markdown"}, "tickets": {"Ticket"}}
-    [plan] = [row for row in re.findall(r"<li>.*?</li>", groups["pages"], re.S) if "The plan" in row]
-    assert "The plan, first" not in plan and 'href="#t04"' in plan
-    assert "example.org" in text_of(groups["outside"])
-    folded = {name: "<details" in group.partition("<li>")[0] for name, group in groups.items()}
-    assert folded == {"pages": False, "outside": False, "files": True, "tickets": True}
-    assert re.search(r"^2\b", text_of(groups["tickets"])) and re.search(r"^1\b", text_of(groups["files"]))
+    page = render_session(worked_example, transcript, now=NOW)
+    listed = to_look_at(page)
+    assert listed[""][:3] == [("04", "The plan"), ("04", "The sheet"), ("04", "A photo")] and "The plan, first" not in str(listed)
+    assert list(listed)[1:] == ["1 file Notes", "2 tickets The ticket this round grills, The hub's ticket"]
+    column = elements(page, COLUMN)[COLUMN]
+    kinds = {text_of(text): {kind, says} for kind, says, text in
+             re.findall(r'<li[^>]*><span class="t-type" role="img" aria-label="([^"]+)" data-tip="([^"]+)">.*?class="artefact"[^>]*>(.*?)</a>', column, re.S)}
+    assert {name: kinds[name] for name in ("The plan", "A photo", "The sheet", "Notes", "The hub's ticket")} == {
+        "The plan": {"Page"}, "A photo": {"Image"}, "The sheet": {"Outside page"}, "Notes": {"Markdown"}, "The hub's ticket": {"Ticket"}}
+    assert "example.org" in text_of(column)
 
 
-def test_what_a_group_holds_past_its_first_is_folded_behind_its_count_and_none_is_lost(worked_example: Path, transcript: Path) -> None:
-    record = worked_example / "turns" / "01.md"
-    record.write_text(with_links(record.read_text(), [f"- [Page {n:02d}](show/{n:02d}.html)" for n in range(20)]))
-    pages = elements(render_session(worked_example, transcript, now=NOW), "artefacts")["artefacts"].partition('<section class="linked pages">')[2]
-    shown, _, folded = pages.partition("<details")
-    count = int(re.search(r"\d+", text_of("<details" + folded.partition("</summary>")[0]))[0])
-    rows = lambda part: re.findall(r">(Page \d\d)<", part)
-    assert rows(shown) + rows(folded) == [f"Page {n:02d}" for n in range(20)]
-    assert folded.count("<li>") == count and 0 < shown.count("<li>") < 20
+@pytest.mark.parametrize("links, shown, rest", [
+    ([20], 20, None), ([3, 3, 3], 6, "3 more turn 01"), ([3, 5, 1], 8, "1 more turn 01"), ([1, 2, 9, 1], 3, "10 more turns 01 to 02"), ([5, 4, 1], 5, "5 more turns 01 to 02")],
+    ids=["one turn is shown whole", "six come closer to seven than nine", "eight than three", "three than twelve", "five as close as nine"])
+def test_the_newest_turns_show_whole_up_to_about_seven_artefacts_and_none_is_lost(links: list[int], shown: int, rest: str | None, scratch: Callable[[], Path]) -> None:
+    """`links`: how many artefacts each turn links, the newest turn first."""
+    directory, transcript = write_session(scratch(), [{"asks": [], "answered": {}, "superseded": {}} for _ in links])
+    every = []
+    for n, count in zip(range(len(links), 0, -1), links, strict=True):
+        record = directory / "turns" / f"{n:02d}.md"
+        record.write_text(with_links(record.read_text(), [f"- [Page {n}.{i}](show/{n}-{i}.html)" for i in range(count)]))
+        every += [(f"{n:02d}", f"Page {n}.{i}") for i in range(count)]
+    assert to_look_at(render_session(directory, transcript, now=NOW)) == {"": every[:shown]} | ({rest: every[shown:]} if rest else {})
+
 
 # What a drawn turn links, and the path the hub finds each by from the repo root `root` and the
 # home `home`; None for a ticket file, which the hub marks nowhere. Near misses of a ticket file
@@ -1162,13 +1172,14 @@ def test_what_was_answered_is_listed_newest_first_with_its_answer_and_its_whole_
     page = render_session(directory, transcript, now=NOW)
     tasks = elements(page, QUESTIONS)[QUESTIONS]
     listed = tasks[tasks.index('<details class="past-list"'):]
-    assert not re.search(r"\sopen\b", listed[:listed.index(">")]) and re.findall(r"\d+", text_of(listed[:listed.index("</summary>")])) == ["5"]
+    assert not re.search(r"\sopen\b", listed[:listed.index(">")]) and re.findall(r"\d+", text_of(listed[:listed.index("</summary>")])) == ["4"]
     rows = answered_rows(page)
-    said = [("Q5", "What about Q5?", "a", "One way"), ("Q3", "What about Q3?", "neither, wait"), ("Q2", "What about Q2?", "Q4"),
-            ("Q1", "What about Q1?", "b", "Another way", "but later"), ("A1", "Send it", "sent on Monday")]
+    said = [("Q5", "What about Q5?", "a"), ("Q3", "What about Q3?", "neither, wait"), ("Q1", "What about Q1?", "b", "but later"), ("A1", "Send it", "sent on Monday")]
     for row, parts in zip(rows, said, strict=True):
         assert re.search(".*".join(map(re.escape, parts)), text_of(row)), (parts, text_of(row))
-    assert 'href="#q4"' in rows[2]
+    turns = [(re.search(r'href="(#t\d+)"|data-tip="(\w+)', group).group(1, 2), [text_of(row).split()[0] for row in answered_rows(group)])
+             for group in listed.split('<div class="ans-turn">')[1:]]
+    assert turns == [((None, "Sent"), ["Q5", "Q3"]), (("#t02", None), ["Q1", "A1"])], "no record has taken the last message yet"
     card = elements(page, "q1")["q1"]
     assert all(words in text_of(card) for words in ("One way speed care", "Another way", "what it leans on", "The drawing", "b · Another way, but later"))
     assert re.findall(r'<tr data-option="(\w)" class="chosen">', card) == ["b"]
@@ -1205,15 +1216,14 @@ def test_a_wait_what_line_leaves_its_item_waiting(tmp_path: Path) -> None:
 def test_a_question_leaves_the_top_once_the_plan_step_naming_it_is_done(tmp_path: Path) -> None:
     """what-waits-on-you-rethought, max's Q3: a question settled by what happened, a merge on his
     review comment, leaves once the plan step naming it goes done, with no answer line. While the
-    step is open it waits, its row drawn once, under the step it holds up; the turn that asked shows
+    step is open it waits, its row drawn once, with the step it holds up; the turn that asked shows
     what settled it."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     (directory / "plan").write_text("doing Force-push devops | waits Q1\n  next Post the message | waits A3\n")
     v = view_of(directory, transcript)
     assert waiting(v) == ["Q1"] and [d.handle for _, d in v.todos] == ["A3"]
     tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    row = 'class="t-row" data-handle="Q1"'
-    assert tasks.count(row) == 1 and tasks.index("Force-push devops<") < tasks.index(row)
+    assert tasks.count('class="t-row" data-handle="Q1"') == 1 and text_of(row_of(tasks, "Q1")).endswith("Force-push devops")
 
     (directory / "plan").write_text("# the plan\ndone Force-pushed #4 and #5 | settles Q1\n  done Posted it | waits A3\n")
     v = view_of(directory, transcript)
@@ -1239,41 +1249,77 @@ def test_a_bare_tag_of_the_sessions_own_links_its_item_with_a_preview(tmp_path: 
     assert "Q9" not in links
 
 
-def test_every_icon_in_the_tasks_says_what_it_is_in_the_styled_tooltip(tmp_path: Path) -> None:
-    """what-waits-on-you-rethought: an icon in the tasks column carries the page's own tooltip, never
+def test_every_icon_in_the_rails_says_what_it_is_in_the_styled_tooltip(tmp_path: Path) -> None:
+    """what-waits-on-you-rethought: an icon in either rail carries the page's own tooltip, never
     the browser's; the icon of the artefact a plan step names says its type."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     (directory / "plan").write_text("doing Lint | job a subagent | see agent/show/lint/texts.html\nnext Post | waits A3\n")
-    tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    listed = tasks
+    rails = elements(render_session(directory, transcript, now=NOW), f"{QUESTIONS}|right-rail")
+    listed = rails[QUESTIONS] + rails["right-rail"]
     icons = re.findall(r"<(?:button|a|span)\b[^>]*>\s*(?:<span class=\"spin\">)?<svg", listed)
     assert icons and all("data-tip=" in i for i in icons), [i for i in icons if "data-tip=" not in i]
     assert "title=" not in "".join(icons)
     assert re.search(r'data-artefact="[^"]*texts.html" data-tip="Page\n', listed), "an html artefact's icon says it is a page"
 
 
-def test_the_tasks_read_in_the_order_the_user_should_look(tmp_path: Path) -> None:
-    """the-page-says-now-and-next-and-loses-the-look-list: top to bottom, what needs the user (a call no step names
-    first, then the step a call holds up with it under it), then what comes next with what is in flight folded under it. A step whose going done will answer a call (`settles`) holds nothing up: it
-    stays in flight, and the call waits at the top as one no step names."""
+def row_of(rail: str, handle: str) -> str:
+    """The row of an item that waits, up to the next one's."""
+    return re.search(rf'<div class="t-row" data-handle="{handle}".*?</div>', rail, re.S)[0]
+
+
+def steps_of(page: str) -> dict[str, tuple[list[str], list[str]]]:
+    """The right rail's groups of steps: the words of those each shows and of those behind its "more"."""
+    words = lambda part: [text_of(w) for w in re.findall(r'<span class="s-words">(.*?)</span>', part, re.S)]
+    groups = elements(page, "steps-(now|planned)")
+    return {name.removeprefix("steps-"): tuple(words(part) for part in (group.partition("<details")[2].partition("<details")[::2])) for name, group in groups.items()}
+
+
+def test_what_waits_and_what_he_asked_stand_apart_from_the_agents_steps(tmp_path: Path) -> None:
+    """Top to bottom, the question rail holds what waits, an item no step names first and each other with the step it holds up,
+    and last his answers; the steps are in the right rail, those under way or run by something apart from those to come. A step
+    whose going done will answer an item (`settles`) is not held up by it."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
-    (directory / "plan").write_text("next Post the message\ndoing Rebase the stack | settles Q1\nwait Ask about it | waits A3\n")
-    tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    order = [tasks.index(mark) for mark in ('data-handle="Q1"', "Ask about it", 'data-handle="A3"', "Post the message", "rest-next", "Rebase the stack")]
+    (directory / "plan").write_text("next Post the message\ndoing Rebase the stack | settles Q1\nwait Ask about it | waits A3\nwait Call them | waits A1\nnext Measure | job the nightly timer\ndone Gone\n")
+    asked = {"at": NOW.isoformat(), "asked": [{"title": "Who pays?", "words": "so who pays?", "answer": ""}], "answered": []}
+    (directory / questions.QUESTIONS_FOUND).write_text(questions.dumped(questions.with_turn(questions.read(directory), "t01", asked)))
+    page = render_session(directory, transcript, now=NOW)
+    rail = elements(page, QUESTIONS)[QUESTIONS]
+    order = [rail.index(mark) for mark in ('class="t-row" data-handle="Q1"', 'class="t-row" data-handle="A3"', "what you asked", "your answers")]
     assert order == sorted(order), order
+    assert text_of(row_of(rail, "A3")).endswith("Ask about it") and "Rebase the stack" not in rail and "Post the message" not in rail
+    assert steps_of(page) == {"now": (["Rebase the stack", "Measure"], []), "planned": (["Post the message", "Ask about it", "Call them"], [])}
+    assert re.findall(r'data-tip="(Waits on you|To come|Under way)', elements(page, "steps-planned")["steps-planned"]) == ["To come", "Waits on you", "To come"], "A1 is answered"
 
 
-def test_three_next_steps_show_in_the_plans_order_and_the_rest_one_click_away(tmp_path: Path) -> None:
+def test_five_steps_of_a_group_show_in_the_plans_order_and_the_rest_one_press_away(tmp_path: Path) -> None:
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
-    (directory / "plan").write_text("doing Zero\n  next One\nnext Two\ndone Gone\nnext Three\nnext Four\nnext Five\n")
-    tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    shown, folded = tasks[tasks.index("One"):tasks.index("</details>")].split('<details class="rest" id="rest-next">')
-    assert re.findall("One|Two|Three|Four|Five|Zero", text_of(shown)) == ["One", "Two", "Three"]
-    count, _, rows = folded.partition("</summary>")
-    assert re.findall(r"\d+", text_of(count)) == ["2", "1"] and text_of(rows) == "Four Five Zero", "two to come, one under way"
+    (directory / "plan").write_text("doing Zero\n  next One\nnext Two\nnext Three\nnext Four\ndoing Half\nnext Five\nnext Six\nnext Seven\n")
+    page = render_session(directory, transcript, now=NOW)
+    assert steps_of(page) == {"now": (["Zero", "Half"], []), "planned": (["One", "Two", "Three", "Four", "Five"], ["Six", "Seven"])}
+    assert text_of(re.search(r"<summary.*?</summary>", elements(page, "steps-planned-more")["steps-planned-more"], re.S)[0]) == "2 more"
+    opened = lambda page: {name for name, group in elements(page, "steps-(now|planned)").items() if " open>" in group[:group.index(">") + 1]}
+    assert opened(page) == {"steps-now"}
     (directory / "plan").write_text("next One\n")
-    tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    assert "One" in tasks and "rest-next" not in tasks
+    assert "steps-planned" in opened(render_session(directory, transcript, now=NOW)), "the only steps there are show"
+
+
+def test_the_threads_found_at_a_handoff_say_how_many_became_tickets_then_which_and_why_not(tmp_path: Path) -> None:
+    before, _ = write_session(tmp_path / SESSIONS / "11111111-0000-4000-8000-000000000000", [{"asks": [], "answered": {}, "superseded": {}}])
+    (before / PAGE).write_text("")
+    directory, transcript = write_session(tmp_path / SESSIONS / DRAWN, [{"asks": [], "answered": {}, "superseded": {}}])
+    (directory / PREVIOUS).write_text(before.name)
+    ticket = tmp_path / "agent" / "tickets" / "the-lamp.md"
+    ticket.parent.mkdir(parents=True, exist_ok=True)
+    ticket.write_text("---\nstatus: open\n---\n")
+    lamp, bell = Thread("A lamp", "it needs a lamp", str(ticket), "priority 3: he said it twice"), Thread("A bell", "ring it", "", "an aside")
+    shown = lambda *found: (found_threads.write(before, list(found)), elements(render_session(directory, transcript, now=NOW), "threads").get("threads", ""))[1]
+    says = lambda threads: text_of(threads[:threads.index("</summary>")])
+    both = shown(bell, lamp)
+    assert says(both) == "2 threads found at the handoff, 1 became a ticket" and " open" not in both[:both.index(">")]
+    order = [both.index(words) for words in (f'href="{ticket.as_uri()}"', "it needs a lamp", "priority 3: he said it twice", "no ticket, and why", "A bell", "ring it", "an aside")]
+    assert order == sorted(order), order
+    assert says(shown(bell)) == "1 thread found at the handoff, none became a ticket" and says(shown(lamp, lamp)) == "2 threads found at the handoff, 2 became tickets"
+    assert shown() == ""
 
 
 @pytest.mark.parametrize("plan, says", [
@@ -1281,31 +1327,25 @@ def test_three_next_steps_show_in_the_plans_order_and_the_rest_one_click_away(tm
     ("doing Lint the `repo` | job a subagent\nnext Measure | job the nightly timer\n", "Lint the repo and 1 more"),
     ("doing Lint\ndone Old | job a subagent\n", ""),
 ])
-def test_between_turns_the_column_opens_on_what_runs_in_the_background_alone(tmp_path: Path, plan: str, says: str) -> None:
+def test_between_turns_the_now_line_says_what_runs_in_the_background_alone(tmp_path: Path, plan: str, says: str) -> None:
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     (directory / "plan").write_text(plan)
     page = render_session(directory, transcript, now=NOW)
-    column = elements(page, "artefacts")["artefacts"]
-    assert text_of(elements(page, "now")["now"]) == says and column.index('id="now"') < column.index('class="linked')
+    assert text_of(elements(page, "now")["now"]) == says and "now" in elements(elements(page, "steps-now")["steps-now"], "now"), "it is the first of the steps under way"
 
 
-def test_the_tasks_tell_what_landed_from_what_waits(tmp_path: Path) -> None:
-    """max, 2026-11-29, Q21: what has landed or shipped, with when, apart from what waits on him.
-    A done step that landed nothing is drawn nowhere. Only the newest shows, the others folded behind their count."""
+def test_what_landed_stands_in_neither_rail_and_is_marked_at_the_turn_it_landed_in(tmp_path: Path) -> None:
+    """A time inside a turn is that turn's; a date alone is that day's end; one after the last turn is the newest's, which may be under way.
+    A done step that landed nothing is nowhere. Turn 01 ended at 01:36Z and turn 02 ten minutes after it."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
-    (directory / "plan").write_text("done Read the hook\ndone Merge the board fix | landed 2026-12-21 09:12\n"
-                                    "doing Lint | landed 2026-12-20 08:00\n  done Release mx | landed 2026-12-22 14:05 | see agent/show/lint/texts.html\n")
-    tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    order = [tasks.index(mark) for mark in ('data-handle="Q1"', "Lint", "Release mx",
-                                            "2026-12-22 14:05", "Merge the board fix", "2026-12-21 09:12")]
-    assert order == sorted(order), order
-    assert "agent/show/lint/texts.html" in tasks[tasks.index("Release mx"):tasks.index("Merge the board fix")]
-    assert "Read the hook" not in tasks and text_of(tasks).split().count("Lint") == 1
-    [folded] = re.findall(r'<details class="rest" id="rest-landed">(.*?)</details>', tasks, re.S)
-    assert re.fullmatch(r"1\D+ Merge the board fix 2026-12-21 09:12", text_of(folded))
-    (directory / "plan").write_text("done Release mx | landed 2026-12-22 14:05\n")
-    alone = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    assert "Release mx" in alone and "rest-landed" not in alone, "nothing to fold"
+    first, second = (t.written.astimezone() for t in read_session(directory, transcript).turns)
+    (directory / "plan").write_text(f"done Read the hook\ndone Merge the fix | landed {first - timedelta(minutes=1):%Y-%m-%d %H:%M}\n"
+                                    f"doing Lint\n  done Release mx | landed {first + timedelta(minutes=1):%Y-%m-%d %H:%M}\ndone Move it | landed {second:%Y-%m-%d}\n")
+    page = render_session(directory, transcript, now=NOW)
+    rails = "".join(elements(page, f"{QUESTIONS}|right-rail").values())
+    assert not re.search("Merge the fix|Release mx|Move it|Read the hook", rails)
+    landed = {turn: [m["words"] for m in json.loads(html.unescape(marks)) if m["kind"] == "landed"] for turn, marks in re.findall(r'<a class="tick" href="#(t\d+)"[^>]*data-marks="([^"]*)"', page)}
+    assert landed == {"t02": ["Release mx", "Move it"], "t01": ["Merge the fix"]} and "Read the hook" not in page
 
 
 def test_a_question_lays_out_its_options_as_what_each_gives_and_costs(tmp_path: Path) -> None:
@@ -1525,3 +1565,24 @@ def test_an_automatic_chat_turn_alone_is_its_own_row(tmp_path: Path) -> None:
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
+
+
+def test_a_ticket_an_item_leans_on_is_an_icon_after_its_headline_and_no_row_of_its_links(tmp_path: Path) -> None:
+    directory, transcript = todo_session(tmp_path, transcript_turns=True)
+    (directory / "turns" / "03.md").write_text(
+        "---\ndate: 2026-10-30\n---\n\n# Asked\n\n## Questions\n\n- [Q2] **Tell the user?**\n  - (a) Yes\n  - (b) No\n"
+        "  - [The notice](agent/tickets/notice.md): what it is for\n  - [The drawing](agent/show/q2.html): both ways\n")
+    card = elements(render_session(directory, transcript, now=NOW), "q2")["q2"]
+    icon = re.search(r'<a class="tk"[^>]*>', card)[0]
+    assert "agent/tickets/notice.md" in icon and "what it is for" in icon and 'aria-label="Ticket: The notice"' in icon
+    assert [text for _, text in anchors(card[card.index('class="links"'):])] == ["The drawing"]
+
+
+def test_what_landed_before_the_context_began_is_marked_at_none_of_its_turns(tmp_path: Path) -> None:
+    before, _ = write_session(tmp_path / SESSIONS / "11111111-0000-4000-8000-000000000000", [{"asks": [], "answered": {}, "superseded": {}}])
+    directory, transcript = todo_session(tmp_path, transcript_turns=True)
+    (before / PAGE).write_text("")
+    (directory / PREVIOUS).write_text(before.name)
+    (directory / "plan").write_text("done Dug the well | landed 2001-01-01\ndone Laid the pipe | landed 2099-01-01\n")
+    page = html.unescape(render_session(directory, transcript, now=NOW))
+    assert '"words": "Laid the pipe"' in page and "Dug the well" not in page

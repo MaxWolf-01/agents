@@ -419,7 +419,7 @@ def test_a_render_opens_no_artefact_the_turns_record_links(
     attended: Path,
 ) -> None:
     """what-waits-on-you-rethought: an artefact opens only when the user opens it from the page's
-    tasks, so the render opens the page alone, on its first render with no hub."""
+    question rail, so the render opens the page alone, on its first render with no hub."""
     record = worked_example / "turns" / "05.md"
     record.write_text(RECORD_05 + "\n## Links\n\n- [The figure](/srv/figures/fig.svg)\n- [The spec](agent/show/x/spec.html)\n")
     with_write(unrecorded, "Write", record)

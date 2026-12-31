@@ -58,7 +58,7 @@ from house_css import house_css  # noqa: E402
 
 SHOT = "hub.png"  # the README shows the hub at night only
 WIDTH, HEIGHT = 1920, 1200
-# The session sidebar as a user drags it wider: at the hub's default width the session page puts its links under the tasks
+# The session sidebar as a user drags it wider: at the hub's default width the session page puts its right rail under the question rail
 # and its bar has no room left for where the session runs.
 SESSION_WIDTH = 760
 GIT = {"GIT_AUTHOR_NAME": "demo", "GIT_AUTHOR_EMAIL": "demo@example.com", "GIT_COMMITTER_NAME": "demo",

@@ -1,5 +1,5 @@
 """A session's plan: the file `plan` in its directory, which the agent keeps as the work moves and
-the page's tasks column draws (RULES.md, The plan).
+the page's right rail draws (RULES.md, The plan).
 
 One step a line, `<state> <text>`, then fields after ` | `, each opened by its keyword:
 

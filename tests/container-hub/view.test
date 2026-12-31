@@ -173,9 +173,9 @@ exit 1
         self.ticket("csv-import", "claimed", "map-columns")
         self.git(self.agent, "add", "tickets")
         self.git(self.agent, "commit", "-q", "-m", "file the tree", "-m", f"Session: {ORCHESTRATOR}")
-        # The session page as the mx renderer writes it, cut to what the hub reads: the artefact column (#artefacts),
+        # The session page as the mx renderer writes it, cut to what the hub reads: the links of its right rail (#artefacts),
         # each link to an artefact carrying the absolute path it opens (data-artefact), on a collapsed turn's chips
-        # too, and the page's keys 1 to 9, which click the focused turn's links in the column.
+        # too, and the page's keys 1 to 9, which click the focused turn's links in the rail.
         show = self.agent / "show"
         self.pages = [self.page(f"sessions/{ORCHESTRATOR}/index.html", f"""<h1>session</h1>
 <details class="turn" id="t01" data-block><summary>turn 1 <span class="chip"><a class="chip-link" href="../../show/csv-import/index.html"
@@ -1055,8 +1055,15 @@ def the_pages_and_their_links(w: World) -> None:
     page().click("#link")
     settles("a plain click on a link opens it as a panel in the page's unit", (ORCHESTRATOR, "map-columns"),
             lambda: (lambda o: o and (o["group"], o["ticket"]))(v.evaluate("ws.views().find(v => v.params.url.endsWith('/other.html'))?.params ?? null")))
-    settles("...listed at the end of the column, where no turn links it", [["other.html"], True], lambda: w.frame_of(ORCHESTRATOR).evaluate(
+    settles("...listed at the end of the right rail, where no turn links it", [["other.html"], True], lambda: w.frame_of(ORCHESTRATOR).evaluate(
         "[[...document.querySelectorAll('#hub-unlinked a[data-artefact]')].map(a => a.dataset.artefact.split('/').pop()), document.querySelector('#artefacts').lastElementChild.id === 'hub-unlinked']"))
+    folded = "document.getElementById('hub-unlinked')?.open"
+    was = w.frame_of(ORCHESTRATOR).evaluate(folded)
+    w.frame_of(ORCHESTRATOR).click("#hub-unlinked > summary")
+    with v.expect_event("framenavigated"):
+        w.frame_of(ORCHESTRATOR).evaluate("setTimeout(() => location.reload())")
+    w.frame_of(ORCHESTRATOR).wait_for_function(f"document.readyState === 'complete' && {folded} !== undefined")
+    check("...in a fold the hub keeps as it was left when the page is drawn anew", (False, True), (was, w.frame_of(ORCHESTRATOR).evaluate(folded)))
     w.focus("map-columns")
     check("a ctrl-click opens it as a browser tab", True, (tab_on(lambda: page().click("#link", modifiers=["Control"])) or "").endswith("/other.html"))
     added('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><a xlink:href="sketch.html"><rect width="100" height="100" fill="blue"/></a></svg>')
@@ -2491,7 +2498,7 @@ def replies_in_the_session_box(w: World) -> None:
     loaded = lambda tab=v: tab.wait_for_function(f"!!{SIDEBAR_PAGE}?.contentWindow.waitingReplies?.()")
 
     def reply(title: str, tab=v) -> None:
-        page(tab).click("#views [data-view=tasks]")  # a page this narrow shows its turns or its tasks
+        page(tab).click("#views [data-view=question-rail]")  # a page this narrow shows its turns or its question rail
         row = page(tab).locator(".ask", has_text=title)
         if row.get_attribute("open") is None:
             row.locator("summary").click()
@@ -2530,7 +2537,7 @@ def replies_in_the_session_box(w: World) -> None:
     settles("a send that failed leaves them", ("not sent: no tmux server runs", ["and the pump?", "Since when? Say."]), lambda: (p.how(), shown()[0]))
     v.unroute("**/api/type")
     line = v.locator("#session-box .line textarea")
-    page().click("#views [data-view=tasks]")
+    page().click("#views [data-view=question-rail]")
     page().click('.t-row[data-handle="Q1"] .pill[data-pick=a]')
     fields().nth(1).click()
     v.keyboard.press("Enter")
@@ -2597,7 +2604,7 @@ def files_into_a_note_of_the_session_page(w: World) -> None:
         tab.wait_for_function(f"!!{SIDEBAR_PAGE}?.contentWindow.waitingBatch")
         page = w.frame_at(f"/{ANSWERING}/index.html", tab)
         if page.is_visible("#views"):  # a page this narrow opens on the turns
-            page.click("#views [data-view=tasks]")
+            page.click("#views [data-view=question-rail]")
         page.click('.t-row[data-handle="Q1"] [data-act=note]')
         note = page.locator(".note-in")
         for how in ("drop", "paste-items"):
@@ -2646,7 +2653,7 @@ def a_turn_starts_on_the_session_page(w: World) -> None:
     page().evaluate("window.__mark = 1")
     p.session_page.write_text(p.session_page.read_text() + "<!-- the turn before, rendered -->")
     settles("(the page is loaded anew, as each turn's end has it)", True, reading(lambda: page().evaluate("!window.__mark && document.readyState === 'complete'")))
-    page().click("#views [data-view=tasks]")  # which the now line stands over at the sidebar's width
+    page().click("#views [data-view=question-rail]")  # which the now line stands over at the sidebar's width
     page().press("body", "l")
     v.clock.pause_at(datetime.fromtimestamp(v.evaluate("Date.now()") / 1000 + 1))
     seen = lambda selector: reading(lambda: page().evaluate("(s) => (el => el?.checkVisibility() ? el.textContent : null)(document.querySelector(s))", selector))
@@ -3947,7 +3954,7 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
 
         sess_frame = w.frame_at(suffix(pages["session"]))
         view = lambda name: sess_frame.is_visible("#views") and sess_frame.click(f"#views [data-view={name}]")
-        view("links")
+        view("right-rail")
         sess_frame.click("#artefacts a.artefact")
         check(f"{host} in hub tab session artefact link opens the file", f"{host} artefact",
               opened_frame(suffix(pages["artefact"])).locator("h1").inner_text())
@@ -3959,7 +3966,7 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
         sess_frame.click("a.earlier-line")
         check(f"{host} in hub tab session earlier link opens the file", f"{host} earlier",
               opened_frame(suffix(pages["earlier"])).locator("h1").inner_text())
-        view("tasks")
+        view("question-rail")
         sess_frame.click(".t-row[data-handle=Q1] .t-h")
         sess_frame.click("#card-dialog .links a")
         check(f"{host} in hub tab session question link opens the file", f"{host} question",

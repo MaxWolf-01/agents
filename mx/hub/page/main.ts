@@ -2475,15 +2475,17 @@ $("search").addEventListener("keydown", (e) => {
 // ---- the session page: the unit's list of its pages
 
 // Each artefact link on a session page is marked open, minimized, not opened yet, or as a page that refuses to be
-// framed, and the unit's pages no turn links are listed at the end of its artefact column, so the column holds every
+// framed, and the unit's pages no turn links are listed at the end of its right rail, so the rail holds every
 // page of the unit. The marks are laid over the page the renderer wrote, which reads the same with no hub running. In
-// the column, the mark sits before each line.
+// the rail, the mark sits before each line.
 const MARKS = `
   #artefacts li:has(> .hub-mark) { grid-template-columns: 1.3rem 0.85rem minmax(0, 1fr); column-gap: 0.15rem; }
   .hub-mark { font: 0.8rem/1 ui-monospace, monospace; color: var(--muted, gray); text-align: center; }
   .hub-mark[data-hub="open"] { color: var(--accent, green); }
   a[data-artefact][data-hub="open"] { font-weight: 600; }
   a[data-artefact][data-hub="minimized"] { color: var(--muted, gray); }`;
+
+const unlinkedOpen = new Map();  // by unit, whether the reader has that fold open: a turn's end draws the page anew
 
 function markSessionPages() {
   for (const [U, view] of sessionPages) markSessionPage(view.element.querySelector("iframe")?.contentDocument, U);
@@ -2496,8 +2498,12 @@ function markSessionPage(doc, U) {
   const listed = Pages.unlinked(net(), u.pages), section = doc.getElementById("hub-unlinked");
   if (section?.dataset.listed !== listed?.props.dataset.listed) {
     section?.remove();
-    // above the link to the session this one continued, which closes the column
-    if (listed) column.insertBefore(mount(listed), column.querySelector(":scope > .tl-end.previous"));
+    // above the link to the session this one continued, which closes the rail; open where the rail has no other link
+    if (listed) {
+      const fold = Object.assign(mount(listed) as HTMLDetailsElement, { open: unlinkedOpen.get(U) ?? !column.querySelector("a[data-artefact]") });
+      fold.querySelector("summary").addEventListener("click", () => unlinkedOpen.set(U, !fold.open));
+      column.insertBefore(fold, column.querySelector(":scope > .tl-end.previous"));
+    }
   }
   const marks = Pages.marksOf(u, state.members);
   for (const a of doc.querySelectorAll("a[data-artefact]")) {

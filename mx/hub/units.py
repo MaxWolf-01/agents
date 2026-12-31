@@ -133,7 +133,7 @@ class Units:
         self.queue.life_asked = self.news.set
 
     def unit_pages(self, session_page: Path | None, members: list[dict]) -> list[dict]:
-        """Every page of a unit as its session page lists it: the column's links in the column's order, opened or not,
+        """Every page of a unit as its session page lists it: the links of its right rail in the rail's order, opened or not,
         then the members no turn links, in the order they were opened. The session page itself is the list, and is
         not on it."""
         by_url = {m["url"]: m for m in members}

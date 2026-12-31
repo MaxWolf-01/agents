@@ -21,8 +21,9 @@ test("a session page's lines say how each page stands", () => {
   expect([...marksOf(u, [page("open"), page("shut", { closed: true }), page("new", { group: "b" }), page("out")]).values()]).toEqual(["open", "minimized", "", "tab"]);
 });
 
-test("the pages no turn links are a group of their own, in the order they were opened, each saying where it is", () => {
+test("the pages no turn links are a fold of their own, in the order they were opened, each saying where it is", () => {
   const el = unlinked(NET, [listed("linked"), listed("other page", { linked: false, url: "/f/home/other%20page.html" }), listed("far", { linked: false, url: "https://far.test/x" })])!;
+  expect([el.tag, ...texts(el, "summary .count")]).toEqual(["details", "2 other pages it opened"]);
   expect(texts(el, "a.artefact")).toEqual(["other page", "far"]);
   expect(all(el, "a").map((a) => [a.props.href, a.props.title])).toEqual([["https://hub.test/f/home/other%20page.html", "/home/other page.html"], ["https://far.test/x", "https://far.test/x"]]);
   expect(unlinked(NET, [listed("linked")])).toBeNull();

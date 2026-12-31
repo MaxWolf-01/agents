@@ -53,12 +53,16 @@ export function marksOf(u: Pick<Placed, "unit"> & { pages?: readonly Listed[] },
   }));
 }
 
-/** The unit's pages no turn links, as a group of its session page's column like a turn's, under no turn's number; null where there are none. */
+const CHEVRON = (): El => h("svg", { className: "ico chev", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.7", "stroke-linecap": "round",
+  "stroke-linejoin": "round", "aria-hidden": "true", innerHTML: '<path d="m9 18 6-6-6-6"/>' });
+
+/** The unit's pages no turn links, as a fold of its session page's list like its files; null where there are none. */
 export function unlinked(net: Net, pages: readonly Listed[]): El | null {
   const rest = pages.filter((p) => !p.linked);
-  return rest.length ? h("section", { className: "group", id: "hub-unlinked", dataset: { listed: JSON.stringify(rest.map((p) => [p.url, p.title])) } },
-    h("span", { className: "v-num turn-ref", title: "pages of this unit no turn links", textContent: "+" }),
-    h("div", { className: "tl" }, h("span", { className: "hl", textContent: "pages no turn links" }), h("ol", {}, ...rest.map((p) => h("li", {}, h("span", { className: "n" }),
+  return rest.length ? h("details", { className: "more-links", id: "hub-unlinked", dataset: { listed: JSON.stringify(rest.map((p) => [p.url, p.title])) } },
+    h("summary", { className: "fold-head", dataset: { tip: "Pages this session opened on the hub\nNo turn told you of them." } }, CHEVRON(),
+      h("span", { className: "count", textContent: `${rest.length} other page${rest.length > 1 ? "s" : ""} it opened` })),
+    h("ul", {}, ...rest.map((p) => h("li", {}, h("span", { className: "name" },
       h("a", { className: "artefact", href: new URL(p.url, net.origin).href, textContent: pageTitle(net, [], p), dataset: { artefact: p.artefact ?? "" },
         title: own(net, p.url).startsWith("/f/") ? decodeURIComponent(own(net, p.url).slice(2)) : p.url })))))) : null;
 }

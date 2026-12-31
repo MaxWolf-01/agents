@@ -1,4 +1,4 @@
-/* The tool-call log (log.js): a drawer over the tasks and the links, from the tasks' left edge, which
+/* The tool-call log (log.js): a drawer over both rails, from the question rail's left edge, which
    log.js sets. */
 
 .log { position: fixed; z-index: 40; top: calc(var(--bar) + var(--views)); left: 0; right: 0; bottom: 0; display: none; flex-direction: column; box-sizing: border-box;
@@ -8,7 +8,7 @@
 .log-head { flex: none; display: flex; align-items: center; gap: 0.6rem; padding: 0.55rem 0.9rem; border-bottom: 1px solid var(--edge); }
 .log-head .which { flex: 1; min-width: 0; color: var(--strong); font: 400 0.95rem/1.35 var(--font-body); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .log-head .which .v-num { margin-right: 0.35rem; color: var(--muted); font-size: 0.8rem; }
-/* the turn under way, by the mark its line has over the links */
+/* the turn under way, by the mark its line has in the right rail */
 .log-head .now-line::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 0.5rem; border-radius: 50%; background: var(--accent); }
 .log-head .took { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
 .log-head button { border: none; background: none; color: var(--muted); font: inherit; cursor: pointer; padding: 0.1rem 0.3rem; }

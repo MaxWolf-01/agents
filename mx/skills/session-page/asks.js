@@ -1,9 +1,11 @@
-// What the reader asked to understand something: the list under their tasks. page.js, which comes after it, keeps what
+// What the reader asked to understand something: a list in the question rail. page.js, which comes after it, keeps what
 // is marked and staged here with the rest of the staging (`state.asks`, `state.replies`), and its `draw` draws the list.
 //
 // A question is pinned until the reader marks it seen, which is a press of its own: opening one only reads it.
-// One that an earlier context answered stands in a fold below the others, unless the reader pinned it from there.
-// `state.asks[id]`: {seen: marked seen, read: opened with its answer there, kept: pinned from the fold}. `state.replies[id]`:
+// One that an earlier context answered stays pinned where the reader had opened it and not marked it seen; the others of that
+// context stand in a fold below, from where a press pins one again.
+// `state.asks[id]`: {seen: marked seen, read: opened with its answer there, kept: pinned after its context's end, or not, whatever
+// the other two say}. `state.replies[id]`:
 // {from: the turn it was asked in, quote: the reader's words there, words: what they reply}, no words where they ask it again.
 const asks = (() => {
   const box = document.getElementById("asks"), list = document.getElementById("asks-list")
@@ -13,7 +15,7 @@ const asks = (() => {
   const idOf = (row) => row.dataset.ask
   const marks = (row) => state.asks[idOf(row)] || {}
   const earlier = (row) => row.dataset.earlier === "1"
-  const pinned = (row) => (earlier(row) ? !!marks(row).kept : !marks(row).seen)
+  const pinned = (row) => (earlier(row) ? marks(row).kept ?? (!!marks(row).read && !marks(row).seen) : !marks(row).seen)
   const folded = (row) => earlier(row) && !pinned(row)
 
   const MEANS = {
@@ -23,10 +25,10 @@ const asks = (() => {
   }
   // the pin's title and what a press does, on hover, and the button's words
   const PIN = {
-    "own pinned": ["Pinned: mark it seen", "It stays above the others until you mark it seen, opened or not.", "mark seen"],
+    "own pinned": ["Pinned: mark it seen", "It stays above the others until you mark it seen. A handoff puts it into the fold below only if you have not opened it.", "mark seen"],
     "own not": ["Seen: pin it again", "It goes back above the ones you have seen.", "pin again"],
-    "earlier pinned": ["Pinned: unpin it", "You pinned it from before a handoff, so it stays here over later ones too. Unpinned, it goes back into the fold below.", "unpin"],
-    "earlier not": ["Not pinned: pin it", "It goes above, among the pinned ones, and stays there over later handoffs too, until you unpin it.", "pin"],
+    "earlier pinned": ["Pinned: mark it seen", "It is from before a handoff and stays here over later ones too, until you mark it seen. Then it goes into the fold below.", "mark seen"],
+    "earlier not": ["Not pinned: pin it", "It goes above, among the pinned ones, and stays there over later handoffs too, until you mark it seen.", "pin"],
   }
   const stateOf = (row) => (row.dataset.answered === "0" ? "none" : marks(row).read ? "read" : "fresh")
 
@@ -91,6 +93,8 @@ const asks = (() => {
     const held = box.contains(document.activeElement) ? document.activeElement : null, away = rows.filter(folded)
     for (const [into, now] of [[list, order()], [fold.lastElementChild, dated(away, (from) => from)]]) if (!same(into, now)) into.replaceChildren(...now)
     foldHead.querySelector("b").textContent = away.length
+    const unopened = away.filter((row) => stateOf(row) === "fresh").length
+    foldHead.querySelector(".asks-unopened").textContent = unopened ? `, ${unopened} not opened yet` : ""
     fold.hidden = !away.length
     if (held?.isConnected && held !== document.activeElement) held.focus({ preventScroll: true })
   }
@@ -121,7 +125,7 @@ const asks = (() => {
     })
     fold.addEventListener("toggle", () => refade())
     rows.forEach((row) => row.addEventListener("toggle", () => {
-      if (!putBack.delete(row) && row.dataset.answered === "1" && !marks(row).read) read.then(() => mark(row, { read: true }))
+      if (!putBack.delete(row) && row.dataset.answered === "1" && !marks(row).read) read.then(() => mark(row, { read: true, ...(folded(row) && { kept: false }) }))  // opened in the fold, it stays there
       refade()
     }))
   }
@@ -133,7 +137,7 @@ const asks = (() => {
     const to = all[Math.max(0, Math.min(all.length - 1, all.indexOf(at) + by))]
     if (!to) return
     to.focus({ preventScroll: true })
-    keepInView(waiting, to, waiting.querySelector(".t-head").offsetHeight)
+    keepInView(questionRail, to, questionRail.querySelector(".t-head").offsetHeight)
   }
   // the question the focus is in, or the fold whose head has it
   const here = () => document.activeElement?.closest?.(".ask") ?? (foldHead && document.activeElement === foldHead ? fold : null)
