@@ -46,6 +46,7 @@ Say with it which command, from which session, and why.
 
 What no check shows, by what the work touches:
 
+- Gemini may read what Claude may, private repos included: max settled it, so send it without asking. Left out are his secrets repo, his personal folder and his daily notes in the knowledge base, Jarvis's vault, and every repo of an employer's.
 - yapit and Jarvis: his own, each with servers of its own; what a step on them costs is in the instructions at the root of the repo, and any document may go through yapit.
 - `mwolf.dev`: his own domain, with much of what he runs under it; `share` puts a page there, at an address nobody can guess.
 - The worker accounts `hosts` lists: made to run agents without permission checks.
