@@ -15,8 +15,9 @@ A week of agy/gemini or agy/3p that would lapse is used up by itself. Where no r
 `lapse_left` percent of the week is left in the last `lapse_hours` hours before its reset, the budget runs until that
 reset. Its rate is then what is left under `until` over the hours left, computed anew from each reading, and `until` is
 97 where it stands at 100. A rate set by hand goes before it, 0 included. A week nothing was used of has no reset to
-count from, so one item opens it, and another only where that one was not done, or where still none shows a week later. Where the plan has nothing left for
-such a budget, the jobs that may run on it do, in the order of their files.
+count from, so one item opens it. Another follows only where that item was not done, or where the meter still gives no
+reset a week later. Where the plan has nothing left for a budget that runs by itself, the jobs that may run on it do, in
+the order of their files.
 
 A job is a file drain/jobs/<name>.toml:
 
@@ -456,7 +457,7 @@ class State:
     recent: dict = field(default_factory=lambda: {b: deque() for b in BUDGETS})  # (at, used) of the last hour
     runs: dict = field(default_factory=dict)  # what runs, by run
     ended: list = field(default_factory=list)  # runs ended since their budget's last reading
-    openers: dict = field(default_factory=dict)  # by budget: the last run started while its reading gave no reset
+    openers: dict = field(default_factory=dict)  # by budget: the last run started while no reading gave the week's reset
     paced: dict = field(default_factory=dict)  # by budget: its last run that counts against the rate
     offline: dict = field(default_factory=dict)  # by budget: when an item last found the connection gone
     # By budget, what each time between two readings showed: the points the week rose by, and by run its job and the
@@ -597,6 +598,8 @@ class State:
             self.unread.pop(budget, None)
             before = self.readings.get(budget)
             self.readings[budget] = {**reading, "at": at}
+            if reading["resets_at"]:
+                self.openers.pop(budget, None)
             if before:
                 due = before["resets_at"] and before["resets_at"] <= at
                 if due or next_week(before, reading):
@@ -743,28 +746,32 @@ def begun(state: State, budget: str) -> dict | None:
     return began if began and reading and reading["resets_at"] and reading["resets_at"] - began["resets_at"] < 3600 else None
 
 
+def ruled(limits: Limits, budget: str) -> bool:
+    """Whether the budget's week may start by itself at all."""
+    return (budget in LAPSING and not (limits.paused or limits.rate or limits.by_hand)
+            and limits.lapse_hours > 0 and limits.lapse_left < 100)
+
+
 def lapses(state: State, budget: str, now: float) -> bool:
     """Whether the budget's week is one to use up by itself now, by its last reading, however old. One that started is judged by
     what was used then, since it goes on when less is left."""
     limits, reading = state.limits[budget], state.readings.get(budget)
-    if budget not in LAPSING or limits.paused or limits.rate or limits.by_hand or not reading or not reading["resets_at"]:
+    if not ruled(limits, budget) or not reading or not reading["resets_at"]:
         return False
     used = (begun(state, budget) or reading)["used"]
     return 0 < reading["resets_at"] - now <= limits.lapse_hours * 3600 and 100 - used > limits.lapse_left
 
 
 def opener(state: State, budget: str, now: float) -> Running | None:
-    """The item that was to open the budget's week, None where none is at it or did it. One older than a week was for another."""
+    """The item that opens the budget's week or has done so, None where there is none. One older than a week was for another."""
     run = state.openers.get(budget)
     return run if run and run.outcome in (None, "done") and now - run.since < WEEK else None
 
 
 def unopened(state: State, budget: str, now: float) -> bool:
     """Whether the budget's week waits for an item to open it: the meter gives a week's reset only once something was used of it."""
-    limits, reading = state.limits[budget], state.readings.get(budget)
-    if budget not in LAPSING or limits.paused or limits.rate or limits.by_hand or not limits.lapse_hours or limits.lapse_left >= 100:
-        return False
-    if not reading or reading["resets_at"] or opener(state, budget, now):
+    reading = state.readings.get(budget)
+    if not ruled(state.limits[budget], budget) or not reading or reading["resets_at"] or opener(state, budget, now):
         return False
     # What ran since the reading may have opened it.
     return not state.on(budget) and all(r.budget != budget for r in state.ended)
@@ -776,12 +783,11 @@ def in_force(state: State, budget: str, now: float) -> Limits | None:
     limits = state.limits[budget]
     if limits.rate > 0:
         return limits
-    until = limits.until if limits.until < 100 else LAPSE_UNTIL
     if unopened(state, budget, now):
-        return replace(limits, rate=float("inf"), until=until)
+        return replace(limits, rate=float("inf"))
     if not begun(state, budget) or not lapses(state, budget, now):
         return None
-    reading = state.readings[budget]
+    reading, until = state.readings[budget], limits.until if limits.until < 100 else LAPSE_UNTIL
     # To be level with the week at its reset, what is behind the share of it gone by is caught up over the hours left,
     # beside the share that goes by in them: together, all that is left over those hours.
     return replace(limits, rate=max(until - reading["used"], 0) / (reading["resets_at"] - now) * 3600, until=until)
@@ -828,7 +834,7 @@ def able(state: State, jobs: dict[str, Job], budget: str, now: float, turns: lis
         if name not in jobs or budget not in (budgets := jobs[name].budgets):
             continue
         preferred = budgets[:budgets.index(budget)] if state.plan is None and not unopened(state, budget, now) else ()
-        before = [left_on(state, b, name) for b in preferred if not closed(state, b, now)]
+        before = [left_on(state, b, name) for b in preferred if not closed(state, b, now) and not unopened(state, b, now)]
         here = left_on(state, budget, name)
         if "unknown" in (here, *before):
             broken.append(name)
@@ -1553,7 +1559,7 @@ def by_itself(state: State, budget: str, now: float) -> dict:
         says = f"does not start by itself {'while that stands' if limits.every_week else 'this week'}: its rate is {limits.rate:g} by {said('rate')}"
     elif unopened(state, budget, now):
         says = f"starts by itself with {rule}; no reading gives the reset yet, so one item is to open the week"
-    elif reading and opens is None and (run := opener(state, budget, now)):
+    elif opens is None and (run := opener(state, budget, now)):
         says = f"starts by itself with {rule}; an item was started {clock(run.since, day=True)} to open the week, and no reading gives the reset yet"
     elif opens is None or reading["resets_at"] <= now:
         says = f"starts by itself with {rule}; no reading gives the reset yet"
