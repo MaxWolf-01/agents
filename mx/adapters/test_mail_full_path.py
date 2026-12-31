@@ -810,3 +810,39 @@ def test_restarted_sessions_with_reboot_cut_off_jobs_begin_no_turn_until_next_pr
     until(lambda: any("Job live-after-restart ended with exit 0" in r for r in Model.heard[before_live:]), lambda: f"idle {k0.name} not woken after restart")
     until(lambda: s0.state() in ("idle", "background") and not mailbox.list_messages([mailbox.mail_dir(sid0)]), lambda: "live wake mail not cleared")
 
+
+
+@pytest.mark.starts_process
+def test_a_session_is_told_of_a_letter_once_opens_it_when_it_chooses_and_a_wake_starts_a_turn_on_the_message(
+    env_setup: tuple[Callable[..., Real], Path, Path], kind: type[Real], own_home: Path
+) -> None:
+    begin, _, _ = env_setup
+    (reads := own_home / "work/open-mail").write_text("#!/bin/sh -e\nexec sessions inbox --all\n")
+    reads.chmod(0o755)
+    (report := own_home / "report.csv").write_text("loss,0.25\n")
+    first = begin(kind)
+    first.says("said first")
+    code = first.record()["code"]
+
+    def tell(text: str, *flags: str) -> str:
+        return subprocess.run(["sessions", "tell", "--to", code, "--sender", "k7m4 (board)", *flags], input=text, capture_output=True, text=True, check=True).stdout
+
+    before = len(Model.heard)
+    assert "is told of it at its next turn" in tell("the board renders\nand the grid too", "--attach", str(report))
+    first.says("go on")
+    [asked] = Model.heard[before:]
+    assert "go on" in asked, "nothing began a turn before the user did"
+    assert f"from k7m4 (board) to {code}: the board renders" in asked and "the grid too" not in asked
+    first.says("run: ./open-mail")
+    assert "the grid too" in Model.heard[-1]
+    assert (own_home / re.search(r"Attached: `~/([^`]+)`", Model.heard[-1])[1]).read_text() == "loss,0.25\n"
+    first.says("and on")
+    assert Model.heard[-1].count("(board) to") == 2, "told once, and opened once"
+
+    if kind is Agy:
+        until(lambda: base_harness.ADAPTERS["agy"].terminal().holds_nothing(first.pane), lambda: f"agy box not ready:\n{first.screen()}")
+    woken = len(Model.heard)
+    assert tell("it needs you\nnow", "--wake") == f"woke {code}\n"
+    until(lambda: any("it needs you" in said for said in Model.heard[woken:]), lambda: f"{kind.name} not woken:\n{first.screen()}")
+    until(lambda: first.state() in ("idle", "background") and not mailbox.list_messages([mailbox.mail_dir(first.record()["id"])]), lambda: "the message still waits")
+    assert Model.heard[-1].count("it needs you") == 1

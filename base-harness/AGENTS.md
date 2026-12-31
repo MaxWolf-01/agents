@@ -142,6 +142,10 @@ When the whole of a file matters (a paper, a book, a long code file), read all o
 
 `container-hub open <path|url>...` puts what an agent renders for max (review pages, boards, prototypes, figures) on the container hub, beside the other pages of its work, where max looks when he wants to; nothing opens in front of him. A page meant for agents (a worker's report) is not put there at all. `xdg-open` handles the rest: files a browser does not render, and pages max acts on as himself (approve, order, post, sign in).
 
+`sessions tell --to <name or code>`, the message on stdin, is how you reach another session, whichever base harness and machine it runs on; `sessions list --plain` shows who runs here.
+It waits as a subject until that session's next turn, so add `--wake` where it cannot.
+What sessions send you waits the same way, and `sessions inbox` opens it.
+
 `ratings serve <folder>` lets max rate a pile of files (images, audio, video, PDFs, text) one at a time; reach for it whenever he has to classify or pick from many things, wordings included, instead of listing them in chat, and read the verdicts back with `ratings list`.
 
 LaTeX: full TeX Live is on the workstations (`pdflatex`/`lualatex`/`xelatex`/`latexmk`, tikz, every CTAN package and font). Just compile, no availability checks or nix-shell, and look at the output: `pdftoppm -png` renders the PDF.
