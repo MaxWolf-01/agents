@@ -8,6 +8,9 @@
 .ask > summary:hover { background: color-mix(in srgb, var(--wash) 55%, transparent); }
 .ask > summary:focus-visible { outline: none; background: var(--wash); }
 .ask.seen:not([open]) > summary { color: var(--muted); }
+.ask[open] > summary { grid-template-columns: auto auto minmax(0, 1fr); gap: 0.1rem 0.5rem; }
+.ask[open] .ask-title { grid-area: 2 / 1 / auto / -1; }
+.ask[open] > summary .ask-pin { justify-self: end; }
 .ask-turn { color: var(--muted); font-size: 0.8rem; }
 .ask-turn .ico { width: 12px; height: 12px; }
 .ask-title { min-width: 0; overflow-wrap: anywhere; }
@@ -25,7 +28,7 @@
 .asks-earlier > .fold-head:focus-visible { outline: none; background: var(--wash); }
 .ask-more { display: block; width: 100%; min-height: 2rem; padding: 0; border: 0; background: none; color: var(--muted); font: 400 0.86rem/1.4 var(--font-body); text-align: left; cursor: pointer; }
 .ask-more:hover { color: var(--accent); }
-.ask-body { --measure: 50rem; padding: 0.1rem 0 1rem 2.75rem; }
+.ask-body { --measure: 50rem; padding: 0.1rem 0 1rem; }
 .ask-words { max-width: var(--measure); margin: 0 0 0.6rem; padding-left: 0.7rem; border-left: 2px solid var(--edge); color: var(--muted); font-size: 0.86rem; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-line; }
 .ask-body .prose { font-size: 0.95rem; line-height: 1.5; overflow-wrap: anywhere; }
 .ask-body .prose :is(h1, h2, h3) { font-size: 1em; }

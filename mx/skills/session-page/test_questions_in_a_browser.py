@@ -300,6 +300,26 @@ out["all"] = shown()
 
 
 @pytest.mark.starts_process
+@pytest.mark.parametrize("phone", [False, True], ids=["wide", "a phone"])
+def test_an_opened_answer_has_the_rails_whole_width_under_a_row_of_its_turn_state_and_pin(phone: bool) -> None:
+    out = drive(three_turns().render(), """
+settle()
+if phone: page.tap("#views [data-view=question-rail]")
+PARTS = '''(row) => Object.fromEntries([".ask-turn", ".ask-state", ".ask-pin", ".ask-title", ".ask-words", ".prose"].map((s) => [s, row.querySelector(s).getBoundingClientRect().toJSON()]))'''
+ask("pump").locator("summary").click()
+out["open"], out["shut"] = ask("pump").evaluate(PARTS), ask("lamp").evaluate(PARTS)
+out["rail"] = page.locator("#asks").bounding_box()
+""", phone=phone)
+    opened, shut, rail = out["open"], out["shut"], out["rail"]
+    for part in (".ask-title", ".ask-words", ".prose"):
+        assert opened[part]["left"] == pytest.approx(rail["x"], abs=1), f"{part} begins at the rail's left edge"
+    assert opened[".prose"]["width"] == pytest.approx(rail["width"], abs=1)
+    assert max(opened[part]["top"] for part in (".ask-turn", ".ask-state", ".ask-pin")) < opened[".ask-title"]["top"]
+    assert opened[".ask-turn"]["bottom"] <= opened[".ask-title"]["top"] + 1
+    assert abs(shut[".ask-title"]["top"] - shut[".ask-turn"]["top"]) < 8, "a closed row keeps its one line"
+
+
+@pytest.mark.starts_process
 def test_by_touch_on_a_phone_a_question_is_opened_marked_replied_to_and_followed_to_its_turn() -> None:
     out = drive(three_turns().render(), """
 settle()
