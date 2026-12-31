@@ -368,7 +368,7 @@ _Avoid_: feed, history, main column
 _In code_: `.turns`
 
 **Scroll bar**:
-The strip beside the turns on the session page that shows at a glance where each turn stands and what happened in it, and leads there.
+The bar beside the turns on the session page that shows at a glance where each turn stands and what happened in it, and leads there.
 _Avoid_: strip, timeline, minimap, ruler
 _In code_: `#scroll-bar`
 

@@ -2485,6 +2485,8 @@ const MARKS = `
   a[data-artefact][data-hub="open"] { font-weight: 600; }
   a[data-artefact][data-hub="minimized"] { color: var(--muted, gray); }`;
 
+const unlinkedOpen = new Map();  // by unit, whether the reader has that fold open: a turn's end draws the page anew
+
 function markSessionPages() {
   for (const [U, view] of sessionPages) markSessionPage(view.element.querySelector("iframe")?.contentDocument, U);
 }
@@ -2495,10 +2497,13 @@ function markSessionPage(doc, U) {
   if (!doc.getElementById("hub-marks")) doc.head.append(Object.assign(doc.createElement("style"), { id: "hub-marks", textContent: MARKS }));
   const listed = Pages.unlinked(net(), u.pages), section = doc.getElementById("hub-unlinked");
   if (section?.dataset.listed !== listed?.props.dataset.listed) {
-    const was = (section as HTMLDetailsElement | null)?.open;
     section?.remove();
     // above the link to the session this one continued, which closes the rail; open where the rail has no other link
-    if (listed) column.insertBefore(Object.assign(mount(listed), { open: was ?? !column.querySelector("a[data-artefact]") }), column.querySelector(":scope > .tl-end.previous"));
+    if (listed) {
+      const fold = Object.assign(mount(listed) as HTMLDetailsElement, { open: unlinkedOpen.get(U) ?? !column.querySelector("a[data-artefact]") });
+      fold.querySelector("summary").addEventListener("click", () => unlinkedOpen.set(U, !fold.open));
+      column.insertBefore(fold, column.querySelector(":scope > .tl-end.previous"));
+    }
   }
   const marks = Pages.marksOf(u, state.members);
   for (const a of doc.querySelectorAll("a[data-artefact]")) {

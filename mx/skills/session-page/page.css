@@ -159,7 +159,7 @@ details[open] > .fold-head .chev { transform: rotate(90deg); }
 :is(.side, .right-rail) > .now > span::before { left: 3px; }
 /* the plan's steps, each group a line its steps hang on */
 .steps { margin-top: 1.5rem; padding-top: 1.1rem; border-top: 1px solid var(--edge); }
-:root:not(.live) :is(.steps, .s-group).none { display: none; }
+:root:not(.live) :is(.steps, .s-group).none, .s-group.none:not(:has(.now)) { display: none; }
 .s-group > .fold-head b { margin-left: auto; font-weight: 400; }
 .s-group:where([open]) > .fold-head { color: var(--body); }
 .s-group ul { margin: 0.1rem 0 0 6px; border-left: 1px solid var(--edge); }
@@ -306,7 +306,6 @@ button.id:hover { color: var(--accent); }
 /* The right rail folds to a strip of its head's controls and the dot of what runs now, beside the question rail or, where that sits over it, under it,
    which then takes the whole height; with that folded too, the two strips are the whole side, and the turns
    get its width. On a phone neither folds: a tap on another's name puts it away. */
-.right-rail-head .grow { flex: 1; }
 .right-rail:not(.folded) .when-folded { display: none; }
 @media (min-width: 44.0625rem) {
   .right-rail.folded > :not(.right-rail-head, .now) { display: none; }
@@ -315,7 +314,7 @@ button.id:hover { color: var(--accent); }
   .right-rail.folded .now > span::before { left: 0; top: 0; }
   .right-rail.folded { padding: 0 0.3rem; overflow: hidden; }
   .right-rail.folded .right-rail-head { flex-direction: column; justify-content: flex-start; gap: 0.35rem; padding-top: 0.5rem; }
-  .right-rail.folded .grow { display: none; }
+  .right-rail.folded .right-rail-head h2 { display: none; }
   .right-rail.folded .fold { order: -1; }
   .right-rail.folded .when-open { display: none; }
 }
@@ -326,12 +325,12 @@ button.id:hover { color: var(--accent); }
 @media (min-width: 44.0625rem) and (max-width: 73.75rem) {
   .side .right-rail.folded { flex: none; padding: 0 1rem; }
   .side .right-rail.folded .right-rail-head { flex-direction: row; padding-top: 0; }
-  .side .right-rail.folded .grow { display: block; }
+  .side .right-rail.folded .right-rail-head h2 { display: block; }
   .side:has(.right-rail.folded) .question-rail { flex: 1 1 auto; max-height: none; }
   main.panes:has(.question-rail.folded):has(.right-rail.folded) { grid-template-columns: minmax(0, 1fr) auto; }
   .side:has(.question-rail.folded):has(.right-rail.folded) .question-rail { flex: none; padding: 0 0.3rem; border-bottom: 0; }
   .side:has(.question-rail.folded):has(.right-rail.folded) .t-head { flex-direction: column; gap: 0.35rem; padding-top: 0.5rem; }
-  .side:has(.question-rail.folded):has(.right-rail.folded) .grow { display: none; }
+  .side:has(.question-rail.folded):has(.right-rail.folded) :is(.grow, .right-rail-head h2) { display: none; }
   .side:has(.question-rail.folded):has(.right-rail.folded) .fold { order: -1; }
   .side:has(.question-rail.folded):has(.right-rail.folded) .pn b { right: 0; top: -0.3rem; }
   .side:has(.question-rail.folded):has(.right-rail.folded) .right-rail { padding: 0 0.3rem; }
@@ -363,7 +362,7 @@ button.id:hover { color: var(--accent); }
 /* what a later session took over, which its page holds now */
 .t-on { margin: 0.2rem 0 0.9rem; color: var(--muted); font-size: 0.86rem; line-height: 1.5; }
 .t-on a { color: var(--accent); }
-/* his answers: folded, a group for the turn that took them, a context's under the time it ran */
+/* the reader's answers: folded, a group for the turn that took them, a context's under the time it ran */
 .past-list { margin-top: 1.6rem; }
 .past-list[hidden] { display: none; }
 .past-list > .fold-head b { font-weight: 400; }
@@ -620,7 +619,7 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
   .turn:not([open]) > summary .hl { padding-right: 0; }
   .turn:not([open]) > summary .turn-acts { display: none; }
   .side .question-rail { flex: 1; max-height: none; border-bottom: 0; }
-  .right-rail-head, .t-head .fold, .pn b { display: none; }
+  .right-rail-head, .t-head :is(.fold, .newest), .pn b { display: none; }
   .t-head .ib { width: 2.5rem; height: 2.5rem; }
   .side .right-rail { padding-top: 1rem; }
   .bar .newest { display: inline-flex; }

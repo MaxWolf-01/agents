@@ -164,11 +164,6 @@ const fade = (box, head) => {
   const sizes = new ResizeObserver(update)
   sizes.observe(box)
   ;[...box.children].forEach((c) => sizes.observe(c))
-  // a child added later, the hub's group of pages no turn links, grows the box as much as one there from the start
-  new MutationObserver((changes) => {
-    changes.forEach((c) => c.addedNodes.forEach((n) => n.nodeType === 1 && sizes.observe(n)))
-    update()
-  }).observe(box, { childList: true })
   faded.push(update)
 }
 const refade = () => requestAnimationFrame(() => faded.forEach((u) => u()))
@@ -812,7 +807,7 @@ const answersOf = (page, more) => {
     if (!row.matches(".answered")) { row.remove(); continue }
     const card = page.getElementById(row.dataset.card)
     cards.set(`#${card.id}`, card)
-    if (document.getElementById(card.id)) card.id = `${context.slice(0, 8)}-${card.id}`
+    card.id = `answer-${context.slice(0, 8)}-${card.id}`
     row.dataset.card = card.id
     row.dataset.context = context
   }
@@ -952,7 +947,7 @@ const fetchTurns = async (end) => {
   blocks.push(...added)
   turns.push(...added.filter((b) => b.matches("details.turn")))
   runs.push(...folds)
-  const marks = [...page.querySelectorAll("#scroll-bar .tick")]
+  const marks = [...page.querySelectorAll(":is(#scroll-bar, #strip) .tick")]  // a page an earlier mx drew names it the strip
   for (const mark of marks) { const of = mark.getAttribute("href").slice(1); mark.setAttribute("href", `#${renamed[of] ?? of}`) }
   ticks.push(...marks)
   document.getElementById("scroll-bar").append(...marks)

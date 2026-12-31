@@ -37,6 +37,7 @@ from hypothesis import given, settings, strategies as st
 
 import base_harness
 import found_threads
+import questions
 import session_page
 from found_threads import Thread
 from session_checks import (
@@ -287,6 +288,8 @@ def test_a_ticket_question_put_to_the_user_waits_at_the_top_until_its_ticket_rec
     turn = text_of(sections_of(render_session(directory, transcript, now=NOW))["01"])
     assert "on every commit." in turn and "ruled 2026-10-24" in turn
     row = lambda: [text_of(r) for r in answered_rows(render_session(directory, transcript, now=NOW))]
+    marks = json.loads(html.unescape(re.search(r'data-marks="([^"]*)"', render_session(directory, transcript, now=NOW))[1]))
+    assert [(m["item"], m["kind"], m.get("answer")) for m in marks] == [("Q1", "open", None), (f"{TWO_MAIN} D5", "answered", "on every commit.")]
     assert row() == [f"D5 {TWO_MAIN} D5 Sync on every commit, or on a timer? on every commit."]
 
     ticket.write_text(TICKET.replace("status: review", "status: done"))
@@ -764,7 +767,7 @@ def test_the_page_carries_what_the_user_said_and_none_of_what_claude_code_said_f
     assert [noise for noise in NOT_SAID if noise in page] == []
 
 
-# ---- the artefact column ----------------------------------------------------
+# ---- the right rail's links --------------------------------------------------
 
 
 def to_look_at(page: str) -> dict[str, list[tuple[str, str]]]:
@@ -1276,13 +1279,16 @@ def test_what_waits_and_what_he_asked_stand_apart_from_the_agents_steps(tmp_path
     and last his answers; the steps are in the right rail, those under way or run by something apart from those to come. A step
     whose going done will answer an item (`settles`) is not held up by it."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
-    (directory / "plan").write_text("next Post the message\ndoing Rebase the stack | settles Q1\nwait Ask about it | waits A3\nnext Measure | job the nightly timer\ndone Gone\n")
+    (directory / "plan").write_text("next Post the message\ndoing Rebase the stack | settles Q1\nwait Ask about it | waits A3\nwait Call them | waits A1\nnext Measure | job the nightly timer\ndone Gone\n")
+    asked = {"at": NOW.isoformat(), "asked": [{"title": "Who pays?", "words": "so who pays?", "answer": ""}], "answered": []}
+    (directory / questions.QUESTIONS_FOUND).write_text(questions.dumped(questions.with_turn(questions.read(directory), "t01", asked)))
     page = render_session(directory, transcript, now=NOW)
     rail = elements(page, QUESTIONS)[QUESTIONS]
-    order = [rail.index(mark) for mark in ('class="t-row" data-handle="Q1"', 'class="t-row" data-handle="A3"', "your answers")]
+    order = [rail.index(mark) for mark in ('class="t-row" data-handle="Q1"', 'class="t-row" data-handle="A3"', "what you asked", "your answers")]
     assert order == sorted(order), order
     assert text_of(row_of(rail, "A3")).endswith("Ask about it") and "Rebase the stack" not in rail and "Post the message" not in rail
-    assert steps_of(page) == {"now": (["Rebase the stack", "Measure"], []), "planned": (["Post the message", "Ask about it"], [])}
+    assert steps_of(page) == {"now": (["Rebase the stack", "Measure"], []), "planned": (["Post the message", "Ask about it", "Call them"], [])}
+    assert re.findall(r'data-tip="(Waits on you|To come|Under way)', elements(page, "steps-planned")["steps-planned"]) == ["To come", "Waits on you", "To come"], "A1 is answered"
 
 
 def test_five_steps_of_a_group_show_in_the_plans_order_and_the_rest_one_press_away(tmp_path: Path) -> None:

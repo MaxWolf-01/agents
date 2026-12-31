@@ -173,9 +173,9 @@ exit 1
         self.ticket("csv-import", "claimed", "map-columns")
         self.git(self.agent, "add", "tickets")
         self.git(self.agent, "commit", "-q", "-m", "file the tree", "-m", f"Session: {ORCHESTRATOR}")
-        # The session page as the mx renderer writes it, cut to what the hub reads: the artefact column (#artefacts),
+        # The session page as the mx renderer writes it, cut to what the hub reads: the links of its right rail (#artefacts),
         # each link to an artefact carrying the absolute path it opens (data-artefact), on a collapsed turn's chips
-        # too, and the page's keys 1 to 9, which click the focused turn's links in the column.
+        # too, and the page's keys 1 to 9, which click the focused turn's links in the rail.
         show = self.agent / "show"
         self.pages = [self.page(f"sessions/{ORCHESTRATOR}/index.html", f"""<h1>session</h1>
 <details class="turn" id="t01" data-block><summary>turn 1 <span class="chip"><a class="chip-link" href="../../show/csv-import/index.html"
@@ -2491,7 +2491,7 @@ def replies_in_the_session_box(w: World) -> None:
     loaded = lambda tab=v: tab.wait_for_function(f"!!{SIDEBAR_PAGE}?.contentWindow.waitingReplies?.()")
 
     def reply(title: str, tab=v) -> None:
-        page(tab).click("#views [data-view=question-rail]")  # a page this narrow shows its turns or its tasks
+        page(tab).click("#views [data-view=question-rail]")  # a page this narrow shows its turns or its question rail
         row = page(tab).locator(".ask", has_text=title)
         if row.get_attribute("open") is None:
             row.locator("summary").click()

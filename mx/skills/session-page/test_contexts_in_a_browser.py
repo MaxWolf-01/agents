@@ -293,8 +293,13 @@ def answering(context: Context, answers: dict[str, str], replaced: dict[str, str
 
 
 def answers_over_three_contexts() -> tuple[Context, Context, Context]:
-    """In the first Q1 and A1 are answered, by turns 02 and 03; in the second nothing is; in the newest Q3 is, and Q2 is replaced by Q4, which waits."""
-    first = Context(FIRST)
+    """In the first Q1 and A1 are answered, by turns 02 and 03; in the second nothing is; in the newest Q3 is, and Q2 is replaced by Q4, which waits.
+    Before all three stands one in which A5 was."""
+    oldest = Context("00000000-0000-4000-8000-000000000001", day=-1)
+    oldest.turn("message 0", "## To do\n", "- [A5] **Find the well**")
+    oldest.turn("message 1", *LINES)
+    answering(oldest, {"A5": "done"})
+    first = Context(FIRST, before=oldest.directory.name)
     first.turn("message 1", "## Questions\n", ask("Q1", "Buy the pump?"), "\n## To do\n", "- [A1] **Call the plumber**")
     first.turn("message 2", *LINES)
     answering(first, {"Q1": "b, no room for it"})
@@ -306,8 +311,8 @@ def answers_over_three_contexts() -> tuple[Context, Context, Context]:
     third.turn("message 5", "## Questions\n", ask("Q2", "Paint it?"), ask("Q3", "Sell the hose?"))
     third.turn("message 6", "## Questions\n", ask("Q4", "Paint it green?"))
     answering(third, {"Q3": "a"}, {"Q2": "Q4"})
-    one_session(first, second, third)
-    for context in (first, second, third):
+    one_session(oldest, first, second, third)
+    for context in (oldest, first, second, third):
         rendered(context)
     return first, second, third
 
@@ -324,14 +329,14 @@ card = lambda: page.evaluate("document.querySelector('#card-dialog:not([hidden])
 @pytest.mark.starts_process
 @pytest.mark.parametrize("ungrouped", [False, True])
 def test_his_answers_open_on_this_contexts_and_go_back_one_context_each_time_he_asks(ungrouped: bool) -> None:
-    """The second context took no answer, so the first press goes on to the first context's. `ungrouped` is a page of the first
-    context as mx drew it before it grouped the answers by turn."""
+    """The second context took no answer, so the first press goes on to the first context's, and no further. `ungrouped` is a page of the
+    first context as mx drew it before it grouped the answers by turn, which called the scroll bar the strip and numbered no link of a card."""
     first, _, newest = answers_over_three_contexts()
     if ungrouped:
         page = (first.directory / PAGE).read_text()
         listed = re.search(r'<section class="ans-context">.*?</section>', page, re.S)[0]
         rows = "".join(re.findall(r'<div class="t-row past.*?</div>', listed, re.S))
-        (first.directory / PAGE).write_text(page.replace(listed, rows))
+        (first.directory / PAGE).write_text(page.replace(listed, rows).replace('id="scroll-bar"', 'id="strip"'))
     out = drive(rendered(newest), ANSWERS + """
 asked = []
 page.on("request", lambda r: asked.append(r.url.split("/")[-2][:8]) if r.url.endswith("index.html") else None)
@@ -347,8 +352,14 @@ out["turns"] = turns()
 page.click("#your-answers .ans-when ~ .ans-turn .at-turn")
 shows("t03")
 out["led"] = where()
+bar = page.locator("#scroll-bar").bounding_box()
+page.mouse.move(bar["x"] + 5, bar["y"] + 40)
+out["hovered"] = page.is_visible("#scroll-bar-card")
+page.click("#your-answers .ans-more:not([hidden])")
+page.wait_for_function("document.querySelectorAll('#your-answers .ans-when').length === 2")
+out["last"], out["loaded last"] = listed(), sorted(set(asked))
 page.evaluate("window.was = true; setTimeout(() => location.reload())")
-page.wait_for_function("!window.was && document.querySelector('#your-answers .ans-when')")
+page.wait_for_function("!window.was && document.querySelectorAll('#your-answers .ans-when').length === 2")
 out["reloaded"] = listed()
 """)
     own = [["6", ["Q3", "a", ""]]]
@@ -356,8 +367,10 @@ out["reloaded"] = listed()
     strip = lambda groups: [[g[0].lstrip("0"), *g[1:]] for g in groups]
     assert strip(out["opened"]) == own and out["loaded"] == [], "no more than this context's is loaded until he asks"
     assert out["heads"][0].endswith(" 1+") and "more answers" in out["heads"][1] and len(out["heads"]) == 2
-    assert strip(out["more"]) == own + earlier == strip(out["reloaded"]) and out["loaded after"] == [SECOND[:8], FIRST[:8]]
-    assert out["heads after"][0].endswith(" 3") and out["heads after"][1].startswith("ans-when 20") and len(out["heads after"]) == 2
+    assert strip(out["more"]) == own + earlier and out["loaded after"] == [SECOND[:8], FIRST[:8]]
+    assert out["heads after"][0].endswith(" 3+") and out["heads after"][1].startswith("ans-when 20") and "more answers" in out["heads after"][2]
+    assert strip(out["last"]) == own + earlier + [["2", ["A5", True, ""]]] == strip(out["reloaded"]) and out["loaded last"] == ["00000000", FIRST[:8], SECOND[:8]]
+    assert out["hovered"], "the scroll bar goes on over the turns of a page an earlier mx drew"
     assert "Call the plumber" in out["card"] and out["turns"] == ["t06", "t05"] and out["led"] == "t03"
 
 
@@ -388,3 +401,48 @@ page.wait_for_selector("#your-answers .ans-when")
 out["listed"] = listed()
 """)
     assert [row[0] for group in out["listed"] for row in group[1:]] == ["A1", "Q1"]
+
+
+MARKS = """
+marks = lambda: page.evaluate('''() => { const at = Object.fromEntries([...document.querySelectorAll("#scroll-bar .tick")].map((t) => [t.style.top, t.getAttribute("href").slice(1)]))
+  return [...document.querySelectorAll("#scroll-bar .mk")].map((m) => [at[m.style.top], m.dataset.kind]).sort() }''')
+page.wait_for_function("document.querySelector('#scroll-bar .mk')?.style.top")
+"""
+
+
+@pytest.mark.starts_process
+def test_two_contexts_that_each_asked_a_q1_keep_a_mark_and_a_card_for_each() -> None:
+    """As sessions of before tags ran on over a handoff did."""
+    first = Context(FIRST)
+    first.turn("message 1", "## Questions\n", ask("Q1", "Which pump?"))
+    first.turn("message 2", *LINES)
+    answering(first, {"Q1": "a"})
+    second = Context(SECOND, day=1, before=FIRST)
+    second.turn("message 1", "## Questions\n", ask("Q1", "Which hose?"))
+    rendered(first)
+    out = drive(rendered(second), ANSWERS + MARKS + """
+page.click(".earlier-turns")
+page.wait_for_function("document.querySelectorAll('.turns [data-block]').length === 3")
+out["marks"] = marks()
+page.click("#your-answers > summary")
+page.click("#your-answers .t-row[data-context] .t-h")
+out["card"] = card()
+""")
+    assert out["marks"] == [["11111111-t01", "answered"], ["t01", "open"]] and "Which pump?" in out["card"]
+
+
+@pytest.mark.starts_process
+def test_a_question_a_later_context_took_over_is_marked_at_the_turn_that_first_asked_it() -> None:
+    first = Context(FIRST)
+    first.turn("message 1", "## Questions\n", ask("Q1", "Which pump?"))
+    second = numbered_on(SECOND, first, day=1)
+    (second.directory / "turns" / CARRIED).write_text(f"---\ndate: 2026-10-05\n---\n\n# Carried over\n\n## Questions\n\n{ask('Q1', 'Which pump?')}\n")
+    second.turn("message 2", *LINES)
+    one_session(first, second)
+    rendered(first)
+    out = drive(rendered(second), MARKS + """
+page.click(".earlier-turns")
+shows("t01")
+out["marks"] = marks()
+""")
+    assert out["marks"] == [["t01", "open"]]

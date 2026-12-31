@@ -180,8 +180,8 @@ class Pages:
         return None, tracker
 
     def session_links(self, path: Path | None) -> list[tuple[str, Page]]:
-        """What a session page's artefact column links, in its order, once each: every `data-artefact` value with the
-        page it names. Read again only once the file has changed; nothing for a page with no column."""
+        """What a session page's right rail links, in its order, once each: every `data-artefact` value with the
+        page it names. Read again only once the file has changed; nothing for a page with no such rail."""
         if not path or not path.is_file():
             return []
         stat = path.stat()

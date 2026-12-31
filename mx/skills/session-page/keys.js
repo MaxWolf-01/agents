@@ -102,7 +102,10 @@
   const letters = [...new Set([...rows, ...pastRows].flatMap((row) => [...(row.dataset.options ?? "")]))].filter((key) => key !== "o").sort()
   const isDo = (row) => row.dataset.kind === "do" || isPast(row)
   const nth = (key) => {
-    if (open && !reviewing) return cardOf(current())?.querySelector(`a[data-n="${key}"], [data-n="${key}"] a.link`)?.click()
+    if (open && !reviewing) {
+      const card = cardOf(current()), numbered = card?.querySelector("[data-n]")  // a card an earlier mx drew numbers none
+      return (numbered ? card.querySelector(`a[data-n="${key}"], [data-n="${key}"] a.link`) : card?.querySelectorAll(".links a")[key - 1])?.click()
+    }
     const turn = turnHere(), link = turn?.querySelectorAll(".links a[data-artefact]")[key - 1]
     if (link) link.click()  // a click, so whatever handles one on the page handles the key too
     else say(`turn ${turn ? numberOf(turn) : ""} has no artefact ${key}`)

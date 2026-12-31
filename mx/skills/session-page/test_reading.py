@@ -703,13 +703,10 @@ def test_session_page_prints_where_the_next_record_goes(
     assert done.stdout == f"{worked_example}\nnext notes: {worked_example / 'notes'}/{said[:5]} · next record: {worked_example / 'turns'}/{said}\n"
 
 
-def test_the_turns_carry_no_heading_and_the_column_heading_no_rule(worked_example: Path, transcript: Path) -> None:
-    """Pins the format: the turns open on the first turn, and the links' heading is the column's
-    first element."""
+def test_the_turns_carry_no_heading(worked_example: Path, transcript: Path) -> None:
     page = render_session(worked_example, transcript, now=NOW)
     turns = re.search(r'<section class="turns"[^>]*>(.*?)<(?:details|article)', page, re.S).group(1)
     assert turns.strip() == ""
-    assert re.search(r'<aside class="right-rail"[^>]*>\s*<div class="right-rail-head"[^>]*><h2 [^>]*>to look at</h2>', page)
 
 
 def did(at: str, *blocks: dict) -> str:

@@ -74,7 +74,7 @@ from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which
 from session_dir import AGENT_REPO, ARTEFACTS, FORKED_FROM, MADE_IN, NOTES, PAGES, SESSIONS, agent_repo_at, agent_repo_of, pages_directory  # noqa: E402  where the session's directory sits
 from found_threads import Thread, Threads, read as read_threads  # noqa: E402  what the context before left without a home
 from questions import CARRIED, CHAT_ID, Asked, Behind, Place, behind, questions_of  # noqa: E402  what the user asked to understand something, as find_questions.py found it
-from session_plan import PLAN, PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the question rail draws
+from session_plan import PLAN, PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the right rail draws
 
 PAGE = "index.html"  # the rendered page, in the session's own directory
 # The turns' tool calls, beside the page as a script setting `window.toolCalls`, which the page
@@ -2300,7 +2300,7 @@ def marks_of(v: View) -> dict[str, list[dict[str, str]]]:
     marks: dict[str, list[dict[str, str]]] = {}
     settled = v.session.settled
     for t in v.session.turns:
-        for item in held_here((*t.questions, *t.todos), settled):
+        for item in (*t.questions, *t.todos):
             out = outcome(item, settled)
             if out is None or out.answered:
                 how = settled.get(item.handle)
@@ -2334,7 +2334,7 @@ def right_rail(v: View, now: datetime) -> str:
     return f"""
   <aside class="right-rail" id="right-rail" aria-label="right rail">
     <div class="right-rail-head" data-keys="below"><h2 class="v-meta">to look at</h2><button type="button" class="ib fold" id="fold-right-rail" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the right rail"{tip("Fold the right rail" + chr(10) + "The question rail gets the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{later}
-    <aside id="{COLUMN}" aria-label="to look at">{to_look_at(v.links) or '<p class="v-meta">no turn links anything yet</p>'}</aside>{steps(session.plan, now)}{found_at_handoff(session)}
+    <aside id="{COLUMN}" aria-label="to look at">{to_look_at(v.links) or '<p class="v-meta">no turn links anything yet</p>'}</aside>{steps(v, now)}{found_at_handoff(session)}
   </aside>"""
 
 
@@ -2385,10 +2385,11 @@ def link_row(l: Linked) -> str:
 STEPS_SHOWN = 5  # of a group, before the rest is asked for
 
 
-def steps(plan: tuple[PlanStep, ...], now: datetime) -> str:
+def steps(v: View, now: datetime) -> str:
     """The plan's steps still to do, in two groups: those under way or run by something in the background, under what the
-    agent does this moment (`now_entry`), and those to come, which show unfolded where they are all there is."""
-    undone = [s for s in walk(plan) if s.state != "done"]
+    agent does this moment (`now_entry`), and those to come, which show unfolded where they are all there is. A step whose questions were all answered waits on nothing, whatever the plan still says."""
+    plan, waiting = v.session.plan, {q.handle for _, q in v.waiting} | {d.tag for _, d in v.todos}
+    undone = [replace(s, state="next") if s.state == "wait" and not waiting.intersection(s.waits) else s for s in walk(plan) if s.state != "done"]
     under_way = [s for s in undone if s.state == "doing" or s.jobs]
     planned = [s for s in undone if s not in under_way]
     return (f'\n    <section class="steps{"" if undone else " none"}" aria-label="steps">'
@@ -2650,13 +2651,14 @@ def answers_list(v: View) -> str:
     the links that name it, hidden unless its card is open."""
     settled = v.session.settled
     taken: dict[str, list[str]] = {}  # rows by the block of the turn that took the answer; "" for those no turn has
+    count = 0
     for t in reversed(v.session.turns):
         for item in held_here((*reversed(t.questions), *reversed(t.todos)), settled):
             out = outcome(item, settled)
+            count += out is not None and out.answered
             taken.setdefault(taken_by(item, t, v) if out else "", []).append(answer_row(item, out))
     if not taken and not v.before:
         return ""
-    count = sum(out is not None and out.answered for t in v.session.turns for i in held_here((*t.questions, *t.todos), settled) for out in [outcome(i, settled)])
     groups = "".join(answers_of(r and r.turn, rows) for r in (None, *v.rows) if (rows := taken.get(block_id(r.turn) if r else "")))
     more = "".join(f'<a class="ans-more" href="{esc((c.directory / PAGE).as_uri())}" data-context="{esc(c.directory.name)}"{" hidden" * (n > 0)}>{ICONS["down"]}<span>more answers</span>'
                    f'<span class="v-meta">{stretch(c.began, c.ended)}</span></a>' for n, c in enumerate(v.before))
@@ -2761,7 +2763,7 @@ def answer_row(item: Question | TicketQuestion | ToDo, out: Outcome | None) -> s
     words = "" if out is None else note.strip() if act in ACTS else out.words
     got = (f'<span class="got pick-got"{tip(strip_tags(out.glance))}>{out.letter}</span>' if out and out.letter else
            f'<span class="got"{tip(act.capitalize())}>{ICONS[ACTS[act]]}</span>' if act in ACTS else '<span class="got" hidden></span>')
-    return (f'<div class="t-row past{state}" data-handle="{esc(item.handle)}" data-kind="past" data-card="{anchor}"{options} data-said="{esc(strip_tags(out.glance)) if out else ""}"'
+    return (f'<div class="t-row past{state}" data-handle="{esc(item.handle)}" data-kind="past" data-card="{anchor}"{options}'
             f'{"" if out and out.answered else " hidden"}><a class="qt v-num" href="#{anchor}">{item.tag}</a><span class="t-h">{row_headline(item)}</span>{got}'
             f'<span class="t-said">{words}</span></div>')
 

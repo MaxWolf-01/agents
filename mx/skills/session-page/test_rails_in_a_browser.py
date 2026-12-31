@@ -7,8 +7,8 @@ from datetime import timedelta
 import pytest
 
 import found_threads
+from page_probe import FIRST, MARK, SECOND, drive
 from session_checks import Context
-from test_questions_in_a_browser import FIRST, MARK, SECOND, drive
 
 pytestmark = pytest.mark.full_path
 
@@ -60,7 +60,7 @@ out["newest"] = page.inner_text(".question-rail .newest")
 """)
     for (rail, head, first), below in zip(out["heads"], out["below"], strict=True):
         assert head["y"] == rail["y"] and first["x"] - rail["x"] < 25, "what the head holds starts at the rail's left edge"
-        assert below - rail["y"] - head["height"] < 20, "what the rail holds starts right under its head"
+        assert below - rail["y"] < 70, "a row of buttons and its air, then what the rail holds"
     assert out["newest"] == "01"
 
 
@@ -84,7 +84,7 @@ def test_the_scroll_bar_marks_what_waits_what_was_answered_and_what_landed_each_
                                          f"done Bought a spade | landed {at(landed - timedelta(days=3))}\ndoing Fit the pump\n")
     out = drive(here.render(), MARK + """
 SEEN = '''() => { const at = Object.fromEntries([...document.querySelectorAll("#scroll-bar .tick")].map((t) => [t.style.top, t.getAttribute("href").slice(1)]))
-  return [...document.querySelectorAll("#scroll-bar .mk")].map((m) => [at[m.style.top], m.dataset.kind, m.querySelector("path").getAttribute("d")]).sort() }'''
+  return [...document.querySelectorAll("#scroll-bar .mk")].map((m) => [at[m.style.top], m.dataset.kind, [m.dataset.kind === "landed" ? "check" : "diamond", getComputedStyle(m).fill === getComputedStyle(m).stroke ? "filled" : "hollow"].join()]).sort() }'''
 out["marks"] = page.evaluate(SEEN)
 page.mouse.move(*mark(1)); out["one"] = CARD()
 page.mouse.move(*mark(2)); out["two"] = CARD()

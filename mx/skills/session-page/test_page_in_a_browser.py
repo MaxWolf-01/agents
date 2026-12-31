@@ -405,7 +405,7 @@ with sync_playwright() as pw:
         FOLD = '''(() => ({list: document.querySelector("#open-questions .t-list").checkVisibility(),
             head: document.querySelector("#open-questions .t-head").checkVisibility(),
             column: document.getElementById("right-rail").getBoundingClientRect().top}))()'''
-        if width > 704:  # a phone's tasks do not fold
+        if width > 704:  # a phone's question rail does not fold
             page.keyboard.press("q")
             out["folded"] = page.evaluate(FOLD)
             page.reload()
@@ -1044,7 +1044,7 @@ with sync_playwright() as pw:
         out["back"] = page.evaluate(SHOWN)
         page.keyboard.press("j")
         out["newest_again"] = page.evaluate(SHOWN)
-        # what it does now, at the top of the links: a click opens the log on the turn under way, though a turn is picked
+        # what it does now, in the right rail: a click opens the log on the turn under way, though a turn is picked
         out["now"] = page.inner_text("#now")
         page.keyboard.press("Escape")
         page.click("#now")
@@ -1174,7 +1174,7 @@ with sync_playwright() as pw:
         # Tab from a fold's head to a control past it
         was = page.evaluate("document.querySelector('.past-list').open")
         page.focus(".past-list > .fold-head")
-        phone = args["width"] < 700  # whose tasks do not fold: the control past the head is the review's
+        phone = args["width"] < 700  # whose question rail does not fold: the control past the head is the review's
         page.focus("#open-questions [data-act=review]" if phone else "#fold-question-rail")
         page.keyboard.press("Enter")
         out["tabbed"] = [page.evaluate("document.querySelector('.past-list').open") == was,
@@ -1221,7 +1221,7 @@ with sync_playwright() as pw:
         page.wait_for_function("document.querySelector('.s-live').checkVisibility()")
         out["marked"] = page.evaluate("document.getAnimations().length")
     elif scenario == "phone":
-        # a phone: an artefact opens from the links by a tap, a turn's tool calls by its button, which a tap on a
+        # a phone: an artefact opens from the right rail by a tap, a turn's tool calls by its button, which a tap on a
         # view's name leaves; and while the live hook's file is there, the page says a turn is running
         context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True, reduced_motion="reduce")
         serve(context, default_root())
@@ -2086,7 +2086,7 @@ def test_the_log_shows_the_turn_under_way_as_its_calls_come_in(rendered: tuple[P
     """With no turn picked, the open log shows the turn under way's calls, a running one's time
     still moving, and a call the live hook adds shows without a reload. A picked turn shows its own; k on the newest
     turn goes on to the turn under way, j back, and the head holds no button for either, nor one to close it; once
-    the turn ends, the log falls back. A click on what the agent does now, at the top of the links, opens the log on
+    the turn ends, the log falls back. A click on what the agent does now, in the right rail, opens the log on
     the turn under way, from the question rail's left edge."""
     page, _ = rendered
     (page.parent / "plan").write_text("doing Measure the page | job a subagent\n")
@@ -2471,21 +2471,23 @@ def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_t
     read-only: a letter, a click on an option and the note key stage nothing. In the dialog [ and ] step from card to card, and out to the fold between both.
     A1, replaced by A2, is not listed: the user gave it no answer."""
     directory = waiting_page.parent
-    (directory / "turns" / "02.md").write_text("---\ndate: 2026-10-30\nsuperseded:\n  A1: A2\n---\n\n# Again\n\n## To do\n\n- [A2] **Review devops #4**\n")
+    (directory / "turns" / "02.md").write_text("---\ndate: 2026-10-30\nsuperseded:\n  A1: A2\n---\n\n# Again\n\n## To do\n\n- [A2] **Review devops #4**\n- [A3] **Rotate the key**\n")
+    (directory / "turns" / "03.md").write_text("---\ndate: 2026-10-30\nanswered:\n  A3: done\n---\n\n# Rotated\n")
     waiting_page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
     seen = probe(waiting_page, "framed", root=str(directory), tab=hub_tab(waiting_page, {"staged": {}, "sent": {}}), send=True,
                  keys=["]", "a", "n", "type:on Monday", "Enter", "r"],
-                 then=["]", "]", "o", "]", "o", "b", "click:#q1 tr[data-option=b]", "n", "[", "[", "o"])
-    sent, head, held, unfolded, onto, card, letter, click, note, up, waits, a2 = seen["past"]
-    listed = [["Q1", "a", "on Monday"]]
-    assert (sent["listed"], sent["count"], sent["open"], sent["at"], sent["onHead"]) == (listed, "1", False, "A2", False), sent
+                 then=["]", "]", "o", "]", "o", "b", "click:#q1 tr[data-option=b]", "n", "]", "[", "[", "[", "o"])
+    sent, head, held, unfolded, onto, card, letter, click, note, beside, back, up, waits, a2 = seen["past"]
+    listed = [["Q1", "a", "on Monday"], ["A3", "", ""]]
+    assert (sent["listed"], sent["count"], sent["open"], sent["at"], sent["onHead"]) == (listed, "2", False, "A2", False), sent
     assert head == held and (head["at"], head["onHead"], head["open"]) == (None, True, False), "past the last item that waits stands the fold, closed until o"
     assert (unfolded["onHead"], unfolded["open"]) == (True, True), unfolded
     assert onto["at"] == "Q1" and onto["atPast"] and not onto["onHead"], onto
     assert (card["card"], card["readOnly"], card["chosen"], card["outcome"]) == ("q1", True, ["a"], "a · Push now, on Monday\n\nsent"), card
     assert (card["mark"], card["answerFirst"], a2["mark"]) == (True, True, False)
     assert card["keys"] == ["[ ] items Esc back"], card
-    assert letter == click == note == card and seen["batch"] == "", (letter, click, note)
+    assert letter == click == note == back == card and seen["batch"] == "", (letter, click, note, back)
+    assert (beside["card"], beside["readOnly"]) == ("a3", True), beside
     assert (up["card"], up["onHead"], waits["at"]) == (None, True, "A2"), "the fold's head stands between"
     assert (a2["card"], a2["readOnly"]) == ("a2", False), a2
 
@@ -2603,7 +2605,7 @@ def test_a_sent_item_comes_back_once_a_turn_ended_after_its_send(waiting_page: P
 @pytest.mark.starts_process
 def test_on_a_phone_an_artefact_and_a_turns_tool_calls_open_by_touch_and_the_page_says_a_turn_runs(waiting_page: Path) -> None:
     """what-waits-on-you-rethought: no key reaches anything on a phone, so an artefact opens by a tap
-    on it among the links and a turn's tool calls by its button, which a tap on a view's name leaves; over the links
+    on it in the right rail and a turn's tool calls by its button, which a tap on a view's name leaves; over the right rail
     the page says what a running turn does while the live hook's file is there."""
     calls = PREFIX + json.dumps({"prompt": "make the log live", "steps": []}) + "\n"
     seen = probe(waiting_page, "phone", live=str(waiting_page.parent / LIVE), calls=calls)
