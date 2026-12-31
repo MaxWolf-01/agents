@@ -36,7 +36,7 @@ from urllib.parse import quote
 import pytest
 
 import browsing
-from session_checks import SESSION, appended, hub_tab, with_write
+from session_checks import SESSION, Context, appended, hub_tab, with_write
 from live_hook import LIVE, PREFIX
 from session_page import PAGE, QUESTIONS, chat_path, chat_record, read_session, render_session, write_page
 
@@ -348,10 +348,22 @@ with sync_playwright() as pw:
             out["typed"][" ".join(keys)] = {**page.evaluate(PLACE), "toast": page.text_content("#toast")}
 
     elif scenario == "prompt_size":
-        # the size each turn's prompts show on their folded line, as far as the reader sees it
+        # the card a press on the newest turn's time opens
         context, page = open_page(args["width"], 800)
-        out["sizes"] = page.evaluate('''[...document.querySelectorAll(".rail .sent .size")]
-            .filter((el) => el.checkVisibility()).map((el) => [!!el.querySelector("svg"), el.textContent])''')
+        page.click("#t04 .rail .meta")
+        out["card"], out["open"] = page.inner_text(".tip.on"), page.evaluate("document.querySelector('#t04').open")
+        out["box"] = page.eval_on_selector(".tip.on", BOX)
+        page.mouse.click(args["width"] / 2, 790)
+        out["after"] = page.locator(".tip.on").count()
+    elif scenario == "room":
+        # where the three columns stand, whether the text of the turns fills its own, and how high a turn answered with "ok" is
+        context, page = open_page(args["width"], 1000)
+        page.evaluate("document.querySelector('.ask')?.setAttribute('open', '')")
+        out.update(page.evaluate('''() => { const box = (el) => { const r = el.getBoundingClientRect(); return {left: r.left, right: r.right, height: r.height} }
+          const words = [...document.querySelectorAll(".ask-body td:first-child")].map((td) => { const r = document.createRange(); r.selectNodeContents(td); return [td.textContent, r.getClientRects().length] })
+          const ok = [...document.querySelectorAll(".turn.chat")].find((t) => t.querySelector(".reply").textContent.trim() === "ok")
+          return {text: box(document.querySelector(".reply")), tasks: box(document.querySelector(".tasks")), ok: box(ok).height, words,
+                  line: parseFloat(getComputedStyle(ok.querySelector(".reply p")).lineHeight), sideways: document.documentElement.scrollWidth > innerWidth} }'''))
     elif scenario == "layout":
         # P3, P7, P8 at one width: the columns, the control at both ends of the turns, the tasks' rows
         width = args["width"]
@@ -791,6 +803,8 @@ with sync_playwright() as pw:
     elif scenario == "tables":
         # where a turn's tables sit against its text, its edge and the pane, and which cells wrap
         context, page = open_page(args["width"], 800)
+        if args["folded"]:
+            page.keyboard.press("q")
         settle(page)  # the page spreads a table in the frame after the one that drew it
         out.update(page.evaluate('''(([which, text]) => { const box = (el) => { const r = el.getBoundingClientRect(); return {left: r.left, right: r.right} }
           const turn = document.querySelector(which), prose = turn.querySelector(text)
@@ -806,6 +820,8 @@ with sync_playwright() as pw:
             for theme in ("day", "night"):
                 context, page = open_page(width, 900, f"{page_url}?theme={theme}")
                 page.evaluate("document.querySelectorAll('details.turn').forEach((t) => (t.open = true))")
+                if width == args["widths"][0]:
+                    page.keyboard.press("q")  # the tasks folded, the turns have room beside their text
                 settle(page)
                 met, laid = page.evaluate('''() => {
                   // the turns the test wrote, each with one block after its text
@@ -855,7 +871,7 @@ with sync_playwright() as pw:
             out["small"] |= page.evaluate(SMALL)
             page.keyboard.press("?")
             out["small"] |= page.evaluate(SMALL)
-            out["held"].append(page.evaluate("[...document.querySelectorAll('.rail .sent, .rail .spent, .opttab th, #log .size, #log .label, .turn code')].map((el) => el.className || el.localName)"))
+            out["held"].append(page.evaluate("[...document.querySelectorAll('.rail .when, .rail .ctx, .opttab th, #log .size, #log .label, .turn code')].map((el) => el.className || el.localName)"))
             context.close()
     elif scenario == "log":
         # the drawer as the reader sees it: open or not, the turn it names, each step's line
@@ -1722,8 +1738,8 @@ def test_a_reader_caught_up_follows_a_new_turn_and_one_reading_back_stays(
 ) -> None:
     """A reader scrolled into the newest turn, turn 12, is caught up: a reload with turn 13 added
     takes them to the top, onto turn 13, and leaves nothing marked. A reader further back when a
-    chat turn arrives stays on the block they were reading, the control marked and naming the chat
-    turn, and n takes them to it."""
+    chat turn arrives stays on the block they were reading, the control marked and naming the turn
+    by its time, and n takes them to it."""
     page, after = long_session
     seen = probe(page, "follow", file=str(page), after=str(after), chatted=str(chatted))
     assert seen["caught_up"]["anchor"] == "t12" and seen["caught_up"]["scrollTop"] > 0, seen["caught_up"]
@@ -1733,7 +1749,7 @@ def test_a_reader_caught_up_follows_a_new_turn_and_one_reading_back_stays(
     back, stayed = seen["back"], seen["stayed"]
     assert back["anchor"] not in ("t13", "t12"), f"the wheel left the newest turns in view: {back}"
     assert stayed["anchor"] == back["anchor"] and abs(stayed["into"] - back["into"]) <= 3, f"{back} became {stayed}"
-    assert stayed["control"]["fresh"] is True and "chat" in stayed["control"]["text"], stayed["control"]
+    assert stayed["control"]["fresh"] is True and re.search(r"\d{4}-\d\d-\d\d \d\d:\d\d", stayed["control"]["text"]), stayed["control"]
     newest = seen["newest"]
     assert newest["anchor"].startswith("chat-") and abs(newest["into"]) <= 7, f"n: {newest}"
     assert newest["control"]["fresh"] is False, newest
@@ -1757,10 +1773,31 @@ def test_t_and_a_turns_number_go_to_that_turn(long_session: tuple[Path, Path]) -
 @pytest.mark.starts_process
 @pytest.mark.parametrize("width", (WIDTHS[0], WIDTHS[-1]))
 def test_a_prompt_shows_its_size_at_a_wide_window_and_in_the_hub_sidebar(rendered: tuple[Path, Path], width: int) -> None:
-    """session-page-keys-and-sizes: each prompt shows its size in bytes, in a wide window and at the hub sidebar's width."""
+    """A press on a turn's time opens its card, which says the size of what the user sent, inside the window at any width,
+    and leaves the turn as it was; the next press puts it away."""
     page, _ = rendered
-    sizes = probe(page, "prompt_size", width=width)["sizes"]
-    assert sizes and all(not glyph and re.fullmatch(r"\d+(\.\d)? [kM]?B", s) for glyph, s in sizes), sizes
+    seen = probe(page, "prompt_size", width=width)
+    assert re.search(r"your \d+ messages\s+[\d.]+ k?B\s+≈[\d,]+ tokens", seen["card"]), seen
+    assert seen["open"] and seen["box"]["left"] >= 0 and seen["box"]["right"] <= width and seen["after"] == 0, seen
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("width", [1048, 1400, 1648, 2000, 2208, 2560])
+def test_the_questions_get_the_room_the_turns_leave(width: int) -> None:
+    """the-session-page-gives-its-questions-the-room: no empty band between the turns and the questions at the widths of the hub at
+    1400, 2000 and 2560 px, its rail open and closed; no word of a table in an answer broken; a one-word answer as low as its lines."""
+    here = Context(SESSION)
+    here.turn("What does it cost?", "A table.")
+    here.found(1, ("What does each vendor charge?", "| Vendor | Models | Price step |\n| --- | --- | --- |\n" + "".join(
+        f"| {vendor} | {models} | {step} |\n" for vendor, models, step in (
+            ("Anthropic", "Haiku 5.5, the one exception", "Five times the price above 100k"),
+            ("Google", "Gemini 3.1 Pro, older", "Above 200k, input goes from 2 to 4 dollars per million and output from 12 to 18")))))
+    here.chat("Go on.", "ok")
+    seen = probe(here.render(), "room", width=width)
+    assert seen["tasks"]["left"] - seen["text"]["right"] <= 40, f"an empty band: {seen}"
+    assert seen["tasks"]["right"] - seen["tasks"]["left"] >= 479 and not seen["sideways"], seen
+    assert seen["words"] == [["Anthropic", 1], ["Google", 1]]
+    assert seen["ok"] <= 3.5 * seen["line"], f"two lines of text and their air: {seen}"
 
 
 @pytest.mark.starts_process
@@ -1820,13 +1857,13 @@ def test_a_wide_table_spreads_past_the_text_and_stays_in_its_turn(
 ) -> None:
     """A table too wide for the text's measure spreads past the text rather than wrap its cells, as
     far as the room the turn has: never left of the turn's edge, where the current turn's mark runs,
-    nor past the pane's. At a wide window it fits on one line a row, having spread left of the text
+    nor past the pane's. At a wide window with the tasks folded it fits on one line a row, having spread left of the text
     too, below its turn's rail. A narrow table stays at the text's start. A chat turn's reply lays its tables out the same
     as a turn record's Details."""
     if kind == "record":
-        seen = probe(request.getfixturevalue("tabled"), "tables", width=width, turn="#t05", text=".turn-body .prose")
+        seen = probe(request.getfixturevalue("tabled"), "tables", width=width, folded=width == WIDTHS[0], turn="#t05", text=".turn-body .prose")
     else:
-        seen = probe(request.getfixturevalue("chat_tabled"), "tables", width=width, turn=".turn.chat", text=".reply")
+        seen = probe(request.getfixturevalue("chat_tabled"), "tables", width=width, folded=width == WIDTHS[0], turn=".turn.chat", text=".reply")
     (wide, narrow), turn, text, pane = seen["tables"], seen["turn"], seen["text"], seen["pane"]
     assert wide["left"] >= turn["left"] - 1, f"the table runs over the current turn's mark: {seen}"
     assert wide["right"] <= pane["right"] + 1, f"the table runs past the pane: {seen}"
@@ -1843,7 +1880,7 @@ BLOCKS = {"table": WIDE_TABLE, "code": "```\n" + "a line of code as wide as the 
 def test_no_table_code_block_or_figure_meets_its_turns_rail(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
     """Whatever a turn's text is, none of a table, a code block and a figure after it overlaps the turn's
     rail, nor does the rail stand past its turn's end. Turn records and chat turns, each block after no text
-    and after one to eight lines, on rails as tall as they get: two messages, their size and three token counts."""
+    and after one to eight lines, on rails as tall as they get: a time and the context."""
     page, _ = rendered
     turns = page.parent / "turns"
     (page.parent / "figure.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="300"><rect width="1600" height="300"/></svg>')
@@ -1867,7 +1904,7 @@ def test_no_table_code_block_or_figure_meets_its_turns_rail(rendered: tuple[Path
     page.write_text(render_session(page.parent, spoken))
     seen = probe(page, "rail", widths=(WIDTHS[0], 1400, 700, 530))
     for view in seen["views"]:
-        assert view["blocks"] == len(cases) and view["figures"] == len(cases) / 3 and view["shortest"] > 100, f"not the turns or the rails meant: {view}"
+        assert view["blocks"] == len(cases) and view["figures"] == len(cases) / 3 and view["shortest"] > 30, f"not the turns or the rails meant: {view}"
         assert view["errors"] == []
         if view["width"] == WIDTHS[0]:
             assert view["spread"] and all(view["spread"]), f"a table beside its rail did not spread to the right: {view}"
@@ -1916,7 +1953,7 @@ def test_no_text_is_smaller_than_twelve_and_a_half_pixels(rendered: tuple[Path, 
     write_page(read_session(page.parent, spoken), datetime.now())
     seen = probe(page, "small_text", widths=(WIDTHS[0], WIDTHS[-1]))
     for held in seen["held"]:
-        assert {"sent", "spent", "th", "size", "label", "code"} <= set(held), f"not the page meant: {held}"
+        assert {"when", "ctx", "th", "size", "label", "code"} <= set(held), f"not the page meant: {held}"
     assert seen["small"] == {}
 
 
@@ -2111,7 +2148,7 @@ def test_the_log_names_a_chat_turn_by_its_first_line_and_a_reload_keeps_each_fol
     seen = probe(waiting_page, "chats", file=str(waiting_page))
     assert seen["rests"] == [["rest-next", False], ["rest-landed", True]], "each fold as the reader left it"
     assert seen["new"], "a fold the reader has not met is as the page was rendered"
-    assert seen["log"] == f"chat {NOTED}", "the log's head names a chat turn by its first line"
+    assert seen["log"] == NOTED, "the log's head names a chat turn by its first line"
 
 
 @pytest.mark.starts_process

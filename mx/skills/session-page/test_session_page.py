@@ -471,8 +471,8 @@ def test_the_page_shows_each_turns_date_the_count_and_span_and_where_no_message_
     text = {key: turns[a] for key, a in anchor.items()}
     assert {key: "no message of yours" in t for key, t in text.items()} == {
         chat.stem: True, "04": False, "03": True, "02": False, "01": False}
-    shown = {key: re.search(r'class="when" data-tip="([^"]+)">([^<]+)<', elements(rendered, a)[a]).groups() for key, a in anchor.items()}
-    assert shown == {row.key: (row.when, row.when.split(" ")[-1]) for row in page.rows}, "each turn shows its time, its date on hover"
+    shown = {key: re.search(r'class="when">([^<]+)<.*?class="ended">([^<]+)<', elements(rendered, a)[a]).groups() for key, a in anchor.items()}
+    assert shown == {row.key: (row.when.split(" ")[-1], row.when) for row in page.rows}, "each turn shows its time, its date on its card"
     meta = elements(rendered, "meta")["meta"]
     assert text_of(meta).startswith(f"5 {days} 02:30 "), "the first and the last day, or the only one"
     tips = re.findall(r'data-tip="([^"]+)"', meta)
@@ -726,7 +726,7 @@ def test_each_turn_copies_as_its_record_and_the_session_as_one_conversation(work
         for m, turn in answered_by.items():
             before = [a for k, a in agent.items() if k < turn]
             assert max(before, default=-1) < whole.index(m) < agent[turn], f"{m[:30]!r} is not between turn {turn}'s body and the one before"
-        assert whole.count("**Agent** · turn") == len(records) and "**Agent** · chat" in whole
+        assert whole.count("**Agent** · turn") == len(records) and re.search(r"^\*\*Agent\*\*(?! · turn)", whole, re.M)
     plain, meta = data["session"], data["session-meta"]
     assert not re.search(r"\d\d:\d\d|tokens:|```yaml|session [0-9a-f-]{36}", plain)
     first = meta.index("**User**")

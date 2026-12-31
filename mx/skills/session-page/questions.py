@@ -7,6 +7,7 @@ context has its answer in that context's file, so a context two sessions went on
 import json
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 
 QUESTIONS_FOUND = "questions.json"
@@ -26,6 +27,11 @@ class Place:
     def number(self) -> str:
         """As the page numbers it; empty for a chat turn."""
         return self.turn[1:] if self.turn[1:].isdigit() else ""
+
+    @property
+    def ended(self) -> str:
+        """When a chat turn ended, to the minute, which its block's id says."""
+        return f"{datetime.strptime(self.turn, 'chat-%Y%m%dT%H%M%S%z').astimezone():%Y-%m-%d %H:%M}"
 
 
 @dataclass(frozen=True)

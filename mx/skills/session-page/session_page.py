@@ -65,7 +65,7 @@ import tracker  # noqa: E402  where a project's tickets are, and what a slug is
 from cold_stamp import read_as  # noqa: E402  what a page says of its cold read
 import qualified  # noqa: E402  what a ticket's qualified tag names, which the page shows its questions by and links
 from base_harness import (  # noqa: E402  whose the session's directory is, and its transcript's entries
-    account_of, by_context, holding, home as account, homes, live_sessions, named_account, origin_session, read_transcript, resume_command, session_id,
+    account_of, by_context, holding, home as account, homes, live_sessions, loaded_json, named_account, origin_session, read_transcript, resume_command, session_id, statuses,
     title as kept_title, transcript_of,
 )
 from transcripts import JOB_FAILED, JOB_SAYS, WRITES, flat  # noqa: E402
@@ -401,6 +401,7 @@ def read_session(
         others=others,
         log=work,
         spent=spent,
+        window=loaded_json(statuses() / f"{session}.json").get("context_window", 0),
         plan=plan,
         taken=taken,
         steps_taken=steps_taken,
@@ -886,6 +887,7 @@ class Session:
     others: dict[str, Path] = field(default_factory=dict)  # those sessions' directories, by id, which hold their pages
     log: dict[str, tuple["Step", ...]] = field(default_factory=dict)  # each turn's steps, by the id of its block (`worked_for`)
     spent: dict[str, "Spent"] = field(default_factory=dict)  # what each turn consumed and produced, by the id of its block, as `log` divides it
+    window: int = 0  # the most tokens its context can hold, as its status line last said; 0 where it has not
     plan: tuple[PlanStep, ...] = ()  # the session's plan (`session_plan`), its steps in the file's order
     taken: dict[str, Path] = field(default_factory=dict)  # `taken_over`
     steps_taken: tuple[Path, int] | None = None  # the session that took the plan's undone steps over, and how many
@@ -1932,6 +1934,7 @@ class Row:
     silence: Literal["", "unwritten", "unanswered"]
     links: tuple[Shown, ...]
     spent: Spent | None = None  # None where the transcript shows none of the turn's work
+    window: int = 0  # as the session's
 
     @property
     def key(self) -> str:
@@ -2007,7 +2010,7 @@ def view(session: Session) -> View:
     hinted = [unanswered(t) and not (newer is not None and unanswered(newer)) for newer, t in zip([None, *shown], shown)]
     rows = tuple(
         Row(t, when(t), t is newest, "unwritten" if t.written is None else "unanswered" if hint else "",
-            shown_links(t, session.root, session.directory) if isinstance(t, Turn) else (), session.spent.get(block_id(t)))
+            shown_links(t, session.root, session.directory) if isinstance(t, Turn) else (), session.spent.get(block_id(t)), session.window)
         for t, hint in zip(shown, hinted))
     before = chapters_before(session.directory)
     dates = sorted({*(r.when[:10] for r in rows), *(day for c in before for day in c.span)})
@@ -2148,7 +2151,7 @@ def conversation(v: View, metadata: bool) -> str:
         text = t.path.read_text()
         m = FRONTMATTER.match(text)
         body = text[m.end():] if m else text
-        label = f"**Agent** · turn {t.key}" if isinstance(t, Turn) else "**Agent** · chat"
+        label = f"**Agent** · turn {t.key}" if isinstance(t, Turn) else "**Agent**"
         if metadata:
             label += f" · {r.when}" + (f" · {spent_line(r.spent)}" if r.spent else "")
             if isinstance(t, Turn) and (front := re.sub(r"^date:.*\n", "", m.group(1) or "", flags=re.M) if m else ""):
@@ -2225,8 +2228,8 @@ def copy_session() -> str:
     plain = tip("Copy the session as markdown (Y)\nEvery message and every turn the page shows, oldest first.")
     meta = tip("Copy it with its metadata (M)\nEach turn's times and tokens, and each record's frontmatter.")
     return ('<span class="m copy-session">'
-            f'<button type="button" class="copy-all" data-source="session" aria-keyshortcuts="Y"{plain}>{COPY_ICON}markdown</button>'
-            f'<button type="button" class="copy-all" data-source="session-meta" aria-keyshortcuts="M"{meta}>+ metadata</button></span>')
+            f'<button type="button" class="copy-all" data-source="session" aria-label="copy the session as markdown" aria-keyshortcuts="Y"{plain}>{COPY_ICON}{ICONS["md"]}</button>'
+            f'<button type="button" class="copy-all" data-source="session-meta" aria-label="copy it with its metadata" aria-keyshortcuts="M"{meta}>+{ICONS["meta"]}</button></span>')
 
 
 def item(icon: str, says: str, value: str) -> str:
@@ -2272,7 +2275,7 @@ def context_ends(v: View) -> str:
 def strip(rows: tuple[Row, ...], before: tuple[Chapter, ...]) -> str:
     """The turns' scroll bar: a mark for each turn, in their order, which strip.js places at the turn's own height and
     puts the questions on, and at its foot the control that goes on to the context before."""
-    marks = "".join(f'<a class="tick" href="#{block_id(r.turn)}" tabindex="-1" data-when="{esc(r.when)}"><span class="of">{"Chat" if isinstance(r.turn, Chat) else f"Turn {r.key}"}</span> '
+    marks = "".join(f'<a class="tick" href="#{block_id(r.turn)}" tabindex="-1" data-when="{esc(r.when)}"><span class="of">{"" if isinstance(r.turn, Chat) else f"Turn {r.key}"}</span> '
                     f'<span class="hl">{esc(headline(r.turn))}</span></a>' for r in rows)
     more = f'<button type="button" class="strip-more" id="strip-more" aria-label="show the earlier turns"{tip("Show the earlier turns")}>{ICONS["down"]}</button>' if before else ""
     return f'\n    <nav class="strip" id="strip" aria-label="the turns, as their scroll bar"><span class="thumb"></span>{marks}</nav>{more}' if rows or before else ""
@@ -2291,7 +2294,7 @@ def column(v: View, now: datetime) -> str:
     listed = "".join(link_group(name, [l for l in v.links if l.group == name]) for name in LINK_GROUPS)
     return f"""
   <aside class="column" id="{COLUMN}" aria-labelledby="column-title">
-    <div class="column-head" data-keys="below"><h2 class="unseen" id="column-title">Links</h2><span class="grow"></span>{newest_control(v.rows)}<button type="button" class="ib fold" id="fold-links" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the links"{tip("Fold the links" + chr(10) + "The turns get the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{now_entry(session.plan, now)}{later}{listed or '<p class="v-meta">no turn links anything yet</p>'}
+    <div class="column-head" data-keys="below"><h2 class="unseen" id="column-title">Links</h2><span class="grow"></span>{newest_control(v.rows)}<button type="button" class="ib fold" id="fold-links" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the links"{tip("Fold the links" + chr(10) + "The turns and the tasks get the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{now_entry(session.plan, now)}{later}{listed or '<p class="v-meta">no turn links anything yet</p>'}
   </aside>"""
 
 
@@ -2349,12 +2352,12 @@ def first_line(markdown: str) -> str:
 
 
 def newest_control(rows: tuple[Row, ...]) -> str:
-    """The control that takes the reader to the newest turn, showing its number, or `chat` for a
-    chat turn, which the page marks while a turn has arrived that the reader has not reached. It
+    """The control that takes the reader to the newest turn, named by its number, or by its time
+    where it has none, which the page marks while a turn has arrived that the reader has not reached. It
     sits in the column's head, and in the bar on a phone; nothing where there is no turn."""
     if not rows:
         return ""
-    label = f"turn {rows[0].key}" if isinstance(rows[0].turn, Turn) else "a chat turn"
+    label = f"turn {rows[0].key}" if isinstance(rows[0].turn, Turn) else rows[0].when
     return (f'<button class="newest" data-newest aria-keyshortcuts="N" aria-label="the newest turn, {label}"'
             f'{tip(f"The newest turn: {label}" + chr(10) + "Takes the turns there; N does too.")}>'
             f'<span class="dot" aria-hidden="true"></span>{ICONS["newest"]}</button>')
@@ -2399,6 +2402,9 @@ ICONS = {
     "review": svg('<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/>', 15),
     "markdown": svg('<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/>'
                     '<path d="M16 13H8"/><path d="M16 17H8"/>', 15),
+    # the Markdown mark (https://github.com/dcurtis/markdown-mark), in this set's stroke
+    "md": svg('<rect x="1.5" y="5" width="21" height="14" rx="2"/><path d="M5.5 15.5v-7l3 3.5 3-3.5v7"/><path d="M17 8.5v7"/><path d="m14.5 13 2.5 2.5 2.5-2.5"/>', 18),
+    "meta": svg('<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5a2 2 0 0 1 2-2 2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>', 14),
     "image": svg('<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>', 15),
     "page": svg('<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/>', 15),
     "outside": svg('<circle cx="12" cy="12" r="9"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18M3 12h18"/>', 15),
@@ -2617,7 +2623,7 @@ def behind_line(b: Behind) -> str:
 
 
 def named_turn(place: Place) -> str:
-    return f"turn {place.number}" if place.number else "a chat turn"
+    return f"turn {place.number}" if place.number else f"the turn of {place.ended}"
 
 
 def ask_row(q: Asked, own: Path) -> str:
@@ -2629,7 +2635,7 @@ def ask_row(q: Asked, own: Path) -> str:
     answer = f'<div class="prose">{answer_html(q.answer, q.answered.context, own)}</div>' if q.answered else '<p class="ask-none">No answer yet.</p>'
     return f"""
 <details class="ask" data-ask="{esc(q.id)}" data-turn="{q.place.turn}" data-context="{"" if here else esc(q.place.context.name)}" data-from="{"" if here else q.at[:10]}" data-earlier="{int(bool(q.answered) and q.answered.context != own)}" data-answered="{int(bool(q.answer))}" data-words="{esc(f"Again, from {named_turn(q.place)}{came}: {q.words}")}">
-  <summary><span class="v-num ask-turn"{"" if q.place.number else ' role="img" aria-label="a chat turn"'}{tip(f"{named_turn(q.place)[0].upper()}{named_turn(q.place)[1:]}{came}{chr(10)}{headline_of(q.place)}")}>{q.place.number or ICONS["note"]}</span><span class="ask-state" role="img"></span><span class="ask-title"><span class="ask-q">{strip_links(inline(q.title, paths=False))}</span>{"" if q.answer else ' <span class="ask-says">no answer yet</span>'}</span><button type="button" class="ib ask-pin" data-ask-act="pin" aria-keyshortcuts="s">{ICONS["pin"]}</button></summary>
+  <summary><span class="v-num ask-turn"{"" if q.place.number else f' role="img" aria-label="{named_turn(q.place)}"'}{tip(f"{named_turn(q.place)[0].upper()}{named_turn(q.place)[1:]}{came}{chr(10)}{headline_of(q.place)}")}>{q.place.number or ICONS["note"]}</span><span class="ask-state" role="img"></span><span class="ask-title"><span class="ask-q">{strip_links(inline(q.title, paths=False))}</span>{"" if q.answer else ' <span class="ask-says">no answer yet</span>'}</span><button type="button" class="ib ask-pin" data-ask-act="pin" aria-keyshortcuts="s">{ICONS["pin"]}</button></summary>
   <div class="ask-body"><p class="ask-words">{esc(q.words)}</p>{answer}
   <p class="ask-places">{places}</p>
   <p class="ask-acts"><button type="button" class="ask-act" data-ask-act="pin">{ICONS["pin"]}<span></span></button><button type="button" class="ask-act" data-ask-act="again" aria-keyshortcuts="w">{ICONS["again"]}<span></span></button></p></div>
@@ -2881,8 +2887,8 @@ def turn_section(r: Row, settled: dict[str, Settled]) -> str:
     return f"""
 <details class="turn blk" id="t{r.key}" data-block{ended(r)}{' open' if r.open else ''}>
   <summary class="head">
-    {rail(r, f'<span class="v-num">{r.key}</span>')}
-    <span class="hl v-h3">{inline(t.headline)}</span>{chips(r)}
+    {rail(r)}
+    <span class="hl v-h3">{inline(t.headline)}</span><span class="num v-num"{tip(f"Turn {r.key}")}>{r.key}</span>{TURN_ACTS}{chips(r)}
   </summary>
   <div class="turn-body">
     {you(r)}{"".join(map(peer, t.sent))}{answers(t)}{lead}{links(r.links)}{more(t)}{asked}
@@ -2937,63 +2943,68 @@ def chat_run(rows: list[Row]) -> str:
     span = f"{rows[-1].when} to {rows[0].when.removeprefix(rows[-1].when[:11])}"
     return f"""
 <details class="run" id="run-{rows[-1].key}">
-  <summary class="fold-head"{tip(chr(10).join(filter(None, [f"{len(rows)} chat replies", span, started])))}><span class="v-meta">chat</span>{FOLD_CHEVRON}<span class="v-meta who">{len(rows)} replies</span><span class="preview">{esc(", ".join(replies))}</span><span class="v-meta count">{causes}</span></summary>{"".join(map(chat_row, rows))}
+  <summary class="fold-head"{tip(chr(10).join(filter(None, [f"{len(rows)} replies", span, started])))}><span class="v-meta">{esc(clock(rows[0]))}</span>{FOLD_CHEVRON}<span class="v-meta who">{len(rows)} replies</span><span class="preview">{esc(", ".join(replies))}</span><span class="v-meta count">{causes}</span></summary>{"".join(map(chat_row, rows))}
 </details>"""
 
 
 def chat_row(r: Row) -> str:
-    """A chat turn: a row named `chat` where a turn record has its number, the user's messages
-    behind a click, and below them the reply as it was, in the column a record's Details take, with
-    nothing to open or close."""
+    """A chat turn: the user's messages behind a click, and below them the reply as it was, in the column a record's
+    Details take, with nothing to open or close."""
     return f"""
 <article class="turn chat blk" id="{r.key}" tabindex="-1" data-block{ended(r)}>
-  {rail(r, '<span class="v-meta">chat</span>')}
+  {rail(r)}
   <div class="chat-head">{you(r)}{"".join(map(peer, r.turn.sent))}</div>
   <div class="reply prose">{block(r.turn.reply)}</div>
+  {TURN_ACTS}
 </article>"""
 
 
-def rail(r: Row, key: str) -> str:
-    """A turn's left column, stacked: its number or `chat`, the time it ended with the date on hover, the size of
-    what the user sent it, and what its requests took."""
-    when = r.when[11:] or r.when  # a record the transcript has no time for has only its date
-    return (f'<span class="rail">{key}<span class="meta v-meta"><span class="when"{tip(r.when)}>{esc(when)}</span>'
-            f'{what_you_sent(r)}{spent(r.spent)}</span><span class="turn-acts">{COPY_TURN}{LOG_TURN}</span></span>')
+def clock(r: Row) -> str:
+    """The time the turn ended; the date of a record the transcript has no time for."""
+    return r.when[11:] or r.when
 
 
-def what_you_sent(r: Row) -> str:
-    """How many messages the user sent the turn, where more than one, and their size."""
-    messages = () if r.silence else r.turn.messages
-    if not messages:
-        return ""
-    count = f'<span{tip(f"{len(messages)} messages")}>{amount("messages", str(len(messages)))}</span>' if len(messages) > 1 else ""
-    whose = "your message" if len(messages) == 1 else "your messages"
-    return f'<span class="sent">{count}{weight("".join(messages), whose=whose)}</span>'
+def rail(r: Row) -> str:
+    """A turn's left column: the time it ended and how much its context held then, both one button, whose card says the
+    rest (`turn_card`)."""
+    holds = f'<span class="ctx">ctx {short(r.spent.context_tokens)}</span>' if r.spent and r.spent.context_tokens else ""
+    return (f'<span class="rail"><button type="button" class="meta v-meta" tabindex="-1" data-tip="">'
+            f'<span class="when">{esc(clock(r))}</span>{holds}<template>{turn_card(r)}</template></button></span>')
 
 
-def weight(text: str, cls: str = "size", whose: str = "") -> str:
-    """A text's size in bytes, its tokens on hover, after `whose` text it is where the place does not say."""
-    detail = f"{whose}: " * bool(whose) + f"{len(text.encode()):,} bytes, {about_tokens(text)}"
-    return f'<span class="{cls}"{tip(detail)}>{size(len(text.encode()))}</span>'
+def turn_card(r: Row) -> str:
+    """What a turn took: its tokens by kind, their shares drawn, how full the context was, and the size of what the user sent."""
+    s, sent = r.spent or Spent(datetime.min), () if r.silence else r.turn.messages
+    row = lambda name, value, share="", mark="": f'<span class="row">{mark}<span class="name">{name}</span><span>{value}</span><span>{share}</span></span>'
+    group = lambda *parts: f'<span class="group">{"".join(parts)}</span>'
+    kinds = (("read from the cache", s.cache_read_tokens), ("new input", s.cache_write_tokens + s.input_tokens), ("written by the model", s.output_tokens))
+    total, groups = sum(n for _, n in kinds), []
+    if total:
+        bar = "".join(f'<i class="k{k}" style="flex-grow: {n}"></i>' for k, (_, n) in enumerate(kinds, 1) if n)
+        groups.append(group(f'<span class="over">Tokens of {plural(s.requests, "request")}, each with the whole context</span>', f'<span class="shares" aria-hidden="true">{bar}</span>',
+                            *(row(name, tokens(n), percent(n, total), f'<i class="k{k}"></i>') for k, (name, n) in enumerate(kinds, 1))))
+    if s.context_tokens:
+        full = f'<span class="full" aria-hidden="true"><i style="width: {min(100, 100 * s.context_tokens / r.window):.1f}%"></i></span>' if r.window else ""
+        groups.append(group(row("context at the end", tokens(s.context_tokens) + (f" of {short(r.window)}" if r.window else ""), percent(s.context_tokens, r.window) if r.window else ""), full))
+    text = "".join(sent)
+    sizes = [row("your message" if len(sent) == 1 else f"your {len(sent)} messages", size(len(text.encode())), about_tokens(text))] if sent else []
+    if s.consumed_bytes or s.produced_bytes:
+        sizes += [row("all text the model read", size(s.consumed_bytes)), row("all text the model wrote", size(s.produced_bytes))]
+    return f'<span class="turn-card"><span class="ended">{esc(r.when)}</span>{"".join(groups)}{group(*sizes) if sizes else ""}</span>'
 
 
-def spent(s: Spent | None) -> str:
-    """What a turn's requests took in tokens, by the rate each kind is billed at: input read from the cache, input
-    the cache did not hold (written to it or not), and output. On hover, the split and the bytes."""
-    if s is None:
-        return ""
-    uncached = s.cache_write_tokens + s.input_tokens
-    tip = (f"cached input: {s.cache_read_tokens:,} tokens\n"
-           f"uncached input: {uncached:,} tokens, {s.cache_write_tokens:,} written to the cache\n"
-           f"output: {s.output_tokens:,} tokens\n"
-           f"bytes: {s.consumed_bytes:,} read, {s.produced_bytes:,} written")
-    return (f'<span class="spent" data-tip="{esc(tip)}">{amount("cached", tokens(s.cache_read_tokens))}'
-            f'{amount("read", tokens(uncached))}{amount("wrote", tokens(s.output_tokens))}</span>')
+def plural(n: int, what: str) -> str:
+    return f"{n:,} {what}{'s' * (n != 1)}"
 
 
-def amount(glyph: str, count: str) -> str:
-    """A count after the glyph that says what it counts, one of `GLYPHS`, as log.js's `amount` draws it."""
-    return f'<span class="amount"><svg class="glyph" aria-hidden="true"><use href="#g-{glyph}"/></svg>{count}</span>'
+def percent(n: int, of: int) -> str:
+    share = 100 * n / of
+    return "&lt;0.1%" if 0 < share < 0.1 else f"{share:.1f}%"
+
+
+def weight(text: str, cls: str = "size") -> str:
+    """A text's size in bytes, its tokens on hover."""
+    return f'<span class="{cls}"{tip(f"{len(text.encode()):,} bytes, {about_tokens(text)}")}>{size(len(text.encode()))}</span>'
 
 
 def size(n: int) -> str:
@@ -3004,6 +3015,11 @@ def size(n: int) -> str:
 def tokens(n: int) -> str:
     """A count of tokens, short."""
     return f"{n}" if n < 1000 else f"{n / 1000:.1f}k" if n < 999_950 else f"{n / 1e6:.1f}M"
+
+
+def short(n: int) -> str:
+    """A count of tokens to the thousand."""
+    return f"{n}" if n < 1000 else f"{n / 1000:.0f}k" if n < 999_500 else f"{n / 1e6:.1f}M".replace(".0M", "M")
 
 
 def about_tokens(text: str) -> str:
@@ -3145,15 +3161,11 @@ def code_inline(self, tokens, idx, options, env) -> str:
 # (messages-square).
 GLYPHS = (
     '<svg width="0" height="0" style="position:absolute" aria-hidden="true">'
-    '<symbol id="g-cached" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/>'
-    '<path d="M3 12A9 3 0 0 0 21 12"/></symbol>'
     '<symbol id="g-read" viewBox="0 0 24 24"><path d="M12 5v16"/><path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 '
     '5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z"/></symbol>'
     '<symbol id="g-wrote" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 '
     '0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 '
-    '0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></symbol>'
-    '<symbol id="g-messages" viewBox="0 0 24 24"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/>'
-    '<path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/></symbol></svg>'
+    '0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></symbol></svg>'
 )
 COPY_ICON = (
     '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" '
@@ -3161,12 +3173,13 @@ COPY_ICON = (
     '<path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>'
 )
 COPY_CODE = f'<button class="copy-code" type="button" aria-label="copy the code" title="copy">{COPY_ICON}</button>'
-# Under a turn's number: copies the turn's record, or opens its log, as `y` and `l` do with the cursor on the turn. Out of the Tab order,
+# At a turn's right edge, while the pointer is on it: copies the turn's record, or opens its log, as `y` and `l` do with the cursor on the turn. Out of the Tab order,
 # which goes from turn to turn.
 COPY_TURN = (f'<button class="copy-turn" type="button" tabindex="-1" aria-label="copy the turn\'s markdown" '
              f'aria-keyshortcuts="y" title="copy the turn\'s markdown (y)">{COPY_ICON}</button>')
 LOG_TURN = (f'<button class="turn-log" type="button" tabindex="-1" aria-label="the turn\'s log" '
             f'aria-keyshortcuts="l" title="the turn\'s log (l)">{ICONS["log"]}</button>')
+TURN_ACTS = f'<span class="turn-acts">{COPY_TURN}{LOG_TURN}</span>'
 
 
 def with_copy(rule: Callable):

@@ -94,9 +94,12 @@ class Spent:
     output_tokens: int = 0
     consumed_bytes: int = 0
     produced_bytes: int = 0
+    requests: int = 0  # how often the model was asked, each time with the whole context
+    context_tokens: int = 0  # the prompt of the last request
 
-    def __add__(self, other: "Spent") -> "Spent":
-        return Spent(min(self.at, other.at), *(getattr(self, f.name) + getattr(other, f.name) for f in fields(self)[1:]))
+    def __add__(self, later: "Spent") -> "Spent":
+        both = {f.name: getattr(self, f.name) + getattr(later, f.name) for f in fields(self)[1:]}
+        return Spent(min(self.at, later.at), **both | {"context_tokens": later.context_tokens or self.context_tokens})
 
 
 def spent_of(entries: list[dict]) -> list[Spent]:
@@ -122,7 +125,8 @@ def spent_of(entries: list[dict]) -> list[Spent]:
                 usage[reply] = (usage.get(reply, (at,))[0], message["usage"])
     for at, u in usage.values():
         count = lambda key: u.get(key) if isinstance(u.get(key), int) else 0
-        out.append(Spent(at, count("cache_read_input_tokens"), count("cache_creation_input_tokens"), count("input_tokens"), count("output_tokens")))
+        cached, kept, fresh = count("cache_read_input_tokens"), count("cache_creation_input_tokens"), count("input_tokens")
+        out.append(Spent(at, cached, kept, fresh, count("output_tokens"), requests=1, context_tokens=cached + kept + fresh))
     return sorted(out, key=lambda s: s.at)
 
 

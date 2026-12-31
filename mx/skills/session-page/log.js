@@ -198,12 +198,12 @@ const log = (() => {
   let toLive = false, cursorWas
   const target = () => (window.liveCalls && (toLive || !cursor()) ? LIVE : focused())
   const LIVE = "live"
-  // a turn by its number and headline, or `chat` and its reply's first line; the one under way by the
+  // a turn by its number and headline, or its reply's first line; the one under way by the
   // now line, which drawNow writes
   const label = (b) => {
     if (b === LIVE) return '<span class="now-line"></span>'
     if (!b) return "no turn yet"
-    return `<span class="v-num">${b.matches("details.turn") ? numberOf(b) : "chat"}</span> ${esc(gist(b))}`
+    return `${b.matches("details.turn") ? `<span class="v-num">${numberOf(b)}</span> ` : ""}${esc(gist(b))}`
   }
   const gist = (b) => ticks[blocks.indexOf(b)].querySelector(".hl").textContent
   let shownFor = null

@@ -401,16 +401,16 @@ out["read"] = [page.get_attribute("#strip [href='#t03']", "data-state"), CARD()]
 @pytest.mark.starts_process
 def test_a_click_on_the_scroll_bar_goes_to_the_turn_and_a_drag_moves_the_turns() -> None:
     here = Context(FIRST)
-    for n in range(1, 31):
+    for n in range(1, 81):
         here.turn(f"message {n}", *["A line of the turn.\n"] * 40)
     out = drive(here.render(), MARK + """
-page.mouse.click(*mark(12))
+page.mouse.click(*mark(70))
 settle()
 out["clicked"] = page.evaluate(AT)[0]
 page.keyboard.press("N")
 settle()
 bar, before = page.locator("#strip").bounding_box(), page.evaluate(AT)[1]
-x, y = bar["x"] + 9, bar["y"] + 10
+x, y = bar["x"] + 9, bar["y"] + 40  # on the thumb
 page.mouse.move(x, y)
 page.mouse.down()
 page.mouse.move(x, y + bar["height"] / 2, steps=5)
@@ -425,7 +425,7 @@ page.mouse.wheel(0, -300)
 settle()
 out["wheel"] = page.evaluate(AT)[1] - out["let go"][1]
 """)
-    assert out["clicked"] == "t12"
+    assert out["clicked"] == "t70"
     moved, half = out["dragged"]
     assert abs(moved - half) < half * 0.05, "the thumb stays under the pointer: half the bar is half the turns"
     assert out["stays"] and out["cursor"] == f"#{out['let go'][0]}", "a drag ends where it was let go, and the cursor follows as after a scroll"
@@ -455,13 +455,13 @@ out["moved"] = page.evaluate(AT)[1]
 touch("touchEnd")
 settle()
 out["after"] = CARD()
-page.touchscreen.tap(*mark(5))
+page.touchscreen.tap(*mark(25))
 settle()
 out["tapped"] = page.evaluate(AT)[0]
 """, phone=True)
     assert out["bar"] == [24, 390] and out["text"], "under a finger, and clear of the turns' words"
     assert "Who pays?" in out["card"] and out["card in view"] and out["moved"] > 0
-    assert out["after"] is None and out["tapped"] == "t05"
+    assert out["after"] is None and out["tapped"] == "t25"
 
 
 @pytest.mark.starts_process
