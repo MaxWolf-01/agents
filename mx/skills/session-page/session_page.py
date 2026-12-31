@@ -2701,7 +2701,7 @@ def asks_list(v: View) -> str:
     before = [context.name for context in sessions_before(v.session.directory)]
     return (f'<section class="asks" id="asks" aria-labelledby="asks-title" data-before="{esc(json.dumps(before))}"><h3 class="v-meta" id="asks-title">what you asked</h3>'
             f'{behind_line(v.behind)}<div class="asks-list" id="asks-list">{"".join(ask_row(q, v.session.directory) for q in v.asked)}</div>'
-            f'<details class="asks-earlier" id="asks-earlier" hidden><summary class="fold-head v-meta">{FOLD_CHEVRON}<span>earlier, before the handoff <b class="v-num"></b></span></summary><div class="asks-list"></div></details></section>')
+            f'<details class="asks-earlier" id="asks-earlier" hidden><summary class="fold-head v-meta">{FOLD_CHEVRON}<span>earlier, before the handoff <b class="v-num"></b><span class="asks-unopened"></span></span></summary><div class="asks-list"></div></details></section>')
 
 
 def behind_line(b: Behind) -> str:

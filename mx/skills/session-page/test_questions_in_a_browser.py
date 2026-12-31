@@ -83,13 +83,14 @@ def handed_off() -> tuple[Path, str, str, str]:
 
 
 @pytest.mark.starts_process
-def test_a_handoff_folds_what_was_answered_before_it_pinned_or_not_and_leaves_what_waits_for_an_answer() -> None:
+def test_a_handoff_folds_what_was_marked_seen_or_never_opened_and_leaves_what_waits_for_an_answer() -> None:
     page, pump, payer, lamp = handed_off()
     of_first = f"of session {FIRST[:8]} ({BEGAN:%Y-%m-%d})"
     before = {"staged": {}, "sent": {}, "asks": {pump: {"seen": True, "read": True}}, "again": {payer: f"Again, from turn 02 {of_first}: so who pays?"},
               "replies": {lamp: {"from": "turn 03", "quote": "so is the lamp on?", "words": "Since when?"}}}
     out = drive(page, """
 out["list"], out["fold"] = shown(), folded()
+out["line"] = frame().inner_text("#asks-earlier > summary")
 out["batch"] = frame().evaluate("waitingBatch()")
 out["left there"] = page.evaluate("[Object.values(elsewhere)[0].again, Object.values(elsewhere)[0].replies]")
 out["bar"] = frame().evaluate("[...document.querySelectorAll('#scroll-bar .tick')].map((t) => t.getAttribute('aria-label').split('You asked').length - 1)")
@@ -100,12 +101,39 @@ again_loaded()
 out["reloaded"] = [shown(), folded()]
 """, tab=hub_tab(page, None, {FIRST: before}))
     assert out["list"] == [["Is it raining?", FRESH, PINNED], ["Who pays?", NONE, PINNED]] and out["fold"] == [False, 2]
+    assert out["line"].endswith("2, 1 not opened yet"), "the lamp"
     assert out["unfolded"] == [*out["list"], ["Is the lamp on?", FRESH, EARLIER], ["Why is the pump loud?", READ, EARLIER]]
     assert out["reloaded"] == [out["unfolded"], [True, 2]], "the fold stays as it was left, and the marks are kept here"
     assert out["bar"] == [1], "the scroll bar has this context's question alone"
     assert out["batch"] == (
         f"Again, my question from turn 02 {of_first}:\n> so who pays?\n\nOn my question from turn 03 {of_first}:\n> so is the lamp on?\n\nSince when?\n\n---"), "the first staged by a page from before replies"
     assert out["left there"] == [{}, {}], "staged on one page alone"
+
+
+@pytest.mark.starts_process
+def test_a_question_left_pinned_after_it_was_opened_stays_pinned_over_handoffs_until_it_is_marked_seen() -> None:
+    second, pump, _, lamp = handed_off()
+    pages = [second]
+    for day, session, before in ((2, THIRD, SECOND), (3, "44444444-0000-4000-8000-000000000000", THIRD)):
+        here = Context(session, day=day, before=before)
+        here.turn("and on", "x")
+        pages.append(here.render())
+    read, rows = """
+out["list"], out["fold"] = shown(), folded()
+out["tip"] = ask("lamp").locator("summary [data-ask-act=pin]").get_attribute("data-tip")
+""", []
+    kept = {FIRST: {"staged": {}, "sent": {}, "asks": {lamp: {"read": True}}}}
+    for page, session, steps in zip(pages, (SECOND, THIRD, ""), ("", 'pin("lamp"); out["seen"] = shown()', ""), strict=True):
+        rows.append(drive(page, read + steps + """
+out["kept"] = page.evaluate("saved.at(-1)")
+""", tab=hub_tab(page, None, kept)))
+        kept = {session: rows[-1]["kept"]}
+    first, then, last = rows
+    waits, still = ["Who pays?", NONE, PINNED], ["Is the lamp on?", READ, PINNED]
+    assert first["list"] == [["Is it raining?", FRESH, PINNED], still, waits] and first["fold"] == [False, 1], "the pump was never opened"
+    assert then["list"] == [still, waits] and then["fold"] == [False, 2]
+    assert "over later ones too" in then["tip"] and then["seen"] == [waits]
+    assert last["list"] == [waits] and last["fold"] == [False, 3]
 
 
 @pytest.mark.starts_process
