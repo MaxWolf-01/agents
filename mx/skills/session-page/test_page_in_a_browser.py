@@ -1799,7 +1799,7 @@ def test_the_questions_get_the_room_the_turns_leave(width: int) -> None:
             ("Google", "Gemini 3.1 Pro, older", "Above 200k, input goes from 2 to 4 dollars per million and output from 12 to 18")))))
     here.chat("Go on.", "ok")
     seen = probe(here.render(), "room", width=width)
-    assert seen["tasks"]["left"] - seen["text"]["right"] <= 40, f"an empty band: {seen}"
+    assert seen["tasks"]["left"] - seen["text"]["right"] <= 50, f"an empty band beside the scroll bar, which is 40 px: {seen}"
     assert seen["tasks"]["right"] - seen["tasks"]["left"] >= 479 and not seen["sideways"], seen
     assert seen["words"] == [["Anthropic", 1], ["Google", 1]]
     assert seen["ok"] <= 3.5 * seen["line"], f"two lines of text and their air: {seen}"

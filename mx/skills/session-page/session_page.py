@@ -2300,7 +2300,8 @@ def marks_of(v: View) -> dict[str, list[dict[str, str]]]:
         for item in held_here((*t.questions, *t.todos), settled):
             out = outcome(item, settled)
             if out is None or out.answered:
-                state = {"kind": "open"} if out is None or settled[item.handle].how == "taken over" else {"kind": "answered", "answer": text(out.glance)}
+                how = settled.get(item.handle)
+                state = {"kind": "open"} if out is None or how and how.how == "taken over" else {"kind": "answered", "answer": text(out.glance)}
                 marks.setdefault(block_id(t), []).append({"item": item.handle, "words": text(inline(item.headline)), **state})
     for step in walk(v.session.plan):
         if step.state == "done" and step.landed and (at := landed_at(step.landed, v)):
