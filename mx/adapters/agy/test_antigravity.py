@@ -319,7 +319,7 @@ def test_the_live_hook_is_all_that_runs_before_a_call() -> None:
 
 def test_agy_runs_each_hook_on_the_events_it_is_for() -> None:
     """The oracle is what a Claude Code session gets at the same moments (`mx/hooks/hooks.json`)."""
-    runs = [(event, entry.get("matcher"), [w.rsplit("/", 1)[-1] for w in h["command"].split() if w.startswith("./") or w in ("turn-end", "context-new", "checkpoint", "started", "ended")])
+    runs = [(event, entry.get("matcher"), [w.rsplit("/", 1)[-1] for w in h["command"].split() if w.startswith("./") or w in ("turn-end", "context-new", "checkpoint", "start", "started", "ended")])
             for named in json.loads((MX / "hooks.json").read_text()).values() for event, entries in named.items()
             for entry in entries for h in entry.get("hooks", [entry])]
     assert sorted(runs, key=str) == sorted([
@@ -328,6 +328,8 @@ def test_agy_runs_each_hook_on_the_events_it_is_for() -> None:
         ("SessionStart", None, ["agy_when.py", "context-new", "start_hook.py"]),
         ("SessionStart", None, ["agy_when.py", "context-new", "checkpoint.py", "started"]),
         ("PreInvocation", None, ["agy_when.py", "context-new", "start_hook.py"]),
+        ("SessionStart", None, ["agy_when.py", "context-new", "checkpoint.py", "start"]),
+        ("PreInvocation", None, ["agy_when.py", "context-new", "checkpoint.py", "start"]),
         ("PreInvocation", None, ["checkpoint.py", "checkpoint"]),
         ("PreInvocation", None, ["agy_live.sh"]),
         ("PreToolUse", "*", ["agy_live.sh"]),

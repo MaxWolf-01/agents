@@ -1,10 +1,11 @@
 """What is of the user's work for an employer, by what the user declares and not by a model's reading.
 
 `~/.config/container-hub/profiles.json`, the profiles `container-hub --help` describes, is where it is declared: a profile that
-owns directories (`paths`) is an employer's, unless it is the default, which is the user's own. What is run on its account or in
-one of its directories is the employer's, and so is a text that names a path in one of them or holds one of its `words`, which
+owns directories (`paths`) is an employer's, unless it is the default, which is the user's own. What is run in one of its
+directories is the employer's, and so is a text that names a path in one of them or holds one of its `words`, which
 are its name alone where it lists none.
 A user whose employer's profile has an everyday name, such as "work", therefore lists the words themselves.
+Its account alone is weaker evidence, which `ran_at` counts and `owns` does not.
 """
 
 import json

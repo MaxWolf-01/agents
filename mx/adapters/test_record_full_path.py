@@ -14,6 +14,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import tempfile
 import threading
@@ -392,7 +393,7 @@ def agent_repo(own_home: Path) -> Path:
     (work / "pickup").symlink_to(ROOT / "mx/skills/handoff/pickup.py")
     (work / "hand-off").write_text("""#!/bin/sh -e
 mkdir -p agent/handoffs
-printf -- '---\\nsession: %s\\n---\\n\\n# Next\\n\\nGo on.\\n' "$(session-page --id)" > "agent/handoffs/$1.md"
+printf -- '---\\nsession: %s\\ngoes-on: here\\n---\\n\\n# Next\\n\\nGo on.\\n' "$(session-page --id)" > "agent/handoffs/$1.md"
 git -C agent add handoffs
 git -C agent commit -qm "hand off $1"
 """)
@@ -570,6 +571,32 @@ def test_a_context_cleared_after_a_handoff_is_offered_it(start: Callable[..., Re
 
 
 @pytest.mark.starts_process
+@pytest.mark.skipif(not THERE[Claude], reason="needs claude")
+def test_a_session_goes_on_in_a_fresh_context_when_it_judges_so_with_nobody_pressing(host: Callable[..., Real], agent_repo: Path, own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a hub that runs by its path, and a context under every mark."""
+    socket = Path(os.environ["TMUX_TMPDIR"]) / "hub"
+    monkeypatch.setenv("CONTAINER_HUB_SOCKET", str(socket))
+    with (own_home / "hub.log").open("w") as log:
+        hub = subprocess.Popen([ROOT / "mx/bin/container-hub", "--socket", socket, "--url", "http://hub.invalid"], stderr=log)
+    try:
+        until(socket.exists, lambda: (own_home / "hub.log").read_text())
+        window = host(Claude)
+        assert window.says("said first")
+        session, wrote = window.record()["id"], window.context()
+        hands_off(window, agent_repo, "next")
+        told = lambda of: next((said for said in Model.heard if of in said), "")
+        until(lambda: told(f"Continue from {agent_repo}/handoffs/next.md: first run"), lambda: f"it does not go on:\n{window.screen()}\n{(own_home / 'hub.log').read_text()}")
+        assert told("can go on in a fresh context whenever you judge it worth it"), "it was not told that it may"
+        assert "said first" not in told(f"Continue from {agent_repo}/handoffs/next.md: first run"), "the context is not a fresh one"
+        assert (window.record()["id"], [c["id"] for c in window.record()["contexts"]]) == (session, [wrote, window.context()])
+        units = lambda: [u["unit"] for u in json.loads(subprocess.run(["curl", "-s", "--unix-socket", socket, "http://hub/api/hub"], capture_output=True, text=True).stdout)["units"] if u["unit"] != "loose"]
+        until(lambda: units() == [window.context()], lambda: f"the hub does not list the one session: {units()}")
+    finally:
+        hub.terminate()
+        hub.wait()
+
+
+@pytest.mark.starts_process
 @pytest.mark.parametrize("then", HARNESSES[1:])
 @pytest.mark.needs("claude")
 def test_a_session_goes_on_in_another_program_and_back(host: Callable[..., Real], agent_repo: Path, own_home: Path, then: type[Real]) -> None:
@@ -635,6 +662,32 @@ def test_a_renewal_reads_the_whole_of_an_idle_session_and_leaves_no_trace_in_it(
     assert {str(path): (before.get(path, b"")[-400:], after.get(path, b"")[-400:]) for path in before.keys() | after.keys() if before.get(path) != after.get(path)} == {}
     [pause] = json.loads(subprocess.run([*command, "show", "--json"], capture_output=True, text=True, check=True).stdout)["open"]
     assert (pause["session"], pause["size"], [one["read"] for one in pause["renewals"]]) == (record["id"], 90_052, [90_000])
+
+
+@pytest.mark.needs("claude")
+@pytest.mark.starts_process
+def test_an_idle_session_past_its_last_renewal_is_asked_to_hand_off_in_its_own_pane(host: Callable[..., Real], agent_repo: Path, own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Model, "usage", {"input_tokens": 2, "cache_read_input_tokens": 310_000, "cache_creation_input_tokens": 50, "output_tokens": 5,
+                                         "cache_creation": {"ephemeral_1h_input_tokens": 50, "ephemeral_5m_input_tokens": 0}})
+    session = host(Claude)
+    assert session.says("said first")
+    record, command = session.record(), [str(ROOT / "mx/bin/idle-caches")]
+    renew = lambda: subprocess.run([*command, "renew", "--times", "0", "--every", "0.0001"], capture_output=True, text=True, timeout=120).stdout
+    with tempfile.TemporaryDirectory(prefix="hub-") as there, socket.socket(socket.AF_UNIX) as hub:
+        hub.bind(f"{there}/hub.sock")
+        hub.listen()
+        monkeypatch.setenv("CONTAINER_HUB_SOCKET", f"{there}/hub.sock")
+        session.types("half a thought", enter=False)
+        assert "not handed off: the input box" in renew()
+        tmux("send-keys", "-t", session.pane, "C-u")
+        until(lambda: "half a thought" not in session.shown(), lambda: f"the draft stays:\n{session.screen()}")
+        assert renew().startswith(f"{record['code']}: ")
+    until(lambda: any("asked by idle-caches" in said and "A handoff is the conversation compacted" in said for said in Model.heard), lambda: f"the skill did not run:\n{session.screen()}")
+    until(lambda: session.state() == "idle", lambda: f"its turn did not end:\n{session.screen()}")
+    renew()
+    [pause] = json.loads(subprocess.run([*command, "show", "--json"], capture_output=True, text=True, check=True).stdout)["ended"]
+    assert (pause["session"], pause["how"]) == (record["id"], "asked to hand off")
+    assert pause["came_of"]["spent_usd"] != 0, "the request reads as its user's own prompt, before the first call of the handoff"
 
 
 @pytest.fixture

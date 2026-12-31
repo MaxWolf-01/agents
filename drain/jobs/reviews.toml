@@ -1,2 +1,2 @@
 command = "./drain/read-public reviews"
-budgets = ["agy/gemini"]
+budgets = ["agy/gemini", "agy/3p"]

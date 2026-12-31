@@ -1,7 +1,7 @@
 """What a session leaves the context that picks its handoff up (`pickup.py`): the questions, to-dos and plan steps its
 page holds open, and the jobs and dispatched workers that still run, its own and those of the contexts before it.
 
-The new session's page takes them over as they stand: the questions and to-dos, under their own tags, as the record
+The new context's page takes them over as they stand: the questions and to-dos, under their own tags, as the record
 `session_page.CARRIED`, and the plan steps as the new `plan`. From then on they wait there alone: the page before reads that
 record and links to them (`session_page.taken_over`), so a session's items go to the first that picks them up.
 A context's jobs are those whose meta names it, and its workers those `dispatch` has it on its register for.
@@ -11,7 +11,7 @@ Only this machine is asked, and only for these, so a worker's line says what was
 import os
 import re
 import subprocess
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -20,7 +20,7 @@ from pathlib import Path
 from base_harness import entries_from_the_start, homes, led, records, session_id, transcript_of
 from narrator import LINK_TARGET
 from session_page import (
-    CARRIED, FRONTMATTER, LEAD, PAGE, STAMP, URL, Question, RecordError, Session, TicketQuestion, ToDo, account, file_part, local_file,
+    CARRIED, FRONTMATTER, LEAD, PAGE, SINCE, STAMP, URL, Question, RecordError, Session, TicketQuestion, ToDo, account, file_part, local_file,
     draws_pages, kept_in, open_todos, pages_directory, predecessor, read_session, sessions_before, split_sections, waits,
 )
 from session_plan import PLAN, PlanStep, plan_text, undone, walk
@@ -51,6 +51,7 @@ class LeftOpen:
     questions: tuple[Question | TicketQuestion, ...] = ()
     todos: tuple[ToDo, ...] = ()
     written: tuple[str, ...] = ()  # each of the questions, then each of the to-dos, as its record has it, its links absolute
+    since: tuple[tuple[str, datetime], ...] = ()  # the handle of each, with when the record that asked it was written
     steps: tuple[PlanStep, ...] = ()
     running: tuple[str, ...] = ()  # the jobs and workers, a line of markdown each
     unknown: tuple[str, ...] = ()  # what could not be learned of them, a line each
@@ -83,6 +84,7 @@ def left_open(session: str, ask: Ask = asked) -> LeftOpen:
     return replace(
         left, page=directory / PAGE, questions=tuple(q for _, q in questions), todos=tuple(d for _, d in todos),
         written=tuple(as_written(turn.path, item, page) for turn, item in [*questions, *todos]),
+        since=tuple((item.handle, turn.since.get(item.handle) or datetime.fromtimestamp(turn.path.stat().st_mtime, UTC)) for turn, item in [*questions, *todos]),
         steps=steps, at=max((r.written or datetime.fromtimestamp(r.path.stat().st_mtime, UTC) for r in records), default=left.at))
 
 
@@ -92,9 +94,15 @@ def left_open(session: str, ask: Ask = asked) -> LeftOpen:
 def line_of(session: str) -> dict[str, Path | None]:
     """The session and each one before it that a handoff led on from, the newest first, with its directory where it has
     a page."""
+    return {d.name: d if (d / PAGE).is_file() else None for d in contexts_from(session)}
+
+
+def contexts_from(session: str) -> Iterator[Path]:
+    """The directories of the session and of each one before it, the newest first, each where it is or would be."""
     # the session that asks knows the agent repo, which may hold the page of the one it asks for
     first = kept_in(pages_directory(account(), session_id() or session), session)
-    return {d.name: d if (d / PAGE).is_file() else None for d in (first, *sessions_before(first))}
+    yield first
+    yield from sessions_before(first)
 
 
 def transcript(session: str) -> Path | None:
@@ -212,7 +220,8 @@ def put_on_page(left: LeftOpen) -> Path | None:
 def record_of(left: LeftOpen, at: datetime) -> str:
     asked = len(left.questions)
     # `written` before this session began, so its Stop hook reads the record as none this turn wrote
-    sections = [f"---\ndate: {at.astimezone():%Y-%m-%d}\n{STAMP}: {at.isoformat()}\n---", f"# Carried over from the context before: {counted(left)}",
+    since = "".join([f"{SINCE}:\n", *(f"  {handle}: {asked.isoformat()}\n" for handle, asked in left.since)] if left.since else [])
+    sections = [f"---\ndate: {at.astimezone():%Y-%m-%d}\n{STAMP}: {at.isoformat()}\n{since}---", f"# Carried over from the context before: {counted(left)}",
                 "\n".join([*(f"- Still running: {line}" for line in left.running), *(f"- Not known: {line}" for line in left.unknown)]),
                 "\n".join(["## Questions\n", *left.written[:asked]] if asked else []),
                 "\n".join(["## To do\n", *left.written[asked:]] if left.todos else [])]

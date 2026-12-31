@@ -35,9 +35,9 @@ def plans_said(says: Callable[[], str]) -> list[Plan]:
     return [Plan(name, error=why) for name in MODEL_GROUPS]
 
 
-def plan_of(account: str) -> str:
-    """The Gemini models', the only ones mx runs on agy, whatever the account: agy has one sign-in."""
-    return "gemini"
+def plan_of(account: str, model: str) -> str:
+    """The plan of the group `model` is in, whatever the account: agy has one sign-in."""
+    return next((group for group, opens in MODEL_GROUPS.items() if model.startswith(opens)), "3p")
 
 
 def reported(env: dict[str, str] | None = None) -> str:

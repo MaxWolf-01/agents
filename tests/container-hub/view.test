@@ -1617,6 +1617,8 @@ def what_a_tab_reads_as_it_opens(w: World) -> None:
     w.registered(work, w.t0 - 307, account=".claude-work")
     w.opened(w.page("show/work/index.html", "<h1>work</h1>"), work)
     fakes.kept_status(w.home, work, w.home / ".claude-work", time.time(), limits=[fakes.week_limit(10, time.time() + 3700)])
+    until(lambda: any(u["unit"] == ORCHESTRATOR and u.get("needs_you") for u in w.api("/api/hub")["units"]),
+          "the hub's index to have read the new turn record before the fresh tab opens")
     page, indexed, visited, loads, slow = w.context.new_page(), [], [], [], []
     details = Details(page)
     page.on("requestfinished", lambda r: r.url.endswith("/api/hub") and indexed.append(r))
@@ -1824,6 +1826,80 @@ def a_session_has_an_address(w: World) -> None:
     account.click()
     v.go_back()
     settles("back to one hidden meanwhile is the homepage, which says so", (home, True), lambda: (at(), f"session {work[:8]} is hidden on the rail" in w.log()))
+
+
+@scenario
+def a_session_goes_on_in_another_context(w: World) -> None:
+    """The tab stays in the session as its context is replaced: one address, the box and the pages as they stand. Which unit
+    a key names is held by hosts.test.ts, what the hub makes of the unit by test_contexts.py."""
+    v, session, after = w.view, "k7m4xffffffffff2", session_id(0x31)
+    p = Pane(w)
+    fakes.recorded(w.home, session, ANSWERING)
+    at = lambda page=v: reading(lambda: (w.current(page), page.evaluate("location.pathname")))()
+    box = f"{BOX}.querySelector('textarea')"
+    settles("a session's address is what it is called, once that is known", (ANSWERING, "/u/k7m4"), lambda: (w.hears(lambda: None), at())[1])
+    beside = lambda: w.frame_at("/unit-1/index.html")
+    beside().evaluate("window.typed = 'a comment half typed'")
+    v.evaluate(f"{SIDEBAR_PAGE}.contentWindow.typed = 'on the page'")
+    p.focus()
+    v.keyboard.type("half a thought")
+    v.evaluate(f"{box}.dataset.same = 1")
+    until(lambda: w.api("/api/draft", {"unit": ANSWERING}).get("draft") == "half a thought", "the hub to hold the words")
+    order, steps, panes = w.rail(), v.evaluate("history.length"), v.evaluate("JSON.stringify(ws.getDocument().root)")
+
+    w.registered(after, w.t0 - 301, pid=p.pid, started=p.started, tmux=p.target)
+    (w.home / ".claude/sessions" / f"{ANSWERING[:8]}.json").unlink()
+    fakes.recorded(w.home, session, ANSWERING, after)
+    settles("the session goes on in another context, and the tab stays in it at the same address", (after, "/u/k7m4"), at)
+    w.settle()
+    check("...in its place on the rail, with no new step back", ([after if u == ANSWERING else u for u in order], steps), (w.rail(), v.evaluate("history.length")))
+    check("...its panes as they stood", panes, v.evaluate("JSON.stringify(ws.getDocument().root)"))
+    check("...no page of it loaded anew, the session's own included", ["a comment half typed", "on the page"],
+          [beside().evaluate("window.typed"), v.evaluate(f"{SIDEBAR_PAGE}.contentWindow.typed")])
+    check("...the words in its box where they were typed, the keyboard with them", ["half a thought", "1", True],
+          v.evaluate(f"[{box}.value, {box}.dataset.same, document.activeElement === {box}]"))
+    v.keyboard.type(", gone on")
+    settles("...kept for the context it is in now", "half a thought, gone on", lambda: w.api("/api/draft", {"unit": after}).get("draft"))
+
+    notes = fakes.page(w.home / "notes/plan.html", "<!doctype html><h1>Notes on the plan</h1>")
+    for context, said in ((ANSWERING, "The plan"), (after, "The build")):
+        there = w.home / ".claude/session-pages" / context
+        (there / "turns").mkdir(parents=True, exist_ok=True)
+        (there / "turns/01.md").write_text(f"---\ndate: 2026-12-27\n---\n\n# {said}\n\nSee [the notes]({notes}).\n")
+        if context == after:
+            (there / "previous").write_text(ANSWERING)
+            (there / "handoff.md").write_text("# What the plan left\n")
+        render_session_page(there, w.home)
+    headlines = "[...document.querySelectorAll('.turn .hl')].map((el) => el.textContent.trim())"
+    settles("its page is the new context's once that is there", ["The build"], lambda: v.evaluate(f"{SIDEBAR_PAGE}?.contentWindow.eval({json.dumps(headlines)}) ?? null"))
+    its = w.frame_of(after)
+    its.click(".earlier-turns")
+    settles("...which goes on by the turns of the context before, in place", (["The build", "The plan"], after), lambda: (its.evaluate(headlines), w.current()))
+    its.click(".context-end .stop a")
+    settles("...and what that one handed over opens from where it ended", "What the plan left", lambda: w.frame_at("/handoff.md").locator("h1").inner_text())
+    alone = w.context.new_page()
+    alone.goto(its.url)
+    alone.click(".earlier-turns")
+    alone.wait_for_function("document.querySelectorAll('details.turn').length === 2")
+    alone.evaluate("[...document.querySelectorAll('details.turn')].at(-1).open = true")
+    with w.context.expect_page() as opened:
+        alone.locator("details.turn").last.get_by_text("the notes").click()
+    check("a file its turns link opens from the page in a tab of its own too", f"/f{urllib.parse.quote(str(notes))}", urllib.parse.urlsplit(opened.value.url).path)
+    opened.value.close()
+    alone.close()
+    v.bring_to_front()
+    v.keyboard.press("Control+Alt+0")
+    settles("(home)", (None, "/"), at)
+    v.go_back()
+    settles("back leads into it from a step taken before", (after, "/u/k7m4"), at)
+    v.reload()
+    v.wait_for_function("window.wc && ws.views().length > 0")
+    settles("a reload stays in it", ((after, "/u/k7m4"), "half a thought, gone on"), lambda: (at(), v.evaluate(f"{box}?.value")))
+    for named in (ANSWERING, after, "k7m4"):
+        tab = w.context.new_page()
+        tab.goto(f"{w.origin}/u/{named}")
+        settles(f"a tab opened at {named} is in it", (after, "/u/k7m4"), lambda: at(tab))
+        tab.close()
 
 
 @scenario
@@ -2049,8 +2125,22 @@ def the_queue(w: World) -> None:
     cards = lambda: v.locator("#queue-overlay .q-card").count()
     first, second = "Which layout does the picker take?", "Upload the raw logs"
 
-    v.keyboard.press("Control+Alt+Space")
-    settles("ctrl+alt+space opens it over the view, the keyboard on it", (first, "qc"), lambda: (hand(), v.evaluate("document.activeElement.className")))
+    v.keyboard.press("Meta+w")
+    settles("super+w opens it over the view, the keyboard on it", (first, "qc"), lambda: (hand(), v.evaluate("document.activeElement.className")))
+    keys = lambda: v.locator("#queue-overlay .q-k:visible").count() > 0
+    v.clock.install()
+    v.keyboard.down("Control")
+    settles("holding ctrl shows the list's keys", True, keys)
+    v.keyboard.down("Alt")
+    check("...until alt joins it, for the hub's own", False, keys())
+    v.clock.run_for(5000)
+    check("...however long both are held", False, keys())
+    v.keyboard.up("Alt")
+    v.keyboard.up("Control")
+    v.keyboard.down("Control")
+    settles("...and ctrl alone again shows them", True, keys)
+    v.keyboard.up("Control")
+    check("...until it is let go", False, keys())
     order, judged = lambda: v.locator("#queue-overlay .q-card h3").all_text_contents(), json.loads((w.scratch / "judgments.json").read_text())
     judgments = lambda items: (w.scratch / "judgments.json").write_text(json.dumps(items))
     judgments({f"{ANSWERING}/Q1": {**judged[f"{ANSWERING}/Q1"], "urgent": 2}, f"{ANSWERING}/A1": {**judged[f"{ANSWERING}/A1"], "urgent": 3}})
@@ -2194,13 +2284,75 @@ def the_queue(w: World) -> None:
     narrow.goto(w.origin + "/")
     narrow.wait_for_function("window.wc && wc.state.units.some((u) => u.asks?.length)")
     narrow.evaluate("document.activeElement.blur()")
-    narrow.keyboard.press("Control+Alt+Space")
+    narrow.keyboard.press("Meta+w")
     narrow.locator("#queue-overlay .q-field").wait_for()
     check("where an item was placed, and the plan, are kept in another tab", 1, narrow.locator("#queue-overlay [data-drop='3'] .q-drow").count())
     check("at 400 px nothing of it is wider than the window, the field's type large enough that iOS does not zoom", (True, True), tuple(narrow.evaluate(
         "[document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#queue-overlay *')].every((e) => e.getBoundingClientRect().right <= innerWidth + 1),"
         " parseFloat(getComputedStyle(document.querySelector('#queue-overlay .q-field')).fontSize) >= 16]")))
     narrow.close()
+
+
+@scenario
+def the_queue_by_the_address(w: World) -> None:
+    """In a browser for what one alone does with an address that differs in its fragment: what a key of the desktop sends the tab to."""
+    v, p = w.view, w.pane()
+    record = w.agent / "sessions" / ANSWERING / "turns" / "01.md"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
+    (w.scratch / "judgments.json").write_text(json.dumps({f"{ANSWERING}/Q1": {"urgent": 3, "important": 3, "why": "", "step": ""}}))
+    v.wait_for_function("wc.state.units.some((u) => u.asks?.length)")
+    v.evaluate("window.mark = 1")
+    listening = urllib.request.urlopen(w.origin + "/events/pages", timeout=PATIENCE)
+
+    def told() -> bool:
+        while True:
+            line = listening.readline().decode()
+            if line.startswith("data: ") and (event := json.loads(line[6:]))["type"] == "queue-away":
+                return event["back"]
+    at, before = v.url, v.evaluate("history.length")
+    go = lambda fragment: v.evaluate("(to) => location.replace(to)", at + fragment)
+    is_open = lambda: v.evaluate("[document.querySelectorAll('#queue-overlay.on').length, document.activeElement.className === 'qc']")
+    go("#waiting")
+    settles("#waiting opens the list over the view, the keyboard on it", [1, True], is_open)
+    check("...with nothing loaded anew, and the address and the history as they were", (1, at, before), (v.evaluate("window.mark"), v.url, v.evaluate("history.length")))
+    go("#waiting")
+    until(lambda: v.url == at, "the address read again")
+    check("...and asked for again leaves it open", [1, True], is_open())
+    v.locator("#queue-overlay .q-field").first.focus()
+    go("#waiting")
+    until(lambda: v.url == at, "the address read again")
+    check("...the keyboard in the answer it was in", True, v.evaluate("document.activeElement.matches('.q-field')"))
+    v.locator("#queue-overlay .qc").focus()
+    v.keyboard.press("Escape")
+    check("esc says you put it away", True, told())
+    go("#waiting-toggle")
+    settles("#waiting-toggle opens it too", [1, True], is_open)
+    go("#waiting-toggle")
+    check("...and puts it away, saying so", True, told())
+    settles("...with the list gone", 0, lambda: is_open()[0])
+    v.keyboard.press("Meta+w")
+    v.keyboard.press("Escape")  # opened in the tab: told to nobody, so what is told next is the last one's
+    go("#waiting")
+    settles("(open)", [1, True], is_open)
+    v.keyboard.press("Enter")
+    check("one left for a unit says you went on in the tab", False, told())
+    v.set_viewport_size({"width": 400, "height": 800})
+    go("#waiting")
+    settles("in a window as narrow as a phone it opens too", 1, lambda: is_open()[0])
+    v.keyboard.press("Escape")
+    check("...and esc says you put it away there too", True, told())
+    v.set_viewport_size(VIEWPORT)
+    v.keyboard.press("Meta+w")
+    go("#waiting")
+    until(lambda: v.url == at, "the address read again")
+    v.keyboard.press("Escape")
+    check("a list opened in the tab and then asked for by the address says it was put away", True, told())
+    v.goto("about:blank")
+    v.goto(at + "#waiting")
+    settles("a tab loaded at a unit's address with it has the list open", 1, lambda: is_open()[0])
+    v.keyboard.press("Escape")
+    check("...and says it was put away", True, told())
 
 
 @scenario
@@ -2215,13 +2367,13 @@ def what_the_queue_leaves_out(w: World) -> None:
                                                           "ticket/alpha:blue-buttons": {"urgent": 0, "important": 1, "why": "Nothing waits on it.", "step": "", "left": True}}))
     v.wait_for_function("wc.state.tracked?.items.length === 2 && Object.keys(wc.state.judged).length === 2")
     kept = lambda slug: {k: m[k] for m in [w.api("/api/hub")["queue"].get(f"ticket/alpha:{slug}", {})] for k in ("act", "word", "place") if k in m}
-    v.keyboard.press("Control+Alt+Space")
+    v.keyboard.press("Meta+w")
     v.locator("#queue-overlay .q-field").fill("yes, build it")
     v.keyboard.press("Control+Enter")
     settles("ctrl+enter in a ticket's field leaves the word on it", {"act": "done", "word": "yes, build it"}, lambda: kept("retry-uploads"))
     v.locator("#queue-overlay details[data-fold=left] summary").click()
     v.keyboard.press("Escape")
-    v.keyboard.press("Control+Alt+Space")
+    v.keyboard.press("Meta+w")
     v.keyboard.press("p")
     v.keyboard.press("p")
     settles("what is left out stays unfolded over a redraw, what is off the list folded", {"left": True, "away": False},
@@ -2251,7 +2403,7 @@ def what_waits_is_ranked(w: World) -> None:
     settles("...and one press there starts it", ("asked\n", "hypervisor starts"), lambda: (asked.read_text() if asked.exists() else "", off()))
     fakes.page(state, json.dumps({"pid": os.getpid(), "started": SELF_STARTED, "last": began - 1, "next": began + 36000, "running": False, "every": 36000}))
     settles("...which the rail then says no more of", None, off)
-    v.keyboard.press("Control+Alt+Space")
+    v.keyboard.press("Meta+w")
     shown = lambda: v.locator("#queue-overlay .q-rank span").all_text_contents()
     settles("the list's button says when the next ranking is", ["rank", "in 10 h"], shown)
     v.clock.fast_forward(18_000_000)
@@ -2320,6 +2472,118 @@ def with_plugin_page(w: World) -> Pane:
     render_session_page(p.session_page.parent)
     w.opened(p.session_page, ANSWERING)
     return p
+
+
+@scenario
+def replies_in_the_session_box(w: World) -> None:
+    """a-question-is-replied-to-with-a-quote: a reply to a question the user asked is typed in the hub's box under its quote,
+    and outlives a reload and a send that failed. What it sends and where a quote leads in the page is held by
+    mx/skills/session-page/test_questions_in_a_browser.py."""
+    p, v = with_plugin_page(w), w.view
+    asked = [{"title": title, "words": words, "answer": "The city."} for title, words in (("Who pays?", "so who pays?"), ("Is the lamp on?", "is the lamp on, " + "and so on, " * 40))]
+    (p.session_page.parent / "questions.json").write_text(json.dumps({"turns": {"t01": {"at": "2026-12-28T09:00:00+00:00", "asked": asked, "answered": []}}, "failed": {}}))
+    render_session_page(p.session_page.parent)
+    w.opened(p.session_page, ANSWERING)
+    page = lambda tab=v: w.frame_at(f"/{ANSWERING}/index.html", tab)
+    fields = lambda tab=v: tab.locator("#session-box .replies textarea")
+    shown = lambda tab=v: [fields(tab).evaluate_all("(all) => all.map((f) => f.value)"), tab.locator("#session-box .quoted .words").all_text_contents()]
+    typing = lambda n, tab=v: fields(tab).nth(n).evaluate("(f) => document.activeElement === f")
+    loaded = lambda tab=v: tab.wait_for_function(f"!!{SIDEBAR_PAGE}?.contentWindow.waitingReplies?.()")
+
+    def reply(title: str, tab=v) -> None:
+        page(tab).click("#views [data-view=tasks]")  # a page this narrow shows its turns or its tasks
+        row = page(tab).locator(".ask", has_text=title)
+        if row.get_attribute("open") is None:
+            row.locator("summary").click()
+        row.locator("[data-ask-act=reply]").click()
+    page().wait_for_selector(".ask", state="attached")
+    loaded()
+    reply("Who pays?")
+    settles("reply puts the quote over the box, the keyboard in the field under it", ([[""], ["so who pays?"]], True), lambda: (shown(), typing(0)))
+    v.keyboard.type("and the pump?")
+    page().locator(".ask", has_text="Is the lamp on?").locator("summary").focus()
+    v.keyboard.press("w")
+    settles("w replies too, its letter not typed into the field", (["and the pump?", ""], True), lambda: (shown()[0], typing(1)))
+    v.keyboard.type("Since when?")
+    check("a long question is cut to two lines, and nothing is wider than the box", (True, True), (
+        v.locator("#session-box .quoted .words").nth(1).evaluate("(q) => q.clientHeight < 45 && q.scrollHeight > q.clientHeight"), v.locator("#session-box").evaluate("(b) => b.scrollWidth <= b.clientWidth")))
+    until(lambda: "Since when?" in json.dumps(w.api("/api/staged", {"unit": ANSWERING})), "the hub with the words")
+    held = []
+    intercept(v, "**/api/staged", held.append)
+    v.keyboard.type("!")
+    until(lambda: held or v.evaluate("0"), "the save under way")
+    check("the page is not reloaded while the words are being saved", True, page().evaluate("reloadWouldLose()"))
+    held.pop().continue_()
+    v.unroute("**/api/staged")
+    until(lambda: "Since when?!" in json.dumps(w.api("/api/staged", {"unit": ANSWERING})), "the hub with them")
+    v.keyboard.press("Backspace")
+    render_session_page(p.session_page.parent)
+    w.opened(p.session_page, ANSWERING)
+    v.keyboard.type(" Say.")
+    settles("typing goes on while the page is rendered again", ["and the pump?", "Since when? Say."], lambda: shown()[0])
+    until(lambda: "Say." in json.dumps(w.api("/api/staged", {"unit": ANSWERING})), "the hub with the words typed meanwhile")
+    v.reload()
+    settles("a reload of the tab keeps both", ["and the pump?", "Since when? Say."], lambda: shown()[0])
+    intercept(v, "**/api/type", lambda route: route.fulfill(status=502, json={"ok": False, "error": "no tmux server runs"}))
+    fields().nth(1).click()
+    v.keyboard.press("Enter")
+    settles("a send that failed leaves them", ("not sent: no tmux server runs", ["and the pump?", "Since when? Say."]), lambda: (p.how(), shown()[0]))
+    v.unroute("**/api/type")
+    line = v.locator("#session-box .line textarea")
+    page().click("#views [data-view=tasks]")
+    page().click('.t-row[data-handle="Q1"] .pill[data-pick=a]')
+    fields().nth(1).click()
+    v.keyboard.press("Enter")
+    settles("with an answer staged too, enter opens the review, the keyboard staying in the reply", (True, True), lambda: (page().evaluate("reviewing"), typing(1)))
+    v.keyboard.press("Escape")
+    settles("...as esc leaves it", (False, True), lambda: (page().evaluate("reviewing"), typing(1)))
+    page().click('.t-row[data-handle="Q1"] .pill[data-pick=a]')
+    page().evaluate("document.querySelector('.turn').open = false")
+    v.locator("#session-box .quoted").nth(0).click()
+    settles("a click on a quote opens the turn that asked", True, lambda: page().evaluate("document.querySelector('.turn').open"))
+    grip, tall = v.locator("#box-grip").bounding_box(), line.bounding_box()["height"]
+    v.mouse.move(grip["x"] + 50, grip["y"] + 3)
+    v.mouse.down()
+    v.mouse.move(grip["x"] + 50, grip["y"] - 57)
+    v.mouse.up()
+    settles("a drag on the box's edge sizes the box's words, not a reply", True, lambda: abs(line.bounding_box()["height"] - tall - 60) <= 1)
+    v.locator("#box-grip").dblclick()
+    intercept(v, "**/api/staged", held.append)
+    render_session_page(p.session_page.parent)
+    w.opened(p.session_page, ANSWERING)
+    until(lambda: held or v.evaluate("0"), "the page reading what is staged")
+    line.click()
+    v.keyboard.type("hold")
+    v.keyboard.press("Enter")
+    settles("enter while the page loads sends nothing and says so", ("not sent: the session page, which keeps your replies, is still loading", b""), lambda: (p.how(), p.arrived()))
+    for route in held:
+        route.continue_()
+    v.unroute("**/api/staged")
+    loaded()
+    line.fill("")
+    v.locator("#session-box .out").nth(0).click()
+    settles("one is taken out, the keyboard in the box", (["Since when? Say."], True), lambda: (shown()[0], v.evaluate(f"document.activeElement === {BOX}.querySelector('.line textarea')")))
+    v.keyboard.type("and go")
+    v.keyboard.press("Enter")
+    settles("enter sends the reply, then the box's words under a rule", (True, [[], []]), lambda: (
+        p.arrived().startswith(b"\x1b[200~On my question from turn 01:\r> is the lamp on, and so on,") and p.arrived().endswith(b"\r\rSince when? Say.\r\r---\r\rand go\x1b[201~\r"), shown()))
+    settles("...the message on the page has the quote as a control", 1, lambda: page().locator("#hub-sent .quoted").count())
+    page().click("#views [data-view=turns]")
+    page().evaluate("document.querySelector('.turn').open = false")
+    page().click("#hub-sent .quoted")
+    settles("...which opens the turn that asked", True, lambda: page().evaluate("document.querySelector('.turn').open"))
+
+    ph = phone_tab(w)
+    try:
+        ph.locator(f'#units a[data-session="{ANSWERING}"] .name').tap()
+        loaded(ph)
+        reply("Who pays?", ph)
+        settles("on a phone too", ([[""], ["so who pays?"]], True, True), lambda: (shown(ph), typing(0, ph), ph.evaluate("document.documentElement.scrollWidth <= innerWidth")))
+        ph.keyboard.type("me?")
+        ph.locator("#session-box .send").tap()
+        settles("...and its button sends it", True, lambda: p.arrived().endswith(b"\x1b[200~On my question from turn 01:\r> so who pays?\r\rme?\x1b[201~\r"))
+    finally:
+        ph.context.close()
 
 
 @scenario
@@ -3206,9 +3470,10 @@ def a_peers_session(w: World) -> None:
         w.context.on("request", lambda r: asked.append(urllib.parse.urlsplit(r.url).path) if "/api/" in r.url else None)
 
         def quiet() -> None:
-            """The reads the tab makes as its streams open, the relay's "reached" among them, done with."""
+            """The reads the tab makes as its streams open, the relay's "reached" among them, and the peer's paced
+            follow-up round (PACE = 2 s) done with."""
             while (before := len(asked)) or not before:
-                v.wait_for_timeout(1500)
+                v.wait_for_timeout(2500)
                 if len(asked) == before:
                     return asked.clear()
         ctx = lambda session: v.evaluate(f"document.querySelector('#units a[data-session=\"{session}\"] .ctx')?.textContent ?? null")
@@ -3248,7 +3513,7 @@ def a_peers_session(w: World) -> None:
         lap.api("/api/open", {"target": str(asking / "index.html"), "session": PEER})
         (w.scratch / "judgments.json").write_text(json.dumps({f"{PEER}/A1": {"urgent": 2, "important": 3, "why": "", "step": ""}}))
         v.wait_for_function("wc.state.units.some((u) => u.asks?.length)")
-        v.keyboard.press("Control+Alt+Space")
+        v.keyboard.press("Meta+w")
         field = v.locator("#queue-overlay .q-field")
         field.wait_for()
         field.evaluate(GIVE_FILE, ["paste", "b.pdf"])
@@ -3720,6 +3985,34 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
         until(lambda: w.current() == lap.key, "laptop's unit")
         w.settle()
         check_in_hub("laptop", "/h/laptop", laptop, lap_md_id)
+
+
+@scenario
+def a_silent_peer_answers_within_100ms_and_says_from_when(w: World) -> None:
+    """the-hub-answers-at-once-on-a-busy-machine (AC1): with a peer that answers nothing, no read stays open in the
+    browser longer than 100 ms, and what is shown of it says from when it is."""
+    with slow_line(w) as line:
+        line.hold()
+        page = w.context.new_page()
+        page.on("pageerror", lambda e: w.errors.append(str(e)))
+        try:
+            page.goto(w.origin + "/", wait_until="commit")
+            page.wait_for_function(f"window.wc && {ON_RAIL}('laptop') === {len(FAR)}", timeout=30000)
+            reads = page.evaluate("""performance.getEntriesByType("resource")
+                .filter((e) => /^\\/h\\/laptop\\/api\\/(hub|u\\/)/.test(new URL(e.name).pathname))
+                .map((e) => ({ path: new URL(e.name).pathname, ms: e.responseEnd - e.fetchStart }))""")
+            most = max((r["ms"] for r in reads), default=-1.0)
+            check(f"every read of the silent peer finishes within 100 ms in the browser ({len(reads)} reads, max {most:.1f} ms)",
+                  (True, True),
+                  (len(reads) > 0, most < 100.0))
+            settles("what is shown of the silent peer says from when it is", True,
+                    lambda: page.evaluate("""(() => {
+                        const stale = document.getElementById('stale-hosts').textContent;
+                        const down = [...document.querySelectorAll('#aside-units h2')].map((h) => h.textContent).join('\\n');
+                        return /laptop.*as read at \\d\\d:\\d\\d/.test(stale + '\\n' + down);
+                    })()"""), within=15)
+        finally:
+            page.close()
 
 
 # ---- running them

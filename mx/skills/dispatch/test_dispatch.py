@@ -150,10 +150,13 @@ if command -v zsh > /dev/null && ! cmp -s <(words bash -c) <(words zsh -f -c); t
     exit 255
 fi
 cd "$REMOTE_HOME" 2> /dev/null || cd /
+# A push hands its ssh none of git's own variables, and the repo it reaches would be tidied up in the background.
+export GIT_CONFIG_COUNT=${GIT_CONFIG_COUNT:-1} GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false
 HOME=$REMOTE_HOME exec bash -c "$*"
 """
 FAKE_SCP = """#!/usr/bin/env bash
-files=(); for a; do [[ $a == -* ]] || files+=("$a"); done
+while [[ ${1:-} == -* ]]; do case $1 in -o) shift 2 ;; *) shift ;; esac; done
+files=("$@")
 dest=${files[-1]#*:}; [[ $dest == /* ]] || dest=$REMOTE_HOME/$dest
 cp "${files[@]:0:${#files[@]}-1}" "$dest"
 """
@@ -325,6 +328,11 @@ def environment(toy: Path, **extra: str) -> dict[str, str]:
     if not (bin_dir / "hosts").exists():
         (bin_dir / "hosts").write_text("#!/bin/sh\nexit 0\n")
         (bin_dir / "hosts").chmod(0o755)
+    # No machine keeps an order of workers (`queue`'s exit 4), so no check puts one in the machine's own queue, whose worker would
+    # then start for real, unless the check put a queue there.
+    if not (bin_dir / "queue").exists():
+        (bin_dir / "queue").write_text("#!/bin/sh\nexit 4\n")
+        (bin_dir / "queue").chmod(0o755)
     # The machine's slots are the check's own, never this machine's: a take is refused while
     # $HOME/slots-full exists, and each call is kept in $HOME/host-slots.calls with whether the
     # process it names carries its word, which is how the real one tells a live holder.
@@ -1806,15 +1814,15 @@ def test_a_gemini_spawn_on_a_host_that_cannot_run_agy_says_which_and_starts_noth
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-@pytest.mark.parametrize("model, harness", [("sonnet", "claude"), ("gemini-4-neon", "agy")])
+@pytest.mark.parametrize("model, harness", [("sonnet", "claude"), ("gemini-4-neon", "agy"), ("agy/claude-opus-5-5", "agy")])
 def test_the_models_name_picks_the_harness_the_runner_is_handed(toy: Path, staged: Path, model: str, harness: str) -> None:
-    """A gemini-* model runs on agy and any other on Claude Code, which is unchanged: no agy command
-    runs for it, and claude is brought current as before. For a gemini-* model no claude command runs, and agy, the
+    """A gemini-* model and one named `agy/` run on agy and any other on Claude Code, which is unchanged: no agy command
+    runs for it, and claude is brought current as before. For one on agy no claude command runs, and agy, the
     host's package, is never updated."""
     state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
     bin_dir = toy.parent / "bin"
     (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
-        "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s on %s\\n' \"$slug\" \"${DISPATCH_HARNESS:-unset}\""))
+        "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s on %s as %s\\n' \"$slug\" \"${DISPATCH_HARNESS:-unset}\" \"$3\""))
     env = environment(toy, CLAUDE_CONFIG_DIR=str(toy.parent / "profile"))
     (toy.parent / "home" / "HOST.md").write_text("---\nhost: toy\nisolated: true\n---\n")
     (bin_dir / "agy").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{bin_dir / "agy.calls"}"\n'
@@ -1826,7 +1834,7 @@ def test_the_models_name_picks_the_harness_the_runner_is_handed(toy: Path, stage
     waited(toy)
 
     assert said.returncode == 0, said.stderr
-    assert f"stub: built warm-preset on {harness}\n" in "".join(p.read_text() for p in state.glob("*.log"))
+    assert f"stub: built warm-preset on {harness} as {model}\n" in "".join(p.read_text() for p in state.glob("*.log"))
     if harness == "claude":
         claude_calls = (bin_dir / "claude.calls").read_text().splitlines()
         assert f" -l CLAUDE_CONFIG_DIR={toy.parent / 'profile'} DISPATCH_HARNESS=claude " in said.stderr, said.stderr
@@ -4490,6 +4498,7 @@ def test_a_spawn_handed_to_the_queue_starts_there_and_its_wait_sees_the_run_end(
     _, env = fake_remote(toy, MACHINES_FILE=str(toy.parent / "machines.json"), QUEUE_DIR=str(toy.parent / "queue"))
     user, _, machine = HERE.partition("@")
     queue, room = (toy.parent / "bin" / name for name in ("queue", "room"))
+    queue.unlink()
     queue.symlink_to(SKILL.resolve().parents[1] / "bin" / "queue")
     # What this machine has free is no matter of the check's.
     room.unlink()

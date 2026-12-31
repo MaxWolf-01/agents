@@ -4,7 +4,7 @@
 # dependencies = ["playwright"]
 # ///
 """Drive the page `ratings serve` shows for a file of texts, by key, by swipe and with a comment, and read the
-verdicts back through `ratings list`. Skips with no Chromium."""
+verdicts back through `ratings list`; then tag a folder's pictures by key on the tags scale. Skips with no Chromium."""
 
 import contextlib
 import json
@@ -55,6 +55,8 @@ def drive(page) -> None:
     settles("and judged anew", "Second title", shown)
     page.get_by_role("button", name="back").click()
     settles("back is a button", "First title", shown)
+    check("and an item rated before shows its rating", ("Good", "1 / 5 · 1 rated"),
+          (page.locator(".cell.on").evaluate("c => c.firstChild.textContent"), page.locator("#count").inner_text()))
     page.get_by_role("button", name="next unrated").click()
     settles("and so is the next unrated one", "Second title", shown)
     page.keyboard.press("ArrowLeft")
@@ -127,9 +129,54 @@ def undoing(page) -> None:
     check("in the log too", [("First", "Good", None), ("Second", "Good", "on the second")], kept())
 
 
+def tag(page) -> None:
+    def tags() -> dict[str, list[str]]:
+        out = subprocess.run([RATINGS, "list", str(pictures), "--scale", "tags", "--json"], capture_output=True, text=True, check=True).stdout
+        return {Path(r["paths"][0]).stem: r["rating"] for r in json.loads(out)}
+
+    shown = lambda: page.locator("#name").inner_text()[0]  # noqa: E731
+    for key in "3122":
+        page.keyboard.press(key)
+    check("tag keys light their cells and stay on the item", ("a", ["people", "food"]),
+          (shown(), page.eval_on_selector_all(".cell.on", "cs => cs.map(c => c.firstChild.textContent)")))
+    check("and save nothing yet", {}, tags())
+    page.keyboard.press("c")
+    page.keyboard.type("blurred")
+    page.keyboard.press("Enter")
+    settles("a comment is kept", "blurred", lambda: page.locator("#note").inner_text())
+    check("and leaves the tags lit", 2, page.locator(".cell.on").count())
+    page.keyboard.press("Enter")
+    settles("Enter moves on", "b", shown)
+    page.keyboard.press("Enter")
+    settles("on an item with none set too", "c", shown)
+    page.keyboard.press("1")
+    page.keyboard.press("0")
+    settles("and so does 0", "d", shown)
+    page.keyboard.press("2")
+    page.keyboard.press("[")
+    settles("stepping back shows the one before", "c", shown)
+    check("each saved its set, stepping away too", {"a": ["people", "food"], "b": [], "c": [], "d": ["text"]}, tags())
+    page.keyboard.press("1")
+    page.keyboard.press("[")
+    settles("back once more", "b", shown)
+    page.keyboard.press("3")
+    page.keyboard.press("u")
+    settles("undo goes back to the last one saved", "c", shown)
+    check("to the set it had before, keeping the one it left", {"a": ["people", "food"], "b": ["food"], "c": [], "d": ["text"]}, tags())
+    page.get_by_role("button", name="back").click()
+    page.get_by_role("button", name="back").click()
+    settles("back at the first", "a", shown)
+    check("its saved tags lit", ["people", "food"], page.eval_on_selector_all(".cell.on", "cs => cs.map(c => c.firstChild.textContent)"))
+    page.get_by_role("button", name="next", exact=False).first.click()
+    settles("a look at it changes nothing", "b", shown)
+    page.locator(".cell", has_text="people").click()
+    page.get_by_role("button", name="save and on").click()
+    settles("a tap saves too, as on a phone", {"a": ["people", "food"], "b": ["people", "food"], "c": [], "d": ["text"]}, tags)
+
+
 @contextlib.contextmanager
-def served(file: Path):
-    server = subprocess.Popen([RATINGS, "serve", str(file), "--port", "0", "--ask", "Titles: would you click it?"], stderr=subprocess.PIPE, text=True)
+def served(file: Path, *flags: str):
+    server = subprocess.Popen([RATINGS, "serve", str(file), "--port", "0", *flags], stderr=subprocess.PIPE, text=True)
     try:
         yield next(m[0] for line in server.stderr if (m := re.search(r"http://\S+", line)))
     finally:
@@ -141,8 +188,12 @@ undone = file.with_name("undone.txt")
 undone.write_text("First\nSecond\nThird\n")
 passages = file.with_name("passages.md")
 passages.write_text("A sentence of a passage that goes on. " * 80 + "\n\nA short one.\n")
+pictures = Path(tempfile.mkdtemp())
+for n, name in enumerate("abcd"):   # tiny, each its own content
+    (pictures / f"{name}.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{n + 1}" height="1"/>')
 try:
-    with sync_playwright() as p, served(file) as titles, served(passages) as long, served(undone) as again:
+    with (sync_playwright() as p, served(file, "--ask", "Titles: would you click it?") as titles, served(passages) as long, served(undone) as again,
+          served(pictures, "--scale", "tags", "--tags", "people", "text", "food") as tagged):
         browser = chromium(p)
         page = browser.new_page()
         page.route(re.compile(r"^https?://(?!127\.0\.0\.1)"), lambda route: None)  # what leaves this machine is never answered
@@ -153,6 +204,8 @@ try:
         scroll(browser, long)
         page.goto(again)
         undoing(page)
+        page.goto(tagged)
+        tag(page)
         browser.close()
 except Skip as e:
     skip(str(e))

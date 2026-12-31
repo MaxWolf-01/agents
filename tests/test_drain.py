@@ -527,6 +527,22 @@ def test_a_limit_ends_with_its_week_unless_it_was_set_for_every_week(tmp_path: P
     assert drain.decide(log.state, {}, "agy/3p", now + 60).why.startswith("the week has reset")
 
 
+@pytest.mark.parametrize(("again", "rate"), [({"lapse_hours": 12.0}, 0), ({"lapse_hours": 24.0}, 0), ({"rate": 25.0}, 25), ({"rate": 25.0, "lapse_hours": 6.0}, 25)],
+                         ids=["when it lapses", "when it lapses, as it was", "the same limit", "the same limit, and when it lapses"])
+def test_only_a_limit_set_again_after_the_reset_holds_in_the_new_week(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, again: dict, rate: float) -> None:
+    monkeypatch.setattr(drain, "DIR", tmp_path)
+    monkeypatch.setattr(drain, "LOG", tmp_path / "log.jsonl")
+    now = time.time()
+    with drain.Log() as log:
+        monkeypatch.setattr(time, "time", lambda: now)
+        drain.limit(log, BUDGET, "max", "", rate=25.0)
+        log.append("reading", "loop", read_at=now, budgets={BUDGET: {"used": 90, "resets_at": now + 60, "five_hour": None}})
+        monkeypatch.setattr(time, "time", lambda: now + 90)
+        drain.limit(log, BUDGET, "max", "", **again)
+        drain.expire(log, now + 100)
+        assert log.state.limits[BUDGET].rate == rate
+
+
 @pytest.mark.parametrize(("back", "used", "rate"), [(9 * 86400, 30, 0), (9 * 86400, 0, 0), (2 * 86400, 50, 25)],
                          ids=["a week later", "a week later, with nothing used yet", "in the same week"])
 def test_a_limit_set_while_no_loop_ran_ends_with_its_week_all_the_same(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, back: float, used: float, rate: float) -> None:
@@ -1345,6 +1361,119 @@ def test_the_loop_starts_a_lapsing_week_when_its_last_day_begins_and_tells_the_h
     assert [e["budget"] for e in desktop.log("lapse")] == [BUDGET]
 
 
+def untouched(desktop: Desktop, opened_by: Callable[[], float | None]) -> None:
+    """Has the meter give no reset until `opened_by` gives the time the week was first used, and then one a week after that."""
+    def meter(command: list[str]) -> tuple[int, str, str]:
+        used = 2 * len(desktop.paid) if (first := opened_by()) else 0
+        return 0, json.dumps({b: {"used": used if b == BUDGET else 0, "resets_at": first + WEEK if first and b == BUDGET else None, "five_hour": None}
+                              for b in command[1:]}), ""
+
+    desktop.answers["meter"] = meter
+
+
+def test_a_week_nobody_has_used_is_opened_by_one_item_and_used_up_in_its_last_hours(desktop: Desktop) -> None:
+    began = desktop.stand.now
+    desktop.own.says("set", BUDGET, "--lapse-hours", "160")
+    untouched(desktop, lambda: next((e["at"] for e in desktop.log("start")), None))
+    desktop.stand.run(lambda: len(desktop.paid) == 3)
+    first, second = (e["at"] for e in desktop.log("start")[:2])
+    assert first < began + 60 and first + 8 * 3600 <= second < first + 8 * 3600 + 120
+    assert [e["used"] for e in desktop.log("lapse")] == [2]
+
+
+def test_a_week_that_shows_no_reset_after_its_one_item_gets_no_other_and_nobody_is_told(desktop: Desktop) -> None:
+    ends = desktop.stand.now + 86400
+    desktop.own.job("stand-in", f'command = "job"\nbudgets = ["claude/personal", "{BUDGET}"]\n')
+    untouched(desktop, lambda: None)
+    desktop.stand.run(lambda: desktop.stand.now > ends)
+    assert desktop.told == [] and [e["budget"] for e in desktop.log("start")] == [BUDGET]
+    assert "; an item was started " in (said := desktop.own.says("status")) and "to open the week, and no reading gives the reset yet" in said
+
+
+@pytest.mark.parametrize("off", [("pause",), ("set", BUDGET, "--rate", "0"), ("set", BUDGET, "--lapse-left", "100"), ("set", BUDGET, "--lapse-hours", "0")],
+                         ids=" ".join)
+def test_a_budget_switched_off_or_paused_by_hand_is_not_opened(desktop: Desktop, off: tuple) -> None:
+    ends = desktop.stand.now + 6 * 3600
+    untouched(desktop, lambda: None)
+    desktop.own.says(*off, "--who", "max")
+    desktop.stand.run(lambda: desktop.stand.now > ends)
+    assert desktop.log("start") == []
+
+
+@pytest.mark.parametrize("answer", [(4, "", "no route"), (1, '{"item": "8"}', "it is bad")], ids=["no connection", "a failure"])
+def test_an_item_that_did_not_get_done_leaves_the_week_to_another_after_the_next_reading(desktop: Desktop, answer: tuple) -> None:
+    untouched(desktop, lambda: None)
+    desktop.answers["one"] = lambda command: answer if len(desktop.log("start")) == 1 else (desktop.paid.append("8"), (0, '{"item": "8"}', ""))[1]
+    ends = desktop.stand.now + 6 * 3600
+    desktop.stand.run(lambda: desktop.stand.now > ends)
+    assert [e["outcome"] for e in desktop.log("end")][1:] == ["done"]
+    assert any(desktop.log("end")[0]["at"] < e["read_at"] <= desktop.log("start")[1]["at"] for e in desktop.log("reading"))
+
+
+def test_a_week_nobody_has_used_waits_for_a_job_to_have_work_and_nobody_is_told(desktop: Desktop) -> None:
+    left, desktop.left = desktop.left, []
+    ends = desktop.stand.now + 6 * 3600
+    untouched(desktop, lambda: None)
+    desktop.stand.run(lambda: desktop.stand.now > ends)
+    assert desktop.told == [] and desktop.paid == []
+    desktop.left = left
+    desktop.stand.run(lambda: len(desktop.paid) == 1)
+
+
+def test_a_budget_with_a_rate_works_on_beside_one_nobody_has_used_that_its_jobs_prefer(desktop: Desktop) -> None:
+    desktop.own.job("stand-in", f'command = "job"\nbudgets = ["{BUDGET}", "agy/3p"]\n')
+    untouched(desktop, lambda: None)
+    desktop.own.says("set", "agy/3p", "--rate", "5", "--who", "hypervisor")
+    desktop.stand.run(lambda: {e["budget"] for e in desktop.log("start")} == {BUDGET, "agy/3p"} and len(desktop.paid) >= 2)
+    assert desktop.told == []
+
+
+def test_each_week_nobody_has_used_is_opened_once(own) -> None:
+    own.job("videos", VIDEOS)
+    now = 1_800_000_000.0
+    own.monkeypatch.setattr(drain, "time", SimpleNamespace(time=lambda: now, strftime=time.strftime, localtime=time.localtime))
+    opens = lambda: says_of(own) == "videos is next"
+
+    def shows(resets_in: float | None) -> None:
+        nonlocal now
+        now += 60
+        put("reading", read_at=now, budgets={BUDGET: {"used": 0, "resets_at": resets_in and now + resets_in, "five_hour": None}})
+
+    def ends(run: str) -> None:
+        put("end", run=run, outcome="done", item=run, title=run)
+
+    shows(3600)
+    put("start", run="of the week before", budget=BUDGET, job="videos", entry=None)
+    shows(None)
+    assert not opens(), "what still runs may open it"
+    ends("of the week before")
+    shows(None)
+    assert opens()
+    put("start", run="first", budget=BUDGET, job="videos", entry=None)
+    ends("first")
+    shows(None)
+    assert not opens()
+    now += WEEK
+    shows(None)
+    assert opens(), "no reset showed for a whole week"
+    put("start", run="second", budget=BUDGET, job="videos", entry=None)
+    ends("second")
+    shows(WEEK)
+    assert not opens()
+    now += 2 * 86400
+    shows(None)
+    assert opens(), "the week ended before its reset was due"
+
+
+def test_a_job_opens_a_week_nobody_has_used_though_it_has_work_on_a_budget_it_prefers(own) -> None:
+    own.job("papers", f'command = "true"\nbudgets = ["{BUDGET}", "agy/3p"]\n')
+    own.says("set", BUDGET, "--rate", "1")
+    now = drain.time.time()
+    put("reading", read_at=now, budgets={BUDGET: {"used": 9, "resets_at": now + WEEK, "five_hour": None}, "agy/3p": {"used": 0, "resets_at": None, "five_hour": None}})
+    assert says_of(own, "agy/3p") == "papers is next"
+    assert "no reading gives the reset yet, so one item is to open the week" in own.says("status")
+
+
 def test_hours_no_loop_ran_are_put_to_no_limit(desktop: Desktop) -> None:
     began = desktop.stand.now
     reset = began + 86400
@@ -1363,7 +1492,7 @@ def test_the_results_of_a_job_are_listed_the_last_first_and_printed_whole(own) -
     kept = own.home / "state/results/posts"
     kept.mkdir(parents=True)
     for at, name in enumerate(("one", "two"), 1_800_000_000):
-        (kept / f"{name}.md").write_text(f'---\nitem: "https://x/{name}"\ntitle: "Post: {name}"\n---\n\nIt says {name}.\n')
+        (kept / f"{name}.md").write_text(f'---\nitem: "https://x/{name}"\ntitle: "Post: {name}"\nsaid: "a line\u2028 and one more"\n---\n\nIt says {name}.\n')
         os.utime(kept / f"{name}.md", (at, at))
     (kept / ".half-written").write_text("---\n")
     (kept / "notes.md").write_text("What somebody left here.\n")
@@ -1471,14 +1600,15 @@ def test_a_machine_that_has_nothing_to_start_now_leaves_what_was_due_in_the_stat
     assert retros_of(own)["left"] == {"claude/personal": {**DUE, "new": 0}}
 
 
-def test_every_job_of_this_repo_loads_and_those_on_gemini_are_the_ones_cleared_for_it(own) -> None:
+def test_every_job_of_this_repo_loads_and_those_on_antigravity_are_the_ones_cleared_for_it(own) -> None:
     own.monkeypatch.setattr(drain, "JOBS", drain.REPO / "drain/jobs")
     jobs, errors = drain.load_jobs()
     assert errors == []
     for job in jobs.values():
         assert all(os.access(part, os.X_OK) for part in job.command if part.startswith(str(drain.REPO)))
-    # A name more is a decision: whatever such a job reads on Gemini has to be public text.
-    assert {name for name, job in jobs.items() if BUDGET in job.budgets} == {"papers", "posts", "reviews", "videos"}
+    # A name more is max's decision. What these read is public text, and of his private repos what drain/read-public reviews.
+    assert {name for name, job in jobs.items() if BUDGET in job.budgets} == {"papers", "posts", "reviews", "talks", "videos"}
+    assert {name for name, job in jobs.items() if "agy/3p" in job.budgets} == {"papers", "posts", "reviews"}
 
 
 @pytest.mark.parametrize(("week", "why"), [*((week, "the meter said ") for week in (

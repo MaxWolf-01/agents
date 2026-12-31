@@ -18,6 +18,9 @@ from .disk_watch import Disk
 LOOSE = "loose"
 """The unit of the pages no session opened."""
 
+UNITS = ("units",)
+"""The disk watch's reader of the names of the units' state files."""
+
 REVIEW_SAYS = "a hub started for review: it types into no session, reloads none, and keeps what you mark in a copy of its state, gone once it stops"
 
 PLACES = range(1, 6)
@@ -65,13 +68,31 @@ class Kept:
         return {"key": key, "session": None if key == LOOSE else key, "roots": {}, "members": [], "visited": 0,
                 "dismissed": 0, "started": self.clock.time()}
 
+    def marks_file(self) -> Path:
+        """The user's marks on what waits on them, by item id (`user_queue.actions.Acts.marks`)."""
+        return self.state / "queue.json"
+
+    def goes_on(self, data: dict, key: str) -> None:
+        """The unit `data` is kept under `key` from now on, with the marks on what it asks and the words in its box, before
+        those the box there holds. What is staged on its session page stays under the key before, where the next page takes
+        it from."""
+        before = data["key"]
+        self.save({**data, "key": key})
+        words, there = self.under_way_file("draft", before), self.under_way_file("draft", key)
+        if held := read_json(words):
+            write_json(there, "\n\n".join(filter(None, [held, read_json(there)])))
+            words.unlink()
+        marks = read_json(self.marks_file()) or {}
+        if of := [item for item in marks if item.rpartition("/")[0] == before]:
+            write_json(self.marks_file(), {**{f"{key}/{item.rpartition('/')[2]}": marks[item] for item in of}, **{i: m for i, m in marks.items() if i not in of}})
+        self.state_file(before).unlink(missing_ok=True)
+
     def join(self, q: queue.Queue) -> None:
-        """The listener hears from now on: the disk watch makes a round due, which tells it what a round under way while it
+        """The listener hears from now on: the disk watch wakes for a round, which tells it what a round under way while it
         read its digest told the others."""
         with self.lock:
             self.listeners.append(q)
-        with self.disk.reading:
-            self.disk.watch.told = min(self.disk.watch.told, self.disk.watch.reads - 1)
+        self.disk.watch.ask()
 
     def broadcast(self, event: dict, pages: bool = False) -> None:
         """Every hub tab is told, and with `pages` every page that listens for itself."""
@@ -80,12 +101,17 @@ class Kept:
         for q in qs:
             q.put(event)
 
+    def tell_queue_closed(self, body: dict) -> tuple[int, dict]:
+        self.broadcast({"type": "queue-away", "back": body["back"]}, pages=True)
+        return 200, {"ok": True}
+
     def mark(self, what: str, body: dict) -> tuple[int, dict]:
         with self.lock:
             key = body["unit"]
             data = self.load(key)
             if data is None:
                 return 404, {"error": f"no unit {key}"}
+            cleared: list[str] = []
             if what == "close":
                 found = [m for m in data["members"] if m["id"] == body["id"]]
                 if not found:
@@ -110,12 +136,15 @@ class Kept:
                     if held and held["key"] != key and (held.get("pinned") or {}).get("place") == place:
                         held.pop("pinned")
                         self.save(held)
+                        cleared.append(held["key"])
                 data.update(pinned={"place": place, "at": self.clock.time()}, dismissed=0)
             elif what == "unpin":
                 data.pop("pinned", None)
             self.save(data)
+            at = self.clock.time()
+        self.disk.watch.ask(key, *cleared)
         self.broadcast({"type": what, **body})
-        return 200, {"ok": True}
+        return 200, {"ok": True, "at": at}
 
     def unit_names(self) -> list[str]:
         """The names of the units' state files."""
@@ -145,9 +174,10 @@ class Kept:
     def under_way_file(self, kind: str, key: str) -> Path:
         return self.state / kind / (key_path(key) + ".json")
 
-    def under_way(self, kind: str, keeps: type, body: dict) -> tuple[int, dict]:
+    def under_way(self, kind: str, keeps: type, body: dict, of: str | None = None) -> tuple[int, dict]:
         """What the user has under way in a unit and has not sent: the answers staged on its session page (`staged`, whose
-        shape the page's script keeps) or the words in its box (`draft`). One file per session in --state, written before
+        shape the page's script keeps) or the words in its box (`draft`). `of` is the unit where the key given is one of
+        its earlier contexts. One file per context in --state, written before
         the answer, so a crash of the browser or the laptop loses none of it, and read by any tab of any browser. It goes
         once it is dropped: null or empty.
 
@@ -155,8 +185,7 @@ class Kept:
         serves can read the stream."""
         key = str(body["unit"])
         path = self.under_way_file(kind, key)
-        # what was staged outlives its unit: the session that goes on from this one brings it along
-        if key == LOOSE or self.load(key) is None and not path.exists():
+        if key == LOOSE or self.load(of or key) is None and not path.exists():  # what was staged outlives its unit
             return 404, {"error": f"no unit {key}"}
         if kind not in body:
             return 200, {kind: read_json(path)}

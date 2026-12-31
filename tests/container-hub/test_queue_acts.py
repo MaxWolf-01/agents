@@ -4,10 +4,12 @@ into a real one."""
 
 import json
 import os
+import queue
 import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from hypothesis import HealthCheck, given, settings
@@ -17,6 +19,7 @@ import unfinished
 from check import bin_module
 from fakes import InProcess, load, page
 from hub.hub_state import write_json
+from hub.server import ROUTES
 from hub.session.ownership import USER
 from hub.units import disk_event
 from hub.user_queue import actions
@@ -244,7 +247,7 @@ def test_the_hub_tabs_are_told_when_an_item_is_back(w: InProcess, typed: list[st
 
 def test_marks_from_before_the_acts_had_names_still_hold(w: InProcess, typed: list[str]) -> None:
     sig = actions.waiting(index(w))[TODO]["sig"]
-    write_json(w.hub.acts.marks_file(), {TODO: {"sig": sig, "at": NOON, "dismissed": True, "place": [1, 1]}})
+    write_json(w.hub.kept.marks_file(), {TODO: {"sig": sig, "at": NOON, "dismissed": True, "place": [1, 1]}})
     assert marks(w) == {TODO: {"act": "let-go", "place": [1, 1]}}
 
 
@@ -369,7 +372,7 @@ MOVES = st.lists(st.tuples(st.sampled_from([TODO, LANDLORD]), st.sampled_from([
 def test_after_any_acts_the_session_knows_done_from_not_done(w: InProcess, typed: list[str], moves: list) -> None:
     """What the session was last told of its to-do is what the hub holds of it, and nothing it was told twice."""
     w.clock.now = NOON
-    write_json(w.hub.acts.marks_file(), {})
+    write_json(w.hub.kept.marks_file(), {})
     typed.clear()
     for key, body, later in moves:
         w.clock.tick(later)
@@ -387,12 +390,12 @@ def failed_five_times(unfinished: Unfinished, name: str) -> None:
 def test_work_set_aside_waits_on_him_from_this_machine_and_from_a_workers_until_he_takes_it_up(w: InProcess, typed: list[str]) -> None:
     here, copied = Unfinished(w.home / unfinished.IN_A_HOME), w.home / ".local/share/session-copies/lamp"
     there = Unfinished(w.home / "worker")
-    for name in ("agent", USER):
+    for name in ("a-worker", USER):
         (copied / name / unfinished.IN_A_HOME).mkdir(parents=True)
         (copied / f"{name}.pulled.json").write_text("{}")
     failed_five_times(here, "job:build")
     failed_five_times(there, "hv:wait")
-    there.store.copy(copied / "agent" / unfinished.IN_A_HOME / unfinished.COPY)
+    there.store.copy(copied / "a-worker" / unfinished.IN_A_HOME / unfinished.COPY)
     there.store.copy(copied / USER / unfinished.IN_A_HOME / unfinished.COPY)  # his own there, which the hub there lists
     here.put("job:running", go=["job-end", "go"])
 
@@ -400,7 +403,7 @@ def test_work_set_aside_waits_on_him_from_this_machine_and_from_a_workers_until_
         return {i["title"]: i for i in index(w)["life"]["items"] if i["source"] == "unfinished"}
     assert listed().keys() == {"job:build", "hv:wait"}
     assert "no pane takes it" in listed()["job:build"]["detail"] and "`unfinished resume job:build`" in listed()["job:build"]["detail"]
-    assert "as agent on lamp" in listed()["hv:wait"]["detail"]
+    assert "as a-worker on lamp" in listed()["hv:wait"]["detail"]
 
     key = f"life/{listed()['job:build']['id']}"
     assert (act(w, key, "let-go")[0], marks(w)[key]["act"]) == (200, "let-go")
@@ -419,14 +422,14 @@ def with_a_record_of_another_shape(at: Path) -> None:
 
 @pytest.mark.parametrize("spoil", [lambda at: at.write_text("no database"), with_a_record_of_another_shape], ids=["no database", "another shape"])
 def test_a_copy_of_unfinished_work_that_cannot_be_read_is_named_and_the_rest_still_listed(w: InProcess, typed: list[str], spoil: Callable) -> None:
-    at = w.home / ".local/share/session-copies/lamp/agent" / unfinished.IN_A_HOME / unfinished.COPY
+    at = w.home / ".local/share/session-copies/lamp/a-worker" / unfinished.IN_A_HOME / unfinished.COPY
     at.parent.mkdir(parents=True)
     spoil(at)
-    (w.home / ".local/share/session-copies/lamp/agent.pulled.json").write_text("{}")
+    (w.home / ".local/share/session-copies/lamp/a-worker.pulled.json").write_text("{}")
     failed_five_times(Unfinished(w.home / unfinished.IN_A_HOME), "job:build")
     life = index(w)["life"]
     assert "job:build" in [i["title"] for i in life["items"]]
-    assert [(f["source"], f["of"]) for f in life["failed"]] == [("unfinished", "agent@lamp")]
+    assert [(f["source"], f["of"]) for f in life["failed"]] == [("unfinished", "a-worker@lamp")]
 
 
 def test_a_tab_is_told_once_work_is_set_aside(w: InProcess, typed: list[str]) -> None:
@@ -443,3 +446,12 @@ def test_a_tab_is_told_once_work_is_set_aside(w: InProcess, typed: list[str]) ->
     work.store.number_file().write_bytes(b"")
     work.show("job:build")
     assert disk_event([after], w.hub.units.view_digest())["type"] == "disk", "a database that was damaged is another file from then on"
+
+
+def test_how_a_list_shown_by_the_address_was_closed_is_told_to_what_follows_the_pages_events(w: InProcess) -> None:
+    follower: queue.Queue = queue.Queue()
+    w.hub.kept.page_listeners.append(follower)
+    route = next(r for r in ROUTES if r.address == "/api/queue/away")
+    for back in (True, False):
+        route.answer(SimpleNamespace(hub=w.hub, json=lambda: {"back": back}))
+    assert [follower.get_nowait() for _ in range(2)] == [{"type": "queue-away", "back": True}, {"type": "queue-away", "back": False}]

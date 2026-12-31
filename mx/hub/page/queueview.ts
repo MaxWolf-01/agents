@@ -1,4 +1,4 @@
-// What waits on you, drawn in the home under its first entry and over any view (ctrl+alt+space): the few to start now, or the matrix to plan on.
+// What waits on you, drawn in the home under its first entry and over any view (super+w): the few to start now, or the matrix to plan on.
 import { icon, QUEUE_ICONS } from "./icons.ts";
 import type { Whole } from "./reading.ts";
 import { agoWords, answerOf, appointments, atWords, AWAY, awayWords, dayTime, doneKey, gradeWords, heldTo, leftOut, lifeName, likely, nextOf, pastDeadline, QUADRANTS, quadrantOf, stands, stillIs, stopName, stopWords, typeable, unranked, untilWords, waiting,
@@ -98,7 +98,7 @@ function times({ times, other, late }: Later, i: Item, now: number): Part[] {
 }
 
 function unread({ read: { life, tracked, judgedFailed }, now }: Queue): Part[] {
-  const stale = (name: string, f: { why: string; read?: number | null }) => f.read && line(`${name} cannot be read now: its items are from ${atWords(f.read, now)}`, "q-said bad", f.why);
+  const stale = (name: string, f: { why: string; read?: number | null }) => f.read && line(`${name} cannot be read now, items as of ${atWords(f.read, now)}`, "q-said bad", f.why);
   const missing = tracked.failed.filter((f) => !f.read), aside = life.failed.filter((f) => f.of);
   return kept([...life.failed.filter((f) => !f.of).map((f) => stale(lifeName(f.source), f) || line(`lifelog listed nothing from ${lifeName(f.source)}`, "q-said bad", f.why)),
     aside.length && line(`the unfinished work set aside by ${aside.map((f) => f.of).join(", ")} could not be read`, "q-said bad", aside.map((f) => `${f.of}: ${f.why}`).join("\n")),
@@ -188,7 +188,7 @@ export function queueEntry(q: Pick<Queue, "all" | "read" | "project" | "now">, p
   if (!holds(q)) return [];
   const list = waiting(q.all, q.project), next = nextOf(list).length;
   return [h("button", { className: `queue-entry${picked ? " current" : ""}`, do: { pick: QUEUE },
-    title: `${list.length} wait on you, ${list.length - unranked(list)} of them ranked: the few to start now first, the rest one key away. ctrl+alt+space opens it over any view` },
+    title: `${list.length} wait on you, ${list.length - unranked(list)} of them ranked: the few to start now first, the rest one key away. super+w opens it over any view` },
   h("span", { textContent: "waiting on you" }), h("span", { className: next ? "q new" : "q", textContent: next ? `${next} now · ${list.length}` : list.length || "" })), h("div", { className: "sep" })];
 }
 export const holds = (q: Pick<Queue, "all" | "read" | "now">): boolean => q.all.length > 0 || appointments(q.read, q.now).length > 0;

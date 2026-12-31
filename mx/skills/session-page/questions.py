@@ -7,12 +7,15 @@ context has its answer in that context's file, so a context two sessions went on
 import json
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 QUESTIONS_FOUND = "questions.json"
 # Under a session's `turns/`, the record of what the page of the session before left open, which `pickup.py` writes and no
 # turn of the session's own does. Its questions and to-dos keep their tags, so the session's own number on from them.
 CARRIED = "00.md"
+# The id of a chat turn's block, and its record's name without the ending: when it was written, in UTC, so that names sort as times do.
+CHAT_ID = "chat-%Y%m%dT%H%M%SZ"
 
 
 @dataclass(frozen=True)
@@ -26,6 +29,11 @@ class Place:
     def number(self) -> str:
         """As the page numbers it; empty for a chat turn."""
         return self.turn[1:] if self.turn[1:].isdigit() else ""
+
+    @property
+    def ended(self) -> str:
+        """When a chat turn ended, to the minute, which its block's id says."""
+        return f"{datetime.strptime(self.turn, CHAT_ID).replace(tzinfo=UTC).astimezone():%Y-%m-%d %H:%M}"
 
 
 @dataclass(frozen=True)

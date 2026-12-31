@@ -23,7 +23,10 @@ class Tracker:
     """`agent/tickets` in the repo's main checkout, whichever worktree asked."""
     tickets: dict[str, dict]
     waits: list[dict]
-    """The tickets that wait on the user, a proposed one or one with an open question, whole, each with the slugs of the unfinished ones it holds up ("holds")."""
+    """The tickets that wait on the user, a proposed one or one with an open question, whole, each with the slugs of the unfinished ones it holds up ("holds") and
+    of the unread ones it hangs on, its ancestors and what blocks it ("hangs_on")."""
+    unread: dict[str, str]
+    """Why each ticket that does not read does not, by its slug, a `<file>:<line>: <reason>` per line. `tickets` holds them too, their status "unread"."""
 
     @property
     def agent(self) -> Path:
@@ -64,6 +67,8 @@ something in its terminal, which `waiting_for` names."""
 
 JOBS = ("jobs",)
 """The reader of the jobs that run."""
+REGISTRY = ("registry",)
+"""The reader of the session registry."""
 
 
 class Sources:
@@ -138,11 +143,15 @@ class Sources:
         root = Path(data["root"]).resolve()
         tickets = {t["slug"]: {"status": t["status"], "parent": t.get("parent"), "title": t.get("title") or t["slug"],
                                "diff": t.get("diff") or []} for t in data["tickets"]}
+        # a ticket missing from `tickets` is one that is gone, which would retire the units on its tree
+        tickets |= {t["slug"]: {"status": "unread", "parent": t["parent"], "title": t["slug"], "diff": []} for t in data["unread"]}
+        unread = {t["slug"]: "\n".join(f"{t['path']}:{r['line']}: {r['what']}" for r in t["refusals"]) for t in data["unread"]}
         self.roots[agent] = root
         unfinished = [t for t in data["tickets"] if t["status"] != "done"]
-        waits = [{**t, "questions": asked, "holds": [o["slug"] for o in unfinished if t["slug"] in o["blocked-by"]]} for t in unfinished
+        waits = [{**t, "questions": asked, "holds": [o["slug"] for o in unfinished if t["slug"] in o["blocked-by"]],
+                  "hangs_on": [slug for slug in dict.fromkeys([*t["ancestors"], *t["blocked-by"]]) if slug in unread]} for t in unfinished
                  if (asked := [q for q in t["questions"] if q["ruled"] is None]) or t["status"] == "proposed"]
-        return Tracker(root, tickets, waits)
+        return Tracker(root, tickets, waits, unread)
 
     def tracker_of(self, agent: Path, memo: Memo) -> Tracker | None:
         """tracker_at, once per `memo`."""
@@ -226,9 +235,12 @@ class Sources:
         return repo_name(code.parent / agent.name if (code := self.git_dir(agent.parent)) else agent.resolve())
 
     def session_tickets(self, agent: Path, session: str, memo: Memo, wait: bool = False) -> list[str]:
-        """The tickets a session's commits in an agent repo touched, the most recent first (session_log): a reader of the log
-        of its own, so that a commit has the unit of the session that made it read again alone."""
-        return memo.once((agent, "log", session), lambda: self.session_log(agent, memo, wait)[1].get(session, []))
+        """The tickets a session's commits in an agent repo touched, the most recent first, those of its latest context before
+        those of the ones before it (session_log): a reader of the log of its own, so that a commit has the unit of the session
+        that made it read again alone."""
+        contexts = [session, *reversed(self.contexts_before(session))]
+        return memo.once((agent, "log", session), lambda: list(dict.fromkeys(
+            slug for context in contexts for slug in self.session_log(agent, memo, wait)[1].get(context, []))))
 
     def shown_state(self, entry: dict, memo: Memo) -> str:
         """A running session's state as its unit shows it: a session whose turn ended on a shell or an agent
@@ -271,9 +283,11 @@ class Sources:
         return {"missed": pid is None and self.front_end.killed.installed(), "pid": pid}
 
     def mark_read(self, body: dict) -> tuple[int, dict]:
-        if (session := str(body["unit"])) in {record["id"] for record in self.front_end.killed.killed_sessions()}:
+        session = str(body["unit"])
+        if session in {record["id"] for record in self.front_end.killed.killed_sessions()}:
             self.front_end.killed.drop_killed(session)
-        return 200, {"ok": True}
+        self.disk.watch.ask(session)
+        return 200, {"ok": True, "at": self.clock.time()}
 
     def transcript(self, session: str, memo: Memo) -> Path | None:
         """A session's transcript, where there still is one."""
@@ -452,12 +466,23 @@ class Sources:
         """Whether a directory is one of this host's accounts, however it is spelled."""
         return account_of(path) in (account_of(a) for a in self.accounts())
 
-    def recorded(self, session: str | None, records: Path | None = None) -> dict[str, str]:
-        """What this host's records, or the given ones, say of the session a context is of: the code it is called by, and
-        what the session that started it is called; "" for what they do not have."""
+    def recorded(self, session: str | None, records: Path | None = None) -> dict:
+        """What this host's records, or the given ones, say of the session a context is of: the code it is called by, what
+        the session that started it is called, "" for what they do not have, and the contexts it went on from."""
         base_harness = self.front_end.base_harness
         record = session and base_harness.by_context(session, records)
-        return {"called": record["code"], "started_by": base_harness.started_by(record, records)} if record else {"called": "", "started_by": ""}
+        return {"called": record["code"] if record else "", "started_by": base_harness.started_by(record, records) if record else "",
+                "contexts": went_on_from(record, session) if record else []}
+
+    def contexts_of(self, named: str) -> list[str]:
+        """Every context of the session that `named` is a context, the id or the code of, the newest last."""
+        record = self.front_end.base_harness.by_context(named)
+        return [c["id"] for c in record["contexts"]] if record else []
+
+    def contexts_before(self, session: str) -> list[str]:
+        """The contexts the session of a context went on from to that one, the oldest first."""
+        record = self.front_end.base_harness.by_context(session)
+        return went_on_from(record, session) if record else []
 
     def dispatched(self, pid: int) -> bool:
         """A dispatched worker's process: it stays on the mx its run started with, and its environment says it is one."""
@@ -466,6 +491,13 @@ class Sources:
     def own_transcripts(self, session: str) -> list[Path]:
         """This host's own transcripts of a session, one per account and directory that ran it."""
         return self.front_end.written(session)
+
+
+def went_on_from(record: dict, context: str) -> list[str]:
+    """The contexts a session had before `context`, each once, the oldest first; none where the record lacks that one."""
+    ids = [c["id"] for c in record["contexts"]]
+    last = len(ids) - 1 - ids[::-1].index(context) if context in ids else 0
+    return [c for c in dict.fromkeys(ids[:last]) if c != context]
 
 
 def git_env() -> dict[str, str]:

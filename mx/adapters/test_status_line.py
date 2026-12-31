@@ -49,14 +49,14 @@ def rows(payload: dict, repo: str = "") -> list[str]:
 def claude(home: Path, used: float = 42.5, week: tuple[float, float] | None = None, **fields: object) -> dict:
     return {"session_id": SESSION, "model": {"id": "claude-opus-5-6", "display_name": "Opus 5.6"}, "effort": {"level": "high"},
             "workspace": {"current_dir": str(home / "lamp")}, "transcript_path": "",
-            "context_window": {"used_percentage": used, "total_input_tokens": 85_000},
+            "context_window": {"used_percentage": used, "total_input_tokens": 85_000, "context_window_size": 200_000},
             "rate_limits": {"seven_day": {"used_percentage": week[0], "resets_at": int(time.time() + week[1])}} if week else {}} | fields
 
 
 def agy(home: Path, **fields: object) -> dict:
     return {"conversation_id": SESSION, "cwd": str(home), "workspace": {"current_dir": str(home / "lamp")}, "agent_state": "idle",
             "model": {"id": "Gemini 4 Neon (High)", "display_name": "Gemini 4 Neon (High)", "effort": "high"},
-            "context_window": {"used_percentage": 14.24, "total_input_tokens": 88_244, "current_usage": {
+            "context_window": {"used_percentage": 14.24, "total_input_tokens": 88_244, "context_window_size": 1_048_576, "current_usage": {
                 "input_tokens": 63_382, "output_tokens": 346, "cache_read_input_tokens": 20_857}}} | fields
 
 
@@ -190,13 +190,13 @@ def test_both_base_harnesses_sessions_are_kept_in_one_shape_and_reported_with_th
     assert ours.pop("limits_at") is None
     del ours["answer_mark"]
     assert ours == {"harness": "claude", "session": SESSION, "home": str(home / ".claude"), "account": "personal", "model": "Opus 5.6",
-                    "effort": "high", "context": {"used": 42.5, "tokens": 85_000},
+                    "effort": "high", "context": {"used": 42.5, "tokens": 85_000}, "context_window": 200_000,
                     "limits": [{"id": "seven_day", "window": "week", "seconds": 7 * DAY, "used": 30, "resets_at": resets, "models": ""}]}
     kept_at(time.time(), agy(home, quota={"gemini-5h": {"remaining_fraction": 0.92, "reset_time": "2026-12-22T12:00:00Z"}}))
     theirs = live.status
     assert theirs.keys() == shape
-    assert (theirs["harness"], theirs["home"], theirs["account"], theirs["context"]) == (
-        "agy", str(home / "state" / "mx"), "", {"used": 14.24, "tokens": 84_239})
+    assert (theirs["harness"], theirs["home"], theirs["account"], theirs["context"], theirs["context_window"]) == (
+        "agy", str(home / "state" / "mx"), "", {"used": 14.24, "tokens": 84_239}, 1_048_576)
     assert theirs["limits"] == [{"id": "gemini-5h", "window": "5h", "seconds": 5 * HOUR, "used": 8, "resets_at": 1797940800, "models": "gemini"}]
 
 

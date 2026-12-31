@@ -4,13 +4,14 @@ Run: pytest -m full_path test_questions_in_a_browser.py"""
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
 import pytest
 
 import browsing
-from session_checks import Context, hub_tab
+from session_checks import BEGAN, Context, hub_tab
 
 pytestmark = pytest.mark.full_path
 
@@ -112,6 +113,8 @@ def test_a_question_is_pinned_until_it_is_marked_seen_and_opening_it_only_reads_
     page = three_turns().render()
     out = drive(page, """
 out["first"] = shown()
+page.keyboard.press("o"); page.keyboard.press("o")
+out["all of the page"] = shown()
 ask("lamp").locator("summary").click()
 out["opened"] = shown()
 ask("lamp").locator("summary [data-ask-act=pin]").click()
@@ -123,6 +126,7 @@ ask("lamp").locator("summary [data-ask-act=pin]").click()
 out["pinned again"] = shown()
 """)
     assert out["first"] == [["Is the lamp on?", FRESH, PINNED], ["Who pays?", NONE, PINNED], ["Why is the pump loud?", FRESH, PINNED]]
+    assert out["all of the page"] == out["first"], "o on the whole page opens no question, which would mark it as read"
     assert out["opened"] == [["Is the lamp on?", READ, PINNED], *out["first"][1:]], "read, and where it was"
     assert out["seen"] == [*out["first"][1:], ["Is the lamp on?", READ, SEEN]]
     assert out["reloaded"] == out["seen"] and out["put away"] is None
@@ -160,12 +164,14 @@ def handed_off() -> tuple[Path, str, str, str]:
 
 @pytest.mark.starts_process
 def test_a_handoff_folds_what_was_answered_before_it_pinned_or_not_and_leaves_what_waits_for_an_answer() -> None:
-    page, pump, payer, _ = handed_off()
-    before = {"staged": {}, "sent": {}, "asks": {pump: {"seen": True, "read": True}}, "again": {payer: "Again: who pays?"}}
+    page, pump, payer, lamp = handed_off()
+    of_first = f"of session {FIRST[:8]} ({BEGAN:%Y-%m-%d})"
+    before = {"staged": {}, "sent": {}, "asks": {pump: {"seen": True, "read": True}}, "again": {payer: f"Again, from turn 02 {of_first}: so who pays?"},
+              "replies": {lamp: {"from": "turn 03", "quote": "so is the lamp on?", "words": "Since when?"}}}
     out = drive(page, """
 out["list"], out["fold"] = shown(), folded()
 out["batch"] = frame().evaluate("waitingBatch()")
-out["left there"] = page.evaluate("Object.values(elsewhere)[0].again")
+out["left there"] = page.evaluate("[Object.values(elsewhere)[0].again, Object.values(elsewhere)[0].replies]")
 out["bar"] = frame().evaluate("[...document.querySelectorAll('#strip .tick')].map((t) => t.getAttribute('aria-label').split('You asked').length - 1)")
 page.evaluate("Object.values(elsewhere)[0].asks = {}")
 unfold()
@@ -177,7 +183,9 @@ out["reloaded"] = [shown(), folded()]
     assert out["unfolded"] == [*out["list"], ["Is the lamp on?", FRESH, EARLIER], ["Why is the pump loud?", READ, EARLIER]]
     assert out["reloaded"] == [out["unfolded"], [True, 2]], "the fold stays as it was left, and the marks are kept here"
     assert out["bar"] == [1], "the scroll bar has this context's question alone"
-    assert out["batch"] == "Again: who pays?" and out["left there"] == {}, "staged on one page alone"
+    assert out["batch"] == (
+        f"Again, my question from turn 02 {of_first}:\n> so who pays?\n\nOn my question from turn 03 {of_first}:\n> so is the lamp on?\n\nSince when?\n\n---"), "the first staged by a page from before replies"
+    assert out["left there"] == [{}, {}], "staged on one page alone"
 
 
 @pytest.mark.starts_process
@@ -208,7 +216,7 @@ out["reloaded"] = [shown(), folded()]
 
 
 @pytest.mark.starts_process
-def test_a_question_in_the_fold_opens_is_asked_again_and_is_reached_and_pinned_by_the_keys() -> None:
+def test_a_question_in_the_fold_opens_is_replied_to_and_is_reached_and_pinned_by_the_keys() -> None:
     page, *_ = handed_off()
     out = drive(page, """
 at = lambda: page.evaluate("(document.activeElement.closest('.ask')?.querySelector('.ask-title').firstChild ?? document.activeElement.closest('summary'))?.textContent.trim() ?? null")
@@ -216,55 +224,104 @@ settle()
 for key in ("U", "j", "j"):
     page.keyboard.press(key)
 out["head"] = at()
-page.keyboard.press("Enter"); page.keyboard.press("j"); page.keyboard.press("o"); settle()
+page.keyboard.press("o"); page.keyboard.press("j"); page.keyboard.press("o"); settle()
 out["opened"] = [at(), ask("lamp").locator(".ask-body").is_visible(), ask("lamp").locator(".ask-go").get_attribute("href"), shown()[2]]
+page.keyboard.press("O"); settle(); out["shut"] = [at(), folded()]
+page.keyboard.press("O"); settle(); out["fold shut"] = ["before the handoff" in at(), folded()]
+page.keyboard.press("o"); page.keyboard.press("j"); settle()
 page.keyboard.press("w"); settle(); out["batch"] = page.evaluate("waitingBatch()")
+page.keyboard.press("Escape"); page.keyboard.press("Escape"); ask("lamp").locator("summary").focus()
 page.keyboard.press("s"); settle(); out["pinned"] = [at(), shown()[1][0], folded()]
 page.keyboard.press("s"); settle(); out["last"] = [folded(), at()]
 """)
     assert "before the handoff" in out["head"]
     assert out["opened"][:2] == ["Is the lamp on?", True] and out["opened"][2].endswith("#t03") and out["opened"][3] == ["Is the lamp on?", READ, EARLIER]
-    assert out["batch"].endswith("so is the lamp on?")
+    assert out["shut"] == ["Is the lamp on?", [True, 2]] and out["fold shut"] == [True, [False, 2]], "O closes the question, then the fold it is in, whose head takes the keys"
+    assert out["batch"].endswith("\n> so is the lamp on?")
     assert out["pinned"] == ["Why is the pump loud?", "Is the lamp on?", [True, 1]], "the keys go on to the next one"
     assert out["last"] == [None, "Why is the pump loud?"], "with the fold gone, the keys stay on the question"
 
 
 @pytest.mark.starts_process
-def test_ask_again_stages_the_question_in_the_users_words_and_a_second_press_takes_it_out() -> None:
+def test_a_reply_quotes_the_question_over_the_users_words_and_is_sent_edited_and_taken_out() -> None:
     page = three_turns().render()
     out = drive(page, """
-again = lambda: ask("Who pays").locator("[data-ask-act=again]")
+reply = lambda title: ask(title).locator("[data-ask-act=reply]")
+batch = lambda: frame().evaluate("waitingBatch()")
+field = frame().locator("#review .reply-to textarea")
 ask("Who pays").locator("summary").click()
-out["says"] = [again().inner_text(), again().get_attribute("data-tip")]
-again().click(); settle()
-out["staged"] = [frame().evaluate("waitingBatch()"), frame().evaluate("waitingStaged()"), again().get_attribute("aria-pressed")]
-again_loaded()
-out["reloaded"] = frame().evaluate("waitingBatch()")
-again().click(); settle()
-out["taken out"] = [frame().evaluate("waitingBatch()"), frame().evaluate("waitingStaged()"), again().get_attribute("aria-pressed")]
-again().click(); settle()
-frame().click("[data-act=review]")
-field = frame().locator("#review .again textarea")
-field.fill("Again: who pays for the pump?")
-out["edited"] = [frame().evaluate("waitingBatch()"), frame().inner_text("#review .message"), frame().evaluate("reloadWouldLose()")]
-field.press("Enter")
+out["says"] = [reply("Who pays").inner_text(), reply("Who pays").get_attribute("data-tip")]
+reply("Who pays").click(); settle()
+out["keyboard"] = field.evaluate("(f) => [document.activeElement === f, f.value]")
+out["quote"] = frame().inner_text("#review .quoted")
+page.evaluate("words = ''")
+out["asked again"] = [batch(), frame().evaluate("waitingStaged()")]
+page.keyboard.type("and for the pump?")
+out["worded"] = [batch(), frame().inner_text("#review .message"), frame().evaluate("reloadWouldLose()")]
+page.keyboard.press("Enter")
 out["done"] = frame().evaluate("reloadWouldLose()")
+again_loaded()
+out["reloaded"] = batch()
+reply("Who pays").click(); settle()
+out["pressed again"] = field.evaluate("(f) => [document.activeElement === f, f.value]")
+page.keyboard.press("Escape"); page.keyboard.press("Escape")
+ask("lamp").locator("summary").click()
+reply("lamp").click(); settle()
+reply_to = lambda n: frame().locator("#review .reply-to").nth(n)
+reply_to(1).locator("textarea").fill("Since when?")
 page.evaluate("words = 'and go'")
-page.keyboard.press("Enter"); settle()
-out["sent"] = [page.evaluate("sent"), frame().evaluate("waitingBatch()"), again().get_attribute("aria-pressed")]
-again().click(); settle()
-frame().click("[data-act=review]")
-frame().click("#review .again button")
-out["out in the review"] = [frame().evaluate("waitingBatch()"), frame().locator("#review .again").count()]
+out["two"] = batch()
+page.keyboard.press("Enter"); page.keyboard.press("Enter"); settle()
+out["sent"] = [page.evaluate("sent"), batch()]
+reply("Who pays").click(); settle()
+reply_to(0).locator("[data-out]").click()
+out["taken out"] = [batch(), frame().locator("#review .reply-to").count()]
 """, tab=hub_tab(page, None))
     word, tip = out["says"]
-    assert "message" in word and "message" in tip, "where it goes is said by its label and on hover"
-    assert out["staged"][0].endswith("so who pays?") and "turn 02" in out["staged"][0] and out["staged"][1:] == [1, "true"]
-    assert out["reloaded"] == out["staged"][0]
-    assert out["taken out"] == ["", 0, "false"]
-    assert out["edited"] == ["Again: who pays for the pump?", "Again: who pays for the pump?\n\nand go", True] and out["done"] is False
-    assert out["sent"] == ["Again: who pays for the pump?\n\nand go", "", "false"]
-    assert out["out in the review"] == ["", 0]
+    assert word == "reply" and "Quotes this question" in tip
+    assert out["keyboard"] == [True, ""] and "turn 02" in out["quote"] and "so who pays?" in out["quote"]
+    assert out["asked again"] == ["Again, my question from turn 02:\n> so who pays?", 1]
+    worded = "On my question from turn 02:\n> so who pays?\n\nand for the pump?"
+    assert out["worded"] == [worded, worded, True] and out["done"] is False and out["reloaded"] == worded
+    assert out["pressed again"] == [True, "and for the pump?"], "a second press goes to the reply"
+    two = f"{worded}\n\nOn my question from turn 03:\n> so is the lamp on?\n\nSince when?\n\n---"
+    assert out["two"] == two, "each with its own words, and the box's under a rule"
+    assert out["sent"] == [f"{two}\n\nand go", ""]
+    assert out["taken out"] == ["", 0]
+
+
+@pytest.mark.starts_process
+def test_a_quote_leads_to_the_users_words_in_the_turn_that_asked_before_the_send_and_after_it() -> None:
+    here = Context(FIRST)
+    filler = ["A line of the turn, long enough to take some room.\n"] * 40
+    here.turn("first of all\n\nso why is the pump loud?\n\nand go on", *filler)
+    here.found(1, ("Why is the pump loud?", "The bearing."))
+    here.turn("On my question from turn 01:\n> so why is the pump loud?\n\nSince when? > 2 days?\n\n---\n\nand go", *filler)
+    chat = here.chat("is it raining?", "No.")
+    here.found(chat, ("Is it raining?", "No."))
+    ended = re.search(r'data-place="(the turn of [^"]+)"', here.render().read_text())[1]
+    here.turn(f"Again, my question from {ended}:\n> so is it raining?", *filler)
+    out = drive(here.render(), """
+stands = lambda: frame().evaluate('''() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))).then(() => { const pane = document.getElementById("turns-pane").getBoundingClientRect()
+  const p = [...document.querySelectorAll(".said.you .msg > p")].find((p) => p.textContent === "so why is the pump loud?" && p.checkVisibility()), r = p?.getBoundingClientRect()
+  return !!r && r.top >= pane.top - 1 && r.bottom <= pane.bottom })''')
+settle()
+ask("pump").locator("summary").click()
+ask("pump").locator("[data-ask-act=reply]").click()
+page.click("#review .quoted"); out["before the send"] = stands()
+page.reload(); settle()
+page.evaluate("document.querySelectorAll('.turn').forEach((t) => { t.open = true })")
+page.locator("#t02 .said.you > summary").click()
+out["text"] = page.locator("#t02 .msg").evaluate("(m) => m.textContent")
+out["shown"] = page.locator("#t02 .msg").inner_text()
+page.click("#t02 .quoted"); out["after it"] = stands()
+page.locator("#t03 .said.you > summary").click()
+page.click("#t03 .quoted")
+out["asked in chat"] = page.evaluate("blocks[cur].id.startsWith('chat-') && blocks[cur].querySelector('.said.you').open")
+""")
+    assert out["before the send"] and out["after it"] and out["asked in chat"]
+    assert "> so why" not in out["shown"] and "Since when? > 2 days?" in out["shown"]
+    assert out["text"] == "On my question from turn 01:> so why is the pump loud?Since when? > 2 days?---and go", "what the hub holds against what it sent"
 
 
 @pytest.mark.starts_process
@@ -275,12 +332,12 @@ at = lambda: page.evaluate("document.activeElement.closest('.ask')?.querySelecto
 settle()
 page.keyboard.press("U"); out["U"] = at()
 page.keyboard.press("j"); out["j"] = at()
-page.keyboard.press("k"); page.keyboard.press("Enter"); out["Enter"] = ask("lamp").get_attribute("open")
+page.keyboard.press("k"); page.keyboard.press("o"); out["o"] = ask("lamp").get_attribute("open")
 page.keyboard.press("s"); settle(); out["s"] = [at(), shown()[-1][0]]
 page.keyboard.press("w"); settle(); out["w"] = page.evaluate("waitingBatch()")
-page.keyboard.press("Escape"); out["Escape"] = at()
+page.keyboard.press("Escape"); page.keyboard.press("Escape"); out["Escape"] = at()
 """)
-    assert (out["U"], out["j"], out["Enter"]) == ("Is the lamp on?", "Who pays?", "")
+    assert (out["U"], out["j"], out["o"]) == ("Is the lamp on?", "Who pays?", "")
     assert out["s"] == ["Who pays?", "Is the lamp on?"], "the keys go on to the next one"
     assert "who pays?" in out["w"] and out["Escape"] is None
 
@@ -292,7 +349,7 @@ def test_every_symbol_of_the_list_says_what_it_means_on_hover_and_to_a_screen_re
     out = drive(here.render(), """
 settle()
 ask("pump").locator("summary").click()
-out["symbols"] = page.evaluate('''() => [...document.querySelectorAll("#asks svg, #asks .ask-state")].filter((x) => x.checkVisibility()).map((x) => {
+out["symbols"] = page.evaluate('''() => [...document.querySelectorAll("#asks svg, #asks .ask-state, .copy-session svg")].filter((x) => x.checkVisibility()).map((x) => {
   const words = x.closest("a, button")?.innerText.trim()
   return [!!(x.closest("[data-tip]")?.dataset.tip || words), !!(words || x.ariaLabel || x.closest("[aria-label]"))] })''')
 ask("Who pays").locator(".ask-state").hover()
@@ -323,14 +380,16 @@ out["all"] = shown()
 
 
 @pytest.mark.starts_process
-def test_by_touch_on_a_phone_a_question_is_opened_marked_asked_again_and_followed_to_its_turn() -> None:
+def test_by_touch_on_a_phone_a_question_is_opened_marked_replied_to_and_followed_to_its_turn() -> None:
     out = drive(three_turns().render(), """
 settle()
 page.tap("#views [data-view=tasks]")
 ask("pump").locator("summary").tap()
 out["sizes"] = page.evaluate('''() => [...document.querySelectorAll("#asks :is(summary, button, a)")].filter((x) => x.checkVisibility()).map((x) => Math.round(x.getBoundingClientRect().height))''')
 out["wide"] = page.evaluate("[...document.querySelectorAll('#asks *')].every((x) => x.getBoundingClientRect().right <= innerWidth + 1)")
-ask("pump").locator("[data-ask-act=again]").tap()
+ask("pump").locator("[data-ask-act=reply]").tap()
+out["reply"] = page.evaluate("[document.activeElement.matches('#review .reply-to textarea'), [...document.querySelectorAll('#review *')].every((x) => x.getBoundingClientRect().right <= innerWidth + 1)]")
+page.tap("#card-dialog [data-act=close]")
 ask("pump").locator(".ask-body [data-ask-act=pin]").tap()
 out["list"], out["batch"] = shown(), page.evaluate("waitingBatch()")
 ask("pump").locator("summary").tap()
@@ -340,7 +399,7 @@ out["view"] = page.get_attribute("body", "data-view")
 out["turn"] = page.evaluate('''() => { const t = document.getElementById("t01"), p = document.getElementById("turns-pane").getBoundingClientRect(), r = t.getBoundingClientRect()
   return [t.open, r.top < p.bottom && r.bottom > p.top] }''')
 """, phone=True)
-    assert min(out["sizes"]) >= 40 and out["wide"]
+    assert min(out["sizes"]) >= 40 and out["wide"] and out["reply"] == [True, True]
     assert out["list"][-1] == ["Why is the pump loud?", READ, SEEN] and "pump" in out["batch"]
     assert (out["view"], out["turn"]) == ("turns", [True, True])
 
@@ -394,16 +453,16 @@ out["read"] = [page.get_attribute("#strip [href='#t03']", "data-state"), CARD()]
 @pytest.mark.starts_process
 def test_a_click_on_the_scroll_bar_goes_to_the_turn_and_a_drag_moves_the_turns() -> None:
     here = Context(FIRST)
-    for n in range(1, 31):
+    for n in range(1, 81):
         here.turn(f"message {n}", *["A line of the turn.\n"] * 40)
     out = drive(here.render(), MARK + """
-page.mouse.click(*mark(12))
+page.mouse.click(*mark(70))
 settle()
 out["clicked"] = page.evaluate(AT)[0]
 page.keyboard.press("N")
 settle()
 bar, before = page.locator("#strip").bounding_box(), page.evaluate(AT)[1]
-x, y = bar["x"] + 9, bar["y"] + 10
+x, y = bar["x"] + 9, bar["y"] + 40  # on the thumb
 page.mouse.move(x, y)
 page.mouse.down()
 page.mouse.move(x, y + bar["height"] / 2, steps=5)
@@ -418,7 +477,7 @@ page.mouse.wheel(0, -300)
 settle()
 out["wheel"] = page.evaluate(AT)[1] - out["let go"][1]
 """)
-    assert out["clicked"] == "t12"
+    assert out["clicked"] == "t70"
     moved, half = out["dragged"]
     assert abs(moved - half) < half * 0.05, "the thumb stays under the pointer: half the bar is half the turns"
     assert out["stays"] and out["cursor"] == f"#{out['let go'][0]}", "a drag ends where it was let go, and the cursor follows as after a scroll"
@@ -448,13 +507,13 @@ out["moved"] = page.evaluate(AT)[1]
 touch("touchEnd")
 settle()
 out["after"] = CARD()
-page.touchscreen.tap(*mark(5))
+page.touchscreen.tap(*mark(25))
 settle()
 out["tapped"] = page.evaluate(AT)[0]
 """, phone=True)
     assert out["bar"] == [24, 390] and out["text"], "under a finger, and clear of the turns' words"
     assert "Who pays?" in out["card"] and out["card in view"] and out["moved"] > 0
-    assert out["after"] is None and out["tapped"] == "t05"
+    assert out["after"] is None and out["tapped"] == "t25"
 
 
 @pytest.mark.starts_process
@@ -471,6 +530,8 @@ names = lambda: page.evaluate("[...document.querySelectorAll('#artefacts a.artef
 out["first"] = names()
 press("#links-tickets > summary")
 out["opened"] = names()
+page.keyboard.press("O"); out["O"] = names()
+page.keyboard.press("o"); out["o"] = names()
 page.reload()
 out["reloaded"] = names()
 colour = lambda text: page.locator("#artefacts a.artefact", has_text=text).evaluate('''(a) => { const of = (ink) => { a.parentElement.style.color = ink; const c = getComputedStyle(a.parentElement).color; a.parentElement.style.color = ""; return c }
@@ -485,7 +546,7 @@ page.locator("#artefacts li", has_text="The plan").locator(".turn-ref").click()
 page.wait_for_function("document.querySelector('#t01').open")
 out["view"] = page.get_attribute("body", "data-view")
 """, phone=phone)
-    assert out["first"] == ["The plan", "The sheet"] and out["opened"] == out["reloaded"] == [*out["first"], "The ticket"]
+    assert out["first"] == ["The plan", "The sheet"] and out["opened"] == out["o"] == out["reloaded"] == [*out["first"], "The ticket"] and out["O"] == out["first"]
     assert out["marked"], "the hub's mark stands beside the link, on its line"
     assert out["colours"] == ["--accent", "--body", "--muted"] and out["view"] == "turns"
 
@@ -501,7 +562,8 @@ def test_what_was_marked_on_a_page_that_asked_nothing_comes_along_from_the_middl
     out = drive(here.render(), """
 out["list"], out["batch"] = shown(), frame().evaluate("waitingBatch()")
 """, tab=hub_tab(here.render(), None, {SECOND: {"staged": {}, "sent": {}, "asks": {payer: {"seen": True}}, "again": {pump: "Again: why?"}}}))
-    assert out["list"] == [["Who pays?", NONE, SEEN]] and out["batch"] == "Again: why?"
+    assert out["list"] == [["Who pays?", NONE, SEEN]] and out["batch"] == (
+        f"On my question from turn 01 of session {FIRST[:8]} ({BEGAN:%Y-%m-%d}):\n> so why is the pump loud?\n\nAgain: why?\n\n---")
 
 
 @pytest.mark.starts_process
@@ -530,10 +592,9 @@ def test_a_button_of_the_review_takes_its_first_press_after_a_question_was_edite
     out = drive(page, """
 settle()
 ask("Who pays").locator("summary").click()
-ask("Who pays").locator("[data-ask-act=again]").click(); settle()
-frame().click("[data-act=review]")
-frame().locator("#review .again textarea").fill("Again: who?")
-box = frame().locator("#review .again button").bounding_box()
+ask("Who pays").locator("[data-ask-act=reply]").click(); settle()
+frame().locator("#review .reply-to textarea").fill("who?")
+box = frame().locator("#review .reply-to [data-out]").bounding_box()
 page.mouse.move(box["x"] + 5, box["y"] + 5)
 page.mouse.down()
 frame().evaluate("new Promise((done) => setTimeout(() => requestAnimationFrame(done), 50))")  # as long as a finger holds it
@@ -551,8 +612,8 @@ def test_with_the_focus_in_a_question_no_key_acts_on_the_task_the_keys_were_on()
 settle()
 page.keyboard.press("]")
 out["on the task"] = page.locator(".t-row.at").count()
-page.keyboard.press("U"); page.keyboard.press("Enter")
-ask("lamp").locator(".ask-body [data-ask-act=again]").focus()
+page.keyboard.press("U"); page.keyboard.press("o")
+ask("lamp").locator(".ask-body [data-ask-act=reply]").focus()
 page.keyboard.press("a")
 page.keyboard.press("Enter"); settle()
 out["batch"] = page.evaluate("waitingBatch()")

@@ -4,7 +4,7 @@
 # ///
 """Checks for `thread_reader.py` and for the pickup that starts it. Run: uv run test_thread_reader.py
 
-The seams are `read_and_file`, `touched` and `employers.ran_at` for the property over what a tool call can hold, `quoted` for the one over
+The seams are `read_and_file`, `touched` and `theirs` for the property over what a tool call can hold, `quoted` for the one over
 what a user typed, and `pickup.read_for_threads`, over a session's directory and transcript in a scratch home, and
 the page of the session that picked the handoff up. git, the model and `tracker` stand in at `subprocess.run`; the last check
 runs all of it, with a `claude` on PATH that answers at once.
@@ -23,7 +23,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from hypothesis import given, strategies as st
+from hypothesis import example, given, strategies as st
 
 import agent_repo
 import base_harness
@@ -261,6 +261,7 @@ PATHS = st.sampled_from(["~nobody-here/x", "~", "/" + "x" * 5000, "/etc/shadow/x
 
 
 @given(calls=st.lists(PATHS | ANYTHING | st.dictionaries(st.sampled_from(["file_path", "path", "command", "cwd"]), PATHS | ANYTHING), max_size=6), cwd=PATHS | ANYTHING)
+@example(calls=[], cwd="/x\0y")
 def test_no_path_a_tool_call_names_costs_the_reading(tmp_path_factory: pytest.TempPathFactory, calls: list, cwd: object) -> None:
     """pathlib raises for `~name/x` where no such user is, which stopped readings on a user's machine."""
     lamp = tmp_path_factory.getbasetemp() / "a-lamp"
@@ -270,7 +271,7 @@ def test_no_path_a_tool_call_names_costs_the_reading(tmp_path_factory: pytest.Te
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(agent_repo, "main_checkout", lambda start: None)
         assert reader.touched(entries) == [lamp / "agent"], "each of the other paths is in no project"
-    assert {employers.ran_at([], lamp, opened) for opened in reader.worked_in(entries)} == {""}, "nor an employer's"
+        assert reader.theirs([], lamp, entries) == "", "nor an employer's"
 
 
 def test_a_character_cut_in_half_costs_no_reading(home: Path, machine: Machine) -> None:
@@ -350,16 +351,54 @@ def declared(home: Path, **profiles: dict) -> None:
     employers.PROFILES.write_text(json.dumps({"default": "own", "profiles": {"own": {"dir": str(home)}, **beside}}))
 
 
-@pytest.mark.parametrize("profile, at, why", [(ACME | {"dir": "claude"}, "lamp", "its session ran on the employer's account"), (ACME, "till-shop/till", "its session ran in "), (ACME, "work/shop", "its session ran in ")],
-                         ids=["on the profile's account", "in a directory of the profile", "under work"])
-def test_a_session_that_ran_at_an_employers_is_filed_in_the_employers_projects_alone(home: Path, machine: Machine, profile: dict, at: str, why: str) -> None:
+THEIR_ACCOUNT = ACME | {"dir": "claude"}  # the account the sessions here run on
+
+
+@pytest.mark.parametrize("profile", [ACME, THEIR_ACCOUNT], ids=["on the user's account", "on the employer's account"])
+@pytest.mark.parametrize("at", ["till-shop/till", "work/shop"], ids=["in a directory of the profile", "under work"])
+def test_a_session_that_ran_at_an_employers_is_filed_in_the_employers_projects_alone(home: Path, machine: Machine, profile: dict, at: str) -> None:
     (home.parent / "till-shop" / "till" / "agent" / "tickets").mkdir(parents=True)
     declared(home, acme=profile)
     said(home, *LAMP_TALK, (5, "assistant", [{"type": "tool_use", "name": "Bash", "input": {"command": f"cat {home.parent}/till-shop/till/a.py {home.parent}/work/shop/b.py"}}]), at=at)
     machine.answer["threads"] = [THREAD, THREAD | {"tracker": "till"}, THREAD | {"tracker": "shop"}]
     printed = read(home)
     assert [project for project, *_ in machine.filed] == [home.parent / "till-shop" / "till", home.parent / "work" / "shop"]
-    assert why in printed and "goes into no other tracker" in printed and "goes into no other tracker" in tasks(home)
+    assert f"its session ran in {home.parent / at})" in printed and "goes into no other tracker" in printed and "goes into no other tracker" in tasks(home)
+
+
+def test_a_thread_on_the_users_own_work_is_filed_though_the_session_ran_on_an_employers_account(home: Path, machine: Machine) -> None:
+    declared(home, acme=THEIR_ACCOUNT)
+    said(home, *LAMP_TALK)
+    machine.answer["threads"] = [THREAD, THREAD | {"title": "Hers", "employers_work": "yes"}, THREAD | {"title": "Acme's"}]
+    printed = read(home)
+    assert [args[1] for _, args, _ in machine.filed] == ["the-lamps-name"]
+    assert "the model takes it for that" in printed and 'it says "acme"' in printed
+
+
+@pytest.mark.parametrize("project", ["shop", "untracked"])
+def test_a_session_in_a_worktree_of_an_employers_project_ran_at_the_employers(home: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch, project: str) -> None:
+    (home.parent / "till-fix").mkdir()
+    (home.parent / "till-fix" / ".git").touch()
+    monkeypatch.setattr(agent_repo, "main_checkout", lambda start: home.parent / "work" / project if start.name == "till-fix" else None)
+    said(home, *LAMP_TALK, at="till-fix")
+    assert "its session ran in " in read(home) and machine.filed == []
+
+
+@pytest.mark.parametrize("profile, filed", [(THEIR_ACCOUNT, 0), (ACME, 1)], ids=["on the employer's account", "on the user's account"])
+def test_a_session_in_a_directory_that_is_gone_is_judged_by_its_account(home: Path, machine: Machine, profile: dict, filed: int) -> None:
+    """A worktree is removed once its branch has landed, and nothing then says what it was of."""
+    declared(home, acme=profile)
+    said(home, *LAMP_TALK, (5, "user", "go on", "lamp"), at="removed-worktree")
+    assert ("its session ran on the employer's account" in read(home)) == (not filed) and len(machine.filed) == filed
+
+
+@pytest.mark.parametrize("then, filed", [("work/shop", 0), ("kettle", 1), ("attic", 1)], ids=["an employer's", "the user's own", "none"])
+def test_a_session_that_opened_in_no_project_is_judged_by_the_first_it_went_to(home: Path, machine: Machine, then: str, filed: int) -> None:
+    (home.parent / "attic").mkdir()
+    declared(home, acme=THEIR_ACCOUNT)
+    said(home, *LAMP_TALK, (5, "user", "go on", then), (6, "assistant", [{"type": "tool_use", "name": "Read", "input": {"file_path": f"{home.parent}/lamp/wick.py"}}]), at="attic")
+    read(home)
+    assert len(machine.filed) == filed
 
 
 def test_a_session_that_only_mentions_an_employer_is_filed(home: Path, machine: Machine) -> None:
@@ -474,9 +513,10 @@ def test_a_thread_that_only_an_older_handoff_says_is_filed_in_its_words_and_as_i
     assert "lamp for the dog" in printed.partition("not filed")[2]
 
 
-@pytest.mark.parametrize("project, repo, reads", [("work/shop", "lamp", False), ("lamp", "lamp", True), ("work/shop", "work/shop", True)],
-                         ids=["at an employer's", "at the user's own", "at an employer's, whose repo has it"])
-def test_an_older_handoff_whose_context_ran_at_an_employers_is_not_read_and_that_is_said(home: Path, pointed: Machine, project: str, repo: str, reads: bool) -> None:
+@pytest.mark.parametrize("profile, project, repo, reads", [(ACME, "work/shop", "lamp", False), (THEIR_ACCOUNT, "lamp", "lamp", True), (ACME, "work/shop", "work/shop", True)],
+                         ids=["at an employer's", "at the user's own, on the employer's account", "at an employer's, whose repo has it"])
+def test_an_older_handoff_whose_context_ran_at_an_employers_is_not_read_and_that_is_said(home: Path, pointed: Machine, profile: dict, project: str, repo: str, reads: bool) -> None:
+    declared(home, acme=profile)
     ran = {"type": "user", "timestamp": "2026-12-20T08:00:00+00:00", "uuid": "1", "cwd": str(home.parent / project), "message": {"role": "user", "content": "go"}}
     (home / "projects" / "-lamp" / f"{THIRD}.jsonl").write_text(json.dumps(ran) + "\n")
     printed = reader.read_and_file(home / "session-pages" / OLD, home.parent / repo / "agent", *HANDOFF)
@@ -656,7 +696,7 @@ def test_a_reader_that_does_not_start_is_said_and_the_handoff_stands(home: Path,
     handoff.write_text(f"---\nsession: {OLD}\n---\n\nThe dimmer is next.\n")
     asked: list[str] = []
     monkeypatch.setattr(pickup, "git", lambda _, verb, *args: asked.append(verb) or subprocess.CompletedProcess([], 0, "", ""))
-    monkeypatch.setattr(pickup, "brings", lambda text: ("", home / "session-pages" / NEW / "turns" / "00.md"))
+    monkeypatch.setattr(pickup, "brings", lambda text: "")
     jobs.why, drawn = "no tmux", []
     assert not pickup.pick_up(handoff, lambda *pages: drawn.append(tasks(home)), lambda *job: asked.append("the reader") or jobs(*job))
     assert asked.index("commit") < asked.index("the reader"), "which commits in the same repo, and git refuses one of two at once"

@@ -17,6 +17,7 @@ def status(payload: dict) -> Status:
         model=payload["model"]["display_name"], effort=(payload.get("effort") or {}).get("level") or "", mode="",
         lasted=lasted(Path(payload.get("transcript_path") or ""), "timestamp"),
         context_used=window.get("used_percentage") or 0, context_tokens=window.get("total_input_tokens") or 0,
+        context_window=window.get("context_window_size") or 0,
         limits=(Limit("seven_day", "week", WEEK, week["used_percentage"], week.get("resets_at")),)
         if week.get("used_percentage") is not None else (),
         answer_mark=(payload.get("cost") or {}).get("total_api_duration_ms") or 0)

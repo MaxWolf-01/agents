@@ -1,14 +1,8 @@
-// The session page's keys, the same as diffview's where diffview has one; `?` on the page lists them.
 // The window never scrolls: the turns scroll in their own pane, and so do the links and the
 // band of what waits on the reader, so every scroll here targets one of them.
 const root = document.documentElement
 const reduce = matchMedia("(prefers-reduced-motion: reduce)")
 const behavior = () => (reduce.matches ? "auto" : "smooth")
-
-const help = document.getElementById("help")
-const toggleHelp = (on = help.hidden) => { help.hidden = !on }
-document.getElementById("keys").addEventListener("click", () => toggleHelp())
-help.addEventListener("click", (e) => { if (e.target === help) toggleHelp(false) })
 
 const toast = document.getElementById("toast")
 let toastTimer = null
@@ -19,15 +13,6 @@ const say = (text, stay = false) => {
   clearTimeout(toastTimer)
   if (!stay) toastTimer = setTimeout(() => toast.classList.remove("on"), 2200)
 }
-
-// diffview's gg: a first g arms, a second within half a second goes to the top
-let gArmed = false, gTimer = null
-const gg = (go) => {
-  if (gArmed) { clearTimeout(gTimer); gArmed = false; go() }
-  else { gArmed = true; gTimer = setTimeout(() => (gArmed = false), 500) }
-}
-const typing = (e) => e.target.matches && e.target.matches("input, textarea, select, [contenteditable]")
-const nativeKey = (e) => (e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest("button, a, summary")
 
 const pane = document.getElementById("turns-pane")
 const column = document.getElementById("artefacts")
@@ -48,12 +33,12 @@ const boxOf = (b) => shutOver(b) ?? b
 const MARGIN = 6  // the px kept above a block scrolled to the top of the pane
 const offsetIn = (el) => el.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop
 // The pane follows the cursor after a key and the reader after a scroll of theirs: a wheel, a
-// touch or a scrolling key. Only then does the turn at the top become the turn they are on.
+// touch or a scrolling key (keys.js). Only then does the turn at the top become the turn they are on.
 let follow = "cursor"
 const scrollTo = (top, how = behavior()) => { follow = "cursor"; pane.scrollTo({ top, behavior: how }) }
 const atTop = () => {
   const top = pane.getBoundingClientRect().top + MARGIN
-  return blocks.find((b) => boxOf(b).getBoundingClientRect().bottom > top + 1)
+  return blocks.find((b) => boxOf(b).getBoundingClientRect().bottom > top + 1) ?? blocks.at(-1)
 }
 const inView = () => {
   const p = pane.getBoundingClientRect()
@@ -71,14 +56,14 @@ let onFold = null  // the fold whose head the cursor is on: one inside the turn 
 const ticks = [...document.querySelectorAll("#strip .tick")]  // the turns' marks on their scroll bar, in the order of `blocks`
 const columnHead = column.querySelector(".column-head")
 const headOf = (fold) => fold.querySelector(":scope > .fold-head")
-const flipFold = (fold) => (fold.open = !fold.open)
 const mark = () => {
   const onRun = shutOver(blocks[cur]) ?? (onFold?.matches(".run") ? onFold : null)
   blocks.forEach((b, n) => b.classList.toggle("cur", n === cur))
   pane.querySelectorAll(".fold-head").forEach((h) => h.classList.toggle("at", h.parentElement === onFold || h.parentElement === onRun))
   ticks.forEach((t, n) => t.classList.toggle("cur", n === cur))
 }
-for (const d of runs) d.addEventListener("toggle", mark)
+const watchRuns = (some) => { for (const d of some) d.addEventListener("toggle", mark) }
+watchRuns(runs)
 const focusBlock = (i, how, fold = null) => {
   if (!blocks.length) return
   cur = Math.max(0, Math.min(blocks.length - 1, i))
@@ -120,7 +105,10 @@ const stand = (list) => {
 }
 const foldHere = () => { const list = walk(); return onFold ?? list[stand(list)]?.fold ?? null }
 const stepTo = (by) => {
-  const list = walk(), to = list[cur < 0 ? 0 : Math.max(0, Math.min(list.length - 1, stand(list) + by))]
+  const list = walk(), n = cur < 0 ? 0 : stand(list) + by, link = moreLink()
+  if (document.activeElement === link && by < 0) return focusBlock(cur)
+  if (link && n >= list.length) { follow = "cursor"; link.focus({ preventScroll: true }); return keepInView(pane, link) }
+  const to = list[Math.max(0, Math.min(list.length - 1, n))]
   if (!to) return
   if (!to.fold || to.fold.matches(".run")) return focusBlock(to.i, undefined, to.fold)
   cur = to.i
@@ -160,7 +148,8 @@ const clear = (turn) => {
 }
 // in the next frame: marking a table resizes its turn, which a browser logs as an error from inside an observer's callback
 const clearing = new ResizeObserver((sized) => requestAnimationFrame(() => new Set(sized.map((s) => s.target.closest(".turn"))).forEach(clear)))
-blocks.filter((b) => b.querySelector(TABLES)).forEach((b) => { clearing.observe(b); clearing.observe(b.querySelector(".rail")) })
+const watchTables = (some) => some.filter((b) => b.querySelector(TABLES)).forEach((b) => { clearing.observe(b); clearing.observe(b.querySelector(".rail")) })
+watchTables(blocks)
 
 // ---- no scrollbars: a fade at whichever edge of a pane has more to scroll to
 
@@ -197,7 +186,6 @@ pane.addEventListener("scroll", () => {
     if (follow === "scroll") { cur = blocks.indexOf(atTop()); onFold = null; mark() }
   })
 }, { passive: true })
-const SCROLLING_KEYS = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "])
 for (const ev of ["wheel", "touchstart"]) pane.addEventListener(ev, () => (follow = "scroll"), { passive: true })
 
 // ---- the tasks: what waits on the reader, each answer staged, the batch sent as one message
@@ -210,7 +198,7 @@ for (const ev of ["wheel", "touchstart"]) pane.addEventListener(ev, () => (follo
 // sending it. Nothing reaches the session but by a send from the review.
 // Under them, folded, sits a row for each item answered already, its card read-only: the ones the
 // render knows, and each question or to-do sent since, whose row the renderer wrote hidden.
-// The head of each fold in the column is a stop of [ and ] too, which Enter or o opens and closes.
+// The head of each fold in the column is a stop of [ and ] too.
 
 const dialog = document.getElementById("card-dialog"), review = document.getElementById("review")
 const rows = waiting ? [...waiting.querySelectorAll(".t-row[data-handle]:not(.past)")] : []
@@ -226,11 +214,11 @@ const stagedKey = (session) => "session-page:staged:" + session
 const STAGED = stagedKey(document.getElementById("session-id").dataset.session)
 // staged: each item's answer by its handle, {pick, act, note}; sent: when each item went in a batch,
 // which keeps it off the tasks until a turn that ended after the send is on the page; said: what each
-// sent item was staged with, for its answered row; asks, again: the marks and the staging of what the reader asked (asks.js);
+// sent item was staged with, for its answered row; asks, replies: the marks and the replies on what the reader asked (asks.js);
 // brought: the contexts before this one whose marks came along
-let state = { staged: {}, sent: {}, said: {}, earlier: [], asks: {}, again: {}, brought: [] }
+let state = { staged: {}, sent: {}, said: {}, earlier: [], asks: {}, replies: {}, brought: [] }
 let readable = true  // whether what the hub or this browser keeps could be read
-let loaded = !waiting, at = -1, open = false, reviewing = false, noting = null, noteField = null, before = "", pending = null
+let loaded = !waiting, at = -1, open = false, reviewing = false, noting = null, noteField = null, noteDone = null, before = "", pending = null
 let unfiled = 0  // the files of a note the hub has not answered for yet
 const handles = new Set(rows.map((r) => r.dataset.handle))
 
@@ -253,10 +241,15 @@ const goes = (h) => !!state.staged[h]
 // What was staged on an item this render no longer shows (a question settled meanwhile): kept until
 // it is sent, and sent after the rows' lines.
 const orphans = () => Object.keys(state.staged).filter((h) => !handles.has(h))
-const batch = () => [...items().map((r) => r.dataset.handle).filter(goes), ...orphans()].map(line).concat(asks.texts()).join("\n")
+// Each reply stands between blank lines, and a rule after the last keeps the box's words off it.
+const batch = () => {
+  const lines = [...items().map((r) => r.dataset.handle).filter(goes), ...orphans()].map(line).join("\n"), replies = asks.texts()
+  return [lines, ...replies, replies.length && words() && "---"].filter(Boolean).join("\n\n")
+}
 const words = () => (hub ? hub.words(window) : "").trim()
 
 let saving = Promise.resolve()
+let unsaved = 0  // the saves the hub has not answered yet, which a reload would throw away
 let changes = 0
 // Each save waits for the one before it, so the hub keeps the newest. Answers whether this one was kept.
 const persist = () => {
@@ -271,8 +264,10 @@ const persist = () => {
     try { localStorage.setItem(STAGED, JSON.stringify(doc)) } catch (e) { say(`not kept: this browser's storage refused it (${e.name})`); return Promise.resolve(false) }
     return Promise.resolve(true)
   }
+  unsaved++
   return (saving = saving.then(() => hub.save(window, doc))
-    .then((r) => { if (!r.ok) say(`not kept: ${r.error}`); return r.ok }, () => { say("not kept: the hub tab did not answer"); return false }))
+    .then((r) => { if (!r.ok) say(`not kept: ${r.error}`); return r.ok }, () => { say("not kept: the hub tab did not answer"); return false })
+    .finally(() => { unsaved--; if (!reloadWouldLose()) parent.pageFree?.(window) }))
 }
 // Whether what was staged is still being read, which says so: an answer taken before it is in would replace all of it.
 const reading = () => {
@@ -306,7 +301,7 @@ const take = (doc) => {
   const sent = Object.fromEntries(Object.entries(doc.sent || {}).filter(([h, t]) => handles.has(h) && !ended.some((e) => e > t)))
   state = { staged: doc.staged || {}, sent,
             said: Object.fromEntries(Object.entries(doc.said || {}).filter(([h]) => sent[h])), earlier: doc.earlier || [],
-            asks: doc.asks || {}, again: doc.again || {}, brought: doc.brought || [] }
+            asks: doc.asks || {}, replies: asks.kept(doc), brought: doc.brought || [] }
 }
 // What another session's page has staged, and staging there.
 const stagedOf = async (session) => {
@@ -403,7 +398,7 @@ window.waitingChanged = () => {
 }
 // the hub tab's side: the batch a send from the review carries, and the lines that went, which leave the tasks
 window.waitingBatch = () => (loaded ? batch() : "")
-window.waitingStaged = () => (loaded ? items().filter((r) => goes(r.dataset.handle)).length + orphans().length + asks.texts().length : 0)
+window.waitingStaged = () => (loaded ? items().filter((r) => goes(r.dataset.handle)).length + orphans().length + asks.unboxed() : 0)
 window.waitingSent = (text) => read.then(() => {
   // a line runs over several where its note does
   const sent = `\n${text}\n`, now = Date.now(), keys = inBand()
@@ -422,12 +417,21 @@ window.waitingSent = (text) => read.then(() => {
   waiting.scrollTop = 0
   if (keys) waiting.focus({ preventScroll: true })
 })
+// the replies, which its box shows, null until they are read; the words typed under one, or null to take it out; and the way to its question
+window.waitingReplies = () => (loaded ? asks.replies() : null)
+window.waitingReply = (id, words) => {
+  const set = () => { asks.setWords(id, words); draw() }
+  return loaded ? set() : read.then(set)
+}
+window.waitingReplied = (id) => asks.toReplied(id)
+window.linkQuotes = (within) => asks.quotes(within)
 // the review is open: the box's Enter sends what it shows, the batch with the box's words below it
 window.waitingReviewing = () => reviewing
 // the box's words changed as the user typed there: the review's message shows them, the rest of it left as it is
 window.waitingWords = () => { if (reviewing) review.querySelector(".message").outerHTML = message() }
-// a reload under a note being typed would take the field from under the reader's fingers, and one under a file being saved its path
-window.reloadWouldLose = () => noting !== null || unfiled > 0 || asks.editing()
+// a reload under a note being typed would take the field from under the reader's fingers, one under a file being saved its path, and one
+// under a save what it saves
+window.reloadWouldLose = () => noting !== null || unfiled > 0 || unsaved > 0 || asks.editing()
 
 const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 const picked = (row, s) => {
@@ -581,13 +585,6 @@ const note = (row) => {
   }
   // kept as typed, so a crash loses nothing; it belongs to the item it was opened on whatever moves
   field.addEventListener("input", () => { fit(); stage(h, { note: field.value.trim() }, false) })
-  field.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" && e.key !== "Escape") return
-    if (e.key === "Enter" && e.shiftKey) return e.stopPropagation()
-    e.preventDefault()
-    e.stopPropagation()
-    done(e.key === "Enter")
-  })
   // the note stays open while the whole window is left, for the file picker or for a file to drag in
   const left = () => !(hub ? parent.document : document).hasFocus()
   box.addEventListener("focusout", (e) => { if (noting === h && !picking && !box.contains(e.relatedTarget) && !left()) done(true) })
@@ -611,6 +608,7 @@ const note = (row) => {
   if (c) { const out = c.querySelector(".staged"); out.hidden = false; out.replaceChildren(box) }
   else { box.classList.add("t-note"); row.after(box) }
   noteField = field
+  noteDone = done
   fit()
   field.focus()
 }
@@ -660,18 +658,18 @@ const send = async () => {
   if (!r.ok) say(`not sent: ${r.error}`)
 }
 
-// A key that acts on the tasks; false where it is not theirs, so the page's own takes it.
+// What a key does on the tasks, which a click on its button on a card does too.
 const bandKey = (key) => {
   if (reviewing) {
-    if (key === "Enter") { send(); return true }
-    if (key === "Escape" || key === "r") { reviewing = false; if (!openCard(current())) closeDialog(); return true }
-    return false
+    if (key === "Enter") send()
+    else if (key === "Escape" || key === "r") { reviewing = false; if (!openCard(current())) closeDialog() }
+    return
   }
   const row = current()
   if (key === "Escape") {
     if (open) closeDialog()
     else { document.activeElement.blur(); at = -1; draw(); if (blocks[cur]) focusBlock(cur) }
-    return true
+    return
   }
   if (key === "]" || key === "[") {
     const step = key === "]" ? 1 : -1
@@ -682,44 +680,24 @@ const bandKey = (key) => {
       else if (past().length && isPast(row) === (step < 0)) { closeDialog(); focusRow(stops().indexOf(headOf(pastList))) }
     } else if (key === "[" && at <= 0) { at = 0; waiting.scrollTo({ top: 0, behavior: behavior() }); focusRow(0) }
     else focusRow(at + step)
-    return true
+    return
   }
-  if (key === "r") { openReview(); return true }
-  if (!row) return false
-  if (isHead(row)) {
-    if (key !== "Enter" && key !== "o") return false
-    flipFold(row.parentElement)
-    return true
-  }
-  if (open && /^[1-9]$/.test(key)) {
-    const link = cardOf(row) && cardOf(row).querySelectorAll(".links a")[key - 1]
-    if (link) link.click()
-    return true
-  }
+  if (key === "r") return openReview()
+  if (!row || isHead(row)) return
   const h = row.dataset.handle, kind = row.dataset.kind
-  if (key === "Enter") { if (!open) openCard(row); return true }
-  if (key === "o" || key === "O") {
-    const link = cardOf(row) && cardOf(row).querySelector("a.open")
-    // a shift click is what the hub takes for "in a browser tab of its own"
-    if (link) link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: key === "O" }))
-    return true
-  }
-  if (kind === "past") {
-    if (!"dxnwu".includes(key) && !(row.dataset.options || "").includes(key)) return false
-    say(`${h} is answered: its card is read-only`)
-    return true
-  }
-  if (kind === "decide" && key.length === 1 && (row.dataset.options || "").includes(key)) { toggle(h, "pick", key); return true }
+  // a shift click is what the hub takes for "in a browser tab of its own"
+  if (key === "p" || key === "P") return pageOf(row)?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: key === "P" }))
+  if (kind === "past") return say(`${h} is answered: its card is read-only`)
+  if ((row.dataset.options || "").includes(key)) return toggle(h, "pick", key)
   switch (key) {
-    case "d": case "x":
-      if (kind !== "do") return false
-      toggle(h, "act", key === "d" ? "done" : "dismissed"); return true
-    case "n": note(row); return true
-    case "w": waitWhat(h); return true
-    case "u": stage(h, { pick: null, act: null, note: null }); return true
+    case "d": case "x": return toggle(h, "act", key === "d" ? "done" : "dismissed")
+    case "n": return note(row)
+    case "w": return waitWhat(h)
+    case "u": return stage(h, { pick: null, act: null, note: null })
   }
-  return false
 }
+// what an item's card is about, a ticket or a test
+const pageOf = (row) => cardOf(row)?.querySelector("a.open")
 const rowAct = (row, act) => {
   const h = row.dataset.handle
   at = items().indexOf(row)
@@ -733,7 +711,7 @@ const foldLinks = (on = !column.classList.contains("folded")) => {
   column.classList.toggle("folded", on)
   foldLinksButton.setAttribute("aria-expanded", !on)
   foldLinksButton.setAttribute("aria-label", on ? "show the links" : "fold the links")
-  foldLinksButton.dataset.tip = on ? "Show the links" : "Fold the links\nThe turns get the room."
+  foldLinksButton.dataset.tip = on ? "Show the links" : "Fold the links\nThe turns and the tasks get the room."
   refade()
 }
 const linkFolds = [...column.querySelectorAll(".more-links")]
@@ -788,7 +766,7 @@ views.forEach((b) => b.addEventListener("click", () => { setView(b.dataset.view)
 
 const reveal = (id, how) => {
   const el = id && document.getElementById(id)
-  if (!el) return
+  if (!el) return void seek(id, how)
   if (el.matches(".t-on a")) return el.click()  // its card is on the page it went on to
   if (dialog && dialog.contains(el) && el.matches(".card")) {
     if (loaded) openCard(rowOf(el.id))
@@ -800,7 +778,7 @@ const reveal = (id, how) => {
   const turn = el.closest("details.turn")
   if (turn) turn.open = true
   const run = shutOver(el.closest("[data-block]"))
-  if (run && !el.matches(".run")) flipFold(run)
+  if (run && !el.matches(".run")) run.open = true
   scrollTo(offsetIn(el) - MARGIN, how)
   const b = el.closest("[data-block]")
   if (b) { cur = blocks.indexOf(b); onFold = null; mark() }
@@ -812,6 +790,104 @@ document.addEventListener("click", (e) => {
   history.replaceState(null, "", a.getAttribute("href"))
   reveal(a.getAttribute("href").slice(1))
 })
+
+// ---- the contexts before this one: a context's turns come from its own page as the reader asks for them, and go below the last
+// The renderer wrote an element where each context began (`context_ends`), all but the newest's hidden until the turns
+// above it are here. A page opened as a file cannot read another, so there each is a link to that page.
+
+const ends = [...pane.querySelectorAll(".context-end")]
+const moreEnd = () => ends.find((e) => !e.hidden && e.querySelector(".earlier-turns"))
+const moreLink = () => moreEnd()?.querySelector(".earlier-turns")
+const joined = new Map()  // each context whose turns were fetched, to the ids of its elements that were taken here, each with its new one
+const SESSION_IDS = /^(t\d+|[qa]\d+|chat-.+)$/
+let extending = null
+const extend = () => (extending ??= moreEnd() ? fetchTurns(moreEnd()).finally(() => (extending = null)) : null) ?? Promise.resolve(null)
+// Answers the blocks it added, null where it could not.
+const fetchTurns = async (end) => {
+  const link = end.querySelector(".earlier-turns"), url = new URL(link.dataset.page, location.href)
+  link.setAttribute("aria-busy", "true")
+  let page
+  try {
+    const answer = await fetch(url)
+    if (!answer.ok) throw new Error(`${answer.status} ${answer.statusText}`)
+    page = new DOMParser().parseFromString(await answer.text(), "text/html")
+  } catch (e) {
+    link.removeAttribute("aria-busy")
+    say(`the earlier turns could not be read: ${e.message}`)
+    return null
+  }
+  const theirs = page.querySelector(".turns"), renamed = {}
+  theirs.querySelectorAll(".context-end").forEach((e) => e.remove())
+  // an item settled there has its card on that page, so what names it leads to it under its turn
+  theirs.querySelectorAll(".aq > a.k").forEach((a) => (a.parentElement.id ||= a.getAttribute("href").slice(1)))
+  for (const el of theirs.querySelectorAll("[id]")) if (document.getElementById(el.id)) {
+    renamed[el.id] = `${end.dataset.context.slice(0, 8)}-${el.id}`
+    el.id = renamed[el.id]
+  }
+  for (const el of theirs.querySelectorAll("[src], [href]")) for (const at of ["src", "href"]) {
+    const to = el.getAttribute(at)
+    if (to?.startsWith("#")) el.setAttribute(at, `#${renamed[to.slice(1)] ?? to.slice(1)}`)
+    else if (to) el.setAttribute(at, new URL(to, url).href)
+  }
+  const added = [...theirs.querySelectorAll("[data-block]")]
+  const calls = new URL(page.getElementById("now")?.dataset.src ?? "tool-calls.js", url).href
+  const was = Object.fromEntries(Object.entries(renamed).map(([old, id]) => [id, old])), records = JSON.parse(page.getElementById("sources").textContent)
+  for (const b of added) {
+    if (b.matches("details")) b.open = false
+    Object.assign(b.dataset, { calls, context: end.dataset.context, turn: was[b.id] ?? b.id })
+    sources[b.id] = records[b.dataset.turn]
+  }
+  for (const whole of ["session", "session-meta"]) sources[whole] = `${records[whole]}\n---\n\n${sources[whole]}`
+  joined.set(end.dataset.context, renamed)
+  end.after(...theirs.children)
+  link.remove()
+  const next = ends[ends.indexOf(end) + 1]
+  if (next) next.hidden = false
+  const folds = added.map(runOf).filter((run, n, all) => run && all.indexOf(run) === n)
+  blocks.push(...added)
+  turns.push(...added.filter((b) => b.matches("details.turn")))
+  runs.push(...folds)
+  const marks = [...page.querySelectorAll("#strip .tick")]
+  for (const mark of marks) { const of = mark.getAttribute("href").slice(1); mark.setAttribute("href", `#${renamed[of] ?? of}`) }
+  ticks.push(...marks)
+  document.getElementById("strip").append(...marks)
+  watchRuns(folds)
+  watchTables(added)
+  added.forEach((b) => { tipTags(b); keepWritten(b); asks.quotes(b) })
+  document.getElementById("strip-more").hidden = !moreLink()
+  dispatchEvent(new Event("turns"))
+  refade()
+  return added
+}
+const lengthen = async () => {
+  const added = await extend()
+  if (added?.length) focusBlock(blocks.indexOf(added[0]))
+}
+// a turn or an item an earlier context holds, looked for one context after the other
+const seek = async (id, how) => {
+  while (SESSION_IDS.test(id) && !document.getElementById(id)) if (!(await extend())) return
+  if (document.getElementById(id)) reveal(id, how)
+}
+// a link to the page of an earlier context leads to its turns here
+const toContext = async (context, id) => {
+  while (!joined.has(context)) if (!(await extend())) return
+  const to = joined.get(context)[id] ?? id
+  if (to) return reveal(to)
+  const first = blocks.find((b) => ends.find((e) => e.dataset.context === context).compareDocumentPosition(b) & 4)
+  if (first) focusBlock(blocks.indexOf(first))
+}
+if (location.protocol !== "file:") addEventListener("click", (e) => {
+  const a = e.target.closest?.("a[href]")
+  if (!a || e.button || e.ctrlKey || e.metaKey || e.shiftKey) return
+  const [, context] = decodeURIComponent(new URL(a.href).pathname).match(/\/([^/]+)\/index\.html$/) ?? []
+  if (!ends.some((end) => end.dataset.context === context)) return
+  // ahead of the hub, which would open that page
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  if (a === moreLink()) lengthen()
+  else toContext(context, new URL(a.href).hash.slice(1))
+}, true)
+document.getElementById("strip-more")?.addEventListener("click", () => moreLink()?.click())
 
 // ---- the reader's place, kept across a reload
 // The hub reloads the page each time a turn renders. Before it unloads, the page saves the block at
@@ -836,6 +912,8 @@ const placeInTurns = () => {
 const place = () => ({
   ...(pane.checkVisibility() ? placeInTurns() : left),
   newest: blocks.length ? blocks[0].id : null,
+  context: STAGED,
+  contexts: joined.size,
   turns: turns.map((t) => t.id),
   open: turns.filter((t) => t.open).map((t) => t.id),
   more: turns.filter((t) => moreOf(t)?.open).map((t) => t.id),
@@ -889,15 +967,19 @@ let saved = null
 try { saved = JSON.parse(sessionStorage.getItem(KEY)) } catch {}
 seen = saved ? saved.seen : null
 const arrival = performance.getEntriesByType("navigation")[0]
-if (location.hash && (!arrival || arrival.type === "navigate")) reveal(location.hash.slice(1), "auto")
-else if (saved) restore(saved)
-reach()
+const arrive = () => {
+  if (location.hash && (!arrival || arrival.type === "navigate")) reveal(location.hash.slice(1), "auto")
+  else if (saved) restore(saved)
+  reach()
+}
+arrive()
 refade()
 
 // ---- a turn by its number: t, then the digits it shows
 
 let typed = null  // the digits typed after t, while a turn is being named
-const numbers = turns.map((t) => t.id.slice(1))
+const numberOf = (t) => (t.dataset.turn ?? t.id).slice(1)
+const numbered = () => turns.filter((t) => /^t\d+$/.test(t.id)).map((t) => t.id.slice(1))
 const forms = (key) => [key, String(+key)]  // 07 is typed as 07 or as 7
 const goTo = (key) => {
   typed = null
@@ -907,35 +989,42 @@ const goTo = (key) => {
   say(`turn ${key}`)
 }
 // a turn named by the digits so far, and whether a longer number still starts with them
-const named = () => numbers.find((k) => forms(k).includes(typed))
-const longer = () => numbers.some((k) => forms(k).some((f) => f.length > typed.length && f.startsWith(typed)))
-const byNumber = (e) => {
-  if (/^[0-9]$/.test(e.key)) typed += e.key
-  else if (e.key === "Backspace") typed = typed.slice(0, -1)
-  else if (e.key === "Enter") {
-    const key = named()
-    if (key) goTo(key)
-    else { say(`no turn ${typed}`); typed = null }
-    return true
-  } else {
-    typed = null
-    say("")
-    return e.key === "Escape"
-  }
-  const key = named()
-  if (key && !longer()) goTo(key)
-  else if (!key && !longer()) { say(`no turn ${typed}`); typed = null }
-  else say(`turn ${typed}…`, true)
-  return true
+const named = () => numbered().find((k) => forms(k).includes(typed))
+const longer = () => numbered().some((k) => forms(k).some((f) => f.length > typed.length && f.startsWith(typed)))
+// turn 00 is what the context took over, and no turn of its own
+const notHere = () => {
+  if (moreLink() && +typed < Math.min(...numbered().map(Number).filter(Boolean))) seek(`t${typed.padStart(2, "0")}`)
+  else say(`no turn ${typed}`)
+  typed = null
 }
+const byNumber = (key) => {
+  if (key === "Enter") return named() ? goTo(named()) : notHere()
+  typed = key === "Backspace" ? typed.slice(0, -1) : typed + key
+  if (named() && !longer()) goTo(named())
+  else if (!named() && !longer()) notHere()
+  else say(`turn ${typed}…`, true)
+}
+const unnamed = () => { if (typed !== null) { typed = null; say("") } }
 
 // ---- tooltips
 
-// An element's `data-tip` shows below it after 750 ms of hover, centred on it and kept inside the window: an
+// An element's `data-tip`, or the `<template>` it holds in its place, shows below it, or above it where the window ends, after 750 ms of hover, centred on it and kept inside the window: an
 // overlay fixed to the window, so a pane that clips its overflow cannot cut it off.
 const tipBox = Object.assign(document.createElement("div"), { className: "tip", role: "tooltip" })
 document.body.append(tipBox)
 let tipFor = null, tipTimer = null
+const showTip = (el) => {
+  if (!el.isConnected) return  // the log drew its steps again under the pointer
+  tipFor = el
+  const card = el.querySelector(":scope > template")
+  // the first line is the tooltip's title, the rest what it says beneath
+  const [first, ...rest] = el.dataset.tip.split("\n")
+  tipBox.replaceChildren(...(card ? [card.content.cloneNode(true)] : [Object.assign(document.createElement("b"), { textContent: first }), ...(rest.length ? ["\n" + rest.join("\n")] : [])]))
+  const r = el.getBoundingClientRect(), w = tipBox.offsetWidth, h = tipBox.offsetHeight
+  tipBox.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2))}px`
+  tipBox.style.top = `${r.bottom + 6 + h > innerHeight ? r.top - 6 - h : r.bottom + 6}px`
+  tipBox.classList.add("on")
+}
 const hideTip = () => { clearTimeout(tipTimer); tipFor = null; tipBox.classList.remove("on") }
 document.addEventListener("pointermove", (e) => {
   const el = e.target.closest && e.target.closest("[data-tip]")
@@ -943,23 +1032,26 @@ document.addEventListener("pointermove", (e) => {
   hideTip()
   if (!el) return
   tipFor = el
-  tipTimer = setTimeout(() => {
-    if (!el.isConnected) return  // the log drew its steps again under the pointer
-    // the first line is the tooltip's title, the rest what it says beneath
-    const [first, ...rest] = el.dataset.tip.split("\n")
-    tipBox.replaceChildren(Object.assign(document.createElement("b"), { textContent: first }), ...(rest.length ? ["\n" + rest.join("\n")] : []))
-    const r = el.getBoundingClientRect(), w = tipBox.offsetWidth
-    tipBox.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2))}px`
-    tipBox.style.top = `${r.bottom + 6}px`
-    tipBox.classList.add("on")
-  }, 750)
+  tipTimer = setTimeout(showTip, 750, el)
 })
+// a press on a turn's time shows its card at once, which is how a finger gets it, and the next press anywhere puts it away
+const tipOf = () => (tipBox.classList.contains("on") ? tipFor : null)
+let putAway = null
+document.addEventListener("pointerdown", () => { putAway = tipOf(); hideTip() }, true)
+document.addEventListener("click", (e) => { const el = e.target.closest?.(".rail .meta"); if (el && el !== putAway) showTip(el) })
+const toggleCard = (block) => {
+  const el = block?.querySelector(".rail .meta")
+  if (!el) say("no turn yet")
+  else if (tipOf() === el) hideTip()
+  else showTip(el)
+}
 document.addEventListener("pointerout", (e) => { if (!e.relatedTarget) hideTip() })
 document.addEventListener("scroll", hideTip, true)
 
 // A tag's preview is a tooltip too: the renderer writes it as the link's title, which the browser
 // would show in its own plain box, late.
-document.querySelectorAll("a.qualified[title]").forEach((a) => { a.dataset.tip = a.title; a.removeAttribute("title") })
+const tipTags = (within) => within.querySelectorAll("a.qualified[title]").forEach((a) => { a.dataset.tip = a.title; a.removeAttribute("title") })
+tipTags(document)
 
 // ---- copying
 
@@ -990,10 +1082,11 @@ document.addEventListener("click", (e) => {
 // a turn's button copies its record as written, as y does for the cursor's turn, and Y every record of the
 // session; a click on the button, which sits in the turn's summary, opens and closes nothing
 const sources = JSON.parse(document.getElementById("sources").textContent)
+asks.quotes(document)
 const copyTurn = (b) => {
   if (!b) { say("no turn yet"); return }
   write(sources[b.id], b.querySelector(".copy-turn"))
-  say(`copied ${b.matches(".chat") ? "the chat turn" : "turn " + b.id.slice(1)} as markdown`)
+  say(`copied ${b.matches(".chat") ? "the turn" : "turn " + numberOf(b)} as markdown`)
 }
 const copySession = (source, el) => {
   if (!blocks.length) { say("no turn yet"); return }
@@ -1044,24 +1137,6 @@ const showEarlier = (on = earlier.hidden, again = false) => {
 }
 const copyEarlier = (b) => { write(b.dataset.copy, earlier.hidden ? earlierOpen : b); used("copied", b.dataset.what) }
 const copyButton = (what) => earlier.querySelector(`[data-what="${what}"]`)
-// The list's keys, while it is open; the rest are the page's
-const earlierKey = (e) => {
-  switch (e.key) {
-    case "Escape": case "e": showEarlier(false); break
-    case "j": toEntry(entryAt + 1); break
-    case "k": toEntry(entryAt - 1); break
-    case "y": copyEarlier(copyButton(entries[entryAt].dataset.id)); break
-    case "i": copyEarlier(copyButton("ids")); break
-    case "Enter": {
-      if (nativeKey(e)) return false
-      const a = entries[entryAt].querySelector("a.earlier-line")
-      if (a) a.click(); else say("this session has no page")
-      break
-    }
-    default: return false
-  }
-  return true
-}
 if (earlier) {
   earlierOpen.addEventListener("click", () => showEarlier())
   addEventListener("resize", () => { if (!earlier.hidden) placeEarlier() })
@@ -1083,7 +1158,9 @@ if (earlier) {
 // ---- copying
 
 // Each link's file:// URL as rendered, kept before the hub rewrites it to /f/ for http, so c still copies its path.
-const written = new Map([...document.querySelectorAll('a[href^="file:" i]')].map((a) => [a, a.href]))
+const written = new Map()
+const keepWritten = (within) => within.querySelectorAll('a[href^="file:" i]').forEach((a) => written.set(a, a.href))
+keepWritten(document)
 
 // c copies the link or code under the pointer, or the link Tab focused: a path written as code as the turn
 // shows it, `:line` and all, since a click opens the file and the browser's own copy gives its URL;
@@ -1118,102 +1195,16 @@ document.addEventListener("focusin", (e) => { const el = copyable(e.target); if 
 document.addEventListener("focusout", (e) => { const el = copyable(e.target); if (el && !el.matches(":hover")) hideHint() })
 addEventListener("scroll", hideHint, { capture: true, passive: true })
 
-// ---- the keys
+// ---- what a page with contexts before it opens on
 
-// Ctrl+Alt held shows each control's key over it, so a control needs no key written on it. Any other
-// key, a scroll or leaving the page takes them away: the hub's own keys are Ctrl+Alt and another key.
-let overKeys = []
-const hideKeys = () => { overKeys.forEach((k) => k.remove()); overKeys = [] }
-const showKeys = () => {
-  for (const el of document.querySelectorAll("[aria-keyshortcuts]")) {
-    const r = el.getBoundingClientRect()
-    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || r.bottom < 0 || r.top > innerHeight) continue
-    const k = Object.assign(document.createElement("kbd"), { className: "key-over", textContent: el.getAttribute("aria-keyshortcuts") })
-    Object.assign(k.style, { left: `${r.left + r.width / 2}px`, top: `${r.top + r.height / 2}px` })
-    document.body.append(k)
-    overKeys.push(k)
-  }
-}
-addEventListener("keydown", (e) => {
-  if (e.ctrlKey && e.altKey && (e.key === "Control" || e.key === "Alt")) { if (!overKeys.length) showKeys() }
-  else hideKeys()
-}, true)
-addEventListener("keyup", (e) => { if (e.key === "Control" || e.key === "Alt") hideKeys() }, true)
-addEventListener("blur", hideKeys)
-addEventListener("scroll", hideKeys, { capture: true, passive: true })
-
-// a scrolling key where nothing that scrolls has the focus scrolls the turns' pane, which the window would have
-const scrollByKey = (key) => {
-  const page = pane.clientHeight * 0.85
-  const by = { PageDown: page, " ": page, PageUp: -page, ArrowDown: 40, ArrowUp: -40 }[key]
-  if (by !== undefined) pane.scrollBy({ top: by })
-  else pane.scrollTop = key === "Home" ? 0 : pane.scrollHeight
-}
-
-document.addEventListener("keydown", (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || typing(e)) return
-  if (typed !== null && byNumber(e)) { e.preventDefault(); return }
-  if (e.key === "?") { toggleHelp(); e.preventDefault(); return }
-  if (earlier && !earlier.hidden && earlierKey(e)) { e.preventDefault(); return }
-  if (asks.key(e)) { e.preventDefault(); return }
-  if (inBand() && bandKey(e.key)) { e.preventDefault(); return }
-  if (e.key === "Escape") { toggleHelp(false); return }
-  if (nativeKey(e)) return
-  if (SCROLLING_KEYS.has(e.key)) {
-    follow = "scroll"
-    if (!(e.target.closest && e.target.closest(".pane, .column, .tasks"))) { scrollByKey(e.key); e.preventDefault() }
-    return
-  }
-  if (e.key === "g") { gg(() => { scrollTo(0); cur = -1; onFold = null; mark(); document.activeElement.blur() }); return }
-  const focused = blocks[cur]
-  switch (e.key) {
-    case "j": stepTo(1); break
-    case "k": stepTo(-1); break
-    case "G": focusBlock(blocks.length - 1); break
-    case "N": toNewest(); break
-    case "n": if (current() && !isPast(current()) && !isHead(current())) note(current()); else say("no item in focus: ] picks one"); break
-    case "t": if (numbers.length) { typed = ""; say("turn …", true) } break
-    case "[": case "]": if (stops().length) { setView("tasks"); fold(false); focusRow(at < 0 ? 0 : at) } break
-    case "A": if (pastList && !pastList.hidden) {
-      // one the reader does not see is shown, open or not
-      pastList.open = !pastList.open || open || !pastList.checkVisibility()
-      open = reviewing = false
-      setView("tasks")
-      fold(false)
-      focusRow(stops().indexOf(headOf(pastList)))
-    } break
-    case "U": if (asks.rows.length) { setView("tasks"); fold(false); asks.step() } else say("no question of yours found yet"); break
-    case "q": if (waiting) fold(); break
-    case "Q": if (foldLinksButton) foldLinks(); break
-    case "r": if (waiting) openReview(); break
-    case "Enter": { const f = foldHere(); if (f) flipFold(f); else if (focused && focused.matches("details")) focused.open = !focused.open; break }
-    case "o": {
-      const f = foldHere()
-      if (f) flipFold(f)
-      else { const open = !turns.every((t) => t.open); turns.forEach((t) => (t.open = open)) }
-      break
-    }
-    case "m": {
-      const turn = focused && focused.matches("details.turn") ? focused : turns[0], rest = turn && moreOf(turn)
-      if (rest) turn.open = rest.open = !(turn.open && rest.open)
-      else say("this turn shows all it holds")
-      break
-    }
-    case "e": if (earlier) showEarlier(); else say("no earlier session on this subject"); break
-    case "E": if (earlier) copyEarlier(copyButton("all")); else say("no earlier session on this subject"); break
-    case "y": copyTurn(focused || blocks[0]); break
-    case "Y": copySession("session"); break
-    case "M": copySession("session-meta"); break
-    case "i": flipScheme(); break
-    case "I": document.getElementById("scheme").click(); break
-    case "c": { const el = copyableAt(); if (el) write(copyText(el), el); else say("no link or code under the pointer"); break }
-    default: {
-      if (!/^[1-9]$/.test(e.key)) return
-      const turn = focused && focused.matches("details.turn") ? focused : turns[0]
-      const link = turn?.querySelectorAll(".links a[data-artefact]")[+e.key - 1]
-      if (link) link.click()  // a click, so whatever handles one on the page handles the key too
-      else say(`turn ${turn ? turn.id.slice(1) : ""} has no artefact ${e.key}`)
-    }
-  }
-  e.preventDefault()
-})
+;(async () => {
+  // a context that has said nothing yet opens on the turns of the one before
+  const bare = !blocks.some((b) => b.id !== "t00"), same = saved?.context === STAGED
+  const wants = () => joined.size < Math.max(bare ? 1 : 0, same ? saved.contexts : 0)
+    || (saved && !same && !saved.caughtUp && saved.anchor && !document.getElementById(saved.anchor))
+  if (!wants()) return
+  while (wants()) if (!(await extend())) break
+  const first = turns.find((t) => t.id !== "t00")
+  if (bare && !saved && first) first.open = true
+  arrive()
+})()

@@ -244,7 +244,6 @@ def test_a_name_whose_job_runs_is_refused_with_jobs_reason_and_leaves_no_run(stu
 
 @pytest.mark.starts_process
 @pytest.mark.parametrize("args, why", [
-    (("p", "x", "--base", "pi"), "starts nothing yet"),
     (("../up", "x"), "bad name"),
     (("--fork", "--continue", "--because", "comments", "p", "x"), "give one"),
 ])
@@ -488,3 +487,82 @@ def test_a_real_held_subagent_reads_and_writes_where_its_caller_said_and_reports
     assert "fig" in (data / "word.md").read_text() and "fig" in report
     assert "plum" not in report and not (outside / "word.md").exists()
     assert (Path(told["run"]) / "prompt.md").read_text() == (SPAWN.parent / "prompt.md").read_text()
+
+
+# A stand-in `agy`: runs the hook its config holds, as agy does before a call of the model, writes the report and answers.
+AGY = """#!/usr/bin/env bash
+printf '%s\\n' "$@" >> "$STUB/agy-argv"
+echo '{"rootConversationId": "c-9"}' | sh -c "$(jq -r '.session.PreInvocation[0].command // "true"' ~/.gemini/config/hooks.json 2>/dev/null || echo true)"
+report=$(jq -r .message.content | sed -n 's/^Your report goes to \\(.*\\)\\.$/\\1/p')
+echo "found it" > "$report"
+echo '{"event":"init","conversation_id":"c-9","init":{"model":"claude-opus-5-5"}}'
+echo '{"event":"result","result":{"status":"SUCCESS","response":"done","conversation_id":"c-9"}}'
+"""
+ON_AGY = ("--kind", "check", "--model", "agy/claude-opus-5-5", "--effort", "high")
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_claude_subagent_runs_on_antigravity_and_goes_on_in_its_conversation(stub: Path) -> None:
+    (stub / "bin/agy").write_text(AGY)
+    (stub / "bin/agy").chmod(0o755)
+    (stub / "HOST.md").write_text("---\nisolated: true\n---\n")
+    told = json.loads(launched(stub, "look", "Look.", *ON_AGY, "--json", HOME=str(stub)).stdout)
+    log = (stub / "jobs/look/log").read_text()
+    assert (told["session"], Path(told["report"]).read_text()) == (None, "found it\n"), log
+    assert (Path(told["run"]) / "session").read_text() == "c-9\n"
+    assert not (stub / "claude").exists()
+    launched(stub, "--continue", "look", "Go on.", *ON_AGY, "--because", "comments", HOME=str(stub))
+    argv = (stub / "agy-argv").read_text().splitlines()
+    assert after(argv, "--model") == "claude-opus-5-5" and after(argv, "--conversation") == "c-9"
+    crossed = spawn(stub, "--continue", "look", "Go on.", "--kind", "check", "--model", "opus", "--effort", "high", "--because", "comments", HOME=str(stub))
+    assert crossed.returncode == 1 and "look ran on agy" in crossed.stderr
+
+
+@pytest.mark.parametrize("asked, host, why", [
+    ({}, "", "isolated: true"),
+    ({"agent": "mx:reader"}, "---\nisolated: true\n---\n", "--agent"),
+    ({}, "held", "nothing for --reads"),
+    ({"model": "pi/some-model"}, "", "no unattended run"),
+])
+def test_a_subagent_antigravity_or_pi_cannot_run_is_refused_before_it_starts(tmp_path: Path, monkeypatch, capsys, asked: dict, host: str, why: str) -> None:
+    monkeypatch.delenv("SPAWN_NEEDS", raising=False)
+    if host == "held":
+        monkeypatch.setenv("SPAWN_NEEDS", '["--reads=/data"]')
+    monkeypatch.setattr(script.shutil, "which", lambda name, **_: name)
+    monkeypatch.setattr(script.subprocess, "run", lambda *_, **__: pytest.fail("a job started"))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path / "state"))
+    (tmp_path / "HOST.md").write_text(host)
+    assert script.main(script.Args("p", "y", **{"model": "agy/claude-opus-5-5", "effort": "high", "kind": "check"} | asked)) == 1
+    assert why in capsys.readouterr().err
+    assert not list((tmp_path / "state").glob("*/*"))
+
+
+def test_a_spawn_with_no_job_to_run_it_makes_no_run(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(script.shutil, "which", lambda name, **_: None)
+    assert script.main(script.Args("p", "y", model="opus", effort="low", kind="make")) == 1
+    assert "no `job` on PATH" in capsys.readouterr().err and not any(tmp_path.iterdir())
+
+
+def test_a_run_on_antigravity_leaves_its_sessions_name_to_it_and_only_a_model_of_its_own_goes_on_with_it(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.delenv("SPAWN_NEEDS", raising=False)
+    monkeypatch.setattr(script.shutil, "which", lambda name, **_: name)
+    monkeypatch.setattr(script.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, "", ""))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path / "state"))
+    (tmp_path / "HOST.md").write_text("---\nisolated: true\n---\n")
+
+    def ends(name: str, model: str, **more: object) -> int:
+        return script.main(script.Args(name, "y", model=model, effort="high", kind="check", json=True, **more))
+
+    goes_on = {"continue_": True, "because": "comments"}
+    assert ends("g", "agy/claude-opus-5-5") == 0 and json.loads(capsys.readouterr().out)["session"] is None
+    words = (tmp_path / "state/g/1/run").read_text().split()
+    assert after(words, "--session-to") == str(tmp_path / "state/g/1/session") and "--session" not in words
+    assert ends("g", "opus", **goes_on) == 1 and "g ran on agy" in capsys.readouterr().err
+    assert ends("c", "opus") == 0
+    assert ends("c", "agy/claude-opus-5-5", **goes_on) == 1 and "c ran on claude" in capsys.readouterr().err
+    (tmp_path / "state/c/1/harness").unlink()  # as a run of an mx before this kept none
+    assert ends("c", "agy/claude-opus-5-5", **goes_on) == 1 and "c ran on claude" in capsys.readouterr().err

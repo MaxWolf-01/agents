@@ -7,7 +7,8 @@
 
 After printing it, `git rm`s the handoff in the agent repo that holds it and commits that removal
 alone. Where another session wrote it, this session's directory (the one `session-page` prints) gets
-`previous`, naming that session, unless it has one already; that session's page is then rendered
+`previous`, naming that session, unless it has one already, that session's `session.md`, and the handoff as
+`handoff.md`; that session's page is then rendered
 again from its transcript, in the background, so that it links forward and says what went on here. A handoff that names no
 session or says `purpose: fork`, as older ones may, one this session wrote itself, and the pickup of
 a dispatched worker or a print-mode session link nothing.
@@ -23,8 +24,14 @@ questions, to-dos and plan steps its page holds open, its jobs that still run, a
 seen end (`left_open.py`). A page this session links from takes them over, unless a record of its own already uses one of
 their tags, and is rendered with them at once. No host but this machine is asked for any of it.
 
+Then comes what was said before (`said_before.py`): of the context that wrote the handoff everything the user typed and
+every turn record, in order, and of those further back what the user typed last, up to a bound, with the paths of the rest.
+
 A job then reads that session for the threads the user raised in it that have no home, and files a ticket for each
 (`thread_reader.py`), once for a session whichever of its handoffs is picked up first. MX_THREAD_READER=off turns it off.
+
+`--after` stands in for the handoff where a context was cleared and wrote none: its page is linked and what it left open
+and what was said before are printed, and nothing is retired or read for threads.
 
 What it did is said on stderr, before the handoff, with the command that shows the handoff again
 from git. Exits 1, saying why and having done nothing, where the file is no handoff directly under
@@ -36,6 +43,8 @@ Examples:
     pickup.py /home/u/lamp/agent/handoffs/2026-10-06-ledger.md
 
     pickup.py --preview 46944b2a-c996-4889-b308-48c1d884a675
+
+    pickup.py --after 46944b2a-c996-4889-b308-48c1d884a675
 """
 
 import contextlib
@@ -62,10 +71,11 @@ import found_threads  # noqa: E402
 import out_of_reach  # noqa: E402
 from left_open import ASK_S, BIN, CARRIED, Ask, asked, left_open, line_of, put_on_page, said  # noqa: E402
 from live_hook import locked  # noqa: E402
+from said_before import SHOWS, said_before  # noqa: E402
 from session_dir import left_alone  # noqa: E402
 from session_page import (  # noqa: E402
-    PAGE, PAGES, PREVIOUS, RecordError, account, goes_on_in, located, make_session_directory, pages_directory, predecessor, read_session,
-    taken_over, took_over, went_on_from, write_page,
+    HANDOFF, PAGE, PAGES, PREVIOUS, RecordError, account, draws_pages, goes_on_in, located, make_session_directory, pages_directory, predecessor, read_session,
+    sessions_before, taken_over, title_of, took_over, went_on_from, write_page,
 )
 
 
@@ -77,6 +87,11 @@ The job `{name}` reads what the user typed in the context before for threads tha
 It takes about half a minute and holds nothing up. Once its end reaches you, do what `job log {name} all` says.
 
 """
+# First in what is printed, since a shell tool that cuts a long output short keeps its start.
+LENGTH = """Read all {length:,} characters of this. Where your shell tool cut it short, it names the file that holds the whole: read that file to its end.
+Where it names none, print it again into a file and read that: `{again} > <file>`.
+
+"""
 
 
 @dataclass
@@ -86,6 +101,8 @@ class Args:
     preview: Annotated[str, tyro.conf.arg(metavar="SESSION-ID")] = ""
     """In place of a handoff: print what the pickup of one by this session would print before it, as things stand now,
     and change nothing."""
+    after: Annotated[str, tyro.conf.arg(metavar="SESSION-ID")] = ""
+    """In place of a handoff: go on from this session's context, which was cleared and wrote none."""
 
 
 def main() -> None:
@@ -95,10 +112,12 @@ def main() -> None:
             session_log.log(directory.name, picked_up=render(directory))
         return None
     args = tyro.cli(Args, description=__doc__)
-    if (args.handoff is None) == (not args.preview):
-        sys.exit("pickup.py takes a handoff, or --preview with a session's id")
+    if sum(map(bool, (args.handoff, args.preview, args.after))) != 1:
+        sys.exit("pickup.py takes a handoff, or --preview or --after with a session's id")
     if args.preview:
         return preview(args.preview)
+    if args.after:
+        return go_on_after(args.after, start_render)
     sys.exit(1 if pick_up(args.handoff.resolve(), start_render, start_job) else 0)
 
 
@@ -110,20 +129,34 @@ def pick_up(handoff: Path, renders: Callable[..., object], starts: Callable[...,
     if refused := uncommitted(handoff):
         sys.exit(f"pickup.py: nothing done: {refused}")
     text = handoff.read_text()
-    linked, before = link(text)
+    linked, before = link(continues(text), text)
     say(f"linked: {linked}")
     which, missing = recorded(text)
     say(f"recorded: {which}")
-    brought, record = brings(text)
+    brought, heard = brings(continues(text)), hears(continues(text))
     held = git(handoff, "rev-parse", "HEAD").stdout.strip()
     retired, failed = retire(handoff)
     say(f"retired: {retired}")
     reading = read_for_threads(handoff, held, continues(text), starts)  # after that commit: it commits tickets in the same repo
-    if pages := [d for d in (record and record.parents[1], before) if d]:
-        renders(*pages)
-    # the status comes first: a tool that cuts a long output short keeps its start
-    print(missing + brought + reading + text, end="" if text.endswith("\n") else "\n", flush=True)
+    render_with(renders, before)
+    again = f"({SHOWS} {continues(text)}; git -C {handoff.parents[1]} show {held}:handoffs/{handoff.name})"
+    print(led(missing + brought + reading, heard, again, text), end="" if text.endswith("\n") else "\n", flush=True)
     return failed
+
+
+def go_on_after(session: str, renders: Callable[..., object], ask: Ask = asked) -> None:
+    linked, before = link(session)
+    say(f"linked: {linked}")
+    brought, heard = brings(session, ask), hears(session)
+    render_with(renders, before)
+    print(led(brought or f"The context before, {session}, left nothing open.\n" + "\n" * bool(heard), heard, f"{SHOWS} {session}"), end="")
+
+
+def render_with(renders: Callable[..., object], before: Path | None) -> None:
+    """This session's page, there from now on rather than from its first turn's end, and the one before it."""
+    own = pages_directory(account(), session_id())
+    if pages := [*([own] if (own / PREVIOUS).is_file() and draws_pages(own) else []), *([before] if before else [])]:
+        renders(*pages)
 
 
 def preview(session: str, ask: Ask = asked) -> None:
@@ -135,22 +168,42 @@ def preview(session: str, ask: Ask = asked) -> None:
         say(f"no page of session {session} on this host")
     elif not left:
         say(f"session {session} left nothing open")
-    print(said(left, f"`turns/{CARRIED}` in this session's directory"), end="")
+    told = said(left, f"`turns/{CARRIED}` in this session's directory")
+    print(led(told and f"{told}\n", heard_in(session), f"{SHOWS} {session}"), end="")
 
 
-def brings(text: str, ask: Ask = asked) -> tuple[str, Path | None]:
-    """What the session the handoff continues left open, as the text that goes before the handoff, and the record of it on
-    this session's page, where that can take it. A page that cannot be read keeps no handoff from being picked up."""
-    before = continues(text)
+def led(opens: str, heard: str, again: str, handoff: str = "") -> str:
+    """All that is printed, led by its length where what was said before makes it long, and by the command that prints it `again`."""
+    text = opens + heard + handoff
+    return LENGTH.format(length=len(text), again=again) + text if heard else text
+
+
+def brings(before: str, ask: Ask = asked) -> str:
+    """What the context `before` left open, as the text that goes before its handoff, put on this session's page where
+    that can take it. A page that cannot be read keeps no handoff from being picked up."""
     if not before or before == session_id():
-        return "", None
+        return ""
     try:
         left = left_open(before, ask)
     except (RecordError, OSError) as e:
         say(f"left open: not known: {e}")
-        return "", None
+        return ""
     record = put_on_page(left)
-    return f"{told}\n" if (told := said(left, str(record or ""))) else "", record
+    return f"{told}\n" if (told := said(left, str(record or ""))) else ""
+
+
+def hears(before: str) -> str:
+    """What the contexts before this one said, the last of them `before`."""
+    return "" if not before or before == session_id() else heard_in(before)
+
+
+def heard_in(context: str) -> str:
+    """What was said in the context and those before it. Whatever fails in reading it keeps no handoff from being picked up."""
+    try:
+        return said_before(context)
+    except Exception as why:
+        say(f"said before: not known: {type(why).__name__}: {why}")
+        return ""
 
 
 def read_for_threads(handoff: Path, held: str, before: str, starts: Callable[..., str]) -> str:
@@ -190,11 +243,10 @@ def say(line: str) -> None:
     print(f"pickup.py: {line}", file=sys.stderr, flush=True)
 
 
-def link(text: str) -> tuple[str, Path | None]:
-    """Write `previous` for this session where the handoff continues another one; what came of it, and the directory of
-    that session, whose page is to link forward."""
+def link(before: str, handoff: str = "") -> tuple[str, Path | None]:
+    """Write `previous` for this session where it goes on from another one, `before`, with that one's title and the text
+    of its `handoff`; what came of it, and the directory of that session, whose page is to link forward."""
     own = session_id()
-    before = continues(text)
     if not before:
         return "nothing: the handoff names no session, or is an older one's fork", None
     if before == own:
@@ -208,6 +260,10 @@ def link(text: str) -> tuple[str, Path | None]:
     if (directory / PREVIOUS).exists():
         return f"nothing: {directory / PREVIOUS} already names {(directory / PREVIOUS).read_text().strip()}", None
     (directory / PREVIOUS).write_text(before + "\n")
+    if handoff:
+        (directory / HANDOFF).write_text(handoff)
+    if (title := next(filter(None, map(title_of, sessions_before(directory))), "")) and not (directory / "session.md").exists():
+        (directory / "session.md").write_text(f"# {title}\n")
     if (page := went_on_from(directory)) is None:
         return f"{directory / PREVIOUS} names {before}, which has no page here to link forward", None
     return f"{directory / PREVIOUS} names {before}, whose page is rendered again in the background, linking forward", page

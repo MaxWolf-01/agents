@@ -113,8 +113,8 @@ test("a host whose hub signs nothing yet lists its items, and what this tab does
 
 test("a source of life items that cannot be read says since when its items are, by the date once that is a week ago", () => {
   const says = (read: { read?: number | null }) => texts(drawn(queue(THREE, { ...JUDGED, life: { items: [], failed: [{ source: "followup", why: "timed out", ...read }] } })), "p.bad")[0];
-  expect(says({ read: NOW - 60 })).toBe("Jarvis cannot be read now: its items are from 07:59");
-  expect(says({ read: NOW - 9 * 24 * HOUR })).toMatch(/ from .*\b6\b/);
+  expect(says({ read: NOW - 60 })).toBe("Jarvis cannot be read now, items as of 07:59");
+  expect(says({ read: NOW - 9 * 24 * HOUR })).toMatch(/ as of .*\b6\b/);
   expect([says({ read: null }), says({})]).toEqual(Array(2).fill("lifelog listed nothing from Jarvis"));
 });
 
@@ -178,7 +178,7 @@ test("your word on what a tracker holds is said to be carried out by the next ra
 
 test("a tracker that cannot be read now says since when its items are", () => {
   const failed = [{ source: "the tracker of alpha", why: "timed out", ids: ["ticket/alpha:"], read: NOW - 60 }, { source: "the tracker of gamma", why: "timed out", ids: ["ticket/gamma:"], read: null }];
-  expect(texts(drawn(queue(THREE, { ...JUDGED, tracked: { items: [], failed } })), "p.bad")).toEqual(["the tracker of alpha cannot be read now: its items are from 07:59", "not read: the tracker of gamma"]);
+  expect(texts(drawn(queue(THREE, { ...JUDGED, tracked: { items: [], failed } })), "p.bad")).toEqual(["the tracker of alpha cannot be read now, items as of 07:59", "not read: the tracker of gamma"]);
 });
 
 test("a tracker that could not be read is named, and a project that holds only what is left out is none to pick", () => {
@@ -379,4 +379,11 @@ test("nothing waiting is said, and so is nothing worth starting now", () => {
 test("the queue is drawn anew for what of it changed, and for each minute gone", () => {
   const q = queue(THREE, JUDGED);
   expect([shownOf(q) === shownOf({ ...q }), shownOf(q) === shownOf({ ...q, hand: id("Q2") }), shownOf(q) === shownOf({ ...q, now: NOW + 61 }), shownOf(q) === shownOf({ ...q, later: TIMES }), shownOf(q) === shownOf({ ...q, asked: { at: 1, last: null, on: false } })]).toEqual([true, false, false, false, false]);
+});
+
+test("the next expiry of the queue is the earliest future until across hub marks and local ones", () => {
+  const r = read({ queue: { a: { until: NOW - 10 }, b: { until: NOW + 300 } } });
+  const marking = new Map([["c", { mark: { until: NOW + 120 }, answered: null }]]);
+  expect(Queue.nextExpiry(r, marking, NOW)).toBe(NOW + 120);
+  expect(Queue.nextExpiry(read(), new Map(), NOW)).toBe(Infinity);
 });

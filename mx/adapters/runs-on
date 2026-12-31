@@ -9,6 +9,7 @@ Examples:
 
     runs-on gemini-4-neon     # agy
     runs-on opus              # claude
+    runs-on agy/claude-opus-5-5    # agy
 """
 
 import sys
@@ -25,7 +26,7 @@ from base_harness import for_model  # noqa: E402
 @dataclass
 class Args:
     model: Annotated[str, tyro.conf.Positional]
-    """The model's name, as the base harness is given it."""
+    """The model's name, as the base harness is given it, or that after `<base harness>/`."""
 
 
 if __name__ == "__main__":

@@ -10,13 +10,17 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from statistics import median
 
-import report_page
-from report_page import CHARTS  # noqa: F401  in the run directory, and beside the report once a run is committed
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "adapters"))
+import report_page  # noqa: E402
+from transcripts import PICKUP_LINE  # noqa: E402
+from report_page import CHARTS  # noqa: E402, F401  in the run directory, and beside the report once a run is committed
 
 BATCHES = "prompting/batches.json"
 PATTERNS = "prompting/patterns.md"
@@ -37,8 +41,6 @@ OFF = re.compile(r"\bwait[ ,]*what\b|\bwdym\b|\bwhat do you mean\b|\btl;?d?f?r\b
 # What stands in a transcript as typed by them and is not: a slash command, and the line `job` types when a job ends.
 NOT_WORDS = re.compile(r"\s*(/|Job \S+ (ended|is still running|lost its runner)\b)")
 UNANSWERED = re.compile(r"\s*(withdrawn|not ruled)\b")  # what a record holds of a question they gave no answer to
-# The line a handoff gives them to paste into a fresh session.
-PICKUP = re.compile(r"^Continue from .*\bfirst run\b.*\bpickup\.py\b.*\n?", re.M)
 LETTER = re.compile(r"\(?([a-z])(?:\)|(?=$|[,.;:!\-–(]| (?:but|and)\b))", re.I)
 KINDS = ("as it stood", "added to", "none")  # what they did with a question's options
 SWEARING = re.compile(r"\b(fuck\w*|shit\w*|bullshit|damn|crap|wtf|stupid\w*|idiot\w*|trash|braindead|bruh|jesus|goddamn|ass|piss\w*)\b", re.I)
@@ -71,7 +73,7 @@ def took(typed: str, recorded: str, letters: Iterable[str]) -> str:
 
 def own(text: str) -> str:
     """The part of a message that is their own words."""
-    return "" if NOT_WORDS.match(text) else PICKUP.sub("", text).strip()
+    return "" if NOT_WORDS.match(text) else PICKUP_LINE.sub("", text).strip()
 
 
 def monday(day: date) -> date:

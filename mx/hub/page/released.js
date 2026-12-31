@@ -1,4 +1,4 @@
-// translated from 3987957587f3fa18e1d3db2a8fa6d09359bc926dcfce27a2d8ba5bc25e95d30d
+// translated from 05c4c5c47604bc93cb71ba038922d9efd9c97d00cd3b06e2ebff3da00729ff78
 // mx/hub/page/main.ts
 import { createWorkspace, createDocument, layout as L } from "__TRELLIS__/index.js";
 
@@ -10,6 +10,8 @@ var keyIn = (net, host, key) => host === net.home || key == null ? key : `${host
 var base = (net, host) => !host || host === net.home ? "" : `/h/${encodeURIComponent(host)}`;
 var addressOf = (U) => U === null ? "/" : `/u/${U.split("/").map(encodeURIComponent).join("/")}`;
 var unitAt = (path) => path.startsWith("/u/") ? decodeURIComponent(path.slice(3)) : null;
+var lasting = (u) => u.called ? [peerOf(u.unit), u.called].filter(Boolean).join("/") : u.unit;
+var named = (units, key) => units.find((u) => u.unit === key) ?? units.find((u) => lasting(u) === key || peerOf(u.unit) === peerOf(key) && !!u.contexts?.includes(keyOf(key)));
 function hostIn(net, url) {
   const named = String(url).replace(net.origin, "").match(/^\/h\/([^/?#]+)\//)?.[1];
   const host = named === undefined ? null : decodeURIComponent(named);
@@ -138,6 +140,29 @@ var plain = (markup) => markup.replace(/<[^>]*>/g, "").replace(/&(?:lt|gt|quot|a
 var escaped = (words) => words.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 // mx/hub/page/sessions.ts
+var STALE_AGE = 5;
+var STALE_HOLD = 0.5;
+function staleHosts(hosts, since, now) {
+  const tracked = new Map;
+  const lines = [];
+  let nextMs = Infinity;
+  for (const h of hosts) {
+    if (h.unreachable || !h.stale)
+      continue;
+    const first = since.get(h.host) ?? now;
+    tracked.set(h.host, first);
+    const held = now - first;
+    const at = typeof h.stale.at === "number" ? h.stale.at : null;
+    const age = at !== null ? now - at : held;
+    if (age > STALE_AGE && (at === null || held >= STALE_HOLD)) {
+      lines.push(at !== null ? `${h.host}: as read at ${dayClock(at * 1000)}` : `reading ${h.host}`);
+    } else {
+      const wait = Math.max(STALE_AGE - age, at !== null ? STALE_HOLD - held : 0);
+      nextMs = Math.min(nextMs, Math.max(50, Math.ceil(wait * 1000) + 50));
+    }
+  }
+  return { lines, nextMs, tracked };
+}
 var silent = (host, slow) => `${host} ${slow ? "answers too slowly" : "does not answer"}`;
 var notAnswering = (host, { at, slow }) => `${silent(host, slow)}${at ? `; as read at ${dayClock(at * 1000)}` : ""}`;
 var waitsWords = (job) => `job ${job.job} waits for you: ${job.command}`;
@@ -327,6 +352,16 @@ function once(all, marked) {
       held.set(one.id, one);
   }
   return [...held.values()];
+}
+function nextExpiry(read, marking, now) {
+  let soonest = Infinity;
+  for (const m of Object.values(read.queue))
+    if (m.until !== undefined && m.until > now && m.until < soonest)
+      soonest = m.until;
+  for (const { mark: m } of marking.values())
+    if (m.until !== undefined && m.until > now && m.until < soonest)
+      soonest = m.until;
+  return soonest;
 }
 var appointments = (read, now) => read.life.items.filter((l) => l.at && l.at > now - 15 * MIN).sort((a, b) => a.at - b.at);
 var foot = (a, b) => a.skipped === b.skipped ? 0 : a.skipped - b.skipped;
@@ -592,7 +627,7 @@ function times({ times, other, late }, i, now) {
   ]);
 }
 function unread({ read: { life, tracked, judgedFailed }, now }) {
-  const stale = (name, f) => f.read && line(`${name} cannot be read now: its items are from ${atWords(f.read, now)}`, "q-said bad", f.why);
+  const stale = (name, f) => f.read && line(`${name} cannot be read now, items as of ${atWords(f.read, now)}`, "q-said bad", f.why);
   const missing = tracked.failed.filter((f) => !f.read), aside = life.failed.filter((f) => f.of);
   return kept([
     ...life.failed.filter((f) => !f.of).map((f) => stale(lifeName(f.source), f) || line(`lifelog listed nothing from ${lifeName(f.source)}`, "q-said bad", f.why)),
@@ -664,7 +699,7 @@ function queueEntry(q, picked) {
   return [h("button", {
     className: `queue-entry${picked ? " current" : ""}`,
     do: { pick: QUEUE },
-    title: `${list.length} wait on you, ${list.length - unranked(list)} of them ranked: the few to start now first, the rest one key away. ctrl+alt+space opens it over any view`
+    title: `${list.length} wait on you, ${list.length - unranked(list)} of them ranked: the few to start now first, the rest one key away. super+w opens it over any view`
   }, h("span", { textContent: "waiting on you" }), h("span", { className: next ? "q new" : "q", textContent: next ? `${next} now · ${list.length}` : list.length || "" })), h("div", { className: "sep" })];
 }
 var holds = (q) => q.all.length > 0 || appointments(q.read, q.now).length > 0;
@@ -950,7 +985,12 @@ function unitRow(r, u, search) {
     do: search ? { pick: u.unit } : { go: u.unit }
   }, mark(u, r.current), u.title, badges(r, u), h("kbd", { className: "cap", ...key && { textContent: u.number, title: `ctrl+alt+${u.number}` } }), facts(r, u)), ...tools.length ? [h("span", { className: "tools" }, ...tools)] : [], ...u.dismissed ? [asideActs(u)] : resumable(u) ? [resumeButton(u)] : [], ...u.unreachable && u.copy && !u.forked ? [h("button", { className: "resume", textContent: `fork onto ${r.home}`, title: forkTitle(u, r.home), do: { fork: u.unit } })] : []);
 }
-var START_PHASES = { asked: "asking the hub to start it", environment: "loading the project's environment", session: "waiting for the session to register" };
+var START_PHASES = {
+  asked: "asking the hub to start it",
+  environment: "loading the project's environment",
+  session: "waiting for the session to register",
+  reading: "started, waiting for the hub to read it"
+};
 function startRow(r, s) {
   const landed = r.units.some((u) => u.unit === s.unit), prompt = s.prompt.trim();
   const act = (className, words, title, does) => h("button", { type: "button", className, title, do: does }, icon(ACT_ICONS[className]), h("span", { textContent: words }));
@@ -960,7 +1000,7 @@ function startRow(r, s) {
     prompt && `first prompt: ${prompt}`,
     s.kept
   ]).join(`
-`) }, h("span", { className: "mark", dataset: { state: s.error ? "failed" : "starting" } }), prompt.split(`
+`) }, h("span", { className: "mark", dataset: { state: s.error ? "failed" : "starting" } }), s.title || prompt.split(`
 `)[0] || `new session in ${s.shown}`, [], h("kbd", { className: "cap" }), [span2("phase", s.error ? s.error.split("; ")[0] : START_PHASES[s.phase ?? "asked"])]), ...s.error ? [h("div", { className: "acts" }, ...landed ? [] : [act("again", "start again", `the start form as this start had it${prompt ? ", its first prompt in it" : ""}`, { again: s.ask })], act("close", "dismiss", "take this failed start off the rail", { dismiss: s.ask }))] : []);
 }
 function section(r, id, label, rows, count = rows.length) {
@@ -998,7 +1038,7 @@ var projectNamed = (path) => path.replace(/\/+$/, "").split("/").pop().replace(/
 function listed2(r) {
   const numbered = r.units.filter((u) => u.number), rest = numbered.filter((u) => !u.place), pins = numbered.filter((u) => u.place);
   const groupOf = (u) => viewGroup(r.view, u);
-  const starts = r.starts.map((s) => ({ s, group: groupOf(r.units.find((u) => u.unit === s.unit) ?? { host: s.host, project: projectNamed(s.project) }) }));
+  const starts = r.starts.filter((s) => !s.listed).map((s) => ({ s, group: groupOf(r.units.find((u) => u.unit === s.unit) ?? { host: s.host, project: projectNamed(s.project) }) }));
   const groups = r.view.group ? [...new Set([...rest.map(groupOf), ...starts.map((s) => s.group)])].sort((a, b) => a.localeCompare(b)) : [""];
   return [...pins.map((u) => unitRow(r, u)), ...groups.flatMap((g) => {
     const rows = [...rest.filter((u) => groupOf(u) === g).map((u) => unitRow(r, u)), ...starts.filter((s) => s.group === g).map((s) => startRow(r, s.s))];
@@ -1063,13 +1103,48 @@ function peek(u, current, manyHosts) {
     ]))
   ];
 }
+function rowKey(row, index) {
+  const ds = row.props.dataset;
+  if (ds?.unit !== undefined)
+    return `${row.props.className?.includes("died") ? "k:" : "u:"}${ds.unit}`;
+  if (ds?.ask !== undefined)
+    return `s:${ds.ask}`;
+  if (ds?.section !== undefined)
+    return `h:${ds.section}`;
+  if (row.props.do && "move" in row.props.do)
+    return `m:${row.props.do.move.join(">")}`;
+  if (row.props.className === "more" || row.props.className === "kills-missed")
+    return row.props.className;
+  if (row.tag === "h2")
+    return `h2:${row.props.textContent ?? index}`;
+  return `i:${index}`;
+}
+function planList(prev, next) {
+  const sameOrder = prev.length === next.length && prev.every((p, i) => p.key === next[i].key);
+  if (sameOrder) {
+    const changed = [];
+    for (let i = 0;i < next.length; i++)
+      if (prev[i].json !== next[i].json)
+        changed.push(i);
+    return { sameOrder: true, changed };
+  }
+  const byKey = new Map, keep = [];
+  for (let i = 0;i < prev.length; i++)
+    if (!byKey.has(prev[i].key))
+      byKey.set(prev[i].key, i);
+  for (let j = 0;j < next.length; j++) {
+    const i = byKey.get(next[j].key);
+    keep.push(i !== undefined && prev[i].json === next[j].json ? i : null);
+  }
+  return { sameOrder: false, keep };
+}
 
 // mx/hub/page/viewbar.ts
 function leavable(units) {
   const live = units.filter((u) => u.session && u.state !== "ended" && !u.unreachable), each = (of) => [...new Set(live.map(of))].sort();
   return { hosts: each((u) => `host:${u.host}`), projects: each((u) => `project:${projectOf(u)}`) };
 }
-var named = (id) => id.slice(id.indexOf(":") + 1);
+var named2 = (id) => id.slice(id.indexOf(":") + 1);
 var toggle = (c, ...children) => h("button", { type: "button", className: `toggle${c.on ? " on" : ""}`, title: c.tip, dataset: { pill: c.id, ...c.key && { key: c.key } }, ariaPressed: String(c.on), do: c.does }, ...children, ...c.key ? [h("kbd", { className: "cap", textContent: c.key })] : []);
 function viewBar(units, view) {
   const { hosts, projects } = leavable(units), left = [...hosts, ...projects].filter((id) => view.hidden.includes(id));
@@ -1092,7 +1167,7 @@ function viewBar(units, view) {
     key: "f",
     on: left.length > 0,
     does: { filters: true },
-    tip: left.length ? `left out: ${left.map(named).join(", ")}. A click picks what to leave out` : "a click picks hosts or projects to leave out"
+    tip: left.length ? `left out: ${left.map(named2).join(", ")}. A click picks what to leave out` : "a click picks hosts or projects to leave out"
   }, ...left.length ? [h("span", { className: "count", textContent: left.length })] : [])), ...viewChanged(view) ? [group(button("reset", {
     id: "reset",
     key: "r",
@@ -1104,7 +1179,7 @@ function viewBar(units, view) {
 function filterList(units, view) {
   const { hosts, projects } = leavable(units);
   return [...hosts.length > 1 ? hosts : [], ...projects].map((id) => {
-    const on = view.hidden.includes(id), name = named(id);
+    const on = view.hidden.includes(id), name = named2(id);
     return toggle({
       id,
       on,
@@ -1638,12 +1713,23 @@ function submitted(f, prompt, ask) {
 var answered2 = (s, answer) => ({
   ...s,
   unit: answer.unit ?? s.unit,
+  ...answer.at != null && { at: answer.at },
   error: answer.ok ? null : answer.unit ? answer.error : answer.pane ? `started, unconfirmed: ${answer.error}` : `not started: ${answer.error}`
 });
-var accountShown = (s, units, hidden) => {
-  const account = units.find((u) => u.unit === s.unit)?.account;
-  return account && hidden.has(account) ? account : null;
-};
+var shouldWait = (unitPresent, at, readAt) => !unitPresent || at != null && readAt !== null && readAt < at;
+function landingStart(s, rawUnits, shownUnits, readAt, hidden, current) {
+  if (s.error || !s.unit)
+    return { land: false, gone: false, unhide: null, frame: false };
+  const raw = rawUnits.find((u) => u.unit === s.unit);
+  if (!raw)
+    return { land: false, gone: s.at != null && typeof readAt === "number" && readAt >= s.at, unhide: null, frame: false };
+  if (s.at != null && typeof readAt === "number" && readAt < s.at)
+    return { land: false, gone: false, unhide: null, frame: false };
+  const unhide = s.unhide && raw.account && hidden.has(raw.account) ? raw.account : null;
+  if (!unhide && !shownUnits.some((u) => u.unit === s.unit))
+    return { land: false, gone: false, unhide: null, frame: false };
+  return { land: true, gone: false, unhide, frame: !!s.frame && current === s.from };
+}
 function again(f, s) {
   f = find({ ...f.offers.has(s.host) ? picked(f, "host", s.host) : f, line: s.shown });
   if (f.shown[0]?.path === s.project)
@@ -1771,7 +1857,7 @@ function panesOf(u) {
 }
 var needsYou = (u, current) => !!u && !!needs(u, current);
 var OFFERS = {
-  "hand-off": { button: "hand off", title: "/clear in the session's pane, and the new session picks this handoff up; the tab goes with it" },
+  "hand-off": { button: "hand off", title: "/clear in the session's pane, and a fresh context picks this handoff up" },
   update: { button: "update", title: "asks the session to bring its handoff up to date and commit it" },
   write: { button: "write handoff", title: "no handoff yet: asks the session to write its handoff and commit it" }
 };
@@ -1794,7 +1880,7 @@ function offerRow(u, confirming = false) {
   const carried = jobs.length ? [h("span", {
     className: "carries",
     textContent: `carries ${jobs.length} job${jobs.length > 1 ? "s" : ""}`,
-    title: `a hand-off carries these to the new session, which the pickup line names:
+    title: `a hand-off carries these to the new context, which the pickup line names:
 ${jobs.map((j) => `${j.command} (${j.job})`).join(`
 `)}`
   })] : [];
@@ -1814,7 +1900,7 @@ ${o.behind ? "written before your last message" : o.offer === "update" ? "edited
     type: "button",
     className: "behind",
     textContent: confirming ? "hand off anyway? again to confirm" : OFFERS["hand-off"].button,
-    title: `${o.unheard ? `a command it left running still runs, and the new session will not hear of its end
+    title: `${o.unheard ? `a command it left running still runs, and the new context will not hear of its end
 ` : ""}${OFFERS["hand-off"].title}`,
     do: confirming ? { handOff: o, as: "hand-off" } : { confirm: true }
   });
@@ -1851,7 +1937,7 @@ var stays = (held, u, clock) => !!held && ("until" in held ? clock < held.until 
 var refused2 = (text, ms) => ({ text, refused: true, ...ms && { ms } });
 var LONG = 8000;
 var sentSaid = (a, staged = 0) => a.stuck ? refused2(`not sent: ${a.error} · Enter here presses Enter there`) : !a.ok ? refused2(`not sent: ${a.error}`) : { text: `sent to tmux pane ${a.pane}${staged ? ` · ${staged} staged, not sent` : ""}` };
-var askingWords = (as, u) => as === "take-back" ? "taking the hand-off back" : as !== "hand-off" ? `asking the session to ${as} its handoff` : working(u) ? "keeping the hand-off for the end of its turn" : "handing off: /clear, then the new session picks up the handoff";
+var askingWords = (as, u) => as === "take-back" ? "taking the hand-off back" : as !== "hand-off" ? `asking the session to ${as} its handoff` : working(u) ? "keeping the hand-off for the end of its turn" : "handing off: /clear, then the new context picks up the handoff";
 var handedSaid = (a, as) => a.ok ? !a.asked ? null : a.queued ? { text: `asked the session to ${a.asked} its handoff; it is at work, so the request waits its turn there`, ms: LONG } : { text: `asked the session to ${a.asked} its handoff; read it before you hand off` } : refused2(`${as === "take-back" ? "not taken back" : as === "hand-off" || a.unit ? "not handed off" : "not asked"}: ${a.error}`);
 var handed = (a, as) => ({ to: a.unit ?? null, said: handedSaid(a, as), refused: !a.ok });
 var jumpedSaid = (a) => a.ok ? { text: `tmux client ${a.client} is on pane ${a.pane}${(a.of ?? 1) > 1 ? ` (one of ${a.of})` : ""}; switch to the terminal` } : refused2(`not gone to: ${a.error}`);
@@ -2156,7 +2242,7 @@ function unlinked(net, pages) {
 var PANES = ["left", "right"];
 var PANE_WEIGHT = { left: 1, right: 1.4 };
 var paneOf = (m) => m.lane === "code" ? "right" : "left";
-var laidOut = (units, current) => units.filter((u) => u.number || u.unit === current).sort((a, b) => a.first - b.first);
+var laidOut = (units, current) => units.filter((u) => u.number || u.unit === current).sort((a, b) => a.first - b.first || (a.unit < b.unit ? -1 : a.unit > b.unit ? 1 : 0));
 var leaves = (n) => n.kind === "panel" ? n.views : n.children.flatMap(leaves);
 var panelsIn = (n) => n.kind === "panel" ? [n] : n.children.flatMap(panelsIn);
 var find2 = (n, id) => !n ? null : n.id === id ? n : n.kind === "split" ? n.children.map((c) => find2(c, id)).find(Boolean) ?? null : null;
@@ -2164,8 +2250,9 @@ function groupOf(doc, n) {
   const score = new Map;
   for (const v of leaves(n)) {
     const g = doc.views[v]?.params.group;
+    const name = v.slice(0, v.lastIndexOf("~"));
     if (g)
-      score.set(g, (score.get(g) ?? (n.id === `g:${g}` || n.id.startsWith(`p:${g}:`) ? 0.5 : 0)) + 1);
+      score.set(g, (score.get(g) ?? (n.id === `g:${name}` || n.id.startsWith(`p:${name}:`) ? 0.5 : 0)) + 1);
   }
   return [...score].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 }
@@ -2202,41 +2289,65 @@ var rankOf = (n, paneAt) => {
   return own >= 0 ? own : Math.min(...leaves(n).map((v) => PANES.indexOf(paneAt(v))));
 };
 var sum = (xs) => xs.reduce((a, b) => a + b, 0);
-function placed(tree, U, m, paneAt) {
-  const pane = paneOf(m), id = `p:${U}:${pane}`, weight = (n) => PANE_WEIGHT[PANES[rankOf(n, paneAt)]];
+function placed(tree, name, m, paneAt) {
+  const pane = paneOf(m), id = `p:${name}:${pane}`, weight = (n) => PANE_WEIGHT[PANES[rankOf(n, paneAt)]];
   const panel = { kind: "panel", id, views: [m.id], selected: m.id };
   if (!tree)
     return panel;
   if (find2(tree, id))
     return within2(tree, id, m.id);
-  const row = tree.kind === "split" && tree.axis === "x" && tree.id === `g:${U}` ? tree : { kind: "split", id: `g:${U}`, axis: "x", children: [tree], weights: [weight(tree)] };
+  const row = tree.kind === "split" && tree.axis === "x" && tree.id === `g:${name}` ? tree : { kind: "split", id: `g:${name}`, axis: "x", children: [tree], weights: [weight(tree)] };
   const after = row.children.findIndex((c) => rankOf(c, paneAt) > PANES.indexOf(pane)), at = after < 0 ? row.children.length : after;
   const scale = sum(row.weights) / sum(row.children.map(weight));
   return { ...row, children: row.children.toSpliced(at, 0, panel), weights: row.weights.toSpliced(at, 0, PANE_WEIGHT[pane] * scale) };
 }
 var within2 = (n, id, view) => n.kind === "split" ? { ...n, children: n.children.map((c) => within2(c, id, view)) } : n.id === id ? { ...n, views: [...n.views, view] } : n;
-function treeOf(U, pages, kept) {
+function treeOf(name, pages, kept) {
   const panes = new Map(pages.map((m) => [m.id, paneOf(m)])), paneAt = (v) => panes.get(v);
-  const moved = (v, panel) => panel.id.startsWith(`p:${U}:`) && !!kept.panes?.[v] && kept.panes[v] !== panes.get(v);
+  const moved = (v, panel) => panel.id.startsWith(`p:${name}:`) && !!kept.panes?.[v] && kept.panes[v] !== panes.get(v);
   let tree = kept && prune(kept.tree, (v, panel) => panes.has(v) && !moved(v, panel));
   for (const m of pages)
     if (!tree || !leaves(tree).includes(m.id))
-      tree = placed(tree, U, m, paneAt);
+      tree = placed(tree, name, m, paneAt);
   return tree;
+}
+var followed = (doc, now) => ({ ...doc, views: Object.fromEntries(Object.entries(doc.views).map(([id, v]) => [id, v.params.group ? { ...v, params: { ...v.params, group: now(v.params.group) } } : v])) });
+function visibleViews(s) {
+  const byGroup = new Map;
+  for (const m of s.members) {
+    if (m.kind === "session" || !shown2(m) || m.tab)
+      continue;
+    let list = byGroup.get(m.group);
+    if (!list)
+      byGroup.set(m.group, list = []);
+    list.push(m);
+  }
+  return laidOut(s.units, s.current).map((u) => {
+    const U = u.unit;
+    const pages = (byGroup.get(U) ?? []).sort((a, b) => a.first - b.first);
+    const views = pages.map((m) => ({
+      type: m.lane === "code" ? "diff" : "page",
+      id: m.id,
+      title: pageTitle(s.net, s.units, m),
+      params: { url: m.url, group: U, ticket: m.ticket, kind: m.kind, pane: paneOf(m) }
+    }));
+    return { unit: U, lasts: lasting(u), pages, views };
+  });
+}
+function layoutSignature(s) {
+  const parts = [s.top ? `${s.top.over ?? ""}\x01${s.top.id}\x01${s.top.url}` : ""];
+  for (const { unit: U, views } of visibleViews(s)) {
+    parts.push(views.length ? `${U}:${views.map((v) => `${v.id}\x01${v.type}\x01${v.title}\x01${v.params.url}\x01${v.params.ticket ?? ""}\x01${v.params.kind}\x01${v.params.pane}`).join("\x02")}` : U);
+  }
+  return parts.join("\x00");
 }
 function layoutOf(s) {
   const inFront = (n) => n.kind === "split" ? { ...n, children: n.children.map(inFront) } : n.views.includes(s.select) ? { ...n, selected: s.select } : n;
   const views = new Map;
-  const rows = laidOut(s.units, s.current).flatMap(({ unit: U }) => {
-    const pages = s.members.filter((m) => m.group === U && m.kind !== "session" && shown2(m) && !m.tab).sort((a, b) => a.first - b.first);
-    for (const m of pages)
-      views.set(m.id, {
-        type: m.lane === "code" ? "diff" : "page",
-        id: m.id,
-        title: pageTitle(s.net, s.units, m),
-        params: { url: m.url, group: U, ticket: m.ticket, kind: m.kind, pane: paneOf(m) }
-      });
-    const tree = treeOf(U, pages, arrangementIn(s.before, U) ?? s.stored(U));
+  const rows = visibleViews(s).flatMap(({ unit: U, lasts, pages, views: unitViews }) => {
+    for (const v of unitViews)
+      views.set(v.id, v);
+    const tree = treeOf(lasts, pages, arrangementIn(s.before, U) ?? s.stored(U));
     return tree ? [inFront(tree)] : [];
   });
   if (rows.length < 2)
@@ -2312,7 +2423,7 @@ var ROWS2 = [
   { acts: { o: "openFocusedInTab" }, words: "the focused page as a browser tab" },
   { keys: "ctrl+alt+0", words: "home: the sessions by project, as the hub's name on the rail and its home entry go to" },
   { acts: { y: "turnHours" }, words: "the agent hours by week as a table, on the homepage, the keyboard on its copy, so enter copies it as text; again, back to the charts" },
-  { keys: "ctrl+alt+space", acts: { " ": "toggleQueue" }, words: "what waits on you over any view, and away again: the few to start now, or the plan on the urgent × important matrix (p swaps them, n has what waits ranked now); hold ctrl for its keys. The home's first entry opens the same in the home" },
+  { keys: "super+w", words: "what waits on you over any view, and away again: the few to start now, or the plan on the urgent × important matrix (p swaps them, n has what waits ranked now); hold ctrl for its keys. The home's first entry opens the same in the home" },
   { acts: { c: "openStarter" }, words: "start a session, on the host the form names, in a new window of its tmux session hub, as the + beside the rail's search does; esc folds the form away" },
   { keys: "type, ↑ ↓", words: "in the start form's line: find a project as fzf would, and the next, previous one found (ctrl+j / k too), which is the pick; a word naming a model, effort or mode sets it, a model with the base harness it runs on, @host a host, #profile a profile, m:name another model" },
   { keys: "tab, enter", words: "in the start form's line: take the @ or # completion offered; enter takes the project and goes to the first prompt, ↓ then to the rows" },
@@ -2343,6 +2454,8 @@ function pageKeys(json) {
 }
 var MODIFIERS = ["Control", "Alt", "AltGraph", "Shift", "Meta"];
 function pressed(e, pinning) {
+  if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "w")
+    return { does: e.repeat ? { nothing: true } : { act: "toggleQueue" }, pinning: false, unlooks: true };
   const held = e.ctrlKey && e.altKey, modifier = MODIFIERS.includes(e.key), digit = held && /^Digit\d$/.test(e.code);
   const does = held ? keyOf2(e, pinning) : null;
   return { does, pinning: pinning && (modifier || digit && e.shiftKey), unlooks: held && !modifier && !(does && ("zoom" in does)) };
@@ -2389,6 +2502,7 @@ function targetOf(net, href, U) {
   return { host, target: toHost(net, host, href.startsWith(`${net.origin}/`) ? href.slice(net.origin.length) : href) };
 }
 var WAITING = "/#waiting";
+var listAsked = (hash) => hash === "#waiting" ? "show" : hash === "#waiting-toggle" ? "toggle" : null;
 function within3(net, href, U) {
   if (href === net.origin + WAITING)
     return { waiting: true };
@@ -2460,7 +2574,7 @@ var toldBy = (net, host, ev) => ({
   ...ev.units && { units: ev.units.map((k) => keyIn(net, host, k)) },
   ...ev.url && { url: under(net, host, ev.url) }
 });
-var forPages = (ev) => ["page", "landscape", "landscape-view"].includes(ev.type);
+var forPages = (ev) => ["page", "landscape", "landscape-view", "queue-away"].includes(ev.type);
 var changedBy = (ev) => ev.units ?? (["added", "reopened", "listed", "close"].includes(ev.type) && ev.unit ? [ev.unit] : []);
 var alongTo = (ev, current, gone) => ev.type === "handed-off" && ev.unit === (current ?? gone) ? ev.to : null;
 var boardOpens = (ev, hidden) => ev.by !== "user" && !hidden;
@@ -2536,7 +2650,31 @@ var visitedAt = (u, at) => ({
   agent_opened_at: u.agent_opened_at.filter((t) => t > at),
   needs_you: u.needs_you?.questions ? { ...u.needs_you, unseen: false } : null
 });
-var overtaken = (pending, unit) => [...pending].filter((p) => p.what === "visit" && p.body.unit === unit);
+var unreadHost = (h) => !!h.unreachable || !!h.stale && h.stale.at == null;
+function freshened(index, ev) {
+  const nextAt = typeof ev.read_at === "number" ? ev.read_at : index.read_at;
+  return { ...index, stale: ev.stale ?? null, ...nextAt != null && { read_at: nextAt } };
+}
+function freshDraws(settled, wasUnread, nowUnread, startChanged) {
+  return wasUnread !== nowUnread || startChanged || settled.some((p) => p.refused || p.what !== "visit");
+}
+function settledBy(p, peer, idx, started = Infinity) {
+  if (peerOf(p.body.unit) !== peer || p.answered === null || p.unsent)
+    return false;
+  if (p.refused)
+    return true;
+  if (p.at !== null)
+    return !!idx && !idx.unreachable && typeof idx.read_at === "number" && idx.read_at >= p.at;
+  return p.answered < started && !!idx && !idx.unreachable && !idx.stale;
+}
+function readingRetry(readingUnits, readingFound, host, net) {
+  return {
+    units: [...readingUnits].filter((U) => hostOf(net, U) === host),
+    found: readingFound?.host === host
+  };
+}
+var overtaken = (pending, unit, index) => typeof index?.read_at === "number" ? [] : [...pending].filter((p) => p.what === "visit" && p.body.unit === unit);
+var overtakenClose = (pending, unit, id) => [...pending].filter((p) => p.what === "close" && p.body.unit === unit && p.body.id === id);
 var newest = (all, newer) => all.reduce((a, b) => a === null || newer(b, a) ? b : a, null);
 function merged2(net, own, others) {
   const units = own.units.map((u) => hosted(net, net.home, u));
@@ -2562,14 +2700,14 @@ function merged2(net, own, others) {
     ranking: every.flatMap(([host, i]) => i.ranking && !i.unreachable ? [{ ...i.ranking, host }] : [])[0] ?? null,
     killsMissed: every.filter(([, i]) => i.kills_missed && !i.unreachable).map(([host]) => host),
     judgedFailed: every.flatMap(([, i]) => i.judged?.failed || []),
-    hosts: every.map(([host, i], n) => ({ host, unreachable: n ? i.unreachable ?? null : null }))
+    hosts: every.map(([host, i], n) => ({ host, unreachable: n ? i.unreachable ?? null : null, stale: i.stale ?? null, read_at: i.read_at ?? null }))
   };
 }
 var vid = (unit, member) => `${unit}~${member}`;
 function shownOf2(read, details, { hidden, sought }) {
   const extra = sought ? details.get(sought) : undefined;
   const units = [...read.units, ...extra ? [{ ...extra, number: null, found: true }] : []].filter((u) => u.account === null || !hidden.has(u.account)).map((u) => ({ ...details.get(u.unit), ...u }));
-  return { ...read, units, members: units.flatMap((u) => (u.members ?? []).map((m) => ({ ...m, id: vid(u.unit, m.id), mid: m.id, group: u.unit }))) };
+  return { ...read, units, members: units.flatMap((u) => (u.members ?? []).map((m) => ({ ...m, id: vid(lasting(u), m.id), mid: m.id, group: u.unit }))) };
 }
 var letGo = (held, laidOut, units, hidden) => [...held].filter((U) => !laidOut.includes(U) && !hidden.has(units.find((u) => u.unit === U)?.account ?? ""));
 var lacks = (u, held, { asked = 0, indexed, named }) => !!u && asked <= indexed && (!held || held.digest !== u.digest || !u.digest && named || !!(held.unreachable && !u.unreachable));
@@ -2590,16 +2728,16 @@ var peerReads = new Map;
 var peerStreams = new Map;
 var streamsURL = `/static/streams.js?${CODE}`;
 var streamsPort = window.SharedWorker ? new SharedWorker(streamsURL).port : new Worker(streamsURL);
-var followed = new Map;
+var followed2 = new Map;
 streamsPort.onmessage = ({ data }) => {
-  const stream = followed.get(data.url);
+  const stream = followed2.get(data.url);
   stream.readyState = data.state;
   stream["on" + data.kind]?.({ data: data.data });
 };
 addEventListener("pagehide", (e) => e.persisted || streamsPort.postMessage({ bye: true }));
 function hubStream(url) {
   const stream = { readyState: EventSource.CONNECTING, onopen: null, onerror: null, onmessage: null };
-  followed.set(url, stream);
+  followed2.set(url, stream);
   streamsPort.postMessage({ follow: url });
   return stream;
 }
@@ -2609,10 +2747,16 @@ var keyIn2 = (host, key) => keyIn(net(), host, key);
 var base2 = (host) => base(net(), host);
 var hostIn2 = (url) => hostIn(net(), url);
 var under3 = (host, url) => under(net(), host, url);
+var lasting2 = (U) => {
+  const u = U && (named(read.units, U) ?? unit(U));
+  return u ? lasting(u) : U;
+};
+var viewOf = (U, mid) => vid(lasting2(U), mid);
 var toHost2 = (host, url) => toHost(net(), host, url);
 var hosted2 = (host, u) => hosted(net(), host, u);
 var outgoing2 = (body) => outgoing(net(), body);
 var unanswered = () => (read.hosts ?? []).filter((h) => h.unreachable);
+var hostReadAt = (host) => (host === home ? ownRead : peerReads.get(host))?.read_at ?? null;
 var PEER_WAIT = 1500;
 var late = new Set;
 var silentHosts = () => unanswered().filter((h) => peerReads.has(h.host) || late.has(h.host));
@@ -2623,7 +2767,7 @@ var ownRead = null;
 var details = new Map;
 var state = { units: [], members: [] };
 var kept2 = history.state;
-var waitingAsked = `${location.pathname}${location.hash}` === WAITING;
+var waitingAsked = listAsked(location.hash);
 var { asked, current: startsIn } = starts(location.pathname, kept2, localStorage.getItem("hub:current"));
 var current = startsIn;
 var goneUnit = null;
@@ -2648,12 +2792,19 @@ var enterSends = () => !(phone() && TOUCH.matches);
 document.body.classList.toggle("phone", phone());
 var pending = new Set;
 function local(change, what, body, then = null) {
-  const at = now(), p = { change: (s) => change(s, at), what, body, then, answered: null, unsent: false };
+  const at = now(), p = { change: (s) => change(s, at), what, body, then, answered: null, at: null, refused: false, unsent: false };
   pending.add(p);
   p.change(state);
   renumber(state);
   send(p);
   return p;
+}
+function keepChange(U, at, change) {
+  if (typeof at !== "number")
+    return;
+  pending.add({ change, what: "", body: { unit: U }, then: null, answered: performance.now(), at, refused: false, unsent: false });
+  derive();
+  render();
 }
 var lanes = new Map;
 function alone(kind, host, act) {
@@ -2683,10 +2834,13 @@ function send(p) {
     headers: { "Content-Type": "application/json", "X-Hub-Token": TOKEN },
     body: JSON.stringify(outgoing2(p.body))
   }).then(async (r) => {
+    const got = await r.json().catch(() => ({}));
+    p.refused = !r.ok;
     if (!r.ok)
       note(`the hub refused ${p.what} (${r.status})`);
     else if (p.then)
-      p.then(await r.json().catch(() => ({})));
+      p.then(got);
+    p.at = typeof got.at === "number" ? got.at : null;
     p.answered = performance.now();
     mayReloadTab();
   }, () => {
@@ -2718,28 +2872,33 @@ async function readHost(peer, r) {
   if (!await (peer ? peerIndex(peer) : ownIndex()))
     return again.forEach((U) => r.again.add(U)), false;
   r.indexed = ++turn;
-  const answered = [...pending].filter((p) => p.answered !== null && p.answered < started && peerOf(p.body.unit) === peer);
+  const idx = peer ? peerReads.get(peer) : ownRead;
+  const answered = [...pending].filter((p) => settledBy(p, peer, idx, started));
   for (const p of answered)
     again.add(p.body.unit);
   merge();
   if (peer)
     draw();
-  if (!await hold(peer, again))
+  const held = await hold(peer, again);
+  if (!held.ok)
     return { newer: r.next };
   for (const p of answered)
     pending.delete(p);
   Q.marking = stillMarking(Q.marking, peer ?? home, started);
-  derive();
-  if (peer)
+  const needDerive = held.changed || answered.length > 0;
+  if (needDerive)
+    derive();
+  if (peer && !(idx?.stale && idx.stale.at == null))
     settled2.add(peer);
   for (const k of Object.keys(localStorage)) {
     const [, kind, U] = k.match(/^hub:(panes|draft):(.*)$/s) ?? [];
-    if (kind && !read.units.some((u) => u.unit === U) && !unanswered().some((h) => h.host === hostOf2(U)))
+    if (kind && !read.units.some((u) => u.unit === U || lasting(u) === U) && !(read.hosts ?? []).some((h) => h.host === hostOf2(U) && unreadHost(h)))
       localStorage.removeItem(k);
   }
-  if (peer)
-    draw();
-  else {
+  if (peer) {
+    if (needDerive || !begun)
+      draw();
+  } else {
     if (ws)
       begin();
     for (const { host } of unanswered())
@@ -2787,10 +2946,21 @@ async function ownIndex() {
     }
   return true;
 }
+var peerHeard = new Map;
+function heardPeer(host, at) {
+  if (!host || typeof at !== "number" || at <= (peerHeard.get(host) ?? -Infinity))
+    return;
+  peerHeard.set(host, at);
+  for (const on of inLane.values())
+    if (on.host === host && on.waited && at > on.before)
+      on.leave();
+}
 async function peerIndex(host) {
   const since = tellings;
   try {
     const r = await ask(host, `${base2(host)}/api/hub`), got = await r.json();
+    if (r.ok)
+      heardPeer(host, got.heard_at);
     peerReads.set(host, r.ok ? withTold(host, got, since) : { units: [], usage: [], unreachable: got.unreachable ?? { at: null, why: got.error } });
     return true;
   } catch {
@@ -2800,15 +2970,23 @@ async function peerIndex(host) {
 var answers = (index) => !index.unreachable ? "yes" : index.unreachable.slow ? "slowly" : "no";
 var heldOf = (host) => peerReads.get(host) ?? NOT_READ;
 var told = new Map;
+var freshTold = new Map;
 var tellings = 0;
-var withTold = (stream, index, since) => told.get(stream)?.at > since && !index.unreachable ? withNumbers(index, told.get(stream).ev) : index;
+var withTold = (stream, index, since) => {
+  if (index.unreachable)
+    return index;
+  let out = told.get(stream)?.at > since ? withNumbers(index, told.get(stream).ev) : index;
+  if (freshTold.get(stream)?.at > since)
+    out = freshened(out, freshTold.get(stream).ev);
+  return out;
+};
 function layOver(stream, ev) {
+  const index = stream === null ? ownRead : peerReads.get(stream);
   if (ev.type === "numbers")
     told.set(stream, { ev, at: ++tellings });
   else
-    for (const p of overtaken(pending, ev.unit))
+    for (const p of overtaken(pending, ev.unit, index))
       pending.delete(p);
-  const index = stream === null ? ownRead : peerReads.get(stream);
   if (!ownRead || !index || index.unreachable)
     return;
   const key = keyOf(ev.unit);
@@ -2821,6 +2999,7 @@ function layOver(stream, ev) {
   render();
 }
 var asks = new Map;
+var readingUnits = new Set;
 function detail(U) {
   if (asks.get(U)?.done)
     return asks.get(U).done;
@@ -2829,10 +3008,16 @@ function detail(U) {
   return mine.done = (async () => {
     try {
       const r = await ask(hostOf2(U), `${base2(hostOf2(U))}/api/u/${encodeURIComponent(keyOf(U))}`);
-      if (r.ok)
+      if (r.ok) {
+        readingUnits.delete(U);
         details.set(U, hosted2(hostOf2(U), await r.json()));
-      else
+      } else if (r.status === 404) {
+        readingUnits.delete(U);
         details.delete(U);
+      } else if (r.status === 503) {
+        readingUnits.add(U);
+        asks.delete(U);
+      }
     } catch {}
     mine.done = null;
   })();
@@ -2848,8 +3033,12 @@ async function hold(peer, again) {
   const r = readers.get(peer), mine = laidOutOf(peer), wanted = mine.filter((U) => due(U, again));
   for (const U of letGo([...details.keys()].filter((U) => peerOf(U) === peer), mine, read.units, hiddenAccounts))
     details.delete(U);
-  if (!peer)
-    return await Promise.all(wanted.filter((U) => U === current || again.has(U)).map((U) => bring(U, again))), true;
+  if (!peer) {
+    const pick = wanted.filter((U) => U === current || again.has(U));
+    if (pick.length)
+      await Promise.all(pick.map((U) => bring(U, again)));
+    return { ok: true, changed: pick.length > 0 };
+  }
   let dirty = false;
   while (wanted.length) {
     const U = wanted.shift();
@@ -2868,10 +3057,10 @@ async function hold(peer, again) {
       for (const left of wanted)
         if (again.has(left))
           r.again.add(left);
-      return false;
+      return { ok: false, changed: false };
     }
   }
-  return true;
+  return { ok: true, changed: dirty };
 }
 var filling = false;
 async function fill() {
@@ -2886,6 +3075,7 @@ async function fill() {
   draw();
 }
 function derive() {
+  follow();
   if (read.units.some((u) => u.unit === foundUnit))
     foundUnit = null;
   state = shownOf2(read, details, { hidden: hiddenAccounts, sought: foundUnit });
@@ -2894,11 +3084,57 @@ function derive() {
   renumber(state);
   if (unit(current)?.needs_you?.unseen && !unit(current).unreachable)
     visit(current);
-  if (begun && current && !unit(current) && !unit(foundUnit)) {
+  if (begun && current && !unit(current) && !unit(foundUnit) && !(read.hosts ?? []).some((h) => h.host === hostOf2(current) && h.stale && h.stale.at == null)) {
     goneUnit = current;
     record("replaceState", { ...step(), unit: null });
     enter(null);
   }
+}
+function follow() {
+  const units = [...read.units, ...details.has(foundUnit) ? [details.get(foundUnit)] : []], now = (U) => (U && named(units, U)?.unit) ?? U;
+  for (const [U, held] of [...details])
+    if (now(U) !== U && !details.has(now(U)))
+      details.set(now(U), { ...held, unit: now(U), digest: null });
+  for (const [U, view] of [...sessionPages]) {
+    const to = now(U);
+    if (to === U)
+      continue;
+    sessionPages.delete(U);
+    if (sessionPages.has(to))
+      view.element.remove();
+    else
+      sessionPages.set(to, Object.assign(view, { params: { ...view.params, group: to } }));
+  }
+  for (const [U, box] of [...boxes]) {
+    const to = now(U);
+    if (to === U)
+      continue;
+    boxes.delete(U);
+    if (boxes.has(to))
+      syncDraft(boxes.get(to));
+    else
+      boxes.set(to, Object.assign(box, { unit: to }));
+  }
+  for (const [id, words] of [...Q.drafts]) {
+    const [host, item] = id.split("\x00"), at = item.lastIndexOf("/"), U = keyIn2(host, item.slice(0, at)), to = now(U);
+    if (to !== U && Q.drafts.delete(id))
+      Q.drafts.set(`${host}\x00${keyOf(to)}${item.slice(at)}`, words);
+  }
+  if (paged)
+    paged = { ...paged, unit: now(paged.unit) };
+  if (handed2)
+    handed2.unit = now(handed2.unit);
+  foundUnit = now(foundUnit);
+  const left = current;
+  current = now(current);
+  if (!begun)
+    return void (asked = now(asked));
+  if (current && now(history.state?.unit) === current && history.state.unit !== lasting2(current)) {
+    localStorage.setItem("hub:current", lasting2(current));
+    record("replaceState");
+  }
+  if (current !== left)
+    loadShown();
 }
 var accounts = () => [...new Set([...(read.usage ?? []).map((a) => a.account), ...read.units.map((u) => u.account).filter(Boolean)])].sort();
 function toggleAccount(account) {
@@ -2926,7 +3162,7 @@ var titleOf = (m) => pageTitle(net(), state.units, m);
 var laidOut2 = () => laidOut(state.units, current);
 var stored = (U) => {
   try {
-    return JSON.parse(localStorage.getItem(`hub:panes:${U}`));
+    return JSON.parse(localStorage.getItem(`hub:panes:${lasting2(U)}`));
   } catch {
     return null;
   }
@@ -2936,11 +3172,11 @@ function keep() {
   for (const u of laidOut2()) {
     const kept = arrangementIn(doc, u.unit);
     if (kept)
-      localStorage.setItem(`hub:panes:${u.unit}`, JSON.stringify(kept));
+      localStorage.setItem(`hub:panes:${lasting2(u.unit)}`, JSON.stringify(kept));
   }
 }
 function spec(before, select) {
-  const { tree, views } = layoutOf({ units: state.units, members: state.members, current, net: net(), before, stored, select });
+  const { tree, views } = layoutOf({ units: state.units, members: state.members, current, net: net(), before: followed(before, (U) => named(read.units, U)?.unit ?? U), stored, select });
   const toSpec = (n) => n.kind === "split" ? L.split(n.axis, n.children.map(toSpec), { id: n.id, weights: n.weights }) : L.panel({ id: n.id, selected: Math.max(0, n.views.indexOf(n.selected)) }, ...n.views.map((v) => {
     const { type, ...of } = views.get(v);
     return L.view(type, of);
@@ -3000,15 +3236,31 @@ var floats2 = () => floats(over, boardOf());
 var boardUnit = () => [current, handed2?.unit].map(unit).find((u) => u?.board && u.board === boardOf()) ?? null;
 var applying = false;
 var rebuilding = false;
+function batch(fn) {
+  const was = rebuilding;
+  rebuilding = true;
+  try {
+    fn();
+  } finally {
+    rebuilding = was;
+  }
+  if (!was)
+    render();
+}
+var lastLayoutDoc = null;
+var lastLayoutSig = "";
 function apply({ select } = {}) {
   const before = ws.getDocument();
+  const top = floats2();
+  const sig = layoutSignature({ units: state.units, members: state.members, current, net: net(), top: top ? { over, ...top } : null });
+  if (!select && before === lastLayoutDoc && sig === lastLayoutSig)
+    return render();
   const onUnit = current && (ws.navigation.framed === unitFramed || !nodeOf(before, current));
   const wasFramed = ws.navigation.framed;
   const float = before.floating.find((f) => f.panel.id === "board-panel");
   if (float)
     boardRect = float.rect;
   const s = spec(before, select);
-  const top = floats2();
   const floating = top ? [{
     panel: L.panel({ id: "board-panel" }, L.view(over, { id: top.id, title: over, params: { url: top.url, kind: over } })),
     rect: boardRect,
@@ -3016,14 +3268,16 @@ function apply({ select } = {}) {
   }] : [];
   const doc = s ? createDocument(s, { floating }) : { schema: 1, root: null, floating, hidden: [], views: {} };
   const layout = (d) => JSON.stringify([d.root, d.floating, d.hidden, d.views]);
-  if (layout(doc) === layout(before))
+  if (layout(doc) === layout(before)) {
+    lastLayoutDoc = before;
+    lastLayoutSig = sig;
     return render();
+  }
   doc.navigation = { ...before.navigation };
   const active = document.activeElement?.closest?.("[data-trellis-content]")?.dataset.trellisContent;
   if (active && !doc.views[active])
     document.activeElement.blur();
-  rebuilding = true;
-  try {
+  batch(() => {
     applying = true;
     try {
       ws.setDocument(doc, { animate: false });
@@ -3041,22 +3295,31 @@ function apply({ select } = {}) {
       restore();
     else if (onUnit || current && lost)
       frameCurrent();
-  } finally {
-    rebuilding = false;
-  }
-  render();
+    lastLayoutDoc = ws.getDocument();
+    lastLayoutSig = sig;
+  });
 }
 function frameUnit(U) {
-  const known = unit(U);
+  const known = named(state.units, U);
   if (!known)
     return note(`no orchestrator ${U}`);
-  enter(U);
-  if (!known.number)
-    apply();
+  U = known.unit;
+  batch(() => {
+    enter(U);
+    if (!known.number)
+      apply();
+    if (!phone())
+      frameCurrent();
+  });
   if (phone())
     return showScreen("session");
-  frameCurrent();
-  focusIn(U);
+  const was = rebuilding;
+  rebuilding = true;
+  try {
+    focusIn(U);
+  } finally {
+    rebuilding = was;
+  }
 }
 function stepUnit(step) {
   const to = stepped(state.units, current, step);
@@ -3069,11 +3332,15 @@ var visit = (key, at = now()) => unit(key)?.unreachable || unit(key)?.found || l
   if (u)
     Object.assign(u, visitedAt(u, at));
 }, "visit", { unit: key });
-var step = () => ({ screen, unit: current, page: paged, queue: phone() && Q.open });
+var step = () => ({ screen, unit: lasting2(current), page: paged, queue: phone() && Q.open });
 var record = (how, to = step()) => history[how](to, "", addressOf(to.unit));
 function enter(U) {
   if (U === current)
     return;
+  readingFound = null;
+  for (const s of starts2.values())
+    if (s.frame)
+      s.frame = false;
   begun = true;
   restore(false);
   const board = boardOf();
@@ -3082,10 +3349,10 @@ function enter(U) {
     visit(current);
   const left = current;
   current = U;
-  if (!phone() && history.state?.unit !== U)
+  if (!phone() && history.state?.unit !== lasting2(U))
     record("pushState");
   if (U)
-    localStorage.setItem("hub:current", U);
+    localStorage.setItem("hub:current", lasting2(U));
   else
     localStorage.removeItem("hub:current");
   if (foundUnit && foundUnit !== U) {
@@ -3106,7 +3373,8 @@ function enter(U) {
     });
   if (left && !unit(left)?.number || over === "board" && boardOf() !== board)
     apply();
-  render();
+  else
+    render();
 }
 function nextNewUnit() {
   const next = oldestNews(state.units, current);
@@ -3158,6 +3426,12 @@ async function forceAside(U) {
   asideSaid2(U, unit(U)?.title ?? U, await post(hostOf2(U), "/api/dismiss", { unit: U, force: true }), true);
 }
 function asideSaid2(U, title, answer, forced = false) {
+  if (answer.closed?.length)
+    keepChange(U, answer.at, (s) => {
+      const u = s.units.find((x) => x.unit === U);
+      if (u)
+        Object.assign(u, { state: "ended", panes: [], pane: null });
+    });
   const said = asideSaid(title, answer, forced), box = boxes.get(U);
   if (said.armed)
     asideArmed = { unit: U, until: performance.now() + CONFIRM_MS };
@@ -3255,7 +3529,7 @@ function userOpen(a, U) {
   if (a.tab)
     return openAsTab(a.url);
   U = U ?? current ?? unit(a.group)?.unit ?? numbered()[0]?.unit ?? "loose";
-  const id = vid(U, a.mid ?? a.id);
+  const id = viewOf(U, a.mid ?? a.id);
   ownOpens.set(id, local((s, at) => {
     const m = s.members.find((x) => x.id === id);
     if (m)
@@ -3288,12 +3562,21 @@ function route(href, U, win = window, el = null) {
   if (within && "go" in within)
     return frameUnit(within.go);
   const { host, target } = targetOf(net(), href, U);
-  const from = current;
+  const from = current, askedAt = now();
   inTurn(host, () => ask(host, `${base2(host)}/api/open`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...hostOf2(U) === host && { unit: keyOf(U) }, target, by: "user", ...phone() && { aside: true } })
   }).then((r) => r.json()).then((r) => r.host ? { ...r, unit: keyIn2(r.host, r.unit) } : hosted2(host, r)).then((r) => {
+    if (r.unit && r.id && (r.action === "reopened" || r.action === "added")) {
+      for (const p of overtakenClose(pending, r.unit, r.id))
+        pending.delete(p);
+      keepChange(r.unit, r.at, (s) => {
+        const m = s.members.find((x) => x.group === r.unit && x.mid === r.id);
+        if (m)
+          m.closed = false;
+      });
+    }
     const does = opened(r, U, phone());
     if (!does)
       return;
@@ -3301,15 +3584,14 @@ function route(href, U, win = window, el = null) {
       return openBoard(does.board, U);
     if ("go" in does) {
       const when = follows(!!unit(does.go), from, current);
-      if (when === "now")
-        return frameUnit(does.go);
       if (!when)
         return;
-      note(`session ${keyOf(does.go).slice(0, 8)} opens once the hub has read it`);
-      refresh([], hostOf2(does.go)).then(() => {
-        if (current === from)
-          frameUnit(does.go);
-      });
+      if (when === "now")
+        return frameUnit(does.go);
+      if (!waitForUnit(does.go, { at: r.at ?? askedAt, frame: true, from })) {
+        note(`session ${keyOf(does.go).slice(0, 8)} opens once the hub has read it`);
+        refresh([], hostOf2(does.go));
+      }
       return;
     }
     if ("copy" in does)
@@ -3997,9 +4279,24 @@ function loadIn(frame, view) {
     frame.src = view.params.url;
     if (!host)
       return;
-    return new Promise((leave) => {
-      inLane.set(frame, { host, leave });
-      setTimeout(() => inLane.has(frame) && refresh([], host).then(() => heldOf(host).unreachable || leave()), PAGE_WAIT);
+    return new Promise((done) => {
+      const leave = () => {
+        if (!inLane.delete(frame))
+          return;
+        done();
+        if (loading.delete(frame))
+          loadShown();
+      };
+      const entry = { host, leave, waited: false, before: peerHeard.get(host) ?? 0 };
+      inLane.set(frame, entry);
+      setTimeout(() => {
+        if (!inLane.has(frame))
+          return;
+        if ((peerHeard.get(host) ?? 0) > entry.before)
+          return leave();
+        entry.waited = true;
+        refresh([], host);
+      }, PAGE_WAIT);
     });
   });
 }
@@ -4114,7 +4411,24 @@ for (const type of ["pointerup", "pointercancel"])
 addEventListener("blur", () => pressing?.by === "pointer" && document.hasFocus() || released());
 addEventListener("keyup", (e) => e.key === " " && released(), true);
 addEventListener("pointermove", (e) => e.buttons & 5 || pressing?.by === "key" || released(), true);
+var staleSince = new Map;
+var staleTimer = null;
+function drawStale() {
+  if (staleTimer !== null)
+    clearTimeout(staleTimer);
+  staleTimer = null;
+  const { lines, nextMs, tracked } = staleHosts(read.hosts ?? [], staleSince, now());
+  staleSince = tracked;
+  const said = lines.join(`
+`);
+  if ($("stale-hosts").textContent !== said)
+    $("stale-hosts").textContent = said;
+  if (Number.isFinite(nextMs))
+    staleTimer = setTimeout(drawStale, nextMs);
+}
 function render() {
+  if (rebuilding)
+    return;
   drawConn();
   if (!ws)
     return;
@@ -4124,6 +4438,7 @@ function render() {
     const said = jobsUnread(read.units);
     if ($("jobs-unread").textContent !== said)
       $("jobs-unread").textContent = said;
+    drawStale();
     landStarts();
     const hits = found2();
     if (hits)
@@ -4152,7 +4467,12 @@ function render() {
   for (const [U, box] of boxes)
     showBox(box, unit(U));
   document.body.classList.toggle("bare", (bare2() || starting()) && !floats2());
-  queued = queueItems();
+  const t = now();
+  if (queuedFor[0] !== state || queuedFor[1] !== read || queuedFor[2] !== Q.marking || t >= queuedUntil) {
+    queuedFor = [state, read, Q.marking];
+    queuedUntil = nextExpiry(read, Q.marking, t);
+    queued = queueItems();
+  }
   drawHome();
   drawQueue();
   if (starting() || bare2())
@@ -4183,11 +4503,12 @@ var railNow = () => ({
   moving: hostMoving.moving?.what ?? null,
   now: now()
 });
-var drawnRows = (rows) => rows.map((row) => {
+var drawnRow = (row) => {
   const el = mount(row, onRail);
   tipped(el);
   return el;
-});
+};
+var drawnRows = (rows) => rows.map(drawnRow);
 $("rail").addEventListener("animationend", (e) => arrivals.delete(e.target.dataset?.unit));
 function fold2(id) {
   if (!folded.delete(id))
@@ -4233,14 +4554,38 @@ function onRail(what, e) {
 var markNow = (u) => mount(mark(u, current));
 var railDrawn = {};
 function drawRailList(id, rows) {
-  const shown = JSON.stringify(rows);
-  if (shown === railDrawn[id])
-    return false;
-  railDrawn[id] = shown;
-  $(id).replaceChildren(...drawnRows(rows));
+  const prev = railDrawn[id] ?? [];
+  const next = rows.map((row, i) => ({ key: rowKey(row, i), json: JSON.stringify(row) }));
+  const plan = planList(prev, next);
+  if ("changed" in plan) {
+    if (!plan.changed.length)
+      return false;
+    for (const i of plan.changed) {
+      const el = drawnRow(rows[i]);
+      prev[i].el.replaceWith(el);
+      prev[i] = { ...next[i], el };
+    }
+    return true;
+  }
+  const { keep: keepIdx } = plan;
+  const built = rows.map((row, j) => {
+    const keep = keepIdx[j];
+    return { ...next[j], el: keep !== null ? prev[keep].el : drawnRow(row) };
+  });
+  railDrawn[id] = built;
+  $(id).replaceChildren(...built.map((b) => b.el));
   return true;
 }
+var lastRailUnits = null;
+var lastRailRead = null;
+var lastRailKey = "";
 function listUnits() {
+  const railKey = `${current ?? ""}\x00${endedUnfolded}\x00${hostMoving.moving?.what ?? ""}\x00${[...folded].join(",")}\x00${[...leaving.keys()].join(",")}\x00${[...late].join(",")}\x00${starts2.size}\x00${arrivals.size}\x00${Math.floor(now() / 30)}\x00${JSON.stringify(railView)}`;
+  if (!starts2.size && !arrivals.size && state.units === lastRailUnits && read === lastRailRead && railKey === lastRailKey)
+    return;
+  lastRailUnits = state.units;
+  lastRailRead = read;
+  lastRailKey = railKey;
   const r = railNow(), focused = document.activeElement?.closest?.("#rail h2.section")?.dataset.section;
   const changed = [
     drawRailList("killed-units", killed(r)),
@@ -4542,6 +4887,7 @@ var Q = {
   project: "",
   sel: null,
   open: false,
+  raised: false,
   last: null,
   sent: new Map,
   failed: new Map,
@@ -4553,6 +4899,8 @@ var Q = {
   later: null
 };
 var queued = [];
+var queuedFor = [null, null, null];
+var queuedUntil = Infinity;
 var queueItems = () => items(state.units, read, Q.marking, now());
 var queueNow = () => ({ all: queued, read, view: Q.view, project: Q.project, hand: Q.sel, asked: Q.asked, later: Q.later, unfolded: Q.unfolded, sent: Q.sent, failed: Q.failed, current, now: now(), url: tabUrl });
 var itemOf = (id) => queued.find((i) => i.id === id);
@@ -4714,7 +5062,7 @@ var QUEUE_ACTS = {
   enter: (i) => {
     if (!i.u)
       return note(`${plain(i.title)}: no session asks it`);
-    closeQueue({ stepped: true });
+    closeQueue({ stepped: true, wentOn: true });
     frameUnit(i.u.unit);
   },
   pane: async (i) => {
@@ -4900,12 +5248,22 @@ function openQueue({ stepped = false } = {}) {
   drawQueue(true);
   overlay.querySelector(".qc")?.focus();
 }
-function closeQueue({ stepped = false } = {}) {
+function raiseQueue(asks) {
+  if (Q.open && asks === "toggle")
+    return closeQueue();
+  if (!Q.open)
+    openQueue();
+  Q.raised = true;
+}
+function closeQueue({ stepped = false, wentOn = false } = {}) {
   if (!Q.open)
     return;
   if (phone() && !stepped && history.state?.queue)
     return history.back();
   Q.open = false;
+  if (Q.raised)
+    post(home, "/api/queue/away", { back: !wentOn });
+  Q.raised = false;
   Q.later = null;
   drawQueue(true);
   Q.from?.focus?.();
@@ -4914,7 +5272,7 @@ function drawOverlay() {
   overlay.classList.toggle("on", Q.open);
   if (!Q.open)
     return overlay.replaceChildren();
-  const box = mount(h("div", { className: "qc", role: "dialog", ariaLabel: "what waits on you", tabIndex: 0, dataset: { keys: "", view: Q.view } }, h("div", { className: "qc-body" }), h("button", { className: "qc-close", title: "closes it; ctrl+alt+space opens it again", ariaLabel: "close", do: { close: true } }, icon(QUEUE_ICONS.x, "i"), h("kbd", { className: "q-k", textContent: "esc" }))), onQueue);
+  const box = mount(h("div", { className: "qc", role: "dialog", ariaLabel: "what waits on you", tabIndex: 0, dataset: { keys: "", view: Q.view } }, h("div", { className: "qc-body" }), h("button", { className: "qc-close", title: "closes it; super+w opens it again", ariaLabel: "close", do: { close: true } }, icon(QUEUE_ICONS.x, "i"), h("kbd", { className: "q-k", textContent: "esc" }))), onQueue);
   box.addEventListener("keydown", (e) => {
     if (listKeys(e) || e.key !== "Escape" || e.target.matches("textarea"))
       return;
@@ -4990,7 +5348,8 @@ function turnHours() {
     goHome();
   render();
   const at = $("home").querySelector(hoursUi.table ? ".agent-hours .copy" : ".agent-hours .turn");
-  at?.focus({ preventScroll: true });
+  if (at)
+    takeKeyboard(at);
   at?.closest(".agent-hours").scrollIntoView({ block: "nearest" });
 }
 async function sortPurposes(host) {
@@ -5015,6 +5374,8 @@ async function sortPurposes(host) {
 function showLimits(open2 = $("usage").hidden) {
   $("usage").hidden = !open2;
   $("limits").setAttribute("aria-expanded", String(open2));
+  if (open2)
+    drawUsage();
   tipAt(null);
 }
 $("limits").onclick = () => showLimits();
@@ -5022,13 +5383,23 @@ document.addEventListener("pointerdown", (e) => {
   if (!e.target.closest("#limits, #usage"))
     showLimits(false);
 }, true);
+var limitsDrawn = "";
+var usageDrawn = "";
 function drawUsage() {
-  const plans = { usage: read.usage ?? [], spender: read.spender, accounts: accounts(), hidden: hiddenAccounts, names: read.accounts ?? {}, now: now() };
-  $("limits").replaceChildren(...rings(plans).map((r) => mount(r)));
-  const focused = $("usage").contains(document.activeElement) ? document.activeElement.dataset.account : null;
-  $("usage").replaceChildren(...limitsList(plans).map((l) => mount(l, ({ toggle }) => toggleAccount(toggle))));
-  if (focused)
-    $("usage").querySelector(`[data-account="${CSS.escape(focused)}"]`)?.focus();
+  const plans = { usage: read.usage ?? [], spender: read.spender, accounts: accounts(), hidden: hiddenAccounts, names: read.accounts ?? {}, now: Math.floor(now() / 60) * 60 };
+  const ringNodes = rings(plans), ringShown = JSON.stringify(ringNodes);
+  if (ringShown !== limitsDrawn) {
+    limitsDrawn = ringShown;
+    $("limits").replaceChildren(...ringNodes.map((r) => mount(r)));
+  }
+  const listNodes = limitsList(plans), listShown = JSON.stringify(listNodes);
+  if (listShown !== usageDrawn) {
+    usageDrawn = listShown;
+    const focused = $("usage").contains(document.activeElement) ? document.activeElement.dataset.account : null;
+    $("usage").replaceChildren(...listNodes.map((l) => mount(l, ({ toggle }) => toggleAccount(toggle))));
+    if (focused)
+      $("usage").querySelector(`[data-account="${CSS.escape(focused)}"]`)?.focus();
+  }
 }
 setInterval(() => {
   if (pressing)
@@ -5076,14 +5447,20 @@ function readIndexes() {
   });
 }
 var indexed = () => {
-  const listed = new Set(state.units.map((u) => u.unit));
+  const listed = new Set(state.units.flatMap((u) => [u.unit, ...(u.contexts ?? []).map((c) => keyIn2(u.host, c))]));
   return [...indexes.values()].flatMap((i) => i.sessions).filter((s) => !listed.has(s.unit) && !hiddenAccounts.has(s.account)).sort((a, b) => b.last - a.last);
 };
+var readingFound = null;
 async function seek(U, wanted = () => true) {
   const host = hostOf2(U), short = keyOf(U).slice(0, 8);
   let got;
   try {
     const r = await ask(host, `${base2(host)}/api/u/${encodeURIComponent(keyOf(U))}`);
+    if (r.status === 503) {
+      if (wanted())
+        readingFound = { unit: U, host, short };
+      return `reading session ${short} on ${host}…`;
+    }
     if (!r.ok)
       return `${host} shows no session ${short} (${r.status})`;
     got = hosted2(host, await r.json());
@@ -5092,21 +5469,25 @@ async function seek(U, wanted = () => true) {
   }
   if (!wanted())
     return null;
-  details.set(U, got);
-  foundUnit = U;
+  details.set(got.unit, got);
+  foundUnit = got.unit;
   derive();
   return null;
 }
 async function goFound({ unit: U }) {
+  readingFound = null;
   const why = unit(U) ? null : await seek(U);
-  why ? note(why) : frameUnit(U);
+  why ? note(why) : frameUnit(named(state.units, U)?.unit ?? U);
 }
 var goTo = (u) => u.indexed ? goFound(u) : frameUnit(u.unit);
 var picked2 = null;
 var before = null;
 var found2 = () => found($("search").value, [...state.units, ...indexed()], (u) => indexes.get(u.host)?.records[u.session]);
 function listFound(hits) {
-  railDrawn["killed-units"] = railDrawn.units = railDrawn["aside-units"] = "";
+  railDrawn["killed-units"] = [];
+  railDrawn.units = [];
+  railDrawn["aside-units"] = [];
+  lastRailKey = "";
   $("units").replaceChildren(...drawnRows(foundRows(railNow(), hits, picked2, [...indexes].map(([host, i]) => [host, i.unread]))));
   $("killed-units").replaceChildren();
   $("aside-units").replaceChildren();
@@ -5386,7 +5767,7 @@ function toNewestTurn() {
 var boxes = new Map;
 var TAB = Math.random().toString(36).slice(2);
 var DRAFT_SAVE_MS = 300;
-var draftKey = (U) => `hub:draft:${U}`;
+var draftKey = (U) => `hub:draft:${lasting2(U)}`;
 function keepDraft(box, wait = DRAFT_SAVE_MS) {
   box.unsaved = true;
   localStorage.setItem(draftKey(box.unit), box.area.value);
@@ -5463,8 +5844,13 @@ function showBox(box, u) {
   box.held = null;
   box.how.classList.remove("refused");
   box.area.title = title ?? "";
-  box.how.replaceChildren(...under2(boxNow(box.unit), stagedOn(box.unit)).map((part) => typeof part === "string" ? part : mount(part, onBox(box))));
-  box.how.toggleAttribute("data-needs", needsYou(u, current));
+  const parts = under2(boxNow(box.unit), stagedOn(box.unit)), needs = needsYou(u, current);
+  const howShown = JSON.stringify([parts, needs]);
+  if (box.howDrawn !== howShown) {
+    box.howDrawn = howShown;
+    box.how.replaceChildren(...parts.map((part) => typeof part === "string" ? part : mount(part, onBox(box))));
+    box.how.toggleAttribute("data-needs", needs);
+  }
 }
 function actButton(className, words, title) {
   return mount(h("button", { type: "button", className, title }, icon(ACT_ICONS[className]), h("span", { textContent: words })));
@@ -5492,6 +5878,7 @@ async function requested(box, text, host, path, body, doing = null) {
     return null;
   box.sending = true;
   box.held = { until: Infinity };
+  box.howDrawn = null;
   box.how.classList.remove("refused");
   box.how.textContent = text;
   box.launch = doing && { ask: newAsk(), doing };
@@ -5502,6 +5889,7 @@ async function requested(box, text, host, path, body, doing = null) {
   return answer;
 }
 async function handOff(box, { path, at, behind, unheard }, offer) {
+  const from = current;
   const answer = await requested(box, askingWords(offer, unit(box.unit)), hostOf2(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard, working: working(unit(box.unit)) });
   if (!answer)
     return;
@@ -5520,21 +5908,25 @@ async function handOff(box, { path, at, behind, unheard }, offer) {
     return;
   }
   await refresh([], hostOf2(box.unit));
-  frameUnit(to);
-  if (current !== to)
-    return came ? refuse(box, came.text) : tell(box, `handed off to session ${to.slice(0, 8)}`);
-  focusBox();
-  if (came)
-    refuse(boxOf(to), came.text);
+  const finish = () => {
+    if (current !== to)
+      return came ? refuse(box, came.text) : tell(box, `handed off to session ${to.slice(0, 8)}`);
+    focusBox();
+    if (came)
+      refuse(boxOf(to), came.text);
+  };
+  waitForUnit(to, { title: unit(box.unit)?.title ?? "", project: unit(box.unit)?.project ?? "", at: answer.at ?? null, frame: true, from, onLand: finish, listed: true });
 }
 function refuse(box, text, offer = offerKey(unit(box.unit))) {
   box.held = { offer };
+  box.howDrawn = null;
   box.how.textContent = text;
   box.how.classList.add("refused");
   return box.held;
 }
 function tell(box, text, refused = false, ms = refused ? 6000 : 2500) {
   box.held = { until: performance.now() + ms };
+  box.howDrawn = null;
   box.how.textContent = text;
   box.how.classList.toggle("refused", refused);
   setTimeout(() => showBox(box, unit(box.unit)), ms);
@@ -5588,7 +5980,7 @@ function boxOf(U) {
     sessionWin(box.unit)?.waitingWords?.();
   });
   area.addEventListener("keydown", (e) => {
-    const does = e.isTrusted && !e.isComposing && boxKey(e, enterSends(), reviewing(U));
+    const does = e.isTrusted && !e.isComposing && boxKey(e, enterSends(), reviewing(box.unit));
     if (!does)
       return;
     e.preventDefault();
@@ -5681,13 +6073,14 @@ var ofUnit = (act) => (win, ...rest) => {
   const U = unitOfPage(win);
   return U === undefined ? { ok: false, error: "no unit holds this page as its session page" } : act(U, win, ...rest);
 };
+var pageKey = (U, win) => win.document.getElementById("session-id")?.dataset.session ?? keyOf(U);
 window.hubWaiting = {
   holds: (win) => unitOfPage(win) !== undefined,
   restaged: ofUnit((U) => showBox(boxOf(U), unit(U))),
-  load: ofUnit((U) => postAlone(hostOf2(U), "/api/staged", { unit: U })),
+  load: ofUnit((U, win) => postAlone(hostOf2(U), "/api/staged", { unit: pageKey(U, win) })),
   save: ofUnit((U, win, doc) => {
     showBox(boxOf(U), unit(U));
-    return postAlone(hostOf2(U), "/api/staged", { unit: U, staged: doc, by: TAB });
+    return postAlone(hostOf2(U), "/api/staged", { unit: pageKey(U, win), staged: doc, by: TAB });
   }),
   stagedOf: ofUnit((U, win, session) => postAlone(hostOf2(U), "/api/staged", { unit: session })),
   stageOn: ofUnit((U, win, session, doc) => postAlone(hostOf2(U), "/api/staged", { unit: session, staged: doc, by: null })),
@@ -5712,7 +6105,7 @@ function sendBatch(U) {
       box.area.focus();
   });
 }
-var sentKey = (U) => `hub:sent:${U}`;
+var sentKey = (U) => `hub:sent:${lasting2(U)}`;
 var sentOf = (U) => JSON.parse(localStorage.getItem(sentKey(U)) || "[]");
 var keepSent = (U, list) => list.length ? localStorage.setItem(sentKey(U), JSON.stringify(list)) : localStorage.removeItem(sentKey(U));
 var sessionDoc = (U) => {
@@ -5847,7 +6240,7 @@ var TOOLS_STYLE = `
   .hub-tools .zoom .pct { min-width: 4ch; text-align: center; }
   /* at phone width the bar keeps to the screen's width: no zoom, no model, and no keys, which a phone has none of;
      what is left gives way before the page's own buttons, its view toggle above all */
-  .hub-phone .hub-tools .zoom, .hub-phone .hub-tools .ran, .hub-phone kbd:not(.n), .hub-phone .bar #keys { display: none; }
+  .hub-phone .hub-tools .zoom, .hub-phone .hub-tools .ran, .hub-phone kbd:not(.n), .hub-phone .bar [aria-label^="about this page"] { display: none; }
   .hub-phone .bar { gap: 4px; padding: 0 10px; }
   .hub-phone .hub-tools { flex: 0 1 auto; min-width: 0; overflow: hidden; gap: 10px; margin-right: 0; }`;
 function sessionTools(U, doc = sessionDoc(U)) {
@@ -5975,6 +6368,12 @@ async function closePanes(box) {
   if ("refused" in does)
     return tell(box, does.refused, true);
   const answer = await post(hostOf2(box.unit), "/api/close-panes", { unit: box.unit, ...does.force && { force: true } });
+  if (answer.ok && answer.closed?.length)
+    keepChange(box.unit, answer.at, (s) => {
+      const u = s.units.find((x) => x.unit === box.unit);
+      if (u)
+        Object.assign(u, { state: "ended", panes: [], pane: null });
+    });
   const then = closedDoes(answer);
   "ask" in then ? arm(box, then.ask) : said(box, then.said);
 }
@@ -5987,13 +6386,20 @@ async function goneTo(box, { open: open2, went }) {
   note(open2);
 }
 async function resumeIn(box) {
+  const from = current;
   const answer = await requested(box, "resuming: started in a new tmux window, waiting for the session to register there", hostOf2(box.unit), "/api/resume", { unit: box.unit }, "resuming");
   if (!answer)
     return;
   if (answer.went)
     return goneTo(box, answer);
-  if (answer.ok)
+  if (answer.ok) {
     await refresh([box.unit], hostOf2(box.unit));
+    const listed = read.units.some((u) => u.unit === box.unit);
+    const readAt = hostReadAt(hostOf2(box.unit));
+    if (typeof answer.at === "number" && (!listed || typeof readAt === "number" && readAt < answer.at && unit(box.unit)?.state === "ended")) {
+      waitForUnit(box.unit, { title: unit(box.unit)?.title ?? "", project: unit(box.unit)?.project ?? "", at: answer.at, frame: !listed, from });
+    }
+  }
   said(box, resumedSaid(answer));
   return answer.ok || !!answer.pane;
 }
@@ -6013,7 +6419,7 @@ function launchAt({ phase, ask, unit }) {
   render();
 }
 async function forkIn(box, pulled = null) {
-  const u = unit(box.unit);
+  const u = unit(box.unit), from = current;
   if (!u?.copy)
     return;
   const answer = await requested(box, `forking onto ${home}: started on the copy in a new tmux window, waiting for the fork to register there`, home, "/api/fork", { host: u.host, session: u.session, ...pulled !== null && { pulled } }, `forking onto ${home}`);
@@ -6027,10 +6433,10 @@ async function forkIn(box, pulled = null) {
   if (!answer.ok)
     return said(box, forkedSaid(answer));
   await refresh();
-  frameUnit(answer.unit);
+  waitForUnit(answer.unit, { title: u.title, project: u.project ?? "", at: answer.at ?? null, frame: true, from });
   note(`forked ${u.title} onto ${home} in tmux pane ${answer.pane}${answer.said ? `; ${answer.said}` : ""}`);
 }
-var answering = () => (read.hosts ?? [{ host: home }]).filter((h) => !h.unreachable).map((h) => h.host);
+var answering = () => (read.hosts ?? [{ host: home, unreachable: null, stale: null, read_at: null }]).filter((h) => !unreadHost(h)).map((h) => h.host);
 var targets = new Map;
 function readTargets(host) {
   return readFrom(host, "/api/move-targets").then((o) => {
@@ -6196,8 +6602,14 @@ async function moveProfile(box, p) {
     return;
   if (answer.went)
     return goneTo(box, answer);
-  if (answer.moved)
+  if (answer.moved) {
+    keepChange(box.unit, answer.at, (s) => {
+      const x = s.units.find((y) => y.unit === box.unit);
+      if (x)
+        Object.assign(x, { account: answer.moved, dismissed: false, ...answer.ok ? {} : { state: "ended", panes: [], pane: null } });
+    });
     await refresh([box.unit], hostOf2(box.unit));
+  }
   said(box, profileMovedSaid(answer, p.name));
 }
 function armed(holder, what) {
@@ -6214,7 +6626,7 @@ function armed(holder, what) {
   return false;
 }
 async function moveIn(box, to) {
-  const u = unit(box.unit);
+  const u = unit(box.unit), from = current;
   if (!u)
     return;
   const answer = await requested(box, `moving to host ${to}: ${u.host} releases the session, then ${to} pulls it and takes it over`, to, "/api/receive", { host: u.host, unit: box.unit });
@@ -6227,11 +6639,11 @@ async function moveIn(box, to) {
   const stopped = movedSaid(answer, to);
   if (stopped)
     return said(box, stopped);
-  frameUnit(keyIn2(to, u.session));
+  waitForUnit(keyIn2(to, u.session), { title: u.title, project: u.project ?? "", at: answer.at ?? null, frame: true, from });
   note(`moved ${u.title} to ${to}; resume it there from its row`);
 }
 async function resumeOn(box, to) {
-  const u = unit(box.unit);
+  const u = unit(box.unit), from = current;
   if (!u)
     return;
   const answer = await requested(box, `resuming on ${to}: it takes the session over, and starts it in a new tmux window there`, to, "/api/resume", { unit: u.session }, `resuming on ${to}`);
@@ -6242,7 +6654,7 @@ async function resumeOn(box, to) {
   if (!answer.ok)
     return said(box, resumedOnSaid(answer, to));
   await Promise.all([refresh([], u.host), refresh([], to)]);
-  frameUnit(keyIn2(to, u.session));
+  waitForUnit(keyIn2(to, u.session), { title: u.title, project: u.project ?? "", at: answer.at ?? null, frame: true, from });
   note(`resumed ${u.title} on ${to} in tmux pane ${answer.pane}${answer.said ? `; ${answer.said}` : ""}`);
 }
 var hostMoving = {};
@@ -6455,17 +6867,16 @@ async function startSession() {
   if ("refused" in held)
     return say(held.refused, true);
   const id = held.start.ask, host = held.start.host;
-  starts2.set(id, held.start);
+  starts2.set(id, { ...held.start, unhide: true });
   $("starter").open = false;
   $("start-prompt").value = "";
   render();
-  const answer = await post(host, "/api/start", held.body), s = answered2(starts2.get(id) ?? held.start, answer);
+  const answer = await post(host, "/api/start", held.body), s = answered2(starts2.get(id) ?? { ...held.start, unhide: true }, answer);
+  if (!s.error && s.unit && !read.units.some((u) => u.unit === s.unit))
+    s.phase = "reading";
   if (starts2.has(id) || s.error)
     starts2.set(id, s);
   await refresh([], host);
-  const account = accountShown(s, read.units, hiddenAccounts);
-  if (account)
-    toggleAccount(account);
   if (s.error && s.prompt.trim())
     keepPrompt(s);
   render();
@@ -6473,6 +6884,44 @@ async function startSession() {
 }
 var starts2 = new Map;
 var arrivals = new Map;
+function waitForUnit(U, { title = "", project = "", at = null, frame = true, from = current, onLand = null, listed = false } = {}) {
+  const host = hostOf2(U), shouldFrame = frame && current === from;
+  if (!shouldWait(!!unit(U), at, hostReadAt(host))) {
+    if (shouldFrame)
+      frameUnit(U);
+    onLand?.();
+    return true;
+  }
+  const existing = [...starts2.values()].find((s) => !s.error && s.unit === U);
+  if (existing) {
+    Object.assign(existing, { ...shouldFrame && { frame: true, from }, ...at != null && { at }, ...onLand && { onLand } });
+  } else {
+    const ask = newAsk();
+    starts2.set(ask, {
+      ask,
+      host,
+      project,
+      shown: projectNamed(project),
+      title: title || `session ${keyOf(U).slice(0, 8)}`,
+      harness: "",
+      profile: "",
+      model: "",
+      effort: "",
+      mode: "",
+      prompt: "",
+      phase: "reading",
+      unit: U,
+      at,
+      frame: shouldFrame,
+      from,
+      onLand,
+      listed,
+      error: null
+    });
+  }
+  render();
+  return false;
+}
 function keepPrompt(s) {
   if (s.unit && read.units.some((u) => u.unit === s.unit)) {
     const box = boxOf(s.unit);
@@ -6483,12 +6932,41 @@ function keepPrompt(s) {
   }
 }
 function landStarts() {
+  let unhid = false, changed = false;
   for (const [ask, s] of starts2) {
-    if (s.error || !unit(s.unit))
+    const res = landingStart(s, read.units, state.units, hostReadAt(s.host), hiddenAccounts, current);
+    if (res.gone) {
+      starts2.delete(ask);
+      note(`the hub shows no such session (${keyOf(s.unit).slice(0, 8)})`);
+      changed = true;
       continue;
+    }
+    if (!res.land)
+      continue;
+    changed = true;
+    if (res.unhide) {
+      hiddenAccounts.delete(res.unhide);
+      localStorage.setItem("hub:accounts:hidden", JSON.stringify([...hiddenAccounts]));
+      unhid = true;
+    }
     starts2.delete(ask);
     arrivals.set(s.unit, performance.now());
+    const { unit: target, from, onLand } = s;
+    if (res.frame) {
+      queueMicrotask(() => {
+        if (unit(target) && current === from)
+          frameUnit(target);
+        onLand?.();
+      });
+    } else if (onLand) {
+      queueMicrotask(() => onLand());
+    }
   }
+  if (unhid) {
+    derive();
+    queueMicrotask(() => apply());
+  }
+  return changed;
 }
 async function startAgain(s) {
   if (!$("starter").open)
@@ -6633,7 +7111,7 @@ function showScreen(to) {
       return note("no orchestrator runs");
     enter(first.unit);
   }
-  const moved = screen !== to || paged || history.state?.unit !== current;
+  const moved = screen !== to || paged || history.state?.unit !== lasting2(current);
   screen = to;
   paged = null;
   record(moved ? "pushState" : "replaceState");
@@ -6647,15 +7125,22 @@ function openOnPhone(U, url, title) {
   drawPhone();
 }
 addEventListener("popstate", async (e) => {
+  const asks = listAsked(location.hash);
+  if (begun && !e.state && asks) {
+    record("replaceState");
+    return raiseQueue(asks);
+  }
   if (!e.state || !begun)
     return location.reload();
-  const was = e.state, U = was.unit, here = () => history.state?.unit === U;
+  const was = e.state, here = () => history.state?.unit === was.unit, now = () => named(state.units, was.unit)?.unit ?? was.unit;
+  let U = now();
   if (Q.open !== was.queue)
     was.queue ? openQueue({ stepped: true }) : closeQueue({ stepped: true });
   if (U && !unit(U)) {
     const why = await seek(U, here);
     if (!here())
       return;
+    U = now();
     if (!unit(U)) {
       note(why ?? `session ${keyOf(U).slice(0, 8)} is hidden on the rail`);
       screen = was.screen ? "rail" : null;
@@ -6672,7 +7157,7 @@ addEventListener("popstate", async (e) => {
       apply();
   }
   screen = was.screen ?? "rail";
-  paged = was.page ?? null;
+  paged = was.page && { ...was.page, unit: named(state.units, was.page.unit)?.unit ?? was.page.unit };
   drawPhone();
 });
 function drawPhone() {
@@ -6829,7 +7314,7 @@ window.wc = { get state() {
 }, get sending() {
   return sending;
 } };
-ws.subscribe(() => rebuilding || render());
+ws.subscribe(() => render());
 ws.on("surfaces", labelTabs);
 ws.on("change", keep);
 ws.on("navigate", (framed) => {
@@ -6899,7 +7384,7 @@ function begin(sought = false) {
   if (phone())
     tab.moved ? drawPhone() : startPhone(arrived);
   if (waitingAsked)
-    openQueue();
+    raiseQueue(waitingAsked);
   painted().then(tabDrawn);
 }
 if (answered3)
@@ -6974,7 +7459,7 @@ function reloadTabWouldLose() {
 async function memberOf(U, mid) {
   try {
     const m = hosted2(hostOf2(U), await (await ask(hostOf2(U), `${base2(hostOf2(U))}/api/u/${encodeURIComponent(keyOf(U))}`)).json()).members?.find((x) => x.id === mid);
-    return m && { ...m, id: vid(U, m.id), mid: m.id, group: U };
+    return m && { ...m, id: viewOf(U, m.id), mid: m.id, group: U };
   } catch {
     return null;
   }
@@ -7047,6 +7532,59 @@ function showAgain(host) {
     } catch {}
   }
 }
+function retryReading(host) {
+  const { units, found: retryFound } = readingRetry(readingUnits, readingFound, host, net());
+  for (const U of units)
+    readingUnits.delete(U);
+  if (units.length)
+    Promise.all(units.filter((U) => unit(U)).map((U) => detail(U))).then(() => {
+      derive();
+      draw();
+    });
+  if (retryFound) {
+    const s = readingFound;
+    readingFound = null;
+    goFound(s);
+  }
+}
+function freshen(peer, ev) {
+  if (peer && typeof ev.heard_at !== "number")
+    return;
+  const host = peer ?? home;
+  freshTold.set(peer, { ev, at: ++tellings });
+  const index = peer ? peerReads.get(peer) : ownRead;
+  if (peer)
+    heardPeer(peer, ev.heard_at);
+  if (index && !index.unreachable) {
+    const wasUnread = unreadHost({ unreachable: null, stale: index.stale ?? null });
+    const changed = freshened(index, ev);
+    if (peer)
+      peerReads.set(peer, changed);
+    else
+      ownRead = changed;
+    const settledPending = [];
+    for (const p of [...pending])
+      if (settledBy(p, peer, changed)) {
+        pending.delete(p);
+        settledPending.push(p);
+      }
+    const nowUnread = unreadHost({ unreachable: null, stale: changed.stale ?? null });
+    if (ownRead) {
+      const h = read?.hosts?.find((x) => x.host === host);
+      if (h) {
+        h.stale = changed.stale ?? null;
+        h.read_at = changed.read_at ?? null;
+      }
+      const startChanged = [...starts2.values()].some((s) => s.host === host) && landStarts();
+      if (freshDraws(settledPending, wasUnread, nowUnread, startChanged)) {
+        merge();
+        draw();
+      } else
+        drawStale();
+    }
+  }
+  retryReading(host);
+}
 function listenTo(host) {
   const stream = hubStream(`${base2(host)}/events`);
   peerStreams.set(host, stream);
@@ -7056,6 +7594,8 @@ function listenTo(host) {
       return newCode(ev, host);
     if (ev.type === "numbers")
       return layOver(host, ev);
+    if (ev.type === "fresh")
+      return freshen(host, ev);
     if (ev.type === "launch")
       return launchAt(ev);
     const shown = peerReads.get(host);
@@ -7076,36 +7616,8 @@ function listenTo(host) {
     heard(toldBy(net(), host, ev), host);
   };
 }
-async function heard(ev, host = home) {
-  if (ev.type === "code")
-    return newCode(ev);
-  if (forPages(ev))
-    return tellPages({ ...ev, base: base2(host) });
-  if (ev.type === "under-way")
-    return ev.by === TAB ? undefined : underWay(ev.unit, ev.kind);
-  if (ev.type === "numbers")
-    return layOver(null, ev);
-  if (ev.type === "launch")
-    return launchAt(ev);
-  if (ev.type === "visit")
-    return layOver(ev.unit.includes("/") ? hostOf2(ev.unit) : null, ev);
-  const inLayout = !!ws?.view(vid(ev.unit, ev.id));
-  const own = pending.has(ownOpens.get(vid(ev.unit, ev.id)));
-  const was = current;
-  await refresh(changedBy(ev), host);
-  if (!ws)
-    return;
-  const hidden = hiddenAccounts.has(read.units.find((u) => u.unit === ev.unit)?.account);
-  if (ev.type === "board")
-    return boardOpens(ev, hidden) ? openBoard(ev.url, ev.unit, false) : render();
-  const along = alongTo(ev, current, goneUnit);
-  if (along)
-    return frameUnit(along);
-  if (ev.type !== "added" && ev.type !== "reopened")
-    return apply();
-  const m = state.members.find((x) => x.group === ev.unit && x.mid === ev.id) ?? await memberOf(ev.unit, ev.id);
-  if (!m)
-    return apply();
+var pendingArrivals = new Map;
+function finishArrival(ev, m, { was, own, inLayout }) {
   if (m.kind === "session")
     return render();
   const does = arrival(ev, m, { current, was, title: titleOf(m), of: unit(m.group)?.title ?? m.group, own, inLayout, phone: phone() });
@@ -7121,4 +7633,57 @@ async function heard(ev, host = home) {
     setTimeout(() => panel?.classList.remove("arrived"), 2500);
   }
   note(does.note);
+}
+async function heard(ev, host = home) {
+  if (ev.type === "code")
+    return newCode(ev);
+  if (forPages(ev))
+    return tellPages({ ...ev, base: base2(host) });
+  if (ev.type === "under-way")
+    return ev.by === TAB ? undefined : underWay(named(read.units, ev.unit)?.unit ?? ev.unit, ev.kind);
+  if (ev.type === "numbers")
+    return layOver(null, ev);
+  if (ev.type === "fresh")
+    return freshen(host === home ? null : host, ev);
+  if (ev.type === "launch")
+    return launchAt(ev);
+  if (ev.type === "visit")
+    return layOver(ev.unit.includes("/") ? hostOf2(ev.unit) : null, ev);
+  if (ev.type === "added" || ev.type === "reopened") {
+    for (const p of overtakenClose(pending, ev.unit, ev.id))
+      pending.delete(p);
+  }
+  const inLayout = !!ws?.view(viewOf(ev.unit, ev.id));
+  const own = pending.has(ownOpens.get(viewOf(ev.unit, ev.id)));
+  const left = current;
+  await refresh(changedBy(ev), host);
+  if (ev.type === "disk")
+    retryReading(host);
+  if (!ws)
+    return;
+  const was = left && (named(read.units, left)?.unit ?? left);
+  if (ev.type === "disk" && pendingArrivals.size) {
+    const now = (U) => (U && named(read.units, U)?.unit) ?? U;
+    for (const [id, p] of [...pendingArrivals]) {
+      const m = state.members.find((x) => x.group === now(p.ev.unit) && x.mid === p.ev.id);
+      if (m) {
+        pendingArrivals.delete(id);
+        finishArrival(p.ev, m, { ...p, was: now(p.was) });
+      }
+    }
+  }
+  const hidden = hiddenAccounts.has(read.units.find((u) => u.unit === ev.unit)?.account);
+  if (ev.type === "board")
+    return boardOpens(ev, hidden) ? openBoard(ev.url, ev.unit, false) : render();
+  const along = alongTo(ev, current, goneUnit);
+  if (along)
+    return frameUnit(along);
+  if (ev.type !== "added" && ev.type !== "reopened")
+    return host === home ? apply() : undefined;
+  const m = state.members.find((x) => x.group === ev.unit && x.mid === ev.id) ?? await memberOf(ev.unit, ev.id);
+  if (!m) {
+    pendingArrivals.set(vid(ev.unit, ev.id), { ev, was, own, inLayout });
+    return apply();
+  }
+  finishArrival(ev, m, { was, own, inLayout });
 }

@@ -53,6 +53,7 @@ import pytest
 
 import board
 import board_page
+import ticket_files
 import tracker as tracker_module
 from board import (
     ALONE,
@@ -187,7 +188,18 @@ def stub_diffview(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[
 
 def shown(held: Project, reviewed: Collection[str] = (), shows: Mapping[str, Mapping[Path, bool]] = {}) -> list[board.Ticket]:
     """The project's tickets as the board shows them, with the review pages and the show directories beside them."""
-    return board.tickets_of(held.tracker, board.Beside({}, reviewed, shows), ROOT / "agent")
+    return board.tickets_of(held.tracker, refused(held), board.Beside({}, reviewed, shows), ROOT / "agent")
+
+
+def refused(held: Project) -> dict[str, list]:
+    return ticket_files.unread_in(held.tracker.tickets.values(), held.tracker)
+
+
+def why_unread(held: Project, slug: str) -> str:
+    """Why the board leaves a ticket out of its rows, as it says so."""
+    assert slug not in load(held)
+    [one] = [one for one in board.unread_of(held.tracker, refused(held), ROOT / "agent") if one.slug == slug]
+    return "\n".join(f"{one.file}:{line}: {why}" for line, why in one.refusals)
 
 
 def load(held: Project) -> dict[str, board.Ticket]:
@@ -201,7 +213,7 @@ def view_of(held: Project, reviewed: Collection[str] = (), shows: Mapping[str, M
 
 def view_on_disk(root: Path, repo: Path) -> board.View:
     """The board's values for the tracker at `root`, with the sessions of `repo`'s commits."""
-    return board.view(load_tickets(root, repo, root.parent))
+    return board.view(load_tickets(root, repo, root.parent)[0])
 
 
 @pytest.fixture(scope="session")
@@ -302,16 +314,14 @@ def test_a_ticket_of_one_tree_waits_on_a_ticket_of_no_tree(lamp: Project) -> Non
     assert load(lamp)["needs-chore"].status == "open"
 
 
-def test_a_status_the_tracker_does_not_know_is_refused_with_the_file_and_the_line(lamp: Project) -> None:
+def test_a_status_the_tracker_does_not_know_is_named_with_the_file_and_the_line(lamp: Project) -> None:
     lamp.texts[at("second")] = ticket_text("second", "opne", parent=TREE)
-    with pytest.raises(tracker_module.Refused, match=r"second\.md:2: `status: opne` is no ticket status"):
-        load(lamp)
+    assert re.search(r"second\.md:2: `status: opne` is no ticket status", why_unread(lamp, "second"))
 
 
-def test_a_gh_reference_that_is_not_owner_repo_number_is_refused_with_the_file_and_the_line(lamp: Project) -> None:
+def test_a_gh_reference_that_is_not_owner_repo_number_is_named_with_the_file_and_the_line(lamp: Project) -> None:
     lamp.texts[at("built")] = ticket_text("built", "review", parent=TREE, gh=["https-github-com/acme#317x"])
-    with pytest.raises(tracker_module.Refused, match=r"built\.md:\d+: `gh: .*` is no reference"):
-        load(lamp)
+    assert re.search(r"built\.md:\d+: `gh: .*` is no reference", why_unread(lamp, "built"))
 
 
 def test_a_ticket_with_no_parent_and_no_child_is_in_no_tree(lamp: Project) -> None:
@@ -524,7 +534,7 @@ def test_a_row_links_its_review_page(lamp: Project) -> None:
 
 
 def test_a_board_written_elsewhere_links_its_review_page_from_where_it_is(lamp: Project) -> None:
-    rows = {t.slug: t for t in board.tickets_of(lamp.tracker, board.Beside({}, ("second",), {}), ROOT.parent / "boards")}
+    rows = {t.slug: t for t in board.tickets_of(lamp.tracker, (), board.Beside({}, ("second",), {}), ROOT.parent / "boards")}
     assert rows["second"].diffview == "../lamp/agent/diffviews/second.html"
 
 
@@ -602,17 +612,16 @@ def test_board_opens_the_file_where_diffview_never_comes_back(
 
 @pytest.mark.starts_process
 def test_a_briefing_run_that_fails_says_why_and_leaves_what_the_session_was_told(
-    repo: Path, tracker: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    repo: Path, tracker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """`Briefer.write`: the board renders without the model, a run of it that fails included, and
-    what the session was told waits for the run that reaches it. A ticket saved half-written after
-    the pass that started the run read the tracker is one such failure: the run cannot read the
-    state it hands a fresh session."""
+    what the session was told waits for the run that reaches it. A tracker that cannot be read once the
+    run has started is one such failure: the run has no state to hand a fresh session."""
     out = tmp_path / "board.html"
     session = board.Briefer(repo, out)
-    refuse(tracker / "second.md", "flavour")
+    fail(monkeypatch, "the disk is gone")
     session.write(tracker, None, None, tracker_snapshot(tracker, repo), (("second", "open"),))
-    assert "`flavour` is no ticket field" in capsys.readouterr().err, "the failed run did not say why"
+    assert "the disk is gone" in capsys.readouterr().err, "the failed run did not say why"
     assert not cache_path(out).exists()
     assert (session.told, session.told_statuses) == ((), None), "a run that failed counted as told"
 
@@ -698,8 +707,8 @@ def free_port() -> int:
 def test_the_graph_draws_every_status_in_the_house_ink(lamp: Project) -> None:
     """A node's colours come from the page's stylesheet by the class the graph gives it, in house
     tokens declared as a light and a dark pair, so a drawing follows the scheme without being drawn
-    again: a build in review in the accent on its wash, a proposal and a context node with a dashed
-    edge, a proposal's the longer."""
+    again: a build in review in the accent on its wash, a proposal, a context node and an unread
+    ticket with a dashed edge, a proposal's the longer."""
     rules = style_rules(page_of(lamp).split("<style>")[1].split("</style>")[0])
     declared = {prop for selectors, said in rules if ":root" in selectors
                 for prop, value in said.items() if value.startswith("light-dark(")}
@@ -709,8 +718,8 @@ def test_the_graph_draws_every_status_in_the_house_ink(lamp: Project) -> None:
         "a status the graph draws with no ink of its own")
     assert (box["review"]["fill"], box["review"]["stroke"], text["review"]["fill"]) == ("var(--wash)", "var(--accent)", "var(--strong)"), (
         "a build in review stands out from the rest of the graph")
-    assert {status: ink["stroke-dasharray"] for status, ink in box.items() if "stroke-dasharray" in ink} == {"proposed": "4 3", "ghost": "2 3"}, (
-        "a proposal and a context node lose their dashes")
+    assert {status: ink["stroke-dasharray"] for status, ink in box.items() if "stroke-dasharray" in ink} == {"proposed": "4 3", "ghost": "2 3", "unread": "2 3"}, (
+        "a proposal, a context node and an unread ticket lose their dashes")
     # the edges, the frames round a tree and the plain text are Pele's own variables, set to the same tokens
     pele = rules_for(rules, ".pele")
     assert {"--pele-bg", "--pele-fg", "--pele-line", "--pele-border", "--pele-surface", "--pele-surface-alt"} <= set(pele)
@@ -830,17 +839,46 @@ def test_the_watcher_notices_the_project_moving_under_a_tracker_that_did_not(tra
 # ---- what the root holds --------------------------------------------------
 
 
-@pytest.mark.starts_process
-def test_markdown_at_the_tracker_root_that_no_reader_can_read_is_refused_by_the_render(
-    repo: Path, tracker: Path, tmp_path: Path,
-) -> None:
-    """The tracker root holds tickets and nothing else: a note left beside them is refused where it
+def test_markdown_at_the_tracker_root_that_no_reader_can_read_is_named_beside_the_rows(held: Project) -> None:
+    """The tracker root holds tickets and nothing else: a note left beside them is named where it
     sits, rather than rendered as half a row."""
-    (tracker / "needs-human.md").write_text("# Needs human\n\n- rule on loose-idea :: built while proposed\n")
-    with pytest.raises(tracker_module.Refused, match=r"needs-human\.md:1: no frontmatter"):
-        render(tracker, repo, tmp_path / "out" / "board.html")
-    with pytest.raises(SystemExit, match=r"needs-human\.md:1: no frontmatter"):  # `board` itself, started on it
-        board.main(board.Args(tickets_root=tracker, out=tmp_path / "out" / "board.html", open=False, watch=False))
+    held.texts[at("second")] = ticket_text("second", "open")
+    held.texts[at("needs-human")] = "# Needs human\n\n- rule on loose-idea :: built while proposed\n"
+    page = render_page(Reading("demo", shown(held), "", READ_AT, unread=board.unread_of(held.tracker, refused(held), ROOT / "agent")), stamp="s", stamp_src="s.js")
+    assert "agent/tickets/needs-human.md:1</a> no frontmatter" in page and 'data-slug="second"' in page
+    assert 'data-slug="needs-human"' not in page
+
+
+def test_what_hangs_on_a_ticket_that_does_not_read_is_blocked_and_says_so(held: Project) -> None:
+    held.texts[at("torn")] = ticket_text("torn", "done", parent="nowhere")
+    held.texts[at("waits")] = ticket_text("waits", "open", blocked_by=["torn"])
+    held.texts[at("child")] = ticket_text("child", "open", parent="torn")
+    held.texts[at("grandchild")] = ticket_text("grandchild", "open", parent="child")
+    held.texts[at("built-child")] = ticket_text("built-child", "review", parent="torn")
+    held.texts[at("after-built")] = ticket_text("after-built", "open", parent="torn", blocked_by=["built-child"])
+    held.texts[at("free")] = ticket_text("free", "open")
+    seen = view_of(held)
+    assert (rows_in(seen, "blocked"), rows_in(seen, "open"), rows_in(seen, "needs")) == ({"child", "grandchild", "waits", "after-built"}, {"free"}, {"built-child"})
+    for slug, how in {"waits": "Waits on", "child": "Part of", "grandchild": "Part of", "built-child": "Part of"}.items():
+        chip = mark(seen.rows[slug], "chip")
+        assert (chip.shows, chip.look, chip.href) == ("torn", "unread", "#t-torn") and chip.says.startswith(f"{how} torn, whose file does not read")
+    unread = board.unread_of(held.tracker, refused(held), ROOT / "agent")
+    page = render_page(Reading("demo", shown(held), "", READ_AT, unread=unread), stamp="s", stamp_src="s.js")
+    assert '<li id="t-torn">' in page and "agent/tickets/torn.md:" in page
+    state = board.state_of("demo", seen, "", unread)
+    assert "waits on: torn (does not read)" in state and "agent/tickets/torn.md:" in state
+    assert content_stamp(Reading("demo", shown(held), "", READ_AT, unread=unread)) != content_stamp(Reading("demo", shown(held), "", READ_AT))
+
+
+def test_the_graph_draws_a_blocker_that_does_not_read(held: Project) -> None:
+    held.texts[at("torn")] = ticket_text("torn", "opne")
+    held.texts[at("waits")] = ticket_text("waits", "open", blocked_by=["torn"])
+    tickets = shown(held)
+    alone = board.tree_graph(tickets, "")
+    assert 'T_torn["? torn"]:::unread' in alone and "T_torn --> T_waits" in alone
+    parts = board.board_graph(tickets)
+    assert [(edge["from"], edge["to"]) for edge in parts["edges"]] == [("T_torn", "T_waits")]
+    assert sorted(node["id"] for tree in parts["trees"] for node in tree["nodes"]) == ["T_torn", "T_waits"]
 
 
 def test_an_unblocked_proposal_is_claimable_and_still_waits_for_its_ruling(lamp: Project) -> None:
@@ -886,13 +924,11 @@ def test_a_rows_marks_are_read_from_the_ticket_file(held: Project) -> None:
     assert "which column holds the date" in row.search
 
 
-def test_a_priority_or_size_the_tracker_does_not_know_is_refused_with_the_file_and_the_line(lamp: Project) -> None:
+def test_a_priority_or_size_the_tracker_does_not_know_is_named_with_the_file_and_the_line(lamp: Project) -> None:
     lamp.texts[at("second")] = ticket_text("second", "open", parent=TREE, priority=9)
-    with pytest.raises(tracker_module.Refused, match=r"second\.md:\d+: `priority: 9` is none of"):
-        load(lamp)
+    assert re.search(r"second\.md:\d+: `priority: 9` is none of", why_unread(lamp, "second"))
     lamp.texts[at("second")] = ticket_text("second", "open", parent=TREE, size="HUGE")
-    with pytest.raises(tracker_module.Refused, match=r"second\.md:\d+: `size: HUGE` is none of"):
-        load(lamp)
+    assert re.search(r"second\.md:\d+: `size: HUGE` is none of", why_unread(lamp, "second"))
 
 
 def test_every_size_and_priority_shows_the_word_the_spec_gives_it(held: Project) -> None:
@@ -2610,7 +2646,7 @@ def test_the_watcher_runs_the_model_once_a_cadence_and_keeps_what_it_was_told_un
     at = datetime.now().astimezone()
     watcher = board.Briefer(repo, out)
 
-    statuses = board.statuses(load_tickets(tracker, repo, tracker.parent))
+    statuses = board.statuses(load_tickets(tracker, repo, tracker.parent)[0])
     watcher.opened(tracker_snapshot(tracker, repo), statuses, at)
     watcher.tick(tracker, tracker_snapshot(tracker, repo), statuses, at)
     watcher.running.join(30)
@@ -2662,7 +2698,7 @@ def test_the_watcher_starts_no_model_run_while_one_is_in_flight_or_while_the_tra
     at = datetime.now().astimezone()
     long_ago = at - 3 * CADENCE
     Briefing("where things stand", long_ago, "abc-123", long_ago, long_ago, 0).write(cache_path(out))
-    statuses = board.statuses(load_tickets(tracker, repo, tracker.parent))
+    statuses = board.statuses(load_tickets(tracker, repo, tracker.parent)[0])
     snapshot = tracker_snapshot(tracker, repo)
     watcher = board.Briefer(repo, out, told=snapshot, told_statuses=(), changed_at=at)
 
@@ -2680,9 +2716,11 @@ def test_the_watcher_starts_no_model_run_while_one_is_in_flight_or_while_the_tra
     assert runs(claude) == [], "a second run started beside the one in flight"
 
 
-def refuse(path: Path, *fields: str) -> None:
-    """Give the ticket at `path` fields the tracker does not know, in this order from its first line."""
-    path.write_text(path.read_text().replace("---\n", "---\n" + "".join(f"{f}: [x]\n" for f in fields), 1))
+def fail(monkeypatch: pytest.MonkeyPatch, *lines: str) -> None:
+    """Has every read of the tracker fail with these lines, as one does on a file the system does not open."""
+    def unopened(*_: object) -> None:
+        raise OSError("\n".join(lines))
+    monkeypatch.setattr(board, "load_tickets", unopened)
 
 
 def polled(out: Path) -> dict[str, object]:
@@ -2713,39 +2751,38 @@ def test_failing_passes_say_each_error_once_and_mark_the_open_board_stale_until_
             watching = board.turn(watching, tracker, repo, out)
         return capsys.readouterr().err
 
-    second = tracker / "second.md"
-    good = second.read_text()
-    refuse(second, "flavour", "colour")  # a refusal two lines long
-    assert passes(3).count("`flavour` is no ticket field") == 1
+    second, reads = tracker / "second.md", board.load_tickets
+    second.write_text(second.read_text() + "\n")  # a change, which the passes fail to draw
+    fail(monkeypatch, "the disk is gone", "and so is git")
+    assert passes(3).count("the disk is gone") == 1
     stale = polled(out)
     assert stale["Stamp"] == drawn["Stamp"], "a failed pass reloads the tab"
-    assert "stale since 07 Oct 09:30" in str(stale["Stale"]) and "`flavour` is no ticket field" in str(stale["Stale"])
-    assert "`colour`" not in str(stale["Stale"]), "the mark carries more than the error's first line"
+    assert "stale since 07 Oct 09:30" in str(stale["Stale"]) and "the disk is gone" in str(stale["Stale"])
+    assert "git" not in str(stale["Stale"]), "the mark carries more than the error's first line"
 
     clock[0] = datetime(2026, 10, 7, 10, 45).astimezone()
-    second.write_text(good)
-    refuse(second, "texture")
-    assert passes(3).count("`texture` is no ticket field") == 1
+    fail(monkeypatch, "the disk is slow")
+    assert passes(3).count("the disk is slow") == 1
     assert "stale since 07 Oct 09:30" in str(polled(out)["Stale"]), "a new error moved when the board went stale"
-    assert "`texture`" in str(polled(out)["Stale"])
+    assert "the disk is slow" in str(polled(out)["Stale"])
 
-    second.write_text(good)
+    monkeypatch.setattr(board, "load_tickets", reads)
     assert passes(3).count("succeed again") == 1
     assert polled(out)["Stale"] is None
 
 
 @pytest.mark.starts_process
-def test_a_failing_pass_with_no_page_to_mark_stale_leaves_the_watcher_running(repo: Path, tracker: Path, tmp_path: Path) -> None:
+def test_a_failing_pass_with_no_page_to_mark_stale_leaves_the_watcher_running(repo: Path, tracker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`restamp`: no page drawn yet, so no tab to tell; the pass fails as any failing pass does, and
     the watcher goes on to the next one."""
     out = tmp_path / "board.html"
-    refuse(tracker / "second.md", "flavour")
+    fail(monkeypatch, "the disk is gone")
     watching = board.turn(board.Watch(Seen(), board.Briefer(repo, out)), tracker, repo, out)
-    assert watching.failing and "`flavour` is no ticket field" in watching.failing.error
+    assert watching.failing and "the disk is gone" in watching.failing.error
     board.stamp_path(out).write_text("written by something else\n")
-    refuse(tracker / "second.md", "texture")
+    fail(monkeypatch, "the disk is slow")
     watching = board.turn(watching, tracker, repo, out)
-    assert "`texture` is no ticket field" in watching.failing.error
+    assert "the disk is slow" in watching.failing.error
 
 
 def test_the_watcher_watches_every_module_it_loaded() -> None:
@@ -3062,7 +3099,7 @@ def test_the_briefing_session_is_given_every_ticket_the_board_shows_and_the_file
     """What a fresh session starts from: the tracker as the board computes it, which is every row's
     marks, its brief, its open questions and the file the rest of it is in."""
     state = board.briefing_state(demo.root, demo.repo)
-    shown = load_tickets(demo.root, demo.repo, demo.root.parent)
+    shown, _ = load_tickets(demo.root, demo.repo, demo.root.parent)
     for t in shown:
         assert f"{t.slug} · {t.status} · " in state, f"{t.slug} is a row on the board and not a line of the state"
         assert str(t.path) in state, f"{t.slug} is given without the file to read the rest of it in"
@@ -3249,6 +3286,11 @@ def test_a_sibling_merged_into_the_parents_branch_blocks_nothing(lamp: Project) 
         "the chip of a blocker that frees it says so, rather than that the row still waits"
     )
 
+    lamp.texts[at(TREE)] = lamp.texts[at(TREE)].replace("status: open", "status: opne")
+    row = view_of(lamp).rows["after-built"]
+    said = {m.shows: m.says for m in row.marks if m.kind == "chip"}
+    assert row.ticket.status == "blocked" and TREE in said and "can start" not in said["built"], "nothing under a parent that does not read is free"
+
 
 @pytest.mark.starts_process
 def test_every_session_listed_on_a_ticket_has_a_transcript_on_this_machine(transcribed: Demo) -> None:
@@ -3332,7 +3374,7 @@ def test_a_render_writes_nothing_beside_the_board_that_says_anything_about_a_tic
     render(demo.root, demo.repo, out)
     beside = sorted(p.name for p in out.parent.iterdir())
     assert beside == ["board.html", "board.html.github.json", "board.html.stamp.js"]
-    rows = load_tickets(demo.root, demo.repo, demo.root.parent)
+    rows, _ = load_tickets(demo.root, demo.repo, demo.root.parent)
     about = [str(t.path) for t in rows] + [t.title for t in rows] + [t.brief for t in rows if t.brief]
     about += [q.tag for t in rows for q in t.questions]
     for sidecar in beside[1:]:

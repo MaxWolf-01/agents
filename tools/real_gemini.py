@@ -45,7 +45,7 @@ def answered(whole: bool, said: str, env: dict[str, str]) -> None:
 def unanswered(said: str, usage: Callable[[], str]) -> NoReturn:
     """`usage` gives what `agy usage --json` prints."""
     if re.search(REFUSED, said, re.I):
-        gemini, = (plan for plan in agy_quota.plans_said(usage) if plan.account == agy_quota.plan_of(""))
+        gemini, = (plan for plan in agy_quota.plans_said(usage) if plan.account == "gemini")
         if spent := [limit.window for limit in gemini.limits if limit.used >= SPENT]:
             pytest.skip(f"Gemini's plan is used up ({', '.join(spent)}): {said}")
     pytest.fail(said)

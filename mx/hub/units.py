@@ -16,10 +16,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .disk_watch import Disk, Memo
-from .hub_state import Kept, LOOSE, write_whole
-from .session.facts import JOBS, RUNNING, Sources, Tracker, account_of, context_use, epoch_of, said_command, usage
+from .hub_state import Kept, LOOSE, UNITS, write_whole
+from .session.facts import JOBS, REGISTRY, RUNNING, Sources, Tracker, account_of, context_use, epoch_of, said_command, usage
 from .pages import (
-    Page, Pages, STAND_IN, agent_of, may_be_diffview, member_id, page_records, session_member, session_title, stand_in,
+    Page, Pages, STAND_IN, agent_of, may_be_diffview, member_id, page_context, page_records, session_member, session_title, stand_in,
     stand_in_url, title_of,
 )
 from .session.ownership import Owner, copy_mark, copy_page
@@ -40,7 +40,7 @@ UNHEARD, AHEAD, ASKED = "unheard", "ahead", "asked"
 
 KEEP_EVERY = 60.0
 """Seconds from one write of the last read to --state to the next, at least."""
-READ_VERSION = 3
+READ_VERSION = 4
 """The shape of the last read as --state keeps it; one kept in another is let go. A field of a unit's row that comes,
 goes or changes its meaning makes another."""
 
@@ -59,11 +59,15 @@ KEPT_UNIT = {
 }
 """Fields a kept unit's row must carry, and the types they take, for the rail and its digest to hold."""
 
-REGISTRY, KILLED, RECORDER, STATUSLINES, UNITS = ("registry",), ("killed",), ("recorder",), ("statusline",), ("units",)
+KILLED, RECORDER, STATUSLINES = ("killed",), ("recorder",), ("statusline",)
 SPENDER, HOURS, PURPOSES, JUDGED, SET_ASIDE, RANKING, PLANS, TRACKED = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("set-aside",), ("ranking",), ("plans",), ("tracked",)
-"""The readers that are no unit, beside JOBS: the session registry, the sessions that closed unexpectedly and what records them, the statusline inputs and the names of the units'
-state files, which the units share, the quota spender's state, the agent hours, what they were for, the queue's
-judgments, how the ranking that writes them stands, the work that was set aside, the declared plans and what waits in the trackers. Every other reader of a read of the hub is a unit, by its key."""
+"""The readers that are no unit, beside JOBS, REGISTRY and UNITS: the sessions that closed unexpectedly and what records them,
+the statusline inputs, the quota spender's state, the agent hours, what they were for, the queue's judgments, the work that
+was set aside, how the ranking that writes them stands, the declared plans and what waits in the trackers. Every other reader
+of a read of the hub is a unit, by its key."""
+
+READING = object()
+"""Returned by serve_unit when a unit is not in the last snapshot and a read is under way."""
 
 
 class Units:
@@ -111,6 +115,20 @@ class Units:
         self.row_digests: dict[str, tuple[dict, str, dict]] = {}
         """Each unit as view_digest_of last digested it, unnumbered, with the digest of its row of the rail's index but for its
         numbers (ROW), and those: a round digests the units it read again alone."""
+        self.snapshot_lock = threading.Lock()
+        """Held only while swapping the in-memory snapshot; never held across disk scans or subprocesses."""
+        self.reading_now = False
+        """True while read_hub() is running."""
+        self.last_at = 0.0
+        """Clock time when `last`'s read began."""
+        self.last_index: dict | None = None
+        """Cached rail_index(last[0]), rebuilt only when the snapshot changes."""
+        self.last_digest: dict | None = None
+        """Cached view_digest_of(*last), so /events never waits on Disk.reading."""
+        self.rows_snap: dict[str, dict] = {}
+        """Snapshot of unit rows by key for lock-free HTTP reads."""
+        self.stale_listeners: set = set()
+        """Event listeners connected when an HTTP read answered with `stale`, cleared on the next fresh round."""
         self.kept.saved = self.read_ahead
         self.queue.life_asked = self.news.set
 
@@ -192,16 +210,19 @@ class Units:
         account = entry["account"] if entry else account_of(self.front_end.of(kept_at).home_of(kept_at)) if kept_at else None
         records = self.pages.session_dir(session, tracker, account)
         session_page = records / "index.html" if records else None
-        if session and not (session_page and session_page.is_file()):  # opened from a repo whose tracker is not the unit's
-            session_page = next((Path(m["path"]) for m in kept if m["kind"] == "session" and m.get("path")
-                                 and Path(m["path"]).parent.name == session), session_page)
-        if session_page and session_page.is_file() and any(map(stand_in, kept)) and not unkept:
-            # the stand-in goes once the session page is there, which takes its place as it stood, open or minimized
-            real = self.pages.page_of_path(session_page)
+        contexts = [session, *reversed(self.sources.contexts_before(session))] if session else []
+        if session and not (session_page and session_page.is_file()):
+            # opened from a repo whose tracker is not the unit's, or of the context before, until the one it runs in has its own
+            of = {page_context(m): Path(m["path"]) for m in reversed(kept) if page_context(m)}
+            there = (of.get(c) or next((d / "index.html" for d in self.pages.page_dirs(c)), None) for c in contexts)
+            session_page = next((p for p in there if p and p.is_file()), session_page)
+        stands_for = lambda m: stand_in(m) or m["url"] != real.url and page_context(m) in contexts[1:]
+        if session_page and session_page.is_file() and not unkept and (real := self.pages.page_of_path(session_page)) and any(map(stands_for, kept)):
+            # what stood for the session page goes once that is there, which takes its place as it stood, open or minimized
             with self.kept.lock:
                 if held := self.kept.load(key):
-                    was = next((m for m in held["members"] if stand_in(m)), None)
-                    held["members"] = [m for m in held["members"] if not stand_in(m)]
+                    was = next((m for m in held["members"] if stands_for(m)), None)
+                    held["members"] = [m for m in held["members"] if not stands_for(m)]
                     if was and all(m["url"] != real.url for m in held["members"]):
                         held["members"].append({**was, "id": member_id(real.url), "url": real.url, "path": str(real.path),
                                                 "title": title_of(real), "tracker": str(tracker.root) if tracker else was.get("tracker")})
@@ -214,7 +235,7 @@ class Units:
         state = None if not session else self.sources.shown_state(entry, memo) if entry else "ended"
         last = self.last_turn(session_page, entry, memo)
         said = self.page_says(session_page.parent if session_page and session_page.is_file() else None, memo, with_asks=state in LIVE_STATES)
-        title = ((records and session_title(records)) or (session and self.sources.transcript_read(session, memo).title) or (entry or {}).get("name")
+        title = ((records and session_title(records)) or (session_page and session_title(session_page.parent)) or (session and self.sources.transcript_read(session, memo).title) or (entry or {}).get("name")
                  or (f"session {session[:8]}" if session else "loose pages"))
         board = tracker.agent / "board.html" if tracker else None
         prompted = self.sources.transcript_read(session, memo).prompted if session else None
@@ -277,11 +298,14 @@ class Units:
         return min(trackers, key=lambda t: (not committed(t), -newest(t), str(t.root))), False
 
     def last_turn(self, session_page: Path | None, entry: dict | None, memo: Memo) -> float:
-        """When a session last finished a turn: its page's last render, which the Stop hook writes at every turn's end, or
-        its transcript's last turn end. When the registry says its state last changed, only where the transcript has no end after its last
-        turn's start (no transcript, or a turn stopped with Esc): a local command such as the reload of its plugins, typed into every
-        session at each mx release, moves it too. 0 when none says."""
-        times = [session_page.stat().st_mtime] if session_page and session_page.is_file() else []
+        """When a session last finished a turn, 0 when nothing says.
+        Its newest record of a turn says it, which is there by the turn's end, or its transcript's last turn end.
+        A page is drawn between turns too, so its last render says it only of a session with no record.
+        The registry's last change of state says it only where the transcript has no end after its last turn's start (no transcript, or a turn stopped with Esc): a local command such as the reload of its plugins, typed into every session at each mx release, moves it too."""
+        times = []
+        if session_page and session_page.is_file():
+            records = [at[1] / 1e9 for p in (session_page.parent / "turns").glob("*.md") if p.name != self.page_reader.CARRIED and (at := self.disk.stamp(p))]
+            times = [max(records)] if records else [session_page.stat().st_mtime]
         if entry and (ended := self.sources.turn_ended(entry, memo)):
             times.append(ended)
         elif entry and self.sources.shown_state(entry, memo) == "idle" and entry["changed"]:
@@ -368,7 +392,8 @@ class Units:
         """The open questions and to-dos as the session page's cards hold them, rendered by its own reader as it renders the
         page, so that a link resolves from the session's repo root: each one's handle, its kind, its headline, detail,
         recap and what an answer unblocks as HTML, a question's options and what the session would take, and the artefacts it leans on as the page links
-        them. Where the record asking it was written, by its file's time, is when it last changed. One of a
+        them. When the record asking it was written, by its file's time, is when it last changed, in whichever of the session's
+        contexts that was. One of a
         kind without a field has it empty."""
         if not questions and not todos:
             return []
@@ -382,7 +407,8 @@ class Units:
                               "href": self.page_reader.href(self.page_reader.ticket_path(ticket.split()[0]), session.root, session.directory)})
             named = getattr(item, "named", None)
             detail = getattr(item, "detail", "") or (named.detail if named and not hasattr(item, "detail") else "")
-            written, headline = turn.written.timestamp() if turn.written else 0, self.page_reader.inline(item.headline)
+            since, headline = turn.since.get(item.handle, turn.written), self.page_reader.inline(item.headline)
+            written = since.timestamp() if since else 0
             return {"handle": item.handle, "kind": kind, "written": written, "headline": headline,
                     "sig": signed(headline, [o.letter for o in getattr(item, "options", ())], written), "detail": self.page_reader.inline(detail),
                     "recap": self.page_reader.block(item.recap) if getattr(item, "recap", "") else "",
@@ -424,6 +450,71 @@ class Units:
         """A unit whose state the hub wrote is read before the others in stale."""
         if key in self.stale:
             self.stale[key] = AHEAD
+
+    def publish(self, view: dict, details: dict[str, str], read_at: float) -> None:
+        """Install a newly read snapshot for lock-free HTTP reads."""
+        index = rail_index(view)
+        rows = {u["unit"]: u for u in view["units"]}
+        digest = self.view_digest_of(view, details)
+        with self.snapshot_lock:
+            self.last = view, details
+            self.last_at = read_at
+            self.last_index = index
+            self.rows_snap = rows
+            self.last_digest = digest
+
+    def mark_stale_served(self) -> None:
+        with self.kept.lock:
+            qs = list(self.kept.listeners)
+        if qs:
+            with self.snapshot_lock:
+                self.stale_listeners.update(qs)
+
+    def serve_hub(self) -> tuple[dict, dict, float, bool]:
+        """The last view, the rail's index for GET /api/hub, when its read began, and whether a newer one is due:
+        never waits on Disk.reading once any read exists."""
+        with self.snapshot_lock:
+            view, index, read_at = self.last and self.last[0], self.last_index, self.last_at
+        if index is None:
+            self.hub_read()
+            with self.snapshot_lock:
+                return self.last[0], self.last_index, self.last_at, bool(self.stale)
+        behind = bool(self.stale) or self.reading_now or self.disk.watch.has_pending()
+        if behind:
+            self.mark_stale_served()
+            self.disk.watch.ask()
+        return view, index, read_at, behind
+
+    def serve_unit(self, key: str):
+        """One unit for GET /api/u/<key> or /stand-in/<key>: from the snapshot without waiting on Disk.reading when held,
+        or READING where the unit is not held and a read is under way."""
+        with self.snapshot_lock:
+            has_last, row, read_at = self.last is not None, self.rows_snap.get(key), self.last_at
+        if has_last and row is not None:
+            behind = (key in self.stale) or self.reading_now or self.disk.watch.is_due(key) or self.disk.watch.has_pending()
+            if behind:
+                self.disk.watch.ask()
+                self.mark_stale_served()
+                return {**row, "stale": {"at": read_at}}
+            return row
+        if self.disk.reading.acquire(blocking=False):
+            try:
+                return self.unit_read(key, sync=not has_last)
+            finally:
+                self.disk.reading.release()
+        self.mark_stale_served()
+        self.disk.watch.ask()
+        return READING
+
+    def take_stale_listeners(self) -> set:
+        """Return and clear listeners that were connected when a stale HTTP answer went out, once the snapshot is fresh."""
+        if self.stale or self.disk.watch.has_pending():
+            return set()
+        with self.snapshot_lock:
+            if not self.stale_listeners:
+                return set()
+            taken, self.stale_listeners = self.stale_listeners, set()
+            return taken
 
     def hand_on(self) -> int:
         """A descriptor to read the last read from, for take_up in the hub this one runs again as."""
@@ -515,11 +606,17 @@ class Units:
             view = {**view, "set_aside": view.get("set_aside", ([], [])), "units": rail_order([dict(row) for row, _ in rows.values()])}
             details = {key: details[key] for key in rows}
             self.row_digests = row_digests
-            self.view_digest_of(view, details)
+            digest = self.view_digest_of(view, details)
         except Exception as e:  # any shape another version's code may give it
             self.row_digests.clear()
             return print(f"starting from nothing: what the hub last read is not to be read ({type(e).__name__}: {e})", file=sys.stderr, flush=True)
-        self.last, self.last_from = None if dropped else (view, details), (at, live)
+        with self.snapshot_lock:
+            self.last, self.last_from = None if dropped else (view, details), (at, live)
+            if not dropped:
+                self.last_at = at
+                self.last_index = rail_index(view)
+                self.rows_snap = {u["unit"]: u for u in view["units"]}
+                self.last_digest = digest
         self.common["live"] = live
         self.rows.update(rows)
         running = {key for key, (row, _) in rows.items() if row["session"] in live}
@@ -589,27 +686,32 @@ class Units:
                 self.disk.behind.settled(self.disk.PACE)
                 waiting = 0
             time.sleep(0.01)  # before Python 3.14, an RLock let go and taken again at once goes to none of those who wait
+        if self.stale_listeners:
+            self.disk.watch.ask()
 
     def read_hub(self, unless_quiet: bool = False) -> tuple[dict, dict[str, str]]:
         """What a read of the hub gives (last), rows brought up to what the disk watch heard since the last one;
         `unless_quiet`, the last read's where it heard nothing."""
+        self.reading_now = True
         try:
+            began = self.clock.time()
             heard = self.disk.watch.heard()
             if unless_quiet and heard == set():
                 return self.last
-            began = self.clock.time()
-            self.last = self.read_changed(heard)
+            view, details = self.read_changed(heard)
             if not self.stale:
                 self.last_from = began, self.common["live"]
-            if heard != set() and (listening := [seen for q in list(self.kept.listeners) if (seen := self.kept.seen_by.get(q))]):
-                found = self.view_digest_of(*self.last)
-                for seen in listening:  # a request may show it to that tab, and the next round find it undone
-                    seen.append(found)
+            self.publish(view, details, self.last_from[0] if self.stale else began)
+            if heard != set():
+                for q in list(self.kept.listeners):  # a request may show it to that tab, and the next round find it undone
+                    self.kept.seen_by.setdefault(q, []).append(self.last_digest)
             self.news.set()
             return self.last
         except BaseException:  # what it took is read again, with everything else
             self.disk.watch.whole = True
             raise
+        finally:
+            self.reading_now = False
 
     def read_changed(self, heard: set | None) -> tuple[dict, dict[str, str]]:
         """Every unit, read again where `heard` is None, else where it names the unit, what the units share that the unit
@@ -630,6 +732,11 @@ class Units:
             if self.adopt_running(live if heard is None or UNITS in heard else {s: live[s] for s in moved if s in live}):
                 self.common.pop("names", None)
         live = self.common["live"]
+        if gone_on := self.go_on(live if heard is None else {s: live[s] for s in (moved | heard) & live.keys()}, live):
+            self.common.pop("names", None)
+            again |= gone_on
+            for key in gone_on:  # its state file is another, which the watch hears of only by the next read
+                memo.drop((key, "trackers"))
         if heard is None or KILLED in heard:
             killed = self.disk.watch.read(KILLED, lambda: self.sources.killed_sessions(memo))
             if self.adopt({session: record["cwd"] for session, record in killed.items() if not self.kept.state_file(session).exists()}):
@@ -757,18 +864,19 @@ class Units:
         view, digest = self.kept_view(key, live, memo)
         return view and self.with_live(view, live, contexts, jobs, self.common["unread"], memo), digest
 
-    def unit_read(self, key: str) -> dict | None:
+    def unit_read(self, key: str, sync: bool = True) -> dict | None:
         """One unit as hub_view has it, but for its number, which only the rail's order gives it. One in stale is given as
         its row has it, unless it was heard to have changed. What rows has no row of, and every unit where the hub cannot
         hear the disk, is read from that unit's inputs alone."""
         if self.stale.get(key) == UNHEARD and (row := self.rows.get(key)):  # which a read under way may just have let go
             return row[0]
         with self.disk.reading:
-            if self.disk.watch.on:
+            if sync and self.disk.watch.on:
                 self.read_hub(unless_quiet=True)
                 if self.stale.get(key, UNHEARD) == UNHEARD and (row := self.rows.get(key)) and row[0]:
                     return row[0]
             live, memo, self.disk.looking.unanswered = self.sources.registry(), Memo(), False
+            self.go_on(live, live)
             self.adopt_running(live)
             view, _ = self.kept_view(key, live, memo)
             if key in self.stale and self.disk.looking.unanswered:  # no digest, so that a tab given this is told again once the answers are in
@@ -850,7 +958,8 @@ class Units:
         session, members = data.get("session"), data["members"]
         roots = sorted({m.get("tracker") for m in members} - {None})
         agents = [Path(r).parent for r in roots]
-        dirs = list(dict.fromkeys([*self.pages.page_dirs(session), *(a / "sessions" / session for a in agents),
+        before = self.sources.contexts_before(session) if session else []
+        dirs = list(dict.fromkeys([*(d for c in (session, *before) for d in self.pages.page_dirs(c)), *(a / "sessions" / session for a in agents),
                                    *(Path(m["path"]).parent for m in members if m["kind"] == "session" and m.get("path"))])) if session else []
         return (session, [(r, a, str(a / "board.html")) for r, a in zip(roots, agents)],
                 [(m["path"], self.diffview and may_be_diffview(m["path"]) and str(self.diffview.watch_path(Path(m["path"]))))
@@ -918,6 +1027,17 @@ class Units:
             self.watch_records[record] = hit = at, self.diffview.watched_repos_in(Path(record))
         return at, tuple(self.disk.stamp(r) is not None for r in hit[1])
 
+    def go_on(self, sessions: dict[str, dict], live: dict[str, dict]) -> set[str]:
+        """The unit of each session's contexts before the one it runs in goes on as that one's; the sessions of which one
+        did. A context that still runs keeps its unit."""
+        moved = set()
+        for session in sessions:
+            contexts = self.sources.contexts_before(session)
+            for before in reversed(contexts):
+                if before not in live and self.pages.go_on(session, before, contexts):
+                    moved.add(session)
+        return moved
+
     def adopt_running(self, live: dict[str, dict]) -> bool:
         """Make a unit of every running session that has none, a session started in a terminal included, under the
         tracker of its working directory; True where it made one. A dispatched worker's session, and one that is not
@@ -984,7 +1104,11 @@ class Units:
         """What a listener has seen of the hub: digests of the rail's index and of each unit's details, and the numbers
         themselves (ROW), which change at every step of a session's turn and at every visit, and redraw only the rail. The
         index is digested in no order and unnumbered: the tab orders and numbers the units itself."""
-        return self.view_digest_of(*self.hub_read())
+        if self.stale and self.last:
+            return self.last_digest
+        with self.disk.reading:
+            self.read_hub()
+            return self.last_digest
 
     def view_digest_of(self, view: dict, details: dict[str, str]) -> dict:
         self.row_digests = held = {u["unit"]: self.row_digest(u) for u in view["units"]}

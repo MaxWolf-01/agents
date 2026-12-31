@@ -141,7 +141,7 @@ test("a hand-off refused says whether it was handed off or not asked, one that s
 test("while the hub works on a press, the box says at what", () => {
   const says = (as: B.Asks, state = "idle") => B.askingWords(as, answering({ state }));
   expect([says("write", "busy"), says("take-back", "busy"), says("hand-off", "busy"), says("hand-off")]).toEqual(["asking the session to write its handoff", "taking the hand-off back",
-    "keeping the hand-off for the end of its turn", "handing off: /clear, then the new session picks up the handoff"]);
+    "keeping the hand-off for the end of its turn", "handing off: /clear, then the new context picks up the handoff"]);
 });
 
 test("a hand-off leaves you in the session its /clear started, a refusal after that included, else where you are", () => {
@@ -169,6 +169,17 @@ test("with answers staged the first send opens the review and the next sends it;
   expect(does(b, "send the text alone", 2)).toEqual({ alone: true });
   expect(line(seen(answering({ pane: null })), 2)).not.toContain("staged");
   expect([B.batchWith("Q1: a\nA1: done", " and then deploy "), B.batchWith("Q1: a", " "), B.batchWith("", "")]).toEqual(["Q1: a\nA1: done\n\nand then deploy", "Q1: a", ""]);
+});
+
+test("replies alone go at the first send, since the box shows them; ctrl+enter and a slash command leave them, and staged answers are reviewed with them", () => {
+  expect([B.sends("", { replies: 1 }), B.sends("and go", { replies: 2 }), B.sends("and go", { replies: 1, staged: 1 })]).toEqual(["batch", "batch", "review"]);
+  expect([B.sends("and go", { replies: 1, alone: true }), B.sends("/compact", { replies: 1 }), B.sends("", { replies: 1, alone: true })]).toEqual(["words", "words", null]);
+});
+
+test("a reply stands under its quote and its turn, which lead to the question, with a way to take it out", () => {
+  const r = { id: "s/t02.1", from: "turn 02", quote: "so who pays?", words: "" }, head = h("div", {}, ...B.replyHead(r));
+  expect(text(head)).toBe("turn 02so who pays?");
+  expect([click(head, "button.quoted"), click(head, "button.out")]).toEqual([{ goTo: "s/t02.1" }, { takeOut: "s/t02.1" }]);
 });
 
 test("a message stuck in the session's input box gets its enter, changed words go in anew", () => {

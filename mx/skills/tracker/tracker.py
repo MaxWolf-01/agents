@@ -10,7 +10,8 @@ A repo's `agent/` is a git repo of its own, the agent repo, inside the repo it p
 is its `tickets`, read in its main checkout, which is where every ticket file is written. The
 ticket's body stays prose an agent writes in the file, and `check` is what holds it to the format:
 it runs over the staged files from the commit hook, and every read below refuses the same way,
-naming the file and the line.
+naming the file and the line, but for `data` over the whole tracker, which gives the tickets that
+read and names the others.
 
 Examples:
 
@@ -206,7 +207,11 @@ def data(source: Annotated[str, tyro.conf.Positional] = "", called: str = "") ->
           "assumptions": [{"id": int, "path": "str", "line": int|null, "text": "str", "at": int}],
           "resolved": ["str"], "properties": [{"id": "str", "text": "str", "line": int}],
           "criteria": [{"met": bool, "text": "str", "cites": ["str"], "line": int}],
-          "children": ["str"], "ancestors": ["str"]}]}
+          "children": ["str"], "ancestors": ["str"]}],
+         "unread": [{"slug": "str", "path": "str", "parent": "str|null", "refusals": [{"line": int, "what": "str"}]}]}
+
+    `unread`, which the whole tracker alone has, holds the tickets the rules refuse, each with why; stderr names them too.
+    The `children`, `ancestors` and `blocked-by` of a ticket that reads name them as any other, so a ticket with one of them among its ancestors or blockers hangs on something unread.
 
     A ticket on stdin is read alone: its own text is held to every rule, and the references it
     makes to other tickets are nobody's to resolve, since the tracker it came from is not here.
@@ -479,9 +484,10 @@ def assigned(ticket: Ticket, assignments: Sequence[str], tracker: Tracker) -> tu
     """The ticket as `set` leaves it, and the line saying each field's change."""
     changes, said, grown = {}, [], {}
     for assignment in assignments:
-        key, appended, value = assignment.partition("+=")
-        if not appended:
-            key, _, value = assignment.partition("=")
+        key, assigns, value = assignment.partition("=")
+        if not assigns:
+            raise Refused([f"`{assignment}` sets nothing: `{key}=...` sets the field, and `{key}=` drops it"])
+        appended, key = key.endswith("+"), key.removesuffix("+")
         if key not in FIELDS:
             raise Refused([f"`{key}` is no ticket field; a ticket declares {', '.join(FIELDS)}"])
         if appended and key not in LIST_FIELDS:
@@ -524,7 +530,7 @@ def moved(refusal: Refusal, at: dict[int, int]) -> Refusal:
                    what=NAMED_LINE.sub(lambda found: str(shifted(int(found.group()))), refusal.what))
 
 
-def refuse_transition(ticket: Ticket, want: str, tracker: Tracker) -> None:
+def refuse_transition(ticket: Ticket, want: str) -> None:
     if want == ticket.status:
         return
     if want not in INTO:
@@ -536,8 +542,6 @@ def refuse_transition(ticket: Ticket, want: str, tracker: Tracker) -> None:
         raise Refused([f"{ticket.slug} {ticket.status} → claimed: nobody has looked yet whether it should be there; `tracker drop` it where its work is finished or has a home, and else take the line that opens with `Unchecked:` out of {ticket.path} and commit it"])
     if want == "done":
         refuse_open(ticket)
-    if want == "done" and (why := unlanded(ticket, tracker)):
-        raise Refused([f"{ticket.slug} {ticket.status} → done: {why}"])
 
 
 # ---- landing ---------------------------------------------------------------
@@ -700,7 +704,7 @@ def land_round(slug: str, merge: bool = False, dry_run: bool = False, accepting:
     tracker = here() if dry_run else writing()
     ticket = tracker.ticket(slug)
     made = landing(ticket, tracker, noted, merge, accepting, None if dry_run else merging_own(tracker))
-    if not dry_run:
+    if not dry_run and made.after.text != ticket.text:  # one it leaves as it was may hold an edit by hand, which is not its to commit
         save(tracker, made.message, [made.after])
     # read again after a landing: its merge and the sync after that may have changed any ticket
     printed(tracker.with_ticket(made.after) if dry_run else here(), [made.after], merged=all(one.merged for one in made.branches), merging=made.merging,
@@ -822,8 +826,10 @@ def written_into(start: Ticket, changes: dict[str, str | None], tracker: Tracker
     write already in it. Refused what every write is refused: a status the transitions do not allow, and
     breakage the write would make."""
     if "status" in changes:
-        refuse_transition(start, changes["status"], tracker)
+        refuse_transition(start, changes["status"])
     after = read(start.path, written_with(start.text, changes))
+    if after.status == "done" != start.status and (why := unlanded(after, tracker.with_ticket(after))):
+        raise Refused([f"{start.slug} {start.status} → done: {why}"])
     refuse(caused(after, tracker))
     return after
 

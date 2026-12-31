@@ -1,9 +1,11 @@
 """The server: the routes and their guards, the event streams, the rounds of the disk watch, and the hub they are all of."""
 
+import contextlib
 import gzip
 import hashlib
 import http.client
 import json
+import os
 import queue
 import re
 import secrets
@@ -29,14 +31,14 @@ from .hub_state import Kept, REVIEW_SAYS
 from .session.facts import Sources
 from .pages import Pages, STAND_IN, expanded
 from .session.ownership import Owner
-from .other_hubs import Peers, RELAY, SILENT_STREAM, SLOW_STREAM, kept_read, relayed_location, silent
+from .other_hubs import Peers, RELAY, SILENT_STREAM, SLOW_STREAM, drain_relay, kept_read, posted_units, relayed_location, silent
 from .session.panes import DROP_LIMIT, Panes
 from .session.handoff import Handoff
 from .session.start import Starts
 from .session.transfer import Moves
 from .user_queue.ranking import Queue, with_set_aside
 from .user_queue.actions import Acts, later_times
-from .units import Units, disk_event, rail_index
+from .units import READING, Units, disk_event
 from .session.search import Search
 from .reports import Reports
 from .landscape import Landscape
@@ -306,8 +308,10 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             self.connection.settimeout(None)
 
-    def json(self):
-        return json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+    def json(self, as_posted: bool = False):
+        """What was posted, its "unit" the one it names now but for `as_posted`."""
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        return body if as_posted else self.hub.pages.addressed(body)
 
     def query(self) -> dict[str, list[str]]:
         return urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
@@ -338,7 +342,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(None, 404)
 
     def stand_in(self) -> None:
-        view = self.hub.units.unit_read(urllib.parse.unquote(self.rest))
+        view = self.hub.units.serve_unit(self.hub.pages.current(urllib.parse.unquote(self.rest)))
+        if view is READING:
+            return self.send(503, b"reading unit", "text/plain")
         self.send_page(self.hub.serving.stand_in_page(view)) if view else self.send(404, b"no such unit", "text/plain")
 
     def diff(self) -> None:
@@ -385,7 +391,8 @@ class Handler(BaseHTTPRequestHandler):
         query, size = self.query(), int(self.headers.get("Content-Length") or 0)
         if size > DROP_LIMIT:
             return 413, {"error": f"over {DROP_LIMIT // 2**20} MB; give the session its path instead"}
-        return self.hub.panes.drop(query.get("unit", [None])[0], query.get("name", [""])[0], self.rfile.read(size))
+        unit = query.get("unit", [None])[0]
+        return self.hub.panes.drop(unit and self.hub.pages.current(unit), query.get("name", [""])[0], self.rfile.read(size))
 
     def stream(self, pages: bool = False) -> None:
         """A listener goes the moment its tab closes rather than at the next write that fails. One to the pages' events
@@ -395,10 +402,8 @@ class Handler(BaseHTTPRequestHandler):
             with self.hub.kept.lock:
                 self.hub.kept.page_listeners.append(q)
         else:
-            try:
-                self.hub.kept.seen_by[q] = [self.hub.units.view_digest()]
-            except Exception as e:  # without a digest, the disk watch's first round tells this listener to read again
-                print(f"listening: {e}", file=sys.stderr, flush=True)
+            if (digest := self.hub.units.last_digest) is not None:
+                self.hub.kept.seen_by[q] = [digest]
             self.hub.kept.join(q)
         try:
             self.begin_stream()
@@ -441,7 +446,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.write_refused(asked):
                 return
             if asked == "/api/queue":
-                return self.send_json(*reversed(self.hub.acts.on_peer(host, self.json())))
+                code, said = self.hub.acts.on_peer(host, self.json())
+                if code == 200:
+                    self.hub.peers.ask_after_write(host, ())
+                return self.send_json(said, code)
             if self.hub.kept.review:
                 self.skip_body()
                 return self.send_json({"error": REVIEW_SAYS}, 403)
@@ -459,9 +467,12 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and not kept_read(asked) and (tag := self.headers.get("If-None-Match")):
             headers["If-None-Match"] = tag
         target = path + (f"?{parts.query}" if parts.query else "")
+        if method == "GET" and kept_read(asked):
+            code, said = self.hub.relay_kept_answer(host, asked, target, headers)
+            return self.send_json(said, code)
         tokened = bool(carried and carried.token)
-        if method == "GET" and asked.startswith("/api/u/") and (failed := self.hub.peers.failed.get(host)) and asked in self.hub.peers.last_reads(host):
-            return self.unreachable(host, asked, method, *failed)
+        if method == "GET" and asked == "/api/sessions" and (failed := self.hub.peers.failed.get(host)):
+            return self.unreachable(host, asked, method, failed[0], failed[1])
         wait = self.hub.peers.wait_for(host, method, asked)
         try:
             for again in (False, True):
@@ -472,20 +483,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not (tokened and status == 403):  # a token the peer made anew since it was asked
                     break
         except (OSError, http.client.HTTPException, ValueError, KeyError, EOFError) as e:
-            if asked == "/api/hub" and isinstance(e, TimeoutError):  # one refused costs nothing to ask again
-                self.hub.peers.failed[host] = e, wait
             return self.unreachable(host, asked, method, e, wait)
         if status == 304:  # the browser holds the body
             return self.not_modified(got)
-        if method == "GET" and status == 200 and kept_read(asked):
-            self.hub.peers.remember(host, asked, answer)
-            try:
-                said = self.hub.owner.marked(host, json.loads(answer))
-                if self.hub.kept.review and asked == "/api/hub":
-                    said["queue"] = self.hub.acts.review_marks(host, said)
-                answer = json.dumps(said).encode()
-            except ValueError:
-                pass
+        if method == "POST" and status == 200 and asked != "/api/visit":
+            self.hub.peers.ask_after_write(host, posted_units(body), headers)
         extra = {k: v for k in ("Cache-Control",) if (v := got.get(k))}
         if location := got.get("Location"):
             extra["Location"] = relayed_location(host, location)
@@ -499,14 +501,9 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def unreachable(self, host: str, path: str, method: str, failed: Exception, wait: float) -> None:
-        """A peer that does not answer: a read the relay keeps is answered with what the peer last answered to it,
-        marked unreachable; anything else is refused, saying so, slow or gone as slow() tells."""
-        is_slow = self.hub.peers.slow(host, failed)
-        why = f"nothing within {wait:g} s" if isinstance(failed, TimeoutError) else str(failed) or type(failed).__name__
-        said = f"{silent(host, is_slow)}: {why}"
-        last = self.hub.peers.last_reads(host).get(path) if method == "GET" and kept_read(path) else None
-        if method == "GET" and kept_read(path) and (body := self.hub.units.with_copies(host, last and last["body"], path)):
-            return self.send_json({**self.hub.owner.marked(host, body), "unreachable": {"at": last and last["at"], "why": said, "slow": is_slow}})
+        """A peer that does not answer (kept reads are answered by relay_kept_answer): /api/sessions and /f/ are served
+        from local copies where present; anything else is refused, saying so, slow or gone as Peers.failure tells."""
+        is_slow, why, said = self.hub.peers.failure(host, failed, wait)
         if method == "GET" and path == "/api/sessions" and (c := self.hub.owner.copy_of(host)):
             return self.send_json({**self.hub.search.copied_sessions(c), "unreachable": {"at": c.at, "why": said, "slow": is_slow}})
         if method == "GET" and path.startswith("/f/") and (local := self.hub.owner.copy_of_path(host, path.removeprefix("/f"))) and local.exists():
@@ -551,6 +548,10 @@ class Handler(BaseHTTPRequestHandler):
         hand rather than through PeerConnection: select() tells when the peer's socket has bytes, but not whether an
         HTTPResponse's buffer still holds some."""
         self.begin_stream()
+        q: queue.Queue | None = queue.Queue() if path == "/events" else None
+        wake: int | None = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC) if q is not None else None
+        if q is not None and wake is not None:
+            self.hub.peers.join_relay(host, q, wake)
         peer, wait, asked_at = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM), self.hub.peers.read_wait(host), time.monotonic()
         try:
             peer.settimeout(wait)
@@ -567,8 +568,8 @@ class Handler(BaseHTTPRequestHandler):
                 if head.split(b" ", 2)[1:2] != [b"200"]:
                     raise ConnectionError(head.split(b"\r\n", 1)[0].decode(errors="replace"))
             except (OSError, IndexError) as e:
-                is_slow = self.hub.peers.heard(host, asked_at, e)
-                why = f"nothing within {wait:g} s" if isinstance(e, TimeoutError) else str(e)
+                self.hub.peers.heard(host, asked_at, e)
+                is_slow, why, _ = self.hub.peers.failure(host, e, wait)
                 self.wfile.write(b"retry: 5000\n" + self.silent_event(host, is_slow, why))
                 return
             self.hub.peers.heard(host, asked_at)
@@ -578,13 +579,20 @@ class Handler(BaseHTTPRequestHandler):
             said_slow = False
             between = rest.endswith(b"\n\n") or not rest  # between two of the peer's events, where one of the relay's fits
             while True:
-                ready = select.select([peer, self.connection], [], [], 1)[0]
+                watching = [peer, self.connection, *([wake] if wake is not None and between else [])]
+                ready = select.select(watching, [], [], 1)[0]
                 if self.connection in ready and self.peer_gone():
                     return
+                if q is not None and wake is not None and between and (wake in ready or not q.empty()):
+                    if framed := drain_relay(q, wake):
+                        self.wfile.write(framed)
+                        self.wfile.flush()
+                        told = time.monotonic()
                 if peer in ready:
                     if not (got := peer.recv(65536)):
                         return
-                    self.wfile.write((b'data: {"type": "reached"}\n\n' if said_slow else b"") + got)
+                    was_failed = self.hub.peers.clear_failed(host, exclude=q)
+                    self.wfile.write((b'data: {"type": "reached"}\n\n' if (said_slow or was_failed) else b"") + got)
                     self.wfile.flush()
                     last, said_slow = time.monotonic(), False
                     self.hub.peers.last_heard[host] = last
@@ -604,6 +612,10 @@ class Handler(BaseHTTPRequestHandler):
             pass  # the hub tab went
         finally:
             peer.close()
+            if q is not None and wake is not None:
+                self.hub.peers.leave_relay(host, q)
+                with contextlib.suppress(OSError):
+                    os.close(wake)
 
     @staticmethod
     def silent_event(host: str, is_slow: bool, why: str) -> bytes:
@@ -766,7 +778,7 @@ class Hub:
         self.units = Units(self.disk, self.kept, self.sources, self.pages, self.owner, self.panes, self.handoff, self.starts,
                            self.queue, front_end=programs.front_end, page_reader=programs.page_reader,
                            diffview=programs.diffview, clock=clock)
-        self.acts = Acts(self.kept, self.owner, self.peers, self.panes, self.queue, self.units, clock=clock)
+        self.acts = Acts(self.kept, self.owner, self.peers, self.handoff, self.queue, self.units, clock=clock)
         self.search = Search(self.kept, self.sources, self.pages, self.owner, front_end=programs.front_end)
         self.reports = Reports(self.sources, clock=clock)
         self.landscape = Landscape(self.kept, self.queue, self.units, clock=clock)
@@ -798,8 +810,72 @@ class Hub:
         self.pages_told = tuple(map(self.disk.stamp, self.page_code))
         """The pages' code on disk as every stream was last told of it."""
 
+    def staged(self, body: dict) -> tuple[int, dict]:
+        return self.kept.under_way("staged", dict, body, self.pages.current(str(body["unit"])))
+
+    def hub_answer(self) -> tuple[int, dict]:
+        view, index, read_at, is_stale = self.units.serve_hub()
+        life = with_set_aside(self.queue.life_answer(), view)
+        answer = {**index, "accounts": self.sources.account_names(index, *self.sources.accounts()),
+                  "host": self.sources.host, "peers": sorted(self.peers.sockets),
+                  "queue": self.acts.marks_of({**view, "life": life}), "life": life,
+                  "read_at": read_at}
+        if is_stale:
+            answer["stale"] = {"at": read_at}
+        return 200, answer
+
+    def relay_kept_answer(self, host: str, asked: str, target: str, headers: dict[str, str]) -> tuple[int, dict]:
+        """Answer a read of a peer's index or unit at once from what the relay last read, asking the peer behind it once
+        for all tabs."""
+        last = self.peers.last_reads(host).get(asked)
+        with self.peers.lock:
+            failed = self.peers.failed.get(host)
+            confirmed = (host, asked) in self.peers.confirmed
+            is_slow = host in self.peers.slow_peers
+        if failed is not None:
+            self.peers.ask_behind(host, asked, target, headers)
+            err, wait, _ = failed
+            slow_now, _, said = self.peers.failure(host, err, wait)
+            if body := self.units.with_copies(host, last and last["body"], asked):
+                out = {**self.owner.marked(host, body), "unreachable": {"at": last and last["at"], "why": said, "slow": slow_now}}
+                if asked == "/api/hub":
+                    out["read_at"] = last and last["at"]
+                return 200, out
+            return 502, {"error": said, "unreachable": {"at": None, "why": said, "slow": slow_now}}
+        if last is not None:
+            said = self.owner.marked(host, dict(last["body"]))
+            if self.kept.review and asked == "/api/hub":
+                said["queue"] = self.acts.review_marks(host, said)
+            at = last["at"]
+            if asked == "/api/hub":
+                said.setdefault("read_at", at)
+                said["heard_at"] = at
+            behind = (not confirmed) or is_slow or (self.peers.clock.time() - at > self.peers.read_wait(host))
+            if behind and "stale" not in said:
+                said["stale"] = {"at": at}
+            self.peers.ask_behind(host, asked, target, headers)
+            return 200, said
+        if body := self.units.with_copies(host, None, asked):
+            c = self.owner.copy_of(host)
+            at = c.at if c else None
+            said = {**self.owner.marked(host, body), "stale": {"at": at}}
+            if asked == "/api/hub":
+                said["read_at"] = at
+            self.peers.ask_behind(host, asked, target, headers)
+            return 200, said
+        if asked == "/api/hub":
+            self.peers.ask_behind(host, asked, target, headers)
+            out = {"units": [], "usage": [], "host": host, "read_at": None, "stale": {"at": None}}
+            if self.kept.review:
+                out["queue"] = self.acts.review_marks(host, out)
+            return 200, out
+        self.peers.ask_behind(host, asked, target, headers)
+        return 503, {"error": f"reading {host}", "reading": True, "stale": {"at": None}}
+
     def unit_answer(self, key: str) -> tuple[int, dict]:
-        view = self.units.unit_read(key)
+        view = self.units.serve_unit(self.pages.current(key))
+        if view is READING:
+            return 503, {"error": f"reading {self.sources.host}", "reading": True, "stale": {"at": None}}
         return (200, view) if view else (404, {"error": "no such unit"})
 
     def watch_step(self, longest: float | None = None) -> bool:
@@ -808,20 +884,24 @@ class Hub:
         longest = self.disk.PACE if longest is None else longest
         if not self.disk.watch.on:
             time.sleep(longest)
+            asked, _ = self.disk.watch.take_ask()
             if self.own_code.changed():
                 return True
             self.tell_code()
-            self.disk.watch.failing = self.watch_round(self.disk.watch.failing)
+            self.disk.watch.failing = self.watch_round(self.disk.watch.failing, force=asked)
             return False
         with self.kept.lock:
             listening = bool(self.kept.listeners)
-        due = self.disk.watch.due() if listening else None
+        wanted = self.disk.watch.wanted or self.disk.watch.asked
+        due = self.disk.watch.due() if (listening or wanted) else None
         if listening and due is None and time.monotonic() >= self.disk.watch.checked + self.BACKSTOP:
             self.disk.watch.whole = self.disk.watch.checking = True
+        woke_at = None
         if self.code_heard.is_set() or self.disk.watch.wait(longest if due is None else min(longest, max(0.0, due - time.monotonic()))):
+            woke_at = time.monotonic()
             time.sleep(self.disk.SETTLE)  # the writes that come with the one heard wait in the kernel's queue: one wake for them all
         with self.disk.reading:
-            self.disk.watch.drain()
+            self.disk.watch.drain(at=woke_at)
             if code := self.code_heard.is_set():  # listened for again, in a directory made in place of the one it was in too
                 self.code_heard.clear()
                 self.disk.watch.read(OWN_CODE, self.look_at_code)
@@ -829,25 +909,30 @@ class Hub:
             return True
         if code:
             self.tell_code()
-        if listening and (due := self.disk.watch.due()) is not None and time.monotonic() >= due:
+        with self.kept.lock:
+            listening = bool(self.kept.listeners)
+        wanted = self.disk.watch.wanted
+        if (listening or wanted) and (due := self.disk.watch.due()) is not None and time.monotonic() >= due:
             self.disk.watch.last = time.monotonic()
-            self.disk.watch.failing = self.watch_round(self.disk.watch.failing)
+            self.disk.watch.failing = self.watch_round(self.disk.watch.failing, force=wanted)
         return False
 
     def look_at_code(self) -> None:
         for path in (*self.own_code.files, *self.page_code):
             self.disk.looked(path)
 
-    def watch_round(self, failing: frozenset[str]) -> frozenset[str]:
+    def watch_round(self, failing: frozenset[str], force: bool = False) -> frozenset[str]:
         """Tell each listener what changed since it last heard. `failing`, which the round before returned, holds the
         errors since a round last succeeded: each is printed once, and their end once."""
-        with self.kept.lock:
-            watching = list(self.kept.listeners)
-        if not watching:
+        if not self.kept.listeners and not force:
             return failing
         try:
             with self.disk.reading:
                 digest, read = self.units.view_digest(), self.disk.watch.reads
+                stale_qs = self.units.take_stale_listeners()
+                read_at = self.units.last_at
+                with self.kept.lock:
+                    watching = list(self.kept.listeners)  # after the read, so one that joined during it hears of it
                 told = [(q, disk_event(self.kept.seen_by.get(q), digest)) for q in watching]
                 self.kept.seen_by.update((q, [digest]) for q in watching)
         except Exception as e:  # a ticket or page changing under the read: the next round reads it again
@@ -859,8 +944,11 @@ class Hub:
         for q, event in told:
             if event:
                 q.put(event)
+            if q in stale_qs and (not event or event["type"] != "disk"):
+                q.put({"type": "fresh", "read_at": read_at})
         with self.disk.reading:
             self.disk.watch.told = read
+            self.disk.watch.wanted = False
             if not (self.disk.watch.dirty or self.disk.watch.whole or self.disk.watch.reads > read):
                 self.disk.watch.since = None
         return frozenset()
@@ -970,7 +1058,8 @@ ROUTES = (
     Route("GET", "/", lambda h: h.tab(),
           doc="""the hub tab"""),
     Route("GET", "/u/<key>", lambda h: h.tab(),
-          doc="""the hub tab at a unit: a session id, or `loose`"""),
+          doc="""the hub tab at a unit: `loose`, or a session by the code mx gave it or the id of any
+          context it has had, as every address and every body's "unit" takes one"""),
     Route("GET", "/events", lambda h: h.stream(),
           doc="""server-sent events: something in the hub changed. One stream per browser, which its hub tabs share
           through /static/streams.js, a shared worker. A change on disk
@@ -981,7 +1070,8 @@ ROUTES = (
           page would be served now, and hears it again once that code changes on disk. A start, resume, move or
           fork under way is {"type": "launch", "phase", "unit", "ask"}: "phase" "environment" while the new
           window's shell loads the project's environment, then "session" once the base harness starts; "unit" the
-          session started, "ask" what the request that asked for it named it."""),
+          session started, "ask" what the request that asked for it named it. When a read asked for after a stale
+          answer finishes with no rail change, {"type": "fresh", "read_at", "heard_at"?, "stale"?} tells the tab."""),
     Route("GET", STAND_IN + "<key>", lambda h: h.stand_in(),
           doc="""a unit's stand-in for its session page, while it has none."""),
     Route("POST", "/api/open", lambda h: h.hub.serving.open_page(h.json(), h.origins(), from_page=h.headers.get("Origin") is not None),
@@ -1041,9 +1131,9 @@ ROUTES = (
     Route("POST", "/api/unpin", lambda h: h.hub.kept.mark("unpin", h.json()),
           review=True,
           doc="""{"unit"}: the unit leaves its place."""),
-    Route("POST", "/api/type", lambda h: h.hub.panes.type_into(h.json()), token=True, unforked=True,
+    Route("POST", "/api/type", lambda h: h.hub.handoff.say(h.json()), token=True, unforked=True,
           doc="""{"unit", "text"}, from the hub tab with its X-Hub-Token: type the text into the unit's
-          session and press Enter. 409 {"error": why} where nothing may be typed; 502 {"error",
+          session and press Enter, once a hand-off of it that is due or under way is through. 409 {"error": why} where nothing may be typed; 502 {"error",
           "pane", "stuck": true} where it was typed, but the session did not take it."""),
     Route("POST", "/api/enter", lambda h: h.hub.panes.enter_into(h.json()), token=True, unforked=True,
           doc="""{"unit"}, from the hub tab with its X-Hub-Token: press Enter in the unit's session, for a
@@ -1053,19 +1143,20 @@ ROUTES = (
           doc="""{"unit", "offer", "path"?, "at"?, "behind"?, "unheard"?, "working"?}, from the hub tab with its X-Hub-Token: what the
           unit's box offered, as /api/u/<key> gave its "handoff", "working": whether it showed the session at work, "offer" the one clicked: "update" is
           also taken where it offered to hand off. "hand-off" answers {"unit", "view", "pane", "handoff"},
-          "unit" the new session's, or, of a session at work, {"kept": true}: it is carried out once the turn has ended
+          "unit" the new context's, or, of a session at work, {"kept": true}: it is carried out once the turn has ended
           and the handoff is fresh, which /events tells as {"type": "handed-off", "unit", "to"}, "to" the
-          new session's unit; the offer "take-back" lets go of it, and of what its failure said, and answers {"taken_back": true};
+          new context's unit; the offer "take-back" lets go of it, and of what its failure said, and answers {"taken_back": true};
           "write" or "update" answers {"asked", "pane", "queued"}, "queued" where the session is at work and the request waits its turn there;
-          409 {"error": why, "unit"?} where a step is refused, "unit" the new session's once it started."""),
+          409 {"error": why, "unit"?} where a step is refused, "unit" the new context's once it started."""),
     Route("POST", "/api/drop?unit=&name=", lambda h: h.drop(), token=True,
           doc="""a file's bytes, from the hub tab with its X-Hub-Token: saved, answers {"path"}. With no
           unit, it is for the first prompt of a session not started yet."""),
-    Route("POST", "/api/staged", lambda h: h.hub.kept.under_way("staged", dict, h.json()), token=True,
+    Route("POST", "/api/staged", lambda h: h.hub.staged(h.json(as_posted=True)), token=True,
           doc="""{"unit", "staged"?, "by"?}, from the hub tab with its X-Hub-Token: what the user staged on
           the items of the unit's session page, kept in --state until they send it or clear it. With
           "staged" (an object, or null to drop it) answers {"ok"}; without, {"staged"}, null where
-          none is kept. It outlives the unit, for the page of the session that goes on from this one."""),
+          none is kept. "unit" is the context the page is of, which the unit may have gone on from: the page of the next
+          context takes from there what is staged."""),
     Route("POST", "/api/draft", lambda h: h.hub.kept.under_way("draft", str, h.json()), token=True,
           doc="""{"unit", "draft"?, "by"?}, as /api/staged, for the words in the unit's box: a string, or
           null or "" to drop them. /events tells of a change to either as {"type": "under-way",
@@ -1190,14 +1281,19 @@ ROUTES = (
           matrix ([urgent, important], each 0 or 1), or back where its judgment has it (null).
           Each holds until the item changes. Answers {"ok", "mark", "queue"}: the item's mark, null
           where none is left, and every item's as GET /api/hub has them; 404 has "waits", the title of each item by its id."""),
+    Route("POST", "/api/queue/away", lambda h: h.hub.kept.tell_queue_closed(h.json()), token=True,
+          review=True,
+          doc="""{"back"}: the list of what waits on the user, opened by the hub tab's address
+          (#waiting), was closed: "back" true where the user put it away, false where they went on in the tab from
+          it. /events/pages says {"type": "queue-away", "back"} to what brought
+          the tab forward, whichever tab it was. Answers {"ok"}."""),
     Route("GET", "/api/later", lambda h: (200, {"times": [{"name": n, "until": t} for n, t in later_times(h.hub.clock.time()).items()]}),
           doc="""{"times": [{"name", "until"}]}: the times an item is put off to by name, null for one that has begun."""),
     Route("POST", "/api/rank", lambda h: h.hub.queue.rank(), token=True,
           doc="""from the hub tab with its X-Hub-Token: have what waits on the user ranked now (--rank), which "ranking" in
           GET /api/hub then shows. Answers {"ok"}; 409 {"error": why} where one is under way or this hub asks for none, 502
           where the command failed."""),
-    Route("GET", "/api/hub", lambda h: (200, {**rail_index(view := h.hub.units.hub_view()), "accounts": h.hub.sources.account_names(view, *h.hub.sources.accounts()), "host": h.hub.sources.host, "peers": sorted(h.hub.peers.sockets),
-                                              "queue": h.hub.acts.marks_of({**view, "life": (life := with_set_aside(h.hub.queue.life_answer(), view))}), "life": life}),
+    Route("GET", "/api/hub", lambda h: h.hub.hub_answer(),
           doc="""{"units": [...], "usage": [...], "spender", "agent_hours", "accounts"}: the rail's index. Every unit, the numbered ones
           first in the rail's order, then the loose pages, then the ended, the latest turn first,
           then the dismissed, the latest used first, as /api/u/<key> has it but for its details:
@@ -1220,15 +1316,19 @@ ROUTES = (
           user in the trackers whose board a unit shows, an employer's left out: {"items": [{"id", "kind": "ticket" or
           "finding", "of": the repo, "title", "detail", "says", "options": what it asks, "asks": the handles a session asks
           those under, "unblocks", "links", "sig"}], "read": the repos whose tracker was read, "failed": [{"source", "why",
-          "ids": what the ids of its items begin with, "read": when it was last read, null for never}]}. The items of what failed are
-          still listed, as of then. One that is not listed, and whose id begins with no "ids", is gone. All of it is null while a hub with no kept
+          "ids": what the ids of its items begin with, each on a colon or a slash, or a ticket's whole id where that ticket alone does not read, "read": when it was last read, null for never}]}. The items of what failed are
+          still listed, as of then. One that is not listed, and whose id no "ids" covers, is gone. All of it is null while a hub with no kept
           read has not read the trackers. An item is a ticket that is proposed or has an open
           question, and a finding of the retro's report that nothing has taken up; "judged",
           the judgments of the queue's items --judgments holds: {"items": {id: {"urgent",
           "important", "why", "step", "left"}}, "failed"}; "ranking", how the ranking that writes them stands, null where this hub can
           ask for none (--rank): {"on": whether what ranks runs, "running": whether a ranking is under way, "pid", "last",
           "next", "every"}, the last four as --rank says, null before the first; "kills_missed", whether those that close
-          unexpectedly go unrecorded though this host has a unit for `killed-sessions`, since that does not run."""),
+          unexpectedly go unrecorded though this host has a unit for `killed-sessions`, since that does not run;
+          "read_at", the hub's time when the read began; "heard_at" on relayed answers, when the relay last heard
+          from the peer; and "stale": {"at"} while a newer read is due. Write routes carry "at", the hub's time
+          when the write landed. GET /api/u/<key> answers 503 {"reading": true} while a read is under way for a
+          unit not yet in the snapshot."""),
     Route("GET", "/api/sessions", lambda h: (200, h.hub.search.own_sessions()),
           doc="""every session the search lists of this host's: {"accounts", "sessions": [[id, title,
           its account's place in "accounts", when its transcript was last written]], "unread",
@@ -1249,7 +1349,7 @@ ROUTES = (
     Route("GET", "/api/u/<key>", lambda h: h.hub.unit_answer(urllib.parse.unquote(h.rest)),
           doc="""one unit, its "number" null (the rail's index has it), or, for a session the search lists
           that has no unit, the unit it would be, kept nowhere: {"unit", "session", "account", "title", "short", "called" (the code mx gave it, "" where it
-          has none), "started_by" (what the session that started it is called, "" where none did), "tree", "repo", "state",
+          has none), "contexts" (the ids of the contexts it had before this one, the oldest first), "started_by" (what the session that started it is called, "" where none did), "tree", "repo", "state",
           "killed" (where its session closed unexpectedly and has not gone on since (`killed-sessions --help`): {"at", "cause"},
           else null), "waiting_for",
           "untyped" (why the hub cannot type into its session, where its base harness gives no way to), "moves" (whether
@@ -1300,7 +1400,8 @@ ROUTES = (
           asking for its summary again: of its diffview watcher, or, with none running and no summary yet, of
           the hub itself; 409 where neither can"""),
     Route("GET", "/events/pages", lambda h: h.stream(pages=True),
-          doc="""an event stream of the "page" and landscape events alone, for a diffview page or a landscape in no hub tab:
+          doc="""an event stream for a diffview page or a landscape in no hub tab, and a program of the desktop's: the landscape
+          events, that of POST /api/queue/away, and
           {"type": "page", "url", "saved": true} once the page's state file is written, and
           {"type": "page", "url", "watch"} with its watch record as GET answers it, once its watcher
           writes the record or exits; and the "code" events of /events"""),

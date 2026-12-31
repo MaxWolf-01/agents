@@ -24,19 +24,27 @@
 .asks-earlier > .fold-head:focus-visible { outline: none; background: var(--wash); }
 .ask-more { display: block; width: 100%; min-height: 2rem; padding: 0; border: 0; background: none; color: var(--muted); font: 400 0.86rem/1.4 var(--font-body); text-align: left; cursor: pointer; }
 .ask-more:hover { color: var(--accent); }
-.ask-body { padding: 0.1rem 0 1rem 2.75rem; }
-.ask-words { margin: 0 0 0.6rem; padding-left: 0.7rem; border-left: 2px solid var(--edge); color: var(--muted); font-size: 0.86rem; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-line; }
+.ask-body { --measure: 50rem; padding: 0.1rem 0 1rem 2.75rem; }
+.ask-words { max-width: var(--measure); margin: 0 0 0.6rem; padding-left: 0.7rem; border-left: 2px solid var(--edge); color: var(--muted); font-size: 0.86rem; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-line; }
 .ask-body .prose { font-size: 0.95rem; line-height: 1.5; overflow-wrap: anywhere; }
 .ask-body .prose :is(h1, h2, h3) { font-size: 1em; }
 .ask-body .prose :is(pre, table) { display: block; max-width: 100%; box-sizing: border-box; overflow-x: auto; }
+.ask-body .prose table { overflow-wrap: break-word; } /* unlike anywhere, it lets no column get narrower than its longest word */
 .ask-none { color: var(--muted); font-size: 0.93rem; }
 .ask-places, .ask-acts { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin-top: 0.6rem; }
 .ask-go, .ask-act { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0; border: 0; background: none; color: var(--muted); font: 400 0.86rem/1.4 var(--font-body); text-decoration: none; cursor: pointer; transition: color 150ms; }
 .ask-act { color: var(--body); }
 :is(.ask-go, .ask-act):hover, .ask-act.on { color: var(--accent); }
-.again { display: flex; align-items: flex-start; gap: 0.8rem; margin-top: 0.7rem; max-width: 60rem; }
-.again .note-in { flex: 1; min-width: 0; border-color: var(--edge); field-sizing: content; }
-.again .note-in:focus { border-color: var(--accent); }
+/* a reply's quote, above the reader's words and in the message that was sent */
+.quoted { display: block; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 0.1rem 0 0.1rem 0.7rem; border: 0; border-left: 2px solid var(--accent); background: none; color: var(--muted); font: 400 0.9rem/1.45 var(--font-body); text-align: left; overflow-wrap: anywhere; cursor: pointer; transition: color 150ms; }
+.quoted:hover { color: var(--accent); }
+.quoted > .v-meta { display: block; color: inherit; }
+.quoted-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.msg > * + .quoted, .msg > .quoted + p { margin-top: 0.7em; }
+.reply-to { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.35rem 0.6rem; margin-top: 0.9rem; max-width: 60rem; }
+.reply-to .ib { grid-column: 2; grid-row: 1; }
+.reply-to .note-in { grid-column: 1; min-width: 0; border-color: var(--edge); field-sizing: content; }
+.reply-to .note-in:focus { border-color: var(--accent); }
 @media (max-width: 44rem) {
   .ask > summary { min-height: 2.6rem; padding: 0.55rem 0.45rem; box-sizing: border-box; }
   .ask .ask-pin { width: 2.6rem; height: 2.6rem; margin: -0.6rem -0.4rem -0.5rem 0; }

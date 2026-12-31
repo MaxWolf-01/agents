@@ -9,10 +9,12 @@ environment, in a throwaway project whose code repo holds its agent repo.
 The oracle is the ticket handoff-pickup-command's Decisions: the handoff is printed in full, its removal is committed
 alone in the agent repo, and `previous` is written where another session wrote it; and the first criterion of
 a-pickup-brings-what-was-left-open: what the session before left open is printed, and nothing where there is none.
+What was said before is `test_said_before.py`'s.
 What counts as left open, and how the new page holds it, is `test_left_open.py`'s.
 How the pages then link is the session page's checks (`../session-page/test_stop_hook.py`, under pages across handoffs).
 """
 
+import json
 import os
 import re
 import shutil
@@ -92,6 +94,7 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     (before / "agent-repo").write_text(f"{agent}\n")
     (before / "index.html").touch()
     (before / "turns" / "01.md").write_text("---\ndate: 2026-10-05\n---\n\n# Two banks\n\n## To do\n\n- [A3] **Ask the bank for its statements**\n")
+    (before / "session.md").write_text("---\nsession: old-1\n---\n\n# The ledger\n")
     first = pages / "old-0"  # whose to-do the session before took over, and left open too
     (first / "turns").mkdir(parents=True)
     (first / "agent-repo").write_text(f"{agent}\n")
@@ -107,7 +110,7 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     meta.write_text(f"pid={os.getpid()}\nborn={boot} {born}\nstarted=2026-10-05T08:00:00+00:00\nsession=old-1\ncmd=make ledger\n")
     transcript = tmp_path / "claude-config" / "projects" / "-lamp" / "old-1.jsonl"
     transcript.parent.mkdir(parents=True)
-    transcript.write_text("")
+    transcript.write_text(json.dumps({"type": "user", "timestamp": "2026-10-05T08:00:00+00:00", "message": {"role": "user", "content": "the bank first, please"}}) + "\n")
     for other in ("old-0", "new-1"):
         transcript.with_name(f"{other}.jsonl").write_text("")
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -120,6 +123,7 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     assert done.returncode == 0 and done.stdout.endswith(f"\n{HANDOFF}"), done.stderr
     assert "- A3 **Ask the bank for its statements**" in done.stdout.removesuffix(HANDOFF)
     assert "- job `ledger-import` since 2026-10-05T08:00:00+00:00: `make ledger`" in done.stdout
+    assert 0 < done.stdout.find("the bank first, please") < done.stdout.find("# Two banks"), "and what the user typed, with the record it led to"
     assert "- worker `second-bank` on agent@off, cut from master: resumed 2026-10-05T09:00:00+00:00, its end not seen from here" in done.stdout
     assert "[A3]" in (pages / "new-1" / "turns" / "00.md").read_text(), "and the new page holds it"
     assert not handoff.exists()
@@ -127,12 +131,16 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
                                                                                  "D", "handoffs/2026-10-06-ledger.md"]
     assert git(agent, "status", "--porcelain", "--untracked-files=no").splitlines() == ["M  tickets/ledger.md"], "what was staged stays staged"
     assert (pages / "new-1" / "previous").read_text() == "old-1\n"
+    assert (pages / "new-1" / "handoff.md").read_text() == HANDOFF, "which the page links once it is retired"
+    assert (pages / "new-1" / "session.md").read_text() == "# The ledger\n"
     awaited("pickup.py render")
+    [again] = re.findall(r"into a file and read that: `(.+?) > <file>`", done.stdout)
+    assert subprocess.run(again, shell=True, capture_output=True, text=True).stdout.endswith(HANDOFF), "all of which can be printed again"
     assert re.search(r'data-to="new-1">Went on in .*>A1</a>, .*>A3</a>', (before / "index.html").read_text()), "the page before says where its to-do went"
     assert re.search(r'data-to="new-1">Went on in .*>A1</a>', (first / "index.html").read_text()), "and the one before it, where its own is now"
     assert "Ask the bank for its statements" in (pages / "new-1" / "index.html").read_text(), "and the new one is there with it"
     previewed = subprocess.run([pickup.__file__, "--preview", "old-1"], capture_output=True, text=True, timeout=120).stdout
-    assert "ledger-import" in previewed and "second-bank" in previewed and "A3" not in previewed, "the new page has the to-do, the rest still runs"
+    assert "ledger-import" in previewed and "second-bank" in previewed and "- A3 **" not in previewed, "the new page has the to-do, the rest still runs"
     [again] = re.findall(r"read it again with `(.+?)`", done.stderr)
     assert subprocess.run(again, shell=True, capture_output=True, text=True).stdout == HANDOFF, "git still has what the Bash tool may have cut short"
 
@@ -145,7 +153,7 @@ def test_a_worker_a_print_mode_session_or_no_session_links_nothing(agent: Path, 
     neither gets a session directory; nor does a pickup run outside any Claude Code session, which
     has no session id to name one by."""
     monkeypatch.setenv(marker, value)
-    said, page = pickup.link(HANDOFF)
+    said, page = pickup.link("old-1")
     assert said.startswith("nothing: ") and page is None
     assert not pages.exists()
 
@@ -158,7 +166,7 @@ def test_a_pickup_from_outside_any_project_prints_and_retires_the_handoff_and_li
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
     done = picked_up(handoff)
-    assert (done.returncode, done.stdout) == (0, HANDOFF), done.stderr
+    assert done.returncode == 0 and done.stdout.endswith(HANDOFF), done.stderr
     assert not handoff.exists()
     assert not pages.exists()
 
@@ -174,7 +182,7 @@ def test_a_page_before_that_cannot_be_rendered_is_linked_to_and_left_as_it_was(a
     transcript = tmp_path / "claude-config" / "projects" / "-lamp" / "old-1.jsonl"
     transcript.parent.mkdir(parents=True)
     transcript.write_text("")
-    assert pickup.link(HANDOFF)[1] == before
+    assert pickup.link("old-1")[1] == before
     assert f"not rendered: {before / 'session.md'}" in pickup.render(before)
     assert (before / "index.html").read_text() == "the page as it was"
     assert (pages / "new-1" / "previous").read_text() == "old-1\n"
@@ -226,7 +234,7 @@ def test_a_commit_git_refuses_anyway_fails_after_the_handoff_is_printed_and_link
     hook.chmod(0o755)
     done = picked_up(handoff)
     assert done.returncode == 1 and "git commit" in done.stderr and "no commits today" in done.stderr
-    assert done.stdout == HANDOFF
+    assert done.stdout.endswith(HANDOFF)
     assert (pages / "new-1" / "previous").read_text() == "old-1\n"
 
 

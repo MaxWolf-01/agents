@@ -4,6 +4,7 @@ gets from the same hooks, told in the answers agy reads. Run: pytest test_agy_ho
 
 import io
 import json
+import re
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -21,7 +22,7 @@ import session_page
 import start_hook
 import stop_hook
 import write_hook
-from session_checks import ACCOUNT_VARIABLE, logged
+from session_checks import ACCOUNT_VARIABLE, logged, text_of
 
 SESSION = "a97e55e5-0000-4000-8000-000000000000"
 BEFORE = "bef0e000-0000-4000-8000-000000000000"
@@ -53,8 +54,8 @@ class Agy:
     def prompted(self, text: str) -> None:
         self.wrote("USER_INPUT", "USER_EXPLICIT", content=f"<USER_REQUEST>\n{text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n</ADDITIONAL_METADATA>")
 
-    def replied(self, text: str = "", *calls: dict) -> None:
-        self.wrote("PLANNER_RESPONSE", content=text, input_tokens=2000, cache_read_tokens=9000, output_tokens=50,
+    def replied(self, text: str = "", *calls: dict, read: int = 9000) -> None:
+        self.wrote("PLANNER_RESPONSE", content=text, input_tokens=2000, cache_read_tokens=read, output_tokens=50,
                    **({"tool_calls": [{"name": c["name"], "args": c["args"]} for c in calls]} if calls else {}))
 
     def run(self, hook: Callable[[], None], event: str, **fields: object) -> dict:
@@ -124,7 +125,8 @@ def test_a_turn_that_ends_on_a_reply_is_on_the_page_with_its_message_steps_and_t
     assert session_page.account_name(agy.directory) == "", "the account of the claude that started agy is not agy's"
     page = (agy.directory / "index.html").read_text()
     assert "load the second bank" in page and "Both banks load." in page
-    assert "cached input: 18,000 tokens\nuncached input: 4,000 tokens" in page and "output: 100 tokens" in page
+    card = text_of(re.search(r"<template>(<span class=\"turn-card\".*?)</template>", page, re.S)[1])
+    assert re.search(r"cache\W*18\.0k.*new input\W*4\.0k.*written by the model\W*100\b", card, re.S), card
     assert all(text in (agy.directory / session_page.LOG).read_text() for text in ("Load the bank", "make load", "2 banks"))
     assert logged(attended, "opened")[-1]["opened"] == f"would open {agy.directory / 'index.html'}"
 
@@ -260,9 +262,24 @@ def test_the_records_are_committed_as_a_turn_ends(agy: Agy) -> None:
 def test_a_context_past_its_mark_is_said_before_the_model_is_called(agy: Agy, monkeypatch: pytest.MonkeyPatch) -> None:
     agy.prompted("go")
     agy.replied("", {"name": "run_command", "args": {}})
-    monkeypatch.setenv("MX_CONTEXT_CHECKPOINTS", "10000")
+    monkeypatch.setenv("MX_CONTEXT_MARK", "10000")
     monkeypatch.setattr(sys, "argv", ["checkpoint.py", "checkpoint"])
     assert "stands at 11k tokens" in told(agy.run(checkpoint.main, "PreInvocation", invocationNum=1))
+
+
+def test_a_context_hears_antigravitys_own_marks_before_antigravity_compacts_it(agy: Agy, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MX_CONTEXT_MARK", raising=False)
+    monkeypatch.setattr(sys, "argv", ["checkpoint.py", "checkpoint"])
+    agy.prompted("go")
+
+    def hears(tokens: int) -> str:
+        agy.replied("", {"name": "run_command", "args": {}}, read=tokens - 2000)
+        return told(said) if (said := agy.run(checkpoint.main, "PreInvocation", invocationNum=1)) else ""
+
+    assert hears(299_999) == ""
+    assert "asked again at 400k; at 450k it is due" in hears(300_000)
+    assert "Judge again" in hears(400_000)
+    assert "its hand-off is due" in hears(450_000)
 
 
 @pytest.mark.starts_process
@@ -309,7 +326,7 @@ def test_a_page_whose_agy_transcript_is_gone_is_linked_to_and_left_as_it_was(
 def picked_up(agy: Agy, before: str, monkeypatch: pytest.MonkeyPatch) -> str:
     """What a pickup says of its link, in `agy`'s session on a handoff `before` wrote, and of the page before."""
     monkeypatch.chdir(agy.project)
-    said, page = pickup.link(f"---\nsession: {before}\n---\n\nGo on.\n")
+    said, page = pickup.link(str(before))
     return said + pickup.render(page)
 
 

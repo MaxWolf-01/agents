@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { NET, unit } from "./fixtures.ts";
-import { arrangementIn, laidOut, layoutOf, nearestTo, nodeOf, paneBeside, panelsOf, tabBeside, unitAt, type Arrangement, type Doc, type Laid, type Node } from "./layout.ts";
+import { arrangementIn, followed, laidOut, layoutOf, layoutSignature, nearestTo, nodeOf, paneBeside, panelsOf, tabBeside, unitAt, type Arrangement, type Doc, type Laid, type Node } from "./layout.ts";
 import type { Page } from "./pages.ts";
 
 const page = (id: string, group: string, over: Partial<Page> = {}): Page => ({ id: `${group}~${id}`, mid: id, group, url: `/f/${id}.html`, path: null, tracker: null, ticket: null, kind: "show",
@@ -46,6 +46,14 @@ test("panes resized and a page put beside another stay so, a page opened later g
 test("a reload lays a unit out as this browser kept it", () => {
   const kept = arrangementIn(arranged, "a")!;
   expect(shape(lay(three, { stored: (U) => (U === "a" ? kept : null) }).tree)).toEqual({ x: ["plan*", "diff*", "plot*"], weights: [3, 1, 2] });
+});
+
+test("a unit whose session goes on in another context keeps its panels, its pages' views and the arrangement of them", () => {
+  const as = (key: string) => ({ units: [unit(key, { number: 1, first: 1, called: "k7m4" })], current: key }), of = (key: string) => three.map((m) => ({ ...m, id: `k7m4~${m.mid}`, group: key }));
+  const first = doc(lay(of("a"), as("a"))), wide = { ...first, root: { ...(first.root as Extract<Node, { kind: "split" }>), weights: [3, 1] } };
+  const next = lay(of("c"), { ...as("c"), before: followed(wide, (U) => (U === "a" ? "c" : U)) });
+  expect(next.tree).toEqual(wide.root);
+  expect([...next.views].map(([id, v]) => [id, v.params.group])).toEqual(three.map((m) => [`k7m4~${m.mid}`, "c"]));
 });
 
 test("a page an agent puts in the other pane's lane moves there, unless it sits in a panel of the user's own", () => {
@@ -103,4 +111,30 @@ test("from the session page the keyboard goes to the leftmost pane, and left of 
 test("a page minimized gives the keyboard to the panel nearest its own", () => {
   expect(nearestTo(at("", 0, 0).r, [at("far", 500, 0), at("near", 120, 0)])).toBe("near");
   expect(nearestTo(at("", 0, 0).r, [])).toBeNull();
+});
+
+test("a layout's signature stays put when only rail fields move, and changes when pages, titles, laid-out units, or floats do", () => {
+  const u1 = unit("a", { number: 1, first: 1, state: "busy", context: { used_percentage: 10, total_input_tokens: 1000 } });
+  const u1Updated = unit("a", { number: 1, first: 1, state: "idle", context: { used_percentage: 80, total_input_tokens: 9000 }, last: 500 });
+  const u2 = unit("b", { number: 2, first: 2 });
+  const p1 = page("plan", "a");
+  const sig = (over: Partial<Parameters<typeof layoutSignature>[0]> = {}) =>
+    layoutSignature({ units: [u1, u2], members: [p1], current: "a", net: NET, top: null, ...over });
+  const base = sig();
+  expect(sig({ units: [u1Updated, u2] })).toBe(base);
+  expect(sig({ members: [p1, page("diff", "a", { lane: "code" })] })).not.toBe(base);
+  expect(sig({ members: [page("plan", "a", { title: "renamed" })] })).not.toBe(base);
+  expect(sig({ members: [page("plan", "a", { url: "/f/other.html" })] })).not.toBe(base);
+  expect(sig({ members: [page("plan", "a", { lane: "code" })] })).not.toBe(base);
+  expect(sig({ members: [page("plan", "a", { closed: true })] })).not.toBe(base);
+  expect(sig({ members: [page("plan", "a", { tab: "refuses framing" })] })).not.toBe(base);
+  expect(sig({ top: { over: "board", id: "b1", url: "/b" } })).not.toBe(base);
+  expect(sig({ units: [u1] })).not.toBe(base);
+});
+
+test("reordering the rail moves no unit in the layout, even when units share the same first time", () => {
+  const u1 = unit("a", { number: 1, first: 100 }), u2 = unit("b", { number: 2, first: 100 }), u3 = unit("c", { number: 3, first: 100 });
+  const before = laidOut([u1, u2, u3], "a").map((u) => u.unit);
+  const after = laidOut([u3, u1, u2], "a").map((u) => u.unit);
+  expect(after).toEqual(before);
 });

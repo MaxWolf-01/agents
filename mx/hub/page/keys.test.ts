@@ -3,13 +3,19 @@ import { unit } from "./fixtures.ts";
 import { keyCard, numberedAs, pageKeys, pressed, type Press } from "./keys.ts";
 import { text } from "./view.ts";
 
-const press = (key: string, code: string, over: Partial<Press> = {}): Press => ({ key, code, ctrlKey: true, altKey: true, shiftKey: false, repeat: false, ...over });
+const press = (key: string, code: string, over: Partial<Press> = {}): Press => ({ key, code, ctrlKey: true, altKey: true, shiftKey: false, metaKey: false, repeat: false, ...over });
 const does = (key: string, code: string, over: Partial<Press> = {}, pinning = false) => pressed(press(key, code, over), pinning).does;
 const SHIFT = { shiftKey: true };
 
 test("ctrl+alt+a digit goes to that unit, 0 home; a key without both is the page's", () => {
   expect([does("3", "Digit3"), does("0", "Digit0")]).toEqual([{ unit: 3 }, { home: true }]);
   expect([does("3", "Digit3", { altKey: false }), does("w", "KeyW", { ctrlKey: false }), does("F6", "F6"), does("ArrowUp", "ArrowUp")]).toEqual([null, null, null, null]);
+});
+
+test("super+w alone toggles what waits on you, once while it is held", () => {
+  const superW = (over: Partial<Press> = {}) => does("w", "KeyW", { ctrlKey: false, altKey: false, metaKey: true, ...over });
+  expect([superW(), superW({ repeat: true }), superW({ shiftKey: true }), superW({ ctrlKey: true }), superW({ metaKey: false })])
+    .toEqual([{ act: "toggleQueue" }, { nothing: true }, null, null, null]);
 });
 
 test("a letter counts by the character typed, on a German keyboard too, and by its key where AltGr types something else", () => {

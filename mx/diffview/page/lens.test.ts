@@ -100,6 +100,17 @@ test("a file added, renamed and deleted within a run is what the run as a whole 
   expect(run(moved, then)).toEqual([["renamed", "from", "to", ["2"]]]);
   expect(run(then, made("to", { status: "deleted", blobs: ["w2", ""], hunks: [] }))).toEqual([["deleted", null, "to", []]]);
 });
+test("an image moved, and one changed and changed back, show as what became of them", () => {
+  const image = (path: string, from: string, to: string, over: Partial<FileDiff> = {}) => file(path, { status: "modified", binary: true, hunks: [], blobs: [from, to], ...over });
+  const s = source([], { commits: [commit("c1", [image("b.png", "x", "x", { status: "renamed", oldPath: "a.png" })]), commit("c2", [image("c.png", "y", "z")]), commit("c3", [image("c.png", "z", "y")])] });
+  const run = (...shorts: string[]) => lensView([s], new Set(shorts.map((c) => `0:${c}`)), {}).all.map(({ f }) => [f.status, f.path, f.binary]);
+  expect([run("c1"), run("c2"), run("c2", "c3")]).toEqual([[["renamed", "b.png", true]], [["modified", "c.png", true]], [["modified", "c.png", true]]]);
+});
+test("a text file only moved over several commits has no gap to open", () => {
+  const moved = (from: string, to: string) => file(to, { status: "renamed", oldPath: from, blobs: ["was", "was"], hunks: [] });
+  const f = lensView([source([], { commits: [commit("c1", [moved("a", "b")]), commit("c2", [moved("b", "c")])] })], new Set(["0:c1", "0:c2"]), { was: ["one"] }).all[0]!.f;
+  expect([f.oldPath, f.path, f.hunks, f.length]).toEqual(["a", "c", [], undefined]);
+});
 test("the history's commits are named source by source", () => {
   expect(historyIds([source([], { commits: [commit("a", []), commit("b", [])] }), source([]), source([], { commits: [commit("c", [])] })])).toEqual(["0:a", "0:b", "2:c"]);
 });

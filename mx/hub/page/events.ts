@@ -16,8 +16,8 @@ export interface Told {
 /** A peer's event, as this tab keys and addresses it. */
 export const toldBy = (net: Net, host: string, ev: Told): Told => ({ ...ev, ...(ev.unit && { unit: keyIn(net, host, ev.unit) }), ...(ev.to && { to: keyIn(net, host, ev.to) }),
   ...(ev.units && { units: ev.units.map((k) => keyIn(net, host, k)) }), ...(ev.url && { url: under(net, host, ev.url) }) });
-/** An event for the pages in the tab's frames alone, which changes nothing of the hub's index. */
-export const forPages = (ev: Told): boolean => ["page", "landscape", "landscape-view"].includes(ev.type);
+/** An event for the pages in the tab's frames, or a program that follows /events/pages, alone, which changes nothing of the hub's index. */
+export const forPages = (ev: Told): boolean => ["page", "landscape", "landscape-view", "queue-away"].includes(ev.type);
 /** The units whose details an event may have changed though the index names no other version of them. */
 export const changedBy = (ev: Told): string[] => ev.units ?? (["added", "reopened", "listed", "close"].includes(ev.type) && ev.unit ? [ev.unit] : []);
 

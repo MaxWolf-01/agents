@@ -2,10 +2,10 @@
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from base_harness import implementing, running
+from base_harness import for_model, implementing, own_name, running
 from operation_hook import current
 
 ADAPTER_DEFINES = ("launch", "read_run")
@@ -65,7 +65,10 @@ def launch(ask: Ask) -> Launch:
         raise Refused(f"--inherit takes nothing, project or user, not {ask.get('inherit')}")
     if "bare" in ask and not ask.get("system-prompt"):
         raise Refused("a --bare run takes its own --system-prompt: a base harness's default one is written for a session with tools")
-    made = running(ask.get("model")).launch(ask)
+    if "run" not in running(ask.get("model")).IMPLEMENTS:
+        raise Refused(f"{for_model(ask.get('model'))} has no unattended run")
+    named = replace(ask, needs=tuple((need, own_name(value) if need == "model" else value) for need, value in ask.needs))
+    made = running(ask.get("model")).launch(named)
     if "apart" in ask:
         made.env.update(dict.fromkeys(name for adapter in implementing("hook") for name in adapter.SESSION_VARIABLES))
     return made

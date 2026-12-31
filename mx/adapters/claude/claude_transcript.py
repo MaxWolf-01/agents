@@ -17,6 +17,7 @@ FROM_NAME = re.compile(r'\bfrom-name="([^"]+)"')
 
 
 LINE_BY_LINE = True
+MARKS = (400_000, 500_000, 600_000)
 
 
 def entries(lines: Iterable[dict], transcript: Path) -> Iterator[dict]:

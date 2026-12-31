@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { index, NET, row } from "./fixtures.ts";
-import { lacks, letGo, merged, NOT_READ, overtaken, visitedAt, withNumbers, shownOf } from "./reading.ts";
+import { freshened, freshDraws, lacks, letGo, merged, NOT_READ, overtaken, overtakenClose, readingRetry, settledBy, shownOf, unreadHost, visitedAt, withNumbers } from "./reading.ts";
 
 const both = (own: object, theirs: object) => merged(NET, index([], own), [["laptop", index([], theirs)]]);
 
@@ -8,7 +8,7 @@ test("one rail holds every host's units, a peer's marked where it does not answe
   const gone = { at: 5, why: "gone" };
   const whole = merged(NET, index([row("a")]), [["laptop", index([row("b")], { unreachable: gone })]]);
   expect(whole.units.map((u) => [u.unit, u.host, u.unreachable ?? null])).toEqual([["a", "pc", null], ["laptop/b", "laptop", gone]]);
-  expect(whole.hosts).toEqual([{ host: "pc", unreachable: null }, { host: "laptop", unreachable: gone }]);
+  expect(whole.hosts).toEqual([{ host: "pc", unreachable: null, stale: null, read_at: null }, { host: "laptop", unreachable: gone, stale: null, read_at: null }]);
   expect(merged(NET, index([]), [["laptop", NOT_READ]]).hosts[1]?.unreachable?.why).toBe("not read yet");
 });
 
@@ -85,7 +85,59 @@ test("a unit's details are read again when the index names others, when a hub th
     lacks({ digest: "x" }, undefined, { ...seen, asked: 6 }), lacks(undefined, undefined, seen)]).toEqual([false, false, false, false, false]);
 });
 
-test("a visit the hub tells of takes the place of this tab's own of that unit, and of nothing else", () => {
-  const change = (what: string, unit: string) => ({ what, body: { unit } }), mine = change("visit", "a");
+test("a visit the hub tells of takes the place of this tab's own of that unit on an older hub, and waits for read_at on a newer one", () => {
+  const change = (what: string, unit: string, id?: string) => ({ what, body: { unit, ...(id && { id }) } }), mine = change("visit", "a");
   expect(overtaken([mine, change("visit", "b"), change("dismiss", "a")], "a")).toEqual([mine]);
+  expect(overtaken([mine], "a", { read_at: 100 })).toEqual([]);
+  const closed = change("close", "a", "m1");
+  expect(overtakenClose([closed, change("close", "a", "m2"), change("close", "b", "m1")], "a", "m1")).toEqual([closed]);
+});
+
+test("a fresh event updates read_at (including after a clock step back) and stale", () => {
+  const cur = index([row("a")], { read_at: 100, stale: { at: 100 } });
+  expect(freshened(cur, { read_at: 105 })).toEqual({ ...cur, read_at: 105, stale: null });
+  expect(freshened(cur, { read_at: 90 })).toEqual({ ...cur, read_at: 90, stale: null });
+  expect(freshened(cur, { read_at: 105, stale: { at: 102 } })).toEqual({ ...cur, read_at: 105, stale: { at: 102 } });
+  expect(freshened(cur, {})).toEqual({ ...cur, read_at: 100, stale: null });
+});
+
+test("a local change stays laid over stale reads until read_at reaches its hub time, or until refused", () => {
+  const p = (over: object = {}) => ({ body: { unit: "a" }, answered: 10, at: 100, refused: false, unsent: false, ...over });
+  expect(settledBy(p(), null, index([], { read_at: 99 }))).toBe(false);
+  expect(settledBy(p(), null, index([], { read_at: 99, stale: { at: 99 } }))).toBe(false);
+  expect(settledBy(p(), null, index([], { read_at: 100 }))).toBe(true);
+  expect(settledBy(p(), null, index([], { read_at: 105, stale: { at: 105 } }))).toBe(true);
+  expect(settledBy(p(), null, index([], { read_at: 105, unreachable: { at: 105 } }))).toBe(false);
+  expect(settledBy(p({ refused: true }), null, index([], { read_at: 50 }))).toBe(true);
+  expect(settledBy(p({ unsent: true }), null, index([], { read_at: 200 }))).toBe(false);
+  expect(settledBy(p({ answered: null }), null, index([], { read_at: 200 }))).toBe(false);
+  expect(settledBy(p(), "laptop", index([], { read_at: 200 }))).toBe(false);
+  expect(settledBy(p({ body: { unit: "laptop/a" } }), "laptop", index([], { read_at: 100 }))).toBe(true);
+  // Older hub without `at`: waits for a fresh read started after answered
+  expect(settledBy(p({ at: null }), null, index([], { stale: { at: 90 } }), 20)).toBe(false);
+  expect(settledBy(p({ at: null }), null, index([]), 20)).toBe(true);
+  expect(settledBy(p({ at: null }), null, index([]), 5)).toBe(false);
+});
+
+test("unreadHost marks unreachable hosts and hosts never read yet, never answering stale ones", () => {
+  expect(unreadHost({ unreachable: { at: 1 }, stale: null })).toBe(true);
+  expect(unreadHost({ unreachable: null, stale: { at: null } })).toBe(true);
+  expect(unreadHost({ unreachable: null, stale: { at: 100 } })).toBe(false);
+  expect(unreadHost({ unreachable: null, stale: null })).toBe(false);
+});
+
+test("readingRetry returns only the reading units and search hit belonging to the host that caught up", () => {
+  const units = new Set(["a", "laptop/b", "c"]);
+  expect(readingRetry(units, { host: "pc" }, "pc", NET)).toEqual({ units: ["a", "c"], found: true });
+  expect(readingRetry(units, { host: "pc" }, "laptop", NET)).toEqual({ units: ["laptop/b"], found: false });
+  expect(readingRetry(units, null, "laptop", NET)).toEqual({ units: ["laptop/b"], found: false });
+});
+
+test("a fresh event skips redrawing when it only settles visits already laid over, and draws on unread flips, landed starts, or other changes", () => {
+  expect(freshDraws([], false, false, false)).toBe(false);
+  expect(freshDraws([{ what: "visit", refused: false }], false, false, false)).toBe(false);
+  expect(freshDraws([{ what: "visit", refused: true }], false, false, false)).toBe(true);
+  expect(freshDraws([{ what: "pin", refused: false }], false, false, false)).toBe(true);
+  expect(freshDraws([], true, false, false)).toBe(true);
+  expect(freshDraws([], false, false, true)).toBe(true);
 });

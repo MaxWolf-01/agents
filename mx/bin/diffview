@@ -108,6 +108,8 @@ def main(args: Args) -> None:
     if args.sources_of:
         print(*page_sources(Path(args.sources_of).expanduser()), sep="\n")
         return
+    if not args.sources:
+        sys.exit("diffview: name a source: REPO@A..B, A..B, or OLD=NEW (see --help)")
     derived = not args.output
     out = Path(args.output).expanduser() if args.output else default_output(args.sources)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -118,7 +120,7 @@ def main(args: Args) -> None:
     if args.watch:
         watch(args, out)
         return
-    build(args, out, args.summary)
+    build(args, out, args.summary, anew=True)
     drop_watch_record(out)
     # a derived page is the throwaway case, so serve it: the url this prints should be
     # one you can comment on, not a read-only file
@@ -138,11 +140,12 @@ def warn_displaced(out: Path) -> None:
             return
 
 
-def build(args: Args, out: Path, summary: str, awaiting: bool = False) -> dict:
+def build(args: Args, out: Path, summary: str, awaiting: bool = False, anew: bool = False) -> dict:
     """Collect, render, write. Returns the page data, so watch mode can reuse the summary and stamp.
 
     awaiting says a summary asked for by an earlier build is still being written, so this
-    page keeps the slot open for it rather than starting a second model call.
+    page keeps the slot open for it rather than starting a second model call. anew says this is a
+    run's first render, so a summary beside the page is of an earlier round's diff, and goes.
     """
     sources = [collect_source(spec, args.context) for spec in args.sources]
     empty = not any(s["files"] for s in sources)
@@ -193,6 +196,8 @@ def build(args: Args, out: Path, summary: str, awaiting: bool = False) -> dict:
     }
 
     hljs = fetch_hljs(page_langs(data))
+    if anew:
+        summary_path(out).unlink(missing_ok=True)
     write_page(out, data, hljs)
     print(f"{out.resolve()}  ({size['files']} files, +{size['adds']} -{size['dels']}, {out.stat().st_size // 1024} KB)")
     if generate:
@@ -462,12 +467,29 @@ def canonical_spec(spec: str) -> tuple[str, str]:
     directory, and a HEAD-relative range names a different one once another commit
     lands under it.
     """
-    if "=" in spec and ".." not in spec.split("=")[0]:
-        old, new = (str(Path(p).expanduser().resolve()) for p in spec.split("=", 1))
+    if sides := compared(spec):
+        old, new = (str(Path(p).expanduser().resolve()) for p in sides)
         return Path(new).name, f"{old}={new}"
-    repo, range_ = spec.rsplit("@", 1) if "@" in spec else (".", spec)
+    repo, range_ = repo_range(spec)
     root = git_root(repo)
     return Path(root).name, f"{root}@{range_}@{resolved_revs(root, range_)}"
+
+
+def compared(spec: str) -> tuple[str, str] | None:
+    """The two sides of an OLD=NEW spec, or None for a git range, which has its dots before any `=`."""
+    old, equals, new = spec.partition("=")
+    return (old, new) if equals and not ranges(old) else None
+
+
+def ranges(text: str) -> bool:
+    """Whether the text has a range's dots, which are no `..` of a path."""
+    return ".." in re.sub(r"(?<![^/])\.\.(?![^/])", "", text)
+
+
+def repo_range(spec: str) -> tuple[str, str]:
+    """The repo and the range of a git spec. An `@` can be git's own, in the range: `@~1..`, `main@{u}..`, `A..@`."""
+    found = re.fullmatch(r"(.+)(?<!@)@(?![{~^])(.*\.\..*)", spec)
+    return (found[1], found[2]) if found else (".", spec)
 
 
 def git_root(repo: str) -> str:
@@ -870,11 +892,11 @@ def watch(args: Args, out: Path) -> None:
     """Regenerate when the sources change; the hub serves the page, which reloads itself off the watch record."""
     signal.signal(signal.SIGTERM, signal.default_int_handler)   # a stop by kill ends the watch as Ctrl-C does
     os.environ["GIT_OPTIONAL_LOCKS"] = "0"   # a git diff that refreshed the index would be a change to hear of
-    restore_request(out)
+    put_back = restore_request(out)   # one a reader asked for again is still theirs to have
     try:
         notices = Notices(args, out)
         last = notices.signature()   # before the build, so a change during it is one to build again for
-        page = apart(lambda: stamp(build(args, out, args.summary)))
+        page = apart(lambda: stamp(build(args, out, args.summary, anew=not put_back)))
         summary = page["summary"]
         expecting = page["summaryPending"]  # the first build asked for a summary that is still being written
         if expecting:
@@ -1068,14 +1090,14 @@ def read_from(args: Args, out: Path) -> tuple[set[str], dict[str, str | None]]:
     if args.notes:
         paths.add(Path(args.notes).expanduser().absolute())
     for spec in args.sources:
-        if "=" in spec and ".." not in spec.split("=")[0]:
-            for side in (Path(p).expanduser().absolute() for p in spec.split("=", 1)):
+        if sides := compared(spec):
+            for side in (Path(p).expanduser().absolute() for p in sides):
                 if side.is_dir():
                     dirs |= dict.fromkeys(dirs_under(str(side)))
                 else:
                     paths |= {side, side.resolve()}
             continue
-        repo, range_ = spec.rsplit("@", 1) if "@" in spec else (".", spec)
+        repo, range_ = repo_range(spec)
         root = git_root(repo)
         own, shared = run_git(["-C", root, "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"]).splitlines()
         paths |= {Path(root, ".git"), Path(own, "HEAD"), Path(shared, "packed-refs")}   # with .git, the tree's own directory, whose removal ends the watch
@@ -1097,8 +1119,8 @@ def dirs_under(top: str, but: frozenset[str] | set[str] = frozenset()) -> Iterat
 def watched_repos(args: Args) -> list[str]:
     """The repos the git sources are read from. An OLD=NEW side is left out: a file rewritten by removing it
     first is missing for a moment, which a repo never is until its worktree is removed for good."""
-    return list(dict.fromkeys(str(Path(spec.rsplit("@", 1)[0] if "@" in spec else ".").expanduser().resolve())
-                              for spec in args.sources if not ("=" in spec and ".." not in spec.split("=")[0])))
+    return list(dict.fromkeys(str(Path(repo_range(spec)[0]).expanduser().resolve())
+                              for spec in args.sources if not compared(spec)))
 
 
 def watch_path(out: Path) -> Path:
@@ -1292,13 +1314,15 @@ def shown(sources: list[dict]) -> list:
     return json.loads(json.dumps([[f["path"], f["oldPath"], f["status"], f["hunks"]] for s in sources for f in s["files"] if f["status"] != "untouched"]))
 
 
-def restore_request(out: Path) -> None:
+def restore_request(out: Path) -> bool:
     """A request an exited watcher never took: the page that made it is no longer waiting, so the summary it
-    moved aside goes back."""
+    moved aside goes back. Whether one did."""
     request = request_path(out)
     if request.exists() and not summary_path(out).exists() and request.read_text().strip() not in ("", "{}"):
         os.replace(request, summary_path(out))
+        return True
     request.unlink(missing_ok=True)
+    return False
 
 
 def rewrite_summary(args: Args, out: Path, previous: dict) -> tuple[str, dict | None]:
@@ -1326,11 +1350,11 @@ def rewrite_summary(args: Args, out: Path, previous: dict) -> tuple[str, dict | 
 def sources_sig(args: Args) -> str:
     h = hashlib.sha256()
     for spec in args.sources:
-        if "=" in spec and ".." not in spec.split("=")[0]:
-            old, new = (str(Path(p).expanduser()) for p in spec.split("=", 1))
+        if sides := compared(spec):
+            old, new = (str(Path(p).expanduser()) for p in sides)
             hash_git(h, ["diff", "--no-color", "--no-ext-diff", "--no-index", "--", old, new], ok_codes=(0, 1))
         else:
-            repo, range_ = spec.rsplit("@", 1) if "@" in spec else (".", spec)
+            repo, range_ = repo_range(spec)
             repo = str(Path(repo).expanduser().resolve())
             hash_git(h, ["-C", repo, "diff", "--no-color", "--no-ext-diff", *rev_args(repo, range_)])
             # a new commit changes the page's history panel even when the diff stays the same
@@ -1350,7 +1374,7 @@ def sources_sig(args: Args) -> str:
 
 def hash_git(h, git_args: list[str], ok_codes: tuple[int, ...] = (0,)) -> None:
     """What git prints, into the hash as it comes: a diff can be larger than all else a watcher holds."""
-    with subprocess.Popen(["git", *git_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as git:
+    with subprocess.Popen([*GIT, *git_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as git:
         last = b""
         while chunk := git.stdout.read1(1 << 16):
             h.update(chunk)
@@ -1363,8 +1387,8 @@ def hash_git(h, git_args: list[str], ok_codes: tuple[int, ...] = (0,)) -> None:
 
 
 def collect_source(spec: str, context: int) -> dict:
-    if "=" in spec and ".." not in spec.split("=")[0]:
-        old, new = (str(Path(p).expanduser()) for p in spec.split("=", 1))
+    if compares := compared(spec):
+        old, new = (str(Path(p).expanduser()) for p in compares)
         patch = run_git(["diff", "--no-color", "--no-ext-diff", f"-U{context}", "--no-index", "--", old, new], ok_codes=(0, 1))
         files = parse_patch(patch, strip_roots=(old, new))
         sides = {"old": (old, None), "new": (new, None)}
@@ -1377,12 +1401,9 @@ def collect_source(spec: str, context: int) -> dict:
         return {"label": Path(new).name, "kind": "paths", "detail": f"{old} → {new}", "root": str(Path(new).resolve()),
                 "spec": f"{Path(old).resolve()}={Path(new).resolve()}", "files": files, "commits": None, "_patch": patch, "_sides": sides, "_texts": texts}
 
-    if "@" in spec:
-        repo, range_ = spec.rsplit("@", 1)
-    else:
-        repo, range_ = ".", spec
+    repo, range_ = repo_range(spec)
     repo = str(Path(repo).expanduser().resolve())
-    if ".." not in range_:
+    if range_ != ".." and not ranges(range_):
         sys.exit(f"diffview: bad spec {spec!r}; need REPO@A..B, A..B, or OLD=NEW (see --help)")
 
     raw = run_git(["-C", repo, "diff", "--no-color", "--no-ext-diff", "--raw", "-p", "--no-abbrev", "-M", f"-U{context}", *rev_args(repo, range_)])
@@ -1708,9 +1729,14 @@ def cat_file(root: str, how: str, blobs: list[str]) -> bytes:
                           capture_output=True, check=False).stdout
 
 
+# A diff names its files as parse_patch reads them, whatever the user's git config says: from the repo's root, after a/ and b/,
+# and one that is not ASCII without the octal escapes, which name no file.
+GIT = ("git", "-c", "core.quotePath=false", "-c", "diff.relative=false", "-c", "diff.mnemonicPrefix=false", "-c", "diff.noprefix=false",
+       "-c", "diff.srcPrefix=a/", "-c", "diff.dstPrefix=b/")
+
+
 def run_git(git_args: list[str], ok_codes: tuple[int, ...] = (0,)) -> str:
-    # quotePath off, or a name that is not ASCII comes in octal escapes, which name no file
-    proc = subprocess.run(["git", "-c", "core.quotePath=false", *git_args], capture_output=True)
+    proc = subprocess.run([*GIT, *git_args], capture_output=True)
     if proc.returncode not in ok_codes:
         sys.exit(f"diffview: git {' '.join(git_args[:4])}… failed:\n{proc.stderr.decode(errors='replace').strip()}")
     return decoded(proc.stdout)
@@ -1735,8 +1761,10 @@ def parse_patch(text: str, strip_roots: tuple[str, ...] = ()) -> list[dict]:
         if sided:
             p = re.sub(r"^[ab]/", "", p)
         orig = p
-        for root in strip_roots:
-            p = p.removeprefix(root.lstrip("/")).lstrip("/")
+        for root in sorted((root.strip("/") for root in strip_roots), key=len, reverse=True):   # one root alone, as the other can be in it
+            if f"{p}/".startswith(f"{root}/"):
+                p = p[len(root) + 1:]
+                break
         return p or Path(orig).name  # file=file compare strips the whole path — keep the basename
 
     def header_path(line: str) -> str:

@@ -26,5 +26,6 @@ test("a carriage return makes no line of its own", () => {
 test("the changed words are marked within the highlighter's own elements, an escaped character counted as one", () => {
   expect(marked("a &lt; <i>bcd</i> e", [[2, 7]])).toBe("a <mark>&lt; </mark><i><mark>bcd</mark></i> e");
   expect(marked("abc", [[1, 2]])).toBe("a<mark>b</mark>c");
+  expect(marked("a bc <i>d ef</i>", [[0, 1], [3, 6], [7, 9]])).toBe("<mark>a</mark> b<mark>c </mark><i><mark>d</mark> <mark>ef</mark></i>");
   expect(marked("<i>a</i>", [])).toBe("<i>a</i>");
 });

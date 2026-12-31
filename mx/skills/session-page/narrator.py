@@ -31,7 +31,7 @@ import session_log  # noqa: E402
 from installed import mx_at  # noqa: E402
 from session_page import (  # noqa: E402
     BLIND, FRONTMATTER, NOTES, PICK, STAMP, TICKET, Chat, Link, Question, RecordError, Session, ToDo, Turn, check_linked, check_links,
-    check_ticket_questions, check_written, file_part, held_in_tickets, in_order, local_file, numbered, read_frontmatter, read_session,
+    check_new_tags, check_ticket_questions, check_written, file_part, held_in_tickets, in_order, local_file, numbered, read_frontmatter, read_session,
     read_transcript, said, sent, settle, settled_in, tracker, turn_of, turn_starts, write_whole,
 )
 
@@ -383,6 +383,7 @@ def check_notes(session: Session, notes: Path) -> None:
         if tag in cards and (now := len(cards[tag].options)) > weighed.options:
             raise RecordError(notes, None, f"{tag} has {now} options and had {weighed.options} before the critic: a new one takes the place of a weaker one")
     settle([*(t for t in session.turns if t.number < turn.number), turn])
+    check_new_tags(session, turn)
     check_ticket_questions(session.root, turn)
     check_links(session.root, session.directory, turn)
     leaned = (Link("", path, "") for card in cards.values() for path in artefacts_of(card.text, session))

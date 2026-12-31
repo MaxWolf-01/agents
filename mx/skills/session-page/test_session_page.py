@@ -140,9 +140,9 @@ def test_every_link_within_the_page_lands_on_one_part_of_it(worked_example: Path
     """The ids the checks find a turn and a question by are the ones the page's own links jump to,
     and each names one part: an anchor that breaks, or a part shown twice, fails here."""
     page = render_session(worked_example, transcript, now=NOW)
-    ids = re.findall(r'\bid="([^"]+)"', page)
+    markup = re.sub(r"<script>.*?</script>", "", page, flags=re.S)  # whose templates hold no link
+    ids = re.findall(r'\bid="([^"]+)"', markup)
     assert [i for i in set(ids) if ids.count(i) > 1] == []
-    markup = re.sub(r"<script>.*?</script>", "", page, flags=re.S)  # page.js and log.js, whose templates hold no link
     assert sorted({target for target in re.findall(r'href="#([^"]+)"', markup)} - set(ids)) == []
 
 
@@ -471,8 +471,10 @@ def test_the_page_shows_each_turns_date_the_count_and_span_and_where_no_message_
     text = {key: turns[a] for key, a in anchor.items()}
     assert {key: "no message of yours" in t for key, t in text.items()} == {
         chat.stem: True, "04": False, "03": True, "02": False, "01": False}
-    shown = {key: re.search(r'class="when" data-tip="([^"]+)">([^<]+)<', elements(rendered, a)[a]).groups() for key, a in anchor.items()}
-    assert shown == {row.key: (row.when, row.when.split(" ")[-1]) for row in page.rows}, "each turn shows its time, its date on hover"
+    shown = {key: re.search(r'class="when">([^<]+)<.*?class="ended">([^<]+)<', elements(rendered, a)[a]).groups() for key, a in anchor.items()}
+    assert shown == {row.key: (row.when[11:] or "09-23", row.when) for row in page.rows}, "each turn shows its time, its date on its card"
+    numbers = {key: re.findall(r'class="num v-num"[^>]*>(\d+)<', elements(rendered, a)[a]) for key, a in anchor.items()}
+    assert numbers == {chat.stem: [], "04": ["04"], "03": ["03"], "02": ["02"], "01": ["01"]}
     meta = elements(rendered, "meta")["meta"]
     assert text_of(meta).startswith(f"5 {days} 02:30 "), "the first and the last day, or the only one"
     tips = re.findall(r'data-tip="([^"]+)"', meta)
@@ -537,13 +539,14 @@ BEFORE = "46944b2a-c996-4889-b308-48c1d884a675"  # the session the worked exampl
 AFTER = "b3e0a9d2-5f17-4c8e-9e21-6a4d0c7f8e13"  # a session that continues the worked example
 
 
-def test_the_lines_under_the_title_link_the_sessions_before_after_and_forked(
+def test_the_lines_under_the_title_link_the_sessions_after_and_forked_and_the_turns_end_on_the_one_before(
     worked_example: Path, transcript: Path, tmp_path: Path, clock_in: Callable[[str], None],
 ) -> None:
     """pages-link-across-handoffs and session-page-shows-its-fork: under its title, the page names
-    the session it continues, each that continues it, and the session it forks with that session's
+    each session that continues it, and the session it forks with that session's
     host, each by its title where it has one, linked to that session's page; the forked one's is
-    the copy the forking host keeps, so the page opened from disk carries it."""
+    the copy the forking host keeps, so the page opened from disk carries it. The context before is no page of its own to
+    go to: its turns follow this one's."""
     before, after = worked_example.parent / BEFORE, worked_example.parent / AFTER
     before.mkdir()
     (before / "session.md").write_text("# Plan the ledger import\n")
@@ -557,11 +560,18 @@ def test_the_lines_under_the_title_link_the_sessions_before_after_and_forked(
     (copy / PAGE).write_text("<html></html>")
     (worked_example / FORKED_FROM).write_text(json.dumps(FORK_RECORD | {"page": str(copy)}))
     clock_in("Europe/Berlin")  # two hours ahead of the record's UTC in October
-    line = elements(render_session(worked_example, transcript, now=NOW), "handoffs")["handoffs"]
-    assert text_of(line) == "Plan the ledger import b3e0a9d2 Grill the saved views"
-    assert re.findall(r'href="([^"]+)"', line) == [(before / PAGE).as_uri(), (after / PAGE).as_uri(), (copy / PAGE).as_uri()]
+    (before / "turns").mkdir()
+    for day, name in (("2026-09-20", "01"), ("2026-09-21", "02")):
+        (before / "turns" / f"{name}.md").write_text(f"---\ndate: {day}\n---\n\n# Turn {name}\n")
+    (worked_example / "handoff.md").write_text("# Go on\n")
+    page = render_session(worked_example, transcript, now=NOW)
+    [end] = re.findall(r'<div class="context-end".*?</div>', page)
+    assert text_of(end) == "fresh context handoff before it: Plan the ledger import 2 earlier turns 2026-09-20 – 2026-09-21"
+    assert re.findall(r'href="([^"]+)"', end) == [(worked_example / "handoff.md").as_uri(), (before / PAGE).as_uri()]
+    line = elements(page, "handoffs")["handoffs"]
+    assert text_of(line) == "b3e0a9d2 Grill the saved views"
+    assert re.findall(r'href="([^"]+)"', line) == [(after / PAGE).as_uri(), (copy / PAGE).as_uri()]
     assert [html.unescape(t).split("\n") for t in re.findall(r'data-tip="([^"]+)"', line)] == [
-        ["The session this one continues", "It wrote the handoff this one picked up.", BEFORE],
         ["A session that continues this one", "It picked up a handoff this one wrote.", AFTER],
         ["Forks a session of pc", "This one started from its transcript as pulled 2026-10-23 11:12.", FORKED],
     ], "what a word said beside each link is its icon's tooltip, with the session's id"
@@ -718,8 +728,9 @@ def test_each_turn_copies_as_its_record_and_the_session_as_one_conversation(work
         for m, turn in answered_by.items():
             before = [a for k, a in agent.items() if k < turn]
             assert max(before, default=-1) < whole.index(m) < agent[turn], f"{m[:30]!r} is not between turn {turn}'s body and the one before"
-        assert whole.count("**Agent** · turn") == len(records) and "**Agent** · chat" in whole
+        assert whole.count("**Agent** · turn") == len(records)
     plain, meta = data["session"], data["session-meta"]
+    assert re.search(r"^\*\*Agent\*\*$", plain, re.M) and re.search(r"^\*\*Agent\*\* · \d{4}-", meta, re.M), "a chat turn has no number and no other name"
     assert not re.search(r"\d\d:\d\d|tokens:|```yaml|session [0-9a-f-]{36}", plain)
     first = meta.index("**User**")
     assert SESSION in meta and "tokens:" in meta and re.match(r" · \d{4}-\d{2}-\d{2} \d{2}:\d{2}", meta[first + len("**User**"):])

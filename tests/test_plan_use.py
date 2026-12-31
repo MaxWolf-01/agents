@@ -45,7 +45,7 @@ def read(at: float, *limits: Limit, account: str = "personal") -> list[Plan]:
 def answered(at: float, harness: str, *limits: Limit, answers: int, account: str = ".claude") -> None:
     """A session's status line drawn after its `answers`th answer."""
     base_harness.keep_status(base_harness.ADAPTERS[harness], Status(
-        session=f"s-{harness}", home=Path(account), cwd=Path(), model="", effort="", mode="", lasted=None, context_used=0, context_tokens=0,
+        session=f"s-{harness}", home=Path(account), cwd=Path(), model="", effort="", mode="", lasted=None, context_used=0, context_tokens=0, context_window=0,
         limits=limits, answer_mark=answers), at)
 
 

@@ -17,6 +17,7 @@
           is one now; the key works while that element is visible and enabled. true, or a function answering true, is a key
           that works now and has no control
    run    what it does, given the event; without one it clicks the element, or focuses a field
+   typing true for a key that works in a field too, as Escape and ctrl+Enter always do; Shift+Enter stays the field's new line
 
    With Ctrl held a key shows to the right of its control, which keeps 1.5rem free there; inside data-keys="below", for
    controls that stand closer, it hangs under its control, several of them in a stack. A key with no control in sight
@@ -31,14 +32,19 @@
    A thing is the list of its levels, outermost first. A level is a <details>, or any object whose `open` can be read
    and set, and null where this thing lacks a level the others have.
    hand   the thing in hand, null where none is, and the pair then acts on all of them
-   all    every thing on the page; its <details> where left out
+   all    every thing on the page; its <details> where left out. A page whose thing in hand is several, a turn with two
+          folds in it, gives those here instead of `hand`
    of     the levels, in words, for the card
-   group  as for a key */
+   group  as for a key
+
+   A page that draws its keys itself calls heldCtrl(show, hide) instead: `show`, given the event, once Ctrl, or Ctrl and Alt, have
+   been down for HELD ms with no other key; `hide` when Ctrl is let go, the pointer pressed or the keyboard gone elsewhere.
+   A Ctrl that went down before the page had the keyboard shows nothing. */
 {
   // With Ctrl held, Chromium or Firefox closes, opens or quits on these, most before the page hears of it.
   const BROWSERS_OWN = ["w", "t", "n", "q", "W", "N", "P"]
   const WHILE_TYPING = ["Escape", "ctrl+Enter"]
-  const LABELS = { " ": "space", Enter: "⏎", "ctrl+Enter": "ctrl+enter", Escape: "esc", Backspace: "⌫", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" }
+  const LABELS = { " ": "space", Enter: "⏎", "ctrl+Enter": "ctrl+enter", Escape: "esc", Backspace: "⌫", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", PageDown: "pgdn", PageUp: "pgup", Home: "home", End: "end", Tab: "tab" }
   // Not Alt: Firefox opens its menu bar on a lone one.
   const HOLD = /Mac|iP/.test(navigator.platform) ? "Meta" : "Control"
   const FIELD = "textarea, select, input:not([type=checkbox], [type=radio], [type=range], [type=button], [type=submit])"
@@ -88,6 +94,8 @@
     el.classList.toggle("after", BROWSERS_OWN.includes(key))
     return el
   }
+  // digits in a row stand as the first and the last
+  const chips = (keys, draw) => (keys.length > 2 && keys.every((key, n) => +key === +keys[0] + n) ? [draw(keys[0]), "to", draw(keys.at(-1))] : keys.map(draw))
   /* entries under the group each names, in the order the groups first come up; those that name none come last */
   const grouped = (entries) => [...Map.groupBy(entries, ({ group }) => group ?? "")].sort(([a], [b]) => !a - !b)
 
@@ -114,6 +122,26 @@
     does: `open one more level of detail, or close one${of ? `: ${of}` : ""}`,
     run: (e) => { if (!e.repeat) { const held = hand(); moveDetail(held ? [held] : all(), e.key === "o") } },
   })
+
+  const HELD = 800
+  window.heldCtrl = (show, hide) => {
+    let timer, down = false
+    const over = () => {
+      clearTimeout(timer)
+      down = false
+      hide()
+    }
+    addEventListener("keydown", (e) => {
+      const holds = e.key === HOLD || e.key === "Alt"
+      if (holds && e.repeat) return
+      clearTimeout(timer)
+      down ||= e.key === HOLD
+      if (down && holds && !e.shiftKey) timer = setTimeout(show, HELD, e)
+    }, true)
+    addEventListener("keyup", (e) => { if (e.key === HOLD) over() }, true)
+    addEventListener("pointerdown", () => { clearTimeout(timer); hide() }, true)
+    addEventListener("blur", over)
+  }
 
   window.pageKeys = (page, title = document.title, detail = document.querySelector("details") && {}) => {
     const words = document.querySelector("template#about")?.content.cloneNode(true)
@@ -143,7 +171,7 @@
     }
     const listed = [...list, { keys: [HOLD === "Meta" ? "cmd" : "ctrl"], does: "held, shows each key in its place", group }]
 
-    const rows = (entries) => node("dl", "v-small", ...entries.map(({ keys, does }) => node("div", "", node("dt", "", ...keys.map(chip)), node("dd", "", does))))
+    const rows = (entries) => node("dl", "v-small", ...entries.map(({ keys, does }) => node("div", "", node("dt", "", ...chips(keys, chip)), node("dd", "", does))))
     const keyList = (entries) => entries.some((entry) => entry.group)
       ? node("div", "key-groups", ...grouped(entries).map(([name, its]) => node("section", "", node("h4", "", name), rows(its))))
       : rows(entries)
@@ -171,7 +199,7 @@
     }
     // The container hub reads this block to list a framed page's keys beside its own.
     document.head.append(Object.assign(node("script", "", JSON.stringify({
-      title, keys: listed.map(({ keys, does }) => ({ keys: keys.map((k) => LABELS[k] ?? k).join(" "), does })),
+      title, keys: listed.map(({ keys, does }) => ({ keys: chips(keys, (k) => LABELS[k] ?? k).join(" "), does })),
     })), { type: "application/json", id: "page-keys" }))
 
     /* The keys that work now, each with its entry and the element it shows at, true for none. What is shown and what acts both read
@@ -187,7 +215,7 @@
         if (!el || (el !== true && (el.matches(":disabled") || !el.checkVisibility({ visibilityProperty: true })))) continue
         if (modal && (el === true || !modal.contains(el))) continue
         for (const key of entry.keys) {
-          if (now.has(key) || (typing && !WHILE_TYPING.includes(key)) || (pressable && [" ", "Enter"].includes(key))) continue
+          if (now.has(key) || (typing && !entry.typing && !WHILE_TYPING.includes(key)) || (pressable && [" ", "Enter"].includes(key))) continue
           now.set(key, { entry, el })
         }
       }
@@ -200,9 +228,8 @@
     layer.setAttribute("aria-hidden", "true")
     document.body.append(layer)
     const shown = () => layer.matches(":popover-open")
-    let timer, frame
+    let frame
     const hide = () => {
-      clearTimeout(timer)
       cancelAnimationFrame(frame)
       if (shown()) layer.hidePopover()
     }
@@ -210,7 +237,7 @@
     const panel = (entries) => {
       const narrow = innerWidth < 960
       const el = node("div", `key-panel v-small${narrow ? " narrow" : ""}`)
-      const item = ({ keys, short, does }, more = "") => node("span", "", node("span", "", ...keys.map(chipOnCtrl)), node("span", "", (short ?? does) + more))
+      const item = ({ keys, short, does }, more = "") => node("span", "", node("span", "", ...chips(keys, chipOnCtrl)), node("span", "", (short ?? does) + more))
       const [after, now] = [true, false].map((own) => entries.filter(({ keys }) => BROWSERS_OWN.includes(keys[0]) === own))
       if (!list.some((entry) => entry.group)) {
         el.append(...now.map((entry) => item(entry)), ...after.map((entry) => item(entry, ", without ctrl")))
@@ -264,14 +291,11 @@
 
     addEventListener("keydown", (e) => {
       const held = e.ctrlKey || e.metaKey
-      if (e.key === HOLD || (e.key === "Alt" && held)) {
-        if (!e.repeat && !e.shiftKey && !shown()) { clearTimeout(timer); timer = setTimeout(show, 400) }
-        return
-      }
-      clearTimeout(timer)
-      if (e.key === "Shift") return
+      if (e.key === HOLD || e.key === "Shift" || (e.key === "Alt" && held)) return
       const copies = held && e.key === "c" && !getSelection().isCollapsed
-      const others = copies || (held ? BROWSERS_OWN.includes(e.key) : e.altKey) // the browser's, or with Alt alone its menus'
+      const newLine = e.key === "Enter" && e.shiftKey && document.activeElement?.matches("textarea")
+      const back = e.key === "Tab" && e.shiftKey
+      const others = copies || newLine || back || (held ? BROWSERS_OWN.includes(e.key) : e.altKey) // the browser's, or with Alt alone its menus'
       // The container hub, which frames pages, prevents every Ctrl+Alt chord before the page hears it.
       const now = others || e.defaultPrevented || e.isComposing ? new Map() : working()
       const hit = (held && e.key === "Enter" && now.get("ctrl+Enter")) || ((!held || shown()) && now.get(e.key))
@@ -283,9 +307,7 @@
       else hit.el.click()
       redraw()
     })
-    addEventListener("keyup", (e) => { if (e.key === HOLD) hide() })
-    addEventListener("pointerdown", hide, true)
-    addEventListener("blur", hide)
+    heldCtrl(show, hide)
     for (const moved of ["scroll", "resize", "transitionend"]) addEventListener(moved, redraw, true)
 
     // The tooltip of a control names its key.

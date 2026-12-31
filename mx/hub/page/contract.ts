@@ -103,6 +103,8 @@ export interface Unit {
   title: string;
   short: string | null;
   called: string;
+  /** The contexts its session went on from, the oldest first; absent from a host whose hub is older. */
+  contexts?: string[];
   /** What the session that started it is called, "" where none did. */
   started_by?: string;
   tree: string | null;
@@ -164,6 +166,7 @@ export interface Details extends Unit {
   pages: Listed[];
   /** Those it works on, as its session page lists them. */
   tickets: { [more: string]: unknown }[];
+  stale?: Stale | null;
 }
 
 export interface Limit {
@@ -194,6 +197,9 @@ export interface Unreachable {
   at: number | null;
   why?: string;
   slow?: boolean;
+}
+export interface Stale {
+  at: number | null;
 }
 
 /** What lifelog lists: something to do, or, with an `at`, an appointment. And the work `unfinished` has set aside. */
@@ -271,7 +277,7 @@ export interface Tracked {
   items: TrackedItem[];
   /** The repos whose tracker was read. A hub from before this says neither these nor whose items a failure keeps. */
   read?: string[];
-  /** What could not be read: what the ids of its items begin with, and when it was last read, whose items then are still listed; null for never. */
+  /** What could not be read. `ids` holds what the ids of its items begin with, each on a colon or a slash, or a ticket's whole id where that ticket alone does not read. `read` is when it was last read, whose items then are still listed; null for never. */
   failed: { source: string; why: string; ids?: string[]; read?: number | null }[];
 }
 
@@ -301,6 +307,11 @@ export interface Index extends Numbers {
   /** Whether those that close unexpectedly go unrecorded, though this host has a unit for what records them. */
   kills_missed?: boolean;
   unreachable?: Unreachable | null;
+  /** The host's clock time when this read began, null before the first read. */
+  read_at?: number | null;
+  /** When the relay last heard this peer answer. */
+  heard_at?: number | null;
+  stale?: Stale | null;
 }
 
 /** An amount by its key. */

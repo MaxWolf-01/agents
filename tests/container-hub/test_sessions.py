@@ -65,7 +65,7 @@ def test_a_session_that_closed_unexpectedly_is_an_ordinary_ended_one_once_it_is_
     assert w.hub.panes.set_aside({"unit": NOVICE})[0] == w.hub.kept.mark("recall", {"unit": NOVICE})[0] == 200
     assert w.view(NOVICE)["killed"] and w.view(ORCHESTRATOR)["killed"], "setting one aside is no reading of it"
     for _ in range(2):  # another tab may have marked it already
-        assert w.hub.sources.mark_read({"unit": NOVICE}) == (200, {"ok": True})
+        assert w.hub.sources.mark_read({"unit": NOVICE}) == (200, {"ok": True, "at": w.clock.now})
     assert values(w.view(NOVICE), "state", "killed", "dismissed") == ("ended", None, False)
     assert w.view(ORCHESTRATOR)["killed"]
 
@@ -123,12 +123,12 @@ def opens(w: InProcess, session: str) -> dict[str, tuple[int, dict]]:
 
 @pytest.mark.parametrize("harness", ["claude", "agy", "pi"])
 def test_a_session_that_a_window_has_in_a_later_context_is_gone_to_whatever_program_runs_it(w: InProcess, windows: list[str], harness: str) -> None:
+    w.opened(page(w.home / "show/old/index.html", "<h1>old</h1>"), NOVICE)
     recorded(w.home, "k7m4xffffffffff2", NOVICE, WORKER, harness=harness, pid=os.getpid(), pane="%7")
     for way, (_, answer) in opens(w, NOVICE).items():
         assert answer.get("went") == {"host": w.hub.sources.host, "unit": WORKER} and "tmux pane %7" in answer["open"], (way, answer)
         assert "ok" not in answer, "the status says it, which the tab would read from here instead"
     assert windows == ["%7"] * 3
-    w.opened(page(w.home / "show/old/index.html", "<h1>old</h1>"), NOVICE)
     every = w.hub.moves.release({"to": "pc"}, w.hub.units.units_as)[1]["refused"]
     assert [r["error"] for r in every if r["unit"] == NOVICE] == [f"its session is open in a later context, {WORKER[:8]}"], every
 

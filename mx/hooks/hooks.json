@@ -129,6 +129,11 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/start_hook.py",
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/handoff/checkpoint.py start",
+            "timeout": 10
           }
         ]
       },

@@ -4,7 +4,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from base_harness import implementing, running
+from base_harness import implementing, own_name, running
 from operation_status import Limit
 from use_kept import keep_use
 
@@ -49,4 +49,4 @@ def read_plans(adapter, week_of: Callable[[str], dict | None]) -> list[Plan]:
 def subscription(model: str, account: str) -> str:
     """The plan a run of `model` on `account` draws on, as `<base harness>/<Plan.account>`."""
     adapter = running(model)
-    return f"{adapter.name}/{adapter.plan_of(account)}"
+    return f"{adapter.name}/{adapter.plan_of(account, own_name(model))}"

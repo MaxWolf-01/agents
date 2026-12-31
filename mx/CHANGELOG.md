@@ -1,3 +1,32 @@
+## 1.10.0
+
+- feat(hub): the list of what waits opens with Super+W in the tab too, and Ctrl+Alt+Space is left to Vibe Typer
+  The tab answers Super+W itself where the desktop does not take it first. Beside it, the push checks of dispatch turn git's background maintenance off on their fake remote too, where git 2.56 was found still running.
+- feat(session-page): a wide window's free width goes to the questions, and a turn takes the height of its text
+  The turns stop at about half the page and the questions take what is left. A turn's margin holds its time and how full the context was; the rest opens as a card on hover, on a press or with `m`: the tokens by kind with their shares drawn, the context against its limit, and the size of what the user typed. "chat" is gone, a turn's number stands beside its title, and the copy buttons are icons. The status record keeps the context's limit for it.
+- feat: Claude runs on the Antigravity plan too, by a model's name and as pick-model's last resort
+  `agy/claude-opus-5-5` starts Claude on Antigravity's plan in `dispatch ctl spawn`, `spawn`, `model-runs` and `sessions start`, and `spawn` runs on Antigravity at all. `pick-model` answers it once every model a row lists is full, and says that it is Opus 5.5 and not 5.6. The drain's reviews, posts and papers may use that week after Gemini's.
+- feat(hub): the list of what waits is opened by the tab's address, and says how it was closed
+  An open hub tab sent to #waiting shows the list over the view it is at, and #waiting-toggle puts it away again. How such a list was closed goes to POST /api/queue/away, which tells /events/pages, so that a key of the desktop (dotfiles, desktop/hub-key) can take max back to where he was.
+- A rating can be any of up to nine tags
+  `ratings` gets a tags scale, one key a tag, which the picture filter's check set is labelled on.
+- A hand-off that is due is asked for as soon as possible, not now
+  The notice a session gets at 600k tokens says "as soon as possible" where it said "now" (max, 2026-12-31).
+- A release redraws the pages of idle sessions
+- The session page opens and closes detail with o and O
+
+## 1.9.0
+
+- A session goes on in a fresh context by itself, when it judges that right, on the same page and under the same name
+  A session is told at its start that it may hand off at any time, is asked to judge it at 400k and 500k tokens, and at 600k the hand-off is due. Its handoff says with `goes-on: here` that the session goes on from it; once the turn has ended the hub then types /clear and has the fresh context pick it up, in the same pane, with the page's address, the turns and the numbers of questions running on. An earlier context's turns are added below on demand, with a small stop where it ended. By hand all stays: write, update, hand off and take back in the hub's box, and /clear.
+- A run of some test files is not refused for what the whole suite needs
+  `room` compared the suite's 8G with what the machine gives one run before it looked at the files named, so `make test-full-path TESTS=<one file>` was refused on pc at once. With files named, the number counts for at most what the machine can give; the first run of files nobody measured waits for that much, later ones for what they held.
+- A tracker with a broken ticket shows all its others, and names the broken one
+  max's list, the board and `tracker data` give every ticket that reads, and name each that does not with its file, line and reason. What hangs on a broken ticket, under it or waiting on it, is shown as hanging on something unread, never as free. Commands that write, the commit hook, `tracker frontier`, dispatch and the landscape refuse as before.
+- The hub answers at once, however busy the machine and whatever another one does
+  A request of the hub tab waited for the read of all sessions under way, and one for another machine's sessions for that machine: 19 s for the list with every core busy. The hub now answers both from its last read, says from when it is, and tells the tab once a newer one is there. The tab keeps your own click over an older answer until a newer one has it, shows a session just started, resumed or linked as starting until it is read, and says from when a machine's state is once that is over 5 s old. It draws once a round of the hub and only what changed: before, each event built the layout of all sessions anew, and each change of one row the whole list.
+- A start in doubt holds numbers on its own target alone
+
 ## 1.8.0
 
 - On the board, `o` opens one more level of detail and `O` closes one

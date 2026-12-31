@@ -622,7 +622,8 @@ while data := os.read(0, 4096):
         idle_in_pane()
         prompt(h0)  # the request, as the session receives it
         check("a click asks the session to write its handoff, and types nothing else",
-              ((200, {"asked": "write", "pane": pane, "queued": False}), True), (asked("write"), one_request(b"Write", b"commit")))
+              ((200, "write", pane, False), True),
+              ((lambda r: (r[0], r[1].get("asked"), r[1].get("pane"), r[1].get("queued")))(asked("write")), one_request(b"Write", b"commit")))
         check("...its log naming the request it typed, and where", [f"hand-off of {CONTINUER}, offered write: the write request into {pane}; done"], logged)
         typed_in.write_bytes(b"")
         commit_handoff(h0 + 10)
@@ -648,7 +649,8 @@ while data := os.read(0, 4096):
         check("...and a click that hands off from what was fresh when the box offered it is refused, nothing typed",
               (409, True, b""), (status_code, "changed since" in answer.get("error", ""), got()))
         check("a click asks the session to update its handoff, by its path, and types "
-              "nothing else", ((200, {"asked": "update", "pane": pane, "queued": False}), True), (asked("update"), one_request(b"Update", str(handoff.resolve()).encode())))
+              "nothing else", ((200, "update", pane, False), True),
+              ((lambda r: (r[0], r[1].get("asked"), r[1].get("pane"), r[1].get("queued")))(asked("update")), one_request(b"Update", str(handoff.resolve()).encode())))
         typed_in.write_bytes(b"")
         prompt(h0 + 31, "/mx:handoff Update it")
         behind = lambda: (offered() or {}).get("behind")
@@ -698,7 +700,7 @@ while data := os.read(0, 4096):
         (said.parent / f"{CARRIED}.jsonl").write_text(json.dumps({"type": "user", "sessionId": CARRIED}) + "\n")
         status_code, answer = asked("hand-off")
         carried_line = hub.handoff.pickup_line(str(handoff.resolve())).encode() + (
-            b" The session before you left these jobs running, and a message from each tells you its end: `kappa-bench` "
+            b" The context before you left these jobs running, and a message from each tells you its end: `kappa-bench` "
             b"(`python bench.py '/tmp/bench.png'`).")
         check("...and then types the line that picks up the handoff, naming each of those jobs; pasted as text, though a "
               "command names an image", (200, CARRIED, pasted(b"/clear", carried_line)),
@@ -723,7 +725,7 @@ while data := os.read(0, 4096):
         then.write_text("{}")
         status_code, answer = asked("hand-off")
         check("no new session in the registry within the wait is refused, with only "
-              "the /clear typed", (409, True, pasted(b"/clear")), (status_code, "no new session" in answer.get("error", ""), got(pasted(b"/clear"))))
+              "the /clear typed", (409, True, pasted(b"/clear")), (status_code, "no new context" in answer.get("error", ""), got(pasted(b"/clear"))))
         check("...its log naming the /clear it typed, and why it typed nothing more",
               [f"hand-off of {CONTINUER}, offered hand-off: /clear into {pane}; refused (409): {answer.get('error')}"], logged)
         typed_in.write_bytes(b"")
@@ -1286,9 +1288,23 @@ exec {shutil.which("curl")} "$@"
     open_page = lambda target, session=None, **extra: request("POST", "/api/open", {"target": str(target), **({"session": session} if session else {}), **extra})[1]
     http_view = lambda key: request("GET", "/api/u/" + urllib.parse.quote(key, safe=""))
 
+    def fresh_hub() -> dict:
+        deadline = time.monotonic() + 10
+        while True:
+            _, body = request("GET", "/api/hub")
+            if "stale" not in body or time.monotonic() >= deadline:
+                return body
+            time.sleep(0.05)
+
     def members(key: str) -> list[dict]:
-        status_code, body = http_view(key)
-        return body.get("members", []) if status_code == 200 else []
+        deadline = time.monotonic() + 10
+        while True:
+            status_code, body = http_view(key)
+            if status_code == 200 and ("stale" not in body or time.monotonic() >= deadline):
+                return body.get("members", [])
+            if status_code not in (200, 503) or time.monotonic() >= deadline:
+                return []
+            time.sleep(0.05)
 
     every_member = lambda: [m for u in request("GET", "/api/hub")[1]["units"] for m in members(u["unit"])]
 
@@ -1755,6 +1771,7 @@ exec {shutil.which("curl")} "$@"
     check("...until a turn's end files it too, which leaves it where it was", ("kept", tapped_beside["id"], 200),
           (*(request("POST", "/api/open", {**filing, "target": str(beside)})[1][k] for k in ("action", "id")), to_a_script()))
     events.close()
+    fresh_hub()
     events = urllib.request.urlopen(f"{ORIGIN}/events", timeout=PATIENCE)
     events.readline()
     statusline(WORKER, clock.now + 1, context=(43, 86000), seven_day=(12, clock.now + 3 * 86400))
@@ -1765,10 +1782,11 @@ exec {shutil.which("curl")} "$@"
     check("a listening hub tab hears of new numbers as numbers alone, which redraw the rail and leave the layout be",
           "numbers", heard)
     events.close()
-    details = lambda: {u["unit"]: {k: v for k, v in http_view(u["unit"])[1].items() if k not in u}
+    details = lambda: {u["unit"]: {k: v for k, v in http_view(u["unit"])[1].items() if k not in u and k != "stale"}
                        for u in request("GET", "/api/hub")[1]["units"]}
     doomed = page(alpha / "agent/show/csv-import/doomed.html")
     open_page(doomed, WORKER), open_page(doomed, STRANGER)
+    fresh_hub()
     events = urllib.request.urlopen(f"{ORIGIN}/events", timeout=PATIENCE)
     events.readline()
     before = details()
@@ -1937,7 +1955,7 @@ exec {shutil.which("curl")} "$@"
         check("the watcher stops once its worktree is removed", 0, watcher.wait(timeout=PATIENCE))
         check("...and the hub says it stopped for good", (False, True),
               (request("GET", watch_url)[1].get("alive"), request("GET", watch_url)[1].get("gone")))
-        check("...and the page leaves its unit", None, member())
+        settles("...and the page leaves its unit", None, member)
         check("...though its file stays", True, watched.is_file())
     finally:
         with contextlib.suppress(ProcessLookupError):

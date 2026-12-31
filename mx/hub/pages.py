@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .disk_watch import Disk, Memo
-from .hub_state import Kept, key_path
+from .hub_state import Kept, LOOSE, key_path
 from .session.facts import Sources, Tracker
 
 
@@ -230,6 +230,33 @@ class Pages:
                 data["members"].append(session_member(Page(url=url, kind="session", session=session), tracker, self.clock.time()))
             self.kept.save(data)
 
+    def current(self, key: str) -> str:
+        """The unit that `key` names: its own, or that of the session it is the code or an earlier context of."""
+        if key == LOOSE or self.kept.state_file(key).exists():
+            return key
+        contexts = self.sources.contexts_of(key)
+        return next((c for c in reversed(contexts) if self.kept.state_file(c).exists()), contexts[-1] if contexts else key)
+
+    def addressed(self, body):
+        """A request's body, its "unit" the one it names now."""
+        return {**body, "unit": self.current(body["unit"])} if isinstance(body, dict) and isinstance(body.get("unit"), str) else body
+
+    def go_on(self, session: str, before: str, contexts: list[str]) -> bool:
+        """The unit of `before`, one of the `contexts` a session had before the one it runs in, is that one's from now on: its
+        pages, its place, the user's marks on it and the words in its box. False where `before` has no unit."""
+        with self.kept.lock:
+            was = self.kept.load(before)
+            if was is None:
+                return False
+            now = self.kept.load(session) or {"members": []}
+            members = {m["id"]: m for m in (*was["members"], *now["members"])}.values()
+            self.kept.goes_on({**was, "session": session, "members": [m for m in members if not stand_in(m)],
+                               "roots": {**was.get("roots", {}), **now.get("roots", {})}, "pinned": now.get("pinned") or was.get("pinned"),
+                               **{k: max(was.get(k) or 0, now.get(k) or 0) for k in ("visited", "dismissed")}}, session)
+            if not any(page_context(m) in (session, *contexts) for m in members):
+                self.adopt(session, next((m["tracker"] for m in members if stand_in(m)), None))
+        return True
+
 
 def agent_of(directory: Path | None) -> tuple[Path | None, tuple[str, ...]]:
     """The agent directory a path sits in or under, and the path's parts below it."""
@@ -325,6 +352,11 @@ def stand_in_key(path: str) -> str | None:
 
 def stand_in(member: dict) -> bool:
     return member["url"].startswith(STAND_IN)
+
+
+def page_context(member: dict) -> str | None:
+    """The context whose session page a unit's member is, None for a stand-in and for any other page."""
+    return Path(member["path"]).parent.name if member["kind"] == "session" and member.get("path") else None
 
 
 def page_records(session: str, roots: list[Path], cwd: str | None, memo: dict) -> Path | None:

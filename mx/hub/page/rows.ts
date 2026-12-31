@@ -1,6 +1,7 @@
 // The rail's rows and its lists. A row says of its unit, each as an icon and a number or a word with its meaning in its title: beside its
 // title, what asks for you; under it, in columns that line up from row to row, when its last turn ended, its context use, its host where
 // there are several, and its session's names. The rest is in its detail (`peek`).
+import type { Unreachable } from "./contract.ts";
 import { ACT_ICONS, icon, RAIL_ICONS } from "./icons.ts";
 import { contextUse } from "./limits.ts";
 import { pickedIn, type Findable } from "./finding.ts";
@@ -35,13 +36,26 @@ export interface Start {
   error: string | null;
   /** Where its first prompt went. */
   kept?: string;
+  /** Override title for a unit waiting to be read (resume, fork, handoff, link). */
+  title?: string;
+  /** Hub time the action landed at; the start waits until read_at >= at. */
+  at?: number | null;
+  /** Whether to frame the unit once it lands (only if the user stayed at `from`). */
+  frame?: boolean;
+  from?: string | null;
+  /** Whether landing should unhide the session's account (true for a start form submit). */
+  unhide?: boolean;
+  /** Callback invoked once the unit lands (e.g. handOff status/refusal). */
+  onLand?: (() => void) | null;
+  /** The rail lists its session already, in the context before. */
+  listed?: boolean;
 }
 
 export interface Rail {
   home: string;
-  hosts: Whole["hosts"];
+  hosts: readonly { host: string; unreachable: Unreachable | null }[];
   /** Those the tab says do not answer. */
-  silent: Whole["hosts"];
+  silent: readonly { host: string; unreachable: Unreachable | null }[];
   /** Those that record no session that closes unexpectedly. */
   missed: readonly string[];
   /** In the rail's order. */
@@ -138,7 +152,12 @@ export function unitRow(r: Rail, u: Placed, search?: { picked: boolean }): Row {
     ...(u.unreachable && u.copy && !u.forked ? [h<RailDo>("button", { className: "resume", textContent: `fork onto ${r.home}`, title: forkTitle(u, r.home), do: { fork: u.unit } })] : []));
 }
 
-const START_PHASES = { asked: "asking the hub to start it", environment: "loading the project's environment", session: "waiting for the session to register" };
+const START_PHASES = {
+  asked: "asking the hub to start it",
+  environment: "loading the project's environment",
+  session: "waiting for the session to register",
+  reading: "started, waiting for the hub to read it",
+};
 /** A start's row: its first prompt's first line as its title, and under it what its host is at; a failed one says why, with its dismissal and,
  * where no session came of it, the form again. */
 function startRow(r: Rail, s: Start): Row {
@@ -148,7 +167,7 @@ function startRow(r: Rail, s: Start): Row {
   return h("div", { className: `unit starting${s.error ? " failed" : ""}`, dataset: { ask: s.ask } },
     nav(landed ? s.unit : null, { className: "nav", ...(landed && { do: { go: s.unit! } }), title: kept([s.error ? `failed start: ${s.error}` : "starting",
       kept([s.shown, s.host !== r.home && `on ${s.host}`, s.harness, s.profile, s.model, s.effort, s.mode]).join(" · "), prompt && `first prompt: ${prompt}`, s.kept]).join("\n") },
-    h("span", { className: "mark", dataset: { state: s.error ? "failed" : "starting" } }), prompt.split("\n")[0] || `new session in ${s.shown}`, [],
+    h("span", { className: "mark", dataset: { state: s.error ? "failed" : "starting" } }), s.title || prompt.split("\n")[0] || `new session in ${s.shown}`, [],
     // a reason's first clause, before its advice; the whole is in the row's tooltip
     h("kbd", { className: "cap" }), [span("phase", s.error ? s.error.split("; ")[0]! : START_PHASES[s.phase ?? "asked"])]),
     ...(s.error ? [h("div", { className: "acts" },
@@ -186,12 +205,12 @@ export function killed(r: Rail): Row[] {
 }
 
 /** The project a session in `path` joins on the rail, as the hub names it: its directory's name, a leading dot dropped. */
-const projectNamed = (path: string) => path.replace(/\/+$/, "").split("/").pop()!.replace(/^\.+/, "");
+export const projectNamed = (path: string) => path.replace(/\/+$/, "").split("/").pop()!.replace(/^\.+/, "");
 /** The units pinned on top, in their places, then the rest as the view orders and groups them, the starts under them. */
 export function listed(r: Rail): Row[] {
   const numbered = r.units.filter((u) => u.number), rest = numbered.filter((u) => !u.place), pins = numbered.filter((u) => u.place);
   const groupOf = (u: Pick<Placed, "host" | "project">) => viewGroup(r.view, u);
-  const starts = r.starts.map((s) => ({ s, group: groupOf(r.units.find((u) => u.unit === s.unit) ?? { host: s.host, project: projectNamed(s.project) }) }));
+  const starts = r.starts.filter((s) => !s.listed).map((s) => ({ s, group: groupOf(r.units.find((u) => u.unit === s.unit) ?? { host: s.host, project: projectNamed(s.project) }) }));
   const groups = r.view.group ? [...new Set([...rest.map(groupOf), ...starts.map((s) => s.group)])].sort((a, b) => a.localeCompare(b)) : [""];
   return [...pins.map((u) => unitRow(r, u)), ...groups.flatMap((g) => {
     const rows = [...rest.filter((u) => groupOf(u) === g).map((u) => unitRow(r, u)), ...starts.filter((s) => s.group === g).map((s) => startRow(r, s.s))];
@@ -254,4 +273,42 @@ export function peek(u: Placed, current: string | null, manyHosts: boolean): Row
       u.tree && copyable("tree", u.tree, u.tree, `the tree it works on${u.repo ? ` in ${u.repo}` : ""}: a click copies it`),
       u.session && copyable("session", u.session, u.session, "a click copies the session id"),
       u.started && span("started", `first seen ${dayClock(u.started * 1000)}`)]))];
+}
+
+export interface KeyedRow {
+  key: string;
+  json: string;
+}
+
+/** Stable identity of a rail row for keyed patching: unchanged rows keep their DOM node. */
+export function rowKey(row: Row, index: number): string {
+  const ds = row.props.dataset;
+  if (ds?.unit !== undefined) return `${row.props.className?.includes("died") ? "k:" : "u:"}${ds.unit}`;
+  if (ds?.ask !== undefined) return `s:${ds.ask}`;
+  if (ds?.section !== undefined) return `h:${ds.section}`;
+  if (row.props.do && "move" in row.props.do) return `m:${row.props.do.move.join(">")}`;
+  if (row.props.className === "more" || row.props.className === "kills-missed") return row.props.className;
+  if (row.tag === "h2") return `h2:${row.props.textContent ?? index}`;
+  return `i:${index}`;
+}
+
+export type ListPlan =
+  | { sameOrder: true; changed: number[] }
+  | { sameOrder: false; keep: (number | null)[] };
+
+/** Diffs a keyed list against what is on screen: unchanged rows keep their index in `keep`, and `changed` names only those that must be mounted. */
+export function planList(prev: readonly KeyedRow[], next: readonly KeyedRow[]): ListPlan {
+  const sameOrder = prev.length === next.length && prev.every((p, i) => p.key === next[i]!.key);
+  if (sameOrder) {
+    const changed: number[] = [];
+    for (let i = 0; i < next.length; i++) if (prev[i]!.json !== next[i]!.json) changed.push(i);
+    return { sameOrder: true, changed };
+  }
+  const byKey = new Map<string, number>(), keep: (number | null)[] = [];
+  for (let i = 0; i < prev.length; i++) if (!byKey.has(prev[i]!.key)) byKey.set(prev[i]!.key, i);
+  for (let j = 0; j < next.length; j++) {
+    const i = byKey.get(next[j]!.key);
+    keep.push(i !== undefined && prev[i]!.json === next[j]!.json ? i : null);
+  }
+  return { sameOrder: false, keep };
 }

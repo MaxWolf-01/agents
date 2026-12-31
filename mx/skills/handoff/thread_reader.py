@@ -14,10 +14,10 @@ A thread from there is quoted in that handoff's words where it has none of the u
 
 Each thread it names becomes an open ticket in the tracker it belongs to, with the user's words, a priority and the reason for
 it. Until somebody has looked whether the ticket should be there, the tracker lets nobody claim it (`tracker new --unchecked`).
-Nothing of the user's work for an employer goes into another project's tracker. A context that ran at an employer's gets
-tickets in the employer's projects alone. In any other, a thread is held back where the model takes it for that work or is in
+Nothing of the user's work for an employer goes into another project's tracker. A context that ran in an employer's directory, or
+on an employer's account in one that is gone or not known, gets tickets in the employer's projects alone. In any other, a thread is held back where the model takes it for that work or is in
 doubt, or where the ticket as it would be written says so by what the user declares (`employers.py`). An older handoff whose
-context ran at an employer's is not read, unless the agent repo is the employer's too.
+context ran at an employer's by that rule is not read, unless the agent repo is the employer's too.
 A thread that gets no ticket is kept with the reason.
 What was found goes to stdout and into the context's directory (`found_threads.py`), from which the
 page of each context that picked the handoff up shows it, and those pages are rendered again.
@@ -38,21 +38,22 @@ import sys
 import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, NamedTuple
 
 import tyro
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / beside) for beside in ("skills/session-page", "skills/tracker", "adapters")]
+import agent_repo  # noqa: E402
 import employers  # noqa: E402
 import found_threads  # noqa: E402
 from agent_repo import TICKETS, tickets_at  # noqa: E402
 from base_harness import by_context, homes, read_transcript, transcript_of  # noqa: E402
-from earlier import OWN  # noqa: E402
 from found_threads import THREADS, Thread  # noqa: E402
+from said_before import Record, records_in, typed_in  # noqa: E402
 from session_dir import SESSIONS, pages_directory  # noqa: E402
-from session_page import ANSWER_LINE, PAGE, Question, RecordError, ToDo, goes_on_in, numbered, read_turn, said, writes  # noqa: E402
+from session_page import ANSWER_LINE, PAGE, Question, ToDo, goes_on_in  # noqa: E402
 
 INSTRUCTIONS = Path(__file__).with_name("READER.md")
 MODEL_RUNS = Path(__file__).resolve().parents[1] / "model-runs" / "model-runs"
@@ -62,7 +63,6 @@ TIMEOUT_S = 300
 REPLY = 1200  # characters of what the agent wrote before each message
 OPENING = 260  # characters of a ticket's brief
 RETIRED_DAYS = 40  # how long a ticket that left its tracker is still listed
-PICKED_UP = "Continue from "  # what the line a pickup starts on opens with, which no user worded
 HANDOFF = re.compile(r"[\w.-]+\.md\b")  # the name of one, wherever a text has it
 SESSION = re.compile(r"\A---\n(?:(?!---$).*\n)*?session: *([\w-]+)", re.M)  # the one a handoff says wrote it
 QUOTED = re.compile(r'"[^"\n]+"|“[^”]+”|^>.*', re.M)
@@ -84,16 +84,6 @@ class Handoff:
 class Tracker:
     texts: dict[str, str]  # each ticket, ADR and research note, by its path in the agent repo
     left: list[str]  # the slugs of the tickets that left it of late
-
-
-@dataclass(frozen=True)
-class Record:
-    """A turn record of the session's page."""
-
-    at: datetime
-    name: str
-    text: str
-    items: tuple[Question | ToDo, ...]  # what it asks of the user; empty where it does not parse
 
 
 @dataclass(frozen=True)
@@ -196,7 +186,7 @@ def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
     given = "\n\n".join([*(tracker_text(*t) for t in trackers.items()), f"<handoff>\n{handoff.text.strip()}\n</handoff>",
                          *(f'<older-handoff name="{Path(h.name).name}">\n{h.text.strip()}\n</older-handoff>' for h in older), "<messages>\n" + "\n\n".join(lines) + "\n</messages>"])
     answer, cost = ask(given, list(trackers))
-    ran_at = employers.ran_at(them, home, next(iter(worked_in(entries)), ""))
+    ran_at = theirs(them, home, entries)
     held = {name: {*map(name_of, t.texts), *t.left} for name, t in trackers.items()}
     return Found(called(session), handoff, older, left_out, answer["threads"], them, ran_at, {name: projects[name] for name in trackers}, held, unread, typed, cost)
 
@@ -222,12 +212,27 @@ def older_than(handoff: Handoff, at: int) -> list[Handoff]:
 def where_it_ran(handoff: Handoff, them: list[employers.Employer]) -> str:
     """What says that the context that wrote the handoff ran at an employer's; empty where nothing on this host does."""
     ran = ((home, t) for session in SESSION.findall(handoff.text)[:1] for home in homes() if (t := transcript_of(home, session)))
-    return next((employers.ran_at(them, home, next(iter(worked_in(read_transcript(t))), "")) for home, t in ran), "")
+    return next((theirs(them, home, read_transcript(t)) for home, t in ran), "")
 
 
-def typed_in(entries: list[dict]) -> list[tuple[datetime, str]]:
-    """What the user typed, short of the base harness's own commands and the line that picked a handoff up."""
-    return [(at, text) for at, text in said(entries) if not OWN.match(text) and not text.startswith(PICKED_UP)]
+def theirs(them: list[employers.Employer], home: Path, entries: list[dict]) -> str:
+    """What says that a context on the account `home` ran at an employer's; empty where nothing does.
+
+    The first directory it worked in that is an employer's or in a project decides, a worktree by the checkout it is of.
+    The account decides only where that directory is gone, as a removed worktree is, or none is named: the user's own work runs on an employer's too."""
+    places = worked_in(entries)
+    for place in places:
+        top = project_top(place)
+        if employers.owns(them, place) or top and employers.owns(them, agent_repo.main_checkout(top) or top):
+            return f"its session ran in {place}"
+        if top:
+            return ""
+        if not os.path.isdir(place):
+            break
+    else:
+        if places:
+            return ""
+    return employers.ran_at(them, home, "")
 
 
 def replies(entries: list[dict]) -> list[tuple[datetime, str]]:
@@ -245,26 +250,14 @@ def talk(typed: list[tuple[datetime, str]], replied: list[tuple[datetime, str]])
 def records_of(session: str, repos: Iterable[Path], entries: list[dict], at: float) -> list[Record]:
     """The records of the session's page written by the time `at`, wherever its directory is: with an account, or in an agent repo it ended in."""
     places = [pages_directory(home, session) for home in homes()] + [repo / SESSIONS.name / session for repo in repos]
-    paths = next((found for place in places if (found := numbered(place / "turns"))), [])
-    wrote = {target.name: when for when, target in sorted(writes(entries), reverse=True) if target.parts[-3:-1] == (session, "turns")}
-    return [record for path in paths if (record := record_at(path, wrote.get(path.name))).at.timestamp() <= at]
-
-
-def record_at(path: Path, wrote: datetime | None) -> Record:
-    """The record, from its stamp or the call that `wrote` it, whichever is earlier. The file's time comes last: in an agent repo it is the checkout's."""
-    try:
-        turn = read_turn(path)
-    except (RecordError, UnicodeDecodeError):  # its text can be read all the same
-        turn = None
-    at = min(filter(None, (turn and turn.written, wrote)), default=None) or datetime.fromtimestamp(path.stat().st_mtime, UTC)
-    items = (*turn.questions, *turn.todos) if turn else ()
-    return Record(at, path.stem, path.read_text(errors="replace").strip(), tuple(item for item in items if isinstance(item, Question | ToDo)))
+    records = next((found for place in places if (found := records_in(place, entries))), [])
+    return [record for record in records if record.at.timestamp() <= at]
 
 
 def conversation(spoken: list[tuple[datetime, str, str]], records: list[Record]) -> list[str]:
     """What was said and the records, as they came, each message with what the records before it asked."""
     lines = [(said[0], shown(said, {item.tag: item for record in records if record.at < said[0] for item in record.items})) for said in spoken]
-    lines += [(r.at, f'<record turn="{r.name}" written="{r.at:%Y-%m-%dT%H:%M}">\n{r.text}\n</record>') for r in records]
+    lines += [(r.at, f'<record turn="{r.path.stem}" written="{r.at:%Y-%m-%dT%H:%M}">\n{r.text}\n</record>') for r in records]
     return [text for _, text in sorted(lines, key=lambda line: line[0])]
 
 

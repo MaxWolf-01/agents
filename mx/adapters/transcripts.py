@@ -28,6 +28,12 @@ SHELLS = {"Bash": "command"}
 
 # How a message of `mx/bin/job`'s opens, with the job's name.
 JOB_SAYS = re.compile(r"Job (\S+) (?:ended with exit|is still running|lost its runner)")
+# What stands in a request that `mx/adapters/idle-caches` types into a session.
+ASKED_BY = "(asked by idle-caches, not by the user)"
+# What a message ends in that one session sends another by `mx/adapters/sessions tell`, with the sender's code.
+TO_ANSWER = "(To answer: `sessions tell --to {}`, with the message on stdin.)"
+# The line a pickup starts on, which the user pastes or the hub types.
+PICKUP_LINE = re.compile(r"^Continue from .*\bfirst run\b.*\bpickup\.py\b.*\n?", re.M)
 JOB_FAILED = re.compile(r"Job \S+ (?:ended with exit (?!0\b)|lost its runner)")
 
 

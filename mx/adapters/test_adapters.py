@@ -188,8 +188,9 @@ def test_each_name_that_stays_is_one_an_adapter_holds() -> None:
 
 @pytest.mark.parametrize("model, harness", [
     ("gemini-4-neon", "agy"), ("gemini-4-neon-low", "agy"), ("opus", "claude"), ("a-gemini-4", "claude"), ("", "claude"),
+    ("agy/claude-opus-5-5", "agy"), ("claude/gemini-4-neon", "claude"), ("else/gemini-4-neon", "claude"),
 ])
-def test_a_model_runs_on_the_adapter_that_claims_it_and_on_claude_code_where_none_does(model: str, harness: str) -> None:
+def test_a_model_runs_on_the_adapter_it_names_or_that_claims_it_and_on_claude_code_where_none_does(model: str, harness: str) -> None:
     assert for_model(model) == harness
 
 

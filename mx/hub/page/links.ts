@@ -36,6 +36,8 @@ export function targetOf(net: Net, href: string, U: string | null): { host: stri
 
 /** The address the hub tab opens at with the list of what waits on you open, and a link to it. */
 export const WAITING = "/#waiting";
+/** What an address asks of that list, by its fragment, whatever unit the address is at: to show it, or to put it away where it is open. */
+export const listAsked = (hash: string): "show" | "toggle" | null => (hash === "#waiting" ? "show" : hash === "#waiting-toggle" ? "toggle" : null);
 /** A link the tab follows itself, asking the hub nothing: the list of what waits on you, or a unit by its address. */
 export function within(net: Net, href: string, U: string | null): { waiting: true } | { go: string } | null {
   if (href === net.origin + WAITING) return { waiting: true };
