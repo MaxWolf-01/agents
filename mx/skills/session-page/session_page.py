@@ -2324,14 +2324,14 @@ def headline(t: Turn | Chat) -> str:
 
 
 def right_rail(v: View, now: datetime) -> str:
-    """What there is to look at, between the links to the sessions that continued this one and what the agent is doing
-    now (`now_entry`)."""
+    """What there is to look at, under the links to the sessions that continued this one, then the agent's steps, then the
+    threads found at the handoff."""
     session = v.session
     later = "".join(session_end(session, s) for s in session.following)
     return f"""
   <aside class="right-rail" id="right-rail" aria-label="right rail">
-    <div class="right-rail-head" data-keys="below"><h2 class="v-meta">to look at</h2><button type="button" class="ib fold" id="fold-right-rail" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the right rail"{tip("Fold the right rail" + chr(10) + "The question rail gets the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{now_entry(session.plan, now)}{later}
-    <aside id="{COLUMN}" aria-label="to look at">{to_look_at(v.links) or '<p class="v-meta">no turn links anything yet</p>'}</aside>
+    <div class="right-rail-head" data-keys="below"><h2 class="v-meta">to look at</h2><button type="button" class="ib fold" id="fold-right-rail" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the right rail"{tip("Fold the right rail" + chr(10) + "The question rail gets the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{later}
+    <aside id="{COLUMN}" aria-label="to look at">{to_look_at(v.links) or '<p class="v-meta">no turn links anything yet</p>'}</aside>{steps(session.plan, now)}{found_at_handoff(session)}
   </aside>"""
 
 
@@ -2379,16 +2379,75 @@ def link_row(l: Linked) -> str:
             f'<a class="v-num turn-ref" href="#t{l.turn.key}"{tip(f"Turn {l.turn.key} links it" + chr(10) + strip_tags(inline(l.turn.headline)))}>{l.turn.key}</a></li>')
 
 
+STEPS_SHOWN = 5  # of a group, before the rest is asked for
+
+
+def steps(plan: tuple[PlanStep, ...], now: datetime) -> str:
+    """The plan's steps still to do, in two groups: those under way or run by something in the background, under what the
+    agent does this moment (`now_entry`), and those to come, which show unfolded where they are all there is."""
+    undone = [s for s in walk(plan) if s.state != "done"]
+    under_way = [s for s in undone if s.state == "doing" or s.jobs]
+    planned = [s for s in undone if s not in under_way]
+    return (f'\n    <section class="steps{"" if undone else " none"}" aria-label="steps">'
+            + step_group("now", under_way, True, f'<li class="s-live">{now_entry(plan, now)}</li>')
+            + (step_group("planned", planned, not under_way) if planned else "") + "</section>")
+
+
+def step_group(name: str, some: list[PlanStep], opened: bool, first: str = "") -> str:
+    rows = [step_row(s) for s in some]
+    rest = rows[STEPS_SHOWN:]
+    more = (f'<details class="more-links" id="steps-{name}-more"><summary class="fold-head">{FOLD_CHEVRON}<span>{len(rest)} more</span></summary><ul>{"".join(rest)}</ul></details>'
+            if rest else "")
+    return (f'<details class="more-links s-group{"" if some else " none"}" id="steps-{name}"{" open" if opened else ""}><summary class="fold-head">{FOLD_CHEVRON}<span>{name}</span>'
+            f'<b class="v-num">{len(some) or ""}</b></summary><ul>{first}{"".join(rows[:STEPS_SHOWN])}</ul>{more}</details>')
+
+
+def step_row(step: PlanStep) -> str:
+    """A plan step: its state's mark, its words, what runs it and what to look at for it."""
+    jobs = "".join(f'<span class="s-job v-meta"{tip("Runs in the background" + chr(10) + "whether or not a turn does")}>{ICONS["term"]}{esc(j)}</span>' for j in step.jobs)
+    see = "".join(f'<a class="s-link" href="{esc(href(path))}" target="_blank" rel="noopener" {ARTEFACT}="{esc(resolved(path, ROOT.get(), DIRECTORY.get()))}"'
+                  f'{tip(artefact_type(path)[1] + chr(10) + path)}>{ICONS[artefact_type(path)[0]]}</a>' for path in step.see)
+    return (f'<li class="s-{step.state}"><i{tip(STATE_TIPS[step.state])}></i><span class="s-txt"><span class="s-words">{inline(step.text)}</span>{jobs}</span>{see}</li>')
+
+
 def now_entry(plan: tuple[PlanStep, ...], now: datetime) -> str:
-    """The right rail's first entry, which opens the log: what the agent is doing, which log.js writes while a turn is
-    under way. Between turns it says what runs in the background, and shows only where something does."""
+    """The first row of the steps under way, which opens the log: what the agent is doing, which log.js writes while a turn is
+    under way. Where that row stands by itself (log.js), it says between turns what runs in the background."""
     background = [step for step in walk(plan) if step.jobs and step.state != "done"]
     more = f" and {len(background) - 1} more" if len(background) > 1 else ""
     between = (f'<span class="between"{tip("Runs in the background" + chr(10) + "whether or not a turn does")}>{ICONS["term"]}'
                f'<span>{strip_links(inline(background[0].text))}{more}</span></span>') if background else ""
-    return (f'\n    <button type="button" class="now{" runs" if between else ""}" id="now" aria-controls="log" aria-expanded="false" '
+    return (f'<button type="button" class="now{" runs" if between else ""}" id="now" aria-controls="log" aria-expanded="false" '
             f'aria-keyshortcuts="l" data-src="{LOG}?{now:%Y%m%d%H%M%S%f}" data-live="{LIVE}"{tip("Under way now" + chr(10) + "Opens its log.")}>'
             f'<span class="now-line"></span>{between}</button>')
+
+
+def found_at_handoff(session: Session) -> str:
+    """The user's threads the context before left without a home (`found_threads.py`), under a line that says how many were found
+    and how many became a ticket: the filed ones, then those that got no ticket or whose ticket left its tracker again, each with
+    its words and the reason. `data-find` is what page.js keeps that it was opened by."""
+    threads = session.threads
+    if threads is None:
+        return ""
+    if not threads.ended or threads.failed:
+        says = (f"The context before could not be read for threads of yours that no ticket holds: {esc(threads.failed)}" if threads.failed else
+                f"The context before is being read for threads of yours that no ticket holds, since {threads.at:%H:%M}.")
+        return f'\n    <p class="t-thread">{says}</p>'
+    if not threads.found:
+        return ""
+
+    def row(t: Thread) -> str:
+        title = f'<a href="{esc(Path(t.ticket).as_uri())}" target="_blank" rel="noopener">{esc(t.title)}</a>' if t.ticket and not t.left else esc(t.title)
+        return f'<p class="t-thread">{title}<q>{esc(t.words)}</q><span>{esc(t.left or t.note)}</span></p>'
+
+    tickets, others = [t for t in threads.found if not t.dropped], [t for t in threads.found if t.dropped]
+    found = len(threads.found)
+    became = "none became a ticket" if not tickets else f"{len(tickets)} became {'a ticket' if len(tickets) == 1 else 'tickets'}"
+    says = tip("Threads of yours that no ticket held" + chr(10) + "At the handoff, what you typed in the context before was read for them.")
+    without = '<p class="t-thread-head v-meta">no ticket, and why</p>' if others else ""
+    return (f'\n    <details class="more-links threads" id="threads" data-find="{esc(session.previous)}"><summary class="fold-head"{says}>{FOLD_CHEVRON}'
+            f'<span>{found} thread{"s" if found > 1 else ""} found at the handoff, {became}</span><span class="ask-state" role="img" aria-label="Not opened yet"></span></summary>'
+            f'{"".join(map(row, tickets))}{without}{"".join(map(row, others))}</details>')
 
 
 def session_end(session: Session, other: str) -> str:
@@ -2450,8 +2509,6 @@ ICONS = {
     "x": svg('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'),
     "wait": svg('<path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/>'
                 '<path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/>', 15),
-    "next": svg('<circle cx="12" cy="12" r="9"/>', 15),
-"doing": '<span class="ring" aria-hidden="true"></span>',
     "open": svg('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
     "note": svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
     "attach": svg('<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>', 15),
@@ -2525,90 +2582,25 @@ def button(icon: str, key: str, act: str, says: str, cls: str = "") -> str:
             f'aria-label="{esc(says.split(chr(10))[0])}"{tip(says)}>{ICONS[icon]}</button>')
 
 
-STATE_TIPS = {"wait": "Waits on you\nThe calls under it hold it up.", "doing": "In flight\nUnder way now.",
-              "next": "Next\nNothing needed from you yet.", "done": "Landed\nMerged or shipped, at the time beside it."}
-
-
-NEXT = 3  # the steps to come that the right rail shows before the rest is asked for
-
-
-def rest_of(section: str, says: str, rows: str, opened: bool = False) -> str:
-    """The rows of a section past those it shows, folded unless `opened`."""
-    return f'<details class="rest" id="rest-{section}"{" open" if opened else ""}><summary class="fold-head v-meta">{FOLD_CHEVRON}<span>{says}</span></summary>{rows}</details>'
-
-
-def landed_steps(landed: list[PlanStep]) -> str:
-    """What landed, the newest first: that one shown, the others folded."""
-    first, *rest = (step_row(s, 0) for s in landed)
-    return f'<div class="t-gap"></div>{first}' + (rest_of("landed", f"{len(rest)} more", "".join(rest)) if rest else "")
-
-
-def next_steps(coming: list[str], under_way: list[str]) -> str:
-    """The plan's steps to come, the first NEXT of them shown, the others and those under way folded."""
-    rest = coming[NEXT:]
-    says = ", ".join([f"{len(rest)} more"] * bool(rest) + [f"{len(under_way)} under way"] * bool(under_way))
-    folded = rest_of("next", says, "".join(rest) + ('<div class="t-gap"></div>' if rest and under_way else "") + "".join(under_way)) if says else ""
-    return ('<div class="t-gap"></div>' if coming or folded else "") + "".join(coming[:NEXT]) + folded
+STATE_TIPS = {"wait": "Waits on you\nWhat holds it up stands in the question rail.", "doing": "Under way", "next": "To come\nNothing needed from you yet."}
 
 
 def question_rail(v: View) -> str:
-    """The tasks, in the order the user should look at them: what needs them, each call and to-do under the
-    plan step it holds up, those no step names first; the plan's next steps (`next_steps`); what landed last
-    (`landed_steps`); the threads the context before left without a home (`threads_list`); what was answered, folded. Each row's icon or tag says which of them it is.
-    The plan's steps are drawn as the plan nests them, a step the user holds up at the top level.
+    """What waits on the user, each question and to-do with the plan's steps it holds up, those that hold up none first and the others in the
+    plan's order; what they asked; and last, folded, what they answered.
     Every item's card waits in the page's dialog (`card_dialog`)."""
-    open_rows = {q.handle: decide_row(t, q) for t, q in v.waiting} | {d.tag: todo_row(t, d) for t, d in v.todos}
-    named = {tag for step in walk(v.session.plan) if step.state != "done" for tag in step.waits}
-    sections: dict[str, list[str]] = {"needs": [row for handle, row in open_rows.items() if handle not in named], "doing": [], "next": []}
-    drawn: set[str] = set()  # a call two steps wait on is drawn under the first
-
-    def visit(step: PlanStep, parent: str | None, depth: int) -> None:
-        held = [open_rows[t] for t in dict.fromkeys(step.waits) if t in open_rows and t not in drawn]
-        drawn.update(t for t in step.waits if t in open_rows)
-        section = None if step.state == "done" else "needs" if held else "doing" if step.state == "doing" else "next"
-        depth = depth + 1 if section is not None and section == parent and section != "needs" else 0
-        if section:
-            # a step whose calls were all answered waits on nothing, whatever the plan still says
-            shown = replace(step, state="next") if step.state == "wait" and not held else step
-            sections[section].append(step_row(shown, depth) + "".join(held))
-        for under in step.under:
-            visit(under, section, depth)
-
-    for step in v.session.plan:
-        visit(step, None, -1)
-    landed = sorted((s for s in walk(v.session.plan) if s.state == "done" and s.landed), key=lambda s: s.landed, reverse=True)
-    count = len(v.waiting) + len(v.todos)
-    body = (went_on(v.session) + brought(v.session) + "".join(sections["needs"]) + next_steps(sections["next"], sections["doing"])
-            + (landed_steps(landed) if landed else "")
-            + threads_list(v.session.threads)
-            + answered_list(v.session) + asks_list(v))
+    holds: dict[str, list[PlanStep]] = {}
+    for step in walk(v.session.plan):
+        for tag in dict.fromkeys(step.waits if step.state != "done" else ()):
+            holds.setdefault(tag, []).append(step)
+    open_rows = {q.handle: decide_row(t, q, holds.get(q.handle, [])) for t, q in v.waiting} | {d.tag: todo_row(t, d, holds.get(d.tag, [])) for t, d in v.todos}
+    items = [row for tag, row in open_rows.items() if tag not in holds] + [open_rows[tag] for tag in holds if tag in open_rows]
+    count = len(items)
     return f"""
     <section class="question-rail" id="{QUESTIONS}" aria-labelledby="question-rail-title" tabindex="-1">
       <div class="t-head" data-keys="below"><h2 class="unseen" id="question-rail-title">Question rail</h2>{newest_control(v.rows)}<span class="grow"></span>{button("play", "", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "] and o open the first by key.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-question-rail" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the question rail"{tip("Fold the question rail" + chr(10) + "The turns get the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
-      <div class="t-list" data-keys="below"><div class="t-sent" id="sent" hidden></div>{body}</div>
+      <div class="t-list" data-keys="below"><div class="t-sent" id="sent" hidden></div>{went_on(v.session)}{brought(v.session)}{"".join(items)}{asks_list(v)}{answered_list(v.session)}</div>
     </section>"""
-
-
-def threads_list(threads: Threads | None) -> str:
-    """The user's threads the context before left without a home: those filed as tickets, then those that got none or whose ticket
-    left its tracker again, each with its words and the reason."""
-    if threads is None:
-        return ""
-    if not threads.ended or threads.failed:
-        says = (f"The context before could not be read for your threads without a home: {esc(threads.failed)}" if threads.failed else
-                f"The context before is being read for your threads without a home, since {threads.at:%H:%M}.")
-        return f'<p class="t-thread">{says}</p>'
-    if not threads.found:
-        return ""
-
-    def row(t: Thread) -> str:
-        title = f'<a href="{esc(Path(t.ticket).as_uri())}" target="_blank" rel="noopener">{esc(t.title)}</a>' if t.ticket and not t.left else esc(t.title)
-        return f'<p class="t-thread">{title}<q>{esc(t.words)}</q><span>{esc(t.left or t.note)}</span></p>'
-
-    tickets, others = [t for t in threads.found if not t.dropped], [t for t in threads.found if t.dropped]
-    says = ", ".join(f"{len(some)} {became}" for some, became in ((tickets, "filed"), (others, "dropped")) if some)
-    dropped = '<p class="t-thread-head v-meta">dropped, and why</p>' if tickets and others else ""
-    return rest_of("threads", f"threads you left: {says}", "".join(map(row, tickets)) + dropped + "".join(map(row, others)), opened=True)
 
 
 def went_on(session: Session) -> str:
@@ -2656,7 +2648,7 @@ def answered_list(session: Session) -> str:
     if not items:
         return ""
     count = sum(out is not None for _, out in items)
-    return (f'<details class="past-list"{"" if count else " hidden"}><summary class="fold-head v-meta" aria-keyshortcuts="A">{FOLD_CHEVRON}<span>answered <b class="v-num">{count}</b></span></summary>'
+    return (f'<details class="past-list"{"" if count else " hidden"}><summary class="fold-head v-meta" aria-keyshortcuts="A">{FOLD_CHEVRON}<span>your answers <b class="v-num">{count}</b></span></summary>'
             f'{"".join(past_row(i, out) for i, out in items)}</details>')
 
 
@@ -2671,7 +2663,7 @@ def asks_list(v: View) -> str:
     before = [context.name for context in sessions_before(v.session.directory)]
     return (f'<section class="asks" id="asks" aria-labelledby="asks-title" data-before="{esc(json.dumps(before))}"><h3 class="v-meta" id="asks-title">what you asked</h3>'
             f'{behind_line(v.behind)}<div class="asks-list" id="asks-list">{"".join(ask_row(q, v.session.directory) for q in v.asked)}</div>'
-            f'<details class="asks-earlier" id="asks-earlier" hidden><summary class="fold-head v-meta">{FOLD_CHEVRON}<span>answered before the handoff <b class="v-num"></b></span></summary><div class="asks-list"></div></details></section>')
+            f'<details class="asks-earlier" id="asks-earlier" hidden><summary class="fold-head v-meta">{FOLD_CHEVRON}<span>earlier, before the handoff <b class="v-num"></b></span></summary><div class="asks-list"></div></details></section>')
 
 
 def behind_line(b: Behind) -> str:
@@ -2737,38 +2729,29 @@ def card_anchor(item: Question | TicketQuestion | ToDo) -> str:
     return ticket_question_anchor(item) if isinstance(item, TicketQuestion) else item.tag.lower()
 
 
-def step_row(step: PlanStep, depth: int) -> str:
-    """A plan step: its state's icon, its words, when it landed, what runs it and what to look at for it."""
-    when = f' <span class="t-when v-meta">{esc(step.landed)}</span>' if step.landed else ""
-    jobs = "".join(f'<span class="t-job v-meta"{tip("Runs in the background" + chr(10) + "whether or not a turn does")}>{ICONS["term"]}{esc(j)}</span>'
-                   for j in step.jobs)
-    see = "".join(f'<a class="ib" href="{esc(href(path))}" target="_blank" rel="noopener" {ARTEFACT}="{esc(resolved(path, ROOT.get(), DIRECTORY.get()))}"'
-                  f'{tip(artefact_type(path)[1] + chr(10) + path)}>{ICONS[artefact_type(path)[0]]}</a>' for path in step.see)
-    return (f'<div class="t-task {step.state}" style="--d:{depth}"><span class="si"{tip(STATE_TIPS[step.state])}>{ICONS[step.state]}</span>'
-            f'<span class="t-txt">{inline(step.text)}{when}{jobs}</span>{see}</div>')
-
-
 def wait_button() -> str:
     """What sends "wait what" for an item: something is off with it, which RULES.md has the agent work out."""
     return button("what", "w", "wait", "Wait what\nSomething is off with it, and the agent says it again. A note says what, where you know.")
 
 
-def item_row(handle: str, kind: str, card: str, tag: str, headline: str, picks: str, data: str = "") -> str:
-    """One item of the question rail: its tag, which opens its card, its headline, its note, and what
-    picks an answer for it. Its height stays the same whatever has the focus."""
+def item_row(handle: str, kind: str, card: str, tag: str, headline: str, picks: str, holds: list[PlanStep], data: str = "") -> str:
+    """One item of the question rail: its tag, which opens its card, its headline, its note, what
+    picks an answer for it, and the steps it `holds` up. Its height stays the same whatever has the focus."""
+    held = (f'<span class="holds"{tip(f"{"This step waits" if len(holds) == 1 else "These steps wait"} for it")}>{ICONS["wait"]}'
+            f'<span>{strip_links("; ".join(inline(s.text) for s in holds))}</span></span>') if holds else ""
     return (f'<div class="t-row" data-handle="{esc(handle)}" data-kind="{kind}" data-card="{card}"{data}>'
             f'<a class="qt v-num" href="#{card}">{tag}</a><span class="t-h">{headline}</span>'
             f'<span class="t-acts">{button("note", "n", "note", "Add a note" + chr(10) + "n works from anywhere on the page.")}</span>'
-            f'<span class="t-pick">{picks}{wait_button()}</span></div>')
+            f'<span class="t-pick">{picks}{wait_button()}</span>{held}</div>')
 
 
-def decide_row(turn: Turn, q: Question | TicketQuestion) -> str:
+def decide_row(turn: Turn, q: Question | TicketQuestion, holds: list[PlanStep]) -> str:
     if isinstance(q, TicketQuestion):
-        return item_row(q.handle, "decide", ticket_question_anchor(q), esc(q.tag), row_headline(q), "")
+        return item_row(q.handle, "decide", ticket_question_anchor(q), esc(q.tag), row_headline(q), "", holds)
     pills = "".join(f'<button type="button" class="pill" data-pick="{o.letter}" aria-keyshortcuts="{o.letter}"'
                     f'{tip(chr(10).join([strip_tags(inline(o.text))] + [f"{name}: {strip_tags(inline(getattr(o, key)))}" for key, name in (("leads", "Leads to"), ("gives", "Gives"), ("costs", "Costs")) if getattr(o, key)]))}>'
                     f'{o.letter}</button>' for o in q.options)
-    return item_row(q.handle, "decide", q.tag.lower(), q.tag, row_headline(q), pills,
+    return item_row(q.handle, "decide", q.tag.lower(), q.tag, row_headline(q), pills, holds,
                     f' data-options="{"".join(o.letter for o in q.options)}"')
 
 
@@ -2780,10 +2763,10 @@ def row_headline(item: Question | TicketQuestion | ToDo) -> str:
     return f"{words} {for_ticket(item)}" if isinstance(item, Question) and item.ticket else words
 
 
-def todo_row(turn: Turn, d: ToDo) -> str:
+def todo_row(turn: Turn, d: ToDo, holds: list[PlanStep]) -> str:
     picks = (button("check", "d", "done", "Done" + chr(10) + "The batch tells the agent.")
              + button("x", "x", "dismissed", "Dismiss it" + chr(10) + "It leaves the list when you send."))
-    return item_row(d.handle, "do", d.tag.lower(), d.tag, strip_links(inline(d.headline)), picks)
+    return item_row(d.handle, "do", d.tag.lower(), d.tag, strip_links(inline(d.headline)), picks, holds)
 
 
 def strip_links(html_text: str) -> str:

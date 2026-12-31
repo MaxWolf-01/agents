@@ -36,12 +36,14 @@ import pytest
 from hypothesis import given, settings, strategies as st
 
 import base_harness
+import found_threads
 import session_page
+from found_threads import Thread
 from session_checks import (
     ACCOUNT_VARIABLE, DRAWN, SESSION, SPOKEN_AFTER, TURN_ANCHOR, anchors, answered_rows, appended, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
 )
 from session_page import (
-    AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block,
+    AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LOG, PAGE, PREVIOUS, QUESTIONS, SESSIONS, Turn, View, account, account_name, block,
     chat_path, RecordError, chat_record, inline, note_account, pages_directory, read_session, render_session, said, write_page, writes,
 )
 
@@ -1210,15 +1212,14 @@ def test_a_wait_what_line_leaves_its_item_waiting(tmp_path: Path) -> None:
 def test_a_question_leaves_the_top_once_the_plan_step_naming_it_is_done(tmp_path: Path) -> None:
     """what-waits-on-you-rethought, max's Q3: a question settled by what happened, a merge on his
     review comment, leaves once the plan step naming it goes done, with no answer line. While the
-    step is open it waits, its row drawn once, under the step it holds up; the turn that asked shows
+    step is open it waits, its row drawn once, with the step it holds up; the turn that asked shows
     what settled it."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     (directory / "plan").write_text("doing Force-push devops | waits Q1\n  next Post the message | waits A3\n")
     v = view_of(directory, transcript)
     assert waiting(v) == ["Q1"] and [d.handle for _, d in v.todos] == ["A3"]
     tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    row = 'class="t-row" data-handle="Q1"'
-    assert tasks.count(row) == 1 and tasks.index("Force-push devops<") < tasks.index(row)
+    assert tasks.count('class="t-row" data-handle="Q1"') == 1 and text_of(row_of(tasks, "Q1")).endswith("Force-push devops")
 
     (directory / "plan").write_text("# the plan\ndone Force-pushed #4 and #5 | settles Q1\n  done Posted it | waits A3\n")
     v = view_of(directory, transcript)
@@ -1244,41 +1245,74 @@ def test_a_bare_tag_of_the_sessions_own_links_its_item_with_a_preview(tmp_path: 
     assert "Q9" not in links
 
 
-def test_every_icon_in_the_tasks_says_what_it_is_in_the_styled_tooltip(tmp_path: Path) -> None:
-    """what-waits-on-you-rethought: an icon in the tasks column carries the page's own tooltip, never
+def test_every_icon_in_the_rails_says_what_it_is_in_the_styled_tooltip(tmp_path: Path) -> None:
+    """what-waits-on-you-rethought: an icon in either rail carries the page's own tooltip, never
     the browser's; the icon of the artefact a plan step names says its type."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     (directory / "plan").write_text("doing Lint | job a subagent | see agent/show/lint/texts.html\nnext Post | waits A3\n")
-    tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    listed = tasks
+    rails = elements(render_session(directory, transcript, now=NOW), f"{QUESTIONS}|right-rail")
+    listed = rails[QUESTIONS] + rails["right-rail"]
     icons = re.findall(r"<(?:button|a|span)\b[^>]*>\s*(?:<span class=\"spin\">)?<svg", listed)
     assert icons and all("data-tip=" in i for i in icons), [i for i in icons if "data-tip=" not in i]
     assert "title=" not in "".join(icons)
     assert re.search(r'data-artefact="[^"]*texts.html" data-tip="Page\n', listed), "an html artefact's icon says it is a page"
 
 
-def test_the_tasks_read_in_the_order_the_user_should_look(tmp_path: Path) -> None:
-    """the-page-says-now-and-next-and-loses-the-look-list: top to bottom, what needs the user (a call no step names
-    first, then the step a call holds up with it under it), then what comes next with what is in flight folded under it. A step whose going done will answer a call (`settles`) holds nothing up: it
-    stays in flight, and the call waits at the top as one no step names."""
+def row_of(rail: str, handle: str) -> str:
+    """The row of an item that waits, up to the next one's."""
+    return re.search(rf'<div class="t-row" data-handle="{handle}".*?</div>', rail, re.S)[0]
+
+
+def steps_of(page: str) -> dict[str, tuple[list[str], list[str]]]:
+    """The right rail's groups of steps: the words of those each shows and of those behind its "more"."""
+    words = lambda part: [text_of(w) for w in re.findall(r'<span class="s-words">(.*?)</span>', part, re.S)]
+    groups = elements(page, "steps-(now|planned)")
+    return {name.removeprefix("steps-"): tuple(words(part) for part in (group.partition("<details")[2].partition("<details")[::2])) for name, group in groups.items()}
+
+
+def test_what_waits_and_what_he_asked_stand_apart_from_the_agents_steps(tmp_path: Path) -> None:
+    """Top to bottom, the question rail holds what waits, an item no step names first and each other with the step it holds up,
+    and last his answers; the steps are in the right rail, those under way or run by something apart from those to come. A step
+    whose going done will answer an item (`settles`) is not held up by it."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
-    (directory / "plan").write_text("next Post the message\ndoing Rebase the stack | settles Q1\nwait Ask about it | waits A3\n")
-    tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    order = [tasks.index(mark) for mark in ('data-handle="Q1"', "Ask about it", 'data-handle="A3"', "Post the message", "rest-next", "Rebase the stack")]
+    (directory / "plan").write_text("next Post the message\ndoing Rebase the stack | settles Q1\nwait Ask about it | waits A3\nnext Measure | job the nightly timer\ndone Gone\n")
+    page = render_session(directory, transcript, now=NOW)
+    rail = elements(page, QUESTIONS)[QUESTIONS]
+    order = [rail.index(mark) for mark in ('class="t-row" data-handle="Q1"', 'class="t-row" data-handle="A3"', "your answers")]
     assert order == sorted(order), order
+    assert text_of(row_of(rail, "A3")).endswith("Ask about it") and "Rebase the stack" not in rail and "Post the message" not in rail
+    assert steps_of(page) == {"now": (["Rebase the stack", "Measure"], []), "planned": (["Post the message", "Ask about it"], [])}
 
 
-def test_three_next_steps_show_in_the_plans_order_and_the_rest_one_click_away(tmp_path: Path) -> None:
+def test_five_steps_of_a_group_show_in_the_plans_order_and_the_rest_one_press_away(tmp_path: Path) -> None:
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
-    (directory / "plan").write_text("doing Zero\n  next One\nnext Two\ndone Gone\nnext Three\nnext Four\nnext Five\n")
-    tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    shown, folded = tasks[tasks.index("One"):tasks.index("</details>")].split('<details class="rest" id="rest-next">')
-    assert re.findall("One|Two|Three|Four|Five|Zero", text_of(shown)) == ["One", "Two", "Three"]
-    count, _, rows = folded.partition("</summary>")
-    assert re.findall(r"\d+", text_of(count)) == ["2", "1"] and text_of(rows) == "Four Five Zero", "two to come, one under way"
+    (directory / "plan").write_text("doing Zero\n  next One\nnext Two\nnext Three\nnext Four\ndoing Half\nnext Five\nnext Six\nnext Seven\n")
+    page = render_session(directory, transcript, now=NOW)
+    assert steps_of(page) == {"now": (["Zero", "Half"], []), "planned": (["One", "Two", "Three", "Four", "Five"], ["Six", "Seven"])}
+    assert text_of(re.search(r"<summary.*?</summary>", elements(page, "steps-planned-more")["steps-planned-more"], re.S)[0]) == "2 more"
+    opened = lambda page: {name for name, group in elements(page, "steps-(now|planned)").items() if " open>" in group[:group.index(">") + 1]}
+    assert opened(page) == {"steps-now"}
     (directory / "plan").write_text("next One\n")
-    tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    assert "One" in tasks and "rest-next" not in tasks
+    assert "steps-planned" in opened(render_session(directory, transcript, now=NOW)), "the only steps there are show"
+
+
+def test_the_threads_found_at_a_handoff_say_how_many_became_tickets_then_which_and_why_not(tmp_path: Path) -> None:
+    before, _ = write_session(tmp_path / SESSIONS / "11111111-0000-4000-8000-000000000000", [{"asks": [], "answered": {}, "superseded": {}}])
+    (before / PAGE).write_text("")
+    directory, transcript = write_session(tmp_path / SESSIONS / DRAWN, [{"asks": [], "answered": {}, "superseded": {}}])
+    (directory / PREVIOUS).write_text(before.name)
+    ticket = tmp_path / "agent" / "tickets" / "the-lamp.md"
+    ticket.parent.mkdir(parents=True, exist_ok=True)
+    ticket.write_text("---\nstatus: open\n---\n")
+    lamp, bell = Thread("A lamp", "it needs a lamp", str(ticket), "priority 3: he said it twice"), Thread("A bell", "ring it", "", "an aside")
+    shown = lambda *found: (found_threads.write(before, list(found)), elements(render_session(directory, transcript, now=NOW), "threads").get("threads", ""))[1]
+    says = lambda threads: text_of(threads[:threads.index("</summary>")])
+    both = shown(bell, lamp)
+    assert says(both) == "2 threads found at the handoff, 1 became a ticket" and " open" not in both[:both.index(">")]
+    order = [both.index(words) for words in (f'href="{ticket.as_uri()}"', "it needs a lamp", "priority 3: he said it twice", "no ticket, and why", "A bell", "ring it", "an aside")]
+    assert order == sorted(order), order
+    assert says(shown(bell)) == "1 thread found at the handoff, none became a ticket" and says(shown(lamp, lamp)) == "2 threads found at the handoff, 2 became tickets"
+    assert shown() == ""
 
 
 @pytest.mark.parametrize("plan, says", [
@@ -1286,31 +1320,25 @@ def test_three_next_steps_show_in_the_plans_order_and_the_rest_one_click_away(tm
     ("doing Lint the `repo` | job a subagent\nnext Measure | job the nightly timer\n", "Lint the repo and 1 more"),
     ("doing Lint\ndone Old | job a subagent\n", ""),
 ])
-def test_between_turns_the_column_opens_on_what_runs_in_the_background_alone(tmp_path: Path, plan: str, says: str) -> None:
+def test_between_turns_the_now_line_says_what_runs_in_the_background_alone(tmp_path: Path, plan: str, says: str) -> None:
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     (directory / "plan").write_text(plan)
     page = render_session(directory, transcript, now=NOW)
-    column = elements(page, "right-rail")["right-rail"]
-    assert text_of(elements(page, "now")["now"]) == says and column.index('id="now"') < column.index('class="linked')
+    assert text_of(elements(page, "now")["now"]) == says and "now" in elements(elements(page, "steps-now")["steps-now"], "now"), "it is the first of the steps under way"
 
 
-def test_the_tasks_tell_what_landed_from_what_waits(tmp_path: Path) -> None:
-    """max, 2026-11-29, Q21: what has landed or shipped, with when, apart from what waits on him.
-    A done step that landed nothing is drawn nowhere. Only the newest shows, the others folded behind their count."""
+def test_what_landed_stands_in_neither_rail_and_is_marked_at_the_turn_it_landed_in(tmp_path: Path) -> None:
+    """A time inside a turn is that turn's; a date alone is that day's end; one after the last turn is the newest's, which may be under way.
+    A done step that landed nothing is nowhere. Turn 01 ended at 01:36Z and turn 02 ten minutes after it."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
-    (directory / "plan").write_text("done Read the hook\ndone Merge the board fix | landed 2026-12-21 09:12\n"
-                                    "doing Lint | landed 2026-12-20 08:00\n  done Release mx | landed 2026-12-22 14:05 | see agent/show/lint/texts.html\n")
-    tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    order = [tasks.index(mark) for mark in ('data-handle="Q1"', "Lint", "Release mx",
-                                            "2026-12-22 14:05", "Merge the board fix", "2026-12-21 09:12")]
-    assert order == sorted(order), order
-    assert "agent/show/lint/texts.html" in tasks[tasks.index("Release mx"):tasks.index("Merge the board fix")]
-    assert "Read the hook" not in tasks and text_of(tasks).split().count("Lint") == 1
-    [folded] = re.findall(r'<details class="rest" id="rest-landed">(.*?)</details>', tasks, re.S)
-    assert re.fullmatch(r"1\D+ Merge the board fix 2026-12-21 09:12", text_of(folded))
-    (directory / "plan").write_text("done Release mx | landed 2026-12-22 14:05\n")
-    alone = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    assert "Release mx" in alone and "rest-landed" not in alone, "nothing to fold"
+    first, second = (t.written.astimezone() for t in read_session(directory, transcript).turns)
+    (directory / "plan").write_text(f"done Read the hook\ndone Merge the fix | landed {first - timedelta(minutes=1):%Y-%m-%d %H:%M}\n"
+                                    f"doing Lint\n  done Release mx | landed {first + timedelta(minutes=1):%Y-%m-%d %H:%M}\ndone Move it | landed {second:%Y-%m-%d}\n")
+    page = render_session(directory, transcript, now=NOW)
+    rails = "".join(elements(page, f"{QUESTIONS}|right-rail").values())
+    assert not re.search("Merge the fix|Release mx|Move it|Read the hook", rails)
+    landed = {turn: [m["words"] for m in json.loads(html.unescape(marks)) if m["kind"] == "landed"] for turn, marks in re.findall(r'<a class="tick" href="#(t\d+)"[^>]*data-marks="([^"]*)"', page)}
+    assert landed == {"t02": ["Release mx", "Move it"], "t01": ["Merge the fix"]} and "Read the hook" not in page
 
 
 def test_a_question_lays_out_its_options_as_what_each_gives_and_costs(tmp_path: Path) -> None:

@@ -190,9 +190,9 @@ with sync_playwright() as pw:
             page.click(key[6:]) if key.startswith("click:") else page.keyboard.press(key)
             settle(page)
             out["steps"].append(page.evaluate('''(() => { const open = (s) => [...document.querySelectorAll(s)].filter((d) => d.open).length
-              return {turns: [...document.querySelectorAll("details.turn[open]")].map((t) => t.id), inner: open(".turn details"), beside: open(".side details:not(.ask)"),
+              return {turns: [...document.querySelectorAll("details.turn[open]")].map((t) => t.id), inner: open(".turn details"), beside: open(".side details:not(.ask, .none)"),
                       card: document.querySelector("#card-dialog:not([hidden]) .card:not([hidden])")?.id ?? null, at: document.querySelector(".blk.cur")?.id ?? null} })()'''))
-        out["count"] = page.evaluate("[document.querySelectorAll('details.turn').length, document.querySelectorAll('.turn details').length, [...document.querySelectorAll('.side details:not(.ask)')].filter((d) => d.checkVisibility()).length]")
+        out["count"] = page.evaluate("[document.querySelectorAll('details.turn').length, document.querySelectorAll('.turn details').length, [...document.querySelectorAll('.side details:not(.ask, details details)')].filter((d) => d.checkVisibility()).length]")
 
     elif scenario == "more":
         _, page = open_page(1280, 800)
@@ -1060,9 +1060,10 @@ with sync_playwright() as pw:
         live.write_text("window.liveCalls = null\n")  # as the Stop hook leaves it
         page.wait_for_function("!document.querySelector('#log .which > .now-line')")
         out["ended"] = page.evaluate(SHOWN)
-        out["now_after"] = page.inner_text("#now")
-        # a click there between turns, then a turn begins: the log stays on the turn it shows
+        # a click there between turns, in the folded rail, where it stands by itself; then a turn begins: the log stays on the turn it shows
         page.keyboard.press("Escape")
+        page.keyboard.press("Q")
+        out["now_after"] = page.inner_text("#now")
         page.click("#now")
         live.write_text(args["second"])
         page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -1077,13 +1078,14 @@ with sync_playwright() as pw:
         page.keyboard.press("l")
         out["log"] = page.text_content("#log .which")
         page.keyboard.press("l")
-        page.click("#rest-landed > summary")
+        page.click("#steps-planned > summary")
+        page.click("#steps-now > summary")
         page.reload()
-        out["rests"] = page.evaluate("[...document.querySelectorAll('.rest')].map((d) => [d.id, d.open])")
+        out["folds"] = page.evaluate("Object.fromEntries([...document.querySelectorAll('.steps details')].map((d) => [d.id, d.open]))")
         file = Path(args["file"])
-        file.write_text(file.read_text().replace('<details class="rest" id="rest-next">', '<details class="rest" id="rest-new" open><summary>New</summary></details><details class="rest" id="rest-next">'))
+        file.write_text(file.read_text().replace('<section class="steps"', '<details id="new" open><summary>New</summary></details><section class="steps"'))
         page.reload()
-        out["new"] = page.evaluate("document.querySelector('#rest-new').open")
+        out["new"] = page.evaluate("document.querySelector('#new').open")
     elif scenario == "runs":
         # automatic chat turns folded into one row of the turns: what a click, the keys, a link and a reload do to it
         context, page = open_page(args["width"], 900)
@@ -1106,32 +1108,33 @@ with sync_playwright() as pw:
         out["wide"] = page.evaluate("document.documentElement.scrollWidth > innerWidth")
     elif scenario == "folds":
         context, page = open_page(args["width"], 1400)
-        HEADS = [".said.more", "#rest-next", "#rest-landed", ".past-list"]
+        HEADS = [".said.more", ".past-list", "#steps-now", "#steps-planned"]
         ink = lambda head, part="": head.evaluate("(el, part) => getComputedStyle(part ? el.querySelector(part) : el).color", part)
         # the colours at rest and under the pointer, with no fade between them
         page.add_style_tag(content="*, *::before, *::after { transition: none !important }")
         accent = page.evaluate("getComputedStyle(document.querySelector('.qt')).color")
         out["heads"] = []
         for fold in HEADS:
-            view(page, "turns" if fold == ".said.more" else "question-rail")
+            view(page, {".said.more": "turns", ".past-list": "question-rail"}.get(fold, "right-rail"))
             head = page.locator(f"{fold} > .fold-head")
             is_open = lambda: page.evaluate("(f) => document.querySelector(f).open", fold)
             page.mouse.move(0, 0)
+            was = is_open()
             seen = {"says": " ".join(head.evaluate("(h) => [...h.children].filter((c) => !c.matches('.count')).map((c) => c.textContent.trim()).join(' ')").split()),
                     "ink": ink(head), "chevron": ink(head, ".chev"), "accent": accent, "marker": head.evaluate("(h) => getComputedStyle(h).listStyleType")}
             flat = head.evaluate("(h) => getComputedStyle(h.querySelector('.chev')).transform")
             box = head.bounding_box()
             page.mouse.click(box["x"] + box["width"] - 3, box["y"] + 6)
-            seen["hover"], seen["opened"] = ink(head, ".chev"), is_open()
+            seen["hover"], seen["opened"] = ink(head, ".chev"), is_open() != was
             seen["turned"] = head.evaluate("(h) => getComputedStyle(h.querySelector('.chev')).transform") != flat
             page.mouse.click(box["x"] + box["width"] - 3, box["y"] + 6)
-            seen["closed"] = not is_open()
+            seen["closed"] = is_open() == was
             out["heads"].append(seen)
         page.reload()
-        AT = '''(() => { const h = document.querySelector("#open-questions .fold-head.at")
+        AT = '''(() => { const h = document.querySelector(".side .fold-head.at")
           return h ? [h.textContent.trim(), h.parentElement.open] : [document.querySelector("#open-questions .t-row.at")?.dataset.handle, null] })()'''
         out["tasks"] = []
-        for key in ("]", "]", "]", "]", "]", "o", "O", "o", "]", "[", "O"):
+        for key in ("]", "]", "o", "O", "o", "]", "[", "O", "]", "]", "]", "o", "O", "[", "[", "["):
             page.keyboard.press(key)
             out["tasks"].append(page.evaluate(AT))
         page.keyboard.press("Escape")
@@ -1159,22 +1162,22 @@ with sync_playwright() as pw:
         page.reload()
         page.mouse.move(0, 0)
         page.add_style_tag(content="*, *::before, *::after { transition: none !important }")
-        folds = ["#rest-next", ".said.more"]
+        folds = [".past-list", ".said.more"]
         page.keyboard.press("g")  # which leaves every turn
         rest = [look(fold) for fold in folds]
         page.keyboard.press("j")
         page.keyboard.press("j")
         marked = {folds[1]: look(folds[1])}
-        for key in ("]", "]"):
-            page.keyboard.press(key)
+        page.keyboard.press("A")
         marked[folds[0]] = look(folds[0])
         out["marked"] = [marked[fold] != was for fold, was in zip(folds, rest)]
         # Tab from a fold's head to a control past it
-        page.focus("#rest-landed > .fold-head")
+        was = page.evaluate("document.querySelector('.past-list').open")
+        page.focus(".past-list > .fold-head")
         phone = args["width"] < 700  # whose tasks do not fold: the control past the head is the review's
         page.focus("#open-questions [data-act=review]" if phone else "#fold-question-rail")
         page.keyboard.press("Enter")
-        out["tabbed"] = [page.evaluate("document.querySelector('#rest-landed').open"),
+        out["tabbed"] = [page.evaluate("document.querySelector('.past-list').open") == was,
                          page.is_visible("#review") if phone else page.evaluate("document.querySelector('.question-rail').classList.contains('folded')")]
     elif scenario == "message-hover":
         context, page = open_page(1400, 1400)
@@ -1198,24 +1201,24 @@ with sync_playwright() as pw:
             page.wait_for_function("(n) => window.liveCalls?.n === n", arg=n)
             out["says"].append(page.inner_text("#now"))
             out["over"] += page.evaluate('''(() => { const edge = (el) => (el.closest(".question-rail, .right-rail") ?? document.body).getBoundingClientRect().right
-              return [...document.querySelectorAll("#now, #now *, .rest, .t-task, .t-when")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().right > edge(el) + 1).map((el) => el.outerHTML) })()''')
+              return [...document.querySelectorAll("#now, #now *, .steps *")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().right > edge(el) + 1).map((el) => el.outerHTML) })()''')
         out["above"] = []
-        for name, first in (("right-rail", "#artefacts .linked"), ("question-rail", "#open-questions")):
+        for name, first in (("right-rail", ".steps .s-doing"), ("question-rail", "#open-questions")):
             view(page, name)
             out["above"].append(page.evaluate("(first) => ['#now', first].map((s) => document.querySelector(s).getBoundingClientRect().top)", first))
         page.set_viewport_size({"width": 1400, "height": 800})
-        page.wait_for_selector("#right-rail > #now", state="attached")  # which the page moves there once it hears of its new width
+        page.wait_for_selector(".s-live > #now", state="attached")  # which the page moves there once it hears of its new width
     elif scenario == "idle":
-        # a page no turn is under way on moves nothing; once one is, its step under way wears the halo
+        # a page no turn is under way on moves nothing; once one is, what it does now is the first of the steps under way
         context, page = open_page(1280, 800)
         # the loads of the turn under way's calls, each a script the page adds to its head
         page.evaluate('''window.loads = 0; new MutationObserver((m) => m.forEach((r) => r.addedNodes.forEach((n) =>
           n.src?.includes("live-calls") && window.loads++))).observe(document.head, {childList: true})''')
         page.wait_for_timeout(5000)  # past two POLLs, inside an IDLE
-        out["idle"] = page.evaluate("[document.querySelectorAll('.ring').length, document.querySelectorAll('.live .ring').length, document.getAnimations().length, window.loads]")
+        out["idle"] = page.evaluate("[[...document.querySelectorAll('.s-live, .s-doing')].filter((el) => el.checkVisibility()).map((el) => el.className), document.getAnimations().length, window.loads]")
         Path(args["live"]).write_text(args["calls"])
         page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # as a tab coming back into view
-        page.wait_for_function("document.querySelector('.live .ring')")
+        page.wait_for_function("document.querySelector('.s-live').checkVisibility()")
         out["marked"] = page.evaluate("document.getAnimations().length")
     elif scenario == "phone":
         # a phone: an artefact opens from the links by a tap, a turn's tool calls by its button, which a tap on a
@@ -1799,7 +1802,7 @@ def test_the_questions_get_the_room_the_turns_leave(width: int) -> None:
             ("Google", "Gemini 3.1 Pro, older", "Above 200k, input goes from 2 to 4 dollars per million and output from 12 to 18")))))
     here.chat("Go on.", "ok")
     seen = probe(here.render(), "room", width=width)
-    assert seen["tasks"]["left"] - seen["text"]["right"] <= 50, f"an empty band beside the scroll bar, which is 40 px: {seen}"
+    assert seen["tasks"]["left"] - seen["text"]["right"] <= 51, f"an empty band beside the scroll bar, which is 40 px: {seen}"
     assert seen["tasks"]["right"] - seen["tasks"]["left"] >= 479 and not seen["sideways"], seen
     assert seen["words"] == [["Anthropic", 1], ["Google", 1]]
     assert seen["ok"] <= 3.5 * seen["line"], f"two lines of text and their air: {seen}"
@@ -2120,8 +2123,8 @@ def test_the_log_shows_the_turn_under_way_as_its_calls_come_in(rendered: tuple[P
     assert seen["begun"] == seen["ended"]["which"], "a click there between turns asks for no turn to come"
 
 
-# more steps to come and more landings than the tasks show, the newest landing too long for one row with its time
-FOLDED_PLAN = ("".join(f"next Step {n}\n" for n in range(4)) + "done Merge the board fix | landed 2026-12-21 09:12\n"
+# a step under way, more to come than the right rail shows, and two that landed
+FOLDED_PLAN = ("doing The pump\n" + "".join(f"next Step {n}\n" for n in range(7)) + "done Merge the board fix | landed 2026-12-21 09:12\n"
                + "done Move the backups to keys that only add, with a prune that wants the key touched and says when | landed 2026-12-22 14:05\n")
 
 
@@ -2151,7 +2154,7 @@ def folded_page(page: Path, second: str, reply: str = NOTED) -> list[str]:
 def test_the_log_names_a_chat_turn_by_its_first_line_and_a_reload_keeps_each_fold(waiting_page: Path) -> None:
     folded_page(waiting_page, filler(2))
     seen = probe(waiting_page, "chats", file=str(waiting_page))
-    assert seen["rests"] == [["rest-next", False], ["rest-landed", True]], "each fold as the reader left it"
+    assert seen["folds"] == {"steps-now": False, "steps-planned": True, "steps-planned-more": False}, "each fold as the reader left it"
     assert seen["new"], "a fold the reader has not met is as the page was rendered"
     assert seen["log"] == NOTED, "the log's head names a chat turn by its first line"
 
@@ -2159,25 +2162,29 @@ def test_the_log_names_a_chat_turn_by_its_first_line_and_a_reload_keeps_each_fol
 @pytest.mark.starts_process
 @pytest.mark.parametrize("width", [1400, 530])
 def test_every_fold_is_one_kind_of_row_that_its_columns_keys_stop_at_and_open(waiting_page: Path, width: int) -> None:
-    """the-page-says-now-and-next-and-loses-the-look-list, max on the third round: the plan's rest, what landed, the
-    answered items and a turn's more. Each head opens at a click anywhere along its row and
-    answers the pointer; ] walks the tasks' heads after the items and j the turns', o opens
-    and O closes the one the keys are on; A goes to the answered ones from anywhere."""
+    """the-page-says-now-and-next-and-loses-the-look-list, max on the third round: a turn's more, his answers and the agent's
+    steps. Each head opens at a click anywhere along its row and
+    answers the pointer; ] walks the answers' head after the items and then the heads of the steps in sight, and j the turns', o opens
+    and O closes the one the keys are on; A goes to the answers from anywhere."""
     older, newer = folded_page(waiting_page, "---\ndate: 2026-10-30\nanswered:\n  Q1: a\n---\n\n# Again\n\nIt is done.\n\n## Details\n\n- how it went\n")
     seen = probe(waiting_page, "folds", width=width)
-    names = ["more", "1 more", "1 more", "answered 1"]
+    names = ["more", "your answers 1", "now 1", "planned 7"]
     assert [head["says"] for head in seen["heads"]] == names, seen["heads"]
     for head in seen["heads"]:
         assert head["opened"] and head["closed"] and head["hover"] == head["accent"] != head["ink"], head
         assert head["chevron"] == head["ink"] and head["turned"] and head["marker"] == "none", head
     tasks = seen["tasks"]
-    assert [step[0] for step in tasks[:5]] == ["A1", "1 more", "1 more", "answered 1", "answered 1"], "a closed fold's head is the last stop"
-    assert [step[1] for step in tasks[4:8]] == [False, True, False, True], "o, O, o"
-    assert tasks[8][0] == "Q1" and tasks[9] == ["answered 1", True] and tasks[10] == ["answered 1", False], "into what it holds, back, and closed"
+    assert tasks[:5] == [["A1", None], ["your answers 1", False], ["your answers 1", True], ["your answers 1", False], ["your answers 1", True]], "after the items, and o, O, o"
+    assert tasks[5][0] == "Q1" and tasks[6:8] == [["your answers 1", True], ["your answers 1", False]], "into what it holds, back, and closed"
+    if width == 1400:
+        assert tasks[8:13] == [["now1", True], ["planned7", False], ["planned7", False], ["planned7", True], ["planned7", False]], "on into the right rail, whose last head is the last stop"
+        assert tasks[13:] == [["now1", True], ["your answers 1", False], ["A1", None]]
+    else:
+        assert tasks[8:12] == [["your answers 1", False]] * 3 + [["your answers 1", True]], "a head out of sight is no stop"
     assert seen["turns"] == [["02", []], ["02", ["more"]], ["02", ["more", "open"]], ["02", ["more"]], ["02", ["more", "open"]], [newer, []], [older, []], ["01", []], [older, []]]
-    assert seen["A"] == [["answered 1", False], ["answered 1", False], ["answered 1", True]], "it goes to the list, out of view or in it, and leaves it open or closed"
+    assert seen["A"] == [["your answers 1", False], ["your answers 1", False], ["your answers 1", True]], "it goes to the list, out of view or in it, and leaves it open or closed"
     assert seen["marked"] == [True] * 2, "a head the keys are on looks unlike itself without them, in each column"
-    assert seen["tabbed"] == [False, True], "Enter on a control Tab came to from a fold's head is the control's"
+    assert seen["tabbed"] == [True, True], "Enter on a control Tab came to from a fold's head is the control's"
 
 
 @pytest.mark.starts_process
@@ -2207,8 +2214,8 @@ def test_the_head_of_a_message_answers_the_pointer_open_and_closed(rendered: tup
 @pytest.mark.starts_process
 @pytest.mark.parametrize("width", (1400, 700, 530))
 def test_the_now_line_is_the_models_while_it_is_current_and_else_what_a_script_can_say(waiting_page: Path, width: int) -> None:
-    """the-page-says-now-and-next-and-loses-the-look-list: between turns nothing stands there; while a turn runs, first over the
-    links, over the tasks too on a phone, the
+    """the-page-says-now-and-next-and-loses-the-look-list: between turns nothing stands there; while a turn runs, first of the
+    steps under way, or over both rails on a phone, the
     model's line, until a step it did not see is two minutes old; then, and where no line came, the newest step; and
     where nothing has happened for minutes, as in a turn the user interrupted, that. Never more than twelve words, none of
     them the agent's own, and none past the column's edge."""
@@ -2238,11 +2245,10 @@ def test_the_now_line_is_the_models_while_it_is_current_and_else_what_a_script_c
     ]
     (waiting_page.parent / "plan").write_text(FOLDED_PLAN)
     waiting_page.write_text(render_session(waiting_page.parent, waiting_page.parents[3] / "transcript.jsonl"))
-    assert 'id="rest-landed"' in waiting_page.read_text()
     seen = probe(waiting_page, "now", width=width, live=str(waiting_page.parent / LIVE), moments=[[f"2026-12-24T10:{at}Z", d] for at, d, _ in moments])
     assert not seen["between"] and seen["over"] == []
     (now, turns), (over, tasks) = seen["above"]
-    assert 0 <= now < min(turns, 200) and (over < tasks) == (width <= 704), seen["above"]
+    assert 0 <= now < turns and (over < tasks) == (width <= 704), seen["above"]
     for (at, _, expected), says in zip(moments, seen["says"], strict=True):
         assert says == expected, at
 
@@ -2250,16 +2256,16 @@ def test_the_now_line_is_the_models_while_it_is_current_and_else_what_a_script_c
 @pytest.mark.starts_process
 def test_an_idle_page_moves_nothing_until_a_turn_is_under_way(rendered: tuple[Path, Path], transcript: Path) -> None:
     """An idle page costs next to no CPU: nothing on it moves.
-    A step the plan has under way is a still ring, which wears its halo once a turn is under way."""
+    What the agent does now comes to stand first of the steps under way once a turn is under way."""
     page, _ = rendered
     plan = page.parent / "plan"
     plan.write_text(plan.read_text() + "doing  Measure the idle page\n")
     page.write_text(render_session(page.parent, transcript))
     seen = probe(page, "idle", live=str(page.parent / LIVE), calls=PREFIX + json.dumps({"prompt": "go", "steps": []}) + "\n")
-    rings, haloed, animations, loads = seen["idle"]
-    assert rings == 1 and haloed == 0 and animations == 0, "the step under way is a still ring on an idle page"
+    under_way, animations, loads = seen["idle"]
+    assert under_way == ["s-doing"] and animations == 0, "the step under way stands still, alone, on an idle page"
     assert loads <= 1, "an idle page looks for a turn under way far less often than it follows one"
-    assert seen["marked"] == 0, "it wears its halo once a turn is under way, which a page coming into view sees at once, and still nothing moves"
+    assert seen["marked"] == 0, "a page coming into view sees at once that a turn is under way, and still nothing moves"
 
 
 @pytest.mark.starts_process

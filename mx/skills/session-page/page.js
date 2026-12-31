@@ -198,13 +198,14 @@ for (const ev of ["wheel", "touchstart"]) pane.addEventListener(ev, () => (follo
 // sending it. Nothing reaches the session but by a send from the review.
 // Under them, folded, sits a row for each item answered already, its card read-only: the ones the
 // render knows, and each question or to-do sent since, whose row the renderer wrote hidden.
-// The head of each fold in it is a stop of [ and ] too.
+// The head of each fold of the agent's steps, in the right rail, is a stop of [ and ] too.
 
 const dialog = document.getElementById("card-dialog"), review = document.getElementById("review")
 const rows = questionRail ? [...questionRail.querySelectorAll(".t-row[data-handle]:not(.past)")] : []
 const pastRows = questionRail ? [...questionRail.querySelectorAll(".t-row.past")] : []
 const pastList = questionRail && questionRail.querySelector(".past-list")
-const rests = questionRail ? [...questionRail.querySelectorAll(".rest")] : []  // what a section folds past the rows it shows
+const threads = document.getElementById("threads")
+const steps = [...rightRail.querySelectorAll(".s-group"), threads].filter(Boolean)  // the folds of the right rail [ and ] go on to
 const waitCount = document.querySelector('#views [data-view="question-rail"] b')
 const isPast = (row) => row.matches(".past")
 const isHead = (row) => row.matches(".fold-head")
@@ -215,8 +216,8 @@ const STAGED = stagedKey(document.getElementById("session-id").dataset.session)
 // staged: each item's answer by its handle, {pick, act, note}; sent: when each item went in a batch,
 // which keeps it off the question rail until a turn that ended after the send is on the page; said: what each
 // sent item was staged with, for its answered row; asks, replies: the marks and the replies on what the reader asked (asks.js);
-// brought: the contexts before this one whose marks came along
-let state = { staged: {}, sent: {}, said: {}, earlier: [], asks: {}, replies: {}, brought: [] }
+// brought: the contexts before this one whose marks came along; threads: the find of a handoff that was opened (`data-find`)
+let state = { staged: {}, sent: {}, said: {}, earlier: [], asks: {}, replies: {}, brought: [], threads: "" }
 let readable = true  // whether what the hub or this browser keeps could be read
 let loaded = !questionRail, at = -1, open = false, reviewing = false, noting = null, noteField = null, noteDone = null, before = "", pending = null
 let unfiled = 0  // the files of a note the hub has not answered for yet
@@ -226,8 +227,10 @@ const items = () => rows.filter((r) => !state.sent[r.dataset.handle])
 // an item sent as "wait what" was answered nowhere: it stays off the page until a turn says it again
 const answeredSince = (h) => !!state.sent[h] && (state.said[h] || {}).act !== WAIT
 const past = () => pastRows.filter((r) => !handles.has(r.dataset.handle) || answeredSince(r.dataset.handle))
-// what the keys step through: what waits, the folds' heads, then, where they are unfolded, what was answered; `at` counts in it
-const stops = () => [...items(), ...rests.map(headOf), ...(past().length ? [headOf(pastList), ...(pastList.open ? past() : [])] : [])]
+// what the keys step through: what waits, the answers' head and, where they are unfolded, each of them, then the heads of the agent's
+// steps and threads that are in sight; `at` counts in it
+const stops = () => [...items(), ...(past().length ? [headOf(pastList), ...(pastList.open ? past() : [])] : []),
+  ...steps.map(headOf).filter((head) => head.checkVisibility())]
 const rowOf = (card) => [...items(), ...past()].find((r) => r.dataset.card === card)
 // the place of an item in `stops`, the answered ones unfolded where it is one
 const placeOf = (row) => { if (row && isPast(row)) pastList.open = true; return stops().indexOf(row) }
@@ -301,7 +304,7 @@ const take = (doc) => {
   const sent = Object.fromEntries(Object.entries(doc.sent || {}).filter(([h, t]) => handles.has(h) && !ended.some((e) => e > t)))
   state = { staged: doc.staged || {}, sent,
             said: Object.fromEntries(Object.entries(doc.said || {}).filter(([h]) => sent[h])), earlier: doc.earlier || [],
-            asks: doc.asks || {}, replies: asks.kept(doc), brought: doc.brought || [] }
+            asks: doc.asks || {}, replies: asks.kept(doc), brought: doc.brought || [], threads: doc.threads || "" }
 }
 // What another session's page has staged, and staging there.
 const stagedOf = async (session) => {
@@ -495,7 +498,9 @@ const draw = () => {
   }
   waitCount.textContent = list.length || ""
   const c = cardOf(current())
-  questionRail.querySelectorAll(".fold-head").forEach((h) => h.classList.toggle("at", h === current()))
+  for (const rail of [questionRail, rightRail]) rail.querySelectorAll(".fold-head").forEach((h) => h.classList.toggle("at", h === current()))
+  if (threads && loaded && state.threads !== threads.dataset.find) threads.dataset.state = "fresh"
+  else threads?.removeAttribute("data-state")
   dialog.querySelectorAll(".card").forEach((card) => { card.hidden = reviewing || card !== c })
   dialog.hidden = !(open && (reviewing || c))
   if (c && !isPast(current())) drawCard(c, current())
@@ -533,7 +538,8 @@ const focusRow = (n) => {
   at = Math.max(0, Math.min(list.length - 1, n))
   questionRail.focus({ preventScroll: true })
   draw()
-  keepInView(questionRail, list[at], questionRail.querySelector(".t-head").offsetHeight)
+  const [rail, head] = rightRail.contains(list[at]) ? [rightRail, rightRailHead] : [questionRail, questionRail.querySelector(".t-head")]
+  keepInView(rail, list[at], head.offsetHeight)
 }
 const openCard = (row) => {
   if (!cardOf(row)) return false
@@ -713,10 +719,16 @@ const foldRightRail = (on = !rightRail.classList.contains("folded")) => {
   foldRightRailButton.setAttribute("aria-expanded", !on)
   foldRightRailButton.setAttribute("aria-label", on ? "show the right rail" : "fold the right rail")
   foldRightRailButton.dataset.tip = on ? "Show the right rail" : "Fold the right rail\nThe question rail gets the room."
+  dispatchEvent(new Event("folded"))
   refade()
 }
 const railFolds = () => [...rightRail.querySelectorAll("details")]  // the hub adds one of its own
 rightRail.addEventListener("toggle", refade, true)
+threads?.addEventListener("toggle", () => {
+  if (threads.open) read.then(() => { if (readable && state.threads !== threads.dataset.find) { state.threads = threads.dataset.find; persist(); draw() } })
+})
+// a step's words are cut after two lines until it is pressed
+rightRail.addEventListener("click", (e) => { if (!e.target.closest("a, button, summary")) e.target.closest(".s-group li")?.classList.toggle("whole") })
 foldRightRailButton?.addEventListener("click", () => foldRightRail())
 
 // the question rail's clicks and the dialog's, which sits outside it, over the whole window
@@ -749,7 +761,7 @@ if (questionRail) {
     else return
     draw()
   })
-  ;[...rests, pastList].forEach((d) => d?.addEventListener("toggle", draw))
+  ;[...steps, pastList].forEach((d) => d?.addEventListener("toggle", draw))
 }
 draw()
 
@@ -924,8 +936,8 @@ const place = () => ({
   card: open && current() ? current().dataset.card : null,
   pastOpen: !!pastList && pastList.open,
   asks: asks.open(),
-  rests: [...rests, ...railFolds()].filter((d) => d.open).map((d) => d.id),
-  folds: [...rests, ...railFolds()].map((d) => d.id),
+  rests: railFolds().filter((d) => d.open).map((d) => d.id),
+  folds: railFolds().map((d) => d.id),
   folded: !!questionRail && questionRail.classList.contains("folded"),
   view: document.body.dataset.view,
   linksFolded: !!rightRail && rightRail.classList.contains("folded"),
@@ -948,7 +960,7 @@ const restore = (s) => {
   if (pastList) pastList.open = !!s.pastOpen
   if (s.asks) asks.reopen(s.asks)
   // a fold the save did not know stays as rendered
-  ;[...rests, ...railFolds()].forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })
+  railFolds().forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })
   if (foldRightRailButton) foldRightRail(!!s.linksFolded)
   const anchor = s.anchor && document.getElementById(s.anchor)
   const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(boxOf(anchor)) + s.into; reach() }

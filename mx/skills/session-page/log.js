@@ -377,11 +377,17 @@ const log = (() => {
   // ---- what the agent does now, in the right rail: the model's line (now_line.py) while it is a current one,
   // else the newest step in the words the log has for it
 
-  // on a phone, the width at which page.css shows one view at a time, it stands over the question rail too
-  const side = document.querySelector(".side"), phone = matchMedia("(max-width: 44rem)")
-  const placeNow = () => (phone.matches ? side.prepend(nowRow) : rightRailHead.after(nowRow))
+  // It is the first of the steps under way. On a phone, the width at which page.css shows one view at a time, it stands over
+  // the question rail too, and the folded right rail shows it alone.
+  const side = document.querySelector(".side"), phone = matchMedia("(max-width: 44rem)"), first = nowRow.parentElement
+  const placeNow = () => {
+    if (phone.matches) side.prepend(nowRow)
+    else if (rightRail.classList.contains("folded")) rightRailHead.after(nowRow)
+    else first.append(nowRow)
+  }
   placeNow()
   phone.addEventListener("change", placeNow)
+  addEventListener("folded", placeNow)
   const cut = (text) => { const words = text.split(/\s+/).filter(Boolean); return words.slice(0, WORDS).join(" ") + (words.length > WORDS ? "…" : "") }
   const gistOf = (s) => {
     if (s.kind === "thinking") return "Thinking"

@@ -6,8 +6,9 @@ from datetime import timedelta
 
 import pytest
 
+import found_threads
 from session_checks import Context
-from test_questions_in_a_browser import FIRST, MARK, drive
+from test_questions_in_a_browser import FIRST, MARK, SECOND, drive
 
 pytestmark = pytest.mark.full_path
 
@@ -100,3 +101,36 @@ page.mouse.move(*mark(2)); out["answered"] = CARD()
     assert [mark[:2] for mark in out["sent"]] == [["t01", "answered"], ["t01", "landed"], ["t02", "answered"], ["t02", "landed"], ["t03", "landed"]]
     assert len({mark[2] for mark in out["marks"] + out["sent"]}) == 3, "each kind has a shape no other has"
     assert "Q3, answered: a · Yes" in out["answered"]
+
+
+@pytest.mark.starts_process
+def test_what_a_handoff_found_is_marked_until_he_has_opened_it_once() -> None:
+    before = Context(SECOND)
+    before.turn("one", "x")
+    before.render()
+    found_threads.write(before.directory, [found_threads.Thread("A bell", "ring it", "", "an aside")])
+    here = Context(FIRST, day=1, before=SECOND)
+    here.turn("go on", "x")
+    out = drive(here.render(), """
+fresh = lambda: (settle(), page.locator("#threads [role=img]").is_visible())[1]
+out["met"] = [fresh(), page.is_visible(".t-thread")]
+page.reload(); out["again"] = fresh()
+press("#threads > summary"); out["opened"] = [fresh(), page.is_visible(".t-thread")]
+press("#threads > summary"); out["shut"] = fresh()
+page.reload(); out["later"] = fresh()
+""")
+    assert out == {"met": [True, False], "again": True, "opened": [False, True], "shut": False, "later": False}
+
+
+@pytest.mark.starts_process
+def test_a_steps_words_are_cut_until_it_is_pressed() -> None:
+    here = Context(FIRST)
+    here.turn("one", "x")
+    (here.directory / "plan").write_text("doing " + "Lay the pipe from the well to the house " * 6 + "\n")
+    out = drive(here.render(), """
+HEIGHT = "document.querySelector('.s-doing').offsetHeight"
+was = page.evaluate(HEIGHT)
+press(".s-doing .s-words"); whole = page.evaluate(HEIGHT)
+press(".s-doing .s-words"); out["cut"] = [was < whole, page.evaluate(HEIGHT) == was]
+""")
+    assert out["cut"] == [True, True]

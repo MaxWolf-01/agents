@@ -119,7 +119,7 @@
     { group: "move", key: ["ArrowDown", "ArrowUp", "Home", "End"], short: "scroll", does: "scroll them a little, or to an end", at: () => !scroller(), run: (e) => scroll(e.key) },
     { group: "move", key: "Escape", short: "leave", does: "leave what is open or in hand: a note, a card, the log, the question rail, the turn", at: () => !!leaving(), names: true, run: () => leaving()() },
 
-    { group: "question rail", key: ["]", "["], short: "next, previous item", does: "next or previous item of the question rail, or card", at: () => stops().length > 0 && !reviewing, run: (e) => (inBand() ? band(e) : toQuestionRail(Math.max(at, 0))) },
+    { group: "question rail", key: ["]", "["], short: "next, previous item", does: "next or previous item of the question rail, or card; past the last, the heads of the agent's steps", at: () => stops().length > 0 && !reviewing, run: (e) => (inBand() ? band(e) : toQuestionRail(Math.max(at, 0))) },
     ...letters.map((key) => ({ group: "question rail", key, short: `pick ${key}`, does: `pick option ${key} of the question`, at: onItem((row) => (row.dataset.options ?? "").includes(key), `[data-pick="${key}"]`), run: band })),
     { group: "question rail", key: "d", short: "done", does: "the to-do is done", at: onItem(isDo, "[data-act=done]"), run: band },
     { group: "question rail", key: "x", short: "dismiss", does: "dismiss the to-do", at: onItem(isDo, "[data-act=dismissed]"), run: band },
@@ -135,7 +135,7 @@
     { group: "question rail", key: ["p", "P"], short: "its page", does: "open what the item is about, a ticket or a test, or in a browser tab of its own", at: () => !!item() && !!pageOf(item()), run: band },
     { group: "question rail", key: "r", short: "review", does: "review what you staged, or go back", at: one("[data-act=review]"), run: () => (reviewing ? bandKey("r") : openReview()) },
     { group: "question rail", key: "Enter", short: "send", does: "send the batch, from its review", at: () => reviewing && shown(() => review.querySelector("[data-key=Enter]"))(), run: band },
-    { group: "question rail", key: "A", short: "answered", does: "go to the answered items", at: () => !!pastList && !pastList.hidden && shown(() => headOf(pastList).querySelector("b"))(), run: () => { open = reviewing = false; toQuestionRail(stops().indexOf(headOf(pastList))) } },
+    { group: "question rail", key: "A", short: "your answers", does: "go to your answers", at: () => !!pastList && !pastList.hidden && shown(() => headOf(pastList).querySelector("b"))(), run: () => { open = reviewing = false; toQuestionRail(stops().indexOf(headOf(pastList))) } },
     { group: "question rail", key: "q", short: "question rail", does: "show or hide the question rail", at: one("#fold-question-rail"), run: () => foldQuestionRail() },
 
     ...(asks.rows.length ? [
