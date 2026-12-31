@@ -120,8 +120,8 @@ def main(args: Args) -> None:
     if args.watch:
         watch(args, out)
         return
-    drop_watch_record(out)   # first, as it can put an earlier summary back
     build(args, out, args.summary, anew=True)
+    drop_watch_record(out)
     # a derived page is the throwaway case, so serve it: the url this prints should be
     # one you can comment on, not a read-only file
     url = page_url(out) if args.open or derived else f"file://{out.resolve()}"
@@ -889,11 +889,11 @@ def watch(args: Args, out: Path) -> None:
     """Regenerate when the sources change; the hub serves the page, which reloads itself off the watch record."""
     signal.signal(signal.SIGTERM, signal.default_int_handler)   # a stop by kill ends the watch as Ctrl-C does
     os.environ["GIT_OPTIONAL_LOCKS"] = "0"   # a git diff that refreshed the index would be a change to hear of
-    restore_request(out)
+    put_back = restore_request(out)   # one a reader asked for again is still theirs to have
     try:
         notices = Notices(args, out)
         last = notices.signature()   # before the build, so a change during it is one to build again for
-        page = apart(lambda: stamp(build(args, out, args.summary, anew=True)))
+        page = apart(lambda: stamp(build(args, out, args.summary, anew=not put_back)))
         summary = page["summary"]
         expecting = page["summaryPending"]  # the first build asked for a summary that is still being written
         if expecting:
@@ -1311,13 +1311,15 @@ def shown(sources: list[dict]) -> list:
     return json.loads(json.dumps([[f["path"], f["oldPath"], f["status"], f["hunks"]] for s in sources for f in s["files"] if f["status"] != "untouched"]))
 
 
-def restore_request(out: Path) -> None:
+def restore_request(out: Path) -> bool:
     """A request an exited watcher never took: the page that made it is no longer waiting, so the summary it
-    moved aside goes back."""
+    moved aside goes back. Whether one did."""
     request = request_path(out)
     if request.exists() and not summary_path(out).exists() and request.read_text().strip() not in ("", "{}"):
         os.replace(request, summary_path(out))
+        return True
     request.unlink(missing_ok=True)
+    return False
 
 
 def rewrite_summary(args: Args, out: Path, previous: dict) -> tuple[str, dict | None]:
