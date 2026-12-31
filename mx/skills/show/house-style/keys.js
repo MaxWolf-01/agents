@@ -35,7 +35,11 @@
    all    every thing on the page; its <details> where left out. A page whose thing in hand is several, a turn with two
           folds in it, gives those here instead of `hand`
    of     the levels, in words, for the card
-   group  as for a key */
+   group  as for a key
+
+   A page that draws its keys itself calls heldCtrl(show, hide) instead: `show`, given the event, once Ctrl, or Ctrl and Alt, have
+   been down for HELD ms with no other key; `hide` when Ctrl is let go, the pointer pressed or the keyboard gone elsewhere.
+   A Ctrl that went down before the page had the keyboard shows nothing. */
 {
   // With Ctrl held, Chromium or Firefox closes, opens or quits on these, most before the page hears of it.
   const BROWSERS_OWN = ["w", "t", "n", "q", "W", "N", "P"]
@@ -119,9 +123,6 @@
     run: (e) => { if (!e.repeat) { const held = hand(); moveDetail(held ? [held] : all(), e.key === "o") } },
   })
 
-  /* What a held Ctrl shows, for a page that draws it itself: `show`, given the event, once Ctrl, or Ctrl and Alt, have been down
-     for HELD ms with no other key; `hide` when Ctrl is let go, the pointer pressed or the keyboard gone elsewhere. A Ctrl that
-     went down before the page had the keyboard shows nothing. */
   const HELD = 800
   window.heldCtrl = (show, hide) => {
     let timer, down = false
@@ -306,7 +307,7 @@
       else hit.el.click()
       redraw()
     })
-    heldCtrl(() => { if (!shown()) show() }, hide)
+    heldCtrl(show, hide)
     for (const moved of ["scroll", "resize", "transitionend"]) addEventListener(moved, redraw, true)
 
     // The tooltip of a control names its key.

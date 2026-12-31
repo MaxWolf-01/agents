@@ -2128,10 +2128,13 @@ def the_queue(w: World) -> None:
     v.keyboard.press("Meta+w")
     settles("super+w opens it over the view, the keyboard on it", (first, "qc"), lambda: (hand(), v.evaluate("document.activeElement.className")))
     keys = lambda: v.locator("#queue-overlay .q-k:visible").count() > 0
+    v.clock.install()
     v.keyboard.down("Control")
     settles("holding ctrl shows the list's keys", True, keys)
     v.keyboard.down("Alt")
     check("...until alt joins it, for the hub's own", False, keys())
+    v.clock.run_for(5000)
+    check("...however long both are held", False, keys())
     v.keyboard.up("Alt")
     v.keyboard.up("Control")
     v.keyboard.down("Control")

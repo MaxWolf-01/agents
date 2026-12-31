@@ -238,6 +238,7 @@ with sync_playwright() as pw:
     up("Control")
     down("Control")
     page.evaluate("dispatchEvent(new Event('blur'))")
+    down("Control")  # a second one is the held key's repeat
     seen["the keyboard gone elsewhere and back"] = after(5000)
     down("Alt")
     seen["and alt pressed then"] = after(5000)
