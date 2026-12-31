@@ -2984,7 +2984,7 @@ def turn_card(r: Row) -> str:
         groups.append(group(f'<span class="over">Tokens of {plural(s.requests, "request")}, each with the whole context</span>', f'<span class="shares" aria-hidden="true">{bar}</span>',
                             *(row(name, tokens(n), percent(n, total), f'<i class="k{k}"></i>') for k, (name, n) in enumerate(kinds, 1))))
     if s.context_tokens:
-        full = f'<span class="full" aria-hidden="true"><i style="width: {min(100, 100 * s.context_tokens / r.window):.1f}%"></i></span>' if r.window else ""
+        full = f'<span class="full" aria-hidden="true"><i style="width: {100 * s.context_tokens / r.window:.1f}%"></i></span>' if r.window else ""
         groups.append(group(row("context at the end", tokens(s.context_tokens) + (f" of {short(r.window)}" if r.window else ""), percent(s.context_tokens, r.window) if r.window else ""), full))
     text = "".join(sent)
     sizes = [row("your message" if len(sent) == 1 else f"your {len(sent)} messages", size(len(text.encode())), about_tokens(text))] if sent else []
