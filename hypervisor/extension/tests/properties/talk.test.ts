@@ -287,6 +287,17 @@ const orderReadAsRest: Move[] = [
 	{ do: "time passes", ms: 3000 },
 	{ do: "the mind places", to: HYPERVISOR.id, back: 0, done: false },
 ];
+/** He takes back what the hub refused while it is tried again, and the hub refuses it once more after the talk is over. */
+const takenBackThenOver: Move[] = [
+	{ do: "he speaks", names: "colour" },
+	{ do: "time passes", ms: 1000 },
+	{ do: "he is read", decision: { holds: "aside", unsure: false, lasting: false, saidBack: false, wants: "putoff", item: "colour", word: undefined, done: false, back: 0 } },
+	{ do: "time passes", ms: 3000 },
+	{ do: "the hub answers", takes: false },
+	...read({ holds: "aside", wants: "undo", item: null }),
+	...read({ holds: "nothing", wants: "unheard" }),
+	{ do: "the hub answers", takes: false },
+];
 const moves = fc.array(fc.oneof({ weight: 15, arbitrary: move.map((one) => [one]) }, { weight: 1, arbitrary: lasting }, { weight: 1, arbitrary: rests }, { weight: 3, arbitrary: readAgain }), { minLength: 10, maxLength: 80, size: "max" }).map((all) => all.flat());
 /** The items `word` was read as an answer to by then: where it was last read for itself, and wherever a later reading took it along. */
 const readFor = (readings: ReturnType<typeof talk>["readings"], word: string, at = Infinity) => {
@@ -412,9 +423,9 @@ test("the-hypervisor-is-talked-to-by-voice#P5: what the hub refused is told him 
 			}
 			for (const [i, { effect }] of did.entries()) if (/reached (the|its) session/.test(spokenBy(effect))) assert.ok(arrivals.some(({ at }) => at <= i), "told as arrived before it had");
 			const tookBack = did.some(({ event }) => event.type === "decided" && event.decision.wants === "undo");
-			for (const { answer, over } of refusals) {
-				// Nobody hears of what he took back once the talk is over.
-				if (over && tookBack) continue;
+			for (const { answer } of refusals) {
+				// Nobody hears of what he took back once the talk is over, however often the hub had refused it before.
+				if (tookBack && refusals.some((one) => one.over && (["item", "words", "takesBack", "later"] as const).every((key) => one.answer[key] === answer[key]))) continue;
 				const back = did.some(({ effect }) => (effect.type === "deliver" && (effect.answer.takesBack || effect.answer.instead !== undefined) && effect.answer.words === answer.words) || ((answer.lasting || answer.later || answer.item === HYPERVISOR.id) && /is not sent any more/.test(spokenBy(effect))));
 				if (back && !answer.takesBack) continue;
 				const arrived = arrivals.some((one) => one.answer.words === answer.words);
@@ -422,7 +433,7 @@ test("the-hypervisor-is-talked-to-by-voice#P5: what the hub refused is told him 
 				assert.ok(arrived || kept, "a refused answer is kept to be tried again");
 			}
 		}),
-		{ numRuns: 1000 },
+		{ numRuns: 1000, examples: [[takenBackThenOver]] },
 	);
 });
 
