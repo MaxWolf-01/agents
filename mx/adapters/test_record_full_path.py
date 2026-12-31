@@ -686,7 +686,8 @@ def test_an_idle_session_past_its_last_renewal_is_asked_to_hand_off_in_its_own_p
     until(lambda: session.state() == "idle", lambda: f"its turn did not end:\n{session.screen()}")
     renew()
     [pause] = json.loads(subprocess.run([*command, "show", "--json"], capture_output=True, text=True, check=True).stdout)["ended"]
-    assert (pause["session"], pause["how"]) == (record["id"], "handed off")
+    assert (pause["session"], pause["how"]) == (record["id"], "asked to hand off")
+    assert pause["came_of"]["spent_usd"] != 0, "the request reads as its user's own prompt, before the first call of the handoff"
 
 
 @pytest.fixture
