@@ -234,7 +234,7 @@ def restamp(out: Path, failing: "Failing | None") -> None:
     try:
         stamp = re.search(r'__boardStamp = "([^"]*)"', stamp_path(out).read_text()).group(1)
         write_stamp(out, stamp, failing)
-    except (OSError, AttributeError):  # no page drawn yet, so no tab to tell; or a full disk, which failed the pass itself
+    except (OSError, AttributeError):  # no page drawn yet, or a stamp that cannot be read or written; the next pass tries again
         return
 
 

@@ -409,6 +409,7 @@ def test_a_ticket_with_no_run_or_no_message_says_what_starts_one() -> None:
     assert world.said == [f"no run of {SLUG} recorded here; spawn it: dispatch ctl spawn {SLUG} <model>"]
     assert world.play("ctl", "--host", ME, "spawn", SLUG, "opus") == 1
     assert world.said == [f"no message for {SLUG} here; write one: dispatch prompt {SLUG} < <file>"]
+    assert world.runs == [] and not any("mkdir" in line for line in world.ran), "nothing staged and no run recorded"
 
 
 def test_a_spawn_whose_context_the_tracker_refuses_starts_no_worker() -> None:
@@ -605,6 +606,7 @@ def test_a_spawn_the_queue_makes_leaves_the_waiting_to_the_queue() -> None:
 
 def test_a_spawn_the_queue_makes_is_refused_where_the_checkout_has_another_branch_out() -> None:
     world = spawning(env={"DISPATCH_QUEUED": "lamp-ui"})
+    world.files.pop(PROMPT)  # kept by branch, so there is none under the one that is out
     assert world.play("ctl", "--host", FAR, "spawn", SLUG, "opus") == 1
     assert world.said == [f"{LAMP} has main out, and {SLUG} was handed to the queue from lamp-ui; spawn it again from there"]
 
@@ -1380,7 +1382,7 @@ def test_a_run_whose_work_is_not_all_here_and_merged_stays_and_says_why(change: 
 
 @pytest.mark.parametrize("failing, says", [
     ("dispatch-ctl probe", f"the probe of main's runs on {FAR} failed, so those of tickets done or out of the tracker stay"),
-    ("cat .*/repos-", f"the listed repos {FAR} holds ticket/{SLUG} of could not be read there")])
+    ("cat .*/repos-", f"the listed repos {FAR} holds ticket/{SLUG} of could not be read there; run this again once it answers")])
 def test_a_run_its_host_cannot_be_asked_about_stays(failing: str, says: str) -> None:
     world = swept(World(answers={failing: 1}), "code", "agent")
     world.play("ctl", "probe")

@@ -344,6 +344,8 @@ def ctl(args: list[str], caller: Caller) -> Steps[int]:
         # Before anything is staged or recorded, so a mistyped path leaves the host as it was.
         if caller.runner and not (yield IsFile(Path(caller.runner))):
             raise Died(f"DISPATCH_RUNNER={caller.runner} is not a file")
+        if asked.sub == "spawn" and (base := caller.env.get(QUEUED, here.base)) != here.base:
+            raise Died(f"{here.root} has {here.base} out, and {name} was handed to the queue from {base}; spawn it again from there")
         if not (yield IsFile(here.prompts / f"prompt-{name}.md")):
             raise Died(no_message(name))
     if asked.sub == "spawn" and (mode := caller.env.get("DISPATCH_PERMISSION_MODE")):
@@ -353,8 +355,6 @@ def ctl(args: list[str], caller: Caller) -> Steps[int]:
     if asked.sub == "probe" and not host:
         return (yield from probe_all(here))
     if asked.sub == "spawn":
-        if (base := caller.env.get(QUEUED, here.base)) != here.base:
-            raise Died(f"{here.root} has {here.base} out, and {name} was handed to the queue from {base}; spawn it again from there")
         if not host and (yield from handed_to_the_queue(here, asked)):
             return 0
         if not host and not (yield Installed("hosts")):
@@ -1328,7 +1328,7 @@ def held_listed(here: Here, host: str, slug: str) -> Steps[list[str]]:
     """The listed repos <host> holds ticket/<slug> of, as its spawn recorded them."""
     said = yield on_host(here, host, "sh", "-c", 'test -d "$HOME" && { test ! -e "$1" || cat "$1"; }', "sh", f"{scratch_dir(here, host)}/repos-{slug}", out="read")
     if said.code != 0:
-        raise Died(f"the listed repos {host} holds ticket/{slug} of could not be read there")
+        raise Died(f"the listed repos {host} holds ticket/{slug} of could not be read there; run this again once it answers")
     return [line.split("\t")[0] for line in said.out.splitlines() if line]
 
 
@@ -1399,7 +1399,7 @@ def landed_round(here: Here, read: dict, slug: str, landing_args: list[str], cmd
     after, written = yield from round_read(*landing_args)
     # A round with no commit on any branch has nothing to render.
     if not written:
-        return 0
+        return 1 if asked else 0
     retiring = after["merged"] and after["tickets"][0]["status"] == "done"
     # Read after the write above, so the round that just landed is in the list once.
     kept = yield from render_page(here, slug, one_ticket(after, slug), written, shown, cmd, listed)

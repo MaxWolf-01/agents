@@ -476,17 +476,20 @@ def canonical_spec(spec: str) -> tuple[str, str]:
 
 
 def compared(spec: str) -> tuple[str, str] | None:
-    """The two sides of an OLD=NEW spec, or None for a git range, which has dots before any `=` that are no `..` of a path."""
+    """The two sides of an OLD=NEW spec, or None for a git range, which has its dots before any `=`."""
     old, equals, new = spec.partition("=")
-    return (old, new) if equals and ".." not in re.sub(r"(?<![^/])\.\.(?![^/])", "", old) else None
+    return (old, new) if equals and not ranges(old) else None
+
+
+def ranges(text: str) -> bool:
+    """Whether the text has a range's dots, which are no `..` of a path."""
+    return ".." in re.sub(r"(?<![^/])\.\.(?![^/])", "", text)
 
 
 def repo_range(spec: str) -> tuple[str, str]:
     """The repo and the range of a git spec. An `@` can be git's own, in the range: `@~1..`, `main@{u}..`, `A..@`."""
-    left, dots, right = spec.rpartition("..")
-    # the last `@` that something other than git's own suffixes follows; where none does, one that ends the left side, as in `REPO@..B`
-    found = re.fullmatch(r"(.+)@(?![{~^.])(.+)", left) or re.fullmatch(r"(.+)@(?![{~^])(\.?)", left)
-    return (found[1], found[2] + dots + right) if found else (".", spec)
+    found = re.fullmatch(r"(.+)(?<!@)@(?![{~^])(.*\.\..*)", spec)
+    return (found[1], found[2]) if found else (".", spec)
 
 
 def git_root(repo: str) -> str:
@@ -1400,7 +1403,7 @@ def collect_source(spec: str, context: int) -> dict:
 
     repo, range_ = repo_range(spec)
     repo = str(Path(repo).expanduser().resolve())
-    if ".." not in range_:
+    if range_ != ".." and not ranges(range_):
         sys.exit(f"diffview: bad spec {spec!r}; need REPO@A..B, A..B, or OLD=NEW (see --help)")
 
     raw = run_git(["-C", repo, "diff", "--no-color", "--no-ext-diff", "--raw", "-p", "--no-abbrev", "-M", f"-U{context}", *rev_args(repo, range_)])
@@ -1728,7 +1731,8 @@ def cat_file(root: str, how: str, blobs: list[str]) -> bytes:
 
 # A diff names its files as parse_patch reads them, whatever the user's git config says: from the repo's root, after a/ and b/,
 # and one that is not ASCII without the octal escapes, which name no file.
-GIT = ("git", *(word for option in ("core.quotePath", "diff.mnemonicPrefix", "diff.noprefix", "diff.relative") for word in ("-c", f"{option}=false")))
+GIT = ("git", "-c", "core.quotePath=false", "-c", "diff.relative=false", "-c", "diff.mnemonicPrefix=false", "-c", "diff.noprefix=false",
+       "-c", "diff.srcPrefix=a/", "-c", "diff.dstPrefix=b/")
 
 
 def run_git(git_args: list[str], ok_codes: tuple[int, ...] = (0,)) -> str:

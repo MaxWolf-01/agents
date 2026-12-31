@@ -400,7 +400,7 @@ check "an OLD=NEW spec is both absolute paths" "$work/old.txt=$work/new.txt" \
 
 # --- the user's git config changes how a diff names its files, and the page names them all the same
 
-for option in diff.mnemonicPrefix diff.noprefix diff.relative; do
+for option in diff.mnemonicPrefix diff.noprefix diff.relative diff.dstPrefix; do
     printf 'x\0%s' "$option" > "$binrepo/dir with space/img.png"
     printf '%s\n' "$option" > "$binrepo/readme.txt"
     git -C "$binrepo" config "$option" true

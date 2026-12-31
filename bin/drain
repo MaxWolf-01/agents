@@ -490,7 +490,7 @@ class State:
         was, now = self.limits[e["budget"]], Limits(**e["to"])
         self.limits[e["budget"]] = now
         new = {name for name, value in asdict(now).items() if value != getattr(was, name)}
-        if not new or new - {"paused", "lapse_hours", "lapse_left"}:  # set again as it was, a limit is meant for this week
+        if set(e.get("named", new)) - {"paused", "lapse_hours", "lapse_left"}:  # set again as it was, a limit is meant for this week
             self.set_at[e["budget"]] = e["at"]
         for name in new:
             self.words[e["budget"], "rate" if name == "by_hand" else name] = (e["who"], e["at"])
@@ -947,7 +947,7 @@ class Log:
 def limit(log: Log, budget: str, who: str, why: str, **changes: object) -> None:
     was = log.state.limits[budget]
     now = replace(was, **changes)
-    log.append("limit", who, why, budget=budget, **{"from": asdict(was), "to": asdict(now)})
+    log.append("limit", who, why, budget=budget, named=list(changes), **{"from": asdict(was), "to": asdict(now)})
 
 
 def expire(log: Log, now: float, read: dict[str, dict] | None = None) -> None:
