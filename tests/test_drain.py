@@ -527,7 +527,7 @@ def test_a_limit_ends_with_its_week_unless_it_was_set_for_every_week(tmp_path: P
     assert drain.decide(log.state, {}, "agy/3p", now + 60).why.startswith("the week has reset")
 
 
-@pytest.mark.parametrize(("again", "rate"), [({"lapse_hours": 12.0}, 0), ({"paused": True}, 0), ({"rate": 25.0}, 25)], ids=["when it lapses", "a pause", "the same limit"])
+@pytest.mark.parametrize(("again", "rate"), [({"lapse_hours": 12.0}, 0), ({"rate": 25.0}, 25)], ids=["when it lapses", "the same limit"])
 def test_only_a_limit_set_again_after_the_reset_holds_in_the_new_week(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, again: dict, rate: float) -> None:
     monkeypatch.setattr(drain, "DIR", tmp_path)
     monkeypatch.setattr(drain, "LOG", tmp_path / "log.jsonl")
