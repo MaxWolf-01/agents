@@ -693,6 +693,8 @@ def test_tidy_says_what_it_did_and_nothing_where_there_was_nothing(both_led: Fle
         both_led.copies("laptop")
     code, said, _ = says("--tidy")
     assert code == 0 and "is superseded by lead 1" in said and says("--tidy") == (0, "", "")
+    lies, = json.loads(says("_superseded")[1])  # what another machine asks for its list
+    assert lies["on"] == lies["led_by"] == "pc" and lies["by"] == "laptop" and "hypervisor" in lies["holds"]
 
 
 # --- the command line
