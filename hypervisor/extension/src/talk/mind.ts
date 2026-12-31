@@ -12,6 +12,7 @@ import { KINDS } from "../prompt.ts";
 import type { HubConfig, Item, Session } from "../queue.ts";
 import { absolute } from "../paths.ts";
 import { run } from "../run.ts";
+import { formatSpan } from "../time.ts";
 import { pageText } from "./hub.ts";
 import { named, overview, whole } from "./sessions.ts";
 
@@ -59,7 +60,7 @@ export async function mind(config: MindConfig): Promise<Mind> {
 	const model = runtime.getModel("anthropic", MODEL);
 	if (!model) throw new Error(`pi knows no model ${MODEL}`);
 	const settingsManager = SettingsManager.inMemory({});
-	const memorized = () => readMemory({ store: files(path.join(store, "optchat", "profiles", config.profile ?? "hv"), { warn: () => {} }), kinds: KINDS, warn: () => {} });
+	const memorized = () => readMemory({ store: files(path.join(store, "optchat", "profiles", config.profile ?? "hv"), { warn: () => {} }), kinds: KINDS, when: formatSpan, warn: () => {} });
 	let memory = memorized();
 	let sessions: Session[] = [];
 	let order: string[] = [];

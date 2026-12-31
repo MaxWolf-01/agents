@@ -14,6 +14,7 @@ import { type Pending, pending } from "./pending.ts";
 import { KINDS, NAME, RULES, systemPrompt } from "./prompt.ts";
 import { texts } from "./skills.ts";
 import { summaries } from "./summaries.ts";
+import { formatSpan } from "./time.ts";
 import { bounded, cached, carrying, context, exchange, type Kind, said, textOf } from "./transcript.ts";
 import { usageLog } from "./usage.ts";
 
@@ -100,6 +101,7 @@ export function remembering(pi: ExtensionAPI, { dir, opening, status }: { dir: s
 				name: NAME,
 				store: files(dir, { warn }),
 				kinds: KINDS,
+				when: formatSpan,
 				model: summaries(ctx, tools, log),
 				prompt: () => ({ system: systemPrompt(ctx.model), rules: RULES }),
 				shrink: async (image) => {

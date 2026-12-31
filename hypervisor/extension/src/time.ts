@@ -16,6 +16,20 @@ export function formatLocalFromISO(iso: string): string {
 	return Number.isNaN(date.getTime()) ? iso : formatLocal(date);
 }
 
+/** `2026-12-28 14:25` in max's zone. */
+const STAMP = new Intl.DateTimeFormat("sv-SE", { timeZone: AGENT_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+/**
+ * From `first` to `last` in max's zone, as short as it can be told: `12-28 14:25`, `12-25 14:25-16:35`,
+ * `12-25 14:25 - 12-27 09:10`, and with its years only where it crosses into another.
+ */
+export function formatSpan(first: Date, last: Date): string {
+	const [from, to] = [STAMP.format(first), STAMP.format(last)] as const;
+	const short = (stamp: string) => (from.slice(0, 4) === to.slice(0, 4) ? stamp.slice(5) : stamp);
+	if (from === to) return short(from);
+	return from.slice(0, 10) === to.slice(0, 10) ? `${short(from)}-${to.slice(11)}` : `${short(from)} - ${short(to)}`;
+}
+
 /** A span of `ms`: in minutes, in hours below two days, else in days. */
 export function age(ms: number): string {
 	const minutes = Math.max(0, Math.floor(ms / 60_000));
