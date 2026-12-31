@@ -3342,6 +3342,10 @@ def box(w: World):
     return w.view.evaluate(f"(b => b && [b.dataset.state, b.querySelector('.how').textContent])({BOX})")
 
 
+LACKS = lambda route: route.fulfill(json={"dir": False})
+"""A host's answer on a directory it lacks: the two hosts of a world share this one's disk."""
+
+
 def starts_on(w: World) -> list[str]:
     """The hosts the open form offers to start a session on."""
     return w.view.evaluate("[...document.querySelectorAll('#starter .pick[data-k=host] .o')].map(o => o.dataset.value)")
@@ -3531,6 +3535,7 @@ def a_peers_session(w: World) -> None:
 
         # a start of the laptop's: pc's hub would refuse the directory, the laptop's refuses the model, before it starts anything
         fakes.page(w.scratch / "lap-state/project-starts.json", json.dumps({str(lap.shown.parent): {"account": str(lap.home / ".claude"), "model": "haiku", "effort": "max", "mode": "plan", "at": w.t0 - 60}}))
+        intercept(v, "**/api/dir?*", LACKS)
         v.locator("#start-button").click()
         settles("the form names the host a session starts on: either", ["pc", "laptop"], lambda: starts_on(w))
         v.keyboard.type("notes m:no;model")
@@ -3611,6 +3616,7 @@ def a_peer_on_a_line_that_holds(w: World) -> None:
         settles("...and the laptop's joins what was typed meanwhile, once it comes", ({"pc", "laptop"}, "~/typed/meanwhile"),
                 lambda: ({*starts_on(w)} - {"server"}, v.locator("#start-line").input_value()))
         v.keyboard.press("Escape")
+        intercept(v, "**/api/dir?*", LACKS)
         fakes.page(w.home / ".config/machines.json", json.dumps([{"name": "laptop", "sessions": True}, {"name": "pc", "sessions": True}]))
         said, on = lambda: v.locator("#starter .say").text_content(), lambda: v.evaluate("document.querySelector('#starter .pick[data-k=host] .o.on')?.dataset.value ?? null")
         line.hold()

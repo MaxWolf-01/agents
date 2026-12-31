@@ -44,7 +44,7 @@ export const empty = (home: string): Form => ({ home, offers: new Map(), silent:
 
 export const offerOf = (f: Form, host = f.host): StartOffer | undefined => f.offers.get(host);
 /** The host a start goes to where none is picked. */
-export const startsOn = (f: Form): string => offerOf(f, f.home)?.starts_on ?? f.home;
+const startsOn = (f: Form): string => offerOf(f, f.home)?.starts_on ?? f.home;
 /** Whether the form shows another host's offer in place of that one's, which a start takes only once it is picked. */
 const standsIn = (f: Form): boolean => f.host !== startsOn(f) && !f.touched.has("host");
 const at = (host: string, path: string): string => `${host} ${path}`;
