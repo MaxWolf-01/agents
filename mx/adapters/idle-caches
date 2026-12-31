@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["tyro"]
+# dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
 """Keep the prompt cache of this host's idle sessions alive while their user is likely to come back, have a large one hand off
 before its cache ends, and say what that cost and saved.
@@ -16,11 +16,9 @@ at most, and never again in that pause once a renewal found the cache gone. It l
 tokens, one whose cache was written for less than --every, one of a base harness whose cache has no lifetime to set, and
 one mx keeps no record of (`sessions records`).
 
---every minutes after the last of the --times renewals, `renew` has a session with a large context (HANDS_OFF of its base harness, 300,000
-tokens on Claude Code) hand off while its cache is warm: it types the request into the session's tmux pane, and the container hub clears the
-context once the handoff is committed. `show` says why where it did not: something stands in the input box, the session is not idle, its newest
-headline says `Closable:`, it was asked before in the same context, it is in no tmux pane or no project with an agent repo, or no
-container hub runs.
+--every minutes after the last of the --times renewals, `renew` has a session with a large context (HANDS_OFF of its base harness) hand off
+while its cache is warm: it types the request into the session's tmux pane, and the container hub clears the context once the handoff is
+committed. `show` says why where it did not.
 
 Every pass writes down the pauses that are open in `~/.local/state/mx/idle-caches/open.json`, and adds each that ended after --every
 minutes or more to `pauses.jsonl` beside it. `show` reads both.
@@ -32,16 +30,16 @@ JSON schema (show --json), times in seconds since the epoch, sizes in tokens, co
     PAUSE: {"session": "str", "code": "str", "context": "str", "harness": "str", "home": "str", "model": "str", "since": "float", "size": "int", "lives": "seconds",
             "renewals": [{"at": "float", "read": "int", "wrote": "int", "cold": "bool", "cost_usd": "float"} or {"at": "float", "failed": "str"}],
             "handoff": {"at": "float", "failed": "str, why it was not asked, empty where it was"} or null,
-            "ended": "float|null", "how": "went on|handed off|compacted|closed|null", "found": {"read": "int", "wrote": "int", "cold": "bool"} or null}
-    CAME_OF: {"context": "str, the one the session went on in, empty where it kept its own", "back": "float|null, when its user next wrote",
+            "ended": "float|null", "how": "went on|asked to hand off|compacted|closed|null", "found": {"read": "int", "wrote": "int", "cold": "bool"} or null}
+    CAME_OF: {"context": "str, the one that picked the handoff up, empty where the session kept its own", "back": "float|null, when its user next wrote",
               "spent_usd": "float|null", "saved_usd": "float|null"}
 
 `renewals` are in order. `cold` says that the cache was gone: most of the context was written anew. `found` is what the
 call that ended the pause met. A pause that nobody ended is among `open` until its session is closed or cleared, which `how`
 calls closed.
-`came_of` is of a pause that ended in a hand-off. `spent_usd` is what the handoff and its pickup cost. `saved_usd` is what the user's return would have
+`came_of` is of a pause that ended with the request to hand off. `spent_usd` is what the handoff and its pickup cost. `saved_usd` is what the user's return would have
 cost in the old context less that and what it cost in the new one: null while they have not come back, or the context was kept. Both are null for a
-model whose price is not known.
+model whose price is not known, and for calls at fast speed.
 
 Examples:
 
@@ -53,7 +51,6 @@ Examples:
 
 import fcntl
 import json
-import math
 import os
 import subprocess
 import sys
@@ -61,7 +58,6 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
 from itertools import takewhile
 from pathlib import Path
 from typing import Annotated
@@ -71,7 +67,7 @@ from tyro.extras import SubcommandApp
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import base_harness  # noqa: E402
-from transcripts import JOB_SAYS, flat, loaded  # noqa: E402
+from transcripts import JOB_SAYS, loaded  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "session-page"))
 from session_dir import agent_repo_at  # noqa: E402
@@ -82,13 +78,14 @@ LIMIT = 180  # seconds a renewal may take
 SILENT = 900  # seconds without a pass from which `show` says that nothing runs them
 # With the time in it, so that each renewal reads the session's own cache: one that asks as the last did reads what that one left.
 ASKS = "Reply with ok and nothing else. The time is {:.0f}."
-HAND_OFF = ("/mx:handoff (asked by idle-caches, not by the user) The user has been away for {}, and the prompt cache of this context is about to end. "
+ASKED_BY = "(asked by idle-caches, not by the user)"
+HAND_OFF = (f"/mx:handoff {ASKED_BY} " "The user has been away for {}, and the prompt cache of this context is about to end. "
             "Write the handoff now, with `goes-on: here`, commit it and end the turn. The next context picks it up and then waits for the user where this one "
             "waits: its first step is to start nothing new.")
 CLOSABLE = "Closable:"  # how the headline of a session that is done opens (mx/skills/wrap/SKILL.md)
 OPEN, ENDED, OFF = "open.json", "pauses.jsonl", "off"
 
-HANDED_OFF = "handed off"
+ASKED = "asked to hand off"
 
 app = SubcommandApp()
 
@@ -109,7 +106,7 @@ def show(days: float = 1, json_: Annotated[bool, tyro.conf.arg(name="json")] = F
     goes_on = {(pause["context"], pause["since"]) for pause in last["open"]}
     ended = [pause for which, pause in written_down().items() if which not in goes_on and pause["ended"] > now - days * 86400]
     kept = last | {"stopped": stopped(), "open": [pause | {"warm_until": touched(pause) + pause["lives"]} for pause in last["open"]],
-                   "ended": [pause | {"came_of": came_of(pause) if pause["how"] == HANDED_OFF else None} for pause in ended]}
+                   "ended": [pause | {"came_of": came_of(pause) if pause["how"] == ASKED else None} for pause in ended]}
     if json_:
         print(json.dumps(kept))
         return
@@ -151,7 +148,7 @@ def renew(times: int = TIMES, every: float = EVERY,
                 keep(pauses, times, every)
                 print(f"{pause['code']}: {told(pause['renewals'][-1])}")
             elif pause["context"] in sessions and hands_off(pause, time.time(), times, every * 60) and not stopped():
-                pause["handoff"] = {"at": time.time(), "failed": asked_to_hand_off(sessions[pause["context"]], time.time() - pause["since"])}
+                pause["handoff"] = {"at": time.time(), "failed": ask_to_hand_off(sessions[pause["context"]], time.time() - pause["since"])}
                 keep(pauses, times, every)
                 print(f"{pause['code']}: {told_handoff(pause['handoff'])}")
 
@@ -190,7 +187,7 @@ def settled(pause: dict, is_open: bool, now: float) -> dict:
     if calls and calls[-1].at == pause["since"]:
         if len(calls) > 1:
             first = calls[-2]
-            return pause | {"ended": first.at, "how": HANDED_OFF if asked(pause) else "went on", "found": {"read": first.read, "wrote": first.wrote, "cold": base_harness.cold(first.read, first.wrote)}}
+            return pause | {"ended": first.at, "how": ASKED if asked(pause) else "went on", "found": {"read": first.read, "wrote": first.wrote, "cold": base_harness.cold(first.read, first.wrote)}}
         return pause if is_open else pause | {"ended": now, "how": "closed"}
     # where the context goes on, the call the pause began with lies before a compaction
     return pause | {"ended": now, "how": "compacted" if calls or is_open else "closed"}
@@ -287,11 +284,9 @@ def renewed(idle: Idle, overrides: dict[str, str]) -> dict:
 # ---- a hand-off ----------------------------------------------------------------------------
 
 
-def asked_to_hand_off(idle: Idle, away: float) -> str:
+def ask_to_hand_off(idle: Idle, away: float) -> str:
     """Type the request to hand off into the session's pane; why it was not typed, else nothing."""
     session = base_harness.placed(idle.session)
-    if session.state != "idle":
-        return f"its state is {session.state}"
     if base_harness.newest_headline(session.id).startswith(CLOSABLE):
         return "it said it is done"
     if any(asked(pause) for (context, _), pause in written_down().items() if context == session.id):
@@ -305,8 +300,8 @@ def asked_to_hand_off(idle: Idle, away: float) -> str:
             return "no tmux pane holds it"
         typist = base_harness.terminal(session.home, base_harness.own_tmux)
         with typist.typing:
-            if not typist.idle_in(session.pane):  # since the pass began, which other renewals can hold up for minutes
-                return "it went to work"
+            if not typist.idle_in(session.pane):  # asked again, since other renewals can hold a pass up for minutes
+                return "it is at work, or waits for its user's word"
             given, why = typist.wake(session.pane, HAND_OFF.format(span(away)))
     except (OSError, subprocess.SubprocessError) as failed:  # no tmux on PATH, or a server that does not answer
         return str(failed)
@@ -316,45 +311,34 @@ def asked_to_hand_off(idle: Idle, away: float) -> str:
 def came_of(pause: dict) -> dict:
     """What a hand-off cost and saved, by the calls of the context that wrote the handoff and of the one that picked it up."""
     harness, home, context = pause["harness"], Path(pause["home"]), pause["context"]
-    wrote = [call for call in calls_of(harness, home, context) if call.at >= pause["handoff"]["at"]][::-1]
+    asked_at = pause["handoff"]["at"]
+    went_on_at = next((at for at in typed(home, context) if at >= asked_at), None)
+    wrote = [call for call in calls_of(harness, home, context) if asked_at <= call.at < (went_on_at or float("inf"))]
     contexts = [one["id"] for one in (base_harness.by_context(context) or {"contexts": []})["contexts"]]
     later = contexts[len(contexts) - contexts[::-1].index(context):] if context in contexts else []
-    if not later:
+    if went_on_at or not later:
         return {"context": "", "back": None, "spent_usd": total(wrote), "saved_usd": None}
-    went_on = [*calls_of(harness, home, later[0])][::-1]
-    back = came_back(base_harness.transcript_of(home, later[0]), went_on)
-    spent = total(wrote + [call for call in went_on if not back or call.at < back])
+    calls = [*calls_of(harness, home, later[0])][::-1]
+    back = next((at for at in typed(home, later[0]) if calls and calls[0].at < at <= calls[-1].at), None)
+    spent = total(wrote + [call for call in calls if not back or call.at < back])
     if not back:
         return {"context": later[0], "back": None, "spent_usd": spent, "saved_usd": None}
+    first = next(call for call in calls if call.at >= back)
+    price = base_harness.ADAPTERS[harness].price
     warm = back < touched(pause) + pause["lives"]
-    before = base_harness.ADAPTERS[harness].price(pause["model"], **{"read" if warm else "wrote": pause["size"]})
-    now = next(call.cost for call in went_on if call.at >= back)
-    return {"context": later[0], "back": back, "spent_usd": spent, "saved_usd": None if None in (before, spent, now) else before - spent - now}
+    before = price(pause["model"], read=pause["size"], output=first.output) if warm else price(pause["model"], wrote=pause["size"], output=first.output)
+    return {"context": later[0], "back": back, "spent_usd": spent, "saved_usd": None if None in (before, spent, first.cost) else before - spent - first.cost}
 
 
 def total(calls: list[base_harness.CachedCall]) -> float | None:
     return None if any(call.cost is None for call in calls) else sum(call.cost for call in calls)
 
 
-def came_back(transcript: Path | None, calls: list[base_harness.CachedCall]) -> float | None:
-    """When the user first wrote in a context that picked a handoff up: the first prompt of theirs after its first call which a call
-    answered, as none answers a command that the base harness runs itself."""
-    if not calls:
-        return None
-    prompts = [(datetime.fromisoformat(entry["timestamp"]).timestamp(), entry) for entry in base_harness.read_transcript(transcript)
-               if entry.get("type") == "user" and "timestamp" in entry and said(entry)]
-    ends = [*(at for at, _ in prompts[1:]), math.inf]
-    return next((at for (at, entry), end in zip(prompts, ends) if at > calls[0].at and users(entry) and any(at <= call.at < end for call in calls)), None)
-
-
-def users(prompt: dict) -> bool:
-    """Whether the user typed a prompt, or the base harness, a job or another session wrote it."""
-    others = any(prompt.get(key) for key in ("isMeta", "isSidechain", "isCompactSummary", "peers"))
-    return not others and not JOB_SAYS.match(said(prompt)) and not said(prompt).startswith("<task-notification")
-
-
-def said(prompt: dict) -> str:
-    return flat(prompt["message"]["content"])
+def typed(home: Path, context: str) -> list[float]:
+    """When the user wrote in a context, a job's message and the request to hand off not counted."""
+    from session_page import said  # here, since `renew` runs every 5 minutes and has no use for all it loads
+    transcript = base_harness.transcript_of(home, context)
+    return [at.timestamp() for at, text in said(base_harness.read_transcript(transcript)) if not JOB_SAYS.match(text) and ASKED_BY not in text] if transcript else []
 
 
 # ---- what is written down ----------------------------------------------------------------
@@ -407,13 +391,13 @@ def drawn(kept: dict, days: float, now: float, paint: Callable[[str, str], str])
         lines += [paint(title, "1"), *(row(pause, now) for pause in those), *([] if those else [paint("  none", "2")]), ""]
     renewals = [one for pause in pauses + kept["ended"] for one in pause["renewals"]]
     read = [one for one in renewals if "failed" not in one]
-    met = [pause["found"] for pause in kept["ended"] if pause["found"]]
+    met = [pause["found"] for pause in kept["ended"] if pause["found"] and pause["how"] != ASKED]
     lines.append(f"{len(read)} renewals for ${sum(one['cost_usd'] for one in read):.2f}, {sum(one['cold'] for one in read)} of them found the cache gone; {len(renewals) - len(read)} failed")
     lines.append(f"{len(met)} sessions went on, {sum(not found['cold'] for found in met)} of them from the cache")
     if handed := [pause["came_of"] for pause in kept["ended"] if pause["came_of"]]:
         paid = [one for one in handed if one["spent_usd"] is not None]
         saved = [one for one in paid if one["saved_usd"] is not None]
-        lines.append(f"{len(handed)} handed off for {dollars(sum(one['spent_usd'] for one in paid))}: {len(saved)} whose user came back saved "
+        lines.append(f"{len(handed)} asked to hand off, for {dollars(sum(one['spent_usd'] for one in paid))}: {len(saved)} whose user came back saved "
                      f"{dollars(sum(one['saved_usd'] for one in saved))}, and {dollars(sum(one['spent_usd'] for one in paid if one not in saved))} was for nothing so far")
     return "\n".join(lines)
 
@@ -448,7 +432,7 @@ def told(one: dict) -> str:
 
 def told_handoff(handoff: dict) -> str:
     at = time.strftime("%H:%M", time.localtime(handoff["at"]))
-    return f"{at} not handed off: {handoff['failed']}" if handoff["failed"] else f"{at} asked to hand off"
+    return f"{at} not handed off: {handoff['failed']}" if handoff["failed"] else f"{at} {ASKED}"
 
 
 def told_outcome(pause: dict) -> str:

@@ -40,7 +40,7 @@ def owns_line(line: dict) -> bool:
 
 
 LINE_BY_LINE = False
-# agy compacts a conversation by itself at 512,000 tokens on Gemini 4 Neon: https://github.com/wassim-azi/agy-powerline/pull/417
+# Below the 512,000 tokens at which agy 1.6.2 compacts a conversation by itself, as its `/context` says for Gemini 4 Neon and 3.1 Pro.
 MARKS = (300_000, 400_000, 450_000)
 
 

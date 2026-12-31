@@ -34,9 +34,10 @@ def call(message: dict, at: float) -> CachedCall:
     usage = message["usage"]
     read, wrote = (usage.get(f"cache_{did}_input_tokens") or 0 for did in ("read", "creation"))
     written = usage.get("cache_creation") or {}
-    fresh, lives = usage.get("input_tokens") or 0, next((seconds for kind, seconds in LIVES.items() if written.get(kind)), 0)
-    return CachedCall(at, message["model"], read, wrote, read + wrote + fresh, lives,
-                      price(message["model"], read, wrote, lives, fresh, usage.get("output_tokens") or 0))
+    fresh, output = usage.get("input_tokens") or 0, usage.get("output_tokens") or 0
+    lives = next((seconds for kind, seconds in LIVES.items() if written.get(kind)), 0)
+    cost = None if usage.get("speed") == "fast" else price(message["model"], read, wrote, lives, fresh, output)
+    return CachedCall(at, message["model"], read, wrote, read + wrote + fresh, output, lives, cost)
 
 
 def price(model: str, read: int = 0, wrote: int = 0, lives: int = 3600, fresh: int = 0, output: int = 0) -> float | None:

@@ -59,14 +59,20 @@ class World:
     def entry(self, message: dict, ago: float = 0, **more: object) -> dict:
         return {"type": "assistant", "timestamp": datetime.fromtimestamp(self.now - ago, UTC).isoformat(), "message": message} | more
 
+    def prompt(self, content: str, ago: float = 0, **more: object) -> dict:
+        return self.entry({"content": content}, ago) | {"type": "user"} | more
+
     def call(self, context: str) -> dict:
         warm = self.now - self.read_at.get(context, 0) < self.lives
         self.read_at[context] = self.now
         return self.usage(self.size, 300) if warm else self.usage(20_000, self.size - 19_700)
 
+    def answer(self, session: Harness) -> dict:
+        return self.entry({"id": f"msg-{self.now}-more", "model": "claude-opus-5-6", "usage": self.call(session.context), "content": []})
+
     def usage(self, read: int, wrote: int) -> dict:
         kind = {3600: "ephemeral_1h_input_tokens", 300: "ephemeral_5m_input_tokens"}[self.lives]
-        return {"input_tokens": 2, "cache_read_input_tokens": read, "cache_creation_input_tokens": wrote, "cache_creation": {kind: wrote}}
+        return {"input_tokens": 2, "cache_read_input_tokens": read, "cache_creation_input_tokens": wrote, "cache_creation": {kind: wrote}, "output_tokens": 1000}
 
     def ran(self, command: list[str], input: str, env: dict[str, str], cwd: object, **_: object) -> subprocess.CompletedProcess:
         self.asked.append((round((self.now - self.began) / MINUTE), command, env, str(cwd)))
@@ -96,6 +102,8 @@ class World:
             elif command == "send-keys":
                 self.panes[pane] = session, ""
                 self.typed.append((round((self.now - self.began) / MINUTE), box))
+                name, given = box.split(" ", 1)
+                lines(session.transcript(), self.prompt(f"<command-name>{name}</command-name>\n<command-args>{given}</command-args>"))
                 self.asked_for(session)
         return subprocess.CompletedProcess(args, 0, said, "")
 
@@ -404,7 +412,8 @@ def test_what_is_shown_tells_what_was_renewed_what_it_cost_and_whether_anything_
 
 
 def test_a_large_session_idle_through_its_last_renewal_hands_off_while_its_cache_is_warm(world: World) -> None:
-    """The dollars are worked out by hand from Opus 5.6's list prices: 4 in, 8 written to the cache and 0.20 read from it, per million tokens."""
+    """The dollars are worked out by hand from Opus 5.6's list prices: 4 in, 8 written to the cache, 0.20 read from it
+    and 20 out, per million tokens."""
     session = world.in_tmux(world.session())
     before = session.context
     world.asked_for = world.hands_off
@@ -414,18 +423,19 @@ def test_a_large_session_idle_through_its_last_renewal_hands_off_while_its_cache
     [(minute, text)] = world.typed
     assert minute == 250 and text.startswith("/mx:handoff ") and "away for 4h 10m" in text and "`goes-on: here`" in text
     [pause] = world.shown()["ended"]
-    assert (pause["context"], pause["how"], pause["found"]["cold"]) == (before, "handed off", False)
-    assert pause["came_of"] == {"context": session.context, "back": None, "spent_usd": pytest.approx(0.102408 + 0.646408), "saved_usd": None}
-    assert "handed off for $0.75, and its user has not come back" in world.drawn()
-    assert "1 handed off for $0.75: 0 whose user came back saved $0.00, and $0.75 was for nothing so far" in world.drawn()
+    assert (pause["context"], pause["how"], pause["found"]["cold"]) == (before, "asked to hand off", False)
+    assert pause["came_of"] == {"context": session.context, "back": None, "spent_usd": pytest.approx(0.122408 + 0.666408), "saved_usd": None}
+    assert "handed off for $0.79, and its user has not come back" in world.drawn()
+    assert "1 asked to hand off, for $0.79: 0 whose user came back saved $0.00, and $0.79 was for nothing so far" in world.drawn()
+    assert "0 sessions went on" in world.drawn()
     world.until(900)
     assert len(world.typed) == 1, "the fresh context is small"
     world.turn(session)
     [came] = [pause["came_of"] for pause in world.shown()["ended"] if pause["came_of"]]
     assert came["back"] == world.now - 20
-    assert (came["spent_usd"], came["saved_usd"]) == (pytest.approx(0.748816), pytest.approx(500_302 * 8e-6 - 0.748816 - 0.646408))
-    assert "its user came back after 14h 59m, which saved $2.61" in world.drawn()
-    assert "1 whose user came back saved $2.61, and $0.00 was for nothing so far" in world.drawn()
+    assert (came["spent_usd"], came["saved_usd"]) == (pytest.approx(0.788816), pytest.approx(500_302 * 8e-6 + 0.02 - 0.788816 - 0.666408))
+    assert "its user came back after 14h 59m, which saved $2.57" in world.drawn()
+    assert "1 whose user came back saved $2.57, and $0.00 was for nothing so far" in world.drawn()
 
 
 def test_a_user_who_comes_back_while_the_old_cache_would_have_lived_makes_a_hand_off_a_loss(world: World) -> None:
@@ -434,24 +444,35 @@ def test_a_user_who_comes_back_while_the_old_cache_would_have_lived_makes_a_hand
     world.until(255)
     world.turn(session)
     [pause] = world.shown()["ended"]
-    assert pause["came_of"]["saved_usd"] == pytest.approx(500_302 * 0.2e-6 - 0.748816 - (100_000 * 0.2 + 300 * 8 + 2 * 4) / 1e6)
-    assert "which saved -$0.67" in world.drawn()
+    assert pause["came_of"]["saved_usd"] == pytest.approx(500_302 * 0.2e-6 + 0.02 - 0.788816 - (100_000 * 0.2 + 300 * 8 + 2 * 4 + 1000 * 20) / 1e6)
+    assert "which saved -$0.71" in world.drawn()
 
 
-def test_what_nobody_typed_in_the_fresh_context_is_not_its_user_coming_back(world: World) -> None:
+RELOADS = "<command-name>/reload-plugins</command-name>"
+
+
+@pytest.mark.parametrize("wrote", [
+    [{"content": "Job build ended with exit 0."}], [{"content": "a skill's body", "isMeta": True}],
+    [{"content": "<task-notification>done</task-notification>", "origin": {"kind": "task-notification"}}],
+    [{"content": RELOADS, "uuid": "reload"}, {"type": "system", "subtype": "local_command", "parentUuid": "reload"}]],
+    ids=["a job", "a skill", "a task", "a command that reaches no model"])
+def test_what_nobody_typed_in_the_fresh_context_is_not_its_user_coming_back(world: World, wrote: list[dict]) -> None:
     session = world.in_tmux(world.session())
     world.asked_for = world.hands_off
     world.until(255)
-    says = lambda content, **more: lines(session.transcript(), world.entry({"content": content}, 30, **more) | {"type": "user"})
     world.now += 5 * MINUTE
-    says("<command-name>/reload-plugins</command-name>")  # which no call answers
-    world.now += 5 * MINUTE
-    says("Job build ended with exit 0.")
-    says("a skill's body", isMeta=True)
-    lines(session.transcript(), world.entry({"id": "msg-job", "model": "claude-opus-5-6", "usage": world.call(session.context), "content": []}))
-    world.passes()
-    [came] = [pause["came_of"] for pause in world.shown()["ended"] if pause["came_of"]]
+    lines(session.transcript(), *(world.prompt(entry.get("content", ""), 30) | entry for entry in wrote), world.answer(session))
+    [came] = [pause["came_of"] for pause in world.shown()["ended"]]
     assert (came["back"], came["saved_usd"]) == (None, None)
+
+
+def test_a_user_who_writes_while_the_handoff_is_picked_up_is_back(world: World) -> None:
+    session = world.in_tmux(world.session())
+    world.asked_for = world.hands_off
+    world.until(255)
+    queued = {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": "and the board"}}
+    lines(session.transcript(), world.prompt("", 60) | queued, world.answer(session))
+    assert world.shown()["ended"][0]["came_of"]["back"] == world.now - 60
 
 
 def test_a_context_that_was_kept_is_asked_once_and_counts_as_spent_for_nothing(world: World) -> None:
@@ -459,10 +480,37 @@ def test_a_context_that_was_kept_is_asked_once_and_counts_as_spent_for_nothing(w
     world.until(600)
     assert len(world.typed) == 1
     [pause] = world.shown()["ended"]
-    assert pause["came_of"] == {"context": "", "back": None, "spent_usd": pytest.approx(0.102408), "saved_usd": None}
-    assert "wrote a handoff for $0.10, and has kept its context" in world.drawn() and "$0.10 was for nothing so far" in world.drawn()
+    assert pause["came_of"] == {"context": "", "back": None, "spent_usd": pytest.approx(0.122408), "saved_usd": None}
+    assert "wrote a handoff for $0.12, and has kept its context" in world.drawn() and "$0.12 was for nothing so far" in world.drawn()
     assert "asked before" in world.shown()["open"][0]["handoff"]["failed"]
-    session.killed()
+
+
+@pytest.mark.parametrize("cleared_later", [False, True])
+def test_a_context_that_its_user_works_on_in_counts_the_handoff_alone(world: World, cleared_later: bool) -> None:
+    session = world.in_tmux(world.session())
+    world.until(255)
+    for _ in range(3):
+        world.now += MINUTE
+        world.turn(session)
+    if cleared_later:
+        session.clear()
+        world.turn(session)
+    assert world.shown()["ended"][0]["came_of"] == {"context": "", "back": None, "spent_usd": pytest.approx(0.122408), "saved_usd": None}
+
+
+def test_calls_at_fast_speed_have_no_known_price(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    usage = world.usage
+    monkeypatch.setattr(world, "usage", lambda *given: usage(*given) | {"speed": "fast"})
+    world.in_tmux(world.session())
+    world.until(255)
+    assert world.shown()["ended"][0]["came_of"]["spent_usd"] is None
+
+
+def test_a_session_whose_shell_still_runs_in_the_background_hands_off(world: World) -> None:
+    session = world.in_tmux(world.session())
+    session.registers("shell")
+    world.until(255)
+    assert [minute for minute, _ in world.typed] == [250]
 
 
 def test_a_model_without_a_known_price_hands_off_and_says_so(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -515,8 +563,8 @@ def goes_to_work(world: World, session: Harness) -> None:
 
 
 @pytest.mark.parametrize("kept_from_it, why", [
-    (draft, "holds something"), (said_done, "it said it is done"), (waits, "its state is waiting"), (outside_tmux, "no tmux pane holds it"),
-    (no_hub, "no container hub"), (no_agent_repo, "no project with an agent repo"), (tmux_hangs, "timed out"), (goes_to_work, "it went to work")])
+    (draft, "holds something"), (said_done, "it said it is done"), (waits, "waits for its user's word"), (outside_tmux, "no tmux pane holds it"),
+    (no_hub, "no container hub"), (no_agent_repo, "no project with an agent repo"), (tmux_hangs, "timed out"), (goes_to_work, "it is at work")])
 def test_a_session_that_is_not_to_hand_off_is_left_as_it_is_and_show_says_why(world: World, kept_from_it: Callable[[World, Harness], None], why: str) -> None:
     session = world.in_tmux(world.session())
     world.until(249)
@@ -533,6 +581,7 @@ def test_a_session_that_is_not_to_hand_off_is_left_as_it_is_and_show_says_why(wo
 
 
 def test_a_draft_that_is_sent_off_in_time_leaves_the_session_free_to_hand_off(world: World) -> None:
+    world.size = 300_000 - 302  # the least that hands off
     session = world.in_tmux(world.session(), box="and then the")
     world.until(250)
     world.panes[session.pane] = session, ""
