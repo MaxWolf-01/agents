@@ -28,7 +28,7 @@ A job is a file drain/jobs/<name>.toml:
     due = false                                   # optional: its items fall due by themselves, so they are counted, once an hour, on a budget that is off or paused too
 
     <command> --left --budget B    prints {"new": n, "backfill": n}, and may add "waiting": [str], what `status` shows of what is left
-    <command> --one --budget B     does one item, the newest new one first, and prints {"item": id, "title": str}
+    <command> --one --budget B     does one item, the one the job puts first, and prints {"item": id, "title": str}
 
 An item starts only where all it costs fits under `until`; until it does it waits, and the next job goes on.
 With `due`, a `--left` that exits 4 leaves what was waiting in the status, with what it wrote on stderr as what holds it.
