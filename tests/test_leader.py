@@ -4,6 +4,7 @@ Run: make test, or pytest on this file."""
 import json
 import os
 import random
+import re
 import shutil
 import signal
 import subprocess
@@ -538,6 +539,13 @@ def test_what_is_written_on_an_old_leader_later_is_its_own_and_stays(both_led: F
     assert both_led.pulls(PC) == [] and talk.exists()
 
 
+def test_a_machine_that_never_led_has_nothing_that_is_superseded(fleet: Fleet, request: pytest.FixtureRequest) -> None:
+    fleet.types_leader(LAPTOP)
+    attic = request.getfixturevalue("attic")  # comes into the list after the first move
+    fleet.remembers(attic, "its own")
+    assert fleet.pulls(attic) == [] and fleet.memory(attic).exists()
+
+
 def test_of_two_leads_with_one_number_the_one_that_loses_is_superseded(fleet: Fleet) -> None:
     with fleet.as_(LAPTOP):
         fleet.copies("pc")
@@ -553,6 +561,23 @@ def test_of_two_leads_with_one_number_the_one_that_loses_is_superseded(fleet: Fl
     assert "while both led" in (aside / leading.HYPERVISOR / "optchat/profiles/hv/log").read_text()
 
 
+def test_of_two_that_went_on_from_a_third_the_one_that_loses_is_superseded(fleet: Fleet, attic: str) -> None:
+    fleet.types_leader(attic)
+    fleet.goes_down("attic")
+    for one in (PC, LAPTOP):
+        with fleet.as_(one):
+            fleet.copies("attic")
+    fleet.cut(("pc", "laptop"), ("pc", "xmg19"), ("laptop", "xmg19"))
+    fleet.types_leader(LAPTOP, off=True)
+    fleet.types_leader(PC, off=True)
+    fleet.now += 60
+    fleet.remembers(LAPTOP, "while both led")
+    fleet.cut()
+    fleet.pulls(LAPTOP)
+    note = lying(fleet, LAPTOP)[fleet.dir / "laptop-home" / superseded.AT / "lead-2"]
+    assert not fleet.memory(LAPTOP).exists() and note.by == "pc" and note.new
+
+
 def test_a_memory_that_the_first_move_passed_over_is_not_said_to_be_part_of_the_lead(before_any_move: Fleet) -> None:
     fleet = before_any_move
     fleet.types_leader(LAPTOP)
@@ -562,10 +587,19 @@ def test_a_memory_that_the_first_move_passed_over_is_not_said_to_be_part_of_the_
 
 
 @pytest.fixture
+def attic(fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> str:
+    """A third machine that may lead."""
+    monkeypatch.setattr(leader.hosts, "machines", lambda: [*MACHINES, ATTIC])
+    return "max@attic"
+
+
+@pytest.fixture
 def put_back(fleet: Fleet) -> Fleet:
     """pc led by lead 2, was copied and tidied up after, and then its disk was put back to before that."""
+    others = [f"max@{one['name']}" for one in leader.may_lead() if one["name"] != "pc"]
     fleet.types_leader(LAPTOP)
-    fleet.pulls(PC)
+    for one in (PC, *others):
+        fleet.pulls(one)
     backup = fleet.dir / "backup"
     for one in ("pc", "pc-lead", "pc-home"):
         shutil.copytree(fleet.dir / one, backup / one)
@@ -575,7 +609,8 @@ def put_back(fleet: Fleet) -> Fleet:
     fleet.remembers(PC, "by lead 2")
     with fleet.as_(PC):
         queue.First(("a",)).run([])
-    fleet.pulls(LAPTOP)
+    for one in others:
+        fleet.pulls(one)
     assert not fleet.memory(LAPTOP).exists()
     fleet.goes_down("pc")
     for one in ("pc", "pc-lead", "pc-home"):
@@ -606,6 +641,39 @@ def test_what_a_leader_led_before_its_disk_was_put_back_is_gone_on_from_where_it
     if not off:
         fleet.types_leader(PC)
         assert fleet.leaders() == ["pc"] and fleet.memory(PC).read_text().endswith("by lead 2\n")
+
+
+@pytest.mark.parametrize("pulled", [False, True], ids=["before the next copy", "after it"])
+def test_what_the_lead_went_on_from_after_a_disk_was_put_back_is_not_said_to_be_missing(put_back: Fleet, pulled: bool) -> None:
+    if pulled:
+        put_back.pulls(LAPTOP)
+    put_back.types_leader(LAPTOP)
+    put_back.pulls(LAPTOP)
+    (note,) = [one for one in lying(put_back, LAPTOP).values() if one.led_by == "pc"]
+    assert not note.new and (note.by, note.lead) == ("laptop", 3) and "Nothing in it is missing there" in note.said
+
+
+def test_a_leader_whose_disk_was_put_back_does_not_go_on_from_a_silent_machine_that_has_what_it_led(put_back: Fleet) -> None:
+    put_back.pulls(LAPTOP)
+    put_back.pulls(PC)
+    put_back.goes_down("laptop")
+    with pytest.raises(SystemExit):
+        put_back.types_leader(PC, off=True)
+    said = put_back.failed_with.getvalue()
+    assert put_back.leaders() == [] and "laptop has to be up first: `leader laptop` goes on from the copy laptop has of what pc led" in said
+    Path(re.search(r"`rm (\S+)`", said)[1]).unlink()
+    assert "laptop is off, and pc goes on from its copy" in put_back.types_leader(PC, off=True) and put_back.leaders() == ["pc"]
+
+
+@pytest.mark.parametrize("alone", [False, True], ids=["the laptop answers", "no other knows that pc led"])
+def test_a_third_machine_goes_on_from_its_copy_of_what_a_leader_led_before_its_disk_was_put_back(attic: str, put_back: Fleet, alone: bool) -> None:
+    """pc names the laptop, which led before by what it knows, and the laptop names pc, which it let go for."""
+    put_back.pulls(attic)
+    if alone:
+        put_back.goes_down("laptop")
+        shutil.rmtree(put_back.dir / "attic-home/.local/share/session-copies/laptop")
+    said = put_back.types_leader(attic, off=alone)
+    assert "attic goes on from the copy of what it led" in said and put_back.memory(attic).read_text().endswith("by lead 2\n")
 
 
 def test_a_leader_whose_disk_was_put_back_and_of_which_no_copy_is_left_is_said_to_be_missing(put_back: Fleet) -> None:
@@ -717,11 +785,17 @@ def test_each_that_never_took_over_names_the_one_before_until_one_holds_the_stat
     assert "attic has let go" in fleet.types_leader(LAPTOP) and "copies attic" in asked
 
 
-def test_where_each_names_another_nothing_moves(fleet: Fleet, three: Callable) -> None:
-    three({"pc": "attic", "attic": "pc"})
+@pytest.mark.parametrize("dies", [False, True], ids=["pc answers", "pc is off"])
+def test_a_third_machine_goes_on_from_the_one_that_let_go_for_a_move_that_broke_off(fleet: Fleet, attic: str, dies: bool) -> None:
+    fleet.types_leader(LAPTOP)
+    fleet.breaks = {"session-copies --led": "no route"}
     with pytest.raises(SystemExit):
-        fleet.types_leader(LAPTOP)
-    assert fleet.leaders() == ["pc"]
+        fleet.types_leader(PC)
+    fleet.breaks = {}
+    if dies:
+        fleet.goes_down("pc")
+    said = fleet.types_leader(attic, off=dies)
+    assert "laptop has let go, and attic goes on from the state it left" in said and ("nothing is missing" in said) != dies
 
 
 def test_one_that_let_go_before_another_was_silent_is_said_to_lead_no_more(fleet: Fleet, three: Callable) -> None:

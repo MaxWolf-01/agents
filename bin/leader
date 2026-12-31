@@ -28,7 +28,7 @@ decide anything about it. `leader` alone lists it, on every machine that may lea
 JSON (--json): {"leads": name | null, "number": int, "here": "leads" | "follows" | "not taken over" | "nobody said", "machines": {name: null where it
 answers, else why not}, "copies": {name: when this machine last copied its state, in seconds since the epoch, or null}, "superseded": [{"on": the machine it lies on, "path": str, "holds":
 ["queue" | "hypervisor" | "drain"], "led_by": name, "by": the machine that leads instead, "lead": its number, or null where a disk was put back,
-"from": seconds since the epoch, or null where none of it is part of the lead, "to": when it was last written, "goes": when it is deleted,
+"from": seconds since the epoch, or null where the lead does not have all of it, "to": when it was last written, "goes": when it is deleted,
 "new": whether it holds anything the lead went on without}], "unlisted": {name: why it is not known what lies there}}.
 
 Exit 1: this machine does not lead, and what is said tells whether another does. Exit 2: it cannot, as asked for. Exit 255: the machine that is to lead does not answer.
@@ -112,7 +112,7 @@ def main() -> None:
     if given == ["_may"]:
         sys.exit(may())
     args = tyro.cli(Args, args=given, description=__doc__)
-    if not [one for one in hosts.machines() if one.get("queue")]:
+    if not may_lead():
         fail('no machine in the list may lead (`hosts --help`: "queue")', 2)
     if args.tidy:
         if args != Args(tidy=True):
@@ -134,8 +134,8 @@ def view(as_json: bool) -> None:
     machines = hosts.machines()
     silent = leading.ask_around(machines, here())
     entry, now = leading.leader(machines), leading.standing(machines, here())
-    copies = {one["name"]: at if (at := copied_at(one["name"])) else None for one in machines if one.get("queue") and one["name"] != here()}
-    lies, unlisted = lies_aside([one for one in machines if one.get("queue") and one["name"] != here()], silent)
+    copies = {one["name"]: at if (at := copied_at(one["name"])) else None for one in may_lead() if one["name"] != here()}
+    lies, unlisted = lies_aside([one for one in may_lead() if one["name"] != here()], silent)
     if as_json:
         print(json.dumps({"leads": entry and entry["name"], "number": leading.heard().number, "here": now, "machines": silent, "copies": copies, "superseded": lies, "unlisted": unlisted}, indent=2))
         return
@@ -203,10 +203,12 @@ def tidy() -> list[str]:
     with moving():
         by = leading.leader(hosts.machines())["name"]
         theirs = leading.moves(copy_of(by) / leading.STATE) if by != here() else []
-        move = leading.superseding([*leading.moves(), *theirs], here())
-        if not theirs or not move or copied_at(by) < max(one.at for one in theirs) or tidied() == move.lead.words[:2]:
+        if not theirs or copied_at(by) < max(one.at for one in theirs):
             return said
         leading.record([*theirs, *leading.moves()])
+        move = leading.superseding(leading.moves(), here())
+        if not move or tidied() == move.lead.words[:2]:
+            return said
         with queue.changing() as change:
             change.to(queue.stepped_down(change.state, move, leading.heard_at()))
         led = [part for part in superseded.WHAT if part != leading.QUEUE and last_written(Path.home() / part)]
@@ -271,15 +273,14 @@ def take_over(lead: Lead, found: "Found", heard: float) -> list[str]:
     said = list(found.said)
     if holder == here():
         said.append(f"no other machine has taken over since {here()} led, so it goes on from what it held itself")
-    elif found.let_go:
-        refresh(entry_of(holder))
-        if lead in [move.lead for move in leading.moves(copy / leading.STATE)]:
-            fail(f"{here()} took over by lead {lead.number} already, and its disk was put back since. Nobody leads. `leader {holder}` goes on from the copy {holder} has of what {here()} led, and `leader {here()}` then gives it back", 1)
-        said.append(f"{holder} has let go, and {here()} goes on from the state it left: nothing is missing")
     elif not found.kept:
-        said += from_a_copy(holder)
+        if found.let_go:
+            refresh(entry_of(holder))
+        if lead in [move.lead for move in leading.moves(copy / leading.STATE)]:
+            fail(led_before_its_disk_was_put_back(lead, found), 1)
+        said += [f"{holder} has let go, and {here()} goes on from the state it left{'' if said else ': nothing is missing'}"] if found.let_go else from_a_copy(holder)
     first = not leading.began(None if holder == here() else copy / leading.STATE)
-    led = [name for name in dict.fromkeys([*found.passed_over, holder, *(may_lead() if first else [])]) if name != here()]
+    led = [name for name in dict.fromkeys([*found.passed_over, holder, *([one["name"] for one in may_lead()] if first else [])]) if name != here()]
     knew = [move for at in [copy, *map(copy_of, led)] for move in leading.moves(at / leading.STATE)]
     outdated_by = leading.superseding([*knew, *leading.moves()], here()) or leading.Move(lead.number, here(), time.time(), {})
     if holder != here() and (found.kept or copied_at(holder)):
@@ -290,9 +291,23 @@ def take_over(lead: Lead, found: "Found", heard: float) -> list[str]:
         said += of_the_hypervisor
     if ran != here() and (found.kept or copied_at(ran)):
         said += install_hypervisor(copy if ran == holder else copy_of(ran), outdated_by)
-    took = {name: copied_at(name) if name == ran or not last_written(copy_of(name) / leading.HYPERVISOR) else 0 for name in led} if first else {name: copied_at(name) for name in led}
-    leading.begin(lead, time.time(), took | ({holder: last_led(copy)} if found.kept else {}), knew)
+    took = {name: copied_at(name) for name in led}
+    if first:  # a memory that was passed over is not part of the lead
+        took |= {name: 0 for name in led if name != ran and last_written(copy_of(name) / leading.HYPERVISOR)}
+    if found.kept:
+        took[holder] = last_led(copy)
+    leading.begin(lead, time.time(), took, knew)
+    if copy in superseded.lying():
+        superseded.write(copy, superseded.by_move(leading.superseding(leading.moves(), holder), holder, last_led(copy)))
     return said
+
+
+def led_before_its_disk_was_put_back(lead: Lead, found: "Found") -> str:
+    """Why this machine does not take over by a lead it took over by already."""
+    holder, moves = found.holder, copy_of(found.holder) / leading.STATE / "moves"
+    then = f"`leader {holder}` goes on from the copy {holder} has of what {here()} led, and `leader {here()}` then gives it back"
+    said = f"{here()} took over by lead {lead.number} already, and its disk was put back since. Nobody leads. "
+    return said + (then if found.let_go else f"{holder} has to be up first: {then}. If {holder} never comes back, that copy is lost with it, and after `rm {moves}` `leader {here()}` goes on from what it held before")
 
 
 @dataclass(frozen=True)
@@ -311,7 +326,10 @@ class Found:
 def or_what_was_kept(found: Found, known: Lead) -> Found:
     """What <known> led, from a copy of it, where that machine took over by that lead and holds it no more: its disk was put back or replaced."""
     led = known.name
-    if led in (found.holder, here()) or Lead(known.number, led) not in [move.lead for name in (led, here()) for move in leading.moves(None if name == here() else copy_of(name) / leading.STATE)]:
+    if led in (found.holder, here()):
+        return found
+    taken_over = [*leading.moves(), *(move for name in (led, found.holder) for move in leading.moves(copy_of(name) / leading.STATE))]
+    if known not in [move.lead for move in taken_over]:
         return found
     copies = [copy_of(led), *(at for at, one in superseded.lying().items() if one.led_by == led and one.lead is None)]
     kept = next((at for at in copies if leading.began(at / leading.STATE) == known.number), None)
@@ -328,9 +346,7 @@ def last_led(home: Path) -> float:
 def the_state(lead: Lead, known: Lead, off: bool) -> Found:
     """Goes from the machine that leads back over those that were named and never took over, each of which lets go where it answers, to the one that holds the state."""
     holder, said, let_go, passed_over = lead.before, (), [], ()
-    for _ in hosts.machines():
-        if holder == here():
-            return Found(holder, said=said, passed_over=passed_over)
+    while holder != here():
         answer = ask_to_let_go(entry_of(holder), lead)
         if answer.holds is None and not off and not confirmed(holder, answer.why):
             stands = f"{' and '.join(let_go)} has let go, so nobody leads now; `leader {let_go[0]}` gives it back" if let_go else "Nothing has changed"
@@ -343,11 +359,11 @@ def the_state(lead: Lead, known: Lead, off: bool) -> Found:
                     + f" that it took over: what it led since then, if it did, is missing. {STAYS_THERE.format(holder)}")
             passed_over, holder = (*passed_over, holder), known.before
             continue
-        if answer.holds in (None, holder):
+        if answer.holds in (None, holder, *let_go, *passed_over):  # one that lets go names the machine it let go for, which may never have taken over
             return Found(holder, answer.holds is not None, said, passed_over)
         let_go.append(holder)
         holder = answer.holds
-    fail("no machine holds the state of the lead: each names another", 1)
+    return Found(holder, said=said, passed_over=passed_over)
 
 
 @dataclass(frozen=True)
@@ -399,9 +415,9 @@ def end(what: str, command: Path, word: str) -> None:
 
 def ask_of_hypervisors(unheard: Mapping[str, str]) -> None:
     """Before the first move a hypervisor may run on a machine that does not lead. Asked before anything has changed."""
-    for entry in hosts.machines():
+    for entry in may_lead():
         name = entry["name"]
-        if entry.get("queue") and name in unheard and entry != leading.leader(hosts.machines()) and not confirmed(name, unheard[name], "a hypervisor there goes on beside the one here"):
+        if name in unheard and entry != leading.leader(hosts.machines()) and not confirmed(name, unheard[name], "a hypervisor there goes on beside the one here"):
             fail(f"Nothing has changed. If {name} is off, `leader {here()} --off` goes on without it", 1)
 
 
@@ -449,13 +465,13 @@ def install(copy: Path, outdated_by: leading.Move, holder: str, heard: float) ->
 def hypervisor_of_before_the_first_move(lead: Lead, holder: str) -> tuple[str, list[str]]:
     """The machine whose hypervisor wrote last, and what to tell of it: until the first move it runs where it is set up, which need not be the machine that led."""
     silent = []
-    for entry in hosts.machines():
-        if entry.get("queue") and entry["name"] not in (here(), holder):
+    for entry in may_lead():
+        if entry["name"] not in (here(), holder):
             if ask_to_let_go(entry, lead).holds:
                 refresh(entry)
             else:
                 silent.append(entry["name"])
-    stores = {one["name"]: (Path.home() if one["name"] == here() else copy_of(one["name"])) / leading.HYPERVISOR for one in hosts.machines() if one.get("queue") and (one["name"] == here() or copied_at(one["name"]))}
+    stores = {one["name"]: (Path.home() if one["name"] == here() else copy_of(one["name"])) / leading.HYPERVISOR for one in may_lead() if one["name"] == here() or copied_at(one["name"])}
     ran = max([here(), *stores], key=lambda name: last_written(stores[name]))
     said = [] if ran in (here(), holder, *silent) else [f"the hypervisor ran on {ran}, which has let go, and goes on from what it remembered there: nothing is missing"]
     return ran, [*said, *(unseen_hypervisor(name, ran) for name in silent)]
@@ -534,13 +550,12 @@ def here() -> str:
     return hosts.here().partition("@")[2]
 
 
-def may_lead() -> list[str]:
-    return [one["name"] for one in hosts.machines() if one.get("queue")]
+def may_lead() -> list[dict]:
+    return [one for one in hosts.machines() if one.get("queue")]
 
 
 def entry_of(name: str) -> dict:
-    may_lead = [one for one in hosts.machines() if one.get("queue")]
-    return next((one for one in may_lead if one["name"] == name), None) or fail(f"no machine {name} may lead (have: {' '.join(one['name'] for one in may_lead)})", 2)
+    return next((one for one in may_lead() if one["name"] == name), None) or fail(f"no machine {name} may lead (have: {' '.join(one['name'] for one in may_lead())})", 2)
 
 
 def command_on(entry: Mapping) -> list[str]:

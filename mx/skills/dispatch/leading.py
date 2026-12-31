@@ -152,7 +152,8 @@ def hear(lead: Lead) -> Lead:
 
 def record(known: Sequence[Move]) -> None:
     by_lead = {one.lead: one for one in known}
-    write("moves", json.dumps([asdict(by_lead[lead]) for lead in sorted(by_lead)]))
+    if (ordered := [by_lead[lead] for lead in sorted(by_lead)]) != moves():
+        write("moves", json.dumps([asdict(one) for one in ordered]))
 
 
 def was_said() -> None:
@@ -166,9 +167,11 @@ def move_from(said: Mapping) -> Move:
 
 
 def superseding(moves: Sequence[Move], name: str) -> Move | None:
-    """The last move that went on from the state of that machine, where it has not taken over since."""
+    """The last move that went on from the state of that machine, where it has not taken over since; else the first past its last lead, which went on without it."""
     led = max((one.lead for one in moves if one.name == name), default=Lead())
-    return max((one for one in moves if name in one.took and one.lead > led), key=lambda one: one.lead, default=None)
+    later = sorted((one for one in moves if one.lead > led), key=lambda one: one.lead)
+    from_it = [one for one in later if name in one.took]
+    return from_it[-1] if from_it else later[0] if later and led.number else None
 
 
 def begin(lead: Lead, at: float, took: Mapping[str, float], known: Sequence[Move] = ()) -> None:

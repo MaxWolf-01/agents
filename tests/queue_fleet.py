@@ -135,7 +135,7 @@ class Fleet:
         patch.setattr(queue, "time", SimpleNamespace(time=lambda: self.now, strftime=time.strftime, localtime=time.localtime, monotonic=time.monotonic))
         patch.setattr(hosts, "here", lambda: self.me)
         patch.setattr(hosts, "machines", lambda: MACHINES)
-        patch.setattr(queue, "elsewhere", lambda: None if leading.leader(MACHINES)["name"] == machine(self.me) else leading.leader(MACHINES))
+        patch.setattr(queue, "elsewhere", lambda: None if leading.leader(hosts.machines())["name"] == machine(self.me) else leading.leader(hosts.machines()))
         patch.setattr(queue, "at_work", lambda within=0: True)
         patch.setattr(queue, "tell", lambda target, order: None)
         patch.setattr(queue, "order_kept", contextlib.nullcontext)
@@ -360,7 +360,7 @@ class Fleet:
     def hears(self, on: str) -> None:
         """The hypervisor ends once another machine leads, as its extension has it."""
         with self.as_(on):
-            if leading.may_run(MACHINES, machine(on)) == "follows":
+            if leading.may_run(hosts.machines(), machine(on)) == "follows":
                 self.hypervisors.discard(machine(on))
 
     def leaders(self) -> list[str]:
@@ -394,8 +394,8 @@ class Fleet:
     def pulls(self, on: str) -> list[str]:
         """What the service of `session-copies` does on a machine: it asks who leads, copies those that answer, and tidies up."""
         with self.as_(on):
-            leading.ask_around(MACHINES, machine(on))
-            for name in ("pc", "laptop"):
+            leading.ask_around(hosts.machines(), machine(on))
+            for name in [one["name"] for one in leader.may_lead()]:
                 if name != machine(on) and self.reaches(f"max@{name}"):
                     self.copies(name)
             return leader.tidy()

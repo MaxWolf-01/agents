@@ -232,7 +232,10 @@ def keep_what_was_led(copy: Path, writes: int | None, began: int) -> None:
         if at.exists():
             (coming / at.relative_to(copy)).parent.mkdir(parents=True, exist_ok=True)
             (shutil.copytree if at.is_dir() else shutil.copy2)(at, coming / at.relative_to(copy))
-    superseded.write(coming, superseded.Superseded(name, name, None, None, max(superseded.last_written(coming / part) for part in superseded.WHAT if (coming / part).exists()), 0))
+    to = max(superseded.last_written(coming / part) for part in superseded.WHAT if (coming / part).exists())
+    move = leading().superseding(leading().moves(), name)
+    gone_on_from = move and move.took.get(name, 0) >= to
+    superseded.write(coming, superseded.by_move(move, name, to) if gone_on_from else superseded.Superseded(name, name, None, None, to, 0))
     coming.rename(aside)
     print(f"{UNIT}: the disk of {name} was put back to an older state or replaced; what it led before is kept in {aside} for {superseded.DAYS} days", file=sys.stderr)
 

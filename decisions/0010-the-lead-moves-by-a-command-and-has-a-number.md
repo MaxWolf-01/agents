@@ -42,6 +42,7 @@ Where a rule below does not name max, it is an agent's call, which max has not c
   The record moves with the lead, and by it an old leader knows that it is superseded and what the lead lacks.
 - **A disk that was put back is known by the start numbers.**
   A target remembers the highest start each machine made (ADR 0006), so a machine that finds higher ones than its own has lost what it knew, and a worker it still lists starts only once each target has said that it does not run it.
+  That it led is known by the record of takeovers: a machine that is in it, and by its own state did not take over by that lead, has lost what it led.
 - **What `unfinished` keeps (ADR 0009) stays on its machine.**
   Of what is in it today, `start-numbers` is about the starts made on that machine, whoever leads: a new leader that took it over would refuse starts, or call some made, that it never had.
   The queue, the hypervisor and the drain keep nothing there yet.
