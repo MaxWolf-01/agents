@@ -353,6 +353,9 @@ button.id:hover { color: var(--accent); }
 .recap table { max-width: 100%; }
 .recap :is(th, td) code { overflow-wrap: anywhere; }
 .card .links { margin-top: 0.8rem; }
+.card .tk { position: relative; display: inline-flex; margin-left: 0.5rem; vertical-align: -2px; color: var(--muted); }
+.card .tk:hover { color: var(--accent); }
+@media (pointer: coarse) { .card .tk::after { content: ""; position: absolute; inset: -0.8rem; } } /* what a finger hits */
 .card { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); font-size: 0.92rem; }
 .card[hidden] { display: none; }
 .card:focus { outline: none; }

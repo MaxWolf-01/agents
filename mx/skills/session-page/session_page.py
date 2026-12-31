@@ -2799,11 +2799,11 @@ def decide_card(turn: Turn, q: Question | TicketQuestion, out: Outcome | None) -
     meta = (f"{for_ticket(q)} · " if q.ticket else "") + asked_in(turn)
     if q.blind:
         test = Shown(Link("open the blind test", q.blind, ""), href(q.blind), resolved(q.blind, ROOT.get()), None)
-        return card(cls="blind", anchor=q.tag.lower(), handle=q.handle, kind="decide", rail=q.tag, headline=inline(q.headline),
+        return card(cls="blind", anchor=q.tag.lower(), handle=q.handle, kind="decide", rail=q.tag, headline=headed(q),
                     meta=meta, body=f'{detail}<p class="blind-test">blind · {artefact(test, "link open")}</p>{leaned(q)}',
                     keys="", opens="open the test", out=out, noted="the answer the test gave you")
     letters = "".join(o.letter for o in q.options)
-    return card(cls="question", anchor=q.tag.lower(), handle=q.handle, kind="decide", rail=q.tag, headline=inline(q.headline),
+    return card(cls="question", anchor=q.tag.lower(), handle=q.handle, kind="decide", rail=q.tag, headline=headed(q),
                 meta=meta, body=detail + option_table(q, out.letter if out else "") + pick_line(q) + leaned(q), keys="", out=out, data={"options": letters})
 
 
@@ -2825,11 +2825,29 @@ def for_ticket(q: Question) -> str:
 
 def leaned(item: Question | ToDo) -> str:
     """What a question or a to-do unblocks and leans on, on its card: what goes on once it is answered, its recap, then
-    its artefacts."""
+    its artefacts. The tickets it leans on stand beside its headline (`headed`)."""
     unblocks = f'<p class="unblocks v-small"><span class="v-meta">unblocks</span> {inline(item.unblocks)}</p>' if item.unblocks else ""
     recap = f'<div class="recap prose">{block(item.recap)}</div>' if item.recap else ""
-    shown = [Shown(link, href(link.path), resolved(link.path, ROOT.get(), DIRECTORY.get()), n if n <= 9 else None) for n, link in enumerate(item.links, 1)]
-    return unblocks + recap + links(tuple(shown))
+    return unblocks + recap + links(tuple(s for s in on_card(item) if not s.link.ticket))
+
+
+def on_card(item: Question | ToDo) -> tuple[Shown, ...]:
+    """The links on an item's card, each with the key that opens it: its artefacts, then its tickets."""
+    ordered = sorted(item.links, key=lambda link: link.ticket)
+    return tuple(Shown(link, href(link.path), "" if link.ticket else resolved(link.path, ROOT.get(), DIRECTORY.get()), n if n <= 9 else None)
+                 for n, link in enumerate(ordered, 1))
+
+
+def headed(item: Question | ToDo) -> str:
+    """An item's headline on its card, with an icon after it for each ticket it leans on."""
+    return inline(item.headline) + "".join(ticket_icon(s) for s in on_card(item) if s.link.ticket)
+
+
+def ticket_icon(s: Shown) -> str:
+    says = strip_tags(inline(s.link.text, paths=False)) + (f"\n{strip_tags(inline(s.link.note))}" if s.link.note else "")
+    key = f' data-n="{s.key}" aria-keyshortcuts="{s.key}"' if s.key else ""
+    return (f'<a class="tk" href="{esc(s.href)}" target="_blank" rel="noopener" aria-label="Ticket: {esc(strip_tags(inline(s.link.text, paths=False)))}"{key}'
+            f'{tip(f"Ticket: {says}" + (f"{chr(10)}{s.key} opens it." if s.key else ""))}>{ICONS["ticket"]}</a>')
 
 
 def option_table(q: Question, picked: str = "") -> str:
@@ -2847,7 +2865,7 @@ def option_table(q: Question, picked: str = "") -> str:
 
 def todo_card(turn: Turn, d: ToDo, out: Outcome | None) -> str:
     detail = f'<p class="q-detail">{inline(d.detail)}</p>' if d.detail else ""
-    return card(cls="todo", anchor=d.tag.lower(), handle=d.handle, kind="do", rail=d.tag, headline=inline(d.headline),
+    return card(cls="todo", anchor=d.tag.lower(), handle=d.handle, kind="do", rail=d.tag, headline=headed(d),
                 meta=asked_in(turn, "listed"), body=detail + leaned(d), out=out, keys=card_key("d", "done") + card_key("x", "dismiss"))
 
 
@@ -3131,7 +3149,7 @@ def links(items: tuple[Shown, ...]) -> str:
     rows = []
     for s in items:
         note = f'<span class="desc v-small">{inline(s.link.note)}</span>' if s.link.note else ""
-        rows.append(f'<li>{opening_key(s)}<span class="link-main"><span class="link-name{" to-ticket" if s.link.ticket else ""}">{type_icon(s.link.path)}{artefact(s, "link")}</span>{note}</span></li>')
+        rows.append(f'<li{f" data-n={chr(34)}{s.key}{chr(34)}" if s.key else ""}>{opening_key(s)}<span class="link-main"><span class="link-name{" to-ticket" if s.link.ticket else ""}">{type_icon(s.link.path)}{artefact(s, "link")}</span>{note}</span></li>')
     return f'<ol class="links">{"".join(rows)}</ol>'
 
 
