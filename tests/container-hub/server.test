@@ -1322,7 +1322,7 @@ exec {shutil.which("curl")} "$@"
 
     # --- the routes, and who may use them
 
-    check("/.health says diffview pages can save, and where the hub tab is", (200, {"saves": True, "url": ORIGIN}), request("GET", "/.health"))
+    check("/.health says diffview pages can save, and where the hub tab is", (200, {"saves": True, "url": ORIGIN, "origins": [ORIGIN]}), request("GET", "/.health"))
     with urllib.request.urlopen(f"{ORIGIN}/.health", timeout=PATIENCE) as health:
         check("/.health is readable from hub.mwolf.dev alone, which tells by it a hub that answers",
               "https://hub.mwolf.dev", health.headers.get("Access-Control-Allow-Origin"))
