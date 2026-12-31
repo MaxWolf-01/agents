@@ -2172,17 +2172,10 @@ function listKeys(e): boolean {
   return true;
 }
 
-// The keys show once ctrl has been held alone for 400 ms, and go at any other key, a pointer press, or ctrl let go.
-let keysAfter: ReturnType<typeof setTimeout>;
-const keysOff = () => { clearTimeout(keysAfter); document.body.classList.remove("q-keys-on"); };
-addEventListener("keydown", (e) => {
-  if (e.repeat && e.key === "Control") return;
-  if (e.key === "Control" && !e.altKey && !e.shiftKey && !e.metaKey) keysAfter = setTimeout(() => document.body.classList.add("q-keys-on"), 400);
-  else keysOff();
-}, true);
-addEventListener("keyup", (e) => { if (e.key === "Control") keysOff(); }, true);
-addEventListener("pointerdown", keysOff, true);
-addEventListener("blur", keysOff);
+// The list's keys show on a held ctrl, as on every page of the house style, but go at any other key: ctrl+alt has keys of its own.
+const keysOff = () => document.body.classList.remove("q-keys-on");
+heldCtrl((e) => { if (!e.altKey) document.body.classList.add("q-keys-on"); }, keysOff);
+addEventListener("keydown", (e) => { if (e.key !== "Control") keysOff(); }, true);
 
 function drawQueueIn(root) {
   const q = queueNow();

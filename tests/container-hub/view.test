@@ -2127,6 +2127,17 @@ def the_queue(w: World) -> None:
 
     v.keyboard.press("Meta+w")
     settles("super+w opens it over the view, the keyboard on it", (first, "qc"), lambda: (hand(), v.evaluate("document.activeElement.className")))
+    keys = lambda: v.locator("#queue-overlay .q-k:visible").count() > 0
+    v.keyboard.down("Control")
+    settles("holding ctrl shows the list's keys", True, keys)
+    v.keyboard.down("Alt")
+    check("...until alt joins it, for the hub's own", False, keys())
+    v.keyboard.up("Alt")
+    v.keyboard.up("Control")
+    v.keyboard.down("Control")
+    settles("...and ctrl alone again shows them", True, keys)
+    v.keyboard.up("Control")
+    check("...until it is let go", False, keys())
     order, judged = lambda: v.locator("#queue-overlay .q-card h3").all_text_contents(), json.loads((w.scratch / "judgments.json").read_text())
     judgments = lambda items: (w.scratch / "judgments.json").write_text(json.dumps(items))
     judgments({f"{ANSWERING}/Q1": {**judged[f"{ANSWERING}/Q1"], "urgent": 2}, f"{ANSWERING}/A1": {**judged[f"{ANSWERING}/A1"], "urgent": 3}})

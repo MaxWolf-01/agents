@@ -212,6 +212,55 @@ def test_the_keys_shown_the_keys_that_act_and_the_keys_listed_are_the_pages_one_
     assert set(seen["demo listed"]) - set(seen["demo held"]) == {"p", "ctrl"}, "publish is disabled, and ctrl is held"
 
 
+HOLDING = r"""
+import json, sys
+from playwright.sync_api import sync_playwright
+name, url = sys.argv[1:]
+seen = {}
+with sync_playwright() as pw:
+    page = getattr(pw, name).launch().new_page()
+    page.clock.install()
+    page.goto(url)
+    page.clock.pause_at(page.evaluate("Date.now()") + 1000)
+    def after(ms):
+        page.clock.run_for(ms)
+        return page.locator(".key-layer:popover-open").count()
+    down, up = page.keyboard.down, page.keyboard.up
+    down("Control")
+    seen["held"] = [after(799), after(1)]
+    up("Control")
+    seen["let go"] = after(0)
+    down("Control")
+    after(500)
+    down("b")
+    up("b")
+    seen["another key pressed meanwhile"] = after(5000)
+    up("Control")
+    down("Control")
+    page.evaluate("dispatchEvent(new Event('blur'))")
+    seen["the keyboard gone elsewhere and back"] = after(5000)
+    down("Alt")
+    seen["and alt pressed then"] = after(5000)
+    up("Alt")
+    up("Control")
+    down("Control")
+    seen["pressed anew"] = after(800)
+print(json.dumps(seen))
+"""
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("browser", ["chromium", "firefox"])
+def test_the_keys_show_once_a_ctrl_pressed_on_the_page_has_been_held_alone_for_800_ms(browser, playwright, tmp_path):
+    command, env = playwright
+    page = tmp_path / "page.html"
+    page.write_text(PAGE % (house_css.house_tokens(), KEYS.read_text()))
+    done = subprocess.run([*command, browser, page.as_uri()], input=HOLDING, capture_output=True, text=True, timeout=600, env=env)
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert json.loads(done.stdout) == {"held": [0, 1], "let go": 0, "another key pressed meanwhile": 0,
+                                       "the keyboard gone elsewhere and back": 0, "and alt pressed then": 0, "pressed anew": 1}
+
+
 # Two sheets with notes in them, and a remark that has none. The second page takes the sheet clicked in hand, whose photo is a level of its own.
 DETAIL = """<!doctype html><title>herbarium</title><button id="scheme">day</button><template id="about"><p>Every sheet.</p><details><summary>Source</summary></details></template>
 <details id="s1"><summary>h-0114</summary><details id="n1"><summary>notes</summary>on scree</details></details>

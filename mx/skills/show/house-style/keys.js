@@ -119,6 +119,29 @@
     run: (e) => { if (!e.repeat) { const held = hand(); moveDetail(held ? [held] : all(), e.key === "o") } },
   })
 
+  /* What a held Ctrl shows, for a page that draws it itself: `show`, given the event, once Ctrl, or Ctrl and Alt, have been down
+     for HELD ms with no other key; `hide` when Ctrl is let go, the pointer pressed or the keyboard gone elsewhere. A Ctrl that
+     went down before the page had the keyboard shows nothing. */
+  const HELD = 800
+  window.heldCtrl = (show, hide) => {
+    let timer, down = false
+    const over = () => {
+      clearTimeout(timer)
+      down = false
+      hide()
+    }
+    addEventListener("keydown", (e) => {
+      const holds = e.key === HOLD || e.key === "Alt"
+      if (holds && e.repeat) return
+      clearTimeout(timer)
+      down ||= e.key === HOLD
+      if (down && holds && !e.shiftKey) timer = setTimeout(show, HELD, e)
+    }, true)
+    addEventListener("keyup", (e) => { if (e.key === HOLD) over() }, true)
+    addEventListener("pointerdown", () => { clearTimeout(timer); hide() }, true)
+    addEventListener("blur", over)
+  }
+
   window.pageKeys = (page, title = document.title, detail = document.querySelector("details") && {}) => {
     const words = document.querySelector("template#about")?.content.cloneNode(true)
     const scheme = document.querySelector("#scheme")
@@ -204,9 +227,8 @@
     layer.setAttribute("aria-hidden", "true")
     document.body.append(layer)
     const shown = () => layer.matches(":popover-open")
-    let timer, frame
+    let frame
     const hide = () => {
-      clearTimeout(timer)
       cancelAnimationFrame(frame)
       if (shown()) layer.hidePopover()
     }
@@ -268,12 +290,7 @@
 
     addEventListener("keydown", (e) => {
       const held = e.ctrlKey || e.metaKey
-      if (e.key === HOLD || (e.key === "Alt" && held)) {
-        if (!e.repeat && !e.shiftKey && !shown()) { clearTimeout(timer); timer = setTimeout(show, 400) }
-        return
-      }
-      clearTimeout(timer)
-      if (e.key === "Shift") return
+      if (e.key === HOLD || e.key === "Shift" || (e.key === "Alt" && held)) return
       const copies = held && e.key === "c" && !getSelection().isCollapsed
       const newLine = e.key === "Enter" && e.shiftKey && document.activeElement?.matches("textarea")
       const back = e.key === "Tab" && e.shiftKey
@@ -289,9 +306,7 @@
       else hit.el.click()
       redraw()
     })
-    addEventListener("keyup", (e) => { if (e.key === HOLD) hide() })
-    addEventListener("pointerdown", hide, true)
-    addEventListener("blur", hide)
+    heldCtrl(() => { if (!shown()) show() }, hide)
     for (const moved of ["scroll", "resize", "transitionend"]) addEventListener(moved, redraw, true)
 
     // The tooltip of a control names its key.

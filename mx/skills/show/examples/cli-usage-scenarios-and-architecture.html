@@ -303,6 +303,7 @@ words    5 min   $0.02</pre></div>
 </section>
 <div class="end-space"></div>
 </main>
+<script src="../house-style/keys.js"></script>
 <script>
 const root = document.documentElement
 const theme = new URLSearchParams(location.search).get("theme")
@@ -313,15 +314,14 @@ let pinned = !!theme
 set(theme ? theme === "night" : system.matches)
 system.addEventListener("change", (e) => { if (!pinned) set(e.matches) })
 scheme.addEventListener("click", () => { pinned = true; set(root.dataset.theme !== "night") })
-let held
-const hide = () => { clearTimeout(held); root.classList.remove("keys") }
+const hide = () => root.classList.remove("keys")
+heldCtrl(() => root.classList.add("keys"), hide)
 addEventListener("keydown", (e) => {
-  if (e.key === "Control" || e.key === "Meta") { if (!e.repeat) { hide(); held = setTimeout(() => root.classList.add("keys"), 400) } return }
+  if (e.key === "Control" || e.key === "Meta") return
   hide()
   if (e.ctrlKey || e.metaKey || e.altKey) return
   if (e.key === "t") scheme.click()
 })
-addEventListener("keyup", hide); addEventListener("pointerdown", hide); addEventListener("blur", hide)
 </script>
 </body>
 </html>
