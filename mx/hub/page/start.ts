@@ -23,6 +23,8 @@ export interface Form extends Readonly<Record<Setting, string>> {
   /** The host whose hub serves this tab. */
   readonly home: string;
   readonly offers: ReadonlyMap<string, StartOffer>;
+  /** Why a host offers nothing, in words, once that is known. */
+  readonly silent: ReadonlyMap<string, string>;
   readonly projects: readonly Project[];
   readonly line: string;
   /** The projects the line finds, and the place in them of the one highlighted. */
@@ -31,16 +33,23 @@ export interface Form extends Readonly<Record<Setting, string>> {
   readonly project: Project | null;
   /** Whether the project is settled on, which folds the list away. */
   readonly taken: boolean;
-  /** The path typed that the host's hub said is a directory. */
-  readonly typedDir: string | null;
+  /** Whether a path no project of the host's is at is a directory there, as its hub said, by `at`. */
+  readonly dirs: ReadonlyMap<string, boolean>;
   /** The settings picked by hand, which another project leaves as they are. */
   readonly touched: ReadonlySet<Setting>;
 }
 
-export const empty = (home: string): Form => ({ home, offers: new Map(), projects: [], line: "", shown: [], hl: 0, project: null, taken: false, typedDir: null,
+export const empty = (home: string): Form => ({ home, offers: new Map(), silent: new Map(), projects: [], line: "", shown: [], hl: 0, project: null, taken: false, dirs: new Map(),
   touched: new Set(), host: "", harness: "", profile: "", model: "", effort: "", mode: "" });
 
 export const offerOf = (f: Form, host = f.host): StartOffer | undefined => f.offers.get(host);
+/** The host a start goes to where none is picked. */
+export const startsOn = (f: Form): string => offerOf(f, f.home)?.starts_on ?? f.home;
+/** Whether the form shows another host's offer in place of that one's, which a start takes only once it is picked. */
+const standsIn = (f: Form): boolean => f.host !== startsOn(f) && !f.touched.has("host");
+const at = (host: string, path: string): string => `${host} ${path}`;
+/** Whether a host has the directory; undefined where that is not known yet. */
+const has = (f: Form, path: string, host = f.host): boolean | undefined => offerOf(f, host)?.projects.some((p) => p.path === path) || f.dirs.get(at(host, path));
 const profiles = (f: Form, host = f.host): Profile[] => offerOf(f, host)?.profiles ?? [];
 export const profileNamed = (f: Form, name = f.profile, host = f.host): Profile | undefined => profiles(f, host).find((p) => p.name === name);
 export const tilde = (path: string, home = ""): string => (home && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path);
@@ -84,10 +93,10 @@ function merged(all: ReadonlyMap<string, StartOffer>): Project[] {
   }
   return [...byPath.values()].sort((a, b) => b.at! - a.at!);
 }
-/** What a project starts with: its profile by its path, and its last start's host and settings; else those of the last start on this host, or
- * on the first that has the project. */
+/** What a project starts with: the host a start goes to, or while that one offers nothing, this host or the first that has the project; its
+ * profile there by its path; and its last start's settings, on whichever host that was, else those of the host's last start. */
 export function defaultsFor(f: Form, p: Project | null): Record<Setting, string> {
-  const hosts = p?.hosts ?? [...f.offers.keys()], host = p?.last?.host ?? (hosts.includes(f.home) ? f.home : hosts[0] ?? "");
+  const hosts = p?.hosts ?? [...f.offers.keys()], first = startsOn(f), host = f.offers.has(first) ? first : hosts.includes(f.home) ? f.home : hosts[0] ?? "";
   const last = p?.last ?? offerOf(f, host)?.last ?? {};
   return { host, harness: harnessOf(f, host, last.harness ?? "")?.id ?? "", model: last.model ?? "", effort: last.effort ?? "", mode: last.mode ?? "",
     profile: ownerOf(f, p?.path ?? "", host).profile?.name ?? "" };
@@ -114,7 +123,7 @@ export function picked(f: Form, k: Setting, value: string): Form {
   const next: Form = { ...f, ...(loses && { model: "" }), [k]: value, touched: new Set([...f.touched, k, ...(k === "model" ? ["harness" as const] : [])]) };
   if (k !== "host") return held(next);
   const keeps = profileNamed(next) && f.touched.has("profile");
-  return held(find({ ...next, typedDir: null, ...(!keeps && { profile: usual(next) ?? defaultsFor(next, null).profile }) }));
+  return held(find({ ...next, ...(!keeps && { profile: usual(next) ?? defaultsFor(next, null).profile }) }));
 }
 
 type Token = { k: Exclude<Setting, "harness" | "model">; value: string } | { k: "model"; value: string; harness: string };
@@ -167,17 +176,37 @@ export function find(f: Form, keep?: string): Form {
   const typed = query(f), terms = words(typed.toLowerCase()), typedIs = (p: Project) => [p.path, p.shown].includes(typed);
   const ranked = terms.length ? fzfRank(f.projects, terms, (p) => p.shown, typedIs) : f.projects;
   const itself: Project = { path: untilde(typed, offerOf(f)?.home), shown: typed, typed: true, hosts: [f.host] };
-  const shown = !/^[/~]/.test(typed) || ranked.some(typedIs) ? ranked : typed === f.typedDir ? [itself, ...ranked] : [...ranked, itself];
+  const shown = !/^[/~]/.test(typed) || ranked.some(typedIs) ? ranked : has(f, itself.path) ? [itself, ...ranked] : [...ranked, itself];
   const kept = shown.findIndex((p) => p.path === keep), hl = kept >= 0 ? kept : Math.min(f.hl, Math.max(0, shown.length - 1)), at = shown[hl];
   const found = { ...f, shown, hl };
   return withTokens(!f.taken && at && f.project?.path !== at.path ? withProject(found, at) : found);
 }
-/** The path typed that the host's hub is to be asked whether it is a directory. */
-export const unknownPath = (f: Form): string | null => { const path = f.shown.find((p) => p.typed)?.shown; return path && path !== f.typedDir ? path : null; };
-/** That question, for the host picked: another host is asked anew. Null where there is nothing to ask. */
-export const dirAsked = (f: Form): string | null => { const path = unknownPath(f); return path && `${f.host} ${path}`; };
-/** The host's answer that the path is one, where nothing else was typed or picked since. */
-export const isDirectory = (f: Form, path: string, host: string): Form => (query(f) === path && f.host === host ? find({ ...f, typedDir: path }) : f);
+export interface DirAsked {
+  host: string;
+  path: string;
+}
+/** The path the form's host is to be asked whether it is a directory: the one typed, or the project's where that host lists no such project. Null
+ * where there is nothing to ask. */
+export function dirAsked(f: Form): DirAsked | null {
+  const unknown = [f.shown.find((p) => p.typed), f.project].find((p) => p && has(f, p.path) === undefined);
+  return unknown && f.offers.has(f.host) ? { host: f.host, path: unknown.path } : null;
+}
+export const sameDir = (a: DirAsked | null, b: DirAsked | null): boolean => a?.host === b?.host && a?.path === b?.path;
+/** The host's answer, where the form still asks. */
+export const dirAnswered = (f: Form, asked: DirAsked, dir: boolean): Form =>
+  sameDir(dirAsked(f), asked) ? find({ ...f, dirs: new Map([...f.dirs, [at(asked.host, asked.path), dir]]) }) : f;
+
+/** The other host to offer in place of one that cannot take the start: one that has the project, where one is known. */
+function instead(f: Form, not: string): string {
+  const others = [...f.offers.keys()].filter((x) => x !== not), other = others.find((x) => f.project?.hosts.includes(x)) ?? others[0];
+  return other ? `; pick ${other} to start it there` : "";
+}
+/** Why the start cannot go to its host, and the host to pick instead; null where it can, or that is not known yet. */
+export function blocked(f: Form): string | null {
+  const first = startsOn(f);
+  if (standsIn(f)) return f.silent.has(first) ? f.silent.get(first)! + instead(f, first) : null;
+  return f.project && has(f, f.project.path) === false ? `${f.host} has no ${f.project.shown}${instead(f, f.host)}` : null;
+}
 
 export const typed = (f: Form, line: string): Form => find({ ...f, line, taken: false, hl: 0 });
 export const completed = (f: Form, word: string): Form => find({ ...f, line: f.line.replace(/\S*$/, `${word} `) });
@@ -236,7 +265,7 @@ export function options(f: Form, k: Setting): Option[] {
   return all.map((o) => {
     const letters = o.label.toLowerCase(), key = [...letters].findIndex((c) => /[a-z]/.test(c) && !used.has(c));
     if (key >= 0) used.add(letters[key]!);
-    return { ...o, key, on: o.value === OTHER ? custom : f[k] === o.value };
+    return { ...o, key, on: o.value === OTHER ? custom : f[k] === o.value && !(k === "host" && standsIn(f)) };
   });
 }
 /** The option of a row that a key picks: its digit or its letter. */
@@ -251,18 +280,28 @@ export const setsAnew = (f: Form, untouched: boolean): boolean => untouched || !
  * for, or the repo's name typed in for the list to find; else it joins what is there, the highlight where it was. */
 export function joined(f: Form, host: string, offer: StartOffer, hosts: readonly string[], untouched: boolean, repo: string | null = null): Form {
   const offers = new Map(hosts.flatMap((x) => { const o = x === host ? offer : f.offers.get(x); return o ? [[x, o] as const] : []; })), projects = merged(offers);
-  if (offers.size > 1 && !untouched) return find({ ...f, offers, projects }, f.shown[f.hl]?.path);
-  const anew = find(withProject({ ...empty(f.home), offers, projects }, null));
+  if (offers.size > 1 && !untouched) {
+    const g = { ...f, offers, projects }, project = projects.find((p) => p.path === f.project?.path) ?? f.project;
+    // the host a start goes to takes the place of the one that stood in for it, a profile picked staying where that host has it
+    const on = standsIn(g) && offers.has(startsOn(g)) ? withProject(g, project) : g;
+    return find({ ...on, ...(f.touched.has("profile") && profileNamed(on, f.profile) && { profile: f.profile }) }, f.shown[f.hl]?.path);
+  }
+  const anew = find(withProject({ ...empty(f.home), silent: f.silent, offers, projects }, null));
   if (!repo) return anew;
   // the hub names a repo by its main checkout's directory, `.dotfiles` read as `dotfiles`
   const checkout = projects.find((p) => p.agent && p.path.split("/").pop()!.replace(/^\./, "") === repo), at = find({ ...anew, line: checkout?.shown ?? repo });
   return checkout ? took(at, 0) : at;
 }
 
+/** A host known to offer nothing, and why. */
+export const withSilent = (f: Form, host: string, why: string): Form => ({ ...f, silent: new Map([...f.silent, [host, why]]) });
+
 /** The start the form holds, as its host's hub is asked for it, or why there is none. */
 export function submitted(f: Form, prompt: string, ask: string): { start: Start; body: Record<string, string> } | { refused: string } {
   const profile = takesProfile(f) ? profileNamed(f) : null;
   if (!f.project) return { refused: "not started: no project picked" };
+  const first = startsOn(f), why = blocked(f) ?? (standsIn(f) ? `${first} has not answered yet${instead(f, first)}` : null);
+  if (why) return { refused: `not started: ${why}` };
   if (profile === undefined) return { refused: `not started: ${f.host} offers no profile to start under` };
   const { harness, model, effort, mode } = f, project = f.project.path;
   return { start: { ask, host: f.host, project, shown: f.project.shown, harness, profile: profile?.name ?? "", model, effort, mode, prompt, phase: null, unit: null, error: null },

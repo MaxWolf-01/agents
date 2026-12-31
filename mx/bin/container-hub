@@ -186,9 +186,13 @@ send-keys to type into one, list-clients and switch-client to jump, kill-pane to
 show-environment, show-options, new-window, new-session and wait-for to start a session. A pane killed that was its window's
 last takes the window with it, as closing it in tmux would.
 
-The hub tab also starts a session, from a form: on a host, this one or a peer that answers (below), whose hub starts it;
-in a project, on a base harness, under an account, on a model, at an effort, in a permission mode, each but the project defaulting to what
-the last start on that host picked, and with a first prompt where one is given. The projects offered are the directories
+The hub tab also starts a session, from a form: on a host, this one or a peer that answers (below), whose hub starts it,
+the first machine in the list `hosts --help` describes that runs the user's sessions unless another is picked, and where that one does
+not answer or lacks the project the form says so and starts nothing until another is;
+in a project, on a base harness, under an account, on a model, at an effort, in a permission mode, each defaulting to what
+the project's last start picked, else that host's, and with a first prompt where one is given. The hub first brings
+the project's checkout up to date with its branch's upstream, by a fast-forward that leaves uncommitted changes as they are, and says
+what kept it from that. The projects offered are the directories
 the newest transcripts of sessions a person started ran in, the latest first; any other directory may be typed in. The
 hub picks the session's id and opens a window in the tmux session `hub`, which it makes where there is none. Where no
 tmux server runs, it refuses: `tms` starts one with its saved sessions restored. The window gets the tmux server's

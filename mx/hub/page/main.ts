@@ -3619,18 +3619,19 @@ async function moveHost(from, to) {
 
 const starter = $("starter").querySelector(".card");
 let start = Start.empty("");
-const offering = { asked: new Map(), at: null, dir: null }; // each host's offer as it comes, `acted` at the opening, the host and path asked about
-// The form as it is from here on, drawn, and the hub asked about a path typed that no project is.
+const offering = { asked: new Map(), at: null, dir: null, blocked: null }; // each host's offer as it comes, `acted` at the opening, the host and path asked about, why the start cannot go to its host
+// The form as it is from here on, drawn, and its host's hub asked about a path no project there is at.
 function toForm(form) {
   start = form;
   if ($("start-line").value !== form.line) $("start-line").value = form.line;
   drawStarter();
-  const ask = Start.dirAsked(form);
-  if (ask !== offering.dir && (offering.dir = ask)) askDir(Start.unknownPath(form), form.host);
+  const why = Start.blocked(form), ask = Start.dirAsked(form);
+  if (why !== offering.blocked) say((offering.blocked = why) ?? "", !!why);
+  if (!Start.sameDir(ask, offering.dir) && (offering.dir = ask)) askDir(ask);
 }
-async function askDir(path, host) {
-  const answer = await readFrom(host, `/api/dir?path=${encodeURIComponent(path)}`, () => Start.isDirectory(start, path, host) !== start); // null once typed on
-  if (answer?.dir) toForm(Start.isDirectory(start, path, host));
+async function askDir(asked) {
+  const answer = await readFrom(asked.host, `/api/dir?path=${encodeURIComponent(asked.path)}`, () => Start.sameDir(Start.dirAsked(start), asked)); // null once typed on
+  if (answer && Start.sameDir(Start.dirAsked(start), asked)) toForm(Start.dirAnswered(start, asked, answer.dir));
 }
 const rowOf = (k) => starter.querySelector(`.pick[data-k="${k}"]`);
 const toPlace = (place) => (place === "line" ? $("start-line") : place === "prompt" ? $("start-prompt") : rowOf(place)).focus();
@@ -3741,13 +3742,17 @@ async function openStarter(repo = null) {
   say("");
   const hosts = answering(), at = offering.at = acted, asked = offering.asked = new Map(hosts.map((h) =>
     [h, readFrom(h, "/api/start")]));
-  offering.dir = null;
+  offering.dir = offering.blocked = null;
+  for (const h of peers) if (!hosts.includes(h)) start = Start.withSilent(start, h, `${h} does not answer`);
   // This host's offer opens the form; a peer's joins it as it comes, bringing its defaults only where you did nothing yet.
   const offered = async (host) => {
     const o = await asked.get(host);
-    if (!o || offering.asked !== asked || !card.open) return;
-    const old = Start.tooOld(host, o);
-    if (old) return say(old, true);
+    if (offering.asked !== asked || !card.open) return;
+    const without = o ? Start.tooOld(host, o) : `${host} does not answer`;
+    if (without) {
+      toForm(Start.withSilent(start, host, without));
+      return o && !offering.blocked ? say(without, true) : undefined;
+    }
     const untouched = offering.at === at && acted === at, anew = Start.setsAnew(start, untouched);
     if (anew) otherModel.value = "";
     toForm(Start.joined(start, host, o, hosts, untouched, repo));
@@ -3776,6 +3781,7 @@ async function startSession() {
   const answer = await post(host, "/api/start", held.body), s = Start.answered(starts.get(id) ?? { ...held.start, unhide: true }, answer);
   if (!s.error && s.unit && !read.units.some((u) => u.unit === s.unit)) s.phase = "reading";
   if (starts.has(id) || s.error) starts.set(id, s); // its row back where its session's row took its place, the session having registered before it failed
+  if (!s.error && answer.said) note(`started in ${s.shown} on ${host}; ${answer.said}`);
   await refresh([], host);
   if (s.error && s.prompt.trim()) keepPrompt(s);
   render();
