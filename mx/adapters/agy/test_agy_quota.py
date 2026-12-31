@@ -104,6 +104,11 @@ def test_an_agy_that_never_answers_is_not_waited_for(home: Path, monkeypatch: py
     assert {plan.error for plan in listed()} == {"`agy usage` did not answer within 0 s"}
 
 
+@pytest.mark.parametrize("model, plan", [("gemini-4-neon", "agy/gemini"), ("agy/claude-opus-5-5", "agy/3p"), ("claude-opus-5-5", "claude/personal")])
+def test_a_run_draws_on_the_plan_of_its_models_group(model: str, plan: str) -> None:
+    assert base_harness.subscription(model, "personal") == plan
+
+
 def test_a_host_without_agy_says_so_only_where_agy_was_used(home: Path) -> None:
     assert [plan.error for plan in listed()] == ["agy is not on PATH"] * 2
     (home / ".gemini" / "antigravity-cli" / "brain").rmdir()

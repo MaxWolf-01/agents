@@ -15,13 +15,13 @@ A run's directory is $SPAWN_STATE_DIR/NAME/N (default ~/.local/state/spawn), N c
 - message      the task as the subagent received it
 - prompt.md    what is appended to its system prompt: spawn's prompt.md and, unless it is held, the shared blocks of
                dispatch's worker-prompt.md and the session page rules' What the user decides
-- session      its session id
+- session      its session id; Antigravity picks one itself, so there it is written once the run has begun
 - run          the command the job runs, the model run and its environment written out
 
 The subagent reads the project's settings and none of the user's, loads the mx plugin this script belongs to, and has
 no Agent tool. It runs with MX_SPAWNED=1, so its long calls run in place, and MX_ORIGIN_SESSION, the address (`session-message
 address`) of the session the user talks to, which a spawned caller passes on. A classifier judges its calls, or nothing does where ~/HOST.md's front matter says `isolated:
-true`. Every run goes through `model-runs run --site spawn`.
+true`; Antigravity has no such classifier, so a subagent runs on it only there. Every run goes through `model-runs run --site spawn`.
 
 Where $SPAWN_NEEDS is set, the subagent is held: that is a JSON list of flags for `model-runs run`, such as
 ["--reads=/data", "--writes=/data/notes"], which say all it may do beside reading and writing in its run's directory. It loads no
@@ -31,7 +31,7 @@ held cannot loosen it, since it cannot set it.
 
 JSON schema (--json):
 
-    {"name": "str", "run": "str", "report": "str", "session": "str"}
+    {"name": "str", "run": "str", "report": "str", "session": "str, or null where the base harness has yet to pick it"}
 
 Exit codes: 0 started; 1 not started, stderr says why (the job's own refusal included); 2 a usage error.
 
@@ -39,6 +39,7 @@ Examples:
 
     spawn docs-survey 'Survey how the docs describe X.' --kind understand --model opus --effort medium
     spawn api-review 'Review the API.' --kind check --model claude-opus-5-6 --effort low --account work --cwd ~/repos/api
+    spawn docs-check 'Check the docs.' --kind check --model agy/claude-opus-5-5 --effort high
     spawn --fork page-build 'Build the page we discussed.' --kind make --model opus --effort medium
     spawn --continue docs-survey 'Now check Y as well.' --because comments --kind understand --model opus --effort medium
     job wait docs-survey --deadline 1800
@@ -61,7 +62,7 @@ import tyro
 HERE = Path(__file__).resolve().parent
 MX = HERE.parent.parent
 sys.path.insert(0, str(MX / "adapters"))
-from base_harness import Refused, address, environment, isolated, running, session_id, to_fork  # noqa: E402
+from base_harness import NAMES, Refused, address, environment, isolated, running, session_id, to_fork  # noqa: E402
 
 NAME = re.compile(r"[A-Za-z0-9._-]+")
 # The worker contract's blocks every spawned agent shares; the rest of it is a dispatched worker's alone.
@@ -75,7 +76,7 @@ class Args:
     task: Annotated[tyro.conf.Positional[str], tyro.conf.arg(metavar="TASK")]
     """What the subagent is to do. A last line naming its report's path is added."""
     model: str
-    """An alias (opus, sonnet, fable) or a full model name."""
+    """An alias (opus, sonnet, fable) or a full model name, after `agy/` for a Claude model on Antigravity's plan."""
     effort: Literal["low", "medium", "high", "xhigh", "max"]
     """How hard it thinks."""
     kind: Literal["understand", "make", "check", "pass-on"]
@@ -118,8 +119,18 @@ def main(args: Args) -> int:
     runs = Path(os.environ.get("SPAWN_STATE_DIR") or Path.home() / ".local/state/spawn") / args.name
     before = latest(runs)
     account = kept.read_text() if args.continue_ and before and (kept := before / "account").is_file() else args.account
+    adapter = running(args.model)
+    if "run" not in adapter.IMPLEMENTS:
+        return refuse(f"{adapter.name} has no unattended run, which {args.model} asks for")
+    if held is None and adapter.held_by(alone=True) == "instructions":
+        return refuse(f"nothing but its instructions would hold {args.model} here: on {adapter.NAME} a subagent takes a host whose ~/HOST.md says isolated: true")
+    if args.fork and not adapter.MOVES:
+        return refuse(f"--fork: {adapter.NAME} starts no session from a copy of another")
+    ran_on = kept.read_text() if args.continue_ and before and (kept := before / "harness").is_file() else NAMES[0]
+    if args.continue_ and ran_on != adapter.name:
+        return refuse(f"{args.name} ran on {ran_on}, whose session {args.model} cannot go on with: continue it on a model {ran_on} runs, or start it afresh")
     try:
-        env = environment(running(args.model), account)
+        env = environment(adapter, account)
     except Refused as why:
         return refuse(str(why))
     caller = session_id()
@@ -139,10 +150,14 @@ def main(args: Args) -> int:
     elif args.fork:
         session = str(uuid.uuid4())
         which = ["--fork", caller, "--session", session]
+    elif adapter.NAMES_ITS_SESSIONS:
+        session, which = None, ["--session-to", str(run / "session")]
     else:
         session = str(uuid.uuid4())
         which = ["--session", session]
-    (run / "session").write_text(session + "\n")
+    if session:
+        (run / "session").write_text(session + "\n")
+    (run / "harness").write_text(adapter.name)
     (run / "account").write_text(account)
     (run / "message").write_text(f"{args.task}\n\nYour report goes to {report}.\n")
     (run / "prompt.md").write_text((HERE / "prompt.md").read_text() + ("" if held is not None else shared_prompt()))
@@ -165,7 +180,7 @@ def main(args: Args) -> int:
     if args.json:
         print(json.dumps(told))
     else:
-        print(f"spawned {args.name}: job {args.name}, session {session}\nrun     {run}\nreport  {report}")
+        print(f"spawned {args.name}: job {args.name}, session {session or f'to be named in {run}/session'}\nrun     {run}\nreport  {report}")
     return 0
 
 

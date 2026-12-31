@@ -30,8 +30,20 @@ CLAIMS = ("owns", "owns_line", "owns_status", "owns_transcript", "is_home")
 
 
 def running(model: str) -> SimpleNamespace:
-    """The adapter `model` runs on."""
-    return next((adapter for adapter in ADAPTERS.values() if any(fnmatch(model, p) for p in adapter.MODELS)), ADAPTERS[NAMES[0]])
+    """The adapter `model` runs on: the one it names, as `agy/claude-opus-5-5` does, else the one that claims it."""
+    named, own = split(model)
+    return ADAPTERS[named] if named else next((adapter for adapter in ADAPTERS.values() if any(fnmatch(own, p) for p in adapter.MODELS)), ADAPTERS[NAMES[0]])
+
+
+def own_name(model: str) -> str:
+    """`model` as its base harness is given it."""
+    return split(model)[1]
+
+
+def split(model: str) -> tuple[str, str]:
+    """The base harness a model's name opens with, empty where it opens with none, and the rest of the name."""
+    named, slash, own = model.partition("/")
+    return (named, own) if slash and named in ADAPTERS else ("", model)
 
 
 def for_model(model: str) -> str:
