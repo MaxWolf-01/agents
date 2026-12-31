@@ -150,6 +150,8 @@ if command -v zsh > /dev/null && ! cmp -s <(words bash -c) <(words zsh -f -c); t
     exit 255
 fi
 cd "$REMOTE_HOME" 2> /dev/null || cd /
+# A push hands its ssh none of git's own variables, and the repo it reaches would be tidied up in the background.
+export GIT_CONFIG_COUNT=${GIT_CONFIG_COUNT:-1} GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false
 HOME=$REMOTE_HOME exec bash -c "$*"
 """
 FAKE_SCP = """#!/usr/bin/env bash
