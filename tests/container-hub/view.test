@@ -2329,8 +2329,16 @@ def the_queue_by_the_address(w: World) -> None:
     v.keyboard.press("Escape")
     check("...and esc says you put it away there too", True, told())
     v.set_viewport_size(VIEWPORT)
-    v.goto(w.origin + "/#waiting")
-    settles("a tab opened there has it open", 1, lambda: is_open()[0])
+    v.keyboard.press("Control+Alt+Space")
+    go("#waiting")
+    until(lambda: v.url == at, "the address read again")
+    v.keyboard.press("Escape")
+    check("a list opened in the tab and then asked for by the address says it was put away", True, told())
+    v.goto("about:blank")
+    v.goto(at + "#waiting")
+    settles("a tab loaded at a unit's address with it has the list open", 1, lambda: is_open()[0])
+    v.keyboard.press("Escape")
+    check("...and says it was put away", True, told())
 
 
 @scenario
