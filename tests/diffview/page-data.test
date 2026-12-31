@@ -398,6 +398,26 @@ check "and a worktree range's base, leaving its right side open" \
 check "an OLD=NEW spec is both absolute paths" "$work/old.txt=$work/new.txt" \
     "$(datum "$work/files.html" "data['sources'][0]['spec']")"
 
+# --- the user's git config changes how a diff names its files, and the page names them all the same
+
+for option in diff.mnemonicPrefix diff.noprefix diff.relative; do
+    printf 'x\0%s' "$option" > "$binrepo/dir with space/img.png"
+    printf '%s\n' "$option" > "$binrepo/readme.txt"
+    git -C "$binrepo" config "$option" true
+    "$diffview" "$binrepo/dir with space@HEAD.." -o "$work/config.html" --no-auto-summary >/dev/null
+    git -C "$binrepo" config --unset "$option"
+    check "under $option" "dir with space/img.png | readme.txt" "$(paths "$work/config.html")"
+done
+
+# --- a page rendered again carries no summary of the round before
+
+echo '{"summary": "of the round before", "error": "", "for": {}}' > "$work/range.html.summary.json"
+"$diffview" "$repo@HEAD~1..HEAD" -o "$work/range.html" --no-auto-summary >/dev/null
+check "a summary left beside the page goes with a new render" no "$([ -e "$work/range.html.summary.json" ] && echo yes || echo no)"
+
+err=$("$diffview" -o "$work/none.html" 2>&1)
+check "with no source it says what to name" "1 diffview: name a source: REPO@A..B, A..B, or OLD=NEW (see --help)" "$? $err"
+
 # --- agent notes: inline annotations and agent-side resolutions from --notes
 
 cat > "$work/notes.json" <<'EOF'
