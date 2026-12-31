@@ -2348,7 +2348,7 @@ def to_look_at(links: tuple[Linked, ...]) -> str:
     by_turn = [list(ls) for _, ls in itertools.groupby(look, lambda l: l.turn.key)]
     shown = whole_turns([len(ls) for ls in by_turn])
     first, rest = (list(itertools.chain(*part)) for part in (by_turn[:shown], by_turn[shown:]))
-    more = link_fold("earlier", f"{len(rest)} more", between_turns(rest), "", rest) if rest else ""
+    more = link_fold("older", f"{len(rest)} more", between_turns(rest), "", rest) if rest else ""
     folds = "".join(link_fold(name, f"{len(some)} {name.removesuffix('s') if len(some) == 1 else name}",
                               ", ".join(html.unescape(strip_tags(inline(l.shown.link.text, paths=False))) for l in some), ICONS[icon], some)
                     for name, icon in (("files", "file"), ("tickets", "ticket")) if (some := [l for l in links if l.group == name]))

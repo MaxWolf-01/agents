@@ -51,6 +51,90 @@ const keepInView = (box, el, head = 0) => {
   if (r.top < b.top + head || r.bottom > b.bottom) box.scrollTop += r.top - b.top - head - Math.max(0, Math.min(room / 3, room - r.height))
 }
 
+// ---- the rails: what the reader looks at in one stays at its height, whatever is drawn, opened or closed around it
+
+const rails = [questionRail, rightRail].filter(Boolean)
+const railHead = (rail) => rail.querySelector(".t-head, .right-rail-head")
+const measured = (rail) => rail.checkVisibility() && !rail.classList.contains("folded")
+// Heights in a rail are px of its own, as its scrollTop is; the hub zooms a page, which scales a rect alone.
+const heightIn = (rail, el, edge = "top") => {
+  const box = rail.getBoundingClientRect()
+  return (el.getBoundingClientRect()[edge] - box.top) / (box.height / rail.offsetHeight)
+}
+const roomIn = (rail, px) => rail.style.setProperty("--below", `${px}px`)
+// Scrolls a rail to `top`, with room put under its rows where they end too early for it.
+const scrollRail = (rail, top) => {
+  const spare = rail.scrollHeight + rail.clientHeight + Math.abs(top)
+  roomIn(rail, spare)
+  const short = Math.ceil(top + rail.clientHeight - (rail.scrollHeight - spare)) + 2  // both heights are rounded
+  roomIn(rail, top > 0 ? Math.max(0, short) : 0)
+  rail.scrollTop = top
+}
+const standAt = (rail, el, height) => scrollRail(rail, rail.scrollTop + heightIn(rail, el) - height)
+// the room goes as the reader scrolls up out of it
+for (const rail of rails) rail.addEventListener("scroll", () => {
+  const room = parseFloat(rail.style.getPropertyValue("--below")) || 0, below = Math.floor(rail.scrollHeight - rail.clientHeight - rail.scrollTop)
+  if (room && below > 0) roomIn(rail, Math.max(0, room - below))
+}, { passive: true })
+
+const RAIL_ROWS = ".ask, .t-row:not([hidden]), li, .t-thread, :not(.past-list[open]) > .fold-head"  // the head of the user's answers sticks
+const nameOf = (row) => {
+  if (row.matches(".fold-head")) return row.parentElement.id
+  const says = row.querySelector(".artefact, .s-words") ?? row
+  return row.dataset.ask ?? row.dataset.card ?? says.dataset.artefact ?? says.textContent
+}
+// Opens and closes folds of the right rail at their full height: they grow under the reader's own press alone.
+const atOnce = (change) => {
+  rightRail.classList.add("at-once")
+  change()
+  rightRail.getAnimations({ subtree: true })  // brings the styles up to date, which the class has to outlast
+  rightRail.classList.remove("at-once")
+}
+// checkVisibility says no for what stands in a fold that opened just now
+const shows = (row) => row.getClientRects().length > 0 && !(row.matches(".fold-head") ? row.parentElement : row).parentElement.closest("details:not([open])")
+// Which row in view stays put where not all can: an open answer first; a fold's head after the rows, since new ones come in
+// right under it; last a row the next load puts elsewhere.
+const holds = (row) => (asks.leaves(row) ? 3 : row.matches(".fold-head") ? 2 : row.matches(".ask[open]") ? 0 : 1)
+// By each rail's id: how far it is scrolled, and the rows in view by name, each with its height, in that order.
+// A rail out of sight keeps what it had.
+const places = {}
+const notePlaces = () => {
+  for (const rail of rails.filter(measured)) {
+    const top = rail.scrollTop > 1 ? rail.scrollTop : 0, from = railHead(rail).offsetHeight
+    const inSight = !top ? [] : [...rail.querySelectorAll(RAIL_ROWS)].filter((row) => shows(row)
+      && heightIn(rail, row, "bottom") > from + 1 && heightIn(rail, row) < rail.clientHeight)
+    places[rail.id] = { top, rows: inSight.sort((a, b) => holds(a) - holds(b)).map((row) => [nameOf(row), heightIn(rail, row)]) }
+  }
+  return { ...places }
+}
+const putPlaces = () => {
+  for (const rail of rails.filter((rail) => measured(rail) && places[rail.id])) {
+    const { top, rows } = places[rail.id], here = new Map([...rail.querySelectorAll(RAIL_ROWS)].map((row) => [nameOf(row), row]))
+    const known = rows.filter(([name]) => here.has(name)).map(([name, height]) => [here.get(name), height])
+    // all of them may be in a fold by now, as after a handoff, or once newer links took their place
+    if (known.length && !known.some(([row]) => shows(row))) atOnce(() => {
+      for (let fold = known[0][0].closest("details:not(.ask)"); fold; fold = fold.parentElement.closest("details")) fold.open = true
+    })
+    const at = known.find(([row]) => shows(row))
+    at ? standAt(rail, ...at) : scrollRail(rail, top)
+  }
+}
+const steady = (change) => { notePlaces(); change(); putPlaces() }
+// Opens or closes a fold, in the question rail under its head, which stays where the reader sees it.
+const setOpen = (fold, on) => {
+  if (fold.open === on) return
+  const held = questionRail?.contains(fold) && measured(questionRail)
+  const height = held && Math.max(railHead(questionRail).offsetHeight, heightIn(questionRail, fold.querySelector("summary")))
+  fold.open = on
+  if (held) standAt(questionRail, fold, height)
+}
+questionRail?.addEventListener("click", (e) => {
+  const head = e.target.closest("summary")
+  if (!head || e.defaultPrevented) return
+  e.preventDefault()  // the browser's own opening, which tells of it only once it may have been painted
+  setOpen(head.parentElement, !head.parentElement.open)
+})
+
 let cur = -1
 let onFold = null  // the fold whose head the cursor is on: one inside the turn at `cur`, or a run of chat replies that starts there
 const ticks = [...document.querySelectorAll("#scroll-bar .tick")]  // the turns' marks on their scroll bar, in the order of `blocks`
@@ -153,10 +237,15 @@ watchTables(blocks)
 
 // ---- no scrollbars: a fade at whichever edge of a pane has more to scroll to
 
+const STUCK = ":is(.ask, .past-list)[open] > summary"  // the heads that stay under the rail's own while what they opened is scrolled (asks.css)
 const faded = []
 const fade = (box, head) => {
   const update = () => {
-    if (head) box.style.setProperty("--head", head.offsetHeight + "px")
+    if (head) {
+      const end = head.offsetHeight, stuck = [...box.querySelectorAll(STUCK)].filter((el) => el.checkVisibility() && heightIn(box, el) < end + 1)
+      box.style.setProperty("--head", `${end}px`)
+      box.style.setProperty("--solid", `${Math.max(end, ...stuck.map((el) => heightIn(box, el, "bottom")))}px`)
+    }
     box.classList.toggle("fade-t", box.scrollTop > 1)
     box.classList.toggle("fade-b", box.scrollTop + box.clientHeight < box.scrollHeight - 1)
   }
@@ -169,7 +258,7 @@ const fade = (box, head) => {
 const refade = () => requestAnimationFrame(() => faded.forEach((u) => u()))
 fade(pane)
 fade(rightRail, rightRailHead)
-if (questionRail) fade(questionRail, questionRail.querySelector(".t-head"))
+if (questionRail) fade(questionRail, railHead(questionRail))
 
 let ticking = false
 pane.addEventListener("scroll", () => {
@@ -297,7 +386,7 @@ const waitWhat = (h) => stage(h, { pick: null, act: st(h).act === WAIT ? null : 
 // ended after its send, since that turn says whether it settled.
 const ended = [...document.querySelectorAll("[data-block][data-at]")].map((b) => Date.parse(b.dataset.at))
 const adopt = (doc) => {
-  if (doc) take(doc)
+  take(doc ?? {})
   return passOn().then(fetchBrought).then(asks.bring)
 }
 const take = (doc) => {
@@ -370,7 +459,7 @@ const read = !questionRail ? Promise.resolve()
         // a card the reload or a link named, found among the items once the sent ones are known
         if (pending) { visit(pending); const n = placeOf(rowOf(pending)); if (n >= 0) { at = n; open = true } }
         pending = null
-        draw()
+        steady(draw)
         if (hub) hub.restaged(window)
       })
 
@@ -382,7 +471,7 @@ window.waitingChanged = () => {
     if (!r.ok || asked !== changes) return
     readable = true
     const typed = noting !== null ? st(noting).note : null, row = current()
-    adopt(r.staged || { staged: {}, sent: {} })
+    adopt(r.staged)
     // an open card stays open where the other browser sent its item, read-only from then on, and an answered row keeps the keys
     if (row) {
       const n = isHead(row) ? stops().indexOf(row) : isPast(row) || open ? placeOf(rowOf(row.dataset.card)) : -1
@@ -395,7 +484,7 @@ window.waitingChanged = () => {
       if (Object.keys(s).length) state.staged[noting] = s
       else delete state.staged[noting]
     }
-    draw()
+    steady(draw)
     hub.restaged(window)
   }, () => {})
 }
@@ -544,8 +633,8 @@ const focusRow = (n) => {
   at = Math.max(0, Math.min(list.length - 1, n))
   questionRail.focus({ preventScroll: true })
   draw()
-  const [rail, head] = rightRail.contains(list[at]) ? [rightRail, rightRailHead] : [questionRail, questionRail.querySelector(".t-head")]
-  keepInView(rail, list[at], head.offsetHeight)
+  const rail = rightRail.contains(list[at]) ? rightRail : questionRail
+  keepInView(rail, list[at], railHead(rail).offsetHeight + (isPast(list[at]) ? headOf(pastList).offsetHeight : 0))
 }
 const openCard = (row) => {
   if (!cardOf(row)) return false
@@ -569,7 +658,7 @@ const openReview = () => {
 // q and the head's chevron fold the question rail to its head, which gives the right rail its room
 const foldQuestionRailButton = document.getElementById("fold-question-rail")
 const foldQuestionRail = (on = !questionRail.classList.contains("folded")) => {
-  questionRail.classList.toggle("folded", on)
+  steady(() => questionRail.classList.toggle("folded", on))
   foldQuestionRailButton.setAttribute("aria-expanded", !on)
   foldQuestionRailButton.setAttribute("aria-label", on ? "show the question rail" : "fold the question rail")
   foldQuestionRailButton.dataset.tip = on ? "Show the question rail" : "Fold the question rail\nThe turns get the room."
@@ -722,7 +811,7 @@ const rowAct = (row, act) => {
 // Q and the right rail's head's chevron fold it to a strip, which gives the turns, and a page beside them, its room
 const foldRightRailButton = document.getElementById("fold-right-rail")
 const foldRightRail = (on = !rightRail.classList.contains("folded")) => {
-  rightRail.classList.toggle("folded", on)
+  steady(() => rightRail.classList.toggle("folded", on))
   foldRightRailButton.setAttribute("aria-expanded", !on)
   foldRightRailButton.setAttribute("aria-label", on ? "show the right rail" : "fold the right rail")
   foldRightRailButton.dataset.tip = on ? "Show the right rail" : "Fold the right rail\nThe question rail gets the room."
@@ -845,7 +934,7 @@ const views = [...document.querySelectorAll("#views button")]
 let left = null  // the reader's place in the turns as another view took them away, whose hidden pane has none
 const setView = (view) => {
   if (pane.checkVisibility()) left = placeInTurns()
-  document.body.dataset.view = view
+  steady(() => (document.body.dataset.view = view))
   views.forEach((b) => b.setAttribute("aria-pressed", b.dataset.view === view))
 }
 views.forEach((b) => b.addEventListener("click", () => { setView(b.dataset.view); reach() }))
@@ -1025,6 +1114,8 @@ const place = () => ({
   pastOpen: !!pastList && pastList.open,
   answers: fetchedAnswers(),
   asks: asks.open(),
+  marks: { asks: state.asks, sent: state.sent, said: state.said },
+  rails: notePlaces(),
   rests: railFolds().filter((d) => d.open).map((d) => d.id),
   folds: railFolds().map((d) => d.id),
   folded: !!questionRail && questionRail.classList.contains("folded"),
@@ -1040,9 +1131,19 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) save(
 const again = async (s) => {
   while (fetchedAnswers() < s.answers) if (!(await moreAnswers())) break
   await read
+  if (!moved) { Object.assign(places, s.rails); putPlaces() }  // which may stand on one of these answers
   if (s.card && !open && at < 0) openCard(rowOf(s.card))
 }
+let moved = false  // whether the reader did anything here yet
+for (const ev of ["wheel", "touchstart", "keydown", "mousedown"]) addEventListener(ev, () => (moved = true), { once: true, capture: true })
+let restored = false
 const restore = (s) => {
+  const stood = restored ? notePlaces() : s.rails
+  // on the first call alone, as the hub may have answered by the next: until the marks are read again, the ones known last stand in for them, or the list would be drawn twice
+  if (!restored && !loaded && s.marks) {
+    take(s.context === STAGED ? s.marks : { asks: s.marks.asks })
+    draw()
+  }
   // a turn the save did not know is new, and stays as rendered
   const known = new Set(s.turns), open = new Set(s.open)
   turns.forEach((t) => { if (known.has(t.id)) t.open = open.has(t.id) })
@@ -1054,17 +1155,17 @@ const restore = (s) => {
   if (questionRail) { pending = s.card; foldQuestionRail(!!s.folded) }
   if (pastList) pastList.open = !!s.pastOpen
   if (s.pastOpen && s.answers) again(s)
-  if (s.asks) asks.reopen(s.asks)
+  if (s.asks) asks.reopen(s.asks, (stood?.[questionRail?.id]?.rows ?? []).map(([name]) => name))
   // a fold the save did not know stays as rendered
-  railFolds().forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })
+  atOnce(() => railFolds().forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) }))
   if (foldRightRailButton) foldRightRail(!!s.linksFolded)
   const anchor = s.anchor && document.getElementById(s.anchor)
-  const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(boxOf(anchor)) + s.into; reach() }
+  const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(boxOf(anchor)) + s.into; putPlaces(); reach() }
+  Object.assign(places, stood)
+  restored = true
   go()
   if (arrival?.type === "reload") setView(views.some((b) => b.dataset.view === s.view) ? s.view : "turns")
   // the web fonts land after the first layout and move every block: until the reader moves, the place is set again
-  let moved = false
-  for (const ev of ["wheel", "touchstart", "keydown", "mousedown"]) addEventListener(ev, () => (moved = true), { once: true, capture: true })
   document.fonts.ready.then(() => { if (!moved) { go(); reach() } })
   addEventListener("load", () => { if (!moved) { go(); reach() } })
 }

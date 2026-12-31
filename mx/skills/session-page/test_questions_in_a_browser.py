@@ -44,13 +44,15 @@ page.reload()
 out["reloaded"] = shown()
 ask("lamp").locator("summary [data-ask-act=pin]").click()
 out["pinned again"] = shown()
+page.reload()
+out["and reloaded"] = shown()
 """)
     assert out["first"] == [["Is the lamp on?", FRESH, PINNED], ["Who pays?", NONE, PINNED], ["Why is the pump loud?", FRESH, PINNED]]
     assert out["all of the page"] == out["first"], "o on the whole page opens no question, which would mark it as read"
     assert out["opened"] == [["Is the lamp on?", READ, PINNED], *out["first"][1:]], "read, and where it was"
-    assert out["seen"] == [*out["first"][1:], ["Is the lamp on?", READ, SEEN]]
-    assert out["reloaded"] == out["seen"] and out["put away"] is None
-    assert out["pinned again"] == out["opened"]
+    assert out["seen"] == [["Is the lamp on?", READ, SEEN], *out["first"][1:]], "marked where it stands"
+    assert out["reloaded"] == [*out["first"][1:], ["Is the lamp on?", READ, SEEN]] and out["put away"] is None
+    assert out["pinned again"] == [*out["first"][1:], ["Is the lamp on?", READ, PINNED]] and out["and reloaded"] == out["opened"]
 
 
 @pytest.mark.starts_process
@@ -123,7 +125,7 @@ out["list"], out["fold"] = shown(), folded()
 out["tip"] = ask("lamp").locator("summary [data-ask-act=pin]").get_attribute("data-tip")
 """, []
     kept = {FIRST: {"staged": {}, "sent": {}, "asks": {lamp: {"read": True}}}}
-    for page, session, steps in zip(pages, (SECOND, THIRD, ""), ("", 'pin("lamp"); out["seen"] = shown()', ""), strict=True):
+    for page, session, steps in zip(pages, (SECOND, THIRD, ""), ("", 'pin("lamp"); again_loaded(); out["seen"] = shown()', ""), strict=True):
         rows.append(drive(page, read + steps + """
 out["kept"] = page.evaluate("saved.at(-1)")
 """, tab=hub_tab(page, None, kept)))
@@ -144,7 +146,7 @@ def test_a_question_pinned_from_the_fold_stands_above_over_later_handoffs_until_
     third.found(1, ("Where is the key?", "In the door."))
     later = third.render()
     out = drive(page, """
-unfold(); pin("pump")
+unfold(); pin("pump"); again_loaded()
 out["pinned"], out["fold"] = shown(), folded()
 out["kept"] = page.evaluate("saved.at(-1)")
 """, tab=hub_tab(page, None, {}))
@@ -152,15 +154,12 @@ out["kept"] = page.evaluate("saved.at(-1)")
     assert out["fold"] == [True, 1]
     after = drive(later, """
 out["list"], out["fold"] = shown(), folded()
-pin("pump")
+pin("pump"); again_loaded()
 out["unpinned"], out["and the fold"] = shown(), folded()
-again_loaded()
-out["reloaded"] = [shown(), folded()]
 """, tab=hub_tab(later, None, {SECOND: out["kept"]}))
     assert after["list"] == [["Where is the key?", FRESH, PINNED], ["Who pays?", NONE, PINNED], ["Why is the pump loud?", FRESH, PINNED]]
     assert after["fold"] == [False, 2], "the rain, pinned only as every new question is, and the lamp"
     assert after["unpinned"] == after["list"][:2] and after["and the fold"] == [False, 3]
-    assert after["reloaded"] == [after["unpinned"], after["and the fold"]]
 
 
 @pytest.mark.starts_process
@@ -179,15 +178,17 @@ page.keyboard.press("O"); settle(); out["fold shut"] = ["before the handoff" in 
 page.keyboard.press("o"); page.keyboard.press("j"); settle()
 page.keyboard.press("w"); settle(); out["batch"] = page.evaluate("waitingBatch()")
 page.keyboard.press("Escape"); page.keyboard.press("Escape"); ask("lamp").locator("summary").focus()
-page.keyboard.press("s"); settle(); out["pinned"] = [at(), shown()[1][0], folded()]
+page.keyboard.press("s"); settle(); out["pinned"] = [at(), shown()[2], folded()]
 page.keyboard.press("s"); settle(); out["last"] = [folded(), at()]
+page.reload(); out["reloaded"] = [folded(), [title for title, *_ in shown()]]
 """)
     assert "before the handoff" in out["head"]
     assert out["opened"][:2] == ["Is the lamp on?", True] and out["opened"][2].endswith("#t03") and out["opened"][3] == ["Is the lamp on?", READ, EARLIER]
     assert out["shut"] == ["Is the lamp on?", [True, 2]] and out["fold shut"] == [True, [False, 2]], "O closes the question, then the fold it is in, whose head takes the keys"
     assert out["batch"].endswith("\n> so is the lamp on?")
-    assert out["pinned"] == ["Why is the pump loud?", "Is the lamp on?", [True, 1]], "the keys go on to the next one"
-    assert out["last"] == [None, "Why is the pump loud?"], "with the fold gone, the keys stay on the question"
+    assert out["pinned"] == ["Why is the pump loud?", ["Is the lamp on?", READ, PINNED], [True, 2]], "the keys go on to the next one"
+    assert out["last"] == [[True, 2], "Is the lamp on?"], "from the last one they go back"
+    assert out["reloaded"] == [None, ["Is it raining?", "Is the lamp on?", "Who pays?", "Why is the pump loud?"]]
 
 
 @pytest.mark.starts_process
@@ -281,12 +282,12 @@ settle()
 page.keyboard.press("U"); out["U"] = at()
 page.keyboard.press("j"); out["j"] = at()
 page.keyboard.press("k"); page.keyboard.press("o"); out["o"] = ask("lamp").get_attribute("open")
-page.keyboard.press("s"); settle(); out["s"] = [at(), shown()[-1][0]]
+page.keyboard.press("s"); settle(); out["s"] = [at(), shown()[0]]
 page.keyboard.press("w"); settle(); out["w"] = page.evaluate("waitingBatch()")
 page.keyboard.press("Escape"); page.keyboard.press("Escape"); out["Escape"] = at()
 """)
     assert (out["U"], out["j"], out["o"]) == ("Is the lamp on?", "Who pays?", "")
-    assert out["s"] == ["Who pays?", "Is the lamp on?"], "the keys go on to the next one"
+    assert out["s"] == ["Who pays?", ["Is the lamp on?", READ, SEEN]], "the keys go on to the next one"
     assert "who pays?" in out["w"] and out["Escape"] is None
 
 

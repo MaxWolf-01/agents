@@ -119,12 +119,14 @@ main.panes:has(.question-rail.folded) { grid-template-columns: minmax(0, 1fr) au
 .turns > :is(.turn, .run):first-child { border-top: 0; }
 
 /* No pane shows a scrollbar; a fade marks an edge with more behind it (page.js sets fade-t and
-   fade-b, and --head keeps a sticky heading out of the top fade). */
+   fade-b, --head to the height of the rail's sticky head, and --solid to where the heads stuck at its top end, which the fade starts under). */
 .pane, .right-rail, .question-rail { scrollbar-width: none; --fade: 2.25rem; --head: 0px; }
 :is(.pane, .right-rail, .question-rail)::-webkit-scrollbar { display: none; }
-.fade-t { mask-image: linear-gradient(to bottom, #000 0 var(--head), #0002 var(--head), #000 calc(var(--head) + var(--fade))); }
+/* room under a rail's last row, so that what the reader looks at can stay at its height (page.js); a padding would make the rail as high */
+:is(.right-rail, .question-rail):not(.folded)::after { content: ""; display: block; height: var(--below, 0px); }
+.fade-t { mask-image: linear-gradient(to bottom, #000 0 var(--solid, var(--head)), #0002 var(--solid, var(--head)), #000 calc(var(--solid, var(--head)) + var(--fade))); }
 .fade-b { mask-image: linear-gradient(to top, #0002 0, #000 var(--fade)); }
-.fade-t.fade-b { mask-image: linear-gradient(to bottom, #000 0 var(--head), #0002 var(--head), #000 calc(var(--head) + var(--fade)), #000 calc(100% - var(--fade)), #0002 100%); }
+.fade-t.fade-b { mask-image: linear-gradient(to bottom, #000 0 var(--solid, var(--head)), #0002 var(--solid, var(--head)), #000 calc(var(--solid, var(--head)) + var(--fade)), #000 calc(100% - var(--fade)), #0002 100%); }
 
 /* the head of every fold: a row the whole of which opens and closes it, its chevron, in the row's ink, turned down while
    it is open. Each column sets the row beside its own, and marks the one the keys are on as it marks its items. */
@@ -222,6 +224,7 @@ li.whole .s-words { display: inline; }
   .more-links { interpolate-size: allow-keywords; }
   .more-links::details-content { height: 0; overflow: clip; overflow-clip-margin: 8px; opacity: 0; transition: height 200ms ease, opacity 200ms ease, content-visibility 200ms allow-discrete; }
   .more-links[open]::details-content { height: auto; opacity: 1; }
+  .at-once .more-links::details-content { transition: none; }
 }
 #hub-unlinked a.artefact { color: var(--muted); }
 /* the sessions this one was continued in, at the rail's head */
@@ -286,7 +289,7 @@ button.id:hover { color: var(--accent); }
    controls at the right, and under them the steps of the plan it holds up. */
 .question-rail { position: relative; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 0 1rem 2rem; border-left: 1px solid var(--edge); background: var(--ground-2); --head: 2.75rem; }
 .question-rail:focus { outline: none; }
-.t-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 0.3rem; min-height: 2.75rem; background: var(--ground-2); }
+.t-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 0.3rem; min-height: 2.75rem; background: var(--ground-2); }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* a heading for a screen reader alone */
 .t-head .grow { flex: 1; }
 .ib { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; padding: 0; border: 1px solid transparent; border-radius: var(--radius); background: none; color: var(--muted); cursor: pointer; text-decoration: none; transition: color 150ms, border-color 150ms; }

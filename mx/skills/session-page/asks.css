@@ -11,6 +11,10 @@
 .ask[open] > summary { grid-template-columns: auto auto minmax(0, 1fr); gap: 0.1rem 0.5rem; }
 .ask[open] .ask-title { grid-area: 2 / 1 / auto / -1; }
 .ask[open] > summary .ask-pin { justify-self: end; }
+/* what closes a long answer, or the list of the user's own, stays in reach under the rail's head while it is read */
+.ask[open] > summary, .question-rail .past-list[open] > .fold-head { position: sticky; top: var(--head); z-index: 1; background: linear-gradient(var(--tint, transparent), var(--tint, transparent)), var(--ground-2); }
+:is(.ask, .past-list)[open] > summary:hover { --tint: color-mix(in srgb, var(--wash) 55%, transparent); }
+:is(.ask, .past-list)[open] > summary:is(.at, :focus-visible) { --tint: var(--wash); }
 .ask-turn { color: var(--muted); font-size: 0.8rem; }
 .ask-turn .ico { width: 12px; height: 12px; }
 .ask-title { min-width: 0; overflow-wrap: anywhere; }
