@@ -240,8 +240,8 @@ def wrong_in_build(trial: Trial) -> Iterable[str]:
 
 def models() -> list[str]:
     """The models `pick-model` gives work to, which are those the user has a subscription for."""
-    kinds = tomllib.loads((MX / "skills" / "pick-model" / "kinds.toml").read_text())["kinds"]
-    return sorted({one["model"] for kind in kinds.values() for one in kind.values() if isinstance(one, dict)})
+    read = tomllib.loads((MX / "skills" / "pick-model" / "kinds.toml").read_text())
+    return sorted({read["last"]["model"], *(one["model"] for kind in read["kinds"].values() for one in kind.values() if isinstance(one, dict))})
 
 
 def too_small(trial: Trial) -> Iterable[str]:

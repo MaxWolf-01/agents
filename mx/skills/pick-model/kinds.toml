@@ -4,7 +4,7 @@
 # For a review the default is the family that did not write what it judges.
 # `note` says when another effort than the default's fits.
 
-# Does the work of every kind once the models it lists are full, at the effort of its Claude model.
+# Does the work of every kind once its default is full and no other model it lists is known to have room, at the effort of its Claude model.
 [last]
 model = "agy/claude-opus-5-5"
 says = "this is Opus 5.5 on Antigravity's plan, not Opus 5.6"

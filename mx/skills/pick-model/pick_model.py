@@ -190,7 +190,11 @@ def families(work: Work) -> list[str]:
 
 def family_of(model: str) -> str:
     """The family `model` is of, by its name, else by the base harness it runs on, as for `opus`."""
-    return next((family for family in FAMILIES if family in model.lower()), "") or usual_family(base_harness.for_model(model))
+    return named_family(model) or usual_family(base_harness.for_model(model))
+
+
+def named_family(model: str) -> str:
+    return next((family for family in FAMILIES if family in model.lower()), "")
 
 
 def usual_family(harness: str) -> str:
@@ -201,8 +205,7 @@ def usual_family(harness: str) -> str:
 def session_family() -> str:
     """The family this session runs on: by its record, since Antigravity runs both, else its base harness's usual one."""
     record = base_harness.by_context(session) if (session := base_harness.session_id()) else None
-    model = record["runs_on"]["model"].lower() if record else ""
-    return next((family for family in FAMILIES if family in model), "") or usual_family(base_harness.current().name)
+    return named_family(record["runs_on"]["model"] if record else "") or usual_family(base_harness.current().name)
 
 
 # --- what is left

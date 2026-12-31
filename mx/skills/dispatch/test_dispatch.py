@@ -1814,7 +1814,7 @@ def test_the_models_name_picks_the_harness_the_runner_is_handed(toy: Path, stage
     state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
     bin_dir = toy.parent / "bin"
     (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
-        "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s on %s\\n' \"$slug\" \"${DISPATCH_HARNESS:-unset}\""))
+        "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s on %s as %s\\n' \"$slug\" \"${DISPATCH_HARNESS:-unset}\" \"$3\""))
     env = environment(toy, CLAUDE_CONFIG_DIR=str(toy.parent / "profile"))
     (toy.parent / "home" / "HOST.md").write_text("---\nhost: toy\nisolated: true\n---\n")
     (bin_dir / "agy").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{bin_dir / "agy.calls"}"\n'
@@ -1826,7 +1826,7 @@ def test_the_models_name_picks_the_harness_the_runner_is_handed(toy: Path, stage
     waited(toy)
 
     assert said.returncode == 0, said.stderr
-    assert f"stub: built warm-preset on {harness}\n" in "".join(p.read_text() for p in state.glob("*.log"))
+    assert f"stub: built warm-preset on {harness} as {model}\n" in "".join(p.read_text() for p in state.glob("*.log"))
     if harness == "claude":
         claude_calls = (bin_dir / "claude.calls").read_text().splitlines()
         assert f" -l CLAUDE_CONFIG_DIR={toy.parent / 'profile'} DISPATCH_HARNESS=claude " in said.stderr, said.stderr

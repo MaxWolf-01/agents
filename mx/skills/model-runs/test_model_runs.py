@@ -1150,6 +1150,7 @@ def test_a_subagent_on_agy_has_its_prompt_its_plugin_and_the_users_files_in_a_ho
     monkeypatch.setenv("HOME", str(tmp_path / "user"))
     for made in ("user/.gemini/config", "user/.gemini/antigravity-cli", "user/work", "mx", "scratch"):
         (tmp_path / made).mkdir(parents=True)
+    (tmp_path / "user/.gemini/config/hooks.json").write_text("the user's")
     (tmp_path / "user/HOST.md").write_text("---\nisolated: true\n---\n")
     (tmp_path / "prompt.md").write_text("You are a subagent.")
     asked = ("--model", "agy/claude-opus-5-5", "--permissions", "skip", "--inherit", "project", "--no-subagents", "--plugin", str(tmp_path / "mx"),
@@ -1163,10 +1164,12 @@ def test_a_subagent_on_agy_has_its_prompt_its_plugin_and_the_users_files_in_a_ho
     assert (config / "plugins/mx").resolve() == tmp_path / "mx"
     assert (home / "work").is_dir() and (home / ".gemini/antigravity-cli").resolve() == tmp_path / "user/.gemini/antigravity-cli"
     assert str(tmp_path / "session") in (config / "hooks.json").read_text()
-    with pytest.raises(Refused, match="without --agent"):
+    assert run.env["MX_ADAPTERS"] == f"{tmp_path}/mx/adapters" and run.env["PATH"].endswith(f":{tmp_path}/mx/bin")
+    assert [(p.name, p.read_text()) for p in (tmp_path / "user/.gemini/config").iterdir()] == [("hooks.json", "the user's")]
+    with pytest.raises(Refused, match="--agent and"):
         launched(tmp_path / "scratch2", *asked, "--agent", "other")
-    with pytest.raises(Refused, match="goes with --append-system-prompt-file"):
-        launched(tmp_path / "scratch3", *asked[:8])
+    with pytest.raises(Refused, match="--append-system-prompt-file among them"):
+        launched(tmp_path / "scratch3", *asked[:9])
 
 
 @pytest.mark.starts_process

@@ -12,7 +12,7 @@ A model he names comes before any row.
 | planning, grilling, research, design, discussion | `think` | `claude-opus-5-6` high; `gemini-4-neon` high when that is full |
 | narrating, talking, writing | `light` | `gemini-4-neon` medium; `claude-opus-5-6` low when that is full |
 
-Once every model of a row is full, `agy/claude-opus-5-5` takes the work, at the effort of the row's Claude model: Opus 5.5, not 5.6, on the week of Antigravity's plan that its Claude models share.
+Once a row's first model is full and none of its others is known to have room, `agy/claude-opus-5-5` takes the work, at the effort of the row's Claude model: Opus 5.5, not 5.6, on the week of Antigravity's plan that its Claude models share.
 The work waits while that week is full too.
 A name that opens with `agy/` runs on Antigravity wherever a model is asked for: `dispatch ctl spawn`, `spawn`, `model-runs` and `sessions start`.
 For planning, research and design max takes either, and the first is the one he prefers at the time.

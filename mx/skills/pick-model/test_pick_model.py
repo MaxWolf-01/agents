@@ -36,6 +36,7 @@ def laptop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for name in ("DISPATCH_ACCOUNT", "CLAUDE_ACCOUNT", "CLAUDE_CONFIG_DIR", "ANTIGRAVITY_CONVERSATION_ID", "NO_COLOR"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     return tmp_path
 
@@ -175,7 +176,8 @@ def test_quota_moves_work_only_to_a_listed_model_with_room(laptop, work: Work, c
         assert subscriptions[answer.run.subscription].standing != "full"
         assert work.account == "personal" or answer.run.subscription == "claude/work"
         if answer.run.model == LAST:
-            assert claude.standing == "full" and "Opus 5.5" in answer.why, "it is the last to take the work"
+            assert claude.standing != "open" and "Opus 5.5" in answer.why, "it is the last to take the work"
+            assert "gemini" not in pick_model.KINDS[work.kind] or work.account != "personal" or work.runs == "task" or gemini.standing != "open"
         if " is full" in answer.why:
             assert subscriptions[answer.run.subscription].standing == "open", "no work is moved to one that is unread"
     else:
@@ -326,8 +328,9 @@ def test_a_review_goes_to_the_family_this_session_is_not(laptop) -> None:
 @pytest.mark.parametrize("ran_on, reviewer", [("Claude Opus 5.5 (High)", NEON), ("claude-opus-5-5", NEON), ("gemini-4-neon-low", OPUS)])
 def test_a_session_on_antigravity_is_reviewed_by_the_family_its_record_does_not_name(laptop, monkeypatch, capsys, ran_on: str, reviewer: str) -> None:
     monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", "c-1")
-    monkeypatch.setattr(pick_model.base_harness, "current", lambda: pick_model.base_harness.ADAPTERS["agy"])
-    monkeypatch.setattr(pick_model.base_harness, "by_context", lambda context: {"runs_on": {"model": ran_on, "effort": "high"}})
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    base = pick_model.base_harness
+    base.save(base.fresh(base.new_id(), base.ADAPTERS["agy"], "c-1", 1.0, "new") | {"runs_on": {"model": ran_on, "effort": "high"}})
     monkeypatch.setattr(pick_model, "read_subscriptions", lambda: (both(CALM, CALM), ""))
     monkeypatch.setattr("sys.argv", ["pick-model", "review", "--runs", "gated", "--json"])
     assert pick_model.main() == 0

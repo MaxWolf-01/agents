@@ -52,6 +52,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,7 +63,7 @@ import tyro
 HERE = Path(__file__).resolve().parent
 MX = HERE.parent.parent
 sys.path.insert(0, str(MX / "adapters"))
-from base_harness import NAMES, Refused, address, environment, isolated, running, session_id, to_fork  # noqa: E402
+from base_harness import NAMES, Ask, Refused, address, environment, isolated, launch as launch_run, running, session_id, to_fork  # noqa: E402
 
 NAME = re.compile(r"[A-Za-z0-9._-]+")
 # The worker contract's blocks every spawned agent shares; the rest of it is a dispatched worker's alone.
@@ -94,8 +95,6 @@ class Args:
     One that waits longer on a command writes its whole context again."""
     cwd: Path = Path(".")
     """The directory the subagent runs in."""
-    base: Literal["claude", "pi"] = "claude"
-    """The base harness. pi's adapter starts no sessions yet."""
     account: str = ""
     """The account it runs on, as `pick-model` names it; the environment's if not given. --continue keeps the run's own."""
     json: bool = False
@@ -103,8 +102,6 @@ class Args:
 
 
 def main(args: Args) -> int:
-    if args.base == "pi":
-        return refuse("--base pi starts nothing yet: pi's adapter has no unattended run")
     if not NAME.fullmatch(args.name):
         return refuse(f"bad name '{args.name}': letters, digits, dot, dash and underscore only")
     if args.fork and args.continue_:
@@ -120,12 +117,6 @@ def main(args: Args) -> int:
     before = latest(runs)
     account = kept.read_text() if args.continue_ and before and (kept := before / "account").is_file() else args.account
     adapter = running(args.model)
-    if "run" not in adapter.IMPLEMENTS:
-        return refuse(f"{adapter.name} has no unattended run, which {args.model} asks for")
-    if held is None and adapter.held_by(alone=True) == "instructions":
-        return refuse(f"nothing but its instructions would hold {args.model} here: on {adapter.NAME} a subagent takes a host whose ~/HOST.md says isolated: true")
-    if args.fork and not adapter.MOVES:
-        return refuse(f"--fork: {adapter.NAME} starts no session from a copy of another")
     ran_on = kept.read_text() if args.continue_ and before and (kept := before / "harness").is_file() else NAMES[0]
     if args.continue_ and ran_on != adapter.name:
         return refuse(f"{args.name} ran on {ran_on}, whose session {args.model} cannot go on with: continue it on a model {ran_on} runs, or start it afresh")
@@ -150,7 +141,7 @@ def main(args: Args) -> int:
     elif args.fork:
         session = str(uuid.uuid4())
         which = ["--fork", caller, "--session", session]
-    elif adapter.NAMES_ITS_SESSIONS:
+    elif getattr(adapter, "NAMES_ITS_SESSIONS", False):  # one that starts no session says nothing of it, and is refused below
         session, which = None, ["--session-to", str(run / "session")]
     else:
         session = str(uuid.uuid4())
@@ -164,6 +155,12 @@ def main(args: Args) -> int:
     needs = [*which, "--model", args.model, "--effort", args.effort, *limits(held, run, isolated()),
              "--no-subagents", "--apart", "--unwaited", "--append-system-prompt-file", str(run / "prompt.md"),
              *(["--agent", args.agent] if args.agent else []), *(["--short-cache"] if args.short_cache else [])]
+    try:
+        with tempfile.TemporaryDirectory() as scratch:
+            launch_run(Ask(asked(needs), "spawn", Path(scratch)))
+    except Refused as why:
+        shutil.rmtree(run)
+        return refuse(str(why))
     origin = os.environ.get("MX_ORIGIN_SESSION") or address()
     (run / "run").write_text(launch(run, needs, origin, args.kind, args.because, env))
     (run / "run").chmod(0o755)
@@ -196,6 +193,18 @@ def limits(held: list[str] | None, run: Path, isolated: bool) -> list[str]:
         reads = [f"--reads={run}"] if any(need.startswith("--reads") for need in held) else []
         return [*held, *reads, f"--writes={run}", "--inherit", "nothing"]
     return ["--permissions", "skip" if isolated else "auto", "--inherit", "project", "--plugin", str(MX)]
+
+
+def asked(needs: list[str]) -> tuple[tuple[str, str], ...]:
+    """The flags for `model-runs run` as the needs its adapter reads."""
+    found: list[tuple[str, str]] = []
+    for word in needs:
+        if word.startswith("--"):
+            name, _, value = word[2:].partition("=")
+            found.append((name, value))
+        else:
+            found[-1] = (found[-1][0], word)
+    return tuple(found)
 
 
 def shared_prompt() -> str:

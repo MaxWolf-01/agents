@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 FLAGS = {"model": "--model", "effort": "--effort", "agent": "--agent", "resume": "--conversation"}
 # The needs another need's flags, the agent file or the gate carry, or that agy has no setting for and runs the same without.
 CARRIED = ("bare", "system-prompt", "inherit", "writes", "command", "apart", "short-cache", "unwaited")
-# What a home of the run's own carries, its agent file the first of them.
+# What a home of the run's own carries.
 AT_HOME = ("append-system-prompt-file", "plugin", "no-subagents", "session-to")
 # agy's default permission mode runs a command outside its sandbox without asking, so each run is held in one of these
 # ways, with what it may then inherit. Its rules and settings are the user's in every project.
@@ -34,8 +34,10 @@ def launch(ask: Ask) -> Launch:
     if ("system-prompt" in ask) != ("bare" in ask) or ("command" in ask) != ("writes" in ask):
         raise Refused("on agy --system-prompt goes with --bare, and --command with --writes")
     if at_home := [need for need in AT_HOME if need in ask]:
-        if ways != ["permissions"] or AT_HOME[0] not in ask or "agent" in ask:
-            raise Refused(f"on agy --{at_home[-1]} goes with --{AT_HOME[0]} and --permissions skip, and without --agent")
+        if ways != ["permissions"] or "append-system-prompt-file" not in ask:
+            raise Refused(f"{', '.join(f'--{need}' for need in at_home)}: on agy a run takes these with --permissions skip, --append-system-prompt-file among them")
+        if "agent" in ask:
+            raise Refused("on agy a run has one agent file, so --agent and --append-system-prompt-file do not go together")
     written = {need: lambda value, flag=flag: [flag, value] for need, flag in FLAGS.items()} | {
         "permissions": lambda _: ["--dangerously-skip-permissions"]}
     flags = [flag for need, value in ask.needs if need in written for flag in written[need](value)]
