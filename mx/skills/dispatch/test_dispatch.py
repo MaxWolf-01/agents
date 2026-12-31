@@ -1806,10 +1806,10 @@ def test_a_gemini_spawn_on_a_host_that_cannot_run_agy_says_which_and_starts_noth
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-@pytest.mark.parametrize("model, harness", [("sonnet", "claude"), ("gemini-4-neon", "agy")])
+@pytest.mark.parametrize("model, harness", [("sonnet", "claude"), ("gemini-4-neon", "agy"), ("agy/claude-opus-5-5", "agy")])
 def test_the_models_name_picks_the_harness_the_runner_is_handed(toy: Path, staged: Path, model: str, harness: str) -> None:
-    """A gemini-* model runs on agy and any other on Claude Code, which is unchanged: no agy command
-    runs for it, and claude is brought current as before. For a gemini-* model no claude command runs, and agy, the
+    """A gemini-* model and one named `agy/` run on agy and any other on Claude Code, which is unchanged: no agy command
+    runs for it, and claude is brought current as before. For one on agy no claude command runs, and agy, the
     host's package, is never updated."""
     state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
     bin_dir = toy.parent / "bin"
