@@ -84,7 +84,7 @@ def main(args: Args) -> None:
     job, now = JOBS[args.job], time.time()
     try:
         aside = json.loads(os.environ.get("DRAIN_ASIDE") or "[]")
-        due = [i for i in listed(args.job, job, now) if is_due(args.job, i, now) and i.id not in aside]
+        due = [i for i in listed(args.job, job, now) if job.may_go(i) and is_due(args.job, i, now) and i.id not in aside]
         why = job.withheld(LIST_EVERY)
         due = [i for i in due if not (why and i.private)]
         if args.left:
@@ -117,6 +117,7 @@ class Job:
     read: Callable[[Item, str, str], str]  # of an item and its text, on a budget
     secrets: Callable[[str], list[str]] = lambda text: []  # what in a text keeps it from being sent
     withheld: Callable[[float], str] = lambda within: ""  # why no private item may be sent, by an answer at most that many seconds old
+    may_go: Callable[[Item], bool] = lambda item: True  # asked of a list on disk too, which may be from before a rule
 
 
 # --- one item
@@ -332,7 +333,11 @@ def repos() -> list[dict]:
     found = json.loads(fetch(f"{API}/users/{OWNER}/repos?per_page=100&type=owner"))
     with suppress(Failed):  # private_withheld says so
         found += private_repos()
-    return [r for r in found if not LEFT_OUT.fullmatch(r["name"])]
+    return [r for r in found if not left_out(r["name"])]
+
+
+def left_out(repo: str) -> bool:
+    return bool(LEFT_OUT.fullmatch(repo))
 
 
 def private_repos() -> list[dict]:
@@ -519,7 +524,7 @@ def marked(said: str, text: str) -> str:
 
 
 JOBS = {
-    "reviews": Job(repo_files, source, review, secrets_in, private_withheld),
+    "reviews": Job(repo_files, source, review, secrets_in, private_withheld, lambda i: not left_out(i.id.partition(":")[0])),
     "posts": Job(posts, post_text, claims()),
     "papers": Job(papers, paper_text, claims(PAPER)),
 }

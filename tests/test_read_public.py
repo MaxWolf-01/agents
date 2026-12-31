@@ -6,6 +6,7 @@ import http.client
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -157,6 +158,35 @@ def test_a_repo_is_read_from_dev_where_it_has_that_branch(desk, branches: list[s
                  f"{API}/repos/max/skilltree/git/trees/dev": {"tree": [blob("src/page.svelte")]}}
     desk.left("reviews")
     assert listed(desk) == [f"skilltree:{read}"]
+
+
+def test_a_public_file_of_dev_is_fetched_from_dev(desk) -> None:
+    repos(desk)
+    desk.web |= {f"{API}/repos/max/tool/git/matching-refs/heads/dev": [{"ref": "refs/heads/dev"}], f"{API}/repos/max/tool/git/trees/dev": {"tree": [blob("a.py")]},
+                 f"{RAW}/tool/dev/a.py": "text on dev"}
+    desk.one("reviews")
+    assert "text on dev" in desk.asked[0]
+
+
+@pytest.mark.parametrize("error", [public.Offline, public.Failed])
+def test_a_repo_whose_branches_cannot_be_asked_for_is_not_read_from_another(desk, error: type[Exception]) -> None:
+    repos(desk, blob("a.py"))
+    desk.left("reviews")
+    older(desk, "reviews", 1)
+    repos(desk, blob("b.py"))
+    desk.web[f"{API}/repos/max/tool/git/matching-refs/heads/dev"] = error("no answer")
+    if error is public.Offline:
+        desk.left("reviews")
+    else:
+        assert "no list" in desk.ends("reviews", left=True)
+    assert listed(desk) == ["tool:a.py"]
+
+
+def test_a_repo_left_out_since_the_last_list_sends_nothing(desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    repos(desk, blob("a.py"))
+    desk.left("reviews")
+    monkeypatch.setattr(public, "LEFT_OUT", re.compile("tool"))
+    assert desk.left("reviews") == {"new": 0, "backfill": 0}
 
 
 def test_no_repo_that_is_left_out_is_ever_listed_private_or_public(desk) -> None:
