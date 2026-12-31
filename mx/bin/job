@@ -913,6 +913,9 @@ cmd_exec() {
     # status line holds the command's own exit, whatever it made of the signal;
     # a child of a shell gets back the default action of every signal it traps.
     trap : INT TERM
+    # Kept for await_start, which would else ask for the start of a job that was stopped before it.
+    local halted=
+    [ "$ask_first" = 0 ] || { trap 'halted=130' INT; trap 'halted=143' TERM; trap 'halted=129' HUP; }
     remind >/dev/null 2>&1 &
     reminder=$!
     local touches= watching touch_file
@@ -1289,17 +1292,15 @@ lock_marks() { exec {lock}>"$dir/marks" && PERL_BADLANG=0 perl -e 'open my $l, "
 # The runner acts on its caller's behalf, and `job touch` on its own.
 for_caller() { if [ -n "${caller_env[*]-}" ]; then as_caller "$@"; else "$@"; fi; }
 
-# Returns once the user has started <command>..., and where they ended the job instead, with the exit of a command that signal ends.
+# Returns once the user has started <command>..., and where the job ended instead, with the exit of a command that signal ends,
+# which cmd_exec's traps leave in `halted`.
 await_start() { # <command>...
-    local starts halted=
-    trap 'halted=130' INT
-    trap 'halted=143' TERM
-    trap 'halted=129' HUP
+    local starts
     # Held open from before the button is there, so that a click is never written to nobody.
     rm -f "$dir/start"
     mkfifo "$dir/start" && exec {starts}<>"$dir/start" || return
     printf 'Enter starts: %s\n' "$(printf '%s' "$*" | redact)"
-    mark_up start "$HOSTNAME" "$*"
+    [ -n "$halted" ] || mark_up start "$HOSTNAME" "$*"
     [ -n "$halted" ] || PERL_BADLANG=0 perl -e 'my ($starts, $asked) = (shift, "");
         open my $tty, "<", "/dev/tty" or exit 1;
         vec($asked, $_, 1) = 1 for $starts, fileno $tty;
@@ -1310,6 +1311,7 @@ await_start() { # <command>...
     mark_down start
     trap : INT TERM
     trap - HUP
+    [ -z "$halted" ] || echo "job: ended before the user started it, so its command never ran" >> "$log"
     return "${halted:-0}"
 }
 

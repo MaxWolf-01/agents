@@ -573,11 +573,11 @@ def settings_of(args: Args) -> "Settings":
             sys.exit(f"container-hub: --peer {peer} is no <host>=<socket> of another host")
         peers[name] = Path(path).expanduser()
     state = args.state.expanduser().resolve()
-    loopback = f"http://127.0.0.1:{args.port}" if args.port is not None else ""
-    url, tailnet = (args.url or loopback).rstrip("/"), (args.tailnet or "").rstrip("/")
+    loopback = [f"http://{name}:{args.port}" for name in ("127.0.0.1", "localhost")] if args.port is not None else []
+    url, tailnet = (args.url or loopback[0]).rstrip("/"), (args.tailnet or "").rstrip("/")
     return Settings(
         state=review_state(state) if args.review else state, review=args.review, tmux_socket=tmux_server(state, args.tmux_socket),
-        url=url, tailnet=tailnet, origins=tuple(dict.fromkeys(filter(None, (loopback, url, tailnet)))),
+        url=url, tailnet=tailnet, tab_origins=tuple(dict.fromkeys(filter(None, (*loopback, url, tailnet)))),
         host=args.host, peers=peers, copies=args.copies.expanduser().absolute(), pull="" if args.review else args.pull,
         clear_wait=args.clear_wait, start_wait=args.start_wait, keepalive=args.keepalive,
         agent_hours=args.agent_hours, sort_purposes=args.sort_purposes,

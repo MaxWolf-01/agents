@@ -611,5 +611,18 @@ def test_a_job_ended_before_its_start_never_runs(desk: Desk, ended: str, code: i
         desk.types("C-c")
     assert desk.job("wait", "switch", "--deadline", "10").returncode == 1
     assert (desk.jobs / "switch/status").read_text().startswith(f"exit={code} ")
+    assert "never ran" in (desk.jobs / "switch/log").read_text()
     desk.ends("switch", ended)
     assert not (desk.at / "ran").exists()
+
+
+@pytest.mark.starts_process
+def test_a_job_stopped_before_it_could_ask_for_its_start_ends(desk: Desk) -> None:
+    who = desk.at / "bin/session-message"
+    who.write_text(f'#!/bin/sh\n[ "$1" = address ] || exit 0\ntouch {desk.at}/asked\nsleep 3\n')
+    who.chmod(0o755)
+    # `job run` waits for that answer too.
+    with subprocess.Popen([JOB, "run", "switch", "--ask-first", "--", "touch", desk.at / "ran"], env=desk.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+        until("who asks is looked up", lambda: (desk.at / "asked").exists())
+        assert desk.job("stop", "switch").returncode == 0
+    assert (desk.raised(), (desk.at / "ran").exists()) == ([], False)

@@ -84,7 +84,6 @@ cmd_raise() {
     done
     [ $# -ge 1 ] && [ $# -le 2 ] || die "raise needs a summary and at most a body"
     [ -z "${ask[yes]-}" ] || [ -n "$text" ] || die "--yes needs a --text to say yes to"
-    [ -z "${ask[start]-}" ] || [ -n "${ask[job]-}" ] || die "--start needs the --job to start"
     ask[summary]=$1 ask[body]=${2-}
     for tool in gdbus setsid waitpid flock; do
         command -v "$tool" >/dev/null || die "no $tool on PATH" 69

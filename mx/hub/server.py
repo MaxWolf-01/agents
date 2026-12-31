@@ -58,7 +58,7 @@ class Settings:
     """The hub tab's address on this host (--url), with no trailing slash."""
     tailnet: str
     """Where `tailscale serve` puts the hub's port (--tailnet), as an origin; empty where it puts none."""
-    origins: tuple[str, ...]
+    tab_origins: tuple[str, ...]
     """Every address a browser on this host may have the hub's tab at, the one to open it at first."""
     host: str
     peers: dict[str, Path]
@@ -781,7 +781,7 @@ class Hub:
         self.landscape = Landscape(self.kept, self.queue, self.units, clock=clock)
         self.serving = Serving(self.kept, self.sources, self.pages, self.owner, self.reports, diffview=programs.diffview,
                                clock=clock, url=settings.url)
-        self.tailnet, self.origins = settings.tailnet, settings.origins
+        self.tailnet, self.tab_origins = settings.tailnet, settings.tab_origins
         self.keepalive = settings.keepalive
         """Seconds an event stream goes quiet before the hub sends it a keepalive."""
         self.followed = Followed(self)
@@ -1402,9 +1402,9 @@ ROUTES = (
           {"type": "page", "url", "saved": true} once the page's state file is written, and
           {"type": "page", "url", "watch"} with its watch record as GET answers it, once its watcher
           writes the record or exits; and the "code" events of /events"""),
-    Route("GET", "/.health", lambda h: h.send_json({"saves": h.hub.programs.diffview is not None, "url": h.hub.serving.url, "origins": h.hub.origins}, headers={"Access-Control-Allow-Origin": ONE_ADDRESS}),
+    Route("GET", "/.health", lambda h: h.send_json({"saves": h.hub.programs.diffview is not None, "url": h.hub.serving.url, "origins": h.hub.tab_origins}, headers={"Access-Control-Allow-Origin": ONE_ADDRESS}),
           doc="""{"saves": true, "url", "origins"}: diffview pages served here can save; the hub's --url; every address a browser
-          on this host may have the hub tab at, its port's, --url and --tailnet, the one to open it at first. Readable
+          on this host may have the hub tab at, its port's two, --url and --tailnet, the one to open it at first. Readable
           from hub.mwolf.dev too, which tells by it a hub that answers from a tailscale serve
           answering for one that is down"""),
     Route("GET", TRELLIS_PATH + "/<name>", lambda h: h.trellis()),
