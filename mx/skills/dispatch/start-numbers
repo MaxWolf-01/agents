@@ -12,6 +12,7 @@ ask <by> <number> <settled> <name> <age>
                 prints `answer=started`, `answer=starting`, or `answer=not`, after which the number is refused. A start that took no
                 number, as one by an mx from before there were numbers, is known by what it left: a run of <name> not older than <age>
                 seconds, or a spawn of it that is still at it. Prints nothing where it cannot say.
+highest <by>    prints `answer=` and the highest number that was taken, asked about or settled, 0 where there was none.
 
 <by> is the user@host that asks, and <settled> the number below which it asks about none any more.
 
@@ -122,13 +123,21 @@ def merged(stored: dict, file: dict) -> dict:
     return {"highest": max(stored["highest"], file["highest"]), "took": took}
 
 
+def starts() -> Path:
+    return Path.home() / ".local/state/mx/starts"
+
+
+def known_of(by: str) -> dict:
+    return merged(States().show(f"starts:{by}") or NONE, in_file(starts() / by))
+
+
 def changed(by: str, how: Callable[[dict], tuple[dict, object]]) -> object:
     """`how` makes of what is known what is known from then on, and what is answered: once it is on the disk."""
-    at, states = Path.home() / ".local/state/mx/starts", States()
+    at, states = starts(), States()
     at.mkdir(parents=True, exist_ok=True)
     with open(at / "lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        known, answer = how(merged(states.show(f"starts:{by}") or NONE, in_file(at / by)))
+        known, answer = how(known_of(by))
         (part := at / f".{by}.new").write_text(for_file(known))
         on_disk(part)
         states.change(f"starts:{by}", lambda _: known)
@@ -137,9 +146,12 @@ def changed(by: str, how: Callable[[dict], tuple[dict, object]]) -> object:
     return answer
 
 
-def main(said: str, by: str, number: str, *rest: str) -> int:
+def main(said: str, by: str, number: str = "", *rest: str) -> int:
     if not Path.home().is_dir():  # still locked after a boot
         return 1
+    if said == "highest":
+        print(f"answer={known_of(by)['highest']}")
+        return 0
     if said == "ask":
         below, name, age = rest
         print(f"answer={changed(by, lambda known: ask(known, int(number), int(below), name, int(age)))}")

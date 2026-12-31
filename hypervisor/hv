@@ -9,6 +9,8 @@
 # pi signs in from the anthropic entry of optchat-pi/auth.json. While the account it runs on has a
 # setup-token in max's secrets, each start writes it there and keeps the file's other providers; while it has none, pi
 # keeps whatever the file holds.
+# It runs on the machine that leads (`leader --help`): on any other, a start is refused, and one that runs ends once another machine leads.
+# `hv stop` ends it, and waits until it has let go of its memory; it stays off until it is started.
 # `hv account` prints the account it runs on, personal unless set; `hv account <name>` sets it, and starts the hypervisor
 # again on it where it runs.
 #
@@ -88,6 +90,18 @@ tell() {
 	! $ping || running || "$here/hv" start
 }
 
+# Has pi, process $1, let go of its memory, which the next one cannot open before.
+end_pi() {
+	kill -TERM "$1" 2>/dev/null || return 0
+	timeout 30 tail --pid="$1" -f /dev/null || { echo "hv: the hypervisor (process $1) did not end within 30 s, so it still runs as before; end it and run hv" >&2; return 1; }
+}
+
+if [[ ${1:-} == stop && $# -eq 1 ]]; then
+	read -r _ pid < <(pi_pane) || exit 0
+	end_pi "$pid"
+	exit
+fi
+
 detached=
 again= # the pane pi has just ended in, to start it again there
 if [[ ${1:-} == account ]]; then
@@ -104,9 +118,7 @@ if [[ ${1:-} == account ]]; then
 	read -r again pid < <(pi_pane) || exit 0
 	# Else the pane closes with pi, and the window with its last pane.
 	tmux set-option -p -t "$again" remain-on-exit on
-	# pi lets go of its memory as it ends, and the next one cannot open it before.
-	kill -TERM "$pid"
-	timeout 30 tail --pid="$pid" -f /dev/null || { tmux set-option -pu -t "$again" remain-on-exit; echo "hv: the hypervisor (process $pid) did not end within 30 s, so it still runs as before; end it and run hv" >&2; exit 1; }
+	end_pi "$pid" || { tmux set-option -pu -t "$again" remain-on-exit; exit 1; }
 	detached=1
 	set --
 fi
@@ -200,13 +212,17 @@ fi
 
 # Anything else would start the TUI, which a typo, or a timer running a subcommand this hv lacks, must not.
 if [[ -z $in_place && $# -gt 0 && $1 != explore ]]; then
-	echo "hv: no command $1; hv alone starts the hypervisor or attaches to it, beside hv start, hv account, hv tell, hv rank, hv waiting, hv judge, hv matters, hv say, hv jarvis, hv talk, hv fetch, hv mail and hv explore (each takes --help)" >&2
+	echo "hv: no command $1; hv alone starts the hypervisor or attaches to it, beside hv start, hv stop, hv account, hv tell, hv rank, hv waiting, hv judge, hv matters, hv say, hv jarvis, hv talk, hv fetch, hv mail and hv explore (each takes --help)" >&2
 	exit 2
 fi
 
 if [[ ${1:-} == explore && ${2:-} =~ ^(--found|--help|-h)$ ]]; then
 	HV_STORE=$store exec node "$extension/src/hv-explore.ts" "$2"
 fi
+
+# In place it asks though its pane still counts as running. A try of new code asks too, so that where it may not start, or
+# `leader` itself is broken, what runs goes on; newcode.ts tells the two apart by the exit.
+{ [[ -z $in_place ]] && running; } || "$here/../bin/leader" _may || exit
 
 # A try of new code (`--here --help`) installs nothing, since an install may be what it was tried for.
 [[ -n $in_place && $# -gt 0 || -d $extension/node_modules/memtree ]] || npm ci --prefix "$extension" --no-audit --no-fund

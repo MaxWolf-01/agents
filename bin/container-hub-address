@@ -6,8 +6,9 @@
 """Build or deploy https://hub.mwolf.dev/, the one address that opens whichever container hub is up.
 
 The page tries the hub of every machine that runs max's sessions (~/.config/machines.json) at once, at the address
-`tailscale serve` gives it (https://<host>.tail710178.ts.net:8377/), and opens the first in the list's order that
-answers.
+`tailscale serve` gives it (https://<host>.tail710178.ts.net:8377/), and opens that of the machine that leads (`leader --help`), or
+where it does not answer, or the lead has never moved, the first in the list's order that does. Who leads it takes from the first that answers, which may be a
+machine that led and has been back for less than two minutes.
 Off the tailnet none answers, and the page shows every hub's link instead. It holds no data but those addresses.
 
 Chrome asks before a public page reaches a tailnet address (Local Network Access), so the first open in a

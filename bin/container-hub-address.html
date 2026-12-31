@@ -63,13 +63,15 @@
 
   // The hub lets this page read its /.health, so a host whose tailscale serve
   // answers while the hub behind it is down (a 502) reads as down.
+  // What it answers says which machine leads: a hub from before it did says nothing of that.
   async function probe(hub) {
     const abort = new AbortController();
     setTimeout(() => abort.abort(), DEADLINE_MS);
     try {
-      return (await fetch(new URL(".health", hub.url), { cache: "no-store", signal: abort.signal })).ok;
+      const answer = await fetch(new URL(".health", hub.url), { cache: "no-store", signal: abort.signal });
+      return answer.ok ? await answer.json() : null;
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -80,9 +82,12 @@
     status.textContent = "Looking for a hub that answers…";
     const probes = HUBS.map(probe);
     for (const [i, hub] of HUBS.entries()) {
-      if (await probes[i]) {
-        status.textContent = `Opening ${hub.name}…`;
-        return location.replace(hub.url);
+      const said = await probes[i];
+      if (said) {
+        const leads = HUBS.findIndex(({ name }) => said.lead?.number && name === said.lead.machine);
+        const opens = leads >= 0 && (await probes[leads]) ? HUBS[leads] : hub;
+        status.textContent = `Opening ${opens.name}…`;
+        return location.replace(opens.url);
       }
       rows[i].textContent = "does not answer";
     }

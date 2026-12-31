@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check import check, finish, needs
+from check import check, finish, needs, uv_homes
 
 SCRIPT = Path(__file__).resolve().parents[1] / "mx/services/session-copies"
 DEAD_PID = 4194305  # above the kernel's pid_max ceiling, so no process ever has it
@@ -37,6 +37,7 @@ SSH_STUB = r"""#!/usr/bin/env bash
 while [[ $1 == -* ]]; do [ "$1" = -l ] && { user=$2; shift; }; shift; done
 host=${1#*@}; [[ $1 == *@* ]] && user=${user:-${1%@*}}; user=${user:-max}; shift
 home="$HOMES/$host/$user"
+unset LEAD_DIR  # it is the caller's
 [ -e "$HOMES/$host/down" ] && { echo "ssh: connect to host $host port 22: Connection timed out" >&2; exit 255; }
 [ -e "$HOMES/$host/locked" ] && { echo "$user@$host: Permission denied (publickey)." >&2; exit 255; }
 [ -e "$HOMES/$host/drops-after" ] && [[ $1 == rsync* ]] && {
@@ -131,11 +132,12 @@ def run_cases(work: Path) -> None:
     (stub / "ssh-add").write_text("#!/bin/sh\nexit \"${AGENT_RC:-0}\"\n")
     for exe in stub.iterdir():
         exe.chmod(0o755)
-    env = {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}", "HOMES": str(homes), "DROPPING": DROPPING, "RUN_LOG_DIR": str(logs)}
+    env = {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}", "HOMES": str(homes), "DROPPING": DROPPING, "RUN_LOG_DIR": str(logs), "MACHINES_FILE": str(work / "none.json"), "LEAD_DIR": str(work / "lead"),
+           "HOME": str(work / "home"), **uv_homes()}
 
-    def pull(*sources: str, worker_hosts: bool = False, run_log: str = str(Path(__file__).with_name("fake-run-log")),
+    def pull(*sources: str, worker_hosts: bool = False, led: bool = False, run_log: str = str(Path(__file__).with_name("fake-run-log")),
              **extra: str) -> subprocess.CompletedProcess:
-        return subprocess.run([str(SCRIPT), "--sources", *sources, *(["--worker-hosts"] if worker_hosts else []),
+        return subprocess.run([str(SCRIPT), "--sources", *sources, *(["--worker-hosts"] if worker_hosts else []), *(["--led"] if led else []),
                                "--root", str(root), "--run-log", run_log],
                               env={**env, **extra}, capture_output=True, text=True, timeout=120, check=False)
 
@@ -319,6 +321,68 @@ def run_cases(work: Path) -> None:
     done = pull(worker_hosts=True, MACHINES_FILE=str(work / "none.json"))
     check("...and with no list to read, the run fails before a pull, saying why", (1, "fail", True),
           (done.returncode, last_run()["outcome"], "none.json" in last_run()["reason"]))
+
+    # --- what moves with the lead
+
+    leader = homes / "leader/max"
+    led = {str(write(leader / part, "{}").relative_to(leader)) for part in (
+        ".local/state/mx/lead/heard", ".local/state/mx/lead/began", ".local/state/drain/log.jsonl", ".local/state/drain/results/papers/a.md", ".local/state/drain/read-public/reviews/list.json", ".local/share/hypervisor/optchat/profiles/hv/main.jsonl", ".local/share/hypervisor-inputs/a.md")}
+    led.add(str(write(leader / ".local/state/mx/queue/state.json", json.dumps({"writes": 12, "waiting": ["newer"]}, indent=1)).relative_to(leader)))
+    write(leader / ".local/state/mx/lead/began", "2")
+    write(leader / ".local/share/hypervisor/optchat-pi/auth.json", "a sign-in")
+    write(leader / ".local/state/mx/lead/said", "a boot")
+    write(leader / ".claude/projects/p/aaaa.jsonl", "{}\n")
+    write(leader / ".local/state/mx/superseded/lead-1/.local/state/mx/queue/state.json", "{}")
+    pull("leader")
+    check("what moves with the lead is copied, the sign-in, what is superseded and what is the machine's own not", {*led, ".claude/projects/p/aaaa.jsonl"}, tree(root / "leader/max"))
+    write(leader / ".claude/projects/p/bbbb.jsonl", "{}\n")
+    write(leader / ".local/state/drain/log.jsonl", "later")
+    of_a_move = {str(write(leader / part, "{}").relative_to(leader)) for part in (".local/share/hypervisor/.git/HEAD", ".local/state/mx/sessions/ids/hypervisor-1")}
+    done = pull("leader", led=True)
+    check("--led refreshes that alone, with the hypervisor's session and its memory's history, and leaves the rest of the copy", (0, "later", {*led, *of_a_move, ".claude/projects/p/aaaa.jsonl"}),
+          (done.returncode, (root / "leader/max/.local/state/drain/log.jsonl").read_text(), tree(root / "leader/max")))
+    os.utime(root / "leader/max/.local/state/mx/queue/state.json", (1000, 1000))
+    os.utime(root / "leader/max/.local/state/drain/log.jsonl", (4000, 4000))
+    for at in ("began", "heard"):
+        os.utime(root / "leader/max/.local/state/mx/lead" / at, (9000, 9000))
+    for at in (*(root / "leader/max/.local/share").rglob("*"), *(root / "leader/max/.local/state/drain").glob("re*/**/*")):
+        os.utime(at, (5000, 5000))
+    write(leader / ".local/state/mx/queue/state.json", json.dumps({"writes": 4, "waiting": ["older"]}, indent=1))
+    done = pull("leader")
+    aside = work / "home/.local/state/mx/superseded"
+    kept = aside / "leader-max-12-writes"
+    check("a source whose queue was written fewer times than its copy had its disk put back: what the copy held is kept, and said", ({*led, ".local/share/hypervisor/.git/HEAD", "SUPERSEDED.json"}, 12, 4, True),
+          (tree(kept), *(json.loads((at / ".local/state/mx/queue/state.json").read_text())["writes"] for at in (kept, root / "leader/max")), str(kept) in done.stderr))
+
+    note = json.loads((kept / "SUPERSEDED.json").read_text())
+    check("...with a note that says of whom it is, up to when it was written and when it goes", ("leader", None, None, 5000, True),
+          (note["led_by"], note["lead"], note["from"], note["to"], 0 <= time.time() + 30 * 86400 - note["goes"] < 600))
+    write(root / "leader/max/.local/state/drain/log.jsonl", "as a pull that broke off left it")
+    write(root / "leader/max/.local/state/mx/queue/state.json", json.dumps({"writes": 12}))
+    pull("leader")
+    check("...and stays as it was where the pull after it broke off", "later", (kept / ".local/state/drain/log.jsonl").read_text())
+    write(leader / ".local/state/mx/lead/began", "1")
+    write(leader / ".local/state/mx/queue/state.json", json.dumps({"writes": 9}, indent=1))
+    pull("leader")
+    check("a disk put back whose queue was written often since is known by the lead it last took over", ("2", "1"),
+          tuple((at / ".local/state/mx/lead/began").read_text() for at in (aside / "leader-max-4-writes", root / "leader/max")))
+    shutil.rmtree(leader / ".local/state")
+    done = pull("leader")
+    check("so it is where the disk is a new one, with no queue on it", (True, False),
+          ((aside / "leader-max-9-writes/.local/state/mx/queue/state.json").exists(), (root / "leader/max/.local/state/mx/queue/state.json").exists()))
+    pull("leader", led=True)
+    check("a source with nothing of the lead is not taken for a leader's that emptied it", True, (root / "leader/max/.claude/projects/p/aaaa.jsonl").exists())
+
+    write(work / "lead/heard", "0 - -\n")
+    write(homes / "leader/max/.local/state/mx/lead/heard", "3 leader crew\n")
+    listed = write(work / "leaders.json", json.dumps([{"name": name, "ssh": name, "queue": "/mx/bin/queue"} for name in ("leader", "crew")]))
+    (homes / "crew/max").mkdir(parents=True)
+    pull("leader", MACHINES_FILE=str(listed))
+    check("a run hears who leads of the machines in the list, and tells them", ["3 leader crew"] * 2,
+          [(at / "heard").read_text().strip() for at in (work / "lead", homes / "crew/max/.local/state/mx/lead")])
+    write(work / "broken.json", "{")
+    done = pull("leader", MACHINES_FILE=str(work / "broken.json"))
+    check("...and one that cannot ask pulls all the same", (0, True), (done.returncode, "who leads was not asked" in done.stderr))
 
     # --- a run log that cannot be written to
 

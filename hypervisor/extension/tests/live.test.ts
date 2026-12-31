@@ -10,6 +10,7 @@ import { after, test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { lock } from "memtree";
 import { live } from "../src/live.ts";
+import type { LeadConfig } from "../src/leads.ts";
 import type { HubConfig } from "../src/queue.ts";
 import { tell, until, waits } from "./helpers.ts";
 import { load } from "./properties/stand-in.ts";
@@ -26,15 +27,18 @@ after(() => {
 	for (const dir of [home, ...stores]) rmSync(dir, { recursive: true, force: true });
 });
 
+/** The lead of a machine that keeps it. */
+const here: LeadConfig = { dir: path.join(home, "lead"), elsewhere: async () => false, end: () => assert.fail("it leads") };
+
 /**
  * The extension loaded into the stand-in for pi, on the clock `clock`, beside the hub `hub`. `held` holds its memory first, as
  * another process would, so it takes no report.
  */
-async function loaded({ store = newStore(), clock, hub, held = false }: { store?: string; clock?: () => number; hub?: HubConfig; held?: boolean } = {}) {
+async function loaded({ store = newStore(), clock, hub, held = false, lead = here }: { store?: string; clock?: () => number; hub?: HubConfig; held?: boolean; lead?: LeadConfig } = {}) {
 	const reports: string[] = [];
 	const release = held ? await lock(path.join(store, "optchat", "profiles", "hv"), "the test") : undefined;
 	const extension = await load(
-		(pi) => live({ store, home, clock, hub })(new Proxy(pi, { get: (target, key) => (key === "sendMessage" ? ({ content }: { content: string }) => reports.push(content) : target[key as keyof ExtensionAPI]) })),
+		(pi) => live({ store, home, clock, hub, lead })(new Proxy(pi, { get: (target, key) => (key === "sendMessage" ? ({ content }: { content: string }) => reports.push(content) : target[key as keyof ExtensionAPI]) })),
 		home,
 	);
 	const stop = async () => {
@@ -50,6 +54,31 @@ test("lifelong-hypervisor#P4: the live set is bash, read and memory's zoom and d
 	const { active, stop } = await loaded();
 	await stop();
 	assert.deepEqual([...active].sort(), ["bash", "date", "read", "zoom"]);
+});
+
+test("the hypervisor watches who leads from its start to its end", async () => {
+	let gone = false;
+	const ends: string[] = [];
+	const lead: LeadConfig = { dir: path.join(newStore(), "lead"), elsewhere: async () => gone, end: () => ends.push("ends") };
+	const { stop } = await loaded({ lead });
+	gone = true;
+	writeFileSync(path.join(lead.dir, "heard"), "1 laptop pc");
+	assert.ok(await until(() => ends.length > 0), "it hears that another leads");
+	await stop();
+	const said = ends.length;
+	writeFileSync(path.join(lead.dir, "heard"), "2 pc laptop");
+	await new Promise(setImmediate);
+	assert.equal(ends.length, said);
+});
+
+test("where the lead has moved since the start was asked for, no memory opens and what waits stays", async () => {
+	const store = newStore();
+	tell(store, { from: "agents:board-fix", text: "needs max" });
+	const ends = Promise.withResolvers<void>();
+	void loaded({ store, lead: { dir: path.join(store, "lead"), elsewhere: async () => true, end: ends.resolve } });
+	await ends.promise;
+	await new Promise(setImmediate);
+	assert.deepEqual([waits(store), existsSync(path.join(store, "optchat"))], [["[agents:board-fix] needs max"], false]);
 });
 
 test("a message stays in the inbox while the hypervisor's memory is not open", async () => {
@@ -408,7 +437,7 @@ test("each message max types is saved as the next numbered file, and reaches the
 		writeFileSync(path.join(inputs, "1.txt"), "first");
 		writeFileSync(path.join(inputs, "9.txt"), "ninth");
 		writeFileSync(path.join(inputs, "notes.md"), "not one of max's messages");
-		const extension = await load((pi) => live({ store: newStore(), home: at, clock: () => Date.parse("2026-12-11T14:07:00Z") })(pi), at);
+		const extension = await load((pi) => live({ store: newStore(), home: at, lead: here, clock: () => Date.parse("2026-12-11T14:07:00Z") })(pi), at);
 		const input = async (text: string, source = "interactive") => {
 			const results = await Promise.all((extension.handlers.get("input") ?? []).map((handler) => handler({ type: "input", text, source }, extension.context)));
 			return results.find(Boolean) as { action: string; text?: string };

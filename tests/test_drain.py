@@ -569,6 +569,8 @@ def own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
     monkeypatch.setattr(drain, "JOBS", tmp_path / "jobs")
     monkeypatch.setattr(drain, "HOST_FILE", tmp_path / "host")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setattr(drain.leading, "DIR", tmp_path / "lead")
+    monkeypatch.setenv("MACHINES_FILE", str(tmp_path / "machines.json"))
     for name in ("DRAIN_HOST", "DRAIN_DIR"):
         monkeypatch.delenv(name, raising=False)
     (tmp_path / "jobs").mkdir()
@@ -1758,22 +1760,117 @@ def test_on_another_host_than_the_drains_a_command_becomes_the_same_one_there(ow
         own.monkeypatch.setenv("DRAIN_HOST", "pc")
     own.monkeypatch.setattr(drain, "WHO", "an agent")
     own.monkeypatch.setattr(drain.Path, "home", lambda: DRAIN.parents[1])
-    became = []
-
-    def become(_, args: list[str]) -> None:
-        became.append(args)
-        sys.exit(0)
-
-    own.monkeypatch.setattr(os, "execvp", become)
-    own.refuses("prompt", "it's $HOME; first")
-    *_, host, line = became[0]
-    assert host == "pc"
+    went = []
+    own.monkeypatch.setattr(drain.subprocess, "call", lambda words: went.append(words) or 5)
+    with pytest.raises(SystemExit) as ended:
+        own.says("prompt", "it's $HOME; first")
+    *_, host, order = went[0]
+    assert (ended.value.code, host) == (5, "pc")
+    *_, dashes, sh, c, line = shlex.split(order)
+    assert (dashes, sh, c) == ("--", "sh", "-c")
     # What the far shell makes of the line, with `env` standing for the program it would start.
     words = shlex.split(line)
     assert words[1:] == ["env", "DRAIN_WHO=an agent", "bin/drain", "prompt", "it's $HOME; first"]
-    assert "the drain runs on pc" in own.refuses("run"), "a second loop would work beside the first"
+    own.monkeypatch.setattr(drain, "readable", lambda *_: sys.exit(1))
+    assert "waits until this machine leads; pc" in own.refuses("run"), "a second loop would work beside the first"
     own.monkeypatch.setenv("DRAIN_DIR", str(own.home / "state"))
     assert own.says("prompt") == "none\n", "a log named by hand is read here"
+
+
+def leads(own, name: str, number: int = 1) -> None:
+    """Names the machine that leads, and lets this one have taken over whatever it is named for."""
+    (own.home / "machines.json").write_text(json.dumps([{"name": one, "ssh": f"max@{one}", "queue": "/mx/bin/queue"} for one in (os.uname().nodename, "laptop")]))
+    drain.leading.write("heard", f"{number} {name} pc")
+    drain.leading.begin(drain.leading.Lead(number, name), 0, {})
+
+
+def test_once_the_lead_has_moved_the_drain_is_where_it_is(own) -> None:
+    (own.home / "host").write_text("elsewhere\n")
+    leads(own, "laptop")
+    assert drain.elsewhere() == "max@laptop" and not drain.may_run()
+    leads(own, os.uname().nodename, 2)
+    assert drain.elsewhere() is None and drain.may_run(), "whatever the file of before the first move says"
+
+
+def test_a_command_refused_under_a_lead_that_is_over_goes_to_the_machine_that_leads_now(own) -> None:
+    own.monkeypatch.setattr(drain.Path, "home", lambda: DRAIN.parents[1])
+    leads(own, "laptop", 2)
+    went = []
+
+    def call(words: list[str]) -> int:
+        order = shlex.split(words[-1])
+        went.append(order[order.index("--") - 3:order.index("--")])
+        return drain.leading.REFUSED
+
+    moves = iter([("laptop", 3), (os.uname().nodename, 4)])
+    own.monkeypatch.setattr(drain.subprocess, "call", call)
+    own.monkeypatch.setattr(drain.leading, "ask_around", lambda *_: leads(own, *next(moves)))
+    assert own.says("prompt") == "none\n", "that one is this machine"
+    assert went == [["2", "laptop", "pc"], ["3", "laptop", "pc"]]
+
+
+def test_a_command_broken_off_on_another_host_ends_quietly(own) -> None:
+    own.monkeypatch.setattr(drain.Path, "home", lambda: DRAIN.parents[1])
+    leads(own, "laptop")
+
+    def interrupted(words: list[str]) -> int:
+        raise KeyboardInterrupt
+
+    own.monkeypatch.setattr(drain.subprocess, "call", interrupted)
+    with pytest.raises(SystemExit) as ended:
+        own.says("watch")
+    assert ended.value.code == 130
+
+
+@pytest.mark.parametrize("moves", ["as the loop starts", "in a step"])
+def test_a_loop_ends_once_another_machine_leads_and_waits_until_this_one_does(own, moves: str) -> None:
+    here, waited = os.uname().nodename, drain.wait_for_the_lead
+    leads(own, here)
+    own.monkeypatch.setattr(drain.leading, "ask_around", lambda *_: {})
+    if moves == "in a step":
+        own.monkeypatch.setattr(drain.Loop, "step", lambda self, now: leads(own, "laptop", 2))
+    else:
+        own.monkeypatch.setattr(drain.Loop, "step", lambda self, now: pytest.fail("it runs beside the new leader's"))
+        own.monkeypatch.setattr(drain, "wait_for_the_lead", lambda: waited() or leads(own, "laptop", 2))
+    own.monkeypatch.setattr(drain.signal, "signal", lambda *_: None)
+    own.monkeypatch.setattr(drain.signal, "set_wakeup_fd", lambda *_: None)
+    again = []
+    own.monkeypatch.setattr(os, "execv", lambda *args: again.append(args[1]))
+    own.says("run")
+    assert len(again) == 1 and not drain.loop_runs()
+    own.monkeypatch.setattr(drain, "wait_for_the_lead", waited)
+    own.monkeypatch.setattr(drain, "readable", lambda *_: leads(own, here, 3))
+    own.monkeypatch.setattr(drain, "Loop", lambda lead: SimpleNamespace(loop=lambda: again.append("runs"), led_away=False))
+    own.says("run")
+    assert again[1:] == ["runs"]
+
+
+def test_a_loop_on_a_log_of_its_own_asks_nobody_who_leads(own) -> None:
+    leads(own, "laptop")
+    own.monkeypatch.setattr(drain.leading, "ask_around", lambda *_: pytest.fail("asked"))
+    own.monkeypatch.setenv("DRAIN_DIR", str(drain.DIR))
+    ran = []
+    own.monkeypatch.setattr(drain, "Loop", lambda *_: SimpleNamespace(loop=lambda: ran.append("runs")))
+    own.says("run")
+    assert ran == ["runs"]
+
+
+def test_a_machine_that_lets_go_of_the_lead_ends_what_its_drain_runs(own) -> None:
+    own.says("_let-go")
+    assert not drain.DIR.exists(), "none has run here"
+    put("start", run="r1", job="videos", budget=BUDGET, entry="videos")
+    ended = []
+    own.monkeypatch.setattr(drain, "end", ended.append)
+    asked = threading.Event()
+    with (drain.DIR / "loop.lock").open("w") as loop:
+        fcntl.flock(loop, fcntl.LOCK_EX)
+        own.monkeypatch.setattr(drain, "fcntl", SimpleNamespace(**vars(fcntl) | {"flock": lambda *how: asked.set() or fcntl.flock(*how)}))
+        lets_go = threading.Thread(target=drain.let_go, daemon=True)
+        lets_go.start()
+        assert asked.wait(60) and ended == [], "a loop that still runs may start another"
+        put("start", run="r2", job="videos", budget="claude/personal", entry="videos")
+    lets_go.join(60)
+    assert not lets_go.is_alive() and sorted(ended) == ["r1", "r2"]
 
 
 def test_a_drain_outside_the_home_directory_has_no_place_on_another_host(own) -> None:

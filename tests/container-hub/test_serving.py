@@ -165,3 +165,11 @@ def test_a_disk_watch_that_keeps_failing_says_so_once_per_error_and_once_that_it
 def test_only_a_page_of_the_hubs_own_reads_its_streams_from_another_name(origin: str | None, reads: bool) -> None:
     allowed = stream_headers(origin, ("http://127.0.0.1:8377", "http://localhost:8377")).get("Access-Control-Allow-Origin")
     assert allowed == (origin if reads else None)
+
+
+def test_the_health_names_the_machine_that_leads(w: InProcess, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from hub.server import health
+
+    monkeypatch.setattr(w.hub.programs.leading, "DIR", tmp_path)
+    page(tmp_path / "heard", "3 laptop pc\n")
+    assert health(w.hub)["lead"] == {"number": 3, "machine": "laptop"}

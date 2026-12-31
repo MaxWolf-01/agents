@@ -7,14 +7,16 @@
 what waits.
 
 Each machine keeps the workers asked for on it, and it alone starts them, so none starts twice. Their order across all
-machines is kept on one, the keeper, whose entry in the machines list names it (`hosts --help`: "queue"): it says which starts next, and where.
+machines is kept on one, the keeper, which is the machine that leads (`hosts --help`: "queue"; `leader --help`): it says which starts next, and where.
 A worker starts on the first machine that offers what it needs, can run its base harness and says it has room, in the order `hosts place` gives; one
 that finds none lets those behind it past. A machine that takes work by word is asked for one worker while it is open (`hosts open`),
 and else only while no other machine answers.
 
 Once the keeper has not answered for three minutes, or could not reach it for as long, a machine goes through its own workers in the order they came, on the
 machines it reaches itself. As soon as the keeper answers again, what has not started stands in its order as before. While it answers
-with a failure, what was asked for here waits, and `queue` shows what it said.
+with a failure, what was asked for here waits, and `queue` shows what it said. A keeper that has booted and reaches no other machine starts its
+own workers alone, since another may keep the order by now. A machine whose disk was put back to an older state asks, before it starts a worker again,
+every machine where it may have started since.
 
 Without a move they start in the order they were asked for. `first`, `hold`, `only` and `go` change that, for a worker that waits
 or, the first two, for the heavy runs (`room --help`) of one that runs already. A move ends by itself once the worker it
@@ -78,6 +80,10 @@ def beside(name: str):
 
 
 hosts = beside("hosts")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/dispatch"))
+import leading  # noqa: E402
+import superseded  # noqa: E402
+
 Reading = hosts.Reading
 
 DIR = Path(os.environ.get("QUEUE_DIR") or Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "mx/queue")
@@ -117,7 +123,7 @@ class View:
             if isinstance(answer, Failed):
                 failed = answer
             elif answer is not None:
-                code, out = over_ssh(keeper["ssh"], ["env", "QUEUE_HERE=1", keeper["queue"], "view", *(["--json"] if self.as_json else [])])
+                code, out = to_keeper(keeper, ["view", *(["--json"] if self.as_json else [])])
                 if code == 0:
                     line = load().line
                     print(json.dumps(json.loads(out) | {"keeper": about(keeper, line)}, indent=2) if self.as_json else f"{out}\n{keeper_line(keeper, line)}")
@@ -352,18 +358,23 @@ class StartHere:
 @dataclass(frozen=True)
 class Told:
     """What every other machine runs on the keeper: it takes in, from stdin, what waits there and what has left since. Prints
-    the order, the workers it does not take, each with why, and whether it reaches the machine that says so, to have them start."""
+    the order, the workers it does not take, each with why, whether it reaches the machine that says so, to have them start, and the move
+    of the lead that went on from what that machine led."""
 
     def run(self, _: Sequence[str]) -> int:
         said = json.load(sys.stdin)
         source = said["source"]
+        if standing() in ("follows", "not taken over"):  # as silent as one that is gone, so that machine goes on by itself
+            print(f"queue: {here()} does not lead", file=sys.stderr)
+            return NO_SSH
         with changing() as change:
             said = without_unknown(said, ("source", "waiting", "ended"), source)
             deaf = source in change.state.deaf
             state, refused = taken_in(change.state, source, [item_from(without_unknown(one, FIELDS[Item], source)) for one in said["waiting"]],
                                       {name: Ended(**without_unknown(how, FIELDS[Ended], source)) for name, how in said["ended"].items()})
             change.to(state)
-        print(json.dumps({"order": [one.name for one in state.order], "refused": refused, "reached": not deaf}))
+        print(json.dumps({"order": [one.name for one in state.order], "refused": refused, "reached": not deaf,
+                          "superseded": (move := leading.superseding(leading.moves(), source.partition("@")[2])) and asdict(move)}))
         return 0
 
 
@@ -384,19 +395,23 @@ def main() -> None:
     if not queue_machine():
         print("queue: no machine keeps a queue (`hosts --help`: \"queue\")", file=sys.stderr)
         sys.exit(4)
-    if (keeper := elsewhere()) and for_the_keeper(asked):
+    while (keeper := elsewhere()) and for_the_keeper(asked):
         # One that left here may wait there again, asked for on another machine since.
         left_here = isinstance(asked, Wait) and known(asked.name, load().ended)
+        under = leading.heard()
         code = there(keeper, args, quiet=bool(left_here))
+        if code == leading.REFUSED and leading.heard() != under:
+            continue  # the lead has moved since
         if not (left_here and code in (3, NO_SSH)):
             sys.exit(code)
+        break
     sys.exit(asked.run(command))
 
 
 def for_the_keeper(asked: object) -> bool:
     """Whether a command is the keeper's: a move, or one on a worker that does not wait here."""
     if isinstance(asked, (Wait, Drop)):
-        return known(asked.name, {one.name for one in load().waiting}) is None
+        return known(asked.name, {one.name for one in load().waiting if one.source == hosts.here()}) is None
     return isinstance(asked, (First, Hold, Only, Go))
 
 
@@ -407,7 +422,19 @@ def die(message: str) -> NoReturn:
 
 def queue_machine() -> dict | None:
     """The entry of the machine that keeps the order."""
-    return next((m for m in hosts.machines() if m.get("queue")), None) if hosts.MACHINES.exists() else None
+    return leading.leader(hosts.machines()) if hosts.MACHINES.exists() else None
+
+
+def here() -> str:
+    return hosts.here().partition("@")[2]
+
+
+def standing() -> leading.Standing:
+    return leading.standing(hosts.machines(), here())
+
+
+def ask_around() -> None:
+    leading.ask_around(hosts.machines(), here())
 
 
 def elsewhere() -> dict | None:
@@ -429,31 +456,58 @@ def is_mine(path: str) -> bool:
 def there(keeper: Mapping, args: Sequence[str], quiet: bool = False) -> int:
     """This command on the keeper: ssh's exit, or its own; <quiet> for a `wait` this machine can still answer itself, where a keeper
     that fails counts as one that does not answer."""
-    words = [*SSH, keeper["ssh"], shlex.join(["env", "QUEUE_HERE=1", keeper["queue"], *args])]
+    words = [*SSH, keeper["ssh"], shlex.join(leading.numbered(leading.heard(), on_keeper(keeper, args)))]
     if quiet:
         done = subprocess.run(words, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+        if refused(done.returncode, done.stderr):
+            return leading.REFUSED
         print(done.stdout, end="")
         if done.stdout or done.returncode in (0, 3, 5, NO_SSH):  # a worker whose start failed is an exit 1 that says so
             return done.returncode
         print(f"queue: {keeper['name']}, which keeps the order, fails: {last_said(done.stderr, done.returncode)}", file=sys.stderr)
         return NO_SSH
     code = subprocess.call(words)
+    if code == leading.REFUSED:
+        ask_around()
     if code == NO_SSH:
         print(f"queue: {keeper['name']}, which keeps the order, does not answer", file=sys.stderr)
     return code
 
 
-def over_ssh(to: str, words: Sequence[str], given: str = "", within: float = 60) -> tuple[int, str]:  # pragma: no cover: starts ssh; test_a_laptop_* holds it
-    """A command on another machine: its exit, or 255 where the line did not last, and what it printed, or, where it failed, the
+def on_keeper(keeper: Mapping, args: Sequence[str]) -> list[str]:
+    return ["env", "QUEUE_HERE=1", keeper["queue"], *args]
+
+
+def to_keeper(keeper: Mapping, args: Sequence[str], given: str = "") -> tuple[int, str]:
+    """A command of `queue` on the keeper, which says instead who leads where that is another by now."""
+    return ordered(keeper["ssh"], on_keeper(keeper, args), given)
+
+
+def ordered(to: str, words: Sequence[str], given: str = "", within: float = 60) -> tuple[int, str]:
+    """`over_ssh`, under the lead known here: a machine that has heard of a later one runs nothing, and this one hears of it."""
+    code, out = over_ssh(to, words, given, within, leading.heard())
+    refused(code, out)
+    return code, out
+
+
+def refused(code: int, out: str) -> bool:
+    if code == leading.REFUSED and (lead := leading.parsed(out)):
+        leading.hear(lead)
+        log(f"{lead.name} leads, by number {lead.number}")
+    return code == leading.REFUSED
+
+
+def over_ssh(to: str, words: Sequence[str], given: str = "", within: float = 60, lead: leading.Lead | None = None) -> tuple[int, str]:  # pragma: no cover: starts ssh; test_a_laptop_* holds it
+    """A command on another machine, as an order under <lead> where one is given: its exit, or 255 where the line did not last, and what it printed, or, where it failed, the
     last it said of that, all of which goes to stderr here."""
     try:
-        done = subprocess.run([*SSH, to, shlex.join(words)], input=given, capture_output=True, text=True, timeout=within, check=False)
+        done = subprocess.run([*SSH, to, shlex.join(leading.numbered(lead, words) if lead else words)], input=given, capture_output=True, text=True, timeout=within, check=False)
     except subprocess.TimeoutExpired:
         return NO_SSH, ""
-    if done.returncode not in (0, NO_SSH):
+    if done.returncode not in (0, NO_SSH, leading.REFUSED):
         print(done.stderr.rstrip(), file=sys.stderr)
         return done.returncode, last_said(done.stderr, done.returncode)
-    return done.returncode, done.stdout
+    return done.returncode, done.stderr if done.returncode == leading.REFUSED else done.stdout
 
 
 def last_said(stderr: str, code: int) -> str:
@@ -534,6 +588,7 @@ class Line:
     away: float | None = None  # since when it has not answered, or cannot reach this machine, as with its ssh key still locked after a boot
     tried: float = 0  # when it last did not answer, failed, or could not reach this machine
     heard: int = 0  # the last write of the state here that it knows of
+    of: int = 0  # the number of the lead under which it heard so
 
     def alone(self, at: float) -> bool:
         return self.away is not None and at - self.away >= ALONE
@@ -545,6 +600,16 @@ class Line:
     def failed(self, at: float) -> "Line":
         """The keeper answers, so nothing is lost but its word: this machine does not go on without it."""
         return replace(self, away=None, tried=at)
+
+
+@dataclass(frozen=True)
+class Booted:
+    """What a machine knew at the first look after its last boot."""
+
+    boot: str = ""
+    at: float = 0
+    number: int = 0  # that of the last start it had made
+    checked: bool = False  # whether every machine has said since which starts it had of this one
 
 
 @dataclass(frozen=True)
@@ -560,8 +625,11 @@ class State:
     seen: Mapping[str, str] = field(default_factory=dict)  # where each worker a move names last ran, as a user@host
     writes: int = 0  # how often it was written, which orders what happened here where a clock may be set back
     number: int = 0  # that of the last start made here
+    led: float = 0  # when what the keeper alone holds last changed here
+    booted: Booted = Booted()
     deaf: tuple[str, ...] = ()  # on the keeper: the machines it could not reach at its last look, of those whose workers wait
     line: Line = Line()
+    doubts: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # each worker that may have started before this disk was put back, and where that is not known yet
 
     @property
     def open(self) -> bool:
@@ -572,7 +640,7 @@ class State:
     @property
     def unheard(self) -> dict[str, Ended]:
         """The workers that left since the keeper last took in what waits here."""
-        if self.line == Line():
+        if self.line == Line():  # the keeper
             return {}
         return {name: how for name, how in self.ended.items() if how.write > self.line.heard}
 
@@ -635,6 +703,9 @@ def turns(state: State, readings: Sequence[Reading], not_now: Mapping[str, str] 
             continue
         if item.source in later:
             why[item.name] = f"{item.source}, where it was asked from: {later[item.source]}"
+            continue
+        if where := state.doubts.get(item.name):
+            why[item.name] = f"{item.source.partition('@')[2]} was put back to an older state, and {' and '.join(where)} has not said whether it started there since"
             continue
         tied = state.only.get(item.name)
         on = [r for r in possible if tied in (None, r.host)]
@@ -714,7 +785,7 @@ def taken_in(state: State, source: str, waiting: Sequence[Item], ended: Mapping[
         how = state.ended.get(one.name)
         if other := others.get(one.name):
             refused[one.name] = f"{called(one.name)} waits already, asked for on {other.source}"
-        elif how and how.asked == one.asked and how.code != 0:  # dropped here, or no machine could ever take it
+        elif how and out_of_it(one, how):
             refused[one.name] = how.said
     now = state
     for name, how in ended.items():
@@ -728,11 +799,40 @@ def taken_in(state: State, source: str, waiting: Sequence[Item], ended: Mapping[
     return now, refused
 
 
+def out_of_it(one: Item, how: Ended) -> bool:
+    """Whether the machine that leads dropped this very worker, or found that no machine could ever take it."""
+    return how.asked == one.asked and how.code != 0
+
+
+def taken_over(own: State, led: State, here: str) -> State:
+    """The state of a machine that leads from now on: the order and the moves of the one that led, <led>, and of the workers what
+    each machine says of its own, this one of those asked for <here> that the one that led has not dropped since."""
+    mine = tuple(one for one in own.waiting if one.source == here
+                 and not (one.name in led.ended and out_of_it(one, led.ended[one.name]) and one.name not in own.starting))
+    names = {one.name for one in mine}
+    ended = dict(own.ended)
+    for name, how in led.ended.items():
+        if name not in names and (name not in ended or how.asked > ended[name].asked):
+            ended[name] = replace(how, write=0)
+    return replace(own, waiting=(*mine, *(one for one in led.waiting if one.source != here and one.name not in names)), ended=ended,
+                   first=led.first, held=led.held, only=led.only, seen=led.seen, deaf=(), line=Line())
+
+
+def keepers(state: State) -> tuple:
+    """What the keeper alone holds of a state: the moves, and the workers of the other machines."""
+    return state.first, state.held, state.only, tuple(one for one in state.waiting if one.source != hosts.here())
+
+
+def led_no_more(state: State, here: str) -> State:
+    """The state of a machine that led, once the one that leads has taken in what waits here."""
+    return replace(state, waiting=tuple(one for one in state.waiting if one.source == here), first=(), held={}, only={}, seen={}, deaf=())
+
+
 def left(state: State, name: str, how: Ended) -> State:
     """The state once the worker has left the queue; the ends it need not remember any more go."""
     kept = {one: ended for one, ended in state.ended.items() if how.at - ended.at < REMEMBERED}
     return replace(state, waiting=tuple(one for one in state.waiting if one.name != name),
-                   starting=but(state.starting, name), ended={**kept, name: replace(how, checkout=how.checkout or state.checkouts.get(name, ""), write=state.writes + 1)},
+                   starting=but(state.starting, name), doubts=but(state.doubts, name), ended={**kept, name: replace(how, checkout=how.checkout or state.checkouts.get(name, ""), write=state.writes + 1)},
                    seen={**state.seen, name: how.on} if how.on else state.seen)
 
 
@@ -765,11 +865,16 @@ def one_look() -> State:
     """Starts the next worker that finds room, if one does; the state as it was decided on. Away from the keeper only once that
     has been silent for long enough: until then it says which starts."""
     keeper = elsewhere()
+    if not keeper or load().line.away is not None:
+        ask_around()
+        keeper = elsewhere()
+    leads = not keeper and standing() == "leads"
     with starting_here() as lock:
         if lock is not None:
             settle_starts()
     if keeper:
-        say_to(keeper)
+        if say_to(keeper) is None:
+            keeper = elsewhere() or keeper  # it may have named another
         if not (state := load()).line.alone(time.time()):
             return state
     readings, waited = look_and_who_waited()
@@ -781,11 +886,14 @@ def one_look() -> State:
         mute = {r.target for r in readings if r.state == "unreachable"} | {*change.state.deaf} - {r.target for r in readings}
         deaf = mute & {one.source for one in change.state.waiting} - {hosts.here()}
         change.to(settled(replace(change.state, starting=begun, deaf=tuple(sorted(deaf))), readings, time.time(), waited))
-    if not keeper:
+    if leads:
         send_order(readings)
-    not_now, later = {}, {}
+    not_now = {}
+    later = {} if leads else {one.source: "no other machine has said yet who leads" for one in load().waiting if one.source != hosts.here()}
     while True:
         state = load()
+        if leads and standing() != "leads":  # it heard so while it gave an order
+            return state
         now = turns(state, readings, not_now, later)
         for item in now.never:
             leave(item.name, Ended(time.time(), 1, f"{called(item.name)} left the queue: {no_machine(item, readings)}", asked=item.asked))
@@ -794,7 +902,7 @@ def one_look() -> State:
                 continue
             return state
         item, target = now.start
-        with contextlib.nullcontext() if keeper else order_kept():
+        with order_kept() if leads else contextlib.nullcontext():
             came = made(item.name, item.asked, target) if item.source == hosts.here() else have_started(item, target)
         if came.kind == "left" and came.ended and came.ended.code is not None:  # not one that was dropped since
             return state
@@ -819,7 +927,7 @@ def have_started(item: Item, target: str) -> Outcome:
             return Outcome("left")
         change.to(replace(change.state, starting={**change.state.starting, item.name: Start(target, time.time())}))
     log(f"{item.name} is to start on {target}, from {item.source}")
-    code, out = over_ssh(address(item.source), [*item.by, "start", item.name, "--asked", repr(item.asked), "--on", target], within=START_LASTS + 60)
+    code, out = ordered(address(item.source), [*item.by, "start", item.name, "--asked", repr(item.asked), "--on", target], within=START_LASTS + 60)
     came = (outcome_from(json.loads(out), item.source) if code == 0
             else Outcome("busy", "it does not answer" if code == NO_SSH else f"it fails at that: {out}"))
     log(f"{item.name}: {came.kind} {came.said}")
@@ -848,6 +956,8 @@ def made(name: str, asked: float, target: str) -> Outcome:
                 return Outcome("left", ended=how if how and how.asked == asked else gone)
             if begun := state.starting.get(name):
                 return Outcome("unsure", begun.on)
+            if where := state.doubts.get(name):
+                return Outcome("unsure", where[0])
             # By the clock too, so that a machine that lost its state gives no number twice.
             begun = Start(target, time.time(), max(state.number + 1, int(time.time())))
             change.to(now := replace(state, starting={**state.starting, name: begun}, number=begun.number))
@@ -868,14 +978,59 @@ def made(name: str, asked: float, target: str) -> Outcome:
 
 def settle_starts() -> None:
     """What became of each start of this machine's that was cut off, where its target says; needs the lock of `starting_here`."""
+    notice_put_back()
     state = load()
     for item in state.waiting:
-        if item.source == hosts.here() and (begun := state.starting.get(item.name)):
+        if where := state.doubts.get(item.name):
+            settle_doubt(item, where)
+        elif item.source == hosts.here() and (begun := state.starting.get(item.name)):
             came = became(item.name, begun, state.settled(begun.on))
             if came == "started":
                 started(item, begun.on)
             elif came == "not":
                 waits_again(item.name)
+
+
+def notice_put_back() -> None:
+    """Puts in doubt every worker that waits here where this machine made starts it did not know of as it booted, as after its disk was
+    put back from a backup: its targets remember the highest number each of them had of it."""
+    boot = leading.boot()
+    with changing() as change:
+        if change.state.booted.boot != boot:
+            change.to(replace(change.state, booted=Booted(boot, time.time(), change.state.number)))
+        state = change.state
+    booted = state.booted
+    if booted.checked or not state.waiting:
+        return
+    targets = [f"{worker['user']}@{one['name']}" for one in hosts.machines() for worker in one.get("workers", [])]
+    with ThreadPoolExecutor(max_workers=len(targets) or 1) as pool:
+        highest = {target: number for target, number in zip(targets, pool.map(highest_start, targets)) if number is not None}
+    # A start's number is no lower than the time it was made at, so those made since this boot are told from the forgotten ones.
+    forgotten = max((number for number in highest.values() if booted.number < number < int(booted.at)), default=0)
+    with changing() as change:
+        now = change.state
+        if forgotten:
+            log(f"this disk was put back: start {forgotten} was made here, and the last one known was {booted.number}")
+            since = {name for name, begun in now.starting.items() if begun.at >= booted.at}
+            mine = [one.name for one in now.waiting if one.source == hosts.here() and one.asked < booted.at and one.name not in since]
+            now = replace(now, number=max(now.number, int(time.time())), starting=but(now.starting, *mine), doubts={**now.doubts, **dict.fromkeys(mine, tuple(targets))})
+        change.to(replace(now, booted=replace(now.booted, checked=bool(forgotten) or len(highest) == len(targets))))
+
+
+def settle_doubt(item: Item, where: Sequence[str]) -> None:
+    """Asks each machine a worker in doubt may have started on, which knows it by its runs since it was asked for."""
+    state, silent = load(), []
+    for target in where:
+        below = state.settled(target)
+        # Every number from before the disk was put back is lower, and one that was taken would answer for its own worker.
+        said = became(item.name, Start(target, item.asked, below - 1), below)
+        if said == "started":
+            started(item, target)
+            return
+        if said is None:
+            silent.append(target)
+    with changing() as change:
+        change.to(replace(change.state, doubts={**but(change.state.doubts, item.name), **({item.name: tuple(silent)} if silent else {})}))
 
 
 def started(item: Item, target: str) -> Ended:
@@ -910,15 +1065,25 @@ def became(name: str, begun: Start, settled: int) -> str | None:
     return None if said == "starting" else said
 
 
-def ask(target: str, start: Sequence[str]) -> str | None:  # pragma: no cover: starts ssh; test_a_start_leaves_* holds it
-    """What `start-numbers ask` says on <target>, by this machine's copy of it and of the module it works by: the mx there may be older."""
+def ask(target: str, start: Sequence[str]) -> str | None:  # pragma: no cover: test_a_start_leaves_* holds it
+    return start_numbers(target, ["ask", *start])
+
+
+def highest_start(target: str) -> int | None:  # pragma: no cover: test_a_target_keeps_* holds it
+    """The highest number <target> has had of this machine's starts; None where it does not answer."""
+    said = start_numbers(target, ["highest", hosts.here()])
+    return None if said is None else int(said)
+
+
+def start_numbers(target: str, words: Sequence[str]) -> str | None:  # pragma: no cover: starts ssh; the same two hold it
+    """What `start-numbers <words>` says on <target>, by this machine's copy of it and of the module it works by: the mx there may be older."""
     mx = Path(__file__).resolve().parents[1]
     program = (f"import sys, types\nsys.modules['unfinished'] = unfinished = types.ModuleType('unfinished')\nexec({(mx / 'unfinished/unfinished.py').read_text()!r}, vars(unfinished))\n"
                f"{(mx / 'skills/dispatch/start-numbers').read_text()}")
     # Isolated, so that no file of the directory it lands in is taken for a module.
     script = f"""python=$(type -P python3) && "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))' || python=$(uv python find '>=3.11')
-exec "$python" -I - ask "$@" << 'START_NUMBERS'\n{program}\nSTART_NUMBERS\n"""
-    done = subprocess.run([*hosts.reach(target), "bash", "-s", "--", *start], input=script, capture_output=True, text=True, check=False)
+exec "$python" -I - "$@" << 'START_NUMBERS'\n{program}\nSTART_NUMBERS\n"""
+    done = subprocess.run([*hosts.reach(target), "bash", "-s", "--", *words], input=script, capture_output=True, text=True, check=False)
     return next(iter(hosts.parse(done.stdout).get("answer", [])), None)
 
 
@@ -952,25 +1117,39 @@ def leave(name: str, how: Ended) -> Ended:
 def say_to(keeper: Mapping) -> list[str] | Failed | None:
     """Tells the keeper what waits here and what has left since it last answered, and takes out what it refuses: its order
     then, how it failed at it, or None where it does not answer."""
-    state = load()
+    state, lead = load(), leading.heard().number
     own = {one.name: one for one in state.waiting if one.source == hosts.here()}
-    said = {"source": hosts.here(), "waiting": [asdict(one) for one in own.values()], "ended": {name: asdict(how) for name, how in state.unheard.items()}}
-    code, out = over_ssh(keeper["ssh"], ["env", "QUEUE_HERE=1", keeper["queue"], "told"], json.dumps(said))
+    ended = state.unheard if state.line != Line() and state.line.of == lead else {name: how for name, how in state.ended.items() if how.checkout.startswith(f"{hosts.here()}:")}
+    said = {"source": hosts.here(), "waiting": [asdict(one) for one in own.values()], "ended": {name: asdict(how) for name, how in ended.items()}}
+    code, out = to_keeper(keeper, ["told"], json.dumps(said))
     with changing() as change:
-        if code == NO_SSH:
+        if code in (NO_SSH, leading.REFUSED):
             change.to(replace(change.state, line=change.state.line.lost(time.time())))
             return None
         if code != 0:
             change.to(replace(change.state, line=change.state.line.failed(time.time())))
             return Failed(out)
-        answer = without_unknown(json.loads(out), ("order", "refused", "reached"), keeper["name"])
+        answer = without_unknown(json.loads(out), ("order", "refused", "reached", "superseded"), keeper["name"])
         line = Line() if answer["reached"] else change.state.line.lost(time.time())
-        now = replace(change.state, line=replace(line, answered=time.time(), heard=max(state.writes, change.state.line.heard)))
+        now = replace(change.state, line=replace(line, answered=time.time(), heard=max(state.writes, change.state.line.heard), of=lead))
         for name, why in answer["refused"].items():
             if own[name] in now.waiting and name not in now.starting:
                 now = left(now, name, Ended(time.time(), 1, why, asked=own[name].asked))
-        change.to(now)
+        move = leading.move_from(answer["superseded"]) if answer.get("superseded") else leading.Move(lead, keeper["name"], time.time(), {})
+        change.to(stepped_down(now, move, leading.heard_at()))
     return answer["order"]
+
+
+def stepped_down(state: State, move: leading.Move, heard: float) -> State:
+    """The state of a machine that led until it <heard> of another, once <move> has superseded it: what it led is put aside."""
+    here = hosts.here()
+    if any(keepers(state)):
+        into = superseded.add(f"lead-{move.number}", superseded.by_move(move, here.partition("@")[2], min(heard, state.led)))
+        aside = superseded.free(into / leading.QUEUE)
+        aside.parent.mkdir(parents=True, exist_ok=True)
+        write(aside, json.dumps(asdict(state), indent=1))
+        log(f"{move.name} leads; the order and the moves as they were here are kept in {aside}")
+    return led_no_more(state, here)
 
 
 def send_order(readings: Sequence[Reading]) -> None:
@@ -984,7 +1163,7 @@ def send_order(readings: Sequence[Reading]) -> None:
 
 def tell(target: str, order: Mapping) -> None:  # pragma: no cover: starts ssh; test_a_laptop_* holds it
     # One that does not take it reads differently at the next look, and is told again.
-    subprocess.run([*SSH, target, "room", "order"], input=json.dumps(order), text=True, capture_output=True, check=False)
+    subprocess.run([*SSH, target, shlex.join(leading.numbered(leading.heard(), ["room", "order"]))], input=json.dumps(order), text=True, capture_output=True, check=False)
 
 
 # --- the moves
@@ -1083,7 +1262,8 @@ def changing() -> Iterator[Change]:
         before = change.state
         yield change
         if change.state != before:
-            write(DIR / "state.json", json.dumps(asdict(replace(change.state, writes=before.writes + 1)), indent=1))
+            led = before.led if keepers(change.state) == keepers(before) else time.time()
+            write(DIR / "state.json", json.dumps(asdict(replace(change.state, writes=before.writes + 1, led=led)), indent=1))
             # What the service's path unit watches for.
             if change.state.open:
                 (DIR / "open").touch()
@@ -1091,16 +1271,29 @@ def changing() -> Iterator[Change]:
                 (DIR / "open").unlink(missing_ok=True)
 
 
-def load() -> State:
+def load(path: Path | None = None, sender: str = "") -> State:
+    """The state here, or at <path> the copy of the one of <sender>, another machine, whose version may know more."""
+    def known(kind: type, said: Mapping) -> Mapping:
+        return without_unknown(said, FIELDS[kind], sender) if sender else said
+
     try:
-        said = json.loads((DIR / "state.json").read_text())
+        said = json.loads((path or DIR / "state.json").read_text())
     except FileNotFoundError:
         return State()
     if not isinstance(said["starting"], dict):  # as mx wrote it up to 2026-12-29, when one queue held every worker: [name, user@host] or null
         begun = dict([said["starting"]] if said["starting"] else [])
         said |= {"starting": {one["name"]: {"on": begun[one["name"]], "at": one["asked"]} for one in said["waiting"] if one["name"] in begun}, "deaf": [], "line": {}}
-    return State(**{**said, "waiting": tuple(item_from(one) for one in said["waiting"]), "first": tuple(said["first"]), "deaf": tuple(said["deaf"]), "line": Line(**said["line"]),
-                    "starting": {name: Start(**begun) for name, begun in said["starting"].items()}, "ended": {name: Ended(**how) for name, how in said["ended"].items()}})
+    return State(**{
+        **known(State, said),
+        "waiting": tuple(item_from(known(Item, one)) for one in said["waiting"]),
+        "first": tuple(said["first"]),
+        "deaf": tuple(said["deaf"]),
+        "doubts": {name: tuple(where) for name, where in said.get("doubts", {}).items()},
+        "line": Line(**known(Line, said["line"])),
+        "booted": Booted(**known(Booted, said.get("booted", {}))),
+        "starting": {name: Start(**known(Start, begun)) for name, begun in said["starting"].items()},
+        "ended": {name: Ended(**known(Ended, how)) for name, how in said["ended"].items()},
+    })
 
 
 def item_from(said: Mapping) -> Item:
@@ -1112,7 +1305,7 @@ def outcome_from(said: Mapping, sender: str) -> Outcome:
     return Outcome(**{**without_unknown(said, FIELDS[Outcome], sender), "ended": ended})
 
 
-FIELDS = {kind: tuple(one.name for one in fields(kind)) for kind in (Item, Ended, Outcome)}
+FIELDS = {kind: tuple(one.name for one in fields(kind)) for kind in (State, Item, Line, Booted, Start, Ended, Outcome)}
 
 
 def without_unknown(said: Mapping, known: Collection[str], sender: str) -> dict:

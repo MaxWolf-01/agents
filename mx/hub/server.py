@@ -91,6 +91,11 @@ ONE_ADDRESS = "https://hub.mwolf.dev"
 """The page that opens whichever hub is up (`container-hub-address`), which reads /.health to tell one that answers."""
 
 
+def health(hub) -> dict:
+    lead = hub.programs.leading.heard()
+    return {"saves": hub.programs.diffview is not None, "lead": {"number": lead.number, "machine": lead.name}, "url": hub.serving.url}
+
+
 @dataclass(frozen=True)
 class Route:
     """An address the hub answers at, and what it asks of a request there before it answers."""
@@ -1400,10 +1405,11 @@ ROUTES = (
           {"type": "page", "url", "saved": true} once the page's state file is written, and
           {"type": "page", "url", "watch"} with its watch record as GET answers it, once its watcher
           writes the record or exits; and the "code" events of /events"""),
-    Route("GET", "/.health", lambda h: h.send_json({"saves": h.hub.programs.diffview is not None, "url": h.hub.serving.url}, headers={"Access-Control-Allow-Origin": ONE_ADDRESS}),
-          doc="""{"saves": true, "url"}: diffview pages served here can save; the hub's --url. Readable
-          from hub.mwolf.dev too, which tells by it a hub that answers from a tailscale serve
-          answering for one that is down"""),
+    Route("GET", "/.health", lambda h: h.send_json(health(h.hub), headers={"Access-Control-Allow-Origin": ONE_ADDRESS}),
+          doc="""{"saves": true, "url", "lead": {"number", "machine"}}: diffview pages served here can save; the hub's
+          --url; which machine leads, as this one has heard, and the number of that move, 0 before the first.
+          Readable from hub.mwolf.dev too, which tells by it a hub that answers from a tailscale serve
+          answering for one that is down, and opens the hub of the machine that leads"""),
     Route("GET", TRELLIS_PATH + "/<name>", lambda h: h.trellis()),
     Route("GET", "/static/tokens.css", lambda h: h.house_tokens(),
           doc="""the house tokens and every colour scheme: the one palette every page the hub writes links."""),
