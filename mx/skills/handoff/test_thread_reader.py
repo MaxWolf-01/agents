@@ -350,16 +350,44 @@ def declared(home: Path, **profiles: dict) -> None:
     employers.PROFILES.write_text(json.dumps({"default": "own", "profiles": {"own": {"dir": str(home)}, **beside}}))
 
 
-@pytest.mark.parametrize("profile, at, why", [(ACME | {"dir": "claude"}, "lamp", "its session ran on the employer's account"), (ACME, "till-shop/till", "its session ran in "), (ACME, "work/shop", "its session ran in ")],
-                         ids=["on the profile's account", "in a directory of the profile", "under work"])
-def test_a_session_that_ran_at_an_employers_is_filed_in_the_employers_projects_alone(home: Path, machine: Machine, profile: dict, at: str, why: str) -> None:
+THEIR_ACCOUNT = ACME | {"dir": "claude"}  # the account the sessions here run on
+
+
+@pytest.mark.parametrize("profile", [ACME, THEIR_ACCOUNT], ids=["on the user's account", "on the employer's account"])
+@pytest.mark.parametrize("at", ["till-shop/till", "work/shop"], ids=["in a directory of the profile", "under work"])
+def test_a_session_that_ran_at_an_employers_is_filed_in_the_employers_projects_alone(home: Path, machine: Machine, profile: dict, at: str) -> None:
     (home.parent / "till-shop" / "till" / "agent" / "tickets").mkdir(parents=True)
     declared(home, acme=profile)
     said(home, *LAMP_TALK, (5, "assistant", [{"type": "tool_use", "name": "Bash", "input": {"command": f"cat {home.parent}/till-shop/till/a.py {home.parent}/work/shop/b.py"}}]), at=at)
     machine.answer["threads"] = [THREAD, THREAD | {"tracker": "till"}, THREAD | {"tracker": "shop"}]
     printed = read(home)
     assert [project for project, *_ in machine.filed] == [home.parent / "till-shop" / "till", home.parent / "work" / "shop"]
-    assert why in printed and "goes into no other tracker" in printed and "goes into no other tracker" in tasks(home)
+    assert "its session ran in " in printed and "goes into no other tracker" in printed and "goes into no other tracker" in tasks(home)
+
+
+def test_a_thread_on_the_users_own_work_is_filed_though_the_session_ran_on_an_employers_account(home: Path, machine: Machine) -> None:
+    declared(home, acme=THEIR_ACCOUNT)
+    said(home, *LAMP_TALK)
+    machine.answer["threads"] = [THREAD, THREAD | {"title": "Hers", "employers_work": "yes"}, THREAD | {"title": "Acme's"}]
+    printed = read(home)
+    assert [args[1] for _, args, _ in machine.filed] == ["the-lamps-name"]
+    assert "the model takes it for that" in printed and 'it says "acme"' in printed
+
+
+def test_a_session_in_a_worktree_of_an_employers_project_ran_at_the_employers(home: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    (home.parent / "shop-till-fix").mkdir()
+    (home.parent / "shop-till-fix" / ".git").touch()
+    monkeypatch.setattr(agent_repo, "main_checkout", lambda start: home.parent / "work" / "shop" if start.name == "shop-till-fix" else None)
+    said(home, *LAMP_TALK, at="shop-till-fix")
+    assert "its session ran in " in read(home) and machine.filed == []
+
+
+def test_a_session_that_names_no_directory_is_the_employers_by_its_account(home: Path, machine: Machine) -> None:
+    declared(home, acme=THEIR_ACCOUNT)
+    said(home, *LAMP_TALK)
+    transcript = home / "projects" / "-lamp" / f"{OLD}.jsonl"
+    transcript.write_text(re.sub(r'"cwd": "[^"]*"', '"cwd": ""', transcript.read_text()))
+    assert "its session ran on the employer's account" in read(home) and machine.filed == []
 
 
 def test_a_session_that_only_mentions_an_employer_is_filed(home: Path, machine: Machine) -> None:
@@ -474,9 +502,11 @@ def test_a_thread_that_only_an_older_handoff_says_is_filed_in_its_words_and_as_i
     assert "lamp for the dog" in printed.partition("not filed")[2]
 
 
+@pytest.mark.parametrize("profile", [ACME, THEIR_ACCOUNT], ids=["on the user's account", "on the employer's account"])
 @pytest.mark.parametrize("project, repo, reads", [("work/shop", "lamp", False), ("lamp", "lamp", True), ("work/shop", "work/shop", True)],
                          ids=["at an employer's", "at the user's own", "at an employer's, whose repo has it"])
-def test_an_older_handoff_whose_context_ran_at_an_employers_is_not_read_and_that_is_said(home: Path, pointed: Machine, project: str, repo: str, reads: bool) -> None:
+def test_an_older_handoff_whose_context_ran_at_an_employers_is_not_read_and_that_is_said(home: Path, pointed: Machine, profile: dict, project: str, repo: str, reads: bool) -> None:
+    declared(home, acme=profile)
     ran = {"type": "user", "timestamp": "2026-12-20T08:00:00+00:00", "uuid": "1", "cwd": str(home.parent / project), "message": {"role": "user", "content": "go"}}
     (home / "projects" / "-lamp" / f"{THIRD}.jsonl").write_text(json.dumps(ran) + "\n")
     printed = reader.read_and_file(home / "session-pages" / OLD, home.parent / repo / "agent", *HANDOFF)

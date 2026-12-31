@@ -130,11 +130,11 @@ def test_the_command_prints_what_was_found_missed_and_raised_for_nothing(given: 
     assert "raised for nothing 1; the trial raised 0.5" in out and "other judged threads 1" in out
     assert "new, to be judged 1" in out and '"The kettle still sings."' in out and "NOT THE WORDS OF THE USER" in out and "words not the user's 1" in out
     assert "HELD BACK: the model is in doubt" in out and "held back as employer's 1" in out and "sessions at employer's 0" in out
-    (tmp_path / "profiles.json").write_text(json.dumps({"profiles": {"acme": {"dir": str(tmp_path / "claude"), "paths": ["/till-shop"]}}}))
+    (tmp_path / "profiles.json").write_text(json.dumps({"profiles": {"acme": {"dir": str(tmp_path / "claude"), "paths": [str(tmp_path / "lamp")]}}}))
     del given[:]
     checking.main()
     out = " ".join(capsys.readouterr().out.split())
-    assert "its session ran on the employer's account" in out and "sessions at employer's 1" in out and "held back as employer's 4" in out
+    assert "its session ran in " in out and "sessions at employer's 1" in out and "held back as employer's 0" in out, "its tracker is the employer's own"
 
 
 def test_the_command_without_verdicts_compares_with_nothing(given: list[str], monkeypatch: pytest.MonkeyPatch, capsys) -> None:
