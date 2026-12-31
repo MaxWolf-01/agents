@@ -1,8 +1,13 @@
 # What `pick-model` decides by: the kinds of work, and when a subscription is full.
 
-# A kind lists the models that do it, the default first; the other stands in where the default cannot take the work, and where none is listed the work waits.
+# A kind lists the models that do it, the default first; the other stands in where the default cannot take the work, then `last`, and with every one full the work waits.
 # For a review the default is the family that did not write what it judges.
 # `note` says when another effort than the default's fits.
+
+# Does the work of every kind once the models it lists are full, at the effort of its Claude model.
+[last]
+model = "agy/claude-opus-5-5"
+says = "this is Opus 5.5 on Antigravity's plan, not Opus 5.6"
 
 [kinds.ml]
 says = "machine learning"

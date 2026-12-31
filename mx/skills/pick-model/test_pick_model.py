@@ -19,7 +19,7 @@ import forked
 import pick_model
 from pick_model import Answer, Subscription, Window, Work, choose
 
-OPUS, NEON = "claude-opus-5-6", "gemini-4-neon"
+OPUS, NEON, LAST = "claude-opus-5-6", "gemini-4-neon", "agy/claude-opus-5-5"
 MACHINE = os.environ["PATH"]
 
 
@@ -51,13 +51,14 @@ MEASURED = Subscription(1, None, {"5h": Window(36, 3.75), "week": Window(12, 94)
 CASES = [
     ("a ticket", Work("code", "worker"), CALM, CALM, {"model": OPUS, "effort": "low", "why": "the default for code"}),
     ("the same, Claude's week ahead of the clock", Work("code", "worker"), FAST, MEASURED, {"model": OPUS}),
-    ("the same, Claude's week full for 2 days", Work("code", "worker"), FULL, CALM, {"wait": 48, "why": "claude/personal full"}),
+    ("the same, Claude's week full for 2 days", Work("code", "worker"), FULL, CALM,
+     {"model": LAST, "effort": "low", "subscription": "agy/3p", "why": f"stands in for {OPUS}: claude/personal is full; this is Opus 5.5 on Antigravity's plan, not Opus 5.6"}),
     ("the same, Gemini asked for", Work("code", "worker", named=NEON), FULL, CALM, {"model": NEON, "effort": "high", "why": "asked for by name"}),
     ("a ticket on the harness", Work("critical", "worker"), CALM, CALM, {"model": OPUS, "effort": "medium"}),
-    ("an orchestrator, Claude's week full", Work("critical"), FULL, CALM, {"wait": 48}),
+    ("an orchestrator, Claude's week full", Work("critical"), FULL, CALM, {"model": LAST, "effort": "medium", "held": "instructions, and the user can be asked"}),
     ("a training run", Work("ml", "worker"), CALM, FAST, {"model": NEON, "effort": "high"}),
     ("the same, Gemini's 5 hours full", Work("ml", "worker"), CALM, HOUR, {"model": OPUS, "effort": "high", "why": f"stands in for {NEON}: agy/gemini is full"}),
-    ("the same, and Claude unread", Work("ml", "worker"), UNREAD, HOUR, {"wait": 3}),
+    ("the same, and Claude unread", Work("ml", "worker"), UNREAD, HOUR, {"model": LAST, "effort": "high"}),
     ("research for a decision", Work("think", "worker"), CALM, CALM, {"model": OPUS, "effort": "high"}),
     ("the same, Claude's week full", Work("think", "worker"), FULL, CALM, {"model": NEON, "effort": "high"}),
     ("a README rewritten", Work("light", "worker"), CALM, CALM, {"model": NEON, "effort": "medium"}),
@@ -76,11 +77,14 @@ CASES = [
     ("prose for a drain of Gemini's week", Work("light", "worker", drain="agy/gemini"), CALM, UNUSED, {"model": NEON}),
     ("a feature for that drain", Work("code", "worker", drain="agy/gemini"), CALM, UNUSED,
      {"model": None, "wait": None, "why": "no model listed for code draws on agy/gemini"}),
+    ("a feature for a drain of Antigravity's Claude week", Work("code", "worker", drain="agy/3p"), CALM, CALM, {"model": LAST, "effort": "low"}),
+    ("a ticket on the work account, its week full", Work("code", "worker", account="full"), CALM, CALM, {"wait": 48}),
+    ("a review by it asked for", Work("review", "gated", "gemini", named=LAST), CALM, CALM, {"model": LAST, "effort": "high", "held": "gate"}),
 ]
 
 
 def both(claude: Subscription, gemini: Subscription) -> dict[str, Subscription]:
-    return {"claude/personal": claude, "agy/gemini": gemini, "claude/work": CALM, "agy/3p": UNUSED}
+    return {"claude/personal": claude, "agy/gemini": gemini, "claude/work": CALM, "claude/full": FULL, "agy/3p": UNUSED}
 
 
 def said(answer: Answer) -> dict:
@@ -121,7 +125,7 @@ def test_a_limit_a_subscription_does_not_have_leaves_it_open(laptop) -> None:
 
 def test_a_reading_too_old_to_count_moves_no_work(laptop) -> None:
     old = Subscription(16, None, CALM.windows)
-    assert said(choose(Work("ml", "worker"), both(old, HOUR)))["wait"] == 3
+    assert said(choose(Work("ml", "worker"), both(old, HOUR) | {"agy/3p": old}))["wait"] == 3
 
 
 def test_a_window_that_reset_since_it_was_read_is_open_again() -> None:
@@ -151,9 +155,9 @@ works = st.builds(Work, st.sampled_from(list(pick_model.KINDS)), st.sampled_from
 
 
 @settings(max_examples=600, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@given(work=works, claude=readings, gemini=readings)
-def test_quota_moves_work_only_to_a_listed_model_with_room(laptop, work: Work, claude: Subscription, gemini: Subscription) -> None:
-    subscriptions = {"claude/personal": claude, "claude/work": claude, "agy/gemini": gemini}
+@given(work=works, claude=readings, gemini=readings, last=readings)
+def test_quota_moves_work_only_to_a_listed_model_with_room(laptop, work: Work, claude: Subscription, gemini: Subscription, last: Subscription) -> None:
+    subscriptions = {"claude/personal": claude, "claude/work": claude, "agy/gemini": gemini, "agy/3p": last}
     answer = choose(work, subscriptions)
     if work.named:
         subscription = subscriptions["agy/gemini" if work.named == NEON else f"claude/{work.account}"]
@@ -164,13 +168,15 @@ def test_quota_moves_work_only_to_a_listed_model_with_room(laptop, work: Work, c
             assert answer.wait is not None or answer.run.model == work.named
         return
     if work.kind in ("code", "critical"):
-        assert not answer.run or answer.run.harness == "claude", "nothing but max's word or a reason sends code to Gemini"
-        assert (answer.wait is not None) == (claude.standing == "full")
+        assert not answer.run or answer.run.model != NEON, "nothing but max's word or a reason sends code to Gemini"
+        assert claude.standing == "full" or answer.run.harness == "claude"
     if answer.run:
         assert answer.run.held
         assert subscriptions[answer.run.subscription].standing != "full"
         assert work.account == "personal" or answer.run.subscription == "claude/work"
-        if answer.why.endswith("is full"):
+        if answer.run.model == LAST:
+            assert claude.standing == "full" and "Opus 5.5" in answer.why, "it is the last to take the work"
+        if " is full" in answer.why:
             assert subscriptions[answer.run.subscription].standing == "open", "no work is moved to one that is unread"
     else:
         assert claude.standing != "open", "Claude can take every kind, so work waits only where Claude cannot"
@@ -206,6 +212,7 @@ def test_the_answer_says_why_and_the_readings_it_was_decided_on(laptop) -> None:
     answer = json.loads(done.stdout)
     assert (done.returncode, answer["model"], answer["effort"], answer["subscription"]) == (0, OPUS, "high", "claude/personal")
     assert (answer["why"], answer["wait"], answer["note"]) == (f"stands in for {NEON}: agy/gemini is full", None, None)
+    assert answer["readings"].pop("agy/3p")["why"] == "`clawd quota` does not list it"
     assert {name: (one["standing"], one["windows"]["week"]["used"]) for name, one in answer["readings"].items()} == {
         "claude/personal": ("open", 11.8), "agy/gemini": ("full", 97)}
     assert answer["readings"]["claude/personal"]["windows"]["week"]["left"] == 168, "nothing used of it yet"
@@ -314,3 +321,14 @@ def test_a_review_goes_to_the_family_this_session_is_not(laptop) -> None:
     assert model(CLAUDE_CODE_SESSION_ID="s") == NEON
     assert model(CLAUDE_CODE_SESSION_ID="", ANTIGRAVITY_CONVERSATION_ID="c") == OPUS
     assert model(CLAUDE_CODE_SESSION_ID="", MX_PI_PID="1", TMUX_PANE="") == NEON, "pi runs either family, so the first listed"
+
+
+@pytest.mark.parametrize("ran_on, reviewer", [("Claude Opus 5.5 (High)", NEON), ("claude-opus-5-5", NEON), ("gemini-4-neon-low", OPUS)])
+def test_a_session_on_antigravity_is_reviewed_by_the_family_its_record_does_not_name(laptop, monkeypatch, capsys, ran_on: str, reviewer: str) -> None:
+    monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", "c-1")
+    monkeypatch.setattr(pick_model.base_harness, "current", lambda: pick_model.base_harness.ADAPTERS["agy"])
+    monkeypatch.setattr(pick_model.base_harness, "by_context", lambda context: {"runs_on": {"model": ran_on, "effort": "high"}})
+    monkeypatch.setattr(pick_model, "read_subscriptions", lambda: (both(CALM, CALM), ""))
+    monkeypatch.setattr("sys.argv", ["pick-model", "review", "--runs", "gated", "--json"])
+    assert pick_model.main() == 0
+    assert json.loads(capsys.readouterr().out)["model"] == reviewer
