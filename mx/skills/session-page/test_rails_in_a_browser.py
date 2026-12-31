@@ -92,6 +92,21 @@ out["edge"] = [box(".turns")["x"], box(".turns")["x"] + box(".turns")["width"]]
             assert words["y"] >= when["y"] + when["height"] - 1 and (words["x"], words["x"] + words["width"]) == pytest.approx((left, right), abs=1)
 
 
+@pytest.mark.starts_process
+def test_a_tap_on_a_mark_says_what_it_is_until_the_next_press() -> None:
+    here = Context(FIRST)
+    here.turn("one", *["A line of the turn.\n"] * 40, "\n## Questions\n", *asks("Q1", "Buy the pump?"))
+    here.turn("two", *["A line of the turn.\n"] * 40)
+    out = drive(here.render(), MARK + """
+x, y = mark(1)
+page.touchscreen.tap(x - 8, y + 12); settle(); out["tapped"] = CARD()
+out["at"] = page.evaluate("document.querySelector('.blk.cur').id")
+page.touchscreen.tap(120, 300); out["next"] = CARD()
+""", phone=True)
+    assert "Q1, open" in out["tapped"] and "Buy the pump?" in out["tapped"]
+    assert out["at"] == "t01" and out["next"] is None
+
+
 def asks(tag: str, words: str) -> list[str]:
     return [f"- [{tag}] **{words}** it leaks", "  - (a) Yes", "  - (b) No"]
 

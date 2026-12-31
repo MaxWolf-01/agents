@@ -1,7 +1,8 @@
 // The turns' scroll bar, at the pane's right edge, over the marks the renderer wrote into it (`ticks`): each sits at its
 // turn's height, a turn the reader asked something in carries the state of its question, a diamond says that a turn put a question
 // to the reader and a check that something landed in it (`data-marks`), and a card beside the pointer says which turn it is
-// and what each mark means. A click takes the turns to that turn, a drag moves them.
+// and what each mark means. A click takes the turns to that turn, a drag moves them. A finger hovers over nothing, so its tap
+// leaves the card there until the next press.
 ;(() => {
   const bar = document.getElementById("scroll-bar")
   if (!bar) return
@@ -74,10 +75,11 @@
 
   // ---- what lies under the pointer: a mark within its reach, else the turn that spans the height
 
-  const REACH = 7  // px
+  const REACH = 7, FINGER = 16  // px
   const under = (e) => {
+    const reach = e.pointerType === "touch" ? FINGER : REACH
     const y = e.clientY - bar.getBoundingClientRect().top
-    const near = at.map((top, n) => ({ n, off: Math.abs(top - y) })).filter(({ n, off }) => (ticks[n].dataset.state || marks[n].length) && off <= REACH).sort((a, b) => a.off - b.off)[0]
+    const near = at.map((top, n) => ({ n, off: Math.abs(top - y) })).filter(({ n, off }) => (ticks[n].dataset.state || marks[n].length) && off <= reach).sort((a, b) => a.off - b.off)[0]
     return near ? near.n : Math.max(0, at.findLastIndex((top) => top <= y + 1))
   }
   const MOST = 3  // of each kind the card names
@@ -115,10 +117,11 @@
   })
   bar.addEventListener("pointerup", (e) => {
     if (held && !held.drags) focusBlock(under(e))
+    if (e.pointerType === "touch" && held?.drags) hide()
     held = null
-    if (e.pointerType !== "mouse") hide()
   })
   bar.addEventListener("pointercancel", () => { held = null; hide() })
-  bar.addEventListener("pointerleave", hide)
+  bar.addEventListener("pointerleave", (e) => { if (e.pointerType !== "touch") hide() })
+  document.addEventListener("pointerdown", hide, true)
   bar.addEventListener("wheel", (e) => { follow = "scroll"; pane.scrollTop += e.deltaY }, { passive: true })
 })()
