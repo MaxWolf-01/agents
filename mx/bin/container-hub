@@ -135,7 +135,9 @@ trailers), and scrolls the first of them into view.
 
 The landscape (/landscape, below) opens over the hub tab as the board does, one of the two at a time, by
 ctrl+alt+shift+l or its entry on the rail. A link in it that opens a page or a unit closes it. The list of what waits
-on you has an address, /#waiting, which the landscape's list icon links.
+on you has an address, /#waiting, which the landscape's list icon links. An open tab sent to its own address with
+#waiting shows the list over the view it is at, and with #waiting-toggle puts it away again where it is open; how such
+a list was closed goes to POST /api/queue/away, for a key of the desktop that brought the tab forward.
 
 The hub tab's home, shown while no unit is, lists the sessions by project and, as its last entry, the reports: every
 page a scheduled job rewrites and names in its job run log line (`run-log --page`), grouped by the directory it is in.

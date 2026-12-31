@@ -1276,6 +1276,10 @@ ROUTES = (
           matrix ([urgent, important], each 0 or 1), or back where its judgment has it (null).
           Each holds until the item changes. Answers {"ok", "mark", "queue"}: the item's mark, null
           where none is left, and every item's as GET /api/hub has them; 404 has "waits", the title of each item by its id."""),
+    Route("POST", "/api/queue/away", lambda h: h.hub.kept.put_away(h.json()), token=True,
+          doc="""{"back"}: the list of what waits on the user, opened by the hub tab's address
+          (#waiting), was closed: "back" true where the user put it away, false where they went on in the tab from
+          it. /events/pages says {"type": "queue-away", "back"} to what brought the tab forward. Answers {"ok"}."""),
     Route("GET", "/api/later", lambda h: (200, {"times": [{"name": n, "until": t} for n, t in later_times(h.hub.clock.time()).items()]}),
           doc="""{"times": [{"name", "until"}]}: the times an item is put off to by name, null for one that has begun."""),
     Route("POST", "/api/rank", lambda h: h.hub.queue.rank(), token=True,

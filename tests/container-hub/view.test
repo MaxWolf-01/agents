@@ -2280,6 +2280,49 @@ def the_queue(w: World) -> None:
 
 
 @scenario
+def the_queue_by_the_address(w: World) -> None:
+    """In a browser for what one alone does with an address that differs in its fragment: what a key of the desktop sends the tab to."""
+    v, p = w.view, w.pane()
+    record = w.agent / "sessions" / ANSWERING / "turns" / "01.md"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
+    (w.scratch / "judgments.json").write_text(json.dumps({f"{ANSWERING}/Q1": {"urgent": 3, "important": 3, "why": "", "step": ""}}))
+    v.wait_for_function("wc.state.units.some((u) => u.asks?.length)")
+    v.evaluate("window.mark = 1")
+    listening = urllib.request.urlopen(w.origin + "/events/pages", timeout=PATIENCE)
+
+    def told() -> bool:
+        while True:
+            line = listening.readline().decode()
+            if line.startswith("data: ") and (event := json.loads(line[6:]))["type"] == "queue-away":
+                return event["back"]
+    at, before = v.url, v.evaluate("history.length")
+    go = lambda fragment: v.evaluate("(to) => location.replace(to)", at + fragment)
+    is_open = lambda: v.evaluate("[document.querySelectorAll('#queue-overlay.on').length, document.activeElement.className === 'qc']")
+    go("#waiting")
+    settles("#waiting opens the list over the view, the keyboard on it", [1, True], is_open)
+    check("...with nothing loaded anew, and the address and the history as they were", (1, at, before), (v.evaluate("window.mark"), v.url, v.evaluate("history.length")))
+    go("#waiting")
+    until(lambda: v.url == at, "the address read again")
+    check("...and asked for again leaves it open", [1, True], is_open())
+    v.keyboard.press("Escape")
+    check("esc says you put it away", True, told())
+    go("#waiting-toggle")
+    settles("#waiting-toggle opens it too", [1, True], is_open)
+    go("#waiting-toggle")
+    check("...and puts it away, saying so", True, told())
+    settles("...", 0, lambda: is_open()[0])
+    v.keyboard.press("Control+Alt+Space")
+    v.keyboard.press("Escape")  # opened in the tab: told to nobody, so what is told next is the last one's
+    go("#waiting")
+    settles("(open)", [1, True], is_open)
+    v.keyboard.press("Enter")
+    check("one left for a unit says you went on in the tab", False, told())
+    v.goto(w.origin + "/#waiting")
+    settles("a tab opened there has it open", 1, lambda: is_open()[0])
+
+
+@scenario
 def what_the_queue_leaves_out(w: World) -> None:
     """In a browser for what one alone shows of the fold under the queue: that it stays open over a redraw, the other fold as it was, and that
     its button and a word on a ticket reach the hub. What it holds is held by mx/hub/page/queue.test.ts."""

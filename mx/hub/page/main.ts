@@ -104,7 +104,7 @@ const details = new Map(); // /api/u/<key> of each unit the tab lays out: its pa
 let state: Pick<Shown, "units" | "members"> = { units: [], members: [] }; // those answers as the tab shows them: the shown accounts', with the user's changes
 // The unit you are in, by its session, so a reorder of the rail never moves you; null on the homepage. The tab's address
 // names it (record), and puts you there (Opening.starts).
-const kept = history.state as Phone.Step | null, waitingAsked = `${location.pathname}${location.hash}` === Links.WAITING;
+const kept = history.state as Phone.Step | null, waitingAsked = Links.listAsked(location.hash);
 let { asked, current: startsIn } = Opening.starts(location.pathname, kept, localStorage.getItem("hub:current"));
 let current = startsIn;
 let goneUnit = null; // the unit that went while you were in it, which left you on the homepage
@@ -1957,7 +1957,7 @@ async function seen(job) {
 
 const Q: { from?: any; view: Queueview.Queue["view"]; [state: string]: any } = {
   view: localStorage.getItem("hub:queue:view") === "plan" ? "plan" : "next", // the few to start now, or the matrix to plan on
-  project: "", sel: null, open: false, last: null,
+  project: "", sel: null, open: false, raised: false, last: null,
   sent: new Map(), // item id → {at, text} once the hub typed it into the session's pane
   failed: new Map(), // item id → why the hub refused
   drafts: new Map(), // item id → what is typed in its field
@@ -2227,10 +2227,20 @@ function openQueue({ stepped = false } = {}) {
   drawQueue(true);
   overlay.querySelector(".qc")?.focus();
 }
+// By the tab's address, which a key of the desktop sends it to: that key is told how the list went, since it alone can bring back the window
+// you were in.
+function raiseQueue(asks: "show" | "toggle") {
+  if (Q.open && asks === "toggle") return closeQueue();
+  if (!Q.open) openQueue();
+  Q.raised = true;
+  overlay.querySelector<HTMLElement>(".qc")?.focus();
+}
 function closeQueue({ stepped = false } = {}) {
   if (!Q.open) return;
   if (phone() && !stepped && history.state?.queue) return history.back();
   Q.open = false;
+  if (Q.raised) post(home, "/api/queue/away", { back: !stepped });
+  Q.raised = false;
   Q.later = null;
   drawQueue(true);
   Q.from?.focus?.();
@@ -3920,6 +3930,8 @@ function openOnPhone(U, url, title) {
 }
 
 addEventListener("popstate", async (e) => {
+  const asks = Links.listAsked(location.hash);
+  if (begun && !e.state && asks) { record("replaceState"); return raiseQueue(asks); }
   // an address typed that differs in its fragment alone, which the browser loads nothing for, or a step taken before the tab started
   if (!e.state || !begun) return location.reload();
   const was: Phone.Step = e.state, here = () => history.state?.unit === was.unit, now = () => Hosts.named(state.units, was.unit)?.unit ?? was.unit;
@@ -4156,7 +4168,7 @@ function begin(sought = false) {
   else if (at) frameUnit(at);
   if (front && ws.view(front)) ws.focus(front);
   if (phone()) tab.moved ? drawPhone() : startPhone(arrived);
-  if (waitingAsked) openQueue();
+  if (waitingAsked) raiseQueue(waitingAsked);
   painted().then(tabDrawn); // trellis mounts the pages meanwhile
 }
 if (answered) begin();

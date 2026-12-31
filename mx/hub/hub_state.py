@@ -101,6 +101,10 @@ class Kept:
         for q in qs:
             q.put(event)
 
+    def put_away(self, body: dict) -> tuple[int, dict]:
+        self.broadcast({"type": "queue-away", "back": body["back"]}, pages=True)
+        return 200, {"ok": True}
+
     def mark(self, what: str, body: dict) -> tuple[int, dict]:
         with self.lock:
             key = body["unit"]
