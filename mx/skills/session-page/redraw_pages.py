@@ -63,5 +63,5 @@ def at_work(session: LiveSession, transcript: Path | None) -> bool:
     return not (said and said.ended)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover: test_an_mx_put_in_place_draws_the_pages_once runs it
     main()
