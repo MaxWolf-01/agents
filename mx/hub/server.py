@@ -58,8 +58,8 @@ class Settings:
     """The hub tab's address on this host (--url), with no trailing slash."""
     tailnet: str
     """Where `tailscale serve` puts the hub's port (--tailnet), as an origin; empty where it puts none."""
-    tab_origins: tuple[str, ...]
-    """Every address a browser on this host may have the hub's tab at, the one to open it at first."""
+    port: int | None
+    """The loopback port the hub listens on (--port); None where it has its socket alone."""
     host: str
     peers: dict[str, Path]
     """The other hosts' hubs, by host name: the socket each is reached at."""
@@ -77,6 +77,12 @@ class Settings:
     lifelog: tuple[str, ...]
     """The command that runs lifelog, which `sql --json <query>` follows; empty where this hub lists no life items."""
     review: bool
+
+    @property
+    def tab_origins(self) -> tuple[str, ...]:
+        """Every address a browser on this host may have the hub's tab at, the one to open it at first."""
+        loopback = () if self.port is None else (f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}")
+        return tuple(dict.fromkeys(filter(None, (*loopback, self.url, self.tailnet))))
 
 
 class RunningCode(Protocol):
