@@ -10,6 +10,7 @@ at once. The plugin is the version on GitHub. A second run changes nothing but a
 of the user's own where a link goes is moved to ~/.local/state/mx/replaced/.
 
 With the plugin comes the service unfinished-work.service of the user's systemd: `unfinished watch` of the newest mx here, started anew.
+A version new here has it draw the pages of the open sessions anew, but for those at work.
 
 `install plugin` updates mx alone, in every base harness this machine has or in those named. JSON schema (plugin --json):
 

@@ -1,7 +1,8 @@
-"""The service `unfinished watch` of this machine, run from the newest mx it has."""
+"""The service `unfinished watch` of this machine, run from the newest mx it has, and the work that a version new here leaves it."""
 
 import getpass
 import re
+import shlex
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -9,6 +10,7 @@ from pathlib import Path
 from installing import Failed, run, say, write
 
 UNIT = "unfinished-work.service"
+REDRAWS = "skills/session-page/redraw_pages.py"  # in the plugin, what draws the pages of the open sessions anew
 LINGER = Path("/var/lib/systemd/linger")  # a file for each user whose services run without a login: loginctl(1)
 
 
@@ -55,11 +57,14 @@ def put_in_place(found: list[tuple[str, Path]], ask: Callable = run, lingers: Pa
         say(f"the mx here keeps no unfinished work, so no {UNIT}")
     else:
         write(unit_file(), unit(*mx))
+        version, plugin = mx
         if not (lingers or LINGER / getpass.getuser()).exists():
             say(f"{UNIT} runs only while this user is logged in: `loginctl enable-linger` has it start with the machine")
         try:
             for step in (("daemon-reload",), ("enable", "--quiet", UNIT), ("restart", UNIT)):
                 ask("systemctl", "--user", *step)
+            if (redraws := plugin / REDRAWS).is_file():
+                ask(plugin / "bin/unfinished", "put", f"session-pages:{version}", "--go", shlex.quote(str(redraws)))
         except Failed as why:
             return {UNIT: str(why)}
     return {}
