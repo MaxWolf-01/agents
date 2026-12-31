@@ -11,7 +11,7 @@ repos is public text, fetched without a login. $SCHOLAR_INBOX__REST_API_KEY list
 the private repos, and neither goes anywhere else.
 
     reviews   a source file of a repo of max's that is no fork and was pushed to in the last 180
-              days: its defects, each held against the file by a second run. A file that changed is read again after 30 days.
+              days, from its branch `dev` where it has one: its defects, each held against the file by a second run. A file that changed is read again after 30 days.
               skilltree's go first. Never one of a repo in LEFT_OUT, and never one that holds a secret: its result says so instead.
               Private code waits while GitHub shows `gh` no private repo of his, or Antigravity's "Enable Telemetry" is on or cannot be read;
               `drain status` says which.
@@ -84,7 +84,7 @@ def main(args: Args) -> None:
     job, now = JOBS[args.job], time.time()
     try:
         aside = json.loads(os.environ.get("DRAIN_ASIDE") or "[]")
-        due = [i for i in listed(args.job, job, now) if is_due(args.job, i, now) and i.id not in aside]
+        due = [i for i in listed(args.job, job, now) if job.may_go(i) and is_due(args.job, i, now) and i.id not in aside]
         why = job.withheld(LIST_EVERY)
         due = [i for i in due if not (why and i.private)]
         if args.left:
@@ -117,6 +117,7 @@ class Job:
     read: Callable[[Item, str, str], str]  # of an item and its text, on a budget
     secrets: Callable[[str], list[str]] = lambda text: []  # what in a text keeps it from being sent
     withheld: Callable[[float], str] = lambda within: ""  # why no private item may be sent, by an answer at most that many seconds old
+    may_go: Callable[[Item], bool] = lambda item: True  # asked of a list on disk too, which may be from before a rule
 
 
 # --- one item
@@ -292,8 +293,9 @@ def redactor_module() -> object:
 API = "https://api.github.com"
 FIRST = "skilltree"
 # What base-harness/PERMISSIONS.md keeps from Gemini, by the names under his account. agent-repos holds the agent repo of an employer's project too.
-LEFT_OUT = re.compile(r"secrets|knowledge-base|jarvis-vault|agent-repos|helferline.*|funke-.*", re.IGNORECASE)
-SOURCE = {".py", ".ts", ".tsx", ".js", ".mjs", ".sh", ".bash", ".zsh", ".nix", ".rs", ".go", ".java", ".lua", ".c", ".cpp"}
+# quartz-knowledge-base is mostly its upstream's code, though GitHub knows it as no fork.
+LEFT_OUT = re.compile(r"secrets|(quartz-)?knowledge-base|jarvis-vault|agent-repos|helferline.*|funke-.*", re.IGNORECASE)
+SOURCE = {".py", ".ts", ".tsx", ".js", ".mjs", ".svelte", ".sh", ".bash", ".zsh", ".nix", ".rs", ".go", ".java", ".lua", ".c", ".cpp"}
 NOT_READ = re.compile(r"(^|/)(tests?|fixtures?|vendor|node_modules|dist|build|old|archive|resources|prototypes?|examples?)/|(^|/)(test_|conftest)|\.(test|full|min|d)\.")
 
 
@@ -305,10 +307,12 @@ def repo_files(now: float) -> list[Item]:
     for repo in repos():
         if repo["fork"] or repo["archived"] or stamp(repo["pushed_at"]) < now - 180 * DAY or not repo["size"]:
             continue
-        name, branch, private = repo["name"], repo["default_branch"], repo["private"]
+        name, private = repo["name"], repo["private"]
+        signed = login() if private else None
+        branch = worked_on(repo, signed)
         # Private repos come and go with the login, and what they held all along is not new.
         first = before is None or private and name not in listed_before
-        for f in json.loads(fetch(f"{API}/repos/{OWNER}/{name}/git/trees/{branch}?recursive=1", login() if private else None))["tree"]:
+        for f in json.loads(fetch(f"{API}/repos/{OWNER}/{name}/git/trees/{branch}?recursive=1", signed))["tree"]:
             if not is_source(f):
                 continue
             id, version = f"{name}:{f['path']}", f["sha"]
@@ -318,12 +322,22 @@ def repo_files(now: float) -> list[Item]:
     return found
 
 
+def worked_on(repo: dict, signed: dict[str, str] | None) -> str:
+    """The branch the work goes into: `dev` where there is one, else the default branch."""
+    refs = json.loads(fetch(f"{API}/repos/{OWNER}/{repo['name']}/git/matching-refs/heads/dev", signed))  # by prefix
+    return "dev" if any(r["ref"] == "refs/heads/dev" for r in refs) else repo["default_branch"]
+
+
 def repos() -> list[dict]:
     """The repos of OWNER's that may be reviewed, the private ones where there is a login. An organization's have another owner."""
     found = json.loads(fetch(f"{API}/users/{OWNER}/repos?per_page=100&type=owner"))
     with suppress(Failed):  # private_withheld says so
         found += private_repos()
-    return [r for r in found if not LEFT_OUT.fullmatch(r["name"])]
+    return [r for r in found if not left_out(r["name"])]
+
+
+def left_out(repo: str) -> bool:
+    return bool(LEFT_OUT.fullmatch(repo))
 
 
 def private_repos() -> list[dict]:
@@ -510,7 +524,7 @@ def marked(said: str, text: str) -> str:
 
 
 JOBS = {
-    "reviews": Job(repo_files, source, review, secrets_in, private_withheld),
+    "reviews": Job(repo_files, source, review, secrets_in, private_withheld, lambda i: not left_out(i.id.partition(":")[0])),
     "posts": Job(posts, post_text, claims()),
     "papers": Job(papers, paper_text, claims(PAPER)),
 }

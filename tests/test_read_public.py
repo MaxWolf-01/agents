@@ -6,6 +6,7 @@ import http.client
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -45,7 +46,8 @@ def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
             desk.signed.append(url)
         if "/git/blobs/" in url and "raw" not in (headers or {}).get("Accept", ""):
             return json.dumps({"encoding": "base64"}).encode()
-        said = desk.web.get(url) or desk.web.get(url.partition("?")[0], public.Failed(f"{url}: HTTP 404"))
+        missing = [] if "/git/matching-refs/" in url else public.Failed(f"{url}: HTTP 404")
+        said = desk.web.get(url) or desk.web.get(url.partition("?")[0], missing)
         if isinstance(said, Exception):
             raise said
         return said if isinstance(said, bytes) else (said if isinstance(said, str) else json.dumps(said)).encode()
@@ -145,11 +147,50 @@ def test_a_private_repo_of_his_is_reviewed_and_the_login_goes_to_it_alone(desk) 
     desk.one("reviews")
     assert "text of a.py" in desk.asked[-1]
     assert list(dict.fromkeys(url.partition("?")[0] for url in desk.signed)) == [
-        f"{API}/user/repos", f"{API}/repos/max/skilltree/git/trees/main", f"{API}/repos/max/skilltree/git/blobs/sha-skilltree"]
+        f"{API}/user/repos", f"{API}/repos/max/skilltree/git/matching-refs/heads/dev", f"{API}/repos/max/skilltree/git/trees/main", f"{API}/repos/max/skilltree/git/blobs/sha-skilltree"]
+
+
+@pytest.mark.parametrize(("branches", "read"), [(["dev", "dev-old"], "src/page.svelte"), (["dev-old"], "main.py")])
+def test_a_repo_is_read_from_dev_where_it_has_that_branch(desk, branches: list[str], read: str) -> None:
+    repos(desk)
+    private(desk, "skilltree")
+    desk.web |= {f"{API}/repos/max/skilltree/git/matching-refs/heads/dev": [{"ref": f"refs/heads/{name}"} for name in branches],
+                 f"{API}/repos/max/skilltree/git/trees/dev": {"tree": [blob("src/page.svelte")]}}
+    desk.left("reviews")
+    assert listed(desk) == [f"skilltree:{read}"]
+
+
+def test_a_public_file_of_dev_is_fetched_from_dev(desk) -> None:
+    repos(desk)
+    desk.web |= {f"{API}/repos/max/tool/git/matching-refs/heads/dev": [{"ref": "refs/heads/dev"}], f"{API}/repos/max/tool/git/trees/dev": {"tree": [blob("a.py")]},
+                 f"{RAW}/tool/dev/a.py": "text on dev"}
+    desk.one("reviews")
+    assert "text on dev" in desk.asked[0]
+
+
+@pytest.mark.parametrize("error", [public.Offline, public.Failed])
+def test_a_repo_whose_branches_cannot_be_asked_for_is_not_read_from_another(desk, error: type[Exception]) -> None:
+    repos(desk, blob("a.py"))
+    desk.left("reviews")
+    older(desk, "reviews", 1)
+    repos(desk, blob("b.py"))
+    desk.web[f"{API}/repos/max/tool/git/matching-refs/heads/dev"] = error("no answer")
+    if error is public.Offline:
+        desk.left("reviews")
+    else:
+        assert "no list" in desk.ends("reviews", left=True)
+    assert listed(desk) == ["tool:a.py"]
+
+
+def test_a_repo_left_out_since_the_last_list_sends_nothing(desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    repos(desk, blob("a.py"))
+    desk.left("reviews")
+    monkeypatch.setattr(public, "LEFT_OUT", re.compile("tool"))
+    assert desk.left("reviews") == {"new": 0, "backfill": 0}
 
 
 def test_no_repo_that_is_left_out_is_ever_listed_private_or_public(desk) -> None:
-    out = ["secrets", "knowledge-base", "jarvis-vault", "agent-repos", "helferline-workspace", "Helferline", "funke-intranet"]
+    out = ["secrets", "knowledge-base", "quartz-knowledge-base", "jarvis-vault", "agent-repos", "helferline-workspace", "Helferline", "funke-intranet"]
     repos(desk, blob("a.py"))
     private(desk, "skilltree", *out)
     desk.web[f"{API}/users/max/repos"] += [REPO | {"name": name} for name in out]
