@@ -3199,13 +3199,6 @@ def the_start_form(w: World) -> None:
     failed.locator("button", has_text="start again").click()
     settles("start again opens the form as that start had it, the keyboard in its first prompt", ([str(w.code), "sonnet[1m]", "low"], "map the columns", "start-prompt", 0),
             lambda: ([v.evaluate(PICKS)[i] for i in (0, 2, 3)], words(), v.evaluate(FOCUSED), failed.count()))
-    answers.append((200, {"unit": ORCHESTRATOR, "pane": "%4", "said": "the checkout is behind"}))
-    v.keyboard.press("Control+Enter")
-    settles("a start whose checkout could not be brought up to date says so at the rail's foot", True, lambda: "; the checkout is behind" in v.locator("#log").text_content())
-    v.keyboard.press("Control+Alt+c")
-    until(lambda: PROJECTS(v), "the form's projects again")
-    v.keyboard.press("Enter")
-    prompt.fill("map the columns")
     answers.append((409, {"unit": ORCHESTRATOR, "pane": "%4", "error": "its first prompt was not typed"}))
     v.keyboard.press("Control+Enter")
     settles("a session that started without its first prompt has it in its box, for every tab", "map the columns", lambda: w.api("/api/draft", {"unit": ORCHESTRATOR})["draft"])
@@ -3236,6 +3229,11 @@ def the_start_form(w: World) -> None:
     landed = "rows => rows.findIndex(r => r.classList.contains('landed'))"
     settles("...until its session's row is in its place, washed as it arrives, and you are where you were", (place, 0, before),
             lambda: (v.locator("#units .unit").evaluate_all(landed), starting.count(), w.current()))
+    v.keyboard.press("Control+Alt+c")
+    until(lambda: PROJECTS(v), "the form's projects again")
+    answers.append((200, {"unit": ORCHESTRATOR, "pane": "%4", "said": "the checkout is behind"}))
+    v.locator("#start-line").press("Control+Enter")
+    settles("a start whose checkout could not be brought up to date says so at the rail's foot", True, lambda: "; the checkout is behind" in v.locator("#log").text_content())
 
     ph = phone_tab(w)
     ph.locator("#start-button").click()

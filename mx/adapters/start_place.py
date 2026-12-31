@@ -21,8 +21,7 @@ def machines_for_sessions(machines: Sequence[Mapping], here: str) -> list[str]:
 def brought_up(directory: Path, git: Git | None = None) -> str:
     """Fast-forward the checkout to its branch's upstream, uncommitted changes left as they are: "" where it is then up to date, or is
     no checkout of a repo with a remote; else what kept it from that."""
-    git = git or git_in(directory)
-    why = kept_behind(git)
+    why = kept_behind(git or git_in(directory))
     return f"{directory} was not brought up to date with its remote: {why}" if why else ""
 
 
@@ -59,8 +58,8 @@ def commits(count: int) -> str:
     return f"{count} commit{'s' * (count != 1)}"
 
 
-def git_in(directory: Path) -> Git:
-    def git(*args: str) -> tuple[int, str]:  # pragma: no cover: starts git; test_start_place_full_path.py holds it
+def git_in(directory: Path) -> Git:  # pragma: no cover: starts git; test_start_place_full_path.py holds it
+    def git(*args: str) -> tuple[int, str]:
         # In a session of its own, so that ssh has no terminal to ask in, and ends with git where the remote says nothing.
         process = subprocess.Popen(["git", "-C", str(directory), "-c", "safe.bareRepository=explicit", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                    env=os.environ | {"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}, start_new_session=True)
