@@ -24,11 +24,14 @@ questions, to-dos and plan steps its page holds open, its jobs that still run, a
 seen end (`left_open.py`). A page this session links from takes them over, unless a record of its own already uses one of
 their tags, and is rendered with them at once. No host but this machine is asked for any of it.
 
+Then comes what was said before (`said_before.py`): of the context that wrote the handoff everything the user typed and
+every turn record, in order, and of those further back what the user typed last, up to a bound, with the paths of the rest.
+
 A job then reads that session for the threads the user raised in it that have no home, and files a ticket for each
 (`thread_reader.py`), once for a session whichever of its handoffs is picked up first. MX_THREAD_READER=off turns it off.
 
 `--after` stands in for the handoff where a context was cleared and wrote none: its page is linked and what it left open
-is printed, and nothing is retired or read for threads.
+and what was said before are printed, and nothing is retired or read for threads.
 
 What it did is said on stderr, before the handoff, with the command that shows the handoff again
 from git. Exits 1, saying why and having done nothing, where the file is no handoff directly under
@@ -68,6 +71,7 @@ import found_threads  # noqa: E402
 import out_of_reach  # noqa: E402
 from left_open import ASK_S, BIN, CARRIED, Ask, asked, left_open, line_of, put_on_page, said  # noqa: E402
 from live_hook import locked  # noqa: E402
+from said_before import SHOWS, said_before  # noqa: E402
 from session_dir import left_alone  # noqa: E402
 from session_page import (  # noqa: E402
     HANDOFF, PAGE, PAGES, PREVIOUS, RecordError, account, draws_pages, goes_on_in, located, make_session_directory, pages_directory, predecessor, read_session,
@@ -81,6 +85,11 @@ READING = """# Threads without a home
 
 The job `{name}` reads what the user typed in the context before for threads that have no home, and files a ticket for each.
 It takes about half a minute and holds nothing up. Once its end reaches you, do what `job log {name} all` says.
+
+"""
+# First in what is printed, since a shell tool that cuts a long output short keeps its start.
+LENGTH = """Read all {length:,} characters of this. Where your shell tool cut it short, it names the file that holds the whole: read that file to its end.
+Where it names none, print it again into a file and read that: `{again} > <file>`.
 
 """
 
@@ -124,23 +133,23 @@ def pick_up(handoff: Path, renders: Callable[..., object], starts: Callable[...,
     say(f"linked: {linked}")
     which, missing = recorded(text)
     say(f"recorded: {which}")
-    brought = brings(continues(text))
+    brought, heard = brings(continues(text)), hears(continues(text))
     held = git(handoff, "rev-parse", "HEAD").stdout.strip()
     retired, failed = retire(handoff)
     say(f"retired: {retired}")
     reading = read_for_threads(handoff, held, continues(text), starts)  # after that commit: it commits tickets in the same repo
     render_with(renders, before)
-    # the status comes first: a tool that cuts a long output short keeps its start
-    print(missing + brought + reading + text, end="" if text.endswith("\n") else "\n", flush=True)
+    again = f"({SHOWS} {continues(text)}; git -C {handoff.parents[1]} show {held}:handoffs/{handoff.name})"
+    print(led(missing + brought + reading, heard, again, text), end="" if text.endswith("\n") else "\n", flush=True)
     return failed
 
 
 def go_on_after(session: str, renders: Callable[..., object], ask: Ask = asked) -> None:
     linked, before = link(session)
     say(f"linked: {linked}")
-    brought = brings(session, ask)
+    brought, heard = brings(session, ask), hears(session)
     render_with(renders, before)
-    print(brought or f"The context before, {session}, left nothing open.\n", end="")
+    print(led(brought or f"The context before, {session}, left nothing open.\n" + "\n" * bool(heard), heard, f"{SHOWS} {session}"), end="")
 
 
 def render_with(renders: Callable[..., object], before: Path | None) -> None:
@@ -159,7 +168,14 @@ def preview(session: str, ask: Ask = asked) -> None:
         say(f"no page of session {session} on this host")
     elif not left:
         say(f"session {session} left nothing open")
-    print(said(left, f"`turns/{CARRIED}` in this session's directory"), end="")
+    told = said(left, f"`turns/{CARRIED}` in this session's directory")
+    print(led(told and f"{told}\n", heard_in(session), f"{SHOWS} {session}"), end="")
+
+
+def led(opens: str, heard: str, again: str, handoff: str = "") -> str:
+    """All that is printed, led by its length where what was said before makes it long, and by the command that prints it `again`."""
+    text = opens + heard + handoff
+    return LENGTH.format(length=len(text), again=again) + text if heard else text
 
 
 def brings(before: str, ask: Ask = asked) -> str:
@@ -174,6 +190,20 @@ def brings(before: str, ask: Ask = asked) -> str:
         return ""
     record = put_on_page(left)
     return f"{told}\n" if (told := said(left, str(record or ""))) else ""
+
+
+def hears(before: str) -> str:
+    """What the contexts before this one said, the last of them `before`."""
+    return "" if not before or before == session_id() else heard_in(before)
+
+
+def heard_in(context: str) -> str:
+    """What was said in the context and those before it. Whatever fails in reading it keeps no handoff from being picked up."""
+    try:
+        return said_before(context)
+    except Exception as why:
+        say(f"said before: not known: {type(why).__name__}: {why}")
+        return ""
 
 
 def read_for_threads(handoff: Path, held: str, before: str, starts: Callable[..., str]) -> str:

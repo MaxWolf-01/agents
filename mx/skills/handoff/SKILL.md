@@ -18,12 +18,13 @@ A context checkpoint says where the context stands and asks for this judgment ag
 A dispatched worker hands off when its contract says.
 
 End the turn with the handoff committed.
-The next context knows only the file: what you learn, do or are told after the commit goes into it, committed again, before the turn ends.
+The next context knows only the file and what is brought beside it (below): what you learn or do after the commit goes into the file, committed again, before the turn ends.
 
 ## A home for each thread
 
 A handoff points to a thread's home and never is one: what stands only there lasts one context.
-First run `<base directory>/pickup.py --preview <this session's id>`, which prints what the next context is brought anyway: correct your page where that is wrong, and leave it out of the file.
+First run `<base directory>/pickup.py --preview <this session's id>`, which prints what the next context is brought anyway: what is left open, and every message the user typed in this context with each turn record, whole. Of the contexts further back it is brought the user's newest messages only.
+Correct your page where it is wrong, and leave all of this out of the file.
 Then walk the conversation start to end, the handoff you picked up included, and give each thread without a home its own (`/mx:tracker`):
 
 - a decision, rejection or preference: the ticket it rules, in the user's words, with their reason; where that is retired, the open ticket it still binds, else the ADR or file it rules.
@@ -32,15 +33,15 @@ Then walk the conversation start to end, the handoff you picked up included, and
 - commit your edits, and move a file still needed out of `/tmp` and `/var/tmp`, into a repo or beside your page.
 
 Done when each thread that must outlast the next context is finished or has a home.
-A dispatched worker writes no ticket, so its handoff carries what would go on one.
+A dispatched worker writes no ticket and its successor is brought nothing, so its handoff carries what would go on a ticket and what it was told.
 
 ## What it carries
 
 Write what the next context needs and neither the preview, the tracker, git nor `dispatch ctl probe` shows, with the path of each thread's home:
 
 1. **What comes first.** The next context's first step, and the skills and files it starts from, those that shaped your thinking marked MUST READ.
-2. **Every open thread.** What the user approved of it, and what holds it ("after this has landed", "let's postpone this"), each in their words, or that nothing does. What nothing holds, the next context starts or dispatches at once, to brainstorm, prototype or build. What they have not approved it builds to be shown, and lands only on their yes. Each of N successors is told which threads are its own.
-3. **What you understood.** How the user wants the work done, which calls are yours and unconfirmed, what you doubt.
+2. **Every open thread.** What the user approved of it, and what holds it ("after this has landed", "let's postpone this"), or that nothing does: by the time of their message where the preview has it, else in their words. What nothing holds, the next context starts or dispatches at once, to brainstorm, prototype or build. What they have not approved it builds to be shown, and lands only on their yes. Each of N successors is told which threads are its own.
+3. **What you understood** and no message or record says: how the user wants the work done, which calls are yours and unconfirmed, what you doubt.
 4. **What was tried and dropped, and what went wrong**, with the reason, and each trap ahead, with the way around it.
 5. **Peers**, if there were any. What each session it exchanged messages with, by its code, still expects of this one, and what this one still waits for from it. The session keeps its own code and mailbox, so no peer has to be told of the change.
 

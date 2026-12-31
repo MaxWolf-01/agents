@@ -471,10 +471,10 @@ def test_a_preview_prints_what_a_pickup_would_and_changes_nothing(session: Sessi
 
 
 @pytest.mark.parametrize("before, why", [(NEW, "left nothing open"), (NEXT, "no page of session")], ids=["nothing left open", "no page here"])
-def test_a_preview_with_nothing_to_print_says_why(session: Session, in_process: Callable[..., subprocess.CompletedProcess], before: str, why: str) -> None:
+def test_a_preview_with_nothing_left_open_says_why(session: Session, in_process: Callable[..., subprocess.CompletedProcess], before: str, why: str) -> None:
     session(NEW, "---\ndate: 2026-12-20\n---\n\n# All done\n")
     done = in_process(lambda: pickup.preview(before, no_runs))
-    assert (done.returncode, done.stdout) == (0, "") and why in done.stderr
+    assert done.returncode == 0 and "Left open" not in done.stdout and why in done.stderr
 
 
 def test_a_context_cleared_with_no_handoff_is_gone_on_from(session: Session, home: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
