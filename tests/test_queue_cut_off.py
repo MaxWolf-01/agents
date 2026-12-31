@@ -166,7 +166,8 @@ class LinesComeAndGo(RuleBasedStateMachine):
         before = self.fleet.asks(on)
         with self.fleet.as_(on), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(SystemExit):
             command.run([])
-        self.was_dropped(on, before - self.fleet.asks(on))
+        # One that leads no more takes the other's workers off its list too, with the first answer it hears.
+        self.was_dropped(on, {one for one in before - self.fleet.asks(on) if isinstance(command, queue.Drop) and one[0].endswith(f"-{command.name}")})
 
     def was_dropped(self, on: str, asks: set[tuple[str, float]]) -> None:
         self.dropped |= asks
