@@ -2975,7 +2975,7 @@ def rail(r: Row) -> str:
     full = f"{100 * held / r.window:.0f}% full" if r.window else f"{thousands(held)} held" if held else ""
     says = ", ".join(filter(None, [clock(r), full and f"context {full}", "what the turn took"]))
     return (f'<span class="rail"><button type="button" class="meta v-meta" tabindex="-1" data-tip="" aria-label="{esc(says)}" aria-keyshortcuts="m">'
-            f'<span class="when">{esc(clock(r))}</span>{f"<span>{full}</span>" if full else ""}<template>{turn_card(r)}</template></button></span>')
+            f'<span class="when">{esc(clock(r))}</span>{f"""<span class="held">{full}</span>""" if full else ""}<template>{turn_card(r)}</template></button></span>')
 
 
 def turn_card(r: Row) -> str:
@@ -3019,10 +3019,6 @@ def sizes_of(r: Row) -> str:
 def typed_in(turn: Turn | Chat) -> tuple[str, ...]:
     """The messages the user typed: a transcript of Claude Code holds a job's messages as the user's."""
     return tuple(m for m in turn.messages if not JOB_SAYS.match(m))
-
-
-def plural(n: int, what: str) -> str:
-    return f"{n:,} {what}{'s' * (n != 1)}"
 
 
 def percent(n: int, of: int) -> str:

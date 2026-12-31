@@ -876,7 +876,7 @@ with sync_playwright() as pw:
             out["small"] |= page.evaluate(SMALL)
             page.keyboard.press("?")
             out["small"] |= page.evaluate(SMALL)
-            out["held"].append(page.evaluate("[...document.querySelectorAll('.rail .when, .rail .ctx, .opttab th, #log .size, #log .label, .turn code')].map((el) => el.className || el.localName)"))
+            out["held"].append(page.evaluate("[...document.querySelectorAll('.rail .when, .rail .held, .opttab th, #log .size, #log .label, .turn code')].map((el) => el.className || el.localName)"))
             context.close()
     elif scenario == "log":
         # the drawer as the reader sees it: open or not, the turn it names, each step's line
@@ -1958,7 +1958,7 @@ def test_no_text_is_smaller_than_twelve_and_a_half_pixels(rendered: tuple[Path, 
     write_page(read_session(page.parent, spoken), datetime.now())
     seen = probe(page, "small_text", widths=(WIDTHS[0], WIDTHS[-1]))
     for held in seen["held"]:
-        assert {"when", "ctx", "th", "size", "label", "code"} <= set(held), f"not the page meant: {held}"
+        assert {"when", "held", "th", "size", "label", "code"} <= set(held), f"not the page meant: {held}"
     assert seen["small"] == {}
 
 
