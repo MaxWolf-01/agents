@@ -1565,3 +1565,23 @@ def test_an_automatic_chat_turn_alone_is_its_own_row(tmp_path: Path) -> None:
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
+
+
+def test_a_ticket_an_item_leans_on_is_an_icon_after_its_headline_and_no_row_of_its_links(tmp_path: Path) -> None:
+    directory, transcript = todo_session(tmp_path, transcript_turns=True)
+    (directory / "turns" / "03.md").write_text(
+        "---\ndate: 2026-10-30\n---\n\n# Asked\n\n## Questions\n\n- [Q2] **Tell the user?**\n  - (a) Yes\n  - (b) No\n"
+        "  - [The notice](agent/tickets/notice.md): what it is for\n  - [The drawing](agent/show/q2.html): both ways\n")
+    card = elements(render_session(directory, transcript, now=NOW), "q2")["q2"]
+    icon = re.search(r'<a class="tk"[^>]*>', card)[0]
+    assert "agent/tickets/notice.md" in icon and "what it is for" in icon and 'aria-label="Ticket: The notice"' in icon
+    assert [text for _, text in anchors(card[card.index('class="links"'):])] == ["The drawing"]
+
+
+def test_what_landed_before_the_context_began_is_marked_at_none_of_its_turns(tmp_path: Path) -> None:
+    before, _ = write_session(tmp_path / SESSIONS / "11111111-0000-4000-8000-000000000000", [{"asks": [], "answered": {}, "superseded": {}}])
+    directory, transcript = todo_session(tmp_path, transcript_turns=True)
+    (directory / "previous").write_text(before.name)
+    (directory / "plan").write_text("done Dug the well | landed 2001-01-01\ndone Laid the pipe | landed 2099-01-01\n")
+    page = html.unescape(render_session(directory, transcript, now=NOW))
+    assert '"words": "Laid the pipe"' in page and "Dug the well" not in page
