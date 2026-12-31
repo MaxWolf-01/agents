@@ -39,6 +39,7 @@ class Status:
     lasted: int | None  # seconds from its first entry to its last
     context_used: float  # in percent
     context_tokens: int
+    context_window: int  # the most tokens its context can hold; 0 where nothing says
     limits: tuple[Limit, ...]  # as they are drawn, those of the same models together
     # A number that differs after each answer and stays at a redraw, where the base harness hands `limits` on from the
     # session's last answer; None where it reads them apart from the answers, and only a change of theirs says they are new.
@@ -61,7 +62,7 @@ def keep_status(adapter, status: Status, now: float) -> None:
     """Keep limits that are new in the log of each plan's use, and `status` as the session's last:
 
         {"harness": str, "session": str, "home": str, "account": str, "at": float, "model": str, "effort": str,
-         "context": {"used": float, "tokens": int},
+         "context": {"used": float, "tokens": int}, "context_window": int,
          "limits": [{"id": str, "window": str, "seconds": int, "used": float, "resets_at": float|null, "models": str}],
          "limits_at": float|null, "answer_mark": float|null}
 
@@ -81,7 +82,7 @@ def keep_status(adapter, status: Status, now: float) -> None:
                 keep_use(f"{adapter.name}/{account}", [limit], now)
     write_whole(path, plan | {
         "session": status.session, "at": now, "model": status.model, "effort": status.effort,
-        "context": {"used": status.context_used, "tokens": status.context_tokens},
+        "context": {"used": status.context_used, "tokens": status.context_tokens}, "context_window": status.context_window,
         "limits": limits, "limits_at": limits_at, "answer_mark": status.answer_mark})
 
 

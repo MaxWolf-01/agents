@@ -695,7 +695,7 @@ const foldLinks = (on = !column.classList.contains("folded")) => {
   column.classList.toggle("folded", on)
   foldLinksButton.setAttribute("aria-expanded", !on)
   foldLinksButton.setAttribute("aria-label", on ? "show the links" : "fold the links")
-  foldLinksButton.dataset.tip = on ? "Show the links" : "Fold the links\nThe turns get the room."
+  foldLinksButton.dataset.tip = on ? "Show the links" : "Fold the links\nThe turns and the tasks get the room."
   refade()
 }
 const linkFolds = [...column.querySelectorAll(".more-links")]
@@ -992,11 +992,23 @@ const unnamed = () => { if (typed !== null) { typed = null; say("") } }
 
 // ---- tooltips
 
-// An element's `data-tip` shows below it, or above it where the window ends, after 750 ms of hover, centred on it and kept inside the window: an
+// An element's `data-tip`, or the `<template>` it holds in its place, shows below it, or above it where the window ends, after 750 ms of hover, centred on it and kept inside the window: an
 // overlay fixed to the window, so a pane that clips its overflow cannot cut it off.
 const tipBox = Object.assign(document.createElement("div"), { className: "tip", role: "tooltip" })
 document.body.append(tipBox)
 let tipFor = null, tipTimer = null
+const showTip = (el) => {
+  if (!el.isConnected) return  // the log drew its steps again under the pointer
+  tipFor = el
+  const card = el.querySelector(":scope > template")
+  // the first line is the tooltip's title, the rest what it says beneath
+  const [first, ...rest] = el.dataset.tip.split("\n")
+  tipBox.replaceChildren(...(card ? [card.content.cloneNode(true)] : [Object.assign(document.createElement("b"), { textContent: first }), ...(rest.length ? ["\n" + rest.join("\n")] : [])]))
+  const r = el.getBoundingClientRect(), w = tipBox.offsetWidth, h = tipBox.offsetHeight
+  tipBox.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2))}px`
+  tipBox.style.top = `${r.bottom + 6 + h > innerHeight ? r.top - 6 - h : r.bottom + 6}px`
+  tipBox.classList.add("on")
+}
 const hideTip = () => { clearTimeout(tipTimer); tipFor = null; tipBox.classList.remove("on") }
 document.addEventListener("pointermove", (e) => {
   const el = e.target.closest && e.target.closest("[data-tip]")
@@ -1004,17 +1016,19 @@ document.addEventListener("pointermove", (e) => {
   hideTip()
   if (!el) return
   tipFor = el
-  tipTimer = setTimeout(() => {
-    if (!el.isConnected) return  // the log drew its steps again under the pointer
-    // the first line is the tooltip's title, the rest what it says beneath
-    const [first, ...rest] = el.dataset.tip.split("\n")
-    tipBox.replaceChildren(Object.assign(document.createElement("b"), { textContent: first }), ...(rest.length ? ["\n" + rest.join("\n")] : []))
-    const r = el.getBoundingClientRect(), w = tipBox.offsetWidth, h = tipBox.offsetHeight
-    tipBox.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2))}px`
-    tipBox.style.top = `${r.bottom + 6 + h > innerHeight ? r.top - 6 - h : r.bottom + 6}px`
-    tipBox.classList.add("on")
-  }, 750)
+  tipTimer = setTimeout(showTip, 750, el)
 })
+// a press on a turn's time shows its card at once, which is how a finger gets it, and the next press anywhere puts it away
+const tipOf = () => (tipBox.classList.contains("on") ? tipFor : null)
+let putAway = null
+document.addEventListener("pointerdown", () => { putAway = tipOf(); hideTip() }, true)
+document.addEventListener("click", (e) => { const el = e.target.closest?.(".rail .meta"); if (el && el !== putAway) showTip(el) })
+const toggleCard = (block) => {
+  const el = block?.querySelector(".rail .meta")
+  if (!el) say("no turn yet")
+  else if (tipOf() === el) hideTip()
+  else showTip(el)
+}
 document.addEventListener("pointerout", (e) => { if (!e.relatedTarget) hideTip() })
 document.addEventListener("scroll", hideTip, true)
 
@@ -1055,7 +1069,7 @@ const sources = JSON.parse(document.getElementById("sources").textContent)
 const copyTurn = (b) => {
   if (!b) { say("no turn yet"); return }
   write(sources[b.id], b.querySelector(".copy-turn"))
-  say(`copied ${b.matches(".chat") ? "the chat turn" : "turn " + numberOf(b)} as markdown`)
+  say(`copied ${b.matches(".chat") ? "the turn" : "turn " + numberOf(b)} as markdown`)
 }
 const copySession = (source, el) => {
   if (!blocks.length) { say("no turn yet"); return }

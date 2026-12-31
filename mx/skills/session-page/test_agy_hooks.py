@@ -4,6 +4,7 @@ gets from the same hooks, told in the answers agy reads. Run: pytest test_agy_ho
 
 import io
 import json
+import re
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -21,7 +22,7 @@ import session_page
 import start_hook
 import stop_hook
 import write_hook
-from session_checks import ACCOUNT_VARIABLE, logged
+from session_checks import ACCOUNT_VARIABLE, logged, text_of
 
 SESSION = "a97e55e5-0000-4000-8000-000000000000"
 BEFORE = "bef0e000-0000-4000-8000-000000000000"
@@ -124,7 +125,8 @@ def test_a_turn_that_ends_on_a_reply_is_on_the_page_with_its_message_steps_and_t
     assert session_page.account_name(agy.directory) == "", "the account of the claude that started agy is not agy's"
     page = (agy.directory / "index.html").read_text()
     assert "load the second bank" in page and "Both banks load." in page
-    assert "cached input: 18,000 tokens\nuncached input: 4,000 tokens" in page and "output: 100 tokens" in page
+    card = text_of(re.search(r"<template>(<span class=\"turn-card\".*?)</template>", page, re.S)[1])
+    assert re.search(r"cache\W*18\.0k.*new input\W*4\.0k.*written by the model\W*100\b", card, re.S), card
     assert all(text in (agy.directory / session_page.LOG).read_text() for text in ("Load the bank", "make load", "2 banks"))
     assert logged(attended, "opened")[-1]["opened"] == f"would open {agy.directory / 'index.html'}"
 

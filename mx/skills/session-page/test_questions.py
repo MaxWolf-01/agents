@@ -75,9 +75,10 @@ def test_a_question_asked_in_a_chat_turn_leads_to_it_and_its_icon_says_what_it_i
     here = Context(FIRST)
     chat = here.chat("why?", "The bearing is worn.")
     here.found(chat, ("Why is the pump loud?", "The bearing is worn."))
-    row = rows(here.render().read_text())["Why is the pump loud?"]
+    page = here.render().read_text()
+    row, ended = rows(page)["Why is the pump loud?"], re.search(r'class="ended">([^<]+)<', elements(page, chat)[chat])[1]
     assert [a["href"] for a, _ in anchors(row)] == [f"#{chat}"]
-    assert re.search(r'<span class="v-num ask-turn" role="img" aria-label="[^"]*chat[^"]*" data-tip="[^"]*bearing', row)
+    assert re.search(r'<span class="v-num ask-turn" role="img" aria-label="the turn of ([^"]*)" data-tip="The turn of \1\n[^"]*bearing', row)[1] == ended
 
 
 def test_a_context_whose_transcript_is_gone_is_named_as_one_whose_questions_may_be_missing() -> None:

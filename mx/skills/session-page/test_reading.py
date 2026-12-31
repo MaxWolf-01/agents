@@ -28,10 +28,11 @@ from pathlib import Path
 import pytest
 from hypothesis import HealthCheck, given, settings, strategies as st
 
+import base_harness
 import session_page
 import steps
 from session_page import Chat, RecordError, chat_path, chat_record, read_chat, read_session, read_turn, render_session, stamp_written
-from session_checks import BEFORE_IT, RECORD_05, SESSION, SPOKEN_AFTER, TASK_DONE, TURN_ENDED, appended, with_write, elements, followed, messages_of, project_of, rows_of, sections_of, text_of, view_of
+from session_checks import BEFORE_IT, RECORD_05, Context, SESSION, SPOKEN_AFTER, TASK_DONE, TURN_ENDED, appended, with_write, elements, followed, messages_of, project_of, rows_of, sections_of, text_of, view_of
 
 NOW = datetime(2026, 9, 23, 2, 30)
 
@@ -788,49 +789,58 @@ def reply(at: str, id: str, block: dict, input: int, cached: int, output: int) -
     return json.dumps({"type": "assistant", "timestamp": at, "message": {"id": id, "role": "assistant", "content": [block], "usage": usage}})
 
 
-def test_a_turn_shows_what_it_consumed_and_produced_and_each_prompt_its_size(worked_example: Path, transcript: Path, tmp_path: Path) -> None:
-    """session-page-keys-and-sizes: a reply's tokens count once, as its last block's entry has them, however many
-    entries its blocks take; the model consumes a prompt and a tool's result, and produces its thinking, its text and a
-    tool's request. A prompt shows its bytes, its tokens on hover. session-page-sizes-drawn-cleanly: a turn shows its
-    tokens by the rate each kind is billed at, cached input, uncached input (written to the cache or not) and output,
-    each after its own glyph, with no word or separator beside them, and the split and the bytes on hover."""
+def test_a_turns_card_says_what_it_took_how_full_the_context_was_and_how_much_the_user_wrote(worked_example: Path, transcript: Path, tmp_path: Path) -> None:
+    """A reply's tokens count once, as its last block's entry has them, however many entries its blocks take. The context
+    is what the turn's last request sent, whatever the ones before it did, against the window the status line last named."""
     worked = with_work(
         transcript, tmp_path / "t.jsonl",
         json.dumps({"type": "user", "timestamp": "2026-09-22T22:04:00Z", "message": {"role": "user", "content": "Größer, bitte"}}),
-        reply("2026-09-22T22:05:00Z", "msg_a", {"type": "thinking", "thinking": "abcd", "signature": "x"}, 10, 100, 3),
-        reply("2026-09-22T22:05:01Z", "msg_a", call("Bash", "b", command="ls"), 10, 100, 7),
+        reply("2026-09-22T22:05:00Z", "msg_a", {"type": "thinking", "thinking": "abcd", "signature": "x"}, 10, 4000, 3),
+        reply("2026-09-22T22:05:01Z", "msg_a", call("Bash", "b", command="ls"), 10, 4000, 7),
         came_back("2026-09-22T22:05:02Z", "b", "é"),
-        reply("2026-09-22T22:06:00Z", "msg_b", {"type": "text", "text": "ok"}, 1, 200, 2),
+        reply("2026-09-22T22:06:00Z", "msg_b", {"type": "text", "text": "ok"}, 1, 1000, 2),
     )
     before, after = (session_page.read_session(worked_example, t).spent["t03"] for t in (transcript, worked))
-    assert before.cache_read_tokens == before.cache_write_tokens == before.input_tokens == before.output_tokens == 0, "the sample has no usage"
-    # each reply's last usage: 100 + 200 cache reads, 5 + 5 cache writes, 10 + 1 other input, 7 + 2 output;
     # 15 bytes of prompt and 2 of result; 4 of thinking, 16 of `{"command":"ls"}` and 2 of text
-    assert (after.cache_read_tokens, after.cache_write_tokens, after.input_tokens, after.output_tokens,
-            after.consumed_bytes - before.consumed_bytes, after.produced_bytes - before.produced_bytes) == (300, 10, 11, 9, 17, 22)
-    page = render_session(worked_example, worked, now=NOW)
-    head = re.search(r'<details class="turn[^"]*" id="t03".*?</summary>', page, re.S).group(0)
-    spent = re.search(r'<span class="spent".*?</span></span>', head, re.S).group(0)
-    assert amounts(spent) == [("cached", "300"), ("read", "21"), ("wrote", "9")]
-    assert text_of(spent).split() == ["300", "21", "9"], "no word or separator beside the counts"
-    tip = html.unescape(re.search(r'data-tip="([^"]*)"', spent).group(1))
-    assert tip.splitlines() == ["cached input: 300 tokens", "uncached input: 21 tokens, 10 written to the cache", "output: 9 tokens",
-                                f"bytes: {before.consumed_bytes + 17:,} read, {before.produced_bytes + 22:,} written"], "the detail, on hover"
-    plain = render_session(worked_example, transcript, now=NOW)
-    turn_04 = re.search(r'<details class="turn[^"]*" id="t04".*?</details>', plain, re.S).group(0)
-    counted = re.findall(r'<span data-tip="(\d+ messages)">(.*?</span>)</span>', turn_04)
-    n = len(SAMPLE["04"])
-    assert [(tip, amounts(shown)) for tip, shown in counted] == [(f"{n} messages", [("messages", str(n))])], \
-        "turn 04's prompts, counted behind the glyph that says what is counted"
-    sizes = [(html.unescape(tip), shown) for tip, shown in re.findall(r'<span class="(?:v-meta )?size" data-tip="([^"]*)">(.*?)</span>', page)]
-    assert ("15 bytes, ≈4 tokens", "15 B") in sizes, "13 characters, two of them two bytes each, and no glyph: a prompt has no direction"
-    assert n > 1 and re.findall(r'data-tip="(your messages?): [\d,]+ bytes', turn_04) == ["your messages"], \
-        "a turn's own count stands away from them, so it says whose text it counts"
+    assert (after.consumed_bytes - before.consumed_bytes, after.produced_bytes - before.produced_bytes) == (17, 22)
+    unknown = card_of(worked_example, worked, "t03")
+    # 4000 + 1000 from the cache, 10 + 5 + 1 + 5 new, 7 + 2 written, of 5030; the last request sent 1000 + 5 + 1, after a compaction
+    assert unknown["read from the cache"] == ["5.0k", "99.4%"]
+    assert unknown["new input"] == ["21", "0.4%"] and unknown["written by the model"] == ["9", "0.2%"]
+    assert unknown["context at the end"] == ["1.0k", ""], "no status line has said how much it can hold"
+    status = base_harness.statuses() / f"{session_page.read_session(worked_example, worked).id}.json"
+    status.parent.mkdir(parents=True)
+    status.write_text(json.dumps({"context_window": 16_000}))
+    assert card_of(worked_example, worked, "t03")["context at the end"] == ["1.0k of 16k", "6.3%"]
+    status.write_text(json.dumps({"context_window": 800}))
+    assert card_of(worked_example, worked, "t03")["context at the end"] == ["1.0k", ""], "a window it does not fit in is another model's"
 
 
-def amounts(html_text: str) -> list[tuple[str, str]]:
-    """Each count in a piece of the page, after the glyph that says what it counts."""
-    return re.findall(r'<use href="#g-(\w+)"/></svg>([^<]*)</span>', html_text)
+def test_a_turns_card_gives_the_size_of_what_the_user_typed_and_leaves_out_a_jobs_message() -> None:
+    here = Context(SESSION)
+    here.turn("Größer, bitte", "x")
+    here.turn("Job lint ended with exit 0 after 2 min: `make`.", "x")
+    page = here.render()
+    cards = [card_in(page.read_text(), turn) for turn in ("t01", "t02")]
+    assert cards[0]["your message"] == ["15 B", "≈4 tokens"], "13 characters, two of them two bytes each"
+    assert not [name for name in cards[1] if name.startswith("your")]
+
+
+def test_a_turns_card_counts_the_users_messages_and_a_turn_with_no_tokens_shows_none(worked_example: Path, transcript: Path) -> None:
+    card, typed = card_of(worked_example, transcript, "t04"), SAMPLE["04"]
+    assert len(typed) > 1 and f"your {len(typed)} messages" in card
+    assert not {"read from the cache", "context at the end"} & card.keys(), "the sample has no usage"
+
+
+def card_of(directory: Path, transcript: Path, turn: str) -> dict[str, list[str]]:
+    """The rows of a turn's card: each name, then its values."""
+    return card_in(render_session(directory, transcript, now=NOW), turn)
+
+
+def card_in(page: str, turn: str) -> dict[str, list[str]]:
+    card = re.search(rf'id="{turn}".*?<template>(.*?)</template>', page, re.S)[1]
+    rows = re.findall(r'<span class="name">(.*?)</span><span>(.*?)</span><span>(.*?)</span>', card)
+    return {name: values for name, *values in rows}
 
 
 def test_work_after_a_message_no_record_answers_yet_is_on_no_turn(worked_example: Path, transcript: Path, tmp_path: Path) -> None:

@@ -55,7 +55,7 @@
     const n = under(e), t = ticks[n]
     if (!t) return
     const rows = askedIn(blocks[n])
-    fly.innerHTML = `<span class="v-meta">${esc(t.querySelector(".of").textContent)} · ${esc(t.dataset.when)}</span>${esc(t.querySelector(".hl").textContent)}` +
+    fly.innerHTML = `<span class="v-meta">${esc([t.querySelector(".of").textContent, t.dataset.when].filter(Boolean).join(" · "))}</span>${esc(t.querySelector(".hl").textContent)}` +
       (rows.length ? rows.slice(0, MOST).map((row) => { const s = asks.stateOf(row); return `<div class="fly-ask" data-state="${s}"><span class="ask-state"></span><span><em>You asked. ${asks.MEANS[s][0]}</em>${esc(titleOf(row))}</span></div>` }).join("") +
         (rows.length > MOST ? `<div class="says">and ${rows.length - MOST} more</div>` : "") : `<div class="says">A line is a turn you asked no question in.</div>`)
     fly.hidden = false
