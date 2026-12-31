@@ -2091,7 +2091,7 @@ const QUEUE_ACTS: Record<Exclude<NameOf<Queue.QueueDo>, "close" | "project" | "v
   upload: (i) => fieldOf(i).picker.click(),
   enter: (i) => {
     if (!i.u) return note(`${plain(i.title)}: no session asks it`);
-    closeQueue({ stepped: true }); // so a phone's back gesture comes back to the list
+    closeQueue({ stepped: true, wentOn: true }); // stepped so a phone's back gesture comes back to the list
     frameUnit(i.u.unit);
   },
   pane: async (i) => { const a = await post(i.host, "/api/jump", { unit: i.u.unit }); note(a.ok ? `jumped to ${a.pane ?? "its pane"}` : `not jumped: ${a.error}`); },
@@ -2227,19 +2227,17 @@ function openQueue({ stepped = false } = {}) {
   drawQueue(true);
   overlay.querySelector(".qc")?.focus();
 }
-// By the tab's address, which a key of the desktop sends it to: that key is told how the list went, since it alone can bring back the window
-// you were in.
+// By the tab's address, as a key of the desktop shows it; closeQueue says how such a list was closed.
 function raiseQueue(asks: "show" | "toggle") {
   if (Q.open && asks === "toggle") return closeQueue();
   if (!Q.open) openQueue();
   Q.raised = true;
-  overlay.querySelector<HTMLElement>(".qc")?.focus();
 }
-function closeQueue({ stepped = false } = {}) {
+function closeQueue({ stepped = false, wentOn = false } = {}) {
   if (!Q.open) return;
   if (phone() && !stepped && history.state?.queue) return history.back();
   Q.open = false;
-  if (Q.raised) post(home, "/api/queue/away", { back: !stepped });
+  if (Q.raised) post(home, "/api/queue/away", { back: !wentOn });
   Q.raised = false;
   Q.later = null;
   drawQueue(true);
