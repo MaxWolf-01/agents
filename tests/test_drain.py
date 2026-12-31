@@ -1469,14 +1469,15 @@ def test_a_machine_that_has_nothing_to_start_now_leaves_what_was_due_in_the_stat
     assert retros_of(own)["left"] == {"claude/personal": {**DUE, "new": 0}}
 
 
-def test_every_job_of_this_repo_loads_and_those_on_gemini_are_the_ones_cleared_for_it(own) -> None:
+def test_every_job_of_this_repo_loads_and_those_on_antigravity_are_the_ones_cleared_for_it(own) -> None:
     own.monkeypatch.setattr(drain, "JOBS", drain.REPO / "drain/jobs")
     jobs, errors = drain.load_jobs()
     assert errors == []
     for job in jobs.values():
         assert all(os.access(part, os.X_OK) for part in job.command if part.startswith(str(drain.REPO)))
-    # A name more is a decision: whatever such a job reads on Gemini has to be public text.
+    # A name more is a decision: whatever such a job reads on Antigravity has to be public text.
     assert {name for name, job in jobs.items() if BUDGET in job.budgets} == {"papers", "posts", "reviews", "videos"}
+    assert {name for name, job in jobs.items() if "agy/3p" in job.budgets} == {"papers", "posts", "reviews"}
 
 
 @pytest.mark.parametrize(("week", "why"), [*((week, "the meter said ") for week in (
