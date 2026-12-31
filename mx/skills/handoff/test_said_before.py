@@ -20,12 +20,12 @@ import pytest
 from hypothesis import example, given, strategies as st
 
 import pickup
-import said_before
-from said_before import FURTHER_BACK, further_back
+from said_before import FURTHER_BACK, Typed, further_back
 
 IDS = [f"{n}0000000-0000-0000-0000-000000000000" for n in range(1, 10)]
 OLD, NEW = IDS[:2]
 PEER = '<cross-session-message from-name="lead" from-mode="prompting">\nmerged, the tree is yours\n</cross-session-message>'
+MAIL = "[k3f2 (the ledger)] merged,\nthe tree is yours\n\n(To answer: `sessions tell --to k3f2`, with the message on stdin.)"
 PICKUP = "Continue from /r/agent/handoffs/x.md: first run `/p/handoff/pickup.py /r/agent/handoffs/x.md`, which prints the handoff in full, retires it and links the session pages."
 
 
@@ -40,10 +40,6 @@ def queued(at: str, text: str, **more: object) -> dict:
 
 def replied(at: str, text: str = "ok") -> dict:
     return {"type": "assistant", "timestamp": f"2026-12-20T{at}:00+00:00", "message": {"content": [{"type": "text", "text": text}]}}
-
-
-def hook_added(at: str, *texts: str) -> dict:
-    return {"type": "attachment", "timestamp": f"2026-12-20T{at}:00+00:00", "attachment": {"type": "hook_additional_context", "content": list(texts)}}
 
 
 def record(at: str, headline: str) -> str:
@@ -109,7 +105,8 @@ def test_every_message_of_the_context_before_stands_in_order_with_the_records_it
 NOT_THEIRS = {
     "another session, as Claude Code takes it in": [typed("09:00", f"Another Claude session sent a message:\n{PEER}")],
     "another session, mid-turn": [queued("09:00", PEER)],
-    "another session, typed into the terminal": [typed("09:00", "[k3f2 (the ledger)] merged, the tree is yours"), hook_added("09:00", "mx knows this session as rt46.\n\n[mx-mail:17-ab]")],
+    "another session, typed into the terminal": [typed("09:00", MAIL)],
+    "another session, typed into the terminal and taken in mid-turn": [queued("09:00", MAIL)],
     "a job": [typed("09:00", "Job lint ended with exit 0 after 2 min: `make`. `job log lint` shows its output.")],
     "a finished task": [queued("09:00", "<task-notification>\n<task-id>b1</task-id>\n</task-notification>", commandMode="task-notification")],
     "idle-caches": [typed("09:00", "<command-name>/mx:handoff</command-name>\n<command-args>(asked by idle-caches, not by the user) The user has been away for 3h</command-args>")],
@@ -126,8 +123,9 @@ def test_what_the_user_did_not_type_is_not_brought_as_theirs(context: Context, p
 
 THEIRS = {
     "words that open on a bracket": ([typed("09:00", "[Image #1] this is ugly")], "[Image #1] this is ugly"),
-    "the same with mail beside it": ([typed("09:00", "[Image #1] this is ugly"), hook_added("09:00", "[k3f2] merged\n[mx-mail:17-ab]")], "[Image #1] this is ugly"),
-    "words that hold a message still in the mailbox": ([typed("09:00", "is it true that it merged?"), hook_added("09:00", "[mx-mail:17-ab]")], "is it true that it merged?"),
+    "words over another session's message": ([typed("09:00", f"is this true?\n\n{MAIL}")], f"is this true?\n\n{MAIL}"),
+    "words about a job": ([typed("09:00", "Job lint ended with exit 1, why? Fix it before you go on")], "Job lint ended with exit 1, why? Fix it before you go on"),
+    "words about idle-caches": ([typed("09:00", "why does it say (asked by idle-caches, not by the user)?")], "why does it say (asked by idle-caches, not by the user)?"),
     "words under the pickup line": ([typed("09:00", f"{PICKUP}\n\nand look at the third bank")], "and look at the third bank"),
     "words like the pickup line's": ([typed("09:00", "Continue from where you were")], "Continue from where you were"),
     "a skill": ([typed("09:00", "<command-name>/mx:show</command-name>\n<command-args>the grid</command-args>")], "/mx:show the grid"),
@@ -154,22 +152,24 @@ def test_of_the_contexts_further_back_the_newest_words_come_and_the_rest_is_name
 
 @example([[]] * 1000)
 @given(st.lists(st.lists(st.integers(1, FURTHER_BACK * 2), max_size=6), max_size=40))
-def test_what_comes_of_the_contexts_further_back_has_a_bound_however_many_they_are(lengths: list[list[int]]) -> None:
-    said_of = {f"c{n}": ["w" * length for length in those] for n, those in enumerate(lengths)}
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(said_before, "transcript", lambda context: None)
-        patch.setattr(said_before, "entries_of", lambda directory: [typed(f"{9 + n // 60:02d}:{n % 60:02d}", words) for n, words in enumerate(said_of[directory.name])])
-        parts = further_back(iter([Path("/nowhere") / name for name in said_of]))
-    assert sum(map(len, parts)) < FURTHER_BACK + 1000
-    newest = [words for those in said_of.values() for words in reversed(those)]
-    brought = spoken("\n".join(parts))[::-1]
-    assert brought == newest[:len(brought)], "the newest, with none left out between"
+def test_what_comes_of_the_contexts_further_back_is_the_newest_that_a_bound_has_room_for(lengths: list[list[int]]) -> None:
+    contexts = [Typed(f"c{n}", "somewhere", tuple(f"<{n}.{m}>".ljust(length, "w") for m, length in enumerate(those))) for n, those in enumerate(lengths)]
+    parts = further_back(iter(contexts))
+    newest = [words for typed in contexts for words in reversed(typed.messages)]
+    brought = [part for part in reversed(parts) if part.startswith("<")]
+    assert sum(map(len, parts)) < FURTHER_BACK + 1000 and brought == newest[:len(brought)]
+    headings = 100 * len(contexts)
+    assert len(brought) == len(newest) or sum(map(len, newest[:len(brought) + 1])) > FURTHER_BACK - headings, "one is left out only for want of room"
 
 
 def test_words_whose_transcript_is_elsewhere_are_said_to_be_missing(context: Context, printed: Callable[..., str], home: Path) -> None:
     context(OLD, t01=record("09:10", "Two banks"))
+    context(IDS[2], typed("10:00", "mine"), previous=OLD)
     (home / "projects" / "-lamp" / f"{OLD}.jsonl").unlink()
-    assert spoken(text := printed()) == ["01.md"] and "what the user typed in it is missing here" in text
+    missing = "what the user typed in it is missing here"
+    assert spoken(text := printed()) == ["01.md"] and missing in text
+    assert spoken(text := printed(IDS[2])) == ["mine"] and missing in text, "of one further back too"
+    assert missing in printed(IDS[3]), "and of one this machine has nothing of"
 
 
 def test_a_record_that_does_not_parse_is_brought_as_it_stands(context: Context) -> None:
@@ -189,7 +189,12 @@ def test_a_context_cleared_with_no_handoff_leaves_its_words_too(context: Context
     context(NEW)
     pickup.go_on_after(OLD, lambda *directories: None, lambda *command: "HEAD\n")
     out = capsys.readouterr().out
-    assert spoken(out) == ["two banks"] and "left nothing open.\n\n# What was said before" in out
+    assert spoken(out) == ["two banks"] and "left nothing open" in out.partition("# What was said before")[0]
+
+
+def test_a_context_in_which_the_user_typed_nothing_brings_nothing(context: Context, printed: Callable[..., str]) -> None:
+    context(OLD, typed("09:00", PICKUP), replied("09:01"))
+    assert printed() == ""
 
 
 def test_what_is_printed_opens_on_its_length_and_where_the_whole_of_it_is(context: Context, printed: Callable[..., str]) -> None:
@@ -198,13 +203,13 @@ def test_what_is_printed_opens_on_its_length_and_where_the_whole_of_it_is(contex
     assert f"all {len(rest):,} characters" in first and f"--preview {OLD}" in first
 
 
-def test_words_that_cannot_be_read_hold_no_handoff_up(context: Context, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
-    def unreadable(directory: Path) -> list[dict]:
-        raise OSError("the disk is gone")
-
+def test_words_that_cannot_be_read_hold_up_nothing_else(context: Context, home: Path, capsys: pytest.CaptureFixture) -> None:
     context(OLD, typed("09:00", "two banks"))
-    monkeypatch.setattr(said_before, "entries_of", unreadable)
-    assert pickup.hears(OLD) == "" and "said before: not known: OSError: the disk is gone" in capsys.readouterr().err
+    (home / "projects" / "-lamp" / f"{OLD}.jsonl").chmod(0)
+    context(NEW)
+    pickup.go_on_after(OLD, lambda *directories: None, lambda *command: "HEAD\n")
+    out, err = capsys.readouterr()
+    assert "said before: not known: PermissionError" in err and "left nothing open" in out
 
 
 if __name__ == "__main__":

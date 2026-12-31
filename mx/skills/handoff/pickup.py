@@ -71,7 +71,7 @@ import found_threads  # noqa: E402
 import out_of_reach  # noqa: E402
 from left_open import ASK_S, BIN, CARRIED, Ask, asked, left_open, line_of, put_on_page, said  # noqa: E402
 from live_hook import locked  # noqa: E402
-from said_before import said_before  # noqa: E402
+from said_before import SHOWS, said_before  # noqa: E402
 from session_dir import left_alone  # noqa: E402
 from session_page import (  # noqa: E402
     HANDOFF, PAGE, PAGES, PREVIOUS, RecordError, account, draws_pages, goes_on_in, located, make_session_directory, pages_directory, predecessor, read_session,
@@ -89,7 +89,7 @@ It takes about half a minute and holds nothing up. Once its end reaches you, do 
 """
 # First in what is printed, since a shell tool that cuts a long output short keeps its start.
 LENGTH = """Read all {length:,} characters of this. Where your shell tool cut it short, it names the file that holds the whole: read that file to its end.
-Where it names none, send `{command} --preview {context}` to a file and read that.
+Where it names none, print it again into a file and read that: `{again} > <file>`.
 
 """
 
@@ -139,7 +139,8 @@ def pick_up(handoff: Path, renders: Callable[..., object], starts: Callable[...,
     say(f"retired: {retired}")
     reading = read_for_threads(handoff, held, continues(text), starts)  # after that commit: it commits tickets in the same repo
     render_with(renders, before)
-    print(whole(continues(text), missing + brought + reading, heard, text), end="" if text.endswith("\n") else "\n", flush=True)
+    again = f"({SHOWS} {continues(text)}; git -C {handoff.parents[1]} show {held}:handoffs/{handoff.name})"
+    print(led(missing + brought + reading, heard, again, text), end="" if text.endswith("\n") else "\n", flush=True)
     return failed
 
 
@@ -148,7 +149,7 @@ def go_on_after(session: str, renders: Callable[..., object], ask: Ask = asked) 
     say(f"linked: {linked}")
     brought, heard = brings(session, ask), hears(session)
     render_with(renders, before)
-    print(whole(session, brought or f"The context before, {session}, left nothing open.\n" + "\n" * bool(heard), heard), end="")
+    print(led(brought or f"The context before, {session}, left nothing open.\n" + "\n" * bool(heard), heard, f"{SHOWS} {session}"), end="")
 
 
 def render_with(renders: Callable[..., object], before: Path | None) -> None:
@@ -168,13 +169,13 @@ def preview(session: str, ask: Ask = asked) -> None:
     elif not left:
         say(f"session {session} left nothing open")
     told = said(left, f"`turns/{CARRIED}` in this session's directory")
-    print(whole(session, told and f"{told}\n", heard_in(session)), end="")
+    print(led(told and f"{told}\n", heard_in(session), f"{SHOWS} {session}"), end="")
 
 
-def whole(context: str, opens: str, heard: str, handoff: str = "") -> str:
-    """All that is printed, led by its length where what was said before makes it long."""
+def led(opens: str, heard: str, again: str, handoff: str = "") -> str:
+    """All that is printed, led by its length where what was said before makes it long, and by the command that prints it `again`."""
     text = opens + heard + handoff
-    return LENGTH.format(length=len(text), command=Path(__file__).resolve(), context=context) + text if heard else text
+    return LENGTH.format(length=len(text), again=again) + text if heard else text
 
 
 def brings(before: str, ask: Ask = asked) -> str:

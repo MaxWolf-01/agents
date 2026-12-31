@@ -123,7 +123,7 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     assert done.returncode == 0 and done.stdout.endswith(f"\n{HANDOFF}"), done.stderr
     assert "- A3 **Ask the bank for its statements**" in done.stdout.removesuffix(HANDOFF)
     assert "- job `ledger-import` since 2026-10-05T08:00:00+00:00: `make ledger`" in done.stdout
-    assert "\nthe bank first, please\n</user>\n\n<record file=\"01.md\"" in done.stdout, "and what the user typed, with the record it led to"
+    assert 0 < done.stdout.find("the bank first, please") < done.stdout.find("# Two banks"), "and what the user typed, with the record it led to"
     assert "- worker `second-bank` on agent@off, cut from master: resumed 2026-10-05T09:00:00+00:00, its end not seen from here" in done.stdout
     assert "[A3]" in (pages / "new-1" / "turns" / "00.md").read_text(), "and the new page holds it"
     assert not handoff.exists()
@@ -134,6 +134,8 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     assert (pages / "new-1" / "handoff.md").read_text() == HANDOFF, "which the page links once it is retired"
     assert (pages / "new-1" / "session.md").read_text() == "# The ledger\n"
     awaited("pickup.py render")
+    [again] = re.findall(r"into a file and read that: `(.+?) > <file>`", done.stdout)
+    assert subprocess.run(again, shell=True, capture_output=True, text=True).stdout.endswith(HANDOFF), "all of which can be printed again"
     assert re.search(r'data-to="new-1">Went on in .*>A1</a>, .*>A3</a>', (before / "index.html").read_text()), "the page before says where its to-do went"
     assert re.search(r'data-to="new-1">Went on in .*>A1</a>', (first / "index.html").read_text()), "and the one before it, where its own is now"
     assert "Ask the bank for its statements" in (pages / "new-1" / "index.html").read_text(), "and the new one is there with it"
@@ -164,7 +166,7 @@ def test_a_pickup_from_outside_any_project_prints_and_retires_the_handoff_and_li
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
     done = picked_up(handoff)
-    assert (done.returncode, done.stdout) == (0, HANDOFF), done.stderr
+    assert done.returncode == 0 and done.stdout.endswith(HANDOFF), done.stderr
     assert not handoff.exists()
     assert not pages.exists()
 
@@ -232,7 +234,7 @@ def test_a_commit_git_refuses_anyway_fails_after_the_handoff_is_printed_and_link
     hook.chmod(0o755)
     done = picked_up(handoff)
     assert done.returncode == 1 and "git commit" in done.stderr and "no commits today" in done.stderr
-    assert done.stdout == HANDOFF
+    assert done.stdout.endswith(HANDOFF)
     assert (pages / "new-1" / "previous").read_text() == "old-1\n"
 
 

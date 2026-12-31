@@ -80,6 +80,7 @@ import front_end  # noqa: E402
 import killed  # noqa: E402
 import mailbox  # noqa: E402
 import start_session  # noqa: E402
+from transcripts import TO_ANSWER  # noqa: E402
 
 app = SubcommandApp()
 
@@ -221,7 +222,7 @@ def tell(sender: str = "", to: str = "", pid: int = 0, wake: bool = False) -> No
     if not (text := sys.stdin.read().strip()):
         sys.exit("the message on stdin is empty")
     if me := own_record():
-        text += f"\n\n(To answer: `sessions tell --to {me['code']}`, with the message on stdin.)"
+        text += f"\n\n{TO_ANSWER.format(me['code'])}"
     sender = sender or (base_harness.called(me) if me else window() or str(Path.cwd()))
     try:
         print(base_harness.tell(record or base_harness.by_context(session.id), session, text, sender, wake))

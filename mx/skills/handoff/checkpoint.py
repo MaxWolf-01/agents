@@ -201,7 +201,7 @@ def goes_on(session: str, latest: Path | None) -> str:
     if not (pages_directory(home(), session) / "turns").is_dir():
         return ""
     return (f"The user cleared the context before this one, {session}, which wrote no handoff; the session goes on. First run "
-            f"`{PICKUP} --after {session}`, which links the session pages and prints what that context left open.")
+            f"`{PICKUP} --after {session}`, which links the session pages and prints what that context left open and what was said in it.")
 
 
 def main() -> None:
