@@ -2,24 +2,24 @@
 // turn's height, a turn the reader asked something in carries the state of its question, and a card beside the pointer says
 // which turn it is and what the mark means. A click takes the turns to that turn, a drag moves them.
 ;(() => {
-  const strip = document.getElementById("strip")
-  if (!strip) return
-  const thumb = strip.querySelector(".thumb")
-  const fly = Object.assign(document.createElement("div"), { className: "fly", id: "strip-card", hidden: true })
+  const bar = document.getElementById("scroll-bar")
+  if (!bar) return
+  const thumb = bar.querySelector(".thumb")
+  const fly = Object.assign(document.createElement("div"), { className: "fly", id: "scroll-bar-card", hidden: true })
   document.body.append(fly)
   const RANK = ["fresh", "none", "read"]  // of several questions in a turn, whose state its mark shows
   const askedIn = (b) => asks.rows.filter((row) => row.dataset.turn === (b.dataset.turn ?? b.id) && row.dataset.context === (b.dataset.context ?? ""))
-  const scale = () => pane.scrollHeight / strip.clientHeight  // px of the turns to one of the bar
+  const scale = () => pane.scrollHeight / bar.clientHeight  // px of the turns to one of the bar
   let at = []  // each block's height in the bar, in px
   const stops = ends.map((end) => ({ end, mark: Object.assign(document.createElement("span"), { className: "stop-mark" }) }))
-  strip.append(...stops.map((s) => s.mark))
+  bar.append(...stops.map((s) => s.mark))
 
   const place = () => {
     thumb.style.top = `${pane.scrollTop / scale()}px`
     thumb.style.height = `${pane.clientHeight / scale()}px`
   }
   const draw = () => {
-    if (!strip.checkVisibility()) return
+    if (!bar.checkVisibility()) return
     at = blocks.map((b) => offsetIn(boxOf(b)) / scale() + 5)
     ticks.forEach((t, n) => (t.style.top = `${at[n]}px`))
     for (const { end, mark } of stops) {
@@ -46,7 +46,7 @@
 
   const REACH = 7  // px
   const under = (e) => {
-    const y = e.clientY - strip.getBoundingClientRect().top
+    const y = e.clientY - bar.getBoundingClientRect().top
     const near = at.map((top, n) => ({ n, off: Math.abs(top - y) })).filter(({ n, off }) => ticks[n].dataset.state && off <= REACH).sort((a, b) => a.off - b.off)[0]
     return near ? near.n : Math.max(0, at.findLastIndex((top) => top <= y + 1))
   }
@@ -59,7 +59,7 @@
       (rows.length ? rows.slice(0, MOST).map((row) => { const s = asks.stateOf(row); return `<div class="fly-ask" data-state="${s}"><span class="ask-state"></span><span><em>You asked. ${asks.MEANS[s][0]}</em>${esc(titleOf(row))}</span></div>` }).join("") +
         (rows.length > MOST ? `<div class="says">and ${rows.length - MOST} more</div>` : "") : `<div class="says">A line is a turn you asked no question in.</div>`)
     fly.hidden = false
-    fly.style.right = `${innerWidth - strip.getBoundingClientRect().left + 6}px`
+    fly.style.right = `${innerWidth - bar.getBoundingClientRect().left + 6}px`
     fly.style.top = `${Math.max(8, Math.min(innerHeight - fly.offsetHeight - 8, e.clientY - 18))}px`
   }
   const hide = () => (fly.hidden = true)
@@ -67,26 +67,26 @@
   // ---- a click and a drag
 
   let held = null  // the press under way: where it began, the scroll it moves from, and whether it has become a drag
-  strip.addEventListener("pointerdown", (e) => {
+  bar.addEventListener("pointerdown", (e) => {
     if (e.button) return
-    strip.setPointerCapture(e.pointerId)
-    const y = e.clientY - strip.getBoundingClientRect().top, onThumb = y >= thumb.offsetTop && y <= thumb.offsetTop + thumb.offsetHeight
+    bar.setPointerCapture(e.pointerId)
+    const y = e.clientY - bar.getBoundingClientRect().top, onThumb = y >= thumb.offsetTop && y <= thumb.offsetTop + thumb.offsetHeight
     held = { y: e.clientY, from: onThumb ? pane.scrollTop : y * scale() - pane.clientHeight / 2, drags: false }
     show(e)
   })
-  strip.addEventListener("pointermove", (e) => {
+  bar.addEventListener("pointermove", (e) => {
     if (held && (held.drags ||= Math.abs(e.clientY - held.y) > 3)) {
       follow = "scroll"
       pane.scrollTop = held.from + (e.clientY - held.y) * scale()
     }
     show(e)
   })
-  strip.addEventListener("pointerup", (e) => {
+  bar.addEventListener("pointerup", (e) => {
     if (held && !held.drags) focusBlock(under(e))
     held = null
     if (e.pointerType !== "mouse") hide()
   })
-  strip.addEventListener("pointercancel", () => { held = null; hide() })
-  strip.addEventListener("pointerleave", hide)
-  strip.addEventListener("wheel", (e) => { follow = "scroll"; pane.scrollTop += e.deltaY }, { passive: true })
+  bar.addEventListener("pointercancel", () => { held = null; hide() })
+  bar.addEventListener("pointerleave", hide)
+  bar.addEventListener("wheel", (e) => { follow = "scroll"; pane.scrollTop += e.deltaY }, { passive: true })
 })()

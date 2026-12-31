@@ -1,6 +1,6 @@
 // The session page's keys, as one list for the house style's keys.js, whose head comment is the interface. Of two entries
 // with one key the first that works now has it. Most act where the reader is: in a note, on a card, in the log once Tab
-// gave it the keys, on what they asked, on an item of the tasks, else on the turn marked.
+// gave it the keys, on what they asked, on an item of the question rail, else on the turn marked.
 (() => {
   // ---- where the reader is
 
@@ -57,7 +57,7 @@
     if (log.keyed()) return log.detail()
     if (asks.here()) return [foldsTo(asks.here()).map(level)]
     if (inBand() && current()) return [foldsTo(current()).map(level)]
-    if (column.contains(focus()) && focus().closest("details")) return [foldsTo(focus()).map(level)]
+    if (rightRail.contains(focus()) && focus().closest("details")) return [foldsTo(focus()).map(level)]
     if (!blocks[cur] || !pane.checkVisibility()) return everywhere()
     const fold = shutOver(blocks[cur]) ?? (onFold?.parentElement.closest("details:not([open])") ? null : onFold)
     return fold?.matches(".run") ? [[level(fold)]] : within(fold ?? blocks[cur])
@@ -78,7 +78,7 @@
     scrollTo(0)
     letGo()
   }
-  const scroller = () => focus()?.closest?.(".column, .tasks, .card-dialog, .earlier")  // which the browser scrolls itself
+  const scroller = () => focus()?.closest?.(".right-rail, .question-rail, .card-dialog, .earlier")  // which the browser scrolls itself
   const scroll = (key) => {
     const page = pane.clientHeight * 0.85
     const by = { PageDown: page, " ": page, PageUp: -page, ArrowDown: 40, ArrowUp: -40 }[key]
@@ -86,7 +86,7 @@
     if (by !== undefined) pane.scrollBy({ top: by })
     else pane.scrollTop = key === "Home" ? 0 : pane.scrollHeight
   }
-  const toTasks = (n) => { setView("tasks"); fold(false); focusRow(n) }
+  const toQuestionRail = (n) => { setView("question-rail"); foldQuestionRail(false); focusRow(n) }
   // what Escape leaves, the innermost first
   const leaving = () => writing() ? () => writing()(false)
     : typed !== null ? unnamed
@@ -117,29 +117,29 @@
     { group: "move", key: ["Enter", "Backspace"], short: "go, take back", does: "after t, go to the number typed so far, or take back a digit", at: () => typed !== null, names: true, run: (e) => byNumber(e.key) },
     { group: "move", key: ["PageDown", "PageUp", " "], short: "scroll", does: "scroll the turns by a page", at: () => !scroller(), run: (e) => scroll(e.key) },
     { group: "move", key: ["ArrowDown", "ArrowUp", "Home", "End"], short: "scroll", does: "scroll them a little, or to an end", at: () => !scroller(), run: (e) => scroll(e.key) },
-    { group: "move", key: "Escape", short: "leave", does: "leave what is open or in hand: a note, a card, the log, the tasks, the turn", at: () => !!leaving(), names: true, run: () => leaving()() },
+    { group: "move", key: "Escape", short: "leave", does: "leave what is open or in hand: a note, a card, the log, the question rail, the turn", at: () => !!leaving(), names: true, run: () => leaving()() },
 
-    { group: "tasks", key: ["]", "["], short: "next, previous item", does: "next or previous item of the tasks, or card", at: () => stops().length > 0 && !reviewing, run: (e) => (inBand() ? band(e) : toTasks(Math.max(at, 0))) },
-    ...letters.map((key) => ({ group: "tasks", key, short: `pick ${key}`, does: `pick option ${key} of the question`, at: onItem((row) => (row.dataset.options ?? "").includes(key), `[data-pick="${key}"]`), run: band })),
-    { group: "tasks", key: "d", short: "done", does: "the to-do is done", at: onItem(isDo, "[data-act=done]"), run: band },
-    { group: "tasks", key: "x", short: "dismiss", does: "dismiss the to-do", at: onItem(isDo, "[data-act=dismissed]"), run: band },
-    { group: "tasks", key: "n", short: "note", does: "a note on the item, from anywhere on the page", at: shown(() => item() && !open && item().querySelector("[data-act=note]")), run: () => {
+    { group: "question rail", key: ["]", "["], short: "next, previous item", does: "next or previous item of the question rail, or card", at: () => stops().length > 0 && !reviewing, run: (e) => (inBand() ? band(e) : toQuestionRail(Math.max(at, 0))) },
+    ...letters.map((key) => ({ group: "question rail", key, short: `pick ${key}`, does: `pick option ${key} of the question`, at: onItem((row) => (row.dataset.options ?? "").includes(key), `[data-pick="${key}"]`), run: band })),
+    { group: "question rail", key: "d", short: "done", does: "the to-do is done", at: onItem(isDo, "[data-act=done]"), run: band },
+    { group: "question rail", key: "x", short: "dismiss", does: "dismiss the to-do", at: onItem(isDo, "[data-act=dismissed]"), run: band },
+    { group: "question rail", key: "n", short: "note", does: "a note on the item, from anywhere on the page", at: shown(() => item() && !open && item().querySelector("[data-act=note]")), run: () => {
       const row = current()
       if (row && isPast(row)) bandKey("n")
       else if (row && !isHead(row) && !reviewing) note(row)
       else say("no item in focus: ] picks one")
     } },
-    { group: "tasks", key: "Enter", typing: true, short: "keep", does: "keep the note", at: () => !!writing(), run: () => writing()(true) },
-    { group: "tasks", key: "w", short: "wait what", does: "something is off with the item, and the agent says it again", at: onItem(() => true, "[data-act=wait]"), run: band },
-    { group: "tasks", key: "u", short: "clear", does: "clear what is staged on the item", at: () => !!item(), run: band },
-    { group: "tasks", key: ["p", "P"], short: "its page", does: "open what the item is about, a ticket or a test, or in a browser tab of its own", at: () => !!item() && !!pageOf(item()), run: band },
-    { group: "tasks", key: "r", short: "review", does: "review what you staged, or go back", at: one("[data-act=review]"), run: () => (reviewing ? bandKey("r") : openReview()) },
-    { group: "tasks", key: "Enter", short: "send", does: "send the batch, from its review", at: () => reviewing && shown(() => review.querySelector("[data-key=Enter]"))(), run: band },
-    { group: "tasks", key: "A", short: "answered", does: "go to the answered items", at: () => !!pastList && !pastList.hidden && shown(() => headOf(pastList).querySelector("b"))(), run: () => { open = reviewing = false; toTasks(stops().indexOf(headOf(pastList))) } },
-    { group: "tasks", key: "q", short: "tasks", does: "show or hide the tasks", at: one("#fold-tasks"), run: () => fold() },
+    { group: "question rail", key: "Enter", typing: true, short: "keep", does: "keep the note", at: () => !!writing(), run: () => writing()(true) },
+    { group: "question rail", key: "w", short: "wait what", does: "something is off with the item, and the agent says it again", at: onItem(() => true, "[data-act=wait]"), run: band },
+    { group: "question rail", key: "u", short: "clear", does: "clear what is staged on the item", at: () => !!item(), run: band },
+    { group: "question rail", key: ["p", "P"], short: "its page", does: "open what the item is about, a ticket or a test, or in a browser tab of its own", at: () => !!item() && !!pageOf(item()), run: band },
+    { group: "question rail", key: "r", short: "review", does: "review what you staged, or go back", at: one("[data-act=review]"), run: () => (reviewing ? bandKey("r") : openReview()) },
+    { group: "question rail", key: "Enter", short: "send", does: "send the batch, from its review", at: () => reviewing && shown(() => review.querySelector("[data-key=Enter]"))(), run: band },
+    { group: "question rail", key: "A", short: "answered", does: "go to the answered items", at: () => !!pastList && !pastList.hidden && shown(() => headOf(pastList).querySelector("b"))(), run: () => { open = reviewing = false; toQuestionRail(stops().indexOf(headOf(pastList))) } },
+    { group: "question rail", key: "q", short: "question rail", does: "show or hide the question rail", at: one("#fold-question-rail"), run: () => foldQuestionRail() },
 
     ...(asks.rows.length ? [
-      { group: "you asked", key: "U", short: "first", does: "go to the first question you asked", at: true, run: () => { setView("tasks"); fold(false); asks.step(1) } },
+      { group: "you asked", key: "U", short: "first", does: "go to the first question you asked", at: true, run: () => { setView("question-rail"); foldQuestionRail(false); asks.step(1) } },
       { group: "you asked", key: "s", short: "seen", does: "mark the question seen, or pin it", at: onAsked("pin"), run: () => asks.pin(asked()) },
       { group: "you asked", key: "w", short: "reply", does: "reply to the question, or ask it again, with your next message", at: onAsked("reply"), run: () => asks.reply(asked()) },
     ] : []),
@@ -148,7 +148,7 @@
     { group: "open", key: "l", short: "log", does: "show or hide the turn's log; of the turn under way where none is in hand", at: one("#now"), run: () => log.toggle() },
     { group: "open", key: "m", short: "what it took", does: "show or put away what the turn took: its tokens, its context, your message", at: true, run: () => toggleCard(blocks[cur] || blocks[0]) },
     { group: "open", key: "Tab", short: "log's keys", does: "give the keys to the open log, or back to the turns", at: () => log.isOpen() && !open, run: log.steer },
-    { group: "open", key: "Q", short: "links", does: "show or hide the links", at: one("#fold-links"), run: () => foldLinks() },
+    { group: "open", key: "Q", short: "right rail", does: "show or hide the right rail", at: one("#fold-right-rail"), run: () => foldRightRail() },
 
     ...(earlier ? [
       { group: "earlier sessions", key: "Enter", short: "its page", does: "open the page of the one in hand", at: listing, run: () => { const a = entries[entryAt].querySelector("a.earlier-line"); if (a) a.click(); else say("this session has no page") } },

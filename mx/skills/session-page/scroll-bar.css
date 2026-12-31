@@ -1,16 +1,16 @@
-/* The turns' scroll bar (strip.js): a line at each turn's height, and on the turns the reader asked something in the mark
+/* The turns' scroll bar (scroll-bar.js): a line at each turn's height, and on the turns the reader asked something in the mark
    its question has in the list (asks.css). */
-.strip { position: absolute; z-index: 2; top: 0; right: 0; bottom: 0; width: 18px; cursor: pointer; touch-action: none; user-select: none; }
-.left:has(> .strip-more:not([hidden])) > .strip { bottom: 18px; }
-.strip-more { position: absolute; z-index: 2; right: 0; bottom: 0; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
-.strip-more[hidden] { display: none; }
-.strip-more:hover { color: var(--accent); }
-.strip-more .ico { width: 13px; height: 13px; }
+.scroll-bar { position: absolute; z-index: 2; top: 0; right: 0; bottom: 0; width: 18px; cursor: pointer; touch-action: none; user-select: none; }
+.left:has(> .scroll-bar-more:not([hidden])) > .scroll-bar { bottom: 18px; }
+.scroll-bar-more { position: absolute; z-index: 2; right: 0; bottom: 0; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
+.scroll-bar-more[hidden] { display: none; }
+.scroll-bar-more:hover { color: var(--accent); }
+.scroll-bar-more .ico { width: 13px; height: 13px; }
 .stop-mark { position: absolute; right: 6px; width: 5px; height: 5px; margin-top: -2px; border-radius: 50%; background: var(--muted); pointer-events: none; }
 .stop-mark[hidden] { display: none; }
-.strip .thumb { position: absolute; left: 3px; right: 0; min-height: 1.2rem; border-radius: 3px; background: color-mix(in srgb, var(--muted) 20%, transparent); transition: background 150ms; }
-.strip:hover .thumb { background: color-mix(in srgb, var(--muted) 34%, transparent); }
-/* a mark's words are for a screen reader, and for strip.js; the pointer meets the bar, which knows the turn at any height */
+.scroll-bar .thumb { position: absolute; left: 3px; right: 0; min-height: 1.2rem; border-radius: 3px; background: color-mix(in srgb, var(--muted) 20%, transparent); transition: background 150ms; }
+.scroll-bar:hover .thumb { background: color-mix(in srgb, var(--muted) 34%, transparent); }
+/* a mark's words are for a screen reader, and for scroll-bar.js; the pointer meets the bar, which knows the turn at any height */
 .tick { position: absolute; right: 4px; width: 9px; height: 1px; overflow: hidden; pointer-events: none; font-size: 0.8rem; text-indent: 2rem; white-space: nowrap; background: color-mix(in srgb, var(--muted) 60%, transparent); }
 .tick.cur { width: 14px; right: 0; height: 2px; background: var(--accent); }
 .tick[data-state] { z-index: 1; right: 4px; width: 9px; height: 9px; box-sizing: border-box; margin-top: -4px; border-radius: 50%; background: var(--muted); outline: 1.5px solid var(--ground); }
@@ -25,5 +25,5 @@
 .fly .says { margin-top: 0.3rem; color: var(--muted); font-size: 0.8rem; }
 @media (max-width: 44rem) {
   .pane { padding-right: calc(24px + 0.45rem); } /* a fold's row reaches 0.45rem past the turns' text */
-  .strip { width: 24px; }
+  .scroll-bar { width: 24px; }
 }

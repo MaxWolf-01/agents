@@ -24,8 +24,8 @@ already folded below them, then the turns newest first, each with the user's mes
 meanwhile, read from the transcript, and where each context began, from which the page puts the turns of the one before
 below its own (`context_ends`).
 The page is laid out in panes that each scroll on their own: the title and the questions above
-the turns, with a scroll bar that marks each turn and where the user asked something (`strip`), and beside them the
-tasks, what the user asked, and what the turns link (`column`). Each turn's record, and the whole session's, copies as
+the turns, with a scroll bar that marks each turn and where the user asked something (`scroll_bar`), and beside them the
+tasks, what the user asked, and what the turns link (`right_rail`). Each turn's record, and the whole session's, copies as
 the markdown it was written in. A turn's tool calls, and the thinking the transcript kept, open on
 demand in a drawer over those, read from a file beside the page (`LOG`); the turn under
 way's show there too as they come in, from the live hook's file (`LIVE`).
@@ -75,7 +75,7 @@ from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which
 from session_dir import AGENT_REPO, ARTEFACTS, FORKED_FROM, MADE_IN, NOTES, PAGES, SESSIONS, agent_repo_at, agent_repo_of, pages_directory  # noqa: E402  where the session's directory sits
 from found_threads import Thread, Threads, read as read_threads  # noqa: E402  what the context before left without a home
 from questions import CARRIED, CHAT_ID, Asked, Behind, Place, behind, questions_of  # noqa: E402  what the user asked to understand something, as find_questions.py found it
-from session_plan import PLAN, PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the tasks column draws
+from session_plan import PLAN, PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the question rail draws
 
 PAGE = "index.html"  # the rendered page, in the session's own directory
 # The turns' tool calls, beside the page as a script setting `window.toolCalls`, which the page
@@ -121,9 +121,9 @@ EARLIER = "earlier.json"
 ACCOUNT = "account"
 
 QUESTIONS = "open-questions"  # the id of the block at the top: the questions waiting on the user
-# The column that lists every artefact the session's turns link, and the
+# The part of the right rail that lists every artefact the session's turns link, an `aside`, and the
 # attribute each link to an artefact carries, wherever on the page it sits: the file it resolves to
-# on this machine, or its URL. The container hub finds the links it marks by these two names.
+# on this machine, or its URL. The container hub finds the links it marks by these two names, on a page an earlier mx drew too.
 COLUMN = "artefacts"
 ARTEFACT = "data-artefact"
 
@@ -1840,7 +1840,7 @@ def held_here(items: Iterable[Question | TicketQuestion | ToDo], settled: dict[s
 
 @dataclass(frozen=True)
 class Outcome:
-    """How an item that waits no longer left the tasks, as HTML."""
+    """How an item that waits no longer left the question rail, as HTML."""
 
     glance: str  # the answer in a line, for its row among the answered ones and the top of its card
     said: str  # the whole of it, with where it was said, for the turn that asked it
@@ -1947,7 +1947,7 @@ class Row:
 
 @dataclass(frozen=True)
 class Linked:
-    """A link as the column lists it, under what it is opened for."""
+    """A link as the right rail lists it, under what it is opened for."""
 
     shown: Shown
     turn: Turn
@@ -2075,7 +2075,7 @@ def assemble(v: View, now: datetime) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(strip_tags(title))} · session page</title>
-<style>{house_css()}{(HERE / "page.css").read_text()}{(HERE / "log.css").read_text()}{(HERE / "asks.css").read_text()}{(HERE / "strip.css").read_text()}</style>
+<style>{house_css()}{(HERE / "page.css").read_text()}{(HERE / "log.css").read_text()}{(HERE / "asks.css").read_text()}{(HERE / "scroll-bar.css").read_text()}</style>
 <script>{SCRIPTS["schemes"].read_text()}</script>
 <script>{SCRIPTS["keys"].read_text()}</script>
 </head>
@@ -2090,8 +2090,8 @@ def assemble(v: View, now: datetime) -> str:
 </header>
 <nav class="views" id="views" aria-label="what the page shows">
   <button type="button" data-view="turns" aria-controls="turns-pane">Turns</button>
-  <button type="button" data-view="tasks" aria-controls="{QUESTIONS}">Tasks <b class="v-num"></b></button>
-  <button type="button" data-view="links" aria-controls="{COLUMN}">Links</button>
+  <button type="button" data-view="question-rail" aria-controls="{QUESTIONS}">Question rail <b class="v-num"></b></button>
+  <button type="button" data-view="right-rail" aria-controls="right-rail">Right rail</button>
 </nav>
 <main class="panes">
   <div class="left">
@@ -2103,9 +2103,9 @@ def assemble(v: View, now: datetime) -> str:
       <section class="turns" aria-label="turns">
         {body}{context_ends(v)}
       </section>
-    </div>{strip(v.rows, v.before)}
+    </div>{scroll_bar(v.rows, v.before)}
   </div>
-  <div class="side">{tasks_column(v)}{column(v, now)}
+  <div class="side">{question_rail(v)}{right_rail(v, now)}
   </div>
 </main>
 {card_dialog(v)}
@@ -2114,7 +2114,7 @@ def assemble(v: View, now: datetime) -> str:
 <script type="application/json" id="sources">{sources(v)}</script>
 <script>{(HERE / "asks.js").read_text()}</script>
 <script>{(HERE / "page.js").read_text()}</script>
-<script>{(HERE / "strip.js").read_text()}</script>
+<script>{(HERE / "scroll-bar.js").read_text()}</script>
 <script>{(HERE / "log.js").read_text()}</script>
 <script>{(HERE / "keys.js").read_text()}</script>
 </body>
@@ -2278,13 +2278,13 @@ def context_ends(v: View) -> str:
     return "".join(end(n, c) for n, c in enumerate(v.before))
 
 
-def strip(rows: tuple[Row, ...], before: tuple[Chapter, ...]) -> str:
-    """The turns' scroll bar: a mark for each turn, in their order, which strip.js places at the turn's own height and
+def scroll_bar(rows: tuple[Row, ...], before: tuple[Chapter, ...]) -> str:
+    """The turns' scroll bar: a mark for each turn, in their order, which scroll-bar.js places at the turn's own height and
     puts the questions on, and at its foot the control that goes on to the context before."""
     marks = "".join(f'<a class="tick" href="#{block_id(r.turn)}" tabindex="-1" data-when="{esc(r.when)}"><span class="of">{"" if isinstance(r.turn, Chat) else f"Turn {r.key}"}</span> '
                     f'<span class="hl">{esc(headline(r.turn))}</span></a>' for r in rows)
-    more = f'<button type="button" class="strip-more" id="strip-more" aria-label="show the earlier turns"{tip("Show the earlier turns")}>{ICONS["down"]}</button>' if before else ""
-    return f'\n    <nav class="strip" id="strip" aria-label="the turns, as their scroll bar"><span class="thumb"></span>{marks}</nav>{more}' if rows or before else ""
+    more = f'<button type="button" class="scroll-bar-more" id="scroll-bar-more" aria-label="show the earlier turns"{tip("Show the earlier turns")}>{ICONS["down"]}</button>' if before else ""
+    return f'\n    <nav class="scroll-bar" id="scroll-bar" aria-label="the turns, as their scroll bar"><span class="thumb"></span>{marks}</nav>{more}' if rows or before else ""
 
 
 def headline(t: Turn | Chat) -> str:
@@ -2292,19 +2292,20 @@ def headline(t: Turn | Chat) -> str:
     return first_line(t.reply) if isinstance(t, Chat) else html.unescape(strip_tags(inline(t.headline)))
 
 
-def column(v: View, now: datetime) -> str:
+def right_rail(v: View, now: datetime) -> str:
     """What the agent is doing now (`now_entry`), then what the turns link, sorted by what it is opened for, between the
     links to the sessions that continued this one."""
     session = v.session
     later = "".join(session_end(session, s) for s in session.following)
     listed = "".join(link_group(name, [l for l in v.links if l.group == name]) for name in LINK_GROUPS)
     return f"""
-  <aside class="column" id="{COLUMN}" aria-labelledby="column-title">
-    <div class="column-head" data-keys="below"><h2 class="unseen" id="column-title">Links</h2><span class="grow"></span>{newest_control(v.rows)}<button type="button" class="ib fold" id="fold-links" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the links"{tip("Fold the links" + chr(10) + "The turns and the tasks get the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{now_entry(session.plan, now)}{later}{listed or '<p class="v-meta">no turn links anything yet</p>'}
+  <aside class="right-rail" id="right-rail" aria-labelledby="right-rail-title">
+    <div class="right-rail-head" data-keys="below"><h2 class="unseen" id="right-rail-title">Right rail</h2><span class="grow"></span>{newest_control(v.rows)}<button type="button" class="ib fold" id="fold-right-rail" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the right rail"{tip("Fold the right rail" + chr(10) + "The question rail gets the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{now_entry(session.plan, now)}{later}
+    <aside id="{COLUMN}" aria-label="to look at">{listed or '<p class="v-meta">no turn links anything yet</p>'}</aside>
   </aside>"""
 
 
-# What the column lists, in its order, and how many of a group show before the rest is asked for.
+# What the right rail lists, in its order, and how many of a group show before the rest is asked for.
 LINK_GROUPS = {"pages": 8, "outside": 5, "files": 0, "tickets": 0}
 
 
@@ -2327,7 +2328,7 @@ def link_row(l: Linked) -> str:
 
 
 def now_entry(plan: tuple[PlanStep, ...], now: datetime) -> str:
-    """The column's first entry, which opens the log: what the agent is doing, which log.js writes while a turn is
+    """The right rail's first entry, which opens the log: what the agent is doing, which log.js writes while a turn is
     under way. Between turns it says what runs in the background, and shows only where something does."""
     background = [step for step in walk(plan) if step.jobs and step.state != "done"]
     more = f" and {len(background) - 1} more" if len(background) > 1 else ""
@@ -2339,7 +2340,7 @@ def now_entry(plan: tuple[PlanStep, ...], now: datetime) -> str:
 
 
 def session_end(session: Session, other: str) -> str:
-    """A link at the head of the column to the page of a session this one was continued in."""
+    """A link at the head of the right rail to the page of a session this one was continued in."""
     title = session.titles.get(other) or other[:8]
     return (f'\n    <a class="tl-end next" href="{esc((session.others[other] / PAGE).as_uri())}" title="Continued in: {esc(strip_tags(inline(title)))} · {esc(other)}">'
             f'<svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" '
@@ -2360,7 +2361,7 @@ def first_line(markdown: str) -> str:
 def newest_control(rows: tuple[Row, ...]) -> str:
     """The control that takes the reader to the newest turn, named by its number, or by its time
     where it has none, which the page marks while a turn has arrived that the reader has not reached. It
-    sits in the column's head, and in the bar on a phone; nothing where there is no turn."""
+    sits in the right rail's head, and in the bar on a phone; nothing where there is no turn."""
     if not rows:
         return ""
     label = f"turn {rows[0].key}" if isinstance(rows[0].turn, Turn) else rows[0].when
@@ -2465,7 +2466,7 @@ def tip(text: str) -> str:
 
 
 def button(icon: str, key: str, act: str, says: str, cls: str = "") -> str:
-    """A control of the tasks column: an icon, the key that does the same where one does, and the tooltip that says both."""
+    """A control of the question rail: an icon, the key that does the same where one does, and the tooltip that says both."""
     shortcut = f'aria-keyshortcuts="{key}" ' if key else ""
     return (f'<button type="button" class="ib {cls}" data-act="{act}" {shortcut}'
             f'aria-label="{esc(says.split(chr(10))[0])}"{tip(says)}>{ICONS[icon]}</button>')
@@ -2475,7 +2476,7 @@ STATE_TIPS = {"wait": "Waits on you\nThe calls under it hold it up.", "doing": "
               "next": "Next\nNothing needed from you yet.", "done": "Landed\nMerged or shipped, at the time beside it."}
 
 
-NEXT = 3  # the steps to come that the column shows before the rest is asked for
+NEXT = 3  # the steps to come that the right rail shows before the rest is asked for
 
 
 def rest_of(section: str, says: str, rows: str, opened: bool = False) -> str:
@@ -2497,7 +2498,7 @@ def next_steps(coming: list[str], under_way: list[str]) -> str:
     return ('<div class="t-gap"></div>' if coming or folded else "") + "".join(coming[:NEXT]) + folded
 
 
-def tasks_column(v: View) -> str:
+def question_rail(v: View) -> str:
     """The tasks, in the order the user should look at them: what needs them, each call and to-do under the
     plan step it holds up, those no step names first; the plan's next steps (`next_steps`); what landed last
     (`landed_steps`); the threads the context before left without a home (`threads_list`); what was answered, folded. Each row's icon or tag says which of them it is.
@@ -2529,8 +2530,8 @@ def tasks_column(v: View) -> str:
             + threads_list(v.session.threads)
             + answered_list(v.session) + asks_list(v))
     return f"""
-    <section class="tasks" id="{QUESTIONS}" aria-labelledby="tasks-title" tabindex="-1">
-      <div class="t-head" data-keys="below"><h2 class="unseen" id="tasks-title">Tasks</h2><span class="grow"></span>{button("play", "", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "] and o open the first by key.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-tasks" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the tasks"{tip("Fold the tasks" + chr(10) + "The links get the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
+    <section class="question-rail" id="{QUESTIONS}" aria-labelledby="question-rail-title" tabindex="-1">
+      <div class="t-head" data-keys="below"><h2 class="unseen" id="question-rail-title">Question rail</h2><span class="grow"></span>{button("play", "", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "] and o open the first by key.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-question-rail" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the question rail"{tip("Fold the question rail" + chr(10) + "The turns get the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
       <div class="t-list" data-keys="below"><div class="t-sent" id="sent" hidden></div>{body}</div>
     </section>"""
 
@@ -2582,7 +2583,7 @@ def brought(session: Session) -> str:
 
 def card_dialog(v: View) -> str:
     """The card of every question and to-do, one that waits no longer read-only, and the review of the batch, one at a time over
-    the whole window (page.js): a child of the page, since the tasks column, which clips and fades
+    the whole window (page.js): a child of the page, since the question rail, which clips and fades
     what scrolls in it, would hold a dialog inside its own edges."""
     settled = v.session.settled
     cards = [todo_card(t, i, outcome(i, settled)) if isinstance(i, ToDo) else decide_card(t, i, outcome(i, settled))
@@ -2700,7 +2701,7 @@ def wait_button() -> str:
 
 
 def item_row(handle: str, kind: str, card: str, tag: str, headline: str, picks: str, data: str = "") -> str:
-    """One item of the tasks column: its tag, which opens its card, its headline, its note, and what
+    """One item of the question rail: its tag, which opens its card, its headline, its note, and what
     picks an answer for it. Its height stays the same whatever has the focus."""
     return (f'<div class="t-row" data-handle="{esc(handle)}" data-kind="{kind}" data-card="{card}"{data}>'
             f'<a class="qt v-num" href="#{card}">{tag}</a><span class="t-h">{headline}</span>'

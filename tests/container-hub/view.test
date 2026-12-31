@@ -2491,7 +2491,7 @@ def replies_in_the_session_box(w: World) -> None:
     loaded = lambda tab=v: tab.wait_for_function(f"!!{SIDEBAR_PAGE}?.contentWindow.waitingReplies?.()")
 
     def reply(title: str, tab=v) -> None:
-        page(tab).click("#views [data-view=tasks]")  # a page this narrow shows its turns or its tasks
+        page(tab).click("#views [data-view=question-rail]")  # a page this narrow shows its turns or its tasks
         row = page(tab).locator(".ask", has_text=title)
         if row.get_attribute("open") is None:
             row.locator("summary").click()
@@ -2530,7 +2530,7 @@ def replies_in_the_session_box(w: World) -> None:
     settles("a send that failed leaves them", ("not sent: no tmux server runs", ["and the pump?", "Since when? Say."]), lambda: (p.how(), shown()[0]))
     v.unroute("**/api/type")
     line = v.locator("#session-box .line textarea")
-    page().click("#views [data-view=tasks]")
+    page().click("#views [data-view=question-rail]")
     page().click('.t-row[data-handle="Q1"] .pill[data-pick=a]')
     fields().nth(1).click()
     v.keyboard.press("Enter")
@@ -2597,7 +2597,7 @@ def files_into_a_note_of_the_session_page(w: World) -> None:
         tab.wait_for_function(f"!!{SIDEBAR_PAGE}?.contentWindow.waitingBatch")
         page = w.frame_at(f"/{ANSWERING}/index.html", tab)
         if page.is_visible("#views"):  # a page this narrow opens on the turns
-            page.click("#views [data-view=tasks]")
+            page.click("#views [data-view=question-rail]")
         page.click('.t-row[data-handle="Q1"] [data-act=note]')
         note = page.locator(".note-in")
         for how in ("drop", "paste-items"):
@@ -2646,7 +2646,7 @@ def a_turn_starts_on_the_session_page(w: World) -> None:
     page().evaluate("window.__mark = 1")
     p.session_page.write_text(p.session_page.read_text() + "<!-- the turn before, rendered -->")
     settles("(the page is loaded anew, as each turn's end has it)", True, reading(lambda: page().evaluate("!window.__mark && document.readyState === 'complete'")))
-    page().click("#views [data-view=tasks]")  # which the now line stands over at the sidebar's width
+    page().click("#views [data-view=question-rail]")  # which the now line stands over at the sidebar's width
     page().press("body", "l")
     v.clock.pause_at(datetime.fromtimestamp(v.evaluate("Date.now()") / 1000 + 1))
     seen = lambda selector: reading(lambda: page().evaluate("(s) => (el => el?.checkVisibility() ? el.textContent : null)(document.querySelector(s))", selector))

@@ -1,5 +1,5 @@
-// The window never scrolls: the turns scroll in their own pane, and so do the links and the
-// band of what waits on the reader, so every scroll here targets one of them.
+// The window never scrolls: the turns scroll in their own pane, and so do the question rail and the
+// right rail, so every scroll here targets one of them.
 const root = document.documentElement
 const reduce = matchMedia("(prefers-reduced-motion: reduce)")
 const behavior = () => (reduce.matches ? "auto" : "smooth")
@@ -15,8 +15,8 @@ const say = (text, stay = false) => {
 }
 
 const pane = document.getElementById("turns-pane")
-const column = document.getElementById("artefacts")
-const waiting = document.getElementById("open-questions")
+const rightRail = document.getElementById("right-rail")
+const questionRail = document.getElementById("open-questions")
 const blocks = [...pane.querySelectorAll("[data-block]")]
 // a chat turn is a turn with nothing to open or close, so only a record's turn opens
 const turns = blocks.filter((b) => b.matches("details.turn"))
@@ -53,8 +53,8 @@ const keepInView = (box, el, head = 0) => {
 
 let cur = -1
 let onFold = null  // the fold whose head the cursor is on: one inside the turn at `cur`, or a run of chat replies that starts there
-const ticks = [...document.querySelectorAll("#strip .tick")]  // the turns' marks on their scroll bar, in the order of `blocks`
-const columnHead = column.querySelector(".column-head")
+const ticks = [...document.querySelectorAll("#scroll-bar .tick")]  // the turns' marks on their scroll bar, in the order of `blocks`
+const rightRailHead = rightRail.querySelector(".right-rail-head")
 const headOf = (fold) => fold.querySelector(":scope > .fold-head")
 const mark = () => {
   const onRun = shutOver(blocks[cur]) ?? (onFold?.matches(".run") ? onFold : null)
@@ -173,8 +173,8 @@ const fade = (box, head) => {
 }
 const refade = () => requestAnimationFrame(() => faded.forEach((u) => u()))
 fade(pane)
-fade(column, columnHead)
-if (waiting) fade(waiting, waiting.querySelector(".t-head"))
+fade(rightRail, rightRailHead)
+if (questionRail) fade(questionRail, questionRail.querySelector(".t-head"))
 
 let ticking = false
 pane.addEventListener("scroll", () => {
@@ -188,9 +188,9 @@ pane.addEventListener("scroll", () => {
 }, { passive: true })
 for (const ev of ["wheel", "touchstart"]) pane.addEventListener(ev, () => (follow = "scroll"), { passive: true })
 
-// ---- the tasks: what waits on the reader, each answer staged, the batch sent as one message
-// Each item is a row the renderer wrote, a question's and a to-do's with a card in the column's
-// dialog, which opens one card at a time. The keys go to the tasks while the focus is in them ([ and ]
+// ---- the question rail: what waits on the reader, each answer staged, the batch sent as one message
+// Each item is a row the renderer wrote, a question's and a to-do's with a card in the rail's
+// dialog, which opens one card at a time. The keys go to the rail while the focus is in it ([ and ]
 // put it there). What is staged is kept as the reader stages it: by the hub tab the page sits in,
 // through the `hubWaiting` the container hub's tab defines (mx/hub/page/main.ts), which
 // also sends the batch and tells the page when another browser changed what is staged; or, where no
@@ -198,14 +198,14 @@ for (const ev of ["wheel", "touchstart"]) pane.addEventListener(ev, () => (follo
 // sending it. Nothing reaches the session but by a send from the review.
 // Under them, folded, sits a row for each item answered already, its card read-only: the ones the
 // render knows, and each question or to-do sent since, whose row the renderer wrote hidden.
-// The head of each fold in the column is a stop of [ and ] too.
+// The head of each fold in it is a stop of [ and ] too.
 
 const dialog = document.getElementById("card-dialog"), review = document.getElementById("review")
-const rows = waiting ? [...waiting.querySelectorAll(".t-row[data-handle]:not(.past)")] : []
-const pastRows = waiting ? [...waiting.querySelectorAll(".t-row.past")] : []
-const pastList = waiting && waiting.querySelector(".past-list")
-const rests = waiting ? [...waiting.querySelectorAll(".rest")] : []  // what a section folds past the rows it shows
-const waitCount = document.querySelector('#views [data-view="tasks"] b')
+const rows = questionRail ? [...questionRail.querySelectorAll(".t-row[data-handle]:not(.past)")] : []
+const pastRows = questionRail ? [...questionRail.querySelectorAll(".t-row.past")] : []
+const pastList = questionRail && questionRail.querySelector(".past-list")
+const rests = questionRail ? [...questionRail.querySelectorAll(".rest")] : []  // what a section folds past the rows it shows
+const waitCount = document.querySelector('#views [data-view="question-rail"] b')
 const isPast = (row) => row.matches(".past")
 const isHead = (row) => row.matches(".fold-head")
 const cardOf = (row) => (row && row.dataset.card ? document.getElementById(row.dataset.card) : null)
@@ -213,12 +213,12 @@ const hub = (() => { try { return parent !== window && parent.hubWaiting && pare
 const stagedKey = (session) => "session-page:staged:" + session
 const STAGED = stagedKey(document.getElementById("session-id").dataset.session)
 // staged: each item's answer by its handle, {pick, act, note}; sent: when each item went in a batch,
-// which keeps it off the tasks until a turn that ended after the send is on the page; said: what each
+// which keeps it off the question rail until a turn that ended after the send is on the page; said: what each
 // sent item was staged with, for its answered row; asks, replies: the marks and the replies on what the reader asked (asks.js);
 // brought: the contexts before this one whose marks came along
 let state = { staged: {}, sent: {}, said: {}, earlier: [], asks: {}, replies: {}, brought: [] }
 let readable = true  // whether what the hub or this browser keeps could be read
-let loaded = !waiting, at = -1, open = false, reviewing = false, noting = null, noteField = null, noteDone = null, before = "", pending = null
+let loaded = !questionRail, at = -1, open = false, reviewing = false, noting = null, noteField = null, noteDone = null, before = "", pending = null
 let unfiled = 0  // the files of a note the hub has not answered for yet
 const handles = new Set(rows.map((r) => r.dataset.handle))
 
@@ -314,12 +314,12 @@ const stageOn = async (session, doc) => {
   const r = await hub.stageOn(window, session, doc)
   if (!r.ok) throw new Error(r.error)
 }
-// The items came or went: the tasks and the hub's count show it.
+// The items came or went: the question rail and the hub's count show it.
 const restage = () => { if (loaded) { draw(); if (hub) hub.restaged(window) } }
 // What was staged here on an item a later session took over (the renderer's `went_on`) is staged on the page that holds
 // the item now, which sends it to that session; what is staged or sent there already is the newer.
 const passOn = async () => {
-  for (const to of waiting.querySelectorAll(".t-on")) {
+  for (const to of questionRail.querySelectorAll(".t-on")) {
     const went = [...to.querySelectorAll("[data-handle]")].map((a) => a.dataset.handle).filter(goes), session = to.dataset.to
     if (!went.length) continue
     try {
@@ -338,7 +338,7 @@ const passOn = async () => {
 // is the newer, and the older leaves that page all the same, or it would come back once the newer is cleared here.
 // It leaves only once what it brought is kept here.
 const fetchBrought = async () => {
-  for (const from of waiting.querySelectorAll(".t-from")) {
+  for (const from of questionRail.querySelectorAll(".t-from")) {
     const session = from.dataset.from, wanted = JSON.parse(from.dataset.handles).filter((h) => handles.has(h))
     if (!wanted.length) continue
     try {
@@ -358,7 +358,7 @@ const fetchBrought = async () => {
     }
   }
 }
-const read = !waiting ? Promise.resolve()
+const read = !questionRail ? Promise.resolve()
   : (hub ? Promise.resolve().then(() => hub.load(window)).then((r) => { if (!r.ok) throw new Error(r.error); return r.staged })
          : Promise.resolve().then(() => JSON.parse(localStorage.getItem(STAGED) || "null")))
       .then(adopt, (e) => { readable = false; say(`what you staged could not be read: ${e.message}`) })
@@ -396,7 +396,7 @@ window.waitingChanged = () => {
     hub.restaged(window)
   }, () => {})
 }
-// the hub tab's side: the batch a send from the review carries, and the lines that went, which leave the tasks
+// the hub tab's side: the batch a send from the review carries, and the lines that went, which leave the question rail
 window.waitingBatch = () => (loaded ? batch() : "")
 window.waitingStaged = () => (loaded ? items().filter((r) => goes(r.dataset.handle)).length + orphans().length + asks.unboxed() : 0)
 window.waitingSent = (text) => read.then(() => {
@@ -408,14 +408,14 @@ window.waitingSent = (text) => read.then(() => {
   }
   asks.sent(sent)
   persist()
-  // back to the first item still waiting, the keys kept in the tasks where the review had them
+  // back to the first item still waiting, the keys kept in the rail where the review had them
   reviewing = false
   open = false
   at = items().length ? 0 : -1
-  setView("tasks")
+  setView("question-rail")
   draw()
-  waiting.scrollTop = 0
-  if (keys) waiting.focus({ preventScroll: true })
+  questionRail.scrollTop = 0
+  if (keys) questionRail.focus({ preventScroll: true })
 })
 // the replies, which its box shows, null until they are read; the words typed under one, or null to take it out; and the way to its question
 window.waitingReplies = () => (loaded ? asks.replies() : null)
@@ -469,7 +469,7 @@ const drawPast = (row, n) => {
   c.querySelector(".outcome").innerHTML = sent ? `${said && `<p class="answer">${esc(said)}</p>`}<p class="v-meta">sent</p>` : ""
   if (sent) c.querySelectorAll("tr[data-option]").forEach((tr) => tr.classList.toggle("chosen", tr.dataset.option === s.pick))
 }
-// what went to the session and no turn has taken up yet, which a phone shows over the tasks
+// what went to the session and no turn has taken up yet, which a phone shows over the question rail
 const drawSent = () => {
   const went = rows.filter((r) => state.said[r.dataset.handle]), box = document.getElementById("sent")
   box.hidden = !went.length
@@ -484,7 +484,7 @@ const drawCard = (c, row) => {
   out.hidden = !out.textContent
 }
 const draw = () => {
-  if (!waiting) return
+  if (!questionRail) return
   const list = items(), all = stops()
   at = Math.min(at, all.length - 1)
   rows.forEach((r) => drawRow(r, all.indexOf(r)))
@@ -495,14 +495,14 @@ const draw = () => {
   }
   waitCount.textContent = list.length || ""
   const c = cardOf(current())
-  waiting.querySelectorAll(".fold-head").forEach((h) => h.classList.toggle("at", h === current()))
+  questionRail.querySelectorAll(".fold-head").forEach((h) => h.classList.toggle("at", h === current()))
   dialog.querySelectorAll(".card").forEach((card) => { card.hidden = reviewing || card !== c })
   dialog.hidden = !(open && (reviewing || c))
   if (c && !isPast(current())) drawCard(c, current())
   dialog.querySelectorAll(".card-top [data-key]").forEach((b) => { b.disabled = reviewing || !c || !beside(b.dataset.key) })
   drawSent()
   const n = list.filter((r) => goes(r.dataset.handle)).length + orphans().length + asks.texts().length
-  const badge = waiting.querySelector(".rv b") || waiting.querySelector(".rv").appendChild(Object.assign(document.createElement("b"), { className: "v-num" }))
+  const badge = questionRail.querySelector(".rv b") || questionRail.querySelector(".rv").appendChild(Object.assign(document.createElement("b"), { className: "v-num" }))
   badge.textContent = n || ""
   review.hidden = !reviewing
   if (reviewing && !asks.editing()) drawReview(list)
@@ -524,15 +524,15 @@ const drawReview = (list) => {
     `<button type="button" class="key" data-key="Escape"><kbd>Esc</kbd> back</button></p>`
 }
 
-const inBand = () => !!waiting && (waiting.contains(document.activeElement) || open)
-// the tasks take the keys: the row in focus is marked, and kept in the column's view
+const inBand = () => !!questionRail && (questionRail.contains(document.activeElement) || open)
+// the question rail takes the keys: the row in focus is marked, and kept in its view
 const focusRow = (n) => {
   const list = stops()
   if (!list.length) return
   at = Math.max(0, Math.min(list.length - 1, n))
-  waiting.focus({ preventScroll: true })
+  questionRail.focus({ preventScroll: true })
   draw()
-  keepInView(waiting, list[at], waiting.querySelector(".t-head").offsetHeight)
+  keepInView(questionRail, list[at], questionRail.querySelector(".t-head").offsetHeight)
 }
 const openCard = (row) => {
   if (!cardOf(row)) return false
@@ -544,7 +544,7 @@ const openCard = (row) => {
   cardOf(row).focus({ preventScroll: true })
   return true
 }
-const closeDialog = () => { open = false; reviewing = false; draw(); waiting.focus({ preventScroll: true }) }
+const closeDialog = () => { open = false; reviewing = false; draw(); questionRail.focus({ preventScroll: true }) }
 const openReview = () => {
   open = true
   reviewing = true
@@ -552,13 +552,13 @@ const openReview = () => {
   review.focus({ preventScroll: true })
 }
 
-// q and the head's chevron fold the tasks to their head, which gives the links their room
-const foldButton = document.getElementById("fold-tasks")
-const fold = (on = !waiting.classList.contains("folded")) => {
-  waiting.classList.toggle("folded", on)
-  foldButton.setAttribute("aria-expanded", !on)
-  foldButton.setAttribute("aria-label", on ? "show the tasks" : "fold the tasks")
-  foldButton.dataset.tip = on ? "Show the tasks" : "Fold the tasks\nThe links get the room."
+// q and the head's chevron fold the question rail to its head, which gives the right rail its room
+const foldQuestionRailButton = document.getElementById("fold-question-rail")
+const foldQuestionRail = (on = !questionRail.classList.contains("folded")) => {
+  questionRail.classList.toggle("folded", on)
+  foldQuestionRailButton.setAttribute("aria-expanded", !on)
+  foldQuestionRailButton.setAttribute("aria-label", on ? "show the question rail" : "fold the question rail")
+  foldQuestionRailButton.dataset.tip = on ? "Show the question rail" : "Fold the question rail\nThe turns get the room."
   refade()
 }
 
@@ -581,7 +581,7 @@ const note = (row) => {
     edit.dropped = !keep
     stage(h, { note: keep ? field.value.trim() : before })
     if (!c) box.remove()
-    ;(c || waiting).focus({ preventScroll: true })
+    ;(c || questionRail).focus({ preventScroll: true })
   }
   // kept as typed, so a crash loses nothing; it belongs to the item it was opened on whatever moves
   field.addEventListener("input", () => { fit(); stage(h, { note: field.value.trim() }, false) })
@@ -658,7 +658,7 @@ const send = async () => {
   if (!r.ok) say(`not sent: ${r.error}`)
 }
 
-// What a key does on the tasks, which a click on its button on a card does too.
+// What a key does on the question rail, which a click on its button on a card does too.
 const bandKey = (key) => {
   if (reviewing) {
     if (key === "Enter") send()
@@ -678,7 +678,7 @@ const bandKey = (key) => {
       if (to) openCard(to)
       // between the cards that wait and the answered ones stands the fold's head, which no card covers
       else if (past().length && isPast(row) === (step < 0)) { closeDialog(); focusRow(stops().indexOf(headOf(pastList))) }
-    } else if (key === "[" && at <= 0) { at = 0; waiting.scrollTo({ top: 0, behavior: behavior() }); focusRow(0) }
+    } else if (key === "[" && at <= 0) { at = 0; questionRail.scrollTo({ top: 0, behavior: behavior() }); focusRow(0) }
     else focusRow(at + step)
     return
   }
@@ -705,21 +705,21 @@ const rowAct = (row, act) => {
   else if (act === "wait") waitWhat(h)
   else toggle(h, "act", act)
 }
-// Q and the links' head's chevron fold them to a strip, which gives the turns, and a page beside them, its room
-const foldLinksButton = document.getElementById("fold-links")
-const foldLinks = (on = !column.classList.contains("folded")) => {
-  column.classList.toggle("folded", on)
-  foldLinksButton.setAttribute("aria-expanded", !on)
-  foldLinksButton.setAttribute("aria-label", on ? "show the links" : "fold the links")
-  foldLinksButton.dataset.tip = on ? "Show the links" : "Fold the links\nThe turns and the tasks get the room."
+// Q and the right rail's head's chevron fold it to a strip, which gives the turns, and a page beside them, its room
+const foldRightRailButton = document.getElementById("fold-right-rail")
+const foldRightRail = (on = !rightRail.classList.contains("folded")) => {
+  rightRail.classList.toggle("folded", on)
+  foldRightRailButton.setAttribute("aria-expanded", !on)
+  foldRightRailButton.setAttribute("aria-label", on ? "show the right rail" : "fold the right rail")
+  foldRightRailButton.dataset.tip = on ? "Show the right rail" : "Fold the right rail\nThe question rail gets the room."
   refade()
 }
-const linkFolds = [...column.querySelectorAll(".more-links")]
+const linkFolds = [...rightRail.querySelectorAll(".more-links")]
 linkFolds.forEach((d) => d.addEventListener("toggle", refade))
-foldLinksButton?.addEventListener("click", () => foldLinks())
+foldRightRailButton?.addEventListener("click", () => foldRightRail())
 
-// the tasks' clicks and the dialog's, which sits outside the column over the whole window
-const onTasks = (e) => {
+// the question rail's clicks and the dialog's, which sits outside it, over the whole window
+const onQuestionRail = (e) => {
   const t = e.target, k = t.closest("[data-key]"), row = t.closest(".t-row"), act = t.closest("[data-act]"), c = t.closest(".card")
   if (t === dialog) { closeDialog(); return }
   if (k) {
@@ -731,7 +731,7 @@ const onTasks = (e) => {
   if (act && act.dataset.act === "close") { closeDialog(); return }
   if (act && act.dataset.act === "work") { openCard(items().find(cardOf)); return }
   if (act && act.dataset.act === "review") { openReview(); return }
-  if (act && act.dataset.act === "fold") { fold(); return }
+  if (act && act.dataset.act === "fold") { foldQuestionRail(); return }
   if (row && act) { e.preventDefault(); rowAct(row, act.dataset.act); return }
   if (row && t.closest(".pill")) { at = items().indexOf(row); toggle(row.dataset.handle, "pick", t.closest(".pill").dataset.pick); return }
   const option = t.closest("tr[data-option]")
@@ -739,12 +739,12 @@ const onTasks = (e) => {
   // a row's tag or words open its card; a link in it, a ticket's, opens what it names
   if (row && !t.closest("a:not(.qt), button, input")) { e.preventDefault(); if (!openCard(row)) focusRow(stops().indexOf(row)) }
 }
-if (waiting) {
-  [waiting, dialog].forEach((el) => el.addEventListener("click", onTasks, true))
+if (questionRail) {
+  [questionRail, dialog].forEach((el) => el.addEventListener("click", onQuestionRail, true))
   // a click and Tab put the keys on a fold's head as ] does, and Tab takes them on to the next control, whose Enter is its own
-  waiting.addEventListener("focusin", (e) => {
+  questionRail.addEventListener("focusin", (e) => {
     if (isHead(e.target)) at = stops().indexOf(e.target)
-    else if (e.target !== waiting && current() && (isHead(current()) || e.target.closest("#asks"))) at = -1
+    else if (e.target !== questionRail && current() && (isHead(current()) || e.target.closest("#asks"))) at = -1
     else return
     draw()
   })
@@ -752,7 +752,7 @@ if (waiting) {
 }
 draw()
 
-// ---- a phone: the turns, the tasks or the links, one at a time; a tap on a name shows it and puts the others away
+// ---- a phone: the turns, the question rail or the right rail, one at a time; a tap on a name shows it and puts the others away
 const views = [...document.querySelectorAll("#views button")]
 let left = null  // the reader's place in the turns as another view took them away, whose hidden pane has none
 const setView = (view) => {
@@ -762,7 +762,7 @@ const setView = (view) => {
 }
 views.forEach((b) => b.addEventListener("click", () => { setView(b.dataset.view); reach() }))
 
-// ---- links within the page: a turn opens first, a waiting question opens in the band
+// ---- links within the page: a turn opens first, a waiting question opens its card
 
 const reveal = (id, how) => {
   const el = id && document.getElementById(id)
@@ -847,14 +847,14 @@ const fetchTurns = async (end) => {
   blocks.push(...added)
   turns.push(...added.filter((b) => b.matches("details.turn")))
   runs.push(...folds)
-  const marks = [...page.querySelectorAll("#strip .tick")]
+  const marks = [...page.querySelectorAll("#scroll-bar .tick")]
   for (const mark of marks) { const of = mark.getAttribute("href").slice(1); mark.setAttribute("href", `#${renamed[of] ?? of}`) }
   ticks.push(...marks)
-  document.getElementById("strip").append(...marks)
+  document.getElementById("scroll-bar").append(...marks)
   watchRuns(folds)
   watchTables(added)
   added.forEach((b) => { tipTags(b); keepWritten(b); asks.quotes(b) })
-  document.getElementById("strip-more").hidden = !moreLink()
+  document.getElementById("scroll-bar-more").hidden = !moreLink()
   dispatchEvent(new Event("turns"))
   refade()
   return added
@@ -887,7 +887,7 @@ if (location.protocol !== "file:") addEventListener("click", (e) => {
   if (a === moreLink()) lengthen()
   else toContext(context, new URL(a.href).hash.slice(1))
 }, true)
-document.getElementById("strip-more")?.addEventListener("click", () => moreLink()?.click())
+document.getElementById("scroll-bar-more")?.addEventListener("click", () => moreLink()?.click())
 
 // ---- the reader's place, kept across a reload
 // The hub reloads the page each time a turn renders. Before it unloads, the page saves the block at
@@ -926,9 +926,9 @@ const place = () => ({
   asks: asks.open(),
   rests: rests.filter((d) => d.open).map((d) => d.id),
   folds: rests.map((d) => d.id),
-  folded: !!waiting && waiting.classList.contains("folded"),
+  folded: !!questionRail && questionRail.classList.contains("folded"),
   view: document.body.dataset.view,
-  linksFolded: !!column && column.classList.contains("folded"),
+  linksFolded: !!rightRail && rightRail.classList.contains("folded"),
   earlier: !!earlier && !earlier.hidden && entryAt,
 })
 const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(place())) } catch {} }
@@ -945,12 +945,12 @@ const restore = (s) => {
   const follows = s.caughtUp && blocks.length > 0 && blocks[0].id !== s.newest
   cur = s.cur && !follows ? blocks.findIndex((b) => b.id === s.cur) : -1
   mark()
-  if (waiting) { pending = s.card; fold(!!s.folded) }
+  if (questionRail) { pending = s.card; foldQuestionRail(!!s.folded) }
   if (pastList) pastList.open = !!s.pastOpen
   if (s.asks) asks.reopen(s.asks)
   // a fold the save did not know stays as rendered
   rests.forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })
-  if (foldLinksButton) foldLinks(!!s.linksFolded)
+  if (foldRightRailButton) foldRightRail(!!s.linksFolded)
   const anchor = s.anchor && document.getElementById(s.anchor)
   const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(boxOf(anchor)) + s.into; reach() }
   go()
@@ -1125,7 +1125,7 @@ const placeEarlier = () => {
 // who may be typing in the hub's box by then
 const showEarlier = (on = earlier.hidden, again = false) => {
   if (on === !earlier.hidden) return
-  if (on) setView("turns")  // a phone may show the tasks, and the count is with the turns
+  if (on) setView("turns")  // a phone may show the question rail, and the count is with the turns
   if (on && !again) scrollTo(0, "auto")  // the count scrolls away with the title
   const within = earlier.contains(document.activeElement)
   earlier.hidden = !on
@@ -1140,7 +1140,7 @@ const copyButton = (what) => earlier.querySelector(`[data-what="${what}"]`)
 if (earlier) {
   earlierOpen.addEventListener("click", () => showEarlier())
   addEventListener("resize", () => { if (!earlier.hidden) placeEarlier() })
-  // the keys are the list's only while the focus is: the tasks, the review or a turn that takes it closes the list
+  // the keys are the list's only while the focus is: the question rail, the review or a turn that takes it closes the list
   document.addEventListener("focusin", (e) => {
     const n = entries.indexOf(e.target.closest("li"))
     if (n >= 0) markEntry(n)

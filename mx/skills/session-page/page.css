@@ -1,6 +1,6 @@
 
 /* The session page, on the house tokens read in before it. */
-:root { --size-body: 17px; --leading-body: 1.58; --rail: 4.75rem; --measure: 56rem; --page: calc(var(--rail) + var(--measure)); --turns: calc(var(--page) + 2 * var(--pad)); --column: clamp(17.5rem, 14%, 22rem); --tasks: 30rem; --pad: 1.75rem; --bar: 2.3rem; --views: 0rem; }
+:root { --size-body: 17px; --leading-body: 1.58; --rail: 4.75rem; --measure: 56rem; --page: calc(var(--rail) + var(--measure)); --turns: calc(var(--page) + 2 * var(--pad)); --right-rail: clamp(17.5rem, 14%, 22rem); --question-rail: 30rem; --pad: 1.75rem; --bar: 2.3rem; --views: 0rem; }
 
 code { font-size: max(0.84em, 0.8rem); background: var(--ground-2); padding: 0.08em 0.32em; border-radius: 3px; }
 .v-num { font-size: max(0.92em, 0.8rem); }
@@ -86,19 +86,19 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 /* a count after the glyph that says what it counts: what the model consumed or produced */
 .amount { display: inline-flex; align-items: center; gap: 0.2em; white-space: nowrap; }
 .glyph { width: 1.05em; height: 1.05em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-/* Three columns where they fit: the title and the turns' pane, the tasks, the links, each full height
-   and scrolling on its own. Narrower, the tasks sit over the links in one column; a phone shows one of
+/* Three columns where they fit: the title and the turns' pane, the question rail, the right rail, each full height
+   and scrolling on its own. Narrower, the question rail sits over the right one; a phone shows one of
    the three at a time. */
-/* The turns take what a line that reads well needs and no more than about half, so what a wide window has left is the tasks'. */
-main.panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, min(var(--turns), 51%)) minmax(var(--tasks), 1fr) var(--column); }
+/* The turns take what a line that reads well needs and no more than about half, so what a wide window has left is the question rail's. */
+main.panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, min(var(--turns), 51%)) minmax(var(--question-rail), 1fr) var(--right-rail); }
 .side { display: contents; }
-main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr) auto var(--column); }
+main.panes:has(.question-rail.folded) { grid-template-columns: minmax(0, 1fr) auto var(--right-rail); }
 @media (max-width: 73.75rem) {
-  main.panes { grid-template-columns: minmax(0, 1fr) var(--tasks); }
-  main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr) var(--tasks); }
+  main.panes { grid-template-columns: minmax(0, 1fr) var(--question-rail); }
+  main.panes:has(.question-rail.folded) { grid-template-columns: minmax(0, 1fr) var(--question-rail); }
   .side { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--edge); }
-  .side .tasks { flex: 0 1 auto; max-height: 60%; border-left: 0; border-bottom: 1px solid var(--edge); }
-  .side .column { flex: 1 1 0; border-left: 0; }
+  .side .question-rail { flex: 0 1 auto; max-height: 60%; border-left: 0; border-bottom: 1px solid var(--edge); }
+  .side .right-rail { flex: 1 1 0; border-left: 0; }
 }
 .left { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; container-type: inline-size;
   --gutter: max(var(--pad), (100cqw - var(--page)) / 2); --text: min(var(--measure), 100cqw - 2 * var(--gutter) - var(--rail)); }
@@ -120,8 +120,8 @@ main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr) auto var(-
 
 /* No pane shows a scrollbar; a fade marks an edge with more behind it (page.js sets fade-t and
    fade-b, and --head keeps a sticky heading out of the top fade). */
-.pane, .column, .tasks { scrollbar-width: none; --fade: 2.25rem; --head: 0px; }
-:is(.pane, .column, .tasks)::-webkit-scrollbar { display: none; }
+.pane, .right-rail, .question-rail { scrollbar-width: none; --fade: 2.25rem; --head: 0px; }
+:is(.pane, .right-rail, .question-rail)::-webkit-scrollbar { display: none; }
 .fade-t { mask-image: linear-gradient(to bottom, #000 0 var(--head), #0002 var(--head), #000 calc(var(--head) + var(--fade))); }
 .fade-b { mask-image: linear-gradient(to top, #0002 0, #000 var(--fade)); }
 .fade-t.fade-b { mask-image: linear-gradient(to bottom, #000 0 var(--head), #0002 var(--head), #000 calc(var(--head) + var(--fade)), #000 calc(100% - var(--fade)), #0002 100%); }
@@ -133,14 +133,14 @@ main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr) auto var(-
 .fold-head.at:focus-visible { outline: none; }  /* its ground says so */
 .fold-head .chev { flex: none; width: 14px; height: 14px; transition: transform 150ms; }
 details[open] > .fold-head .chev { transform: rotate(90deg); }
-:is(.tasks, .pane) .fold-head:not(.at):hover { background: color-mix(in srgb, var(--wash) 55%, transparent); }
+:is(.question-rail, .pane) .fold-head:not(.at):hover { background: color-mix(in srgb, var(--wash) 55%, transparent); }
 .fold-head.fold-head:hover, .fold-head.fold-head:hover :is(.preview, .count) { color: var(--accent); }
 
 /* what the turns link: what is opened first in the accent, what lies outside in the text's ink with its host, then files and,
    quietest, tickets, folded to a line each */
-.column { position: relative; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 0 1rem 2rem 1.1rem; border-left: 1px solid var(--edge); background: var(--ground); --head: 2.75rem; }
-.column-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 2.75rem; margin-bottom: 0.35rem; background: var(--over); }
-/* what the agent does now, over the links: a filled dot while a turn is under way, a hollow ring where
+.right-rail { position: relative; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 0 1rem 2rem 1.1rem; border-left: 1px solid var(--edge); background: var(--ground); --head: 2.75rem; }
+.right-rail-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 2.75rem; margin-bottom: 0.35rem; background: var(--over); }
+/* what the agent does now: a filled dot while a turn is under way, a hollow ring where
    something runs in the background between turns */
 .now { display: none; width: 100%; margin: 0; padding: 0; border: 0; background: none; color: var(--strong); font: 400 0.86rem/1.4 var(--font-body); text-align: left; cursor: pointer; }
 .live .now, .now.runs { display: grid; }
@@ -152,18 +152,18 @@ details[open] > .fold-head .chev { transform: rotate(90deg); }
 .now:is(:hover, :focus-visible) > span { color: var(--accent); }
 .now:focus-visible { outline: none; }
 .live .now > .between, :root:not(.live) .now > .now-line { display: none; }
-.column :is(ul, ol) { list-style: none; margin: 0; padding: 0; }
-.column li { display: flex; align-items: baseline; gap: 0.4rem; padding: 0.22rem 0; font-size: 0.88rem; line-height: 1.35; }
-.column .t-type { flex: none; align-self: flex-start; margin-top: 1px; color: var(--muted); }
-.column .t-type .ico { display: block; margin-top: 0.12em; }
-.column .name { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.35rem; } /* a line for the hub's mark and the link, one for the host */
-.column .name a.artefact { flex: 1; min-width: 0; }
-.column a.artefact { color: var(--accent); text-decoration: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.column a.artefact:hover { text-decoration: underline; text-underline-offset: 3px; }
-.column .turn-ref { flex: none; color: var(--muted); font-size: 0.8rem; text-decoration: none; }
-.column .turn-ref:hover { color: var(--accent); }
+.right-rail :is(ul, ol) { list-style: none; margin: 0; padding: 0; }
+.right-rail li { display: flex; align-items: baseline; gap: 0.4rem; padding: 0.22rem 0; font-size: 0.88rem; line-height: 1.35; }
+.right-rail .t-type { flex: none; align-self: flex-start; margin-top: 1px; color: var(--muted); }
+.right-rail .t-type .ico { display: block; margin-top: 0.12em; }
+.right-rail .name { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.35rem; } /* a line for the hub's mark and the link, one for the host */
+.right-rail .name a.artefact { flex: 1; min-width: 0; }
+.right-rail a.artefact { color: var(--accent); text-decoration: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.right-rail a.artefact:hover { text-decoration: underline; text-underline-offset: 3px; }
+.right-rail .turn-ref { flex: none; color: var(--muted); font-size: 0.8rem; text-decoration: none; }
+.right-rail .turn-ref:hover { color: var(--accent); }
 .linked { margin-top: 0.9rem; }
-.column-head + .linked, .now + .linked { margin-top: 0; }
+.right-rail-head + .linked, .now + .linked { margin-top: 0; }
 .linked.tickets { margin-top: 0.1rem; }
 .outside a.artefact { color: var(--body); }
 .outside .host { flex-basis: 100%; color: var(--muted); font-size: 0.8rem; overflow-wrap: anywhere; }
@@ -175,11 +175,11 @@ details[open] > .fold-head .chev { transform: rotate(90deg); }
 #hub-unlinked { margin-top: 0.9rem; }
 #hub-unlinked .turn-ref, #hub-unlinked .n { display: none; }
 #hub-unlinked .hl { color: var(--muted); font-size: 0.86rem; }
-/* the sessions this one was continued in, at the column's head */
-.column .tl-end { display: flex; align-items: baseline; gap: 0.4rem; margin: 0 0 0.9rem 0.15rem; color: var(--muted); font-size: 0.8rem; line-height: 1.4; text-decoration: none; transition: color 150ms; }
-.column .tl-end svg { flex: none; align-self: center; }
-.column .tl-end .title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.column .tl-end:hover { color: var(--accent); }
+/* the sessions this one was continued in, at the rail's head */
+.right-rail .tl-end { display: flex; align-items: baseline; gap: 0.4rem; margin: 0 0 0.9rem 0.15rem; color: var(--muted); font-size: 0.8rem; line-height: 1.4; text-decoration: none; transition: color 150ms; }
+.right-rail .tl-end svg { flex: none; align-self: center; }
+.right-rail .tl-end .title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.right-rail .tl-end:hover { color: var(--accent); }
 
 /* the control to the newest turn, marked while a turn has arrived that the reader has not reached */
 .newest { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.6rem; padding: 0; border: 1px solid var(--edge); border-radius: var(--radius); background: none; color: var(--muted); font: 400 0.8rem/1 var(--font-mono); white-space: nowrap; cursor: pointer; transition: color 150ms, border-color 150ms; }
@@ -230,10 +230,10 @@ button.id:hover { color: var(--accent); }
 .rail { color: var(--muted); padding-top: 0.12rem; }
 .blk.cur > .rail, .blk.cur > summary :is(.rail, .num) { color: var(--accent); }
 
-/* The tasks: every row one line high or two, whatever has the focus; its tag, its words, then its
+/* The question rail: every row one line high or two, whatever has the focus; its tag, its words, then its
    controls at the right. A step of the plan sits over the rows it holds up, indented as the plan nests it. */
-.tasks { position: relative; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 0 1rem 2rem; border-left: 1px solid var(--edge); background: var(--ground-2); --head: 2.75rem; }
-.tasks:focus { outline: none; }
+.question-rail { position: relative; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 0 1rem 2rem; border-left: 1px solid var(--edge); background: var(--ground-2); --head: 2.75rem; }
+.question-rail:focus { outline: none; }
 .t-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 0.3rem; min-height: 2.75rem; background: var(--ground-2); }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* a heading for a screen reader alone */
 .t-head .grow { flex: 1; }
@@ -255,56 +255,56 @@ button.id:hover { color: var(--accent); }
 .live .ring { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-2) 30%, transparent); }
 .t-gap { height: 0.9rem; }
 @media (min-width: 44.0625rem) {
-  .tasks.folded > :not(.t-head) { display: none; }
-  .tasks.folded { padding-bottom: 0; }
+  .question-rail.folded > :not(.t-head) { display: none; }
+  .question-rail.folded { padding-bottom: 0; }
 }
-.tasks.folded .when-open, .tasks:not(.folded) .when-folded { display: none; }
-/* folded beside the links, the tasks are a strip of their controls, what waits on the user counted on the play icon */
+.question-rail.folded .when-open, .question-rail:not(.folded) .when-folded { display: none; }
+/* folded beside the right rail, the question rail is a strip of its controls, what waits on the user counted on the play icon */
 @media (min-width: 73.8125rem) {
-  .tasks.folded { padding: 0 0.3rem; }
-  .tasks.folded .t-head { flex-direction: column; gap: 0.35rem; padding-top: 0.5rem; }
-  .tasks.folded .grow { display: none; }
-  .tasks.folded .fold { order: -1; }
-  .tasks.folded .pn b { right: 0; top: -0.3rem; }
+  .question-rail.folded { padding: 0 0.3rem; }
+  .question-rail.folded .t-head { flex-direction: column; gap: 0.35rem; padding-top: 0.5rem; }
+  .question-rail.folded .grow { display: none; }
+  .question-rail.folded .fold { order: -1; }
+  .question-rail.folded .pn b { right: 0; top: -0.3rem; }
 }
-/* The links fold to a strip of its head's controls and the dot of what runs now, beside the tasks or, where the tasks sit over it, under them,
-   which then take the column's height; with the tasks folded too, the two strips are the whole side, and the turns
+/* The right rail folds to a strip of its head's controls and the dot of what runs now, beside the question rail or, where that sits over it, under it,
+   which then takes the whole height; with that folded too, the two strips are the whole side, and the turns
    get its width. On a phone neither folds: a tap on another's name puts it away. */
-.column-head .grow { flex: 1; }
-.column:not(.folded) .when-folded { display: none; }
+.right-rail-head .grow { flex: 1; }
+.right-rail:not(.folded) .when-folded { display: none; }
 @media (min-width: 44.0625rem) {
-  .column.folded > :not(.column-head, .now) { display: none; }
-  .column.folded .now { justify-content: center; }
-  .column.folded .now > span { width: 9px; height: 9px; margin: 0.6rem 0; padding: 0; border: 0; overflow: hidden; text-indent: 2rem; white-space: nowrap; }
-  .column.folded .now > span::before { left: 0; top: 0; }
-  .column.folded { padding: 0 0.3rem; overflow: hidden; }
-  .column.folded .column-head { flex-direction: column; justify-content: flex-start; gap: 0.35rem; padding-top: 0.5rem; }
-  .column.folded .grow { display: none; }
-  .column.folded .fold { order: -1; }
-  .column.folded .when-open { display: none; }
+  .right-rail.folded > :not(.right-rail-head, .now) { display: none; }
+  .right-rail.folded .now { justify-content: center; }
+  .right-rail.folded .now > span { width: 9px; height: 9px; margin: 0.6rem 0; padding: 0; border: 0; overflow: hidden; text-indent: 2rem; white-space: nowrap; }
+  .right-rail.folded .now > span::before { left: 0; top: 0; }
+  .right-rail.folded { padding: 0 0.3rem; overflow: hidden; }
+  .right-rail.folded .right-rail-head { flex-direction: column; justify-content: flex-start; gap: 0.35rem; padding-top: 0.5rem; }
+  .right-rail.folded .grow { display: none; }
+  .right-rail.folded .fold { order: -1; }
+  .right-rail.folded .when-open { display: none; }
 }
 @media (min-width: 73.8125rem) {
-  main.panes:has(.column.folded) { grid-template-columns: minmax(0, min(var(--turns), 51%)) minmax(var(--tasks), 1fr) auto; }
-  main.panes:has(.tasks.folded):has(.column.folded) { grid-template-columns: minmax(0, 1fr) auto auto; }
+  main.panes:has(.right-rail.folded) { grid-template-columns: minmax(0, min(var(--turns), 51%)) minmax(var(--question-rail), 1fr) auto; }
+  main.panes:has(.question-rail.folded):has(.right-rail.folded) { grid-template-columns: minmax(0, 1fr) auto auto; }
 }
 @media (min-width: 44.0625rem) and (max-width: 73.75rem) {
-  .side .column.folded { flex: none; padding: 0 1rem; }
-  .side .column.folded .column-head { flex-direction: row; padding-top: 0; }
-  .side .column.folded .grow { display: block; }
-  .side:has(.column.folded) .tasks { flex: 1 1 auto; max-height: none; }
-  main.panes:has(.tasks.folded):has(.column.folded) { grid-template-columns: minmax(0, 1fr) auto; }
-  .side:has(.tasks.folded):has(.column.folded) .tasks { flex: none; padding: 0 0.3rem; border-bottom: 0; }
-  .side:has(.tasks.folded):has(.column.folded) .t-head { flex-direction: column; gap: 0.35rem; padding-top: 0.5rem; }
-  .side:has(.tasks.folded):has(.column.folded) .grow { display: none; }
-  .side:has(.tasks.folded):has(.column.folded) .fold { order: -1; }
-  .side:has(.tasks.folded):has(.column.folded) .pn b { right: 0; top: -0.3rem; }
-  .side:has(.tasks.folded):has(.column.folded) .column { padding: 0 0.3rem; }
-  .side:has(.tasks.folded):has(.column.folded) .column-head { flex-direction: column; padding-top: 0.5rem; }
+  .side .right-rail.folded { flex: none; padding: 0 1rem; }
+  .side .right-rail.folded .right-rail-head { flex-direction: row; padding-top: 0; }
+  .side .right-rail.folded .grow { display: block; }
+  .side:has(.right-rail.folded) .question-rail { flex: 1 1 auto; max-height: none; }
+  main.panes:has(.question-rail.folded):has(.right-rail.folded) { grid-template-columns: minmax(0, 1fr) auto; }
+  .side:has(.question-rail.folded):has(.right-rail.folded) .question-rail { flex: none; padding: 0 0.3rem; border-bottom: 0; }
+  .side:has(.question-rail.folded):has(.right-rail.folded) .t-head { flex-direction: column; gap: 0.35rem; padding-top: 0.5rem; }
+  .side:has(.question-rail.folded):has(.right-rail.folded) .grow { display: none; }
+  .side:has(.question-rail.folded):has(.right-rail.folded) .fold { order: -1; }
+  .side:has(.question-rail.folded):has(.right-rail.folded) .pn b { right: 0; top: -0.3rem; }
+  .side:has(.question-rail.folded):has(.right-rail.folded) .right-rail { padding: 0 0.3rem; }
+  .side:has(.question-rail.folded):has(.right-rail.folded) .right-rail-head { flex-direction: column; padding-top: 0.5rem; }
 }
 .t-task[hidden] { display: none; }
-/* the head of a fold in the tasks: its chevron under the steps' icons, its words under theirs */
-.tasks .fold-head { display: flex; align-items: center; gap: 9px; min-height: 2rem; padding: 0 0.45rem 0 calc(0.45rem + 1px); margin: 0 -0.45rem; box-sizing: border-box; border-radius: var(--radius); }
-.tasks .fold-head.at { background: var(--wash); }
+/* the head of a fold in the question rail */
+.question-rail .fold-head { display: flex; align-items: center; gap: 9px; min-height: 2rem; padding: 0 0.45rem 0 calc(0.45rem + 1px); margin: 0 -0.45rem; box-sizing: border-box; border-radius: var(--radius); }
+.question-rail .fold-head.at { background: var(--wash); }
 .t-row { display: grid; grid-template-columns: 2.9rem minmax(0, 1fr) auto auto; align-items: start; gap: 0.5rem; min-height: 2.6rem; padding: 0.4rem 0.45rem; margin: 0 -0.45rem; border-radius: var(--radius); font-size: 0.93rem; line-height: 1.35; cursor: pointer; }
 .t-row[hidden] { display: none; }
 .t-row:hover { background: color-mix(in srgb, var(--wash) 55%, transparent); }
@@ -320,7 +320,7 @@ button.id:hover { color: var(--accent); }
 .pill:hover { color: var(--accent); border-color: var(--accent); }
 .pill.on { color: var(--ground); background: var(--accent); border-color: var(--accent); }
 .t-type { display: inline-flex; color: var(--muted); }
-/* a row's note field, under the row and as wide as the column's content, lined up with the row's left edge */
+/* a row's note field, under the row and as wide as the rail's content, lined up with the row's left edge */
 .note-box.t-note { margin: 0.2rem 0 0.4rem; }
 /* what a later session took over, which its page holds now */
 .t-on { margin: 0.2rem 0 0.9rem; color: var(--muted); font-size: 0.86rem; line-height: 1.5; }
@@ -550,7 +550,7 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
 .free { margin-top: 0.3rem; }
 
 /* On a phone one view at a time, the whole of it, under a row of the three names. The control to the newest turn
-   moves into the bar, and what the agent does now over the tasks and the links, by log.js, which knows this width too. */
+   moves into the bar, and what the agent does now over both rails, by log.js, which knows this width too. */
 .views { display: none; }
 @media (max-width: 44rem) {
   :root { --pad: 1.1rem; --views: 2.75rem; }
@@ -559,16 +559,16 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
   .views button:hover { color: var(--accent); }
   .views [aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--strong); font-weight: 600; }
   .views b { color: var(--accent); font-weight: 500; }
-  main.panes, main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr); }
-  body:not([data-view="turns"]) .left, body[data-view="turns"] .side, body[data-view="tasks"] .column, body[data-view="links"] .tasks { display: none; }
+  main.panes, main.panes:has(.question-rail.folded) { grid-template-columns: minmax(0, 1fr); }
+  body:not([data-view="turns"]) .left, body[data-view="turns"] .side, body[data-view="question-rail"] .right-rail, body[data-view="right-rail"] .question-rail { display: none; }
   .side { border-left: 0; }
   /* a turn's headline has the row to itself until the turn is open */
   .turn:not([open]) > summary .hl { padding-right: 0; }
   .turn:not([open]) > summary .turn-acts { display: none; }
-  .side .tasks { flex: 1; max-height: none; border-bottom: 0; }
-  .column-head, .t-head .fold, .pn b { display: none; }
+  .side .question-rail { flex: 1; max-height: none; border-bottom: 0; }
+  .right-rail-head, .t-head .fold, .pn b { display: none; }
   .t-head .ib { width: 2.5rem; height: 2.5rem; }
-  .side .column { padding-top: 1rem; }
+  .side .right-rail { padding-top: 1rem; }
   .bar .newest { display: inline-flex; }
   /* A card fills the screen. A row over it closes it or goes to the items beside it; the foot shows what was picked, above a
      button for each key. Both stay in sight as the card scrolls. */
@@ -604,10 +604,10 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
   .t-row .t-pick { grid-column: 3; grid-row: 2; }
   .side > .now { flex: none; padding: 0.7rem 1rem 0; }
   .side > .now > span { padding-bottom: 0.7rem; }
-  .column li { min-height: 2.6rem; padding: 0; align-items: center; font-size: 0.95rem; }
-  .column .t-type { align-self: center; }
+  .right-rail li { min-height: 2.6rem; padding: 0; align-items: center; font-size: 0.95rem; }
+  .right-rail .t-type { align-self: center; }
   .more-links > .fold-head { min-height: 2.6rem; }
-  .column .turn-ref { padding: 0.7rem 0.3rem; }
+  .right-rail .turn-ref { padding: 0.7rem 0.3rem; }
 }
 @media (max-width: 50rem) {
   .blk.cur::before, .run > summary.at::before { left: -0.75rem; }

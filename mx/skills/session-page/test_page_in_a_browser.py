@@ -69,7 +69,7 @@ PLACE = '''(() => {
   const b = [...pane.querySelectorAll("[data-block]")].find((b) => b.getBoundingClientRect().bottom > top + 1)
   return {anchor: b.id, into: pane.getBoundingClientRect().top - b.getBoundingClientRect().top, scrollTop: pane.scrollTop,
           open: [...document.querySelectorAll("details.turn[open]")].map((t) => t.id),
-          cur: document.querySelector(".blk.cur")?.id ?? null, tick: document.querySelector("#strip .tick.cur")?.getAttribute("href").slice(1) ?? null}
+          cur: document.querySelector(".blk.cur")?.id ?? null, tick: document.querySelector("#scroll-bar .tick.cur")?.getAttribute("href").slice(1) ?? null}
 })()'''
 # the control to the newest turn the reader can see, wherever the width puts it
 CONTROL = '''(() => {
@@ -149,7 +149,7 @@ with sync_playwright() as pw:
 
         def where():
             return page.evaluate('''[document.querySelector(".blk.cur")?.id ?? null,
-                                     document.querySelector("#strip .tick.cur")?.getAttribute("href").slice(1) ?? null]''')
+                                     document.querySelector("#scroll-bar .tick.cur")?.getAttribute("href").slice(1) ?? null]''')
 
         def opened(key):
             with context.expect_page() as tab:
@@ -291,7 +291,7 @@ with sync_playwright() as pw:
         # puts its fragment in the address, opens a turn, scrolls on, and the page is reloaded with
         # a turn added
         context, page = open_page(1280, 700)
-        page.eval_on_selector("#strip [href='#t03']", "(a) => a.click()")  # as a screen reader does
+        page.eval_on_selector("#scroll-bar [href='#t03']", "(a) => a.click()")  # as a screen reader does
         settle(page)
         out["hash"] = page.evaluate("location.hash")
         page.click("#t05 > summary")
@@ -367,7 +367,7 @@ with sync_playwright() as pw:
         out.update(page.evaluate('''() => { const box = (el) => { const r = el.getBoundingClientRect(); return {left: r.left, right: r.right, height: r.height} }
           const words = [...document.querySelectorAll(".ask-body td:first-child")].map((td) => { const r = document.createRange(); r.selectNodeContents(td); return [td.textContent, r.getClientRects().length] })
           const ok = [...document.querySelectorAll(".turn.chat")].find((t) => t.querySelector(".reply").textContent.trim() === "ok")
-          return {text: box(document.querySelector(".reply")), tasks: box(document.querySelector(".tasks")), ok: box(ok).height, words,
+          return {text: box(document.querySelector(".reply")), tasks: box(document.querySelector(".question-rail")), ok: box(ok).height, words,
                   line: parseFloat(getComputedStyle(ok.querySelector(".reply p")).lineHeight), sideways: document.documentElement.scrollWidth > innerWidth} }'''))
     elif scenario == "layout":
         # P3, P7, P8 at one width: the columns, the control at both ends of the turns, the tasks' rows
@@ -375,12 +375,12 @@ with sync_playwright() as pw:
         context, page = open_page(width, 800)
         geometry = '''(() => { const box = (s) => { const el = document.querySelector(s), r = el.getBoundingClientRect()
             return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, shown: el.checkVisibility({visibilityProperty: true})} }
-          return {bar: box(".bar"), tasks: box("#open-questions"), pane: box("#turns-pane"), column: box("#artefacts"),
+          return {bar: box(".bar"), tasks: box("#open-questions"), pane: box("#turns-pane"), column: box("#right-rail"),
                   names: box("#views"), height: innerHeight, width: innerWidth,
                   firstTurnBorder: getComputedStyle(document.querySelector(".turns > .blk")).borderTopWidth,
                   rows: [...document.querySelectorAll("#open-questions .t-row")].map((r) => r.getBoundingClientRect().height)} })()'''
         out["top"] = page.evaluate(geometry)
-        view(page, "tasks")
+        view(page, "question-rail")
         out["row_heights"] = page.evaluate(geometry)["rows"]
         view(page, "turns")
         out["control_top"] = page.evaluate(CONTROL)
@@ -404,19 +404,19 @@ with sync_playwright() as pw:
         page.keyboard.press("Escape")
         FOLD = '''(() => ({list: document.querySelector("#open-questions .t-list").checkVisibility(),
             head: document.querySelector("#open-questions .t-head").checkVisibility(),
-            column: document.getElementById("artefacts").getBoundingClientRect().top}))()'''
+            column: document.getElementById("right-rail").getBoundingClientRect().top}))()'''
         if width > 704:  # a phone's tasks do not fold
             page.keyboard.press("q")
             out["folded"] = page.evaluate(FOLD)
             page.reload()
             page.evaluate("document.fonts.ready")
             out["folded_reloaded"] = page.evaluate(FOLD)
-            page.click("#fold-tasks")
+            page.click("#fold-question-rail")
             out["shown"] = page.evaluate(FOLD)
     elif scenario == "crowded":
         # the row ] goes to among many, each with a card longer than a screen, and the card o opens on it
         context, page = open_page(args["width"], 800)
-        view(page, "tasks")
+        view(page, "question-rail")
         for _ in range(args["presses"]):
             page.keyboard.press("]")
         settle(page)
@@ -484,7 +484,7 @@ with sync_playwright() as pw:
     elif scenario == "options":
         # where the first question's option words, leads to, gives and costs sit against each other, at a width
         context, page = open_page(args["width"], 900)
-        view(page, "tasks")
+        view(page, "question-rail")
         # n's note field on the first row, against the column's content box
         page.keyboard.press("]")
         page.keyboard.press("n")
@@ -509,7 +509,7 @@ with sync_playwright() as pw:
     elif scenario == "card_table":
         # the first to-do's card open: where its tables and their cells sit against the card and the window
         context, page = open_page(args["width"], 900)
-        view(page, "tasks")
+        view(page, "question-rail")
         page.click("#open-questions .t-row[data-kind=do] .qt")
         out.update(page.evaluate('''(() => { const box = (el) => { const r = el.getBoundingClientRect(); return {left: r.left, right: r.right} }
           const card = document.querySelector(".d-card")
@@ -600,7 +600,7 @@ with sync_playwright() as pw:
                     note.evaluate("(f) => f.dispatchEvent(new FocusEvent('focusout', {bubbles: true}))")
                     out["open_under_picker"] = note.count() == 1
                     chooser.value.set_files({"name": name, "mimeType": "image/jpeg", "buffer": b"jpeg"})
-                view(inner, "tasks")
+                view(inner, "question-rail")
                 inner.focus("#open-questions")
                 page.keyboard.press("]")
                 page.keyboard.press("n")
@@ -695,7 +695,7 @@ with sync_playwright() as pw:
                 page.wait_for_function("(key) => localStorage.getItem(key)", arg=other)
                 out["alone"] = [json.loads(page.evaluate("(key) => localStorage.getItem(key)", key))["staged"] for key in (own, other)]
             if args.get("send"):
-                view(inner, "tasks")
+                view(inner, "question-rail")
                 inner.focus("#open-questions")
                 out["steps"] = []
                 for key in args["keys"]:
@@ -746,7 +746,7 @@ with sync_playwright() as pw:
                                     inner.evaluate("window.waitingChanged()"), page.wait_for_function("window.restaged"))
                 told(args["elsewhere"])
                 out["told"] = inner.evaluate(SHOWN)
-                view(inner, "tasks")
+                view(inner, "question-rail")
                 inner.focus("#open-questions")
                 page.keyboard.press("]")
                 page.keyboard.press("n")
@@ -780,7 +780,7 @@ with sync_playwright() as pw:
                       expanded: o.getAttribute("aria-expanded"), inside: r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
                       sideways: l.scrollWidth > l.clientWidth} })()'''
             inner.evaluate("addEventListener('click', (e) => { const a = e.target.closest('a.earlier-line'); if (a) { e.preventDefault(); window.went = a.href } })")
-            view(inner, "tasks")
+            view(inner, "question-rail")
             inner.focus("#open-questions")
             out["steps"] = []
             for step in args["steps"]:
@@ -954,9 +954,9 @@ with sync_playwright() as pw:
         page.route(re.compile("^https?:"), lambda route: None)
         page.goto(page_url, wait_until="commit")
         page.wait_for_function("document.readyState === 'complete'")
-        view(page, "tasks")
+        view(page, "question-rail")
         out["tasks"] = page.is_visible("#" + args["tasks"])
-        view(page, "links")
+        view(page, "right-rail")
         out["links"] = page.locator("#artefacts a.artefact:visible").count()
         page.keyboard.press("l")
         page.wait_for_selector("#log .stretch")
@@ -1056,7 +1056,7 @@ with sync_playwright() as pw:
         page.evaluate("document.querySelector('#t04 .turn-log').click()")
         out["button"] = page.evaluate(SHOWN)["which"]
         page.keyboard.press("k")
-        out["edges"] = page.evaluate('[document.getElementById("log").getBoundingClientRect().left, document.querySelector(".tasks").getBoundingClientRect().left]')
+        out["edges"] = page.evaluate('[document.getElementById("log").getBoundingClientRect().left, document.querySelector(".question-rail").getBoundingClientRect().left]')
         live.write_text("window.liveCalls = null\n")  # as the Stop hook leaves it
         page.wait_for_function("!document.querySelector('#log .which > .now-line')")
         out["ended"] = page.evaluate(SHOWN)
@@ -1099,7 +1099,7 @@ with sync_playwright() as pw:
         press = lambda *keys: lambda: [page.keyboard.press(key) for key in keys]
         out["click"] = [after(lambda: page.click(".run > summary")) for _ in range(2)]
         out["keys"] = [after(press(*keys)) for keys in (("g", "j", "j"), ("o",), ("j",), ("j",), ("j",), ("k", "k", "k", "O"))]
-        out["followed"] = after(lambda: page.evaluate("(id) => document.querySelector(`#strip a[href='#${id}']`).click()", args["reply"]))
+        out["followed"] = after(lambda: page.evaluate("(id) => document.querySelector(`#scroll-bar a[href='#${id}']`).click()", args["reply"]))
         file = Path(args["file"])
         file.write_text(args["grown"])
         out["reloaded"] = after(page.reload)
@@ -1113,7 +1113,7 @@ with sync_playwright() as pw:
         accent = page.evaluate("getComputedStyle(document.querySelector('.qt')).color")
         out["heads"] = []
         for fold in HEADS:
-            view(page, "turns" if fold == ".said.more" else "tasks")
+            view(page, "turns" if fold == ".said.more" else "question-rail")
             head = page.locator(f"{fold} > .fold-head")
             is_open = lambda: page.evaluate("(f) => document.querySelector(f).open", fold)
             page.mouse.move(0, 0)
@@ -1172,10 +1172,10 @@ with sync_playwright() as pw:
         # Tab from a fold's head to a control past it
         page.focus("#rest-landed > .fold-head")
         phone = args["width"] < 700  # whose tasks do not fold: the control past the head is the review's
-        page.focus("#open-questions [data-act=review]" if phone else "#fold-tasks")
+        page.focus("#open-questions [data-act=review]" if phone else "#fold-question-rail")
         page.keyboard.press("Enter")
         out["tabbed"] = [page.evaluate("document.querySelector('#rest-landed').open"),
-                         page.is_visible("#review") if phone else page.evaluate("document.querySelector('.tasks').classList.contains('folded')")]
+                         page.is_visible("#review") if phone else page.evaluate("document.querySelector('.question-rail').classList.contains('folded')")]
     elif scenario == "message-hover":
         context, page = open_page(1400, 1400)
         page.add_style_tag(content="*, *::before, *::after { transition: none !important }")
@@ -1197,14 +1197,14 @@ with sync_playwright() as pw:
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # which looks at once
             page.wait_for_function("(n) => window.liveCalls?.n === n", arg=n)
             out["says"].append(page.inner_text("#now"))
-            out["over"] += page.evaluate('''(() => { const edge = (el) => (el.closest(".tasks, .column") ?? document.body).getBoundingClientRect().right
+            out["over"] += page.evaluate('''(() => { const edge = (el) => (el.closest(".question-rail, .right-rail") ?? document.body).getBoundingClientRect().right
               return [...document.querySelectorAll("#now, #now *, .rest, .t-task, .t-when")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().right > edge(el) + 1).map((el) => el.outerHTML) })()''')
         out["above"] = []
-        for name, first in (("links", "#artefacts .linked"), ("tasks", "#open-questions")):
+        for name, first in (("right-rail", "#artefacts .linked"), ("question-rail", "#open-questions")):
             view(page, name)
             out["above"].append(page.evaluate("(first) => ['#now', first].map((s) => document.querySelector(s).getBoundingClientRect().top)", first))
         page.set_viewport_size({"width": 1400, "height": 800})
-        page.wait_for_selector("#artefacts > #now", state="attached")  # which the page moves there once it hears of its new width
+        page.wait_for_selector("#right-rail > #now", state="attached")  # which the page moves there once it hears of its new width
     elif scenario == "idle":
         # a page no turn is under way on moves nothing; once one is, its step under way wears the halo
         context, page = open_page(1280, 800)
@@ -1224,7 +1224,7 @@ with sync_playwright() as pw:
         serve(context, default_root())
         page = context.new_page()
         page.goto(page_url)
-        page.tap("#views [data-view=links]")
+        page.tap("#views [data-view=right-rail]")
         out["between"] = page.is_visible("#now")
         Path(args["live"]).write_text(args["calls"])
         page.wait_for_function("document.querySelector('#now > .now-line').checkVisibility()")
@@ -1274,14 +1274,14 @@ with sync_playwright() as pw:
                       && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) })
                     .map((el) => ({text: el.textContent.trim(), size: Math.min(el.offsetWidth, el.offsetHeight)}))''', selector)
 
-            VIEW = '''(() => ({shown: ["turns-pane", "open-questions", "artefacts"].filter((id) => document.getElementById(id).checkVisibility()),
+            VIEW = '''(() => ({shown: ["turns-pane", "open-questions", "right-rail"].filter((id) => document.getElementById(id).checkVisibility()),
               marked: [...document.querySelectorAll("#views [aria-pressed=true]")].map((b) => b.textContent.trim())}))()'''
             CLOSE = "#card-dialog [data-act=close]"
             CARD = "#q1 .card-foot"
             out["opens"] = frame.evaluate(VIEW)
             out["newest"] = frame.evaluate("(() => { const t = document.querySelector('.turns > .turn'); return [t.id, t.open, t.getBoundingClientRect().top < innerHeight / 2] })()")
             out["views"] = []
-            for name in ("links", "tasks", "turns", "tasks"):
+            for name in ("right-rail", "question-rail", "turns", "question-rail"):
                 frame.tap(f"#views [data-view={name}]")
                 out["views"].append(frame.evaluate(VIEW))
             # a card opened from a turn is left for that turn
@@ -1336,7 +1336,7 @@ with sync_playwright() as pw:
             TOP = "document.getElementById('turns-pane').scrollTop"
             out["turns_scrolled"] = frame.evaluate(TOP)
             # a turn that lands reloads the page while he is on the tasks
-            frame.tap("#views [data-view=tasks]")
+            frame.tap("#views [data-view=question-rail]")
             page.wait_for_function("window.saved.at(-1)?.sent.Q1")
             page.evaluate("window.kept = window.saved.at(-1)")
             frame.evaluate("window.before = true; location.reload()")
@@ -2627,9 +2627,9 @@ def test_by_touch_alone_a_question_is_opened_answered_sent_and_left(tmp_path: Pa
     page.write_text(render_session(page.parent, tmp_path / "transcript.jsonl"))
     seen = probe(page, "touch", root=str(page.parent), tab=hub_tab(page, None), width=width)
     turns = {"shown": ["turns-pane"], "marked": ["Turns"]}
-    tasks = {"shown": ["open-questions"], "marked": ["Tasks 3"]}
+    tasks = {"shown": ["open-questions"], "marked": ["Question rail 3"]}
     assert seen["opens"] == turns and seen["newest"] == ["t03", True, True], seen
-    assert seen["views"] == [{"shown": ["artefacts"], "marked": ["Links"]}, tasks, turns, tasks], seen["views"]
+    assert seen["views"] == [{"shown": ["right-rail"], "marked": ["Right rail"]}, tasks, turns, tasks], seen["views"]
     assert seen["scrolled"] > 0, "the card is no longer than the screen, so nothing of it could scroll away"
     for close in seen["close"]:
         assert len(close) == 1 and close[0]["size"] >= 40, seen["close"]
@@ -2642,7 +2642,7 @@ def test_by_touch_alone_a_question_is_opened_answered_sent_and_left(tmp_path: Pa
     assert seen["left_for"] == turns, "a card opened from a turn is left for the turns"
     assert seen["next"] == "q2" and [shifted for _, shifted in seen["went"]] == [False, False, True] and all(to.endswith("agent/show/lint/diff.html") for to, _ in seen["went"]) and text("done") == ["staged: done"], seen
     assert text("sent") == ["sentQ1 b · Wait for the first review, after Friday"], seen
-    assert seen["sent_on"] == {"shown": ["open-questions"], "marked": ["Tasks 2"]} == seen["reloaded"], seen
+    assert seen["sent_on"] == {"shown": ["open-questions"], "marked": ["Question rail 2"]} == seen["reloaded"], seen
     assert seen["left"] and seen["turns_kept"] == seen["turns_scrolled"] > 0, seen
     assert seen["log_left"], seen
 
@@ -2695,7 +2695,7 @@ def test_a_page_opened_alone_over_a_hubs_address_opens_its_links_from_that_hub(t
         {"id": before.parent.name, "title": "Before", "last": "2026-12-01T10:00+01:00", "line": "What it came to.", "why": "It matters.",
          "page": str(before), "text": str(before.parent / "turns")}]}))
     page.write_text(render_session(page.parent, tmp_path / "transcript.jsonl"))
-    links = {"question": ["tasks", ".t-row[data-handle=Q1] .t-h", "#card-dialog .links a"], "turn": ["links", "#artefacts a.artefact"],
+    links = {"question": ["question-rail", ".t-row[data-handle=Q1] .t-h", "#card-dialog .links a"], "turn": ["right-rail", "#artefacts a.artefact"],
              "text": ["turns", "#t01 a.path"], "earlier": ["turns", "#earlier-open", "a.earlier-line"],
              "refused": ["turns", '#t01 a:text-is("the notes")']}
     bases = [hubs, f"{hubs}/h/laptop"]

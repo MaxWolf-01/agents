@@ -172,7 +172,7 @@ def test_a_handoff_folds_what_was_answered_before_it_pinned_or_not_and_leaves_wh
 out["list"], out["fold"] = shown(), folded()
 out["batch"] = frame().evaluate("waitingBatch()")
 out["left there"] = page.evaluate("[Object.values(elsewhere)[0].again, Object.values(elsewhere)[0].replies]")
-out["bar"] = frame().evaluate("[...document.querySelectorAll('#strip .tick')].map((t) => t.getAttribute('aria-label').split('You asked').length - 1)")
+out["bar"] = frame().evaluate("[...document.querySelectorAll('#scroll-bar .tick')].map((t) => t.getAttribute('aria-label').split('You asked').length - 1)")
 page.evaluate("Object.values(elsewhere)[0].asks = {}")
 unfold()
 out["unfolded"] = shown()
@@ -383,7 +383,7 @@ out["all"] = shown()
 def test_by_touch_on_a_phone_a_question_is_opened_marked_replied_to_and_followed_to_its_turn() -> None:
     out = drive(three_turns().render(), """
 settle()
-page.tap("#views [data-view=tasks]")
+page.tap("#views [data-view=question-rail]")
 ask("pump").locator("summary").tap()
 out["sizes"] = page.evaluate('''() => [...document.querySelectorAll("#asks :is(summary, button, a)")].filter((x) => x.checkVisibility()).map((x) => Math.round(x.getBoundingClientRect().height))''')
 out["wide"] = page.evaluate("[...document.querySelectorAll('#asks *')].every((x) => x.getBoundingClientRect().right <= innerWidth + 1)")
@@ -407,9 +407,9 @@ out["turn"] = page.evaluate('''() => { const t = document.getElementById("t01"),
 # where the scroll bar has the mark of a turn, by its number
 MARK = """
 def mark(n):
-    r = page.locator(f"#strip [href='#t{n:02d}']").bounding_box()
+    r = page.locator(f"#scroll-bar [href='#t{n:02d}']").bounding_box()
     return r["x"] + r["width"] / 2, r["y"] + r["height"] / 2
-CARD = lambda: page.inner_text("#strip-card") if page.is_visible("#strip-card") else None
+CARD = lambda: page.inner_text("#scroll-bar-card") if page.is_visible("#scroll-bar-card") else None
 AT = '''() => { const p = document.getElementById("turns-pane"), top = p.getBoundingClientRect().top + 7
   return [[...p.querySelectorAll("[data-block]")].find((b) => b.getBoundingClientRect().bottom > top).id, Math.round(p.scrollTop)] }'''
 settle()
@@ -422,7 +422,7 @@ def test_the_scroll_bar_marks_each_turn_and_where_the_user_asked_and_says_so_on_
     here.found(2, ("Who pays?", ""), ("Who comes?", "The plumber."))
     here.turn("message 4", *["A line of the turn.\n"] * 40)
     out = drive(here.render(), MARK + """
-out["marks"] = page.evaluate("[...document.querySelectorAll('#strip .tick')].map((t) => [t.getAttribute('href'), t.dataset.state ?? null, t.getAttribute('aria-label')])")
+out["marks"] = page.evaluate("[...document.querySelectorAll('#scroll-bar .tick')].map((t) => [t.getAttribute('href'), t.dataset.state ?? null, t.getAttribute('aria-label')])")
 out["order"] = [mark(n)[1] for n in (4, 3, 2, 1)]
 out["cards"] = []
 for n in (4, 3, 2):
@@ -433,9 +433,9 @@ out["left"] = CARD()
 ask("lamp").locator("summary").click()
 ask("Who comes").locator("summary").click()
 settle()
-out["two"] = page.get_attribute("#strip [href='#t02']", "data-state")
+out["two"] = page.get_attribute("#scroll-bar [href='#t02']", "data-state")
 page.mouse.move(*mark(3))
-out["read"] = [page.get_attribute("#strip [href='#t03']", "data-state"), CARD()]
+out["read"] = [page.get_attribute("#scroll-bar [href='#t03']", "data-state"), CARD()]
 """)
     assert [[turn, state] for turn, state, _ in out["marks"]] == [["#t04", None], ["#t03", "fresh"], ["#t02", "fresh"], ["#t01", "fresh"]]
     assert out["order"] == sorted(out["order"]) and len(set(out["order"])) == 4
@@ -461,7 +461,7 @@ settle()
 out["clicked"] = page.evaluate(AT)[0]
 page.keyboard.press("N")
 settle()
-bar, before = page.locator("#strip").bounding_box(), page.evaluate(AT)[1]
+bar, before = page.locator("#scroll-bar").bounding_box(), page.evaluate(AT)[1]
 x, y = bar["x"] + 9, bar["y"] + 40  # on the thumb
 page.mouse.move(x, y)
 page.mouse.down()
@@ -472,7 +472,7 @@ page.mouse.up()
 settle()
 out["let go"], held = page.evaluate(AT), out["dragged"][0] + before
 out["stays"] = abs(out["let go"][1] - held) < 2
-out["cursor"] = page.get_attribute("#strip .tick.cur", "href")
+out["cursor"] = page.get_attribute("#scroll-bar .tick.cur", "href")
 page.mouse.wheel(0, -300)
 settle()
 out["wheel"] = page.evaluate(AT)[1] - out["let go"][1]
@@ -491,7 +491,7 @@ def test_by_touch_on_a_phone_a_finger_down_the_scroll_bar_moves_the_turns_and_na
         here.turn(f"message {n}", *["A line of the turn.\n"] * 40)
     here.found(20, ("Who pays?", ""))
     out = drive(here.render(), MARK + """
-bar = page.locator("#strip").bounding_box()
+bar = page.locator("#scroll-bar").bounding_box()
 out["bar"] = [bar["width"], bar["x"] + bar["width"]]
 out["text"] = page.evaluate("Math.max(...[...document.querySelectorAll('#t30 .prose p')].map((p) => p.getBoundingClientRect().right))") <= bar["x"]
 devtools = context.new_cdp_session(page)
@@ -501,7 +501,7 @@ touch("touchStart", (x, y - 60))
 for step in range(0, 61, 10):
     touch("touchMove", (x, y - 60 + step))
 settle()
-out["card"], box = CARD(), page.locator("#strip-card").bounding_box()
+out["card"], box = CARD(), page.locator("#scroll-bar-card").bounding_box()
 out["card in view"] = box["x"] >= 0 and box["x"] + box["width"] <= bar["x"]
 out["moved"] = page.evaluate(AT)[1]
 touch("touchEnd")
@@ -525,7 +525,7 @@ def test_a_link_leads_to_its_turn_and_the_folded_ones_stay_as_the_user_left_them
         here.turn(f"message {n}", *["A line of the turn.\n"] * 20)
     out = drive(here.render(), """
 if phone:
-    page.tap("#views [data-view=links]")
+    page.tap("#views [data-view=right-rail]")
 names = lambda: page.evaluate("[...document.querySelectorAll('#artefacts a.artefact')].filter((a) => a.checkVisibility()).map((a) => a.textContent)")
 out["first"] = names()
 press("#links-tickets > summary")

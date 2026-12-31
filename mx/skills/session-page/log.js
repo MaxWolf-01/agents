@@ -1,7 +1,7 @@
-// The tool-call log: a drawer over the right side, the tasks and the links both, showing what the
+// The tool-call log: a drawer over both rails, showing what the
 // focused turn did (page.js marks that turn's block .cur); with none focused, the turn under way's,
 // else the newest turn's; k on the newest turn goes on to the turn under way. l opens and closes
-// it, a turn's button opens it on that turn, and Esc closes it. While a turn is under way, the top of the links
+// it, a turn's button opens it on that turn, and Esc closes it. While a turn is under way, the right rail
 // says what the agent is doing (#now), and a click there opens the log on that turn.
 // The log shows a turn at one of three levels, one choice for the whole log: a line per stretch of work,
 // named by what the agent said before it; a row per step under each; or everything, each step's
@@ -186,11 +186,11 @@ const log = (() => {
   const panel = Object.assign(document.createElement("aside"), { className: "log", id: "log" })
   panel.setAttribute("aria-label", "the log")
   document.body.append(panel)
-  // its left edge is the tasks' left edge, whatever width they have (folded, the narrow layout's single
-  // column), so it covers the tasks and the links whole; where they are hidden (a phone, on the turns), the window
-  const tasks = document.querySelector(".tasks")
-  const place = () => (panel.style.left = `${tasks ? tasks.getBoundingClientRect().left : 0}px`)
-  if (tasks) new ResizeObserver(place).observe(tasks)
+  // its left edge is the question rail's left edge, whatever width it has (folded, the narrow layout's single
+  // column), so it covers both rails whole; where it is hidden (a phone, on the turns), the window
+  const questionRail = document.querySelector(".question-rail")
+  const place = () => (panel.style.left = `${questionRail ? questionRail.getBoundingClientRect().left : 0}px`)
+  if (questionRail) new ResizeObserver(place).observe(questionRail)
   addEventListener("resize", place)
   const cursor = () => blocks.find((b) => b.classList.contains("cur"))
   const focused = () => cursor() || blocks[0]
@@ -374,12 +374,12 @@ const log = (() => {
   // a click anywhere else hands the keys back to the turns
   document.addEventListener("mousedown", (e) => { if (keyed && !panel.contains(e.target)) steer(false) })
 
-  // ---- what the agent does now, at the top of the links: the model's line (now_line.py) while it is a current one,
+  // ---- what the agent does now, in the right rail: the model's line (now_line.py) while it is a current one,
   // else the newest step in the words the log has for it
 
-  // on a phone, the width at which page.css shows one view at a time, it stands over the tasks too
+  // on a phone, the width at which page.css shows one view at a time, it stands over the question rail too
   const side = document.querySelector(".side"), phone = matchMedia("(max-width: 44rem)")
-  const placeNow = () => (phone.matches ? side.prepend(nowRow) : columnHead.after(nowRow))
+  const placeNow = () => (phone.matches ? side.prepend(nowRow) : rightRailHead.after(nowRow))
   placeNow()
   phone.addEventListener("change", placeNow)
   const cut = (text) => { const words = text.split(/\s+/).filter(Boolean); return words.slice(0, WORDS).join(" ") + (words.length > WORDS ? "…" : "") }

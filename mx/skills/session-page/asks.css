@@ -1,4 +1,4 @@
-/* What the reader asked, under their tasks: a row its turn, its state, its title and its pin. */
+/* What the reader asked, in the question rail: a row its turn, its state, its title and its pin. */
 .asks { margin-top: 1.6rem; }
 .asks > h3 { font-weight: 400; margin-bottom: 0.2rem; }
 .asks-behind { margin: 0.3rem 0 0.6rem; color: var(--muted); font-size: 0.86rem; line-height: 1.45; overflow-wrap: anywhere; }

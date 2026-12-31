@@ -1285,7 +1285,7 @@ def test_between_turns_the_column_opens_on_what_runs_in_the_background_alone(tmp
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     (directory / "plan").write_text(plan)
     page = render_session(directory, transcript, now=NOW)
-    column = elements(page, "artefacts")["artefacts"]
+    column = elements(page, "right-rail")["right-rail"]
     assert text_of(elements(page, "now")["now"]) == says and column.index('id="now"') < column.index('class="linked')
 
 

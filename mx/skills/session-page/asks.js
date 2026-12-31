@@ -1,4 +1,4 @@
-// What the reader asked to understand something: the list under their tasks. page.js, which comes after it, keeps what
+// What the reader asked to understand something: a list in the question rail. page.js, which comes after it, keeps what
 // is marked and staged here with the rest of the staging (`state.asks`, `state.replies`), and its `draw` draws the list.
 //
 // A question is pinned until the reader marks it seen, which is a press of its own: opening one only reads it.
@@ -133,7 +133,7 @@ const asks = (() => {
     const to = all[Math.max(0, Math.min(all.length - 1, all.indexOf(at) + by))]
     if (!to) return
     to.focus({ preventScroll: true })
-    keepInView(waiting, to, waiting.querySelector(".t-head").offsetHeight)
+    keepInView(questionRail, to, questionRail.querySelector(".t-head").offsetHeight)
   }
   // the question the focus is in, or the fold whose head has it
   const here = () => document.activeElement?.closest?.(".ask") ?? (foldHead && document.activeElement === foldHead ? fold : null)

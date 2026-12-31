@@ -709,7 +709,7 @@ def test_the_turns_carry_no_heading_and_the_column_heading_no_rule(worked_exampl
     page = render_session(worked_example, transcript, now=NOW)
     turns = re.search(r'<section class="turns"[^>]*>(.*?)<(?:details|article)', page, re.S).group(1)
     assert turns.strip() == ""
-    assert re.search(r'<aside class="column"[^>]*>\s*<div class="column-head"[^>]*><h2 [^>]*id="column-title">', page)
+    assert re.search(r'<aside class="right-rail"[^>]*>\s*<div class="right-rail-head"[^>]*><h2 [^>]*id="right-rail-title">', page)
 
 
 def did(at: str, *blocks: dict) -> str:
