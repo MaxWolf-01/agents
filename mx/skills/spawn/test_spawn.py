@@ -539,6 +539,13 @@ def test_a_subagent_antigravity_or_pi_cannot_run_is_refused_before_it_starts(tmp
     assert not list((tmp_path / "state").glob("*/*"))
 
 
+def test_a_spawn_with_no_job_to_run_it_makes_no_run(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(script.shutil, "which", lambda name, **_: None)
+    assert script.main(script.Args("p", "y", model="opus", effort="low", kind="make")) == 1
+    assert "no `job` on PATH" in capsys.readouterr().err and not any(tmp_path.iterdir())
+
+
 def test_a_run_on_antigravity_leaves_its_sessions_name_to_it_and_only_a_model_of_its_own_goes_on_with_it(tmp_path: Path, monkeypatch, capsys) -> None:
     monkeypatch.delenv("SPAWN_NEEDS", raising=False)
     monkeypatch.setattr(script.shutil, "which", lambda name, **_: name)

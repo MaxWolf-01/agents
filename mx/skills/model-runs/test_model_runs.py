@@ -1166,6 +1166,8 @@ def test_a_subagent_on_agy_has_its_prompt_its_plugin_and_the_users_files_in_a_ho
     assert str(tmp_path / "session") in (config / "hooks.json").read_text()
     assert run.env["MX_ADAPTERS"] == f"{tmp_path}/mx/adapters" and run.env["PATH"].endswith(f":{tmp_path}/mx/bin")
     assert [(p.name, p.read_text()) for p in (tmp_path / "user/.gemini/config").iterdir()] == [("hooks.json", "the user's")]
+    alone = Path(launched(tmp_path / "scratch4", *asked[:6], *asked[9:11]).env["HOME"]) / ".gemini/config"
+    assert [p.name for p in alone.iterdir()] == ["agents"], "nothing it was not asked for"
     with pytest.raises(Refused, match="--agent and"):
         launched(tmp_path / "scratch2", *asked, "--agent", "other")
     with pytest.raises(Refused, match="--append-system-prompt-file among them"):
