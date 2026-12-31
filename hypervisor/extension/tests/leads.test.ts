@@ -37,7 +37,7 @@ test("where it cannot be told who leads, that is said and asked again until it c
 	const dir = mkdtempSync(path.join(tmpdir(), "leads-"));
 	const ended = Promise.withResolvers<void>();
 	const said: string[] = [];
-	const answers = [new Error("lead is broken"), new Error("lead is broken"), true];
+	const answers = [new Error("leader is broken"), new Error("leader is broken"), true];
 	const elsewhere = async () => {
 		const answer = answers.shift()!;
 		if (answer instanceof Error) throw answer;
@@ -48,7 +48,7 @@ test("where it cannot be told who leads, that is said and asked again until it c
 	try {
 		assert.equal(await goesOn, true, "what runs goes on meanwhile");
 		await ended.promise;
-		assert.deepEqual(said, ["Error: lead is broken", "Error: lead is broken"]);
+		assert.deepEqual(said, ["Error: leader is broken", "Error: leader is broken"]);
 	} finally {
 		clearInterval(alive);
 		stop();
@@ -58,7 +58,7 @@ test("where it cannot be told who leads, that is said and asked again until it c
 test("only `leader`'s own answers count as told", async () => {
 	const dir = mkdtempSync(path.join(tmpdir(), "leads-"));
 	const exits = (code: number) => {
-		const command = path.join(dir, `lead-${code}`);
+		const command = path.join(dir, `leader-${code}`);
 		writeFileSync(command, `#!/bin/sh\nexit ${code}\n`, { mode: 0o755 });
 		return leadOf(dir, command).elsewhere();
 	};

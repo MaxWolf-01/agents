@@ -21,11 +21,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from check import ROOT_BIN, bin_module
+from check import BIN, ROOT_BIN, bin_module
 
 queue = bin_module("queue", "queue_cut_off")
 hosts, leading, superseded = queue.hosts, queue.leading, queue.superseded
 leader = bin_module("leader", where=ROOT_BIN)
+session_copies = bin_module("session-copies", where=BIN.parent / "services")
 leader.queue, leader.hosts = queue, hosts  # the one of the machine that is stood in for
 PC, LAPTOP = "max@pc", "max@laptop"
 MACHINES = [{"name": "pc", "ssh": "pc", "queue": "/mx/bin/queue", "workers": [{"user": "agent"}]}, {"name": "laptop", "ssh": "laptop", "queue": "/mx/bin/queue", "workers": [{"user": "max"}]},
@@ -373,7 +374,11 @@ class Fleet:
     def copies(self, name: str) -> None:
         """What `session-copies` brings here of the state of another machine."""
         copy = leader.copy_of(name)
+        state = self.dir / name / "state.json"
+        with contextlib.redirect_stderr(io.StringIO()):
+            session_copies.keep_what_was_led(copy, json.loads(state.read_text())["writes"] if state.exists() else None, leading.began(self.dir / f"{name}-lead"))
         for source, at in ((self.dir / name / "state.json", leading.QUEUE), *((self.dir / f"{name}-lead" / one, leading.STATE / one) for one in ("heard", "began", "moves"))):
+            (copy / at).unlink(missing_ok=True)
             if source.exists():
                 (copy / at).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, copy / at)

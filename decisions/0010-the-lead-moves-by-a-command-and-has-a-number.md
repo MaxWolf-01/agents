@@ -17,7 +17,7 @@ A pc that was off, or whose disk was put back from a backup, comes back sure tha
 ## 2 Decision
 
 That a user's command moves the lead, and nothing moves it by itself, max ruled on 2026-12-30.
-The rest is an agent's call of the same day, which max has not confirmed.
+Where a rule below does not name max, it is an agent's call, which max has not confirmed.
 
 - **Each move raises the lead's number, and each machine keeps the highest it has heard of.**
   An order carries the number of whoever gives it, and a machine that knows a higher one refuses it and says who leads.
@@ -73,7 +73,8 @@ The rest is an agent's call of the same day, which max has not confirmed.
   A leader that slept while another took over goes on for as long: its hypervisor with the turn it was in, its drain with the next item.
 - A machine whose disk was put back and that reaches no other starts the workers its old state lists, as it cannot ask.
   Where only some answer and none of them has had a start it does not know of, it goes on too: a sleeping laptop would hold up every worker after each boot otherwise.
-- A leader whose disk was put back to before it took over leads no more, and nobody does until the user types `leader <it>` or names another.
+- A leader whose disk was put back to before it took over leads no more, and nobody does until the user names another machine, which goes on from the copy it has of what that leader led.
+  Without such a copy, that is lost, and the command says so.
 - A leader that boots with no other machine up starts no hypervisor until the user types `leader <it>`.
 - The hypervisor's memory is copied every two minutes to each machine that pulls from the leader.
 - Once the queue, the hypervisor or the drain keeps its state by `unfinished`, that state has to move with the lead and the rest of the same database has to stay, which copying a file cannot do.

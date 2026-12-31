@@ -1861,12 +1861,13 @@ def test_a_machine_that_lets_go_of_the_lead_ends_what_its_drain_runs(own) -> Non
     put("start", run="r1", job="videos", budget=BUDGET, entry="videos")
     ended = []
     own.monkeypatch.setattr(drain, "end", ended.append)
+    asked = threading.Event()
     with (drain.DIR / "loop.lock").open("w") as loop:
         fcntl.flock(loop, fcntl.LOCK_EX)
+        own.monkeypatch.setattr(drain, "fcntl", SimpleNamespace(**vars(fcntl) | {"flock": lambda *how: asked.set() or fcntl.flock(*how)}))
         lets_go = threading.Thread(target=drain.let_go, daemon=True)
         lets_go.start()
-        lets_go.join(0.3)  # a wrong one has ended by then
-        assert lets_go.is_alive() and ended == [], "a loop that still runs may start another"
+        assert asked.wait(60) and ended == [], "a loop that still runs may start another"
         put("start", run="r2", job="videos", budget="claude/personal", entry="videos")
     lets_go.join(60)
     assert not lets_go.is_alive() and sorted(ended) == ["r1", "r2"]

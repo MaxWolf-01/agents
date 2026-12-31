@@ -625,6 +625,7 @@ class State:
     seen: Mapping[str, str] = field(default_factory=dict)  # where each worker a move names last ran, as a user@host
     writes: int = 0  # how often it was written, which orders what happened here where a clock may be set back
     number: int = 0  # that of the last start made here
+    led: float = 0  # when what the keeper alone holds last changed here
     booted: Booted = Booted()
     deaf: tuple[str, ...] = ()  # on the keeper: the machines it could not reach at its last look, of those whose workers wait
     line: Line = Line()
@@ -815,6 +816,11 @@ def taken_over(own: State, led: State, here: str) -> State:
             ended[name] = replace(how, write=0)
     return replace(own, waiting=(*mine, *(one for one in led.waiting if one.source != here and one.name not in names)), ended=ended,
                    first=led.first, held=led.held, only=led.only, seen=led.seen, deaf=(), line=Line())
+
+
+def keepers(state: State) -> tuple:
+    """What the keeper alone holds of a state: the moves, and the workers of the other machines."""
+    return state.first, state.held, state.only, tuple(one for one in state.waiting if one.source != hosts.here())
 
 
 def led_no_more(state: State, here: str) -> State:
@@ -1134,11 +1140,11 @@ def say_to(keeper: Mapping) -> list[str] | Failed | None:
     return answer["order"]
 
 
-def stepped_down(state: State, move: leading.Move, until: float) -> State:
-    """The state of a machine that led <until> then, once <move> has superseded it: what it led is put aside."""
+def stepped_down(state: State, move: leading.Move, heard: float) -> State:
+    """The state of a machine that led until it <heard> of another, once <move> has superseded it: what it led is put aside."""
     here = hosts.here()
-    if state.first or state.held or state.only or any(one.source != here for one in state.waiting):
-        into = superseded.add(f"lead-{move.number}", superseded.by_move(move, here.partition("@")[2], until))
+    if any(keepers(state)):
+        into = superseded.add(f"lead-{move.number}", superseded.by_move(move, here.partition("@")[2], min(heard, state.led)))
         aside = superseded.free(into / leading.QUEUE)
         aside.parent.mkdir(parents=True, exist_ok=True)
         write(aside, json.dumps(asdict(state), indent=1))
@@ -1256,7 +1262,8 @@ def changing() -> Iterator[Change]:
         before = change.state
         yield change
         if change.state != before:
-            write(DIR / "state.json", json.dumps(asdict(replace(change.state, writes=before.writes + 1)), indent=1))
+            led = before.led if keepers(change.state) == keepers(before) else time.time()
+            write(DIR / "state.json", json.dumps(asdict(replace(change.state, writes=before.writes + 1, led=led)), indent=1))
             # What the service's path unit watches for.
             if change.state.open:
                 (DIR / "open").touch()

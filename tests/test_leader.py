@@ -125,7 +125,7 @@ def before_any_move(fleet: Fleet) -> Fleet:
     return fleet
 
 
-def test_lead_pc_before_any_move_brings_the_hypervisor_from_the_laptop(before_any_move: Fleet) -> None:
+def test_leader_pc_before_any_move_brings_the_hypervisor_from_the_laptop(before_any_move: Fleet) -> None:
     fleet = before_any_move
     said = fleet.types_leader(PC)
     assert (fleet.hypervisors, fleet.memory(PC).read_text()) == ({"pc"}, "written since\n"), said
@@ -339,7 +339,7 @@ def both_led(fleet: Fleet) -> Fleet:
     fleet.remembers(PC, "while both led")
     with fleet.as_(PC):
         queue.First(("a",)).run([])
-    fleet.now += 60
+    fleet.now += 60  # until it hears
     fleet.cut()
     return fleet
 
@@ -351,17 +351,17 @@ def lying(fleet: Fleet, on: str) -> dict[Path, "superseded.Superseded"]:
 def test_what_an_old_leader_did_while_both_led_is_moved_aside_once_with_a_note(both_led: Fleet) -> None:
     fleet, copied = both_led, both_led.now - 720
     fleet.looks(PC)
-    heard, stepped_down = fleet.now, fleet.dir / "pc-home" / superseded.AT / "lead-1"
+    worked, stepped_down = fleet.now - 60, fleet.dir / "pc-home" / superseded.AT / "lead-1"
     assert superseded.holds(stepped_down) == ["queue"] and fleet.memory(PC).exists(), "until it has a copy of what the laptop took over"
     fleet.now += 60
     assert len(fleet.pulls(PC)) == 1 and fleet.pulls(PC) == []
     (aside, note), = lying(fleet, PC).items()
     assert (aside, superseded.holds(aside)) == (stepped_down, ["queue", "hypervisor"])
-    assert (note.led_by, note.by, note.lead, note.since, note.to, note.goes) == ("pc", "laptop", 1, copied, heard, fleet.now + 30 * 24 * 3600)
+    assert (note.led_by, note.by, note.lead, note.since, note.to, note.goes) == ("pc", "laptop", 1, copied, worked, fleet.now + 30 * 24 * 3600)
     assert json.loads((aside / leading.QUEUE).read_text())["first"][0] == "dispatch-lamp-a"
     assert (aside / leading.HYPERVISOR / "optchat/profiles/hv/log").read_text().endswith("while both led\n")
     said = json.loads((aside / superseded.NOTE).read_text())["note"]
-    assert said == (f"Superseded by lead 1, which laptop took over. This is what pc held, and nothing reads it. What was written from {superseded.clock(copied)} to {superseded.clock(heard)} is in no other place. "
+    assert said == (f"Superseded by lead 1, which laptop took over. This is what pc held, and nothing reads it. What was written from {superseded.clock(copied)} to {superseded.clock(worked)} is in no other place. "
                     f"It is never joined to the lead, and deletes itself on {superseded.day(note.goes)}: there is nothing to decide.")
     fleet.now += 3600
     for to in (PC, LAPTOP):
@@ -384,7 +384,6 @@ def test_nothing_that_is_read_as_live_holds_what_an_old_leader_did(both_led: Fle
     with fleet.as_(PC):
         state = queue.load()
     assert (state.first, state.held, state.only, {one.source for one in state.waiting}) == ((), {}, {}, {PC})
-    assert not [part for part in leading.LED if superseded.AT.is_relative_to(part.removesuffix("/***"))], "what session-copies takes along"
 
 
 @pytest.mark.parametrize("off", [False, True], ids=["on all the time", "off that day"])
@@ -453,7 +452,7 @@ def test_a_machine_that_leads_or_was_named_and_never_took_over_moves_nothing_of_
 def test_an_old_leader_that_leads_again_before_it_has_stepped_down_keeps_the_moves_it_made(both_led: Fleet) -> None:
     both_led.types_leader(PC)
     (aside, note), = lying(both_led, PC).items()
-    assert json.loads((aside / leading.QUEUE).read_text())["first"][0] == "dispatch-lamp-a" and (note.since, note.to) == (both_led.now - 720, both_led.now)
+    assert json.loads((aside / leading.QUEUE).read_text())["first"][0] == "dispatch-lamp-a" and (note.since, note.to) == (both_led.now - 720, both_led.now - 60)
 
 
 def test_two_messages_of_one_number_typed_on_either_side_are_not_mixed_up(both_led: Fleet) -> None:
@@ -495,7 +494,7 @@ def test_what_a_machine_that_is_passed_over_did_as_leader_is_superseded_once_it_
     fleet.looks(LAPTOP)
     fleet.pulls(LAPTOP)
     note = lying(fleet, LAPTOP)[fleet.dir / "laptop-home" / superseded.AT / "lead-4"]
-    assert (note.since, note.to >= wrote, note.new) == (None, True, True) and "None of it is part of the lead" in note.said
+    assert (note.since, note.to >= wrote, note.new) == (None, True, True) and "The lead does not have all of it" in note.said
 
 
 def test_leader_alone_lists_what_is_superseded_in_a_line_each_and_names_the_machine_it_could_not_ask(both_led: Fleet, says: Callable) -> None:
@@ -508,11 +507,116 @@ def test_leader_alone_lists_what_is_superseded_in_a_line_each_and_names_the_mach
     said = says()[1].splitlines()
     assert said[-4:-2] == ["what is superseded on laptop is not known: no route", "superseded, read by nothing, and deleted by itself:"]
     assert said[-2:] == [f"  on pc: nothing of laptop, before its disk was put back or replaced, written to {leader.clock(fleet.now)} without the lead; goes {day}; {kept}",
-                         f"  on pc: queue, hypervisor of pc, before lead 1 (laptop), written from {leader.clock(fleet.now - 720)} to {leader.clock(fleet.now)} without the lead; goes {day}; {aside}"]
+                         f"  on pc: queue, hypervisor of pc, before lead 1 (laptop), written from {leader.clock(fleet.now - 720)} to {leader.clock(fleet.now - 60)} without the lead; goes {day}; {aside}"]
     listed = json.loads(says("--json")[1])
     assert listed["unlisted"] == {"laptop": "no route"}
     assert listed["superseded"][1] == {"on": "pc", "path": str(aside), "holds": ["queue", "hypervisor"], "led_by": "pc", "by": "laptop", "lead": 1,
-                                       "from": fleet.now - 720, "to": fleet.now, "goes": fleet.now + superseded.STAYS, "new": True}
+                                       "from": fleet.now - 720, "to": fleet.now - 60, "goes": fleet.now + superseded.STAYS, "new": True}
+
+
+def test_a_dead_leader_that_did_nothing_since_its_copy_is_not_said_to_have(fleet: Fleet) -> None:
+    fleet.now += 60
+    with fleet.as_(LAPTOP):
+        fleet.copies("pc")
+    fleet.goes_down("pc")
+    fleet.now += 60
+    fleet.types_leader(LAPTOP, off=True)
+    fleet.now += 3 * 24 * 3600
+    fleet.boots_up("pc")
+    fleet.looks(PC)
+    fleet.pulls(PC)
+    note, = lying(fleet, PC).values()
+    assert not note.new and "Nothing in it is missing there" in note.said
+
+
+def test_what_is_written_on_an_old_leader_later_is_its_own_and_stays(both_led: Fleet) -> None:
+    both_led.pulls(PC)
+    talk = both_led.dir / "pc-home" / leading.HYPERVISOR / "talks/a.jsonl"
+    talk.parent.mkdir(parents=True)
+    talk.write_text("said by voice")
+    both_led.now += 120
+    assert both_led.pulls(PC) == [] and talk.exists()
+
+
+def test_of_two_leads_with_one_number_the_one_that_loses_is_superseded(fleet: Fleet) -> None:
+    with fleet.as_(LAPTOP):
+        fleet.copies("pc")
+    fleet.cut(("pc", "laptop"), ("pc", "xmg19"), ("laptop", "xmg19"))
+    fleet.types_leader(LAPTOP, off=True)
+    fleet.types_leader(PC, off=True)
+    fleet.now += 60
+    fleet.remembers(LAPTOP, "while both led")
+    fleet.cut()
+    fleet.pulls(LAPTOP)
+    assert fleet.leaders() == ["pc"] and not fleet.memory(LAPTOP).exists()
+    aside, = lying(fleet, LAPTOP)
+    assert "while both led" in (aside / leading.HYPERVISOR / "optchat/profiles/hv/log").read_text()
+
+
+def test_a_memory_that_the_first_move_passed_over_is_not_said_to_be_part_of_the_lead(before_any_move: Fleet) -> None:
+    fleet = before_any_move
+    fleet.types_leader(LAPTOP)
+    fleet.pulls(PC)
+    note, = lying(fleet, PC).values()
+    assert note.new and "The lead does not have all of it" in note.said
+
+
+@pytest.fixture
+def put_back(fleet: Fleet) -> Fleet:
+    """pc led by lead 2, was copied and tidied up after, and then its disk was put back to before that."""
+    fleet.types_leader(LAPTOP)
+    fleet.pulls(PC)
+    backup = fleet.dir / "backup"
+    for one in ("pc", "pc-lead", "pc-home"):
+        shutil.copytree(fleet.dir / one, backup / one)
+    fleet.now += 60
+    fleet.types_leader(PC)
+    fleet.now += 600
+    fleet.remembers(PC, "by lead 2")
+    with fleet.as_(PC):
+        queue.First(("a",)).run([])
+    fleet.pulls(LAPTOP)
+    assert not fleet.memory(LAPTOP).exists()
+    fleet.goes_down("pc")
+    for one in ("pc", "pc-lead", "pc-home"):
+        shutil.rmtree(fleet.dir / one)
+        shutil.copytree(backup / one, fleet.dir / one)
+    fleet.now += 3600
+    fleet.boots_up("pc")
+    fleet.looks(PC)
+    return fleet
+
+
+@pytest.mark.parametrize("pulled", [False, True], ids=["before the next copy", "after it"])
+@pytest.mark.parametrize("off", [False, True], ids=["pc answers", "pc is off again"])
+def test_what_a_leader_led_before_its_disk_was_put_back_is_gone_on_from_where_it_was_copied(put_back: Fleet, pulled: bool, off: bool) -> None:
+    fleet = put_back
+    if pulled:
+        fleet.pulls(LAPTOP)
+    assert fleet.leaders() == []
+    if off:
+        fleet.goes_down("pc")
+    else:
+        with pytest.raises(SystemExit):
+            fleet.types_leader(PC)
+        assert "pc took over by lead 2 already, and its disk was put back since. Nobody leads. `leader laptop` goes on from the copy" in fleet.failed_with.getvalue()
+    said = fleet.types_leader(LAPTOP, off=off)
+    assert fleet.leaders() == ["laptop"] and "nothing is missing" not in said, said
+    assert fleet.memory(LAPTOP).read_text().endswith("by lead 2\n") and held_first(fleet, LAPTOP)[0] == "dispatch-lamp-a"
+    if not off:
+        fleet.types_leader(PC)
+        assert fleet.leaders() == ["pc"] and fleet.memory(PC).read_text().endswith("by lead 2\n")
+
+
+def test_a_leader_whose_disk_was_put_back_and_of_which_no_copy_is_left_is_said_to_be_missing(put_back: Fleet) -> None:
+    put_back.pulls(LAPTOP)
+    shutil.rmtree(put_back.dir / "laptop-home" / superseded.AT)
+    assert "there is no copy of what it led here: that is missing" in put_back.types_leader(LAPTOP)
+
+
+def test_tidy_goes_alone(says: Callable) -> None:
+    for more in ("laptop", "--json", "--off"):
+        assert says("--tidy", more) == (2, "", "leader: --tidy goes alone: it is about this machine\n")
 
 
 def test_tidy_says_what_it_did_and_nothing_where_there_was_nothing(both_led: Fleet, says: Callable) -> None:
@@ -540,7 +644,7 @@ def says(fleet: Fleet, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
     return run
 
 
-def test_lead_alone_says_who_leads_who_answers_and_how_old_the_copies_are(fleet: Fleet, says: Callable) -> None:
+def test_leader_alone_says_who_leads_who_answers_and_how_old_the_copies_are(fleet: Fleet, says: Callable) -> None:
     fleet.copies("laptop")
     fleet.now += 60
     fleet.off.add("xmg19")
@@ -862,13 +966,14 @@ def test_the_lead_goes_to_the_laptop_and_back_and_on_from_a_copy_once_pc_is_gone
         (tmp_path / name).chmod(0o755)
     listed = [{"name": name, "ssh": name, "queue": str(BIN / "queue"), "workers": []} for name in ("pc", "laptop")]
     (tmp_path / "machines.json").write_text(json.dumps(listed))
-    env = {key: value for key, value in os.environ.items() if not key.startswith(("DRAIN_", "QUEUE_", "LEAD_", "XDG_"))} | {
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("DRAIN_", "QUEUE_", "LEAD_", "XDG_", "HV_"))} | {
+        "TMUX_TMPDIR": str(tmp_path),  # a move stops the hypervisor, and not the one of whoever runs this
         "PATH": f"{tmp_path}:{os.environ['PATH']}", "SCRATCH": str(tmp_path), "MACHINES_FILE": str(tmp_path / "machines.json"),
         "DRAIN_METER": "echo {}", "DRAIN_JOBS": str(tmp_path / "jobs"), "DRAIN_TELL": "true",
         **{name: subprocess.run(["uv", what, "dir"], capture_output=True, text=True, check=True).stdout.strip() for name, what in (("UV_CACHE_DIR", "cache"), ("UV_PYTHON_INSTALL_DIR", "python"))}}
 
-    def on(machine: str, command: Path, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run([tmp_path / "on", machine, command, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    def on(machine: str, command: Path | str, *args: str, typed: str = "") -> subprocess.CompletedProcess:
+        return subprocess.run([tmp_path / "on", machine, command, *args], env=env, input=typed, capture_output=True, text=True, timeout=120)
 
     def leads(machine: str) -> str:
         return json.loads(on(machine, ROOT_BIN / "leader", "--json").stdout)["leads"]
@@ -879,6 +984,8 @@ def test_the_lead_goes_to_the_laptop_and_back_and_on_from_a_copy_once_pc_is_gone
     checkout = "max@pc:/w/lamp"
     state.write_text(json.dumps(queue.asdict(queue.State(held={checkout: 9e9}, writes=3)), indent=1))
     assert on("pc", ROOT_BIN / "drain", "prompt", "the videos first").returncode == 0
+    hv = ROOT_BIN.parent / "hypervisor/hv"
+    assert on("pc", hv, "matters", "keep", "--told-by", "a check", typed="the thesis first").returncode == 0
     (home["laptop"] / ".config/drain").mkdir(parents=True)
     (home["laptop"] / ".config/drain/host").write_text("pc\n")
     drains = {name: subprocess.Popen([tmp_path / "on", name, ROOT_BIN / "drain", "run"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, start_new_session=True) for name in ("laptop", "pc")}
@@ -912,12 +1019,15 @@ def test_the_lead_goes_to_the_laptop_and_back_and_on_from_a_copy_once_pc_is_gone
 
         tidied = on("pc", ROOT_BIN / "leader", "--tidy")
         aside = home["pc"] / superseded.AT / "lead-3"
-        assert tidied.returncode == 0 and superseded.holds(aside) == ["queue", "drain"], tidied
+        assert tidied.returncode == 0 and superseded.holds(aside) == ["queue", "hypervisor", "drain"], tidied
         listed = json.loads(on("laptop", ROOT_BIN / "leader", "--json").stdout)
         assert (listed["unlisted"], [(one["on"], one["path"], one["lead"]) for one in listed["superseded"] if one["lead"] == 3]) == ({}, [("pc", str(aside), 3)])
         on("laptop", BIN.parent / "services/session-copies", "--sources", "pc=pc")
         copy, = (home["laptop"] / ".local/share/session-copies/pc").glob("*/")
         assert not (copy / superseded.AT).exists() and not (copy / leading.DRAIN).exists(), "no other machine gets a copy of it, or keeps one"
+        assert ("the thesis first" in on("laptop", hv, "matters").stdout, on("pc", hv, "matters").stdout) == (True, "Nothing is kept of what max said matters now.\n")
+        assert "the talks first" not in on("pc", "env", f"DRAIN_DIR={(home['pc'] / leading.DRAIN).parent}", str(ROOT_BIN / "drain"), "prompt").stdout
+        assert on("laptop", ROOT_BIN / "drain", "prompt").stdout == "the talks first\n"
         note = json.loads((aside / superseded.NOTE).read_text())
         (aside / superseded.NOTE).write_text(json.dumps(note | {"goes": 1}))
         assert on("pc", ROOT_BIN / "leader", "--tidy").stdout.startswith("deleted, as its day had come") and not aside.exists()

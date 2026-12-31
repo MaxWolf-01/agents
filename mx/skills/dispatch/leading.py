@@ -52,7 +52,11 @@ class Move:
     name: str
     at: float
     took: Mapping[str, float]
-    """The machines whose state counts no more from then on, each with the time up to which this one has it: 0 where it has none."""
+    """The machines whose state counts no more from then on, each with the time up to which this one has it: 0 where it does not have all of it."""
+
+    @property
+    def lead(self) -> Lead:
+        return Lead(self.number, self.name)
 
 
 Standing = Literal["leads", "follows", "not taken over", "nobody said"]
@@ -146,6 +150,11 @@ def hear(lead: Lead) -> Lead:
     return parsed(done.stdout) or lead
 
 
+def record(known: Sequence[Move]) -> None:
+    by_lead = {one.lead: one for one in known}
+    write("moves", json.dumps([asdict(by_lead[lead]) for lead in sorted(by_lead)]))
+
+
 def was_said() -> None:
     if not (DIR / "said").exists() or (DIR / "said").read_text() != boot():
         write("said", boot())
@@ -158,14 +167,13 @@ def move_from(said: Mapping) -> Move:
 
 def superseding(moves: Sequence[Move], name: str) -> Move | None:
     """The last move that went on from the state of that machine, where it has not taken over since."""
-    led = max((one.number for one in moves if one.name == name), default=0)
-    return max((one for one in moves if name in one.took and one.number > led), key=lambda one: one.number, default=None)
+    led = max((one.lead for one in moves if one.name == name), default=Lead())
+    return max((one for one in moves if name in one.took and one.lead > led), key=lambda one: one.lead, default=None)
 
 
 def begin(lead: Lead, at: float, took: Mapping[str, float], known: Sequence[Move] = ()) -> None:
     """This machine has taken the lead over, from machines that knew of the moves <known>."""
-    by_number = {one.number: one for one in [*known, *moves(), Move(lead.number, lead.name, at, took)]}
-    write("moves", json.dumps([asdict(by_number[number]) for number in sorted(by_number)]))
+    record([*known, *moves(), Move(lead.number, lead.name, at, took)])
     write("began", str(lead.number))
     was_said()
 

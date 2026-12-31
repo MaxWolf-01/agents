@@ -351,7 +351,7 @@ def test_a_worker_that_runs_can_go_first_and_be_let_go(home: Path, machines: Cal
     assert queue.First(("a",)).run([]) == 0 and (queue.load().first, queue.load().held) == ((A, B), {})
     capsys.readouterr()
     assert queue.Go(("a", "b")).run([]) == 0 and capsys.readouterr().out == "no move stands\n"
-    assert queue.load() == queue.State(writes=queue.load().writes) and not (home / "queue/open").exists()
+    assert queue.load() == queue.State(writes=queue.load().writes, led=queue.load().led) and not (home / "queue/open").exists()
 
 
 def test_a_worker_that_started_first_goes_on_going_first(home: Path, machines: Callable, told: list) -> None:

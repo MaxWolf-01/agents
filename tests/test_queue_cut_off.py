@@ -192,7 +192,19 @@ class LinesComeAndGo(RuleBasedStateMachine):
                     self.fleet.copies(machine(other))
                 else:
                     self.forgotten |= self.dropped & self.own(to)
-        self.fleet.types_leader(to, off=True)
+        self.leader_is_typed(to)
+
+    def leader_is_typed(self, to: str) -> None:
+        try:
+            self.fleet.types_leader(to, off=True)
+        except SystemExit:  # pc led already before its disk was put back: the laptop has the copy to go on from
+            assert self.put_back and to == PC and "`leader laptop` goes on from the copy" in self.fleet.failed_with.getvalue()
+            self.fleet.types_leader(LAPTOP, off=True)
+
+    @rule(on=st.sampled_from([PC, LAPTOP]))
+    def a_machine_pulls_and_tidies_up(self, on: str) -> None:
+        self.fleet.now += 1
+        self.fleet.pulls(on)
 
     @rule(on=st.sampled_from([PC, LAPTOP]))
     def a_machine_that_may_lead_boots(self, on: str) -> None:
@@ -272,7 +284,7 @@ class LinesComeAndGo(RuleBasedStateMachine):
             self.fleet.now += 2 * 86400  # past every hold
             self.fleet.full = set()
             if self.put_back and not self.fleet.leaders():
-                self.fleet.types_leader(PC)  # as the user has to (ADR 0010, Costs)
+                self.leader_is_typed(PC)  # as the user has to (ADR 0010, Costs)
             for _ in range(2 * len(self.asked) + 2):
                 self.fleet.looks(LAPTOP)
                 self.fleet.looks(PC)

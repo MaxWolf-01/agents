@@ -19,8 +19,8 @@ anywhere, but the one in the hypervisor's memory with `--led`, which the next pu
 which the container hub reads the copy by.
 
 Each run first tells every other machine in the list who leads and hears it of them, so one that led and was away learns within two minutes
-that another does. Where a source's queue was written fewer times than its copy, or is gone, its disk was put back or replaced, and
-what the copy held of the lead until then is kept in `~/.local/state/mx/superseded/` for 30 days (`leader --help`).
+that another does. Where a source's queue was written fewer times than its copy, or is gone, or the source took the lead over last by a lower number, its disk was put back or replaced, and
+what the copy held of the lead until then is kept in `~/.local/state/mx/superseded/` for a while (`leader --help`).
 
 A file lands in a copy whole. What a pull that was cut off had received of one waits beside the copy, in
 `<root>/<name>/<user>.partial/`, and the next pull finishes that file first.
@@ -91,6 +91,7 @@ for note in JOBS/.open/*; do
   done
 done
 sed -n 's/^ "writes": \([0-9]*\),*$/writes \1/p' "QUEUE" 2>/dev/null
+sed 's/^/began /' "BEGAN" 2>/dev/null; echo
 cat /proc/[0-9]*/stat 2>/dev/null | sed -n 's/^\([0-9][0-9]*\) (.*) /\1 /p' | awk '{print "process", $1, $21}'
 """
 
@@ -138,20 +139,14 @@ def main(args: Args) -> int:
 
 
 def load(directory: str, module: str) -> ModuleType:
-    """A module of mx's: `front_end`, its interface to the base harnesses, or `unfinished`."""
+    """A module of mx's: `front_end`, its interface to the base harnesses, `unfinished`, or one of who leads."""
     sys.dont_write_bytecode = True  # its cache would land in mx's directory
     sys.path[:0] = [str(MX / directory), str(MX / "skills" / "model-runs")]
     return importlib.import_module(module)
 
 
-def leading(module: str = "leading") -> ModuleType:
-    if (at := str(MX / "skills/dispatch")) not in sys.path:
-        sys.path.insert(0, at)
-    return importlib.import_module(module)
-
-
-def superseded() -> ModuleType:
-    return leading("superseded")
+def leading() -> ModuleType:
+    return load("skills/dispatch", "leading")
 
 
 def ask_who_leads() -> None:
@@ -194,14 +189,14 @@ def pull_one(name: str, source: str, root: Path, front_end: ModuleType, unfinish
         at = time.time()
         copied = [adapter.COPIED for adapter in front_end.SHOWN.values()]
         homes = [*(f"{c.ran}/" for c in copied), f"{front_end.base_harness.IN_A_HOME}/"]
-        user, home, there, runs, processes, writes = probe(source, " ".join(homes))
+        user, home, there, runs, processes, writes, began = probe(source, " ".join(homes))
         if not there and not (led and writes is not None):
             raise Skipped(f"{source} has none of {', '.join(f'~/{h}' for h in homes)}")
         if not re.fullmatch(r"[a-z_][a-z0-9_-]*", user):
             raise RuntimeError(f"{source} names its user {user!r}, which is no user name")
         copy = root / name / user
         copy.mkdir(parents=True, exist_ok=True)
-        keep_what_was_led(copy, writes)
+        keep_what_was_led(copy, writes, began)
         if led:
             refresh_led(source, copy, front_end.base_harness)
         else:
@@ -219,16 +214,16 @@ def pull_one(name: str, source: str, root: Path, front_end: ModuleType, unfinish
     return "ok", ""
 
 
-def keep_what_was_led(copy: Path, writes: int | None) -> None:
-    """Puts aside what the copy holds of the lead where the source counts fewer writes of its queue than the copy, or none: its disk was
-    put back from a backup, or is a new one, and mirroring it would lose the newer state."""
+def keep_what_was_led(copy: Path, writes: int | None, began: int) -> None:
+    """Puts aside what the copy holds of the lead where the source counts fewer writes of its queue than the copy, or none, or last took over
+    by a lower lead: its disk was put back from a backup, or is a new one, and mirroring it would lose the newer state."""
     try:
         had = json.loads((copy / leading().QUEUE).read_text())["writes"]
     except (OSError, ValueError, KeyError):
         return
-    name = copy.parent.name
-    aside = Path.home() / superseded().AT / f"{name}-{copy.name}-{had}-writes"
-    if writes is not None and writes >= had or aside.exists():  # there already where the pull after it broke off
+    name, superseded = copy.parent.name, load("skills/dispatch", "superseded")
+    aside = Path.home() / superseded.AT / f"{name}-{copy.name}-{had}-writes"
+    if writes is not None and writes >= had and began >= leading().began(copy / leading().STATE) or aside.exists():  # there already where the pull after it broke off
         return
     coming = aside.with_name(f".{aside.name}.coming")
     shutil.rmtree(coming, ignore_errors=True)
@@ -237,9 +232,9 @@ def keep_what_was_led(copy: Path, writes: int | None) -> None:
         if at.exists():
             (coming / at.relative_to(copy)).parent.mkdir(parents=True, exist_ok=True)
             (shutil.copytree if at.is_dir() else shutil.copy2)(at, coming / at.relative_to(copy))
-    superseded().write(coming, superseded().Superseded(name, name, None, None, (copy / leading().QUEUE).stat().st_mtime, 0))
+    superseded.write(coming, superseded.Superseded(name, name, None, None, max(superseded.last_written(coming / part) for part in superseded.WHAT if (coming / part).exists()), 0))
     coming.rename(aside)
-    print(f"{UNIT}: the disk of {name} was put back to an older state or replaced; what it led before is kept in {aside} for 30 days", file=sys.stderr)
+    print(f"{UNIT}: the disk of {name} was put back to an older state or replaced; what it led before is kept in {aside} for {superseded.DAYS} days", file=sys.stderr)
 
 
 def refresh_led(source: str, copy: Path, base_harness: ModuleType) -> None:
@@ -257,18 +252,19 @@ def included(parts: list[str]) -> list[str]:
     return list(dict.fromkeys(rules))
 
 
-def probe(source: str, homes: str) -> tuple[str, str, list[str], list[str], dict[int, str], int | None]:
+def probe(source: str, homes: str) -> tuple[str, str, list[str], list[str], dict[int, str], int | None, int]:
     """The user the source's login lands as, its home, the directories there that match `homes`, the runs of its jobs whose
-    end is still to be told, the start time of each process that runs there, by its pid, and how often its queue was written."""
+    end is still to be told, the start time of each process that runs there, by its pid, how often its queue was written, and by which
+    lead it last took over."""
     try:
-        run = subprocess.run([*SSH, source, "sh -s"], input=PROBE.replace("HOMES", homes).replace("JOBS", str(left_behind().JOBS)).replace("QUEUE", str(leading().QUEUE)), capture_output=True, text=True, timeout=120,
+        run = subprocess.run([*SSH, source, "sh -s"], input=PROBE.replace("HOMES", homes).replace("JOBS", str(left_behind().JOBS)).replace("QUEUE", str(leading().QUEUE)).replace("BEGAN", str(leading().STATE / "began")), capture_output=True, text=True, timeout=120,
                              errors="replace", check=False)
     except subprocess.TimeoutExpired:
         raise Skipped(f"{source} did not answer within 120s") from None
     if run.returncode != 0:
         raise unreachable(source, run.returncode, run.stderr) or RuntimeError(
             f"probing {source} exited {run.returncode}: {run.stderr.strip()[-300:]}")
-    user, home, there, runs, processes, writes = "", "", [], [], {}, None
+    user, home, there, runs, processes, writes, began = "", "", [], [], {}, None, 0
     for line in run.stdout.splitlines():
         kind, _, rest = line.partition(" ")
         if kind == "user":
@@ -281,10 +277,12 @@ def probe(source: str, homes: str) -> tuple[str, str, list[str], list[str], dict
             runs.append(rest)
         elif kind == "writes":
             writes = int(rest)
+        elif kind == "began":
+            began = int(rest)
         elif kind == "process":
             pid, _, started = rest.partition(" ")
             processes[int(pid)] = started
-    return user, home, there, runs, processes, writes
+    return user, home, there, runs, processes, writes, began
 
 
 def unreachable(source: str, code: int, stderr: str) -> Skipped | None:

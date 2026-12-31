@@ -16,7 +16,8 @@ from leading import DRAIN, DRAIN_KEEPS, HYPERVISOR, INPUTS, NOT_LED, QUEUE, Move
 
 AT = Path(".local/state/mx/superseded")
 NOTE = "SUPERSEDED.json"
-STAYS = 30 * 24 * 3600
+DAYS = 30
+STAYS = DAYS * 24 * 3600
 WHAT = {QUEUE: "queue", HYPERVISOR: "hypervisor", INPUTS: "hypervisor", DRAIN: "drain", **dict.fromkeys(DRAIN_KEEPS, "drain")}
 
 
@@ -28,7 +29,7 @@ class Superseded:
     lead: int | None
     """The number of the lead that superseded it; None where the machine's disk was put back or replaced."""
     since: float | None
-    """Up to when the lead has it; None where it has none of it."""
+    """Up to when the lead has it; None where it does not have all of it."""
     to: float
     """When it was last written."""
     goes: float
@@ -43,7 +44,7 @@ class Superseded:
     def said(self) -> str:
         whose = f"lead {self.lead}, which {self.by} took over" if self.lead else f"what the disk of {self.led_by} was put back to, or replaced by"
         lacks = ("Nothing in it is missing there." if not self.new else f"What was written from {clock(self.since)} to {clock(self.to)} is in no other place." if self.since
-                 else f"None of it is part of the lead. It was last written {clock(self.to)}.")
+                 else f"The lead does not have all of it. It was last written {clock(self.to)}.")
         return f"Superseded by {whose}. This is what {self.led_by} held, and nothing reads it. {lacks} It is never joined to the lead, and deletes itself on {day(self.goes)}: there is nothing to decide."
 
 
@@ -52,7 +53,7 @@ def by_move(move: Move, led_by: str, to: float) -> Superseded:
 
 
 def add(name: str, note: Superseded) -> Path:
-    """The directory of that name, its note written before anything lies in it. It goes 30 days after the last that came to it."""
+    """The directory of that name, its note written before anything lies in it. It goes so many days after the last that came to it."""
     into = Path.home() / AT / name
     with held():
         had = read(into)

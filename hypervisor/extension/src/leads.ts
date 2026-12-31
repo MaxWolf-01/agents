@@ -14,13 +14,13 @@ export interface LeadConfig {
 	end: () => void;
 }
 
-const LEAD = fileURLToPath(new URL("../../../bin/leader", import.meta.url));
+const LEADER = fileURLToPath(new URL("../../../bin/leader", import.meta.url));
 /** `leader _may`'s exits: where this machine leads, where another does, and where that is still open, as in the middle of a move. */
 const [HERE, ELSEWHERE, OPEN] = [0, 3, 4];
 /** How long after a look that could not tell it looks again: what broke it, a checkout half updated say, gives no notice of its end. */
 const AGAIN_MS = 60_000;
 
-export const leadOf = (home: string, command = LEAD): LeadConfig => ({
+export const leadOf = (home: string, command = LEADER): LeadConfig => ({
 	dir: process.env.LEAD_DIR ?? path.join(process.env.XDG_STATE_HOME ?? path.join(home, ".local/state"), "mx/lead"),
 	elsewhere: () =>
 		new Promise((resolve, reject) =>
