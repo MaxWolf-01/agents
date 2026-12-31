@@ -4,6 +4,7 @@ Run: pytest -m full_path test_questions_in_a_browser.py"""
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -163,8 +164,10 @@ def handed_off() -> tuple[Path, str, str, str]:
 
 @pytest.mark.starts_process
 def test_a_handoff_folds_what_was_answered_before_it_pinned_or_not_and_leaves_what_waits_for_an_answer() -> None:
-    page, pump, payer, _ = handed_off()
-    before = {"staged": {}, "sent": {}, "asks": {pump: {"seen": True, "read": True}}, "again": {payer: "Again: who pays?"}}
+    page, pump, payer, lamp = handed_off()
+    of_first = f"of session {FIRST[:8]} ({BEGAN:%Y-%m-%d})"
+    before = {"staged": {}, "sent": {}, "asks": {pump: {"seen": True, "read": True}}, "again": {payer: f"Again, from turn 02 {of_first}: so who pays?"},
+              "replies": {lamp: {"from": "turn 03", "quote": "so is the lamp on?", "words": "Since when?"}}}
     out = drive(page, """
 out["list"], out["fold"] = shown(), folded()
 out["batch"] = frame().evaluate("waitingBatch()")
@@ -180,7 +183,8 @@ out["reloaded"] = [shown(), folded()]
     assert out["unfolded"] == [*out["list"], ["Is the lamp on?", FRESH, EARLIER], ["Why is the pump loud?", READ, EARLIER]]
     assert out["reloaded"] == [out["unfolded"], [True, 2]], "the fold stays as it was left, and the marks are kept here"
     assert out["bar"] == [1], "the scroll bar has this context's question alone"
-    assert out["batch"] == f"On my question from turn 02 of session {FIRST[:8]} ({BEGAN:%Y-%m-%d}):\n> so who pays?\n\nAgain: who pays?\n\n---", "staged by a page from before replies"
+    assert out["batch"] == (
+        f"Again, my question from turn 02 {of_first}:\n> so who pays?\n\nOn my question from turn 03 {of_first}:\n> so is the lamp on?\n\nSince when?\n\n---"), "the first staged by a page from before replies"
     assert out["left there"] == [{}, {}], "staged on one page alone"
 
 
@@ -258,6 +262,9 @@ page.keyboard.press("Enter")
 out["done"] = frame().evaluate("reloadWouldLose()")
 again_loaded()
 out["reloaded"] = batch()
+reply("Who pays").click(); settle()
+out["pressed again"] = field.evaluate("(f) => [document.activeElement === f, f.value]")
+page.keyboard.press("Escape"); page.keyboard.press("Escape")
 ask("lamp").locator("summary").click()
 reply("lamp").click(); settle()
 reply_to = lambda n: frame().locator("#review .reply-to").nth(n)
@@ -276,6 +283,7 @@ out["taken out"] = [batch(), frame().locator("#review .reply-to").count()]
     assert out["asked again"] == ["Again, my question from turn 02:\n> so who pays?", 1]
     worded = "On my question from turn 02:\n> so who pays?\n\nand for the pump?"
     assert out["worded"] == [worded, worded, True] and out["done"] is False and out["reloaded"] == worded
+    assert out["pressed again"] == [True, "and for the pump?"], "a second press goes to the reply"
     two = f"{worded}\n\nOn my question from turn 03:\n> so is the lamp on?\n\nSince when?\n\n---"
     assert out["two"] == two, "each with its own words, and the box's under a rule"
     assert out["sent"] == [f"{two}\n\nand go", ""]
@@ -289,7 +297,10 @@ def test_a_quote_leads_to_the_users_words_in_the_turn_that_asked_before_the_send
     here.turn("first of all\n\nso why is the pump loud?\n\nand go on", *filler)
     here.found(1, ("Why is the pump loud?", "The bearing."))
     here.turn("On my question from turn 01:\n> so why is the pump loud?\n\nSince when? > 2 days?\n\n---\n\nand go", *filler)
-    here.turn("next", *filler)
+    chat = here.chat("is it raining?", "No.")
+    here.found(chat, ("Is it raining?", "No."))
+    ended = re.search(r'data-place="(the turn of [^"]+)"', here.render().read_text())[1]
+    here.turn(f"Again, my question from {ended}:\n> so is it raining?", *filler)
     out = drive(here.render(), """
 stands = lambda: frame().evaluate('''() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))).then(() => { const pane = document.getElementById("turns-pane").getBoundingClientRect()
   const p = [...document.querySelectorAll(".said.you .msg > p")].find((p) => p.textContent === "so why is the pump loud?" && p.checkVisibility()), r = p?.getBoundingClientRect()
@@ -304,8 +315,11 @@ page.locator("#t02 .said.you > summary").click()
 out["text"] = page.locator("#t02 .msg").evaluate("(m) => m.textContent")
 out["shown"] = page.locator("#t02 .msg").inner_text()
 page.click("#t02 .quoted"); out["after it"] = stands()
+page.locator("#t03 .said.you > summary").click()
+page.click("#t03 .quoted")
+out["asked in chat"] = page.evaluate("blocks[cur].id.startsWith('chat-') && blocks[cur].querySelector('.said.you').open")
 """)
-    assert out["before the send"] and out["after it"]
+    assert out["before the send"] and out["after it"] and out["asked in chat"]
     assert "> so why" not in out["shown"] and "Since when? > 2 days?" in out["shown"]
     assert out["text"] == "On my question from turn 01:> so why is the pump loud?Since when? > 2 days?---and go", "what the hub holds against what it sent"
 
@@ -548,7 +562,8 @@ def test_what_was_marked_on_a_page_that_asked_nothing_comes_along_from_the_middl
     out = drive(here.render(), """
 out["list"], out["batch"] = shown(), frame().evaluate("waitingBatch()")
 """, tab=hub_tab(here.render(), None, {SECOND: {"staged": {}, "sent": {}, "asks": {payer: {"seen": True}}, "again": {pump: "Again: why?"}}}))
-    assert out["list"] == [["Who pays?", NONE, SEEN]] and out["batch"].endswith("\n> so why is the pump loud?\n\nAgain: why?\n\n---")
+    assert out["list"] == [["Who pays?", NONE, SEEN]] and out["batch"] == (
+        f"On my question from turn 01 of session {FIRST[:8]} ({BEGAN:%Y-%m-%d}):\n> so why is the pump loud?\n\nAgain: why?\n\n---")
 
 
 @pytest.mark.starts_process

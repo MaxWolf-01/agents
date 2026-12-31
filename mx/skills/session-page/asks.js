@@ -106,7 +106,7 @@ const asks = (() => {
     word.lastElementChild.textContent = does
     word.dataset.tip = icon.dataset.tip
     act.classList.toggle("on", staged)
-    act.dataset.tip = staged ? "Go to your reply\nIt goes with your next message." : "Reply\nQuotes this question where you type, for your words under it. With none, it is asked again. Nothing is sent now."
+    act.dataset.tip = staged ? "Go to your reply\nIt goes with your next message. w does it too." : "Reply\nQuotes this question where you type, for your words under it. With none, it is asked again. Nothing is sent now. w does it too."
   }
   const drawAll = () => { if (box) { rows.forEach(drawRow); drawList(); window.dispatchEvent(new Event("asks")) } }
 
@@ -210,7 +210,7 @@ const asks = (() => {
   const toWords = async (context, turn, words) => {
     if (open) closeDialog()
     if (context === OWN) await reveal(turn)
-    else if (location.protocol !== "file:") await toContext(context, turn)
+    else if (location.protocol !== "file:" && ends.some((end) => end.dataset.context === context)) await toContext(context, turn)
     const block = blocks.find((b) => contextOf(b) === context && (b.dataset.turn ?? b.id) === turn)
     if (!block) return say("the turn it was asked in is not on this page")
     const said = block.querySelector(".said.you")
@@ -231,16 +231,15 @@ const asks = (() => {
     for (const p of within.querySelectorAll(".said.you .msg > p, #hub-sent .msg > p")) {
       const [head, br, quote] = p.childNodes, [whole, from, number, session] = head?.data?.match(HEAD) ?? []
       if (!whole || br?.nodeName !== "BR" || !quote?.data?.startsWith("> ")) continue
-      const words = quote.data.slice(2), el = (tag, className, textContent) => Object.assign(document.createElement(tag), { className, textContent })
+      const words = quote.data.slice(2)
       const link = Object.assign(el("button", "quoted", ""), { type: "button" })
       link.dataset.tip = "Go to the question\nIn its turn."
       link.append(el("span", "v-meta", whole), Object.assign(el("span", "", "> "), { hidden: true }), el("span", "quoted-words", words))
       link.addEventListener("click", () => {
-        const row = rows.find((row) => flat(row.dataset.words) === words && row.dataset.place.startsWith(from))
-        if (row) return toAsked(idOf(row), words)
-        const own = p.closest("[data-block]")
-        const context = session ? ends.find((end) => end.dataset.context.startsWith(session))?.dataset.context : own ? contextOf(own) : OWN
-        toWords(context, `t${number}`, words)
+        const block = link.closest("[data-block]")  // none around what the hub sent just now
+        const context = session ? ends.find((end) => end.dataset.context.startsWith(session))?.dataset.context : block ? contextOf(block) : OWN
+        const row = rows.find((row) => idOf(row).startsWith(`${context}/`) && row.dataset.place.startsWith(from) && flat(row.dataset.words) === words)
+        row ? toAsked(idOf(row), words) : toWords(context, `t${number}`, words)
       })
       p.replaceWith(link)
     }

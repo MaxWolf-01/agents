@@ -2601,7 +2601,7 @@ new ResizeObserver(() => {
 }).observe(SIDES.session);
 $("box-grip").ondblclick = () => stepBox("fit");
 $("box-grip").onpointerdown = (e) => {
-  const grip = e.currentTarget, area = $("session-box").querySelector("textarea");
+  const grip = e.currentTarget, area = boxes.get(current)?.area;
   if (!area) return;
   e.preventDefault();
   // the box takes its sidebar's zoom, so the pointer's pixels are not the box's
@@ -2773,12 +2773,13 @@ const onBox = (box) => (does) => {
 const repliesOn = (U): Box.Reply[] | null => sessionWin(U)?.waitingReplies?.() ?? null;
 function passTyped(box) {
   const page = sessionWin(box.unit);
+  // a page that has it holds its reload back until it is saved
   if (page?.waitingReply) for (const [id, words] of box.typed) Promise.resolve(page.waitingReply(id, words)).then(() => { if (box.typed.get(id) === words) box.typed.delete(id); });
 }
 function showReplies(box) {
+  passTyped(box);
   const list = repliesOn(box.unit);
   if (!list) return;
-  passTyped(box);
   for (const [id, { root, field }] of box.fields) if (!list.some((r) => r.id === id)) {
     if (document.activeElement === field) keyboardBack(box);
     root.remove();
@@ -2786,17 +2787,13 @@ function showReplies(box) {
     box.typed.delete(id);
   }
   for (const r of list) {
-    const { root, head, field } = box.fields.get(r.id) ?? replyField(box, r), parts = Box.replyHead(r), drawn = JSON.stringify(parts);
-    if (root.dataset.drawn !== drawn) {
-      root.dataset.drawn = drawn;
-      head.replaceChildren(...parts.map((part) => mount(part, (does) => "goTo" in does ? sessionWin(box.unit)?.waitingReplied(does.goTo) : takeOut(box, does.takeOut))));
-    }
+    const { field } = box.fields.get(r.id) ?? replyField(box, r);
     if (!box.typed.has(r.id) && field.value !== r.words) field.value = r.words;
   }
 }
 function takeOut(box, id) {
-  box.typed.delete(id);
-  sessionWin(box.unit)?.waitingReply(id, null);
+  box.typed.set(id, null);
+  box.fields.get(id).root.hidden = true;
   showReplies(box);
   keyboardBack(box);
 }
@@ -2804,6 +2801,7 @@ function takeOut(box, id) {
 const keyboardBack = (box) => (phone() ? (document.activeElement as HTMLElement)?.blur() : box.area.focus());
 function replyField(box, r: Box.Reply) {
   const head = Object.assign(document.createElement("div"), { className: "quote" });
+  head.append(...Box.replyHead(r).map((part) => mount(part, (does) => "goTo" in does ? sessionWin(box.unit)?.waitingReplied?.(does.goTo) : takeOut(box, does.takeOut))));
   const field = Object.assign(document.createElement("textarea"), { rows: 1, spellcheck: true, placeholder: "your reply; empty, the question is asked again", ariaLabel: `your reply to: ${r.quote}` });
   const root = Object.assign(document.createElement("div"), { className: "one" });
   root.append(head, field);
@@ -2811,7 +2809,7 @@ function replyField(box, r: Box.Reply) {
   field.addEventListener("keydown", (e) => boxKeys(box, e, () => sendBox(box)));
   takesFiles(field, (files) => attach(box, files, field));
   box.replies.append(root);
-  const made = { root, head, field };
+  const made = { root, field };
   box.fields.set(r.id, made);
   return made;
 }
@@ -2991,6 +2989,7 @@ const post = (host, path, body, type = "application/json") =>
 const postAlone = (host, path, body) => alone("change", host, () => post(host, path, body));
 
 async function sendBox(box, alone = false) {
+  if (!alone && box.fields.size && !repliesOn(box.unit)) return tell(box, "not sent: the session page, which keeps your replies, is still loading", true);
   const text = box.area.value, staged = stagedOn(box.unit), sends = (alone) => Box.sends(text, { stuck: box.stuck?.typed ?? null, alone, reviewing: reviewing(box.unit), staged, replies: repliesOn(box.unit)?.length });
   let does = sends(alone);
   if (does === "review") does = openReview(box) ? null : sends(true); // a page of an mx from before it has no review
@@ -3007,13 +3006,15 @@ async function sendBox(box, alone = false) {
 const reviewing = (U) => !!sessionWin(U)?.waitingReviewing?.();
 const typedIn = (box): HTMLElement => [...box.fields.values()].find(({ field }) => field === document.activeElement)?.field ?? box.area;
 function openReview(box) {
+  const field = typedIn(box); // the page takes the focus as it opens
   sessionDoc(box.unit)?.querySelector('[data-act="review"]')?.click();
-  phone() ? typedIn(box).blur() : typedIn(box).focus();
+  phone() ? field.blur() : field.focus();
   return reviewing(box.unit);
 }
 function closeReview(box) {
+  const field = typedIn(box);
   sessionDoc(box.unit)?.getElementById("card-dialog")?.click(); // its backdrop, which closes a card under the review too
-  typedIn(box).focus();
+  field.focus();
 }
 
 // Into the session's pane as one message: `text`, which carries `typed`, the box's words as they stood, cleared from

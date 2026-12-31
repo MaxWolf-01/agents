@@ -565,7 +565,7 @@
   /* the replies: each a quote and the words under it, as many as fit before they scroll */
   .reply .replies { max-height: 40vh; overflow-y: auto; }
   .reply[data-state="none"] .replies { display: none; }
-  .reply .one { padding: 8px 12px 0; }
+  .reply .one:not([hidden]) { padding: 8px 12px 0; }
   .reply .quote { display: flex; align-items: flex-start; gap: 8px; }
   .reply .quoted { flex: 1; min-width: 0; padding: 0 0 0 9px; border-left: 2px solid var(--accent); color: var(--muted); font: 13.5px/1.4 var(--font-body); text-align: left; overflow-wrap: anywhere; transition: color 150ms; }
   .reply .quoted .from { display: block; font: 10.5px/1.5 var(--font-mono); }

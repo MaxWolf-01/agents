@@ -249,6 +249,7 @@ const batch = () => {
 const words = () => (hub ? hub.words(window) : "").trim()
 
 let saving = Promise.resolve()
+let unsaved = 0  // the saves the hub has not answered yet, which a reload would throw away
 let changes = 0
 // Each save waits for the one before it, so the hub keeps the newest. Answers whether this one was kept.
 const persist = () => {
@@ -263,8 +264,10 @@ const persist = () => {
     try { localStorage.setItem(STAGED, JSON.stringify(doc)) } catch (e) { say(`not kept: this browser's storage refused it (${e.name})`); return Promise.resolve(false) }
     return Promise.resolve(true)
   }
+  unsaved++
   return (saving = saving.then(() => hub.save(window, doc))
-    .then((r) => { if (!r.ok) say(`not kept: ${r.error}`); return r.ok }, () => { say("not kept: the hub tab did not answer"); return false }))
+    .then((r) => { if (!r.ok) say(`not kept: ${r.error}`); return r.ok }, () => { say("not kept: the hub tab did not answer"); return false })
+    .finally(() => { unsaved--; if (!reloadWouldLose()) parent.pageFree?.(window) }))
 }
 // Whether what was staged is still being read, which says so: an answer taken before it is in would replace all of it.
 const reading = () => {
@@ -426,8 +429,9 @@ window.linkQuotes = (within) => asks.quotes(within)
 window.waitingReviewing = () => reviewing
 // the box's words changed as the user typed there: the review's message shows them, the rest of it left as it is
 window.waitingWords = () => { if (reviewing) review.querySelector(".message").outerHTML = message() }
-// a reload under a note being typed would take the field from under the reader's fingers, and one under a file being saved its path
-window.reloadWouldLose = () => noting !== null || unfiled > 0 || asks.editing()
+// a reload under a note being typed would take the field from under the reader's fingers, one under a file being saved its path, and one
+// under a save what it saves
+window.reloadWouldLose = () => noting !== null || unfiled > 0 || unsaved > 0 || asks.editing()
 
 const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 const picked = (row, s) => {

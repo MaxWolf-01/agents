@@ -270,6 +270,7 @@ def test_the_quote_of_a_reply_leads_into_the_turn_of_the_context_that_asked() ->
     rendered(before)
     here = Context(SECOND, day=1, before=FIRST)
     here.turn("Again, my question from turn 01 of session 11111111 (2026-12-28):\n> so why is the pump loud?", *LINES)
+    here.found(1, ("Why is the pump loud?", "Still the bearing."))
     out = drive(rendered(here), """
 page.evaluate("document.querySelector('#t01').open = true")
 page.click("#t01 .said.you > summary")
