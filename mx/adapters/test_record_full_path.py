@@ -14,6 +14,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import tempfile
 import threading
@@ -661,6 +662,32 @@ def test_a_renewal_reads_the_whole_of_an_idle_session_and_leaves_no_trace_in_it(
     assert {str(path): (before.get(path, b"")[-400:], after.get(path, b"")[-400:]) for path in before.keys() | after.keys() if before.get(path) != after.get(path)} == {}
     [pause] = json.loads(subprocess.run([*command, "show", "--json"], capture_output=True, text=True, check=True).stdout)["open"]
     assert (pause["session"], pause["size"], [one["read"] for one in pause["renewals"]]) == (record["id"], 90_052, [90_000])
+
+
+@pytest.mark.needs("claude")
+@pytest.mark.starts_process
+def test_an_idle_session_past_its_last_renewal_is_asked_to_hand_off_in_its_own_pane(host: Callable[..., Real], agent_repo: Path, own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Model, "usage", {"input_tokens": 2, "cache_read_input_tokens": 310_000, "cache_creation_input_tokens": 50, "output_tokens": 5,
+                                         "cache_creation": {"ephemeral_1h_input_tokens": 50, "ephemeral_5m_input_tokens": 0}})
+    session = host(Claude)
+    assert session.says("said first")
+    record, command = session.record(), [str(ROOT / "mx/bin/idle-caches")]
+    renew = lambda: subprocess.run([*command, "renew", "--times", "0", "--every", "0.0001"], capture_output=True, text=True, timeout=120).stdout
+    with tempfile.TemporaryDirectory(prefix="hub-") as there, socket.socket(socket.AF_UNIX) as hub:
+        hub.bind(f"{there}/hub.sock")
+        hub.listen()
+        monkeypatch.setenv("CONTAINER_HUB_SOCKET", f"{there}/hub.sock")
+        session.types("half a thought", enter=False)
+        assert "not handed off: the input box" in renew()
+        tmux("send-keys", "-t", session.pane, "C-u")
+        until(lambda: "half a thought" not in session.shown(), lambda: f"the draft stays:\n{session.screen()}")
+        assert renew().startswith(f"{record['code']}: ")
+    until(lambda: any("asked by idle-caches" in said and "A handoff is the conversation compacted" in said for said in Model.heard), lambda: f"the skill did not run:\n{session.screen()}")
+    until(lambda: session.state() == "idle", lambda: f"its turn did not end:\n{session.screen()}")
+    renew()
+    [pause] = json.loads(subprocess.run([*command, "show", "--json"], capture_output=True, text=True, check=True).stdout)["ended"]
+    assert (pause["session"], pause["how"]) == (record["id"], "asked to hand off")
+    assert pause["came_of"]["spent_usd"] != 0, "the request reads as its user's own prompt, before the first call of the handoff"
 
 
 @pytest.fixture

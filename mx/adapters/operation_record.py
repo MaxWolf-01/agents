@@ -492,6 +492,13 @@ def page_title(session: str) -> str:
     return ""
 
 
+def newest_headline(session: str) -> str:
+    """The H1 of the newest turn record on the page a context has, empty where it has none."""
+    turns = [turn for home in homes() for turn in (home / "session-pages" / session / "turns").glob("*.md") if turn.stem.isdigit()]
+    newest = max(turns, key=lambda turn: int(turn.stem), default=None)
+    return m[1].strip() if newest and (m := re.search(r"^# (.+)$", newest.read_text(), re.M)) else ""
+
+
 def kept_status(event) -> dict:
     """What the status line last said of the context, for `runs_on` of a base harness that has one."""
     kept = loaded_json(statuses() / f"{event.session}.json")
