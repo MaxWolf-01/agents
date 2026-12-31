@@ -1795,7 +1795,7 @@ NAMES: ContextVar[Callable[[re.Match], qualified.Cited | None] | None] = Context
 # What `?` opens on, ahead of the keys (keys.js of the house style).
 ABOUT = """<template id="about">
   <p>What one session with an agent did. The turns hold its answers, the newest on top, and the scroll bar beside them marks where something waits on you, was answered or landed.</p>
-  <p>The question rail holds what waits on you, what you asked and your answers. The right rail holds what there is to look at and the agent's own steps.</p>
+  <p>The question rail holds what waits on you, what you asked and your answers. The right rail holds the agent's own steps and, under them, what there is to look at.</p>
   <p>An answer you give an item is only staged: the review shows all you staged, and sends it to the session as one message.</p>
   <details><summary>where it comes from</summary>
     <p>The agent writes a record as each turn ends, and the page is drawn from the records again. The log is read from the session's transcript.</p>
@@ -2327,14 +2327,14 @@ def headline(t: Turn | Chat) -> str:
 
 
 def right_rail(v: View, now: datetime) -> str:
-    """What there is to look at, under the links to the sessions that continued this one, then the agent's steps, then the
-    threads found at the handoff."""
+    """The agent's steps, under the links to the sessions that continued this one, then the threads found at the handoff, then
+    what there is to look at, whose name the head takes where no step stands above it (page.css)."""
     session = v.session
     later = "".join(session_end(session, s) for s in session.following)
     return f"""
   <aside class="right-rail" id="right-rail" aria-label="right rail">
-    <div class="right-rail-head" data-keys="below"><h2 class="v-meta">to look at</h2><button type="button" class="ib fold" id="fold-right-rail" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the right rail"{tip("Fold the right rail" + chr(10) + "The question rail gets the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{later}
-    <aside id="{COLUMN}" aria-label="to look at">{to_look_at(v.links) or '<p class="v-meta">no turn links anything yet</p>'}</aside>{steps(v, now)}{found_at_handoff(session)}
+    <div class="right-rail-head" data-keys="below"><h2 class="v-meta"><span class="of-steps">steps</span><span class="of-look">to look at</span></h2><button type="button" class="ib fold" id="fold-right-rail" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the right rail"{tip("Fold the right rail" + chr(10) + "The question rail gets the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{later}{steps(v, now)}
+    <aside id="{COLUMN}" aria-label="to look at"><h2 class="v-meta">to look at</h2>{to_look_at(v.links) or '<p class="v-meta">no turn links anything yet</p>'}</aside>
   </aside>"""
 
 
@@ -2387,14 +2387,15 @@ STEPS_SHOWN = 5  # of a group, before the rest is asked for
 
 def steps(v: View, now: datetime) -> str:
     """The plan's steps still to do, in two groups: those under way or run by something in the background, under what the
-    agent does this moment (`now_entry`), and those to come, which show unfolded where they are all there is. A step whose questions were all answered waits on nothing, whatever the plan still says."""
+    agent does this moment (`now_entry`), and those to come, which show unfolded where they are all there is; and under them the threads found at the handoff. A step whose questions were all answered waits on nothing, whatever the plan still says."""
     plan, waiting = v.session.plan, {q.handle for _, q in v.waiting} | {d.tag for _, d in v.todos}
     undone = [replace(s, state="next") if s.state == "wait" and not waiting.intersection(s.waits) else s for s in walk(plan) if s.state != "done"]
     under_way = [s for s in undone if s.state == "doing" or s.jobs]
     planned = [s for s in undone if s not in under_way]
-    return (f'\n    <section class="steps{"" if undone else " none"}" aria-label="steps">'
+    threads = found_at_handoff(v.session)
+    return (f'\n    <section class="steps{"" if undone or threads else " none"}" aria-label="steps">'
             + step_group("now", under_way, True, f'<li class="s-live">{now_entry(plan, now)}</li>')
-            + (step_group("planned", planned, not under_way) if planned else "") + "</section>")
+            + (step_group("planned", planned, not under_way) if planned else "") + threads + "</section>")
 
 
 def step_group(name: str, some: list[PlanStep], opened: bool, first: str = "") -> str:

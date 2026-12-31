@@ -378,7 +378,7 @@ _Avoid_: tasks, waiting list, middle column, sidebar
 _In code_: `#open-questions`
 
 **Right rail**:
-The part of the session page for what the session has to show and how its own work goes: things to look at, the steps, the threads found at a handoff.
+The part of the session page for what the session has to show and how its own work goes: the steps, the threads found at a handoff, things to look at.
 _Avoid_: artefact column, links, sidebar
 _In code_: `#right-rail`
 

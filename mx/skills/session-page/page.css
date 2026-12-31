@@ -158,7 +158,12 @@ details[open] > .fold-head .chev { transform: rotate(90deg); }
 :is(.side, .right-rail) > .now > span { padding: 0 0 1.1rem 1.25rem; }
 :is(.side, .right-rail) > .now > span::before { left: 3px; }
 /* the plan's steps, each group a line its steps hang on */
-.steps { margin-top: 1.5rem; padding-top: 1.1rem; border-top: 1px solid var(--edge); }
+/* its name takes the head's place as it comes up to it, beside the head's button */
+#artefacts > h2 { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; min-height: 2.75rem; margin-right: 2.25rem; font-weight: 400; background: var(--over); }
+.steps + #artefacts { margin-top: 1.1rem; border-top: 1px solid var(--edge); }
+:root.live .of-look, .right-rail:not(:has(> .steps.none)) .of-look, :root:not(.live) .right-rail:has(> .steps.none) .of-steps { display: none; }
+:root:not(.live) .steps.none + #artefacts { margin-top: 0; border-top: 0; }
+:root:not(.live) .steps.none + #artefacts > h2 { display: none; }
 :root:not(.live) :is(.steps, .s-group).none, .s-group.none:not(:has(.now)) { display: none; }
 .s-group > .fold-head b { margin-left: auto; font-weight: 400; }
 .s-group:where([open]) > .fold-head { color: var(--body); }
@@ -186,7 +191,7 @@ li.whole .s-words { display: inline; }
 .threads:not([data-state]) .ask-state { display: none; }
 .threads:where([data-state="fresh"]) > .fold-head { color: var(--strong); }
 .t-thread { display: grid; gap: 0.1rem; margin: 0.2rem 0 0.7rem 1rem; color: var(--body); font-size: 0.86rem; line-height: 1.4; overflow-wrap: anywhere; }
-.right-rail > .t-thread { margin: 1rem 0 0; }
+.steps > .t-thread { margin: 1rem 0 0; }
 .t-thread a { color: var(--accent); text-decoration: none; }
 .t-thread a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .t-thread q { font-style: italic; }
@@ -639,6 +644,7 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
   .card.past .card-foot { margin-left: -4.4rem; }
   .card.past .card-foot:not(:has([data-key="p"])) { display: none; }
   .card-body, .review .message { margin-bottom: 1rem; }
+  #artefacts > h2 { position: static; min-height: 2.25rem; }
   .card-foot :is(.keys-row, .staged) { margin: 0; }
   .card-foot .staged { max-width: none; max-height: 35vh; overflow-y: auto; }
   .keys-row { gap: 0.4rem; }

@@ -46,22 +46,25 @@ if not phone:
 
 
 @pytest.mark.starts_process
+@pytest.mark.parametrize("plan, first, title", [("doing Fit the pump\n", "#steps-now", "steps"), ("", "#artefacts li", "to look at")], ids=["steps", "no steps"])
 @pytest.mark.parametrize("width", [1400, 2000, 2560])
-def test_neither_rail_starts_with_an_empty_band(width: int) -> None:
+def test_neither_rail_starts_with_an_empty_band(width: int, plan: str, first: str, title: str) -> None:
     here = Context(FIRST)
     here.turn("one", "x", "\n## Questions\n\n- [Q1] **Buy the pump?** it leaks", "  - (a) Yes", "  - (b) No", "\n## Links\n\n- [The plan](show/plan.html)\n")
+    (here.directory / "plan").write_text(plan)
     out = drive(here.render(), f"""
 page.set_viewport_size({{"width": {width}, "height": 900}})
 settle()
 box = lambda selector: page.locator(selector).first.bounding_box()
 out["heads"] = [[box(rail), box(rail + " > [data-keys=below]"), box(first)] for rail, first in ((".question-rail", ".question-rail .newest"), (".right-rail", ".right-rail-head h2"))]
-out["below"] = [box(".t-row[data-handle=Q1]")["y"], box("#artefacts li")["y"]]
+out["below"] = [box(".t-row[data-handle=Q1]")["y"], box("{first}")["y"]]
+out["titles"] = [h.inner_text() for h in page.locator(".right-rail h2").all() if h.is_visible()]
 out["newest"] = page.inner_text(".question-rail .newest")
 """)
     for (rail, head, first), below in zip(out["heads"], out["below"], strict=True):
         assert head["y"] == rail["y"] and first["x"] - rail["x"] < 25, "what the head holds starts at the rail's left edge"
         assert below - rail["y"] < 70, "a row of buttons and its air, then what the rail holds"
-    assert out["newest"] == "01"
+    assert out["newest"] == "01" and out["titles"] == list(dict.fromkeys([title, "to look at"])), "each part is named once"
 
 
 def asks(tag: str, words: str) -> list[str]:
