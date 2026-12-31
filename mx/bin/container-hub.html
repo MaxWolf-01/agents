@@ -562,6 +562,18 @@
   .reply .line { display: flex; align-items: flex-end; }
   .reply .line textarea { flex: 1; min-width: 0; }
   .reply .send { display: none; }
+  /* the replies: each a quote and the words under it, as many as fit before they scroll */
+  .reply .replies { max-height: 40vh; overflow-y: auto; }
+  .reply[data-state="none"] .replies { display: none; }
+  .reply .one { padding: 8px 12px 0; }
+  .reply .quote { display: flex; align-items: flex-start; gap: 8px; }
+  .reply .quoted { flex: 1; min-width: 0; padding: 0 0 0 9px; border-left: 2px solid var(--accent); color: var(--muted); font: 13.5px/1.4 var(--font-body); text-align: left; overflow-wrap: anywhere; transition: color 150ms; }
+  .reply .quoted .from { display: block; font: 10.5px/1.5 var(--font-mono); }
+  .reply .quoted .words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .reply :is(.quoted, .out):hover, .reply :is(.quoted, .out):focus-visible { color: var(--accent); }
+  .reply .out { flex: none; display: grid; place-items: center; width: 24px; height: 24px; color: var(--muted); }
+  .reply .out svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+  .reply .one textarea { min-height: 0; padding: 4px 0 6px 11px; border-radius: 0; border-bottom: 1px solid var(--edge); }
   .reply textarea { display: block; width: 100%; box-sizing: border-box; resize: none; field-sizing: content; min-height: 2.6em;
     max-height: 40vh; padding: 10px 12px 4px; border: 0; border-radius: 8px; background: transparent;
     color: var(--body); font: 15px/1.5 var(--font-body); }
@@ -601,9 +613,9 @@
   #box-grip:hover, body.resizing #box-grip.active { background: color-mix(in srgb, var(--accent) 45%, transparent); }
   #session:has(.reply[data-state="none"]) #box-grip { display: none; }
   body.resizing.rows { cursor: row-resize; }
-  #session-box.sized .reply textarea { height: var(--box-height); max-height: calc(85vh / var(--zoom, 1)); }
+  #session-box.sized .reply .line textarea { height: var(--box-height); max-height: calc(85vh / var(--zoom, 1)); }
   /* the empty box's height is its min-height, whatever it holds */
-  #session-box.empty .reply textarea { height: 0; }
+  #session-box.empty .reply .line textarea { height: 0; }
 
   /* the homepage, over the workspace while no unit is selected: a list of the projects, and beside it the one picked.
      One type scale that grows with the window, serif for every name and title, one mono style for every label and
@@ -854,6 +866,8 @@
   body.phone #queue-overlay .q-when { font-size: 16px; }
   body.phone .reply { padding: 8px 10px; }
   body.phone .reply textarea { max-height: 35vh; }
+  body.phone .reply .replies { max-height: 30vh; }
+  body.phone .reply .out { width: 40px; height: 40px; margin: -4px -8px 0 0; }
   body.phone .reply .send { display: block; flex: none; width: 36px; height: 36px; margin: 0 6px 6px 0; border-radius: 50%;
     background: var(--accent); color: var(--ground); font: 600 18px/36px var(--font-mono); text-align: center; }
   body.phone .reply[data-state="blocked"] .send { background: var(--edge); }

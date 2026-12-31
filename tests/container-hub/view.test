@@ -2461,6 +2461,77 @@ def with_plugin_page(w: World) -> Pane:
 
 
 @scenario
+def replies_in_the_session_box(w: World) -> None:
+    """a-question-is-replied-to-with-a-quote: a reply to a question the user asked is typed in the hub's box under its quote,
+    and outlives a reload and a send that failed. What it sends and where a quote leads in the page is held by
+    mx/skills/session-page/test_questions_in_a_browser.py."""
+    p, v = with_plugin_page(w), w.view
+    asked = [{"title": title, "words": words, "answer": "The city."} for title, words in (("Who pays?", "so who pays?"), ("Is the lamp on?", "is the lamp on, " + "and so on, " * 40))]
+    (p.session_page.parent / "questions.json").write_text(json.dumps({"turns": {"t01": {"at": "2026-12-28T09:00:00+00:00", "asked": asked, "answered": []}}, "failed": {}}))
+    render_session_page(p.session_page.parent)
+    w.opened(p.session_page, ANSWERING)
+    page = lambda tab=v: w.frame_at(f"/{ANSWERING}/index.html", tab)
+    fields = lambda tab=v: tab.locator("#session-box .replies textarea")
+    shown = lambda tab=v: [fields(tab).evaluate_all("(all) => all.map((f) => f.value)"), tab.locator("#session-box .quoted .words").all_text_contents()]
+    typing = lambda n, tab=v: fields(tab).nth(n).evaluate("(f) => document.activeElement === f")
+    loaded = lambda tab=v: tab.wait_for_function(f"!!{SIDEBAR_PAGE}?.contentWindow.waitingReplies?.()")
+
+    def reply(title: str, tab=v) -> None:
+        page(tab).click("#views [data-view=tasks]")  # a page this narrow shows its turns or its tasks
+        row = page(tab).locator(".ask", has_text=title)
+        if row.get_attribute("open") is None:
+            row.locator("summary").click()
+        row.locator("[data-ask-act=reply]").click()
+    page().wait_for_selector(".ask", state="attached")
+    loaded()
+    reply("Who pays?")
+    settles("reply puts the quote over the box, the keyboard in the field under it", ([[""], ["so who pays?"]], True), lambda: (shown(), typing(0)))
+    v.keyboard.type("and the pump?")
+    page().locator(".ask", has_text="Is the lamp on?").locator("summary").focus()
+    v.keyboard.press("w")
+    settles("w replies too, its letter not typed into the field", (["and the pump?", ""], True), lambda: (shown()[0], typing(1)))
+    v.keyboard.type("Since when?")
+    check("a long question is cut to two lines, and nothing is wider than the box", (True, True), (
+        v.locator("#session-box .quoted .words").nth(1).evaluate("(q) => q.clientHeight < 45 && q.scrollHeight > q.clientHeight"), v.locator("#session-box").evaluate("(b) => b.scrollWidth <= b.clientWidth")))
+    until(lambda: "Since when?" in json.dumps(w.api("/api/staged", {"unit": ANSWERING})), "the hub with the words")
+    render_session_page(p.session_page.parent)
+    w.opened(p.session_page, ANSWERING)
+    v.keyboard.type(" Say.")
+    settles("typing goes on while the page is rendered again", ["and the pump?", "Since when? Say."], lambda: shown()[0])
+    until(lambda: "Say." in json.dumps(w.api("/api/staged", {"unit": ANSWERING})), "the hub with the words typed meanwhile")
+    v.reload()
+    settles("a reload of the tab keeps both", ["and the pump?", "Since when? Say."], lambda: shown()[0])
+    intercept(v, "**/api/type", lambda route: route.fulfill(status=502, json={"ok": False, "error": "no tmux server runs"}))
+    fields().nth(1).click()
+    v.keyboard.press("Enter")
+    settles("a send that failed leaves them", ("not sent: no tmux server runs", ["and the pump?", "Since when? Say."]), lambda: (p.how(), shown()[0]))
+    v.unroute("**/api/type")
+    v.locator("#session-box .out").nth(0).click()
+    settles("one is taken out, the keyboard in the box", (["Since when? Say."], True), lambda: (shown()[0], v.evaluate(f"document.activeElement === {BOX}.querySelector('.line textarea')")))
+    v.keyboard.type("and go")
+    v.keyboard.press("Enter")
+    settles("enter sends the reply, then the box's words under a rule", (True, [[], []]), lambda: (
+        p.arrived().startswith(b"\x1b[200~On my question from turn 01:\r> is the lamp on, and so on,") and p.arrived().endswith(b"\r\rSince when? Say.\r\r---\r\rand go\x1b[201~\r"), shown()))
+    settles("...the message on the page has the quote as a control", 1, lambda: page().locator("#hub-sent .quoted").count())
+    page().click("#views [data-view=turns]")
+    page().evaluate("document.querySelector('.turn').open = false")
+    page().click("#hub-sent .quoted")
+    settles("...which opens the turn that asked", True, lambda: page().evaluate("document.querySelector('.turn').open"))
+
+    ph = phone_tab(w)
+    try:
+        ph.locator(f'#units a[data-session="{ANSWERING}"] .name').tap()
+        loaded(ph)
+        reply("Who pays?", ph)
+        settles("on a phone too", ([[""], ["so who pays?"]], True, True), lambda: (shown(ph), typing(0, ph), ph.evaluate("document.documentElement.scrollWidth <= innerWidth")))
+        ph.keyboard.type("me?")
+        ph.locator("#session-box .send").tap()
+        settles("...and its button sends it", True, lambda: p.arrived().endswith(b"\x1b[200~On my question from turn 01:\r> so who pays?\r\rme?\x1b[201~\r"))
+    finally:
+        ph.context.close()
+
+
+@scenario
 def files_into_a_note_of_the_session_page(w: World) -> None:
     """question-fields-take-pasted-and-uploaded-files: a file given to a note on the mx plugin's own session page is
     saved by the hub for that session, at the desk and on a phone."""
