@@ -30,6 +30,8 @@ class Programs:
     """What is of an employer's, which the queue leaves out of what the trackers hold."""
     report_page: Any
     """The reader of a retro's report."""
+    leading: Any
+    """Which machine leads."""
     diffview: Any
     """diffview's own module, so a page served here saves through the same code; None where there is none beside the hub."""
     code: tuple[Path, ...]
@@ -43,8 +45,8 @@ def load_programs() -> Programs | None:
         return None
     house_css, = from_skills("show/house_css")
     page_reader, handoff_hooks = from_skills("session-page/session_page", "handoff/checkpoint")
-    employers, report_page = from_skills("handoff/employers", "retro/report_page")
-    return Programs(front_end, page_reader, handoff_hooks, house_css, load_unfinished(), employers, report_page, load_diffview(), (BIN / "diffview", BIN.parent / "unfinished/unfinished.py", *adapters, *skill_code()))
+    employers, report_page, leading = from_skills("handoff/employers", "retro/report_page", "dispatch/leading")
+    return Programs(front_end, page_reader, handoff_hooks, house_css, load_unfinished(), employers, report_page, leading, load_diffview(), (BIN / "diffview", BIN.parent / "unfinished/unfinished.py", *adapters, *skill_code()))
 
 
 def load_adapters() -> tuple[Any, tuple[Path, ...]]:

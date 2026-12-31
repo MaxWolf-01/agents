@@ -9,14 +9,18 @@ Each source is an ssh destination, `[user@]host`, optionally named: `NAME=DEST` 
 the machine's name in the machines list (`hosts --help`), where an unnamed one lands under DEST's host. From every account
 directory in the home the login lands in, the pull copies the transcripts, the session pages and the registry entry of
 each session whose process runs, and beside them the home's model run log (`logs/agent/runs.jsonl`, which `agent-hours`
-counts), mx's record of every session, the trials ended there (`trials end`), and the copy `unfinished` makes of its database, into `<root>/<name>/<user>/`, laid out as they are in the source's home.
+counts), mx's record of every session, the trials ended there (`trials end`), what moves with the lead (`leader --help`), and the copy `unfinished` makes of its database, into `<root>/<name>/<user>/`, laid out as they are in the source's home.
 What is copied of a base harness's sessions, its adapter in mx says (`COPIED`); of one whose adapter names nothing, the
 records, the registry entries and `unfinished`'s copy alone are copied. Of the home's jobs come those whose end is still to be told, without
 their output, and with them the mail no session has read, which a pickup names where the source does not answer.
 Nothing else of the home comes along: no credentials, settings, plugins or registry keys, and no `.git` directory
-anywhere. A copy mirrors its source: what the source deleted, the next pull deletes. Each pull that finishes records beside the copy, in
+anywhere, but the one in the hypervisor's memory with `--led`, which the next pull without it drops. A copy mirrors its source: what the source deleted, the next pull deletes. Each pull that finishes records beside the copy, in
 `<root>/<name>/<user>.pulled.json`, when it read the source and where the source's home is there: {"at", "home"},
 which the container hub reads the copy by.
+
+Each run first tells every other machine in the list who leads and hears it of them, so one that led and was away learns within two minutes
+that another does. Where a source's queue was written fewer times than its copy, or is gone, or the source took the lead over last by a lower number, its disk was put back or replaced, and
+what the copy held of the lead until then is kept in `~/.local/state/mx/superseded/` for a while (`leader --help`).
 
 A file lands in a copy whole. What a pull that was cut off had received of one waits beside the copy, in
 `<root>/<name>/<user>.partial/`, and the next pull finishes that file first.
@@ -30,6 +34,7 @@ Examples:
     session-copies --sources max@pc agent@pc
     session-copies --sources pc=pc --worker-hosts
     session-copies --sources zephylux=zephylux --run-log ~/bin/run-log
+    session-copies --sources pc=pc --led
 """
 
 import fcntl
@@ -85,6 +90,8 @@ for note in JOBS/.open/*; do
     echo "job $run"
   done
 done
+sed -n 's/^ "writes": \([0-9]*\),*$/writes \1/p' "QUEUE" 2>/dev/null
+sed 's/^/began /' "BEGAN" 2>/dev/null; echo
 cat /proc/[0-9]*/stat 2>/dev/null | sed -n 's/^\([0-9][0-9]*\) (.*) /\1 /p' | awk '{print "process", $1, $21}'
 """
 
@@ -96,6 +103,8 @@ class Args:
     worker_hosts: bool = False
     """Pull from every worker host's user too (`hosts targets`), so a worker user is pulled once its host
     publishes a record."""
+    led: bool = False
+    """Refresh only what moves with the lead, waiting for a pull that is under way; the rest of the copy stays as it is."""
     root: Path = Path("~/.local/share/session-copies")
     """Where the session copies live, one directory per source host and user."""
     run_log: Path | None = None
@@ -112,9 +121,11 @@ def main(args: Args) -> int:
         sys.exit(f"{UNIT}: no command {args.run_log} to log to")
     root = args.root.expanduser()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not args.led:
+        ask_who_leads()
     with open(root / ".lock", "w") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock, fcntl.LOCK_EX | (0 if args.led else fcntl.LOCK_NB))
         except BlockingIOError:
             print(f"{UNIT}: another pull into {root} is running; this one leaves it to finish", file=sys.stderr)
             return 0
@@ -123,15 +134,28 @@ def main(args: Args) -> int:
             sources = peers(args.sources + (worker_targets() if args.worker_hosts else []))
         except Exception as e:
             return report(args.run_log, "fail", str(e), {})
-        results = {(name, dest): pull_one(name, dest, root, front_end, unfinished.IN_A_HOME / unfinished.COPY) for name, dest in sources}
+        results = {(name, dest): pull_one(name, dest, root, front_end, unfinished.IN_A_HOME / unfinished.COPY, args.led) for name, dest in sources}
     return summarise(results, args.run_log)
 
 
 def load(directory: str, module: str) -> ModuleType:
-    """A module of mx's: `front_end`, its interface to the base harnesses, or `unfinished`."""
+    """A module of mx's: `front_end`, its interface to the base harnesses, `unfinished`, or one of who leads."""
     sys.dont_write_bytecode = True  # its cache would land in mx's directory
     sys.path[:0] = [str(MX / directory), str(MX / "skills" / "model-runs")]
     return importlib.import_module(module)
+
+
+def leading() -> ModuleType:
+    return load("skills/dispatch", "leading")
+
+
+def ask_who_leads() -> None:
+    """No failure of this keeps a pull from its work."""
+    try:
+        sys.dont_write_bytecode = True
+        leading().ask_around(leading().listed(), os.uname().nodename)
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        print(f"{UNIT}: who leads was not asked: {e}", file=sys.stderr)
 
 
 def left_behind() -> ModuleType:
@@ -159,20 +183,24 @@ def worker_targets() -> list[str]:
     return run.stdout.split()
 
 
-def pull_one(name: str, source: str, root: Path, front_end: ModuleType, unfinished: Path) -> tuple[str, str]:
+def pull_one(name: str, source: str, root: Path, front_end: ModuleType, unfinished: Path, led: bool) -> tuple[str, str]:
     """(outcome, reason) of pulling one source into its copy."""
     try:
         at = time.time()
         copied = [adapter.COPIED for adapter in front_end.SHOWN.values()]
         homes = [*(f"{c.ran}/" for c in copied), f"{front_end.base_harness.IN_A_HOME}/"]
-        user, home, there, runs, processes = probe(source, " ".join(homes))
-        if not there:
+        user, home, there, runs, processes, writes, began = probe(source, " ".join(homes))
+        if not there and not (led and writes is not None):
             raise Skipped(f"{source} has none of {', '.join(f'~/{h}' for h in homes)}")
         if not re.fullmatch(r"[a-z_][a-z0-9_-]*", user):
             raise RuntimeError(f"{source} names its user {user!r}, which is no user name")
         copy = root / name / user
         copy.mkdir(parents=True, exist_ok=True)
-        pull_files(source, copy, rsync_filter(copied, front_end.base_harness, runs, unfinished))
+        keep_what_was_led(copy, writes, began)
+        if led:
+            refresh_led(source, copy, front_end.base_harness)
+        else:
+            pull_files(source, copy, rsync_filter(copied, front_end.base_harness, runs, unfinished))
         # an entry in a copy names a session that was running when the source was probed
         front_end.drop_ended(copy, lambda pid, began: pid in processes and began in ("", processes[pid]))
         pulled = copy.with_name(f"{user}.pulled.json")  # beside the copy, where rsync --delete never reaches
@@ -186,18 +214,60 @@ def pull_one(name: str, source: str, root: Path, front_end: ModuleType, unfinish
     return "ok", ""
 
 
-def probe(source: str, homes: str) -> tuple[str, str, list[str], list[str], dict[int, str]]:
-    """The user the source's login lands as, its home, the directories there that match `homes`, the runs of its jobs whose
-    end is still to be told, and the start time of each process that runs there, by its pid."""
+def keep_what_was_led(copy: Path, writes: int | None, began: int) -> None:
+    """Puts aside what the copy holds of the lead where the source counts fewer writes of its queue than the copy, or none, or last took over
+    by a lower lead: its disk was put back from a backup, or is a new one, and mirroring it would lose the newer state."""
     try:
-        run = subprocess.run([*SSH, source, "sh -s"], input=PROBE.replace("HOMES", homes).replace("JOBS", str(left_behind().JOBS)), capture_output=True, text=True, timeout=120,
+        had = json.loads((copy / leading().QUEUE).read_text())["writes"]
+    except (OSError, ValueError, KeyError):
+        return
+    name, superseded = copy.parent.name, load("skills/dispatch", "superseded")
+    aside = Path.home() / superseded.AT / f"{name}-{copy.name}-{had}-writes"
+    if writes is not None and writes >= had and began >= leading().began(copy / leading().STATE) or aside.exists():  # there already where the pull after it broke off
+        return
+    coming = aside.with_name(f".{aside.name}.coming")
+    shutil.rmtree(coming, ignore_errors=True)
+    for part in leading().LED:
+        at = copy / part.removesuffix("/***")
+        if at.exists():
+            (coming / at.relative_to(copy)).parent.mkdir(parents=True, exist_ok=True)
+            (shutil.copytree if at.is_dir() else shutil.copy2)(at, coming / at.relative_to(copy))
+    to = max(superseded.last_written(coming / part) for part in superseded.WHAT if (coming / part).exists())
+    move = leading().superseding(leading().moves(), name)
+    gone_on_from = move and move.took.get(name, 0) >= to
+    superseded.write(coming, superseded.by_move(move, name, to) if gone_on_from else superseded.Superseded(name, name, None, None, to, 0))
+    coming.rename(aside)
+    print(f"{UNIT}: the disk of {name} was put back to an older state or replaced; what it led before is kept in {aside} for {superseded.DAYS} days", file=sys.stderr)
+
+
+def refresh_led(source: str, copy: Path, base_harness: ModuleType) -> None:
+    rules = [*(f"- /{part}" for part in leading().NOT_LED), *included([*leading().LED, f"{base_harness.IN_A_HOME}/***"]), "- *", ""]
+    run = rsync(source, copy, "\n".join(rules), "--recursive", "--delete", "--filter=. -")
+    if run.returncode not in (0, 24):
+        raise RuntimeError(f"rsync from {source} exited {run.returncode}: {run.stderr.strip()[-300:]}")
+
+
+def included(parts: list[str]) -> list[str]:
+    """rsync's rules for these paths, each with the directories above it."""
+    rules = []
+    for part in parts:
+        rules += [*(f"+ /{above}/" for above in reversed(Path(part).parents[:-1])), f"+ /{part}"]
+    return list(dict.fromkeys(rules))
+
+
+def probe(source: str, homes: str) -> tuple[str, str, list[str], list[str], dict[int, str], int | None, int]:
+    """The user the source's login lands as, its home, the directories there that match `homes`, the runs of its jobs whose
+    end is still to be told, the start time of each process that runs there, by its pid, how often its queue was written, and by which
+    lead it last took over."""
+    try:
+        run = subprocess.run([*SSH, source, "sh -s"], input=PROBE.replace("HOMES", homes).replace("JOBS", str(left_behind().JOBS)).replace("QUEUE", str(leading().QUEUE)).replace("BEGAN", str(leading().STATE / "began")), capture_output=True, text=True, timeout=120,
                              errors="replace", check=False)
     except subprocess.TimeoutExpired:
         raise Skipped(f"{source} did not answer within 120s") from None
     if run.returncode != 0:
         raise unreachable(source, run.returncode, run.stderr) or RuntimeError(
             f"probing {source} exited {run.returncode}: {run.stderr.strip()[-300:]}")
-    user, home, there, runs, processes = "", "", [], [], {}
+    user, home, there, runs, processes, writes, began = "", "", [], [], {}, None, 0
     for line in run.stdout.splitlines():
         kind, _, rest = line.partition(" ")
         if kind == "user":
@@ -208,10 +278,14 @@ def probe(source: str, homes: str) -> tuple[str, str, list[str], list[str], dict
             there.append(rest)
         elif kind == "job" and RUN.fullmatch(rest):
             runs.append(rest)
+        elif kind == "writes":
+            writes = int(rest)
+        elif kind == "began":
+            began = int(rest)
         elif kind == "process":
             pid, _, started = rest.partition(" ")
             processes[int(pid)] = started
-    return user, home, there, runs, processes
+    return user, home, there, runs, processes, writes, began
 
 
 def unreachable(source: str, code: int, stderr: str) -> Skipped | None:
@@ -227,17 +301,15 @@ def unreachable(source: str, code: int, stderr: str) -> Skipped | None:
 
 
 def rsync_filter(copied: list, base_harness: ModuleType, runs: list[str], unfinished: Path) -> str:
-    """What each adapter names of its sessions, mx's session records with every registry their state is read from, the
+    """What moves with the lead, what each adapter names of its sessions, mx's session records with every registry their state is read from, the
     model run log, the trials ended there, what `out_of_reach.py` reads of the `runs` of jobs and of the mail, and `unfinished`'s copy, since its
     database may be in the middle of a write. A trailing slash matches a directory alone, so an account directory that is a
     link to another is not copied twice."""
-    rules = ["- .git", "+ /logs/", "+ /logs/agent/", "+ /logs/agent/runs.jsonl"]
     there = left_behind()
-    for part in (unfinished, *(f"{there.JOBS}/{run}/{file}" for run in runs for file in there.OF_A_RUN), f"{there.JOBS}/.open/***", f"{there.MAIL}/***",
-                 f"{there.AWAITED}/*.json", f"{base_harness.IN_A_HOME}/***", f"{importlib.import_module('trial').ENDED}/*.json", *(adapter.REGISTRY for adapter in base_harness.implementing("record")),
-                 *(part for c in copied for part in c.parts)):
-        rules += [*(f"+ /{above}/" for above in reversed(Path(part).parents[:-1])), f"+ /{part}"]
-    return "\n".join([*dict.fromkeys(rules), "- *", ""])
+    parts = (unfinished, *(f"{there.JOBS}/{run}/{file}" for run in runs for file in there.OF_A_RUN), f"{there.JOBS}/.open/***", f"{there.MAIL}/***",
+             f"{there.AWAITED}/*.json", f"{base_harness.IN_A_HOME}/***", f"{importlib.import_module('trial').ENDED}/*.json", *(adapter.REGISTRY for adapter in base_harness.implementing("record")),
+             *(part for c in copied for part in c.parts), *leading().LED)
+    return "\n".join(["- .git", *(f"- /{part}" for part in leading().NOT_LED), "+ /logs/", "+ /logs/agent/", "+ /logs/agent/runs.jsonl", *included(list(parts)), "- *", ""])
 
 
 def pull_files(source: str, copy: Path, rules: str) -> None:

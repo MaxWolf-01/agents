@@ -9,6 +9,7 @@ import json
 import os
 import pwd
 import select
+import shlex
 import shutil
 import signal
 import subprocess
@@ -172,6 +173,8 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(queue, "tell", lambda target, order: pytest.fail(f"told {target}, a machine there may be, and no `told` stands in"))
     monkeypatch.setattr(queue, "over_ssh", lambda to, words, *_, **__: pytest.fail(f"ran {words} on {to}, a machine there may be"))
     monkeypatch.setattr(queue, "ask", lambda target, start: pytest.fail(f"asked {target}, a machine there may be"))
+    monkeypatch.setattr(queue, "highest_start", lambda target: None)
+    monkeypatch.setattr(queue.leading, "DIR", tmp_path / "lead")
     return tmp_path
 
 
@@ -348,7 +351,7 @@ def test_a_worker_that_runs_can_go_first_and_be_let_go(home: Path, machines: Cal
     assert queue.First(("a",)).run([]) == 0 and (queue.load().first, queue.load().held) == ((A, B), {})
     capsys.readouterr()
     assert queue.Go(("a", "b")).run([]) == 0 and capsys.readouterr().out == "no move stands\n"
-    assert queue.load() == queue.State(writes=queue.load().writes) and not (home / "queue/open").exists()
+    assert queue.load() == queue.State(writes=queue.load().writes, led=queue.load().led) and not (home / "queue/open").exists()
 
 
 def test_a_worker_that_started_first_goes_on_going_first(home: Path, machines: Callable, told: list) -> None:
@@ -585,7 +588,9 @@ def listed(home: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Path]:
 def test_the_command_acts_on_the_queues_machine_and_goes_there_from_any_other(
         listed: Callable, monkeypatch: pytest.MonkeyPatch, in_process: Callable, machines: Callable) -> None:
     went = []
-    monkeypatch.setattr(queue.subprocess, "call", lambda command, **_: went.append(command[-2:]) or 255)
+    # As an order under the lead known here, whose words come before the command's own.
+    order = lambda command: [command[-2], shlex.join(shlex.split(command[-1])[shlex.split(command[-1]).index("--") + 1:])]  # noqa: E731
+    monkeypatch.setattr(queue.subprocess, "call", lambda command, **_: went.append(order(command)) or 255)
     machines([XMG])
     assert in_process(queue.main).returncode == 4, "no list"
     listed()
@@ -627,6 +632,55 @@ def test_a_wait_for_one_that_left_here_is_answered_here_where_the_keeper_fails(
     assert (done.returncode, done.stdout, done.stderr) == (code, out, err)
 
 
+@pytest.mark.parametrize("then", ["attic", "faraway"])
+@pytest.mark.parametrize("left_here", [True, False])
+def test_a_command_refused_under_a_lead_that_is_over_goes_to_the_machine_that_leads_now(listed: Callable, monkeypatch: pytest.MonkeyPatch, in_process: Callable, left_here: bool, then: str) -> None:
+    listed(name="faraway", ssh="faraway")
+    hosts.MACHINES.write_text(json.dumps([*json.loads(hosts.MACHINES.read_text()), {"name": "attic", "ssh": "attic", "queue": "/mx/bin/queue"}]))
+    if left_here:
+        put(item("a"))
+        queue.leave(A, queue.Ended(time.time(), 0, "lamp-a started"))
+    monkeypatch.setattr(queue.leading, "hear", lambda lead: queue.leading.write("heard", " ".join(lead.words)))
+    monkeypatch.setattr(queue, "ask_around", lambda: queue.leading.hear(queue.leading.Lead(4, then, "faraway")))
+    queue.leading.hear(queue.leading.Lead(3, "faraway", "attic"))
+    went, under = [], []
+
+    def answers(words: list[str], **_: object) -> subprocess.CompletedProcess:
+        went.append(words[-2])
+        order = shlex.split(words[-1])
+        under.append(order[order.index("--") - 3:order.index("--")])
+        return subprocess.CompletedProcess(words, *((94, "", f"lead=4 {then} faraway\n") if len(went) == 1 else (0, "from attic\n", "")))
+    monkeypatch.setattr(queue.subprocess, "run", answers)
+    monkeypatch.setattr(queue.subprocess, "call", lambda words: answers(words).returncode)
+    assert in_process(queue.main, "wait", "a").returncode == 0 and went == ["faraway", then]
+    assert under == [["3", "faraway", "attic"], ["4", then, "faraway"]], "the lead it orders under"
+
+
+def test_a_worker_in_doubt_starts_once_each_machine_has_said_that_it_did_not_start_there(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    put(item("a"), state=queue.State(doubts={A: ("agent@xmg19", "agent@pc")}, number=5))
+    starts, silent = machines([XMG], 0), {"agent@pc"}
+    monkeypatch.setattr(queue, "ask", lambda target, start: None if target in silent else "not")
+    queue.one_look()
+    assert queue.load().doubts == {A: ("agent@pc",)} and starts == []
+    assert "pc has not said whether it started there since" in queue.turns(queue.load(), [XMG]).why[A]
+    assert queue.made(A, queue.load().waiting[0].asked, "agent@xmg19") == queue.Outcome("unsure", "agent@pc"), "nor where the machine that leads says so"
+    silent.clear()
+    queue.one_look()
+    assert starts == [("a", "agent@xmg19")] and queue.load().doubts == {}
+
+
+def test_a_leader_that_hears_of_another_as_it_gives_its_order_starts_nothing(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hosts, "MACHINES", home / "machines.json")
+    listed = [{"name": name, "ssh": "", "queue": str(BIN / "queue")} for name in (os.uname().nodename, "attic")]
+    hosts.MACHINES.write_text(json.dumps(listed))
+    put(item("a"))
+    starts = machines([XMG])
+    assert queue.standing() == "leads"
+    monkeypatch.setattr(queue, "send_order", lambda _: queue.leading.write("heard", "1 attic pc"))
+    queue.one_look()
+    assert starts == [] and len(queue.load().waiting) == 1
+
+
 def test_a_worker_is_started_with_the_ssh_agent_it_was_asked_for_with_while_that_is_there(home: Path) -> None:
     a = item("a", command=("start", "{}", "a b", "chmod +x {} +"))
     (home / "agent").touch()
@@ -644,6 +698,8 @@ def test_the_list_says_how_this_user_reaches_a_machine(listed: Callable) -> None
 def test_the_service_starts_what_waits_until_nothing_is_left(home: Path, monkeypatch: pytest.MonkeyPatch, machines: Callable) -> None:
     monkeypatch.undo()
     monkeypatch.setattr(queue, "DIR", home / "queue")
+    monkeypatch.setattr(queue.leading, "DIR", home / "lead")
+    monkeypatch.setattr(queue, "highest_start", lambda target: None)
     monkeypatch.setattr(hosts, "MACHINES", home / "none")
     waits, looks = [], iter([[reads("agent@xmg19", room="it is full")], [XMG], [XMG]])
     put(item("a"), item("b"))
@@ -843,7 +899,7 @@ def test_a_target_says_nothing_while_it_cannot_keep_its_word(home: Path, ask: Ca
 # Runs a command as another machine: with that name, and the queue it keeps there. One that is `gone` does not answer, and a
 # command on the laptop finds no `uv`, as one over ssh may not.
 SSH = """#!/usr/bin/env bash
-while [[ $1 == -o ]]; do shift 2; done
+while [[ $1 == -o* ]]; do [ "$1" != -o ] || shift; shift; done
 target=${1#*@}; shift
 [ -e "$SCRATCH/$target.gone" ] && exit 255
 if [ $# = 0 ]; then echo "no command" >&2; exit 2; fi
@@ -852,7 +908,7 @@ exec "$SCRATCH/on" "$target" bash -c "$bare $*"
 """
 ON = """#!/usr/bin/env bash
 name=$1; shift
-exec bwrap --dev-bind / / --unshare-uts --hostname "$name" --setenv QUEUE_DIR "$SCRATCH/$name" "$@"
+exec bwrap --dev-bind / / --unshare-uts --hostname "$name" --setenv QUEUE_DIR "$SCRATCH/$name" --setenv LEAD_DIR "$SCRATCH/$name-lead" "$@"
 """
 
 

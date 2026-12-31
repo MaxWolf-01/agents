@@ -32,7 +32,7 @@ const LIMIT = 1000;
 test("lifelong-hypervisor#P4: no tool but bash starts a program or writes outside the store, whatever its arguments, and bash runs its command under job", async () => {
 	let extension!: Awaited<ReturnType<typeof load>>;
 	const atLoad = await effects.during(async () => {
-		extension = await load(live({ store, home, hub: { socket: path.join(home, "no-hub.sock") } }), home);
+		extension = await load(live({ store, home, hub: { socket: path.join(home, "no-hub.sock") }, lead: { dir: path.join(store, "lead"), elsewhere: async () => false, end: () => {} } }), home);
 	});
 	assert.deepEqual(harnessProblems(atLoad, WRITABLE), [], "loading the extension");
 	// The session's end closes the memory the others work on, so it comes last.

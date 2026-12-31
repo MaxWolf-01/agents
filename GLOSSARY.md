@@ -221,6 +221,18 @@ The one machine that holds the order of the worker queue, where queue moves are 
 _In code_: `keeper`
 _Avoid_: server, master, the queue's machine
 
+**Lead**:
+Being the one machine that orders the others' work and holds the state that only one may have.
+That machine is the leader.
+_In code_: `leader`, `leading`
+_Avoid_: role, primary, master, leader election (the user moves it)
+
+**Lead number**:
+The number a move of the lead gets, higher than any the new leader had heard of.
+By it a machine tells the leader from one that led before.
+_In code_: `lead-number`
+_Avoid_: epoch, term, version
+
 **Start number**:
 What the target knows one start of a queued worker by: it takes each once, and refuses one it was asked about and had not begun.
 _In code_: `start-numbers`
