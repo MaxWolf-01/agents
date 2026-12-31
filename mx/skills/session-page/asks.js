@@ -21,7 +21,7 @@ const asks = (() => {
   // The group each row is drawn in, from when the marks were read: a press marks a row where it stands, and the next load moves it.
   let drawn = null
   const drawnIn = (row) => drawn?.get(row) ?? groupOf(row)
-  const leaves = (row) => !!drawn?.has(row) && drawn.get(row) !== groupOf(row)
+  const leaves = (row) => drawnIn(row) !== groupOf(row)
   const GOES = { pinned: "above, among the pinned ones", seen: "below, among the ones you have seen", fold: "into the fold below" }
 
   const MEANS = {
@@ -61,6 +61,7 @@ const asks = (() => {
     const all = stops(), n = all.indexOf(headOf(row)), held = row.contains(document.activeElement)
     if (!mark(row, earlier(row) ? { kept: !pinned(row) } : { seen: pinned(row) })) return
     if (!pinned(row)) setOpen(row, false)
+    say(leaves(row) ? `${pinned(row) ? "pinned" : "seen"}: it goes ${GOES[groupOf(row)]} when the page next loads` : "")
     if (held) [all[n + 1], all[n - 1], headOf(row), foldHead].find((head) => head?.checkVisibility())?.focus({ preventScroll: true })
   }
 
@@ -70,7 +71,7 @@ const asks = (() => {
 
   const SHOWN = 8  // of the pinned ones and of the seen ones, before the rest is asked for
   let whole = new Set()  // the groups shown whole
-  let kept = []  // the questions the reader had in view as the page loaded, which newer ones push out of no group
+  let wereInView = []  // the questions the reader had in view as the page loaded, which newer ones push out of no group
   const headOf = (row) => row.querySelector("summary")
   // what the keys walk: the questions in view and the fold's head
   const stops = () => [...rows.map(headOf), foldHead].filter((head) => head.checkVisibility()).sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1))
@@ -84,7 +85,7 @@ const asks = (() => {
     const out = []
     for (const group of ["pinned", "seen"]) {
       const some = rows.filter((row) => drawnIn(row) === group)
-      const cut = whole.has(group) ? some.length : Math.max(SHOWN, 1 + some.findLastIndex((row) => kept.includes(idOf(row))))
+      const cut = whole.has(group) ? some.length : Math.max(SHOWN, 1 + some.findLastIndex((row) => wereInView.includes(idOf(row))))
       if (out.length && some.length) out.push(el("div", "t-gap", ""))
       out.push(...dated(some.slice(0, cut), (from) => `before the handoff, ${from}`))
       if (some.length > cut) {
@@ -113,7 +114,7 @@ const asks = (() => {
     set(row.querySelector(".ask-state"), ...MEANS[as])
     const [icon, word] = row.querySelectorAll('[data-ask-act="pin"]'), act = row.querySelector('[data-ask-act="reply"]')
     const [title, more, does] = PIN[`${earlier(row) ? "earlier" : "own"} ${up ? "pinned" : "not"}`]
-    set(icon, title, `${leaves(row) ? `It stays here until the next turn, and then goes ${GOES[groupOf(row)]}.` : more} s does it too.`)
+    set(icon, title, `${leaves(row) ? `It stays here until the page next loads, and then goes ${GOES[groupOf(row)]}.` : more} s does it too.`)
     word.lastElementChild.textContent = does
     word.dataset.tip = icon.dataset.tip
     act.classList.toggle("on", staged)
@@ -144,7 +145,7 @@ const asks = (() => {
     const to = all[Math.max(0, Math.min(all.length - 1, all.indexOf(at) + by))]
     if (!to) return
     to.focus({ preventScroll: true })
-    keepInView(questionRail, to, questionRail.querySelector(".t-head").offsetHeight)
+    keepInView(questionRail, to, railHead(questionRail).offsetHeight)
   }
   // the question the focus is in, or the fold whose head has it
   const here = () => document.activeElement?.closest?.(".ask") ?? (foldHead && document.activeElement === foldHead ? fold : null)
@@ -205,7 +206,7 @@ const asks = (() => {
 
   // What a page's staging holds of them; a page from before there were replies kept each question asked again as a text, `again`.
   const ASKED_AGAIN = /^Again, from (?:turn \d+|the turn of [\d-]+ [\d:]+)(?: of session \w+ \([\d-]+\))?: /
-  const stagedIn = (doc) => ({
+  const kept = (doc) => ({
     ...Object.fromEntries(Object.entries(doc?.again || {}).filter(([, text]) => text.trim()).map(([id, text]) => {
       const row = rowOf(id), quote = row?.dataset.words ?? ""
       return [id, { from: row?.dataset.place ?? "", quote, words: row && text.replace(ASKED_AGAIN, "") === quote ? "" : text }]
@@ -264,7 +265,7 @@ const asks = (() => {
       try {
         const doc = await stagedOf(session)
         state.asks = { ...doc.asks, ...state.asks }
-        const came = stagedIn(doc)
+        const came = kept(doc)
         state.replies = { ...came, ...state.replies }
         state.brought = [...state.brought, session]
         if (!(await persist())) continue
@@ -276,11 +277,11 @@ const asks = (() => {
   }
 
   return {
-    draw: drawAll, here, pin, reply, replies, setWords, toReplied, texts, unboxed, reviewed, editing, sent, kept: stagedIn, quotes, bring, step, rows, stateOf, MEANS, leaves,
+    draw: drawAll, here, pin, reply, replies, setWords, toReplied, texts, unboxed, reviewed, editing, sent, kept, quotes, bring, step, rows, stateOf, MEANS, leaves,
     open: () => ({ rows: rows.filter((row) => row.open).map(idOf), fold: !!fold?.open, whole: [...whole] }),
     reopen: ({ rows: ids, fold: unfolded, whole: groups = [] }, inView) => {
       whole = new Set(groups)
-      kept = inView
+      wereInView = inView
       drawAll()
       if (fold) fold.open = unfolded
       rows.forEach((row) => { if (ids.includes(idOf(row)) && !row.open) { putBack.add(row); row.open = true } })

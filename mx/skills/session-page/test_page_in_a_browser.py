@@ -1157,7 +1157,7 @@ with sync_playwright() as pw:
             assert page.is_visible(".past-list > .fold-head"), "A leaves the list out of view"
             out["A"].append(page.evaluate(AT))
         # each column's mark for the head the keys are on, as the reader sees it
-        LOOK = "(h) => [getComputedStyle(h).color, getComputedStyle(h).backgroundColor].join()"
+        LOOK = "(h) => [getComputedStyle(h).color, getComputedStyle(h).background].join()"
         look = lambda fold: page.locator(f"{fold} > .fold-head").evaluate(LOOK)
         page.reload()
         page.mouse.move(0, 0)

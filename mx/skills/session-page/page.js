@@ -54,7 +54,7 @@ const keepInView = (box, el, head = 0) => {
 // ---- the rails: what the reader looks at in one stays at its height, whatever is drawn, opened or closed around it
 
 const rails = [questionRail, rightRail].filter(Boolean)
-const headIn = (rail) => rail.querySelector(".t-head, .right-rail-head")
+const railHead = (rail) => rail.querySelector(".t-head, .right-rail-head")
 const measured = (rail) => rail.checkVisibility() && !rail.classList.contains("folded")
 // Heights in a rail are px of its own, as its scrollTop is; the hub zooms a page, which scales a rect alone.
 const heightIn = (rail, el, edge = "top") => {
@@ -77,8 +77,19 @@ for (const rail of rails) rail.addEventListener("scroll", () => {
   if (room && below > 0) roomIn(rail, Math.max(0, room - below))
 }, { passive: true })
 
-const RAIL_ROWS = ".ask, .t-row, li, .t-thread, :not(.past-list[open]) > .fold-head"  // the head of the user's answers sticks
-const nameOf = (row) => row.dataset.ask ?? row.dataset.card ?? (row.matches(".fold-head") ? row.parentElement.id : (row.querySelector(".artefact, .s-words") ?? row).textContent)
+const RAIL_ROWS = ".ask, .t-row:not([hidden]), li, .t-thread, :not(.past-list[open]) > .fold-head"  // the head of the user's answers sticks
+const nameOf = (row) => {
+  if (row.matches(".fold-head")) return row.parentElement.id
+  const says = row.querySelector(".artefact, .s-words") ?? row
+  return row.dataset.ask ?? row.dataset.card ?? says.dataset.artefact ?? says.textContent
+}
+// Opens and closes folds of the right rail at their full height: they grow under the reader's own press alone.
+const atOnce = (change) => {
+  rightRail.classList.add("at-once")
+  change()
+  rightRail.getAnimations({ subtree: true })  // brings the styles up to date, which the class has to outlast
+  rightRail.classList.remove("at-once")
+}
 // checkVisibility says no for what stands in a fold that opened just now
 const shows = (row) => row.getClientRects().length > 0 && !(row.matches(".fold-head") ? row.parentElement : row).parentElement.closest("details:not([open])")
 // Which row in view stays put where not all can: an open answer first; a fold's head after the rows, since new ones come in
@@ -89,7 +100,7 @@ const holds = (row) => (asks.leaves(row) ? 3 : row.matches(".fold-head") ? 2 : r
 const places = {}
 const notePlaces = () => {
   for (const rail of rails.filter(measured)) {
-    const top = rail.scrollTop > 1 ? rail.scrollTop : 0, from = headIn(rail).offsetHeight
+    const top = rail.scrollTop > 1 ? rail.scrollTop : 0, from = railHead(rail).offsetHeight
     const inSight = !top ? [] : [...rail.querySelectorAll(RAIL_ROWS)].filter((row) => shows(row)
       && heightIn(rail, row, "bottom") > from + 1 && heightIn(rail, row) < rail.clientHeight)
     places[rail.id] = { top, rows: inSight.sort((a, b) => holds(a) - holds(b)).map((row) => [nameOf(row), heightIn(rail, row)]) }
@@ -101,7 +112,9 @@ const putPlaces = () => {
     const { top, rows } = places[rail.id], here = new Map([...rail.querySelectorAll(RAIL_ROWS)].map((row) => [nameOf(row), row]))
     const known = rows.filter(([name]) => here.has(name)).map(([name, height]) => [here.get(name), height])
     // all of them may be in a fold by now, as after a handoff, or once newer links took their place
-    if (known.length && !known.some(([row]) => shows(row))) for (let fold = known[0][0].closest("details:not(.ask)"); fold; fold = fold.parentElement.closest("details")) fold.open = true
+    if (known.length && !known.some(([row]) => shows(row))) atOnce(() => {
+      for (let fold = known[0][0].closest("details:not(.ask)"); fold; fold = fold.parentElement.closest("details")) fold.open = true
+    })
     const at = known.find(([row]) => shows(row))
     at ? standAt(rail, ...at) : scrollRail(rail, top)
   }
@@ -111,7 +124,7 @@ const steady = (change) => { notePlaces(); change(); putPlaces() }
 const setOpen = (fold, on) => {
   if (fold.open === on) return
   const held = questionRail?.contains(fold) && measured(questionRail)
-  const height = held && Math.max(headIn(questionRail).offsetHeight, heightIn(questionRail, fold.querySelector("summary")))
+  const height = held && Math.max(railHead(questionRail).offsetHeight, heightIn(questionRail, fold.querySelector("summary")))
   fold.open = on
   if (held) standAt(questionRail, fold, height)
 }
@@ -245,7 +258,7 @@ const fade = (box, head) => {
 const refade = () => requestAnimationFrame(() => faded.forEach((u) => u()))
 fade(pane)
 fade(rightRail, rightRailHead)
-if (questionRail) fade(questionRail, questionRail.querySelector(".t-head"))
+if (questionRail) fade(questionRail, railHead(questionRail))
 
 let ticking = false
 pane.addEventListener("scroll", () => {
@@ -458,7 +471,7 @@ window.waitingChanged = () => {
     if (!r.ok || asked !== changes) return
     readable = true
     const typed = noting !== null ? st(noting).note : null, row = current()
-    adopt(r.staged || { staged: {}, sent: {} })
+    adopt(r.staged)
     // an open card stays open where the other browser sent its item, read-only from then on, and an answered row keeps the keys
     if (row) {
       const n = isHead(row) ? stops().indexOf(row) : isPast(row) || open ? placeOf(rowOf(row.dataset.card)) : -1
@@ -620,8 +633,8 @@ const focusRow = (n) => {
   at = Math.max(0, Math.min(list.length - 1, n))
   questionRail.focus({ preventScroll: true })
   draw()
-  const [rail, head] = rightRail.contains(list[at]) ? [rightRail, rightRailHead] : [questionRail, questionRail.querySelector(".t-head")]
-  keepInView(rail, list[at], head.offsetHeight + (isPast(list[at]) ? headOf(pastList).offsetHeight : 0))
+  const rail = rightRail.contains(list[at]) ? rightRail : questionRail
+  keepInView(rail, list[at], railHead(rail).offsetHeight + (isPast(list[at]) ? headOf(pastList).offsetHeight : 0))
 }
 const openCard = (row) => {
   if (!cardOf(row)) return false
@@ -1126,8 +1139,8 @@ for (const ev of ["wheel", "touchstart", "keydown", "mousedown"]) addEventListen
 let restored = false
 const restore = (s) => {
   const stood = restored ? notePlaces() : s.rails
-  // until the marks are read again, the ones known last stand in for them, or the list would be drawn twice
-  if (!loaded && s.marks) {
+  // on the first call alone, as the hub may have answered by the next: until the marks are read again, the ones known last stand in for them, or the list would be drawn twice
+  if (!restored && !loaded && s.marks) {
     take(s.context === STAGED ? s.marks : { asks: s.marks.asks })
     draw()
   }
@@ -1144,13 +1157,12 @@ const restore = (s) => {
   if (s.pastOpen && s.answers) again(s)
   if (s.asks) asks.reopen(s.asks, (stood?.[questionRail?.id]?.rows ?? []).map(([name]) => name))
   // a fold the save did not know stays as rendered
-  railFolds().forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })
+  atOnce(() => railFolds().forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) }))
   if (foldRightRailButton) foldRightRail(!!s.linksFolded)
   const anchor = s.anchor && document.getElementById(s.anchor)
   const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(boxOf(anchor)) + s.into; putPlaces(); reach() }
   Object.assign(places, stood)
   restored = true
-  rightRail.getAnimations({ subtree: true }).filter((a) => a instanceof CSSTransition).forEach((a) => a.finish())  // the folds opened above, which grow only under the reader's own press
   go()
   if (arrival?.type === "reload") setView(views.some((b) => b.dataset.view === s.view) ? s.view : "turns")
   // the web fonts land after the first layout and move every block: until the reader moves, the place is set again

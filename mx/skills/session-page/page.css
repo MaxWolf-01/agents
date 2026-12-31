@@ -224,6 +224,7 @@ li.whole .s-words { display: inline; }
   .more-links { interpolate-size: allow-keywords; }
   .more-links::details-content { height: 0; overflow: clip; overflow-clip-margin: 8px; opacity: 0; transition: height 200ms ease, opacity 200ms ease, content-visibility 200ms allow-discrete; }
   .more-links[open]::details-content { height: auto; opacity: 1; }
+  .at-once .more-links::details-content { transition: none; }
 }
 #hub-unlinked a.artefact { color: var(--muted); }
 /* the sessions this one was continued in, at the rail's head */
