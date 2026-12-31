@@ -11,7 +11,7 @@ Only this machine is asked, and only for these, so a worker's line says what was
 import os
 import re
 import subprocess
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -94,9 +94,15 @@ def left_open(session: str, ask: Ask = asked) -> LeftOpen:
 def line_of(session: str) -> dict[str, Path | None]:
     """The session and each one before it that a handoff led on from, the newest first, with its directory where it has
     a page."""
+    return {d.name: d if (d / PAGE).is_file() else None for d in contexts_from(session)}
+
+
+def contexts_from(session: str) -> Iterator[Path]:
+    """The directories of the session and of each one before it, the newest first, each where it is or would be."""
     # the session that asks knows the agent repo, which may hold the page of the one it asks for
     first = kept_in(pages_directory(account(), session_id() or session), session)
-    return {d.name: d if (d / PAGE).is_file() else None for d in (first, *sessions_before(first))}
+    yield first
+    yield from sessions_before(first)
 
 
 def transcript(session: str) -> Path | None:

@@ -9,10 +9,12 @@ environment, in a throwaway project whose code repo holds its agent repo.
 The oracle is the ticket handoff-pickup-command's Decisions: the handoff is printed in full, its removal is committed
 alone in the agent repo, and `previous` is written where another session wrote it; and the first criterion of
 a-pickup-brings-what-was-left-open: what the session before left open is printed, and nothing where there is none.
+What was said before is `test_said_before.py`'s.
 What counts as left open, and how the new page holds it, is `test_left_open.py`'s.
 How the pages then link is the session page's checks (`../session-page/test_stop_hook.py`, under pages across handoffs).
 """
 
+import json
 import os
 import re
 import shutil
@@ -108,7 +110,7 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     meta.write_text(f"pid={os.getpid()}\nborn={boot} {born}\nstarted=2026-10-05T08:00:00+00:00\nsession=old-1\ncmd=make ledger\n")
     transcript = tmp_path / "claude-config" / "projects" / "-lamp" / "old-1.jsonl"
     transcript.parent.mkdir(parents=True)
-    transcript.write_text("")
+    transcript.write_text(json.dumps({"type": "user", "timestamp": "2026-10-05T08:00:00+00:00", "message": {"role": "user", "content": "the bank first, please"}}) + "\n")
     for other in ("old-0", "new-1"):
         transcript.with_name(f"{other}.jsonl").write_text("")
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -121,6 +123,7 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     assert done.returncode == 0 and done.stdout.endswith(f"\n{HANDOFF}"), done.stderr
     assert "- A3 **Ask the bank for its statements**" in done.stdout.removesuffix(HANDOFF)
     assert "- job `ledger-import` since 2026-10-05T08:00:00+00:00: `make ledger`" in done.stdout
+    assert "\nthe bank first, please\n</user>\n\n<record file=\"01.md\"" in done.stdout, "and what the user typed, with the record it led to"
     assert "- worker `second-bank` on agent@off, cut from master: resumed 2026-10-05T09:00:00+00:00, its end not seen from here" in done.stdout
     assert "[A3]" in (pages / "new-1" / "turns" / "00.md").read_text(), "and the new page holds it"
     assert not handoff.exists()
@@ -135,7 +138,7 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     assert re.search(r'data-to="new-1">Went on in .*>A1</a>', (first / "index.html").read_text()), "and the one before it, where its own is now"
     assert "Ask the bank for its statements" in (pages / "new-1" / "index.html").read_text(), "and the new one is there with it"
     previewed = subprocess.run([pickup.__file__, "--preview", "old-1"], capture_output=True, text=True, timeout=120).stdout
-    assert "ledger-import" in previewed and "second-bank" in previewed and "A3" not in previewed, "the new page has the to-do, the rest still runs"
+    assert "ledger-import" in previewed and "second-bank" in previewed and "- A3 **" not in previewed, "the new page has the to-do, the rest still runs"
     [again] = re.findall(r"read it again with `(.+?)`", done.stderr)
     assert subprocess.run(again, shell=True, capture_output=True, text=True).stdout == HANDOFF, "git still has what the Bash tool may have cut short"
 
