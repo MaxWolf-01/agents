@@ -1335,6 +1335,8 @@ with sync_playwright() as pw:
             frame.tap(CLOSE)
             out["left"] = frame.evaluate("document.getElementById('card-dialog').hidden")
             frame.tap("#views [data-view=turns]")
+            # the turn read last left them at their end; the wait keeps this scroll's end from passing for the swipe's
+            frame.evaluate("new Promise((done) => { const p = document.getElementById('turns-pane'); p.addEventListener('scrollend', () => done(0), {once: true}); p.scrollTop = 0 })")
             swipe()
             TOP = "document.getElementById('turns-pane').scrollTop"
             out["turns_scrolled"] = frame.evaluate(TOP)
@@ -1888,7 +1890,8 @@ BLOCKS = {"table": WIDE_TABLE, "code": "```\n" + "a line of code as wide as the 
 def test_no_table_code_block_or_figure_meets_its_turns_rail(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
     """Whatever a turn's text is, none of a table, a code block and a figure after it overlaps the turn's
     rail, nor does the rail stand past its turn's end. Turn records and chat turns, each block after no text
-    and after one to eight lines, on rails as tall as they get: a time and the context."""
+    and after one to eight lines, on rails as tall as they get: a time and the context,
+    one over the other but in a pane too narrow for the column."""
     page, _ = rendered
     turns = page.parent / "turns"
     (page.parent / "figure.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="300"><rect width="1600" height="300"/></svg>')
@@ -1912,7 +1915,7 @@ def test_no_table_code_block_or_figure_meets_its_turns_rail(rendered: tuple[Path
     page.write_text(render_session(page.parent, spoken))
     seen = probe(page, "rail", widths=(WIDTHS[0], 1400, 700, 530))
     for view in seen["views"]:
-        assert view["blocks"] == len(cases) and view["figures"] == len(cases) / 3 and view["shortest"] > 30, f"not the turns or the rails meant: {view}"
+        assert view["blocks"] == len(cases) and view["figures"] == len(cases) / 3 and view["shortest"] > (30 if view["width"] > 544 else 0), f"not the turns or the rails meant: {view}"
         assert view["errors"] == []
         if view["width"] == WIDTHS[0]:
             assert view["spread"] and all(view["spread"]), f"a table beside its rail did not spread to the right: {view}"

@@ -67,6 +67,31 @@ out["newest"] = page.inner_text(".question-rail .newest")
     assert out["newest"] == "01" and out["titles"] == list(dict.fromkeys([title, "to look at"])), "each part is named once"
 
 
+@pytest.mark.starts_process
+@pytest.mark.parametrize("width", [390, 1000], ids=["a phone", "a narrow pane"])
+def test_a_narrow_pane_has_what_a_turn_carries_in_one_row_and_its_words_under_it_from_edge_to_edge(width: int) -> None:
+    here = Context(FIRST)
+    here.turn("one", "A line of the turn.\n")
+    here.turn("two", "A line of the turn.\n")
+    here.chat("three", "A reply.")
+    out = drive(here.render(), f"""
+page.set_viewport_size({{"width": {width}, "height": 844}})
+settle()
+page.evaluate("document.getElementById('t01').open = false; document.getElementById('t02').open = true")
+box = lambda selector: page.locator(selector).first.bounding_box()
+out["turns"] = [[box(turn + " " + part) for part in parts] for turn, *parts in (
+    ("#t01", ".when", ".turn-acts", ".num", ".hl"), ("#t02", ".when", ".turn-acts", ".num", ".hl", ".turn-body .details"), (".chat", ".when", ".turn-acts", ".reply"))]
+out["edge"] = [box(".turns")["x"], box(".turns")["x"] + box(".turns")["width"]]
+""", phone=width == 390)
+    left, right = out["edge"]
+    middle = lambda box: box["y"] + box["height"] / 2
+    for turn, row in zip(out["turns"], (3, 3, 2), strict=True):
+        when, *carried = turn[:row]
+        assert when["x"] == left and all(abs(middle(part) - middle(when)) < 5 for part in carried), "one row"
+        for words in turn[row:]:
+            assert words["y"] >= when["y"] + when["height"] - 1 and (words["x"], words["x"] + words["width"]) == pytest.approx((left, right), abs=1)
+
+
 def asks(tag: str, words: str) -> list[str]:
     return [f"- [{tag}] **{words}** it leaks", "  - (a) Yes", "  - (b) No"]
 

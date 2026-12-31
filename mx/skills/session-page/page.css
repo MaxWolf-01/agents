@@ -103,7 +103,6 @@ main.panes:has(.question-rail.folded) { grid-template-columns: minmax(0, 1fr) au
 .left { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; container-type: inline-size;
   --text: min(var(--measure), 100cqw - var(--pad) - var(--past-bar) - var(--rail)); --room: calc(100cqw - var(--pad) - var(--past-bar) - var(--rail) - var(--text)); }
 .pane { flex: 1; min-height: 0; overflow-y: auto; padding: 0.4rem var(--past-bar) 0 var(--pad); }
-@container (max-width: 24rem) { .pane { --rail: 3.2rem; } } /* a drawer or a narrow sidebar: the words need the room more than the times do */
 .turns { max-width: var(--page); padding-bottom: 3rem; }
 /* where a context began, a stop on the line of its turns, and the control that puts the ones before it below */
 .context-end { border-top: 1px solid var(--edge); }
@@ -542,6 +541,29 @@ a.at-turn:hover { color: var(--accent); }
 .chat-head:empty + .reply > :first-child { margin-right: 3.5rem; }
 .chat-head:empty + .reply > table:first-child { margin: 1.9rem 0 0; }
 
+/* A pane too narrow for a column of times, as a phone's: what the column holds, a turn's buttons and its number share one row, and
+   the words under it take the whole width. */
+@container (max-width: 34rem) {
+  .pane { --rail: 0rem; --text: calc(100cqw - var(--pad) - var(--past-bar)); --room: 0px; }
+  .rail .meta { flex-direction: row; gap: 0.7rem; }
+  .turn > summary { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; row-gap: 0.15rem; }
+  .turn > summary .rail { grid-row: 1; padding-top: 0; }
+  .turn[open] > summary .rail { position: static; }
+  .turn > summary .num { grid-area: 1 / 3; margin-left: 0.5rem; font-size: 0.86rem; }
+  .turn > summary .hl { grid-column: 1 / -1; padding-right: 0; }
+  .turn > summary .chips { grid-column: 1 / -1; }
+  .turn > summary .turn-acts { position: static; grid-area: 1 / 2; margin: -0.15rem 0; }
+  .turn.chat { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .turn.chat > .rail { grid-row: auto; padding-top: 0.25rem; }
+  .turn.chat > .turn-acts { top: 0.6rem; }
+  .chat-head { padding-right: 0; }
+  .reply { grid-column: 1; }
+  .chat-head:empty + .reply > :first-child { margin-right: 0; }
+  .chat-head:empty + .reply > table:first-child { margin-top: 0.4rem; }
+  .run > summary { grid-template-columns: auto auto auto minmax(3rem, 1fr) fit-content(55%); }
+  .context-end .stop { padding-left: 1.1rem; }
+}
+
 :is(.run, .said) > summary .failed { color: var(--accent-2); }
 /* automatic chat turns in one row, its words in the column of the turns' own; open, the turns follow under it as they do in the feed */
 .run { border-top: 1px solid var(--edge); }
@@ -620,11 +642,9 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
   main.panes, main.panes:has(.question-rail.folded) { grid-template-columns: minmax(0, 1fr); }
   body:not([data-view="turns"]) .left, body[data-view="turns"] .side, body[data-view="question-rail"] .right-rail, body[data-view="right-rail"] .question-rail { display: none; }
   .side { border-left: 0; }
-  /* a turn's headline has the row to itself until the turn is open */
-  .turn:not([open]) > summary .hl { padding-right: 0; }
-  .turn:not([open]) > summary .turn-acts { display: none; }
   .side .question-rail { flex: 1; max-height: none; border-bottom: 0; }
   .right-rail-head, .t-head :is(.fold, .newest), .pn b { display: none; }
+  #artefacts > h2 { position: static; min-height: 2.25rem; }
   .t-head .ib { width: 2.5rem; height: 2.5rem; }
   .side .right-rail { padding-top: 1rem; }
   .bar .newest { display: inline-flex; }
@@ -644,7 +664,6 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
   .card.past .card-foot { margin-left: -4.4rem; }
   .card.past .card-foot:not(:has([data-key="p"])) { display: none; }
   .card-body, .review .message { margin-bottom: 1rem; }
-  #artefacts > h2 { position: static; min-height: 2.25rem; }
   .card-foot :is(.keys-row, .staged) { margin: 0; }
   .card-foot .staged { max-width: none; max-height: 35vh; overflow-y: auto; }
   .keys-row { gap: 0.4rem; }
