@@ -233,9 +233,9 @@ def restamp(out: Path, failing: "Failing | None") -> None:
     """Set or clear the stale mark, keeping the stamp so the tab does not reload."""
     try:
         stamp = re.search(r'__boardStamp = "([^"]*)"', stamp_path(out).read_text()).group(1)
-    except (FileNotFoundError, AttributeError):  # no page drawn yet, so no tab to tell
+        write_stamp(out, stamp, failing)
+    except (OSError, AttributeError):  # no page drawn yet, so no tab to tell; or a full disk, which failed the pass itself
         return
-    write_stamp(out, stamp, failing)
 
 
 @dataclass(frozen=True)

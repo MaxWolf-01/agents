@@ -766,7 +766,7 @@ def test_a_write_the_rules_refuse_leaves_the_file_as_it_was(tickets: Path, repo:
 def test_a_field_set_to_what_no_reader_can_read_is_refused(lamp: Project) -> None:
     lamp.ticket("one-flow")
     for written, says in (("blocked-by=[nowhere]", "names no ticket"), ("priority=9", "`priority: 9`"), ("kind=build", "`kind` is no ticket field"),
-                          ("priority+=2", "`priority` holds one value"), ("status=parked", "`status: parked`")):
+                          ("priority+=2", "`priority` holds one value"), ("needs-user", "`needs-user=` drops it"), ("status=parked", "`status: parked`")):
         assert says in lamp.set("one-flow", written), written
     bare = lamp.ticket("map-columns")
     lamp.texts[bare] = "# Map columns\n\n## Brief\n\nNo frontmatter, written by hand.\n"
@@ -2424,6 +2424,8 @@ def test_p6_done_waits_for_a_ranges_last_commit_to_reach_its_repos_trunk(listed:
     assert f"{last} is not in quartz's trunk main" in listed.set("quartz-ignores-media", "status=done")
     quartz.tips["refs/remotes/origin/main"] = last
     assert listed.set("quartz-ignores-media", "status=done") == "", "a PR merged at origin counts"
+    listed.ticket("quartz-shows-media", status="review", diff=f"[quartz@{built(quartz, 'shown', 'main', 'media shown')}]")
+    assert listed.set("quartz-shows-media", f"diff=[quartz@{media}]", "status=done") == "", "judged by the range written with it"
 
 
 def test_p6_a_local_merge_into_the_trunk_lands_the_range(listed: Project) -> None:
