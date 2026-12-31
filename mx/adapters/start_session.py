@@ -1,19 +1,31 @@
-"""Start an interactive session in a tmux window of its repo, on the model `pick-model` gives its work: `sessions start`."""
+"""Start an interactive session in a tmux window of its repo, on this machine or another, on the model `pick-model` gives its work:
+`sessions start`."""
 
 import json
 import re
+import shlex
 import subprocess
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from base_harness import Opening, Tmux, interactive, starts
+from base_harness import Opening, Tmux, host, interactive, starts
 
 PICK_MODEL = Path(__file__).resolve().parents[1] / "skills" / "pick-model" / "pick_model.py"
+THERE = Path(__file__).resolve().parents[1] / "job" / "there.sh"
+MARK = "job answers\n"  # what there.sh prints on both outputs before the command's own
+SSH = ["ssh", "-T", "-a", "-oBatchMode=yes", "-oConnectTimeout=5", "-oStrictHostKeyChecking=accept-new", "-oServerAliveInterval=15", "-oServerAliveCountMax=2"]
+LOST = 255  # ssh's own exit code, as for a line that broke
+NOT_THERE = 3  # what `sessions start` exits with for NotThere
 
 
 class NotStarted(Exception):
     """Why no session was started."""
+
+
+class NotThere(NotStarted):
+    """The machine does not answer, or lacks the directory, so that another may take the session."""
 
 
 @dataclass(frozen=True)
@@ -26,19 +38,19 @@ class Place:
     says: str
 
 
-def start(name: str, directory: Path, prompt: str, place: Place, by: str, tmux: Tmux) -> list[str]:
-    """Open the window, and say where and on what the session runs. `by` is the id of the session that starts it, if one does."""
-    window, where = slug(name), directory.expanduser().resolve()
+def start(name: str, directory: Path, prompt: str, place: Place, by: str, tmux: Tmux, brought_up: Callable[[Path], str]) -> list[str]:
+    """Open the window, and say where and on what the session runs. `by` is the id of the session that starts it, if one does.
+    `brought_up` brings its checkout up to date first, and says what kept it from that."""
+    window, where = slug(name), there(directory)
     group = slug(repo(where).name)
     if not window or not group:
         raise NotStarted(f'"{name if group else where}" leaves no tmux name: give letters or digits')
-    if not where.is_dir():
-        raise NotStarted(f"{directory} is no directory")
     if "#" in str(where):
         raise NotStarted(f"{where}: tmux reads the # in it as a format")
     runs = tmux("has-session", "-t", f"={group}").returncode == 0
     if runs and window in tmux("list-windows", "-t", f"={group}", "-F", "#{window_name}").stdout.splitlines():
         raise NotStarted(f"{group}:{window} exists already: give the new one another name")
+    behind = brought_up(where)
     opening = interactive(window, where, prompt, place.model, place.effort, place.account)
     at = ["-n", window, "-c", str(where), "-P", "-F", "#{pane_id} #{pane_pid}"]
     opened = tmux(*(["new-window", "-d", "-t", f"={group}:"] if runs else ["new-session", "-d", "-s", group]), *at, *command(opening))
@@ -47,7 +59,37 @@ def start(name: str, directory: Path, prompt: str, place: Place, by: str, tmux: 
     pane, pid = opened.stdout.split()
     if by:
         starts(int(pid), by)
-    return [f"Started {group}:{window} in {where}. Step in with: tmux switch-client -t {pane}", place.says, *filter(None, [opening.warning])]
+    return [f"Started {group}:{window} on {host()} in {where}. Step in from the hub, or there with: tmux switch-client -t {pane}", place.says,
+            *filter(None, [behind, opening.warning])]
+
+
+def there(directory: Path) -> Path:
+    if not (where := directory.expanduser().resolve()).is_dir():
+        raise NotThere(f"{directory} is no directory on {host()}")
+    return where
+
+
+def elsewhere(name: str, ssh: str, words: Sequence[str], prompt: str, run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> str:
+    """What `sessions start` with these words says on the machine `name`, reached at `ssh`. It runs in the login shell there, for the PATH
+    and the tmux server of the user's own terminals."""
+    script = THERE.read_text() + """exec "$SHELL" -lc 'exec "$0" "$@"' "$(dirname "$(readlink -f "$job")")/sessions" start "$@\""""
+    done = run([*SSH, ssh, shlex.join(["bash", "-c", script, "sessions", *words])], input=prompt, capture_output=True, text=True, check=False)
+    _, reached, said = done.stderr.partition(MARK)
+    if not reached:
+        raise NotThere(f"{name} does not answer: {(done.stderr.strip().splitlines() or ['it said nothing'])[-1]}")
+    if done.returncode == LOST:
+        raise NotStarted(f"the line to {name} was lost, so the session may have started there: look for it in the hub")
+    if done.returncode:
+        raise (NotThere if done.returncode == NOT_THERE else NotStarted)(said.strip().removeprefix("nothing started: ") or f"{name} started nothing, and did not say why")
+    return done.stdout.partition(MARK)[2].strip()
+
+
+def reached_at(name: str, machines: Sequence[Mapping]) -> str:
+    """The ssh destination of a machine that runs the user's sessions."""
+    of = {one["name"]: one.get("ssh") for one in machines if one.get("sessions")}
+    if not of.get(name):
+        raise NotStarted(f"{name} is no machine that sessions start on; there is {', '.join(of) or host()}")
+    return of[name]
 
 
 def command(opening: Opening) -> list[str]:

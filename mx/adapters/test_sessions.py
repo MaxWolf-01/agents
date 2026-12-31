@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 import base_harness
+import start_place
 import start_session
 
 SESSIONS = Path(__file__).resolve().parent / "sessions"
@@ -157,6 +158,7 @@ class Windows:
 
 
 PLACE = start_session.Place("claude-opus-5-6", "low", "", "claude-opus-5-6 at low effort")
+UP_TO_DATE = lambda _: ""
 
 
 def test_a_started_session_is_a_window_of_its_repo_that_runs_the_session_itself(host: Path) -> None:
@@ -165,14 +167,19 @@ def test_a_started_session_is_a_window_of_its_repo_that_runs_the_session_itself(
     worktree.mkdir()
     (worktree / ".git").write_text(f"gitdir: {host}/ledger/.git/worktrees/ledger-board\n")
     tmux = Windows("other")
-    [said, on, *_] = start_session.start("Board fix!", worktree, "--help", PLACE, "", tmux)
-    assert (said, on) == (f"Started ledger:Board-fix in {worktree}. Step in with: tmux switch-client -t %9", PLACE.says)
+    [said, on, *_] = start_session.start("Board fix!", worktree, "--help", PLACE, "", tmux, UP_TO_DATE)
+    assert (said, on) == (f"Started ledger:Board-fix on {base_harness.host()} in {worktree}. Step in from the hub, or there with: tmux switch-client -t %9", PLACE.says)
     assert tmux.opened[:7] == ["new-window", "-d", "-t", "=ledger:", "-n", "Board-fix", "-c"]
     assert tmux.opened[tmux.opened.index("env") :][-4:] == ["--effort", "low", "--", "--help"]
-    start_session.start("board", worktree, "fix it", PLACE, "", empty := Windows())
+    start_session.start("board", worktree, "fix it", PLACE, "", empty := Windows(), UP_TO_DATE)
     assert empty.opened[:4] == ["new-session", "-d", "-s", "ledger"]
-    start_session.start("board", host / "ledger", "fix it", PLACE, "", beside := Windows("other"))
+    start_session.start("board", host / "ledger", "fix it", PLACE, "", beside := Windows("other"), UP_TO_DATE)
     assert beside.opened[:4] == ["new-window", "-d", "-t", "=ledger:"]
+
+
+def test_a_start_says_what_kept_its_checkout_behind(host: Path) -> None:
+    (host / "ledger").mkdir()
+    assert "it is on no branch" in start_session.start("board", host / "ledger", "fix it", PLACE, "", Windows("other"), lambda _: "it is on no branch")
 
 
 @pytest.mark.parametrize(("name", "where", "why"), [
@@ -183,7 +190,7 @@ def test_a_session_that_cannot_get_its_window_is_not_started(host: Path, name: s
     (host / "a#b").mkdir()
     tmux = Windows("other")
     with pytest.raises(start_session.NotStarted, match=why):
-        start_session.start(name, host / where, "fix it", PLACE, "", tmux)
+        start_session.start(name, host / where, "fix it", PLACE, "", tmux, UP_TO_DATE)
     assert tmux.opened == []
 
 
@@ -193,7 +200,7 @@ def test_a_window_tmux_refuses_is_said_in_tmuxs_words(host: Path) -> None:
     def refuses(*args: str) -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess(args, 1, "", "no space for new pane\n")
     with pytest.raises(start_session.NotStarted, match="tmux: no space for new pane"):
-        start_session.start("board", host / "ledger", "fix it", PLACE, "", refuses)
+        start_session.start("board", host / "ledger", "fix it", PLACE, "", refuses, UP_TO_DATE)
 
 
 def test_a_variable_the_session_must_not_have_is_unset_in_its_window() -> None:
@@ -235,6 +242,7 @@ def test_sessions_start_asks_pick_model_and_has_the_session_report_to_the_one_th
     monkeypatch.setattr(start_session, "starts", lambda pid, me: by.append((pid, me)))
     monkeypatch.setattr(start_session, "interactive", lambda _name, _where, prompt, *_: base_harness.Opening(["claude", prompt], "classifier", {}, ""))
     monkeypatch.setattr(base_harness, "own_tmux", tmux := Windows("other"))
+    monkeypatch.setattr(start_place, "brought_up", UP_TO_DATE)
     monkeypatch.setattr(sessions, "own_record", lambda: None)
     begins = ("start", "--name", "board", "--dir", str(host), "--kind", "code")
     assert run(*begins, "--account", "work", stdin="fix it").stdout.startswith("Started ")
@@ -244,6 +252,80 @@ def test_sessions_start_asks_pick_model_and_has_the_session_report_to_the_one_th
     assert "`sessions tell --to k7m4`" in tmux.opened[-1] and by == [(4242, "k7m4xyz")]
     assert run(*begins, stdin="fix it").stderr == "no kind x\n"
     assert run(*begins).stderr == "the first message, on stdin, is empty\n"
+
+
+class Pc:
+    """Another machine at the end of ssh, which answers a start as given, or not at all."""
+
+    def __init__(self, code: int = 0, out: str = "", err: str = "", silent: bool = False) -> None:
+        mark = "" if silent else "job answers\n"
+        self.answer, self.asked = subprocess.CompletedProcess((), code, mark + out, mark + err), []
+
+    def __call__(self, argv: list[str], **given: object) -> subprocess.CompletedProcess:
+        self.asked.append((argv, given["input"]))
+        return self.answer
+
+
+@pytest.fixture
+def laptop(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """This machine, in a list where pc comes first of those that run sessions."""
+    (listed := host / "machines.json").write_text(json.dumps([{"name": "xmg19", "ssh": "xmg"}, {"name": "pc", "ssh": "max@pc", "sessions": True},
+                                                              {"name": "laptop", "ssh": "here", "sessions": True}]))
+    monkeypatch.setattr(base_harness, "host", lambda: "laptop")
+    monkeypatch.setattr(start_session, "host", lambda: "laptop")
+    monkeypatch.setenv("MACHINES_FILE", str(listed))
+    monkeypatch.setattr(sessions, "own_record", lambda: base_harness.DEFAULTS | {"id": "k7m4xyz", "code": "k7m4", "names": []})
+
+
+@pytest.fixture
+def on_pc(run: Callable[..., subprocess.CompletedProcess], monkeypatch: pytest.MonkeyPatch) -> Callable[..., subprocess.CompletedProcess]:
+    """`sessions start` where pc is as given."""
+    def start(pc: Pc, *more: str) -> subprocess.CompletedProcess:
+        real = start_session.elsewhere
+        with monkeypatch.context() as patched:
+            patched.setattr(start_session, "elsewhere", partial(real, run=pc))
+            return run("start", "--name", "board", "--dir", "/srv/no/ledger", "--kind", "code", *more, stdin="fix it")
+    return start
+
+
+@pytest.mark.usefixtures("laptop")
+def test_a_start_with_no_machine_picked_goes_to_the_first_that_runs_sessions_and_names_the_session_that_asked(on_pc: Callable[..., subprocess.CompletedProcess]) -> None:
+    done = on_pc(pc := Pc(out="Started ledger:board on pc\n"), "--effort", "high")
+    assert (done.stdout, done.returncode) == ("Started ledger:board on pc\n", 0)
+    [(argv, prompt)] = pc.asked
+    assert argv[-2] == "max@pc"
+    assert argv[-1].endswith("sessions --here --name=board --dir=/srv/no/ledger --kind=code --effort=high --by=k7m4xyz")
+    assert prompt.startswith("fix it\n") and "`sessions tell --to k7m4`" in prompt
+
+
+@pytest.mark.parametrize(("pc", "said"), [
+    (Pc(255, err="ssh: connect to host pc: No route to host\n", silent=True), "nothing started: pc does not answer: ssh: connect to host pc: No route to host"),
+    (Pc(3, err="nothing started: /srv/no/ledger is no directory on pc\n"), "nothing started: /srv/no/ledger is no directory on pc")])
+@pytest.mark.usefixtures("laptop")
+def test_a_start_that_pc_cannot_take_starts_nothing_and_offers_the_laptop(on_pc: Callable[..., subprocess.CompletedProcess], pc: Pc, said: str) -> None:
+    done = on_pc(pc)
+    assert (done.returncode, done.stderr) == (3, f"{said}\nTo start it on laptop instead, add --host laptop\n")
+    assert on_pc(pc, "--host", "pc").stderr == f"{said}\n", "pc was picked, so nothing else is offered"
+
+
+@pytest.mark.parametrize(("pc", "said"), [
+    (Pc(1, err="ledger:board exists already\n"), "ledger:board exists already"), (Pc(1), "pc started nothing, and did not say why"),
+    (Pc(255, err="client_loop: send disconnect\n"), "the line to pc was lost, so the session may have started there: look for it in the hub")])
+@pytest.mark.usefixtures("laptop")
+def test_a_start_that_another_machine_would_not_help_offers_none(on_pc: Callable[..., subprocess.CompletedProcess], pc: Pc, said: str) -> None:
+    done = on_pc(pc)
+    assert (done.returncode, done.stderr) == (1, f"{said}\n")
+
+
+@pytest.mark.usefixtures("laptop")
+def test_a_start_on_this_machine_by_word_stays_here_and_a_machine_without_sessions_takes_none(on_pc: Callable[..., subprocess.CompletedProcess], monkeypatch: pytest.MonkeyPatch) -> None:
+    pc = Pc()
+    for word in (("--host", "laptop"), ("--here",)):
+        here = on_pc(pc, *word)
+        assert (here.returncode, here.stderr) == (3, "nothing started: /srv/no/ledger is no directory on laptop\n")
+    assert on_pc(pc, "--host", "pc", "--here").stderr == "say --host or --here, not both\n"
+    assert on_pc(pc, "--host", "xmg19").stderr == "xmg19 is no machine that sessions start on; there is pc, laptop\n"
+    assert pc.asked == []
 
 
 def test_holds_skips_registry_scan_when_pane_owns_pid_or_live_pids_given(monkeypatch: pytest.MonkeyPatch) -> None:
