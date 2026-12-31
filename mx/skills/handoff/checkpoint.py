@@ -120,7 +120,7 @@ def note(tokens: int, mark: int, marks: list[int], worker: bool) -> str:
                 f"go on, where it needs what you hold tied together. You are asked again at {figure(again)}; at {figure(due)} it is due.")
     if mark == again:
         return f"{stands}. Judge again whether to hand off (the mx handoff skill) or go on; at {figure(due)} it is due."
-    return (f"{stands}, and its hand-off is due. Write the handoff now, or bring the one you wrote up to date, as the mx handoff skill "
+    return (f"{stands}, and its hand-off is due. Write the handoff as soon as possible, or bring the one you wrote up to date, as the mx handoff skill "
             "says, and end this turn.")
 
 
