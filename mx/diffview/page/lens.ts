@@ -105,6 +105,7 @@ function versions(s: Source, texts: Texts): Version {
     if (key == null) return false;
     const had = memo.get(key);
     if (had !== undefined) return had;
+    memo.set(key, false);   // what a version with no text comes to where its history leads back to it: a rename alone, a change taken back
     let v: string[] | false = false;
     const f = producer.get(key);
     if (key in texts) v = texts[key]!;
@@ -159,7 +160,7 @@ function composeRun(s: Source, i: number, j: number, texts: Texts, context: numb
       f.hunks = diffHunks(old ?? [], now ?? [], context);
       if (!f.hunks.length && status === "modified") continue;   // these commits undo each other here
       for (const hk of f.hunks) for (const ln of hk.lines) { if (ln[0] === 1) f.adds++; if (ln[0] === 2) f.dels++; }
-      if (status !== "added" && status !== "deleted") { f.content = now!; f.length = now!.length; }
+      if (f.hunks.length && status !== "added" && status !== "deleted") { f.content = now!; f.length = now!.length; }
     }
     files.push(f);
   }

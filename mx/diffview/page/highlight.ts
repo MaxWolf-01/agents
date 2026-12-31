@@ -39,8 +39,7 @@ export function highlighted(hljs: Highlighter | undefined, text: string, lang: s
   }
   return escaped(text);
 }
-/** The markup with these parts of its text in <mark>, inside the highlighter's own elements: in each stretch of text between two tags, the first
- * part that reaches into it. */
+/** The markup with these parts of its text in <mark>, inside the highlighter's own elements. */
 export function marked(markup: string, parts: readonly Span[]): string {
   if (!parts.length) return markup;
   let pos = 0;
@@ -48,9 +47,14 @@ export function marked(markup: string, parts: readonly Span[]): string {
     if (piece.startsWith("<")) return piece;
     const chars = piece.match(/&[^;]+;|[^]/g) ?? [], from = pos;
     pos += chars.length;
-    const part = parts.find(([s, e]) => Math.max(s, from) < Math.min(e, pos));
-    if (!part) return piece;
-    const [a, b] = [Math.max(part[0], from) - from, Math.min(part[1], pos) - from], words = (x: number, y?: number) => chars.slice(x, y).join("");
-    return `${words(0, a)}<mark>${words(a, b)}</mark>${words(b)}`;
+    const words = (x: number, y?: number) => chars.slice(x, y).join("");
+    let out = "", done = 0;
+    for (const [s, e] of parts) {
+      const a = Math.max(s, from) - from, b = Math.min(e, pos) - from;
+      if (a >= b) continue;
+      out += `${words(done, a)}<mark>${words(a, b)}</mark>`;
+      done = b;
+    }
+    return out + words(done);
   }).join("");
 }
