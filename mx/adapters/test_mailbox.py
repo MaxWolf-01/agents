@@ -7,6 +7,7 @@ import contextlib
 import itertools
 import json
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -343,6 +344,42 @@ def test_each_context_is_told_of_a_letter_once_at_a_prompt_and_no_step_or_turns_
     mailbox.deposit(SESSION, msg("3-ef", about="", sender="k7m4 (board)", subject="pushed", body="pushed", at=1002.0, wake=False) | {"letter": True})
     assert at(CONTEXT, first, "go on").splitlines()[1:] == ["- ef, from k7m4 (board): pushed"]
     assert len(at(SECOND_CONTEXT, second, "hi").splitlines()) == 4, "a later context has all that nobody opened"
+
+
+def test_a_hook_hands_over_whole_messages_up_to_what_claude_code_takes_and_the_rest_at_the_next(own_home: Path, tmp_path: Path) -> None:
+    rec, holder = make_record(SESSION, CONTEXT), (1, "x")
+    for n in "123":
+        mailbox.deposit(SESSION, msg(f"{n}-ab", about="", sender="k7m4", body=n * 4500, at=float(n), wake=True))
+    for n in range(100):
+        mailbox.deposit(SESSION, msg(f"9-{n:03}", about="", sender="k7m4", subject="s" * 80, body="b", at=10.0 + n, wake=False) | {"letter": True})
+    first = mailbox.for_tool_hook(SESSION, CONTEXT, None, rec, holder=holder)
+    second, _ = mailbox.for_session_hook(SESSION, CONTEXT, None, rec, prompt="go on", jobs_dir=tmp_path / "jobs", holder=holder)
+    assert [re.findall(r"mx-mail:(\w+)", said) for said in (first, second)] == [["1", "2"], ["3"]]
+    assert "from k7m4: s" in second and max(len(first), len(second)) <= 10_000
+    mailbox.deposit(SECOND_CONTEXT, msg("4-ab", about="", sender="k7m4", body="4" * 12_000))
+    assert "4" * 12_000 in mailbox.for_tool_hook("", SECOND_CONTEXT, None, None), "one alone is never held back"
+
+
+def test_attached_files_go_a_while_after_the_message_no_longer_waits(own_home: Path) -> None:
+    for id in ("1-ab", "2-cd"):
+        mailbox.deposit(SESSION, msg(id, about="", sender="k7m4", wake=False) | {"letter": True, "files": [{"name": "a.csv", "base64": "eA=="}]})
+    [(_, waits), (path, opened)] = mailbox.list_messages([mailbox.mail_dir(SESSION)])
+    assert "base64" not in path.read_text(), "the disk holds it once"
+    mailbox.open_letter(path, opened)
+    here = [mailbox.files_of(one["id"]) / "a.csv" for one in (waits, opened)]
+    mailbox.expire_mail(now=time.time() + mailbox.MAIL_TTL - 60)
+    assert [file.exists() for file in here] == [True, True]
+    mailbox.expire_mail(now=time.time() + mailbox.MAIL_TTL + 60)
+    assert [file.exists() for file in here] == [True, False]
+
+
+def test_an_unopened_letter_takes_its_files_along_where_its_session_goes(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mailbox.deposit(SESSION, msg("1-ab", about="", sender="k7m4", wake=False) | {"letter": True, "files": [{"name": "a.csv", "base64": "eA=="}, {"name": "gone.csv", "base64": "eA=="}]})
+    (mailbox.files_of("1-ab") / "gone.csv").unlink()
+    monkeypatch.setattr(mailbox, "gone_to", lambda _: "max@lamp")
+    mailbox.settle()
+    [(_, sent)] = mailbox.list_messages([mailbox.out_root() / SESSION])
+    assert sent["files"] == [{"name": "a.csv", "base64": "eA=="}, {"name": "gone.csv"}]
 
 
 def test_what_another_session_sent_is_said_not_to_be_the_users_before_a_word_of_it_and_a_jobs_end_is_not(own_home: Path, tmp_path: Path) -> None:

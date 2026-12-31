@@ -7,6 +7,7 @@ import json
 import os
 import secrets
 import select
+import shutil
 import subprocess
 import time
 from collections.abc import Iterable, Iterator
@@ -21,9 +22,9 @@ from operation_sessions import LiveSession, began, live_sessions, registries
 
 ADAPTER_DEFINES = ("address", "wake")
 
-# Characters of a message. Claude Code cuts what a hook hands it at 10,000, and this one's frame goes with it.
-BODY_MOST = 8000
-FILES_MOST = 1_000_000  # bytes attached to a message, which each prompt reads for as long as it waits
+BODY_MOST = 8000  # characters of a message, which goes with its frame into `mailbox.HOOK_MOST`
+FILES_MOST = 1_000_000  # bytes attached to a message, which cross to another machine as one line
+BEGINS_WITHIN = 10  # seconds an idle session has to begin a turn on what woke it
 # Outcomes of `deliver`: in the session's mailbox, or no way to reach it.
 SENT, NO_WAY = 0, 3
 
@@ -39,7 +40,7 @@ class Unreachable(Exception):
 
 
 class NotTaken(str):
-    """Why words a session was given start no turn, as where they were typed into its input box and not sent: given again, it would have them twice."""
+    """Why words typed into a session's terminal wait in its input box: they were typed, but not sent."""
 
 
 @dataclass(frozen=True)
@@ -77,14 +78,16 @@ def tell(recipients: list[Recipient], text: str, sender: str, wake: bool = False
             if record and record["machine"]["host"] != host() and (copy := copy_with(anywhere(record["contexts"][-1]["id"]))):
                 let_go_to(record["id"], machine_of(copy), record["machine"]["moves"])
             id = f"{time.time_ns()}-{secrets.token_hex(4)}"  # its own for each, since a link to another machine knows a message by it
-            places = "".join(f"\n\nAttached: `{in_home(mailbox.file_place(id, file['name']))}`" for file in attached)
-            message = {"id": id, "from": sender, "to": [one.name for one in recipients], "subject": text.strip().partition("\n")[0][:80], "body": text + places + (f"\n\n{answer}" if answer else ""),
-                       "at": time.time(), "wake": wake, "letter": not wake, **({"files": attached} if attached else {})}
+            subject = text.strip().partition("\n")[0][:80]
+            places = "".join(f"\n\nAttached: `{in_home(mailbox.files_of(id) / file['name'])}`" for file in attached)
+            message = {"id": id, "from": sender, "to": [one.name for one in recipients], "subject": subject, "body": "".join((text, places, answer and f"\n\n{answer}")),
+                       "at": time.time(), "wake": wake, "letter": not wake, "files": attached}
             sent.append((each, message))
             mailbox.deposit(each.id, message)
     except OSError as why:
         for each, message in sent:
             mailbox.remove_message(each.id, message["id"])
+            shutil.rmtree(mailbox.files_of(message["id"]), ignore_errors=True)
         raise Unreachable(f"nobody was given the message: {why}") from why
     went = [goes_on(each, message) for each, message in sent]
     if not all(ok for ok, _ in went):
@@ -128,13 +131,34 @@ def goes_on(to: Recipient, message: dict) -> tuple[bool, str]:
         return True, f"waits for {name}, which is told of it at its next turn; --wake starts one"
     at = {"base": holding("sessions", session.home).name, "pid": session.pid, "started": began(session.pid), "session": session.id}
     given, why = wake_session(to.id, at, message["body"], message["id"], wait=0, sender=mailbox.sender_of(message))
-    if given:
-        return True, f"woke {name}" if session.state in ("idle", "background") else f"{name} was awake, and has it at its next step"
-    if not isinstance(why, NotTaken):
+    if given and session.state not in ("idle", "background"):
+        return True, f"{name} was awake, and has it at its next step"
+    if given and not (why := kept_from(session)):
+        return True, f"woke {name}"
+    if not given and not isinstance(why, NotTaken):
         import crossing
 
         crossing.started("wake", to.id, message["id"], json.dumps(at))  # which waits for a turn that is ending
     return True, f"did not wake {name}, which has it at its next step or prompt: {why}"
+
+
+def kept_from(session: LiveSession) -> str:
+    """Why the session, which was idle until it was woken, began no turn; nothing where it did."""
+    deadline = time.monotonic() + BEGINS_WITHIN
+    process = {"pid": session.pid, "started": session.began or began(session.pid)}
+    with event_watch(_watch_dirs([]), session.pid) as (ifd, fds):
+        while True:
+            now = _live_entry(process)
+            if not now and began(session.pid) is None:
+                return "it ended"
+            if now and now.state == "waiting":
+                return "it waits for its user, who may have to let the message through"
+            # A command it left running may have ended, which makes an idle session of one in the background without a turn.
+            if now and (now.state == "busy" or (now.changed or 0) > (session.changed or 0) and (session.state, now.state) != ("background", "idle")):
+                return ""
+            if (left := deadline - time.monotonic()) <= 0 or not select.select(fds, [], [], left)[0]:
+                return f"it began no turn within {BEGINS_WITHIN} s"
+            drain_inotify(ifd)
 
 
 def wake_for(session: str, msg: dict, address: dict | None = None, wait: float = TURN_END_WAIT) -> tuple[bool, str]:

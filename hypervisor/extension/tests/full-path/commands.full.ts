@@ -5,9 +5,10 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { sessionOf } from "../../src/config.ts";
 import { hearWords, type Words } from "../../src/talk/word.ts";
 import { standInHub } from "../stand-in-hub.ts";
 
@@ -65,4 +66,17 @@ test("hv lists what waits, judges it, keeps what he says matters, speaks in the 
 	assert.deepEqual(readdirSync(path.dirname(answer)), []);
 	const told = readdirSync(path.join(hub.store, "inbox")).map((name) => JSON.parse(readFileSync(path.join(hub.store, "inbox", name), "utf8")));
 	assert.deepEqual(told.map(({ from, text, ping }) => [from, text, ping]), [["jarvis", "(written Sun, 20 Dec 2026, 10:00 CET) It is.\nAll day.", false]]);
+
+	// A message longer than `sessions tell` takes, once mx has a record of the hypervisor.
+	const mx = path.join(home, ".local/state/mx"), session = "y6m6w6kymk7k779w", known = sessionOf(hub.store, "hv");
+	mkdirSync(path.join(mx, "sessions/ids"), { recursive: true });
+	writeFileSync(path.join(mx, "sessions/ids", known), session);
+	writeFileSync(path.join(mx, `sessions/${session}.json`), JSON.stringify({ id: session, code: "y6m6", names: ["hypervisor"], contexts: [{ id: known, harness: "pi", since: 1000, why: "new" }], origin: null, held: null, machine: { host: hostname(), moves: 0 }, cwd: "/", runs_on: { model: "", effort: "" }, context: null }));
+	const long = `${"It is a long day. ".repeat(600)}The end.`;
+	writeFileSync(answer, long);
+	assert.equal((await hv(["fetch"])).out.trim().split("\n").at(-1), "1 from Jarvis left in the hypervisor's inbox.");
+	const box = path.join(mx, "mail", session);
+	const { body, letter } = JSON.parse(readFileSync(path.join(box, readdirSync(box)[0]!), "utf8"));
+	assert.equal(letter, true);
+	assert.ok(readFileSync(/Attached: `~\/([^`]+)`/.exec(body)![1]!.replace(/^/, `${home}/`), "utf8").includes(long));
 });

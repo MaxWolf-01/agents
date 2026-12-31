@@ -332,7 +332,7 @@ _Avoid_: inbox, queue
 _In code_: `mailbox`, `mail/<session id>`
 
 **Letter**:
-A message that starts no turn: its session is told at the next one who wrote, to whom and about what, and opens it when it chooses.
+A message that starts no turn and waits in the mailbox until its session chooses to open it.
 _Avoid_: quiet message, unwaked message
 _In code_: `letter`
 

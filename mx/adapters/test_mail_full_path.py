@@ -689,7 +689,10 @@ def test_claude_mail_shell_fast_path(own_home: Path, tmp_path: Path) -> None:
     assert run(base, use_env=no_py_env).stdout == ""
     assert run({**base, "tool_response": "x" * (1024 * 1024)}, use_env=no_py_env).stdout == ""
 
-    # 3. Mail under context id directly (no record yet) -> delivered, including PostToolUseFailure and escaped session_id.
+    mailbox.deposit(ctx, {"id": "1-letter", "about": "", "from": "k7m4", "subject": "s", "body": "s", "at": 1.0, "wake": False, "letter": True})
+    assert run(base, use_env=no_py_env).stdout == "", "no step brings a letter"
+
+    # 3. Mail under context id directly, behind a letter (no record yet) -> delivered, including PostToolUseFailure and escaped session_id.
     mailbox.deposit(ctx, {"id": "jid-ctx", "about": "job:jid-ctx", "from": "job c", "subject": "s", "body": "ctx done", "at": 2.0, "wake": True})
     tricky = {"tool_response": '{"session_id": "wrong-id"}', **base, "hook_event_name": "PostToolUseFailure"}
     out = json.loads(run(tricky).stdout)
@@ -842,7 +845,9 @@ def test_a_session_is_told_of_a_letter_once_opens_it_when_it_chooses_and_a_wake_
     if kind is Agy:
         until(lambda: base_harness.ADAPTERS["agy"].terminal().holds_nothing(first.pane), lambda: f"agy box not ready:\n{first.screen()}")
     woken = len(Model.heard)
-    assert re.fullmatch(rf"woke {code}.*\n", tell("it needs you\nnow", "--wake"))
+    answer = tell("it needs you\nnow", "--wake")
+    # agy's status line calls a session at work for a moment after its Stop hook called it idle; the wake then follows that.
+    assert re.fullmatch(rf"woke {code}.*\n", answer) or kind is Agy and "is busy" in answer
     until(lambda: any("it needs you" in said for said in Model.heard[woken:]), lambda: f"{kind.name} not woken:\n{first.screen()}")
     until(lambda: first.state() in ("idle", "background") and not mailbox.list_messages([mailbox.mail_dir(first.record()["id"])]), lambda: "the message still waits")
     assert Model.heard[-1].count("it needs you") == 1

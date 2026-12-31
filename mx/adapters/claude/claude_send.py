@@ -3,18 +3,16 @@
 import json
 import os
 import socket
-import time
 
-from base_harness import NotTaken, Tmux, began, own_tmux
+from base_harness import Tmux, began, own_tmux
 from claude_hook import session_id
 from claude_type import Terminal, processes
 from mailbox import MAIL_MARK
 from transcripts import MAIL_CAME
 
-HOLDS = ("messagingSocketPath", "statusUpdatedAt")
+HOLDS = ("messagingSocketPath",)
 
 INBOX_SECONDS = 5  # how long a session has to take a message
-BEGINS_SECONDS = 5  # and then to begin a turn on it
 
 
 def pushed(inbox: str, text: str, sender: str) -> bool:
@@ -30,17 +28,6 @@ def pushed(inbox: str, text: str, sender: str) -> bool:
     except OSError:
         return False
     return True
-
-
-def kept_from(entry: dict) -> str:
-    """Why the session whose registry entry was `entry` as it took a message began no turn on it, else nothing."""
-    deadline = time.monotonic() + BEGINS_SECONDS
-    while time.monotonic() < deadline:
-        now = next((p for p in processes() if p["pid"] == entry["pid"]), {})
-        if any(now.get(name) != entry.get(name) for name in ("status", "statusUpdatedAt")):
-            return "it holds the message until its user lets it through" if now.get("status") == "waiting" else ""
-        time.sleep(0.05)  # as `Typist.until` asks
-    return f"it took the message, and began no turn in {BEGINS_SECONDS} s"
 
 
 def framed(text: str, sender: str) -> str:
@@ -72,8 +59,7 @@ def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux, send
     entry = next((p for p in processes() if int(p["pid"]) == address["pid"]), {})
     inbox = entry.get("messagingSocketPath")
     if sender and inbox and entry.get("status") in ("idle", "shell") and pushed(inbox, f"{text}\n{MAIL_MARK.format(id=msg_id)}", sender):
-        why = kept_from(entry)
-        return not why, NotTaken(why) if why else inbox
+        return True, inbox
     terminal = Terminal(tmux)
     pane, entry, why = terminal.find(address["pid"], address.get("started"), address.get("session", ""), address.get("pane", ""))
     if not pane:

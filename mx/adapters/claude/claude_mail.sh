@@ -56,13 +56,8 @@ for dir in "$mail"/*/; do
     name=${dir##*/}
     files=("$dir"/*.json)
     (( ${#files[@]} )) || continue
-    letters_alone "${files[@]}" 2>/dev/null && continue
-    if [ "$name" = "$canon" ] || [ "$name" = "$ctx" ]; then
-        has_mail=1
-        break
-    fi
     follow "$name"
-    if [ "$REPLY" = "$canon" ]; then
+    if [[ $name == "$ctx" || $name == "$canon" || $REPLY == "$canon" ]] && ! letters_alone "${files[@]}" 2>/dev/null; then
         has_mail=1
         break
     fi

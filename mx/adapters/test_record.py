@@ -1210,7 +1210,7 @@ def test_a_message_starts_no_turn_and_the_session_opens_it_when_it_chooses(here:
     assert other.calls(lambda: sessions.inbox()) == "Nothing waits in the mailbox.\n"
 
 
-def test_a_message_to_several_reaches_all_or_none_and_names_who_is_nobody(here: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_message_to_several_reaches_all_or_none_and_names_who_is_nobody(here: Machine, tmp_path: Path) -> None:
     board, docs, pi = here.start(Claude), here.start(Claude), here.start(Pi)
     for each in (board, docs, pi):
         each.turn()
@@ -1219,12 +1219,13 @@ def test_a_message_to_several_reaches_all_or_none_and_names_who_is_nobody(here: 
     with pytest.raises(SystemExit, match="^no session is zoo\nno session is moon\nso none of those named was given anything$"):
         tells(board, "merged", to=(codes[0], "zoo", "moon", codes[1]))
     assert waits() == []
-    given, full = mailbox.deposit, OSError(28, "No space left on device")
-    monkeypatch.setattr(mailbox, "deposit", lambda to, msg: given(to, msg) if to == one(docs.context)["id"] else (_ for _ in ()).throw(full))
-    with pytest.raises(SystemExit, match="nobody was given the message: .*No space left"):
-        tells(board, "merged", to=tuple(codes))
-    assert waits() == []
-    monkeypatch.setattr(mailbox, "deposit", given)
+    (taken := mailbox.mail_dir(one(pi.context)["id"])).parent.mkdir(parents=True, exist_ok=True)
+    taken.write_text("a file where the second mailbox would be")
+    (report := tmp_path / "report.csv").write_text("loss")
+    with pytest.raises(SystemExit, match="^nobody was given the message: "):
+        tells(board, "merged", to=tuple(codes), attach=(report,))
+    taken.unlink()
+    assert (waits(), list(mailbox.files_root().glob("*"))) == ([], [])
     assert len(tells(board, "merged", to=(*codes, one(docs.context)["id"])).splitlines()) == 2, "one named twice has it once"
     assert waits() == [(codes, '"merged"')] * 2
 
@@ -1272,8 +1273,10 @@ def test_a_message_that_is_to_wake_a_session_that_ended_starts_the_one_that_has_
     assert "when it is resumed" in tells(board, "merged", to=(code,)) and ran == []
     assert (tells(board, "needs you", to=(code,), wake=True), ran) == (f"{code} was started on it\n", [["hv", "start"]])
     exits = 3
-    with pytest.raises(SystemExit, match="did not wake, and finds the message when it is resumed: hv start exited 3"):
-        tells(board, "needs you", to=(code,), wake=True)
+    other = one(board.context)["code"]
+    monkeypatch.setattr(operation_send, "wake_session", lambda *_, **__: (False, "it is busy"))
+    with pytest.raises(SystemExit, match=f"^{code} has ended, did not wake, and finds the message when it is resumed: hv start exited 3\ndid not wake {other}, which has it at its next step or prompt: it is busy$"):
+        tells(board, "needs you", to=(code, other), wake=True)
 
 
 @pytest.mark.parametrize("wake", [False, True])

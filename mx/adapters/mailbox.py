@@ -6,7 +6,7 @@ A session's mailbox is `state() / "mail" / <session id>/`, one JSON file per unr
 
 A reader passes over a field it does not know, and a writer keeps it as it was, since an older mx and a newer one share the messages, on one machine and between two.
 A letter, one with `"letter": true`, wakes nobody and waits until its session opens it (`sessions inbox`); each context of the session is told of it once, at a prompt.
-A file attached to a message travels in it, under `files`, each `{"name": str, "base64": str}`, and its body names the place `deposit` puts it.
+A file attached to a message crosses to another machine in it, under `files`, each `{"name": str, "base64": str}`, and lies in `state() / "mail-files" / <message id>/` where its session is, which its body names.
 What a session opened is kept in `state() / "mail-read" / <session id>/`.
 
 A message for a session that another machine has waits in `state() / "links" / "out" / <session id>/` instead, which no session reads, until that machine has it on its disk (`crossing.py`); `machine` in one says which machine it came from.
@@ -25,6 +25,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
@@ -38,6 +39,7 @@ from operation_sessions import began, live_sessions
 from operation_transcript import transcript_of
 
 MAIL_TTL = 30 * 86400  # seconds unread mail is kept before expiry
+HOOK_MOST = 10_000  # characters a hook hands over at once, past which Claude Code cuts it (code.claude.com/docs/en/hooks)
 MTIME_MATCH_SECS = 2.0  # tolerance matching a status file's mtime against its whole-second `ended=` timestamp
 MAIL_MARK = "[mx-mail:{id}]"
 TOLD_OF = "Unread in your mailbox, none of it typed by the user, each opened by `sessions inbox` with its id:"
@@ -220,14 +222,30 @@ def load_message(path: Path) -> dict | None:
     return data
 
 
-def file_place(msg_id: str, name: str) -> Path:
-    """Where a file attached to a message lies on the machine whose session is given it."""
-    return state() / "mail-files" / quote(msg_id, safe="") / name
+def files_root() -> Path:
+    return state() / "mail-files"
+
+
+def files_of(msg_id: str) -> Path:
+    """Where the files attached to a message lie on the machine whose session is given it."""
+    return files_root() / quote(msg_id, safe="")
+
+
+def placed_files(message: dict, here: bool) -> list[dict]:
+    """The message's files as it holds them once each lies in `files_of` where its session is `here`, or as it takes them to another machine."""
+    place = files_of(message["id"])
+    if not here:
+        return [file | {"base64": base64.b64encode((place / file["name"]).read_bytes()).decode()} if "base64" not in file and (place / file["name"]).exists() else file
+                for file in message.get("files", ())]
+    for file in message.get("files", ()):
+        if "base64" in file:
+            write_atomic(place / file["name"], base64.b64decode(file["base64"]))
+    return [{"name": file["name"]} for file in message.get("files", ())]
 
 
 def deposit(session_id: str, message: dict) -> Path:
     """Store `message` in `session_id`'s mailbox, replacing an earlier message with the same `about` where newer.
-    The files attached to it are put where its body says; one on its way to another machine takes them along."""
+    """
     folder = box(resolve_session(session_id))
     path = folder / mail_filename(str(message.get("about", "")), str(message["id"]))
     payload = message | {
@@ -239,8 +257,8 @@ def deposit(session_id: str, message: dict) -> Path:
         "at": float(message.get("at", time.time())),
         "wake": bool(message.get("wake", True)),
     }
-    for file in message.get("files", ()) if folder.parent == mail_root() else ():
-        write_atomic(file_place(payload["id"], file["name"]), base64.b64decode(file["base64"]))
+    if message.get("files"):
+        payload["files"] = placed_files(message, here=folder.parent == mail_root())
     with locked_dir(folder):
         if (existing := load_message(path)) is not None and not should_replace(existing, payload):
             return path
@@ -436,7 +454,8 @@ def is_unread(session_id: str, msg_id: str, context_id: str = "") -> bool:
 
 
 def expire_mail(now: float | None = None, jobs_dir: Path | None = None, ttl: float = MAIL_TTL) -> list[dict]:
-    """Delete unread mail of jobs older than `ttl` seconds, noting expiry in each job's directory where it matches."""
+    """Delete unread mail of jobs older than `ttl` seconds, noting expiry in each job's directory where it matches, and
+    the files as old that came with a message which no longer waits."""
     at = time.time() if now is None else now
     jroot = jobs_root() if jobs_dir is None else jobs_dir
     expired: list[dict] = []
@@ -456,6 +475,12 @@ def expire_mail(now: float | None = None, jobs_dir: Path | None = None, ttl: flo
                 fsync_dir(folder)
         if changed:
             _cleanup_empty_folder(folder)
+    old = []
+    for place in files_root().glob("*"):
+        with contextlib.suppress(OSError):  # another session's hook removed it
+            old += [place] if at - place.stat().st_mtime > ttl else []
+    for place in set(old) - {files_of(msg["id"]) for _, msg in (list_messages(boxes()) if old else ())}:
+        shutil.rmtree(place, ignore_errors=True)
     return expired
 
 
@@ -481,10 +506,10 @@ def note_job_expired(jobs_dir: Path, msg: dict, now: float) -> None:
 
 
 def _take_fresh(remaining: list[tuple[Path, dict]], holder: tuple[int, str] | None) -> list[dict]:
-    """Messages not yet handed to `holder` (`(pid, began)`), recording them under lock so parallel or rapid
-    tool hooks in the same process never double a message before the transcript flushes to disk."""
+    """Messages not yet handed to `holder` (`(pid, began)`), as many as one hook hands over, recording them under lock so
+    parallel or rapid tool hooks in the same process never double a message before the transcript flushes to disk."""
     if holder is None:
-        return [msg for _, msg in remaining]
+        return fitting([], [msg for _, msg in remaining])
     fresh: list[dict] = []
     by_folder: dict[Path, list[dict]] = {}
     for path, msg in remaining:
@@ -496,13 +521,19 @@ def _take_fresh(remaining: list[tuple[Path, dict]], holder: tuple[int, str] | No
                 already = set(gpath.read_text().splitlines())
             except OSError:
                 already = set()
-            new_msgs = [m for m in msgs if m["id"] not in already]
+            new_msgs = fitting(fresh, [m for m in msgs if m["id"] not in already])
             if new_msgs:
                 already.update(m["id"] for m in new_msgs)
                 write_atomic(gpath, "\n".join(sorted(already)) + "\n")
                 fresh.extend(new_msgs)
     fresh.sort(key=lambda m: (float(m.get("at", 0)), m["id"]))
     return fresh
+
+
+def fitting(taken: list[dict], more: list[dict]) -> list[dict]:
+    """Those of `more`, from the first on, that one hook hands over whole behind `taken`; the first message always goes."""
+    upto = next((n for n in range(len(more)) if (taken or n) and len(format_mail([*taken, *more[: n + 1]])) > HOOK_MOST), len(more))
+    return more[:upto]
 
 
 def for_tool_hook(
@@ -582,14 +613,16 @@ def for_session_hook(
         subjects = "; ".join(msg["subject"] or msg["body"].splitlines()[0] for msg in msgs)
         return "", f"Mail waiting (delivered on your next message): {subjects}"
     whole = [(path, msg) for path, msg in remaining if not msg.get("letter")]
-    msgs = [msg for _, msg in whole] if holder is None else _take_fresh(whole, holder)
+    msgs = _take_fresh(whole, holder)
     in_prompt = {msg["id"] for msg in msgs if prompt and msg["body"].strip() in prompt}
-    waiting = told_of([msg for _, msg in remaining if msg.get("letter")], transcript) if prompt else ""
-    return "\n\n".join(filter(None, (format_mail(msgs, in_prompt), waiting))), ""
+    mail = format_mail(msgs, in_prompt)
+    waiting = told_of([msg for _, msg in remaining if msg.get("letter")], transcript, HOOK_MOST - len(mail) - 2) if prompt else ""
+    return "\n\n".join(filter(None, (mail, waiting))), ""
 
 
-def told_of(letters: list[dict], transcript: Path | None) -> str:
-    """What a context is told of the letters that wait, those left out that its transcript shows it was told of."""
+def told_of(letters: list[dict], transcript: Path | None, room: int) -> str:
+    """What a context is told, in `room` characters, of the letters that wait, those left out that its transcript shows it
+    was told of; one there is no room for is told of at a later prompt."""
     if not letters:
         return ""
     try:
@@ -597,6 +630,8 @@ def told_of(letters: list[dict], transcript: Path | None) -> str:
     except OSError:  # it has yet to be written
         before = b""
     new = [f"{start}{msg['from']}{addressed(msg)}: {msg['subject']}" for msg in letters if (start := f"- {short_id(msg)}, from ").encode() not in before]
+    while new and len("\n".join([TOLD_OF, *new])) > room:
+        new.pop()
     return "\n".join([TOLD_OF, *new]) if new else ""
 
 
