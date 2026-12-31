@@ -107,6 +107,7 @@ NOT_THEIRS = {
     "another session, mid-turn": [queued("09:00", PEER)],
     "another session, typed into the terminal": [typed("09:00", MAIL)],
     "another session, typed into the terminal and taken in mid-turn": [queued("09:00", MAIL)],
+    "mx, waking it for another session's message": [typed("09:00", "New mail came. (typed by mx, not by the user)")],
     "a job": [typed("09:00", "Job lint ended with exit 0 after 2 min: `make`. `job log lint` shows its output.")],
     "a finished task": [queued("09:00", "<task-notification>\n<task-id>b1</task-id>\n</task-notification>", commandMode="task-notification")],
     "idle-caches": [typed("09:00", "<command-name>/mx:handoff</command-name>\n<command-args>(asked by idle-caches, not by the user) The user has been away for 3h</command-args>")],

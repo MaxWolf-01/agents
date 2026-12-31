@@ -5,8 +5,6 @@ import os
 from base_harness import began
 from pi_hook import print_mode, session_id
 
-LETTERS = True
-
 
 def address() -> dict:
     pid = int(os.environ["MX_PI_PID"])

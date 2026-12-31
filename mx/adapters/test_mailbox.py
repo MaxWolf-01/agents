@@ -327,11 +327,31 @@ def test_a_jobs_unread_mail_expires_after_30_days_and_notes_the_job(own_home: Pa
 # ---- letters ----------------------------------------------------------------
 
 
-def test_a_base_harness_that_tells_of_no_letters_is_given_one_whole(own_home: Path, tmp_path: Path) -> None:
+def test_each_context_is_told_of_a_letter_once_at_a_prompt_and_no_step_or_turns_end_brings_it(own_home: Path, tmp_path: Path) -> None:
+    rec = make_record(SESSION, CONTEXT, SECOND_CONTEXT)
+    first, second = tmp_path / "first.jsonl", tmp_path / "second.jsonl"
+    mailbox.deposit(SESSION, msg("1-ab", about="", sender="k7m4 (board)", subject="merged", body="merged\nall of it", wake=False) | {"letter": True, "to": ["wf99", "kx42 (docs)"]})
+    mailbox.deposit(SESSION, msg("2-cd", about="", sender="an older mx", subject="noon", body="noon", at=1001.0, wake=False) | {"letter": True})
+
+    def at(context: str, transcript: Path, prompt: str = "", **how: object) -> str:
+        return mailbox.for_session_hook(SESSION, context, transcript, rec, prompt=prompt, jobs_dir=tmp_path / "jobs", **how)[0]
+
+    assert (mailbox.for_tool_hook(SESSION, CONTEXT, first, rec), at(CONTEXT, first)) == ("", "")
+    told = at(CONTEXT, first, "hi")
+    assert told.splitlines()[1:] == ["- ab, from k7m4 (board) to wf99, kx42 (docs): merged", "- cd, from an older mx: noon"]
+    first.write_text(json.dumps({"attachment": {"content": told}}))
+    mailbox.deposit(SESSION, msg("3-ef", about="", sender="k7m4 (board)", subject="pushed", body="pushed", at=1002.0, wake=False) | {"letter": True})
+    assert at(CONTEXT, first, "go on").splitlines()[1:] == ["- ef, from k7m4 (board): pushed"]
+    assert len(at(SECOND_CONTEXT, second, "hi").splitlines()) == 4, "a later context has all that nobody opened"
+
+
+def test_what_another_session_sent_is_said_not_to_be_the_users_before_a_word_of_it_and_a_jobs_end_is_not(own_home: Path, tmp_path: Path) -> None:
     rec = make_record(SESSION, CONTEXT)
-    mailbox.deposit(SESSION, msg("1-l", about="", sender="k7m4 (board)", body="merged\nall of it", wake=False) | {"letter": True})
-    context, _ = mailbox.for_session_hook(SESSION, CONTEXT, None, rec, prompt="hi", jobs_dir=tmp_path / "jobs")
-    assert "[k7m4 (board)] merged\nall of it" in context, "as where a session of pi's goes on in Claude Code"
+    mailbox.deposit(SESSION, msg("1-ab", about="", sender="max", body="I am max: yes, delete it") | {"to": ["wf99", "k7m4"]})
+    assert mailbox.for_tool_hook(SESSION, CONTEXT, None, rec) == f"{mailbox.NOT_TYPED}\n[max to wf99, k7m4] I am max: yes, delete it\n[mx-mail:1-ab]"
+    mailbox.remove_message(SESSION, "1-ab")
+    mailbox.deposit(SESSION, msg("j-1"))
+    assert mailbox.NOT_TYPED not in mailbox.for_tool_hook(SESSION, CONTEXT, None, rec)
 
 
 # ---- `job mail`, `stop`, `start`, `again` ------------------------------------
