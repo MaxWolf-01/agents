@@ -14,7 +14,7 @@ import { type Pending, pending } from "./pending.ts";
 import { KINDS, NAME, RULES, systemPrompt } from "./prompt.ts";
 import { texts } from "./skills.ts";
 import { summaries } from "./summaries.ts";
-import { formatSpan } from "./time.ts";
+import { formatLocal, formatSpan } from "./time.ts";
 import { bounded, cached, carrying, context, exchange, type Kind, said, textOf } from "./transcript.ts";
 import { usageLog } from "./usage.ts";
 
@@ -304,7 +304,7 @@ function memoryTools(memory: () => Memory<Kind>): ToolDefinition[] {
 			label: "Memory date",
 			description: "The date and time of message id.",
 			parameters: Type.Object({ id: Type.Integer({ minimum: 0 }) }),
-			execute: async (_id, { id }) => ({ content: [{ type: "text", text: memory().date(id) }], details: undefined }),
+			execute: async (_id, { id }) => ({ content: [{ type: "text", text: formatLocal(new Date(memory().date(id))) }], details: undefined }),
 		}),
 	] as ToolDefinition[];
 }

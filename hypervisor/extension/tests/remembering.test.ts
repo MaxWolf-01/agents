@@ -295,9 +295,7 @@ test("P1: a memory pi-optchat wrote goes on as it was, its messages, lines and i
 	}
 	const lines = written.filter((file) => file.startsWith("tree")).flatMap((file) => readFileSync(path.join(FIXTURE, file), "utf8").trim().split("\n").map((text) => JSON.parse(text) as { l: number; i: number; text: string }));
 	assert.ok(lines.some(({ l }) => l > 0));
-	assert.ok(view.includes("\n0+1 12-25 13:44|"), "with the time it was said");
-	const untimed = view.replace(/^(\d+\+\d+) [^|]*/gm, "$1");
-	for (const { i, text } of lines.filter(({ l }) => l === 0)) assert.ok(untimed.includes(`\n${i}+1|${text.replace(/\s*\n\s*/g, " ")}\n`), `message ${i}'s line is in the view`);
+	for (const { i, text } of lines.filter(({ l }) => l === 0)) assert.ok(view.includes(`\n${i}+1 12-25 13:44|${text.replace(/\s*\n\s*/g, " ")}\n`), `message ${i}'s line is in the view, with the time it was said`);
 	assert.deepEqual(readdirSync(path.join(hv.memory, "images")), readdirSync(path.join(FIXTURE, "images")));
 	assert.equal(hv.summaries.length, 0);
 });

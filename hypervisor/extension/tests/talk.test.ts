@@ -3,7 +3,7 @@
 // so is the hub.
 
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import http from "node:http";
 import path from "node:path";
@@ -736,16 +736,19 @@ test("the mind that says whom his words are for has his sessions and his memory 
 		const { pathname, search } = new URL(url instanceof Request ? url.url : url);
 		return real(`${model.url}${pathname}${search}`, init);
 	});
+	cpSync(path.resolve(import.meta.dirname, "fixtures/pi-optchat-memory"), path.join(dir, "optchat/profiles/hv"), { recursive: true });
 	const thinks = await mind({ home: dir, store: dir, hub: { socket: path.join(dir, "none") }, agentDir: dir, tell: async () => assert.fail("it passed something on") });
 	t.after(() => thinks.close());
 	thinks.see([], [], "max: Yesterday it was the form.");
 	assert.deepEqual(await Promise.all([thinks.place("Whom is line 1 for?"), thinks.place("Whom is line 2 for?")]), ['{"to": 1}', '{"to": 1}']);
 	assert.equal(model.requests.length, 2);
-	for (const { tools, messages } of model.requests) {
+	for (const { system, tools, messages } of model.requests) {
 		assert.ok(tools!.some(({ name }) => name === "sessions") && !tools!.some(({ name }) => name === "tell_hypervisor"), "it can look, and hand nothing on");
 		assert.equal(JSON.stringify(messages).match(/Whom is line/g)?.length, 1, "each question stands alone");
 		assert.match(JSON.stringify(messages), /His open sessions, 0.*Whom is line \d for/s);
 		assert.match(JSON.stringify(messages), /Yesterday it was the form/);
+		assert.match(JSON.stringify(system), /0\+1 12-25 13:44\|user: /, "its memory, each line with its time");
+		assert.match(JSON.stringify(messages), /Now: \w{3}, \d+ \w{3} \d{4}, /, "and the date by which to tell how old one is");
 	}
 });
 

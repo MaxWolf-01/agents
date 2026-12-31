@@ -12,7 +12,7 @@ import { KINDS } from "../prompt.ts";
 import type { HubConfig, Item, Session } from "../queue.ts";
 import { absolute } from "../paths.ts";
 import { run } from "../run.ts";
-import { formatSpan } from "../time.ts";
+import { formatLocal, formatSpan } from "../time.ts";
 import { pageText } from "./hub.ts";
 import { named, overview, whole } from "./sessions.ts";
 
@@ -127,7 +127,7 @@ export async function mind(config: MindConfig): Promise<Mind> {
 		const answered = thread.last.catch(() => {}).then(async () => {
 			const open = await thread.session;
 			const late = setTimeout(() => void open.abort(), ms);
-			const text = `${thread.first}${thread.past === past ? "" : `The talks you two had before:\n\n${past}\n\n`}${ask}`;
+			const text = `${thread.first}${thread.past === past ? "" : `The talks you two had before:\n\n${past}\n\n`}Now: ${formatLocal(new Date())}\n\n${ask}`;
 			Object.assign(thread, { first: "", past });
 			await open.prompt(text).finally(() => clearTimeout(late));
 			const said = open.messages.findLast((message) => message.role === "assistant");

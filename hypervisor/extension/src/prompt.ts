@@ -51,7 +51,7 @@ const VIEW = `The view: the whole chat between the hypervisor and the user, olde
 
 The time is when the first and the last of them were said, on the user's clock,
 month first: 12-28 14:25, or 12-25 14:25-16:35, or 12-25 14:25 - 12-27 09:10.
-The year stands only where they cross into another; date(id) always gives it.
+The year is given only where the two fall in different years; date(id) always has it.
 
 A summary tags each item with its kind: user (the user's words), talk
 (your replies), tool (your tool calls), echo (their results), or work (a
