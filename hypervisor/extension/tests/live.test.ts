@@ -245,7 +245,7 @@ test("hv starts pi in tmux with this extension, on the profile, its turns cached
 		assert.ok(after("-e").includes("PI_CACHE_RETENTION=long"));
 		assert.ok(after("-e").includes("HV_PROFILE=hv"));
 		assert.deepEqual(after("--model"), ["anthropic/claude-opus-5-6"]);
-		assert.deepEqual(after("--thinking"), ["high"]);
+		assert.deepEqual(after("--thinking"), ["medium"]);
 		for (const off of ["--no-extensions", "--no-builtin-tools", "--no-skills", "--no-context-files"]) assert.ok(started.includes(off), off);
 
 		// hv explore, with no TUI running, starts the same TUI, the run as its first message.
