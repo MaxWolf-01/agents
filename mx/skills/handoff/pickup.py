@@ -15,8 +15,8 @@ a dispatched worker or a print-mode session link nothing.
 
 mx's record of the session that wrote the handoff goes on in this context. Where another context picked it up before,
 this is a session of its own that names that one. One of a session of another machine takes that session over, where that
-machine answers, and else makes one of its own. Where it does not answer, the first thing printed is which machine that
-is and which jobs the session had open there, as of its copy here; where that shows only once the machine is dialled,
+machine answers, and else makes one of its own. Where it does not answer, the first thing printed, under how
+long the whole is, is which machine that is and which jobs the session had open there, as of its copy here; where that shows only once the machine is dialled,
 in the background, a message tells the session (`out_of_reach.py`).
 
 Before a handoff another session wrote comes what that session left open, where it left anything: the

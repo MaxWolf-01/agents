@@ -105,7 +105,8 @@ def test_the_command_prints_it_before_the_handoff(lamp: Machine, desk: Machine, 
     for step in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "hand off"]):
         subprocess.run(["git", "-C", str(agent), *step], check=True)
     said = desk.start(Claude).calls(lambda: pickup.pick_up(agent / "handoffs" / "next.md", lambda *_: None, lambda *_: ""))
-    assert said.startswith("# max@lamp does not answer\n") and said.endswith(f"\n\n{text}")
+    length, _, rest = said.partition("\n\n")
+    assert length.startswith("Read all ") and rest.startswith("# max@lamp does not answer\n") and said.endswith(f"\n\n{text}")
 
 
 def test_a_pickup_behind_an_old_copy_names_the_machine_the_time_and_each_open_job_at_once(lamp: Machine, desk: Machine) -> None:
