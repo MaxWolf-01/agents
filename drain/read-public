@@ -3,14 +3,18 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro", "trafilatura", "pypdf"]
 # ///
-"""Three jobs of the drain that read public text with the model of the budget they run on: the code of max's public repos, the posts of his feeds, and
+"""Three jobs of the drain that read with the model of the budget they run on: the code of max's own repos, the posts of his feeds, and
 the papers of his scholar inbox.
 
-Each item is fetched from the web without a login, and the model run is given that text alone and no tool, so nothing
-private can reach it. The one key it holds, $SCHOLAR_INBOX__REST_API_KEY, lists the papers and goes nowhere else.
+The model run is given the text of one item and no tool, so nothing else can reach it. All but the code of his private
+repos is public text, fetched without a login. $SCHOLAR_INBOX__REST_API_KEY lists the papers, the login of `gh` reads
+the private repos, and neither goes anywhere else.
 
-    reviews   a source file of a public repo of max's that is no fork and was pushed to in the last 180
+    reviews   a source file of a repo of max's that is no fork and was pushed to in the last 180
               days: its defects, each held against the file by a second run. A file that changed is read again after 30 days.
+              Never one of a repo in LEFT_OUT, and never one that holds a secret: its result says so instead.
+              Private code waits while `gh` has no login, or Antigravity's "Enable Telemetry" is on or cannot be read;
+              `drain status` says which.
     posts     a post of the feeds in the newsboat.nix of his dotfiles
     papers    a paper on arXiv of the last 30 days' digests
 
@@ -26,6 +30,8 @@ Examples:
 import fcntl
 import hashlib
 import http.client
+import importlib.machinery
+import importlib.util
 import io
 import json
 import os
@@ -49,13 +55,15 @@ from urllib.parse import quote
 import tyro
 from tyro.conf import Positional
 
-MODEL_RUNS = Path(__file__).resolve().parents[1] / "mx/bin/model-runs"
+REPO = Path(__file__).resolve().parents[1]
+MODEL_RUNS = REPO / "mx/bin/model-runs"
 DIR = Path(os.environ.get("DRAIN_DIR") or Path.home() / ".local/state/drain")
 OWNER = "MaxWolf-01"
 RUNS_ON = {"agy/gemini": ("gemini-4-neon", "high"), "agy/3p": ("agy/claude-opus-5-5", "high")}  # by budget, the model and effort
 DAY = 86400
 LIST_EVERY = 3600  # seconds a list counts; no feed, repo or digest tells when it has more
 RUN_WITHIN = 1500
+ASKED_WITHIN = 60  # seconds an answer on telemetry counts as an item is sent, so that items starting together ask once
 NOTHING, OFFLINE = 3, 4  # exit codes the drain knows
 
 
@@ -77,9 +85,11 @@ def main(args: Args) -> None:
     try:
         aside = json.loads(os.environ.get("DRAIN_ASIDE") or "[]")
         due = [i for i in listed(args.job, job, now) if is_due(args.job, i, now) and i.id not in aside]
+        why = job.withheld(LIST_EVERY)
+        due = [i for i in due if not (why and i.private)]
         if args.left:
             new = sum(i.at >= now - 7 * DAY for i in due)
-            print(json.dumps({"new": new, "backfill": len(due) - new}))
+            print(json.dumps({"new": new, "backfill": len(due) - new} | ({"waiting": [why]} if why else {})))
         else:
             do_one(args.job, job, sorted(due, key=lambda i: (i.at >= now - 7 * DAY, i.weight, i.at), reverse=True), args.budget)
     except Offline as e:
@@ -97,6 +107,7 @@ class Item:
     at: float = 0  # when it came up, 0 where it was there before the first list
     weight: float = 0  # the greater goes first, among what is new and then among the rest
     version: str = ""
+    private: bool = False
 
 
 @dataclass(frozen=True)
@@ -104,6 +115,7 @@ class Job:
     items: Callable[[float], list[Item]]
     text: Callable[[Item], str]
     read: Callable[[Item, str, str], str]  # of an item and its text, on a budget
+    withheld: Callable[[float], str] = lambda within: ""  # why no private item may be sent, by an answer at most that many seconds old
 
 
 # --- one item
@@ -119,11 +131,15 @@ def do_one(name: str, job: Job, due: list[Item], budget: str) -> None:
                 fcntl.flock(claim, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 continue
-            if not is_due(name, item, time.time()):
+            if not is_due(name, item, time.time()) or item.private and job.withheld(ASKED_WITHIN):
                 continue
             print(json.dumps({"title": item.title}), flush=True)
             try:
-                keep(name, item, job.read(item, job.text(item), budget), budget)
+                text = job.text(item)
+                if found := secrets_in(text):
+                    keep(name, item, f"Not sent to a model, since it holds what looks like a secret: {', '.join(found)}.", None)
+                    continue
+                keep(name, item, job.read(item, text, budget), budget)
             except Offline:
                 raise
             except Exception as e:  # whatever a page or a PDF does to its parser, the drain has to learn which item it was
@@ -152,9 +168,9 @@ def is_due(name: str, item: Item, now: float) -> bool:
     return f"\nversion: {json.dumps(item.version)}\n" not in head and read_at < now - 30 * DAY
 
 
-def keep(name: str, item: Item, said: str, budget: str) -> None:
+def keep(name: str, item: Item, said: str, budget: str | None) -> None:
     """The head's values are JSON, which is YAML too."""
-    head = {"item": item.id, "title": item.title, "url": item.url, "version": item.version, "model": " ".join(RUNS_ON[budget])}
+    head = {"item": item.id, "title": item.title, "url": item.url, "version": item.version, "model": " ".join(RUNS_ON[budget]) if budget else None}
     write(result(name, item), "---\n" + "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in head.items()) + f"---\n\n{said.strip()}\n")
 
 
@@ -242,8 +258,30 @@ def ask(system: str, text: str, kind: str, budget: str) -> str:
     return run.stdout
 
 
+def secrets_in(text: str) -> list[str]:
+    """The kind and line of each secret, none of them quoted."""
+    redactor = module("claude-redact-secrets")
+    found = {(n, f.kind) for n, line in enumerate(text.splitlines(), 1) for f in redactor.scan_line(line, Path(), n, redactor.RULES)}
+    # That reads line by line, and a key in a file spans several.
+    found |= {(text.count("\n", 0, m.start()) + 1, "private_key") for m in redactor.RULES_BY_KIND["private_key"].pattern.finditer(text)}
+    return [f"{kind} on line {n}" for n, kind in sorted(found)]
+
+
+def module(name: str) -> object:
+    """A script of bin/ as a module."""
+    if name not in sys.modules:
+        loader = importlib.machinery.SourceFileLoader(name, str(REPO / "bin" / name))
+        made = sys.modules[name] = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+        sys.dont_write_bytecode = True  # its cache would land in bin/
+        loader.exec_module(made)
+    return sys.modules[name]
+
+
 # --- reviews
 
+API = "https://api.github.com"
+# Of max's own account, by name: his secrets, his notes, Jarvis's vault, the agent repos of every project in one, and what is an employer's.
+LEFT_OUT = re.compile(r"secrets|knowledge-base|jarvis-vault|agent-repos|helferline.*|funke-.*", re.IGNORECASE)
 SOURCE = {".py", ".ts", ".tsx", ".js", ".mjs", ".sh", ".bash", ".zsh", ".nix", ".rs", ".go", ".java", ".lua", ".c", ".cpp"}
 NOT_READ = re.compile(r"(^|/)(tests?|fixtures?|vendor|node_modules|dist|build|old|archive|resources|prototypes?|examples?)/|(^|/)(test_|conftest)|\.(test|full|min|d)\.")
 
@@ -252,17 +290,75 @@ def repo_files(now: float) -> list[Item]:
     path = DIR / "read-public/reviews/list.json"
     before = {(i.id, i.version): i.at for i in read_list(path)} if path.exists() else None
     found = []
-    for repo in json.loads(fetch(f"https://api.github.com/users/{OWNER}/repos?per_page=100&type=owner")):
+    for repo in repos():
         if repo["fork"] or repo["archived"] or stamp(repo["pushed_at"]) < now - 180 * DAY or not repo["size"]:
             continue
-        name, branch = repo["name"], repo["default_branch"]
-        for f in json.loads(fetch(f"https://api.github.com/repos/{OWNER}/{name}/git/trees/{branch}?recursive=1"))["tree"]:
+        name, branch, private = repo["name"], repo["default_branch"], repo["private"]
+        for f in json.loads(fetch(f"{API}/repos/{OWNER}/{name}/git/trees/{branch}?recursive=1", login() if private else None))["tree"]:
             if not is_source(f):
                 continue
             id, version = f"{name}:{f['path']}", f["sha"]
-            found.append(Item(id, f"{name} {f['path']}", f"https://raw.githubusercontent.com/{OWNER}/{name}/{branch}/{quote(f['path'])}",
-                              0 if before is None else before.get((id, version), now), f["size"], version))
+            url = f"https://github.com/{OWNER}/{name}/blob/{branch}/" if private else f"https://raw.githubusercontent.com/{OWNER}/{name}/{branch}/"
+            found.append(Item(id, f"{name} {f['path']}", url + quote(f["path"]),
+                              0 if before is None else before.get((id, version), now), f["size"], version, private))
     return found
+
+
+def repos() -> list[dict]:
+    """The repos of OWNER's that may be reviewed, the private ones where there is a login. An organization's have another owner."""
+    found = json.loads(fetch(f"{API}/users/{OWNER}/repos?per_page=100&type=owner"))
+    page = 1
+    while headers := login():
+        said = json.loads(fetch(f"{API}/user/repos?visibility=private&per_page=100&page={page}", headers))
+        found += [r for r in said if r["owner"]["login"] == OWNER]
+        if len(said) < 100:
+            break
+        page += 1
+    return [r for r in found if not LEFT_OUT.fullmatch(r["name"])]
+
+
+def login() -> dict[str, str]:
+    """The header that signs a request to GitHub in as `gh` is, empty where it is not."""
+    try:
+        token = subprocess.run(["gh", "auth", "token", "--hostname", "github.com"], capture_output=True, text=True).stdout.strip()
+    except FileNotFoundError:
+        return {}
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def source(item: Item) -> str:
+    if not item.private:
+        return fetch(item.url).decode(errors="replace")
+    name = item.id.partition(":")[0]
+    return fetch(f"{API}/repos/{OWNER}/{name}/git/blobs/{item.version}", login() | {"Accept": "application/vnd.github.raw+json"}).decode(errors="replace")
+
+
+def private_withheld(within: float) -> str:
+    """Asked anew once the last answer is older than `within`. One process asks, and the others wait for its answer."""
+    if not login():
+        return "private repos are left out: gh has no login here"
+    path = DIR / "read-public/reviews/telemetry.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with suppress(FileNotFoundError):
+            if path.stat().st_mtime > time.time() - within:
+                return json.loads(path.read_text())
+        why = f"private repos are left out: {said}" if (said := telemetry()) else ""
+        write(path, json.dumps(why))
+        return why
+
+
+def telemetry() -> str:
+    """Why what is sent through Antigravity may be trained on, empty where it is not."""
+    sys.path.insert(0, str(REPO / "mx/adapters"))
+    from base_harness import Unread, telemetry_on
+
+    try:
+        # One account and one setting for every model it runs.
+        return "Antigravity's Enable Telemetry is on, so Google may train on what is sent" if telemetry_on(RUNS_ON["agy/gemini"][0]) else ""
+    except Unread as e:
+        return f"whether Antigravity's Enable Telemetry is on could not be read: {e}"
 
 
 def is_source(f: dict) -> bool:
@@ -272,7 +368,7 @@ def is_source(f: dict) -> bool:
     return suffix in SOURCE or not suffix and f["mode"] == "100755"
 
 
-FIND = """You review one source file of a public repository. Read the whole file before you judge any part of it.
+FIND = """You review one source file of a repository. Read the whole file before you judge any part of it.
 Report the defects that somebody who uses the program or calls its code meets: a wrong result, a crash, lost data, a hang, a hole in its security.
 For each: the lines as they stand, the input or the sequence of events that triggers it in ordinary use, what goes wrong, and the smallest fix.
 An input counts where the program can really be given it, so a config that its writer would have to break on purpose does not.
@@ -386,7 +482,7 @@ def marked(said: str, text: str) -> str:
 
 
 JOBS = {
-    "reviews": Job(repo_files, lambda item: fetch(item.url).decode(errors="replace"), review),
+    "reviews": Job(repo_files, source, review, private_withheld),
     "posts": Job(posts, post_text, claims()),
     "papers": Job(papers, paper_text, claims(PAPER)),
 }
