@@ -305,7 +305,7 @@ def the_state(lead: Lead, known: Lead, off: bool) -> Found:
         if answer.holds is None and was_named and not seen_to_lead:
             at = copied_at(holder)
             said = (*said, (f"the newest copy here of what {holder} held, made {ago(at)}, does not show" if at else f"there is no copy of what {holder} held to show")
-                    + f" that it took over: what it led since then, if it did, is missing and stays on {holder}'s disk")
+                    + f" that it took over: what it led since then, if it did, is missing. {STAYS_THERE.format(holder)}")
             passed_over, holder = (*passed_over, holder), known.before
             continue
         if answer.holds in (None, holder):
@@ -380,11 +380,14 @@ def confirmed(holder: str, why: str, then: str = "both lead") -> bool:
     return sys.stdin.readline().strip().lower() in ("y", "yes")
 
 
+STAYS_THERE = "It stays on the disk of {}, and deletes itself there 30 days after that machine is back"
+
+
 def from_a_copy(holder: str) -> list[str]:
     if not (at := copied_at(holder)):
         return [f"there is no copy of what {holder} held, so {here()} goes on from what it has itself; the rest is missing until {holder} is back"]
     said = [f"{holder} is off, and {here()} goes on from its copy of {clock(at)}, made {ago(at)}",
-            f"what changed on {holder} after that is missing: moves of the queue, what the hypervisor remembers, what the drain did. So are the earlier versions of the hypervisor's memory, which no copy holds. They stay on {holder}'s disk"]
+            f"what changed on {holder} after that is missing: moves of the queue, what the hypervisor remembers, what the drain did. So are the earlier versions of the hypervisor's memory, which no copy holds. {STAYS_THERE.format(holder)}"]
     put_back = [at for at, one in superseded.lying().items() if one.led_by == holder and one.lead is None]
     return [*said, *(f"the disk of {holder} was put back or replaced; what it had led until then is in {at}" for at in put_back)]
 
