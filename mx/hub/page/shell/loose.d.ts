@@ -6,3 +6,5 @@ interface Window { [read: string]: any }
 
 /** Of the house style's schemes.js, which the page loads beside this script. */
 declare function flipScheme(): void;
+/** Of its keys.js, loaded the same way. */
+declare function heldCtrl(show: (e: KeyboardEvent) => void, hide: () => void): void;
