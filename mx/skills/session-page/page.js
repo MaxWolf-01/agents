@@ -214,9 +214,9 @@ const stagedKey = (session) => "session-page:staged:" + session
 const STAGED = stagedKey(document.getElementById("session-id").dataset.session)
 // staged: each item's answer by its handle, {pick, act, note}; sent: when each item went in a batch,
 // which keeps it off the tasks until a turn that ended after the send is on the page; said: what each
-// sent item was staged with, for its answered row; asks, again: the marks and the staging of what the reader asked (asks.js);
+// sent item was staged with, for its answered row; asks, replies: the marks and the replies on what the reader asked (asks.js);
 // brought: the contexts before this one whose marks came along
-let state = { staged: {}, sent: {}, said: {}, earlier: [], asks: {}, again: {}, brought: [] }
+let state = { staged: {}, sent: {}, said: {}, earlier: [], asks: {}, replies: {}, brought: [] }
 let readable = true  // whether what the hub or this browser keeps could be read
 let loaded = !waiting, at = -1, open = false, reviewing = false, noting = null, noteField = null, noteDone = null, before = "", pending = null
 let unfiled = 0  // the files of a note the hub has not answered for yet
@@ -241,10 +241,15 @@ const goes = (h) => !!state.staged[h]
 // What was staged on an item this render no longer shows (a question settled meanwhile): kept until
 // it is sent, and sent after the rows' lines.
 const orphans = () => Object.keys(state.staged).filter((h) => !handles.has(h))
-const batch = () => [...items().map((r) => r.dataset.handle).filter(goes), ...orphans()].map(line).concat(asks.texts()).join("\n")
+// Each reply stands between blank lines, and a rule after the last keeps the box's words off it.
+const batch = () => {
+  const lines = [...items().map((r) => r.dataset.handle).filter(goes), ...orphans()].map(line).join("\n"), replies = asks.texts()
+  return [lines, ...replies, replies.length && words() && "---"].filter(Boolean).join("\n\n")
+}
 const words = () => (hub ? hub.words(window) : "").trim()
 
 let saving = Promise.resolve()
+let unsaved = 0  // the saves the hub has not answered yet, which a reload would throw away
 let changes = 0
 // Each save waits for the one before it, so the hub keeps the newest. Answers whether this one was kept.
 const persist = () => {
@@ -259,8 +264,10 @@ const persist = () => {
     try { localStorage.setItem(STAGED, JSON.stringify(doc)) } catch (e) { say(`not kept: this browser's storage refused it (${e.name})`); return Promise.resolve(false) }
     return Promise.resolve(true)
   }
+  unsaved++
   return (saving = saving.then(() => hub.save(window, doc))
-    .then((r) => { if (!r.ok) say(`not kept: ${r.error}`); return r.ok }, () => { say("not kept: the hub tab did not answer"); return false }))
+    .then((r) => { if (!r.ok) say(`not kept: ${r.error}`); return r.ok }, () => { say("not kept: the hub tab did not answer"); return false })
+    .finally(() => { unsaved--; if (!reloadWouldLose()) parent.pageFree?.(window) }))
 }
 // Whether what was staged is still being read, which says so: an answer taken before it is in would replace all of it.
 const reading = () => {
@@ -294,7 +301,7 @@ const take = (doc) => {
   const sent = Object.fromEntries(Object.entries(doc.sent || {}).filter(([h, t]) => handles.has(h) && !ended.some((e) => e > t)))
   state = { staged: doc.staged || {}, sent,
             said: Object.fromEntries(Object.entries(doc.said || {}).filter(([h]) => sent[h])), earlier: doc.earlier || [],
-            asks: doc.asks || {}, again: doc.again || {}, brought: doc.brought || [] }
+            asks: doc.asks || {}, replies: asks.kept(doc), brought: doc.brought || [] }
 }
 // What another session's page has staged, and staging there.
 const stagedOf = async (session) => {
@@ -391,7 +398,7 @@ window.waitingChanged = () => {
 }
 // the hub tab's side: the batch a send from the review carries, and the lines that went, which leave the tasks
 window.waitingBatch = () => (loaded ? batch() : "")
-window.waitingStaged = () => (loaded ? items().filter((r) => goes(r.dataset.handle)).length + orphans().length + asks.texts().length : 0)
+window.waitingStaged = () => (loaded ? items().filter((r) => goes(r.dataset.handle)).length + orphans().length + asks.unboxed() : 0)
 window.waitingSent = (text) => read.then(() => {
   // a line runs over several where its note does
   const sent = `\n${text}\n`, now = Date.now(), keys = inBand()
@@ -410,12 +417,21 @@ window.waitingSent = (text) => read.then(() => {
   waiting.scrollTop = 0
   if (keys) waiting.focus({ preventScroll: true })
 })
+// the replies, which its box shows, null until they are read; the words typed under one, or null to take it out; and the way to its question
+window.waitingReplies = () => (loaded ? asks.replies() : null)
+window.waitingReply = (id, words) => {
+  const set = () => { asks.setWords(id, words); draw() }
+  return loaded ? set() : read.then(set)
+}
+window.waitingReplied = (id) => asks.toReplied(id)
+window.linkQuotes = (within) => asks.quotes(within)
 // the review is open: the box's Enter sends what it shows, the batch with the box's words below it
 window.waitingReviewing = () => reviewing
 // the box's words changed as the user typed there: the review's message shows them, the rest of it left as it is
 window.waitingWords = () => { if (reviewing) review.querySelector(".message").outerHTML = message() }
-// a reload under a note being typed would take the field from under the reader's fingers, and one under a file being saved its path
-window.reloadWouldLose = () => noting !== null || unfiled > 0 || asks.editing()
+// a reload under a note being typed would take the field from under the reader's fingers, one under a file being saved its path, and one
+// under a save what it saves
+window.reloadWouldLose = () => noting !== null || unfiled > 0 || unsaved > 0 || asks.editing()
 
 const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 const picked = (row, s) => {
@@ -837,7 +853,7 @@ const fetchTurns = async (end) => {
   document.getElementById("strip").append(...marks)
   watchRuns(folds)
   watchTables(added)
-  added.forEach((b) => { tipTags(b); keepWritten(b) })
+  added.forEach((b) => { tipTags(b); keepWritten(b); asks.quotes(b) })
   document.getElementById("strip-more").hidden = !moreLink()
   dispatchEvent(new Event("turns"))
   refade()
@@ -1066,6 +1082,7 @@ document.addEventListener("click", (e) => {
 // a turn's button copies its record as written, as y does for the cursor's turn, and Y every record of the
 // session; a click on the button, which sits in the turn's summary, opens and closes nothing
 const sources = JSON.parse(document.getElementById("sources").textContent)
+asks.quotes(document)
 const copyTurn = (b) => {
   if (!b) { say("no turn yet"); return }
   write(sources[b.id], b.querySelector(".copy-turn"))

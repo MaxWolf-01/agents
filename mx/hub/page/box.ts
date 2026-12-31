@@ -2,6 +2,7 @@
 import type { Handoff } from "./contract.ts";
 import { leftWords, paneWords, stillRun, type Closing } from "./aside.ts";
 import { keyIn, type Net } from "./hosts.ts";
+import { ACT_ICONS, icon } from "./icons.ts";
 import { needs, type Placed } from "./rail.ts";
 import { copyWords, forkedWords, forkTitle, killedWords, notAnswering, paneRefusal, releasedWords, resumeTitle } from "./sessions.ts";
 import { dayClock } from "./times.ts";
@@ -56,6 +57,20 @@ export function under(b: Box, staged: number): (El<BoxDo> | string)[] {
     h("span", { className: "staged", textContent: `${say ? " · " : ""}${staged} staged: ${key} shows them with your text, ${key} again sends both` }),
     button("send the text alone", { alone: true }, "ctrl+enter; the answers stay staged", "alone")] : []), ...instead(b)];
 }
+/** A reply on the session's page to a question you asked: the turn it was asked in, your words there, and what you type under them. */
+export interface Reply {
+  id: string;
+  from: string;
+  quote: string;
+  words: string;
+}
+export type ReplyDo = { goTo: string } | { takeOut: string };
+/** What stands over a reply's field: the quote, which leads to its question, and the way to take the reply out. */
+export const replyHead = ({ id, from, quote }: Reply): El<ReplyDo>[] => [
+  h("button", { type: "button", className: "quoted", title: "go to the question, in its turn", do: { goTo: id } },
+    h("span", { className: "from", textContent: from }), h("span", { className: "words", textContent: quote })),
+  h("button", { type: "button", className: "out", title: "take the reply out; the question stays in the list of what you asked", ariaLabel: "take the reply out", do: { takeOut: id } }, icon(ACT_ICONS.close))];
+
 /** The words of its jump and close over it, null where the session runs in no pane; none of its acts reaches a host that does not answer. */
 export function panesOf(u: Box["u"]): { jump: string; close: string; reached: boolean } | null {
   const n = u?.state === "ended" ? 0 : u?.panes?.length ?? 0;
@@ -122,14 +137,14 @@ export function boxKey(e: { key: string; ctrlKey: boolean; shiftKey: boolean; al
 }
 const COMMAND = /^\/[\w:-]+(\s|$)/;
 /** What a send does. With answers staged on the session page, the first opens the page's review, which shows them with the box's words
- * below, and the next sends what it shows; `alone` sends the words and leaves the answers staged. A slash command goes alone too, since
+ * below, and the next sends what it shows; with replies alone, which the box shows itself, the first sends; `alone` sends the words and leaves the answers staged. A slash command goes alone too, since
  * Claude Code reads one only at a message's start. Where the last send is `stuck` in the session's input box and the words are still those,
  * it presses Enter there, as typing them again would put them in a second time. */
-export function sends(text: string, { stuck = null, alone = false, reviewing = false, staged = 0 }: { stuck?: string | null; alone?: boolean; reviewing?: boolean; staged?: number } = {}):
+export function sends(text: string, { stuck = null, alone = false, reviewing = false, staged = 0, replies = 0 }: { stuck?: string | null; alone?: boolean; reviewing?: boolean; staged?: number; replies?: number } = {}):
   "enter" | "batch" | "review" | "words" | null {
   if (stuck !== null && text === stuck) return "enter";
   if (!alone && reviewing) return "batch";
-  if (!alone && staged && !COMMAND.test(text)) return "review";
+  if (!alone && (staged || replies) && !COMMAND.test(text)) return staged ? "review" : "batch";
   return text.trim() ? "words" : null;
 }
 /** The batch staged on the session's page with the box's words below it, as one message. */

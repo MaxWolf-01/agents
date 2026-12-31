@@ -328,6 +328,11 @@ def environment(toy: Path, **extra: str) -> dict[str, str]:
     if not (bin_dir / "hosts").exists():
         (bin_dir / "hosts").write_text("#!/bin/sh\nexit 0\n")
         (bin_dir / "hosts").chmod(0o755)
+    # No machine keeps an order of workers (`queue`'s exit 4), so no check puts one in the machine's own queue, whose worker would
+    # then start for real, unless the check put a queue there.
+    if not (bin_dir / "queue").exists():
+        (bin_dir / "queue").write_text("#!/bin/sh\nexit 4\n")
+        (bin_dir / "queue").chmod(0o755)
     # The machine's slots are the check's own, never this machine's: a take is refused while
     # $HOME/slots-full exists, and each call is kept in $HOME/host-slots.calls with whether the
     # process it names carries its word, which is how the real one tells a live holder.
@@ -4493,6 +4498,7 @@ def test_a_spawn_handed_to_the_queue_starts_there_and_its_wait_sees_the_run_end(
     _, env = fake_remote(toy, MACHINES_FILE=str(toy.parent / "machines.json"), QUEUE_DIR=str(toy.parent / "queue"))
     user, _, machine = HERE.partition("@")
     queue, room = (toy.parent / "bin" / name for name in ("queue", "room"))
+    queue.unlink()
     queue.symlink_to(SKILL.resolve().parents[1] / "bin" / "queue")
     # What this machine has free is no matter of the check's.
     room.unlink()

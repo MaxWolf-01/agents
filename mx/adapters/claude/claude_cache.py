@@ -9,6 +9,11 @@ from transcripts import from_the_end
 
 HOLDS = ("dontAsk",)
 LIVES = {"ephemeral_1h_input_tokens": 3600, "ephemeral_5m_input_tokens": 300}
+HANDS_OFF = 300_000
+# Dollars per million tokens of input, of output and read from the cache, and what a write to the cache costs in inputs, by how long
+# it lives: https://platform.claude.com/docs/en/about-claude/pricing
+PRICES = {"claude-fable-5-2": (8, 40, 0.20), "claude-opus-5-6": (4, 20, 0.20), "claude-sonnet-5-6": (2, 10, 0.10)}
+WRITES = {3600: 2, 300: 1.25, 0: 0}
 
 
 def calls(transcript: Path) -> Iterator[CachedCall]:
@@ -29,8 +34,17 @@ def call(message: dict, at: float) -> CachedCall:
     usage = message["usage"]
     read, wrote = (usage.get(f"cache_{did}_input_tokens") or 0 for did in ("read", "creation"))
     written = usage.get("cache_creation") or {}
-    return CachedCall(at, message["model"], read, wrote, read + wrote + (usage.get("input_tokens") or 0),
-                      next((seconds for kind, seconds in LIVES.items() if written.get(kind)), 0))
+    fresh, output = usage.get("input_tokens") or 0, usage.get("output_tokens") or 0
+    lives = next((seconds for kind, seconds in LIVES.items() if written.get(kind)), 0)
+    cost = None if usage.get("speed") == "fast" else price(message["model"], read, wrote, lives, fresh, output)
+    return CachedCall(at, message["model"], read, wrote, read + wrote + fresh, output, lives, cost)
+
+
+def price(model: str, read: int = 0, wrote: int = 0, lives: int = 3600, fresh: int = 0, output: int = 0) -> float | None:
+    if model not in PRICES:
+        return None
+    given, answered, cached = PRICES[model]
+    return (read * cached + wrote * given * WRITES[lives] + fresh * given + output * answered) / 1e6
 
 
 def renewal(session: str) -> list[str]:

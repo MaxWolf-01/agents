@@ -141,7 +141,7 @@
     ...(asks.rows.length ? [
       { group: "you asked", key: "U", short: "first", does: "go to the first question you asked", at: true, run: () => { setView("tasks"); fold(false); asks.step(1) } },
       { group: "you asked", key: "s", short: "seen", does: "mark the question seen, or pin it", at: onAsked("pin"), run: () => asks.pin(asked()) },
-      { group: "you asked", key: "w", short: "ask again", does: "ask the question again with your next message", at: onAsked("again"), run: () => asks.again(asked()) },
+      { group: "you asked", key: "w", short: "reply", does: "reply to the question, or ask it again, with your next message", at: onAsked("reply"), run: () => asks.reply(asked()) },
     ] : []),
 
     { group: "open", key: digits.slice(1), short: "artefact", does: "open the turn's nth artefact, or the open card's", at: true, run: (e) => nth(e.key) },

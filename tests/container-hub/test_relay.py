@@ -67,7 +67,35 @@ def test_a_page_too_large_to_keep_costs_none_of_those_kept(w: InProcess, peer: P
     assert peer.brought == ["/a", "/b"]
 
 
-def test_a_silent_peer_answers_at_once_from_last_read_and_coalesces_one_ask(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def ended(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> queue.Queue:
+    """Gets the path of each ask behind an answer as that ask ends, once its listeners are told."""
+    ended, run_ask = queue.Queue(), w.hub.peers.run_ask
+
+    def run_and_say(host, path, target, headers):
+        try:
+            run_ask(host, path, target, headers)
+        finally:
+            ended.put(path)
+
+    monkeypatch.setattr(w.hub.peers, "run_ask", run_and_say)
+    return ended
+
+
+def an_end(ended: queue.Queue) -> str:
+    try:
+        return ended.get(timeout=30)
+    except queue.Empty:
+        pytest.fail("no ask behind an answer ended within 30 s")
+
+
+def told(q: queue.Queue) -> list[dict]:
+    return [q.get_nowait() for _ in range(q.qsize())]
+
+
+def test_a_silent_peer_answers_at_once_from_last_read_and_coalesces_one_ask(
+    w: InProcess, ended: queue.Queue, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     hub = w.hub
     hub.peers.sockets["laptop"] = w.home / "laptop.sock"
     old_body = {"units": [{"unit": "s1", "session": "s1", "state": "idle"}], "usage": [], "host": "laptop"}
@@ -75,14 +103,13 @@ def test_a_silent_peer_answers_at_once_from_last_read_and_coalesces_one_ask(w: I
     t0 = w.clock.now
     hub.peers.reads["laptop"] = {"/api/hub": {"at": t0, "body": old_body}}
 
-    started, release = threading.Event(), threading.Event()
+    release = threading.Event()
     calls: list[str] = []
     reply = [new_body]
 
     def blocked_request(host, method, target, headers, body, timeout):
         calls.append(target)
-        started.set()
-        release.wait(5)
+        release.wait(30)
         raw = json.dumps(reply[0]).encode()
         got = http.client.HTTPMessage()
         got["Content-Type"] = "application/json"
@@ -95,10 +122,7 @@ def test_a_silent_peer_answers_at_once_from_last_read_and_coalesces_one_ask(w: I
     try:
         began = time.monotonic()
         answers = [hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {}) for _ in range(5)]
-        elapsed = time.monotonic() - began
-        assert elapsed < 0.1
-        assert started.wait(2)
-        assert len(calls) == 1, "concurrent tabs coalesce into one peer ask"
+        assert ended.empty() and time.monotonic() - began < other_hubs.READ_WAIT, "the relay waited for the peer"
         for code, said in answers:
             assert code == 200
             assert said["units"][0]["state"] == "idle"
@@ -106,23 +130,24 @@ def test_a_silent_peer_answers_at_once_from_last_read_and_coalesces_one_ask(w: I
 
         # When the peer answers with a different body, listeners are told via wake + queue
         release.set()
-        assert select.select([wake], [], [], 2)[0]
-        os.eventfd_read(wake)
-        events = [q.get_nowait() for _ in range(q.qsize())]
-        assert {"type": "disk", "units": []} in events
+        assert an_end(ended) == "/api/hub"
+        assert calls.count("/api/hub") == 1, "concurrent tabs coalesce into one peer ask"
+        assert select.select([wake], [], [], 0)[0]
+        assert {"type": "disk", "units": []} in told(q)
         code, fresh = hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {})
         assert code == 200 and fresh["units"][0]["state"] == "busy" and "stale" not in fresh
+        an_end(ended)
 
         # An unchanged re-ask emits no disk event (no refresh loop), including right after a peer recovers from failure
         hub.peers.failed["laptop"] = (TimeoutError("timed out"), 5.0, time.monotonic() - 2.0)
-        while not q.empty():
-            q.get_nowait()
+        told(q)
+        os.eventfd_read(wake)
         w.clock.tick(10)  # past fresh window so it asks again and marks stale
         code, cached = hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {})
         assert code == 200 and "unreachable" in cached
-        assert select.select([wake], [], [], 2)[0]
-        os.eventfd_read(wake)
-        events = [q.get_nowait() for _ in range(q.qsize())]
+        an_end(ended)
+        assert select.select([wake], [], [], 0)[0]
+        events = told(q)
         assert all(e["type"] != "disk" for e in events)
         assert any(e["type"] == "fresh" and "heard_at" in e for e in events)
     finally:
@@ -132,16 +157,14 @@ def test_a_silent_peer_answers_at_once_from_last_read_and_coalesces_one_ask(w: I
 
 
 def test_a_never_answered_silent_peer_answers_at_once_and_marks_unreachable_once_timed_out(
-    w: InProcess, monkeypatch: pytest.MonkeyPatch,
+    w: InProcess, ended: queue.Queue, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     hub = w.hub
     hub.peers.sockets["silent"] = w.home / "silent.sock"
     release = threading.Event()
-    calls: list[str] = []
 
     def silent_request(host, method, target, headers, body, timeout):
-        calls.append(target)
-        release.wait(5)
+        release.wait(30)
         raise TimeoutError("timed out")
 
     monkeypatch.setattr(hub.peers, "peer_request", silent_request)
@@ -152,25 +175,26 @@ def test_a_never_answered_silent_peer_answers_at_once_and_marks_unreachable_once
         began = time.monotonic()
         code, index = hub.relay_kept_answer("silent", "/api/hub", "/api/hub", {})
         u_code, _ = hub.relay_kept_answer("silent", "/api/u/s1", "/api/u/s1", {})
-        assert time.monotonic() - began < 0.1
+        assert ended.empty() and time.monotonic() - began < other_hubs.READ_WAIT, "the relay waited for the peer"
         assert code == 200 and index["units"] == [] and index["read_at"] is None and index["stale"] == {"at": None}
         assert u_code == 503
 
         release.set()
-        assert select.select([wake], [], [], 2)[0]
-        os.eventfd_read(wake)
-        events = [q.get_nowait() for _ in range(q.qsize())]
-        assert any(e["type"] == "unreachable" and not e["slow"] for e in events)
+        assert {an_end(ended), an_end(ended)} == {"/api/hub", "/api/u/s1"}
+        assert select.select([wake], [], [], 0)[0]
+        assert any(e["type"] == "unreachable" and not e["slow"] for e in told(q))
 
+        release.clear()
+        err, wait, _ = hub.peers.failed["silent"]
+        hub.peers.failed["silent"] = err, wait, time.monotonic() - 2.0  # past the second in which nothing is asked again
         began = time.monotonic()
         code, failed = hub.relay_kept_answer("silent", "/api/hub", "/api/hub", {})
-        assert time.monotonic() - began < 0.1
+        assert ended.empty() and time.monotonic() - began < other_hubs.READ_WAIT, "the relay waited for the peer"
         assert code == 502 and failed["unreachable"]["at"] is None and not failed["unreachable"]["slow"]
 
         # Per-unit reads do not start a background ask while the peer's index has failed
-        before = len(calls)
-        u_code, u_failed = hub.relay_kept_answer("silent", "/api/u/s1", "/api/u/s1", {})
-        assert u_code == 502 and len(calls) == before
+        assert not hub.peers.ask_behind("silent", "/api/u/s1", "/api/u/s1", {})
+        assert hub.relay_kept_answer("silent", "/api/u/s1", "/api/u/s1", {})[0] == 502
     finally:
         release.set()
         hub.peers.leave_relay("silent", q)

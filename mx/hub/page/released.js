@@ -1,4 +1,4 @@
-// translated from 08ccd611ca9b3c883f845fa4dcf82b720a7b49e11c9d038bbe65555493ef5c22
+// translated from 05c4c5c47604bc93cb71ba038922d9efd9c97d00cd3b06e2ebff3da00729ff78
 // mx/hub/page/main.ts
 import { createWorkspace, createDocument, layout as L } from "__TRELLIS__/index.js";
 
@@ -699,7 +699,7 @@ function queueEntry(q, picked) {
   return [h("button", {
     className: `queue-entry${picked ? " current" : ""}`,
     do: { pick: QUEUE },
-    title: `${list.length} wait on you, ${list.length - unranked(list)} of them ranked: the few to start now first, the rest one key away. ctrl+alt+space opens it over any view`
+    title: `${list.length} wait on you, ${list.length - unranked(list)} of them ranked: the few to start now first, the rest one key away. super+w opens it over any view`
   }, h("span", { textContent: "waiting on you" }), h("span", { className: next ? "q new" : "q", textContent: next ? `${next} now · ${list.length}` : list.length || "" })), h("div", { className: "sep" })];
 }
 var holds = (q) => q.all.length > 0 || appointments(q.read, q.now).length > 0;
@@ -2423,7 +2423,7 @@ var ROWS2 = [
   { acts: { o: "openFocusedInTab" }, words: "the focused page as a browser tab" },
   { keys: "ctrl+alt+0", words: "home: the sessions by project, as the hub's name on the rail and its home entry go to" },
   { acts: { y: "turnHours" }, words: "the agent hours by week as a table, on the homepage, the keyboard on its copy, so enter copies it as text; again, back to the charts" },
-  { keys: "ctrl+alt+space", acts: { " ": "toggleQueue" }, words: "what waits on you over any view, and away again: the few to start now, or the plan on the urgent × important matrix (p swaps them, n has what waits ranked now); hold ctrl for its keys. The home's first entry opens the same in the home" },
+  { keys: "super+w", words: "what waits on you over any view, and away again: the few to start now, or the plan on the urgent × important matrix (p swaps them, n has what waits ranked now); hold ctrl for its keys. The home's first entry opens the same in the home" },
   { acts: { c: "openStarter" }, words: "start a session, on the host the form names, in a new window of its tmux session hub, as the + beside the rail's search does; esc folds the form away" },
   { keys: "type, ↑ ↓", words: "in the start form's line: find a project as fzf would, and the next, previous one found (ctrl+j / k too), which is the pick; a word naming a model, effort or mode sets it, a model with the base harness it runs on, @host a host, #profile a profile, m:name another model" },
   { keys: "tab, enter", words: "in the start form's line: take the @ or # completion offered; enter takes the project and goes to the first prompt, ↓ then to the rows" },
@@ -2454,6 +2454,8 @@ function pageKeys(json) {
 }
 var MODIFIERS = ["Control", "Alt", "AltGraph", "Shift", "Meta"];
 function pressed(e, pinning) {
+  if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "w")
+    return { does: e.repeat ? { nothing: true } : { act: "toggleQueue" }, pinning: false, unlooks: true };
   const held = e.ctrlKey && e.altKey, modifier = MODIFIERS.includes(e.key), digit = held && /^Digit\d$/.test(e.code);
   const does = held ? keyOf2(e, pinning) : null;
   return { does, pinning: pinning && (modifier || digit && e.shiftKey), unlooks: held && !modifier && !(does && ("zoom" in does)) };
@@ -2500,6 +2502,7 @@ function targetOf(net, href, U) {
   return { host, target: toHost(net, host, href.startsWith(`${net.origin}/`) ? href.slice(net.origin.length) : href) };
 }
 var WAITING = "/#waiting";
+var listAsked = (hash) => hash === "#waiting" ? "show" : hash === "#waiting-toggle" ? "toggle" : null;
 function within3(net, href, U) {
   if (href === net.origin + WAITING)
     return { waiting: true };
@@ -2571,7 +2574,7 @@ var toldBy = (net, host, ev) => ({
   ...ev.units && { units: ev.units.map((k) => keyIn(net, host, k)) },
   ...ev.url && { url: under(net, host, ev.url) }
 });
-var forPages = (ev) => ["page", "landscape", "landscape-view"].includes(ev.type);
+var forPages = (ev) => ["page", "landscape", "landscape-view", "queue-away"].includes(ev.type);
 var changedBy = (ev) => ev.units ?? (["added", "reopened", "listed", "close"].includes(ev.type) && ev.unit ? [ev.unit] : []);
 var alongTo = (ev, current, gone) => ev.type === "handed-off" && ev.unit === (current ?? gone) ? ev.to : null;
 var boardOpens = (ev, hidden) => ev.by !== "user" && !hidden;
@@ -2764,7 +2767,7 @@ var ownRead = null;
 var details = new Map;
 var state = { units: [], members: [] };
 var kept2 = history.state;
-var waitingAsked = `${location.pathname}${location.hash}` === WAITING;
+var waitingAsked = listAsked(location.hash);
 var { asked, current: startsIn } = starts(location.pathname, kept2, localStorage.getItem("hub:current"));
 var current = startsIn;
 var goneUnit = null;
@@ -4884,6 +4887,7 @@ var Q = {
   project: "",
   sel: null,
   open: false,
+  raised: false,
   last: null,
   sent: new Map,
   failed: new Map,
@@ -5058,7 +5062,7 @@ var QUEUE_ACTS = {
   enter: (i) => {
     if (!i.u)
       return note(`${plain(i.title)}: no session asks it`);
-    closeQueue({ stepped: true });
+    closeQueue({ stepped: true, wentOn: true });
     frameUnit(i.u.unit);
   },
   pane: async (i) => {
@@ -5244,12 +5248,22 @@ function openQueue({ stepped = false } = {}) {
   drawQueue(true);
   overlay.querySelector(".qc")?.focus();
 }
-function closeQueue({ stepped = false } = {}) {
+function raiseQueue(asks) {
+  if (Q.open && asks === "toggle")
+    return closeQueue();
+  if (!Q.open)
+    openQueue();
+  Q.raised = true;
+}
+function closeQueue({ stepped = false, wentOn = false } = {}) {
   if (!Q.open)
     return;
   if (phone() && !stepped && history.state?.queue)
     return history.back();
   Q.open = false;
+  if (Q.raised)
+    post(home, "/api/queue/away", { back: !wentOn });
+  Q.raised = false;
   Q.later = null;
   drawQueue(true);
   Q.from?.focus?.();
@@ -5258,7 +5272,7 @@ function drawOverlay() {
   overlay.classList.toggle("on", Q.open);
   if (!Q.open)
     return overlay.replaceChildren();
-  const box = mount(h("div", { className: "qc", role: "dialog", ariaLabel: "what waits on you", tabIndex: 0, dataset: { keys: "", view: Q.view } }, h("div", { className: "qc-body" }), h("button", { className: "qc-close", title: "closes it; ctrl+alt+space opens it again", ariaLabel: "close", do: { close: true } }, icon(QUEUE_ICONS.x, "i"), h("kbd", { className: "q-k", textContent: "esc" }))), onQueue);
+  const box = mount(h("div", { className: "qc", role: "dialog", ariaLabel: "what waits on you", tabIndex: 0, dataset: { keys: "", view: Q.view } }, h("div", { className: "qc-body" }), h("button", { className: "qc-close", title: "closes it; super+w opens it again", ariaLabel: "close", do: { close: true } }, icon(QUEUE_ICONS.x, "i"), h("kbd", { className: "q-k", textContent: "esc" }))), onQueue);
   box.addEventListener("keydown", (e) => {
     if (listKeys(e) || e.key !== "Escape" || e.target.matches("textarea"))
       return;
@@ -6226,7 +6240,7 @@ var TOOLS_STYLE = `
   .hub-tools .zoom .pct { min-width: 4ch; text-align: center; }
   /* at phone width the bar keeps to the screen's width: no zoom, no model, and no keys, which a phone has none of;
      what is left gives way before the page's own buttons, its view toggle above all */
-  .hub-phone .hub-tools .zoom, .hub-phone .hub-tools .ran, .hub-phone kbd:not(.n), .hub-phone .bar #keys { display: none; }
+  .hub-phone .hub-tools .zoom, .hub-phone .hub-tools .ran, .hub-phone kbd:not(.n), .hub-phone .bar [aria-label^="about this page"] { display: none; }
   .hub-phone .bar { gap: 4px; padding: 0 10px; }
   .hub-phone .hub-tools { flex: 0 1 auto; min-width: 0; overflow: hidden; gap: 10px; margin-right: 0; }`;
 function sessionTools(U, doc = sessionDoc(U)) {
@@ -7111,6 +7125,11 @@ function openOnPhone(U, url, title) {
   drawPhone();
 }
 addEventListener("popstate", async (e) => {
+  const asks = listAsked(location.hash);
+  if (begun && !e.state && asks) {
+    record("replaceState");
+    return raiseQueue(asks);
+  }
   if (!e.state || !begun)
     return location.reload();
   const was = e.state, here = () => history.state?.unit === was.unit, now = () => named(state.units, was.unit)?.unit ?? was.unit;
@@ -7365,7 +7384,7 @@ function begin(sought = false) {
   if (phone())
     tab.moved ? drawPhone() : startPhone(arrived);
   if (waitingAsked)
-    openQueue();
+    raiseQueue(waitingAsked);
   painted().then(tabDrawn);
 }
 if (answered3)

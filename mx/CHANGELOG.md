@@ -1,3 +1,20 @@
+## 1.10.0
+
+- feat(hub): the list of what waits opens with Super+W in the tab too, and Ctrl+Alt+Space is left to Vibe Typer
+  The tab answers Super+W itself where the desktop does not take it first. Beside it, the push checks of dispatch turn git's background maintenance off on their fake remote too, where git 2.56 was found still running.
+- feat(session-page): a wide window's free width goes to the questions, and a turn takes the height of its text
+  The turns stop at about half the page and the questions take what is left. A turn's margin holds its time and how full the context was; the rest opens as a card on hover, on a press or with `m`: the tokens by kind with their shares drawn, the context against its limit, and the size of what the user typed. "chat" is gone, a turn's number stands beside its title, and the copy buttons are icons. The status record keeps the context's limit for it.
+- feat: Claude runs on the Antigravity plan too, by a model's name and as pick-model's last resort
+  `agy/claude-opus-5-5` starts Claude on Antigravity's plan in `dispatch ctl spawn`, `spawn`, `model-runs` and `sessions start`, and `spawn` runs on Antigravity at all. `pick-model` answers it once every model a row lists is full, and says that it is Opus 5.5 and not 5.6. The drain's reviews, posts and papers may use that week after Gemini's.
+- feat(hub): the list of what waits is opened by the tab's address, and says how it was closed
+  An open hub tab sent to #waiting shows the list over the view it is at, and #waiting-toggle puts it away again. How such a list was closed goes to POST /api/queue/away, which tells /events/pages, so that a key of the desktop (dotfiles, desktop/hub-key) can take max back to where he was.
+- A rating can be any of up to nine tags
+  `ratings` gets a tags scale, one key a tag, which the picture filter's check set is labelled on.
+- A hand-off that is due is asked for as soon as possible, not now
+  The notice a session gets at 600k tokens says "as soon as possible" where it said "now" (max, 2026-12-31).
+- A release redraws the pages of idle sessions
+- The session page opens and closes detail with o and O
+
 ## 1.9.0
 
 - A session goes on in a fresh context by itself, when it judges that right, on the same page and under the same name
