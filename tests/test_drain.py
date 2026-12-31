@@ -1604,7 +1604,7 @@ def test_every_job_of_this_repo_loads_and_those_on_antigravity_are_the_ones_clea
     assert errors == []
     for job in jobs.values():
         assert all(os.access(part, os.X_OK) for part in job.command if part.startswith(str(drain.REPO)))
-    # A name more is a decision: whatever such a job reads on Antigravity has to be public text.
+    # A name more is max's decision. What these read is public text, and of his private repos what drain/read-public reviews.
     assert {name for name, job in jobs.items() if BUDGET in job.budgets} == {"papers", "posts", "reviews", "talks", "videos"}
     assert {name for name, job in jobs.items() if "agy/3p" in job.budgets} == {"papers", "posts", "reviews"}
 

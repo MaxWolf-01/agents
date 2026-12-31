@@ -19,7 +19,8 @@ from check import bin_module
 ROOT = Path(__file__).resolve().parent.parent
 public = bin_module("read-public", where=ROOT / "drain")
 API, RAW = "https://api.github.com", "https://raw.githubusercontent.com/max"
-REPO = {"name": "tool", "fork": False, "archived": False, "pushed_at": "2999-01-01T00:00:00Z", "default_branch": "main", "size": 9}
+REPO = {"name": "tool", "fork": False, "archived": False, "pushed_at": "2999-01-01T00:00:00Z", "default_branch": "main", "size": 9,
+        "private": False, "owner": {"login": "max"}}
 FEED = """<rss xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><link>https://b.example</link>
 <item><title>Old</title><link>http://b.example/old</link><pubDate>Mon, 06 Jan 2020 10:00:00 GMT</pubDate></item>
 <item><title>Kites &amp; wind</title><link> https://b.example/kites </link><dc:date>2999-01-01</dc:date></item>
@@ -34,12 +35,17 @@ def blob(path: str, sha: str = "1", size: int = 5000, mode: str = "100644") -> d
 
 @pytest.fixture
 def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
-    """`web` answers a URL with a text or raises what it holds, `asked` keeps what the model was given, `one` and `left` call a job."""
-    desk = SimpleNamespace(web={}, fetched=[], asked=[], systems=[], budget="agy/gemini", drew_on=[], answers=iter(()), home=tmp_path, monkeypatch=monkeypatch)
+    """`web` answers a URL with a text or raises what it holds, `signed` keeps the URLs asked for with `login`, `telemetry` is why private code
+    may not be sent, `asked` keeps what the model was given, `one` and `left` call a job."""
+    desk = SimpleNamespace(web={}, fetched=[], signed=[], login={"Authorization": "Bearer key"}, telemetry="", asked=[], systems=[], budget="agy/gemini", drew_on=[], answers=iter(()), home=tmp_path, monkeypatch=monkeypatch)
 
     def fetch(url: str, headers: dict | None = None) -> bytes:
         desk.fetched.append(url)
-        said = desk.web.get(url.partition("?")[0], public.Failed(f"{url}: HTTP 404"))
+        if "Authorization" in (headers or {}):
+            desk.signed.append(url)
+        if "/git/blobs/" in url and "raw" not in (headers or {}).get("Accept", ""):
+            return json.dumps({"encoding": "base64"}).encode()
+        said = desk.web.get(url) or desk.web.get(url.partition("?")[0], public.Failed(f"{url}: HTTP 404"))
         if isinstance(said, Exception):
             raise said
         return said if isinstance(said, bytes) else (said if isinstance(said, str) else json.dumps(said)).encode()
@@ -61,7 +67,7 @@ def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
         desk.printed = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
         return e.value.code
 
-    for name, value in {"DIR": tmp_path, "OWNER": "max", "fetch": fetch, "ask": ask}.items():
+    for name, value in {"DIR": tmp_path, "OWNER": "max", "fetch": fetch, "ask": ask, "login": lambda: desk.login, "telemetry": lambda: desk.telemetry}.items():
         monkeypatch.setattr(public, name, value)
     monkeypatch.delenv("DRAIN_ASIDE", raising=False)
     desk.one, desk.left, desk.ends = lambda job: run(job, one=True), lambda job: run(job, left=True)[0], ends
@@ -77,7 +83,7 @@ def older(desk, job: str, days: float) -> None:
 
 
 def repos(desk, *files: dict, **repo: object) -> None:
-    desk.web |= {f"{API}/users/max/repos": [REPO | repo], f"{API}/repos/max/tool/git/trees/main": {"tree": list(files)}}
+    desk.web |= {f"{API}/user/repos": [REPO | {"name": "asleep", "private": True, "archived": True}], f"{API}/users/max/repos": [REPO | repo], f"{API}/repos/max/tool/git/trees/main": {"tree": list(files)}}
     desk.web |= {f"{RAW}/tool/main/{f['path']}": f"text of {f['path']}" for f in files}
 
 
@@ -117,6 +123,155 @@ def test_a_file_that_changed_is_read_again_after_30_days_and_is_new(desk) -> Non
     assert desk.left("reviews") == {"new": 0, "backfill": 0}
     older(desk, "reviews", 31)
     assert desk.left("reviews") == {"new": 1, "backfill": 0}
+
+
+def private(desk, *names: str, text: str = "private text", **repo: object) -> None:
+    """Has GitHub hold these private repos, each with one file, for whoever is signed in."""
+    desk.web[f"{API}/user/repos"] = [REPO | {"name": name, "private": True} | repo for name in names]
+    for name in names:
+        desk.web |= {f"{API}/repos/max/{name}/git/trees/main": {"tree": [blob("main.py", sha=f"sha-{name}", size=9000)]},
+                     f"{API}/repos/max/{name}/git/blobs/sha-{name}": text}
+
+
+def listed(desk) -> list[str]:
+    return [i["id"] for i in json.loads((desk.home / "read-public/reviews/list.json").read_text())]
+
+
+def test_a_private_repo_of_his_is_reviewed_and_the_login_goes_to_it_alone(desk) -> None:
+    repos(desk, blob("a.py"))
+    private(desk, "skilltree")
+    assert desk.left("reviews") == {"new": 0, "backfill": 2}
+    assert desk.one("reviews")[1]["item"] == "skilltree:main.py" and "private text" in desk.asked[0]
+    desk.one("reviews")
+    assert "text of a.py" in desk.asked[-1]
+    assert list(dict.fromkeys(url.partition("?")[0] for url in desk.signed)) == [
+        f"{API}/user/repos", f"{API}/repos/max/skilltree/git/trees/main", f"{API}/repos/max/skilltree/git/blobs/sha-skilltree"]
+
+
+def test_no_repo_that_is_left_out_is_ever_listed_private_or_public(desk) -> None:
+    out = ["secrets", "knowledge-base", "jarvis-vault", "agent-repos", "helferline-workspace", "Helferline", "funke-intranet"]
+    repos(desk, blob("a.py"))
+    private(desk, "skilltree", *out)
+    desk.web[f"{API}/users/max/repos"] += [REPO | {"name": name} for name in out]
+    desk.left("reviews")
+    assert listed(desk) == ["tool:a.py", "skilltree:main.py"]
+    assert not [url for url in desk.fetched if any(f"/{name}/" in url for name in out)]
+
+
+def test_a_repo_of_another_owner_that_his_login_reaches_is_not_listed(desk) -> None:
+    repos(desk, blob("a.py"))
+    private(desk, "backend", owner={"login": "employer"})
+    desk.left("reviews")
+    assert listed(desk) == ["tool:a.py"]
+
+
+def test_private_repos_past_the_first_page_are_listed(desk) -> None:
+    repos(desk, blob("a.py"))
+    private(desk, "skilltree")
+    page = f"{API}/user/repos?visibility=private&per_page=100&page="
+    desk.web |= {page + "1": [REPO | {"name": f"old{n}", "private": True, "archived": True} for n in range(100)],
+                 page + "2": desk.web[f"{API}/user/repos"]}
+    desk.left("reviews")
+    assert listed(desk) == ["tool:a.py", "skilltree:main.py"]
+
+
+def test_private_code_waits_while_telemetry_is_on_and_the_count_says_why(desk) -> None:
+    repos(desk, blob("a.py"))
+    private(desk, "skilltree")
+    desk.telemetry = "telemetry is on"
+    assert desk.left("reviews") == {"new": 0, "backfill": 1, "waiting": ["private repos are left out: telemetry is on"]}
+    assert desk.one("reviews")[1]["item"] == "tool:a.py"
+    assert desk.ends("reviews", one=True) == 3 and not [text for text in desk.asked if "private text" in text]
+    desk.telemetry = ""
+    os.utime(desk.home / "read-public/reviews/telemetry.json", (time.time() - 7200,) * 2)
+    assert desk.one("reviews")[1]["item"] == "skilltree:main.py"
+
+
+def test_telemetry_is_asked_for_anew_as_a_private_file_is_sent(desk) -> None:
+    repos(desk, blob("a.py"))
+    private(desk, "skilltree")
+    assert desk.left("reviews") == {"new": 0, "backfill": 2}
+    desk.telemetry = "telemetry is on"
+    os.utime(desk.home / "read-public/reviews/telemetry.json", (time.time() - 120,) * 2)
+    assert desk.one("reviews")[-1]["item"] == "tool:a.py"
+    assert desk.left("reviews") == {"new": 0, "backfill": 0, "waiting": ["private repos are left out: telemetry is on"]}
+
+
+def test_without_a_login_the_public_repos_are_reviewed_and_the_count_says_so(desk) -> None:
+    repos(desk, blob("a.py"))
+    desk.login = {}
+    assert desk.left("reviews") == {"new": 0, "backfill": 1, "waiting": ["private repos are left out: gh has no login here"]}
+
+
+@pytest.mark.parametrize(("answer", "why"), [(public.Failed("HTTP 401"), "GitHub refused gh's login: HTTP 401"), ([], "GitHub shows gh's login no private repo of max's")])
+def test_a_login_that_reaches_no_private_repo_leaves_the_public_ones_reviewed_and_the_count_says_so(desk, answer, why: str) -> None:
+    repos(desk, blob("a.py"))
+    desk.web[f"{API}/user/repos?visibility=private&per_page=100&page=1"] = desk.web[f"{API}/user/repos"] = answer
+    assert desk.left("reviews") == {"new": 0, "backfill": 1, "waiting": [f"private repos are left out: {why}"]}
+
+
+def test_private_code_that_comes_to_a_standing_list_is_not_new_and_skilltree_goes_first(desk) -> None:
+    repos(desk, blob("large.py", size=90_000))
+    desk.login = {}
+    desk.left("reviews")
+    older(desk, "reviews", 1)
+    desk.login = {"Authorization": "Bearer key"}
+    private(desk, "jarvis", "skilltree")
+    assert desk.left("reviews") == {"new": 0, "backfill": 3}
+    assert [desk.one("reviews")[1]["item"] for _ in range(3)] == ["skilltree:main.py", "tool:large.py", "jarvis:main.py"]
+
+
+@pytest.mark.parametrize(("secret", "says"), [
+    ("ghp_" + "aB3dE5gH7j" * 4, "github_token on line 2"),
+    ("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\nhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----", "private_key on line 2"),
+    ('-----BEGIN PRIVATE KEY-----\\n"\n  "MIIEvQIBADANBgkqhk\\n"\n  "-----END PRIVATE KEY-----', "private_key on line 2"),
+    ('DB_PASSWORD = "Tr0ub4dor&3"', "password on line 2"), ("password: 'correct-horse-battery-staple'", "password on line 2"),
+    ("postgres://max:Tr0ub4dor3xyz@db.example/app", "password_in_url on line 2")])
+def test_a_file_that_holds_a_secret_is_not_sent_and_its_result_says_where(desk, secret: str, says: str) -> None:
+    repos(desk, blob("a.py", size=7000), blob("b.py"))
+    text = f'import os\nheld = """{secret}"""\n'
+    desk.web[f"{RAW}/tool/main/a.py"] = text
+    private(desk, "skilltree", text=text)
+    assert desk.one("reviews")[-1]["item"] == "tool:b.py", "the next one is read"
+    assert desk.asked and not [text for text in desk.asked if secret in text]
+    held = [said for said in desk.results("reviews") if says in said]
+    assert len(held) == 2 and not [said for said in held if secret in said]
+    assert desk.ends("reviews", one=True) == 3
+
+
+def test_code_that_only_speaks_of_secrets_is_sent(desk) -> None:
+    text = 'PASSWORD = "changeme"\nurl = f"postgres://{user}:{password}@db"\nif "-----BEGIN PRIVATE KEY-----" in text: pass\ntoken = os.environ["TOKEN"]\n'
+    repos(desk, blob("a.py"))
+    desk.web[f"{RAW}/tool/main/a.py"] = text
+    desk.one("reviews")
+    assert text in desk.asked[0]
+
+
+@pytest.mark.parametrize(("answer", "says"), [(True, "Google may train"), (False, ""), ("no agy here", "could not be read: no agy here")])
+def test_private_code_is_free_to_go_only_where_telemetry_reads_off(monkeypatch: pytest.MonkeyPatch, answer: bool | str, says: str) -> None:
+    monkeypatch.setattr(sys, "path", [str(ROOT / "mx/adapters"), *sys.path])
+    import base_harness
+
+    def telemetry() -> bool:
+        if isinstance(answer, str):
+            raise base_harness.Unread(answer)
+        return answer
+
+    monkeypatch.setattr(base_harness.ADAPTERS["agy"], "telemetry", telemetry)
+    said = public.telemetry()
+    assert says in said and bool(said) == bool(says)
+
+
+@pytest.mark.parametrize(("token", "header"), [("key\n", {"Authorization": "Bearer key"}), ("", {}), (None, {})])
+def test_the_login_is_the_one_gh_holds(monkeypatch: pytest.MonkeyPatch, token: str | None, header: dict) -> None:
+    def run(command, **_):
+        if token is None:
+            raise FileNotFoundError("gh")
+        assert command == ["gh", "auth", "token", "--hostname", "github.com"], "a token of another host's stays here"
+        return SimpleNamespace(stdout=token)
+
+    monkeypatch.setattr(public.subprocess, "run", run)
+    assert public.login() == header
 
 
 @pytest.mark.parametrize("repo", [{"fork": True}, {"archived": True}, {"pushed_at": "2020-01-01T00:00:00Z"}, {"size": 0}])
