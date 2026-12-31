@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from base_harness import running
+from base_harness import own_name, running
 from operation_run import Refused
 
 ADAPTER_DEFINES = ("interactive", "held_up", "held_by", "UNATTENDED", "accounts")
@@ -31,7 +31,7 @@ def interactive(name: str, directory: Path, prompt: str, model: str = "", effort
     is `prompt`. An empty `model`, `effort` or `account` is the one the environment has."""
     adapter = running(model)
     env = environment(adapter, account)
-    return Opening(adapter.interactive(name, prompt, model, effort), adapter.held_by(alone=False), env, adapter.held_up(directory.absolute(), env))
+    return Opening(adapter.interactive(name, prompt, own_name(model), effort), adapter.held_by(alone=False), env, adapter.held_up(directory.absolute(), env))
 
 
 def one_shot(model: str, effort: str = "", account: str = "", writes: str = "", commands: tuple[str, ...] = (), kind: str = "") -> Opening:

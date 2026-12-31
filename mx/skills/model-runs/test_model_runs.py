@@ -1145,6 +1145,35 @@ def test_an_agy_run_skips_its_permissions_on_an_isolated_host(tmp_path: Path, mo
     assert run.cwd is None and "HOME" not in run.env
 
 
+def test_a_subagent_on_agy_has_its_prompt_its_plugin_and_the_users_files_in_a_home_of_its_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What mx/adapters/agy/agy_worker.sh gives a worker, which runs on the real agy."""
+    monkeypatch.setenv("HOME", str(tmp_path / "user"))
+    for made in ("user/.gemini/config", "user/.gemini/antigravity-cli", "user/work", "mx", "scratch"):
+        (tmp_path / made).mkdir(parents=True)
+    (tmp_path / "user/.gemini/config/hooks.json").write_text("the user's")
+    (tmp_path / "user/HOST.md").write_text("---\nisolated: true\n---\n")
+    (tmp_path / "prompt.md").write_text("You are a subagent.")
+    asked = ("--model", "agy/claude-opus-5-5", "--permissions", "skip", "--inherit", "project", "--no-subagents", "--plugin", str(tmp_path / "mx"),
+             "--append-system-prompt-file", str(tmp_path / "prompt.md"), "--session-to", str(tmp_path / "session"))
+    run = launched(tmp_path / "scratch", *asked)
+    assert run.argv[run.argv.index("--model") + 1] == "claude-opus-5-5"
+    home, name = Path(run.env["HOME"]), run.argv[run.argv.index("--agent") + 1]
+    config = home / ".gemini/config"
+    agent = (config / f"agents/{name}.md").read_text()
+    assert "You are a subagent." in agent and "run_command" in agent
+    assert (config / "plugins/mx").resolve() == tmp_path / "mx"
+    assert (home / "work").is_dir() and (home / ".gemini/antigravity-cli").resolve() == tmp_path / "user/.gemini/antigravity-cli"
+    assert str(tmp_path / "session") in (config / "hooks.json").read_text()
+    assert run.env["MX_ADAPTERS"] == f"{tmp_path}/mx/adapters" and run.env["PATH"].endswith(f":{tmp_path}/mx/bin")
+    assert [(p.name, p.read_text()) for p in (tmp_path / "user/.gemini/config").iterdir()] == [("hooks.json", "the user's")]
+    alone = Path(launched(tmp_path / "scratch4", *asked[:6], *asked[9:11]).env["HOME"]) / ".gemini/config"
+    assert [p.name for p in alone.iterdir()] == ["agents"], "nothing it was not asked for"
+    with pytest.raises(Refused, match="--agent and"):
+        launched(tmp_path / "scratch2", *asked, "--agent", "other")
+    with pytest.raises(Refused, match="--append-system-prompt-file among them"):
+        launched(tmp_path / "scratch3", *asked[:9])
+
+
 @pytest.mark.starts_process
 def test_a_gated_runs_hook_judges_its_calls_and_one_that_fails_refuses_them(tmp_path: Path) -> None:
     """The hook run through `sh -c`, as agy runs it. agy goes on with a call whose hook crashed."""

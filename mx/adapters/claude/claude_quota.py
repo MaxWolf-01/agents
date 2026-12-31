@@ -25,7 +25,7 @@ def plans(week_of: Callable[[str], dict | None]) -> list[Plan]:
     return [one for home in dict.fromkeys(homes()) if (name := account_of(home)) and (one := plan(home, name, week_of))]
 
 
-def plan_of(account: str) -> str:
+def plan_of(account: str, model: str) -> str:
     return account
 
 

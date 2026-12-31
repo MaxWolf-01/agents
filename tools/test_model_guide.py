@@ -41,6 +41,11 @@ def test_a_row_names_what_pick_model_answers_and_what_it_answers_once_that_is_fu
     assert RUN.findall(ROWS[kind][2]) == [run for run in (default, instead) if run]
 
 
+def test_the_guide_names_the_model_that_takes_the_work_once_every_row_is_full() -> None:
+    subscriptions = {"claude/personal": FULL, "agy/gemini": FULL, "agy/3p": OPEN}
+    assert {f"`{choose(Work(kind, 'worker', 'claude'), subscriptions).run.model}` takes the work" in GUIDE for kind in ROWS} == {True}
+
+
 def test_the_review_row_names_the_reviewer_of_each_familys_work() -> None:
     assert set(RUN.findall(ROWS["review"][2])) == {answer("review", "claude"), answer("review", "gemini")}
     assert answer("review", "claude", full="agy/gemini") == answer("review", "gemini"), "the other when that is full"

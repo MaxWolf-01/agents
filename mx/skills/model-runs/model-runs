@@ -9,7 +9,8 @@
 #        model-runs report [--since <YYYY-MM-DD>] [--repo <name>] [--site <site>] [--json]
 #        model-runs needs
 #   run     runs <model> once, unattended, on the base harness it belongs to
-#           (`adapters/runs-on` names it), whose adapter writes the command
+#           (`adapters/runs-on` names it; a name may say it too, as
+#           agy/claude-opus-5-5 does), whose adapter writes the command
 #           line from what the run needs, below. The prompt is stdin. It prints
 #           what the model answered, exits with the base harness's status, and
 #           appends one line to the log. --site names the call site, such as
@@ -57,8 +58,9 @@
 #           --inherit nothing with one --writes and at least one --command, or
 #           --inherit project or user with --permissions skip; and none of
 #           --reads, --hides, --refuse, --web, --schema, --prompt, --session, --fork,
-#           --unsaved, --append-system-prompt, --plugin, --no-subagents or --no-hooks
-#           holds there.
+#           --unsaved, --append-system-prompt or --no-hooks holds there. --plugin,
+#           --no-subagents and --session-to go with --append-system-prompt-file
+#           there, on a run that skips its permissions.
 #   What a run needs:
 #     --model <m>, --effort <e>
 #     --system-prompt <text>   in place of the base harness's own
@@ -67,6 +69,7 @@
 #     --schema <json>   a JSON schema the answer follows, in the result's structured_output
 #     --agent <name>    an agent definition of the project's or the plugin's
 #     --session <uuid>  the id a new session gets
+#     --session-to <file>   where a new session's id is written once it has one, on agy, which picks it
 #     --resume <id>, --fork <id>   the session it goes on with, or starts from a copy of
 #     --unsaved         the session is not kept, so nothing can resume it
 #     --bare            one answer, and no tool, setting, plugin, hook, MCP

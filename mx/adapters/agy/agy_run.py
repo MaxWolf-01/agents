@@ -16,13 +16,15 @@ HERE = Path(__file__).resolve().parent
 FLAGS = {"model": "--model", "effort": "--effort", "agent": "--agent", "resume": "--conversation"}
 # The needs another need's flags, the agent file or the gate carry, or that agy has no setting for and runs the same without.
 CARRIED = ("bare", "system-prompt", "inherit", "writes", "command", "apart", "short-cache", "unwaited")
+# What a home of the run's own carries.
+AT_HOME = ("append-system-prompt-file", "plugin", "no-subagents", "session-to")
 # agy's default permission mode runs a command outside its sandbox without asking, so each run is held in one of these
 # ways, with what it may then inherit. Its rules and settings are the user's in every project.
 HELD = {"bare": ("",), "writes": ("nothing",), "permissions": ("project", "user")}
 
 
 def launch(ask: Ask) -> Launch:
-    if unknown := {need for need, _ in ask.needs} - {*FLAGS, *CARRIED, "permissions"}:
+    if unknown := {need for need, _ in ask.needs} - {*FLAGS, *CARRIED, *AT_HOME, "permissions"}:
         raise Refused(f"a run on agy has nothing for {', '.join(f'--{need}' for need in sorted(unknown))}")
     ways = [way for way in HELD if way in ask]
     if len(ways) != 1 or ask.get("inherit") not in HELD[ways[0]]:
@@ -31,6 +33,11 @@ def launch(ask: Ask) -> Launch:
         raise Refused("a run on agy that inherits the project or the user's setup skips its permissions, on a host whose ~/HOST.md says isolated: true")
     if ("system-prompt" in ask) != ("bare" in ask) or ("command" in ask) != ("writes" in ask):
         raise Refused("on agy --system-prompt goes with --bare, and --command with --writes")
+    if at_home := [need for need in AT_HOME if need in ask]:
+        if ways != ["permissions"] or "append-system-prompt-file" not in ask:
+            raise Refused(f"{', '.join(f'--{need}' for need in at_home)}: on agy a run takes these with --permissions skip, --append-system-prompt-file among them")
+        if "agent" in ask:
+            raise Refused("on agy a run has one agent file, so --agent and --append-system-prompt-file do not go together")
     written = {need: lambda value, flag=flag: [flag, value] for need, flag in FLAGS.items()} | {
         "permissions": lambda _: ["--dangerously-skip-permissions"]}
     flags = [flag for need, value in ask.needs if need in written for flag in written[need](value)]
@@ -45,6 +52,9 @@ def launch(ask: Ask) -> Launch:
         env, cwd = {"HOME": str(ask.scratch / "home")}, ask.scratch / "work"
     else:
         env = {"PATH": plain_bash_path(ask.scratch), "MODEL_RUNS_LOG": None}
+        if at_home:
+            flags += ["--agent", "run"]
+            env |= agents_home(ask, env["PATH"])
     return Launch(["agy", *flags, "--input-format", "stream-json", "--output-format", "stream-json"], env, cwd,
                   lambda prompt: json.dumps({"event": "user", "message": {"content": prompt}}) + "\n")
 
@@ -71,14 +81,44 @@ def own_directory(ask: Ask, prompt: str = "", tools: str = "") -> None:
     so each such run has a directory of its own. `excludeDefaultComponents` drops the default prompt, tools, rules and
     plugins' rules but keeps the user's and the plugins' hooks, which no flag or setting of agy 1.5.29 turns off: they
     come from ~/.gemini/config, so the run's HOME has everything else of ~/.gemini, the login included, and not that."""
-    theirs, ours, agents = Path.home() / ".gemini", ask.scratch / "home" / ".gemini", ask.scratch / "work" / ".agents" / "agents"
-    ours.mkdir(parents=True)
+    agents = ask.scratch / "work" / ".agents" / "agents"
+    link_gemini(ask.scratch / "home")
     agents.mkdir(parents=True)
+    (agents / "run.md").write_text(
+        f"---\nname: run\ndescription: One run.\nexcludeDefaultComponents: true\ntools: [{tools}]\n---\n{prompt or ask.get('system-prompt')}\n")
+
+
+def link_gemini(home: Path) -> None:
+    theirs, ours = Path.home() / ".gemini", home / ".gemini"
+    ours.mkdir(parents=True)
     for entry in theirs.iterdir() if theirs.is_dir() else ():
         if entry.name not in ("config", "GEMINI.md", "AGENTS.md") and entry.exists():
             (ours / entry.name).symlink_to(entry)
-    (agents / "run.md").write_text(
-        f"---\nname: run\ndescription: One run.\nexcludeDefaultComponents: true\ntools: [{tools}]\n---\n{prompt or ask.get('system-prompt')}\n")
+
+
+def agents_home(ask: Ask, path: str) -> dict[str, str]:
+    """A home for the run as `agy_worker.sh` makes one for a worker (`harness_prepare` says why each part is there), and
+    the environment that has the run live in it. The conversation goes to the user's own directory, which is linked, so
+    a later run resumes it."""
+    home = ask.scratch / "home"
+    link_gemini(home)
+    for entry in Path.home().iterdir():
+        if entry.name != ".gemini":
+            (home / entry.name).symlink_to(entry)
+    config = home / ".gemini" / "config"
+    (config / "agents").mkdir(parents=True)
+    (config / "agents" / "run.md").write_text(
+        f"---\nname: run\ndescription: One run.\nmainAgent: true\ntools: [read_file, write_file, edit_file, run_command, search_web]\n---\n"
+        f"{Path(ask.get('append-system-prompt-file')).read_text()}\n")
+    if "session-to" in ask:
+        noted = f"id=$(jq -r .rootConversationId) && echo \"$id\" > {shlex.quote(ask.get('session-to'))}"
+        (config / "hooks.json").write_text(json.dumps({"session": {"PreInvocation": [{"type": "command", "timeout": 10, "command": noted}]}}))
+    env = {"HOME": str(home)}
+    if plugin := ask.get("plugin"):
+        (config / "plugins").mkdir()
+        (config / "plugins" / "mx").symlink_to(plugin)
+        env |= {"MX_ADAPTERS": f"{plugin}/adapters", "PATH": f"{path}:{plugin}/bin"}
+    return env
 
 
 def gated_directory(ask: Ask) -> dict:

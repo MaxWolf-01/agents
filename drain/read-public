@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro", "trafilatura", "pypdf"]
 # ///
-"""Three jobs of the drain that read public text with Gemini: the code of max's public repos, the posts of his feeds, and
+"""Three jobs of the drain that read public text with the model of the budget they run on: the code of max's public repos, the posts of his feeds, and
 the papers of his scholar inbox.
 
 Each item is fetched from the web without a login, and the model run is given that text alone and no tool, so nothing
@@ -52,7 +52,7 @@ from tyro.conf import Positional
 MODEL_RUNS = Path(__file__).resolve().parents[1] / "mx/bin/model-runs"
 DIR = Path(os.environ.get("DRAIN_DIR") or Path.home() / ".local/state/drain")
 OWNER = "MaxWolf-01"
-MODEL, EFFORT = "gemini-4-neon", "high"
+RUNS_ON = {"agy/gemini": ("gemini-4-neon", "high"), "agy/3p": ("agy/claude-opus-5-5", "high")}  # by budget, the model and effort
 DAY = 86400
 LIST_EVERY = 3600  # seconds a list counts; no feed, repo or digest tells when it has more
 RUN_WITHIN = 1500
@@ -62,7 +62,7 @@ NOTHING, OFFLINE = 3, 4  # exit codes the drain knows
 @dataclass
 class Args:
     job: Positional[Literal["reviews", "posts", "papers"]]
-    budget: Literal["agy/gemini"]
+    budget: Literal[tuple(RUNS_ON)]
     """The budget it runs on."""
     left: bool = False
     """Count what is left."""
@@ -81,7 +81,7 @@ def main(args: Args) -> None:
             new = sum(i.at >= now - 7 * DAY for i in due)
             print(json.dumps({"new": new, "backfill": len(due) - new}))
         else:
-            do_one(args.job, job, sorted(due, key=lambda i: (i.at >= now - 7 * DAY, i.weight, i.at), reverse=True))
+            do_one(args.job, job, sorted(due, key=lambda i: (i.at >= now - 7 * DAY, i.weight, i.at), reverse=True), args.budget)
     except Offline as e:
         print(f"read-public: {e}", file=sys.stderr)
         sys.exit(OFFLINE)
@@ -103,13 +103,13 @@ class Item:
 class Job:
     items: Callable[[float], list[Item]]
     text: Callable[[Item], str]
-    read: Callable[[Item, str], str]
+    read: Callable[[Item, str, str], str]  # of an item and its text, on a budget
 
 
 # --- one item
 
 
-def do_one(name: str, job: Job, due: list[Item]) -> None:
+def do_one(name: str, job: Job, due: list[Item], budget: str) -> None:
     claims = DIR / "read-public" / name / "claims"
     claims.mkdir(parents=True, exist_ok=True)
     for item in due:
@@ -123,7 +123,7 @@ def do_one(name: str, job: Job, due: list[Item]) -> None:
                 continue
             print(json.dumps({"title": item.title}), flush=True)
             try:
-                keep(name, item, job.read(item, job.text(item)))
+                keep(name, item, job.read(item, job.text(item), budget), budget)
             except Offline:
                 raise
             except Exception as e:  # whatever a page or a PDF does to its parser, the drain has to learn which item it was
@@ -152,9 +152,9 @@ def is_due(name: str, item: Item, now: float) -> bool:
     return f"\nversion: {json.dumps(item.version)}\n" not in head and read_at < now - 30 * DAY
 
 
-def keep(name: str, item: Item, said: str) -> None:
+def keep(name: str, item: Item, said: str, budget: str) -> None:
     """The head's values are JSON, which is YAML too."""
-    head = {"item": item.id, "title": item.title, "url": item.url, "version": item.version, "model": f"{MODEL} {EFFORT}"}
+    head = {"item": item.id, "title": item.title, "url": item.url, "version": item.version, "model": " ".join(RUNS_ON[budget])}
     write(result(name, item), "---\n" + "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in head.items()) + f"---\n\n{said.strip()}\n")
 
 
@@ -233,8 +233,9 @@ def online() -> bool:
     return True
 
 
-def ask(system: str, text: str, kind: str) -> str:
-    run = subprocess.run([MODEL_RUNS, "run", "--site", "drain", "--kind", kind, "--because", "first", "--model", MODEL, "--effort", EFFORT, "--timeout", str(RUN_WITHIN),
+def ask(system: str, text: str, kind: str, budget: str) -> str:
+    model, effort = RUNS_ON[budget]
+    run = subprocess.run([MODEL_RUNS, "run", "--site", "drain", "--kind", kind, "--because", "first", "--model", model, "--effort", effort, "--timeout", str(RUN_WITHIN),
                           "--bare", "--system-prompt", system], input=text, capture_output=True, text=True)
     if run.returncode or not run.stdout.strip():
         raise (Failed if online() else Offline)(run.stderr.strip()[-1500:] or f"the model run exited {run.returncode} and said nothing")
@@ -284,10 +285,10 @@ Answer with the findings that stand, the worst first, each whole and corrected w
 Under the last heading, "Refuted", give each finding that fell one line with the reason. Where none stands, open with: No defects found."""
 
 
-def review(item: Item, text: str) -> str:
+def review(item: Item, text: str, budget: str) -> str:
     file = f"The file {item.id.replace(':', ', ', 1)}:\n\n{text}"
-    found = ask(FIND, file, "check")
-    return ask(HOLD, f"{file}\n\n---\n\nThe reviewer's findings:\n\n{found}", "check") if "No defects found" not in found[:200] else found
+    found = ask(FIND, file, "check", budget)
+    return ask(HOLD, f"{file}\n\n---\n\nThe reviewer's findings:\n\n{found}", "check", budget) if "No defects found" not in found[:200] else found
 
 
 # --- posts and papers
@@ -372,8 +373,8 @@ PAPER = """
 The text is a paper with its pages marked: put the page after each claim, and under "Against it" judge the experiments, the baselines, the ablations that are missing and what the numbers do not show."""
 
 
-def claims(more: str = "") -> Callable[[Item, str], str]:
-    return lambda item, text: marked(ask(CLAIMS + more, f"{item.title}\n{item.url}\n\n{text}", "understand"), text)
+def claims(more: str = "") -> Callable[[Item, str, str], str]:
+    return lambda item, text, budget: marked(ask(CLAIMS + more, f"{item.title}\n{item.url}\n\n{text}", "understand", budget), text)
 
 
 def marked(said: str, text: str) -> str:

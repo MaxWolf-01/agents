@@ -35,7 +35,7 @@ def blob(path: str, sha: str = "1", size: int = 5000, mode: str = "100644") -> d
 @pytest.fixture
 def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
     """`web` answers a URL with a text or raises what it holds, `asked` keeps what the model was given, `one` and `left` call a job."""
-    desk = SimpleNamespace(web={}, fetched=[], asked=[], systems=[], answers=iter(()), home=tmp_path, monkeypatch=monkeypatch)
+    desk = SimpleNamespace(web={}, fetched=[], asked=[], systems=[], budget="agy/gemini", drew_on=[], answers=iter(()), home=tmp_path, monkeypatch=monkeypatch)
 
     def fetch(url: str, headers: dict | None = None) -> bytes:
         desk.fetched.append(url)
@@ -44,15 +44,15 @@ def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
             raise said
         return said if isinstance(said, bytes) else (said if isinstance(said, str) else json.dumps(said)).encode()
 
-    def ask(system: str, text: str, kind: str) -> str:
-        desk.asked.append(text), desk.systems.append(system)
+    def ask(system: str, text: str, kind: str, budget: str) -> str:
+        desk.asked.append(text), desk.systems.append(system), desk.drew_on.append(budget)
         said = next(desk.answers, "It adds nothing.")
         if isinstance(said, Exception):
             raise said
         return said
 
     def run(job: str, **which: bool) -> list[dict]:
-        public.main(public.Args(job, "agy/gemini", **which))
+        public.main(public.Args(job, desk.budget, **which))
         return [json.loads(line) for line in capsys.readouterr().out.splitlines()]
 
     def ends(job: str, **which: bool) -> int | str:
@@ -92,6 +92,14 @@ def test_a_review_is_kept_with_what_stood_the_second_run_and_the_largest_file_go
     (kept,) = desk.results("reviews")
     assert kept.startswith('---\nitem: "tool:bin/large"\n') and kept.endswith("---\n\nIt crashes.\n\nRefuted: it does not leak.\n")
     assert desk.left("reviews") == {"new": 0, "backfill": 1}
+
+
+def test_a_result_is_made_on_the_budget_it_was_asked_for_and_names_that_ones_model(desk) -> None:
+    repos(desk, blob("small.py"))
+    desk.budget, desk.answers = "agy/3p", iter(["1. It crashes.", "It crashes."])
+    desk.one("reviews")
+    assert desk.drew_on == ["agy/3p", "agy/3p"]
+    assert '\nmodel: "agy/claude-opus-5-5 high"\n' in desk.results("reviews")[0]
 
 
 def test_a_file_without_a_defect_takes_one_run(desk) -> None:
@@ -250,21 +258,22 @@ def test_a_link_as_feeds_write_them_is_fetched(monkeypatch: pytest.MonkeyPatch) 
     assert public.fetch("http://b.example/ka\u00efte s?a=1&b=%20") == b"https://b.example/ka%C3%AFte%20s?a=1&b=%20"
 
 
+@pytest.mark.parametrize(("budget", "model"), [("agy/gemini", "gemini-4-neon"), ("agy/3p", "agy/claude-opus-5-5")])
 @pytest.mark.parametrize(("code", "said", "web", "why"), [(0, "an answer", True, None), (1, "", True, public.Failed), (0, " ", True, public.Failed),
                                                           (1, "", False, public.Offline)])
-def test_the_model_gets_the_text_and_no_tool_and_a_run_that_failed_gives_no_answer(monkeypatch: pytest.MonkeyPatch, code, said, web, why) -> None:
+def test_the_model_gets_the_text_and_no_tool_and_a_run_that_failed_gives_no_answer(monkeypatch: pytest.MonkeyPatch, code, said, web, why, budget, model) -> None:
     def run(command, input, **_):
-        assert input == "the text" and {"--bare", "gemini-4-neon"} <= set(command)
+        assert input == "the text" and {"--bare", model} <= set(command)
         assert command[command.index("--system-prompt") + 1] == "the prompt" and command[command.index("--kind") + 1] == "check"
         return SimpleNamespace(returncode=code, stdout=said, stderr="")
 
     monkeypatch.setattr(public.subprocess, "run", run)
     monkeypatch.setattr(public, "online", lambda: web)
     if why is None:
-        assert public.ask("the prompt", "the text", "check") == said
+        assert public.ask("the prompt", "the text", "check", budget) == said
     else:
         with pytest.raises(why):
-            public.ask("the prompt", "the text", "check")
+            public.ask("the prompt", "the text", "check", budget)
 
 
 @pytest.mark.full_path

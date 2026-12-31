@@ -30,6 +30,7 @@ Examples:
     pick-model review --runs gated --wrote claude --json | jq -r .model
     pick-model light --runs worker --model opus
     pick-model ml --runs worker --drain agy/gemini
+    pick-model code --runs worker --drain agy/3p
     pick-model
 """
 
@@ -51,7 +52,7 @@ sys.path.insert(0, str(HERE.parents[1] / "adapters"))
 import base_harness  # noqa: E402
 
 DATA = tomllib.loads((HERE / "kinds.toml").read_text())
-KINDS, LIMITS = DATA["kinds"], DATA["limits"]
+KINDS, LIMITS, LAST = DATA["kinds"], DATA["limits"], DATA["last"]
 HOURS = {"5h": 5, "week": 168}
 FAMILIES = ("claude", "gemini")
 PERSONAL = "personal"
@@ -158,7 +159,10 @@ def choose(work: Work, subscriptions: dict[str, Subscription]) -> Answer:
             return True
         return one.subscription == work.drain if work.drain else work.account in (PERSONAL, one.subscription.partition("/")[2])
 
-    listed = [candidate(work, family_of(base_harness.for_model(work.named)), work.named)] if work.named else [candidate(work, family) for family in families(work)]
+    if work.named:
+        listed = [candidate(work, family_of(work.named), work.named)]
+    else:
+        listed = [*(candidate(work, family) for family in families(work)), candidate(work, family_of(LAST["model"]), LAST["model"])]
     allowed = [one for one in listed if in_scope(one)]
     free = [one for one in allowed if not one.bar]
     considered = tuple(one.subscription for one in allowed)
@@ -175,7 +179,7 @@ def choose(work: Work, subscriptions: dict[str, Subscription]) -> Answer:
     else:
         kept = f"the work stays on {run.subscription}" if not in_scope(default) else default.bar or f"{default.subscription} is full"
         why = f"stands in for {default.model}: {kept}"
-    return Answer(why, run, considered=considered)
+    return Answer(f"{why}; {LAST['says']}" if run.model == LAST["model"] else why, run, considered=considered)
 
 
 def families(work: Work) -> list[str]:
@@ -184,9 +188,24 @@ def families(work: Work) -> list[str]:
     return sorted(listed, key=lambda family: family == work.wrote) if work.kind == "review" else listed
 
 
-def family_of(harness: str) -> str:
-    """The family whose models run on `harness`; empty where that is no one family."""
+def family_of(model: str) -> str:
+    """The family `model` is of, by its name, else by the base harness it runs on, as for `opus`."""
+    return named_family(model) or usual_family(base_harness.for_model(model))
+
+
+def named_family(model: str) -> str:
+    return next((family for family in FAMILIES if family in model.lower()), "")
+
+
+def usual_family(harness: str) -> str:
+    """The family whose models run on `harness` where nothing says more; empty where that is no one family."""
     return next((family for family in FAMILIES if base_harness.for_model(KINDS["review"][family]["model"]) == harness), "")
+
+
+def session_family() -> str:
+    """The family this session runs on: by its record, since Antigravity runs both, else its base harness's usual one."""
+    record = base_harness.by_context(session) if (session := base_harness.session_id()) else None
+    return named_family(record["runs_on"]["model"] if record else "") or usual_family(base_harness.current().name)
 
 
 # --- what is left
@@ -244,7 +263,7 @@ class Args:
     model: str = ""
     """A model to use in the default's place: one the user named, or one you have a reason for."""
     wrote: Literal["claude", "gemini"] | None = None
-    """The family that wrote what a review judges; the one this session runs on if not given, where its base harness runs one alone."""
+    """The family that wrote what a review judges; the one this session runs on if not given, where that is known."""
     account: str = ""
     """The account the project's work is on. If not given: DISPATCH_ACCOUNT, else `personal` for a worker and this session's for the rest."""
     drain: str = ""
@@ -264,7 +283,7 @@ def main() -> int:
         left = as_readings(subscriptions)
         print(json.dumps({"readings": left, "unread": unread or None}) if args.json else "\n".join(reading_lines(left)) or f"unread: {unread}")
         return 0
-    wrote = args.wrote or family_of(base_harness.current().name)
+    wrote = args.wrote or session_family()
     work = Work(args.kind, args.runs, wrote, args.model, args.account or default_account(args.runs), args.drain)
     answer = choose(work, subscriptions)
     readings = {name: subscriptions.get(name, Subscription(error=unread or "`clawd quota` does not list it")) for name in answer.considered}
