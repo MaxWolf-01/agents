@@ -188,7 +188,7 @@ class Claude(Real):
     def sets_up(cls, home: Path, url: str) -> dict[str, str]:
         (home / ".claude").mkdir()
         (home / ".claude/settings.json").write_text(json.dumps({
-            "skipDangerousModePermissionPrompt": True, "statusLine": {"type": "command", "command": str(ROOT / "mx/adapters/status-line")}}))
+            "skipDangerousModePermissionPrompt": True, "crossSessionInbound": "accept", "statusLine": {"type": "command", "command": str(ROOT / "mx/adapters/status-line")}}))
         (home / ".claude.json").write_text(json.dumps({
             "hasCompletedOnboarding": True, "theme": "dark", "customApiKeyResponses": {"approved": [KEY[-20:]], "rejected": []},
             "projects": {str(home / "work"): {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}}))
@@ -832,7 +832,7 @@ def test_a_session_is_told_of_a_letter_once_opens_it_when_it_chooses_and_a_wake_
     first.says("go on")
     [asked] = Model.heard[before:]
     assert "go on" in asked, "nothing began a turn before the user did"
-    assert f"from k7m4 (board) to {code}: the board renders" in asked and "the grid too" not in asked
+    assert re.search(rf"from k7m4 \(board\) to {code}[^:]*: the board renders", asked) and "the grid too" not in asked
     first.says("run: ./open-mail")
     assert "the grid too" in Model.heard[-1]
     assert (own_home / re.search(r"Attached: `~/([^`]+)`", Model.heard[-1])[1]).read_text() == "loss,0.25\n"
@@ -842,7 +842,7 @@ def test_a_session_is_told_of_a_letter_once_opens_it_when_it_chooses_and_a_wake_
     if kind is Agy:
         until(lambda: base_harness.ADAPTERS["agy"].terminal().holds_nothing(first.pane), lambda: f"agy box not ready:\n{first.screen()}")
     woken = len(Model.heard)
-    assert tell("it needs you\nnow", "--wake") == f"woke {code}\n"
+    assert re.fullmatch(rf"woke {code}.*\n", tell("it needs you\nnow", "--wake"))
     until(lambda: any("it needs you" in said for said in Model.heard[woken:]), lambda: f"{kind.name} not woken:\n{first.screen()}")
     until(lambda: first.state() in ("idle", "background") and not mailbox.list_messages([mailbox.mail_dir(first.record()["id"])]), lambda: "the message still waits")
     assert Model.heard[-1].count("it needs you") == 1

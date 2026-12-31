@@ -167,8 +167,8 @@ ENVELOPE = re.compile(
 
 
 @contextmanager
-def inbox(profile: Path, path: Path, read: Callable[[str], None], answer: bytes = b"") -> Iterator[None]:
-    """This process registered as a session whose inbox answers each message with `answer`, hands it to `read`, then closes the connection."""
+def inbox(profile: Path, path: Path, read: Callable[[str], None], answer: bytes = b"", becomes: str = "busy") -> Iterator[None]:
+    """This process registered as a session whose inbox answers each message with `answer`, hands it to `read`, then closes the connection, and is then what it `becomes`."""
     with socket.socket(socket.AF_UNIX) as listening:
         listening.bind(str(path))
         listening.listen()
@@ -183,6 +183,7 @@ def inbox(profile: Path, path: Path, read: Callable[[str], None], answer: bytes 
                     text = message.read()
                     connection.sendall(answer)
                     read(text)
+                    register(profile, os.getpid(), RUNNING, status=becomes, messagingSocketPath=str(path))
 
         taking = threading.Thread(target=take, daemon=True)
         taking.start()
@@ -199,6 +200,7 @@ def test_a_message_reaches_the_inbox_as_one_line_claude_code_reads_as_a_cross_se
     with inbox(profile, tmp_path / "inbox.sock", received.append):
         @given(text=st.text())
         def holds(text: str) -> None:
+            register(profile, os.getpid(), RUNNING, status="idle", messagingSocketPath=str(tmp_path / "inbox.sock"))
             assert claude_send.wake(text, HERE, "m-1", sender="hypervisor") == (True, str(tmp_path / "inbox.sock"))
             line = received.pop()
             assert line.index("\n") == len(line) - 1
@@ -209,6 +211,16 @@ def test_a_message_reaches_the_inbox_as_one_line_claude_code_reads_as_a_cross_se
             assert mode == "prompting", "so a session that prompts delivers it"
 
         holds()
+
+
+@pytest.mark.parametrize("becomes, why", [("waiting", "it holds the message until its user lets it through"), ("idle", "it took the message, and began no turn in 0.3 s")])
+def test_a_session_that_took_a_message_and_began_no_turn_was_not_woken_and_is_given_it_once(
+        profile: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, becomes: str, why: str) -> None:
+    monkeypatch.setattr(claude_send, "BEGINS_SECONDS", 0.3)
+    received: list[str] = []
+    with inbox(profile, tmp_path / "inbox.sock", received.append, becomes=becomes):
+        woke, said = claude_send.wake("needs you", HERE, "m-1", sender="hypervisor")
+    assert (woke, said, isinstance(said, base_harness.NotTaken), len(received)) == (False, why, True, 1)
 
 
 @pytest.mark.parametrize("answer", [b"", b"ok"], ids=["a silent inbox", "one that answers first"])

@@ -39,7 +39,7 @@ class Unreachable(Exception):
 
 
 class NotTaken(str):
-    """Why words typed into a session's terminal wait in its input box: they were typed, but not sent."""
+    """Why words a session was given start no turn, as where they were typed into its input box and not sent: given again, it would have them twice."""
 
 
 @dataclass(frozen=True)
@@ -131,9 +131,10 @@ def goes_on(to: Recipient, message: dict) -> tuple[bool, str]:
     given, why = wake_session(to.id, at, message["body"], message["id"], wait=0, sender=mailbox.sender_of(message))
     if given:
         return True, f"woke {name}" if session.state in ("idle", "background") else f"{name} was awake, and has it at its next step"
-    import crossing
+    if not isinstance(why, NotTaken):
+        import crossing
 
-    crossing.started("wake", to.id, message["id"], json.dumps(at))  # which waits for a turn that is ending
+        crossing.started("wake", to.id, message["id"], json.dumps(at))  # which waits for a turn that is ending
     return True, f"did not wake {name}, which has it at its next step or prompt: {why}"
 
 
