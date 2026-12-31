@@ -291,12 +291,12 @@ def test_a_ticket_question_put_to_the_user_waits_at_the_top_until_its_ticket_rec
 
     ticket.write_text(TICKET.replace("status: review", "status: done"))
     assert waiting(view_of(directory, transcript)) == ["Q1"]
-    assert len(row()) == 1 and row()[0].startswith(f"D5 {TWO_MAIN} D5 Sync on every commit, or on a timer?") and "unruled" in row()[0]
+    assert row() == [], "it went with no answer"
     assert "unruled" in text_of(sections_of(render_session(directory, transcript, now=NOW))["01"])
 
     ticket.unlink()
     assert waiting(view_of(directory, transcript)) == ["Q1"]
-    assert row() == [f"D5 {TWO_MAIN} D5 no longer a question of its ticket"]
+    assert row() == []
     assert "no longer a question of its ticket" in text_of(sections_of(render_session(directory, transcript, now=NOW))["01"])
 
 
@@ -1169,13 +1169,14 @@ def test_what_was_answered_is_listed_newest_first_with_its_answer_and_its_whole_
     page = render_session(directory, transcript, now=NOW)
     tasks = elements(page, QUESTIONS)[QUESTIONS]
     listed = tasks[tasks.index('<details class="past-list"'):]
-    assert not re.search(r"\sopen\b", listed[:listed.index(">")]) and re.findall(r"\d+", text_of(listed[:listed.index("</summary>")])) == ["5"]
+    assert not re.search(r"\sopen\b", listed[:listed.index(">")]) and re.findall(r"\d+", text_of(listed[:listed.index("</summary>")])) == ["4"]
     rows = answered_rows(page)
-    said = [("Q5", "What about Q5?", "a", "One way"), ("Q3", "What about Q3?", "neither, wait"), ("Q2", "What about Q2?", "Q4"),
-            ("Q1", "What about Q1?", "b", "Another way", "but later"), ("A1", "Send it", "sent on Monday")]
+    said = [("Q5", "What about Q5?", "a"), ("Q3", "What about Q3?", "neither, wait"), ("Q1", "What about Q1?", "b", "but later"), ("A1", "Send it", "sent on Monday")]
     for row, parts in zip(rows, said, strict=True):
         assert re.search(".*".join(map(re.escape, parts)), text_of(row)), (parts, text_of(row))
-    assert 'href="#q4"' in rows[2]
+    turns = [(re.search(r'href="(#t\d+)"|data-tip="(\w+)', group).group(1, 2), [text_of(row).split()[0] for row in answered_rows(group)])
+             for group in listed.split('<div class="ans-turn">')[1:]]
+    assert turns == [((None, "Sent"), ["Q5", "Q3"]), (("#t02", None), ["Q1", "A1"])], "no record has taken the last message yet"
     card = elements(page, "q1")["q1"]
     assert all(words in text_of(card) for words in ("One way speed care", "Another way", "what it leans on", "The drawing", "b · Another way, but later"))
     assert re.findall(r'<tr data-option="(\w)" class="chosen">', card) == ["b"]

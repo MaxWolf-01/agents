@@ -279,3 +279,112 @@ page.wait_for_function("joined.size === 1 && [...document.querySelectorAll('.sai
 out["turns"] = turns()
 """)
     assert out["turns"] == ["t01", "11111111-t01"]
+
+
+def ask(tag: str, words: str) -> str:
+    return f"- [{tag}] **{words}**\n  - (a) Yes\n  - (b) No"
+
+
+def answering(context: Context, answers: dict[str, str], replaced: dict[str, str] | None = None) -> None:
+    """The newest turn's record takes these answers, and says what replaced what."""
+    record = context.directory / "turns" / f"{context.count:02d}.md"
+    lines = "".join(f"{head}:\n" + "".join(f"  {tag}: {said}\n" for tag, said in of.items()) for head, of in (("answered", answers), ("superseded", replaced or {})) if of)
+    record.write_text(record.read_text().replace("---\n\n#", f"{lines}---\n\n#", 1))
+
+
+def answers_over_three_contexts() -> tuple[Context, Context, Context]:
+    """In the first Q1 and A1 are answered, by turns 02 and 03; in the second nothing is; in the newest Q3 is, and Q2 is replaced by Q4, which waits."""
+    first = Context(FIRST)
+    first.turn("message 1", "## Questions\n", ask("Q1", "Buy the pump?"), "\n## To do\n", "- [A1] **Call the plumber**")
+    first.turn("message 2", *LINES)
+    answering(first, {"Q1": "b, no room for it"})
+    first.turn("message 3", *LINES)
+    answering(first, {"A1": "done"})
+    second = numbered_on(SECOND, first, day=1)
+    second.turn("message 4", *LINES)
+    third = numbered_on(THIRD, second, day=2)
+    third.turn("message 5", "## Questions\n", ask("Q2", "Paint it?"), ask("Q3", "Sell the hose?"))
+    third.turn("message 6", "## Questions\n", ask("Q4", "Paint it green?"))
+    answering(third, {"Q3": "a"}, {"Q2": "Q4"})
+    one_session(first, second, third)
+    for context in (first, second, third):
+        rendered(context)
+    return first, second, third
+
+
+ANSWERS = """
+listed = lambda: page.evaluate('''[...document.querySelectorAll("#your-answers .ans-turn")].filter((g) => g.checkVisibility())
+  .map((g) => [g.querySelector(".at-turn").innerText.trim(), ...[...g.querySelectorAll(".t-row")].filter((r) => r.checkVisibility())
+    .map((r) => [r.dataset.handle, r.querySelector(".got").textContent || !!r.querySelector(".got svg"), r.querySelector(".t-said").innerText])])''')
+heads = lambda: page.evaluate("[...document.querySelectorAll('#your-answers :is(.ans-when, .ans-more, summary b)')].filter((e) => e.checkVisibility()).map((e) => e.className + ' ' + e.innerText.replace(/\\\\s+/g, ' ').trim())")
+card = lambda: page.evaluate("document.querySelector('#card-dialog:not([hidden]) .card:not([hidden])')?.innerText ?? null")
+"""
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("ungrouped", [False, True])
+def test_his_answers_open_on_this_contexts_and_go_back_one_context_each_time_he_asks(ungrouped: bool) -> None:
+    """The second context took no answer, so the first press goes on to the first context's. `ungrouped` is a page of the first
+    context as mx drew it before it grouped the answers by turn."""
+    first, _, newest = answers_over_three_contexts()
+    if ungrouped:
+        page = (first.directory / PAGE).read_text()
+        listed = re.search(r'<section class="ans-context">.*?</section>', page, re.S)[0]
+        rows = "".join(re.findall(r'<div class="t-row past.*?</div>', listed, re.S))
+        (first.directory / PAGE).write_text(page.replace(listed, rows))
+    out = drive(rendered(newest), ANSWERS + """
+asked = []
+page.on("request", lambda r: asked.append(r.url.split("/")[-2][:8]) if r.url.endswith("index.html") else None)
+page.click("#your-answers > summary")
+out["opened"], out["heads"], out["loaded"] = listed(), heads(), list(asked)
+page.click("#your-answers .ans-more:not([hidden])")
+page.wait_for_selector("#your-answers .ans-when")
+out["more"], out["heads after"], out["loaded after"] = listed(), heads(), list(asked)
+page.click("#your-answers .t-row[data-context] .t-h")
+out["card"] = card()
+page.keyboard.press("Escape")
+out["turns"] = turns()
+page.click("#your-answers .ans-when ~ .ans-turn .at-turn")
+shows("t03")
+out["led"] = where()
+page.evaluate("window.was = true; setTimeout(() => location.reload())")
+page.wait_for_function("!window.was && document.querySelector('#your-answers .ans-when')")
+out["reloaded"] = listed()
+""")
+    own = [["6", ["Q3", "a", ""]]]
+    earlier = [["3", ["A1", True, ""]], ["2", ["Q1", "b", "no room for it"]]]
+    strip = lambda groups: [[g[0].lstrip("0"), *g[1:]] for g in groups]
+    assert strip(out["opened"]) == own and out["loaded"] == [], "no more than this context's is loaded until he asks"
+    assert out["heads"][0].endswith(" 1+") and "more answers" in out["heads"][1] and len(out["heads"]) == 2
+    assert strip(out["more"]) == own + earlier == strip(out["reloaded"]) and out["loaded after"] == [SECOND[:8], FIRST[:8]]
+    assert out["heads after"][0].endswith(" 3") and out["heads after"][1].startswith("ans-when 20") and len(out["heads after"]) == 2
+    assert "Call the plumber" in out["card"] and out["turns"] == ["t06", "t05"] and out["led"] == "t03"
+
+
+@pytest.mark.starts_process
+def test_a_question_replaced_and_not_answered_is_not_among_his_answers_and_a_link_to_it_opens_its_card() -> None:
+    out = drive(rendered(answers_over_three_contexts()[-1]), ANSWERS + """
+page.click("#your-answers > summary")
+page.evaluate("document.getElementById('t05').open = true")
+page.click("#t05 .aq a[href='#q2']")
+out["card"] = card()
+page.click("#q2 .outcome a")
+out["led"] = card()
+page.keyboard.press("Escape")
+out["listed"] = listed()
+""")
+    assert "replaced by Q4" in out["card"] and "Paint it green?" in out["led"]
+    assert [row[0] for group in out["listed"] for row in group[1:]] == ["Q3"]
+
+
+@pytest.mark.starts_process
+def test_his_answers_are_there_before_he_has_given_one_in_this_context() -> None:
+    first, *_ = answers_over_three_contexts()
+    here = Context("44444444-0000-4000-8000-000000000000", day=3, before=first.directory.name)
+    here.turn("message 1", *LINES)
+    out = drive(rendered(here), ANSWERS + """
+page.click("#your-answers > summary")
+page.wait_for_selector("#your-answers .ans-when")
+out["listed"] = listed()
+""")
+    assert [row[0] for group in out["listed"] for row in group[1:]] == ["A1", "Q1"]

@@ -196,8 +196,9 @@ for (const ev of ["wheel", "touchstart"]) pane.addEventListener(ev, () => (follo
 // also sends the batch and tells the page when another browser changed what is staged; or, where no
 // hub frames the page, in this browser's storage, and the review then copies the batch instead of
 // sending it. Nothing reaches the session but by a send from the review.
-// Under them, folded, sits a row for each item answered already, its card read-only: the ones the
-// render knows, and each question or to-do sent since, whose row the renderer wrote hidden.
+// Last, folded, sits a row for each item answered already, its card read-only: the ones the
+// render knows, each question or to-do sent since, whose row the renderer wrote hidden, and those of an earlier context
+// once the reader asked for it, whose rows carry its name (`data-context`).
 // The head of each fold of the agent's steps, in the right rail, is a stop of [ and ] too.
 
 const dialog = document.getElementById("card-dialog"), review = document.getElementById("review")
@@ -219,6 +220,7 @@ const STAGED = stagedKey(document.getElementById("session-id").dataset.session)
 // brought: the contexts before this one whose marks came along; threads: the find of a handoff that was opened (`data-find`)
 let state = { staged: {}, sent: {}, said: {}, earlier: [], asks: {}, replies: {}, brought: [], threads: "" }
 let readable = true  // whether what the hub or this browser keeps could be read
+let visited = null  // the row of an item that went with no answer, while its card is open
 let loaded = !questionRail, at = -1, open = false, reviewing = false, noting = null, noteField = null, noteDone = null, before = "", pending = null
 let unfiled = 0  // the files of a note the hub has not answered for yet
 const handles = new Set(rows.map((r) => r.dataset.handle))
@@ -226,14 +228,17 @@ const handles = new Set(rows.map((r) => r.dataset.handle))
 const items = () => rows.filter((r) => !state.sent[r.dataset.handle])
 // an item sent as "wait what" was answered nowhere: it stays off the page until a turn says it again
 const answeredSince = (h) => !!state.sent[h] && (state.said[h] || {}).act !== WAIT
-const past = () => pastRows.filter((r) => !handles.has(r.dataset.handle) || answeredSince(r.dataset.handle))
+const waits = (row) => !row.dataset.context && handles.has(row.dataset.handle)
+// one that went with no answer is there only while a link to it has its card open
+const past = () => pastRows.filter((r) => (r.matches(".gone") ? r === visited : !waits(r) || answeredSince(r.dataset.handle)))
 // what the keys step through: what waits, the answers' head and, where they are unfolded, each of them, then the heads of the agent's
 // steps and threads that are in sight; `at` counts in it
-const stops = () => [...items(), ...(past().length ? [headOf(pastList), ...(pastList.open ? past() : [])] : []),
+const stops = () => [...items(), ...(pastList && !pastList.hidden ? [headOf(pastList), ...(pastList.open ? past() : [])] : []),
   ...steps.map(headOf).filter((head) => head.checkVisibility())]
 const rowOf = (card) => [...items(), ...past()].find((r) => r.dataset.card === card)
 // the place of an item in `stops`, the answered ones unfolded where it is one
 const placeOf = (row) => { if (row && isPast(row)) pastList.open = true; return stops().indexOf(row) }
+const visit = (card) => { visited = pastRows.find((r) => r.dataset.card === card && r.matches(".gone")) ?? null }
 const current = () => stops()[at] || null
 // the item ] or [ goes to from the open card: the one after or before it among those waiting, or among those answered
 const beside = (key) => { const same = (isPast(current()) ? past() : items()).filter(cardOf); return same[same.indexOf(current()) + (key === "]" ? 1 : -1)] }
@@ -368,7 +373,7 @@ const read = !questionRail ? Promise.resolve()
       .finally(() => {
         loaded = true
         // a card the reload or a link named, found among the items once the sent ones are known
-        if (pending) { const n = placeOf(rowOf(pending)); if (n >= 0) { at = n; open = true } }
+        if (pending) { visit(pending); const n = placeOf(rowOf(pending)); if (n >= 0) { at = n; open = true } }
         pending = null
         draw()
         if (hub) hub.restaged(window)
@@ -462,11 +467,16 @@ const drawRow = (row, n) => {
 const sentAnswer = (row) => { const s = state.said[row.dataset.handle] || {}; return [picked(row, s) || s.act, s.note].filter(Boolean).join(", ") }
 const drawPast = (row, n) => {
   const h = row.dataset.handle, sent = answeredSince(h)
-  row.hidden = handles.has(h) && !sent
+  row.hidden = row.matches(".gone") ? row !== visited : waits(row) && !sent
   row.classList.toggle("at", n >= 0 && n === at)
-  if (!handles.has(h)) return
+  if (!waits(row)) return
   const s = state.said[h] || {}, c = cardOf(row), said = sentAnswer(row)
-  row.querySelector(".t-said").textContent = said
+  const got = row.querySelector(".got")
+  got.hidden = !s.pick && !s.act
+  got.classList.toggle("pick-got", !!s.pick)
+  got.replaceChildren(...(s.pick ? [s.pick] : s.act ? [rows.find((r) => r.dataset.handle === h).querySelector(`[data-act="${s.act}"] svg`)?.cloneNode(true) ?? ""] : []))
+  got.dataset.tip = picked(row, s) || s.act || ""
+  row.querySelector(".t-said").textContent = s.note || ""
   ;[row, c].forEach((el) => el.classList.toggle("answered", sent))
   c.classList.toggle("past", sent)
   c.querySelector(".outcome").innerHTML = sent ? `${said && `<p class="answer">${esc(said)}</p>`}<p class="v-meta">sent</p>` : ""
@@ -493,8 +503,9 @@ const draw = () => {
   rows.forEach((r) => drawRow(r, all.indexOf(r)))
   pastRows.forEach((r) => drawPast(r, all.indexOf(r)))
   if (pastList) {
-    pastList.hidden = !past().length
-    pastList.querySelector("summary b").textContent = past().length
+    const more = nextAnswers(), count = past().filter((r) => r !== visited).length
+    pastList.hidden = !past().length && !more
+    pastList.querySelector("summary b").textContent = `${count || ""}${more && count ? "+" : ""}`
   }
   waitCount.textContent = list.length || ""
   const c = cardOf(current())
@@ -543,6 +554,7 @@ const focusRow = (n) => {
 }
 const openCard = (row) => {
   if (!cardOf(row)) return false
+  if (row !== visited) visited = null
   at = placeOf(row)
   open = true
   reviewing = false
@@ -551,7 +563,7 @@ const openCard = (row) => {
   cardOf(row).focus({ preventScroll: true })
   return true
 }
-const closeDialog = () => { open = false; reviewing = false; draw(); questionRail.focus({ preventScroll: true }) }
+const closeDialog = () => { open = false; reviewing = false; visited = null; draw(); questionRail.focus({ preventScroll: true }) }
 const openReview = () => {
   open = true
   reviewing = true
@@ -684,7 +696,7 @@ const bandKey = (key) => {
       const to = beside(key)
       if (to) openCard(to)
       // between the cards that wait and the answered ones stands the fold's head, which no card covers
-      else if (past().length && isPast(row) === (step < 0)) { closeDialog(); focusRow(stops().indexOf(headOf(pastList))) }
+      else if (pastList && !pastList.hidden && isPast(row) === (step < 0)) { closeDialog(); focusRow(stops().indexOf(headOf(pastList))) }
     } else if (key === "[" && at <= 0) { at = 0; questionRail.scrollTo({ top: 0, behavior: behavior() }); focusRow(0) }
     else focusRow(at + step)
     return
@@ -763,6 +775,70 @@ if (questionRail) {
   })
   ;[...steps, pastList].forEach((d) => d?.addEventListener("toggle", draw))
 }
+
+// ---- the answers of the contexts before this one, one context's more each time the reader asks, from that context's own page
+
+const nextAnswers = () => pastList?.querySelector(".ans-more:not([hidden])") ?? null
+let fetching = null
+// Answers the first row it put there, null where there is none more or it could not be read.
+const moreAnswers = () => (fetching ??= (async () => {
+  for (let more = nextAnswers(); more; more = nextAnswers()) {
+    more.setAttribute("aria-busy", "true")
+    const page = await contextPage(more.dataset.context)
+    more.removeAttribute("aria-busy")
+    if (!page) return null
+    const found = answersOf(page, more)
+    more.hidden = true
+    if (more.nextElementSibling) more.nextElementSibling.hidden = false
+    if (found) more.before(found)
+    draw()
+    if (found) return found.querySelector(".t-row")
+  }
+  return null
+})().finally(() => (fetching = null)))
+// The answers a context's page lists, under the time it ran, null for none; each one's card comes along into the dialog.
+const answersOf = (page, more) => {
+  const context = more.dataset.context, url = contextUrl(context)
+  const groups = page.querySelector(".past-list > .ans-context") ? [...page.querySelectorAll(".past-list > .ans-context > .ans-turn:has(.answered)")] : byTurn(page)
+  if (!groups.length) return null
+  const section = Object.assign(document.createElement("section"), { className: "ans-context" })
+  section.append(Object.assign(document.createElement("p"), { className: "ans-when", textContent: more.querySelector(".v-meta").textContent }), ...groups)
+  const cards = []
+  for (const row of section.querySelectorAll(".t-row")) {
+    if (!row.matches(".answered")) { row.remove(); continue }
+    const card = page.getElementById(row.dataset.card)
+    if (document.getElementById(card.id)) card.id = `${context.slice(0, 8)}-${card.id}`
+    row.dataset.card = card.id
+    row.dataset.context = context
+    cards.push(card)
+  }
+  // what names one of these items leads to its card here, any other link to that context's page
+  for (const a of [section, ...cards].flatMap((el) => [...el.querySelectorAll("a[href]")])) {
+    const to = a.getAttribute("href"), card = cards.find((c) => `#${c.id}` === to || `#${context.slice(0, 8)}-${to.slice(1)}` === `#${c.id}`)
+    a.setAttribute("href", card ? `#${card.id}` : new URL(to, url).href)
+  }
+  review.before(...cards)
+  pastRows.push(...section.querySelectorAll(".t-row"))
+  tipTags(section)
+  cards.forEach(tipTags)
+  return section
+}
+// A page mx drew before it grouped them lists the rows alone: each goes under the turn its card says answered it, else the one that asked.
+const byTurn = (page) => {
+  const groups = new Map()
+  for (const row of page.querySelectorAll(".past-list .t-row.answered")) {
+    const card = page.getElementById(row.dataset.card), turn = (card.querySelector('.outcome a[href^="#t"]') ?? card.querySelector('.from a[href^="#t"]'))?.getAttribute("href") ?? ""
+    if (!groups.has(turn)) {
+      const group = Object.assign(document.createElement("div"), { className: "ans-turn" })
+      group.append(Object.assign(document.createElement("a"), { className: "v-num at-turn", href: turn, textContent: turn.slice(2) }), document.createElement("div"))
+      groups.set(turn, group)
+    }
+    groups.get(turn).lastElementChild.append(row)
+  }
+  return [...groups.entries()].sort(([a], [b]) => (a < b ? 1 : -1)).map(([, group]) => group)
+}
+// opened with none of this context's to show, it goes on to the context before
+pastList?.addEventListener("toggle", () => { if (pastList.open && !past().length && nextAnswers() && location.protocol !== "file:") moreAnswers() })
 draw()
 
 // ---- a phone: the turns, the question rail or the right rail, one at a time; a tap on a name shows it and puts the others away
@@ -782,8 +858,8 @@ const reveal = (id, how) => {
   if (!el) return void seek(id, how)
   if (el.matches(".t-on a")) return el.click()  // its card is on the page it went on to
   if (dialog && dialog.contains(el) && el.matches(".card")) {
-    if (loaded) openCard(rowOf(el.id))
-    else pending = el.id
+    if (!loaded) pending = el.id
+    else { visit(el.id); openCard(rowOf(el.id)) }
     return
   }
   if (!pane.contains(el)) return
@@ -812,21 +888,33 @@ const ends = [...pane.querySelectorAll(".context-end")]
 const moreEnd = () => ends.find((e) => !e.hidden && e.querySelector(".earlier-turns"))
 const moreLink = () => moreEnd()?.querySelector(".earlier-turns")
 const joined = new Map()  // each context whose turns were fetched, to the ids of its elements that were taken here, each with its new one
+const contextUrl = (context) => new URL(ends.find((e) => e.dataset.context === context).dataset.page, location.href)
+const texts = new Map()  // the pages read so far, which the turns and the answers both come from
+// An earlier context's page, parsed anew for whoever takes parts out of it; null where it could not be read, which it says.
+const contextPage = async (context) => {
+  const read = async () => {
+    const answer = await fetch(contextUrl(context))
+    if (!answer.ok) throw new Error(`${answer.status} ${answer.statusText}`)
+    return answer.text()
+  }
+  if (!texts.has(context)) texts.set(context, read())
+  try { return new DOMParser().parseFromString(await texts.get(context), "text/html") }
+  catch (e) {
+    texts.delete(context)
+    say(`the page of the context before could not be read: ${e.message}`)
+    return null
+  }
+}
 const SESSION_IDS = /^(t\d+|[qa]\d+|chat-.+)$/
 let extending = null
 const extend = () => (extending ??= moreEnd() ? fetchTurns(moreEnd()).finally(() => (extending = null)) : null) ?? Promise.resolve(null)
 // Answers the blocks it added, null where it could not.
 const fetchTurns = async (end) => {
-  const link = end.querySelector(".earlier-turns"), url = new URL(link.dataset.page, location.href)
+  const link = end.querySelector(".earlier-turns"), url = contextUrl(end.dataset.context)
   link.setAttribute("aria-busy", "true")
-  let page
-  try {
-    const answer = await fetch(url)
-    if (!answer.ok) throw new Error(`${answer.status} ${answer.statusText}`)
-    page = new DOMParser().parseFromString(await answer.text(), "text/html")
-  } catch (e) {
+  const page = await contextPage(end.dataset.context)
+  if (!page) {
     link.removeAttribute("aria-busy")
-    say(`the earlier turns could not be read: ${e.message}`)
     return null
   }
   const theirs = page.querySelector(".turns"), renamed = {}
@@ -897,7 +985,8 @@ if (location.protocol !== "file:") addEventListener("click", (e) => {
   // ahead of the hub, which would open that page
   e.preventDefault()
   e.stopImmediatePropagation()
-  if (a === moreLink()) lengthen()
+  if (a.matches(".ans-more")) moreAnswers().then((row) => row && focusRow(stops().indexOf(row)))
+  else if (a === moreLink()) lengthen()
   else toContext(context, new URL(a.href).hash.slice(1))
 }, true)
 document.getElementById("scroll-bar-more")?.addEventListener("click", () => moreLink()?.click())
@@ -935,6 +1024,7 @@ const place = () => ({
   seen,
   card: open && current() ? current().dataset.card : null,
   pastOpen: !!pastList && pastList.open,
+  answers: pastList ? pastList.querySelectorAll(".ans-more").length - pastList.querySelectorAll(".ans-more:not([hidden]), .ans-more:not([hidden]) ~ .ans-more").length : 0,
   asks: asks.open(),
   rests: railFolds().filter((d) => d.open).map((d) => d.id),
   folds: railFolds().map((d) => d.id),
@@ -947,6 +1037,12 @@ const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(place())) 
 addEventListener("pagehide", save)
 document.addEventListener("visibilitychange", () => { if (document.hidden) save() })
 
+// as many contexts' answers as were there, and the card that was open on one of them
+const again = async (s) => {
+  while (pastList.querySelectorAll(".ans-more:not([hidden]) ~ .ans-more").length >= pastList.querySelectorAll(".ans-more").length - s.answers) if (!(await moreAnswers())) break
+  await read
+  if (s.card && !open && at < 0) openCard(rowOf(s.card))
+}
 const restore = (s) => {
   // a turn the save did not know is new, and stays as rendered
   const known = new Set(s.turns), open = new Set(s.open)
@@ -958,6 +1054,7 @@ const restore = (s) => {
   mark()
   if (questionRail) { pending = s.card; foldQuestionRail(!!s.folded) }
   if (pastList) pastList.open = !!s.pastOpen
+  if (s.pastOpen && s.answers) again(s)
   if (s.asks) asks.reopen(s.asks)
   // a fold the save did not know stays as rendered
   railFolds().forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })

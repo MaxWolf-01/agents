@@ -1846,6 +1846,7 @@ class Outcome:
     said: str  # the whole of it, with where it was said, for the turn that asked it
     where: str  # where it was said, under the answer on its card; empty where `glance` says it
     letter: str = ""  # the option picked, where the answer opens with one
+    words: str = ""  # what the answer says besides the option
     replaced: bool = False
     answered: bool = True  # not so where the item went with no answer: replaced, or let go by its ticket
 
@@ -1864,16 +1865,16 @@ def outcome(item: Question | TicketQuestion | ToDo, settled: dict[str, Settled])
         return Outcome(link, f'<p class="v-meta">{kind}{link} {place}</p>', place, replaced=True, answered=False)
     if how.how == "done":
         said = f"settled by the plan: {inline(how.value)}"
-        return Outcome(said, f'<p class="v-meta">{kind}{said}</p>', "")
+        return Outcome(said, f'<p class="v-meta">{kind}{said}</p>', "", words=said)
     if isinstance(item, ToDo):
         place = where(how, "cleared")
-        return Outcome(esc(how.value), f'<p class="v-meta">{kind}{esc(how.value)} · {place}</p>', place)
+        return Outcome(esc(how.value), f'<p class="v-meta">{kind}{esc(how.value)} · {place}</p>', place, words=esc(how.value))
     first, _, note = how.value.partition(",")
     option = next((o for o in item.options if o.letter == first.strip()), None)
     free = "" if option and how.value == option.letter else f'<p class="v-small free"><span class="v-meta">your answer</span> {esc(how.value)}</p>'
     place = where(how, "answered")
     return Outcome(f"{option.letter} · {inline(option.text)}{f', {esc(note.strip())}' if note.strip() else ''}" if option else esc(how.value),
-                   f'{free}<p class="v-meta">{place}</p>', place, option.letter if option else "")
+                   f'{free}<p class="v-meta">{place}</p>', place, *(option.letter, esc(note.strip())) if option else ("", esc(how.value)))
 
 
 def ruling(c: TicketQuestion) -> Outcome:
@@ -1885,7 +1886,7 @@ def ruling(c: TicketQuestion) -> Outcome:
         return Outcome("its ticket is done with it unruled", f'<p class="v-meta">{ticket_link(c)} is done with it unruled</p>', ticket_link(c), answered=False)
     place = f"ruled {esc(c.named.ruled)} in {ticket_link(c)}"
     return Outcome(inline(c.named.answer), f'<p class="v-small free"><span class="v-meta">ruling</span> {inline(c.named.answer)}</p>'
-                                           f'<p class="v-meta">{place}</p>', place)
+                                           f'<p class="v-meta">{place}</p>', place, words=inline(c.named.answer))
 
 
 def page(session: Session, now: datetime) -> str:
@@ -1965,15 +1966,17 @@ class Chapter:
     title: str
     turns: int
     span: tuple[str, ...]  # the dates they fall on: one, or the first and the last; none with no turn
-    ended: str  # `when` its last turn ended; empty with no turn
+    began: str  # when its first turn ended, as `when` says it; empty with no turn
+    ended: str  # when its last one did
 
 
 def chapters_before(directory: Path) -> tuple[Chapter, ...]:
     def read(before: Path) -> Chapter:
         records = own_records(before)
         said = lambda key: sorted({m[1] for path in records if (m := re.search(rf"^{key}: *(\S+)", path.read_text(), re.M))})
-        dates, ends = said("date"), sorted(datetime.fromisoformat(at) for at in said("written"))
-        return Chapter(before, title_of(before), len(records), ends_of(dates), f"{ends[-1].astimezone():%Y-%m-%d %H:%M}" if ends else dates[-1] if dates else "")
+        dates = said("date")
+        ends = [f"{at.astimezone():%Y-%m-%d %H:%M}" for at in sorted(map(datetime.fromisoformat, said("written")))] or dates or [""]
+        return Chapter(before, title_of(before), len(records), ends_of(dates), ends[0], ends[-1])
     return tuple(read(before) for before in sessions_before(directory) if (before / PAGE).is_file())
 
 
@@ -2274,8 +2277,8 @@ def context_ends(v: View) -> str:
         began = f'<a href="{esc(handoff.as_uri())}">handoff</a>' if handoff.is_file() else ""
         renamed = f'<span>before it: {inline(c.title, paths=False)}</span>' if c.title and c.title != titles[n] else ""
         count = f"{c.turns} earlier turn{'s' * (c.turns != 1)}"
-        return (f'<div class="context-end" data-context="{esc(c.directory.name)}"{" hidden" * (n > 0)}><p class="stop v-meta"><span>fresh context</span>{began}{renamed}</p>'
-                f'<a class="earlier-turns" href="{esc(page.as_uri())}" data-page="{esc(relative)}">{ICONS["down"]}{count}<span class="v-meta">{" – ".join(c.span)}</span></a></div>')
+        return (f'<div class="context-end" data-context="{esc(c.directory.name)}" data-page="{esc(relative)}"{" hidden" * (n > 0)}><p class="stop v-meta"><span>fresh context</span>{began}{renamed}</p>'
+                f'<a class="earlier-turns" href="{esc(page.as_uri())}">{ICONS["down"]}{count}<span class="v-meta">{" – ".join(c.span)}</span></a></div>')
     return "".join(end(n, c) for n, c in enumerate(v.before))
 
 
@@ -2599,7 +2602,7 @@ def question_rail(v: View) -> str:
     return f"""
     <section class="question-rail" id="{QUESTIONS}" aria-labelledby="question-rail-title" tabindex="-1">
       <div class="t-head" data-keys="below"><h2 class="unseen" id="question-rail-title">Question rail</h2>{newest_control(v.rows)}<span class="grow"></span>{button("play", "", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "] and o open the first by key.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-question-rail" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the question rail"{tip("Fold the question rail" + chr(10) + "The turns get the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
-      <div class="t-list" data-keys="below"><div class="t-sent" id="sent" hidden></div>{went_on(v.session)}{brought(v.session)}{"".join(items)}{asks_list(v)}{answered_list(v.session)}</div>
+      <div class="t-list" data-keys="below"><div class="t-sent" id="sent" hidden></div>{went_on(v.session)}{brought(v.session)}{"".join(items)}{asks_list(v)}{answers_list(v)}</div>
     </section>"""
 
 
@@ -2640,16 +2643,48 @@ def card_dialog(v: View) -> str:
 <template id="note-upload"><button type="button" class="ib" aria-label="Upload a file"{tip("Upload a file" + chr(10) + "Its path goes into the note at the cursor, as a pasted or dropped file's does.")}>{ICONS["attach"]}</button></template>"""
 
 
-def answered_list(session: Session) -> str:
-    """Every question and to-do that waits on the user no longer, the one asked last first, folded to its count. One
-    that waits has its row here too, hidden, which page.js shows once the answer is sent."""
-    items = [(i, outcome(i, session.settled)) for t in reversed(session.turns)
-             for i in held_here((*reversed(t.questions), *reversed(t.todos)), session.settled)]
-    if not items:
+def answers_list(v: View) -> str:
+    """What the user answered or did, folded: under the turn that took the answer, the newest first, and at its foot, for each context before
+    this one, the control that puts that context's below (page.js).
+    An item that waits has its row here too, hidden, which page.js shows once the answer is sent; one that went with no answer has a row for
+    the links that name it, hidden unless its card is open."""
+    settled = v.session.settled
+    taken: dict[str, list[str]] = {}  # rows by the block of the turn that took the answer; "" for those no turn has
+    for t in reversed(v.session.turns):
+        for item in held_here((*reversed(t.questions), *reversed(t.todos)), settled):
+            out = outcome(item, settled)
+            taken.setdefault(taken_by(item, t, v) if out else "", []).append(answer_row(item, out))
+    if not taken and not v.before:
         return ""
-    count = sum(out is not None for _, out in items)
-    return (f'<details class="past-list"{"" if count else " hidden"}><summary class="fold-head v-meta" aria-keyshortcuts="A">{FOLD_CHEVRON}<span>your answers <b class="v-num">{count}</b></span></summary>'
-            f'{"".join(past_row(i, out) for i, out in items)}</details>')
+    count = sum(out is not None and out.answered for t in v.session.turns for i in held_here((*t.questions, *t.todos), settled) for out in [outcome(i, settled)])
+    groups = "".join(answers_of(r and r.turn, rows) for r in (None, *v.rows) if (rows := taken.get(block_id(r.turn) if r else "")))
+    more = "".join(f'<a class="ans-more" href="{esc((c.directory / PAGE).as_uri())}" data-context="{esc(c.directory.name)}"{" hidden" * (n > 0)}>{ICONS["down"]}<span>more answers</span>'
+                   f'<span class="v-meta">{stretch(c.began, c.ended)}</span></a>' for n, c in enumerate(v.before))
+    return (f'<details class="past-list" id="your-answers"{"" if count or v.before else " hidden"}><summary class="fold-head v-meta" aria-keyshortcuts="A">{FOLD_CHEVRON}<span>your answers <b class="v-num">{count}</b></span></summary>'
+            f'<section class="ans-context">{groups}</section>{more}</details>')
+
+
+def taken_by(item: Question | TicketQuestion | ToDo, asked: Turn, v: View) -> str:
+    """The block of the turn that took an item's answer: the one whose record holds it, or whose message did, "" where that has no
+    turn yet; for one settled with no answer line, by the plan or its ticket, the turn that asked."""
+    how = v.session.settled.get(item.handle)
+    if how is None or how.how == "done":
+        return block_id(asked)
+    if how.turn is not None:
+        return block_id(next(t for t in v.session.turns if t.number == how.turn))
+    said = (r.turn for r in reversed(v.rows) if any((item.handle, how.value) in ANSWER_LINE.findall(m) for m in r.turn.messages))
+    return next(map(block_id, said), "")
+
+
+def answers_of(turn: Turn | Chat | None, rows: list[str]) -> str:
+    at = (f'<a class="v-num at-turn" href="#{block_id(turn)}"{tip(f"{f"Turn {turn.key}" if isinstance(turn, Turn) else when(turn)}{chr(10)}{headline(turn)}")}>'
+          f'{turn.key if isinstance(turn, Turn) else ICONS["note"]}</a>' if turn else f'<span class="at-turn"{tip("Sent" + chr(10) + "No turn has taken it up yet.")}>{ICONS["send"]}</span>')
+    return f'<div class="ans-turn">{at}<div>{"".join(rows)}</div></div>'
+
+
+def stretch(began: str, ended: str) -> str:
+    """Two moments as a stretch of time, a date they share said once."""
+    return began if began == ended else f"{began} – {ended.removeprefix(f'{began[:10]} ')}"
 
 
 # ---- what the user asked to understand something ----------------------------------
@@ -2717,12 +2752,21 @@ def answer_html(answer: str, context: Path, own: Path) -> str:
         ROOT.reset(root)
 
 
-def past_row(item: Question | TicketQuestion | ToDo, out: Outcome | None) -> str:
+def answer_row(item: Question | TicketQuestion | ToDo, out: Outcome | None) -> str:
+    """An item among the answered ones: a pick as its letter, a to-do done or dismissed as its icon, what the user said in words under the headline."""
     anchor = card_anchor(item)
     options = f' data-options="{"".join(o.letter for o in item.options)}"' if isinstance(item, Question) else ""
-    return (f'<div class="t-row past{' answered' if out and out.answered else ''}" data-handle="{esc(item.handle)}" data-kind="past" data-card="{anchor}"{options}{"" if out else " hidden"}>'
-            f'<a class="qt v-num" href="#{anchor}">{item.tag}{ANSWERED}</a><span class="t-h">{row_headline(item)}</span>'
-            f'<span class="t-said">{out.glance if out else ""}</span></div>')
+    state = "" if out is None else " answered" if out.answered else " gone"
+    act, _, note = out.words.partition(",") if out and isinstance(item, ToDo) else ("", "", "")
+    words = "" if out is None else note.strip() if act in ACTS else out.words
+    got = (f'<span class="got pick-got"{tip(strip_tags(out.glance))}>{out.letter}</span>' if out and out.letter else
+           f'<span class="got"{tip(act.capitalize())}>{ICONS[ACTS[act]]}</span>' if act in ACTS else '<span class="got" hidden></span>')
+    return (f'<div class="t-row past{state}" data-handle="{esc(item.handle)}" data-kind="past" data-card="{anchor}"{options} data-said="{esc(strip_tags(out.glance)) if out else ""}"'
+            f'{"" if out and out.answered else " hidden"}><a class="qt v-num" href="#{anchor}">{item.tag}</a><span class="t-h">{row_headline(item)}</span>{got}'
+            f'<span class="t-said">{words}</span></div>')
+
+
+ACTS = {"done": "check", "dismissed": "x"}  # what the page's buttons answer a to-do with, and the icon each has there
 
 
 def card_anchor(item: Question | TicketQuestion | ToDo) -> str:

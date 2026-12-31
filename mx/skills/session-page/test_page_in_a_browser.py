@@ -724,7 +724,7 @@ with sync_playwright() as pw:
                 PAST = '''(() => { const l = document.querySelector(".past-list"), r = document.querySelector("#open-questions .t-row.at")
                   const c = document.querySelector("#card-dialog:not([hidden]) .card:not([hidden])")
                   return {inBand: inBand(), count: l?.querySelector("summary b").textContent, open: l?.open, at: r?.dataset.handle ?? null, onHead: !!l?.querySelector(".fold-head.at"), atPast: !!r?.matches(".past") && r.checkVisibility(),
-                          listed: [...(l?.querySelectorAll(".t-row") ?? [])].filter((x) => !x.hidden).map((x) => [x.dataset.handle, x.querySelector(".t-said").textContent]),
+                          listed: [...(l?.querySelectorAll(".t-row") ?? [])].filter((x) => !x.hidden).map((x) => [x.dataset.handle, x.querySelector(".got").textContent, x.querySelector(".t-said").textContent]),
                           card: c?.id ?? null, readOnly: !!c?.matches(".past"), outcome: c?.querySelector(".outcome").innerText ?? null,
                           mark: !!c?.querySelector(".answered-mark").checkVisibility(),
                           answerFirst: !!c && c.querySelector(".outcome").getBoundingClientRect().bottom > 0 && c.querySelector(".outcome").getBoundingClientRect().bottom <= c.querySelector("h3").getBoundingClientRect().top,
@@ -2469,27 +2469,25 @@ def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_t
     """answered-questions-stay-browsable: the send moves Q1 to the answered items, with what was sent, before any
     render; ] past the last item that waits stops on their fold, which o opens; o on one opens the whole card, the pick marked,
     read-only: a letter, a click on an option and the note key stage nothing. In the dialog [ and ] step from card to card, and out to the fold between both.
-    A1, replaced by A2, says so, and the link in its card opens A2's."""
+    A1, replaced by A2, is not listed: the user gave it no answer."""
     directory = waiting_page.parent
     (directory / "turns" / "02.md").write_text("---\ndate: 2026-10-30\nsuperseded:\n  A1: A2\n---\n\n# Again\n\n## To do\n\n- [A2] **Review devops #4**\n")
     waiting_page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
     seen = probe(waiting_page, "framed", root=str(directory), tab=hub_tab(waiting_page, {"staged": {}, "sent": {}}), send=True,
                  keys=["]", "a", "n", "type:on Monday", "Enter", "r"],
-                 then=["]", "]", "o", "]", "o", "b", "click:#q1 tr[data-option=b]", "n", "]", "[", "[", "[", "o", "]", "]", "]", "o", "click:#a1 .outcome a"])
-    sent, head, held, unfolded, onto, card, letter, click, note, replaced, back, up, waits, a2, led, first, second, a1, linked = seen["past"]
-    listed = [["Q1", "a · Push now, on Monday"], ["A1", "replaced by A2"]]
-    assert (sent["listed"], sent["count"], sent["open"], sent["at"], sent["onHead"]) == (listed, "2", False, "A2", False), sent
+                 then=["]", "]", "o", "]", "o", "b", "click:#q1 tr[data-option=b]", "n", "[", "[", "o"])
+    sent, head, held, unfolded, onto, card, letter, click, note, up, waits, a2 = seen["past"]
+    listed = [["Q1", "a", "on Monday"]]
+    assert (sent["listed"], sent["count"], sent["open"], sent["at"], sent["onHead"]) == (listed, "1", False, "A2", False), sent
     assert head == held and (head["at"], head["onHead"], head["open"]) == (None, True, False), "past the last item that waits stands the fold, closed until o"
     assert (unfolded["onHead"], unfolded["open"]) == (True, True), unfolded
     assert onto["at"] == "Q1" and onto["atPast"] and not onto["onHead"], onto
     assert (card["card"], card["readOnly"], card["chosen"], card["outcome"]) == ("q1", True, ["a"], "a · Push now, on Monday\n\nsent"), card
-    assert (card["mark"], card["answerFirst"], a2["mark"], replaced["mark"], replaced["answerFirst"]) == (True, True, False, False, True)
+    assert (card["mark"], card["answerFirst"], a2["mark"]) == (True, True, False)
     assert card["keys"] == ["[ ] items Esc back"], card
-    assert letter == click == note == back == card and seen["batch"] == "", (letter, click, note, back)
-    assert (replaced["card"], replaced["readOnly"], replaced["outcome"]) == ("a1", True, "replaced by A2\n\nin turn 02"), replaced
-    assert (up["card"], up["onHead"], waits["at"]) == (led["card"], led["onHead"], "A2") == (None, True, "A2"), "from a card, either way, the fold's head stands between"
-    assert (first["at"], second["at"], a1["card"]) == ("Q1", "A1", "a1")
-    assert (a2["card"], a2["readOnly"]) == (linked["card"], linked["readOnly"]) == ("a2", False), (a2, linked)
+    assert letter == click == note == card and seen["batch"] == "", (letter, click, note)
+    assert (up["card"], up["onHead"], waits["at"]) == (None, True, "A2"), "the fold's head stands between"
+    assert (a2["card"], a2["readOnly"]) == ("a2", False), a2
 
 
 @pytest.mark.starts_process

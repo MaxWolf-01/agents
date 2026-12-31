@@ -21,16 +21,17 @@
   const shape = (kind) => `<svg class="mk" data-kind="${kind}" viewBox="0 0 11 11" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${SHAPE[kind]}"/></svg>`
   // What a turn put to the reader stands as it does now: answered in a later turn or context, or sent since this render.
   const now = (m) => {
-    const waits = rows.find((r) => r.dataset.handle === m.item), past = pastRows.find((r) => r.dataset.handle === m.item)
-    if (m.kind === "landed" || !(waits || past)) return m
-    if (waits) return answeredSince(m.item) ? { ...m, kind: "answered", answer: sentAnswer(past) } : { ...m, kind: "open" }
-    return past.matches(".answered") ? { kind: "answered", answer: past.querySelector(".t-said").textContent, ...m, kind: "answered" } : m
+    const row = pastRows.find((r) => r.dataset.handle === m.item)
+    if (handles.has(m.item)) return answeredSince(m.item) ? { ...m, kind: "answered", answer: sentAnswer(row) } : m
+    return m.kind === "open" && row?.matches(".answered") ? { ...m, kind: "answered", answer: row.dataset.said ?? row.querySelector(".t-said").textContent } : m
   }
   let marks = [], drawn = []  // what each turn's marks stand for; the marks in the bar, each with the place of its turn
   const drawMarks = () => {
-    // an item a later context took over is marked where it was first put to the reader
-    const seen = new Set(), first = (m) => m.kind === "landed" || !seen.has(m.item) && !!seen.add(m.item)
-    marks = ticks.map((t) => JSON.parse(t.dataset.marks ?? "[]")).reduceRight((all, some) => [some.filter(first).map(now), ...all], [])
+    // an item a later context took over is marked where it was first put to the reader, as the newest context has it
+    const last = new Map(), seen = new Set(), first = (m) => m.kind === "landed" || !seen.has(m.item) && !!seen.add(m.item)
+    marks = ticks.map((t) => JSON.parse(t.dataset.marks ?? "[]"))
+    marks.flat().forEach((m) => { if (m.item && !last.has(m.item)) last.set(m.item, m) })
+    marks = marks.reduceRight((all, some) => [some.filter(first).map((m) => (m.item ? now(last.get(m.item)) : m)), ...all], [])
     drawn.forEach(({ el }) => el.remove())
     drawn = marks.flatMap((some, n) => [["open", "answered"].find((k) => some.some((m) => m.kind === k)), some.some((m) => m.kind === "landed") && "landed"]
       .filter(Boolean).map((kind) => ({ n, el: document.createRange().createContextualFragment(shape(kind)).firstElementChild })))
