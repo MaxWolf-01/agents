@@ -180,7 +180,6 @@ test("a reply stands under its quote and its turn, which lead to the question, w
   const r = { id: "s/t02.1", from: "turn 02", quote: "so who pays?", words: "" }, head = h("div", {}, ...B.replyHead(r));
   expect(text(head)).toBe("turn 02so who pays?");
   expect([click(head, "button.quoted"), click(head, "button.out")]).toEqual([{ goTo: "s/t02.1" }, { takeOut: "s/t02.1" }]);
-  expect([B.replyHint(r), B.replyHint({ ...r, quote: "" })]).toEqual(["your reply; empty, the question is asked again", ""]);
 });
 
 test("a message stuck in the session's input box gets its enter, changed words go in anew", () => {

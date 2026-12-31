@@ -70,7 +70,6 @@ export const replyHead = ({ id, from, quote }: Reply): El<ReplyDo>[] => [
   h("button", { type: "button", className: "quoted", title: "go to the question, in its turn", do: { goTo: id } },
     h("span", { className: "from", textContent: from }), h("span", { className: "words", textContent: quote })),
   h("button", { type: "button", className: "out", title: "take the reply out; the question stays in the list of what you asked", ariaLabel: "take the reply out", do: { takeOut: id } }, icon(ACT_ICONS.close))];
-export const replyHint = ({ quote }: Reply): string => (quote ? "your reply; empty, the question is asked again" : "");
 
 /** The words of its jump and close over it, null where the session runs in no pane; none of its acts reaches a host that does not answer. */
 export function panesOf(u: Box["u"]): { jump: string; close: string; reached: boolean } | null {

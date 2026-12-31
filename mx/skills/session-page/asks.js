@@ -167,7 +167,7 @@ const asks = (() => {
     `<span class="v-meta">${esc(from)}</span><span class="quoted-words">${esc(quote)}</span></button>`
   const reviewed = () => boxed() ? "" : replies().map((r) =>
     `<div class="reply-to" data-reply="${attr(r.id)}">${quoted(r)}<button type="button" class="ib" data-out aria-label="take the reply out" data-tip="Take it out\nThe question stays in the list of what you asked.">${document.querySelector("#card-dialog [data-act=close] svg").outerHTML}</button>` +
-    `<textarea class="note-in" rows="1" aria-label="your reply to: ${attr(r.quote)}" placeholder="${r.quote ? "your reply; empty, the question is asked again" : ""}">${esc(r.words)}</textarea></div>`).join("")
+    `<textarea class="note-in" rows="1" aria-label="your reply to: ${attr(r.quote)}" placeholder="your reply; empty, the question is asked again">${esc(r.words)}</textarea></div>`).join("")
   const editing = () => !!document.activeElement?.closest?.(".reply-to textarea")
   review.addEventListener("input", (e) => {
     const one = e.target.closest(".reply-to")

@@ -2804,7 +2804,7 @@ function takeOut(box, id) {
 const keyboardBack = (box) => (phone() ? (document.activeElement as HTMLElement)?.blur() : box.area.focus());
 function replyField(box, r: Box.Reply) {
   const head = Object.assign(document.createElement("div"), { className: "quote" });
-  const field = Object.assign(document.createElement("textarea"), { rows: 1, spellcheck: true, placeholder: Box.replyHint(r), ariaLabel: `your reply to: ${r.quote}` });
+  const field = Object.assign(document.createElement("textarea"), { rows: 1, spellcheck: true, placeholder: "your reply; empty, the question is asked again", ariaLabel: `your reply to: ${r.quote}` });
   const root = Object.assign(document.createElement("div"), { className: "one" });
   root.append(head, field);
   field.addEventListener("input", () => { box.typed.set(r.id, field.value); passTyped(box); });
