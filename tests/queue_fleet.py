@@ -24,7 +24,7 @@ import pytest
 from check import ROOT_BIN, bin_module
 
 queue = bin_module("queue", "queue_cut_off")
-hosts, leading = queue.hosts, queue.leading
+hosts, leading, superseded = queue.hosts, queue.leading, queue.superseded
 leader = bin_module("leader", where=ROOT_BIN)
 leader.queue, leader.hosts = queue, hosts  # the one of the machine that is stood in for
 PC, LAPTOP = "max@pc", "max@laptop"
@@ -155,6 +155,7 @@ class Fleet:
         patch.setattr(leader, "ThreadPoolExecutor", OneByOne)
         patch.setattr(leading, "ask_around", lambda machines, here, run=None, ask=leading.ask_around: ask(machines, here, run or self.asks_who_leads))
         patch.setattr(leader, "time", queue.time)
+        patch.setattr(superseded, "time", queue.time)
         patch.setattr(leader, "run_on", self.run_on)
         patch.setattr(leader, "subprocess", SimpleNamespace(run=self.runs_on_it, call=subprocess.call, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL))
         patch.setattr(leader, "bring_session", lambda copy: self.sessions.append(machine(self.me)))
@@ -317,7 +318,7 @@ class Fleet:
             return 255, "no route"
         with self.as_(there), contextlib.redirect_stderr(io.StringIO()) as err:
             try:
-                return 0, json.dumps(leader.aside_here() if words == ["_aside"] else leader.let_go(leading.Lead(int(words[1]), words[2])))
+                return 0, json.dumps(leader.superseded_here() if words == ["_superseded"] else leader.let_go(leading.Lead(int(words[1]), words[2])))
             except SystemExit as ended:
                 return ended.code, err.getvalue().strip().splitlines()[-1]
 
@@ -376,10 +377,23 @@ class Fleet:
             if source.exists():
                 (copy / at).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, copy / at)
-        if (memory := self.dir / f"{name}-home" / leading.HYPERVISOR).exists():
-            shutil.copytree(memory, copy / leading.HYPERVISOR, dirs_exist_ok=True)
+        for part in (leading.HYPERVISOR, leading.INPUTS, leading.DRAIN, *leading.DRAIN_KEEPS):  # a mirror: what is gone there goes here
+            source, at = self.dir / f"{name}-home" / part, copy / part
+            shutil.rmtree(at) if at.is_dir() else at.unlink(missing_ok=True)
+            at.parent.mkdir(parents=True, exist_ok=True)
+            if source.exists():
+                (shutil.copytree if source.is_dir() else shutil.copy2)(source, at)
         copy.mkdir(parents=True, exist_ok=True)
         copy.with_name(f"{copy.name}.pulled.json").write_text(json.dumps({"at": self.now}))
+
+    def pulls(self, on: str) -> list[str]:
+        """What the service of `session-copies` does on a machine: it asks who leads, copies those that answer, and tidies up."""
+        with self.as_(on):
+            leading.ask_around(MACHINES, machine(on))
+            for name in ("pc", "laptop"):
+                if name != machine(on) and self.reaches(f"max@{name}"):
+                    self.copies(name)
+            return leader.tidy()
 
     def memory(self, who: str) -> Path:
         return self.dir / f"{machine(who)}-home" / leading.HYPERVISOR / "optchat/profiles/hv/log"

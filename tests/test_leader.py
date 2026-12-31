@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from check import BIN, ROOT_BIN
-from queue_fleet import LAPTOP, MACHINES, PC, TARGETS, Fleet, leader, leading, machine, queue
+from queue_fleet import LAPTOP, MACHINES, PC, TARGETS, Fleet, leader, leading, machine, queue, superseded
 
 
 @pytest.fixture
@@ -71,8 +71,8 @@ def test_the_same_command_gives_it_back_with_what_changed_meanwhile(fleet: Fleet
     fleet.types_leader(PC)
     assert fleet.leaders() == ["pc"] and fleet.hypervisors == {"pc"}
     assert held_first(fleet, PC) == ("dispatch-lamp-a",) and fleet.memory(PC).read_text() == "as pc knew it\nas the laptop knew it\n"
-    aside = list((fleet.dir / "pc-home/.local/share").glob("hypervisor.before-lead-2-*"))
-    assert len(aside) == 1 and (aside[0] / "optchat/profiles/hv/log").read_text() == "as pc knew it\n", "what it had is kept"
+    (aside, _), = superseded.lying(fleet.dir / "pc-home").items()
+    assert (aside / leading.HYPERVISOR / "optchat/profiles/hv/log").read_text() == "as pc knew it\n", "what it had is kept"
 
 
 def test_a_dead_pc_is_gone_on_from_its_copy_and_what_may_be_missing_is_said(fleet: Fleet) -> None:
@@ -216,7 +216,7 @@ def test_two_that_cannot_reach_each_other_lead_until_a_third_reaches_both(fleet:
     assert fleet.leaders() == ["laptop"] and fleet.hypervisors == {"laptop"}
     fleet.cut()
     fleet.looks(PC)
-    kept = [json.loads(one.read_text()) for one in (fleet.dir / "pc").glob("state.json.before-lead-1-*")]
+    kept = [json.loads((one / leading.QUEUE).read_text()) for one in superseded.lying(fleet.dir / "pc-home")]
     assert [one["first"] for one in kept] == [["dispatch-lamp-x"]], "the moves it made alone are kept beside"
 
 
@@ -344,104 +344,183 @@ def both_led(fleet: Fleet) -> Fleet:
     return fleet
 
 
-def lies(fleet: Fleet, on: str = LAPTOP) -> dict[tuple[str, str], tuple[Path, bool, float | None, float]]:
-    """What `leader` lists that the lead went on without: by what it is and who led it, where, whether in place, from when and to when."""
-    with fleet.as_(on):
-        found, unlisted = leader.lies_aside([one for one in leader.hosts.machines() if one.get("queue") and one["name"] != on.partition("@")[2]], {})
-    assert not unlisted
-    return {(one.what, one.led_by): (Path(one.path), one.in_place, one.since, one.to) for one in found if one.new}
+def lying(fleet: Fleet, on: str) -> dict[Path, "superseded.Superseded"]:
+    return superseded.lying(fleet.dir / f"{on.partition('@')[2]}-home")
 
 
-def test_what_an_old_leader_did_while_both_led_is_listed_where_it_lies_before_and_after_it_leads_again(both_led: Fleet) -> None:
+def test_what_an_old_leader_did_while_both_led_is_moved_aside_once_with_a_note(both_led: Fleet) -> None:
     fleet, copied = both_led, both_led.now - 720
     fleet.looks(PC)
-    heard, wrote = fleet.now, fleet.now - 60
-    listed = lies(fleet)
-    assert {what: rest for what, (_, *rest) in listed.items()} == {("queue", "pc"): [False, copied, heard], ("hypervisor", "pc"): [True, copied, wrote]}
-    assert json.loads(listed["queue", "pc"][0].read_text())["first"][0] == "dispatch-lamp-a"
-    assert (listed["hypervisor", "pc"][0] / "profiles/hv/log").read_text().endswith("while both led\n")
+    heard, stepped_down = fleet.now, fleet.dir / "pc-home" / superseded.AT / "lead-1"
+    assert superseded.holds(stepped_down) == ["queue"] and fleet.memory(PC).exists(), "until it has a copy of what the laptop took over"
+    fleet.now += 60
+    assert len(fleet.pulls(PC)) == 1 and fleet.pulls(PC) == []
+    (aside, note), = lying(fleet, PC).items()
+    assert (aside, superseded.holds(aside)) == (stepped_down, ["queue", "hypervisor"])
+    assert (note.led_by, note.by, note.lead, note.since, note.to, note.goes) == ("pc", "laptop", 1, copied, heard, fleet.now + 30 * 24 * 3600)
+    assert json.loads((aside / leading.QUEUE).read_text())["first"][0] == "dispatch-lamp-a"
+    assert (aside / leading.HYPERVISOR / "optchat/profiles/hv/log").read_text().endswith("while both led\n")
+    said = json.loads((aside / superseded.NOTE).read_text())["note"]
+    assert said == (f"Superseded by lead 1, which laptop took over. This is what pc held, and nothing reads it. What was written from {superseded.clock(copied)} to {superseded.clock(heard)} is in no other place. "
+                    f"It is never joined to the lead, and deletes itself on {superseded.day(note.goes)}: there is nothing to decide.")
+    fleet.now += 3600
+    for to in (PC, LAPTOP):
+        fleet.types_leader(to)
+    assert lying(fleet, PC)[aside] == note, "a later move does not change what it was"
+    assert not any("while both led" in one.read_text() for home in ("pc-home", "laptop-home") for one in (fleet.dir / home).rglob("*") if one.is_file() and aside not in one.parents), "it is never joined"
 
-    fleet.now += 3600
-    fleet.types_leader(PC)
-    fleet.now += 3600
-    again = lies(fleet, PC)
-    assert {what: rest for what, (_, *rest) in again.items()} == {("queue", "pc"): [False, copied, heard], ("hypervisor", "pc"): [False, copied, wrote]}
-    assert (again["hypervisor", "pc"][0] / "optchat/profiles/hv/log").read_text().endswith("while both led\n")
-    assert lies(fleet, LAPTOP) == again, "whichever machine is asked"
+
+def test_nothing_that_is_read_as_live_holds_what_an_old_leader_did(both_led: Fleet) -> None:
+    fleet, home = both_led, both_led.dir / "pc-home"
+    for part in (leading.INPUTS / "451.txt", leading.DRAIN, *(one / "papers/a.md" for one in leading.DRAIN_KEEPS), leading.HYPERVISOR / "judgments.json"):
+        (home / part).parent.mkdir(parents=True, exist_ok=True)
+        (home / part).write_text("while both led")
+    (home / leading.HYPERVISOR / "optchat-pi").mkdir()
+    (home / leading.HYPERVISOR / "optchat-pi/auth.json").write_text("a sign-in")
+    fleet.pulls(PC)
+    aside, = lying(fleet, PC)
+    assert superseded.holds(aside) == ["queue", "hypervisor", "drain"]
+    assert {one.relative_to(home) for part in superseded.WHAT for one in [home / part, *(home / part).rglob("*")] if one.is_file()} == {Path(leading.NOT_LED[0])}, "its sign-in alone"
+    with fleet.as_(PC):
+        state = queue.load()
+    assert (state.first, state.held, state.only, {one.source for one in state.waiting}) == ((), {}, {}, {PC})
+    assert not [part for part in leading.LED if superseded.AT.is_relative_to(part.removesuffix("/***"))], "what session-copies takes along"
+
+
+@pytest.mark.parametrize("off", [False, True], ids=["on all the time", "off that day"])
+def test_what_is_superseded_is_gone_once_its_day_has_come(both_led: Fleet, off: bool) -> None:
+    fleet = both_led
+    fleet.pulls(PC)
+    fleet.now += superseded.STAYS - 1
+    assert fleet.pulls(PC) == [] and len(lying(fleet, PC)) == 1
+    if off:
+        fleet.goes_down("pc")
+        fleet.now += 10 * 24 * 3600
+        fleet.boots_up("pc")
+    fleet.now += 1
+    said, = fleet.pulls(PC)
+    assert said.startswith("deleted, as its day had come") and not lying(fleet, PC)
+    assert not [one for one in (fleet.dir / "pc-home" / superseded.AT).iterdir() if one.is_dir()] and fleet.waits(PC) == ["a"]
+
+
+def test_a_deletion_that_broke_off_is_gone_on_with(both_led: Fleet, monkeypatch: pytest.MonkeyPatch) -> None:
+    both_led.pulls(PC)
+    both_led.now += superseded.STAYS
+    def is_cut_off(at: Path) -> None:
+        (at / superseded.NOTE).unlink()
+        raise OSError("the power is cut")
+    with monkeypatch.context() as patch, pytest.raises(OSError):
+        patch.setattr(superseded.shutil, "rmtree", is_cut_off)
+        with both_led.as_(PC):
+            leader.tidy()
+    both_led.pulls(PC)
+    assert not [one for one in (both_led.dir / "pc-home" / superseded.AT).iterdir() if one.is_dir()]
+
+
+@pytest.mark.parametrize("breaks", ["hv stop", "drain _let-go"])
+def test_nothing_is_moved_from_under_what_still_writes_it(both_led: Fleet, breaks: str) -> None:
+    both_led.breaks = {breaks: "it hangs"}
+    with pytest.raises(SystemExit):
+        both_led.pulls(PC)
+    assert both_led.memory(PC).exists()
+    both_led.breaks = {}
+    assert both_led.pulls(PC) and not both_led.memory(PC).exists()
+
+
+def test_nothing_is_moved_before_the_new_leader_was_copied_whole(both_led: Fleet) -> None:
+    fleet = both_led
+    fleet.now += 60
+    with fleet.as_(PC):
+        leading.ask_around(leader.hosts.machines(), "pc")
+        assert leader.tidy() == [], "with no copy of what the laptop holds"
+        fleet.copies("laptop")
+        copy = leader.copy_of("laptop")
+        copy.with_name(f"{copy.name}.pulled.json").write_text(json.dumps({"at": 0}))  # as a pull that broke off leaves it
+        assert leader.tidy() == [] and fleet.memory(PC).exists()
+    assert len(fleet.pulls(PC)) == 1 and not fleet.memory(PC).exists()
+
+
+def test_a_machine_that_leads_or_was_named_and_never_took_over_moves_nothing_of_the_leaders(fleet: Fleet) -> None:
     fleet.types_leader(LAPTOP)
-    assert lies(fleet) == again, "a later move does not change what it was"
-    for path, *_ in again.values():
-        (shutil.rmtree if path.is_dir() else Path.unlink)(path)
-    assert lies(fleet) == {}
+    fleet.pulls(PC)
+    fleet.types_leader(PC)
+    assert fleet.pulls(PC) == [] and fleet.memory(PC).exists()
+    with fleet.as_(PC):
+        leading.hear(leading.Lead(3, "laptop", "pc"))
+    assert fleet.pulls(PC) == [] and fleet.memory(PC).exists(), "what pc holds is the newest there is"
 
 
 def test_an_old_leader_that_leads_again_before_it_has_stepped_down_keeps_the_moves_it_made(both_led: Fleet) -> None:
     both_led.types_leader(PC)
-    path, _, since, to = lies(both_led, PC)["queue", "pc"]
-    assert json.loads(path.read_text())["first"][0] == "dispatch-lamp-a" and (since, to) == (both_led.now - 720, both_led.now)
+    (aside, note), = lying(both_led, PC).items()
+    assert json.loads((aside / leading.QUEUE).read_text())["first"][0] == "dispatch-lamp-a" and (note.since, note.to) == (both_led.now - 720, both_led.now)
 
 
-def test_an_old_leader_that_has_heard_and_not_looked_yet_is_listed_with_its_moves_in_place(both_led: Fleet) -> None:
-    with both_led.as_(LAPTOP):
-        leading.ask_around(leader.hosts.machines(), "laptop")
-    assert lies(both_led)["queue", "pc"] == (both_led.dir / "pc/state.json", True, both_led.now - 720, both_led.now)
-
-
-def test_two_messages_of_one_number_typed_on_either_side_are_both_kept(both_led: Fleet) -> None:
+def test_two_messages_of_one_number_typed_on_either_side_are_not_mixed_up(both_led: Fleet) -> None:
     fleet = both_led
     for on in ("pc", "laptop"):
         at = fleet.dir / f"{on}-home" / leading.INPUTS / "451.txt"
         at.parent.mkdir(parents=True)
         at.write_text(f"typed on {on}")
-    with fleet.as_(PC):
-        shutil.copytree(fleet.dir / "laptop-home" / leading.INPUTS, leader.copy_of("laptop") / leading.INPUTS)
     fleet.types_leader(PC)
-    inputs = fleet.dir / "pc-home" / leading.INPUTS
-    aside, = inputs.parent.glob(f"{inputs.name}.before-lead-*")
-    assert ((inputs / "451.txt").read_text(), (aside / "451.txt").read_text()) == ("typed on laptop", "typed on pc")
+    aside, = lying(fleet, PC)
+    assert [(at / leading.INPUTS / "451.txt").read_text() for at in (fleet.dir / "pc-home", aside)] == ["typed on laptop", "typed on pc"]
 
 
-def test_a_lead_given_there_and_back_leaves_nothing_that_the_lead_lacks(fleet: Fleet, says: Callable) -> None:
+def test_a_lead_given_there_and_back_supersedes_nothing_that_the_lead_lacks(fleet: Fleet, says: Callable) -> None:
     for to in (LAPTOP, PC, LAPTOP, PC):
         fleet.now += 60
         fleet.remembers(PC if to == LAPTOP else LAPTOP, "led")
         fleet.now += 60
         fleet.types_leader(to)
         looks(fleet)
-    assert lies(fleet) == {}
-    assert "with nothing in them that the lead went on without" in says()[1]
+        fleet.pulls(LAPTOP if to == PC else PC)
+    lies = [*lying(fleet, PC).values(), *lying(fleet, LAPTOP).values()]
+    assert len(lies) == 4 and not [one for one in lies if one.new]
+    assert says()[1].count("nothing the lead lacks") == 4
 
 
-def test_what_a_machine_that_is_passed_over_did_as_leader_is_listed_once_it_is_back(fleet: Fleet) -> None:
+def test_what_a_machine_that_is_passed_over_did_as_leader_is_superseded_once_it_is_back(fleet: Fleet) -> None:
     for to in (LAPTOP, PC, LAPTOP):
         fleet.types_leader(to)
     with fleet.as_(PC):
         shutil.rmtree(Path.home() / leader.COPIES)
     fleet.now += 60
     fleet.remembers(LAPTOP, "led here alone")
+    wrote = fleet.now
     fleet.goes_down("laptop")
     fleet.types_leader(PC, off=True)
     fleet.boots_up("laptop")
     fleet.now += 60
     fleet.looks(LAPTOP)
-    assert lies(fleet, PC)["hypervisor", "laptop"] == (fleet.dir / "laptop-home" / leading.HYPERVISOR / "optchat", True, None, fleet.now - 60)
+    fleet.pulls(LAPTOP)
+    note = lying(fleet, LAPTOP)[fleet.dir / "laptop-home" / superseded.AT / "lead-4"]
+    assert (note.since, note.to >= wrote, note.new) == (None, True, True) and "None of it is part of the lead" in note.said
 
 
-def test_leader_alone_lists_what_lies_aside_and_names_the_machine_it_could_not_ask(both_led: Fleet, says: Callable) -> None:
+def test_leader_alone_lists_what_is_superseded_in_a_line_each_and_names_the_machine_it_could_not_ask(both_led: Fleet, says: Callable) -> None:
     fleet = both_led
     fleet.looks(PC)
     fleet.types_leader(PC)
     fleet.goes_down("laptop")
-    kept = fleet.dir / "pc-home" / leader.COPIES / "laptop/max.led-12"
-    kept.mkdir(parents=True)
-    said = says()[1]
-    assert "what lies aside on laptop is not known: no route\n" in said
-    aside, = (fleet.dir / "pc").glob("state.json.before-lead-*")
-    assert f"  on pc, from {leader.clock(fleet.now - 720)} to {leader.clock(fleet.now)}: the queue's order and moves, in {aside}\n" in said
-    assert "nothing joins or deletes" in said and "`rm -r`" in said
+    kept = superseded.add("laptop-max-12-writes", superseded.Superseded("laptop", "laptop", None, None, fleet.now, 0))
+    aside, day = kept.with_name("lead-1"), superseded.day(fleet.now + superseded.STAYS)
+    said = says()[1].splitlines()
+    assert said[-4:-2] == ["what is superseded on laptop is not known: no route", "superseded, read by nothing, and deleted by itself:"]
+    assert said[-2:] == [f"  on pc: nothing of laptop, before its disk was put back or replaced, written to {leader.clock(fleet.now)} without the lead; goes {day}; {kept}",
+                         f"  on pc: queue, hypervisor of pc, before lead 1 (laptop), written from {leader.clock(fleet.now - 720)} to {leader.clock(fleet.now)} without the lead; goes {day}; {aside}"]
     listed = json.loads(says("--json")[1])
     assert listed["unlisted"] == {"laptop": "no route"}
-    assert {"what": "all three", "led_by": "laptop", "on": "pc", "path": str(kept), "in_place": False, "from": None, "to": 0, "new": False} in listed["aside"]
+    assert listed["superseded"][1] == {"on": "pc", "path": str(aside), "holds": ["queue", "hypervisor"], "led_by": "pc", "by": "laptop", "lead": 1,
+                                       "from": fleet.now - 720, "to": fleet.now, "goes": fleet.now + superseded.STAYS, "new": True}
+
+
+def test_tidy_says_what_it_did_and_nothing_where_there_was_nothing(both_led: Fleet, says: Callable) -> None:
+    with both_led.as_(PC):
+        leading.ask_around(leader.hosts.machines(), "pc")
+        both_led.copies("laptop")
+    code, said, _ = says("--tidy")
+    assert code == 0 and "is superseded by lead 1" in said and says("--tidy") == (0, "", "")
 
 
 # --- the command line
@@ -465,9 +544,9 @@ def test_lead_alone_says_who_leads_who_answers_and_how_old_the_copies_are(fleet:
     fleet.copies("laptop")
     fleet.now += 60
     fleet.off.add("xmg19")
-    assert says() == (0, "pc leads\n  laptop: answers; its state was last copied here 60 s ago\n  xmg19: does not answer: no route\nnothing lies aside\n", "")
+    assert says() == (0, "pc leads\n  laptop: answers; its state was last copied here 60 s ago\n  xmg19: does not answer: no route\nnothing superseded lies on any machine\n", "")
     said = json.loads(says("--json")[1])
-    assert said == {"leads": "pc", "number": 0, "here": "leads", "machines": {"laptop": None, "xmg19": "no route"}, "copies": {"laptop": fleet.now - 60}, "aside": [], "unlisted": {}}
+    assert said == {"leads": "pc", "number": 0, "here": "leads", "machines": {"laptop": None, "xmg19": "no route"}, "copies": {"laptop": fleet.now - 60}, "superseded": [], "unlisted": {}}
 
 
 @pytest.mark.parametrize(("answer", "leads"), [("y\n", ["pc"]), ("\n", [])], ids=["yes", "nothing"])
@@ -610,19 +689,21 @@ def test_the_hypervisor_starts_where_one_has_run_and_what_keeps_it_is_said(fleet
 
 def test_the_drains_log_and_results_and_the_hypervisors_inputs_go_along_and_each_machine_keeps_its_sign_in(fleet: Fleet) -> None:
     with fleet.as_(LAPTOP):
-        copy, home = leader.copy_of("pc"), Path(os.environ["HOME"])
-    for at, text in ((copy / leading.DRAIN, "pc's"), (home / leading.DRAIN, "the laptop's"), (copy / leading.DRAIN_KEEPS[0] / "papers/a.md", "a paper"), (copy / leading.DRAIN_KEEPS[1] / "reviews/list.json", "[]"), (copy / leading.INPUTS / "a.md", "read this"), (home / leading.HYPERVISOR / "optchat-pi/auth.json", "a sign-in")):
+        home = Path(os.environ["HOME"])
+    theirs = fleet.dir / "pc-home"
+    for at, text in ((theirs / leading.DRAIN, "pc's"), (home / leading.DRAIN, "the laptop's"), (theirs / leading.DRAIN_KEEPS[0] / "papers/a.md", "a paper"), (theirs / leading.DRAIN_KEEPS[1] / "reviews/list.json", "[]"), (theirs / leading.INPUTS / "a.md", "read this"), (home / leading.HYPERVISOR / "optchat-pi/auth.json", "a sign-in")):
         at.parent.mkdir(parents=True, exist_ok=True)
         at.write_text(text)
-    os.utime(copy / leading.DRAIN_KEEPS[0] / "papers/a.md", (1000, 1000))
+    os.utime(theirs / leading.DRAIN_KEEPS[0] / "papers/a.md", (1000, 1000))
     said = fleet.types_leader(LAPTOP)
     result = home / leading.DRAIN_KEEPS[0] / "papers/a.md"
     assert (home / leading.DRAIN_KEEPS[1] / "reviews/list.json").exists()
     assert (result.read_text(), result.stat().st_mtime) == ("a paper", 1000), "a job reads an item again by the time of its result"
     assert (home / leading.DRAIN).read_text() == "pc's" and (home / leading.INPUTS / "a.md").read_text() == "read this"
     assert (home / leading.HYPERVISOR / "optchat-pi/auth.json").read_text() == "a sign-in"
-    aside, = (home / leading.DRAIN.parent).glob("log.jsonl.before-lead-1-*")
-    assert aside.read_text() == "the laptop's" and str(aside) in said
+    (aside, note), = superseded.lying(home).items()
+    assert (aside / leading.DRAIN).read_text() == "the laptop's" and str(aside) in said and note.since is None
+    assert not list(aside.rglob("auth.json"))
 
 
 def test_a_leader_on_a_newer_version_is_gone_on_from_without_what_this_one_does_not_know(fleet: Fleet) -> None:
@@ -634,6 +715,7 @@ def test_a_leader_on_a_newer_version_is_gone_on_from_without_what_this_one_does_
     newer["starting"] = {"dispatch-lamp-gone": {"on": "agent@xmg19", "at": 1, "new": 1}}
     newer["ended"] = {"dispatch-lamp-b": {**queue.asdict(queue.Ended(fleet.now, 0, "b started")), "new": 1}}
     at.write_text(json.dumps(newer))
+    (fleet.dir / "pc-lead/moves").write_text(json.dumps([{"number": 0, "name": "pc", "at": 1, "took": {}, "new": 1}]))
     with fleet.as_(LAPTOP):
         fleet.copies("pc")
     fleet.goes_down("pc")
@@ -644,8 +726,7 @@ def test_a_leader_on_a_newer_version_is_gone_on_from_without_what_this_one_does_
 def test_a_disk_put_back_before_the_copy_is_named_with_what_it_led(fleet: Fleet) -> None:
     with fleet.as_(LAPTOP):
         fleet.copies("pc")
-        kept = leader.copy_of("pc").with_name(f"{leader.copy_of('pc').name}.led-12")
-        kept.mkdir()
+        kept = superseded.add("pc-max-12-writes", superseded.Superseded("pc", "pc", None, None, fleet.now, 0))
     fleet.goes_down("pc")
     assert f"what it had led until then is in {kept}" in fleet.types_leader(LAPTOP, off=True)
 
@@ -714,7 +795,7 @@ def test_a_leader_of_a_later_number_hears_what_a_machine_had_told_the_one_before
         with queue.changing() as change:  # as one that goes on from a copy made before that
             change.to(queue.replace(change.state, ended={}))
         leading.hear(leading.Lead(1, "pc", "pc"))
-        leading.begin(leading.Lead(1, "pc"), {})
+        leading.begin(leading.Lead(1, "pc"), 0, {})
     fleet.told(LAPTOP, leading.Lead(1, "pc", "pc"))
     fleet.looks(LAPTOP)
     with fleet.as_(PC):
@@ -825,8 +906,21 @@ def test_the_lead_goes_to_the_laptop_and_back_and_on_from_a_copy_once_pc_is_gone
         taken = on("laptop", ROOT_BIN / "leader", "laptop", "--off")
         assert taken.returncode == 0 and "goes on from its copy" in taken.stdout and leads("laptop") == "laptop", taken
         (tmp_path / "pc.gone").unlink()
+        (home["laptop"] / ".claude/projects").mkdir(parents=True)
         on("pc", BIN.parent / "services/session-copies", "--sources", "laptop=laptop")
         assert (home["pc"] / leading.STATE / "heard").read_text().split()[:2] == ["3", "laptop"], "it hears so as it next copies"
+
+        tidied = on("pc", ROOT_BIN / "leader", "--tidy")
+        aside = home["pc"] / superseded.AT / "lead-3"
+        assert tidied.returncode == 0 and superseded.holds(aside) == ["queue", "drain"], tidied
+        listed = json.loads(on("laptop", ROOT_BIN / "leader", "--json").stdout)
+        assert (listed["unlisted"], [(one["on"], one["path"], one["lead"]) for one in listed["superseded"] if one["lead"] == 3]) == ({}, [("pc", str(aside), 3)])
+        on("laptop", BIN.parent / "services/session-copies", "--sources", "pc=pc")
+        copy, = (home["laptop"] / ".local/share/session-copies/pc").glob("*/")
+        assert not (copy / superseded.AT).exists() and not (copy / leading.DRAIN).exists(), "no other machine gets a copy of it, or keeps one"
+        note = json.loads((aside / superseded.NOTE).read_text())
+        (aside / superseded.NOTE).write_text(json.dumps(note | {"goes": 1}))
+        assert on("pc", ROOT_BIN / "leader", "--tidy").stdout.startswith("deleted, as its day had come") and not aside.exists()
     finally:
         for one in drains.values():
             os.killpg(one.pid, signal.SIGTERM)

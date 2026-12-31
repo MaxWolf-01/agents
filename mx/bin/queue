@@ -82,6 +82,7 @@ def beside(name: str):
 hosts = beside("hosts")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/dispatch"))
 import leading  # noqa: E402
+import superseded  # noqa: E402
 
 Reading = hosts.Reading
 
@@ -357,7 +358,8 @@ class StartHere:
 @dataclass(frozen=True)
 class Told:
     """What every other machine runs on the keeper: it takes in, from stdin, what waits there and what has left since. Prints
-    the order, the workers it does not take, each with why, and whether it reaches the machine that says so, to have them start."""
+    the order, the workers it does not take, each with why, whether it reaches the machine that says so, to have them start, and the move
+    of the lead that went on from what that machine led."""
 
     def run(self, _: Sequence[str]) -> int:
         said = json.load(sys.stdin)
@@ -371,7 +373,8 @@ class Told:
             state, refused = taken_in(change.state, source, [item_from(without_unknown(one, FIELDS[Item], source)) for one in said["waiting"]],
                                       {name: Ended(**without_unknown(how, FIELDS[Ended], source)) for name, how in said["ended"].items()})
             change.to(state)
-        print(json.dumps({"order": [one.name for one in state.order], "refused": refused, "reached": not deaf}))
+        print(json.dumps({"order": [one.name for one in state.order], "refused": refused, "reached": not deaf,
+                          "superseded": (move := leading.superseding(leading.moves(), source.partition("@")[2])) and asdict(move)}))
         return 0
 
 
@@ -1120,27 +1123,27 @@ def say_to(keeper: Mapping) -> list[str] | Failed | None:
         if code != 0:
             change.to(replace(change.state, line=change.state.line.failed(time.time())))
             return Failed(out)
-        answer = without_unknown(json.loads(out), ("order", "refused", "reached"), keeper["name"])
+        answer = without_unknown(json.loads(out), ("order", "refused", "reached", "superseded"), keeper["name"])
         line = Line() if answer["reached"] else change.state.line.lost(time.time())
         now = replace(change.state, line=replace(line, answered=time.time(), heard=max(state.writes, change.state.line.heard), of=lead))
         for name, why in answer["refused"].items():
             if own[name] in now.waiting and name not in now.starting:
                 now = left(now, name, Ended(time.time(), 1, why, asked=own[name].asked))
-        if aside := keep_what_was_led(now, lead, leading.heard_at()):
-            log(f"{keeper['name']} leads; the order and the moves as they were here are kept in {aside}")
-        change.to(led_no_more(now, hosts.here()))
+        move = leading.move_from(answer["superseded"]) if answer.get("superseded") else leading.Move(lead, keeper["name"], time.time(), {})
+        change.to(stepped_down(now, move, leading.heard_at()))
     return answer["order"]
 
 
-def keep_what_was_led(state: State, number: int, until: float) -> Path | None:
-    """Puts the order and the moves of a machine that led until then beside its state, for the lead of that number: where both led for a
-    while, what it did then is in no other machine's state. None where it has none."""
-    if led_no_more(state, hosts.here()) == state:
-        return None
-    aside = leading.aside(DIR / "state.json", number, until)
-    write(aside, json.dumps(asdict(state), indent=1))
-    os.utime(aside, (until, until))
-    return aside
+def stepped_down(state: State, move: leading.Move, until: float) -> State:
+    """The state of a machine that led <until> then, once <move> has superseded it: what it led is put aside."""
+    here = hosts.here()
+    if state.first or state.held or state.only or any(one.source != here for one in state.waiting):
+        into = superseded.add(f"lead-{move.number}", superseded.by_move(move, here.partition("@")[2], until))
+        aside = superseded.free(into / leading.QUEUE)
+        aside.parent.mkdir(parents=True, exist_ok=True)
+        write(aside, json.dumps(asdict(state), indent=1))
+        log(f"{move.name} leads; the order and the moves as they were here are kept in {aside}")
+    return led_no_more(state, here)
 
 
 def send_order(readings: Sequence[Reading]) -> None:

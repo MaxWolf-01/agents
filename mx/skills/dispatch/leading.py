@@ -9,7 +9,6 @@ or the user, has said who leads: until then it may be an old leader that has not
 
 import json
 import os
-import re
 import shlex
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
@@ -51,8 +50,9 @@ class Move:
 
     number: int
     name: str
+    at: float
     took: Mapping[str, float]
-    """The machines whose state counts no more from then on, each with the time up to which this one has it: 0 where it has none of it."""
+    """The machines whose state counts no more from then on, each with the time up to which this one has it: 0 where it has none."""
 
 
 Standing = Literal["leads", "follows", "not taken over", "nobody said"]
@@ -94,19 +94,9 @@ def heard_at() -> float:
 def moves(directory: Path | None = None) -> list[Move]:
     """Every time the lead was taken over, as far as this machine knows."""
     try:
-        return [Move(**one) for one in json.loads(((directory or DIR) / "moves").read_text())]
+        return [move_from(one) for one in json.loads(((directory or DIR) / "moves").read_text())]
     except FileNotFoundError:
         return []
-
-
-def aside(at: Path, number: int, when: float) -> Path:
-    """Where what lay at <at> until the lead of that number is kept."""
-    return at.with_name(f"{at.name}.before-lead-{number}-{int(when)}")
-
-
-def kept_aside(at: Path) -> dict[Path, int]:
-    """What `aside` put beside <at>, each with its number."""
-    return {one: int(found[1]) for one in sorted(at.parent.glob(f"{at.name}.before-lead-*")) if (found := re.fullmatch(r"before-lead-(\d+)-\d+", one.name.removeprefix(f"{at.name}.")))}
 
 
 def leader(machines: Sequence[Mapping]) -> Mapping | None:
@@ -161,9 +151,20 @@ def was_said() -> None:
         write("said", boot())
 
 
-def begin(lead: Lead, took: Mapping[str, float], known: Sequence[Move] = ()) -> None:
+def move_from(said: Mapping) -> Move:
+    """A move as another machine tells it, whose mx may be newer and say more."""
+    return Move(said["number"], said["name"], said["at"], said["took"])
+
+
+def superseding(moves: Sequence[Move], name: str) -> Move | None:
+    """The last move that went on from the state of that machine, where it has not taken over since."""
+    led = max((one.number for one in moves if one.name == name), default=0)
+    return max((one for one in moves if name in one.took and one.number > led), key=lambda one: one.number, default=None)
+
+
+def begin(lead: Lead, at: float, took: Mapping[str, float], known: Sequence[Move] = ()) -> None:
     """This machine has taken the lead over, from machines that knew of the moves <known>."""
-    by_number = {one.number: one for one in [*known, *moves(), Move(lead.number, lead.name, took)]}
+    by_number = {one.number: one for one in [*known, *moves(), Move(lead.number, lead.name, at, took)]}
     write("moves", json.dumps([asdict(by_number[number]) for number in sorted(by_number)]))
     write("began", str(lead.number))
     was_said()

@@ -20,7 +20,7 @@ which the container hub reads the copy by.
 
 Each run first tells every other machine in the list who leads and hears it of them, so one that led and was away learns within two minutes
 that another does. Where a source's queue was written fewer times than its copy, or is gone, its disk was put back or replaced, and
-what the copy held of the lead until then is kept in `<root>/<name>/<user>.led-<those writes>/`.
+what the copy held of the lead until then is kept in `~/.local/state/mx/superseded/` for 30 days (`leader --help`).
 
 A file lands in a copy whole. What a pull that was cut off had received of one waits beside the copy, in
 `<root>/<name>/<user>.partial/`, and the next pull finishes that file first.
@@ -144,10 +144,14 @@ def load(directory: str, module: str) -> ModuleType:
     return importlib.import_module(module)
 
 
-def leading() -> ModuleType:
+def leading(module: str = "leading") -> ModuleType:
     if (at := str(MX / "skills/dispatch")) not in sys.path:
         sys.path.insert(0, at)
-    return importlib.import_module("leading")
+    return importlib.import_module(module)
+
+
+def superseded() -> ModuleType:
+    return leading("superseded")
 
 
 def ask_who_leads() -> None:
@@ -222,18 +226,20 @@ def keep_what_was_led(copy: Path, writes: int | None) -> None:
         had = json.loads((copy / leading().QUEUE).read_text())["writes"]
     except (OSError, ValueError, KeyError):
         return
-    aside = copy.with_name(f"{copy.name}.led-{had}")
+    name = copy.parent.name
+    aside = Path.home() / superseded().AT / f"{name}-{copy.name}-{had}-writes"
     if writes is not None and writes >= had or aside.exists():  # there already where the pull after it broke off
         return
-    coming = copy.with_name(f"{copy.name}.led-coming")
+    coming = aside.with_name(f".{aside.name}.coming")
     shutil.rmtree(coming, ignore_errors=True)
     for part in leading().LED:
         at = copy / part.removesuffix("/***")
         if at.exists():
             (coming / at.relative_to(copy)).parent.mkdir(parents=True, exist_ok=True)
             (shutil.copytree if at.is_dir() else shutil.copy2)(at, coming / at.relative_to(copy))
+    superseded().write(coming, superseded().Superseded(name, name, None, None, (copy / leading().QUEUE).stat().st_mtime, 0))
     coming.rename(aside)
-    print(f"{UNIT}: the disk of {copy.parent.name} was put back to an older state or replaced; what it led before is kept in {aside}", file=sys.stderr)
+    print(f"{UNIT}: the disk of {name} was put back to an older state or replaced; what it led before is kept in {aside} for 30 days", file=sys.stderr)
 
 
 def refresh_led(source: str, copy: Path, base_harness: ModuleType) -> None:

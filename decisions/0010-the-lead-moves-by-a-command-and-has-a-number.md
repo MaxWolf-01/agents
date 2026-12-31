@@ -30,12 +30,16 @@ The rest is an agent's call of the same day, which max has not confirmed.
   A leader that answers ends its hypervisor and what its drain runs, and is copied once more. A dead one is gone on from as it was last copied, once the user has said that it is off.
 - **A machine leads from the moment it has taken the state over**, and not from when it was named.
   A move that breaks off leaves nobody leading, and the same command finishes it or gives the lead back.
-- **What an old leader did while another led already stays apart**, on its own machine: nothing joins it to the lead, and only the user deletes it.
-  Two orders of one queue or two memories of one hypervisor have no right union that a program could find, and what is in them is for the user to say.
-  When it hears of the new leader it puts the order and the moves of its queue beside its state.
-  The hypervisor's memory and the drain's log and results stay where they are until that machine leads again, and are put beside what it takes over then, under a name with the lead's number and the time.
-- **Each takeover is recorded with the machines it went on from, and up to when it has their state**, and the record moves with the lead.
-  By it `leader` lists what each machine keeps apart, from when to when, and tells it from the copies that a clean hand-over leaves, which hold nothing the lead lacks.
+- **Only the state of the machine that leads counts, and nobody is asked about the rest** (max, 2026-12-31).
+  What an old leader held is never joined to the lead.
+  It is moved once, out of every place a program or an agent reads as live, into `~/.local/state/mx/superseded` on its own machine, and deletes itself 30 days later.
+  A note in it says by which lead it is superseded, from when to when it was written without that lead, and the day it goes.
+  max on why: such leftovers "pile up and then some coding agents get confused and then they need to ask me, hey, do we keep this, do we delete this".
+  That it is 30 days is the agent's call.
+- **An old leader moves it once it holds a whole copy of what the new one took over**, so that no moment has the state in one place alone, or when it leads again itself.
+  A clean hand-over leaves the same directory, whose note says that the lead lacks nothing of it.
+- **Each takeover is recorded with the machines it went on from, and up to when it has their state.**
+  The record moves with the lead, and by it an old leader knows that it is superseded and what the lead lacks.
 - **A disk that was put back is known by the start numbers.**
   A target remembers the highest start each machine made (ADR 0006), so a machine that finds higher ones than its own has lost what it knew, and a worker it still lists starts only once each target has said that it does not run it.
 - **What `unfinished` keeps (ADR 0009) stays on its machine.**
@@ -74,5 +78,6 @@ The rest is an agent's call of the same day, which max has not confirmed.
 - The hypervisor's memory is copied every two minutes to each machine that pulls from the leader.
 - Once the queue, the hypervisor or the drain keeps its state by `unfinished`, that state has to move with the lead and the rest of the same database has to stay, which copying a file cannot do.
   That program's move to it has to bring a way to hand over its part.
-- Each move leaves what the new leader had of its own, the hypervisor's whole memory among it, until the user deletes it.
+- Each move leaves a second copy of the hypervisor's whole memory on the old leader's disk for 30 days.
+- What an old leader did beside the new one is gone for good after those 30 days, whether or not anybody looked.
 - Each machine that may lead needs the queue's and the drain's service, and the hypervisor's sign-in, set up beforehand.
