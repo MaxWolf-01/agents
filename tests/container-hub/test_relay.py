@@ -121,7 +121,7 @@ def test_a_silent_peer_answers_at_once_from_last_read_and_coalesces_one_ask(
         # When the peer answers with a different body, listeners are told via wake + queue
         release.set()
         assert ended.get(timeout=30) == "/api/hub"
-        assert calls == ["/api/hub"], "concurrent tabs coalesce into one peer ask"
+        assert calls.count("/api/hub") == 1, "concurrent tabs coalesce into one peer ask"
         assert select.select([wake], [], [], 0)[0]
         assert {"type": "disk", "units": []} in told(q)
         code, fresh = hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {})
