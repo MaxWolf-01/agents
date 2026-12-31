@@ -1954,8 +1954,7 @@ class Linked:
 
     @property
     def group(self) -> str:
-        kind = artefact_type(self.shown.link.path)[0]
-        return {"ticket": "tickets", "outside": "outside", "markdown": "files", "file": "files"}.get(kind, "pages")
+        return {"ticket": "tickets", "markdown": "files", "file": "files"}.get(artefact_type(self.shown.link.path)[0], "look")
 
 
 @dataclass(frozen=True)
@@ -2293,37 +2292,58 @@ def headline(t: Turn | Chat) -> str:
 
 
 def right_rail(v: View, now: datetime) -> str:
-    """What the agent is doing now (`now_entry`), then what the turns link, sorted by what it is opened for, between the
-    links to the sessions that continued this one."""
+    """What there is to look at, between the links to the sessions that continued this one and what the agent is doing
+    now (`now_entry`)."""
     session = v.session
     later = "".join(session_end(session, s) for s in session.following)
-    listed = "".join(link_group(name, [l for l in v.links if l.group == name]) for name in LINK_GROUPS)
     return f"""
-  <aside class="right-rail" id="right-rail" aria-labelledby="right-rail-title">
-    <div class="right-rail-head" data-keys="below"><h2 class="unseen" id="right-rail-title">Right rail</h2><span class="grow"></span>{newest_control(v.rows)}<button type="button" class="ib fold" id="fold-right-rail" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the right rail"{tip("Fold the right rail" + chr(10) + "The question rail gets the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{now_entry(session.plan, now)}{later}
-    <aside id="{COLUMN}" aria-label="to look at">{listed or '<p class="v-meta">no turn links anything yet</p>'}</aside>
+  <aside class="right-rail" id="right-rail" aria-label="right rail">
+    <div class="right-rail-head" data-keys="below"><h2 class="v-meta">to look at</h2><button type="button" class="ib fold" id="fold-right-rail" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the right rail"{tip("Fold the right rail" + chr(10) + "The question rail gets the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{now_entry(session.plan, now)}{later}
+    <aside id="{COLUMN}" aria-label="to look at">{to_look_at(v.links) or '<p class="v-meta">no turn links anything yet</p>'}</aside>
   </aside>"""
 
 
-# What the right rail lists, in its order, and how many of a group show before the rest is asked for.
-LINK_GROUPS = {"pages": 8, "outside": 5, "files": 0, "tickets": 0}
+ABOUT_SEVEN = 7  # the artefacts the right rail shows before the rest is asked for
 
 
-def link_group(name: str, items: list[Linked]) -> str:
-    most = LINK_GROUPS[name]
-    rows = lambda some: f'<ul>{"".join(map(link_row, some))}</ul>'
-    rest = items[most:]
-    icon = ICONS[artefact_type(rest[0].shown.link.path)[0]] if rest and not most else ""
-    called = "more" if most else name.removesuffix("s") if len(rest) == 1 else name
-    folded = (f'<details class="more-links" id="links-{name}"><summary class="fold-head">{FOLD_CHEVRON}{icon}<span>{len(rest)} {called}</span></summary>'
-              f'{rows(rest)}</details>') if rest else ""
-    return f'\n    <section class="linked {name}">{rows(items[:most]) if items[:most] else ""}{folded}</section>' if items else ""
+def to_look_at(links: tuple[Linked, ...]) -> str:
+    """What the turns link, the newest turn's first: what a reader looks at, the newest turns' shown and the rest folded,
+    then the files and the tickets, folded."""
+    look = [l for l in links if l.group == "look"]
+    by_turn = [list(ls) for _, ls in itertools.groupby(look, lambda l: l.turn.key)]
+    shown = whole_turns([len(ls) for ls in by_turn])
+    first, rest = (list(itertools.chain(*part)) for part in (by_turn[:shown], by_turn[shown:]))
+    more = link_fold("earlier", f"{len(rest)} more", between_turns(rest), "", rest) if rest else ""
+    folds = "".join(link_fold(name, f"{len(some)} {name.removesuffix('s') if len(some) == 1 else name}",
+                              ", ".join(html.unescape(strip_tags(inline(l.shown.link.text, paths=False))) for l in some), ICONS[icon], some)
+                    for name, icon in (("files", "file"), ("tickets", "ticket")) if (some := [l for l in links if l.group == name]))
+    return (f'\n    <section class="linked look">{link_rows(first)}{more}</section>' if look else "") + folds
+
+
+def whole_turns(sizes: list[int]) -> int:
+    """How many of the newest turns to show, given how many artefacts each links: the number of whole turns, one at
+    least, whose artefacts come closest to ABOUT_SEVEN, the fewer turns where two come as close."""
+    return min(range(1, len(sizes) + 1), key=lambda n: abs(sum(sizes[:n]) - ABOUT_SEVEN), default=0)
+
+
+def between_turns(links: list[Linked]) -> str:
+    newest, oldest = links[0].turn.key, links[-1].turn.key
+    return f"turn {newest}" if newest == oldest else f"turns {oldest} to {newest}"
+
+
+def link_rows(links: list[Linked]) -> str:
+    return f'<ul>{"".join(map(link_row, links))}</ul>'
+
+
+def link_fold(name: str, count: str, holds: str, icon: str, links: list[Linked]) -> str:
+    return (f'\n    <details class="more-links linked {name}" id="links-{name}"><summary class="fold-head">{FOLD_CHEVRON}{icon}<span class="count">{count}</span>'
+            f'<span class="preview">{esc(holds)}</span></summary>{link_rows(links)}</details>')
 
 
 def link_row(l: Linked) -> str:
-    host = urllib.parse.urlsplit(l.shown.link.path).hostname if l.group == "outside" else ""
+    host = urllib.parse.urlsplit(l.shown.link.path).hostname if artefact_type(l.shown.link.path)[0] == "outside" else ""
     where = f' <span class="host">{esc(host.removeprefix("www."))}</span>' if host else ""
-    return (f'<li>{type_icon(l.shown.link.path)}<span class="name">{artefact(l.shown, "artefact")}{where}</span>'
+    return (f'<li{" class=outside" if host else ""}>{type_icon(l.shown.link.path)}<span class="name">{artefact(l.shown, "artefact")}{where}</span>'
             f'<a class="v-num turn-ref" href="#t{l.turn.key}"{tip(f"Turn {l.turn.key} links it" + chr(10) + strip_tags(inline(l.turn.headline)))}>{l.turn.key}</a></li>')
 
 
@@ -2361,13 +2381,14 @@ def first_line(markdown: str) -> str:
 def newest_control(rows: tuple[Row, ...]) -> str:
     """The control that takes the reader to the newest turn, named by its number, or by its time
     where it has none, which the page marks while a turn has arrived that the reader has not reached. It
-    sits in the right rail's head, and in the bar on a phone; nothing where there is no turn."""
+    sits in the question rail's head, and in the bar on a phone; nothing where there is no turn."""
     if not rows:
         return ""
-    label = f"turn {rows[0].key}" if isinstance(rows[0].turn, Turn) else rows[0].when
+    numbered = isinstance(rows[0].turn, Turn)
+    label = f"turn {rows[0].key}" if numbered else rows[0].when
     return (f'<button class="newest" data-newest aria-keyshortcuts="N" aria-label="the newest turn, {label}"'
             f'{tip(f"The newest turn: {label}" + chr(10) + "Takes the turns there; N does too.")}>'
-            f'<span class="dot" aria-hidden="true"></span>{ICONS["newest"]}</button>')
+            f'<span class="dot" aria-hidden="true"></span>{ICONS["newest"]}{f'<span class="v-num">{rows[0].key}</span>' if numbered else ""}</button>')
 
 
 def opening_key(s: Shown) -> str:
@@ -2531,7 +2552,7 @@ def question_rail(v: View) -> str:
             + answered_list(v.session) + asks_list(v))
     return f"""
     <section class="question-rail" id="{QUESTIONS}" aria-labelledby="question-rail-title" tabindex="-1">
-      <div class="t-head" data-keys="below"><h2 class="unseen" id="question-rail-title">Question rail</h2><span class="grow"></span>{button("play", "", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "] and o open the first by key.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-question-rail" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the question rail"{tip("Fold the question rail" + chr(10) + "The turns get the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
+      <div class="t-head" data-keys="below"><h2 class="unseen" id="question-rail-title">Question rail</h2>{newest_control(v.rows)}<span class="grow"></span>{button("play", "", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "] and o open the first by key.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-question-rail" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the question rail"{tip("Fold the question rail" + chr(10) + "The turns get the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
       <div class="t-list" data-keys="below"><div class="t-sent" id="sent" hidden></div>{body}</div>
     </section>"""
 

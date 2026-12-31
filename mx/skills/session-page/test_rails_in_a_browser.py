@@ -40,3 +40,22 @@ if not phone:
     assert len(out["rows"]) == 1 and "The drawing" in " ".join(out["rows"][0]) and out["beside"] == [True, True]
     assert out["keys"] == ["pump.html", "pump.md", "hose.md"] and out["pressed"] == ["pump.md", "hose.md"]
     assert phone or all(words in out["says"] for words in ("The pump", "what was measured", "2"))
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("width", [1400, 2000, 2560])
+def test_neither_rail_starts_with_an_empty_band(width: int) -> None:
+    here = Context(FIRST)
+    here.turn("one", "x", "\n## Questions\n\n- [Q1] **Buy the pump?** it leaks", "  - (a) Yes", "  - (b) No", "\n## Links\n\n- [The plan](show/plan.html)\n")
+    out = drive(here.render(), f"""
+page.set_viewport_size({{"width": {width}, "height": 900}})
+settle()
+box = lambda selector: page.locator(selector).first.bounding_box()
+out["heads"] = [[box(rail), box(rail + " > [data-keys=below]"), box(first)] for rail, first in ((".question-rail", ".question-rail .newest"), (".right-rail", ".right-rail-head h2"))]
+out["below"] = [box(".t-row[data-handle=Q1]")["y"], box("#artefacts li")["y"]]
+out["newest"] = page.inner_text(".question-rail .newest")
+""")
+    for (rail, head, first), below in zip(out["heads"], out["below"], strict=True):
+        assert head["y"] == rail["y"] and first["x"] - rail["x"] < 25, "what the head holds starts at the rail's left edge"
+        assert below - rail["y"] - head["height"] < 20, "what the rail holds starts right under its head"
+    assert out["newest"] == "01"

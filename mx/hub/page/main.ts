@@ -2495,9 +2495,10 @@ function markSessionPage(doc, U) {
   if (!doc.getElementById("hub-marks")) doc.head.append(Object.assign(doc.createElement("style"), { id: "hub-marks", textContent: MARKS }));
   const listed = Pages.unlinked(net(), u.pages), section = doc.getElementById("hub-unlinked");
   if (section?.dataset.listed !== listed?.props.dataset.listed) {
+    const was = (section as HTMLDetailsElement | null)?.open;
     section?.remove();
     // above the link to the session this one continued, which closes the column
-    if (listed) column.insertBefore(mount(listed), column.querySelector(":scope > .tl-end.previous"));
+    if (listed) column.insertBefore(Object.assign(mount(listed), { open: was ?? false }), column.querySelector(":scope > .tl-end.previous"));
   }
   const marks = Pages.marksOf(u, state.members);
   for (const a of doc.querySelectorAll("a[data-artefact]")) {

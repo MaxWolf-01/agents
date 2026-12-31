@@ -162,19 +162,23 @@ details[open] > .fold-head .chev { transform: rotate(90deg); }
 .right-rail a.artefact:hover { text-decoration: underline; text-underline-offset: 3px; }
 .right-rail .turn-ref { flex: none; color: var(--muted); font-size: 0.8rem; text-decoration: none; }
 .right-rail .turn-ref:hover { color: var(--accent); }
-.linked { margin-top: 0.9rem; }
-.right-rail-head + .linked, .now + .linked { margin-top: 0; }
-.linked.tickets { margin-top: 0.1rem; }
+.right-rail-head h2 { margin: 0; font-weight: 400; }
+.linked.files { margin-top: 0.6rem; }
 .outside a.artefact { color: var(--body); }
 .outside .host { flex-basis: 100%; color: var(--muted); font-size: 0.8rem; overflow-wrap: anywhere; }
 .files a.artefact { color: var(--body); }
 .tickets a.artefact { color: var(--muted); }
 .more-links > .fold-head { display: flex; align-items: center; gap: 0.4rem; min-height: 1.9rem; font-size: 0.86rem; }
+.more-links > .fold-head > .count { flex: none; }
+.more-links > .fold-head > .preview { min-width: 0; margin-left: auto; padding-left: 0.6rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.8rem; opacity: 0.75; }
+.more-links[open] > .fold-head > .preview { visibility: hidden; }
 .more-links > .fold-head:focus-visible { outline: none; color: var(--accent); }
-/* the pages no turn links, which the hub adds */
-#hub-unlinked { margin-top: 0.9rem; }
-#hub-unlinked .turn-ref, #hub-unlinked .n { display: none; }
-#hub-unlinked .hl { color: var(--muted); font-size: 0.86rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .more-links { interpolate-size: allow-keywords; }
+  .more-links::details-content { height: 0; overflow: clip; opacity: 0; transition: height 200ms ease, opacity 200ms ease, content-visibility 200ms allow-discrete; }
+  .more-links[open]::details-content { height: auto; opacity: 1; }
+}
+#hub-unlinked a.artefact { color: var(--muted); }
 /* the sessions this one was continued in, at the rail's head */
 .right-rail .tl-end { display: flex; align-items: baseline; gap: 0.4rem; margin: 0 0 0.9rem 0.15rem; color: var(--muted); font-size: 0.8rem; line-height: 1.4; text-decoration: none; transition: color 150ms; }
 .right-rail .tl-end svg { flex: none; align-self: center; }
@@ -184,6 +188,9 @@ details[open] > .fold-head .chev { transform: rotate(90deg); }
 /* the control to the newest turn, marked while a turn has arrived that the reader has not reached */
 .newest { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.6rem; padding: 0; border: 1px solid var(--edge); border-radius: var(--radius); background: none; color: var(--muted); font: 400 0.8rem/1 var(--font-mono); white-space: nowrap; cursor: pointer; transition: color 150ms, border-color 150ms; }
 .newest:hover { color: var(--accent); border-color: var(--accent); }
+.t-head .newest { width: auto; gap: 0.3rem; padding: 0 0.5rem; }
+.t-head .newest .ico { width: 14px; height: 14px; }
+.bar .newest .v-num { display: none; }
 .newest .dot { display: none; width: 0.42rem; height: 0.42rem; border-radius: 50%; background: var(--accent); }
 .newest.fresh { color: var(--accent); border-color: var(--accent); }
 .newest.fresh .dot { display: inline-block; position: absolute; top: -0.2rem; right: -0.2rem; }
@@ -258,6 +265,7 @@ button.id:hover { color: var(--accent); }
   .question-rail.folded > :not(.t-head) { display: none; }
   .question-rail.folded { padding-bottom: 0; }
 }
+@media (min-width: 44.0625rem) { .question-rail.folded .newest .v-num { display: none; } }
 .question-rail.folded .when-open, .question-rail:not(.folded) .when-folded { display: none; }
 /* folded beside the right rail, the question rail is a strip of its controls, what waits on the user counted on the play icon */
 @media (min-width: 73.8125rem) {

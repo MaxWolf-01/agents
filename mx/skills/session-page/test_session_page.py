@@ -41,7 +41,7 @@ from session_checks import (
     ACCOUNT_VARIABLE, DRAWN, SESSION, SPOKEN_AFTER, TURN_ANCHOR, anchors, answered_rows, appended, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
 )
 from session_page import (
-    AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LINK_GROUPS, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block,
+    AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block,
     chat_path, RecordError, chat_record, inline, note_account, pages_directory, read_session, render_session, said, write_page, writes,
 )
 
@@ -765,9 +765,13 @@ def test_the_page_carries_what_the_user_said_and_none_of_what_claude_code_said_f
 # ---- the artefact column ----------------------------------------------------
 
 
-def column_of(page: View) -> list[tuple[str, str, str, str]]:
-    """What the column lists: each link's group, turn, text and the path the hub finds it by, in the order it lists them."""
-    return [(name, l.turn.key, l.shown.link.text, l.shown.artefact) for name in LINK_GROUPS for l in page.links if l.group == name]
+def to_look_at(page: str) -> dict[str, list[tuple[str, str]]]:
+    """What the right rail lists, each link's turn and text in their order: what shows at once under "", what a fold holds under its head's words."""
+    column = elements(page, COLUMN)[COLUMN]
+    rows = lambda part: re.findall(r'<li\b.*?class="artefact"[^>]*>(.*?)</a>.*?class="v-num turn-ref" href="#t(\d+)"', part, re.S)
+    parts = {text_of(head): inside for head, inside in re.findall(r"<summary.*?>(.*?)</summary>(.*?)</details>", column, re.S)}
+    listed = {"": re.sub(r"<details.*?</details>", "", column, flags=re.S), **parts}
+    return {name: [(turn, text_of(text)) for text, turn in rows(part)] for name, part in listed.items()}
 
 
 def ticks_of(page: str) -> list[tuple[str, str]]:
@@ -818,47 +822,48 @@ def test_the_column_lists_what_a_real_sessions_turns_link_the_newest_first_and_a
     this machine; a ticket file the newest turn links is listed apart, carries no attribute the hub marks by, and takes no key."""
     root = tmp_path  # the worked example's project, which its `agent-repo` names
     listed = [(key, [(text, str(root / path)) for text, path in items]) for key, items in LISTED]
-    pages = [("pages", key, text, path) for key, items in listed for text, path in items]
-    assert column_of(view_of(worked_example, transcript)) == pages
+    pages = [(key, text) for key, items in listed for text, path in items]
+    assert to_look_at(render_session(worked_example, transcript, now=NOW)) == {"": pages}
     newest = worked_example / "turns" / "04.md"
     newest.write_text(with_links(newest.read_text(), TICKET_LINKS))
-    page = view_of(worked_example, transcript)
-    assert column_of(page) == [*pages, ("tickets", "04", "The ticket this round grills", ""), ("tickets", "04", "The hub's ticket", "")]
-    assert [link.key for link in rows_of(page)["04"].links] == [None, None, 1, 2]
+    assert [link.key for link in rows_of(view_of(worked_example, transcript))["04"].links] == [None, None, 1, 2]
     rendered = render_session(worked_example, transcript, now=NOW)
+    assert to_look_at(rendered) == {"": pages, "2 tickets The ticket this round grills, The hub's ticket": [("04", "The ticket this round grills"), ("04", "The hub's ticket")]}
     assert marked(rendered) == {target for _, items in listed for _, target in items}
     assert chips_of(rendered) == {key: [target for _, target in items] for key, items in listed}, "a collapsed turn's summary line"
 
 
-def test_the_column_tells_what_is_opened_first_from_outside_pages_files_and_tickets(worked_example: Path, transcript: Path) -> None:
+def test_pages_pictures_and_outside_pages_show_and_files_and_tickets_are_folded_under_their_names(worked_example: Path, transcript: Path) -> None:
     """A page two turns link is listed once, as the newer one names it. Each row's icon says what it is, on hover and to a
-    screen reader; an outside page names its host; files and tickets are folded behind their count."""
+    screen reader; an outside page names its host."""
     record = lambda n: worked_example / "turns" / f"{n:02d}.md"
     record(1).write_text(with_links(record(1).read_text(), ["- [The plan, first](show/plan.html)", "- [Notes](agent/research/flow.md)"]))
     record(4).write_text(with_links(record(4).read_text(), [*TICKET_LINKS, "- [The plan](show/plan.html#two)", "- [The sheet](https://www.example.org/a/review.html)", "- [A photo](show/a.png)"]))
-    column = elements(render_session(worked_example, transcript, now=NOW), "artefacts")["artefacts"]
-    groups = dict(re.findall(r'<section class="linked (\w+)">(.*?)</section>', column, re.S))
-    assert list(groups) == ["pages", "outside", "files", "tickets"]
-    kinds = {name: re.findall(r'<li><span class="t-type" role="img" aria-label="([^"]+)" data-tip="([^"]+)">', group) for name, group in groups.items()}
-    assert {name: {says for pair in pairs for says in pair} for name, pairs in kinds.items()} == {
-        "pages": {"Page", "Image"}, "outside": {"Outside page"}, "files": {"Markdown"}, "tickets": {"Ticket"}}
-    [plan] = [row for row in re.findall(r"<li>.*?</li>", groups["pages"], re.S) if "The plan" in row]
-    assert "The plan, first" not in plan and 'href="#t04"' in plan
-    assert "example.org" in text_of(groups["outside"])
-    folded = {name: "<details" in group.partition("<li>")[0] for name, group in groups.items()}
-    assert folded == {"pages": False, "outside": False, "files": True, "tickets": True}
-    assert re.search(r"^2\b", text_of(groups["tickets"])) and re.search(r"^1\b", text_of(groups["files"]))
+    page = render_session(worked_example, transcript, now=NOW)
+    listed = to_look_at(page)
+    assert listed[""][:3] == [("04", "The plan"), ("04", "The sheet"), ("04", "A photo")] and "The plan, first" not in str(listed)
+    assert list(listed)[1:] == ["1 file Notes", "2 tickets The ticket this round grills, The hub's ticket"]
+    column = elements(page, COLUMN)[COLUMN]
+    kinds = {text_of(text): {kind, says} for kind, says, text in
+             re.findall(r'<li[^>]*><span class="t-type" role="img" aria-label="([^"]+)" data-tip="([^"]+)">.*?class="artefact"[^>]*>(.*?)</a>', column, re.S)}
+    assert {name: kinds[name] for name in ("The plan", "A photo", "The sheet", "Notes", "The hub's ticket")} == {
+        "The plan": {"Page"}, "A photo": {"Image"}, "The sheet": {"Outside page"}, "Notes": {"Markdown"}, "The hub's ticket": {"Ticket"}}
+    assert "example.org" in text_of(column)
 
 
-def test_what_a_group_holds_past_its_first_is_folded_behind_its_count_and_none_is_lost(worked_example: Path, transcript: Path) -> None:
-    record = worked_example / "turns" / "01.md"
-    record.write_text(with_links(record.read_text(), [f"- [Page {n:02d}](show/{n:02d}.html)" for n in range(20)]))
-    pages = elements(render_session(worked_example, transcript, now=NOW), "artefacts")["artefacts"].partition('<section class="linked pages">')[2]
-    shown, _, folded = pages.partition("<details")
-    count = int(re.search(r"\d+", text_of("<details" + folded.partition("</summary>")[0]))[0])
-    rows = lambda part: re.findall(r">(Page \d\d)<", part)
-    assert rows(shown) + rows(folded) == [f"Page {n:02d}" for n in range(20)]
-    assert folded.count("<li>") == count and 0 < shown.count("<li>") < 20
+@pytest.mark.parametrize("links, shown, rest", [
+    ([20], 20, None), ([3, 3, 3], 6, "3 more turn 01"), ([3, 5, 1], 8, "1 more turn 01"), ([1, 2, 9, 1], 3, "10 more turns 01 to 02"), ([5, 4, 1], 5, "5 more turns 01 to 02")],
+    ids=["one turn is shown whole", "six come closer to seven than nine", "eight than three", "three than twelve", "five as close as nine"])
+def test_the_newest_turns_show_whole_up_to_about_seven_artefacts_and_none_is_lost(links: list[int], shown: int, rest: str | None, scratch: Callable[[], Path]) -> None:
+    """`links`: how many artefacts each turn links, the newest turn first."""
+    directory, transcript = write_session(scratch(), [{"asks": [], "answered": {}, "superseded": {}} for _ in links])
+    every = []
+    for n, count in zip(range(len(links), 0, -1), links, strict=True):
+        record = directory / "turns" / f"{n:02d}.md"
+        record.write_text(with_links(record.read_text(), [f"- [Page {n}.{i}](show/{n}-{i}.html)" for i in range(count)]))
+        every += [(f"{n:02d}", f"Page {n}.{i}") for i in range(count)]
+    assert to_look_at(render_session(directory, transcript, now=NOW)) == {"": every[:shown]} | ({rest: every[shown:]} if rest else {})
+
 
 # What a drawn turn links, and the path the hub finds each by from the repo root `root` and the
 # home `home`; None for a ticket file, which the hub marks nowhere. Near misses of a ticket file

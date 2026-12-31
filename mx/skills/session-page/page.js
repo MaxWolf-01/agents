@@ -714,8 +714,8 @@ const foldRightRail = (on = !rightRail.classList.contains("folded")) => {
   foldRightRailButton.dataset.tip = on ? "Show the right rail" : "Fold the right rail\nThe question rail gets the room."
   refade()
 }
-const linkFolds = [...rightRail.querySelectorAll(".more-links")]
-linkFolds.forEach((d) => d.addEventListener("toggle", refade))
+const railFolds = () => [...rightRail.querySelectorAll("details")]  // the hub adds one of its own
+rightRail.addEventListener("toggle", refade, true)
 foldRightRailButton?.addEventListener("click", () => foldRightRail())
 
 // the question rail's clicks and the dialog's, which sits outside it, over the whole window
@@ -917,15 +917,14 @@ const place = () => ({
   turns: turns.map((t) => t.id),
   open: turns.filter((t) => t.open).map((t) => t.id),
   more: turns.filter((t) => moreOf(t)?.open).map((t) => t.id),
-  linkFolds: linkFolds.filter((d) => d.open).map((d) => d.id),
   runs: runs.filter((d) => d.open).map((d) => d.id),
   cur: blocks[cur] ? blocks[cur].id : null,
   seen,
   card: open && current() ? current().dataset.card : null,
   pastOpen: !!pastList && pastList.open,
   asks: asks.open(),
-  rests: rests.filter((d) => d.open).map((d) => d.id),
-  folds: rests.map((d) => d.id),
+  rests: [...rests, ...railFolds()].filter((d) => d.open).map((d) => d.id),
+  folds: [...rests, ...railFolds()].map((d) => d.id),
   folded: !!questionRail && questionRail.classList.contains("folded"),
   view: document.body.dataset.view,
   linksFolded: !!rightRail && rightRail.classList.contains("folded"),
@@ -940,7 +939,6 @@ const restore = (s) => {
   const known = new Set(s.turns), open = new Set(s.open)
   turns.forEach((t) => { if (known.has(t.id)) t.open = open.has(t.id) })
   turns.forEach((t) => { if ((s.more || []).includes(t.id)) moreOf(t)?.setAttribute("open", "") })
-  linkFolds.forEach((d) => { d.open = (s.linkFolds || []).includes(d.id) })
   runs.forEach((d) => { d.open = (s.runs || []).includes(d.id) })
   const follows = s.caughtUp && blocks.length > 0 && blocks[0].id !== s.newest
   cur = s.cur && !follows ? blocks.findIndex((b) => b.id === s.cur) : -1
@@ -949,12 +947,12 @@ const restore = (s) => {
   if (pastList) pastList.open = !!s.pastOpen
   if (s.asks) asks.reopen(s.asks)
   // a fold the save did not know stays as rendered
-  rests.forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })
+  ;[...rests, ...railFolds()].forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })
   if (foldRightRailButton) foldRightRail(!!s.linksFolded)
   const anchor = s.anchor && document.getElementById(s.anchor)
   const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(boxOf(anchor)) + s.into; reach() }
   go()
-  if (arrival?.type === "reload") setView(s.view ?? "turns")
+  if (arrival?.type === "reload") setView(views.some((b) => b.dataset.view === s.view) ? s.view : "turns")
   // the web fonts land after the first layout and move every block: until the reader moves, the place is set again
   let moved = false
   for (const ev of ["wheel", "touchstart", "keydown", "mousedown"]) addEventListener(ev, () => (moved = true), { once: true, capture: true })
