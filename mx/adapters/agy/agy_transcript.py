@@ -40,6 +40,8 @@ def owns_line(line: dict) -> bool:
 
 
 LINE_BY_LINE = False
+# agy compacts a conversation by itself at 512,000 tokens on Gemini 4 Neon: https://github.com/wassim-azi/agy-powerline/pull/417
+MARKS = (300_000, 400_000, 450_000)
 
 
 def entries(lines: Iterable[dict], transcript: Path) -> list[dict]:

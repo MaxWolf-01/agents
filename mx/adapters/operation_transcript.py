@@ -8,8 +8,9 @@ from pathlib import Path
 from base_harness import claimed, holding
 from transcripts import from_the_end, lines_between, loaded, parsed
 
-ADAPTER_DEFINES = ("owns_line", "entries", "usage", "transcript_of", "homes", "LINE_BY_LINE")
+ADAPTER_DEFINES = ("owns_line", "entries", "usage", "MARKS", "transcript_of", "homes", "LINE_BY_LINE")
 # LINE_BY_LINE says whether each line gives its entries alone, so that a transcript that grew can be read on from where it ended.
+# MARKS are the sizes, in tokens, at which a context is asked to judge whether to hand off, is asked again, and is due.
 
 
 def read_transcript(transcript: Path) -> list[dict]:
@@ -50,6 +51,11 @@ def context_tokens(transcript: Path) -> int | None:
         if usage := claimed("transcript", lambda adapter: adapter.owns_line(line)).usage(line):
             return sum(usage.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
     return None
+
+
+def marks(transcript: Path) -> tuple[int, int, int]:
+    """The MARKS of the base harness that wrote the transcript."""
+    return adapter_of_transcript(transcript).MARKS
 
 
 def said_since(transcript: Path, since: datetime) -> list[tuple[datetime, str]]:

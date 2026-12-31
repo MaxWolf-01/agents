@@ -9,10 +9,11 @@ that a container hub shows, in a project with an agent repo, that it may hand of
 
 `checkpoint` runs on PostToolBatch and UserPromptSubmit: it reads the session's context size off
 the last assistant message in the transcript (the tokens the last request sent as its prompt) and,
-the first time it stands past the mark, asks the model to judge whether to hand off, asks again a quarter of the mark
-further on, and at a half has it do so. The mark is MARK here, or $MX_CONTEXT_MARK, in tokens. A context that has fallen
+the first time it stands past the first mark, asks the model to judge whether to hand off, asks again at the second, and
+at the third has it do so. The marks are the base harness's (MARKS in its adapter); $MX_CONTEXT_MARK, in tokens, sets the
+first in their place, with the others a quarter and a half of it further on. A context that has fallen
 back under a mark said (a compaction) hears that mark again on its way back up. A dispatched
-worker (DISPATCH_WORKLOG set) hears it once, in the note its contract acts on, since no user reads it. A print-mode session and a
+worker (DISPATCH_WORKLOG set) hears the first alone, in the note its contract acts on, since no user reads it. A print-mode session and a
 subagent's tool batches hear nothing.
 
 `ended <pid>` runs on SessionEnd with reason clear and `started <pid>` on SessionStart with source
@@ -42,12 +43,11 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "session-page"), str(Path(__file__).resolve().parents[2] / "adapters")]
 
-from base_harness import Event, context_tokens, home, on_the_hub, print_mode, read, state  # noqa: E402
+from base_harness import Event, context_tokens, home, marks, on_the_hub, print_mode, read, state  # noqa: E402
 from session_dir import left_alone, pages_directory, session_directory  # noqa: E402
 
 TRACKER = Path(__file__).resolve().parents[1] / "tracker" / "tracker.py"
 PICKUP = Path(__file__).resolve().parent / "pickup.py"
-MARK = 400_000
 MAY = ("This session can go on in a fresh context whenever you judge it worth it (the mx handoff skill): sooner, where a piece of work is "
        "done, its state is in files and what comes next needs little of what you hold; later, where many ends have to be tied together.")
 
@@ -70,22 +70,22 @@ def checkpoint(event: Event) -> None:
     worker = bool(os.environ.get("DISPATCH_WORKLOG"))
     if not worker and print_mode():
         return log("checkpoint", session, decision="skip", why="unattended session")
-    marks = marks_of(worker)
     tokens = context_tokens(event.transcript)
     if tokens is None:
         return log("checkpoint", session, decision="quiet", why="no assistant message in the transcript")
+    to_hear = marks_of(event.transcript, worker)
     seen = told_file(session)
     try:
         told = int(seen.read_text())
     except (OSError, ValueError):
         told = 0  # never told, or a record no reading can trust: the marks are unsaid again
-    now, mark = heard(tokens, told, marks)
+    now, mark = heard(tokens, told, to_hear)
     if now != told:
         seen.parent.mkdir(parents=True, exist_ok=True)
         seen.write_text(str(now))
     if mark is None:
         return log("checkpoint", session, decision="quiet", tokens=tokens, told=now)
-    event.answer(context=note(tokens, mark, marks, worker))
+    event.answer(context=note(tokens, mark, to_hear, worker))
     log("checkpoint", session, decision="said", tokens=tokens, mark=mark, **({"worker": True} if worker else {}))
 
 
@@ -94,9 +94,10 @@ def told_file(session: str) -> Path:
     return state() / "checkpoints" / session
 
 
-def marks_of(worker: bool) -> list[int]:
-    mark = int(os.environ.get("MX_CONTEXT_MARK", MARK))
-    return [mark] if worker else [mark, mark * 5 // 4, mark * 3 // 2]
+def marks_of(transcript: Path, worker: bool) -> list[int]:
+    mark = int(os.environ.get("MX_CONTEXT_MARK") or 0)
+    of = [mark, mark * 5 // 4, mark * 3 // 2] if mark else [*marks(transcript)]
+    return of[:1] if worker else of
 
 
 def heard(tokens: int, told: int, marks: list[int]) -> tuple[int, int | None]:

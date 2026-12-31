@@ -54,8 +54,8 @@ class Agy:
     def prompted(self, text: str) -> None:
         self.wrote("USER_INPUT", "USER_EXPLICIT", content=f"<USER_REQUEST>\n{text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n</ADDITIONAL_METADATA>")
 
-    def replied(self, text: str = "", *calls: dict) -> None:
-        self.wrote("PLANNER_RESPONSE", content=text, input_tokens=2000, cache_read_tokens=9000, output_tokens=50,
+    def replied(self, text: str = "", *calls: dict, read: int = 9000) -> None:
+        self.wrote("PLANNER_RESPONSE", content=text, input_tokens=2000, cache_read_tokens=read, output_tokens=50,
                    **({"tool_calls": [{"name": c["name"], "args": c["args"]} for c in calls]} if calls else {}))
 
     def run(self, hook: Callable[[], None], event: str, **fields: object) -> dict:
@@ -265,6 +265,21 @@ def test_a_context_past_its_mark_is_said_before_the_model_is_called(agy: Agy, mo
     monkeypatch.setenv("MX_CONTEXT_MARK", "10000")
     monkeypatch.setattr(sys, "argv", ["checkpoint.py", "checkpoint"])
     assert "stands at 11k tokens" in told(agy.run(checkpoint.main, "PreInvocation", invocationNum=1))
+
+
+def test_a_context_hears_antigravitys_own_marks_before_antigravity_compacts_it(agy: Agy, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MX_CONTEXT_MARK", raising=False)
+    monkeypatch.setattr(sys, "argv", ["checkpoint.py", "checkpoint"])
+    agy.prompted("go")
+
+    def hears(tokens: int) -> str:
+        agy.replied("", {"name": "run_command", "args": {}}, read=tokens - 2000)
+        return told(said) if (said := agy.run(checkpoint.main, "PreInvocation", invocationNum=1)) else ""
+
+    assert hears(299_999) == ""
+    assert "asked again at 400k; at 450k it is due" in hears(300_000)
+    assert "Judge again" in hears(400_000)
+    assert "its hand-off is due" in hears(450_000)
 
 
 @pytest.mark.starts_process
