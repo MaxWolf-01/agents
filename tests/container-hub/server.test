@@ -2200,7 +2200,7 @@ esac
         events = urllib.request.urlopen(f"{new_origin}/events", timeout=PATIENCE)
         connected(events)
         module = new_bin.parent / "hub/server.py"
-        code = module.read_text().replace('"url": h.hub.serving.url}', '"new": True}')
+        code = module.read_text().replace('"url": h.hub.serving.url, "origins": h.hub.tab_origins}', '"new": True}')
         module.write_text(code)
         check("the hub's code changing on disk ends an open hub tab's event stream, long before a keepalive would "
               "find it gone", True, ends(events))
@@ -2291,7 +2291,7 @@ esac
     before.close()
     try:
         settles("a hub from before the socket that takes up this code keeps answering on its port, under the address it had",
-                (200, {"saves": True, "url": before_origin}),
+                (200, {"saves": True, "url": before_origin, "origins": [before_origin, before_origin.replace("127.0.0.1", "localhost")]}),
                 lambda: request("GET", "/.health", origin=before_origin) if rolled.poll() is None else rolled.poll())
         check("...and listens on its socket too", 200, over_socket("GET", "/.health", hub_socket=rolled_socket)[0])
     finally:
@@ -2368,7 +2368,7 @@ def a_restart() -> None:
         """The hub's code become edit n, in one step; and whether the hub has said since that it heard."""
         said = restarts()
         whole = module.with_name("server.new")
-        whole.write_text((fakes.MX / "hub/server.py").read_text().replace('"url": h.hub.serving.url}', f'"url": h.hub.serving.url, "edit": {n}}}'))
+        whole.write_text((fakes.MX / "hub/server.py").read_text().replace('"origins": h.hub.tab_origins}', f'"origins": h.hub.tab_origins, "edit": {n}}}'))
         whole.replace(module)
         return lambda: restarts() > said
 
