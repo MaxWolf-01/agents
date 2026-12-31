@@ -54,9 +54,11 @@ def test_a_start_goes_to_the_base_harness_picked_else_to_the_one_its_model_runs_
 
 
 def test_a_start_says_what_kept_its_checkout_behind_whether_it_started_or_not(w: InProcess, launched: list[tuple], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(w.hub.starts.front_end.start_place, "brought_up", lambda project: f"{project} is behind")
+    before = []
+    monkeypatch.setattr(w.hub.starts.front_end.start_place, "brought_up", lambda project: before.append(list(launched)) or f"{project} is behind")
     said = f"{w.home} is behind"
     assert w.hub.starts.start({"project": str(w.home), "prompt": "go"})[1]["said"] == said
+    assert before == [[]] and launched, "before its window opens"
     monkeypatch.setattr(w.hub.starts, "launch", lambda *_, **__: (409, {"error": "no tmux server runs"}))
     assert w.hub.starts.start({"project": str(w.home), "prompt": "go"})[1] == {"error": f"no tmux server runs; {said}", "said": said}
 

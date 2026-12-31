@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import start_place
 from start_place import brought_up
 
 
@@ -76,3 +77,13 @@ def test_commits_of_its_own_and_a_remote_that_is_gone_are_said(pushed: Path) -> 
     assert brought_up(ledger).endswith("main has 1 commit origin/main does not, and lacks 1 it has")
     (pushed.parent / "origin.git").rename(pushed.parent / "moved.git")
     assert "origin could not be fetched" in brought_up(ledger)
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_remote_that_says_nothing_is_given_up_on_and_leaves_no_process(pushed: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = pushed.parent / "ledger"
+    git(ledger, "remote", "set-url", "origin", "ssh://away/ledger")
+    git(ledger, "config", "core.sshCommand", "sleep 600 #")
+    monkeypatch.setattr(start_place, "FETCH_WAIT", 0.5)
+    assert "origin could not be fetched (no answer within 0.5 s)" in brought_up(ledger)

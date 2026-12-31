@@ -179,7 +179,9 @@ def test_a_started_session_is_a_window_of_its_repo_that_runs_the_session_itself(
 
 def test_a_start_says_what_kept_its_checkout_behind(host: Path) -> None:
     (host / "ledger").mkdir()
-    assert "it is on no branch" in start_session.start("board", host / "ledger", "fix it", PLACE, "", Windows("other"), lambda _: "it is on no branch")
+    tmux, asked = Windows("other"), []
+    said = start_session.start("board", host / "ledger", "fix it", PLACE, "", tmux, lambda at: asked.append((at, list(tmux.opened))) or "it is on no branch")
+    assert "it is on no branch" in said and asked == [(host / "ledger", [])], "before its window opens"
 
 
 @pytest.mark.parametrize(("name", "where", "why"), [
@@ -237,7 +239,7 @@ def test_the_work_goes_where_pick_model_says_unless_that_is_nowhere_yet() -> Non
 def test_sessions_start_asks_pick_model_and_has_the_session_report_to_the_one_that_starts_it(
         host: Path, run: Callable[..., subprocess.CompletedProcess], monkeypatch: pytest.MonkeyPatch) -> None:
     asked, by = [], []
-    answers = [json.dumps(pick()), json.dumps(pick()), ""]
+    answers = [json.dumps(pick())] * 3 + [""]
     monkeypatch.setattr(start_session, "subprocess", SimpleNamespace(run=lambda argv, **_: asked.append(argv[1:]) or SimpleNamespace(stdout=answers.pop(0), stderr="no kind x\n")))
     monkeypatch.setattr(start_session, "starts", lambda pid, me: by.append((pid, me)))
     monkeypatch.setattr(start_session, "interactive", lambda _name, _where, prompt, *_: base_harness.Opening(["claude", prompt], "classifier", {}, ""))
@@ -250,6 +252,8 @@ def test_sessions_start_asks_pick_model_and_has_the_session_report_to_the_one_th
     monkeypatch.setattr(sessions, "own_record", lambda: base_harness.DEFAULTS | {"id": "k7m4xyz", "code": "k7m4", "names": ["hypervisor"]})
     run(*begins, stdin="fix it")
     assert "`sessions tell --to k7m4`" in tmux.opened[-1] and by == [(4242, "k7m4xyz")]
+    run(*begins, "--here", "--by", "wf99abc", stdin="fix it")
+    assert (tmux.opened[-1], by[-1]) == ("fix it", (4242, "wf99abc")), "handed over from another machine, where its report was asked for"
     assert run(*begins, stdin="fix it").stderr == "no kind x\n"
     assert run(*begins).stderr == "the first message, on stdin, is empty\n"
 
@@ -258,11 +262,11 @@ class Pc:
     """Another machine at the end of ssh, which answers a start as given, or not at all."""
 
     def __init__(self, code: int = 0, out: str = "", err: str = "", silent: bool = False) -> None:
-        mark = "" if silent else "job answers\n"
-        self.answer, self.asked = subprocess.CompletedProcess((), code, mark + out, mark + err), []
+        mark = "" if silent else "job answers\na word of the login shell\njob answers\n"
+        self.answer, self.asked = (code, mark + out, mark + err), []
 
-    def __call__(self, argv: list[str], **given: object) -> subprocess.CompletedProcess:
-        self.asked.append((argv, given["input"]))
+    def __call__(self, argv: list[str], prompt: str) -> tuple[int, str, str]:
+        self.asked.append((argv, prompt))
         return self.answer
 
 
@@ -281,9 +285,9 @@ def laptop(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def on_pc(run: Callable[..., subprocess.CompletedProcess], monkeypatch: pytest.MonkeyPatch) -> Callable[..., subprocess.CompletedProcess]:
     """`sessions start` where pc is as given."""
     def start(pc: Pc, *more: str) -> subprocess.CompletedProcess:
-        real = start_session.elsewhere
+        real = start_session.start_on
         with monkeypatch.context() as patched:
-            patched.setattr(start_session, "elsewhere", partial(real, run=pc))
+            patched.setattr(start_session, "start_on", partial(real, run=pc))
             return run("start", "--name", "board", "--dir", "/srv/no/ledger", "--kind", "code", *more, stdin="fix it")
     return start
 
@@ -306,6 +310,14 @@ def test_a_start_that_pc_cannot_take_starts_nothing_and_offers_the_laptop(on_pc:
     done = on_pc(pc)
     assert (done.returncode, done.stderr) == (3, f"{said}\nTo start it on laptop instead, add --host laptop\n")
     assert on_pc(pc, "--host", "pc").stderr == f"{said}\n", "pc was picked, so nothing else is offered"
+
+
+@pytest.mark.usefixtures("laptop")
+def test_pc_itself_offers_the_laptop_where_it_lacks_the_directory(on_pc: Callable[..., subprocess.CompletedProcess], monkeypatch: pytest.MonkeyPatch) -> None:
+    for module in (base_harness, start_session):
+        monkeypatch.setattr(module, "host", lambda: "pc")
+    done = on_pc(pc := Pc())
+    assert (done.returncode, done.stderr, pc.asked) == (3, "nothing started: /srv/no/ledger is no directory on pc\nTo start it on laptop instead, add --host laptop\n", [])
 
 
 @pytest.mark.parametrize(("pc", "said"), [

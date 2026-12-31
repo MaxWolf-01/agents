@@ -1208,8 +1208,8 @@ ROUTES = (
           that one's own default, and "ask" names
           the request in /events' launch events, as it does for /api/resume, /api/move-profile and /api/fork. Answers
           {"unit", "view", "pane"}; 409 {"error": why, "pane"?, "unit"?} where it did not start, or
-          started but took no first prompt; either with "said" where the project's checkout could not be brought up to
-          date with its remote first, which is why."""),
+          started but took no first prompt. "said" beside either is what kept the project's checkout from being
+          brought up to date with its remote."""""),
     Route("POST", "/api/resume", lambda h: h.hub.moves.resume(h.json()), token=True, unforked=True,
           doc="""{"unit", "ask"?}, from the hub tab with its X-Hub-Token: resume the unit's ended session. Answers
           as /api/start does, with "restored" ({"model", "effort", "mode"}, those its transcript

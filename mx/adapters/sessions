@@ -306,11 +306,11 @@ def start(name: str, dir: Path, kind: str, model: str = "", effort: str = "", ac
         machines, this = leading.listed(), base_harness.host()
         first, *others = start_place.machines_for_sessions(machines, this)
         if here or (on := host or first) == this:
-            start_session.there(dir)  # before `pick-model`, which can take a minute
+            start_session.existing(dir)  # before `pick-model`, which can take a minute
             return print("\n".join(start_session.start(name, dir, prompt, start_session.picked(kind, model, effort, account, wrote), by, base_harness.own_tmux,
                                                        start_place.brought_up)))
         given = {"name": name, "dir": os.path.abspath(dir.expanduser()), "kind": kind, "model": model, "effort": effort, "account": account, "wrote": wrote, "by": by}
-        print(start_session.elsewhere(on, start_session.reached_at(on, machines), ["--here", *(f"--{flag}={value}" for flag, value in given.items() if value)], prompt))
+        print(start_session.start_on(on, start_session.reached_at(on, machines), ["--here", *(f"--{flag}={value}" for flag, value in given.items() if value)], prompt))
     except start_session.NotThere as why:
         offered = "" if here or host or not others else f"\nTo start it on {others[0]} instead, add --host {others[0]}"
         print(f"nothing started: {why}{offered}", file=sys.stderr)

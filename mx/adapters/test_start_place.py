@@ -20,7 +20,8 @@ CLEAN = {"remote": (0, "origin"), "symbolic-ref": (0, "main"), "for-each-ref": (
 @pytest.mark.parametrize(("git", "why"), [
     ({}, ""),
     ({"rev-list": (0, "3 0")}, ""),
-    ({"remote": (128, "not a git repository")}, ""),
+    ({"remote": (128, "fatal: not a git repository (or any of the parent directories): .git")}, ""),
+    ({"remote": (128, "fatal: bad config line 9")}, "git cannot read it (fatal: bad config line 9)"),
     ({"remote": (0, "")}, ""),
     ({"symbolic-ref": (1, "")}, "it is on no branch"),
     ({"for-each-ref": (0, "")}, "its branch main follows none of the remote's"),
