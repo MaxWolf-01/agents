@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from fakes import InProcess, page
 from hub_checks import ORCHESTRATOR
 
@@ -19,3 +21,13 @@ def test_two_hubs_of_one_process_keep_to_their_own_settings_state_and_reads(w: I
     assert [(hub.serving.url, hub.sources.host, hub.kept.review, hub.kept.state) for hub in (one, other)] == [
         (urls[0], "one", False, states[0]), (urls[1], "oth", True, states[1])]
     assert (one.serving.serving(shown), other.serving.serving(shown)) == ("whole", None), "the page is served by the hub it was opened on"
+
+
+@pytest.mark.parametrize("port, url, tailnet, origins", [
+    (8377, "http://127.0.0.1:8377", "", ("http://127.0.0.1:8377", "http://localhost:8377")),
+    (8377, "http://127.0.0.1:8377", "https://pc.invalid:8377", ("http://127.0.0.1:8377", "http://localhost:8377", "https://pc.invalid:8377")),
+    (None, "https://laptop.invalid:8377", "", ("https://laptop.invalid:8377",)),
+])
+def test_a_hub_names_each_address_its_tab_may_be_at_once(w: InProcess, tmp_path: Path, port: int | None, url: str, tailnet: str,
+                                                         origins: tuple[str, ...]) -> None:
+    assert w.loaded(tmp_path, port=port, url=url, tailnet=tailnet).tab_origins == origins

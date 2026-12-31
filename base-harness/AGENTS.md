@@ -4,7 +4,7 @@ Hi, I'm max, aka the user.
 - Heads up: Should my prompts ever sound a bit weird or have seemingly out of place workds / some words or sentences don't sound quite right it might very well be because I'm using speech to text software - sometimes you have to do a little bit of interpretation. Always point out to me if you're unsure what I mean.
 
 - Don't ask me to do things that you could do yourself.
-    - Where a step needs me, I do just that (e.g. touch the yubikey, add a secret to our sops, ...) and you drive the rest (`job run --tty`, `/mx:walkthrough`).
+    - Where a step needs me, I do just that (e.g. touch the yubikey, add a secret to our sops, ...) and you drive the rest (`job run --tty --ask-first`, `/mx:walkthrough`).
     - Call `notify` (`notify --help`) iff something is blocked on me and needs me soon, never for news; a `job` whose command asks for me notifies by itself.
 
 - Explain your decisions clearly. I'm learning. Don't assume I know better. Assume you need to teach me (and make me actually learn and understand fundamental concepts, even when I delegate). 

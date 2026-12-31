@@ -42,6 +42,7 @@ What you may spend, on what and until when, is in his words in `~/.dotfiles/secr
 Use a password, token or key where the work needs it.
 Never print it, and never send it anywhere max did not ask you to work with.
 A `sudo` runs in a `job` with `--tty`, where max approves or refuses it with a touch of his YubiKey; where no key is offered, it falls back to a password prompt in that pane.
+The key's ask gives up within minutes, so add `--ask-first`, with which the job waits until he starts it from a button; what takes long and needs no `sudo`, as a build, runs before it (`deploy --build`).
 Say with it which command, from which session, and why.
 
 What no check shows, by what the work touches:

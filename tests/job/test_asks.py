@@ -87,10 +87,10 @@ class Desk:
     def job(self, *args: str) -> subprocess.CompletedProcess:
         return self.ran(str(JOB), *args)
 
-    def run(self, name: str, script: str) -> None:
+    def run(self, name: str, script: str, *flags: str) -> None:
         """A --tty job of a bash script, in which `when <go>` waits for a file; max has its session open."""
         when = f'when() {{ until [ -e "{self.at}/$1" ]; do sleep 0.05; done; }}; '
-        assert self.job("run", name, "--tty", "--", "bash", "-c", when + script).returncode == 0
+        assert self.job("run", name, "--tty", *flags, "--", "bash", "-c", when + script).returncode == 0
         self.looks(f"job-{name}")
 
     def serve(self, remote: str) -> str:
@@ -139,7 +139,7 @@ class Desk:
             verb, key, *rest = line.split("\0")
             given, words = {}, iter(rest)
             for word in words:
-                given |= {"touch": "yes"} if word == "--touch" else {word[2:]: next(words)} if word.startswith("--") else {"summary": word}
+                given |= {word[2:]: "yes"} if word in ("--touch", "--start") else {word[2:]: next(words)} if word.startswith("--") else {"summary": word}
             calls.append((verb, key, given))
         return calls
 
@@ -567,3 +567,62 @@ def test_a_touch_is_the_job_s_that_started_what_asks(desk: Desk) -> None:
     desk.job("touch", "missed", "timer")
     assert not desk.waits("timer"), "it holds no terminal, so no password is asked for"
     assert (desk.job("touch", "absent", asking, "pc").returncode, desk.waits("timer")) == (1, False)
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("start", ["the button", "Enter"])
+def test_a_job_that_asks_first_runs_once_max_starts_it(desk: Desk, start: str) -> None:
+    desk.run("switch", 'echo built; when asks; sudo touched true; read -r -p "sure? " a; echo "said $a"', "--ask-first")
+    desk.begins("switch", "it asks for its start")
+    assert (desk.up()["job"], desk.up()["start"], desk.meta("switch", "asks")) == ("switch", "yes", "start")
+    assert desk.shown()[1].startswith(f"{HOST}: bash -c ")
+    desk.stays("switch", waiting=True)
+    assert (desk.jobs / "switch/log").read_text() == "", "nothing of it ran"
+
+    if start == "Enter":
+        desk.types("Enter")
+    else:
+        assert desk.job("start", "switch").returncode == 0
+    desk.logged("switch", "built")
+    desk.ends("switch", start)
+    desk.stays("switch", waiting=False)
+    again = desk.job("start", "switch")
+    assert (again.returncode, again.stderr) == (64, "job: switch waits for no start\n")
+
+    desk.go("asks")
+    desk.begins("switch", "its sudo waits for a touch")
+    assert ("start" in desk.up(), "touch" in desk.up()) == (False, True)
+    desk.go("touched")
+    desk.logged("switch", "sure?")
+    desk.begins("switch", "its question")
+    desk.types("y", "Enter")
+    assert desk.job("wait", "switch", "--deadline", "10").returncode == 0
+    assert (desk.jobs / "switch/log").read_text().replace("\r", "").splitlines() == ["built", "sure? y", "said y"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("ended, code", [("stop", 143), ("Ctrl-C", 130)])
+def test_a_job_ended_before_its_start_never_runs(desk: Desk, ended: str, code: int) -> None:
+    desk.run("switch", f"touch {desk.at}/ran", "--ask-first")
+    desk.begins("switch", "it asks for its start")
+    if ended == "stop":
+        desk.job("stop", "switch")
+    else:
+        desk.types("C-c")
+    assert desk.job("wait", "switch", "--deadline", "10").returncode == 1
+    assert (desk.jobs / "switch/status").read_text().startswith(f"exit={code} ")
+    assert "never ran" in (desk.jobs / "switch/log").read_text()
+    desk.ends("switch", ended)
+    assert not (desk.at / "ran").exists()
+
+
+@pytest.mark.starts_process
+def test_a_job_stopped_before_it_could_ask_for_its_start_ends(desk: Desk) -> None:
+    who = desk.at / "bin/session-message"
+    who.write_text(f'#!/bin/sh\n[ "$1" = address ] || exit 0\ntouch {desk.at}/asked\nsleep 3\n')
+    who.chmod(0o755)
+    # `job run` waits for that answer too.
+    with subprocess.Popen([JOB, "run", "switch", "--ask-first", "--", "touch", desk.at / "ran"], env=desk.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+        until("who asks is looked up", lambda: (desk.at / "asked").exists())
+        assert desk.job("stop", "switch").returncode == 0
+    assert (desk.raised(), (desk.at / "ran").exists()) == ([], False)

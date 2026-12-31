@@ -575,7 +575,7 @@ def settings_of(args: Args) -> "Settings":
     state = args.state.expanduser().resolve()
     return Settings(
         state=review_state(state) if args.review else state, review=args.review, tmux_socket=tmux_server(state, args.tmux_socket),
-        url=(args.url or f"http://127.0.0.1:{args.port}").rstrip("/"), tailnet=(args.tailnet or "").rstrip("/"),
+        url=(args.url or f"http://127.0.0.1:{args.port}").rstrip("/"), tailnet=(args.tailnet or "").rstrip("/"), port=args.port,
         host=args.host, peers=peers, copies=args.copies.expanduser().absolute(), pull="" if args.review else args.pull,
         clear_wait=args.clear_wait, start_wait=args.start_wait, keepalive=args.keepalive,
         agent_hours=args.agent_hours, sort_purposes=args.sort_purposes,

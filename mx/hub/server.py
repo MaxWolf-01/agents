@@ -58,6 +58,8 @@ class Settings:
     """The hub tab's address on this host (--url), with no trailing slash."""
     tailnet: str
     """Where `tailscale serve` puts the hub's port (--tailnet), as an origin; empty where it puts none."""
+    port: int | None
+    """The loopback port the hub listens on (--port); None where it has its socket alone."""
     host: str
     peers: dict[str, Path]
     """The other hosts' hubs, by host name: the socket each is reached at."""
@@ -76,6 +78,12 @@ class Settings:
     """The command that runs lifelog, which `sql --json <query>` follows; empty where this hub lists no life items."""
     review: bool
 
+    @property
+    def tab_origins(self) -> tuple[str, ...]:
+        """Every address a browser on this host may have the hub's tab at, the one to open it at first."""
+        loopback = () if self.port is None else (f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}")
+        return tuple(dict.fromkeys(filter(None, (*loopback, self.url, self.tailnet))))
+
 
 class RunningCode(Protocol):
     """The code this process runs, as whoever started it knows it."""
@@ -93,7 +101,7 @@ ONE_ADDRESS = "https://hub.mwolf.dev"
 
 def health(hub) -> dict:
     lead = hub.programs.leading.heard()
-    return {"saves": hub.programs.diffview is not None, "lead": {"number": lead.number, "machine": lead.name}, "url": hub.serving.url}
+    return {"saves": hub.programs.diffview is not None, "lead": {"number": lead.number, "machine": lead.name}, "origins": hub.tab_origins, "url": hub.serving.url}
 
 
 @dataclass(frozen=True)
@@ -784,7 +792,7 @@ class Hub:
         self.landscape = Landscape(self.kept, self.queue, self.units, clock=clock)
         self.serving = Serving(self.kept, self.sources, self.pages, self.owner, self.reports, diffview=programs.diffview,
                                clock=clock, url=settings.url)
-        self.tailnet = settings.tailnet
+        self.tailnet, self.tab_origins = settings.tailnet, settings.tab_origins
         self.keepalive = settings.keepalive
         """Seconds an event stream goes quiet before the hub sends it a keepalive."""
         self.followed = Followed(self)
@@ -1406,8 +1414,9 @@ ROUTES = (
           {"type": "page", "url", "watch"} with its watch record as GET answers it, once its watcher
           writes the record or exits; and the "code" events of /events"""),
     Route("GET", "/.health", lambda h: h.send_json(health(h.hub), headers={"Access-Control-Allow-Origin": ONE_ADDRESS}),
-          doc="""{"saves": true, "url", "lead": {"number", "machine"}}: diffview pages served here can save; the hub's
-          --url; which machine leads, as this one has heard, and the number of that move, 0 before the first.
+          doc="""{"saves": true, "url", "origins", "lead": {"number", "machine"}}: diffview pages served here can save; the hub's
+          --url; every address a browser on this host may have the hub tab at, its port's two, --url and --tailnet, the one to
+          open it at first; which machine leads, as this one has heard, and the number of that move, 0 before the first.
           Readable from hub.mwolf.dev too, which tells by it a hub that answers from a tailscale serve
           answering for one that is down, and opens the hub of the machine that leads"""),
     Route("GET", TRELLIS_PATH + "/<name>", lambda h: h.trellis()),

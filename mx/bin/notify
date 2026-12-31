@@ -22,6 +22,7 @@
 #             and where. Without a <body> the notification says both.
 #             These show on the card alone:
 #             --job NAME       the job that asks, which a button stops
+#             --start          with --job, a button that starts it (`job start`)
 #             --session ID     the agent's session that asks
 #             --touch          the ask takes a touch of a security key
 #             --text FILE      a text shown whole, as FILE holds it now
@@ -74,7 +75,7 @@ cmd_raise() {
             --tmux|--job|--session|--host|--command|--yes)
                      [ $# -ge 2 ] || die "$1 needs a value"; ask[${1#--}]=$2; shift 2 ;;
             --text)  [ -r "${2:-}" ] || die "--text needs a file that can be read"; text=$2; shift 2 ;;
-            --touch) ask[touch]=1; shift ;;
+            --touch|--start) ask[${1#--}]=1; shift ;;
             --while) [[ ${2:-} =~ ^[0-9]+$ ]] || die "--while needs a pid"; caller=$2; shift 2 ;;
             --)      shift; break ;;
             -*)      die "raise: unknown flag '$1'" ;;
