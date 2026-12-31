@@ -157,12 +157,9 @@ out["top"] = scrolled("right")
 
 
 @pytest.mark.starts_process
-@pytest.mark.parametrize("layout", LAYOUTS)
 @pytest.mark.parametrize("count", [12, 3], ids=["the list's end", "a list that no longer fills the rail"])
-@pytest.mark.parametrize("by", ["the head", "its key", "mark seen"])
+@pytest.mark.parametrize("layout, by", [(layout, by) for layout in LAYOUTS for by in ("the head", "its key", "mark seen") if (layout, by) != ("phone", "its key")])
 def test_an_answer_read_to_its_end_has_what_closes_it_in_reach_and_closes_to_the_rails_top(layout: str, count: int, by: str) -> None:
-    if layout == "phone" and by == "its key":
-        pytest.skip("a phone has no keys")
     here = Context(FIRST)
     for n in range(1, count + 1):
         here.turn(f"message {n}", "x")
@@ -209,11 +206,8 @@ out["moved"] = head("number 01") - before
 
 
 @pytest.mark.starts_process
-@pytest.mark.parametrize("layout", LAYOUTS)
-@pytest.mark.parametrize("by", ["press", "key"])
+@pytest.mark.parametrize("layout, by", [*((layout, "press") for layout in LAYOUTS), ("desk", "key"), ("sidebar", "key")])
 def test_a_question_marked_seen_or_pinned_stays_where_it_is_and_moves_nothing_until_the_page_loads_again(layout: str, by: str) -> None:
-    if layout == "phone" and by == "key":
-        pytest.skip("a phone has no keys")
     here = asked(8)
     out = run(here, f"""
 view("question")
@@ -254,30 +248,21 @@ out["after"] = tops()
     assert held(out["before"], out["after"]) == []
 
 
-def answered(count: int, later: int) -> str:
-    """A page whose list of the user's answers holds `count` of them, or that and `later` more a turn further."""
-    here = Context(FIRST)
-    here.turn("one", "x", "\n## Questions\n", *(line for n in range(1, count + later + 1) for line in (f"- [Q{n}] **Buy pump {n:02d}?** it leaks", "  - (a) Yes", "  - (b) No")))
-    for turn, some in ((2, range(1, count + 1)), (3, range(count + 1, count + later + 1))):
-        if some:
-            here.turn(f"message {turn}", "x")
-            record = here.directory / "turns" / f"{turn:02d}.md"
-            record.write_text(record.read_text().replace("---\ndate", "---\nanswered:\n" + "".join(f"  Q{n}: a\n" for n in some) + "date", 1))
-    return here
+def answered(here: Context, *numbers: int) -> None:
+    """The next turn, which took the answers to these questions."""
+    here.turn("message", "x")
+    record = here.directory / "turns" / f"{here.count:02d}.md"
+    record.write_text(record.read_text().replace("---\ndate", "---\nanswered:\n" + "".join(f"  Q{n}: a\n" for n in numbers) + "date", 1))
 
 
 @pytest.mark.starts_process
 @pytest.mark.parametrize("layout", LAYOUTS)
-def test_the_list_of_his_own_answers_holds_still_at_a_reload_and_closes_to_the_rails_top(layout: str, tmp_path: Path) -> None:
-    here = answered(40, 0)
-    here.render()
-    record = here.directory / "turns" / "01.md"
-    first = record.read_text()
-    now = (here.directory / "index.html").read_text()
-    record.write_text(first.replace("- [Q1] ", "- [Q41] **Buy pump 41?** it leaks\n  - (a) Yes\n  - (b) No\n- [Q1] ", 1))
-    here.turn("message 3", "x")
-    third = here.directory / "turns" / "03.md"
-    third.write_text(third.read_text().replace("---\ndate", "---\nanswered:\n  Q41: a\ndate", 1))
+def test_the_list_of_his_own_answers_holds_still_at_a_reload_and_closes_to_the_rails_top(layout: str) -> None:
+    here = Context(FIRST)
+    here.turn("one", "x", "\n## Questions\n", *(line for n in range(1, 42) for line in (f"- [Q{n}] **Buy pump {n:02d}?** it leaks", "  - (a) Yes", "  - (b) No")))
+    answered(here, *range(1, 41))
+    now = here.render().read_text()
+    answered(here, 41)
     later = here.directory / "later.html"
     later.write_text(here.render().read_text())
     (here.directory / "index.html").write_text(now)
@@ -316,14 +301,12 @@ out["after"] = tops()
 @pytest.mark.starts_process
 def test_a_handoff_while_he_reads_an_answer_leaves_it_open_at_its_height() -> None:
     here = asked(12)
-    now = (here.directory / "index.html").read_text()
     after = Context(SECOND, day=1, before=FIRST)
     after.turn("go on", "x")
     after.found(1, ("Is it raining?", "No."))
     # the hub shows both contexts' pages under what the session is called, which is what a page keeps the place by
     later = here.directory / "later.html"
     later.write_text(after.render().read_text().replace(f'data-copy="{SECOND}"', f'data-copy="{FIRST}"'))
-    assert now
     out = run(here, """
 tap(ask("water").locator("summary")); settle()
 tap(ask("water").locator("summary [data-ask-act=pin]")); settle()

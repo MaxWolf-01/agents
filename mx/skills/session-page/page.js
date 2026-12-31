@@ -1118,7 +1118,7 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) save(
 const again = async (s) => {
   while (fetchedAnswers() < s.answers) if (!(await moreAnswers())) break
   await read
-  if (!moved) putPlaces()
+  if (!moved) { Object.assign(places, s.rails); putPlaces() }  // which may stand on one of these answers
   if (s.card && !open && at < 0) openCard(rowOf(s.card))
 }
 let moved = false  // whether the reader did anything here yet
@@ -1150,7 +1150,7 @@ const restore = (s) => {
   const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(boxOf(anchor)) + s.into; putPlaces(); reach() }
   Object.assign(places, stood)
   restored = true
-  document.getAnimations().forEach((a) => a.finish())  // the folds opened above, which grow only under the reader's own press
+  rightRail.getAnimations({ subtree: true }).filter((a) => a instanceof CSSTransition).forEach((a) => a.finish())  // the folds opened above, which grow only under the reader's own press
   go()
   if (arrival?.type === "reload") setView(views.some((b) => b.dataset.view === s.view) ? s.view : "turns")
   // the web fonts land after the first layout and move every block: until the reader moves, the place is set again
