@@ -8,8 +8,7 @@
 `serve` shows the files on a page in the browser, one after another, each
 previewed by its kind: images, video, audio, PDFs and text, and for anything
 else its name and size. A key, a tap or a swipe rates the file on screen and
-moves on (on the tags scale, Enter saves the tags set and moves on). C writes a
-comment on the file before you rate it. Files with the same content are one
+moves on. C writes a comment on the file before you rate it. Files with the same content are one
 item, rated once, wherever their copies sit. `list` prints what was rated, best
 first, with its comment.
 
@@ -107,7 +106,7 @@ def scale_values(scale: str, labels: tuple[str, str] | None = None, tags: list[s
 
 def taggable(tags: list[str]) -> bool:
     """Whether the tags scale can offer these: a name per key 1 to 9, and "none" is the 0 key's."""
-    return 1 <= len(tags) <= 9 and len(set(tags)) == len(tags) and "none" not in tags
+    return 1 <= len(tags) <= 9 and len(set(tags)) == len(tags) and not {"", "none"} & {t.strip() for t in tags}
 
 
 # ---------------------------------------------------------------- the data
@@ -278,7 +277,7 @@ class ServeArgs:
     root: Annotated[str, tyro.conf.Positional, tyro.conf.arg(metavar="FOLDER|FILE")]
     """The folder to rate, every file under it included, hidden directories aside; or a UTF-8 text file, whose texts are rated."""
     scale: Annotated[Scale | None, tyro.conf.arg(metavar="{digits,swipe,tags}")] = None
-    """digits: 0 to 9 on the digit keys. swipe: left (or A) and right (or D). tags: the keys 1 to 9 toggle the names --tags gives. By default digits for a folder, swipe for a text file."""
+    """digits: 0 to 9 on the digit keys. swipe: left (or A) and right (or D). tags: any of the names --tags gives. By default digits for a folder, swipe for a text file."""
     labels: Annotated[tuple[str, str] | None, tyro.conf.arg(metavar="LEFT RIGHT")] = None
     """The swipe scale's two names, left then right, e.g. --labels Cold Hot. By default Reject Accept for a folder, Bad Good for a text file."""
     tags: list[str] = field(default_factory=list)
@@ -305,20 +304,25 @@ def serve_cmd(args: ServeArgs) -> None:
     (and so do left and right on the digits and tags scales), c writes a comment on the
     item (Enter or a rating keeps it, Escape drops it), n jumps to the next unrated item,
     backspace clears a rating, u takes back the last one, and ? shows the keys.
-    On the tags scale a key toggles its tag on the page, Enter or space saves the tags
-    set (none of them, where none is set) and moves on, 0 saves none of them and moves
-    on, and stepping away saves a set that changed.
+    On the tags scale a key toggles its tag on the page, Enter saves the tags set (none
+    of them, where none is set) and moves on, 0 saves none of them and moves on, and
+    stepping away saves a set that changed.
     """
     if not TEMPLATE.exists():
         sys.exit(f"ratings: the page template is missing at {TEMPLATE}")
     if args.scale == "tags" and not taggable(args.tags):
-        sys.exit("ratings: the tags scale takes 1 to 9 distinct names in --tags, one per key 1 to 9, none of them "
-                 "'none', which the 0 key stands for")
+        sys.exit("ratings: the tags scale takes 1 to 9 distinct names in --tags, one per key 1 to 9, none of them empty "
+                 "or 'none', which the 0 key stands for")
+    if args.tags and args.scale != "tags":
+        sys.exit("ratings: --tags names the tags scale's tags; add --scale tags")
     print(f"ratings: reading {args.root}", file=sys.stderr)
     src = source(args.root, args.ext, args.log, args.scale, args.labels)
     if not src.items:
         sys.exit(f"ratings: nothing to rate in {args.root}" + (f" ending in {', '.join(args.ext)}" if args.ext else ""))
-    load(src.log, src.scale)   # refuses a log it could not show, before anything is rated into it
+    rated = load(src.log, src.scale)   # refuses a log it could not show, before anything is rated into it
+    if src.scale == "tags" and (gone := sorted({t for tags in rated.values() for t in tags} - set(args.tags))):
+        sys.exit(f"ratings: {src.log} holds tags that --tags does not name: {', '.join(gone)}. Name them too, or give "
+                 "another --log")
     hosts = allowed_hosts(args.host)
     server = make_server(src.root, src.items, src.log, src.scale, args.host, args.port, hosts, src.labels, args.ask,
                          args.tags)

@@ -289,7 +289,21 @@ check("a tags list names the tags set, the most first, and none for an empty set
       [f"people, food\t{root}/b/dog.gif", f"text\t{root}/b/clip.webm", f"none\t{root}/a/cat.png"],
       listed(scale="tags").splitlines())
 check("--min counts the tags set", [dog], [r["sha"] for r in json.loads(listed(scale="tags", min=2, json=True))])
-check("the tags scale takes one to nine distinct names, none of them the 0 key's", [True, True, False, False, False, False],
-      [ratings.taggable(t) for t in (["a"], [str(n) for n in range(9)], [str(n) for n in range(10)], [], ["a"] * 2, ["none"])])
+
+
+def refused(**kw) -> str:
+    try:
+        ratings.serve_cmd(ratings.ServeArgs(root=str(root), port=0, **kw))
+        return "served"
+    except SystemExit as e:
+        return str(e)
+
+
+check("the tags scale takes one to nine distinct names, none of them empty or the 0 key's", [True] * 5,
+      ["takes 1 to 9 distinct names" in refused(scale="tags", tags=t)
+       for t in ([str(n) for n in range(10)], [], ["a"] * 2, ["none"], [""])])
+check("names for tags are refused on another scale", True, "add --scale tags" in refused(tags=["people"]))
+check("a log with a tag no longer named is refused, naming it, since the page could neither show nor save it", True,
+      "does not name: food." in refused(scale="tags", tags=["people", "text"]))
 
 finish()

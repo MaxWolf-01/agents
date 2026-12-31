@@ -163,6 +163,15 @@ def tag(page) -> None:
     page.keyboard.press("u")
     settles("undo goes back to the last one saved", "c", shown)
     check("to the set it had before, keeping the one it left", {"a": ["people", "food"], "b": ["food"], "c": [], "d": ["text"]}, tags())
+    page.get_by_role("button", name="back").click()
+    page.get_by_role("button", name="back").click()
+    settles("back at the first", "a", shown)
+    check("its saved tags lit", ["people", "food"], page.eval_on_selector_all(".cell.on", "cs => cs.map(c => c.firstChild.textContent)"))
+    page.get_by_role("button", name="next", exact=False).first.click()
+    settles("a look at it changes nothing", "b", shown)
+    page.locator(".cell", has_text="people").click()
+    page.get_by_role("button", name="save and on").click()
+    settles("a tap saves too, as on a phone", {"a": ["people", "food"], "b": ["people", "food"], "c": [], "d": ["text"]}, tags)
 
 
 @contextlib.contextmanager

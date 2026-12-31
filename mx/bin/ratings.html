@@ -142,6 +142,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; align-item
   <input id="notebox" hidden maxlength="2000" placeholder="A comment on this one; Enter or a rating keeps it, Escape drops it">
   <div id="scale"></div>
   <div class="v-meta" id="moves">
+    <button id="save" hidden><kbd>Enter</kbd>save and on</button>
     <button id="undo"><kbd>U</kbd>undo the last rating</button>
     <button id="previous"><kbd>[</kbd>back</button>
     <button id="following"><kbd>]</kbd>next</button>
@@ -189,7 +190,7 @@ for (const [i, v] of values.entries()) {
 
 const KEYS = [
   ...(tagged ? [["1 – 9", "Toggle a tag"], ["0", "Save none of them, and on"],
-                ["Enter   Space", "Save the tags set (none if none is), and on"]]
+                ["Enter", "Save the tags set (none if none is), and on"]]
     : [[swipe ? "← →   A D" : "0 – 9", "Rate"]]),
   [swipe ? "[   ]" : "←   →   [   ]", "Step back, forward"],
   ["C", "Comment on this one"],
@@ -295,6 +296,7 @@ function has(item, v) {
 function press(v) {
   if (!tagged) return rate(v.value);
   if (v === NONE) return rate([]);
+  if (busy) return;   // the item shown is on its way out
   const set = pending.includes(v.value) ? pending.filter(t => t !== v.value) : [...pending, v.value];
   pending = values.filter(t => set.includes(t.value)).map(t => t.value);
   paint();
@@ -374,7 +376,7 @@ async function keepNote() {
     if (note) notes[item.sha] = note; else delete notes[item.sha];
     $("error").textContent = "";
     box.hidden = true;
-    $("note").textContent = note;   // not render(), which drops the tags set and not yet saved
+    $("note").textContent = notes[items[at].sha] || "";
   } catch (e) {
     $("error").textContent = `Comment not saved: ${e.message}. Is ratings serve still running?`;
   }
@@ -397,6 +399,8 @@ async function step(by) {
   if (unsaved() && !await rate(pending, { moveOn: false })) return;
   $("notebox").hidden = true; at = (at + by + items.length) % items.length; render();
 }
+$("save").hidden = !tagged;
+$("save").onclick = () => rate(pending);
 $("back").onclick = () => step(-1);
 $("forward").onclick = () => step(1);
 $("previous").onclick = () => step(-1);
@@ -467,10 +471,11 @@ $("stage").addEventListener("pointercancel", release);
 
 addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "Enter" && e.target.matches("button:not(.cell):focus-visible")) return;   // it presses that button
   if (!$("help").hidden && (e.key === "Escape" || e.key === "?")) { $("help").hidden = true; e.preventDefault(); return; }
   const v = byKey[norm(e.key)];
   if (v) press(v);
-  else if (tagged && (e.key === "Enter" || e.key === " ")) rate(pending);
+  else if (tagged && e.key === "Enter") rate(pending);
   else if (e.key === "]" || (!swipe && e.key === "ArrowRight")) step(1);
   else if (e.key === "[" || (!swipe && e.key === "ArrowLeft")) step(-1);
   else if (e.key === "Backspace" || e.key === "Delete") rate(null);
