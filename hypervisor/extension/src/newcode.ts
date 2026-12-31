@@ -14,7 +14,7 @@ const ENTRY = fileURLToPath(new URL("live.ts", import.meta.url));
 const INSTALLED = fileURLToPath(new URL("../node_modules/.package-lock.json", import.meta.url));
 /** How long a start of the new code may take before it counts as failed. */
 const TRIES_MS = 60_000;
-/** `hv`'s exits where another machine leads, or it is still open which does (`lead _may`). */
+/** `hv`'s exits where another machine leads, or it is still open which does (`leader _may`). */
 const NOT_NOW: unknown[] = [3, 4];
 
 /** The code a process runs, as it follows it. */

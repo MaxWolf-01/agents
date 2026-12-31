@@ -1,4 +1,4 @@
-"""bin/lead: the lead moves by one command, on machines that go down, are cut off and come back with an old state (queue_fleet.py).
+"""bin/leader: the lead moves by one command, on machines that go down, are cut off and come back with an old state (queue_fleet.py).
 Run: make test, or pytest on this file."""
 
 import json
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from check import BIN, ROOT_BIN
-from queue_fleet import LAPTOP, MACHINES, PC, TARGETS, Fleet, lead, leading, machine, queue
+from queue_fleet import LAPTOP, MACHINES, PC, TARGETS, Fleet, leader, leading, machine, queue
 
 
 @pytest.fixture
@@ -49,7 +49,7 @@ def looks(fleet: Fleet, times: int = 3) -> None:
 
 
 def test_with_pc_up_it_lets_go_first_and_nothing_is_lost(fleet: Fleet) -> None:
-    said = fleet.lead(LAPTOP)
+    said = fleet.types_leader(LAPTOP)
     assert said.startswith("laptop leads\npc has let go, and laptop goes on from the state it left: nothing is missing")
     assert fleet.leaders() == ["laptop"] and (fleet.hypervisors, fleet.drains, fleet.sessions) == ({"laptop"}, set(), ["laptop"])
     assert fleet.waits(LAPTOP) == ["x", "a"] and held_first(fleet, LAPTOP) == ("dispatch-lamp-x",), "the order and the moves"
@@ -62,13 +62,13 @@ def test_with_pc_up_it_lets_go_first_and_nothing_is_lost(fleet: Fleet) -> None:
 
 
 def test_the_same_command_gives_it_back_with_what_changed_meanwhile(fleet: Fleet) -> None:
-    fleet.lead(LAPTOP)
+    fleet.types_leader(LAPTOP)
     looks(fleet)
     fleet.remembers(LAPTOP, "as the laptop knew it")
     with fleet.as_(LAPTOP):
         queue.Go(("x",)).run([])
         queue.First(("a",)).run([])
-    fleet.lead(PC)
+    fleet.types_leader(PC)
     assert fleet.leaders() == ["pc"] and fleet.hypervisors == {"pc"}
     assert held_first(fleet, PC) == ("dispatch-lamp-a",) and fleet.memory(PC).read_text() == "as pc knew it\nas the laptop knew it\n"
     aside = list((fleet.dir / "pc-home/.local/share").glob("hypervisor.before-lead-2-*"))
@@ -82,9 +82,9 @@ def test_a_dead_pc_is_gone_on_from_its_copy_and_what_may_be_missing_is_said(flee
     fleet.remembers(PC, "after the copy")
     fleet.goes_down("pc")
     with pytest.raises(SystemExit):
-        fleet.lead(LAPTOP)
+        fleet.types_leader(LAPTOP)
     assert fleet.leaders() == [], "nothing leads by itself, and an unanswered question moves nothing"
-    said = fleet.lead(LAPTOP, off=True)
+    said = fleet.types_leader(LAPTOP, off=True)
     assert "made 2 min ago" in said and "what changed on pc after that is missing" in said
     assert said.endswith("waiting for pc to be back, where they were asked for: lamp-a")
     assert fleet.leaders() == ["laptop"] and fleet.hypervisors == {"laptop"}
@@ -98,12 +98,12 @@ def test_a_dead_pc_is_gone_on_from_its_copy_and_what_may_be_missing_is_said(flee
 def test_without_a_copy_it_says_so_and_goes_on_from_what_it_has(fleet: Fleet, began: int) -> None:
     with fleet.as_(LAPTOP):
         fleet.copies("pc")
-        copy = lead.copy_of("pc")
+        copy = leader.copy_of("pc")
         copy.with_name(f"{copy.name}.pulled.json").unlink()  # as a first pull that was cut off leaves it
         (copy / leading.STATE).mkdir(parents=True, exist_ok=True)
         (copy / leading.STATE / "began").write_text(str(began))
     fleet.goes_down("pc")
-    assert "there is no copy of what pc held" in fleet.lead(LAPTOP, off=True)
+    assert "there is no copy of what pc held" in fleet.types_leader(LAPTOP, off=True)
     assert not fleet.memory(LAPTOP).exists()
     assert fleet.leaders() == ["laptop"] and fleet.waits(LAPTOP) == ["x"]
 
@@ -112,7 +112,7 @@ def test_a_hypervisor_that_ran_on_the_laptop_already_keeps_its_memory_at_the_fir
     fleet.hypervisors = {"laptop"}
     fleet.memory(LAPTOP).parent.mkdir(parents=True)
     fleet.memory(LAPTOP).write_text("written since\n")
-    fleet.lead(LAPTOP)
+    fleet.types_leader(LAPTOP)
     assert fleet.memory(LAPTOP).read_text() == "written since\n" and fleet.hypervisors == {"laptop"}
 
 
@@ -127,11 +127,11 @@ def before_any_move(fleet: Fleet) -> Fleet:
 
 def test_lead_pc_before_any_move_brings_the_hypervisor_from_the_laptop(before_any_move: Fleet) -> None:
     fleet = before_any_move
-    said = fleet.lead(PC)
+    said = fleet.types_leader(PC)
     assert (fleet.hypervisors, fleet.memory(PC).read_text()) == ({"pc"}, "written since\n"), said
     assert "the hypervisor ran on laptop, which has let go" in said
     assert fleet.leaders() == ["pc"] and fleet.waits(PC) == ["x", "a"] and held_first(fleet, PC) == ("dispatch-lamp-x",)
-    assert fleet.lead(PC) == "pc leads already\nthe hypervisor runs"
+    assert fleet.types_leader(PC) == "pc leads already\nthe hypervisor runs"
 
 
 def test_a_pc_that_booted_and_heard_nobody_takes_the_first_lead_once_he_says_the_laptop_is_off(before_any_move: Fleet) -> None:
@@ -141,12 +141,12 @@ def test_a_pc_that_booted_and_heard_nobody_takes_the_first_lead_once_he_says_the
     fleet.boots_up("pc")
     fleet.cut(("pc", "laptop"), ("pc", "xmg19"))
     with pytest.raises(SystemExit):
-        fleet.lead(PC)
+        fleet.types_leader(PC)
     asked = fleet.failed_with.getvalue()
     assert "made 2 hours ago. If laptop still runs, a hypervisor there goes on beside the one here" in asked and "Nothing has changed" in asked
     with fleet.as_(PC):
         assert leading.heard().number == 0 and queue.standing() == "nobody said"
-    said = fleet.lead(PC, off=True)
+    said = fleet.types_leader(PC, off=True)
     assert "goes on from the copy of what it remembered on laptop" in said and "made 2 hours ago" in said
     assert fleet.leaders() == ["pc"] and fleet.hypervisors == {"pc", "laptop"} and fleet.memory(PC).read_text() == "written since\n"
     fleet.cut()
@@ -166,7 +166,7 @@ def test_what_is_not_known_of_a_silent_machines_hypervisor_is_said_at_the_first_
         fleet.copies("laptop")
     fleet.now += 60
     fleet.goes_down("laptop")
-    said = fleet.lead(PC, off=True)
+    said = fleet.types_leader(PC, off=True)
     assert "laptop does not answer: " in said and says in said and "If laptop still runs, a hypervisor there goes on" in said
     assert fleet.memory(PC).read_text() == "as pc knew it\n" and fleet.hypervisors == {"pc"}
 
@@ -194,7 +194,7 @@ def test_a_pc_that_comes_back_learns_who_leads_before_it_orders_anything(fleet: 
     with fleet.as_(LAPTOP):
         fleet.copies("pc")
     fleet.goes_down("pc")
-    fleet.lead(LAPTOP, off=True)
+    fleet.types_leader(LAPTOP, off=True)
     fleet.boots_up("pc")
     with fleet.as_(PC):
         fleet.starts_hypervisor()
@@ -208,7 +208,7 @@ def test_two_that_cannot_reach_each_other_lead_until_a_third_reaches_both(fleet:
     with fleet.as_(LAPTOP):
         fleet.copies("pc")
     fleet.cut(("pc", "laptop"), ("laptop", "xmg19"))
-    fleet.lead(LAPTOP, off=True)  # he was wrong
+    fleet.types_leader(LAPTOP, off=True)  # he was wrong
     assert fleet.leaders() == ["pc", "laptop"]
     fleet.cut(("pc", "laptop"))
     fleet.looks(LAPTOP)  # which tells xmg19, as pc's next look hears
@@ -224,7 +224,7 @@ def test_a_worker_the_old_leader_dropped_does_not_come_back_with_the_lead(fleet:
     with fleet.as_(PC):
         assert queue.Drop("dispatch-lamp-x").run([]) == 0
     assert fleet.waits(LAPTOP) == ["x"], "which has not looked since"
-    fleet.lead(LAPTOP)
+    fleet.types_leader(LAPTOP)
     assert fleet.waits(LAPTOP) == ["a"]
     fleet.full = set()
     looks(fleet)
@@ -240,7 +240,7 @@ def test_a_disk_put_back_to_before_the_move_does_not_lead_beside_the_new_leader(
     with fleet.as_(LAPTOP):
         fleet.copies("pc")
     fleet.goes_down("pc")
-    fleet.lead(LAPTOP, off=True)
+    fleet.types_leader(LAPTOP, off=True)
     for name in ("pc", "pc-lead"):
         shutil.rmtree(fleet.dir / name)
         (fleet.dir / name.replace("pc", "backup")).rename(fleet.dir / name)
@@ -304,21 +304,21 @@ def test_a_worker_in_doubt_is_not_taken_for_a_later_one_that_started_where_it_ma
 def test_one_that_never_took_over_does_not_lead_and_gives_the_state_back_whole(fleet: Fleet) -> None:
     fleet.breaks = {"session-copies --led": "no route"}
     with pytest.raises(SystemExit):
-        fleet.lead(LAPTOP)
-    assert "Nobody leads until it does. `lead laptop` tries again, and `lead pc` gives it back" in fleet.failed_with.getvalue()
+        fleet.types_leader(LAPTOP)
+    assert "Nobody leads until it does. `leader laptop` tries again, and `leader pc` gives it back" in fleet.failed_with.getvalue()
     fleet.breaks = {}
     assert fleet.leaders() == [] and fleet.hypervisors == set()
     looks(fleet)
     assert fleet.waits(PC) == ["x", "a"], "pc drops nothing until another has it"
-    assert "no other machine has taken over since pc led" in fleet.lead(PC)
+    assert "no other machine has taken over since pc led" in fleet.types_leader(PC)
     assert fleet.leaders() == ["pc"] and held_first(fleet, PC) == ("dispatch-lamp-x",) and fleet.hypervisors == {"pc"}
 
 
 def test_the_command_typed_again_ends_a_move_that_broke_off(fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> None:
     with monkeypatch.context() as patch, pytest.raises(SystemExit):
-        patch.setattr(lead, "install", lambda *_: lead.fail("no", 1))
-        fleet.lead(LAPTOP)
-    fleet.lead(LAPTOP)
+        patch.setattr(leader, "install", lambda *_: leader.fail("no", 1))
+        fleet.types_leader(LAPTOP)
+    fleet.types_leader(LAPTOP)
     assert fleet.leaders() == ["laptop"] and fleet.waits(LAPTOP) == ["x", "a"] and fleet.memory(LAPTOP).read_text() == "as pc knew it\n"
     with fleet.as_(PC):
         assert leading.heard() == leading.Lead(1, "laptop")
@@ -330,10 +330,10 @@ def test_the_command_typed_again_ends_a_move_that_broke_off(fleet: Fleet, monkey
 @pytest.fixture
 def says(fleet: Fleet, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> Callable[..., tuple[int, str, str]]:
     def run(*args: str) -> tuple[int, str, str]:
-        monkeypatch.setattr(sys, "argv", ["lead", *args])
+        monkeypatch.setattr(sys, "argv", ["leader", *args])
         capsys.readouterr()
         try:
-            lead.main()
+            leader.main()
             code = 0
         except SystemExit as ended:
             code = ended.code or 0
@@ -352,28 +352,28 @@ def test_lead_alone_says_who_leads_who_answers_and_how_old_the_copies_are(fleet:
 
 @pytest.mark.parametrize(("answer", "leads"), [("y\n", ["pc"]), ("\n", [])], ids=["yes", "nothing"])
 def test_it_asks_once_whether_a_silent_leader_is_off(fleet: Fleet, says: Callable, monkeypatch: pytest.MonkeyPatch, answer: str, leads: list[str]) -> None:
-    fleet.lead(LAPTOP)
+    fleet.types_leader(LAPTOP)
     fleet.copies("laptop")
     fleet.goes_down("laptop")
-    monkeypatch.setattr(lead.sys, "stdin", type("Typed", (), {"isatty": lambda self: True, "readline": lambda self: answer})())
+    monkeypatch.setattr(leader.sys, "stdin", type("Typed", (), {"isatty": lambda self: True, "readline": lambda self: answer})())
     code, _, err = says("pc")
     assert err.count("Is laptop off? [y/N]") == 1 and fleet.leaders() == leads and code == (0 if leads else 1)
 
 
 def test_a_machine_that_may_not_lead_is_refused_and_another_is_asked_over_ssh(says: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert says("xmg19") == (2, "", "lead: no machine xmg19 may lead (have: pc laptop)\n")
+    assert says("xmg19") == (2, "", "leader: no machine xmg19 may lead (have: pc laptop)\n")
     went = []
-    monkeypatch.setattr(lead.subprocess, "call", lambda words: went.append(words[-4:]) or 255)
-    monkeypatch.setattr(lead.sys, "stdin", open(os.devnull))
-    assert says("laptop", "--off")[0] == 255 and went == [['PATH="$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:$PATH"', "/bin/lead", "laptop", "--off"]]
+    monkeypatch.setattr(leader.subprocess, "call", lambda words: went.append(words[-4:]) or 255)
+    monkeypatch.setattr(leader.sys, "stdin", open(os.devnull))
+    assert says("laptop", "--off")[0] == 255 and went == [['PATH="$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:$PATH"', "/bin/leader", "laptop", "--off"]]
 
 
 def test_what_may_run_only_where_the_lead_is_is_told_why_not(fleet: Fleet, says: Callable) -> None:
     assert says("_may")[0] == 0
-    fleet.lead(LAPTOP)
-    assert says("_may") == (3, "", "laptop leads, so this runs there; `lead pc` gives this machine the lead\n")
+    fleet.types_leader(LAPTOP)
+    assert says("_may") == (3, "", "laptop leads, so this runs there; `leader pc` gives this machine the lead\n")
     fleet.boots_up("pc")
-    fleet.lead(PC)
+    fleet.types_leader(PC)
     fleet.boots_up("pc")
     fleet.cut(("pc", "laptop"), ("pc", "xmg19"))
     assert says("_may")[0] == 4
@@ -386,11 +386,11 @@ def test_what_may_run_only_where_the_lead_is_is_told_why_not(fleet: Fleet, says:
 def test_a_leader_that_does_not_let_go_is_not_led_on_from_and_the_same_command_ends_the_move(fleet: Fleet, breaks: dict, why: str) -> None:
     fleet.breaks = breaks
     with pytest.raises(SystemExit):
-        fleet.lead(LAPTOP)
+        fleet.types_leader(LAPTOP)
     said = fleet.failed_with.getvalue()
     assert why in said and "It may have given up the lead already" in said and fleet.leaders() == []
     fleet.breaks = {}
-    fleet.lead(LAPTOP)
+    fleet.types_leader(LAPTOP)
     assert fleet.leaders() == ["laptop"] and fleet.hypervisors == {"laptop"}
 
 
@@ -402,50 +402,50 @@ def three(fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> Callable[[dict], lis
     """Three machines may lead, and each says of the state what it is given; answers with what is asked of them."""
     def given(holds: dict[str, str | None]) -> list[str]:
         asked = []
-        monkeypatch.setattr(lead.hosts, "machines", lambda: [*MACHINES, ATTIC])
-        monkeypatch.setattr(lead, "run_on", lambda entry, words: asked.append(entry["name"]) or ((0, json.dumps({"holds": says})) if (says := holds[entry["name"]]) else (255, "no route")))
-        monkeypatch.setattr(lead, "refresh", lambda entry: asked.append(f"copies {entry['name']}"))
+        monkeypatch.setattr(leader.hosts, "machines", lambda: [*MACHINES, ATTIC])
+        monkeypatch.setattr(leader, "run_on", lambda entry, words: asked.append(entry["name"]) or ((0, json.dumps({"holds": says})) if (says := holds[entry["name"]]) else (255, "no route")))
+        monkeypatch.setattr(leader, "refresh", lambda entry: asked.append(f"copies {entry['name']}"))
         return asked
     return given
 
 
 def test_each_that_never_took_over_names_the_one_before_until_one_holds_the_state(fleet: Fleet, three: Callable) -> None:
     asked = three({"pc": "attic", "attic": "attic"})
-    assert "attic has let go" in fleet.lead(LAPTOP) and "copies attic" in asked
+    assert "attic has let go" in fleet.types_leader(LAPTOP) and "copies attic" in asked
 
 
 def test_where_each_names_another_nothing_moves(fleet: Fleet, three: Callable) -> None:
     three({"pc": "attic", "attic": "pc"})
     with pytest.raises(SystemExit):
-        fleet.lead(LAPTOP)
+        fleet.types_leader(LAPTOP)
     assert fleet.leaders() == ["pc"]
 
 
 def test_one_that_let_go_before_another_was_silent_is_said_to_lead_no_more(fleet: Fleet, three: Callable) -> None:
     three({"pc": "attic", "attic": None})
     with pytest.raises(SystemExit):
-        fleet.lead(LAPTOP)
-    assert "pc has let go, so nobody leads now; `lead pc` gives it back. If attic is off" in fleet.failed_with.getvalue()
+        fleet.types_leader(LAPTOP)
+    assert "pc has let go, so nobody leads now; `leader pc` gives it back. If attic is off" in fleet.failed_with.getvalue()
 
 
 def test_a_last_leader_whose_copy_is_from_before_it_took_over_is_said_to_have_led_unseen(fleet: Fleet) -> None:
     with fleet.as_(PC):
         fleet.copies("laptop")
-    fleet.lead(LAPTOP)
+    fleet.types_leader(LAPTOP)
     fleet.now += 3 * 86400
     fleet.goes_down("laptop")
-    assert "the newest copy here of what laptop held, made 3 days ago, does not show that it took over: what it led since then, if it did, is missing" in fleet.lead(PC, off=True)
+    assert "the newest copy here of what laptop held, made 3 days ago, does not show that it took over: what it led since then, if it did, is missing" in fleet.types_leader(PC, off=True)
     fleet.boots_up("laptop")
     shutil.rmtree(fleet.dir / "pc-home/.local/share/session-copies")
-    fleet.lead(LAPTOP)
+    fleet.types_leader(LAPTOP)
     fleet.goes_down("laptop")
-    assert "there is no copy of what laptop held to show that it took over" in fleet.lead(PC, off=True)
+    assert "there is no copy of what laptop held to show that it took over" in fleet.types_leader(PC, off=True)
 
 
 def test_two_machines_that_do_not_reach_each_other_take_the_lead_in_turn(fleet: Fleet) -> None:
     fleet.cut(("pc", "laptop"))
     for on in (LAPTOP, PC, LAPTOP):
-        fleet.lead(on, off=True)
+        fleet.types_leader(on, off=True)
         looks(fleet, 1)
         assert fleet.leaders() == [machine(on)]
 
@@ -459,19 +459,19 @@ def test_a_hypervisor_that_ran_beside_the_leader_is_found_by_whoever_leads_first
     if to == PC:
         fleet.breaks = {"session-copies --led": "no route"}
         with pytest.raises(SystemExit):
-            fleet.lead(LAPTOP)
+            fleet.types_leader(LAPTOP)
         fleet.breaks = {}
     else:
-        monkeypatch.setattr(lead.hosts, "machines", lambda: [*MACHINES, ATTIC])
+        monkeypatch.setattr(leader.hosts, "machines", lambda: [*MACHINES, ATTIC])
         to = "max@attic"
-    fleet.lead(to)
+    fleet.types_leader(to)
     assert fleet.hypervisors == {machine(to)} and fleet.memory(to).read_text() == "written since\n"
 
 
 def test_a_later_move_is_not_undone_by_an_older_one(fleet: Fleet, says: Callable) -> None:
     fleet.told(PC, leading.Lead(1, "pc", "laptop"))
     code, _, err = says("_let-go", "1", "laptop")
-    assert (code, err) == (1, "lead: pc leads, by a later move\n")
+    assert (code, err) == (1, "leader: pc leads, by a later move\n")
 
 
 def test_the_machine_that_leads_is_asked_to_let_go_by_the_command_itself(fleet: Fleet, says: Callable) -> None:
@@ -480,22 +480,22 @@ def test_the_machine_that_leads_is_asked_to_let_go_by_the_command_itself(fleet: 
 
 def test_the_hypervisor_starts_where_one_has_run_and_what_keeps_it_is_said(fleet: Fleet) -> None:
     fleet.breaks = {"hv start": "no tmux\n"}
-    assert "the hypervisor did not start: no tmux. `hv` starts it" in fleet.lead(LAPTOP)
+    assert "the hypervisor did not start: no tmux. `hv` starts it" in fleet.types_leader(LAPTOP)
     fleet.breaks = {}
-    assert "the hypervisor runs" in fleet.lead(PC) and fleet.hypervisors == {"pc"}
+    assert "the hypervisor runs" in fleet.types_leader(PC) and fleet.hypervisors == {"pc"}
     shutil.rmtree(fleet.dir / "pc-home")
     fleet.hypervisors = set()
-    assert "none was started" in fleet.lead(PC) and fleet.hypervisors == set()
+    assert "none was started" in fleet.types_leader(PC) and fleet.hypervisors == set()
 
 
 def test_the_drains_log_and_results_and_the_hypervisors_inputs_go_along_and_each_machine_keeps_its_sign_in(fleet: Fleet) -> None:
     with fleet.as_(LAPTOP):
-        copy, home = lead.copy_of("pc"), Path(os.environ["HOME"])
+        copy, home = leader.copy_of("pc"), Path(os.environ["HOME"])
     for at, text in ((copy / leading.DRAIN, "pc's"), (home / leading.DRAIN, "the laptop's"), (copy / leading.DRAIN_KEEPS[0] / "papers/a.md", "a paper"), (copy / leading.DRAIN_KEEPS[1] / "reviews/list.json", "[]"), (copy / leading.INPUTS / "a.md", "read this"), (home / leading.HYPERVISOR / "optchat-pi/auth.json", "a sign-in")):
         at.parent.mkdir(parents=True, exist_ok=True)
         at.write_text(text)
     os.utime(copy / leading.DRAIN_KEEPS[0] / "papers/a.md", (1000, 1000))
-    said = fleet.lead(LAPTOP)
+    said = fleet.types_leader(LAPTOP)
     result = home / leading.DRAIN_KEEPS[0] / "papers/a.md"
     assert (home / leading.DRAIN_KEEPS[1] / "reviews/list.json").exists()
     assert (result.read_text(), result.stat().st_mtime) == ("a paper", 1000), "a job reads an item again by the time of its result"
@@ -517,17 +517,17 @@ def test_a_leader_on_a_newer_version_is_gone_on_from_without_what_this_one_does_
     with fleet.as_(LAPTOP):
         fleet.copies("pc")
     fleet.goes_down("pc")
-    fleet.lead(LAPTOP, off=True)
+    fleet.types_leader(LAPTOP, off=True)
     assert fleet.leaders() == ["laptop"] and fleet.waits(LAPTOP) == ["x", "a"] and held_first(fleet, LAPTOP) == ("dispatch-lamp-x",)
 
 
 def test_a_disk_put_back_before_the_copy_is_named_with_what_it_led(fleet: Fleet) -> None:
     with fleet.as_(LAPTOP):
         fleet.copies("pc")
-        kept = lead.copy_of("pc").with_name(f"{lead.copy_of('pc').name}.led-12")
+        kept = leader.copy_of("pc").with_name(f"{leader.copy_of('pc').name}.led-12")
         kept.mkdir()
     fleet.goes_down("pc")
-    assert f"what it had led until then is in {kept}" in fleet.lead(LAPTOP, off=True)
+    assert f"what it had led until then is in {kept}" in fleet.types_leader(LAPTOP, off=True)
 
 
 def test_the_hypervisors_session_is_here_from_then_on_by_the_id_it_has_everywhere(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -537,13 +537,13 @@ def test_the_hypervisors_session_is_here_from_then_on_by_the_id_it_has_everywher
 
     arrived = []
     monkeypatch.setattr(base_harness, "arrived", lambda *args: arrived.append(args))
-    lead.bring_session(tmp_path)
+    leader.bring_session(tmp_path)
     assert arrived == [("hypervisor-a344f2b97096", tmp_path / ".local/state/mx/sessions")], "as `sessionOf` in the extension's config.ts gives it"
 
 
 def test_a_list_in_which_no_machine_may_lead_says_so(says: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(lead.hosts, "machines", lambda: [{"name": "pc", "ssh": "pc"}])
-    assert says() == (2, "", 'lead: no machine in the list may lead (`hosts --help`: "queue")\n')
+    monkeypatch.setattr(leader.hosts, "machines", lambda: [{"name": "pc", "ssh": "pc"}])
+    assert says() == (2, "", 'leader: no machine in the list may lead (`hosts --help`: "queue")\n')
 
 
 # --- the number
@@ -566,7 +566,7 @@ def test_all_that_are_asked_learn_the_highest_and_a_name_no_list_has_is_no_leade
 
 def test_a_machine_that_booted_takes_in_who_leads_before_it_counts_as_told(fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> None:
     fleet.goes_down("pc")
-    fleet.lead(LAPTOP, off=True)
+    fleet.types_leader(LAPTOP, off=True)
     fleet.boots_up("pc")
     stood = []
     with fleet.as_(PC):
@@ -579,8 +579,8 @@ def test_a_machine_that_booted_takes_in_who_leads_before_it_counts_as_told(fleet
 
 
 def test_a_drop_on_the_machine_that_led_reaches_the_one_that_leads(fleet: Fleet) -> None:
-    fleet.lead(LAPTOP)
-    fleet.lead(PC)
+    fleet.types_leader(LAPTOP)
+    fleet.types_leader(PC)
     with fleet.as_(LAPTOP):
         assert queue.for_the_keeper(queue.Drop("a")), "pc's own worker, which the laptop still lists"
         assert not queue.for_the_keeper(queue.Drop("x"))
@@ -670,7 +670,7 @@ def test_the_lead_goes_to_the_laptop_and_back_and_on_from_a_copy_once_pc_is_gone
         return subprocess.run([tmp_path / "on", machine, command, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
 
     def leads(machine: str) -> str:
-        return json.loads(on(machine, ROOT_BIN / "lead", "--json").stdout)["leads"]
+        return json.loads(on(machine, ROOT_BIN / "leader", "--json").stdout)["leads"]
 
     home = {name: tmp_path / name for name in ("pc", "laptop")}
     state = home["pc"] / leading.QUEUE
@@ -685,7 +685,7 @@ def test_the_lead_goes_to_the_laptop_and_back_and_on_from_a_copy_once_pc_is_gone
         assert "waits until this machine leads" in drains["laptop"].stderr.readline()
         while not json.loads(on("pc", ROOT_BIN / "drain", "status", "--json").stdout)["running"]:
             assert drains["pc"].poll() is None
-        moved = on("pc", ROOT_BIN / "lead", "laptop")
+        moved = on("pc", ROOT_BIN / "leader", "laptop")
         assert moved.returncode == 0 and "pc has let go" in moved.stdout, moved.stdout + moved.stderr
         assert leads("pc") == leads("laptop") == "laptop"
         assert "waits until this machine leads; laptop" in drains["pc"].stderr.readline(), "its loop has ended"
@@ -693,7 +693,7 @@ def test_the_lead_goes_to_the_laptop_and_back_and_on_from_a_copy_once_pc_is_gone
         assert on("laptop", ROOT_BIN / "drain", "prompt").stdout == "the videos first\n"
         assert on("laptop", ROOT_BIN / "drain", "prompt", "the talks first").returncode == 0
 
-        back = on("laptop", ROOT_BIN / "lead", "pc")
+        back = on("laptop", ROOT_BIN / "leader", "pc")
         assert back.returncode == 0 and leads("laptop") == "pc", back
         assert on("pc", ROOT_BIN / "drain", "prompt").stdout == "the talks first\n"
 
@@ -701,8 +701,8 @@ def test_the_lead_goes_to_the_laptop_and_back_and_on_from_a_copy_once_pc_is_gone
         pulled = on("laptop", BIN.parent / "services/session-copies", "--sources", "pc=pc")
         assert pulled.returncode == 0 and (home["laptop"] / ".local/share/session-copies/pc").is_dir(), pulled
         (tmp_path / "pc.gone").touch()
-        assert on("laptop", ROOT_BIN / "lead", "laptop").returncode == 1, "nobody answered whether pc is off"
-        taken = on("laptop", ROOT_BIN / "lead", "laptop", "--off")
+        assert on("laptop", ROOT_BIN / "leader", "laptop").returncode == 1, "nobody answered whether pc is off"
+        taken = on("laptop", ROOT_BIN / "leader", "laptop", "--off")
         assert taken.returncode == 0 and "goes on from its copy" in taken.stdout and leads("laptop") == "laptop", taken
         (tmp_path / "pc.gone").unlink()
         on("pc", BIN.parent / "services/session-copies", "--sources", "laptop=laptop")

@@ -55,7 +55,7 @@ test("where it cannot be told who leads, that is said and asked again until it c
 	}
 });
 
-test("only `lead`'s own answers count as told", async () => {
+test("only `leader`'s own answers count as told", async () => {
 	const dir = mkdtempSync(path.join(tmpdir(), "leads-"));
 	const exits = (code: number) => {
 		const command = path.join(dir, `lead-${code}`);

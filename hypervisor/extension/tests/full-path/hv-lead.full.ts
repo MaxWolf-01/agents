@@ -35,7 +35,7 @@ test("the hypervisor starts only where the lead is, and ends once it goes", { ti
 	const alone = run(HV, "start");
 	assert.equal(alone.status, 4);
 	assert.match(alone.stderr, /no other machine has answered since/);
-	assert.equal(run(path.join(ROOT, "bin/lead"), hostname(), "--off").status, 0); // he says so
+	assert.equal(run(path.join(ROOT, "bin/leader"), hostname(), "--off").status, 0); // he says so
 	run(HV, "start");
 	assert.ok(await until(() => /memory: \d+ messages/.test(screen())), screen());
 	assert.deepEqual([run(HV, "stop").status, runs()], [0, false]);

@@ -7,7 +7,7 @@
 what waits.
 
 Each machine keeps the workers asked for on it, and it alone starts them, so none starts twice. Their order across all
-machines is kept on one, the keeper, which is the machine that leads (`hosts --help`: "queue"; `lead --help`): it says which starts next, and where.
+machines is kept on one, the keeper, which is the machine that leads (`hosts --help`: "queue"; `leader --help`): it says which starts next, and where.
 A worker starts on the first machine that offers what it needs, can run its base harness and says it has room, in the order `hosts place` gives; one
 that finds none lets those behind it past. A machine that takes work by word is asked for one worker while it is open (`hosts open`),
 and else only while no other machine answers.

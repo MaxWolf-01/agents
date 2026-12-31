@@ -59,7 +59,7 @@ Everything is one line of $DRAIN_DIR/log.jsonl (default ~/.local/state/drain), w
 The loop runs $DRAIN_TELL (default `hv tell --ping`, with the bin/hv beside this file) with a message for the hypervisor on its stdin, once when somebody but the
 hypervisor changed the prompt or a limit, once when a budget started by itself, and once a plan when a budget has nothing left to do.
 
-One host runs the drain: the machine that leads (`lead --help`), and until the lead has moved once the one that $DRAIN_HOST, or else the one
+One host runs the drain: the machine that leads (`leader --help`), and until the lead has moved once the one that $DRAIN_HOST, or else the one
 line of ~/.config/drain/host, names as ssh does. On any other every command here but `run` and `meter` runs there, from this repo at the same place under
 the home directory, and `drain run` waits until its machine leads. A loop whose machine leads no more ends its items, which are done
 again later, and waits likewise. Once the lead has moved, the hypervisor runs beside the drain, so $DRAIN_TELL is not read.

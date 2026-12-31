@@ -9,7 +9,7 @@ Each source is an ssh destination, `[user@]host`, optionally named: `NAME=DEST` 
 the machine's name in the machines list (`hosts --help`), where an unnamed one lands under DEST's host. From every account
 directory in the home the login lands in, the pull copies the transcripts, the session pages and the registry entry of
 each session whose process runs, and beside them the home's model run log (`logs/agent/runs.jsonl`, which `agent-hours`
-counts), mx's record of every session, the trials ended there (`trials end`), what moves with the lead (`lead --help`), and the copy `unfinished` makes of its database, into `<root>/<name>/<user>/`, laid out as they are in the source's home.
+counts), mx's record of every session, the trials ended there (`trials end`), what moves with the lead (`leader --help`), and the copy `unfinished` makes of its database, into `<root>/<name>/<user>/`, laid out as they are in the source's home.
 What is copied of a base harness's sessions, its adapter in mx says (`COPIED`); of one whose adapter names nothing, the
 records, the registry entries and `unfinished`'s copy alone are copied. Of the home's jobs come those whose end is still to be told, without
 their output, and with them the mail no session has read, which a pickup names where the source does not answer.

@@ -192,7 +192,7 @@ class LinesComeAndGo(RuleBasedStateMachine):
                     self.fleet.copies(machine(other))
                 else:
                     self.forgotten |= self.dropped & self.own(to)
-        self.fleet.lead(to, off=True)
+        self.fleet.types_leader(to, off=True)
 
     @rule(on=st.sampled_from([PC, LAPTOP]))
     def a_machine_that_may_lead_boots(self, on: str) -> None:
@@ -236,7 +236,7 @@ class LinesComeAndGo(RuleBasedStateMachine):
         for on in (LAPTOP, PC, LAPTOP, PC, LAPTOP):
             fleet.looks(on)
         self.none_has_started_twice()
-        if self.put_back:  # to before it took over the lead it has, pc waits for `lead pc`
+        if self.put_back:  # to before it took over the lead it has, pc waits for `leader pc`
             assert len(fleet.leaders()) <= 1
             return
         assert len(fleet.leaders()) == 1
@@ -272,7 +272,7 @@ class LinesComeAndGo(RuleBasedStateMachine):
             self.fleet.now += 2 * 86400  # past every hold
             self.fleet.full = set()
             if self.put_back and not self.fleet.leaders():
-                self.fleet.lead(PC)  # as the user has to (ADR 0010, Costs)
+                self.fleet.types_leader(PC)  # as the user has to (ADR 0010, Costs)
             for _ in range(2 * len(self.asked) + 2):
                 self.fleet.looks(LAPTOP)
                 self.fleet.looks(PC)

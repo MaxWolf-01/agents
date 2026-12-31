@@ -151,7 +151,7 @@ def parsed(out: str) -> Lead | None:
 Run = Callable[[str, Sequence[str]], tuple[int, str]]
 
 
-def over_ssh(to: str, words: Sequence[str]) -> tuple[int, str]:  # pragma: no cover: starts ssh; tests/test_lead.py's full path holds it
+def over_ssh(to: str, words: Sequence[str]) -> tuple[int, str]:  # pragma: no cover: starts ssh; tests/test_leader.py's full path holds it
     try:
         done = subprocess.run([*SSH, to, shlex.join(words)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=WITHIN, check=False)
     except subprocess.TimeoutExpired:

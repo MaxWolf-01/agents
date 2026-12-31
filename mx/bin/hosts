@@ -21,7 +21,7 @@ The machines are listed in ~/.config/machines.json (MACHINES_FILE points elsewhe
                  age key there instead}],
      "backups": [the restic backups it runs, by unit name],
      "queue": the path of `queue` there, on each machine that may lead, which is reached at `ssh`; the leader keeps the order of the
-              workers that wait. The first of them leads until `lead` names another}
+              workers that wait. The first of them leads until `leader` names another}
 
 `name` and a worker's `user` are required; a field left out is empty.
 

@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro"]
 # ///
-"""Which machine leads, or give the lead to another: `lead laptop`.
+"""Which machine leads, or give the lead to another: `leader laptop`.
 
 The machine that leads keeps the order of the workers that wait (`queue --help`), and the hypervisor (`hv --help`) and the drain (`drain
 --help`) run there. hub.mwolf.dev opens its hub. Any machine whose entry in the machines list has a `queue` may lead (`hosts --help`), and
@@ -15,7 +15,7 @@ said that it is off. If it still ran, both would lead until one of the others re
 
 Every move has a number. The machines tell each other the highest at each look of the queue and every two minutes, and refuse what a machine
 orders under a lower one, so an old leader that comes back stops. After a boot a leader orders nothing and starts no hypervisor until another machine has
-answered or you have typed `lead <it>`.
+answered or you have typed `leader <it>`.
 
 Workers that wait on a machine that is off stay listed, and start there once it is back. What the new leader had of its own before is kept beside
 what it takes over, and named.
@@ -27,10 +27,10 @@ Exit 1: this machine does not lead, and what is said tells whether another does.
 
 Examples:
 
-    lead
-    lead laptop
-    lead laptop --off     # pc is off: do not ask
-    lead --json | jq -r .leads
+    leader
+    leader laptop
+    leader laptop --off     # pc is off: do not ask
+    leader --json | jq -r .leads
 """
 
 import hashlib
@@ -120,9 +120,9 @@ def view(as_json: bool) -> None:
         print(f"  {name}: {'answers' if why is None else f'does not answer: {why}'}{copy}")
 
 
-NOT_YET = {"not taken over": ", but has not taken over what the one before it held: `lead` with its name does that",
-           "nobody said": ", but has booted, and no other machine has answered since: it orders nothing until one does, or you type `lead` with its name"}
-UNHEARD = "no other machine has answered since {here} booted, and the lead may have moved: this starts once one has. `lead {here} --off` gives {here} the lead without waiting"
+NOT_YET = {"not taken over": ", but has not taken over what the one before it held: `leader` with its name does that",
+           "nobody said": ", but has booted, and no other machine has answered since: it orders nothing until one does, or you type `leader` with its name"}
+UNHEARD = "no other machine has answered since {here} booted, and the lead may have moved: this starts once one has. `leader {here} --off` gives {here} the lead without waiting"
 
 
 def may() -> int:
@@ -135,7 +135,7 @@ def may() -> int:
         return 0
     name = leading.leader(hosts.machines())["name"]
     if now == "follows":
-        why = f"{name} leads, so this runs there; `lead {here()}` gives this machine the lead"
+        why = f"{name} leads, so this runs there; `leader {here()}` gives this machine the lead"
     else:
         why = f"{name} leads{NOT_YET[now]}" if name == here() else UNHEARD.format(here=here())
     print(why, file=sys.stderr)
@@ -199,8 +199,8 @@ def the_state(lead: Lead, known: Lead, off: bool) -> Found:
             return Found(holder, said=said)
         answer = ask_to_let_go(entry_of(holder), lead)
         if answer.holds is None and not off and not confirmed(holder, answer.why):
-            stands = f"{' and '.join(let_go)} has let go, so nobody leads now; `lead {let_go[0]}` gives it back" if let_go else "Nothing has changed"
-            fail(f"{stands}. If {holder} is off, `lead {here()} --off` goes on without it", 1)
+            stands = f"{' and '.join(let_go)} has let go, so nobody leads now; `leader {let_go[0]}` gives it back" if let_go else "Nothing has changed"
+            fail(f"{stands}. If {holder} is off, `leader {here()} --off` goes on without it", 1)
         was_named = known.name == holder and known.before not in ("-", holder)
         seen_to_lead = leading.began(copy_of(holder) / leading.STATE) == known.number
         if answer.holds is None and was_named and not seen_to_lead:
@@ -231,7 +231,7 @@ def ask_to_let_go(entry: Mapping, lead: Lead) -> Answer:
         return Answer(json.loads(out)["holds"])
     if code == 255:
         return Answer(why=out)
-    fail(f"{entry['name']} answers, and fails to let go: {out}\nIt may have given up the lead already: `lead` shows that, `lead {here()}` tries again, and `lead {entry['name']}` gives it back", 1)
+    fail(f"{entry['name']} answers, and fails to let go: {out}\nIt may have given up the lead already: `leader` shows that, `leader {here()}` tries again, and `leader {entry['name']}` gives it back", 1)
 
 
 def let_go(lead: Lead) -> dict:
@@ -268,7 +268,7 @@ def ask_of_hypervisors(unheard: Mapping[str, str]) -> None:
     for entry in hosts.machines():
         name = entry["name"]
         if entry.get("queue") and name in unheard and entry != leading.leader(hosts.machines()) and not confirmed(name, unheard[name], "a hypervisor there goes on beside the one here"):
-            fail(f"Nothing has changed. If {name} is off, `lead {here()} --off` goes on without it", 1)
+            fail(f"Nothing has changed. If {name} is off, `leader {here()} --off` goes on without it", 1)
 
 
 def confirmed(holder: str, why: str, then: str = "both lead") -> bool:
@@ -393,8 +393,8 @@ def refresh(entry: Mapping) -> None:
     """Brings the copy of a machine that has let go up to the state it left."""
     done = subprocess.run([str(ROOT / "mx/services/session-copies"), "--led", "--sources", f"{entry['name']}={entry['ssh']}"], capture_output=True, text=True, check=False)
     if done.returncode or "pulled" not in done.stdout:
-        fail(f"{entry['name']} has let go, and its state did not get here: {done.stderr.strip()}\nNobody leads until it does. `lead {here()}` tries again, "
-             f"and `lead {entry['name']}` gives it back", 1)
+        fail(f"{entry['name']} has let go, and its state did not get here: {done.stderr.strip()}\nNobody leads until it does. `leader {here()}` tries again, "
+             f"and `leader {entry['name']}` gives it back", 1)
 
 
 # --- the machines
@@ -410,12 +410,12 @@ def entry_of(name: str) -> dict:
 
 
 def command_on(entry: Mapping) -> list[str]:
-    """`lead` on another machine, from the checkout its `queue` is in. A shell that ssh starts for one command has no Nix profile on its PATH, where uv is."""
-    return ["env", 'PATH="$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:$PATH"', str(Path(entry["queue"]).parents[2] / "bin/lead")]
+    """`leader` on another machine, from the checkout its `queue` is in. A shell that ssh starts for one command has no Nix profile on its PATH, where uv is."""
+    return ["env", 'PATH="$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:$PATH"', str(Path(entry["queue"]).parents[2] / "bin/leader")]
 
 
-def run_on(entry: Mapping, words: Sequence[str]) -> tuple[int, str]:  # pragma: no cover: starts ssh; tests/test_lead.py's full path holds it
-    """`lead` there: its exit, or 255 where the machine does not answer, and what it printed, or why it failed."""
+def run_on(entry: Mapping, words: Sequence[str]) -> tuple[int, str]:  # pragma: no cover: starts ssh; tests/test_leader.py's full path holds it
+    """`leader` there: its exit, or 255 where the machine does not answer, and what it printed, or why it failed."""
     try:
         done = subprocess.run([*leading.SSH, entry["ssh"], *command_on(entry), *words], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=2 * LETS_GO + 60, check=False)
     except subprocess.TimeoutExpired:
@@ -444,7 +444,7 @@ def clock(at: float) -> str:
 
 
 def fail(message: str, code: int) -> NoReturn:
-    print(f"lead: {message}", file=sys.stderr)
+    print(f"leader: {message}", file=sys.stderr)
     sys.exit(code)
 
 

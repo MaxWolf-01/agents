@@ -1,5 +1,5 @@
-"""Machines that ask for workers and take them, whatever each knows of the others: what test_queue_cut_off.py and test_lead.py run
-mx/bin/queue and bin/lead on. pc and the laptop may lead, pc does until the lead has moved, and xmg19 takes workers.
+"""Machines that ask for workers and take them, whatever each knows of the others: what test_queue_cut_off.py and test_leader.py run
+mx/bin/queue and bin/leader on. pc and the laptop may lead, pc does until the lead has moved, and xmg19 takes workers.
 
 Each command runs as one of them in turn, in directories of its own; stood in for are the clock, ssh, what a machine answers, what a
 start does there, and the hypervisor, which `Fleet` holds and counts.
@@ -25,8 +25,8 @@ from check import ROOT_BIN, bin_module
 
 queue = bin_module("queue", "queue_cut_off")
 hosts, leading = queue.hosts, queue.leading
-lead = bin_module("lead", where=ROOT_BIN)
-lead.queue, lead.hosts = queue, hosts  # the one of the machine that is stood in for
+leader = bin_module("leader", where=ROOT_BIN)
+leader.queue, leader.hosts = queue, hosts  # the one of the machine that is stood in for
 PC, LAPTOP = "max@pc", "max@laptop"
 MACHINES = [{"name": "pc", "ssh": "pc", "queue": "/mx/bin/queue", "workers": [{"user": "agent"}]}, {"name": "laptop", "ssh": "laptop", "queue": "/mx/bin/queue", "workers": [{"user": "max"}]},
             {"name": "xmg19", "ssh": "xmg19", "workers": [{"user": "agent"}]}]
@@ -145,7 +145,7 @@ class Fleet:
         self.hypervisors: set[str] = set()  # where one runs
         self.drains: set[str] = set()  # where the drain has something running
         self.sessions: list[str] = []  # where the hypervisor's session was brought
-        self.failed_with = io.StringIO()  # what `lead` said on stderr
+        self.failed_with = io.StringIO()  # what `leader` said on stderr
         self.breaks: dict[str, str | None] = {}  # what a command that is not to end well says, by its last words; None where it hangs
         patch.setattr(leading, "DIR", at / "pc-lead")
         patch.setattr(leading, "boot", lambda: f"{machine(self.me)} {self.boots[machine(self.me)]}")
@@ -153,10 +153,10 @@ class Fleet:
         patch.setattr(leading, "ThreadPoolExecutor", OneByOne)  # one stands in for all of them
         patch.setattr(queue, "ThreadPoolExecutor", OneByOne)
         patch.setattr(leading, "ask_around", lambda machines, here, run=None, ask=leading.ask_around: ask(machines, here, run or self.asks_who_leads))
-        patch.setattr(lead, "time", queue.time)
-        patch.setattr(lead, "run_on", self.run_on)
-        patch.setattr(lead, "subprocess", SimpleNamespace(run=self.runs_on_it, call=subprocess.call, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL))
-        patch.setattr(lead, "bring_session", lambda copy: self.sessions.append(machine(self.me)))
+        patch.setattr(leader, "time", queue.time)
+        patch.setattr(leader, "run_on", self.run_on)
+        patch.setattr(leader, "subprocess", SimpleNamespace(run=self.runs_on_it, call=subprocess.call, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL))
+        patch.setattr(leader, "bring_session", lambda copy: self.sessions.append(machine(self.me)))
         patch.setattr(os, "fsync", lambda fd: None)  # no power is cut here, and it takes most of a run's time
         patch.setenv("HOME", str(at / "pc-home"))
         for one in (PC, LAPTOP):
@@ -315,17 +315,17 @@ class Fleet:
             return 255, "no route"
         with self.as_(there), contextlib.redirect_stderr(io.StringIO()) as err:
             try:
-                return 0, json.dumps(lead.let_go(leading.Lead(int(words[1]), words[2])))
+                return 0, json.dumps(leader.let_go(leading.Lead(int(words[1]), words[2])))
             except SystemExit as ended:
                 return ended.code, err.getvalue().strip().splitlines()[-1]
 
-    def lead(self, who: str, off: bool = False) -> str:
-        """What `lead <who>` says, typed on that machine."""
+    def types_leader(self, who: str, off: bool = False) -> str:
+        """What `leader <who>` says, typed on that machine."""
         with self.as_(who), contextlib.redirect_stderr(io.StringIO()) as self.failed_with:
-            return "\n".join(lead.take_the_lead(off))
+            return "\n".join(leader.take_the_lead(off))
 
     def runs_on_it(self, words: list[str], **_: object) -> subprocess.CompletedProcess:
-        """The commands `lead` runs on its own machine."""
+        """The commands `leader` runs on its own machine."""
         here, (command, *said) = machine(self.me), (Path(words[0]).name, *words[1:])
         called = " ".join((command, *said[:1]))
         if called == "session-copies --led" and called in self.breaks:
@@ -349,7 +349,7 @@ class Fleet:
 
     def starts_hypervisor(self) -> bool:
         with contextlib.redirect_stderr(io.StringIO()):
-            if starts := lead.may() == 0:
+            if starts := leader.may() == 0:
                 self.hypervisors.add(machine(self.me))
         return starts
 
@@ -369,7 +369,7 @@ class Fleet:
 
     def copies(self, name: str) -> None:
         """What `session-copies` brings here of the state of another machine."""
-        copy = lead.copy_of(name)
+        copy = leader.copy_of(name)
         for source, at in ((self.dir / name / "state.json", leading.QUEUE), *((self.dir / f"{name}-lead" / one, leading.STATE / one) for one in ("heard", "began"))):
             if source.exists():
                 (copy / at).parent.mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,4 @@
-// The hypervisor runs on the machine that leads (`lead --help`), and ends once this one hears that another does.
+// The hypervisor runs on the machine that leads (`leader --help`), and ends once this one hears that another does.
 
 import { execFile } from "node:child_process";
 import { mkdirSync, watch } from "node:fs";
@@ -14,8 +14,8 @@ export interface LeadConfig {
 	end: () => void;
 }
 
-const LEAD = fileURLToPath(new URL("../../../bin/lead", import.meta.url));
-/** `lead _may`'s exits: where this machine leads, where another does, and where that is still open, as in the middle of a move. */
+const LEAD = fileURLToPath(new URL("../../../bin/leader", import.meta.url));
+/** `leader _may`'s exits: where this machine leads, where another does, and where that is still open, as in the middle of a move. */
 const [HERE, ELSEWHERE, OPEN] = [0, 3, 4];
 /** How long after a look that could not tell it looks again: what broke it, a checkout half updated say, gives no notice of its end. */
 const AGAIN_MS = 60_000;

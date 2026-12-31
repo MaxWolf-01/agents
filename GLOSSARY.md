@@ -224,7 +224,7 @@ _Avoid_: server, master, the queue's machine
 **Lead**:
 Being the one machine that orders the others' work and holds the state that only one may have.
 That machine is the leader.
-_In code_: `lead`, `leading`
+_In code_: `leader`, `leading`
 _Avoid_: role, primary, master, leader election (the user moves it)
 
 **Lead number**:

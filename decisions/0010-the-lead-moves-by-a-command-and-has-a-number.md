@@ -3,7 +3,7 @@
 Date: 2026-12-30
 
 One machine leads: it keeps the order of the worker queue, the hypervisor and the drain run there, and hub.mwolf.dev opens its hub.
-`lead laptop` gives the lead to another machine, and a number that rises with each move tells an old leader from the new one.
+`leader laptop` gives the lead to another machine, and a number that rises with each move tells an old leader from the new one.
 
 ## 1 Problem
 
@@ -64,8 +64,8 @@ The rest is an agent's call of the same day, which max has not confirmed.
   A leader that slept while another took over goes on for as long: its hypervisor with the turn it was in, its drain with the next item.
 - A machine whose disk was put back and that reaches no other starts the workers its old state lists, as it cannot ask.
   Where only some answer and none of them has had a start it does not know of, it goes on too: a sleeping laptop would hold up every worker after each boot otherwise.
-- A leader whose disk was put back to before it took over leads no more, and nobody does until the user types `lead <it>` or names another.
-- A leader that boots with no other machine up starts no hypervisor until the user types `lead <it>`.
+- A leader whose disk was put back to before it took over leads no more, and nobody does until the user types `leader <it>` or names another.
+- A leader that boots with no other machine up starts no hypervisor until the user types `leader <it>`.
 - The hypervisor's memory is copied every two minutes to each machine that pulls from the leader.
 - Once the queue, the hypervisor or the drain keeps its state by `unfinished`, that state has to move with the lead and the rest of the same database has to stay, which copying a file cannot do.
   That program's move to it has to bring a way to hand over its part.
