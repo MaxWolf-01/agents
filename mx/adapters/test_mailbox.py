@@ -380,6 +380,10 @@ def test_an_unopened_letter_takes_its_files_along_where_its_session_goes(own_hom
     mailbox.settle()
     [(_, sent)] = mailbox.list_messages([mailbox.out_root() / SESSION])
     assert sent["files"] == [{"name": "a.csv", "base64": "eA=="}, {"name": "gone.csv"}]
+    monkeypatch.setattr(mailbox, "gone_to", lambda _: None)
+    mailbox.settle()
+    [(_, back)] = mailbox.list_messages([mailbox.mail_dir(SESSION)])
+    assert (back["files"], (mailbox.files_of("1-ab") / "a.csv").read_text()) == ([{"name": "a.csv"}, {"name": "gone.csv"}], "x")
 
 
 def test_what_another_session_sent_is_said_not_to_be_the_users_before_a_word_of_it_and_a_jobs_end_is_not(own_home: Path, tmp_path: Path) -> None:

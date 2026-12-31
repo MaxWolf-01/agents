@@ -6,6 +6,7 @@ import json
 import os
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -124,6 +125,13 @@ def test_a_session_woke_where_it_began_a_turn(own_home: Path, monkeypatch: pytes
     registers(os.getpid(), **now)
     pi = base_harness.LiveSession("s", base_harness.state() / "pi", "", pid=os.getpid(), name="board", state=was, updated=0, changed=100.0)
     assert tell(pi, "needs you", "hypervisor", True) == [said]
+
+
+def test_a_session_that_takes_a_moment_to_begin_its_turn_woke(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    registers(os.getpid())
+    monkeypatch.setattr(operation_send, "select", SimpleNamespace(select=lambda fds, *_: registers(os.getpid(), state="busy") or (fds, [], [])))
+    pi = base_harness.LiveSession("s", base_harness.state() / "pi", "", pid=os.getpid(), name="board", state="idle", updated=0, changed=100.0)
+    assert tell(pi, "needs you", "hypervisor", True) == ["woke board"]
 
 
 def test_a_session_whose_process_ended_as_it_was_woken_did_not_wake(own_home: Path) -> None:

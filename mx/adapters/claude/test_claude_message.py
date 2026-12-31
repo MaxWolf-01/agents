@@ -2,6 +2,7 @@
 
 import io
 import json
+import runpy
 import sys
 from pathlib import Path
 
@@ -19,18 +20,18 @@ FAR = "wf99kx42rtmy7x6w"
 def refused(own_home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
     """Why a call to that address is refused, empty where it is not; beside this session run one mx has a record of, one it has none of, and one on another machine."""
     record = make_record(SESSION, CONTEXT)
-    monkeypatch.setattr(claude_message, "every_session", lambda _: ([], [
+    monkeypatch.setattr(base_harness, "every_session", lambda _: ([], [
         record | {"was": {}, "state": "idle"},
         record | {"id": FAR, "code": FAR[:4], "names": ["board"], "contexts": [{"id": "ctx-far"}], "was": {}, "state": "busy"},
         record | {"id": "ended", "code": "ende", "names": ["researcher"], "contexts": [{"id": "ctx-old"}], "was": {}, "state": "ended"}]))
     live = [base_harness.LiveSession(id, own_home / ".claude", "", pid=1, name=name, state="idle", updated=0)
             for id, name in ((OWN, "mine"), (CONTEXT, "agents-46"), ("ctx-new", "agents-47"))]
-    monkeypatch.setattr(claude_message, "live_sessions", lambda: live)
+    monkeypatch.setattr(base_harness, "live_sessions", lambda: live)
 
     def why(to: str) -> str:
         given = {"hook_event_name": "PreToolUse", "session_id": OWN, "tool_name": "SendMessage", "tool_input": {"to": to, "message": "merged"}}
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(given)))
-        claude_message.main()
+        runpy.run_path(claude_message.__file__, run_name="__main__")
         said = capsys.readouterr().out
         return json.loads(said)["hookSpecificOutput"]["permissionDecisionReason"] if said else ""
     return why
