@@ -1343,6 +1343,119 @@ def test_the_loop_starts_a_lapsing_week_when_its_last_day_begins_and_tells_the_h
     assert [e["budget"] for e in desktop.log("lapse")] == [BUDGET]
 
 
+def untouched(desktop: Desktop, opened_by: Callable[[], float | None]) -> None:
+    """Has the meter give no reset until `opened_by` gives the time the week was first used, and then one a week after that."""
+    def meter(command: list[str]) -> tuple[int, str, str]:
+        used = 2 * len(desktop.paid) if (first := opened_by()) else 0
+        return 0, json.dumps({b: {"used": used if b == BUDGET else 0, "resets_at": first + WEEK if first and b == BUDGET else None, "five_hour": None}
+                              for b in command[1:]}), ""
+
+    desktop.answers["meter"] = meter
+
+
+def test_a_week_nobody_has_used_is_opened_by_one_item_and_used_up_in_its_last_hours(desktop: Desktop) -> None:
+    began = desktop.stand.now
+    desktop.own.says("set", BUDGET, "--lapse-hours", "160")
+    untouched(desktop, lambda: next((e["at"] for e in desktop.log("start")), None))
+    desktop.stand.run(lambda: len(desktop.paid) == 3)
+    first, second = (e["at"] for e in desktop.log("start")[:2])
+    assert first < began + 60 and first + 8 * 3600 <= second < first + 8 * 3600 + 120
+    assert [e["used"] for e in desktop.log("lapse")] == [2]
+
+
+def test_a_week_that_shows_no_reset_after_its_one_item_gets_no_other_and_nobody_is_told(desktop: Desktop) -> None:
+    ends = desktop.stand.now + 86400
+    desktop.own.job("stand-in", f'command = "job"\nbudgets = ["claude/personal", "{BUDGET}"]\n')
+    untouched(desktop, lambda: None)
+    desktop.stand.run(lambda: desktop.stand.now > ends)
+    assert desktop.told == [] and [e["budget"] for e in desktop.log("start")] == [BUDGET]
+    assert "; an item was started " in (said := desktop.own.says("status")) and "to open the week, and no reading gives the reset yet" in said
+
+
+@pytest.mark.parametrize("off", [("pause",), ("set", BUDGET, "--rate", "0"), ("set", BUDGET, "--lapse-left", "100"), ("set", BUDGET, "--lapse-hours", "0")],
+                         ids=" ".join)
+def test_a_budget_switched_off_or_paused_by_hand_is_not_opened(desktop: Desktop, off: tuple) -> None:
+    ends = desktop.stand.now + 6 * 3600
+    untouched(desktop, lambda: None)
+    desktop.own.says(*off, "--who", "max")
+    desktop.stand.run(lambda: desktop.stand.now > ends)
+    assert desktop.log("start") == []
+
+
+@pytest.mark.parametrize("answer", [(4, "", "no route"), (1, '{"item": "8"}', "it is bad")], ids=["no connection", "a failure"])
+def test_an_item_that_did_not_get_done_leaves_the_week_to_another_after_the_next_reading(desktop: Desktop, answer: tuple) -> None:
+    untouched(desktop, lambda: None)
+    desktop.answers["one"] = lambda command: answer if len(desktop.log("start")) == 1 else (desktop.paid.append("8"), (0, '{"item": "8"}', ""))[1]
+    ends = desktop.stand.now + 6 * 3600
+    desktop.stand.run(lambda: desktop.stand.now > ends)
+    assert [e["outcome"] for e in desktop.log("end")][1:] == ["done"]
+    assert any(desktop.log("end")[0]["at"] < e["read_at"] <= desktop.log("start")[1]["at"] for e in desktop.log("reading"))
+
+
+def test_a_week_nobody_has_used_waits_for_a_job_to_have_work_and_nobody_is_told(desktop: Desktop) -> None:
+    left, desktop.left = desktop.left, []
+    ends = desktop.stand.now + 6 * 3600
+    untouched(desktop, lambda: None)
+    desktop.stand.run(lambda: desktop.stand.now > ends)
+    assert desktop.told == [] and desktop.paid == []
+    desktop.left = left
+    desktop.stand.run(lambda: len(desktop.paid) == 1)
+
+
+def test_a_budget_with_a_rate_works_on_beside_one_nobody_has_used_that_its_jobs_prefer(desktop: Desktop) -> None:
+    desktop.own.job("stand-in", f'command = "job"\nbudgets = ["{BUDGET}", "agy/3p"]\n')
+    untouched(desktop, lambda: None)
+    desktop.own.says("set", "agy/3p", "--rate", "5", "--who", "hypervisor")
+    desktop.stand.run(lambda: {e["budget"] for e in desktop.log("start")} == {BUDGET, "agy/3p"} and len(desktop.paid) >= 2)
+    assert desktop.told == []
+
+
+def test_each_week_nobody_has_used_is_opened_once(own) -> None:
+    own.job("videos", VIDEOS)
+    now = 1_800_000_000.0
+    own.monkeypatch.setattr(drain, "time", SimpleNamespace(time=lambda: now, strftime=time.strftime, localtime=time.localtime))
+    opens = lambda: says_of(own) == "videos is next"
+
+    def shows(resets_in: float | None) -> None:
+        nonlocal now
+        now += 60
+        put("reading", read_at=now, budgets={BUDGET: {"used": 0, "resets_at": resets_in and now + resets_in, "five_hour": None}})
+
+    def ends(run: str) -> None:
+        put("end", run=run, outcome="done", item=run, title=run)
+
+    shows(3600)
+    put("start", run="of the week before", budget=BUDGET, job="videos", entry=None)
+    shows(None)
+    assert not opens(), "what still runs may open it"
+    ends("of the week before")
+    shows(None)
+    assert opens()
+    put("start", run="first", budget=BUDGET, job="videos", entry=None)
+    ends("first")
+    shows(None)
+    assert not opens()
+    now += WEEK
+    shows(None)
+    assert opens(), "no reset showed for a whole week"
+    put("start", run="second", budget=BUDGET, job="videos", entry=None)
+    ends("second")
+    shows(WEEK)
+    assert not opens()
+    now += 2 * 86400
+    shows(None)
+    assert opens(), "the week ended before its reset was due"
+
+
+def test_a_job_opens_a_week_nobody_has_used_though_it_has_work_on_a_budget_it_prefers(own) -> None:
+    own.job("papers", f'command = "true"\nbudgets = ["{BUDGET}", "agy/3p"]\n')
+    own.says("set", BUDGET, "--rate", "1")
+    now = drain.time.time()
+    put("reading", read_at=now, budgets={BUDGET: {"used": 9, "resets_at": now + WEEK, "five_hour": None}, "agy/3p": {"used": 0, "resets_at": None, "five_hour": None}})
+    assert says_of(own, "agy/3p") == "papers is next"
+    assert "no reading gives the reset yet, so one item is to open the week" in own.says("status")
+
+
 def test_hours_no_loop_ran_are_put_to_no_limit(desktop: Desktop) -> None:
     began = desktop.stand.now
     reset = began + 86400
