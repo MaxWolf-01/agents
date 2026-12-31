@@ -198,6 +198,22 @@ def test_a_session_that_starts_or_ends_reaches_the_rail_with_its_context_use(w: 
     assert (w.view(ONE)["state"], w.view(ONE)["context"]) == ("ended", None)
 
 
+def test_a_tab_that_opens_while_a_round_reads_hears_what_the_round_found(w: InProcess, agent: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    w.hub.kept.listeners.append(queue.Queue())
+    w.hub.watch_round(frozenset())
+    fakes.ticket(agent, "map-columns", "review")
+    late, read = queue.Queue(), w.hub.units.view_digest
+
+    def joined_meanwhile() -> dict:
+        w.hub.kept.seen_by[late] = [w.hub.units.last_digest]
+        digest = read()
+        w.hub.kept.join(late)
+        return digest
+    monkeypatch.setattr(w.hub.units, "view_digest", joined_meanwhile)
+    w.hub.watch_round(frozenset())
+    assert late.get_nowait()["type"] == "disk"
+
+
 @pytest.mark.parametrize("read", [True, False], ids=["read meanwhile", "read by no tab"])
 @pytest.mark.parametrize("what", ["state", "ticket", "context"])
 def test_a_change_undone_before_the_round_is_told_to_the_tab_that_read_it(w: InProcess, agent: Path, what: str, read: bool) -> None:

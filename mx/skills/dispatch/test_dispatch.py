@@ -155,7 +155,8 @@ export GIT_CONFIG_COUNT=${GIT_CONFIG_COUNT:-1} GIT_CONFIG_KEY_0=maintenance.auto
 HOME=$REMOTE_HOME exec bash -c "$*"
 """
 FAKE_SCP = """#!/usr/bin/env bash
-files=(); for a; do [[ $a == -* ]] || files+=("$a"); done
+while [[ ${1:-} == -* ]]; do case $1 in -o) shift 2 ;; *) shift ;; esac; done
+files=("$@")
 dest=${files[-1]#*:}; [[ $dest == /* ]] || dest=$REMOTE_HOME/$dest
 cp "${files[@]:0:${#files[@]}-1}" "$dest"
 """

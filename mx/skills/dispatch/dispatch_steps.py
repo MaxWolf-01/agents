@@ -344,6 +344,10 @@ def ctl(args: list[str], caller: Caller) -> Steps[int]:
         # Before anything is staged or recorded, so a mistyped path leaves the host as it was.
         if caller.runner and not (yield IsFile(Path(caller.runner))):
             raise Died(f"DISPATCH_RUNNER={caller.runner} is not a file")
+        if asked.sub == "spawn" and (base := caller.env.get(QUEUED, here.base)) != here.base:
+            raise Died(f"{here.root} has {here.base} out, and {name} was handed to the queue from {base}; spawn it again from there")
+        if not (yield IsFile(here.prompts / f"prompt-{name}.md")):
+            raise Died(no_message(name))
     if asked.sub == "spawn" and (mode := caller.env.get("DISPATCH_PERMISSION_MODE")):
         # No machine changes this, so nothing has to be asked or queued to know it.
         yield from mode_taken(here, asked, mode)
@@ -351,8 +355,6 @@ def ctl(args: list[str], caller: Caller) -> Steps[int]:
     if asked.sub == "probe" and not host:
         return (yield from probe_all(here))
     if asked.sub == "spawn":
-        if (base := caller.env.get(QUEUED, here.base)) != here.base:
-            raise Died(f"{here.root} has {here.base} out, and {name} was handed to the queue from {base}; spawn it again from there")
         if not host and (yield from handed_to_the_queue(here, asked)):
             return 0
         if not host and not (yield Installed("hosts")):
@@ -376,8 +378,6 @@ def handed_to_the_queue(here: Here, asked: Ctl) -> Steps[bool]:
     machine keeps a queue."""
     if not (yield Installed("queue")):
         return False
-    if not (yield IsFile(here.prompts / f"prompt-{asked.name}.md")):
-        raise Died(no_message(asked.name))
     env = {key: value for key in ("PATH", "DISPATCH_PERMISSION_MODE", "DISPATCH_EFFORT") if (value := here.caller.env.get(key))}
     env |= {"DISPATCH_RUNNER": here.caller.runner} if here.caller.runner else {}
     env |= {SESSION: here.caller.session, QUEUED: here.base, "DISPATCH_ACCOUNT": asked.account}
@@ -638,7 +638,7 @@ def fetch(args: list[str], caller: Caller) -> Steps[int]:
 
 def review(args: list[str], caller: Caller) -> Steps[int]:
     slug, rest = args[0], args[1:]
-    if rest not in ([], ["--merge"]) and rest[:2] != ["--merge", "--verify"]:
+    if rest not in ([], ["--merge"]) and (rest[:2] != ["--merge", "--verify"] or len(rest) > 3):
         raise Died("review takes --merge, then --verify <cmd>, after the slug, or nothing")
     verify = rest[2] if len(rest) > 2 else ""
     if rest[:2] == ["--merge", "--verify"] and not verify:
@@ -656,7 +656,7 @@ def accept(args: list[str], caller: Caller) -> Steps[int]:
     ticket goes through `merge_ticket` and `landed_round`; a parent's squashed or rebased PRs are
     recorded first (`land_on_github`)."""
     slug, rest = args[0], args[1:]
-    if rest and rest[0] != "--verify":
+    if rest and (rest[0] != "--verify" or len(rest) > 2):
         raise Died("accept takes --verify <cmd> after the slug, or nothing")
     verify = rest[1] if len(rest) > 1 else ""
     if rest and not verify:
@@ -668,11 +668,12 @@ def accept(args: list[str], caller: Caller) -> Steps[int]:
     if not [one for one in read["tickets"] if one["parent"] == slug]:
         yield from merge_ticket(here, read, slug, verify, listed)
         return (yield from landed_round(here, read, slug, ["accept", slug], "accept", listed))
+    ok = True
     named = any(one["repos"] for one in read["tickets"] if slug in (one["slug"], one["parent"]))
     if named:
         unmerged = unmerged_in((yield from listed.repos()), f"refs/heads/{slug}")
         if unmerged:
-            yield from land_on_github(here, read, slug, unmerged, listed)
+            ok = yield from land_on_github(here, read, slug, unmerged, listed)
     # Each child's listed branches merged into this ticket's branch, where retire checks them.
     listed = Listed(here, slug)
     if named:
@@ -683,7 +684,6 @@ def accept(args: list[str], caller: Caller) -> Steps[int]:
     yield from retire_trees()
     yield DrawBoard(here)
     # Each child's run is recorded under the parent's branch.
-    ok = True
     for child in (one for one in json.loads(said)["tickets"] if one["slug"] != slug):
         try:
             ok &= yield from retire(replace(here, base=slug), child["slug"], child["repos"], listed)
@@ -1078,7 +1078,7 @@ def copy_to(here: Here, host: str, files: Mapping[str, Path]) -> Steps[None]:
     into = scratch_dir(here, host)
     staging = f"{into}/.staging.{here.caller.pid}"
     sources = [str(path) for path in files.values()]
-    copying = run("cp", *sources, f"{staging}/") if here.on_me(host) else run("scp", "-q", *sources, f"{host}:{staging}/")
+    copying = run("cp", *sources, f"{staging}/") if here.on_me(host) else run("scp", *SSH_OPTIONS, "-q", *sources, f"{host}:{staging}/")
     for step in (on_host(here, host, "mkdir", "-p", staging, shown=True), copying,
                  *(on_host(here, host, "mv", f"{staging}/{path.name}", f"{into}/{name}", shown=True) for name, path in files.items()),
                  on_host(here, host, "rmdir", staging)):
@@ -1326,8 +1326,10 @@ def fetch_round(here: Here, host: str, ticket: dict) -> Steps[None]:
 
 def held_listed(here: Here, host: str, slug: str) -> Steps[list[str]]:
     """The listed repos <host> holds ticket/<slug> of, as its spawn recorded them."""
-    said = yield on_host(here, host, "cat", f"{scratch_dir(here, host)}/repos-{slug}", out="read")
-    return [line.split("\t")[0] for line in said.out.splitlines() if line] if said.code == 0 else []
+    said = yield on_host(here, host, "sh", "-c", 'test -d "$HOME" && { test ! -e "$1" || cat "$1"; }', "sh", f"{scratch_dir(here, host)}/repos-{slug}", out="read")
+    if said.code != 0:
+        raise Died(f"the listed repos {host} holds ticket/{slug} of could not be read there; run this again once it answers")
+    return [line.split("\t")[0] for line in said.out.splitlines() if line]
 
 
 def fetched_over(here: Here, host: str, branch: str, repos: Mapping[str, Repo]) -> Steps[None]:
@@ -1397,7 +1399,7 @@ def landed_round(here: Here, read: dict, slug: str, landing_args: list[str], cmd
     after, written = yield from round_read(*landing_args)
     # A round with no commit on any branch has nothing to render.
     if not written:
-        return 0
+        return 1 if asked else 0
     retiring = after["merged"] and after["tickets"][0]["status"] == "done"
     # Read after the write above, so the round that just landed is in the list once.
     kept = yield from render_page(here, slug, one_ticket(after, slug), written, shown, cmd, listed)
@@ -1507,9 +1509,16 @@ def retire(here: Here, slug: str, named: Sequence[str], listed: Listed) -> Steps
     branch = f"ticket/{slug}"
     host = host_of((yield from recorded(here)), here.base, slug)
     if host:
+        failed = Say(f"{slug} is done, and its cleanup on {host} failed; `dispatch ctl cleanup {slug}` from {here.base} tries again")
+        try:
+            held = yield from held_listed(here, host, slug)
+        except Died as died:
+            yield from told(died)
+            yield failed
+            return False
         # The host's cleanup deletes every listed branch it holds; one repos: no longer names was
         # in no round, so it must be here and merged first.
-        for name in (yield from held_listed(here, host, slug)):
+        for name in held:
             if name in named:
                 continue
             repo = (yield from listed.repos()).get(name)
@@ -1523,7 +1532,7 @@ def retire(here: Here, slug: str, named: Sequence[str], listed: Listed) -> Steps
                 yield Say(f"{slug} is done, and {branch} in {name} is not merged into {' or '.join(repo.onto)}, so its run on {host} stays; `dispatch ctl cleanup {slug}` retires it once that work is merged or let go")
                 return False
         if (yield on_host(here, host, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", "cleanup", slug, shown=True)).code != 0:
-            yield Say(f"{slug} is done, and its cleanup on {host} failed; `dispatch ctl cleanup {slug}` from {here.base} tries again")
+            yield failed
             return False
         yield from pull_runs(here, host)
         yield from forget_run(here, slug)
@@ -1559,7 +1568,7 @@ def sweep(here: Here) -> Steps[None]:
     except Died:
         yield Say("the tracker did not read, so no run of a done ticket was retired")
         return
-    probes: dict[tuple[str, str], str] = {}
+    probes: dict[tuple[str, str], str | None] = {}
     down: set[str] = set()
     for (base, slug), host in {(base, slug): host for base, slug, host in run_lines(record)}.items():
         if (slug in whole and whole[slug]["status"] != "done") or host in down:
@@ -1572,9 +1581,14 @@ def sweep(here: Here) -> Steps[None]:
                 down.add(host)
                 yield Say(f"{host} did not answer, so its runs of tickets done or out of the tracker stay")
                 continue
-            probes[base, host] = said.out
+            lost = said.code != 0 and (yield host_gap(there, host)).code != UNSTAGED
+            probes[base, host] = None if lost else said.out
+            if lost:
+                yield Say(f"the probe of {base}'s runs on {host} failed, so those of tickets done or out of the tracker stay")
+        if (probe := probes[base, host]) is None:
+            continue
         try:
-            yield from retire_swept(there, slug, host, whole.get(slug), probes[base, host])
+            yield from retire_swept(there, slug, host, whole.get(slug), probe)
         except Died as died:
             yield from told(died)
 

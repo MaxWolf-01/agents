@@ -82,8 +82,12 @@ const STORE = {
 };
 const FILE = saving({
   read: () => fetchBeside(".state.json"),
-  // keepalive: a reload right after typing must not cancel the save the reload then reads
-  write: (file) => fetch(STATE, { method: "POST", body: JSON.stringify(file), keepalive: true }).then((res) => res.status),
+  // keepalive: a reload right after typing must not cancel the save the reload then reads. A browser refuses one of over 64 KiB
+  // (https://fetch.spec.whatwg.org/#http-network-or-cache-fetch), and a character is at most three bytes; a longer save has the browser's copy alone
+  write: (file) => {
+    const body = JSON.stringify(file);
+    return fetch(STATE, { method: "POST", body, keepalive: body.length < 20_000 }).then((res) => res.status);
+  },
   store: STORE,
   now: Date.now,
   every: (ms, run) => { const timer = setInterval(run, ms); return () => clearInterval(timer); },
@@ -139,7 +143,7 @@ function merging(merge) {
   if (draft?.existingId) draft.existingId = renamed.get(draft.existingId) ?? draft.existingId;
   keepingPlace(() => {
     for (const key of dirty) refreshAnnotations(key);
-    if (draft && !document.querySelector(".cbox[data-editing]")) restoreDraft(draft);   // its row went with the card's annotations
+    restoreDraft(draft);   // its row went with the card's annotations
   });
 }
 
@@ -527,20 +531,21 @@ function gutterClick(file, td, shift) {
   }
   commentOn({ fileKey: file.key, hi, side, start: no, end: no });
 }
-/* a new comment's editor; one open already keeps its place while there is something in it */
 function commentOn(ref: Anns.Ref) {
   exitLineMode();
-  const openBox = document.querySelector(".cbox[data-editing]");
-  if (openBox) {
-    if (openBox.querySelector("textarea").value.trim()) {
-      const { fileKey, hi, side, start, end } = openBox.dataset, tbody = hunkTbody(fileKey, +hi);
-      if (tbody) highlightSel(tbody, side, +start, +end);
-      openBox.querySelector("textarea").focus();
-      return;
-    }
-    openBox.querySelector(".cancel").click();
-  }
   openCommentEditor(ref, null);
+}
+/* one editor at a time: one with something in it keeps its place, and an empty one goes */
+function editorFree(): boolean {
+  const openBox = document.querySelector(".cbox[data-editing]");
+  if (openBox?.querySelector("textarea").value.trim()) {
+    const { fileKey, hi, side, start, end } = openBox.dataset, tbody = hunkTbody(fileKey, +hi);
+    if (tbody) highlightSel(tbody, side, +start, +end);
+    openBox.querySelector("textarea").focus();
+    return false;
+  }
+  openBox?.querySelector(".cancel").click();
+  return true;
 }
 /* a press on a line number, dragged over others of its side in the hunk, picks the lines between; one let go where it began is a click */
 function dragLines(file, e) {
@@ -583,7 +588,7 @@ function highlightSel(tbody, side, start?, end?) {
 }
 
 function openCommentEditor(ref: Anns.Ref, existing: Comment | null, draft?: string) {
-  if (!canEdit()) return;
+  if (!canEdit() || !editorFree()) return;
   const file = fileOf(ref.fileKey), whole = ref.side === "diff";
   const atFile = ref.side === "file" || whole;   // on no line: the editor sits at the top of the card, or of the page
   if (!atFile && !hunkTbody(ref.fileKey, ref.hi)) return;
@@ -999,8 +1004,7 @@ function pageWithinHunk(dir) {
 /* ---- the line cursor: v puts it on a line of the focused hunk, V starts a range there, j and k move the end ---- */
 let LINE: Motion.Cursor & { fileKey: string; hi: number; trs: HTMLElement[] } | null = null;
 function enterLineMode() {
-  if (S.focus < 0) focusFile(spyCard?.dataset.key);
-  if (S.focus < 0) return;
+  if (!takenFile()) return;
   clearAnn();   // line mode and annotation focus are exclusive
   const { x, hi } = VIEW.hunks[S.focus];
   if (isClosed(CARDS.get(x.f.key))) return;
@@ -1055,7 +1059,12 @@ function commentHere() {
   ref.re != null ? openCommentEditor(ref, null) : commentOn(ref);
 }
 
-function onFile(act) { const f = focusedFile(); if (f) { act(f); focusHunk(S.focus, { scroll: false }); } }
+/* the file a key acts on: the one in focus, or with none the one being read, which takes it */
+function takenFile() {
+  if (S.focus < 0) focusFile(spyCard?.dataset.key);
+  return focusedFile();
+}
+function onFile(act) { const f = takenFile(); if (f) { act(f); focusHunk(S.focus, { scroll: false }); } }
 function openGap(dir, whole = false) {
   if (S.focus < 0) return;
   const { x, hi } = VIEW.hunks[S.focus];
@@ -1128,7 +1137,7 @@ const KEYS = [
   { group: "open", key: ["{", "}"], short: "all lines", does: "all the lines above or below the hunk", at: hunkInHand, run: way("}", d => openGap(d, true)) },
   { group: "open", key: "Escape", short: "leave", does: "leave what is open, or let go of what is in hand", at: () => leaving()[0], run: () => { const [el, how] = leaving(); how ? how() : (el as HTMLElement).click(); } },
   { group: "viewed", key: "x", short: "on, off", does: "mark the file viewed, or not", at: fileInHand, run: () => onFile(f => setViewed(f.key, !MARKS.viewed.has(f.key))) },
-  { group: "viewed", key: " ", short: "and next file", does: "mark it viewed and go on to the next", at: fileInHand, run: () => { const f = focusedFile(); if (f) { setViewed(f.key, true); moveFocus(1, "file"); } } },
+  { group: "viewed", key: " ", short: "and next file", does: "mark it viewed and go on to the next", at: fileInHand, run: () => { const f = takenFile(); if (f) { setViewed(f.key, true); moveFocus(1, "file"); } } },
   ...(RANGE.all.some(x => x.f.image) ? [
     ...Images.VIEW_NAMES.map(view => ({ group: "image", key: `${Images.viewKey(view)}`, short: view, does: `every image as ${view}`, at: () => imagePart(`[data-view="${view}"]`)() ?? document.querySelector(`.pill[data-view="${view}"]`), run: () => setImageView(view) })),
     { group: "image", key: "l", short: "next view", does: "the next view of every image", at: () => !!document.querySelector(".imgmeta .pills"), run: () => setImageView(Images.nextView(S.imageView)) },
@@ -1428,7 +1437,7 @@ function takeDraft() {
   };
 }
 function restoreDraft(draft) {
-  if (!draft) return;
+  if (!draft || document.querySelector(".cbox[data-editing]")) return;   // the card it is in was not redrawn
   ensureRendered(draft.ref.fileKey);
   const existing = draft.existingId ? FILE.review.comments.find(c => c.id === draft.existingId) : null;
   if (draft.existingId && !existing) toast(`C${draft.existingId} was deleted in another tab; what you are typing goes on as a new comment`);
@@ -1513,15 +1522,16 @@ READY.then(() => {
 
 /* ================= served pages: following the file, and watch mode's live reload ================= */
 /* file bodies render lazily, so the browser restores a reload into a page that is not
-   built yet and lands at the wrong place; carry the offset across ourselves instead, under the page's own
+   built yet and lands at the wrong place; carry the file being read and where it stood across ourselves instead, under the page's own
    key, since every page a container view shows shares one tab's sessionStorage */
 const SCROLL_KEY = "dv-scroll:" + DATA.key;
-addEventListener("pagehide", () => sessionStorage.setItem(SCROLL_KEY, String(scrollY)));
-const savedScroll = sessionStorage.getItem(SCROLL_KEY);
-if (savedScroll != null) {
-  sessionStorage.removeItem(SCROLL_KEY);
-  requestAnimationFrame(() => scrollTo(0, +savedScroll));
-}
+addEventListener("pagehide", () => { if (spyCard) sessionStorage.setItem(SCROLL_KEY, JSON.stringify({ key: spyCard.dataset.key, top: spyCard.getBoundingClientRect().top })); });
+const savedScroll = JSON.parse(sessionStorage.getItem(SCROLL_KEY));
+sessionStorage.removeItem(SCROLL_KEY);
+if (savedScroll) READY.then(() => {
+  const card = ensureRendered(savedScroll.key);
+  if (card) requestAnimationFrame(() => scrollBy(0, card.getBoundingClientRect().top - savedScroll.top));
+});
 /* the hub tells a served page of each save to its state file and, for a page --watch rebuilds, of each change to
    the record its watcher keeps beside it, naming the build it wrote last and whether it still runs (hearHub). The
    page also looks at once when it comes to the front */

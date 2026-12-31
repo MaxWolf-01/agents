@@ -85,8 +85,10 @@ def landed(world: World, *ranges: str, merged: bool = False, status: str = "revi
     (["ctl", "spawn", "warm-preset"], "spawn takes the model right after the slug: dispatch ctl spawn warm-preset <model>"),
     (["ctl", "resume", "warm-preset", "--effort", "low"], "resume takes the model right after the slug: dispatch ctl resume warm-preset <model>"),
     (["review", "warm-preset", "--verify", "true"], "review takes --merge, then --verify <cmd>, after the slug, or nothing"),
+    (["review", "warm-preset", "--merge", "--verify", "make", "test"], "review takes --merge, then --verify <cmd>, after the slug, or nothing"),
     (["review", "warm-preset", "--merge", "--verify"], "--verify takes the command that checks a merge"),
     (["accept", "warm-preset", "--merge"], "accept takes --verify <cmd> after the slug, or nothing"),
+    (["accept", "warm-preset", "--verify", "make", "test"], "accept takes --verify <cmd> after the slug, or nothing"),
     (["accept", "warm-preset", "--verify"], "--verify takes the command that checks a merge"),
     (["ps", "--wide"], "ps takes --color and --follow, or --session and ids, and nothing else"),
     (["ps", "--session"], "--session takes the ids of one or more sessions"),
@@ -407,6 +409,7 @@ def test_a_ticket_with_no_run_or_no_message_says_what_starts_one() -> None:
     assert world.said == [f"no run of {SLUG} recorded here; spawn it: dispatch ctl spawn {SLUG} <model>"]
     assert world.play("ctl", "--host", ME, "spawn", SLUG, "opus") == 1
     assert world.said == [f"no message for {SLUG} here; write one: dispatch prompt {SLUG} < <file>"]
+    assert world.runs == [] and not any("mkdir" in line for line in world.ran), "nothing staged and no run recorded"
 
 
 def test_a_spawn_whose_context_the_tracker_refuses_starts_no_worker() -> None:
@@ -603,6 +606,7 @@ def test_a_spawn_the_queue_makes_leaves_the_waiting_to_the_queue() -> None:
 
 def test_a_spawn_the_queue_makes_is_refused_where_the_checkout_has_another_branch_out() -> None:
     world = spawning(env={"DISPATCH_QUEUED": "lamp-ui"})
+    world.files.pop(PROMPT)  # kept by branch, so there is none under the one that is out
     assert world.play("ctl", "--host", FAR, "spawn", SLUG, "opus") == 1
     assert world.said == [f"{LAMP} has main out, and {SLUG} was handed to the queue from lamp-ui; spawn it again from there"]
 
@@ -1214,6 +1218,15 @@ def test_a_parents_accept_reads_its_own_pull_request_in_a_listed_repo_first() ->
     assert set(backend.tips) == {"refs/heads/development"}
 
 
+def test_a_parents_pull_request_that_could_not_be_read_fails_its_accept() -> None:
+    world = tree("warm-preset", landings=[landing.Landed({}, [], True)])
+    backend = listing_backend(world)
+    world.ticket("lamp-ui")["gh"] = ["helferline/Backend#9"]
+    backend.tips["refs/heads/lamp-ui"] = backend.commit("ui", "base")
+    assert world.play("accept", "lamp-ui") == 1
+    assert "tracker accept lamp-ui" in world.ran and "refs/heads/lamp-ui" in backend.tips
+
+
 def test_a_parents_accept_deletes_its_childs_branch_in_a_listed_repo_once_merged_there() -> None:
     world = tree("warm-preset")
     backend = listing_backend(world)
@@ -1365,6 +1378,15 @@ def test_a_run_whose_work_is_not_all_here_and_merged_stays_and_says_why(change: 
     world.play("ctl", "probe")
     assert world.said == [f"{SLUG} is done, and its run on {FAR} stays: {why}"]
     assert len(world.runs) == 1 and BRANCH in world.repos["code"].tips
+
+
+@pytest.mark.parametrize("failing, says", [
+    ("dispatch-ctl probe", f"the probe of main's runs on {FAR} failed, so those of tickets done or out of the tracker stay"),
+    ("cat .*/repos-", f"the listed repos {FAR} holds ticket/{SLUG} of could not be read there; run this again once it answers")])
+def test_a_run_its_host_cannot_be_asked_about_stays(failing: str, says: str) -> None:
+    world = swept(World(answers={failing: 1}), "code", "agent")
+    world.play("ctl", "probe")
+    assert world.said[0] == says and len(world.runs) == 1
 
 
 def test_a_run_here_is_swept_by_the_branches_here() -> None:

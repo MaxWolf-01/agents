@@ -116,6 +116,30 @@ def test_a_compare_of_two_paths_names_its_files_from_the_roots_it_was_given(root
     assert f["path"] == path
 
 
+@pytest.mark.parametrize(("roots", "printed", "path"), [
+    (("config", "config-new"), "config-new/a.json", "a.json"),
+    (("v1.png", "v1.png.bak"), "v1.png.bak", "v1.png.bak"),
+    ((".", "../other"), "../other/.gitignore", ".gitignore"),
+    ((".", "../other"), "./.gitignore", ".gitignore"),
+    (("old/", "new/"), "old/new/x.py", "new/x.py")])
+def test_a_compare_takes_one_root_whole_off_a_path_and_nothing_more(roots: tuple, printed: str, path: str):
+    (f,) = diffview.parse_patch(f"diff --git a/{printed} b/{printed}\n--- a/{printed}\n+++ b/{printed}\n@@ -1 +1 @@\n-a\n+b\n", roots)
+    assert f["path"] == path
+
+
+@pytest.mark.parametrize(("spec", "repo", "range_"), [
+    ("~/repo@A..B", "~/repo", "A..B"), ("/a@b/repo@A..", "/a@b/repo", "A.."), ("../repo@..B", "../repo", "..B"), ("v1.2..v1.3", ".", "v1.2..v1.3"),
+    ("@~3..@", ".", "@~3..@"), ("@{u}..", ".", "@{u}.."), ("main@{u}...", ".", "main@{u}..."), ("~/repo@HEAD@{1}..HEAD", "~/repo", "HEAD@{1}..HEAD"),
+    ("~/repo@@..B", "~/repo", "@..B")])
+def test_an_at_sign_of_gits_own_is_part_of_the_range(spec: str, repo: str, range_: str):
+    assert (diffview.compared(spec), diffview.repo_range(spec)) == (None, (repo, range_))
+
+
+def test_two_paths_are_compared_wherever_they_are():
+    assert [diffview.compared(spec) for spec in ("old=new", "../old=../new", "../v1/a.py=a.py", "A..B=x")] == [
+        ("old", "new"), ("../old", "../new"), ("../v1/a.py", "a.py"), None]
+
+
 def test_each_commits_file_carries_the_blobs_of_its_two_sides():
     one, two, none = "1" * 40, "2" * 40, "0" * 40
     raw = (f":100644 100644 {one} {two} M\ta.txt\n:000000 100644 {none} {two} A\tnew.txt\n:100644 000000 {one} {none} D\tgone.txt\n"

@@ -492,11 +492,11 @@ class State:
     def on_limit(self, e: dict) -> None:
         was, now = self.limits[e["budget"]], Limits(**e["to"])
         self.limits[e["budget"]] = now
-        if was.paused == now.paused:
+        new = {name for name, value in asdict(now).items() if value != getattr(was, name)}
+        if set(e.get("named", new)) - {"paused", "lapse_hours", "lapse_left"}:  # set again as it was, a limit is meant for this week
             self.set_at[e["budget"]] = e["at"]
-        for name, value in asdict(now).items():
-            if value != getattr(was, name):
-                self.words[e["budget"], "rate" if name == "by_hand" else name] = (e["who"], e["at"])
+        for name in new:
+            self.words[e["budget"], "rate" if name == "by_hand" else name] = (e["who"], e["at"])
 
     def on_lapse(self, e: dict) -> None:
         self.lapsing[e["budget"]] = {k: e[k] for k in ("at", "used", "resets_at")}
@@ -978,7 +978,7 @@ class Log:
 def limit(log: Log, budget: str, who: str, why: str, **changes: object) -> None:
     was = log.state.limits[budget]
     now = replace(was, **changes)
-    log.append("limit", who, why, budget=budget, **{"from": asdict(was), "to": asdict(now)})
+    log.append("limit", who, why, budget=budget, named=list(changes), **{"from": asdict(was), "to": asdict(now)})
 
 
 def expire(log: Log, now: float, read: dict[str, dict] | None = None) -> None:
@@ -1416,7 +1416,7 @@ class Loop:
         with self.log as log:
             was = log.state.left.get((budget, name)) or {}
             count = {"new": 0, "backfill": 0, "waiting": was.get("waiting", []), "away": error[-500:] or "no connection"}
-            if load_jobs()[0][name].due and was != count:
+            if (job := load_jobs()[0].get(name)) and job.due and was != count:
                 log.append("left", "loop", job=name, budget=budget, **count)
 
 
@@ -1624,7 +1624,7 @@ def results(job: str) -> list[dict]:
     found = []
     for path in (DIR / "results" / job).glob("[!.]*"):
         with path.open(errors="replace") as f:
-            head = dict(line.split(": ", 1) for line in f.read(8000).split("\n---\n")[0].splitlines() if ": " in line)
+            head = dict(line.split(": ", 1) for line in f.read(8000).split("\n---\n")[0].split("\n") if ": " in line)
         if "item" in head and "title" in head:
             found.append({"item": json.loads(head["item"]), "title": json.loads(head["title"]), "at": path.stat().st_mtime, "path": str(path)})
     return sorted(found, key=lambda r: -r["at"])
