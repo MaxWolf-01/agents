@@ -68,12 +68,12 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .tip.on { visibility: visible; opacity: 1; }
 .tip b { font-weight: 500; color: var(--strong); }
 /* what a turn took: names on the left, numbers in columns on the right, a figure over or under what it draws */
-.turn-card { display: grid; gap: 0.7rem; min-width: 21rem; padding: 0.2rem 0.1rem; white-space: normal; font-variant-numeric: tabular-nums; }
+.turn-card { display: grid; gap: 0.7rem; min-width: min(21rem, calc(100vw - 3rem)); padding: 0.2rem 0.1rem; white-space: normal; font-variant-numeric: tabular-nums; }
 .turn-card .group { display: grid; gap: 0.15rem; padding-top: 0.6rem; border-top: 1px solid var(--edge); }
 .turn-card :is(.ended, .over) { color: var(--muted); }
 .turn-card .row { display: flex; align-items: center; gap: 0.5rem; }
 .turn-card .row > * { flex: none; white-space: nowrap; }
-.turn-card .row > .name { flex: 1; }
+.turn-card .row > .name { flex: 1; white-space: normal; }
 .turn-card .row > .name ~ span { min-width: 3.6rem; text-align: right; }
 .turn-card .row > i { width: 0.6rem; height: 0.6rem; border-radius: 2px; }
 .turn-card .shares { display: flex; gap: 2px; height: 0.6rem; margin: 0.3rem 0; }
@@ -83,7 +83,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .turn-card .k3 { background: var(--series-3); }
 .turn-card .full { height: 0.35rem; margin: 0.2rem 0; border-radius: 2px; background: var(--edge); overflow: hidden; }
 .turn-card .full > i { display: block; height: 100%; background: var(--muted); }
-/* a count after the glyph that says what it counts: what the model consumed or produced, a prompt's messages */
+/* a count after the glyph that says what it counts: what the model consumed or produced */
 .amount { display: inline-flex; align-items: center; gap: 0.2em; white-space: nowrap; }
 .glyph { width: 1.05em; height: 1.05em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* Three columns where they fit: the title and the turns' pane, the tasks, the links, each full height
@@ -199,7 +199,7 @@ details[open] > .fold-head .chev { transform: rotate(90deg); }
 .handoffs { margin-top: 0.35rem; font-size: 0.92rem; line-height: 1.5; }
 .handoffs a { overflow: hidden; text-overflow: ellipsis; color: var(--accent); text-decoration: none; }
 .handoffs a:hover { text-decoration: underline; text-underline-offset: 3px; }
-/* the session's copy buttons, last in the line under the title: plain text that takes the accent under the pointer */
+/* the session's copy buttons, last in the line under the title */
 .intro .copy-session { gap: 0.9rem; }
 .intro .copy-session .ico { width: auto; height: 17px; color: inherit; }
 .copy-all { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0; border: none; background: none; color: var(--muted); font: inherit; letter-spacing: inherit; cursor: pointer; transition: color 150ms; }
@@ -284,7 +284,7 @@ button.id:hover { color: var(--accent); }
   .column.folded .when-open { display: none; }
 }
 @media (min-width: 73.8125rem) {
-  main.panes:has(.column.folded) { grid-template-columns: minmax(0, var(--turns)) minmax(var(--tasks), 1fr) auto; }
+  main.panes:has(.column.folded) { grid-template-columns: minmax(0, min(var(--turns), 51%)) minmax(var(--tasks), 1fr) auto; }
   main.panes:has(.tasks.folded):has(.column.folded) { grid-template-columns: minmax(0, 1fr) auto auto; }
 }
 @media (min-width: 44.0625rem) and (max-width: 73.75rem) {
@@ -481,7 +481,8 @@ button.id:hover { color: var(--accent); }
 .chat-head:empty { display: none; }
 .chat-head > .you-none { padding-top: 0.4rem; }
 .reply { grid-column: 2 / -1; }
-.chat-head:empty + .reply > p:first-child { padding-right: 3.5rem; }
+.chat-head:empty + .reply > :first-child { margin-right: 3.5rem; }
+.chat-head:empty + .reply > table:first-child { margin: 1.9rem 0 0; }
 
 :is(.run, .said) > summary .failed { color: var(--accent-2); }
 /* automatic chat turns in one row, its words in the column of the turns' own; open, the turns follow under it as they do in the feed */
@@ -561,6 +562,9 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
   main.panes, main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr); }
   body:not([data-view="turns"]) .left, body[data-view="turns"] .side, body[data-view="tasks"] .column, body[data-view="links"] .tasks { display: none; }
   .side { border-left: 0; }
+  /* a turn's headline has the row to itself until the turn is open */
+  .turn:not([open]) > summary .hl { padding-right: 0; }
+  .turn:not([open]) > summary .turn-acts { display: none; }
   .side .tasks { flex: 1; max-height: none; border-bottom: 0; }
   .column-head, .t-head .fold, .pn b { display: none; }
   .t-head .ib { width: 2.5rem; height: 2.5rem; }

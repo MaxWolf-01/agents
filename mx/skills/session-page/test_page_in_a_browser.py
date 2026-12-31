@@ -51,8 +51,8 @@ ARTEFACTS = (
     "agent/show/session-page/round-3/pages.html",
     "agent/show/session-page/round-3/spec.html",
 )
-# The widths the hub shows a session page at, the first being a wide window's, where the turns still
-# have room beside the tasks and the links, the last a phone's, where one view shows at a time.
+# The widths the hub shows a session page at, the first being a wide window's, where the turns have
+# room beside their text once the tasks are folded, the last a phone's, where one view shows at a time.
 WIDTHS = (2400, 1920, 1240, 900, 530)
 
 PROBE = r"""
@@ -332,7 +332,7 @@ with sync_playwright() as pw:
         page.reload()
         page.evaluate("document.fonts.ready")
         settle(page)
-        out["stayed"] = {**page.evaluate(PLACE), "control": page.evaluate(CONTROL)}
+        out["stayed"] = {**page.evaluate(PLACE), "control": page.evaluate(CONTROL), "newest": page.evaluate("document.querySelector('.turn.chat .rail template').content.querySelector('.ended').textContent")}
         page.keyboard.press("N")
         settle(page)
         out["newest"] = {**page.evaluate(PLACE), "control": page.evaluate(CONTROL)}
@@ -347,14 +347,19 @@ with sync_playwright() as pw:
             settle(page)
             out["typed"][" ".join(keys)] = {**page.evaluate(PLACE), "toast": page.text_content("#toast")}
 
-    elif scenario == "prompt_size":
+    elif scenario == "turn_card":
         # the card a press on the newest turn's time opens
         context, page = open_page(args["width"], 800)
-        page.click("#t04 .rail .meta")
+        press = lambda: page.click("#t04 .rail .meta")
+        press()
         out["card"], out["open"] = page.inner_text(".tip.on"), page.evaluate("document.querySelector('#t04').open")
         out["box"] = page.eval_on_selector(".tip.on", BOX)
         page.mouse.click(args["width"] / 2, 790)
-        out["after"] = page.locator(".tip.on").count()
+        shown = lambda: page.locator(".tip.on").count()
+        out["shown"] = [shown()]
+        for act in (press, press, lambda: page.keyboard.press("m"), lambda: page.keyboard.press("m")):
+            act()
+            out["shown"].append(shown())
     elif scenario == "room":
         # where the three columns stand, whether the text of the turns fills its own, and how high a turn answered with "ok" is
         context, page = open_page(args["width"], 1000)
@@ -1594,7 +1599,7 @@ def test_the_chips_and_keys_work_in_a_browser(rendered: tuple[Path, Path]) -> No
     assert seen["toast"] == "turn 03 has no artefact 2"
     assert seen["copied"] == SESSION, "a click on the session id did not copy it whole"
     assert seen["title_scrolls"], "the title stays put while the turns scroll"
-    for keys in ("N", "n", "t", "] [", "A", "q", "r", "c", "y", "Y", "M", "l", "o O", "ctrl"):
+    for keys in ("N", "n", "t", "] [", "A", "q", "r", "c", "y", "Y", "M", "l", "m", "o O", "ctrl"):
         assert keys in seen["help"], f"the key list has no {keys}: {seen['help']}"
     assert {"?", "N", "r"} <= set(seen["held"]), f"Ctrl held shows each control's key at it: {seen['held']}"
     assert seen["let_go"] == 0
@@ -1749,7 +1754,7 @@ def test_a_reader_caught_up_follows_a_new_turn_and_one_reading_back_stays(
     back, stayed = seen["back"], seen["stayed"]
     assert back["anchor"] not in ("t13", "t12"), f"the wheel left the newest turns in view: {back}"
     assert stayed["anchor"] == back["anchor"] and abs(stayed["into"] - back["into"]) <= 3, f"{back} became {stayed}"
-    assert stayed["control"]["fresh"] is True and re.search(r"\d{4}-\d\d-\d\d \d\d:\d\d", stayed["control"]["text"]), stayed["control"]
+    assert stayed["control"]["fresh"] is True and stayed["newest"] in stayed["control"]["text"], stayed["control"]
     newest = seen["newest"]
     assert newest["anchor"].startswith("chat-") and abs(newest["into"]) <= 7, f"n: {newest}"
     assert newest["control"]["fresh"] is False, newest
@@ -1772,13 +1777,13 @@ def test_t_and_a_turns_number_go_to_that_turn(long_session: tuple[Path, Path]) -
 
 @pytest.mark.starts_process
 @pytest.mark.parametrize("width", (WIDTHS[0], WIDTHS[-1]))
-def test_a_prompt_shows_its_size_at_a_wide_window_and_in_the_hub_sidebar(rendered: tuple[Path, Path], width: int) -> None:
+def test_a_press_on_a_turns_time_opens_what_the_turn_took(rendered: tuple[Path, Path], width: int) -> None:
     """A press on a turn's time opens its card, which says the size of what the user sent, inside the window at any width,
-    and leaves the turn as it was; the next press puts it away."""
+    and leaves the turn as it was; the next press puts it away, on the time or elsewhere, and m does both."""
     page, _ = rendered
-    seen = probe(page, "prompt_size", width=width)
+    seen = probe(page, "turn_card", width=width)
     assert re.search(r"your \d+ messages\s+[\d.]+ k?B\s+≈[\d,]+ tokens", seen["card"]), seen
-    assert seen["open"] and seen["box"]["left"] >= 0 and seen["box"]["right"] <= width and seen["after"] == 0, seen
+    assert seen["open"] and seen["box"]["left"] >= 0 and seen["box"]["right"] <= width and seen["shown"] == [0, 1, 0, 1, 0], seen
 
 
 @pytest.mark.starts_process

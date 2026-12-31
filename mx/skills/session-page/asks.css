@@ -24,12 +24,11 @@
 .asks-earlier > .fold-head:focus-visible { outline: none; background: var(--wash); }
 .ask-more { display: block; width: 100%; min-height: 2rem; padding: 0; border: 0; background: none; color: var(--muted); font: 400 0.86rem/1.4 var(--font-body); text-align: left; cursor: pointer; }
 .ask-more:hover { color: var(--accent); }
-.ask-body { padding: 0.1rem 0 1rem 2.75rem; }
-.ask-words { margin: 0 0 0.6rem; padding-left: 0.7rem; border-left: 2px solid var(--edge); color: var(--muted); font-size: 0.86rem; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-line; }
+.ask-body { --measure: 50rem; padding: 0.1rem 0 1rem 2.75rem; }
+.ask-words { max-width: var(--measure); margin: 0 0 0.6rem; padding-left: 0.7rem; border-left: 2px solid var(--edge); color: var(--muted); font-size: 0.86rem; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-line; }
 .ask-body .prose { font-size: 0.95rem; line-height: 1.5; overflow-wrap: anywhere; }
 .ask-body .prose :is(h1, h2, h3) { font-size: 1em; }
 .ask-body .prose :is(pre, table) { display: block; max-width: 100%; box-sizing: border-box; overflow-x: auto; }
-.ask-body .prose > :not(pre, table), .ask-words { max-width: var(--measure); }
 .ask-body .prose table { overflow-wrap: break-word; } /* unlike anywhere, it lets no column get narrower than its longest word */
 .ask-none { color: var(--muted); font-size: 0.93rem; }
 .ask-places, .ask-acts { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin-top: 0.6rem; }

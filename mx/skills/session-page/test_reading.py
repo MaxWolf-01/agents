@@ -32,7 +32,7 @@ import base_harness
 import session_page
 import steps
 from session_page import Chat, RecordError, chat_path, chat_record, read_chat, read_session, read_turn, render_session, stamp_written
-from session_checks import BEFORE_IT, RECORD_05, SESSION, SPOKEN_AFTER, TASK_DONE, TURN_ENDED, appended, with_write, elements, followed, messages_of, project_of, rows_of, sections_of, text_of, view_of
+from session_checks import BEFORE_IT, RECORD_05, Context, SESSION, SPOKEN_AFTER, TASK_DONE, TURN_ENDED, appended, with_write, elements, followed, messages_of, project_of, rows_of, sections_of, text_of, view_of
 
 NOW = datetime(2026, 9, 23, 2, 30)
 
@@ -795,23 +795,35 @@ def test_a_turns_card_says_what_it_took_how_full_the_context_was_and_how_much_th
     worked = with_work(
         transcript, tmp_path / "t.jsonl",
         json.dumps({"type": "user", "timestamp": "2026-09-22T22:04:00Z", "message": {"role": "user", "content": "Größer, bitte"}}),
-        reply("2026-09-22T22:05:00Z", "msg_a", {"type": "thinking", "thinking": "abcd", "signature": "x"}, 10, 1000, 3),
-        reply("2026-09-22T22:05:01Z", "msg_a", call("Bash", "b", command="ls"), 10, 1000, 7),
+        reply("2026-09-22T22:05:00Z", "msg_a", {"type": "thinking", "thinking": "abcd", "signature": "x"}, 10, 4000, 3),
+        reply("2026-09-22T22:05:01Z", "msg_a", call("Bash", "b", command="ls"), 10, 4000, 7),
         came_back("2026-09-22T22:05:02Z", "b", "é"),
-        reply("2026-09-22T22:06:00Z", "msg_b", {"type": "text", "text": "ok"}, 1, 4000, 2),
+        reply("2026-09-22T22:06:00Z", "msg_b", {"type": "text", "text": "ok"}, 1, 1000, 2),
     )
     before, after = (session_page.read_session(worked_example, t).spent["t03"] for t in (transcript, worked))
     # 15 bytes of prompt and 2 of result; 4 of thinking, 16 of `{"command":"ls"}` and 2 of text
     assert (after.consumed_bytes - before.consumed_bytes, after.produced_bytes - before.produced_bytes) == (17, 22)
     unknown = card_of(worked_example, worked, "t03")
-    # 1000 + 4000 from the cache, 10 + 5 + 1 + 5 new, 7 + 2 written, of 5030; the last request sent 4000 + 5 + 1
+    # 4000 + 1000 from the cache, 10 + 5 + 1 + 5 new, 7 + 2 written, of 5030; the last request sent 1000 + 5 + 1, after a compaction
     assert unknown["read from the cache"] == ["5.0k", "99.4%"]
     assert unknown["new input"] == ["21", "0.4%"] and unknown["written by the model"] == ["9", "0.2%"]
-    assert unknown["context at the end"] == ["4.0k", ""], "no status line has said how much it can hold"
+    assert unknown["context at the end"] == ["1.0k", ""], "no status line has said how much it can hold"
     status = base_harness.statuses() / f"{session_page.read_session(worked_example, worked).id}.json"
     status.parent.mkdir(parents=True)
     status.write_text(json.dumps({"context_window": 16_000}))
-    assert card_of(worked_example, worked, "t03")["context at the end"] == ["4.0k of 16k", "25.0%"]
+    assert card_of(worked_example, worked, "t03")["context at the end"] == ["1.0k of 16k", "6.3%"]
+    status.write_text(json.dumps({"context_window": 800}))
+    assert card_of(worked_example, worked, "t03")["context at the end"] == ["1.0k", ""], "a window it does not fit in is another model's"
+
+
+def test_a_turns_card_gives_the_size_of_what_the_user_typed_and_leaves_out_a_jobs_message() -> None:
+    here = Context(SESSION)
+    here.turn("Größer, bitte", "x")
+    here.turn("Job lint ended with exit 0 after 2 min: `make`.", "x")
+    page = here.render()
+    cards = [card_in(page.read_text(), turn) for turn in ("t01", "t02")]
+    assert cards[0]["your message"] == ["15 B", "≈4 tokens"], "13 characters, two of them two bytes each"
+    assert not [name for name in cards[1] if name.startswith("your")]
 
 
 def test_a_turns_card_counts_the_users_messages_and_a_turn_with_no_tokens_shows_none(worked_example: Path, transcript: Path) -> None:
@@ -822,7 +834,10 @@ def test_a_turns_card_counts_the_users_messages_and_a_turn_with_no_tokens_shows_
 
 def card_of(directory: Path, transcript: Path, turn: str) -> dict[str, list[str]]:
     """The rows of a turn's card: each name, then its values."""
-    page = render_session(directory, transcript, now=NOW)
+    return card_in(render_session(directory, transcript, now=NOW), turn)
+
+
+def card_in(page: str, turn: str) -> dict[str, list[str]]:
     card = re.search(rf'id="{turn}".*?<template>(.*?)</template>', page, re.S)[1]
     rows = re.findall(r'<span class="name">(.*?)</span><span>(.*?)</span><span>(.*?)</span>', card)
     return {name: values for name, *values in rows}

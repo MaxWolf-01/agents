@@ -146,6 +146,7 @@
 
     { group: "open", key: digits.slice(1), short: "artefact", does: "open the turn's nth artefact, or the open card's", at: true, run: (e) => nth(e.key) },
     { group: "open", key: "l", short: "log", does: "show or hide the turn's log; of the turn under way where none is in hand", at: one("#now"), run: () => log.toggle() },
+    { group: "open", key: "m", short: "what it took", does: "show or put away what the turn took: its tokens, its context, your message", at: true, run: () => toggleCard(blocks[cur] || blocks[0]) },
     { group: "open", key: "Tab", short: "log's keys", does: "give the keys to the open log, or back to the turns", at: () => log.isOpen() && !open, run: log.steer },
     { group: "open", key: "Q", short: "links", does: "show or hide the links", at: one("#fold-links"), run: () => foldLinks() },
 

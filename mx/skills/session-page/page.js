@@ -992,7 +992,7 @@ const unnamed = () => { if (typed !== null) { typed = null; say("") } }
 
 // ---- tooltips
 
-// An element's `data-tip` shows below it, or above it where the window ends, after 750 ms of hover, centred on it and kept inside the window: an
+// An element's `data-tip`, or the `<template>` it holds in its place, shows below it, or above it where the window ends, after 750 ms of hover, centred on it and kept inside the window: an
 // overlay fixed to the window, so a pane that clips its overflow cannot cut it off.
 const tipBox = Object.assign(document.createElement("div"), { className: "tip", role: "tooltip" })
 document.body.append(tipBox)
@@ -1018,9 +1018,17 @@ document.addEventListener("pointermove", (e) => {
   tipFor = el
   tipTimer = setTimeout(showTip, 750, el)
 })
-// a click on a turn's time shows its card at once, which is how a finger gets it; the next press puts it away
-document.addEventListener("pointerdown", hideTip, true)
-document.addEventListener("click", (e) => { const el = e.target.closest?.(".rail .meta"); if (el) showTip(el) })
+// a press on a turn's time shows its card at once, which is how a finger gets it, and the next press anywhere puts it away
+const tipOf = () => (tipBox.classList.contains("on") ? tipFor : null)
+let putAway = null
+document.addEventListener("pointerdown", () => { putAway = tipOf(); hideTip() }, true)
+document.addEventListener("click", (e) => { const el = e.target.closest?.(".rail .meta"); if (el && el !== putAway) showTip(el) })
+const toggleCard = (block) => {
+  const el = block?.querySelector(".rail .meta")
+  if (!el) say("no turn yet")
+  else if (tipOf() === el) hideTip()
+  else showTip(el)
+}
 document.addEventListener("pointerout", (e) => { if (!e.relatedTarget) hideTip() })
 document.addEventListener("scroll", hideTip, true)
 

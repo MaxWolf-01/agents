@@ -299,7 +299,7 @@ def test_every_symbol_of_the_list_says_what_it_means_on_hover_and_to_a_screen_re
     out = drive(here.render(), """
 settle()
 ask("pump").locator("summary").click()
-out["symbols"] = page.evaluate('''() => [...document.querySelectorAll("#asks svg, #asks .ask-state")].filter((x) => x.checkVisibility()).map((x) => {
+out["symbols"] = page.evaluate('''() => [...document.querySelectorAll("#asks svg, #asks .ask-state, .copy-session svg")].filter((x) => x.checkVisibility()).map((x) => {
   const words = x.closest("a, button")?.innerText.trim()
   return [!!(x.closest("[data-tip]")?.dataset.tip || words), !!(words || x.ariaLabel || x.closest("[aria-label]"))] })''')
 ask("Who pays").locator(".ask-state").hover()

@@ -74,7 +74,7 @@ from house_css import SCRIPTS, house_css  # noqa: E402
 from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
 from session_dir import AGENT_REPO, ARTEFACTS, FORKED_FROM, MADE_IN, NOTES, PAGES, SESSIONS, agent_repo_at, agent_repo_of, pages_directory  # noqa: E402  where the session's directory sits
 from found_threads import Thread, Threads, read as read_threads  # noqa: E402  what the context before left without a home
-from questions import CARRIED, Asked, Behind, Place, behind, questions_of  # noqa: E402  what the user asked to understand something, as find_questions.py found it
+from questions import CARRIED, CHAT_ID, Asked, Behind, Place, behind, questions_of  # noqa: E402  what the user asked to understand something, as find_questions.py found it
 from session_plan import PLAN, PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the tasks column draws
 
 PAGE = "index.html"  # the rendered page, in the session's own directory
@@ -887,7 +887,7 @@ class Session:
     others: dict[str, Path] = field(default_factory=dict)  # those sessions' directories, by id, which hold their pages
     log: dict[str, tuple["Step", ...]] = field(default_factory=dict)  # each turn's steps, by the id of its block (`worked_for`)
     spent: dict[str, "Spent"] = field(default_factory=dict)  # what each turn consumed and produced, by the id of its block, as `log` divides it
-    window: int = 0  # the most tokens its context can hold, as its status line last said; 0 where it has not
+    window: int = 0  # the most tokens its context can hold, as its status line last said; 0 where it has not, or not within the days a status is kept
     plan: tuple[PlanStep, ...] = ()  # the session's plan (`session_plan`), its steps in the file's order
     taken: dict[str, Path] = field(default_factory=dict)  # `taken_over`
     steps_taken: tuple[Path, int] | None = None  # the session that took the plan's undone steps over, and how many
@@ -1017,11 +1017,11 @@ def read_time(path: Path, front: dict, key: str) -> datetime:
 
 
 # A chat turn's record, which the Stop hook writes for a turn that ended on a chat reply and wrote
-# no record of its own: `turns/chat-<time>.md`, the time in UTC so that names sort as times do. Its
+# no record of its own: `turns/chat-<time>.md`. Its
 # frontmatter's `chat` is when the hook wrote it, which pairs the user's messages with it as a
 # Write call's time does for a record the agent wrote; its body is the reply as it stood.
 CHAT = "chat"
-CHAT_NAME = "chat-%Y%m%dT%H%M%SZ.md"
+CHAT_NAME = f"{CHAT_ID}.md"
 
 
 def chat_path(turns: Path, at: datetime) -> Path:
@@ -1934,7 +1934,7 @@ class Row:
     silence: Literal["", "unwritten", "unanswered"]
     links: tuple[Shown, ...]
     spent: Spent | None = None  # None where the transcript shows none of the turn's work
-    window: int = 0  # as the session's
+    window: int = 0  # `window_of`
 
     @property
     def key(self) -> str:
@@ -2010,7 +2010,7 @@ def view(session: Session) -> View:
     hinted = [unanswered(t) and not (newer is not None and unanswered(newer)) for newer, t in zip([None, *shown], shown)]
     rows = tuple(
         Row(t, when(t), t is newest, "unwritten" if t.written is None else "unanswered" if hint else "",
-            shown_links(t, session.root, session.directory) if isinstance(t, Turn) else (), session.spent.get(block_id(t)), session.window)
+            shown_links(t, session.root, session.directory) if isinstance(t, Turn) else (), spent := session.spent.get(block_id(t)), window_of(session, spent))
         for t, hint in zip(shown, hinted))
     before = chapters_before(session.directory)
     dates = sorted({*(r.when[:10] for r in rows), *(day for c in before for day in c.span)})
@@ -2025,6 +2025,12 @@ def view(session: Session) -> View:
         asked=tuple(sorted(questions_of(contexts), key=lambda q: q.at, reverse=True)),
         behind=behind(contexts),
     )
+
+
+def window_of(session: Session, spent: Spent | None) -> int:
+    """The most tokens the turn's context could hold; 0 where nothing says, or where it held more than the session's window
+    does now, so that it ran on another model."""
+    return session.window if spent and 0 < spent.context_tokens <= session.window else 0
 
 
 def shown_links(turn: Turn, root: Path, directory: Path) -> tuple[Shown, ...]:
@@ -2162,7 +2168,7 @@ def conversation(v: View, metadata: bool) -> str:
 
 
 def spent_line(s: Spent) -> str:
-    """What a turn's requests took, as `spent` splits it, in one line of text."""
+    """What a turn's requests took, in one line of text."""
     uncached = s.cache_write_tokens + s.input_tokens
     return f"tokens: {tokens(s.cache_read_tokens)} cached in, {tokens(uncached)} uncached in, {tokens(s.output_tokens)} out"
 
@@ -2916,13 +2922,11 @@ SHORT = 20  # characters: "ok", "Still building."; a run's row shows several of 
 
 
 def automatic(r: Row) -> bool:
-    """Whether it is a chat turn nobody typed anything for and whose reply is a word on the way: short, and no question.
-    A transcript of Claude Code holds a job's messages as the user's."""
+    """Whether it is a chat turn nobody typed anything for and whose reply is a word on the way: short, and no question."""
     if not isinstance(r.turn, Chat):
         return False
-    typed = [m for m in r.turn.messages if not JOB_SAYS.match(m)]
     reply = r.turn.reply.strip()
-    return not typed and len(reply) <= SHORT and not re.search(r"[?\n]", reply)
+    return not typed_in(r.turn) and len(reply) <= SHORT and not re.search(r"[?\n]", reply)
 
 
 def chat_run(rows: list[Row]) -> str:
@@ -2960,37 +2964,61 @@ def chat_row(r: Row) -> str:
 
 
 def clock(r: Row) -> str:
-    """The time the turn ended; the date of a record the transcript has no time for."""
-    return r.when[11:] or r.when
+    """The time the turn ended; the day of a record the transcript has no time for, short of the year, which its card says."""
+    return r.when[11:] or r.when[5:]
 
 
 def rail(r: Row) -> str:
-    """A turn's left column: the time it ended and how much its context held then, both one button, whose card says the
+    """A turn's left column: the time it ended and how full its context was then, both one button, whose card says the
     rest (`turn_card`)."""
-    holds = f'<span class="ctx">ctx {short(r.spent.context_tokens)}</span>' if r.spent and r.spent.context_tokens else ""
-    return (f'<span class="rail"><button type="button" class="meta v-meta" tabindex="-1" data-tip="">'
-            f'<span class="when">{esc(clock(r))}</span>{holds}<template>{turn_card(r)}</template></button></span>')
+    held = r.spent.context_tokens if r.spent else 0
+    full = f"{100 * held / r.window:.0f}% full" if r.window else f"{thousands(held)} held" if held else ""
+    says = ", ".join(filter(None, [clock(r), full and f"context {full}", "what the turn took"]))
+    return (f'<span class="rail"><button type="button" class="meta v-meta" tabindex="-1" data-tip="" aria-label="{esc(says)}" aria-keyshortcuts="m">'
+            f'<span class="when">{esc(clock(r))}</span>{f"<span>{full}</span>" if full else ""}<template>{turn_card(r)}</template></button></span>')
 
 
 def turn_card(r: Row) -> str:
-    """What a turn took: its tokens by kind, their shares drawn, how full the context was, and the size of what the user sent."""
-    s, sent = r.spent or Spent(datetime.min), () if r.silence else r.turn.messages
-    row = lambda name, value, share="", mark="": f'<span class="row">{mark}<span class="name">{name}</span><span>{value}</span><span>{share}</span></span>'
-    group = lambda *parts: f'<span class="group">{"".join(parts)}</span>'
-    kinds = (("read from the cache", s.cache_read_tokens), ("new input", s.cache_write_tokens + s.input_tokens), ("written by the model", s.output_tokens))
-    total, groups = sum(n for _, n in kinds), []
-    if total:
-        bar = "".join(f'<i class="k{k}" style="flex-grow: {n}"></i>' for k, (_, n) in enumerate(kinds, 1) if n)
-        groups.append(group(f'<span class="over">Tokens of {plural(s.requests, "request")}, each with the whole context</span>', f'<span class="shares" aria-hidden="true">{bar}</span>',
-                            *(row(name, tokens(n), percent(n, total), f'<i class="k{k}"></i>') for k, (name, n) in enumerate(kinds, 1))))
-    if s.context_tokens:
-        full = f'<span class="full" aria-hidden="true"><i style="width: {100 * s.context_tokens / r.window:.1f}%"></i></span>' if r.window else ""
-        groups.append(group(row("context at the end", tokens(s.context_tokens) + (f" of {short(r.window)}" if r.window else ""), percent(s.context_tokens, r.window) if r.window else ""), full))
-    text = "".join(sent)
-    sizes = [row("your message" if len(sent) == 1 else f"your {len(sent)} messages", size(len(text.encode())), about_tokens(text))] if sent else []
-    if s.consumed_bytes or s.produced_bytes:
-        sizes += [row("all text the model read", size(s.consumed_bytes)), row("all text the model wrote", size(s.produced_bytes))]
-    return f'<span class="turn-card"><span class="ended">{esc(r.when)}</span>{"".join(groups)}{group(*sizes) if sizes else ""}</span>'
+    """What a turn took, which page.js shows as the tooltip of the turn's time."""
+    took = (kinds_of(r.spent), context_of(r.spent, r.window)) if r.spent else ()
+    drawn = "".join(f'<span class="group">{g}</span>' for g in (*took, sizes_of(r)) if g)
+    return f'<span class="turn-card"><span class="ended">{esc(r.when)}</span>{drawn}</span>'
+
+
+def card_row(name: str, value: str, share: str = "", mark: str = "") -> str:
+    return f'<span class="row">{mark}<span class="name">{name}</span><span>{value}</span><span>{share}</span></span>'
+
+
+def kinds_of(s: Spent) -> str:
+    """A turn's tokens by kind, each kind's share drawn above them."""
+    kinds = {"read from the cache": s.cache_read_tokens, "new input": s.cache_write_tokens + s.input_tokens, "written by the model": s.output_tokens}
+    total = sum(kinds.values())
+    if not total:
+        return ""
+    bar = "".join(f'<i class="k{k}" style="flex-grow: {n}"></i>' for k, n in enumerate(kinds.values(), 1) if n)
+    rows = (card_row(name, tokens(n), percent(n, total), f'<i class="k{k}"></i>') for k, (name, n) in enumerate(kinds.items(), 1))
+    return f'<span class="over">Tokens, each request with the whole context</span><span class="shares" aria-hidden="true">{bar}</span>{"".join(rows)}'
+
+
+def context_of(s: Spent, window: int) -> str:
+    """The context as the turn's last request sent it, and how much of the window it filled where that is known."""
+    if not window:
+        return card_row("context at the end", tokens(s.context_tokens)) if s.context_tokens else ""
+    return (card_row("context at the end", f"{tokens(s.context_tokens)} of {thousands(window)}", percent(s.context_tokens, window))
+            + f'<span class="full" aria-hidden="true"><i style="width: {100 * s.context_tokens / window:.1f}%"></i></span>')
+
+
+def sizes_of(r: Row) -> str:
+    """The size of what the user typed, then of all the text that went through the model."""
+    typed, s = () if r.silence else typed_in(r.turn), r.spent
+    name = "your message" if len(typed) == 1 else f"your {len(typed)} messages"
+    mine = card_row(name, size(sum(len(m.encode()) for m in typed)), about_tokens("".join(typed))) if typed else ""
+    return mine + (card_row("all text the model read", size(s.consumed_bytes)) + card_row("all text the model wrote", size(s.produced_bytes)) if s else "")
+
+
+def typed_in(turn: Turn | Chat) -> tuple[str, ...]:
+    """The messages the user typed: a transcript of Claude Code holds a job's messages as the user's."""
+    return tuple(m for m in turn.messages if not JOB_SAYS.match(m))
 
 
 def plural(n: int, what: str) -> str:
@@ -3017,7 +3045,7 @@ def tokens(n: int) -> str:
     return f"{n}" if n < 1000 else f"{n / 1000:.1f}k" if n < 999_950 else f"{n / 1e6:.1f}M"
 
 
-def short(n: int) -> str:
+def thousands(n: int) -> str:
     """A count of tokens to the thousand."""
     return f"{n}" if n < 1000 else f"{n / 1000:.0f}k" if n < 999_500 else f"{n / 1e6:.1f}M".replace(".0M", "M")
 
@@ -3055,7 +3083,7 @@ def you(r: Row) -> str:
     messages = r.turn.messages
     if not messages:
         return ""
-    typed = tuple(m for m in messages if not JOB_SAYS.match(m))
+    typed = typed_in(r.turn)
     return (message_block("said you", sender("you"), typed, "") if typed else "") + "".join(
         message_block("said peer", sender(f"job {job[1]}"), (m,), "") for m in messages if (job := JOB_SAYS.match(m)))
 
@@ -3156,9 +3184,7 @@ def code_inline(self, tokens, idx, options, env) -> str:
     return f'<a class="path" href="{esc(target)}" target="_blank" rel="noopener">{code}</a>' if target else code
 
 
-# What a count is of, drawn once as Lucide's icons and used by the page and its log alike: tokens read from the prompt
-# cache (database), anything else the model read (book-open), what it wrote (sparkles), and a prompt's messages
-# (messages-square).
+# What a count in the log is of, drawn once as Lucide's icons: what the model read (book-open) and what it wrote (sparkles).
 GLYPHS = (
     '<svg width="0" height="0" style="position:absolute" aria-hidden="true">'
     '<symbol id="g-read" viewBox="0 0 24 24"><path d="M12 5v16"/><path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 '
