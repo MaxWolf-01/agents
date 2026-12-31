@@ -103,6 +103,7 @@ main.panes:has(.question-rail.folded) { grid-template-columns: minmax(0, 1fr) au
 .left { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; container-type: inline-size;
   --text: min(var(--measure), 100cqw - var(--pad) - var(--past-bar) - var(--rail)); --room: calc(100cqw - var(--pad) - var(--past-bar) - var(--rail) - var(--text)); }
 .pane { flex: 1; min-height: 0; overflow-y: auto; padding: 0.4rem var(--past-bar) 0 var(--pad); }
+@container (max-width: 24rem) { .pane { --rail: 3.2rem; } } /* a drawer or a narrow sidebar: the words need the room more than the times do */
 .turns { max-width: var(--page); padding-bottom: 3rem; }
 /* where a context began, a stop on the line of its turns, and the control that puts the ones before it below */
 .context-end { border-top: 1px solid var(--edge); }
@@ -215,7 +216,7 @@ li.whole .s-words { display: inline; }
 .more-links > .fold-head:focus-visible { outline: none; color: var(--accent); }
 @media (prefers-reduced-motion: no-preference) {
   .more-links { interpolate-size: allow-keywords; }
-  .more-links::details-content { height: 0; overflow: clip; opacity: 0; transition: height 200ms ease, opacity 200ms ease, content-visibility 200ms allow-discrete; }
+  .more-links::details-content { height: 0; overflow: clip; overflow-clip-margin: 8px; opacity: 0; transition: height 200ms ease, opacity 200ms ease, content-visibility 200ms allow-discrete; }
   .more-links[open]::details-content { height: auto; opacity: 1; }
 }
 #hub-unlinked a.artefact { color: var(--muted); }
@@ -374,7 +375,7 @@ a.at-turn:hover { color: var(--accent); }
 .at-turn .ico { width: 12px; height: 12px; }
 .t-row.past { grid-template-columns: 2.3rem minmax(0, 1fr) auto; min-height: 0; padding: 0.24rem 0.45rem; margin-left: 0; gap: 0 0.45rem; font-size: 0.88rem; }
 .t-row.past .qt { padding-top: 0.06rem; color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
-.t-row.past .t-h { -webkit-line-clamp: 1; }
+.t-row.past .t-h { grid-column: 2; -webkit-line-clamp: 1; }
 .t-row.past .t-said { grid-column: 2 / 4; min-width: 0; color: var(--muted); font-size: 0.82rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
 .t-row.past .t-said:empty, .got[hidden] { display: none; }
 .t-row.past:is(:hover, .at) :is(.t-h, .t-said) { -webkit-line-clamp: 4; }
@@ -655,6 +656,7 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
   .t-row .t-h { grid-column: 2 / 4; }
   .t-row .t-acts { grid-column: 2; grid-row: 2; margin-left: -0.35rem; }
   .t-row .t-pick { grid-column: 3; grid-row: 2; }
+  .holds { margin-top: 0; }
   .side > .now { flex: none; padding: 0.7rem 1rem 0; }
   .side > .now > span { padding-bottom: 0.7rem; }
   .right-rail li { min-height: 2.6rem; padding: 0; align-items: center; font-size: 0.95rem; }
