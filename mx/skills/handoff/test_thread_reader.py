@@ -23,7 +23,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from hypothesis import given, strategies as st
+from hypothesis import example, given, strategies as st
 
 import agent_repo
 import base_harness
@@ -261,6 +261,7 @@ PATHS = st.sampled_from(["~nobody-here/x", "~", "/" + "x" * 5000, "/etc/shadow/x
 
 
 @given(calls=st.lists(PATHS | ANYTHING | st.dictionaries(st.sampled_from(["file_path", "path", "command", "cwd"]), PATHS | ANYTHING), max_size=6), cwd=PATHS | ANYTHING)
+@example(calls=[], cwd="/x\0y")
 def test_no_path_a_tool_call_names_costs_the_reading(tmp_path_factory: pytest.TempPathFactory, calls: list, cwd: object) -> None:
     """pathlib raises for `~name/x` where no such user is, which stopped readings on a user's machine."""
     lamp = tmp_path_factory.getbasetemp() / "a-lamp"
