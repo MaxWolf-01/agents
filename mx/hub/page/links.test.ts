@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Listed } from "./contract.ts";
 import { NET, unit } from "./fixtures.ts";
-import { follows, inTab, lookable, lookKey, onLink, opened, refuses, targetOf, within, type Link } from "./links.ts";
+import { follows, inTab, listAsked, lookable, lookKey, onLink, opened, refuses, targetOf, within, type Link } from "./links.ts";
 
 const HERE = "https://hub.test/f/a/index.html", NONE = { ctrlKey: false, metaKey: false, shiftKey: false };
 const link = (href: string, over: Partial<Link> = {}): Link => ({ href, download: false, ...over });
@@ -62,6 +62,10 @@ test("a link opened in a browser tab of its own goes by the hub of the host its 
   const file = "file:///home/m/abs%20target.html?v=1#sec";
   expect([inTab(NET, file, NET.home), inTab(NET, file, "laptop"), inTab(NET, "https://x.org/a#b", "laptop")])
     .toEqual([`${NET.origin}/f/home/m/abs%20target.html?v=1#sec`, `${NET.origin}/h/laptop/f/home/m/abs%20target.html?v=1#sec`, "https://x.org/a#b"]);
+});
+
+test("an address asks for the list of what waits on you by its fragment alone", () => {
+  expect(["#waiting", "#waiting-toggle", "", "#p", "#waiting-room"].map(listAsked)).toEqual(["show", "toggle", null, null, null]);
 });
 
 test("a link to what waits on you or to a unit's address asks the hub nothing, a peer's unit under its host", () => {

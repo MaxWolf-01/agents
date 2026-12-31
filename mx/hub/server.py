@@ -1276,6 +1276,12 @@ ROUTES = (
           matrix ([urgent, important], each 0 or 1), or back where its judgment has it (null).
           Each holds until the item changes. Answers {"ok", "mark", "queue"}: the item's mark, null
           where none is left, and every item's as GET /api/hub has them; 404 has "waits", the title of each item by its id."""),
+    Route("POST", "/api/queue/away", lambda h: h.hub.kept.tell_queue_closed(h.json()), token=True,
+          review=True,
+          doc="""{"back"}: the list of what waits on the user, opened by the hub tab's address
+          (#waiting), was closed: "back" true where the user put it away, false where they went on in the tab from
+          it. /events/pages says {"type": "queue-away", "back"} to what brought
+          the tab forward, whichever tab it was. Answers {"ok"}."""),
     Route("GET", "/api/later", lambda h: (200, {"times": [{"name": n, "until": t} for n, t in later_times(h.hub.clock.time()).items()]}),
           doc="""{"times": [{"name", "until"}]}: the times an item is put off to by name, null for one that has begun."""),
     Route("POST", "/api/rank", lambda h: h.hub.queue.rank(), token=True,
@@ -1389,7 +1395,8 @@ ROUTES = (
           asking for its summary again: of its diffview watcher, or, with none running and no summary yet, of
           the hub itself; 409 where neither can"""),
     Route("GET", "/events/pages", lambda h: h.stream(pages=True),
-          doc="""an event stream of the "page" and landscape events alone, for a diffview page or a landscape in no hub tab:
+          doc="""an event stream for a diffview page or a landscape in no hub tab, and a program of the desktop's: the landscape
+          events, that of POST /api/queue/away, and
           {"type": "page", "url", "saved": true} once the page's state file is written, and
           {"type": "page", "url", "watch"} with its watch record as GET answers it, once its watcher
           writes the record or exits; and the "code" events of /events"""),
