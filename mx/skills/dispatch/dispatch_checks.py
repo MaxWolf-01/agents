@@ -157,7 +157,7 @@ class World:
     def on_run(self, step: steps.Run) -> steps.Done:
         words = step.command
         at = next((host for host in words if words[0] == "ssh" and "@" in host), None)
-        line = f"{at}$ {words[-1]}" if at else " ".join(words)
+        line = f"{at}$ {words[-1]}" if at else " ".join(words).replace(f"scp {' '.join(steps.SSH_OPTIONS)}", "scp")
         self.ran.append(line)
         self.given.append(step)
         if step.out == "shown" and not self.aside:
