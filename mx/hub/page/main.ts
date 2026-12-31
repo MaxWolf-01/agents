@@ -2594,7 +2594,7 @@ new ResizeObserver(() => {
 }).observe(SIDES.session);
 $("box-grip").ondblclick = () => stepBox("fit");
 $("box-grip").onpointerdown = (e) => {
-  const grip = e.currentTarget, area = $("session-box").querySelector("textarea");
+  const grip = e.currentTarget, area = boxes.get(current)?.area;
   if (!area) return;
   e.preventDefault();
   // the box takes its sidebar's zoom, so the pointer's pixels are not the box's
@@ -2761,9 +2761,56 @@ const onBox = (box) => (does) => {
   if (does.resumeOn) return resumeOn(box, does.resumeOn);
   return does.go ? frameUnit(does.go) : forkIn(box, does.fork);
 };
+// The replies the session page holds, each its quote over a field of its own, above the box's words. The page keeps what is typed in them; what
+// it has not taken yet, as while it reloads, stays here (`box.typed`) and goes to it once it is back.
+const repliesOn = (U): Box.Reply[] | null => sessionWin(U)?.waitingReplies?.() ?? null;
+function passTyped(box) {
+  const page = sessionWin(box.unit);
+  // a page that has it holds its reload back until it is saved
+  if (page?.waitingReply) for (const [id, words] of box.typed) Promise.resolve(page.waitingReply(id, words)).then(() => { if (box.typed.get(id) === words) box.typed.delete(id); });
+}
+function showReplies(box) {
+  passTyped(box);
+  const list = repliesOn(box.unit);
+  if (!list) return;
+  for (const [id, { root, field }] of box.fields) if (!list.some((r) => r.id === id)) {
+    if (document.activeElement === field) keyboardBack(box);
+    root.remove();
+    box.fields.delete(id);
+    box.typed.delete(id);
+  }
+  for (const r of list) {
+    const { field } = box.fields.get(r.id) ?? replyField(box, r);
+    if (!box.typed.has(r.id) && field.value !== r.words) field.value = r.words;
+  }
+}
+function takeOut(box, id) {
+  box.typed.set(id, null);
+  box.fields.get(id).root.hidden = true;
+  showReplies(box);
+  keyboardBack(box);
+}
+// The keyboard from a field that goes to the box's words; a phone's goes down.
+const keyboardBack = (box) => (phone() ? (document.activeElement as HTMLElement)?.blur() : box.area.focus());
+function replyField(box, r: Box.Reply) {
+  const head = Object.assign(document.createElement("div"), { className: "quote" });
+  head.append(...Box.replyHead(r).map((part) => mount(part, (does) => "goTo" in does ? sessionWin(box.unit)?.waitingReplied?.(does.goTo) : takeOut(box, does.takeOut))));
+  const field = Object.assign(document.createElement("textarea"), { rows: 1, spellcheck: true, placeholder: "your reply; empty, the question is asked again", ariaLabel: `your reply to: ${r.quote}` });
+  const root = Object.assign(document.createElement("div"), { className: "one" });
+  root.append(head, field);
+  field.addEventListener("input", () => { box.typed.set(r.id, field.value); passTyped(box); });
+  field.addEventListener("keydown", (e) => boxKeys(box, e, () => sendBox(box)));
+  takesFiles(field, (files) => attach(box, files, field));
+  box.replies.append(root);
+  const made = { root, field };
+  box.fields.set(r.id, made);
+  return made;
+}
+
 function showBox(box, u) {
   const { state, title } = Box.boxState(u, enterSends()), panes = Box.panesOf(u);
   showOffer(box, u);
+  showReplies(box);
   box.root.dataset.state = state;
   for (const b of [box.pick, box.jump, box.close]) b.hidden = !panes;
   box.acts.hidden = !panes?.reached;
@@ -2894,9 +2941,10 @@ function boxOf(U) {
   const line = Object.assign(document.createElement("div"), { className: "line" });
   line.append(area, send);
   const composer = Object.assign(document.createElement("div"), { className: "composer" });
-  composer.append(line, foot);
+  const replies = Object.assign(document.createElement("div"), { className: "replies" });
+  composer.append(replies, line, foot);
   root.append(bar, composer, picker);
-  const box = { unit: U, root, how, offer, area, acts, pick, jump, close, held: null, sending: false, closes: null, stuck: null, unsaved: unsaved !== null };
+  const box = { unit: U, root, how, offer, area, replies, fields: new Map(), typed: new Map(), acts, pick, jump, close, held: null, sending: false, closes: null, stuck: null, unsaved: unsaved !== null };
   pick.addEventListener("click", () => picker.click());
   picker.addEventListener("change", () => {
     if (picker.files.length) attach(box, [...picker.files]);
@@ -2907,18 +2955,20 @@ function boxOf(U) {
   close.addEventListener("click", () => closePanes(box));
   boxes.set(U, box);
   area.addEventListener("input", () => { keepDraft(box); sessionWin(box.unit)?.waitingWords?.(); }); // the page's review shows the words below its batch
-  // Only the user's own Enter sends, never one a page in the tab made up.
-  area.addEventListener("keydown", (e) => {
-    const does = e.isTrusted && !e.isComposing && Box.boxKey(e, enterSends(), reviewing(box.unit));
-    if (!does) return;
-    e.preventDefault();
-    if (does === "leave review") closeReview(box);
-    else if (does !== "nothing") sendBox(box, does === "alone");
-  });
+  area.addEventListener("keydown", (e) => boxKeys(box, e, (alone) => sendBox(box, alone)));
   takesFiles(area, (files) => attach(box, files));
   showBox(box, unit(U));
   syncDraft(box);
   return box;
+}
+
+// Only the user's own Enter sends, never one a page in the tab made up.
+function boxKeys(box, e, send) {
+  const does = e.isTrusted && !e.isComposing && Box.boxKey(e, enterSends(), reviewing(box.unit));
+  if (!does) return;
+  e.preventDefault();
+  if (does === "leave review") closeReview(box);
+  else if (does !== "nothing") send(does === "alone");
 }
 
 // An action, to the hub of the host it acts on: a JSON body names its unit as the tab keys it, and the answer names a
@@ -2932,7 +2982,8 @@ const post = (host, path, body, type = "application/json") =>
 const postAlone = (host, path, body) => alone("change", host, () => post(host, path, body));
 
 async function sendBox(box, alone = false) {
-  const text = box.area.value, staged = stagedOn(box.unit), sends = (alone) => Box.sends(text, { stuck: box.stuck?.typed ?? null, alone, reviewing: reviewing(box.unit), staged });
+  if (!alone && box.fields.size && !repliesOn(box.unit)) return tell(box, "not sent: the session page, which keeps your replies, is still loading", true);
+  const text = box.area.value, staged = stagedOn(box.unit), sends = (alone) => Box.sends(text, { stuck: box.stuck?.typed ?? null, alone, reviewing: reviewing(box.unit), staged, replies: repliesOn(box.unit)?.length });
   let does = sends(alone);
   if (does === "review") does = openReview(box) ? null : sends(true); // a page of an mx from before it has no review
   if (does === "enter") return enterAgain(box);
@@ -2946,14 +2997,17 @@ async function sendBox(box, alone = false) {
 // The session page's review, by the page's own controls, the keyboard staying in the box; on a phone it goes down, so
 // the review has the room. Opening answers whether the review shows: a page of an mx from before it has none.
 const reviewing = (U) => !!sessionWin(U)?.waitingReviewing?.();
+const typedIn = (box): HTMLElement => [...box.fields.values()].find(({ field }) => field === document.activeElement)?.field ?? box.area;
 function openReview(box) {
+  const field = typedIn(box); // the page takes the focus as it opens
   sessionDoc(box.unit)?.querySelector('[data-act="review"]')?.click();
-  phone() ? box.area.blur() : box.area.focus();
+  phone() ? field.blur() : field.focus();
   return reviewing(box.unit);
 }
 function closeReview(box) {
+  const field = typedIn(box);
   sessionDoc(box.unit)?.getElementById("card-dialog")?.click(); // its backdrop, which closes a card under the review too
-  box.area.focus();
+  field.focus();
 }
 
 // Into the session's pane as one message: `text`, which carries `typed`, the box's words as they stood, cleared from
@@ -3020,6 +3074,8 @@ window.hubWaiting = {
   stagedOf: ofUnit((U, win, session) => postAlone(hostOf(U), "/api/staged", { unit: session })),
   stageOn: ofUnit((U, win, session, doc) => postAlone(hostOf(U), "/api/staged", { unit: session, staged: doc, by: null })),
   words: ofUnit((U) => boxOf(U).area.value),
+  boxed: ofUnit((U) => boxOf(U).root.dataset.state !== "none"), // whether the box shows the page's replies, for the user to type in
+  reply: ofUnit((U, win, id) => { const box = boxOf(U); showReplies(box); box.fields.get(id)?.field.focus(); }),
   drop: ofUnit((U, win, file) => saveFile(hostOf(U), keyOf(U), file)), // answers {ok, path}, or {ok: false, error}
   send: ofUnit(async (U, win) => {
     if (!(Date.now() - (gestured.get(win.document) ?? 0) < GESTURE_MS)) return { ok: false, error: "a send wants your own key or click on the page" };
@@ -3033,7 +3089,7 @@ function sendBatch(U) {
   if (!text) return { ok: false, error: "nothing to send" };
   return typeInto(box, text, typed, async () => {
     if (!batch) return;
-    const inBox = document.activeElement === box.area;
+    const inBox = box.root.contains(document.activeElement);
     await sessionWin(U)?.waitingSent?.(batch); // the page as it is now: a render may have reloaded it while the send was under way
     if (inBox && !phone()) box.area.focus(); // the page takes the keyboard to its tasks
   });
@@ -3102,6 +3158,7 @@ function showSent(U, doc = sessionDoc(U), rendered = true) {
   }), turns = doc.querySelector(".turns");
   section.dataset.drawn = JSON.stringify(turn);
   was ? was.replaceWith(section) : turns ? turns.prepend(section) : doc.body.append(section);
+  doc.defaultView.linkQuotes?.(section);
   const text = section.querySelector(".said-text");
   if (text.classList.contains("clamped") && text.scrollHeight <= text.clientHeight + 2) {
     text.classList.remove("clamped");
@@ -3235,7 +3292,7 @@ function takesFiles(area, take) {
 const saveFile = (host, key, file) =>
   post(host, `/api/drop?${key ? `unit=${encodeURIComponent(key)}&` : ""}name=${encodeURIComponent(file.name)}`, file, "application/octet-stream");
 
-const attach = (box, files) => saveInto(box.area, hostOf(box.unit), keyOf(box.unit), files, (text, refused) => tell(box, text, refused));
+const attach = (box, files, into = box.area) => saveInto(into, hostOf(box.unit), keyOf(box.unit), files, (text, refused) => tell(box, text, refused));
 
 // `files` saved as saveFile saves one, their paths put into
 // `area` in place of what was selected as they came; `say` reports how it goes. Typing goes on meanwhile: the place moves

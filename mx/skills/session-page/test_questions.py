@@ -44,7 +44,7 @@ def test_a_question_of_the_context_before_leads_to_that_contexts_page_and_so_do_
     assert [a["href"] for a, _ in anchors(found["Why is the pump loud?"])] == [f"{(there / 'index.html').as_uri()}#t01", "#t01"]
     assert [a["href"] for a, _ in anchors(found["Is the lamp on?"])] == [
         f"{(there / 'index.html').as_uri()}#t01", (there / "show" / "lamp.html").as_uri(), f"{(there / 'index.html').as_uri()}#t01"]
-    assert FIRST[:8] in re.search(r'data-words="([^"]*)"', found["Is the lamp on?"])[1], "asked again, it says whose turn it was"
+    assert FIRST[:8] in re.search(r'data-place="([^"]*)"', found["Is the lamp on?"])[1], "a reply to it says whose turn it was"
 
 
 def test_only_what_an_earlier_context_answered_is_one_of_the_earlier_questions() -> None:

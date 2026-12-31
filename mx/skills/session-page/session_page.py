@@ -2431,7 +2431,7 @@ ICONS = {
     "history": svg('<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>', 14),
     "what": svg('<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>'),
     "pin": svg('<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>', 15),
-    "again": svg('<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>', 14),
+    "reply": svg('<path d="M20 18v-2a4 4 0 0 0-4-4H4"/><path d="m9 17-5-5 5-5"/>', 14),
     "clock": svg('<path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/>', 14),
     "person": svg('<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>', 14),
     "agent": svg('<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>', 14),
@@ -2611,7 +2611,7 @@ def answered_list(session: Session) -> str:
 
 def asks_list(v: View) -> str:
     """The questions the user asked to understand something, each opening to their words, its answer and the turn it came
-    from. asks.js orders them, pins them, folds those an earlier context answered (`data-earlier`) and stages one to be asked again."""
+    from. asks.js orders them, pins them, folds those an earlier context answered (`data-earlier`) and stages the reader's reply to one."""
     if not v.asked and v.behind == Behind():
         return ""
     before = [context.name for context in sessions_before(v.session.directory)]
@@ -2640,11 +2640,11 @@ def ask_row(q: Asked, own: Path) -> str:
     places = link("asked in", q.place) if q.answered in (None, q.place) else link("asked in", q.place) + link("answered in", q.answered)
     answer = f'<div class="prose">{answer_html(q.answer, q.answered.context, own)}</div>' if q.answered else '<p class="ask-none">No answer yet.</p>'
     return f"""
-<details class="ask" data-ask="{esc(q.id)}" data-turn="{q.place.turn}" data-context="{"" if here else esc(q.place.context.name)}" data-from="{"" if here else q.at[:10]}" data-earlier="{int(bool(q.answered) and q.answered.context != own)}" data-answered="{int(bool(q.answer))}" data-words="{esc(f"Again, from {named_turn(q.place)}{came}: {q.words}")}">
+<details class="ask" data-ask="{esc(q.id)}" data-turn="{q.place.turn}" data-context="{"" if here else esc(q.place.context.name)}" data-from="{"" if here else q.at[:10]}" data-earlier="{int(bool(q.answered) and q.answered.context != own)}" data-answered="{int(bool(q.answer))}" data-place="{esc(named_turn(q.place) + came)}" data-words="{esc(q.words)}">
   <summary><span class="v-num ask-turn"{"" if q.place.number else f' role="img" aria-label="{named_turn(q.place)}"'}{tip(f"{named_turn(q.place)[0].upper()}{named_turn(q.place)[1:]}{came}{chr(10)}{headline_of(q.place)}")}>{q.place.number or ICONS["note"]}</span><span class="ask-state" role="img"></span><span class="ask-title"><span class="ask-q">{strip_links(inline(q.title, paths=False))}</span>{"" if q.answer else ' <span class="ask-says">no answer yet</span>'}</span><button type="button" class="ib ask-pin" data-ask-act="pin" aria-keyshortcuts="s">{ICONS["pin"]}</button></summary>
   <div class="ask-body"><p class="ask-words">{esc(q.words)}</p>{answer}
   <p class="ask-places">{places}</p>
-  <p class="ask-acts"><button type="button" class="ask-act" data-ask-act="pin">{ICONS["pin"]}<span></span></button><button type="button" class="ask-act" data-ask-act="again" aria-keyshortcuts="w">{ICONS["again"]}<span></span></button></p></div>
+  <p class="ask-acts"><button type="button" class="ask-act" data-ask-act="pin">{ICONS["pin"]}<span></span></button><button type="button" class="ask-act" data-ask-act="reply" aria-keyshortcuts="w">{ICONS["reply"]}<span>reply</span></button></p></div>
 </details>"""
 
 

@@ -8,7 +8,7 @@ These do not belong on it:
 - a request for work, even one worded as a question (`can you fix …`);
 - a thought aloud, a proposal, or a wish, even one that ends on `right?` or `I don't know`, unless they ask the agent to confirm a fact;
 - swearing, and a question they answer themselves in the next words;
-- lines they quote from the agent (they open with `>`), and pasted output of a program.
+- lines they quote (they open with `>`), and pasted output of a program. A quote headed `Again, my question from …` is the exception: they ask it once more, and the quoted words are theirs.
 
 Ask of each: would they miss it if no answer came? Two questions on one point are one entry; two points in one breath are two.
 

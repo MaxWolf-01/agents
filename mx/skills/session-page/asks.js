@@ -1,10 +1,10 @@
 // What the reader asked to understand something: the list under their tasks. page.js, which comes after it, keeps what
-// is marked and staged here with the rest of the staging (`state.asks`, `state.again`), and its `draw` draws the list.
+// is marked and staged here with the rest of the staging (`state.asks`, `state.replies`), and its `draw` draws the list.
 //
 // A question is pinned until the reader marks it seen, which is a press of its own: opening one only reads it.
 // One that an earlier context answered stands in a fold below the others, unless the reader pinned it from there.
-// `state.asks[id]`: {seen: marked seen, read: opened with its answer there, kept: pinned from the fold}. `state.again[id]`:
-// the text that asks it again.
+// `state.asks[id]`: {seen: marked seen, read: opened with its answer there, kept: pinned from the fold}. `state.replies[id]`:
+// {from: the turn it was asked in, quote: the reader's words there, words: what they reply}, no words where they ask it again.
 const asks = (() => {
   const box = document.getElementById("asks"), list = document.getElementById("asks-list")
   const fold = document.getElementById("asks-earlier"), foldHead = fold?.querySelector("summary")
@@ -37,14 +37,17 @@ const asks = (() => {
     draw()
     return true
   }
-  const again = (row) => {
+  const reply = (row) => {
     if (reading()) return
-    const id = idOf(row), staged = id in state.again
-    if (staged) delete state.again[id]
-    else state.again[id] = row.dataset.words
-    persist()
+    const id = idOf(row)
+    if (!(id in state.replies)) {
+      state.replies[id] = { from: row.dataset.place, quote: row.dataset.words, words: "" }
+      persist()
+    }
     draw()
-    say(staged ? "taken out of your next message" : "goes with your next message: r shows it, to edit or take out")
+    if (boxed()) return hub.reply(window, id)
+    openReview()
+    ;[...review.querySelectorAll(".reply-to")].find((one) => one.dataset.reply === id).querySelector("textarea").focus()
   }
   const pin = (row) => {
     const all = stops(), n = all.indexOf(headOf(row)), held = row.contains(document.activeElement)
@@ -93,19 +96,17 @@ const asks = (() => {
   }
   const set = (el, title, more) => { el.dataset.tip = `${title}\n${more}`; el.setAttribute("aria-label", title) }
   const drawRow = (row) => {
-    const as = stateOf(row), up = pinned(row), staged = idOf(row) in state.again
+    const as = stateOf(row), up = pinned(row), staged = idOf(row) in state.replies
     row.dataset.state = as
     row.classList.toggle("seen", !up)
     set(row.querySelector(".ask-state"), ...MEANS[as])
-    const [icon, word] = row.querySelectorAll('[data-ask-act="pin"]'), act = row.querySelector('[data-ask-act="again"]')
+    const [icon, word] = row.querySelectorAll('[data-ask-act="pin"]'), act = row.querySelector('[data-ask-act="reply"]')
     const [title, more, does] = PIN[`${earlier(row) ? "earlier" : "own"} ${up ? "pinned" : "not"}`]
     set(icon, title, `${more} s does it too.`)
     word.lastElementChild.textContent = does
     word.dataset.tip = icon.dataset.tip
     act.classList.toggle("on", staged)
-    act.setAttribute("aria-pressed", staged)
-    act.lastElementChild.textContent = staged ? "goes with your next message" : "ask again with your next message"
-    act.dataset.tip = staged ? "Take it out\nIt is staged for your next message; r shows it." : "Ask again\nStages your question, in your words and with its turn, for your next message. You can edit it there or take it out. Nothing is sent now."
+    act.dataset.tip = staged ? "Go to your reply\nIt goes with your next message. w does it too." : "Reply\nQuotes this question where you type, for your words under it. With none, it is asked again. Nothing is sent now. w does it too."
   }
   const drawAll = () => { if (box) { rows.forEach(drawRow); drawList(); window.dispatchEvent(new Event("asks")) } }
 
@@ -116,7 +117,7 @@ const asks = (() => {
       if (!act) return
       e.preventDefault()
       const row = act.closest(".ask")
-      act.dataset.askAct === "pin" ? pin(row) : again(row)
+      act.dataset.askAct === "pin" ? pin(row) : reply(row)
     })
     fold.addEventListener("toggle", () => refade())
     rows.forEach((row) => row.addEventListener("toggle", () => {
@@ -137,40 +138,112 @@ const asks = (() => {
   // the question the focus is in, or the fold whose head has it
   const here = () => document.activeElement?.closest?.(".ask") ?? (foldHead && document.activeElement === foldHead ? fold : null)
 
-  // ---- what is asked again, in the batch
+  // ---- the replies, in the batch
 
-  const texts = () => Object.values(state.again).map((text) => text.trim()).filter(Boolean)
-  const titleOf = (id) => rows.find((row) => idOf(row) === id)?.querySelector(".ask-q").textContent || "your question"
-  const reviewed = () => Object.entries(state.again).map(([id, text]) =>
-    `<div class="again" data-again="${esc(id).replace(/"/g, "&quot;")}"><textarea class="note-in" rows="2" aria-label="ask again: ${esc(titleOf(id)).replace(/"/g, "&quot;")}">${esc(text)}</textarea>` +
-    `<button type="button" class="ask-act" data-tip="Take it out\nIt stays in the list of what you asked.">${rows[0]?.querySelector('[data-ask-act="again"] svg').outerHTML || ""}take it out</button></div>`).join("")
-  const editing = () => !!document.activeElement?.closest?.(".again textarea")
-  review.addEventListener("input", (e) => {
-    const one = e.target.closest(".again")
-    if (!one || reading()) return
-    state.again[one.dataset.again] = e.target.value
+  const flat = (text) => text.split(/\s+/).filter(Boolean).join(" ")
+  const attr = (text) => esc(text).replace(/"/g, "&quot;")
+  const rowOf = (id) => rows.find((row) => idOf(row) === id)
+  // a turn is named as this page names it, where the question is still listed
+  const fromOf = (id) => rowOf(id)?.dataset.place ?? state.replies[id].from
+  const replies = () => Object.entries(state.replies).map(([id, r]) => ({ id, from: fromOf(id), quote: flat(r.quote), words: r.words }))
+  // What the session gets of one, which `quotes` below reads back in the message sent.
+  const HEAD = /^(?:On|Again,) my question from (turn (\d+)|the turn of [\d-]+ [\d:]+)(?: of session (\w+) \([\d-]+\))?:$/
+  const written = ({ from, quote, words }) => {
+    const own = words.trim()
+    if (!quote) return own
+    return `${own ? "On" : "Again,"} my question from ${from}:\n> ${quote}${own && `\n\n${own}`}`
+  }
+  const texts = () => replies().map(written).filter(Boolean)
+  const setWords = (id, words) => {
+    if (!(id in state.replies) || state.replies[id].words === words) return
+    if (words === null) delete state.replies[id]
+    else state.replies[id].words = words
     persist()
+  }
+  // Whether the hub's box holds the replies; the review does where it cannot.
+  const boxed = () => hub?.boxed?.(window) === true
+  const unboxed = () => (boxed() ? 0 : texts().length)
+  const quoted = ({ from, quote }) => quote && `<button type="button" class="quoted" data-tip="Go to the question\nIn its turn.">` +
+    `<span class="v-meta">${esc(from)}</span><span class="quoted-words">${esc(quote)}</span></button>`
+  const reviewed = () => boxed() ? "" : replies().map((r) =>
+    `<div class="reply-to" data-reply="${attr(r.id)}">${quoted(r)}<button type="button" class="ib" data-out aria-label="take the reply out" data-tip="Take it out\nThe question stays in the list of what you asked.">${document.querySelector("#card-dialog [data-act=close] svg").outerHTML}</button>` +
+    `<textarea class="note-in" rows="1" aria-label="your reply to: ${attr(r.quote)}" placeholder="your reply; empty, the question is asked again">${esc(r.words)}</textarea></div>`).join("")
+  const editing = () => !!document.activeElement?.closest?.(".reply-to textarea")
+  review.addEventListener("input", (e) => {
+    const one = e.target.closest(".reply-to")
+    if (!one || reading()) return
+    setWords(one.dataset.reply, e.target.value)
     waitingWords()
   })
-  review.addEventListener("focusout", (e) => {
-    if (!e.target.closest(".again textarea")) return
-    for (const [id, text] of Object.entries(state.again)) if (!text.trim()) { delete state.again[id]; persist() }
-    setTimeout(settle)
-  })
+  review.addEventListener("focusout", (e) => { if (e.target.closest(".reply-to textarea")) setTimeout(settle) })
   const settle = () => {
     // a redraw between a button's press and its release takes the click
     if (review.matches(":active")) return addEventListener("pointerup", () => setTimeout(settle), { once: true })
     if (!reloadWouldLose()) { draw(); if (hub) parent.pageFree?.(window) }
   }
   review.addEventListener("click", (e) => {
-    const b = e.target.closest(".again .ask-act")
+    const b = e.target.closest(".reply-to button")
     if (!b || reading()) return
-    delete state.again[b.closest(".again").dataset.again]
-    persist()
+    const id = b.closest(".reply-to").dataset.reply
+    if (b.matches(".quoted")) return toReplied(id)
+    setWords(id, null)
     draw()
     review.focus({ preventScroll: true })
   })
-  const sent = (text) => { for (const [id, asked] of Object.entries(state.again)) if (text.includes(`\n${asked.trim()}\n`)) delete state.again[id] }
+  const sent = (text) => { for (const r of replies()) if (written(r) && text.includes(`\n${written(r)}\n`)) delete state.replies[r.id] }
+
+  // What a page's staging holds of them; a page from before there were replies kept each question asked again as a text, `again`.
+  const ASKED_AGAIN = /^Again, from (?:turn \d+|the turn of [\d-]+ [\d:]+)(?: of session \w+ \([\d-]+\))?: /
+  const kept = (doc) => ({
+    ...Object.fromEntries(Object.entries(doc?.again || {}).filter(([, text]) => text.trim()).map(([id, text]) => {
+      const row = rowOf(id), quote = row?.dataset.words ?? ""
+      return [id, { from: row?.dataset.place ?? "", quote, words: row && text.replace(ASKED_AGAIN, "") === quote ? "" : text }]
+    })),
+    ...doc?.replies,
+  })
+
+  // ---- from a quote to its question
+
+  const OWN = document.getElementById("session-id").dataset.session
+  const contextOf = (block) => block.dataset.context ?? OWN
+  // The turn, with the reader's message in it open where the words stand.
+  const toWords = async (context, turn, words) => {
+    if (open) closeDialog()
+    if (context === OWN) await reveal(turn)
+    else if (location.protocol !== "file:" && ends.some((end) => end.dataset.context === context)) await toContext(context, turn)
+    const block = blocks.find((b) => contextOf(b) === context && (b.dataset.turn ?? b.id) === turn)
+    if (!block) return say("the turn it was asked in is not on this page")
+    const said = block.querySelector(".said.you")
+    if (!said) return
+    said.open = true
+    const at = [...said.querySelectorAll(".msg > p")].find((p) => flat(p.innerText).includes(flat(words))) ?? said
+    scrollTo(offsetIn(at) - MARGIN)
+  }
+  const toAsked = (id, words) => {
+    const [context, asked] = id.split("/")
+    return toWords(context, asked.slice(0, asked.lastIndexOf(".")), words)
+  }
+  const toReplied = (id) => toAsked(id, state.replies[id].quote)
+
+  // Each quote in the messages sent, as the control the reader had before the send. What it stands for stays in the text,
+  // which the hub holds against the message it sent.
+  const quotes = (within) => {
+    for (const p of within.querySelectorAll(".said.you .msg > p, #hub-sent .msg > p")) {
+      const [head, br, quote] = p.childNodes, [whole, from, number, session] = head?.data?.match(HEAD) ?? []
+      if (!whole || br?.nodeName !== "BR" || !quote?.data?.startsWith("> ")) continue
+      const words = quote.data.slice(2)
+      const link = Object.assign(el("button", "quoted", ""), { type: "button" })
+      link.dataset.tip = "Go to the question\nIn its turn."
+      link.append(el("span", "v-meta", whole), Object.assign(el("span", "", "> "), { hidden: true }), el("span", "quoted-words", words))
+      link.addEventListener("click", () => {
+        const block = link.closest("[data-block]")  // none around what the hub sent just now
+        const context = session ? ends.find((end) => end.dataset.context.startsWith(session))?.dataset.context : block ? contextOf(block) : OWN
+        const row = rows.find((row) => idOf(row).startsWith(`${context}/`) && row.dataset.place.startsWith(from) && flat(row.dataset.words) === words)
+        row ? toAsked(idOf(row), words) : toWords(context, `t${number}`, words)
+      })
+      p.replaceWith(link)
+    }
+  }
 
   // What was marked and staged on the pages of the contexts before this one, the nearest first, comes along once. What is
   // staged there leaves that page, or both would send it.
@@ -180,10 +253,11 @@ const asks = (() => {
       try {
         const doc = await stagedOf(session)
         state.asks = { ...doc.asks, ...state.asks }
-        state.again = { ...doc.again, ...state.again }
+        const came = kept(doc)
+        state.replies = { ...came, ...state.replies }
         state.brought = [...state.brought, session]
         if (!(await persist())) continue
-        if (Object.keys(doc.again || {}).length) await stageOn(session, { ...doc, again: {} })
+        if (Object.keys(came).length) await stageOn(session, { ...doc, again: {}, replies: {} })
       } catch (e) {
         if (!e.message.startsWith("no unit")) say(`what you marked before the handoff may not all be here: ${e.message}`)
       }
@@ -191,7 +265,7 @@ const asks = (() => {
   }
 
   return {
-    draw: drawAll, here, pin, again, texts, reviewed, editing, sent, bring, step, rows, stateOf, MEANS,
+    draw: drawAll, here, pin, reply, replies, setWords, toReplied, texts, unboxed, reviewed, editing, sent, kept, quotes, bring, step, rows, stateOf, MEANS,
     open: () => ({ rows: rows.filter((row) => row.open).map(idOf), fold: !!fold?.open }),
     reopen: ({ rows: ids, fold: unfolded }) => {
       if (fold) fold.open = unfolded
