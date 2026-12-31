@@ -7,7 +7,7 @@
 # where the bugs live. `pgrep -f <pattern>` matches the waiting shell's own
 # command line and loops forever. `job wait` is that predicate, written once.
 #
-# Usage: job run  <name> [--on MACHINE] [--cwd DIR] [--awake] [--tty] [--until-stopped] [--only-failure] [--as TEXT] -- <command> [args...]
+# Usage: job run  <name> [--on MACHINE] [--cwd DIR] [--awake] [--tty] [--ask-first] [--until-stopped] [--only-failure] [--as TEXT] -- <command> [args...]
 #        job call <name> [--on MACHINE] [--cwd DIR] [--within SECS | --no-window] [--as TEXT] -- <command> [args...]
 #        job wait <name> [wait-flags]
 #        job wait --status FILE --log FILE [--pid PID] [wait-flags]
@@ -16,6 +16,7 @@
 #        job log  <name> [--prev] [lines|all]
 #        job stop <name>
 #        job rm   <name>
+#        job start <name>
 #        job touch waits|absent <pid> [HOST] | made|missed <name>
 #        job mail [--json | --plain]
 #        job mail stop | start | again <name>
@@ -54,6 +55,12 @@
 #          --tty, once the command asks.
 #          Either way a job waits for the user from an ask to their answer
 #          (Asks, below).
+#          --ask-first has the command wait until the user starts it, by the
+#          Start button of the ask (Asks, below) or by Enter in the pane. It is
+#          for a command whose own ask gives up while they are away, as a
+#          sudo's for a touch does. What takes long and needs nobody, as a
+#          build, runs before it in a job of its own. A job stopped before its
+#          start never ran the command.
 #          --until-stopped says the command never ends by itself, as a server
 #          or a watcher does not: `running` lists it as such, and no reminder
 #          (Messages, below) says that it still runs.
@@ -134,6 +141,8 @@
 #          of its end that waits already is still read
 #          Refused where the job runs and its session is not to be found, as
 #          after its tmux server died: `job stop` ends such a job
+#   start  what the Start button of an `--ask-first` job runs, on the job's
+#          machine. Exit 64 where the job waits for no start
 #   mail   inspect and control job mail deliveries on this machine: list what
 #          waits, for whom, since when and why (`--json` or `--plain`), hold or
 #          resume deliveries (`stop` / `start`) without losing any end, or send
@@ -154,7 +163,7 @@
 # `hosts targets` lists, and every answer names the machine. MACHINE is one of
 # those, `user@host`, or its host alone where one user of it is listed. Where
 # more than one holds a name, the answer lists each as <name>@<machine>, which
-# stands for the name in every command but `mail` and `touch`. A job of this machine is
+# stands for the name in every command but `mail`, `touch` and `start`. A job of this machine is
 # answered without waiting for the others: which names they hold is known from
 # when they last answered, and one whose last answer is over 5 minutes old is
 # asked again behind this one, at most every 5 minutes while it stays silent.
@@ -197,6 +206,7 @@
 # `running` says so and `notify`, where it is on PATH, shows the user what it
 # has room for: the job's tmux session with a button that switches their tmux
 # client to it, the host, the command and the agent's session that asked.
+#   start    begins and ends as `run --ask-first` says
 #   typed    begins as the command reads from the pane's terminal or changes its
 #            settings (a sudo or ssh prompt), which it does from the background,
 #            so that the kernel stops it; it is then given the terminal. Ends at
@@ -297,7 +307,7 @@
 #            for this run), started, cwd,
 #            awake, waits (since when the job waits for the user, else empty; it
 #            waits only while it has no status file and its runner lives), asks
-#            (typed or touch, what it waits for, else empty), tty (always 0, for
+#            (start, typed or touch, what it waits for, else empty), tty (always 0, for
 #            a `call --on` from a machine whose mx is 1.4.0 or older, which would
 #            lose the output's first line without it),
 #            until_stopped (1 for --until-stopped, else 0),
@@ -314,6 +324,7 @@
 #            cmd last. A call's session, agent, unknown and as are empty
 #            until it leaves its job running
 #   marks    the lock held while meta's waits and asks are changed
+#   start    a fifo, there while an --ask-first job waits for its start, which a line written to it is
 #   unnamed  the ask that is up without the session that asks, as none is known yet
 #   kept     the messages that could not be handed to `session-message`, each under the line saying when and why
 #   untold   why no message told the agent the job's end, where none had to
@@ -463,12 +474,13 @@ born_of() { # <pid>
 cmd_run() {
     [ $# -ge 1 ] || die "run needs a name"
     paths "$1"; shift
-    cwd=$PWD awake=0 tty=0 until_stopped=0 only_failure=0 call=0 as=
+    cwd=$PWD awake=0 tty=0 ask_first=0 until_stopped=0 only_failure=0 call=0 as=
     while [ $# -gt 0 ]; do
         case $1 in
             --cwd)       cwd=${2:-} ; shift 2 || die "--cwd needs a directory" ;;
             --awake)     awake=1; shift ;;
             --tty)       tty=1; shift ;;
+            --ask-first) ask_first=1; shift ;;
             --until-stopped) until_stopped=1; shift ;;
             --only-failure) only_failure=1; shift ;;
             --as)        as=${2:-}; shift 2 || die "--as needs a text" ;;
@@ -498,6 +510,7 @@ cmd_run() {
         return
     fi
     echo "started $name  pid=$(metaval pid "$meta")  (tmux attach -t $attaches)"
+    [ "$ask_first" = 0 ] || echo "its command waits for the user to start it, on the card that asks them or by Enter in that session"
     # An answer still to come after that is no failure. Where mx is not installed nobody expects a message, and nothing
     # is said.
     ends_in "$ANSWER_WAIT"
@@ -522,7 +535,7 @@ promise() {
 cmd_call() {
     [ $# -ge 1 ] || die "call needs a name"
     paths "$1"; shift
-    cwd=$PWD awake=0 tty=0 until_stopped=0 only_failure=0 call=1 as= within=30 window=1
+    cwd=$PWD awake=0 tty=0 ask_first=0 until_stopped=0 only_failure=0 call=1 as= within=30 window=1
     while [ $# -gt 0 ]; do
         case $1 in
             --within)    within=${2:-}; shift 2 || die "--within needs seconds" ;;
@@ -691,8 +704,8 @@ start() {
     # command asking for the terminal, which a shell cannot undo.
     # The shell enters the directory itself, and not by -c: tmux reads a format in the directory it is given, so it takes
     # `C#Sharp` for another name, and starts the pane in the home directory, without a word, where it finds none.
-    line=$(printf 'CDPATH= cd -- %q || exit 1; resume() { [ $? != 148 ] || { fg; resume; }; }; JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_UNTIL_STOPPED=%q JOB_ONLY_FAILURE=%q JOB_CALL=%q JOB_CALLER=%q %q %q __exec %q; resume >/dev/null 2>&1; exec -l "$SHELL"' \
-        "$cwd" "$state_root" "$awake" "$tty" "$until_stopped" "$only_failure" "$call" "$$" "$BASH" "$self" "$name")
+    line=$(printf 'CDPATH= cd -- %q || exit 1; resume() { [ $? != 148 ] || { fg; resume; }; }; JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_ASK_FIRST=%q JOB_UNTIL_STOPPED=%q JOB_ONLY_FAILURE=%q JOB_CALL=%q JOB_CALLER=%q %q %q __exec %q; resume >/dev/null 2>&1; exec -l "$SHELL"' \
+        "$cwd" "$state_root" "$awake" "$tty" "$ask_first" "$until_stopped" "$only_failure" "$call" "$$" "$BASH" "$self" "$name")
     tmux new-session -d -P -F '#{pid} #{session_id} #{pane_id} #{socket_path}' -s "$session" \
         /usr/bin/env --default-signal=TTIN,TTOU "$BASH" -mc "$line" > "$session_file" {starting}>&- || {
         tmux has-session -t "=$session" 2>/dev/null && die "a tmux session $session exists that this job has no record of creating; close it or pick another name"
@@ -861,7 +874,7 @@ as_caller() { PERL_BADLANG=0 perl -e "$in_env" <(printf '%s\0' "${caller_env[@]}
 # state, and must mean something really did go wrong.
 cmd_exec() {
     paths "$1"; shift
-    awake=${JOB_AWAKE:-0} tty=${JOB_TTY:-0} until_stopped=${JOB_UNTIL_STOPPED:-0} only_failure=${JOB_ONLY_FAILURE:-0} call=${JOB_CALL:-0}
+    awake=${JOB_AWAKE:-0} tty=${JOB_TTY:-0} ask_first=${JOB_ASK_FIRST:-0} until_stopped=${JOB_UNTIL_STOPPED:-0} only_failure=${JOB_ONLY_FAILURE:-0} call=${JOB_CALL:-0}
     # What own_session reads, as tmux tells it to the pane: this runner can be here before the file is written.
     session_id=\$${TMUX##*,} socket=${TMUX%,*} pane_id=$TMUX_PANE
     server_pid=${socket##*,} socket=${socket%,*}
@@ -911,7 +924,8 @@ cmd_exec() {
         read -r -t 5 _ <&"$watching"
         exec {watching}>&-
     fi
-    [ "$tty" = 0 ] || introduce
+    [ "$tty$ask_first" = 00 ] || introduce
+    [ "$ask_first" = 0 ] || await_start "$@" || set -- sh -c 'exit "$0"' "$?"
     # nosleep holds a systemd inhibitor for the command's lifetime and is a
     # no-op where there is nothing to inhibit, so it costs nothing to always
     # ask for it and saves the run that would have been suspended mid-flight.
@@ -1211,12 +1225,12 @@ terminal_to() {
 
 # --- a job that waits on the user
 
-# What the job waits for is in its meta: `waits`, since when, and `asks`, `typed` or `touch`, whichever asked last. An
+# What the job waits for is in its meta: `waits`, since when, and `asks`, `start`, `typed` or `touch`, whichever asked last. An
 # answer ends the wait only where it answers that one: a password asked for once a touch was given up outlasts the touch.
 
 introduced= keeper= asks= handed=  # the runner's
 
-# mark_up <typed|touch> <host> <command>: the job waits on the user, for <command> to go on on <host>.
+# mark_up <start|typed|touch> <host> <command>: the job waits on the user, for <command> to go on on <host>.
 mark_up() {
     local lock since
     lock_marks
@@ -1232,11 +1246,11 @@ mark_up() {
     exec {lock}>&-
 }
 
-raise_ask() { # <typed|touch> <host> <command>
+raise_ask() { # <start|typed|touch> <host> <command>
     local asking says=()
     asking=$(metaval session "$meta")
     [ -z "$asking" ] || says+=(--session "$asking")
-    [ "$1" != touch ] || says+=(--touch)
+    [ "$1" = typed ] || says+=("--$1")
     for_caller env TMUX="$socket,$server_pid,${session_id#?}" notify raise "job-$name" --while "$runner" --tmux "$attaches" \
         --job "$name" "${says[@]}" --host "$2" --command "$(printf '%s' "$3" | redact)" "$session waits for you" 2>/dev/null
 }
@@ -1257,7 +1271,7 @@ name_asker() {
     exec {lock}>&-
 }
 
-# mark_down <typed|touch>: the user has answered it.
+# mark_down <start|typed|touch>: the user has answered it.
 mark_down() {
     local lock
     lock_marks
@@ -1274,6 +1288,30 @@ lock_marks() { exec {lock}>"$dir/marks" && PERL_BADLANG=0 perl -e 'open my $l, "
 
 # The runner acts on its caller's behalf, and `job touch` on its own.
 for_caller() { if [ -n "${caller_env[*]-}" ]; then as_caller "$@"; else "$@"; fi; }
+
+# Returns once the user has started <command>..., and where they ended the job instead, with the exit of a command that signal ends.
+await_start() { # <command>...
+    local starts halted=
+    trap 'halted=130' INT
+    trap 'halted=143' TERM
+    trap 'halted=129' HUP
+    # Held open from before the button is there, so that a click is never written to nobody.
+    rm -f "$dir/start"
+    mkfifo "$dir/start" && exec {starts}<>"$dir/start" || return
+    printf 'Enter starts: %s\n' "$(printf '%s' "$*" | redact)"
+    mark_up start "$HOSTNAME" "$*"
+    [ -n "$halted" ] || PERL_BADLANG=0 perl -e 'my ($starts, $asked) = (shift, "");
+        open my $tty, "<", "/dev/tty" or exit 1;
+        vec($asked, $_, 1) = 1 for $starts, fileno $tty;
+        select $asked, undef, undef, undef;
+        exit(vec($asked, $starts, 1) || sysread($tty, my $line, 4096) ? 0 : 1)' "$starts" || halted=${halted:-$?}
+    rm -f "$dir/start"
+    exec {starts}>&-
+    mark_down start
+    trap : INT TERM
+    trap - HUP
+    return "${halted:-0}"
+}
 
 # Tells in the pane which session asks, once.
 introduce() {
@@ -2191,6 +2229,13 @@ cmd_touch() {
     esac
 }
 
+cmd_start() {
+    paths "${1:-}"
+    [ -p "$dir/start" ] && runner_lives "$meta" || die "$name waits for no start"
+    # Open for reading too, so that it never waits for a runner that went.
+    echo 1<>"$dir/start"
+}
+
 # Whether the command of the job whose runner is $runner holds the pane's terminal.
 has_terminal() { [ "$(ps -o tpgid= -p "$runner" | tr -d ' ')" != "$runner" ]; }
 
@@ -2249,6 +2294,7 @@ case ${1:-} in
     log)    shift; cmd_log "$@" ;;
     stop)   shift; cmd_stop "$@" ;;
     touch)  shift; cmd_touch "$@" ;;
+    start)  shift; cmd_start "$@" ;;
     rm)     shift; cmd_rm "$@" ;;
     mail)   shift
             mail_py=$(dirname "$(readlink -f "$self")")/../adapters/job_mail.py
