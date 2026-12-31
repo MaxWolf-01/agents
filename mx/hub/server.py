@@ -919,15 +919,15 @@ class Hub:
     def watch_round(self, failing: frozenset[str], force: bool = False) -> frozenset[str]:
         """Tell each listener what changed since it last heard. `failing`, which the round before returned, holds the
         errors since a round last succeeded: each is printed once, and their end once."""
-        with self.kept.lock:
-            watching = list(self.kept.listeners)
-        if not watching and not force:
+        if not self.kept.listeners and not force:
             return failing
         try:
             with self.disk.reading:
                 digest, read = self.units.view_digest(), self.disk.watch.reads
                 stale_qs = self.units.take_stale_listeners()
                 read_at = self.units.last_at
+                with self.kept.lock:
+                    watching = list(self.kept.listeners)  # after the read, so one that joined during it hears of it
                 told = [(q, disk_event(self.kept.seen_by.get(q), digest)) for q in watching]
                 self.kept.seen_by.update((q, [digest]) for q in watching)
         except Exception as e:  # a ticket or page changing under the read: the next round reads it again
