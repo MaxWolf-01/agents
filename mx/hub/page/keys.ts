@@ -42,7 +42,7 @@ const ROWS: readonly Row[] = [
   { acts: { i: "scheme" }, shift: true, words: "the hub's colour scheme, picked on a card at the rail's foot: ← → to another, ↑ ↓ between night, day and the button under them, enter keeps it, esc away. Each kind of page keeps a pick of its own" },
   { keys: "i, I", words: "with the keyboard in no page or field: the hub by day or by night, and the same card" },
   { acts: { w: "closeFocused" }, shift: false, words: "minimize the page (–); the session page still lists it" },
-  { keys: "click its line", words: "in the session page's artefact column: the page back in its pane, or, for one that refuses to be framed (↗), a browser tab" },
+  { keys: "click its line", words: "in the session page's right rail: the page back in its pane, or, for one that refuses to be framed (↗), a browser tab" },
   { keys: "1…9", words: "in the session page: the focused turn's pages, back in their panes" },
   { acts: { w: "restoreLast" }, shift: true, words: "the page minimized last, back in its pane, or as a browser tab for one that refuses to be framed" },
   { keys: "ctrl+alt+ +/-", words: "zoom what holds the keyboard alone: the focused page; the session sidebar while the keyboard is in its page or box; the rail while it is in the rail. The − + at the rail's foot and at the session sidebar's top do the same" },

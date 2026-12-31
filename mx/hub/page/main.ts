@@ -2475,9 +2475,9 @@ $("search").addEventListener("keydown", (e) => {
 // ---- the session page: the unit's list of its pages
 
 // Each artefact link on a session page is marked open, minimized, not opened yet, or as a page that refuses to be
-// framed, and the unit's pages no turn links are listed at the end of its artefact column, so the column holds every
+// framed, and the unit's pages no turn links are listed at the end of its right rail, so the rail holds every
 // page of the unit. The marks are laid over the page the renderer wrote, which reads the same with no hub running. In
-// the column, the mark sits before each line.
+// the rail, the mark sits before each line.
 const MARKS = `
   #artefacts li:has(> .hub-mark) { grid-template-columns: 1.3rem 0.85rem minmax(0, 1fr); column-gap: 0.15rem; }
   .hub-mark { font: 0.8rem/1 ui-monospace, monospace; color: var(--muted, gray); text-align: center; }
@@ -2497,7 +2497,7 @@ function markSessionPage(doc, U) {
   if (section?.dataset.listed !== listed?.props.dataset.listed) {
     const was = (section as HTMLDetailsElement | null)?.open;
     section?.remove();
-    // above the link to the session this one continued, which closes the column
+    // above the link to the session this one continued, which closes the rail
     if (listed) column.insertBefore(Object.assign(mount(listed), { open: was ?? false }), column.querySelector(":scope > .tl-end.previous"));
   }
   const marks = Pages.marksOf(u, state.members);

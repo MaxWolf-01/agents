@@ -68,7 +68,7 @@ superseded:
 
 ## The plan
 
-The session keeps its plan in `plan`, in the directory `session-page` prints: its steps, one line each, which the page's tasks draw in the order the user should look at them. Write it once the work has more than one step, and update it when a step starts, ends or comes to wait on a question. The first `next` lines, in the file's order, stand under what waits on the user as what comes next, so each says what it brings to a reader who saw none of the work.
+The session keeps its plan in `plan`, in the directory `session-page` prints: its steps, one line each, which the page's right rail draws in the file's order, those under way apart from those planned. Write it once the work has more than one step, and update it when a step starts, ends or comes to wait on a question. The rail shows the first few of either and folds the rest, so what the user should see first comes first, and each step says what it brings to a reader who saw none of the work.
 
 ```
 wait  Prototype the new top of the session page | waits Q12 Q13 | see agent/show/top/index.html
@@ -78,7 +78,7 @@ done  Merge the heavy-work line | settles Q14 | landed 2026-12-22 14:05
 ```
 
 - A line is `<state> <text>`, the state `wait` (on a question or to-do of the user's), `doing`, `next` or `done`, then fields after ` | `: `waits Q7 A3` for what holds the step up, `settles Q14` for what its going done answered, `see <path>` for an artefact to look at for it, `job <what runs it>` for work running in the background, `landed <YYYY-MM-DD HH:MM>` on a `done` line for when its merge or release landed.
-- The page draws a `done` step only where it carries `landed`, so every merge into a trunk, release and deploy the session made has a line of its own.
+- A `done` step is on the page only where it carries `landed`, as a mark in the scroll bar beside the turn it landed in, so every merge into a trunk, release and deploy the session made has a line of its own in the plan.
 - A line indented two spaces under another is a step under it: a tangent off it, or a step waiting on it.
 
 ## What the user decides

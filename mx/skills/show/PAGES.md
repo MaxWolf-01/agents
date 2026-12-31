@@ -31,6 +31,10 @@ The interface is the commands themselves, highlighted, never a diagram of them; 
 
 No code, and a line that says so where the output is made up.
 
+**Much at a glance, out of the way** (the session page's scroll bar, [`scroll-bar.js`](../session-page/scroll-bar.js)), for a reader who works beside it all day.
+Each turn is a tick at its place in the whole, and what happened in it a small mark, told apart by shape and by colour; a hover says what a mark is and opens the rest, and a press goes there.
+It takes 40 px at the edge of the text, with no legend and no words.
+
 **A research finding** (`agent/show/agents-coordinate-on-a-shared-board/index.html` in the agents repo, which its reader called "so much easier than reading a report"), for a reader who has not seen the research note and knows none of its terms.
 A figure carries at most two paragraphs of text, ballpark: text past that gets a figure of its own or is cut.
 Each source is a link beside what it supports, the note's own among them.

@@ -44,7 +44,7 @@ layout is the mx plugin's, whose `session-page/session_page.py` is its home: the
 
 DATA_MARK = b"const DATA = "
 
-# The column of a session page that lists every artefact its turns link, and the attribute each link to an artefact
+# The part of a session page's right rail that lists every artefact its turns link, and the attribute each link to an artefact
 # carries there: the absolute path of the file it opens, or the URL as written. The renderer is the mx plugin's.
 COLUMN = re.compile(rb'<aside\b[^>]*\bid="artefacts"[^>]*>(.*?)</aside>', re.DOTALL)
 ARTEFACT = re.compile(rb'\bdata-artefact="([^"]*)"')

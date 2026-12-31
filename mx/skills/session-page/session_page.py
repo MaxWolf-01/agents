@@ -19,13 +19,12 @@ as that commit leaves it, reads the same without `agent-repo`, and names no acco
 records may be missing: a session's first turns are often chat turns alone, and `session.md` comes
 with the first record. The page shows the
 title, links to the page of the session it goes on in and to that of the session it forks, the questions no later turn
-answered or superseded and the tickets' questions a turn put to the user that their tickets hold open, those answered
-already folded below them, then the turns newest first, each with the user's messages it answered and what others sent
+answered or superseded and the tickets' questions a turn put to the user that their tickets hold open, the user's
+answers folded below them, then the turns newest first, each with the user's messages it answered and what others sent
 meanwhile, read from the transcript, and where each context began, from which the page puts the turns of the one before
 below its own (`context_ends`).
-The page is laid out in panes that each scroll on their own: the title and the questions above
-the turns, with a scroll bar that marks each turn and where the user asked something (`scroll_bar`), and beside them the
-tasks, what the user asked, and what the turns link (`right_rail`). Each turn's record, and the whole session's, copies as
+The page is laid out in panes that each scroll on their own: the turns under the title, with a scroll bar that marks each
+turn and what came of it (`scroll_bar`), the question rail (`question_rail`) and the right rail (`right_rail`). Each turn's record, and the whole session's, copies as
 the markdown it was written in. A turn's tool calls, and the thinking the transcript kept, open on
 demand in a drawer over those, read from a file beside the page (`LOG`); the turn under
 way's show there too as they come in, from the live hook's file (`LIVE`).
@@ -1795,7 +1794,8 @@ NAMES: ContextVar[Callable[[re.Match], qualified.Cited | None] | None] = Context
 
 # What `?` opens on, ahead of the keys (keys.js of the house style).
 ABOUT = """<template id="about">
-  <p>What one session with an agent did, turn by turn, the newest on top, beside what of it waits on you and what its turns link.</p>
+  <p>What one session with an agent did. The turns hold its answers, the newest on top, and the scroll bar beside them marks where something waits on you, was answered or landed.</p>
+  <p>The question rail holds what waits on you, what you asked and your answers. The right rail holds what there is to look at and the agent's own steps.</p>
   <p>An answer you give an item is only staged: the review shows all you staged, and sends it to the session as one message.</p>
   <details><summary>where it comes from</summary>
     <p>The agent writes a record as each turn ends, and the page is drawn from the records again. The log is read from the session's transcript.</p>

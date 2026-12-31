@@ -56,7 +56,7 @@ def waiting(page: View) -> list[str]:
 
 
 def waiting_and_cards(page: str) -> str:
-    """What waits on the user, as the page draws it: the tasks column and the dialog of their cards."""
+    """What waits on the user, as the page draws it: the question rail and the dialog of their cards."""
     return elements(page, QUESTIONS)[QUESTIONS] + elements(page, "card-dialog")["card-dialog"]
 
 

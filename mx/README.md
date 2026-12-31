@@ -6,7 +6,7 @@ mx is a plugin for Claude Code and Antigravity for working with many agents at o
 - **The tracker**: file-based tickets in an agent repo at the project's `agent/`, and the board, which renders them as one page.
 - **Dispatch**: one orchestrator hands each ticket to a fresh worker in a worktree of its own, on this machine or another, and lands what comes back.
 - **The review page and the show**: a landing reaches you as a diff with the agent's reasoning on the lines it concerns, which [`diffview`](bin/diffview) renders, and, unless the diff makes the change plain, a page explaining what was built.
-- **The session page**: one page per session you sit at, with what waits on you, what comes next, what the agent does now, and every question you asked to understand something, with its answer.
+- **The session page**: one page per session you sit at, with what waits on you, the questions you asked to understand something, each with its answer, and your own answers in its question rail, and what there is to look at and the agent's steps in its right rail.
 - **Commands and hooks**: the scripts under [`bin/`](bin/) that skills call, and the hooks that keep the session page, each session's record, the context checkpoint and Antigravity's list of running sessions current, wired in [`hooks/hooks.json`](hooks/hooks.json) for Claude Code and in [`hooks.json`](hooks.json) for Antigravity.
 
 Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid, and a reviewer in a fresh context catch what a machine can check; what needs you is put in front of you as something to look at, at a few numbered stops.

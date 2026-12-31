@@ -362,6 +362,26 @@ _Avoid_: context budget, token budget
 The one page a session's answers live on, and where the user sees what waits on them and where the work stands.
 _Avoid_: session artifact, transcript, notebook, log
 
+**Turns**:
+The part of the session page that holds what each turn of the session came to, the newest on top.
+_Avoid_: feed, history, main column
+_In code_: `.turns`
+
+**Scroll bar**:
+The strip beside the turns on the session page that shows at a glance where each turn stands and what happened in it, and leads there.
+_Avoid_: strip, timeline, minimap, ruler
+_In code_: `#scroll-bar`
+
+**Question rail**:
+The part of the session page for what passes between the user and the session: what waits on the user, what the user asked, and the user's answers.
+_Avoid_: tasks, waiting list, middle column, sidebar
+_In code_: `#open-questions`
+
+**Right rail**:
+The part of the session page for what the session has to show and how its own work goes: things to look at, the steps, the threads found at a handoff.
+_Avoid_: artefact column, links, sidebar
+_In code_: `#right-rail`
+
 **Question of understanding**:
 A question the user asks a session in order to understand something, as against one that asks for work or answers the session's own.
 _Avoid_: user question, open question
