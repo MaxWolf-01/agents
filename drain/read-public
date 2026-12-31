@@ -11,7 +11,7 @@ repos is public text, fetched without a login. $SCHOLAR_INBOX__REST_API_KEY list
 the private repos, and neither goes anywhere else.
 
     reviews   a source file of a repo of max's that is no fork and was pushed to in the last 180
-              days: its defects, each held against the file by a second run. A file that changed is read again after 30 days.
+              days, from its branch `dev` where it has one: its defects, each held against the file by a second run. A file that changed is read again after 30 days.
               skilltree's go first. Never one of a repo in LEFT_OUT, and never one that holds a secret: its result says so instead.
               Private code waits while GitHub shows `gh` no private repo of his, or Antigravity's "Enable Telemetry" is on or cannot be read;
               `drain status` says which.
@@ -292,8 +292,9 @@ def redactor_module() -> object:
 API = "https://api.github.com"
 FIRST = "skilltree"
 # What base-harness/PERMISSIONS.md keeps from Gemini, by the names under his account. agent-repos holds the agent repo of an employer's project too.
-LEFT_OUT = re.compile(r"secrets|knowledge-base|jarvis-vault|agent-repos|helferline.*|funke-.*", re.IGNORECASE)
-SOURCE = {".py", ".ts", ".tsx", ".js", ".mjs", ".sh", ".bash", ".zsh", ".nix", ".rs", ".go", ".java", ".lua", ".c", ".cpp"}
+# quartz-knowledge-base is mostly its upstream's code, though GitHub knows it as no fork.
+LEFT_OUT = re.compile(r"secrets|(quartz-)?knowledge-base|jarvis-vault|agent-repos|helferline.*|funke-.*", re.IGNORECASE)
+SOURCE = {".py", ".ts", ".tsx", ".js", ".mjs", ".svelte", ".sh", ".bash", ".zsh", ".nix", ".rs", ".go", ".java", ".lua", ".c", ".cpp"}
 NOT_READ = re.compile(r"(^|/)(tests?|fixtures?|vendor|node_modules|dist|build|old|archive|resources|prototypes?|examples?)/|(^|/)(test_|conftest)|\.(test|full|min|d)\.")
 
 
@@ -305,10 +306,12 @@ def repo_files(now: float) -> list[Item]:
     for repo in repos():
         if repo["fork"] or repo["archived"] or stamp(repo["pushed_at"]) < now - 180 * DAY or not repo["size"]:
             continue
-        name, branch, private = repo["name"], repo["default_branch"], repo["private"]
+        name, private = repo["name"], repo["private"]
+        signed = login() if private else None
+        branch = worked_on(repo, signed)
         # Private repos come and go with the login, and what they held all along is not new.
         first = before is None or private and name not in listed_before
-        for f in json.loads(fetch(f"{API}/repos/{OWNER}/{name}/git/trees/{branch}?recursive=1", login() if private else None))["tree"]:
+        for f in json.loads(fetch(f"{API}/repos/{OWNER}/{name}/git/trees/{branch}?recursive=1", signed))["tree"]:
             if not is_source(f):
                 continue
             id, version = f"{name}:{f['path']}", f["sha"]
@@ -316,6 +319,12 @@ def repo_files(now: float) -> list[Item]:
             found.append(Item(id, f"{name} {f['path']}", url + quote(f["path"]),
                               0 if first else before.get((id, version), now), f["size"] + (name == FIRST) * 10**6, version, private))
     return found
+
+
+def worked_on(repo: dict, signed: dict[str, str] | None) -> str:
+    """The branch the work goes into: `dev` where there is one, else the default branch."""
+    refs = json.loads(fetch(f"{API}/repos/{OWNER}/{repo['name']}/git/matching-refs/heads/dev", signed))  # by prefix
+    return "dev" if any(r["ref"] == "refs/heads/dev" for r in refs) else repo["default_branch"]
 
 
 def repos() -> list[dict]:
