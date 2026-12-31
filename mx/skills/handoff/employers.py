@@ -4,8 +4,8 @@
 owns directories (`paths`) is an employer's, unless it is the default, which is the user's own. What is run in one of its
 directories is the employer's, and so is a text that names a path in one of them or holds one of its `words`, which
 are its name alone where it lists none.
-Its account says less, since the user's own work may run there too: `ran_at` counts it, and a caller that has more to go by asks `owns`.
 A user whose employer's profile has an everyday name, such as "work", therefore lists the words themselves.
+Its account alone is weaker evidence, which `ran_at` counts and `owns` does not.
 """
 
 import json

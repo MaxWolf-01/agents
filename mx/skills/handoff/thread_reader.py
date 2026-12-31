@@ -14,10 +14,10 @@ A thread from there is quoted in that handoff's words where it has none of the u
 
 Each thread it names becomes an open ticket in the tracker it belongs to, with the user's words, a priority and the reason for
 it. Until somebody has looked whether the ticket should be there, the tracker lets nobody claim it (`tracker new --unchecked`).
-Nothing of the user's work for an employer goes into another project's tracker. A context that ran in an employer's directory gets
-tickets in the employer's projects alone. In any other, whatever account it ran on, a thread is held back where the model takes it for that work or is in
+Nothing of the user's work for an employer goes into another project's tracker. A context that ran in an employer's directory, or
+on an employer's account in one that is gone or not known, gets tickets in the employer's projects alone. In any other, a thread is held back where the model takes it for that work or is in
 doubt, or where the ticket as it would be written says so by what the user declares (`employers.py`). An older handoff whose
-context ran in an employer's directory is not read, unless the agent repo is the employer's too.
+context ran at an employer's by that rule is not read, unless the agent repo is the employer's too.
 A thread that gets no ticket is kept with the reason.
 What was found goes to stdout and into the context's directory (`found_threads.py`), from which the
 page of each context that picked the handoff up shows it, and those pages are rendered again.
@@ -45,6 +45,7 @@ from typing import Annotated, NamedTuple
 import tyro
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / beside) for beside in ("skills/session-page", "skills/tracker", "adapters")]
+import agent_repo  # noqa: E402
 import employers  # noqa: E402
 import found_threads  # noqa: E402
 from agent_repo import TICKETS, tickets_at  # noqa: E402
@@ -226,11 +227,23 @@ def where_it_ran(handoff: Handoff, them: list[employers.Employer]) -> str:
 
 
 def theirs(them: list[employers.Employer], home: Path, entries: list[dict]) -> str:
-    """What says that a context on the account `home` ran at an employer's: the directory it opened in, or the project that one is
-    a worktree of. The account says so only of a context that names no directory, since the user's own work runs on an employer's too."""
-    if not (opened := next(iter(worked_in(entries)), "")):
-        return employers.ran_at(them, home, "")
-    return f"its session ran in {opened}" if any(employers.owns(them, place) for place in (opened, *projects_of([opened]))) else ""
+    """What says that a context on the account `home` ran at an employer's; empty where nothing does.
+
+    The first directory it worked in that is an employer's or in a project decides, a worktree by the checkout it is of.
+    The account decides only where that directory is gone, as a removed worktree is, or none is named: the user's own work runs on an employer's too."""
+    places = worked_in(entries)
+    for place in places:
+        top = project_top(place)
+        if employers.owns(them, place) or top and employers.owns(them, agent_repo.main_checkout(top) or top):
+            return f"its session ran in {place}"
+        if top:
+            return ""
+        if not os.path.isdir(place):
+            break
+    else:
+        if places:
+            return ""
+    return employers.ran_at(them, home, "")
 
 
 def typed_in(entries: list[dict]) -> list[tuple[datetime, str]]:
