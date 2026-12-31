@@ -191,6 +191,19 @@ def on_the_hub() -> bool:
     return current().on_the_hub()
 
 
+def hub_runs() -> bool:
+    """Whether a container hub listens on this host, on the socket `container-hub --help` names."""
+    import socket  # here, since the live hook never needs it
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as hub:
+        hub.settimeout(1)
+        try:
+            hub.connect(os.path.expanduser(os.environ.get("CONTAINER_HUB_SOCKET") or "~/.local/state/container-hub/hub.sock"))
+        except OSError:
+            return False
+    return True
+
+
 def plugin_data() -> Path | None:
     """Where the plugin keeps files of its own between sessions, where a base harness names a place."""
     return next((data for adapter in implementing("hook") if (data := adapter.plugin_data())), None)

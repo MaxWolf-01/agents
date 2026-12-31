@@ -35,7 +35,6 @@ from one that ran and stayed silent.
 
 import json
 import os
-import socket
 import subprocess
 import sys
 import time
@@ -43,7 +42,7 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "session-page"), str(Path(__file__).resolve().parents[2] / "adapters")]
 
-from base_harness import Event, context_tokens, home, marks, on_the_hub, print_mode, read, state  # noqa: E402
+from base_harness import Event, context_tokens, home, hub_runs, marks, on_the_hub, print_mode, read, state  # noqa: E402
 from session_dir import left_alone, pages_directory, session_directory  # noqa: E402
 
 TRACKER = Path(__file__).resolve().parents[1] / "tracker" / "tracker.py"
@@ -132,17 +131,6 @@ def start(event: Event) -> None:
         return log("start", event.session, decision="quiet", why="no agent repo", cwd=str(event.cwd))
     event.answer(context=MAY)
     log("start", event.session, decision="said")
-
-
-def hub_runs() -> bool:
-    """Whether a container hub listens on this host, on the socket `container-hub --help` names."""
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as hub:
-        hub.settimeout(1)
-        try:
-            hub.connect(os.path.expanduser(os.environ.get("CONTAINER_HUB_SOCKET") or "~/.local/state/container-hub/hub.sock"))
-        except OSError:
-            return False
-    return True
 
 
 def ended(event: Event, pid: str) -> None:
