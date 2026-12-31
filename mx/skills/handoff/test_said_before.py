@@ -17,7 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from hypothesis import given, strategies as st
+from hypothesis import example, given, strategies as st
 
 import pickup
 import said_before
@@ -127,6 +127,7 @@ def test_what_the_user_did_not_type_is_not_brought_as_theirs(context: Context, p
 THEIRS = {
     "words that open on a bracket": ([typed("09:00", "[Image #1] this is ugly")], "[Image #1] this is ugly"),
     "the same with mail beside it": ([typed("09:00", "[Image #1] this is ugly"), hook_added("09:00", "[k3f2] merged\n[mx-mail:17-ab]")], "[Image #1] this is ugly"),
+    "words that hold a message still in the mailbox": ([typed("09:00", "is it true that it merged?"), hook_added("09:00", "[mx-mail:17-ab]")], "is it true that it merged?"),
     "words under the pickup line": ([typed("09:00", f"{PICKUP}\n\nand look at the third bank")], "and look at the third bank"),
     "words like the pickup line's": ([typed("09:00", "Continue from where you were")], "Continue from where you were"),
     "a skill": ([typed("09:00", "<command-name>/mx:show</command-name>\n<command-args>the grid</command-args>")], "/mx:show the grid"),
@@ -151,6 +152,7 @@ def test_of_the_contexts_further_back_the_newest_words_come_and_the_rest_is_name
     assert f"The newest of them is {first}." in text and f"`{home / 'projects' / '-lamp' / first}.jsonl`" in text and a.is_dir()
 
 
+@example([[]] * 1000)
 @given(st.lists(st.lists(st.integers(1, FURTHER_BACK * 2), max_size=6), max_size=40))
 def test_what_comes_of_the_contexts_further_back_has_a_bound_however_many_they_are(lengths: list[list[int]]) -> None:
     said_of = {f"c{n}": ["w" * length for length in those] for n, those in enumerate(lengths)}

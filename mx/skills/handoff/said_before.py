@@ -1,8 +1,7 @@
-"""What the user typed in the contexts before, in their own words, with the turn records it led to: what a context that goes
-on from another is brought beside the handoff (`pickup.py`).
+"""What the user typed in the contexts before, with the turn records it led to: what a context that goes on from another is brought beside the handoff (`pickup.py`).
 
-The context right before is brought whole. Of those further back come the user's newest messages alone, FURTHER_BACK
-characters of them in all contexts together, so that a chain of handoffs brings no more the longer it grows.
+The context right before is brought whole.
+Of those further back come the user's newest messages alone, FURTHER_BACK characters in all, so that a chain of handoffs brings no more the longer it grows.
 """
 
 import re
@@ -23,8 +22,7 @@ from transcripts import ASKED_BY, JOB_SAYS
 FURTHER_BACK = 20_000  # characters, about 5,000 tokens
 # The line a pickup starts on, which the user pastes or the hub types.
 PICKUP_LINE = re.compile(r"^Continue from .*\bfirst run\b.*\bpickup\.py\b.*\n?", re.M)
-# A message of another session's as mx types it into a terminal (`mailbox.signed`), and what mx's prompt hook then adds
-# where the prompt itself holds the message: its mark, with no text over it.
+# A message of another session's as mx types it into a terminal (`mailbox.signed`), and what mx's prompt hook then adds: the message's mark with no text over it.
 SIGNED = re.compile(r"\s*\[[^\]\n]+\] ")
 MARK_ALONE = re.compile(r"(?:\A|\n\n)\[mx-mail:[^\]\s]+\](?=\n\n|\Z)")
 
@@ -100,8 +98,7 @@ def entries_of(directory: Path) -> list[dict]:
 
 
 def typed_in(entries: list[dict]) -> list[tuple[datetime, str]]:
-    """What the user typed, with when, oldest first: short of the base harness's own commands, the line that picked a handoff
-    up, and what mx typed into their terminal, which a transcript holds as theirs."""
+    """What the user typed, with when, oldest first: short of the base harness's own commands and of what mx typed into their terminal, which a transcript holds as theirs."""
     mail = set(mailed(entries))
     theirs = ((at, PICKUP_LINE.sub("", text).strip()) for at, text in said(entries) if not (at in mail and SIGNED.match(text)))
     return [(at, text) for at, text in theirs if text and not OWN.match(text) and not JOB_SAYS.match(text) and ASKED_BY not in text]
