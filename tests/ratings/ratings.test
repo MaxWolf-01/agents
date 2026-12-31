@@ -13,7 +13,9 @@ empty one clearing it; the server appends what the page posts and refuses what
 it should not take, including a request that names some other host; `list`
 prints the rated items, best first, under the swipe scale's own labels. A text
 file is a list of items of its own: its passages where a blank line parts any,
-its lines otherwise, judged Bad or Good, and listed with their text.
+its lines otherwise, judged Bad or Good, and listed with their text. The tags
+scale takes any set of its own tags, none of them included, and lists the most
+tags first.
 """
 
 import contextlib
@@ -265,5 +267,29 @@ src = ratings.source(str(passages))
 ratings.append(src.log, src.items[0]["sha"], "swipe", 1, "intros.md")
 check("a passage is one line of the plain list", ["Good\tOne line, then another."], listed(passages).splitlines())
 check("and whole in --json", ["One line,\nthen another."], [r["text"] for r in json.loads(listed(passages, json=True))])
+TAGS = ["people", "text", "food"]
+clip = by_name["clip.webm"]["sha"]
+server = ratings.make_server(root, items, log, "tags", "127.0.0.1", 0, set(ratings.LOOPBACK), tags=TAGS)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+base = f"http://127.0.0.1:{server.server_address[1]}"
+check("tags takes any of its tags", 204, status(base, "/rate", {"sha": dog, "rating": ["text"]}))
+status(base, "/rate", {"sha": dog, "rating": ["people", "food"]})
+check("and none of them", 204, status(base, "/rate", {"sha": cat, "rating": []}))
+check("but not a tag it was not given", 400, status(base, "/rate", {"sha": clip, "rating": ["cars"]}))
+check("nor one twice", 400, status(base, "/rate", {"sha": clip, "rating": ["text", "text"]}))
+check("nor a number", 400, status(base, "/rate", {"sha": clip, "rating": 1}))
+check("nor a list in the list", 400, status(base, "/rate", {"sha": clip, "rating": [["people"]]}))
+status(base, "/rate", {"sha": clip, "rating": ["text"]})
+check("a null clears an item's tags", 204, status(base, "/rate", {"sha": clip, "rating": None}))
+check("an item holds its last set of tags, none of them a rating too", {dog: ["people", "food"], cat: []},
+      ratings.load(log, "tags"))
+status(base, "/rate", {"sha": clip, "rating": ["text"]})
+server.shutdown()
+check("a tags list names the tags set, the most first, and none for an empty set",
+      [f"people, food\t{root}/b/dog.gif", f"text\t{root}/b/clip.webm", f"none\t{root}/a/cat.png"],
+      listed(scale="tags").splitlines())
+check("--min counts the tags set", [dog], [r["sha"] for r in json.loads(listed(scale="tags", min=2, json=True))])
+check("the tags scale takes one to nine distinct names, none of them the 0 key's", [True, True, False, False, False, False],
+      [ratings.taggable(t) for t in (["a"], [str(n) for n in range(9)], [str(n) for n in range(10)], [], ["a"] * 2, ["none"])])
 
 finish()
