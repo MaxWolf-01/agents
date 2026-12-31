@@ -1055,8 +1055,15 @@ def the_pages_and_their_links(w: World) -> None:
     page().click("#link")
     settles("a plain click on a link opens it as a panel in the page's unit", (ORCHESTRATOR, "map-columns"),
             lambda: (lambda o: o and (o["group"], o["ticket"]))(v.evaluate("ws.views().find(v => v.params.url.endsWith('/other.html'))?.params ?? null")))
-    settles("...listed at the end of the column, where no turn links it", [["other.html"], True], lambda: w.frame_of(ORCHESTRATOR).evaluate(
+    settles("...listed at the end of the right rail, where no turn links it", [["other.html"], True], lambda: w.frame_of(ORCHESTRATOR).evaluate(
         "[[...document.querySelectorAll('#hub-unlinked a[data-artefact]')].map(a => a.dataset.artefact.split('/').pop()), document.querySelector('#artefacts').lastElementChild.id === 'hub-unlinked']"))
+    folded = "document.getElementById('hub-unlinked')?.open"
+    was = w.frame_of(ORCHESTRATOR).evaluate(folded)
+    w.frame_of(ORCHESTRATOR).click("#hub-unlinked > summary")
+    with v.expect_event("framenavigated"):
+        w.frame_of(ORCHESTRATOR).evaluate("setTimeout(() => location.reload())")
+    w.frame_of(ORCHESTRATOR).wait_for_function(f"document.readyState === 'complete' && {folded} !== undefined")
+    check("...in a fold the hub keeps as it was left when the page is drawn anew", (False, True), (was, w.frame_of(ORCHESTRATOR).evaluate(folded)))
     w.focus("map-columns")
     check("a ctrl-click opens it as a browser tab", True, (tab_on(lambda: page().click("#link", modifiers=["Control"])) or "").endswith("/other.html"))
     added('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><a xlink:href="sketch.html"><rect width="100" height="100" fill="blue"/></a></svg>')
