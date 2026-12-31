@@ -35,10 +35,9 @@ def pushed(inbox: str, text: str, sender: str) -> bool:
 def kept_from(entry: dict) -> str:
     """Why the session whose registry entry was `entry` as it took a message began no turn on it, else nothing."""
     deadline = time.monotonic() + BEGINS_SECONDS
-    was = {name: entry.get(name) for name in ("status", "statusUpdatedAt")}
     while time.monotonic() < deadline:
         now = next((p for p in processes() if p["pid"] == entry["pid"]), {})
-        if {name: now.get(name) for name in was} != was:
+        if any(now.get(name) != entry.get(name) for name in ("status", "statusUpdatedAt")):
             return "it holds the message until its user lets it through" if now.get("status") == "waiting" else ""
         time.sleep(0.05)  # as `Typist.until` asks
     return f"it took the message, and began no turn in {BEGINS_SECONDS} s"

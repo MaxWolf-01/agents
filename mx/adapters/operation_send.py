@@ -58,7 +58,7 @@ class Recipient:
         return self.record["id"] if self.record else mailbox.resolve_session(self.session.id)
 
 
-def tell(recipients: list[Recipient], text: str, sender: str, wake: bool = False, files: Iterable[Path] = (), answer: str = "") -> list[str]:
+def tell(recipients: list[Recipient], text: str, sender: str, wake: bool = False, files: tuple[Path, ...] = (), answer: str = "") -> list[str]:
     """Leave each session a message from `sender` in its mailbox, on whichever machine has it, and say of each how it goes on
     from there. A session is told of it at its next turn and opens it when it chooses; with `wake` it has it whole, and at
     once where it is idle or has ended and has a command that starts it.
@@ -92,9 +92,8 @@ def tell(recipients: list[Recipient], text: str, sender: str, wake: bool = False
     return [said for _, said in went]
 
 
-def attachments(files: Iterable[Path]) -> list[dict]:
+def attachments(files: tuple[Path, ...]) -> list[dict]:
     """The files as a message carries them."""
-    files = [*files]
     if twice := {file.name for file in files if [other.name for other in files].count(file.name) > 1}:
         raise Unreachable(f"two attached files are called {min(twice)}: give one another name")
     try:

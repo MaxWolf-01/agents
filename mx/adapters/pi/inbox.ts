@@ -166,9 +166,10 @@ export function readsInbox(pi: ExtensionAPI) {
 		const told = ctx.sessionManager.getEntries().flatMap((entry) => (entry.type === "custom_message" && entry.customType === TYPE && typeof entry.content === "string" ? [entry.content] : [])).join("\n");
 		const lines = readMail(mailboxesFor(stateDir, h.session, h.context), h.held)
 			.filter(({ letter }) => letter)
-			.map((letter) => ({ start: `- ${letter.id.slice(letter.id.lastIndexOf("-") + 1)}, from `, rest: `${letter.from}${addressed(letter)}: ${letter.subject}` }))
-			.filter(({ start }) => !told.includes(start))
-			.map(({ start, rest }) => start + rest);
+			.flatMap((letter) => {
+				const start = `- ${letter.id.slice(letter.id.lastIndexOf("-") + 1)}, from `;
+				return told.includes(start) ? [] : [`${start}${letter.from}${addressed(letter)}: ${letter.subject}`];
+			});
 		if (lines.length) return { message: { customType: TYPE, content: [TOLD_OF, ...lines].join("\n"), display: true, details: { ids: [] } } };
 	});
 	pi.on("agent_start", () => {
