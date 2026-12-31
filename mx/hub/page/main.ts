@@ -2497,8 +2497,8 @@ function markSessionPage(doc, U) {
   if (section?.dataset.listed !== listed?.props.dataset.listed) {
     const was = (section as HTMLDetailsElement | null)?.open;
     section?.remove();
-    // above the link to the session this one continued, which closes the rail
-    if (listed) column.insertBefore(Object.assign(mount(listed), { open: was ?? false }), column.querySelector(":scope > .tl-end.previous"));
+    // above the link to the session this one continued, which closes the rail; open where the rail has no other link
+    if (listed) column.insertBefore(Object.assign(mount(listed), { open: was ?? !column.querySelector("a[data-artefact]") }), column.querySelector(":scope > .tl-end.previous"));
   }
   const marks = Pages.marksOf(u, state.members);
   for (const a of doc.querySelectorAll("a[data-artefact]")) {

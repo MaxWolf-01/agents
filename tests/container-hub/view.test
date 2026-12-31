@@ -3947,7 +3947,7 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
 
         sess_frame = w.frame_at(suffix(pages["session"]))
         view = lambda name: sess_frame.is_visible("#views") and sess_frame.click(f"#views [data-view={name}]")
-        view("links")
+        view("right-rail")
         sess_frame.click("#artefacts a.artefact")
         check(f"{host} in hub tab session artefact link opens the file", f"{host} artefact",
               opened_frame(suffix(pages["artefact"])).locator("h1").inner_text())
@@ -3959,7 +3959,7 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
         sess_frame.click("a.earlier-line")
         check(f"{host} in hub tab session earlier link opens the file", f"{host} earlier",
               opened_frame(suffix(pages["earlier"])).locator("h1").inner_text())
-        view("tasks")
+        view("question-rail")
         sess_frame.click(".t-row[data-handle=Q1] .t-h")
         sess_frame.click("#card-dialog .links a")
         check(f"{host} in hub tab session question link opens the file", f"{host} question",
