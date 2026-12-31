@@ -442,7 +442,7 @@ out["read"] = [page.get_attribute("#scroll-bar [href='#t03']", "data-state"), CA
     said = {turn: words for turn, _, words in out["marks"]}
     assert "Turn 02" in said["#t02"] and "Who pays?" in said["#t02"] and NONE in said["#t02"]
     plain, fresh, none = out["cards"]
-    assert "Turn 04" in plain and "no question" in plain
+    assert plain.split("\n")[-1] == "Turn 4" and "Turn 04" in plain, "a line alone is a turn, and nothing more to say"
     assert all(words in fresh for words in ("Turn 03", "Turn 3", "Is the lamp on?", FRESH)), "the turn, its headline, the question and what the mark means"
     assert all(words in none for words in ("Who pays?", NONE, "Who comes?", FRESH)), "each question of the turn"
     assert out["two"] == "none", "an answer not opened yet is marked before a question with none, and that before one opened"
@@ -511,7 +511,7 @@ page.touchscreen.tap(*mark(25))
 settle()
 out["tapped"] = page.evaluate(AT)[0]
 """, phone=True)
-    assert out["bar"] == [24, 390] and out["text"], "under a finger, and clear of the turns' words"
+    assert out["bar"] == [40, 390] and out["text"], "under a finger, and clear of the turns' words"
     assert "Who pays?" in out["card"] and out["card in view"] and out["moved"] > 0
     assert out["after"] is None and out["tapped"] == "t25"
 

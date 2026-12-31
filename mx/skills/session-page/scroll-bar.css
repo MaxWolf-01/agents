@@ -1,6 +1,6 @@
-/* The turns' scroll bar (scroll-bar.js): a line at each turn's height, and on the turns the reader asked something in the mark
-   its question has in the list (asks.css). */
-.scroll-bar { position: absolute; z-index: 2; top: 0; right: 0; bottom: 0; width: 18px; cursor: pointer; touch-action: none; user-select: none; }
+/* The turns' scroll bar (scroll-bar.js), in three lanes from its right edge: a line at each turn's height, with the mark of what the
+   reader asked in it as the list has it (asks.css), the questions put to the reader, and what landed. */
+.scroll-bar { position: absolute; z-index: 2; top: 0; right: 0; bottom: 0; width: 40px; cursor: pointer; touch-action: none; user-select: none; }
 .left:has(> .scroll-bar-more:not([hidden])) > .scroll-bar { bottom: 18px; }
 .scroll-bar-more { position: absolute; z-index: 2; right: 0; bottom: 0; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
 .scroll-bar-more[hidden] { display: none; }
@@ -8,7 +8,7 @@
 .scroll-bar-more .ico { width: 13px; height: 13px; }
 .stop-mark { position: absolute; right: 6px; width: 5px; height: 5px; margin-top: -2px; border-radius: 50%; background: var(--muted); pointer-events: none; }
 .stop-mark[hidden] { display: none; }
-.scroll-bar .thumb { position: absolute; left: 3px; right: 0; min-height: 1.2rem; border-radius: 3px; background: color-mix(in srgb, var(--muted) 20%, transparent); transition: background 150ms; }
+.scroll-bar .thumb { position: absolute; right: 0; width: 15px; min-height: 1.2rem; border-radius: 3px; background: color-mix(in srgb, var(--muted) 20%, transparent); transition: background 150ms; }
 .scroll-bar:hover .thumb { background: color-mix(in srgb, var(--muted) 34%, transparent); }
 /* a mark's words are for a screen reader, and for scroll-bar.js; the pointer meets the bar, which knows the turn at any height */
 .tick { position: absolute; right: 4px; width: 9px; height: 1px; overflow: hidden; pointer-events: none; font-size: 0.8rem; text-indent: 2rem; white-space: nowrap; background: color-mix(in srgb, var(--muted) 60%, transparent); }
@@ -16,14 +16,13 @@
 .tick[data-state] { z-index: 1; right: 4px; width: 9px; height: 9px; box-sizing: border-box; margin-top: -4px; border-radius: 50%; background: var(--muted); outline: 1.5px solid var(--ground); }
 .tick[data-state="none"] { z-index: 2; border: 1.5px solid var(--accent-2); background: var(--ground); }
 .tick[data-state="fresh"] { z-index: 3; background: var(--accent); }
+.mk { position: absolute; right: 14px; width: 11px; height: 11px; margin-top: -5px; pointer-events: none; overflow: visible; stroke: var(--muted); fill: var(--ground); }
+.mk[data-kind="landed"] { right: 26px; stroke: var(--accent); stroke-width: 2; fill: none; }
+.mk[data-kind="open"] { stroke: var(--accent-2); fill: var(--accent-2); }
 /* what the mark under the pointer is, beside the bar */
 .fly { position: fixed; z-index: 10; box-sizing: border-box; width: max-content; max-width: min(24rem, calc(100vw - 3.5rem)); padding: 0.5rem 0.75rem; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--over); color: var(--strong); font-size: 0.93rem; line-height: 1.38; pointer-events: none; overflow-wrap: anywhere; }
 .fly .v-meta { display: block; }
-.fly-ask { display: grid; grid-template-columns: 9px minmax(0, 1fr); gap: 0 0.5rem; margin-top: 0.4rem; color: var(--body); font-size: 0.88rem; }
-.fly-ask .ask-state { margin-top: 0.35em; }
-.fly-ask em { display: block; color: var(--muted); font-style: normal; font-size: 0.8rem; }
+.fly-line { display: grid; grid-template-columns: 11px minmax(0, 1fr); gap: 0 0.5rem; margin-top: 0.4rem; color: var(--body); font-size: 0.88rem; }
+.fly-line :is(.ask-state, .mk) { display: block; position: static; margin: 0.35em 0 0; }
+.fly-line em { display: block; color: var(--muted); font-style: normal; font-size: 0.8rem; }
 .fly .says { margin-top: 0.3rem; color: var(--muted); font-size: 0.8rem; }
-@media (max-width: 44rem) {
-  .pane { padding-right: calc(24px + 0.45rem); } /* a fold's row reaches 0.45rem past the turns' text */
-  .scroll-bar { width: 24px; }
-}

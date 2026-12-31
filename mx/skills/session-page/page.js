@@ -507,6 +507,7 @@ const draw = () => {
   review.hidden = !reviewing
   if (reviewing && !asks.editing()) drawReview(list)
   asks.draw()
+  dispatchEvent(new Event("items"))
   refade()
 }
 const message = () => {

@@ -1,6 +1,6 @@
 
 /* The session page, on the house tokens read in before it. */
-:root { --size-body: 17px; --leading-body: 1.58; --rail: 4.75rem; --measure: 56rem; --page: calc(var(--rail) + var(--measure)); --turns: calc(var(--page) + 2 * var(--pad)); --right-rail: clamp(17.5rem, 14%, 22rem); --question-rail: 30rem; --pad: 1.75rem; --bar: 2.3rem; --views: 0rem; }
+:root { --size-body: 17px; --leading-body: 1.58; --rail: 4.75rem; --measure: 56rem; --page: calc(var(--rail) + var(--measure)); --turns: calc(var(--page) + var(--pad) + var(--past-bar)); --right-rail: clamp(17.5rem, 14%, 22rem); --question-rail: 30rem; --pad: 1.75rem; --past-bar: 3.1rem; --bar: 2.3rem; --views: 0rem; }
 
 code { font-size: max(0.84em, 0.8rem); background: var(--ground-2); padding: 0.08em 0.32em; border-radius: 3px; }
 .v-num { font-size: max(0.92em, 0.8rem); }
@@ -101,8 +101,8 @@ main.panes:has(.question-rail.folded) { grid-template-columns: minmax(0, 1fr) au
   .side .right-rail { flex: 1 1 0; border-left: 0; }
 }
 .left { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; container-type: inline-size;
-  --gutter: max(var(--pad), (100cqw - var(--page)) / 2); --text: min(var(--measure), 100cqw - 2 * var(--gutter) - var(--rail)); }
-.pane { flex: 1; min-height: 0; overflow-y: auto; padding: 0.4rem var(--pad) 0; }
+  --text: min(var(--measure), 100cqw - var(--pad) - var(--past-bar) - var(--rail)); --room: calc(100cqw - var(--pad) - var(--past-bar) - var(--rail) - var(--text)); }
+.pane { flex: 1; min-height: 0; overflow-y: auto; padding: 0.4rem var(--past-bar) 0 var(--pad); }
 .turns { max-width: var(--page); padding-bottom: 3rem; }
 /* where a context began, a stop on the line of its turns, and the control that puts the ones before it below */
 .context-end { border-top: 1px solid var(--edge); }
@@ -479,8 +479,8 @@ button.id:hover { color: var(--accent); }
    centred on the text as far as the room either side allows, and stops at the turn's edge, where the current turn's
    mark runs. A narrow one stays at the text's start. The shift left is half of what the table outgrows the text by, or
    more where the right lacks the room, never past --left; a translate's percentage is of the table's own width. */
-.turn .prose > table { --left: 0px; width: max-content; max-width: calc(var(--text) + var(--left) + var(--gutter) - var(--pad));
-  translate: calc(-1 * clamp(0px, max((100% - var(--text)) / 2, 100% - var(--text) - var(--gutter) + var(--pad)), var(--left))); }
+.turn .prose > table { --left: 0px; width: max-content; max-width: calc(var(--text) + var(--left) + var(--room));
+  translate: calc(-1 * clamp(0px, max((100% - var(--text)) / 2, 100% - var(--text) - var(--room)), var(--left))); }
 .turn .prose > table.clear { --left: var(--rail); }
 /* a chat turn: the reply the turn ended on in the chat, with nothing to open; the reply takes the column a record's
    Details take, so its text and tables read the same */
@@ -564,7 +564,7 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
    moves into the bar, and what the agent does now over both rails, by log.js, which knows this width too. */
 .views { display: none; }
 @media (max-width: 44rem) {
-  :root { --pad: 1.1rem; --views: 2.75rem; }
+  :root { --pad: 1.1rem; --past-bar: 3rem; --views: 2.75rem; }
   .views { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); height: var(--views); box-sizing: border-box; border-bottom: 1px solid var(--edge); }
   .views button { padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font: 400 0.95rem/1 var(--font-body); cursor: pointer; transition: color 150ms, border-color 150ms; }
   .views button:hover { color: var(--accent); }

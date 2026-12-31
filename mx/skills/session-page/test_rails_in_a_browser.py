@@ -2,10 +2,12 @@
 Chromium; the oracle is the ticket the-session-page-puts-each-thing-in-its-place.
 Run: pytest -m full_path test_rails_in_a_browser.py"""
 
+from datetime import timedelta
+
 import pytest
 
 from session_checks import Context
-from test_questions_in_a_browser import FIRST, drive
+from test_questions_in_a_browser import FIRST, MARK, drive
 
 pytestmark = pytest.mark.full_path
 
@@ -59,3 +61,42 @@ out["newest"] = page.inner_text(".question-rail .newest")
         assert head["y"] == rail["y"] and first["x"] - rail["x"] < 25, "what the head holds starts at the rail's left edge"
         assert below - rail["y"] - head["height"] < 20, "what the rail holds starts right under its head"
     assert out["newest"] == "01"
+
+
+def asks(tag: str, words: str) -> list[str]:
+    return [f"- [{tag}] **{words}** it leaks", "  - (a) Yes", "  - (b) No"]
+
+
+@pytest.mark.starts_process
+def test_the_scroll_bar_marks_what_waits_what_was_answered_and_what_landed_each_by_a_shape_of_its_own() -> None:
+    """Q1 is answered by turn 03's record and Q2 waits, both of turn 01; Q3 of turn 02 waits. A step landed in turn 02,
+    one after the newest turn ended, and one before the first."""
+    here = Context(FIRST)
+    here.turn("one", *["A line of the turn.\n"] * 40, "\n## Questions\n", *asks("Q1", "Buy the pump?"), *asks("Q2", "Paint it?"))
+    here.turn("two", *["A line of the turn.\n"] * 40, "\n## Questions\n", *asks("Q3", "Sell the hose?"))
+    landed = here.ended
+    here.turn("three", *["A line of the turn.\n"] * 40)
+    record = here.directory / "turns" / "03.md"
+    record.write_text(record.read_text().replace("---\ndate", "---\nanswered:\n  Q1: b, no room\ndate", 1))
+    at = lambda moment: f"{moment.astimezone():%Y-%m-%d %H:%M}"
+    (here.directory / "plan").write_text(f"done Dug the well | landed {at(landed)}\ndone Laid the pipe | landed {at(landed + timedelta(days=3))}\n"
+                                         f"done Bought a spade | landed {at(landed - timedelta(days=3))}\ndoing Fit the pump\n")
+    out = drive(here.render(), MARK + """
+SEEN = '''() => { const at = Object.fromEntries([...document.querySelectorAll("#scroll-bar .tick")].map((t) => [t.style.top, t.getAttribute("href").slice(1)]))
+  return [...document.querySelectorAll("#scroll-bar .mk")].map((m) => [at[m.style.top], m.dataset.kind, m.querySelector("path").getAttribute("d")]).sort() }'''
+out["marks"] = page.evaluate(SEEN)
+page.mouse.move(*mark(1)); out["one"] = CARD()
+page.mouse.move(*mark(2)); out["two"] = CARD()
+out["heard"] = page.get_attribute("#scroll-bar [href='#t01']", "aria-label")
+page.mouse.move(10, 10)
+page.keyboard.press("]"); page.keyboard.press("a"); page.keyboard.press("]"); page.keyboard.press("a"); page.evaluate("window.waitingSent(window.waitingBatch())")
+settle()
+out["sent"] = page.evaluate(SEEN)
+page.mouse.move(*mark(2)); out["answered"] = CARD()
+""")
+    assert [mark[:2] for mark in out["marks"]] == [["t01", "landed"], ["t01", "open"], ["t02", "landed"], ["t02", "open"], ["t03", "landed"]]
+    assert all(words in out["one"] for words in ("Q2, open", "Paint it?", "Q1, answered: b · No, no room", "Buy the pump?", "Landed", "Bought a spade"))
+    assert "Dug the well" in out["two"] and "Laid" not in out["two"] and "Q2, open: Paint it?" in out["heard"]
+    assert [mark[:2] for mark in out["sent"]] == [["t01", "answered"], ["t01", "landed"], ["t02", "answered"], ["t02", "landed"], ["t03", "landed"]]
+    assert len({mark[2] for mark in out["marks"] + out["sent"]}) == 3, "each kind has a shape no other has"
+    assert "Q3, answered: a · Yes" in out["answered"]

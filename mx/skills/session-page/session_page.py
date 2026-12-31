@@ -1965,13 +1965,15 @@ class Chapter:
     title: str
     turns: int
     span: tuple[str, ...]  # the dates they fall on: one, or the first and the last; none with no turn
+    ended: str  # `when` its last turn ended; empty with no turn
 
 
 def chapters_before(directory: Path) -> tuple[Chapter, ...]:
     def read(before: Path) -> Chapter:
         records = own_records(before)
-        dates = sorted({m[1] for path in records if (m := re.search(r"^date: *(\S+)", path.read_text(), re.M))})
-        return Chapter(before, title_of(before), len(records), ends_of(dates))
+        said = lambda key: sorted({m[1] for path in records if (m := re.search(rf"^{key}: *(\S+)", path.read_text(), re.M))})
+        dates, ends = said("date"), sorted(datetime.fromisoformat(at) for at in said("written"))
+        return Chapter(before, title_of(before), len(records), ends_of(dates), f"{ends[-1].astimezone():%Y-%m-%d %H:%M}" if ends else dates[-1] if dates else "")
     return tuple(read(before) for before in sessions_before(directory) if (before / PAGE).is_file())
 
 
@@ -2102,7 +2104,7 @@ def assemble(v: View, now: datetime) -> str:
       <section class="turns" aria-label="turns">
         {body}{context_ends(v)}
       </section>
-    </div>{scroll_bar(v.rows, v.before)}
+    </div>{scroll_bar(v)}
   </div>
   <div class="side">{question_rail(v)}{right_rail(v, now)}
   </div>
@@ -2277,13 +2279,42 @@ def context_ends(v: View) -> str:
     return "".join(end(n, c) for n, c in enumerate(v.before))
 
 
-def scroll_bar(rows: tuple[Row, ...], before: tuple[Chapter, ...]) -> str:
+def scroll_bar(v: View) -> str:
     """The turns' scroll bar: a mark for each turn, in their order, which scroll-bar.js places at the turn's own height and
-    puts the questions on, and at its foot the control that goes on to the context before."""
-    marks = "".join(f'<a class="tick" href="#{block_id(r.turn)}" tabindex="-1" data-when="{esc(r.when)}"><span class="of">{"" if isinstance(r.turn, Chat) else f"Turn {r.key}"}</span> '
-                    f'<span class="hl">{esc(headline(r.turn))}</span></a>' for r in rows)
-    more = f'<button type="button" class="scroll-bar-more" id="scroll-bar-more" aria-label="show the earlier turns"{tip("Show the earlier turns")}>{ICONS["down"]}</button>' if before else ""
-    return f'\n    <nav class="scroll-bar" id="scroll-bar" aria-label="the turns, as their scroll bar"><span class="thumb"></span>{marks}</nav>{more}' if rows or before else ""
+    puts the questions and what landed on (`marks_of`), and at its foot the control that goes on to the context before."""
+    marks = marks_of(v)
+    ticks = "".join(f'<a class="tick" href="#{block_id(r.turn)}" tabindex="-1" data-when="{esc(r.when)}"'
+                    f'{f" data-marks={chr(34)}{esc(json.dumps(on, ensure_ascii=False))}{chr(34)}" if (on := marks.get(block_id(r.turn))) else ""}>'
+                    f'<span class="of">{"" if isinstance(r.turn, Chat) else f"Turn {r.key}"}</span> <span class="hl">{esc(headline(r.turn))}</span></a>' for r in v.rows)
+    more = f'<button type="button" class="scroll-bar-more" id="scroll-bar-more" aria-label="show the earlier turns"{tip("Show the earlier turns")}>{ICONS["down"]}</button>' if v.before else ""
+    return f'\n    <nav class="scroll-bar" id="scroll-bar" aria-label="the turns, as their scroll bar"><span class="thumb"></span>{ticks}</nav>{more}' if v.rows or v.before else ""
+
+
+def marks_of(v: View) -> dict[str, list[dict[str, str]]]:
+    """What the scroll bar marks at each turn, by its block's id: the questions and to-dos it put to the user, open or
+    answered, and what landed by its end."""
+    text = lambda html_text: " ".join(html.unescape(strip_tags(html_text)).split())
+    marks: dict[str, list[dict[str, str]]] = {}
+    settled = v.session.settled
+    for t in v.session.turns:
+        for item in held_here((*t.questions, *t.todos), settled):
+            out = outcome(item, settled)
+            if out is None or out.answered:
+                state = {"kind": "open"} if out is None or settled[item.handle].how == "taken over" else {"kind": "answered", "answer": text(out.glance)}
+                marks.setdefault(block_id(t), []).append({"item": item.handle, "words": text(inline(item.headline)), **state})
+    for step in walk(v.session.plan):
+        if step.state == "done" and step.landed and (at := landed_at(step.landed, v)):
+            marks.setdefault(at, []).append({"kind": "landed", "words": text(inline(step.text)), "when": step.landed})
+    return marks
+
+
+def landed_at(landed: str, v: View) -> str:
+    """The block of the turn a step landed in: the first to end after it, or the newest, which may be under way still.
+    Empty where a context before this one holds it."""
+    by = lambda moment: moment if len(moment) > len("YYYY-MM-DD") else f"{moment} 24"  # a date alone is that day's end
+    if not v.rows or v.before and by(landed) <= by(v.before[0].ended):
+        return ""
+    return block_id(next((r.turn for r in reversed(v.rows) if by(r.when) >= by(landed)), v.rows[0].turn))
 
 
 def headline(t: Turn | Chat) -> str:
