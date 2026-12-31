@@ -25,7 +25,7 @@
     get open() { return fold.open },
     set open(on) {
       const held = !on && fold.contains(focus())
-      fold.open = on
+      setOpen(fold, on)
       if (held) headIn(fold).focus({ preventScroll: true })
     },
   })
@@ -43,7 +43,7 @@
   const ofItem = (row) => [
     ...foldsTo(row).map((fold) => ({
       get open() { return fold.open },
-      set open(on) { fold.open = on; focusRow(stops().indexOf(headIn(fold))) },
+      set open(on) { setOpen(fold, on); focusRow(stops().indexOf(headIn(fold))) },
     })),
     cardOf(row) && { get open() { return open }, set open(on) { on ? openCard(row) : closeDialog() } },
   ]

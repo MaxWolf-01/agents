@@ -17,6 +17,12 @@ const asks = (() => {
   const earlier = (row) => row.dataset.earlier === "1"
   const pinned = (row) => (earlier(row) ? marks(row).kept ?? (!!marks(row).read && !marks(row).seen) : !marks(row).seen)
   const folded = (row) => earlier(row) && !pinned(row)
+  const groupOf = (row) => (folded(row) ? "fold" : pinned(row) ? "pinned" : "seen")
+  // The group each row is drawn in, from when the marks were read: a press marks a row where it stands, and the next load moves it.
+  let drawn = null
+  const drawnIn = (row) => drawn?.get(row) ?? groupOf(row)
+  const leaves = (row) => !!drawn?.has(row) && drawn.get(row) !== groupOf(row)
+  const GOES = { pinned: "above, among the pinned ones", seen: "below, among the ones you have seen", fold: "into the fold below" }
 
   const MEANS = {
     fresh: ["Not opened yet", "It has an answer."],
@@ -54,7 +60,7 @@ const asks = (() => {
   const pin = (row) => {
     const all = stops(), n = all.indexOf(headOf(row)), held = row.contains(document.activeElement)
     if (!mark(row, earlier(row) ? { kept: !pinned(row) } : { seen: pinned(row) })) return
-    if (!pinned(row)) row.open = false
+    if (!pinned(row)) setOpen(row, false)
     if (held) [all[n + 1], all[n - 1], headOf(row), foldHead].find((head) => head?.checkVisibility())?.focus({ preventScroll: true })
   }
 
@@ -63,7 +69,8 @@ const asks = (() => {
   // ---- the list
 
   const SHOWN = 8  // of the pinned ones and of the seen ones, before the rest is asked for
-  const whole = new Set()  // the groups shown whole
+  let whole = new Set()  // the groups shown whole
+  let kept = []  // the questions the reader had in view as the page loaded, which newer ones push out of no group
   const headOf = (row) => row.querySelector("summary")
   // what the keys walk: the questions in view and the fold's head
   const stops = () => [...rows.map(headOf), foldHead].filter((head) => head.checkVisibility()).sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1))
@@ -76,8 +83,8 @@ const asks = (() => {
   const order = () => {
     const out = []
     for (const group of ["pinned", "seen"]) {
-      const some = rows.filter((row) => !folded(row) && pinned(row) === (group === "pinned"))
-      const cut = whole.has(group) ? some.length : SHOWN
+      const some = rows.filter((row) => drawnIn(row) === group)
+      const cut = whole.has(group) ? some.length : Math.max(SHOWN, 1 + some.findLastIndex((row) => kept.includes(idOf(row))))
       if (out.length && some.length) out.push(el("div", "t-gap", ""))
       out.push(...dated(some.slice(0, cut), (from) => `before the handoff, ${from}`))
       if (some.length > cut) {
@@ -90,7 +97,7 @@ const asks = (() => {
   }
   const same = (into, now) => now.length === into.children.length && now.every((x, i) => x === into.children[i])
   const drawList = () => {
-    const held = box.contains(document.activeElement) ? document.activeElement : null, away = rows.filter(folded)
+    const held = box.contains(document.activeElement) ? document.activeElement : null, away = rows.filter((row) => drawnIn(row) === "fold")
     for (const [into, now] of [[list, order()], [fold.lastElementChild, dated(away, (from) => from)]]) if (!same(into, now)) into.replaceChildren(...now)
     foldHead.querySelector("b").textContent = away.length
     const unopened = away.filter((row) => stateOf(row) === "fresh").length
@@ -106,13 +113,13 @@ const asks = (() => {
     set(row.querySelector(".ask-state"), ...MEANS[as])
     const [icon, word] = row.querySelectorAll('[data-ask-act="pin"]'), act = row.querySelector('[data-ask-act="reply"]')
     const [title, more, does] = PIN[`${earlier(row) ? "earlier" : "own"} ${up ? "pinned" : "not"}`]
-    set(icon, title, `${more} s does it too.`)
+    set(icon, title, `${leaves(row) ? `It stays here until the next turn, and then goes ${GOES[groupOf(row)]}.` : more} s does it too.`)
     word.lastElementChild.textContent = does
     word.dataset.tip = icon.dataset.tip
     act.classList.toggle("on", staged)
     act.dataset.tip = staged ? "Go to your reply\nIt goes with your next message. w does it too." : "Reply\nQuotes this question where you type, for your words under it. With none, it is asked again. Nothing is sent now. w does it too."
   }
-  const drawAll = () => { if (box) { rows.forEach(drawRow); drawList(); window.dispatchEvent(new Event("asks")) } }
+  const drawAll = () => { if (box) { if (loaded) drawn ??= new Map(rows.map((row) => [row, groupOf(row)])); rows.forEach(drawRow); drawList(); window.dispatchEvent(new Event("asks")) } }
 
   if (box) {
     // a click on a control in the row's head opens and closes nothing
@@ -198,7 +205,7 @@ const asks = (() => {
 
   // What a page's staging holds of them; a page from before there were replies kept each question asked again as a text, `again`.
   const ASKED_AGAIN = /^Again, from (?:turn \d+|the turn of [\d-]+ [\d:]+)(?: of session \w+ \([\d-]+\))?: /
-  const kept = (doc) => ({
+  const stagedIn = (doc) => ({
     ...Object.fromEntries(Object.entries(doc?.again || {}).filter(([, text]) => text.trim()).map(([id, text]) => {
       const row = rowOf(id), quote = row?.dataset.words ?? ""
       return [id, { from: row?.dataset.place ?? "", quote, words: row && text.replace(ASKED_AGAIN, "") === quote ? "" : text }]
@@ -257,7 +264,7 @@ const asks = (() => {
       try {
         const doc = await stagedOf(session)
         state.asks = { ...doc.asks, ...state.asks }
-        const came = kept(doc)
+        const came = stagedIn(doc)
         state.replies = { ...came, ...state.replies }
         state.brought = [...state.brought, session]
         if (!(await persist())) continue
@@ -269,9 +276,12 @@ const asks = (() => {
   }
 
   return {
-    draw: drawAll, here, pin, reply, replies, setWords, toReplied, texts, unboxed, reviewed, editing, sent, kept, quotes, bring, step, rows, stateOf, MEANS,
-    open: () => ({ rows: rows.filter((row) => row.open).map(idOf), fold: !!fold?.open }),
-    reopen: ({ rows: ids, fold: unfolded }) => {
+    draw: drawAll, here, pin, reply, replies, setWords, toReplied, texts, unboxed, reviewed, editing, sent, kept: stagedIn, quotes, bring, step, rows, stateOf, MEANS, leaves,
+    open: () => ({ rows: rows.filter((row) => row.open).map(idOf), fold: !!fold?.open, whole: [...whole] }),
+    reopen: ({ rows: ids, fold: unfolded, whole: groups = [] }, inView) => {
+      whole = new Set(groups)
+      kept = inView
+      drawAll()
       if (fold) fold.open = unfolded
       rows.forEach((row) => { if (ids.includes(idOf(row)) && !row.open) { putBack.add(row); row.open = true } })
     },
