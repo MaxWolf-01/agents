@@ -4,10 +4,12 @@ into a real one."""
 
 import json
 import os
+import queue
 import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from hypothesis import HealthCheck, given, settings
@@ -17,6 +19,7 @@ import unfinished
 from check import bin_module
 from fakes import InProcess, load, page
 from hub.hub_state import write_json
+from hub.server import ROUTES
 from hub.session.ownership import USER
 from hub.units import disk_event
 from hub.user_queue import actions
@@ -443,3 +446,12 @@ def test_a_tab_is_told_once_work_is_set_aside(w: InProcess, typed: list[str]) ->
     work.store.number_file().write_bytes(b"")
     work.show("job:build")
     assert disk_event([after], w.hub.units.view_digest())["type"] == "disk", "a database that was damaged is another file from then on"
+
+
+def test_how_a_list_shown_by_the_address_was_closed_is_told_to_what_follows_the_pages_events(w: InProcess) -> None:
+    follower: queue.Queue = queue.Queue()
+    w.hub.kept.page_listeners.append(follower)
+    route = next(r for r in ROUTES if r.address == "/api/queue/away")
+    for back in (True, False):
+        route.answer(SimpleNamespace(hub=w.hub, json=lambda: {"back": back}))
+    assert [follower.get_nowait() for _ in range(2)] == [{"type": "queue-away", "back": True}, {"type": "queue-away", "back": False}]
