@@ -512,6 +512,21 @@ def test_a_synthesis_whose_take_ups_and_report_disagree_is_named_where_they_do(f
     assert len(found) == len(says) and all(f.startswith(s) for f, s in zip(found, says)), found
 
 
+def listing(findings: int, candidates: int = 0, dismissed: int = 0) -> str:
+    return ("# R\n\nRun x\n\n## Findings and candidates\n\n"
+            + "".join(f"### F{n} A friction\n\n- **State**: live\n\n" for n in range(findings))
+            + "".join(f"### A{n} A change\n\n- **State**: taken up as a-ticket\n\n" for n in range(candidates))
+            + "## Dismissed\n\n" + "".join(f'- **F{900 + n}** Another. "no" (2026-10-01)\n' for n in range(dismissed)))
+
+
+def test_a_report_of_more_than_fifty_findings_and_candidates_fails_synthesis_which_a_resumed_run_runs_again() -> None:
+    within, over = (WRITTEN | {"report.md": listing(30, candidates, dismissed=12)} for candidates in (20, 21))
+    assert decide.went_wrong(decide.SYNTHESIZE, 0, within.get) == "", "what the user dismissed is outside the limit"
+    assert decide.went_wrong(decide.SYNTHESIZE, 0, over.get) == (
+        "wrote what fails its check: report.md holds 51 findings and candidates, more than the 50 a report may")
+    assert names(decide.stages_to_run(WORKFLOW, True, over.get, "", "")) == ["synthesize"]
+
+
 COMMENTS = [{"id": "C1", "at": "2026-10-14T09:00:00Z", "text": "definitely fix this\n\nplease"}]
 [TAKE_UP] = decide.take_ups(json.dumps([FAST]))
 

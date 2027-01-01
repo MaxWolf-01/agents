@@ -32,6 +32,7 @@ STARTED = re.compile(r"\S+ (\S+) started: ")  # a log line saying a run started,
 STAGE_TIMEOUT = 4 * 3600  # seconds; a stage reading a heavy week runs about an hour
 BATCH_CHARS = 300_000  # digest text one read-fresh reader reads
 FIRST_WEEKS = 8  # how far back a repo retro's first run reads, given no --since; --first-weeks overrides it
+LIMIT = 50  # findings and candidates a report holds at most, as REPORT.md's rules say
 REPORT_PATH = f"{qualified.RETRO}/report.md"  # in the agent repo, which synthesis writes
 MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"
 TAKE_UPS = "take-ups.json"  # in the run directory: the tickets synthesis asks the run to file for the user's take-ups
@@ -86,7 +87,7 @@ FOLLOW_UP = Stage("follow-up", ("follow-up.md", "again.md"))
 READING = Stage("read-messages", (prompting.CHARTS, prompting.HANDED_ON), script=READ_MESSAGES, check=prompting.misquoted)
 PROMPTING = Stage("prompting", (prompting.PATTERNS,), runs=(REPLAY,), check=lambda read: prompting.problems(read, prompting.PATTERNS))
 SYNTHESIZE = Stage("synthesize", ("report.md", "changes.md", TAKE_UPS),
-                   check=lambda read: take_up_problems(read) + prompting.problems(read, "report.md"))
+                   check=lambda read: over_limit(read) + take_up_problems(read) + prompting.problems(read, "report.md"))
 WORKFLOW = Kind("workflow retro", (
     READ_FRESH,
     READING,
@@ -437,6 +438,19 @@ class Ended:
             return ""
         how = {on_host.GONE: "left nothing there", "": "were cut off"}.get(self.status, f"exited {self.status}")
         return f"the stages on {host} {how}: {self.printed.rpartition(chr(10))[2] or 'they printed nothing'}"
+
+
+# ── what synthesis wrote ─────────────────────────────────────────────────────
+
+
+def entries(read: Read) -> list[report_page.Entry]:
+    """The findings and candidates of synthesis's report, without those under Dismissed."""
+    return [e for e in report_page.load(read("report.md") or "")[4] if e.kind != "dismissed"]
+
+
+def over_limit(read: Read) -> list[str]:
+    held = len(entries(read))
+    return [f"report.md holds {held} findings and candidates, more than the {LIMIT} a report may"] if held > LIMIT else []
 
 
 # ── the commit ───────────────────────────────────────────────────────────────

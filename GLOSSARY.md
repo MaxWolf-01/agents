@@ -481,7 +481,7 @@ What a trial gives a thing: its default or one of its options.
 _Avoid_: arm, variant, bucket, group
 
 **Living report**:
-A retro's one report for its tracker, which each run rewrites whole from the last few, so the newest holds what the earlier runs found.
+A retro's one report for its tracker, which each run rewrites whole from the one before it, within a limit on its findings and candidates, so the newest holds the strongest of what the runs so far found.
 _Avoid_: weekly report, retro report
 
 **Execution problem**:
