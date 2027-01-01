@@ -239,8 +239,8 @@ async function call(w: World, m: string, args: string[]): Promise<number> {
   const read = await w.ask(m, "read", [name]);
   if (read.code !== null && end.code === 4 && read.code !== 0) throw new Refused(`${m}: ${name} was removed before this call saw its end`, 4);
   if (read.code !== 0) throw new Refused(`${silence(w, m, read)}; \`job log ${name}@${m}\` shows its output once it is back`, OUT_OF_REACH);
-  const [status, asks] = read.out.toString().split("\n", 2) as [string, string];
-  const log = read.out.subarray(Buffer.byteLength(`${status}\n${asks}\n`));
+  const [status, asks, left] = read.out.toString().split("\n", 3) as [string, string, string];
+  const log = read.out.subarray(Buffer.byteLength(`${status}\n${asks}\n${left}\n`));
   const exit = /exit=(\d+)/.exec(status)?.[1];
   const chars = [...log.toString()].length;
   const long = (before: string, after: string) => {
@@ -256,6 +256,7 @@ async function call(w: World, m: string, args: string[]): Promise<number> {
     if (exit === undefined) w.err(`job: ${name}'s runner on ${m} died without a status line`);
     const missing = /output missing: .*/.exec(status);
     if (missing) w.err(`job: some of ${name}'s ${missing[0]}`);
+    if (left) w.err(`job: ${name} left ${left}`);
     if (exit !== undefined && (await w.ask(m, "job", ["rm", name])).code === 0) heardFrom(w, m, name, false);
     return Number(exit ?? 4);
   }
@@ -452,12 +453,13 @@ code=$?
 kill "$!" 2>/dev/null
 exit "$code"`,
   /**
-   * All of one, asked for by its name: its status line, what it waits for the user with (`typed`, `touch` or nothing), and
-   * its log as it is. A `job` whose meta has no `asks` says `tty=1` once its command has asked.
+   * All of one, asked for by its name: its status line, what it waits for the user with (`typed`, `touch` or nothing), what
+   * its command left running, and its log as it is. A `job` whose meta has no `asks` says `tty=1` once its command has asked.
    */
   read: `${FIRST}cd "$jobs/$1" || exit 1
 echo "$(cat status 2>/dev/null)"
 echo "$(sed -n '/^cmd=/q;s/^asks=//p;s/^tty=1$/typed/p' meta)"
+echo "$(cat left 2>/dev/null)"
 cat log`,
 };
 export type What = keyof typeof THERE;

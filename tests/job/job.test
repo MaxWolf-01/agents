@@ -71,6 +71,10 @@ needs tmux jq dbus-daemon dbus-send notify-send gdbus uv
 mkdir -p "$scratch/bin" "$scratch/run"
 ln -s "$(dirname "$job")"/{notify,session-message} "$scratch/bin/"
 export PATH="$scratch/bin:$PATH" XDG_RUNTIME_DIR="$scratch/run"
+# A job asks the systemd that the server's environment leads to, and here that is none, as on a machine without a user's
+# systemd. What a job ends where there is one: test_leaves_nothing.py.
+without_systemd() { tmux set-environment -g XDG_RUNTIME_DIR "$scratch/run" \; set-environment -gr DBUS_SESSION_BUS_ADDRESS; }
+without_systemd
 # The session and the agent a job records are its caller's; this test names them where it needs them.
 unset MX_ORIGIN_SESSION MX_PI_PID MX_PI_MODE MX_PI_PANE PI_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_PID CLAUDE_CONFIG_DIR ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_SOURCE_METADATA \
     CLAUDE_CODE_SESSION_ATTENDED MX_SPAWNED
@@ -126,10 +130,12 @@ check "a runner killed without a status line waits to 4" 4 $?
 
 manager=(env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="/run/user/$UID" JOB_SLICE=jobtest.slice)
 if "${manager[@]}" systemd-run --user --scope --quiet --collect -- true 2>/dev/null; then
+    tmux set-environment -g XDG_RUNTIME_DIR "/run/user/$UID"
     check "a command under a slice reaches its shell as it was written" \
         "in the slice: inner, 1 pid" \
         "$("${manager[@]}" "$job" call jt-slice --no-window -- bash -c \
             'x=inner; [[ $(</proc/self/cgroup) != */jobtest.slice/* ]] || printf "in the slice: "; [ "$$" = "$BASHPID" ] && echo "${x}, 1 pid"' 2>&1)"
+    without_systemd
 else
     skipped "a command under a slice" "no user systemd manager here"
 fi
@@ -438,6 +444,8 @@ fi
 "$job" wait jt-leftover --deadline 120 >/dev/null
 check "a job whose command left a child writing is done when the command is" 0 $?
 check "and the command's output still reached the log" "up" "$(cat "$JOB_STATE_DIR/jt-leftover/log")"
+check "and the log says that without a systemd nothing ends the child" 1 \
+    "$("$job" log jt-leftover | grep -c "^-- what its command leaves running is not ended, which takes a systemd of the user's: ")"
 check "long before that child is" yes "$( (( $(sed -n 's/.*secs=\([0-9]*\).*/\1/p' "$JOB_STATE_DIR/jt-leftover/status") < 40 )) && echo yes)"
 ticks() { awk '{ print $14 + $15 }' "/proc/$1/stat"; }  # of CPU, 100 a second
 copier=$(copier jt-leftover) before=$(ticks "$copier")

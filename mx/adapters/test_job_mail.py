@@ -736,3 +736,15 @@ def test_record_hook_mail_only_and_agy_step_deliver_between_steps(
     })
     assert record_hook.kept(end_ev)["context"] == ""
 
+
+
+def test_the_end_says_what_the_command_left_running_and_not_that_output_is_missing(tmp_path: Path) -> None:
+    (tmp_path / "left").write_text("1 process running, now ended: `sleep 60` (pid 7)\n")
+    status = "exit=0 ended=2026-12-29T17:05:00+00:00 secs=3 left=1"
+    left = mailbox.left_by(tmp_path)
+    for said, lost in ((status, ""), (f"{status} output missing: No space left on device", ", output missing: No space left on device")):
+        message = mailbox.job_end_message("build", {"cmd": "make"}, said, "jid", 0, left)
+        assert message and message["body"] == (
+            f"Job build ended with exit 0 after 3 s{lost}: `make`. It left 1 process running, now ended: `sleep 60` (pid 7). `job log build` shows its output.")
+    assert " It left 1 process running, " in mailbox.job_cut_off_message("build", {"cmd": "make"}, "reboot", "jid", 0, left)["body"]
+    assert mailbox.left_by(tmp_path / "left nothing") == ""
