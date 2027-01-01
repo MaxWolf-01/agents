@@ -104,16 +104,6 @@ def shown_away(printed: str, reads_stdout: bool) -> int:
     return 0
 
 
-def leave(session: str, message: str) -> int:
-    mailbox.deposit(session, json.loads(message))
-    return 0
-
-
-def took(ids: tuple[str, ...], keep: bool) -> int:
-    mailbox.took(ids, keep)
-    return 0
-
-
 def command():
     import tyro
 
@@ -200,7 +190,8 @@ def command():
         """Any id of the session."""
 
         def run(self) -> int:
-            return leave(self.session, sys.stdin.read())
+            mailbox.deposit(self.session, json.loads(sys.stdin.read()))
+            return 0
 
     @dataclass
     class Took:
@@ -212,7 +203,8 @@ def command():
         """Keep each among those its session has read (`~/.local/state/mx/mail-read/`)."""
 
         def run(self) -> int:
-            return took(self.ids, self.keep)
+            mailbox.took(self.ids, self.keep)
+            return 0
 
     return tyro.extras.subcommand_cli_from_dict(
         {"address": Address, "is": Is, "send": Send, "shown": Shown, "shown-away": ShownAway, "leave": Leave, "took": Took},

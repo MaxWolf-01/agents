@@ -199,6 +199,21 @@ def test_is_at_matches_same_lasting_session_across_clear_and_handoff(own_home: P
     assert base_harness.is_at(theirs) is True
 
 
+def test_an_extension_leaves_a_message_and_says_which_its_session_read(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    make_record(SESSION, CTX1)
+
+    def script(*args: str, given: str = "") -> None:
+        monkeypatch.setattr(sys, "argv", ["session-message", *args])
+        monkeypatch.setattr(sys, "stdin", io.StringIO(given))
+        with pytest.raises(SystemExit) as ended:
+            runpy.run_path(str(Path(__file__).with_name("session-message")), run_name="__main__")
+        assert not ended.value.code
+    for id in ("-m:1", "m2"):
+        script("leave", CTX1, given=json.dumps({"id": id, "body": "said"}))
+    script("took", "--keep", "--", "-m:1", "nobody has it")
+    assert [m["id"] for _, m in mailbox.list_messages([mailbox.mail_dir(SESSION)])] == ["m2"] and mailbox.kept_letter(SESSION, "-m:1").exists()
+
+
 def test_session_message_script_shown(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     mod = runpy.run_path(str(Path(__file__).with_name("session-message")))
     jobs = tmp_path / "jobs"
