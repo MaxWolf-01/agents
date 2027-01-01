@@ -29,6 +29,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "adapters"))
+from outlives import IN_OWN_SCOPE  # noqa: E402
+
 RUNS = ".cache/mx-runs"  # in the user's home on the host
 KEPT = ".cache/mx-kept"  # there too
 KEPT_DAYS = 60  # well past the longest a gated retro waits (retro_decisions.BACKSTOP)
@@ -122,8 +125,9 @@ cd "$(dirname "$0")" || exit
 %sbash "$PWD/script" "$@" 9>&-
 echo $? > status
 """
-# A shell starts what it leaves in the background deaf to Ctrl-C, which a test may send.
-START = f'cd ~/{RUNS}/"$1" && shift && cat > run && exec 9> lock && flock -n 9 && {{ env --default-signal=INT,QUIT setsid bash "$PWD/run" "$@" > out 2>&1 < /dev/null & echo $! > pid; }}'
+# A shell starts what it leaves in the background deaf to Ctrl-C, which a test may send. In a scope of its own the run has an
+# owner once the ssh that started it has ended, and nothing takes it for a leftover of that login.
+START = f'cd ~/{RUNS}/"$1" && shift && cat > run && exec 9> lock && flock -n 9 && {{ env --default-signal=INT,QUIT setsid sh -c {shlex.quote(IN_OWN_SCOPE)} sh bash "$PWD/run" "$@" > out 2>&1 < /dev/null & echo $! > pid; }}'
 # Prints what the run prints, from byte $2 on, until it has ended. A pid is the run's only while the lock is held: after a
 # reboot it may be anyone's. Fails, as a host that does not answer, while the home is locked: the tree is still in it.
 FOLLOW = f"""[ -d "$HOME" ] || exit 1
