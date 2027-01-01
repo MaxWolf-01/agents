@@ -3,7 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, watch } from "node:fs";
 import path from "node:path";
-import { leave, type Message, sentAt } from "../../../mx/adapters/pi/inbox.ts";
+import { leave, type Message, senderOf, sentAt } from "../../../mx/adapters/pi/inbox.ts";
 import { age, formatLocal } from "./time.ts";
 
 /** How a message names the skill its turn goes by (`skills.ts`). `bin/drain` and `hv` word theirs so too. */
@@ -13,7 +13,7 @@ export const by = (skill: string) => `by your skill ${skill}`;
 export const ASKS_RANKING = "what waits on max";
 
 /** A message as the hypervisor gets it, and as memory keeps it. */
-export const delivered = (message: Message) => `[${message.from || "mx"}] (sent ${formatLocal(sentAt(message))}) ${message.body}`;
+export const delivered = (message: Message) => `[${senderOf(message) || message.from || "mx"}] (sent ${formatLocal(sentAt(message))}) ${message.body}`;
 
 /** While letters wait: per sender, how many, how many bytes, how old at `now`. Never their text. */
 export function statusLine(letters: Message[], now = Date.now()): string | undefined {

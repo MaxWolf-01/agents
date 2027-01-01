@@ -17,6 +17,7 @@ import forked
 import mailbox
 from agy import LOG
 from base_harness import NO_WAY, SENT
+from transcripts import MAIL_CAME
 
 MESSAGE = Path(__file__).resolve().parents[2] / "bin" / "session-message"
 SCRIPT = Path(__file__).resolve().parents[1] / "session-message"
@@ -85,8 +86,8 @@ def test_a_message_goes_to_the_session_a_subagents_command_was_started_in(agy: A
     agy.runs("exec 9>&-")
     assert agy.send(address, "m2") == (SENT, f"the mailbox of session {FIRST}")
     assert agy.received.read_text() == (
-        f"agentapi|send-message|{FIRST}|{agy_send.WAKE_NUDGE}|"
-        f"agentapi|send-message|{SECOND}|{agy_send.WAKE_NUDGE}|"
+        f"agentapi|send-message|{FIRST}|{MAIL_CAME}|"
+        f"agentapi|send-message|{SECOND}|{MAIL_CAME}|"
     )
 
 
@@ -178,7 +179,7 @@ def test_wake_resumed_session_in_pane_or_returns_false_when_closed(
     monkeypatch.setattr(agy_send.Terminal, "paste", lambda self, pane, text: pasted.append(text) or "")
     assert agy_send.wake(END, CLOSED, "m1", tmux=pane_of(os.getpid())) == (True, "%7")
     agy_send.wake("merged", CLOSED, "m1", tmux=pane_of(os.getpid()), sender="k7m4 (board)")
-    assert pasted == [END, "[k7m4 (board)] merged"]
+    assert pasted == [END, MAIL_CAME]
     monkeypatch.setattr(agy_send.Terminal, "paste", lambda self, pane, text: "tmux failed")
     assert agy_send.wake(END, CLOSED, "m1", tmux=pane_of(os.getpid())) == (False, "tmux failed")
 
