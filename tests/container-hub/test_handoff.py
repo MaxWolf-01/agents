@@ -131,6 +131,15 @@ def test_the_box_offers_a_handoff_at_work_as_it_does_idle(desk: Desk) -> None:
     assert shown == [("write", None)] * 3 + [("hand-off", False)] * 3 + [("hand-off", True)] * 3 + [("update", None)] * 3
 
 
+@pytest.mark.parametrize("prompted_at, behind", [(0.25, False), (0.75, True)], ids=["before it was written", "since"])
+def test_a_handoff_committed_in_the_second_of_a_prompt_is_behind_only_a_prompt_sent_since(desk: Desk, prompted_at: float, behind: bool) -> None:
+    second = int(desk.w.clock.now) - 50
+    desk.says(second + prompted_at)
+    desk.commits_handoff(second + 0.5)
+    os.utime(desk.handoff, (second + 0.5, second + 0.5))
+    assert (desk.box()["offer"], desk.box()["behind"]) == ("hand-off", behind)
+
+
 def test_a_request_to_a_session_at_work_waits_its_turn_there(desk: Desk) -> None:
     assert desk.press("write") == (200, {"asked": "write", "pane": "%7", "queued": True, "at": desk.w.clock.now})
     desk.runs("idle")
