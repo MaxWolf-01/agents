@@ -35,7 +35,7 @@ print(adapter and adapter.name, pid)
 def job(tmp_path: Path) -> Iterator[Callable[..., str]]:
     env = {k: v for k, v in os.environ.items() if k != "MX_ABOVE"} | {
         "JOB_STATE_DIR": str(tmp_path / "jobs"), "JOB_TMUX_SOCKET": str(tmp_path / "tmux"), "CLAUDE_PID": str(os.getpid()),
-        "CLAUDE_CODE_SESSION_ID": "here"}
+        "CLAUDE_CODE_SESSION_ID": "here", "XDG_STATE_HOME": str(tmp_path / "state"), "UNFINISHED_DIR": str(tmp_path / "unfinished")}
 
     def ran(*args: str) -> str:
         done = subprocess.run([JOB, *args], env=env, capture_output=True, text=True, timeout=120)

@@ -115,7 +115,7 @@ def cut(*asked: str) -> tuple[int, list[tuple[int, int]]]:
 
 @needs_strace
 @pytest.mark.starts_process
-@pytest.mark.parametrize("asked", ["job-end", "hv-wait", "calls", "damaged", "--twice job-end", "--twice hv-wait"])
+@pytest.mark.parametrize("asked", ["job-end", "hv-wait", "mail", "mail-moves", "calls", "damaged", "--twice job-end", "--twice hv-wait", "--twice mail"])
 def test_no_kill_and_no_power_cut_loses_or_doubles_anything(asked: str, tmp_path_factory: pytest.TempPathFactory) -> None:
     # Each starts as many processes as the whole run may, and a --twice holds 1.6 GB of disks, so they go one at a time.
     # Every process of the run has its base in the same directory.

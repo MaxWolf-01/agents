@@ -461,7 +461,7 @@ check "a daemon the command started holds no copy of the job's output open" "" "
 kill "$(cat "$JOB_STATE_DIR/daemon.pid")"
 
 # --tty is for the prompt a human answers: the command reads the pane.
-CLAUDE_CODE_SESSION_ID=2feeb721-0000-4000-8000-000000000001 "$job" run jt-tty --tty -- bash -c '[ -t 0 ] && [ -t 1 ] && echo on-a-terminal; read -r -s -p "passphrase: " pw; echo; echo "read ${#pw} characters"; until [ -e "$1" ]; do sleep 0.1; done; exit 7' _ "$scratch/pane-read" >/dev/null
+XDG_STATE_HOME=$scratch/state UNFINISHED_DIR=$scratch/unfinished CLAUDE_CODE_SESSION_ID=2feeb721-0000-4000-8000-000000000001 "$job" run jt-tty --tty -- bash -c '[ -t 0 ] && [ -t 1 ] && echo on-a-terminal; read -r -s -p "passphrase: " pw; echo; echo "read ${#pw} characters"; until [ -e "$1" ]; do sleep 0.1; done; exit 7' _ "$scratch/pane-read" >/dev/null
 "$job" wait jt-tty --watch 'passphrase:' --deadline 120 >/dev/null
 check "a --tty job shows its prompt" 3 $?
 await_shown 1 120 || fail "a --tty job that asks notifies"
