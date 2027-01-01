@@ -576,7 +576,7 @@ function apply({ select }: { select?: string } = {}) {
     ? [{ panel: L.panel({ id: "board-panel" }, L.view(over, { id: top.id, title: over, params: { url: top.url, kind: over } })),
          rect: boardRect, layer: "overlay" }]
     : [];
-  const doc = s ? createDocument(s, { floating }) : { schema: 1, root: null, floating, hidden: [], views: {} };
+  const doc = createDocument(s, { floating });
   // News that leaves the layout as it is (most of it: a turn ending in some unit, a session going busy) builds
   // nothing anew: a new document would reframe the camera and lay every page out again, under the user's hands.
   const layout = (d) => JSON.stringify([d.root, d.floating, d.hidden, d.views]);
