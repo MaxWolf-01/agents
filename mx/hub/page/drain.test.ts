@@ -7,7 +7,7 @@ const at = (day: number, hour: number) => new Date(2027, 0, day, hour).getTime()
 type View = Parameters<typeof Page.body>[0];
 const budget = (more = {}) => ({ name: "Gemini", shared: false, used: 50, resets_at: END, until: 97, by: null, rate: null, paused: false, own: 0, top: 6, queued: [{ job: "videos", items: 40, points: 80 }], course: [[at(-3, 9), 1], [NOW, 50]], read_at: NOW, error: null, ...more });
 const item = (job: string, name: string, when: number, result = true) => ({ at: when, job, item: name, title: `About ${name}`, result });
-const went = (more = {}) => ({ since: END - 7 * DAY, before: NOW, course: [[NOW, 50]], jobs: [], bins: [], failed: [], items: [item("videos", "a", NOW - HOUR), item("papers", "b", NOW - 2 * HOUR), item("videos", "c", NOW - DAY, false), item("videos", "d", NOW - DAY)], ...more });
+const went = (more = {}) => ({ since: END - 7 * DAY, before: NOW, course: [[NOW, 50]], used: 50, jobs: [], bins: [], failed: [], items: [item("videos", "a", NOW - HOUR), item("papers", "b", NOW - 2 * HOUR), item("videos", "c", NOW - DAY, false), item("videos", "d", NOW - DAY)], ...more });
 const view = (more: Partial<View> = {}): View => ({ budgets: { "agy/gemini": budget() }, id: "agy/gemini", prompt: "", readAs: null, back: 0, went: went(), day: null, job: null, open: null, result: null, menu: null, more: 12, width: 1100, now: NOW, inHub: false, trouble: "", ...more });
 /** What a reader meets in it, a line a piece of text. */
 const read = (markup: { toString(): string }) => String(markup).replace(/<title>.*?<\/title>/g, "").replace(/<[^>]*>/g, "\n").split("\n").map((l) => l.trim()).filter(Boolean);
@@ -46,7 +46,8 @@ test("what waits is drawn ahead in the order it runs, as far as the limit lets i
 });
 
 test("an earlier week is told by its days and what was wasted of it, once that is read, and has nothing to press", () => {
-  const was = view({ back: 1, went: went({ course: [[END - 10 * DAY, 40], [END - 8 * DAY, 88]] }) });
+  // The meter went back shortly before the week's end, so its last reading is not what the week ended at.
+  const was = view({ back: 1, went: went({ course: [[END - 10 * DAY, 40], [END - 8 * DAY, 88], [END - 7 * DAY - HOUR, 2]], used: 88 }) });
   expect(read(Page.head(was)).join(" ")).toContain("Mon 21 Dec to Mon 28 Dec, 12% wasted");
   expect(read(Page.head({ ...was, went: null })).join(" ")).not.toContain("wasted");
   expect(String(Page.body(was))).not.toMatch(/class="(lever|words|grip)"/);

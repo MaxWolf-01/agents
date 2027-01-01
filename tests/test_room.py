@@ -369,21 +369,40 @@ def test_whether_an_agents_heavy_command_may_run_here_and_why(desk: Path, others
         done = in_process(room.main, "may", "--json", "--as", "make test")
         return done.returncode, json.loads(done.stdout), done.stderr
     code, said, refusal = asked()
-    assert (code, said) == (3, {"may": False, "why": "closed", "open_until": None, "others": ["pc"]})
+    assert (code, said) == (3, {"may": False, "why": "closed", "open_until": None, "others": ["pc"], "behind": None})
     assert refusal.startswith("Refused on desk: `make test` is a test suite") and "closed for agents' work while pc answers" in refusal
     plain = in_process(room.main, "may")
     assert (plain.returncode, plain.stdout) == (3, "") and plain.stderr.startswith("Refused on desk: this is a test suite")
     others["pc"] = "locked"
     assert asked()[0] == 3, "a machine whose home is locked answers"
     others["pc"] = "unreachable"
-    assert asked() == (0, {"may": True, "why": "alone", "open_until": None, "others": []}, "")
+    assert asked() == (0, {"may": True, "why": "alone", "open_until": None, "others": [], "behind": None}, "")
     others["pc"] = "up"
     in_process(room.main, "open", "--until", "22:00")
     code, said, refusal = asked()
     assert (code, said["why"], refusal) == (0, "open", "") and time.strftime("%H:%M", time.localtime(said["open_until"])) == "22:00"
     (desk / "by-word").unlink()
     monkeypatch.setattr(room, "readings", lambda: pytest.fail("asked the others"))
-    assert asked()[:2] == (0, {"may": True, "why": "always", "open_until": None, "others": []})
+    assert asked()[:2] == (0, {"may": True, "why": "always", "open_until": None, "others": [], "behind": None})
+
+
+@pytest.mark.parametrize(("behind", "here"), [
+    pytest.param(None, on(), id="nothing waits"),
+    pytest.param("make test of lamp-a", on(XMG19, heavy("b", needs=2, asked=NOW - 30), heavy("a", needs=8), free=7), id="one that lacks memory, though another finds room"),
+    pytest.param("make test of lamp-a", on(XMG19, heavy("a"), waits_for_memory=26), id="all work here waits for memory"),
+    pytest.param(None, on(XMG19, heavy("b", started=NOW - 600, holds=4), heavy("a"), running=13), id="one that lacks threads alone"),
+    pytest.param(None, on(XMG19, heavy("a", needs=8), free=7, held={"dispatch-lamp-a": "noon"}), id="one that is held"),
+    pytest.param(None, on(XMG19, heavy("a", needs=8, asked=NOW - 3601), free=7), id="one that an hour without background work did not help"),
+])
+def test_background_work_gives_way_to_a_heavy_run_that_waits_for_memory(behind: str | None, here: Machine, kept: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable) -> None:
+    monkeypatch.setattr(room, "machine", lambda: here)
+    monkeypatch.setattr(room.time, "time", lambda: NOW)
+    done = in_process(room.main, "may", "--background", "--json")
+    assert (done.returncode, json.loads(done.stdout)["behind"]) == (3 if behind else 0, behind)
+    assert not behind or f"gives way to {behind}, which waits here for memory" in done.stderr
+    assert in_process(room.main, "may").returncode == 0, "a check is no background work"
+    (kept / "lock").unlink()
+    assert in_process(room.main, "may", "--background").returncode == 0, "nothing waits on a machine that keeps no list"
 
 
 def test_where_nobody_can_say_who_answers_it_is_no_yes(desk: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable) -> None:

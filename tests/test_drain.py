@@ -1036,6 +1036,26 @@ def test_the_readings_of_a_week_are_kept_at_each_point_with_the_last_of_them(own
     assert course() == [10, 11.2, 12.4, 12.9, 0, 0.5]
 
 
+def test_a_week_whose_meter_goes_back_before_its_reset_is_kept_as_what_was_used_by_then(own) -> None:
+    reset = drain.time.time() - 600
+    at = lambda minutes, used, resets_at=reset: put("reading", read_at=reset + 60 * minutes, budgets={BUDGET: {"used": used, "resets_at": resets_at, "five_hour": None}})
+    ended = lambda: (json.loads(own.says("status", "--json"))["budgets"][BUDGET]["last_week"] or {}).get("used")
+    at(-3000, 3)
+    at(-2990, 1.5)  # points used fall by themselves now and then
+    at(-15, 96.71)
+    assert ended() is None
+    at(-13, 0)
+    assert ended() == 96.71
+    at(-1, 2.56)
+    at(1, 2.6, reset + WEEK)
+    assert ended() == 96.71 and "the week before ended at 96.7" in own.says("status")
+    since, before = (drain.datetime.fromtimestamp(t).isoformat() for t in (reset - WEEK, reset))
+    assert json.loads(own.says("done", BUDGET, "--since", since, "--before", before, "--json"))["used"] == 96.71
+    at(5, 40, reset + WEEK)
+    at(6, 0, reset + 2 * WEEK)
+    assert ended() == 40, "the week after is kept in its turn"
+
+
 @pytest.mark.parametrize("before", [90, 1])
 def test_a_new_week_counts_only_what_the_drain_used_of_it(own, before: float) -> None:
     clock = [drain.time.time() - 60]
@@ -1280,7 +1300,7 @@ class Desktop:
         self.stand = Stand(self.does, own.monkeypatch)
 
     def does(self, command: list[str], env: dict) -> tuple[int, str, str] | None:
-        name = "one" if "--one" in command else "left" if "--left" in command else command[0]
+        name = "one" if "--one" in command else "left" if "--left" in command else Path(command[0]).name
         if name in self.answers:
             answer = self.answers[name]
             return answer(command) if callable(answer) else answer
@@ -1335,10 +1355,12 @@ def test_a_clock_set_back_leaves_no_reading_to_count_for_longer(desktop: Desktop
     desktop.stand.run(lambda: desktop.stand.now > 1_800_001_000)
     desktop.stand.now -= 20_000
     assert says_of(desktop.own).startswith("no reading of the week in the last 15 minutes")
+    put("room", shut="closed")
     was = drain.Loop.loop
 
     def on(loop: drain.Loop) -> None:
         loop.asked = {("meter", budgets): 1_800_001_000.0 for budgets in drain.METERS}
+        loop.room_said = 1_800_001_000.0
         was(loop)
 
     desktop.own.monkeypatch.setattr(drain.Loop, "loop", on)
@@ -1926,6 +1948,71 @@ def test_nothing_starts_where_the_machine_takes_no_agents_work_now_and_the_statu
     desktop.stand.run(lambda: len(desktop.paid) == 2)
     assert desktop.log("start")[0]["at"] <= opened + 2 * drain.POLL, "it looks again by itself"
     assert "this machine's room" in [e["by"] for e in desktop.log("held") if e["budget"] == BUDGET]
+
+
+def test_no_item_starts_while_a_heavy_run_waits_for_memory_and_the_status_says_so(desktop: Desktop) -> None:
+    desktop.own.monkeypatch.delenv("DRAIN_ROOM")
+    waits: list[float] = []
+
+    def room(command: list[str]) -> tuple[int, str, str]:
+        if "--background" in command and waits and desktop.stand.now < waits[0] + 8000:
+            return 3, '{"others": [], "behind": "make check of lamp"}', "Refused on pc"
+        return 0, "{}", ""
+
+    def first_has_started() -> bool:
+        if desktop.log("start") and not waits:
+            waits.append(desktop.stand.now)
+        return bool(waits) and desktop.stand.now > waits[0] + 7000
+
+    desktop.answers["room"] = room
+    desktop.own.says("set", BUDGET, "--rate", "1000000", "--until", "97")
+    desktop.stand.run(first_has_started)
+    assert says_of(desktop.own) == "it gives way to make check of lamp, which waits for memory on this machine"
+    assert all(e["at"] <= waits[0] + 10 for e in desktop.log("start")), "a yes is no older than ten seconds"
+    before = len(desktop.log("start"))
+    desktop.stand.run(lambda: len(desktop.paid) == 8)
+    assert before < 8 and desktop.log("start")[before]["at"] <= waits[0] + 8000 + drain.POLL, "it goes on by itself"
+
+
+def test_the_status_says_that_a_week_will_end_short_while_it_can_still_be_helped(own) -> None:
+    clock = [1_800_000_000.0]
+    own.monkeypatch.setattr(drain, "time", SimpleNamespace(time=lambda: clock[0], strftime=time.strftime, localtime=time.localtime))
+    own.job("videos", VIDEOS)
+    own.says("set", BUDGET, "--until", "97")
+    put("left", job="videos", budget=BUDGET, new=90, backfill=0)
+    read(10, resets_in=20 * 3600)
+    put("start", run="a", budget=BUDGET, job="videos", entry=None)
+    clock[0] += 3600
+    put("end", run="a", outcome="done", item="1", title="one", error=None)
+    read(11, resets_in=19 * 3600)  # an item an hour at a point each, so twelve at once use about 12 an hour
+    assert "short of" not in own.says("status")
+    put("held", budget=BUDGET, by="this machine's room", since=clock[0])
+    clock[0] += 12 * 3600
+    read(11, resets_in=7 * 3600)
+    [line] = [line for line in own.says("status").splitlines() if "short of" in line]
+    assert line.startswith("  it ends at ") and line.endswith(" at the most, short of 97, if this machine goes on without room for it for 12 h a day, as in the last one")
+    assert 11 + 12 * 3.5 <= float(line.split()[3]) < 97
+
+
+@pytest.mark.parametrize(("limit", "used", "hours", "held", "own", "ends_at"), [
+    pytest.param({}, 40, 12, 12, 0.0, 76, id="half of each hour at 6 points an hour"),
+    pytest.param({}, 40, 12, 12, 1.0, 88, id="everybody else goes on at all hours"),
+    pytest.param({}, 40, 40, 12, 0.0, None, id="what is left of the week is enough for that"),
+    pytest.param({}, 40, 24, 0, 0.0, None, id="nothing held it"),
+    pytest.param({}, 40, 24, 24, 0.0, 40, id="held all day"),
+    pytest.param({"by": 6}, 40, 48, 12, 0.0, 58, id="the time of its limit comes first"),
+    pytest.param({"rate": 2.0}, 40, 24, 12, 0.0, 64, id="its rate is slower than it could go"),
+    pytest.param({"line": True, "by": 84}, 4, 168, 23, 0.0, 25, id="to the line, which stands at 50 by then"),
+    pytest.param({"line": True, "by": 84}, 30, 168, 23, 0.0, None, id="above where the line stands by then"),
+    pytest.param({"paused": True}, 40, 24, 12, 0.0, None, id="paused"),
+])
+def test_a_week_that_ends_short_as_the_machine_has_no_room_is_told_of(limit: dict, used: float, hours: float, held: float, own: float, ends_at: float | None) -> None:
+    now, state = 1_800_000_000.0, drain.State()
+    state.limits[BUDGET] = drain.Limits(until=97, **limit | ({"by": now + limit["by"] * 3600} if "by" in limit else {}))
+    state.readings[BUDGET] = {"used": used, "resets_at": now + hours * 3600, "at": now}
+    state.held[BUDGET].extend([(now - 30 * 3600, "the pace"), (now - held * 3600, drain.NO_ROOM)] if held else [(now - 30 * 3600, "the pace")])
+    said = drain.short(state, BUDGET, now, own, 6.0)
+    assert (said and said["ends_at"]) == ends_at
 
 
 def test_a_command_that_is_not_there_is_an_answer_too(desktop: Desktop) -> None:
