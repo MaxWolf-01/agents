@@ -93,7 +93,7 @@ function readable({ system, tools, messages }: Request): string {
 		["tools", tools!.map(({ name }) => name).join(", ")],
 		...messages.map(({ role, content }) => [role, typeof content === "string" ? content : content.map(block).join("\n---\n")]),
 	];
-	return `${parts.map(([head, body]) => `=== ${head}\n${body}`).join("\n\n")}\n`.replace(/\w{3}, \d+ \w{3} \d{4}, \d\d:\d\d \w+/g, "<time>");
+	return `${parts.map(([head, body]) => `=== ${head}\n${body}`).join("\n\n")}\n`.replace(/\w{3}, \d+ \w{3} \d{4}, \d\d:\d\d \w+/g, "<time>").replace(/^(\d+\+\d+) \d\d-\d\d \d\d:\d\d\|/gm, "$1 <when>|");
 }
 
 test("a turn sends the view, the exchange before it, the new message and what waits in the inbox, as the golden reads", async (t) => {
@@ -295,7 +295,7 @@ test("P1: a memory pi-optchat wrote goes on as it was, its messages, lines and i
 	}
 	const lines = written.filter((file) => file.startsWith("tree")).flatMap((file) => readFileSync(path.join(FIXTURE, file), "utf8").trim().split("\n").map((text) => JSON.parse(text) as { l: number; i: number; text: string }));
 	assert.ok(lines.some(({ l }) => l > 0));
-	for (const { i, text } of lines.filter(({ l }) => l === 0)) assert.ok(view.includes(`\n${i}+1|${text.replace(/\s*\n\s*/g, " ")}\n`), `message ${i}'s line is in the view`);
+	for (const { i, text } of lines.filter(({ l }) => l === 0)) assert.ok(view.includes(`\n${i}+1 12-25 13:44|${text.replace(/\s*\n\s*/g, " ")}\n`), `message ${i}'s line is in the view, with the time it was said`);
 	assert.deepEqual(readdirSync(path.join(hv.memory, "images")), readdirSync(path.join(FIXTURE, "images")));
 	assert.equal(hv.summaries.length, 0);
 });
