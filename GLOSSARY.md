@@ -256,6 +256,10 @@ _Avoid_: account (one may hold several budgets), quota
 How many points of its week may be used, by anyone, and until when; read from the user's words or set by hand.
 _Avoid_: limit (bare, where a subscription's own could be meant), threshold
 
+**Week line**:
+The most of a budget's week that may be used by now if its use is not to run ahead of the time that has passed; the drain's text says "the line".
+_Avoid_: pace (how fast items start), cap (a limit's fixed amount)
+
 **Drain job**:
 A command the drain runs again and again, one item a call, on the budgets its file lists.
 _Avoid_: task, kind

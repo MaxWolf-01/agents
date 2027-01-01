@@ -25,8 +25,8 @@ export interface Whole extends Omit<Index, "units" | "queue" | "life" | "tracked
 export const NOT_READ: Index = { units: [], usage: [], unreachable: { at: null, why: "not read yet" } };
 
 /** A numbers event carries the usage and each unit's row of them whole. */
-export const withNumbers = (index: Index, { usage, spender, agent_hours, accounts, rows }: Numbers & { rows: Record<string, Partial<Row>> }): Index => ({
-  ...index, usage, spender: spender ?? null, agent_hours: agent_hours ?? null, accounts: { ...index.accounts, ...accounts },
+export const withNumbers = (index: Index, { usage, agent_hours, accounts, rows }: Numbers & { rows: Record<string, Partial<Row>> }): Index => ({
+  ...index, usage, agent_hours: agent_hours ?? null, accounts: { ...index.accounts, ...accounts },
   units: index.units.map((u) => ({ ...u, ...rows[u.unit] })),
 });
 
@@ -99,8 +99,6 @@ export function merged(net: Net, own: Index, others: [host: string, index: Index
   const every: [string, Index][] = [[net.home, own], ...others];
   return {
     ...own, units, usage: [...usage.values()],
-    // the quota spender runs on one host; where two hold a state, the newer
-    spender: newest(every.flatMap(([, i]) => (i.spender ? [i.spender] : [])), (a, b) => a.at > b.at),
     // each host counts the homes it holds, all of them the user's own: the widest count holds the others
     agent_hours: newest(every.flatMap(([host, i]) => (i.agent_hours ? [{ ...i.agent_hours, host }] : [])),
       (a, b) => a.read.length > b.read.length || (a.read.length === b.read.length && a.at > b.at)),

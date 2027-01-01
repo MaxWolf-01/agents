@@ -47,8 +47,8 @@ test("the board's entry says whose tickets the board marks, or that the unit you
   expect([boardSays(true, unit("a")), boardSays(true, null), boardSays(false, null)]).toEqual(["ctrl+alt+b", "ctrl+alt+b", "none here, in no tracker"]);
 });
 
-test("one thing floats over the units, the landscape or a tree's board, which needs a tracker", () => {
-  expect([floats("landscape", null), floats("board", "/b.html"), floats("board", null), floats("", "/b.html")])
-    .toEqual([{ id: "/landscape", url: "/landscape" }, { id: "board~/b.html", url: "/b.html" }, null, null]);
-  expect([floatKey("board"), floatKey("landscape"), floatKey("page"), floatKey(undefined)]).toEqual(["b", "⇧l", null, null]);
+test("one thing floats over the units, the landscape, the drain's page or a tree's board, which needs a tracker", () => {
+  expect([floats("landscape", null), floats("drain", null), floats("board", "/b.html"), floats("board", null), floats("", "/b.html")])
+    .toEqual([{ id: "/landscape", url: "/landscape" }, { id: "/drain", url: "/drain" }, { id: "board~/b.html", url: "/b.html" }, null, null]);
+  expect([floatKey("board"), floatKey("landscape"), floatKey("drain"), floatKey("page"), floatKey(undefined)]).toEqual(["b", "⇧l", "⇧u", null, null]);
 });

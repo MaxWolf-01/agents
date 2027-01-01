@@ -1270,10 +1270,9 @@ def the_rail(w: World) -> None:
     fakes.kept_status(w.home, work, w.home / ".claude-work", t, limits=[fakes.week_limit(10, t + 86400)])
     views = lambda: v.evaluate(f"ws.views().filter(v => v.params.group === {json.dumps(work)}).length")
     settles("(another account's orchestrator, in the layout)", 1, views)
-    v.locator("#limits").click()
-    account = v.locator("#usage button.account", has_text="work")
-    settles("a click on the rings opens the limits, each meter several times the context meter's width", True,
-            lambda: v.locator("#usage .meter").evaluate_all("ms => ms.length > 0 && ms.every(m => m.getBoundingClientRect().width > 80)"))
+    settles("the week of an account no drain reads has its battery on the rail", ["work"], lambda: v.locator("#batteries .battery:not(button) .name").all_inner_texts())
+    v.locator('#view [data-pill="filters"]').click()
+    account = v.locator("#view-filter .toggle", has_text="work")
     check("a click on an account's name draws the rail once", 1, account.evaluate("""(name) => { const seen = new MutationObserver(() => {});
         seen.observe(document.getElementById("aside-units"), { childList: true }); seen.observe(document.getElementById("units"), { childList: true });
         name.click(); return seen.takeRecords().filter((r) => r.target.id === "units").length; }"""))
@@ -1304,7 +1303,7 @@ def the_rail(w: World) -> None:
     v.keyboard.up("Space")
     settles("Space hides them again, also where the hub is read and the mouse moved while it is down", 0, views)
     v.keyboard.press("Escape")
-    settles("esc puts the limits away", False, lambda: v.locator("#usage").is_visible())
+    settles("esc puts the filter's list away", False, lambda: v.locator("#view-filter").is_visible())
 
     # the marks' colours
     fakes.job(w.home, "apt", ORCHESTRATOR)
@@ -1663,8 +1662,9 @@ def what_a_tab_reads_as_it_opens(w: World) -> None:
     page.keyboard.press("Escape")
     click(work)
     details.awaited(work)
-    page.locator("#limits").click()
-    page.locator('#usage button.account:text-is("work")').click()
+    page.locator("#view-button").click()
+    page.locator('#view [data-pill="filters"]').click()
+    page.locator("#view-filter .toggle", has_text="work").click()
     settles("an account hidden while the details of its session are on their way leaves the rail", False, lambda: page.locator(f'#units .nav[data-session="{work}"]').count() > 0)
     page.keyboard.press("Escape")
     click(late)
@@ -1819,8 +1819,9 @@ def a_session_has_an_address(w: World) -> None:
     w.opened(w.page("show/unit-7/index.html", "<h1>unit 7</h1>"), work)
     name(work).click()
     settles("(in another account's session)", of(work), at)
-    v.locator("#limits").click()
-    account = v.locator("#usage button.account", has_text="work")
+    v.locator("#view-button").click()
+    v.locator('#view [data-pill="filters"]').click()
+    account = v.locator("#view-filter .toggle", has_text="work")
     account.click()
     settles("the account of the session you are in hidden, the homepage has its own address", home, at)
     account.click()
@@ -1829,7 +1830,7 @@ def a_session_has_an_address(w: World) -> None:
     settles("(in it again)", of(work), at)
     name(ORCHESTRATOR).click()
     settles("(gone on)", of(ORCHESTRATOR), at)
-    v.locator("#limits").click()
+    v.locator('#view [data-pill="filters"]').click()
     account.click()
     v.go_back()
     settles("back to one hidden meanwhile is the homepage, which says so", (home, True), lambda: (at(), f"session {work[:8]} is hidden on the rail" in w.log()))
@@ -3498,7 +3499,7 @@ def a_peers_session(w: World) -> None:
         w.statusline(ORCHESTRATOR, w.home / ".claude", context=(42.5, 85000), week=(31, t + 5400), limits_at=t)
         fakes.kept_status(lap.home, PEER, lap.home / ".claude-lap", t, (64, 128000), [fakes.week_limit(12, t + 5400)])
         settles("a statusline's numbers on either host are on the rail, the laptop's usage too", ("42%", "64%", 1),
-                lambda: (ctx(ORCHESTRATOR), ctx(PEER), v.locator('#usage button.account:text-is("lap")').count()))
+                lambda: (ctx(ORCHESTRATOR), ctx(PEER), v.locator("#batteries .name", has_text="lap").count()))
         v.wait_for_timeout(1500)  # the hubs' next rounds, and any read they would make
         check("...and for none of it does the tab ask either hub anything", [], asked)
 

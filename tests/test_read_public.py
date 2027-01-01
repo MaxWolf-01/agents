@@ -79,7 +79,7 @@ def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
 
 def older(desk, job: str, days: float) -> None:
     """Has the job's list and results be `days` older."""
-    for path in [desk.home / f"read-public/{job}/list.json", *(desk.home / "results" / job).glob("*")]:
+    for path in [*(desk.home / f"read-public/{job}").glob("p*.json"), *(desk.home / "results" / job).glob("*")]:
         at = path.stat().st_mtime - days * 86400
         os.utime(path, (at, at))
 
@@ -110,6 +110,49 @@ def test_a_result_is_made_on_the_budget_it_was_asked_for_and_names_that_ones_mod
     assert '\nmodel: "agy/claude-opus-5-5 high"\n' in desk.results("reviews")[0]
 
 
+def test_on_a_teams_plan_no_private_repo_is_listed_counted_or_read_and_github_is_asked_without_a_login(desk) -> None:
+    repos(desk, blob("a.py"))
+    private(desk, "skilltree")
+    assert desk.left("reviews") == {"new": 0, "backfill": 2}, "on a budget of max's own it counts"
+    desk.signed.clear(), desk.fetched.clear()
+    desk.budget, desk.telemetry = "claude/helferline", "not asked for"
+    assert desk.left("reviews") == {"new": 0, "backfill": 1}
+    assert desk.fetched == [], "GitHub answers an address without a login 60 times an hour, so the budgets share the public list"
+    assert desk.one("reviews")[-1]["item"] == "tool:a.py" and set(desk.drew_on) == {"claude/helferline"}
+    assert desk.ends("reviews", one=True) == 3
+    (desk.home / "read-public/reviews/public.json").unlink()
+    desk.left("reviews")
+    assert desk.signed == [] and not [url for url in desk.fetched if "skilltree" in url or "/user/" in url]
+    assert not [text for text in desk.asked if "private text" in text]
+
+
+@pytest.mark.parametrize(("minted", "why"), [(True, None), (False, "no token minted for it")])
+def test_a_run_on_a_claude_account_is_signed_in_by_its_token_alone_or_waits(monkeypatch: pytest.MonkeyPatch, minted: bool, why: str | None) -> None:
+    spender, runs = public.command_module("quota-spender"), []
+
+    def token(account: str) -> str:
+        if not minted:
+            raise spender.UsageUnread("no token minted for it")
+        return f"{account}-token"
+
+    def run(command, env, **_):
+        runs.append((command, env))
+        return SimpleNamespace(returncode=0, stdout="an answer", stderr="")
+
+    monkeypatch.setattr(spender, "account_token", token)
+    monkeypatch.setattr(public.subprocess, "run", run)
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "max's own")
+    if why:
+        with pytest.raises(public.Offline, match=why):
+            public.ask("the prompt", "the text", "check", "claude/helferline")
+        assert runs == []
+        return
+    public.ask("the prompt", "the text", "check", "claude/helferline")
+    [(command, env)] = runs
+    assert (env["CLAUDE_CODE_OAUTH_TOKEN"], env["CLAUDE_ACCOUNT"], env["CLAUDE_ACCOUNT_SWITCH"]) == ("helferline-token", "helferline", "keep")
+    assert "claude-opus-5-6" in command and "helferline-token" not in " ".join(map(str, command)), "a command line is read by anybody on the machine"
+
+
 def test_a_file_without_a_defect_takes_one_run(desk) -> None:
     repos(desk, blob("small.py"))
     desk.answers = iter(["No defects found."])
@@ -136,7 +179,7 @@ def private(desk, *names: str, text: str = "private text", **repo: object) -> No
 
 
 def listed(desk) -> list[str]:
-    return [i["id"] for i in json.loads((desk.home / "read-public/reviews/list.json").read_text())]
+    return [i["id"] for which in ("public", "private") for i in json.loads((desk.home / f"read-public/reviews/{which}.json").read_text())]
 
 
 def test_a_private_repo_of_his_is_reviewed_and_the_login_goes_to_it_alone(desk) -> None:
@@ -336,7 +379,7 @@ def test_only_source_a_person_wrote_is_reviewed(desk) -> None:
     repos(desk, *read, blob("notes.md"), blob("LICENSE"), blob("tests/check.py"), blob("src/a.test.ts"), blob("vendor/x.js"), blob("tiny.py", size=10),
           blob("huge.py", size=10**6), blob("link.py", mode="120000"), {"path": "src", "type": "tree", "sha": "1", "mode": "040000"})
     desk.left("reviews")
-    assert [i["id"] for i in json.loads((desk.home / "read-public/reviews/list.json").read_text())] == ["tool:src/a.ts", "tool:bin/tool"]
+    assert listed(desk) == ["tool:src/a.ts", "tool:bin/tool"]
 
 
 def feeds(desk, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -395,8 +438,10 @@ def test_a_list_that_is_refused_is_named_and_the_last_one_stands_where_there_is_
     assert len(desk.fetched) == before, "a list counts for an hour"
     older(desk, "reviews", 1)
     desk.web = {f"{API}/users/max/repos": public.Offline("wait")}
-    assert desk.left("reviews") == desk.left("reviews") == {"new": 0, "backfill": 1}
-    assert len(desk.fetched) == before + 1, "and so does the last one after a refusal"
+    assert desk.left("reviews") == {"new": 0, "backfill": 1}
+    asked = len(desk.fetched)
+    assert desk.left("reviews") == {"new": 0, "backfill": 1}
+    assert len(desk.fetched) == asked > before, "and so does the last one after a refusal"
     older(desk, "reviews", 1)
     desk.web = {}
     assert "no list" in desk.ends("reviews", left=True), "one that is gone for good is named"
@@ -468,7 +513,8 @@ def test_a_link_as_feeds_write_them_is_fetched(monkeypatch: pytest.MonkeyPatch) 
 @pytest.mark.parametrize(("code", "said", "web", "why"), [(0, "an answer", True, None), (1, "", True, public.Failed), (0, " ", True, public.Failed),
                                                           (1, "", False, public.Offline)])
 def test_the_model_gets_the_text_and_no_tool_and_a_run_that_failed_gives_no_answer(monkeypatch: pytest.MonkeyPatch, code, said, web, why, budget, model) -> None:
-    def run(command, input, **_):
+    def run(command, input, env, **_):
+        assert env == dict(os.environ), "it runs on the sign-in this machine has"
         assert input == "the text" and {"--bare", model} <= set(command)
         assert command[command.index("--system-prompt") + 1] == "the prompt" and command[command.index("--kind") + 1] == "check"
         return SimpleNamespace(returncode=code, stdout=said, stderr="")

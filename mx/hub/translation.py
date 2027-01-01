@@ -12,6 +12,8 @@ from pathlib import Path
 
 PAGE = Path(__file__).resolve().parent / "page"
 DIFFVIEW = PAGE.parents[1] / "diffview" / "page"
+DRAIN_CODE = tuple(PAGE / name for name in ("week.js", "changes.js", "svg.js", "drain.js"))
+"""What the drain's page imports, served as it is."""
 PAGES = {PAGE: "the hub tab", DIFFVIEW: "diffview's page"}
 RELEASED = "released.js"
 """In a page's directory, the script as the last release translated it, its first line naming the sources it is of. A release commit alone writes it."""
@@ -48,7 +50,7 @@ class Script:
             return instead
 
 
-IMPORTED = re.compile(r"""^(?:import|export)\b[^"';]*["'](\.[^"']*\.ts)["']""", re.M)
+IMPORTED = re.compile(r"""^(?:import|export)\b[^"';]*["'](\.[^"']*\.[jt]s)["']""", re.M)
 
 
 def sources(page: Path = PAGE) -> list[Path]:

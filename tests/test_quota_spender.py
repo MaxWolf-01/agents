@@ -446,6 +446,15 @@ def controller(outside, monkeypatch):
     made.selector.close()
 
 
+def test_a_teams_week_is_held_to_the_line_up_to_its_reset(outside, monkeypatch):
+    outside.weeks |= {"alpha": week("0.996"), "helferline": week("0.996")}
+    monkeypatch.setattr(qs.time, "time", lambda: AT - HOUR)
+    made = qs.Controller(qs.Settings(accounts=("alpha", "helferline")))
+    made.step()
+    made.selector.close()
+    assert [(a["account"], a["mode"]) for a in qs.read_state()["accounts"]] == [("alpha", "spending"), ("helferline", "armed")]
+
+
 def modes() -> tuple:
     state = qs.read_state()
     return state["mode"], [(a["account"], a["mode"]) for a in state["accounts"]]

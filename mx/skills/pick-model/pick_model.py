@@ -17,10 +17,13 @@ JSON schema (--json), where a null model with a null wait is a refusal:
      "account": "the account to start it on, null where its base harness has none to choose from",
      "held": "what stops the run from an action nobody wants|null",
      "wait": {"hours": "float", "until": "ISO time"}|null,
-     "readings": {"<subscription>": {"standing": "open|full|unread", "why": "why it is unread|null",
+     "readings": {"<subscription>": {"standing": "open|full|unread", "why": "why it is unread, or that the line holds it|null",
                                      "windows": {"5h|week": {"used": "percent", "left": "hours to its reset"}}}}}
 
 Without a kind, `readings` of every subscription, and `unread`: why none could be read, else null.
+
+A subscription that `to_the_line` lists takes no run but a `window` while more of its week is used than has passed, which
+is the line, and none while its week is unread: for such a run it reads as full until the line is there.
 
 Exit status: 0 with a model or without a kind, 3 where the work waits for a reset, 1 where it is refused, 2 for a wrong argument.
 
@@ -40,7 +43,7 @@ import subprocess
 import sys
 import time
 import tomllib
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
@@ -54,6 +57,7 @@ import base_harness  # noqa: E402
 DATA = tomllib.loads((HERE / "kinds.toml").read_text())
 KINDS, LIMITS, LAST = DATA["kinds"], DATA["limits"], DATA["last"]
 HOURS = {"5h": 5, "week": 168}
+ABOVE = "more of its week is used than has passed, and no unattended run starts on it above that line"
 FAMILIES = ("claude", "gemini")
 PERSONAL = "personal"
 QUOTA_WITHIN = 180  # seconds
@@ -74,6 +78,7 @@ class Subscription:
     read: float | None = None  # minutes ago; None where it was not
     error: str | None = None  # why a window of it could not be read, or none could
     windows: dict[str, Window] = field(default_factory=dict)
+    line: float | None = 0  # hours until the line it is held to is at what was used of it; None where that is unread
 
     @property
     def full(self) -> list[Window]:
@@ -84,19 +89,19 @@ class Subscription:
         """One full window is enough to be full, and being open takes every window read."""
         if self.read is None or self.read > LIMITS["stale"]:
             return "unread"
-        return "full" if self.full else "unread" if self.error else "open"
+        return "full" if self.full or self.line else "unread" if self.error else "open"
 
     @property
     def why(self) -> str | None:
-        """Why it is unread."""
+        """Why it is unread, or that the line holds it."""
         if self.standing != "unread":
-            return None
+            return ABOVE if self.line else None
         return self.error or f"it was read {self.read:.0f} minutes ago"
 
     @property
     def resets(self) -> float:
-        """Hours until no window of it is full."""
-        return max(window.left for window in self.full)
+        """Hours until no window of it is full and the line lets it go."""
+        return max([*(window.left for window in self.full), self.line or 0])
 
 
 @dataclass(frozen=True)
@@ -129,6 +134,19 @@ class Answer:
     run: Candidate | None = None
     wait: float | None = None
     considered: tuple[str, ...] = ()  # the subscriptions it was decided on
+
+
+def held_to_the_line(runs: Runs, subscriptions: dict[str, Subscription], missing: Subscription) -> dict[str, Subscription]:
+    """What was read, as it stands for a run of this kind."""
+    if runs == "window":
+        return subscriptions
+    return subscriptions | {name: replace(one, line=until_the_line(one)) for name in LIMITS["to_the_line"] for one in [subscriptions.get(name, missing)]}
+
+
+def until_the_line(one: Subscription) -> float | None:
+    if one.standing == "unread" or not (week := one.windows.get("week")):
+        return None
+    return max(week.left - HOURS["week"] * (1 - week.used / 100), 0)
 
 
 def candidate(work: Work, family: str, model: str = "") -> Candidate:
@@ -164,6 +182,8 @@ def choose(work: Work, subscriptions: dict[str, Subscription]) -> Answer:
     else:
         listed = [*(candidate(work, family) for family in families(work)), candidate(work, family_of(LAST["model"]), LAST["model"])]
     allowed = [one for one in listed if in_scope(one)]
+    allowed = [replace(one, bar=one.bar or f"how much of {one.subscription}'s week is used is not known, and no unattended run may take it above the line")
+               if subscriptions.get(one.subscription, Subscription()).line is None else one for one in allowed]
     free = [one for one in allowed if not one.bar]
     considered = tuple(one.subscription for one in allowed)
     if not free:
@@ -172,7 +192,7 @@ def choose(work: Work, subscriptions: dict[str, Subscription]) -> Answer:
     run = first if standing(first) != "full" else next((one for one in others if standing(one) == "open"), None)
     if not run:
         full = [one.subscription for one in free if standing(one) == "full"]
-        return Answer(f"{' and '.join(full)} full", wait=min(subscriptions[name].resets for name in full), considered=considered)
+        return Answer(" and ".join(f"{name} {'above the line' if subscriptions[name].line else 'full'}" for name in full), wait=min(subscriptions[name].resets for name in full), considered=considered)
     default = listed[0]
     if run == default:
         why = "asked for by name" if work.named else f"the default for {work.kind}"
@@ -283,10 +303,12 @@ def main() -> int:
         left = as_readings(subscriptions)
         print(json.dumps({"readings": left, "unread": unread or None}) if args.json else "\n".join(reading_lines(left)) or f"unread: {unread}")
         return 0
+    missing = Subscription(error=unread or "`clawd quota` does not list it")
+    subscriptions = held_to_the_line(args.runs, subscriptions, missing)
     wrote = args.wrote or session_family()
     work = Work(args.kind, args.runs, wrote, args.model, args.account or default_account(args.runs), args.drain)
     answer = choose(work, subscriptions)
-    readings = {name: subscriptions.get(name, Subscription(error=unread or "`clawd quota` does not list it")) for name in answer.considered}
+    readings = {name: subscriptions.get(name, missing) for name in answer.considered}
     said = as_json(work, answer, readings, time.time())
     if args.json:
         print(json.dumps(said))

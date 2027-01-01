@@ -60,9 +60,9 @@ KEPT_UNIT = {
 """Fields a kept unit's row must carry, and the types they take, for the rail and its digest to hold."""
 
 KILLED, RECORDER, STATUSLINES = ("killed",), ("recorder",), ("statusline",)
-SPENDER, HOURS, PURPOSES, JUDGED, SET_ASIDE, RANKING, PLANS, TRACKED = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("set-aside",), ("ranking",), ("plans",), ("tracked",)
+HOURS, PURPOSES, JUDGED, SET_ASIDE, RANKING, PLANS, TRACKED = ("agent-hours",), ("purposes",), ("judged",), ("set-aside",), ("ranking",), ("plans",), ("tracked",)
 """The readers that are no unit, beside JOBS, REGISTRY and UNITS: the sessions that closed unexpectedly and what records them,
-the statusline inputs, the quota spender's state, the agent hours, what they were for, the queue's judgments, the work that
+the statusline inputs, the agent hours, what they were for, the queue's judgments, the work that
 was set aside, how the ranking that writes them stands, the declared plans and what waits in the trackers. Every other reader
 of a read of the hub is a unit, by its key."""
 
@@ -750,8 +750,6 @@ class Units:
             again |= {s for s in contexts.keys() | before.keys() if contexts.get(s) != before.get(s)}
             self.common.update(inputs=inputs, contexts=contexts)
         contexts = self.common["contexts"]
-        if heard is None or SPENDER in heard or "spender" not in self.common:
-            self.common["spender"] = self.disk.watch.read(SPENDER, self.sources.spender_state)
         if heard is None or PLANS in heard or "plans" not in self.common:
             self.common["plans"] = self.disk.watch.read(PLANS, self.sources.declared_plans)
         if heard is None or HOURS in heard or "agent_hours" not in self.common:
@@ -846,7 +844,7 @@ class Units:
                 self.page_said.pop(reader[1][1], None)
         self.disk.watch.settled()
         limits = [{**row, **self.common["plans"].get(row["account"], {})} for row in usage(self.common["inputs"], self.sources.paying_account)]
-        return {"units": rail_order(units), "usage": limits, "spender": self.common["spender"],
+        return {"units": rail_order(units), "usage": limits,
                 "agent_hours": (hours := self.common["agent_hours"]) and hours | {"purposes": self.common["purposes"]},
                 "tracked": self.common["tracked"], "judged": self.common["judged"], "set_aside": self.common["set_aside"], "ranking": self.common["ranking"], "kills_missed": self.common["recorder"]["missed"]}, details
 
@@ -1112,7 +1110,7 @@ class Units:
 
     def view_digest_of(self, view: dict, details: dict[str, str]) -> dict:
         self.row_digests = held = {u["unit"]: self.row_digest(u) for u in view["units"]}
-        numbers = {"usage": view["usage"], "spender": view.get("spender"), "agent_hours": view.get("agent_hours"),
+        numbers = {"usage": view["usage"], "agent_hours": view.get("agent_hours"),
                    "accounts": self.sources.account_names(view), "rows": {key: rows for key, (_, _, rows) in held.items()}}
         index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("tracked"), view.get("judged"), view.get("ranking"), view.get("kills_missed"), view.get("set_aside")]
         return {"index": hashlib.sha1(json.dumps(index, sort_keys=True).encode()).hexdigest(), "numbers": numbers, "units": details}

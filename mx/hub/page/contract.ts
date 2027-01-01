@@ -186,12 +186,6 @@ export interface Usage {
   name?: string;
   shared?: boolean;
 }
-/** The quota spender's state, in its own words. */
-export interface Spender {
-  at: string;
-  accounts?: { account: string; mode: string; says?: string; detail?: string }[];
-  [more: string]: unknown;
-}
 
 export interface Unreachable {
   at: number | null;
@@ -284,7 +278,6 @@ export interface Tracked {
 /** What a numbers event lays over an index. */
 export interface Numbers {
   usage: Usage[];
-  spender?: Spender | null;
   agent_hours?: Omit<Counted, "host"> | null;
   /** Each account's name, by its directory. */
   accounts?: Record<string, string>;
