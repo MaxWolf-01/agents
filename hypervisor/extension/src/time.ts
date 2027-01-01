@@ -3,7 +3,7 @@
 // to a local now line gets read as local: Jarvis once read one two hours off, and invented a fault to explain it.
 
 /** max's zone, which Jarvis's agent tells its times in too. */
-const AGENT_TIMEZONE = "Europe/Vienna";
+export const AGENT_TIMEZONE = "Europe/Vienna";
 
 /** Wall-clock time in max's zone with the zone named: `Sun, 16 Aug 2026, 07:00 CEST`. */
 export function formatLocal(date: Date): string {
