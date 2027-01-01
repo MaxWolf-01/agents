@@ -77,6 +77,7 @@ again later, and waits likewise. Once the lead has moved, the hypervisor runs be
                           "drained": points of this week the drain used, and max's too where he worked beside more than half of what it ran,
                           "own": points an hour of everybody else this week, over a day at least,
                           "top": points an hour that 12 items at once use | null while not known,
+                          "short": {"ends_at": the most points its limit's time or the week can end at, "held": hours} | null, where that is below its limit, going on with as many hours a day as this machine held it in the last one,
                           "queued": [{"job", "items": int | null while not counted, "points": what they cost | null while not known}], in the order they run,
                           "course": [[at, used]], this week's readings at each whole point, and the last,
                           "last_week": {"used", "held": {by: hours of its last day}} | null}},
@@ -168,6 +169,7 @@ LEFT_EVERY = 600  # seconds after which a job with nothing left is asked again; 
 SETTLE = float(os.environ.get("DRAIN_SETTLE") or 15)  # seconds after a change, so that several made together are told as one
 TELL_AGAIN = 300  # seconds after a message that did not get through
 NO_LOOP = "a loop that did not run"
+NO_ROOM = "this machine's room"
 HYPERVISOR = "hypervisor"  # as the log's `who`; what it changes it is not told of
 ROOM_COUNTS = 10  # seconds a yes of this machine's counts for what starts: a heavy run may begin to wait at any moment
 OFFLINE_WAIT = 60  # seconds a budget waits after an item found the connection gone
@@ -973,6 +975,18 @@ def top_speed(state: State, budget: str, work: list[dict]) -> float | None:
     return round(AT_ONCE * state.cost(budget, name) / max(sum(lasted) / len(lasted), 1e-3) * 3600, 2)
 
 
+def short(state: State, budget: str, now: float, own: float | None, top: float | None) -> dict | None:
+    """Where the budget ends below its limit though the drain goes as fast as it may, if this machine holds it for as much of each day as of the last."""
+    limits, reading = state.limits[budget], state.readings.get(budget)
+    held = state.held_for(budget, now).get(NO_ROOM, 0)
+    if not held or top is None or limits.paused or pace(state, budget, now) is None or not reading or (reading["resets_at"] or 0) <= now:
+        return None
+    end = min(limits.by or math.inf, reading["resets_at"])
+    until = min(limits.until, 100 - (reading["resets_at"] - end) / WEEK * 100) if limits.line else limits.until
+    ends_at = reading["used"] + ((own or 0) + min(limits.rate or math.inf, top) * (1 - min(held / 24, 1))) * (end - now) / 3600
+    return {"ends_at": round(ends_at, 1), "held": held} if ends_at < until else None
+
+
 def changed(e: dict) -> str:
     """A change of a limit or the prompt, in words."""
     why = f" ({e['why']})" if e["why"] else ""
@@ -1523,7 +1537,7 @@ class Loop:
                     self.ask_room()
                     return now + POLL
                 if log.state.shut:
-                    self.hold(log, budget, "this machine's room", now)
+                    self.hold(log, budget, NO_ROOM, now)
                     return due
                 run = f"{time.strftime('%Y%m%dT%H%M%S', time.localtime(now))}-{uuid.uuid4().hex[:6]}"
                 log.append("start", "loop", run=run, budget=budget, job=found.job, entry=found.entry)
@@ -1848,7 +1862,7 @@ def status(state: State, now: float) -> dict:
                       "burn": round(recent[-1][1] - recent[0][1], 2) if recent else None,
                       "items": [{"run": r.run, "job": r.job, "title": r.title, "since": r.since} for r in state.on(b)],
                       "says": found.why if isinstance(found, Wait) else state.shut or f"{found.job} is next",
-                      **whose(state, b, now), "top": top_speed(state, b, work), "queued": work,
+                      **(use := whose(state, b, now)), "top": (top := top_speed(state, b, work)), "short": short(state, b, now, use["own"], top), "queued": work,
                       "course": [[round(at), used] for at, used in state.course[b] if at >= week],
                       "last_week": state.last_week.get(b)}
     return {"running": loop_runs(), "prompt": state.prompt, "read_as": state.read_as, "plan": state.plan, "errors": errors, "budgets": budgets,
@@ -1942,6 +1956,8 @@ def described(s: dict) -> str:
         lines += [f"{name}: {used}{reset}; {said_of(b, b['pace'])}", f"  {b['says']}"]
         if b["pace"] is not None:
             lines.append("  set by hand" if b["from"] == "hand" else f"  from the words {json.dumps(b['words'], ensure_ascii=False)}")
+        if less := b["short"]:
+            lines.append(f"  it ends at {less['ends_at']:.0f} at the most, short of {b['until']:g}, if this machine goes on without room for it for {less['held']:g} h a day, as in the last one")
         if b["burn"]:
             lines.append(f"  {b['burn']:.1f} points in the last hour")
         if b["drained"]:
