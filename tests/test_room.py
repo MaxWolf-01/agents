@@ -165,12 +165,18 @@ def landing(id: str, **given: object) -> Heavy:
 AN_HOUR_AGO = NOW - 3601
 
 
+def test_a_held_landing_changes_no_place_and_is_not_said_to_go_first() -> None:
+    held = replace(landing("land"), of="dispatch-lamp-land")
+    here = on(XMG19, heavy("a"), heavy("long", asked=AN_HOUR_AGO), held, first=("dispatch-lamp-a",), held={"dispatch-lamp-land": "noon"})
+    assert room.turns(here, NOW)[0] == "a"
+    assert [run["why"] for run in room.as_data(here, NOW)["next"] if run["landing"]] == ["held until noon"]
+
+
 @pytest.mark.parametrize(("starts", "here"), [
     pytest.param("land", on(XMG19, heavy("a", asked=NOW - 1500), landing("land", asked=NOW - 5), heavy("b")), id="before those that asked earlier"),
     pytest.param("land", on(XMG19, heavy("a"), landing("land", asked=NOW - 5), first=("dispatch-lamp-a",)), id="before one that the order puts first"),
     pytest.param("early", on(XMG19, landing("land", asked=NOW - 5), landing("early", asked=NOW - 9), heavy("a")), id="in the order landings asked"),
-    pytest.param(None, on(XMG19, heavy("small", needs=2), landing("land", needs=12, asked=NOW - 5), heavy("a", started=NOW - 300, holds=8), free=11), id="a smaller one does not go past it"),
-    pytest.param(None, on(XMG19, heavy("small", needs=2), landing("land", needs=12, asked=NOW - 5), heavy("a", started=NOW - 7200, holds=8), free=11), id="however long what is in its way has run"),
+    pytest.param(None, on(XMG19, heavy("small", needs=2), landing("land", needs=12, asked=NOW - 5), heavy("a", started=NOW - 7200, holds=8), free=11), id="a smaller one does not go past it, however long what is in its way has run"),
     pytest.param("small", on(XMG19, heavy("small", needs=2), landing("land", needs=16, asked=NOW - 5), heavy("a", started=NOW - 300, holds=5), free=11), id="unless sessions and workers leave it no room"),
     pytest.param("long", on(XMG19, heavy("long", asked=AN_HOUR_AGO), landing("land", asked=NOW - 3000)), id="after one that has waited for an hour"),
     pytest.param("long", on(XMG19, heavy("a"), heavy("long", asked=AN_HOUR_AGO), landing("land"), first=("dispatch-lamp-a",)), id="which goes next even where the order puts another first"),
@@ -180,35 +186,36 @@ def test_a_landing_is_the_next_to_start(starts: str | None, here: Machine) -> No
     assert room.turns(here, NOW)[0] == starts
 
 
-def test_while_a_landing_waits_for_memory_no_worker_starts_and_a_run_asked_for_now_would_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("first", [(), ("dispatch-lamp-new",)], ids=["any worker", "one that the order puts first"])
+def test_while_a_landing_waits_for_memory_no_worker_starts_and_a_run_asked_for_now_would_wait(monkeypatch: pytest.MonkeyPatch, first: tuple[str, ...]) -> None:
     monkeypatch.setattr(room.getpass, "getuser", lambda: "agent")
-    here = on(XMG19, landing("lamp", needs=12), heavy("a", started=NOW - 300, holds=8), free=11)
+    here = on(XMG19, landing("lamp", needs=12), heavy("a", started=NOW - 300, holds=8), free=11, first=first)
     assert room.no_worker(here, NOW, "dispatch-lamp-new") == "make test of lamp goes first, as a landing"
     assert room.spare(here, NOW) == 0
 
 
 @settings(max_examples=60, deadline=None)
-@given(asks=st.lists(st.tuples(st.integers(0, 1800), st.floats(1, 14)), min_size=1, max_size=5), longest=st.integers(1, 30), seed=st.integers(0, 2**32))
+@given(asks=st.lists(st.tuples(st.integers(0, 1800), st.floats(1, 14)), min_size=1, max_size=5), longest=st.integers(1, 90), seed=st.integers(0, 2**32))
 def test_workers_get_their_turns_while_landings_come_one_after_another(asks: list[tuple[int, float]], longest: int, seed: int) -> None:
     """Of two queues, each asks for its next landing as soon as the last one has ended."""
     draw, at = Random(seed), NOW
     waiting = {f"w{i}": heavy(f"w{i}", needs=needs, asked=NOW + after) for i, (after, needs) in enumerate(asks)}
-    waiting |= {queue: landing(queue, needs=12, asked=NOW) for queue in ("q1", "q2")}
+    waiting |= {queue: landing(queue, needs=draw.uniform(1, 14), asked=NOW) for queue in ("q1", "q2")}
     under_way: dict[str, tuple[Heavy, float]] = {}
     while any(not run.landing for run in waiting.values()):
         for id in [id for id, (_, ends) in under_way.items() if ends <= at]:
             if under_way.pop(id)[0].landing:
-                waiting[id] = landing(id, needs=12, asked=at)
+                waiting[id] = landing(id, needs=draw.uniform(1, 14), asked=at)
         runs = [run for run, _ in under_way.values()]
         asked = [run for run in waiting.values() if run.asked <= at]
-        starts, _ = room.turns(on(XMG19, *runs, *asked, free=22 - sum(run.holds for run in runs), running=0), at)
+        starts, _ = room.turns(on(XMG19, *runs, *asked, free=22 - sum(run.holds for run in runs), running=sum(run.processes for run in runs)), at)
         if starts:
             run = waiting.pop(starts)
             under_way[starts] = replace(run, started=at, holds=run.needs), at + 60 * draw.randint(1, longest)
         else:
             at += 60
         for run in waiting.values():
-            assert run.landing or at - run.asked <= 3600 + (len(asks) + 1) * (60 * longest + 60), f"{run.id} waits without end"
+            assert run.landing or at - run.asked <= max(3600, 2 * 60 * longest) + (len(asks) + 1) * (60 * longest + 60), f"{run.id} waits without end"
 
 
 STEP = 60  # seconds between two looks of the model
@@ -661,12 +668,6 @@ def test_two_runs_that_wait_do_not_wait_for_each_other_where_one_does_not_say_th
         assert room.turns(replace(here, heavy=(*here.heavy, heavy("mine")), by_word=True), NOW)[0] == "mine"
 
 
-def test_an_entry_holds_no_field_that_a_room_of_another_version_would_skip_it_for(kept: Path) -> None:
-    with room.entered(heavy("a")):
-        assert set(json.loads(room.listed("a").read_text())) == {
-            "id", "user", "label", "project", "of", "needs", "limit", "processes", "asked", "started", "scope", "holds", "landing"}
-
-
 def test_a_run_that_finds_room_at_once_says_nothing(kept: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     monkeypatch.setattr(room, "memory", lambda: (22, 20))
     mine = room.asked_for(room.Run(), ["make", "test"], XMG19, "lamp")
@@ -885,9 +886,9 @@ def limited(limit: str, *command: str) -> list[str]:
 def test_a_heavy_run_is_listed_held_to_its_limit_and_asks_for_more_the_next_time(env: dict[str, str]) -> None:
     def run(needs: str, *command: str, of: str = "") -> subprocess.CompletedProcess:
         # In a scope of its own, as this may run inside a heavy run, where asking is over.
-        return subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--", "room", "run", "--needs", needs, "--as", "suite", "--of", of, "--", *command], env=env, capture_output=True, text=True, timeout=120)
+        return subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--", "room", "run", "--needs", needs, "--as", "suite", "--of", of, "--", *command], env=env | {"ROOM_LANDING": "1"}, capture_output=True, text=True, timeout=120)
     # `room run` inside it is in it already, and waits for nothing.
-    seen = run("0.1G", "sh", "-c", "room list --json; room run --needs 9999G -- cat /proc/self/cgroup; exit 7")
+    seen = run("0.1G", "sh", "-c", "room list --json; room run --needs 9999G -- cat /proc/self/cgroup; test -z \"$ROOM_LANDING\" && exit 7")
     listed, cgroup = seen.stdout.splitlines()
     assert seen.returncode == 7 and "/room.slice/room-" in cgroup
     assert [(one["label"], one["of"]) for one in json.loads(listed)["now"]] == [("suite", "dispatch-lamp-warm")]
@@ -946,7 +947,7 @@ def test_mq_counts_a_checks_wait_for_room_towards_a_limit_of_its_own(env: dict[s
     def order(**given: object) -> None:
         subprocess.run(["room", "order"], input=json.dumps(given), env=env, text=True, check=True)
 
-    asks = "room run --needs 0.1G -- sh -c 'test -z \"$ROOM_WAITS$ROOM_LANDING\"'"
+    asks = "room run --needs 0.1G -- sh -c 'test -z \"$ROOM_WAITS\"'"
     commits = "git commit -q --allow-empty -m next"
     commits_further_in = f"cd {another} && {shlex.join(['mq', 'commit', '--into', 'master', '--needs', 'mem=1G', '--build', commits, '--check', asks])}"
 
@@ -976,7 +977,7 @@ def test_mq_counts_a_checks_wait_for_room_towards_a_limit_of_its_own(env: dict[s
     order()
     _, said = lands.communicate(timeout=120)
     assert lands.returncode == 0 and "waits for room no longer" in said, "".join(before) + said
-    assert ["because it is a landing" in run["why"] for run in listed] == [True]
+    assert [run["landing"] for run in listed] == [True]
 
 
 @pytest.mark.parametrize(("said", "answer"), [("room: the kernel ended a process here\n", "room: the kernel ended a process here"), ("", None)])

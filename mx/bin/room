@@ -17,7 +17,8 @@ no room beside it, or beside the sessions and the workers, later ones go on past
 
 A landing, a run with ROOM_LANDING=1 in its environment, goes before all others that wait, those of `room order` too, and stops none that
 runs. What comes free is kept for it at once, and each heavy run under way is expected to end; later ones go past it only where the sessions
-and the workers alone leave it no room. Landings keep the order they asked in. A run that has waited for an hour goes before them.
+and the workers alone leave it no room. Landings keep the order they asked in. A run that has waited for an hour goes before them,
+and where it finds no room it lets them past by the rule above.
 
 What a run needs is the number beside its command (--needs) until it has run here: from then on it is the most memory
 its last five runs held, and a tenth more. A run held to some files (--of) is known by those files. Where just these have not run
@@ -165,13 +166,13 @@ class List:
 
     JSON (--json), memory in GiB and times in seconds since the epoch; "of" is the worker a run belongs to, as its tmux
     session is named, or null outside one, "worker" why no worker may start now, or null where one may, and "first_worker" the same for one that is
-    first in the order, which the runs that wait hold up only where one of them is first too, "spare" the most a heavy run
+    first in the order, which the runs that wait hold up only where one of them is first too or a landing, "spare" the most a heavy run
     asked for now could need and start at once, 0 where it would wait whatever it needs, "most_for_one" the most one could ever be given, and "battery" whether the machine runs on one:
 
         {"worker": str|null, "first_worker": str|null, "by_word": whether agents' work comes here only while it is open, "open_until": int|null,
          "spare": float, "battery": bool, "free": float, "most": float, "most_for_one": float, "running": int, "threads": int,
          "now": [{"label", "project", "of": str|null, "needs": float, "holds": float, "since": int}],
-         "next": [{"label", "project", "of": str|null, "needs": float, "since": int, "why": str, "kept_since": since when what comes free is kept for it, or null where it is not or that is not known}],
+         "next": [{"label", "project", "of": str|null, "needs": float, "since": int, "why": str, "landing": bool, "kept_since": since when what comes free is kept for it, or null where it is not or that is not known}],
          "order": {"first": [str], "held": {str: str}}}
 
     Exit 4: this machine keeps no list.
@@ -393,7 +394,7 @@ class Machine:
 
     def next(self, at: float) -> list[Heavy]:
         waiting = sorted((h for h in self.heavy if not h.started), key=lambda h: (not h.landing and not self.first(h), h.asked))
-        if not any(h.landing for h in waiting):
+        if not any(h.landing and not self.held(h) for h in waiting):
             return waiting
         return sorted(waiting, key=lambda h: 1 if h.landing else 0 if at - h.asked > LANDINGS_PASS else 2)
 
@@ -525,12 +526,12 @@ def no_worker(here: Machine, at: float, name: str = "", first: bool = False) -> 
     waiting = [h for h in here.next(at) if not here.held(h)]
     if ahead := next((h for h in waiting if here.first(h) and h.of != name), None):
         return f"{called(ahead)} goes first"
-    if not first and name not in order.first:
-        # One that lacks threads alone loses nothing to a worker.
-        if (favoured := kept_for(here, at)) and no_room(here, at, favoured.needs):
-            return goes_ahead(here, favoured)
-        if len(waiting) > LINE:
-            return f"{len(waiting)} heavy runs wait here already"
+    first = first or name in order.first
+    # One that lacks threads alone loses nothing to a worker.
+    if (favoured := kept_for(here, at)) and (favoured.landing or not first) and no_room(here, at, favoured.needs):
+        return goes_ahead(here, favoured)
+    if not first and len(waiting) > LINE:
+        return f"{len(waiting)} heavy runs wait here already"
     return no_room(here, at, WORKER)
 
 
@@ -1030,9 +1031,9 @@ def user_manager() -> bool:  # pragma: no cover: starts systemd-run, which test_
 # --- what a reader sees
 
 
-def comes_next(run: Heavy, why: Mapping[str, str]) -> str:
+def comes_next(here: Machine, run: Heavy, why: Mapping[str, str]) -> str:
     """Why it waits, or that it starts, and what its place in the line comes from."""
-    return why.get(run.id, "it starts") + (f"; it goes first because it is a landing, before all that has waited for less than {span(LANDINGS_PASS)}" if run.landing else "")
+    return why.get(run.id, "it starts") + (f"; it goes first because it is a landing, before all that has waited for less than {span(LANDINGS_PASS)}" if run.landing and not here.held(run) else "")
 
 
 def as_data(here: Machine, at: float) -> dict:
@@ -1045,7 +1046,7 @@ def as_data(here: Machine, at: float) -> dict:
     return {"worker": no_worker(here, at), "first_worker": no_worker(here, at, first=True), "by_word": here.by_word, "open_until": here.open_until and int(here.open_until),
             "spare": round(spare(here, at), 1), "battery": here.battery, "free": round(here.free, 1), "most": round(here.most, 1), "most_for_one": math.floor(10 * most_for_one(here)) / 10, "running": here.running, "threads": here.threads,
             "now": [one(h, holds=round(h.holds, 1), since=int(h.started or 0)) for h in here.now],
-            "next": [one(h, since=int(h.asked), why=comes_next(h, why),
+            "next": [one(h, since=int(h.asked), why=comes_next(here, h, why), landing=h.landing,
                          kept_since=int(here.kept_since[h.id]) if h == favoured and h.id in here.kept_since else None) for h in here.next(at)],
             "order": {"first": list(mine.first), "held": dict(mine.held)}}
 
@@ -1054,7 +1055,7 @@ def as_text(here: Machine, at: float) -> str:
     _, why = turns(here, at)
     lines = [f"{here.running} processes on {here.threads} threads, {here.free:.1f}G free of {here.most:.1f}G"]
     lines += [f"  heavy now   {called(h)}, for {span(at - (h.started or at))}, {h.holds:.1f}G held of {h.needs:g}G asked for" for h in here.now]
-    lines += [f"  heavy next  {called(h)}, for {span(at - h.asked)}: {comes_next(h, why)}" for h in here.next(at)]
+    lines += [f"  heavy next  {called(h)}, for {span(at - h.asked)}: {comes_next(here, h, why)}" for h in here.next(at)]
     lines += [f"  no worker starts: {reason}" if (reason := no_worker(here, at)) else "  a worker may start"]
     if here.by_word:
         lines += [f"  open for work until {time.strftime('%H:%M', time.localtime(here.open_until))}" if here.open_until else "  closed for work"]
