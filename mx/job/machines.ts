@@ -268,6 +268,7 @@ async function call(w: World, m: string, args: string[]): Promise<number> {
     touch: "waits for a touch of the user's security key",
   };
   const state = waits[asks] ?? `is still running after ${within}s`;
+  if (start.err.trim()) show(w, placed(start.err.trimEnd(), m), "err");
   const asker = w.asks(m);
   const told = asker !== "" && (await w.ask(m, "tell", [asker, name], { within: ANSWER })).code === 0;
   if (asker) w.asks(m, told ? name : "");
@@ -402,7 +403,7 @@ const attached = (text: string, m: string) => text.replace(/^.*\btmux attach -t 
 /** A `log` of `m`'s, whose file is there and not here. */
 function logOf(text: string, m: string, name: string, asked: string): string {
   const lines = placed(text, m).split("\n");
-  const at = lines.slice(0, 3).findIndex((line) => line.startsWith("-- log, last "));
+  const at = lines.slice(0, 4).findIndex((line) => line.startsWith("-- log, last "));
   if (at >= 0) lines[at] = lines[at]!.replace(`: job log ${name} all`, () => `: job log ${asked} all`).replace(/ or the file (?=\/)/, () => ` or the file ${m}:`);
   return lines.join("\n");
 }

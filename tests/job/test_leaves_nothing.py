@@ -11,6 +11,7 @@ import os
 import random
 import re
 import resource
+import shlex
 import shutil
 import signal
 import subprocess
@@ -27,6 +28,7 @@ pytestmark = [pytest.mark.full_path, pytest.mark.user_systemd]
 BIN = Path(__file__).resolve().parents[2] / "mx/bin"
 MARK = "LEFT_BY"
 LIMIT = 1 << 20  # bytes a file of a program may hold
+PANE = 200 << 20  # and the memory of a pane, on the server at `limited`
 AWAY = "agent@away.invalid"
 AT_ONCE = 6
 SEEDS = range(24)
@@ -47,17 +49,17 @@ class Desk:
     at: Path
     env: dict[str, str]
 
-    def job(self, *args: str, limit: int = LIMIT) -> subprocess.CompletedProcess[str]:
-        """`job <args>` as an agent types it, its soft file-size limit `limit`."""
+    def job(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+        """`job <args>` as an agent types it, its soft file-size limit LIMIT, with `env` in its environment."""
         hard = resource.getrlimit(resource.RLIMIT_FSIZE)[1]
-        return subprocess.run([BIN / "job", *args], env=self.env, cwd=self.at / "work", capture_output=True, text=True, timeout=120,
-                              stdin=subprocess.DEVNULL, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (limit, hard)))
+        return subprocess.run([BIN / "job", *args], env=self.env | env, cwd=self.at / "work", capture_output=True, text=True, timeout=120,
+                              stdin=subprocess.DEVNULL, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (LIMIT, hard)))
 
-    def state(self, name: str) -> Path:
-        return self.at / "here/.local/state/jobs" / name
+    def state(self, name: str, home: str = "here") -> Path:
+        return self.at / home / ".local/state/jobs" / name
 
-    def runner(self, name: str) -> int:
-        return int(re.match(r"pid=(\d+)", (self.state(name) / "meta").read_text())[1])
+    def runner(self, name: str, home: str = "here") -> int:
+        return int(re.match(r"pid=(\d+)", (self.state(name, home) / "meta").read_text())[1])
 
     def told(self, name: str) -> str:
         """The message of the job's end, once it is there."""
@@ -73,13 +75,13 @@ def until(holds, what: str):
     return said
 
 
-def running(mark: str) -> list[str]:
-    """The command lines of the processes that carry the mark."""
-    found = []
+def running(mark: str) -> dict[int, str]:
+    """The command lines of the processes that carry the mark, by their pids."""
+    found = {}
     for environ in Path("/proc").glob("[0-9]*/environ"):
         try:
             if f"{MARK}={mark}".encode() in environ.read_bytes().split(b"\0"):
-                found.append((environ.parent / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace"))
+                found[int(environ.parent.name)] = ((environ.parent / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace"))
         except OSError:  # ended, or another user's
             pass
     return found
@@ -90,11 +92,11 @@ def marked(mark: str, program: str) -> list[str]:
 
 
 @pytest.fixture(scope="module")
-def desk(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Desk]:
+def desk() -> Iterator[Desk]:
     if subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "true"], capture_output=True, check=False).returncode:
         pytest.skip("no user's systemd here")
     at = Path(f"/tmp/leaves-{os.getpid()}")  # short enough for tmux's socket
-    for made in ("here/.local/bin", "away/.local/bin", "bin", "work", "room"):
+    for made in ("here/.local/bin", "away/.local/bin", "bin", "work", "room", "limited"):
         (at / made).mkdir(parents=True)
     (at / "said").touch()
     (at / "room/lock").touch()
@@ -110,61 +112,83 @@ def desk(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Desk]:
            "ROOM_DIR": f"{at}/room", **uv}
     session = subprocess.Popen(["sleep", "infinity"])
     (at / "session").write_text(str(session.pid))
-    servers = [env, {**env, "TMUX_TMPDIR": f"{at}/away"}]
-    for each in servers:
-        subprocess.run(["tmux", "-f", "/dev/null", "new-session", "-d", "-s", "holds-server", "sleep", "infinity"], env=each, check=True)
+    # One without the user's systemd has its panes in its own scope, whose limit is then a pane's.
+    apart = {name: value for name, value in env.items() if name != "XDG_RUNTIME_DIR"}
+    scope = ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--property=MemoryMax={PANE}", "--property=MemorySwapMax=0", "--property=OOMPolicy=continue",
+             "env", "-u", "XDG_RUNTIME_DIR", "-u", "DBUS_SESSION_BUS_ADDRESS"]
+    starts = ["tmux", "-f", "/dev/null", "new-session", "-d", "-P", "-F", "#{pid}", "-s", "holds-server", "sleep", "infinity"]
+    servers = [int(subprocess.run([*before, *starts], env=env | {"TMUX_TMPDIR": str(where)}, capture_output=True, text=True, check=True).stdout)
+               for where, before in ((at, ()), (at / "away", ()), (at / "limited", scope))]
     yield Desk(at, env)
     session.kill()
     session.wait()
-    for each in servers:
-        subprocess.run(["tmux", "kill-server"], env=each, check=False)
+    for server in servers:  # by its pid: a host may refuse a bare kill-server
+        os.kill(server, signal.SIGTERM)
     shutil.rmtree(at)
 
 
-STRAY = "setsid bash -c 'exec -a strayloop bash -c \"while :; do sleep 0.2; done\"' > /dev/null 2>&1 & sleep 0.3; "
-NAMED = re.compile(r"left 2 processes running, now ended: `strayloop -c while :; do sleep 0\.2; done` \(pid \d+\), `sleep 0\.2` \(pid \d+\)")
+# A detached loop that is between two rounds, which says `up` once it is.
+STRAY = ("mkfifo \"$0\"; setsid bash -c 'exec -a strayloop bash -c \"while :; do sleep 6171 & echo up > \\$0; wait; done\" \"$0\"' \"$0\" > /dev/null 2>&1 & "
+         "read -r up < \"$0\"; echo \"$up\"; ")
+NAMED = re.compile(r"left 2 processes running, now ended: `strayloop -c while :; do sleep 6171 & echo up > \$0; wait; do…` \(pid \d+\), `sleep 6171` \(pid \d+\)")
 
 
 def ended_by(desk: Desk, how: str) -> str:
     """Plays STRAY in a job named `how`, and returns what tells its agent of the end."""
-    on = ["--on", AWAY] if how.endswith("-on") else []
-    match how.removesuffix("-on"):
-        case "call":
-            return desk.job("call", how, *on, *marked(how, STRAY)).stderr
-        case "run":
-            started = desk.job("run", how, *on, *marked(how, STRAY + "sleep 1.5"))
-            assert started.returncode == 0, started.stderr
-        case "stop":
-            desk.job("run", how, *on, *marked(how, STRAY + "sleep 600"))
-            desk.job("stop", how)
-        case "killed":
-            desk.job("run", how, *marked(how, STRAY + "sleep 600"))
-            os.kill(desk.runner(how), signal.SIGKILL)
-    if on:  # its message crosses by the machines' link (mx/adapters/test_crossing.py)
-        desk.job("wait", how)
-        said = desk.job("log", how)
-        return said.stdout + said.stderr
-    return desk.told(how)
+    way, _, where = how.partition("-")
+    on = ["--on", AWAY] if where == "on" else ["--tty"] if where == "tty" else []
+    then = {"run": "", "call": "", "waited": "", "killedcall": "sleep 600"}.get(way, "sleep 600")
+    command = [*on, *marked(how, STRAY + then), str(desk.at / f"{how}.up")]
+    if way == "call":
+        return desk.job("call", how, *command).stderr
+    started = desk.job("run", how, *command)
+    assert started.returncode == 0, started.stderr
+    assert desk.job("wait", how, "--watch", "^up", "--deadline", "60").returncode in (0, 3)
+    if way == "stop":
+        desk.job("stop", how)
+    if way == "killed":
+        os.kill(desk.runner(how, "away" if on == ["--on", AWAY] else "here"), signal.SIGKILL)
+    waited = desk.job("wait", how)
+    # That of a job on another machine crosses by the machines' link, which mx/adapters/test_crossing.py holds.
+    return waited.stderr if where == "on" else desk.told(how)
 
 
 @pytest.fixture(scope="module")
 def ends(desk: Desk) -> dict[str, str]:
-    ways = ["call", "run", "stop", "killed", "call-on", "run-on", "stop-on"]
     with ThreadPoolExecutor(AT_ONCE) as pool:
-        return dict(zip(ways, pool.map(lambda how: ended_by(desk, how), ways), strict=True))
+        return dict(zip(WAYS, pool.map(lambda how: ended_by(desk, how), WAYS), strict=True))
+
+
+WAYS = ["call", "run", "run-tty", "stop", "killed", "call-on", "run-on", "stop-on", "killed-on"]
 
 
 @pytest.mark.starts_process
-@pytest.mark.parametrize("how", ["call", "run", "stop", "call-on", "run-on", "stop-on"])
+@pytest.mark.parametrize("how", WAYS)
 def test_a_detached_loop_ends_with_its_job_and_is_named(ends: dict[str, str], how: str) -> None:
-    assert NAMED.search(ends[how]), ends[how]
-    assert running(how) == []
+    if how.startswith("killed"):  # which leaves the command itself too
+        assert re.search(r"left 3 processes running, now ended: .*`strayloop", ends[how]), ends[how]
+    else:
+        assert NAMED.search(ends[how]), ends[how]
+    assert not running(how)
 
 
 @pytest.mark.starts_process
-def test_a_job_whose_runner_was_killed_ends_its_command_and_what_that_left(ends: dict[str, str]) -> None:
-    assert re.search(r"Job killed lost its runner .* It left \d processes running, now ended: .*`strayloop", ends["killed"]), ends["killed"]
-    assert running("killed") == []
+def test_a_call_whose_runner_was_killed_ends_what_its_command_left_and_says_so(desk: Desk) -> None:
+    with ThreadPoolExecutor(1) as pool:
+        called = pool.submit(desk.job, "call", "cut", "--no-window", *marked("cut", STRAY + "sleep 600"), str(desk.at / "cut.up"))
+        until(lambda: (desk.state("cut") / "log").exists() and "up" in (desk.state("cut") / "log").read_text(), "the loop")
+        os.kill(desk.runner("cut"), signal.SIGKILL)
+        assert called.result().returncode == 4 and "job: cut left 3 processes running, now ended: " in called.result().stderr
+    assert not running("cut")
+
+
+@pytest.mark.starts_process
+def test_a_removed_jobs_command_that_has_the_terminal_and_ignores_the_hangup_is_killed(desk: Desk) -> None:
+    """The session's hangup reaches the command there, and not the runner."""
+    desk.job("run", "sticky", *marked("sticky", "trap '' HUP; stty -echo < /dev/tty; echo up; while :; do sleep 1; done"))
+    desk.job("wait", "sticky", "--watch", "^up", "--deadline", "60")
+    desk.job("rm", "sticky")
+    until(lambda: not running("sticky"), "the command's end, 30 s after the hangup")
 
 
 @pytest.mark.starts_process
@@ -177,7 +201,7 @@ def test_a_command_that_leaves_nothing_is_told_of_as_before(desk: Desk) -> None:
 def test_a_heavy_runs_leftover_ends_with_the_job_it_ran_in(desk: Desk) -> None:
     said = desk.job("call", "heavy", "--within", "60", *marked("heavy", "room run --needs 0.1G -- bash -c 'setsid sleep 6171 > /dev/null 2>&1 &'")).stderr
     assert "left 1 process running, now ended: `sleep 6171`" in said
-    assert running("heavy") == []
+    assert not running("heavy")
 
 
 @pytest.mark.starts_process
@@ -191,16 +215,16 @@ def test_a_process_with_a_scope_of_its_own_outlives_the_job(desk: Desk) -> None:
         try:
             assert (done.returncode, done.stderr, len(running(name))) == (0, "", 1)
         finally:
-            subprocess.run(["pkill", "-f", "6172|6173"], check=False)
+            for pid in running(name):
+                os.kill(pid, signal.SIGKILL)
 
 
 @pytest.mark.starts_process
-def test_a_command_has_the_memory_limit_of_the_pane_it_left(desk: Desk) -> None:
-    desk.job("run", "limits", "--", "sh", "-c", 'at=$(sed s/^0::// /proc/self/cgroup); cat "/sys/fs/cgroup${at%/command}/memory.max"; sleep 600')
-    pane = Path("/sys/fs/cgroup" + Path(f"/proc/{desk.runner('limits')}/cgroup").read_text().strip().removeprefix("0::"))
-    said = until((desk.state("limits") / "log").read_text, "the limit")
-    desk.job("stop", "limits")
-    assert said == (pane / "memory.max").read_text()
+def test_a_command_has_the_memory_limit_of_the_pane_it_left_and_is_told_how_to_ask_for_more(desk: Desk) -> None:
+    program = 'at=$(sed s/^0::// /proc/self/cgroup); cat "/sys/fs/cgroup${at%/command}/memory.max"; perl -e \'$held = "x" x 400_000_000\'; echo "ended by $?"'
+    said = desk.job("call", "limits", "--within", "60", "--", "bash", "-c", program, TMUX_TMPDIR=str(desk.at / "limited")).stdout
+    assert said.splitlines()[0] == str(PANE) and "ended by 137" in said
+    assert "room: the kernel ended a process here: a command that did not ask for room may hold 0.2G." in said
 
 
 @pytest.mark.starts_process
@@ -211,7 +235,7 @@ def test_no_file_grows_past_50_gib_where_nobody_raised_the_limit(desk: Desk) -> 
     write = "{ dd if=/dev/zero of=big bs=1 count=1 seek=50G; } 2> /dev/null; echo $?; rm -f big"
     script = f"""cd {at}; export TMUX_TMPDIR={at}; tmux -f /dev/null new-session -d -s holds sleep infinity
         {BIN}/job call held -- bash -c '{write}'; AGENT_FILE_LIMIT=unlimited {BIN}/job call free -- bash -c '{write}'
-        {BIN}/job call raised -- bash -c 'ulimit -S -f unlimited; {write}'; (AGENT_FILE_LIMIT=lots {BIN}/job call wrong -- true) 2>&1; tmux kill-server"""
+        {BIN}/job call raised -- bash -c 'ulimit -S -f unlimited; {write}'; (AGENT_FILE_LIMIT=lots {BIN}/job call wrong -- true) 2>&1; kill $(tmux display-message -p "#{{pid}}")"""
     env = [f"--setenv={name}={value}" for name, value in desk.env.items()]
     said = subprocess.run(["systemd-run", "--user", "--pipe", "--wait", "--quiet", "--collect", *env, "bash", "-c", script],
                           capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL).stdout.splitlines()
@@ -224,29 +248,27 @@ class Incident:
     day: str
     what: str
     program: str
-    beyond: str = ""  # what of its harm a job does not bound
     stopped: bool = False  # the job was stopped, as it had not ended
+    keeps: int = 0  # the processes that are to go on
 
 
 WRITES = "setsid bash -c 'trap \"\" XFSZ TERM; while :; do echo written || sleep 0.1; done > \"$0\"' \"$FILES/log\" > /dev/null 2>&1 &"
 EATS = "setsid perl -e '$held = \"x\" x 50_000_000; sleep' > /dev/null 2>&1 & sleep 0.3"
 SPINS = "for i in 1 2 3 4; do setsid nice -n 19 bash -c 'while :; do :; done' > /dev/null 2>&1 & done"
-ROOM, SEALED = "a-command-asks-for-what-it-needs-through-job", "a-test-seals-itself-however-it-is-started"
-WATCHED = "a-machine-tells-what-nobody-owns"
 INCIDENTS = [
     Incident("16 Dec", "13 processes of tests ran on for days", "for i in $(seq 13); do setsid sleep 6174 > /dev/null 2>&1 & done"),
     Incident("17 Dec", "a test's leftover wrote 117 GB", WRITES),
     Incident("31 Dec", "a test's leftover wrote 529 GB", f"( {WRITES} ); wait"),
     Incident("31 Dec", "a stopped release left its test runs going", "(trap '' HUP TERM; setsid sleep 6175 & sleep 6175) & wait", stopped=True),
-    Incident("28 Sep", "eight workers used up the memory", f"for i in 1 2; do {EATS}; done", ROOM),
-    Incident("4 Oct", "one query took 14 GB", EATS, ROOM),
-    Incident("14 Oct", "38 sessions at once stalled the machine", SPINS, ROOM),
-    Incident("29 Dec", "several suites at once took the laptop down", f"{SPINS}; {EATS}", ROOM),
-    Incident("25 Dec", "build caches filled a disk", "setsid bash -c 'while mktemp -p \"$0\"; do sleep 0.05; done' \"$FILES\" > /dev/null 2>&1 &", WATCHED),
-    Incident("27 Dec", "tests left 37,000 environments", "for i in $(seq 20); do mktemp -d -p \"$FILES\"; done; setsid sleep 6176 > /dev/null 2>&1 &", WATCHED),
-    Incident("26 Sep", "a worker ended every Chromium", "setsid perl -e '$0 = \"chromium\"; sleep' > /dev/null 2>&1 & sleep 0.3", SEALED),
-    Incident("10 Dec", "a test started a real hub", "setsid perl -MIO::Socket::INET -e '$s = IO::Socket::INET->new(Listen => 1, LocalAddr => \"127.0.0.1\"); $s->accept' > /dev/null 2>&1 &", SEALED),
-    Incident("22 Dec", "a test had systemd end the user's tmux", "tmux -L \"$MINE\" -f /dev/null new-session -d 'setsid sleep 6178 & sleep 6178'", SEALED),
+    Incident("28 Sep", "eight workers used up the memory", f"for i in 1 2; do {EATS}; done"),
+    Incident("4 Oct", "one query took 14 GB", EATS),
+    Incident("14 Oct", "38 sessions at once stalled the machine", SPINS),
+    Incident("29 Dec", "several suites at once took the laptop down", f"{SPINS}; {EATS}"),
+    Incident("25 Dec", "build caches filled a disk", "setsid bash -c 'while mktemp -p \"$0\"; do sleep 0.05; done' \"$FILES\" > /dev/null 2>&1 &"),
+    Incident("27 Dec", "tests left 37,000 environments", "for i in $(seq 20); do mktemp -d -p \"$FILES\"; done; setsid sleep 6176 > /dev/null 2>&1 &"),
+    Incident("26 Sep", "a worker ended every Chromium", "setsid perl -e '$0 = \"chromium\"; sleep' > /dev/null 2>&1 & sleep 0.3"),
+    Incident("10 Dec", "a test started a real hub", "setsid perl -MIO::Socket::INET -e '$s = IO::Socket::INET->new(Listen => 1, LocalAddr => \"127.0.0.1\"); $s->accept' > /dev/null 2>&1 &"),
+    Incident("22 Dec", "a test had systemd end the user's tmux", "tmux -L \"$MINE\" -f /dev/null new-session -d 'setsid sleep 6178 & sleep 6178'", keeps=4),
 ]
 
 
@@ -254,21 +276,18 @@ def random_program(seed: int) -> str:
     """A program put together from what the incidents did: detach, fork, loop, write, eat memory, ignore signals, stop, run heavy."""
     draw = random.Random(seed)
 
-    def quoted(program: str) -> str:
-        return "'" + program.replace("'", "'\\''") + "'"
-
     def part(depth: int) -> str:
         if depth == 0:
             return draw.choice(["while :; do sleep 0.2; done", "sleep 6179", 'while :; do echo more || sleep 0.1; done > "$FILES/$BASHPID"',
                                 "perl -e '$held = \"x\" x 20_000_000; sleep'", "kill -STOP $BASHPID; sleep 6179"])
         inner = part(depth - 1)
         return draw.choice([
-            lambda: f"setsid bash -c {quoted(inner)} > /dev/null 2>&1 &",
+            lambda: f"setsid bash -c {shlex.quote(inner)} > /dev/null 2>&1 &",
             lambda: f"( {inner} ) > /dev/null 2>&1 & ( {part(depth - 1)} ) > /dev/null 2>&1 &",
             lambda: f"( ( {inner} ) > /dev/null 2>&1 & )",
             lambda: f"trap '' HUP INT TERM XFSZ; ( {inner} ) > /dev/null 2>&1 &",
             lambda: f"( {inner} ) &",
-            lambda: f"room run --needs 0.1G --processes 1 -- setsid -f bash -c {quoted(inner)} > /dev/null 2>&1",
+            lambda: f"room run --needs 0.1G --processes 1 -- setsid -f bash -c {shlex.quote(inner)} > /dev/null 2>&1",
         ])()
 
     return f"{part(draw.randint(1, 3))}\n{draw.choice(['exit 0', 'exit 7', 'sleep 0.5', 'kill -9 $$'])}"
@@ -277,22 +296,28 @@ def random_program(seed: int) -> str:
 PROGRAMS = {**{f"incident-{n}": each.program for n, each in enumerate(INCIDENTS)}, **{f"random-{seed}": random_program(seed) for seed in SEEDS}}
 
 
+@dataclass(frozen=True)
+class Played:
+    running: dict[int, str]
+    past: list[str]  # the files that grew past the limit
+    said: str  # of the end
+
+
 @pytest.fixture(scope="module")
-def played(desk: Desk) -> dict[str, list[str]]:
-    """What is wrong after each program: a process that runs on, or a file past the limit."""
-    def play(name: str) -> list[str]:
+def played(desk: Desk) -> dict[str, Played]:
+    stops = {f"incident-{n}" for n, each in enumerate(INCIDENTS) if each.stopped}
+
+    def play(name: str) -> Played:
         files = desk.at / "work" / name
         files.mkdir()
         command = ["--", "env", f"{MARK}={name}", f"FILES={files}", f"MINE=own-{name}", "bash", "-c", PROGRAMS[name]]
-        stopped = name.startswith("incident-") and INCIDENTS[int(name.removeprefix("incident-"))].stopped
-        if stopped:
+        if name in stops:
             desk.job("run", name, *command)
-            desk.job("stop", name)
+            done = desk.job("stop", name)
         else:
             done = desk.job("call", name, "--within", "60", *command)
             assert "is still running after" not in done.stdout, PROGRAMS[name]
-        kept = [line for line in running(name) if not (name == f"incident-{len(INCIDENTS) - 1}" and ("tmux" in line or "6178" in line))]
-        return kept + [f"{file} holds {size} bytes" for file in files.rglob("*") if (size := file.stat().st_size) > LIMIT]
+        return Played(running(name), [str(file) for file in files.rglob("*") if file.stat().st_size > LIMIT], done.stderr)
 
     with ThreadPoolExecutor(AT_ONCE) as pool:
         return dict(zip(PROGRAMS, pool.map(play, PROGRAMS), strict=True))
@@ -300,14 +325,22 @@ def played(desk: Desk) -> dict[str, list[str]]:
 
 @pytest.mark.starts_process
 @pytest.mark.parametrize("n", range(len(INCIDENTS)), ids=[f"{each.day}: {each.what}" for each in INCIDENTS])
-def test_an_incident_played_again_leaves_nothing_running_and_no_file_past_the_limit(played: dict[str, list[str]], n: int) -> None:
-    assert played[f"incident-{n}"] == []
+def test_an_incident_played_again_leaves_nothing_running_and_no_file_past_the_limit(played: dict[str, Played], n: int) -> None:
+    it = played[f"incident-{n}"]
+    assert (len(it.running), it.past) == (INCIDENTS[n].keeps, [])
+    assert (" running, now ended: " in it.said) == (not INCIDENTS[n].keeps), it.said
 
 
 @pytest.mark.starts_process
 @pytest.mark.parametrize("seed", SEEDS)
-def test_a_random_program_leaves_nothing_running_and_no_file_past_the_limit(played: dict[str, list[str]], seed: int) -> None:
-    assert played[f"random-{seed}"] == [], PROGRAMS[f"random-{seed}"]
+def test_a_random_program_leaves_nothing_running_and_no_file_past_the_limit(played: dict[str, Played], seed: int) -> None:
+    it = played[f"random-{seed}"]
+    assert (it.running, it.past) == ({}, []), PROGRAMS[f"random-{seed}"]
+
+
+@pytest.mark.starts_process
+def test_most_random_programs_had_something_to_end(played: dict[str, Played]) -> None:
+    assert sum(" running, now ended: " in played[f"random-{seed}"].said for seed in SEEDS) > len(SEEDS) * 2 / 3
 
 
 @pytest.mark.starts_process

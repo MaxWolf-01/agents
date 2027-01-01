@@ -726,7 +726,7 @@ def left_by(run: Path) -> str:
     return ""
 
 
-def job_end_message(name: str, meta: dict[str, str], status_text: str, msg_id: str, at: float, left: str = "") -> dict | None:
+def job_end_message(name: str, meta: dict[str, str], status_text: str, msg_id: str, at: float, left: str) -> dict | None:
     """Build the mail payload for an ended job from its `status` line, or None if `--only-failure` exited 0."""
     m = STATUS_RE.search(status_text.strip())
     if not m:
@@ -750,7 +750,7 @@ def job_end_message(name: str, meta: dict[str, str], status_text: str, msg_id: s
     }
 
 
-def job_cut_off_message(name: str, meta: dict[str, str], why: str, msg_id: str, at: float, left: str = "", *, wake: bool = True) -> dict:
+def job_cut_off_message(name: str, meta: dict[str, str], why: str, msg_id: str, at: float, left: str, *, wake: bool = True) -> dict:
     subject = f"Job {name} was cut off"
     body = f"{subject} ({why}): `{said_command(meta)}`.{left} `job log {name}` shows its output."
     return {

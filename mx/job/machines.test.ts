@@ -290,6 +290,21 @@ test("a call on another machine says what its command left running there", async
   expect(stage.complaints).toContain("job: build left 1 process running, now ended: `sleep 60` (pid 7)");
 });
 
+test("a call left running on another machine says what the start there said of leftovers", async () => {
+  const stage = new Stage({ [PC]: calling({ probe: "", log: "a" }, 5) });
+  const { answers } = stage.machines[PC]!;
+  stage.machines[PC]!.answers = (what, args, how) => (what === "run" ? { out: Buffer.from("started build\n"), err: "job: nothing ends leftovers\n" } : answers!(what, args, how));
+  expect(await job(stage, "call", "build", "--on", "pc", "--within", "2", "--", "make")).toBe(0);
+  expect(stage.complaints).toBe("job: nothing ends leftovers on agent@pc\n");
+});
+
+test("the log of a job elsewhere names its file there, also below what its command left", async () => {
+  const log = "build done on agent@pc  make\nexit=0 ended=x secs=9 left=1\n-- it left 1 process running\n-- log, last 1 of 3 lines; all of it: job log build all, or the file /s/build/log\nbye\n";
+  const stage = new Stage({ [PC]: { jobs: { build: { probe: "build  done" } }, answers: (what, args) => (what === "job" && args[0] === "log" ? { out: Buffer.from(log) } : undefined) } });
+  expect(await job(stage, "log", "build@pc", "1")).toBe(0);
+  expect(stage.said).toContain("job log build@pc all, or the file agent@pc:/s/build/log\n");
+});
+
 test("a call's output past 10000 characters is a file here", async () => {
   const stage = new Stage({ [PC]: calling({ ...ENDED, log: "é".repeat(10_001) }, 1) });
   expect(await job(stage, "call", "build", "--on", "pc", "--", "make")).toBe(3);

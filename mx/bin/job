@@ -528,10 +528,12 @@ cmd_run() {
         if [ "$(exit_of "$status")" != 0 ]; then
             echo "job: $name failed at once  $(cat "$status")" >&2
             echo "-- log, last line: $(last_lines 1 "$log")" >&2
+            tell_left
             shown "$name" >&2
             exit 1
         fi
         echo "done $name  $(cat "$status")"
+        tell_left
         shown "$name"
         return
     fi
@@ -1143,17 +1145,17 @@ ask_for_room() {
 # await_holder: reads what the holder answers once the command has ended: `left`, how many processes that left running,
 # empty for none.
 await_holder() {
-    local pid at
+    local pid at answer agent=
     # A command that never started has no holder.
     [ ! -e "$dir/env" ] && read -r -t 5 pid at <&"$answers" && [[ $pid == [0-9]* ]] || { scope=; return; }
-    # Nothing tells of a holder that was killed.
-    until read -r -t 1 left keeps <&"$answers"; do
-        [ -e "/proc/$pid" ] || {
-            echo 1 > "$at/command/cgroup.kill"
-            left=some
-            echo "some processes running, now ended; which is not known, as what looks for them was killed" > "$dir/left"
-            break
-        }
+    # From here the runner only reads, so that a holder that is killed ends the read.
+    exec {answer}<"/dev/fd/$answers" {answers}>&-
+    until read -r left keeps <&"$answer"; do
+        [ $? -le 128 ] || continue
+        echo 1 > "$at/command/cgroup.kill"
+        left=some
+        echo "some processes running, now ended; which is not known, as what looks for them was killed" > "$dir/left"
+        break
     done 2>/dev/null
     [ "$left" != 0 ] || left=
     [ -n "$keeps" ] || return 0
@@ -1174,15 +1176,15 @@ await_ending() {
 # What the command left running, as a sentence after another; nothing where it left nothing.
 said_left() { [ ! -s "$dir/left" ] || printf ' It left %s.' "$(< "$dir/left")"; }
 
-# That what the command leaves is not ended, where that is so.
-tell_unscoped() { # <before the line> <file>
-    [ ! -s "$2" ] || echo "$1what its command leaves running is not ended$on, which takes a systemd of the user's: $(< "$2")"
-}
-
 # The same to the caller of `job`, and what to do about it.
 tell_left() {
     [ ! -s "$dir/left" ] ||
         echo "job: $name left $(< "$dir/left"). What is to go on after its command is a job of its own: job run <name> --until-stopped -- <command>" >&2
+}
+
+# That what the command leaves is not ended, where that is so.
+tell_unscoped() { # <before the line> <file>
+    [ ! -s "$2" ] || echo "$1what its command leaves running is not ended$on, which takes a systemd of the user's: $(< "$2")"
 }
 
 # What perl runs before "$in_env", in the scope: it starts the holder, and goes itself, which becomes the command, to its
@@ -1279,13 +1281,13 @@ holding='use strict; use Config;
         scalar @left;
     }
 
-    # Whether these cgroups hold no process any more, by then.
+    # Whether these cgroups hold no process any more, by then; what tmux servers they hold is kept first where $at is given.
     sub empty_by {
         my ($by, $at, @of) = @_;
         my ($said, @events);
         for (@of) { open my $f, "<", "$_/cgroup.events" or next; push @events, $f }
         while (1) {
-            keep_servers($at, @of);
+            keep_servers($at, @of) if $at;
             my $holds = "";
             for my $f (@events) { sysseek $f, 0, 0; vec($holds, fileno $f, 1) = 1 if sysread($f, $said, 4096) && $said =~ /^populated 1/m }
             return 1 if $holds eq "";
@@ -1356,7 +1358,7 @@ holding='use strict; use Config;
         my @panes = map { groups_of(units_with(qr/launched by process $_$/m)) } @own;
         kill "TERM", @own;
         put("$_/cgroup.kill", 1) for @panes;
-        put("$at/kept/cgroup.kill", 1) if @own == @servers && !empty_by(up() + $TERMED, $at, "$at/kept");
+        put("$at/kept/cgroup.kill", 1) if @own == @servers && !empty_by(up() + $TERMED, undef, "$at/kept");
     }
 '
 
@@ -2098,7 +2100,7 @@ cmd_wait() {
     until_event "${what[@]}" log "$log" watch "$watch" stall "$stall" ends "$ends"
     case $event in
         done)     verdict "done${name:+ $name}" "$detail" "$log"
-                  [ -z "$name" ] || shown "$name"
+                  [ -z "$name" ] || { tell_left; shown "$name"; }
                   [ "$(exit_of <<<"$detail")" = 0 ] && exit 0 || exit 1 ;;
         watch)    verdict "watch" "pattern matched: $watch" "$log"
                   exit 3 ;;
@@ -2607,10 +2609,14 @@ cmd_rm() {
 }
 
 forget() {
+    local hangs=
+    [ -e "$status" ] || ! runner_lives "$meta" || hangs=$(metaval pid "$meta")
     if ! { own_session && own_tmux kill-session -t "$session_id" 2>/dev/null; } &&
         [ "$(job_state "$status" "$meta")" = running ]; then
         die "$name is running, and no tmux session is known to be its own; \`job stop $name\` ends it"
     fi
+    # The session's hangup goes to the group that has its terminal, which is the command's own once that has asked.
+    [ -z "$hangs" ] || kill -HUP "$hangs" 2>/dev/null
     end_reminder
     # The runner may write its status line while the directory is being emptied.
     rm -rf "$dir" 2>/dev/null || rm -rf "$dir"

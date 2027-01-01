@@ -364,7 +364,7 @@ def test_sweep_runner_and_session_hook_race_never_doubles_wake_or_delivery(
 
     elif order == "runner_then_hook_before_wake":
         # Runner claims `mailed`, then session's hook reads + records it in transcript BEFORE runner reaches wake_session.
-        m = mailbox.job_end_message("build", mailbox.parse_meta(d / "meta"), status_line, "jid-race", now)
+        m = mailbox.job_end_message("build", mailbox.parse_meta(d / "meta"), status_line, "jid-race", now, "")
         assert mailbox.deliver_job_end(d, SESSION, m, now)[0] is True
         run_hook("user typed first")
         assert len(deliveries) == 1 and "Job build ended with exit 0" in deliveries[0]
@@ -375,7 +375,7 @@ def test_sweep_runner_and_session_hook_race_never_doubles_wake_or_delivery(
     elif order == "hook_between_deposit_and_sweep":
         # Runner deposits and dies before `mailed`; session reads & records it in transcript (without sweeping `jobs`),
         # then sweep runs later: sweep writes `mailed`, sees transcript already holds id, and suppresses any wake!
-        m = mailbox.job_end_message("build", mailbox.parse_meta(d / "meta"), status_line, "jid-race", now)
+        m = mailbox.job_end_message("build", mailbox.parse_meta(d / "meta"), status_line, "jid-race", now, "")
         mailbox.deposit(SESSION, m)
         ctx = mailbox.format_mail([m])
         deliveries.append(ctx)

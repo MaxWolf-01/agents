@@ -442,6 +442,12 @@ fi
 # command's own exit, as it did when the output went to the log alone.
 "$job" run jt-leftover -- bash -c 'sleep 60 & echo $! > "$1"; echo up' _ "$JOB_STATE_DIR/leftover.pid" >/dev/null
 "$job" wait jt-leftover --deadline 120 >/dev/null
+"$job" run jt-leaves -- sleep 60 2>"$scratch/leaves" >/dev/null
+"$job" call jt-leaves-call --within 1 -- sleep 60 2>>"$scratch/leaves" >/dev/null
+check "a run, and a call that leaves its job running, say that without a systemd nothing ends what the command leaves" 2 \
+    "$(grep -c "^job: what its command leaves running is not ended, which takes a systemd of the user's: " "$scratch/leaves")"
+"$job" rm jt-leaves >/dev/null
+"$job" rm jt-leaves-call >/dev/null
 check "a job whose command left a child writing is done when the command is" 0 $?
 check "and the command's output still reached the log" "up" "$(cat "$JOB_STATE_DIR/jt-leftover/log")"
 check "and the log says that without a systemd nothing ends the child" 1 \
