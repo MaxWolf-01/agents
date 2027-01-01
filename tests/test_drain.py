@@ -1300,7 +1300,7 @@ class Desktop:
         self.stand = Stand(self.does, own.monkeypatch)
 
     def does(self, command: list[str], env: dict) -> tuple[int, str, str] | None:
-        name = "one" if "--one" in command else "left" if "--left" in command else command[0]
+        name = "one" if "--one" in command else "left" if "--left" in command else Path(command[0]).name
         if name in self.answers:
             answer = self.answers[name]
             return answer(command) if callable(answer) else answer
@@ -1355,10 +1355,12 @@ def test_a_clock_set_back_leaves_no_reading_to_count_for_longer(desktop: Desktop
     desktop.stand.run(lambda: desktop.stand.now > 1_800_001_000)
     desktop.stand.now -= 20_000
     assert says_of(desktop.own).startswith("no reading of the week in the last 15 minutes")
+    put("room", shut="closed")
     was = drain.Loop.loop
 
     def on(loop: drain.Loop) -> None:
         loop.asked = {("meter", budgets): 1_800_001_000.0 for budgets in drain.METERS}
+        loop.room_said = 1_800_001_000.0
         was(loop)
 
     desktop.own.monkeypatch.setattr(drain.Loop, "loop", on)
@@ -1949,17 +1951,27 @@ def test_nothing_starts_where_the_machine_takes_no_agents_work_now_and_the_statu
 
 
 def test_no_item_starts_while_a_heavy_run_waits_for_memory_and_the_status_says_so(desktop: Desktop) -> None:
-    waits = lambda: 1_800_001_000 < desktop.stand.now < 1_800_009_000
-    desktop.answers["room"] = lambda _: (3, '{"others": [], "behind": "make check of lamp"}', "Refused on pc") if waits() else (0, "{}", "")
-    desktop.own.says("set", BUDGET, "--rate", "10", "--until", "97")
-    desktop.stand.run(lambda: desktop.stand.now > 1_800_008_000)
+    desktop.own.monkeypatch.delenv("DRAIN_ROOM")
+    waits: list[float] = []
+
+    def room(command: list[str]) -> tuple[int, str, str]:
+        if "--background" in command and waits and desktop.stand.now < waits[0] + 8000:
+            return 3, '{"others": [], "behind": "make check of lamp"}', "Refused on pc"
+        return 0, "{}", ""
+
+    def first_has_started() -> bool:
+        if desktop.log("start") and not waits:
+            waits.append(desktop.stand.now)
+        return bool(waits) and desktop.stand.now > waits[0] + 7000
+
+    desktop.answers["room"] = room
+    desktop.own.says("set", BUDGET, "--rate", "1000000", "--until", "97")
+    desktop.stand.run(first_has_started)
     assert says_of(desktop.own) == "it gives way to make check of lamp, which waits for memory on this machine"
-    assert "at the most, short of" not in desktop.own.says("status"), "two days are enough at the pace it can go"
+    assert all(e["at"] <= waits[0] + 10 for e in desktop.log("start")), "a yes is no older than ten seconds"
     before = len(desktop.log("start"))
     desktop.stand.run(lambda: len(desktop.paid) == 8)
-    starts = [e["at"] for e in desktop.log("start")]
-    assert before and not [at for at in starts if 1_800_001_000 + drain.ROOM_COUNTS < at < 1_800_009_000]
-    assert starts[before] <= 1_800_009_000 + drain.POLL, "it goes on by itself"
+    assert before < 8 and desktop.log("start")[before]["at"] <= waits[0] + 8000 + drain.POLL, "it goes on by itself"
 
 
 def test_the_status_says_that_a_week_will_end_short_while_it_can_still_be_helped(own) -> None:
@@ -1982,23 +1994,24 @@ def test_the_status_says_that_a_week_will_end_short_while_it_can_still_be_helped
     assert 11 + 12 * 3.5 <= float(line.split()[3]) < 97
 
 
-@pytest.mark.parametrize(("limit", "used", "hours", "held", "ends_at"), [
-    pytest.param({}, 40, 12, 12, 76, id="half of each hour at 6 points an hour"),
-    pytest.param({}, 40, 40, 12, None, id="what is left of the week is enough for that"),
-    pytest.param({}, 40, 24, 0, None, id="nothing held it"),
-    pytest.param({}, 40, 24, 24, 40, id="held all day"),
-    pytest.param({"by": 6}, 40, 48, 12, 58, id="the time of its limit comes first"),
-    pytest.param({"rate": 2.0}, 40, 24, 12, 64, id="its rate is slower than it could go"),
-    pytest.param({"line": True, "by": 84}, 4, 168, 23, 25, id="to the line, which stands at 50 by then"),
-    pytest.param({"line": True, "by": 84}, 30, 168, 23, None, id="above where the line stands by then"),
-    pytest.param({"paused": True}, 40, 24, 12, None, id="paused"),
+@pytest.mark.parametrize(("limit", "used", "hours", "held", "own", "ends_at"), [
+    pytest.param({}, 40, 12, 12, 0.0, 76, id="half of each hour at 6 points an hour"),
+    pytest.param({}, 40, 12, 12, 1.0, 88, id="everybody else goes on at all hours"),
+    pytest.param({}, 40, 40, 12, 0.0, None, id="what is left of the week is enough for that"),
+    pytest.param({}, 40, 24, 0, 0.0, None, id="nothing held it"),
+    pytest.param({}, 40, 24, 24, 0.0, 40, id="held all day"),
+    pytest.param({"by": 6}, 40, 48, 12, 0.0, 58, id="the time of its limit comes first"),
+    pytest.param({"rate": 2.0}, 40, 24, 12, 0.0, 64, id="its rate is slower than it could go"),
+    pytest.param({"line": True, "by": 84}, 4, 168, 23, 0.0, 25, id="to the line, which stands at 50 by then"),
+    pytest.param({"line": True, "by": 84}, 30, 168, 23, 0.0, None, id="above where the line stands by then"),
+    pytest.param({"paused": True}, 40, 24, 12, 0.0, None, id="paused"),
 ])
-def test_a_week_that_ends_short_as_the_machine_has_no_room_is_told_of(limit: dict, used: float, hours: float, held: float, ends_at: float | None) -> None:
+def test_a_week_that_ends_short_as_the_machine_has_no_room_is_told_of(limit: dict, used: float, hours: float, held: float, own: float, ends_at: float | None) -> None:
     now, state = 1_800_000_000.0, drain.State()
     state.limits[BUDGET] = drain.Limits(until=97, **limit | ({"by": now + limit["by"] * 3600} if "by" in limit else {}))
     state.readings[BUDGET] = {"used": used, "resets_at": now + hours * 3600, "at": now}
     state.held[BUDGET].extend([(now - 30 * 3600, "the pace"), (now - held * 3600, drain.NO_ROOM)] if held else [(now - 30 * 3600, "the pace")])
-    said = drain.short(state, BUDGET, now, 0.0, 6.0)
+    said = drain.short(state, BUDGET, now, own, 6.0)
     assert (said and said["ends_at"]) == ends_at
 
 

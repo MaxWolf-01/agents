@@ -984,7 +984,7 @@ def short(state: State, budget: str, now: float, own: float | None, top: float |
     end = min(limits.by or math.inf, reading["resets_at"])
     until = min(limits.until, 100 - (reading["resets_at"] - end) / WEEK * 100) if limits.line else limits.until
     ends_at = reading["used"] + ((own or 0) + min(limits.rate or math.inf, top) * (1 - held / 24)) * (end - now) / 3600
-    return {"ends_at": round(ends_at, 1), "held": held} if ends_at < until else None
+    return {"ends_at": ends_at, "held": held} if (ends_at := round(ends_at, 1)) < until else None
 
 
 def changed(e: dict) -> str:
@@ -1957,7 +1957,7 @@ def described(s: dict) -> str:
         if b["pace"] is not None:
             lines.append("  set by hand" if b["from"] == "hand" else f"  from the words {json.dumps(b['words'], ensure_ascii=False)}")
         if less := b["short"]:
-            lines.append(f"  it ends at {less['ends_at']:.0f} at the most, short of {b['until']:g}, if this machine goes on without room for it for {less['held']:g} h a day, as in the last one")
+            lines.append(f"  it ends at {less['ends_at']:.1f} at the most, short of {b['until']:g}, if this machine goes on without room for it for {less['held']:g} h a day, as in the last one")
         if b["burn"]:
             lines.append(f"  {b['burn']:.1f} points in the last hour")
         if b["drained"]:

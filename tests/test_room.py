@@ -400,6 +400,8 @@ def test_background_work_gives_way_to_a_heavy_run_that_waits_for_memory(behind: 
     assert (done.returncode, json.loads(done.stdout)["behind"]) == (3 if behind else 0, behind)
     assert not behind or f"gives way to {behind}, which waits here for memory" in done.stderr
     assert in_process(room.main, "may").returncode == 0, "a check is no background work"
+    (kept / "lock").unlink()
+    assert in_process(room.main, "may", "--background").returncode == 0, "nothing waits on a machine that keeps no list"
 
 
 def test_where_nobody_can_say_who_answers_it_is_no_yes(desk: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable) -> None:
