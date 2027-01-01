@@ -3,20 +3,16 @@
 
 import json
 import re
-import shlex
 import subprocess
-import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 from base_harness import Opening, Tmux, host, interactive, starts
-from link import MARK, SSH, THERE
+from other_machines import LOST, Run, over_ssh, sessions_on
 
 PICK_MODEL = Path(__file__).resolve().parents[1] / "skills" / "pick-model" / "pick_model.py"
-ALIVE = ["-oServerAliveInterval=15", "-oServerAliveCountMax=2"]  # so that a line that breaks ends the wait
-LOST = 255  # ssh's own exit code, as for a line that broke
 NOT_THERE = 3  # what `sessions start` exits with for NotThere
 
 
@@ -57,8 +53,7 @@ def start(name: str, directory: Path, prompt: str, place: Place, by: str, tmux: 
     if opened.returncode:
         raise NotStarted(f"tmux: {opened.stderr.strip()}")
     pane, pid = opened.stdout.split()
-    if by:
-        starts(int(pid), by)
+    starts(int(pid), name, by)
     return [f"Started {group}:{window} on {host()} in {where}. Step in from the hub, or there with: tmux switch-client -t {pane}", place.says,
             *filter(None, [behind, opening.warning])]
 
@@ -69,29 +64,16 @@ def existing(directory: Path) -> Path:
     return where
 
 
-def start_on(name: str, ssh: str, words: Sequence[str], prompt: str, run: Callable[[list[str], str], tuple[int, str, str]] | None = None) -> str:
-    """What `sessions start` with these words says on the machine `name`, reached at `ssh`. It runs in the login shell there, for the PATH
-    and the tmux server of the user's own terminals."""
-    mark = MARK.decode() + "\n"
-    # The mark again, past what the login shell says of its own.
-    script = THERE.read_text() + f"""exec "$SHELL" -lc 'echo {MARK.decode()} >&2; echo {MARK.decode()}; exec "$0" "$@"' "$(dirname "$(readlink -f "$job")")/sessions" start "$@\""""
-    code, out, err = (run or over_ssh)([*SSH, *ALIVE, ssh, shlex.join(["bash", "-c", script, "sessions", *words])], prompt)
-    _, reached, said = err.rpartition(mark)
-    if not reached:
-        raise NotThere(f"{name} does not answer: {(err.strip().splitlines() or ['it said nothing'])[-1]}")
-    if code == LOST:
+def start_on(name: str, ssh: str, words: Sequence[str], prompt: str, run: Run = over_ssh) -> str:
+    """What `sessions start` with these words says on the machine `name`, reached at `ssh`."""
+    there = sessions_on(ssh, ["start", *words], prompt, run)
+    if not there.reached:
+        raise NotThere(f"{name} does not answer: {(there.err.strip().splitlines() or ['it said nothing'])[-1]}")
+    if there.code == LOST:
         raise NotStarted(f"the line to {name} was lost, so the session may have started there: look for it in the hub")
-    if code:
-        raise (NotThere if code == NOT_THERE else NotStarted)(said.strip().removeprefix("nothing started: ") or f"{name} started nothing, and did not say why")
-    return out.rpartition(mark)[2].strip()
-
-
-def over_ssh(argv: list[str], given: str) -> tuple[int, str, str]:  # pragma: no cover: starts ssh; test_start_session_full_path.py holds it
-    with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:  # no pipes: a proxy that ssh started can hold one open after ssh is gone
-        code = subprocess.run(argv, input=given, stdout=out, stderr=err, text=True, check=False).returncode
-        out.seek(0)
-        err.seek(0)
-        return code, out.read(), err.read()
+    if there.code:
+        raise (NotThere if there.code == NOT_THERE else NotStarted)(there.err.strip().removeprefix("nothing started: ") or f"{name} started nothing, and did not say why")
+    return there.out.strip()
 
 
 def reached_at(name: str, machines: Sequence[Mapping]) -> str:

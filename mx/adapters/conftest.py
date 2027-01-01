@@ -18,6 +18,6 @@ def uv_directories() -> dict[str, str]:
 def own_home(tmp_path: Path, uv_directories: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> Path:
     for variable, value in (uv_directories | {"HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state")}).items():
         monkeypatch.setenv(variable, value)
-    for variable in ("CLAUDE_CONFIG_DIR", "CLAUDE_ACCOUNT"):
+    for variable in ("CLAUDE_CONFIG_DIR", "CLAUDE_ACCOUNT", "XDG_CONFIG_HOME", "MACHINES_FILE"):
         monkeypatch.delenv(variable, raising=False)
     return tmp_path
