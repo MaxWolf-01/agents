@@ -25,7 +25,7 @@ def address() -> dict:
 def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux, sender: str = "") -> tuple[bool, str]:
     """Wake an idle agy session once, without waiting.
 
-    Where the original process still holds the session and is idle, `agentapi` wakes it, with MAIL_CAME when `msg_id`
+    Where this runs in the original process, which still holds the session and is idle, `agentapi` wakes it, with MAIL_CAME when `msg_id`
     names a mailbox message, since agy runs PreInvocation, which hands that over, before it writes what `agentapi` sent
     into transcript_full.jsonl. Otherwise, if an idle resumed process sits in a tmux pane with an empty input box, types
     `text` there once, or MAIL_CAME for another's message, which has a `sender`.
@@ -38,12 +38,12 @@ def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux, send
             return False, f"agy process {pid} is {entry.state}"
         held = open_in(pid)
         to, why = reached(address, held)
-        if to:
+        if to and serves(pid, os.environ.get("ANTIGRAVITY_LS_ADDRESS", "")):
             payload = MAIL_CAME if msg_id else text
             if not (err := refused(payload, to, WAKE_TIMEOUT)):
                 return True, to
             why = err
-        # Fall through to tmux pane wake when agentapi failed or no presence lock exists (e.g. `--no-server`);
+        # Fall through to tmux pane wake when agentapi failed or reaches another process, or no presence lock exists (e.g. `--no-server`);
         # only stop early when presence locks exist for other conversations in this process.
         if not to and held:
             return False, why
@@ -53,6 +53,21 @@ def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux, send
             if pane and holds(pane, live.pid, tmux):
                 return Terminal(tmux).wake(pane, MAIL_CAME if sender else text)
     return False, f"no idle agy pane holds session {session}"
+
+
+def serves(pid: int, server: str) -> bool:
+    """Whether `agentapi` run here reaches process `pid`. It asks the server that ANTIGRAVITY_LS_ADDRESS names, which a
+    command has from the agy it runs in, and that one takes a message for a conversation of any other process, loading
+    the conversation itself. True where no `server` is named: `agentapi` then says so."""
+    port, held = server.rstrip("/").rpartition(":")[2], set()
+    if not port.isdigit():
+        return True
+    for fd in (proc(pid) / "fd").glob("*"):
+        with contextlib.suppress(OSError):  # closed since the glob
+            held.add(str(fd.readlink()))
+    sockets = [line.split() for table in ("tcp", "tcp6") for line in (proc(pid) / "net" / table).read_text().splitlines()[1:]]
+    return any(int(local.rpartition(":")[2], 16) == int(port) and state == "0A" and f"socket:[{inode}]" in held  # 0A: it listens
+               for _, local, _, state, _, _, _, _, _, inode, *_ in sockets)
 
 
 def refused(text: str, to: str, deadline: float) -> str:

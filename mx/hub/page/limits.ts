@@ -1,21 +1,22 @@
-// The statusline's numbers on the rail: a ring for each plan beside "hub", every limit in the list a click on them opens, and a session's
-// context use.
-import type { Context, Limit, Spender, Usage } from "./contract.ts";
-import { dayHour, shortTime } from "./times.ts";
+// The numbers on the rail: a battery for each subscription's week, an account's week where a start picks one, and a session's context use.
+import type { Context, Limit, Usage } from "./contract.ts";
+import { svg } from "./svg.js";
+import { shortTime } from "./times.ts";
 import { h, type El } from "./view.ts";
+import { battery, closer, DAY, forecast, HOUR, percent, word, type Budget } from "./week.js";
 
 export interface Plans {
+  /** Each subscription the drain reads, by its key there; null while nothing is heard of it. */
+  budgets: Readonly<Record<string, Budget>> | null;
+  /** Why the drain is not heard of now, empty while it is. */
+  silent: string;
   usage: readonly Usage[];
-  spender?: Spender | null | undefined;
-  /** Every account the hub knows, by its directory, those with no usage too. */
-  accounts: readonly string[];
-  hidden: ReadonlySet<string>;
   /** Each account as the hub that lists it names it. */
   names: Readonly<Record<string, string>>;
   /** In epoch seconds. */
   now: number;
 }
-export type LimitsDo = { toggle: string };
+export type LimitsDo = { budget: string };
 
 /** An account's directory as the rail names it. */
 export const label = (names: Plans["names"], account: string): string => names[account] ?? account.split("/").pop()!.replace(/^\.+/, "");
@@ -43,85 +44,45 @@ function standing(l: Limit, now: number) {
   return { left, fresh, used: fresh ? 0 : Math.floor(l.used), gone: isFinite(left) && l.seconds ? (100 * (l.seconds - left)) / l.seconds : null };
 }
 
-/** What a limit needs of you at its pace so far: "out" where it is used up, or will be well before its reset; "lapse" where a week ends soon
- * with much of it unused, which is not yours to use on a shared plan, and in hand where the quota spender is spending it. */
-function needOf(p: Plans, a: Usage, l: Limit): "out" | "lapse" | null {
-  const { left, fresh, used, gone } = standing(l, p.now);
-  if (used >= 100) return "out";
-  if (fresh || gone === null || gone <= 0) return null;
-  if (used >= 50 && gone / used <= 6 / 7) return "out";
-  const spent = (p.spender?.accounts ?? []).some((s) => s.account === a.name && s.mode === "spending");
-  return l.window === "week" && left <= 2 * 86400 && used / gone <= 0.6 && !a.shared && !spent ? "lapse" : null;
-}
-function needWords(l: Limit, need: "out" | "lapse", now: number): string {
-  const { used } = standing(l, now), at = l.resets_at ? ` ${dayHour(l.resets_at)}` : "";
-  return need === "lapse" ? `${100 - used}% lapses${at}` : used >= 100 ? `used up until${at}` : `runs out early, resets${at}`;
-}
-const nameOf = (l: Limit) => words(l.models, l.window);
 function limitWords(l: Limit, now: number): string {
   const { left, fresh, used, gone } = standing(l, now);
-  return `${nameOf(l)}: ${used}% used${gone === null ? "" : `, ${Math.floor(gone)}% of the window gone`}${isFinite(left) && !fresh ? `, resets in ${shortTime(left)}` : ""}`;
+  return `${words(l.models, l.window)}: ${used}% used${gone === null ? "" : `, ${Math.floor(gone)}% of the window gone`}${isFinite(left) && !fresh ? `, resets in ${shortTime(left)}` : ""}`;
 }
 
-type Ring = { account: string; l: Limit; need: "out" | "lapse" | null; name: string };
-/** The limits that get a ring: of each account its week, the one used most where it has several, and any other about to run out. */
-function ringed(p: Plans, a: Usage): Ring[] {
-  const name = label(p.names, a.account), used = (l: Limit) => standing(l, p.now).used;
-  const main = a.limits.filter((l) => l.window === "week").sort((x, y) => used(y) - used(x))[0] ?? a.limits[0]!;
-  const others = a.limits.filter((l) => l !== main && needOf(p, a, l) === "out");
-  return [{ account: a.account, l: main, need: needOf(p, a, main), name },
-    ...others.map((l) => ({ account: a.account, l, need: "out" as const, name: words(name, l.models !== main.models && l.models, l.window !== "week" && l.window) }))];
+/** The week of a limit, as of a subscription the drain leaves alone: used on at the pace it was used at so far. */
+function unheld(p: Plans, a: Usage, l: Limit): Budget {
+  const seconds = l.seconds || 7 * DAY, gone = l.resets_at ? seconds - (l.resets_at - p.now) : seconds;
+  return { name: words(label(p.names, a.account), l.models), used: l.used, resets_at: l.resets_at, until: 0, by: null, rate: null, paused: false, own: (l.used / Math.max(gone, DAY)) * HOUR,
+    five_hour: a.limits.find((x) => x.window === "5h" && x.models === l.models) ?? null, read_at: a.at };
 }
-function ringOf(p: Plans, { account, l, need, name }: Ring): El<never> {
-  const { used, left } = standing(l, p.now), full = Math.min(100, used);
-  const arc = (cls: string, from: number, long: number) => (long > 0
-    ? [h("circle", { className: cls, cx: 15, cy: 15, r: 13, pathLength: 100, "stroke-dasharray": `${long} 100`, "stroke-dashoffset": -from })] : []);
-  return h("span", { className: `ring${p.hidden.has(account) ? " off" : ""}`, ...(need && { dataset: { need } }),
-    title: `${label(p.names, account)}, ${limitWords(l, p.now)}${need ? `\n${needWords(l, need, p.now)}` : ""}` },
-  h("svg", { viewBox: "0 0 30 30", "aria-hidden": "true" }, ...arc("rest", full, 100 - full), ...arc("used", 0, full)),
-  span("in", need && isFinite(left) ? shortTime(left) : String(used)), span("name", name));
-}
+/** Whether the drain reads this week itself: its key ends on the profile's name, or on the models that share the week. */
+const held = (p: Plans, a: Usage, l: Limit) => Object.keys(p.budgets ?? {}).some((id) => id.slice(id.indexOf("/") + 1) === (l.models || (a.name ?? label(p.names, a.account))));
 
-/** The rings beside "hub", or a word for them where no limit is known. */
-export function rings(p: Plans): El<never>[] {
-  const all = p.usage.flatMap((a) => ringed(p, a));
-  return all.length ? all.map((r) => ringOf(p, r)) : p.accounts.length ? [span("none", "limits")] : [];
+/** A battery for each subscription: what is left of its week, what is left of the seven days, and the word for a week that will not come out
+ * even. A press on one the drain reads opens what its week went into. */
+export function batteries(p: Plans): El<LimitsDo>[] {
+  const own = p.usage.flatMap((a) => a.limits.filter((l) => l.window === "week" && !held(p, a, l)).map((l) => unheld(p, a, l)));
+  return [...Object.entries(p.budgets ?? {}).map(([id, b]) => row(p, b, id)), ...own.map((b) => row(p, b))];
+}
+function row(p: Plans, b: Budget, id?: string): El<LimitsDo> {
+  const says = word(b, p.now), title = closer(b, p.now) + (id && p.silent ? `\nThe drain is not heard of: ${p.silent}` : "");
+  const cells = [span<LimitsDo>("name", b.name), h<LimitsDo>("svg", { viewBox: "0 0 42 19", "aria-hidden": "true", innerHTML: svg(battery(b, p.now, 42)) }),
+    h<LimitsDo>("span", { className: "left" }, span<LimitsDo>("num", percent(forecast(b, p.now).left)), " left"), ...(says ? [span<LimitsDo>("says", says.text, undefined, says.red ? { red: "" } : {})] : [])];
+  return id ? h("button", { type: "button", className: "battery", title, dataset: { budget: id }, do: { budget: id } }, ...cells) : h("div", { className: "battery", title }, ...cells);
 }
 
 /** How much of a limit is used, as the statusline last read it: its meter, its percent and the time to its reset, in the tone of its pace,
  * "ok" while usage trails the share of the window gone by, "ahead" up to 15 points past it, "over" beyond; with no reset time to measure that
- * by, "ok". Empty where the statusline read none. */
-function usedOf(l: Limit | undefined, now: number): El<never> {
-  if (!l) return span("win", "");
+ * by, "ok". */
+function usedOf(l: Limit, now: number): El<never> {
   const { left, fresh, used, gone } = standing(l, now);
   const tone = gone === null || used <= gone ? "ok" : used <= gone + 15 ? "ahead" : "over";
   return h("span", { className: "win", title: limitWords(l, now), dataset: { tone } }, meter(used, tone, fresh ? null : gone), span("pct", `${used}%`),
     span("reset", fresh ? "fresh" : isFinite(left) ? shortTime(left) : ""));
 }
 
-const weekOf = (a: Usage | undefined) => a?.limits.find((l) => l.window === "week" && !l.models);
 /** How much of its week an account has used, null where the statusline read none. */
-export const weekUse = (a: Usage | undefined, now: number): El<never> | null => (weekOf(a) ? usedOf(weekOf(a), now) : null);
-
-/** Every account's limits, a row each: its week under the heading, a limit of some models alone or of another window named, one with a ring
- * that needs you saying why. An account's name is the toggle that hides its orchestrators, once there is more than one, or one is hidden. */
-export function limitsList(p: Plans): El<LimitsDo>[] {
-  const named = p.accounts.length > 1 || p.accounts.some((a) => p.hidden.has(a));
-  const rows = p.accounts.flatMap((account) => {
-    const a = p.usage.find((x) => x.account === account), needy = a?.limits.length ? ringed(p, a).filter((r) => r.need) : [];
-    const says = (l: Limit | undefined) => needy.filter((r) => r.l === l).map((r) => span<LimitsDo>("says", needWords(r.l, r.need!, p.now), undefined, { need: r.need! }));
-    const week = weekOf(a), off = p.hidden.has(account);
-    const cells: El<LimitsDo>[] = [named ? accountName(p, account) : span("account", label(p.names, account), account), usedOf(week, p.now), ...says(week),
-      ...(a?.limits ?? []).filter((l) => l !== week).flatMap((l) => [span<LimitsDo>("limit", nameOf(l)), usedOf(l, p.now), ...says(l)])];
-    return off ? cells.map((c) => ({ ...c, props: { ...c.props, className: `${c.props.className} off` } })) : cells;
-  });
-  return [...(p.accounts.length ? [span<LimitsDo>("", ""), span<LimitsDo>("window", "week")] : []), ...rows, ...spenderRows(p.spender)];
+export function weekUse(a: Usage | undefined, now: number): El<never> | null {
+  const week = a?.limits.find((l) => l.window === "week" && !l.models);
+  return week ? usedOf(week, now) : null;
 }
-function accountName(p: Plans, account: string): El<LimitsDo> {
-  const hidden = p.hidden.has(account);
-  return h("button", { className: "account", textContent: label(p.names, account), dataset: { account }, ariaPressed: String(!hidden), do: { toggle: account },
-    title: `${account}: click to ${hidden ? "show" : "hide"} its orchestrators; this browser profile keeps the choice` });
-}
-/** The quota spender's rows, while it runs: one per account it drains, in its own words (`quota-spender --help`, says and detail). */
-const spenderRows = (s: Plans["spender"]): El<never>[] =>
-  (s?.accounts ?? []).flatMap((a) => [span("account", `drain ${a.account}`), span("spender", a.says ?? a.mode, a.detail ?? a.mode, { mode: a.mode })]);

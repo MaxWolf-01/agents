@@ -22,6 +22,7 @@ Read the whole prompt, set every limit it names, say how you read it, then look 
 - **One limit stands at a time.** Of "60 % until Thursday, then whatever is left", set the first with its `--by`; you are woken when it is over, and set the next.
 - **Gemini and agy's Claude need no amount**: words that give them work with no number are `--until 97`, evenly. A `claude/` budget is one max or his team works on, so there his words have to name an amount.
 - **Where the words name limits, a budget they leave out is off**: `--until 0`. Where they name none, as "papers first", every limit stays.
+- **"Take Gemini down to 3% by Fri 8 Jan 18:00." is the drain's own sentence**, written into the prompt when he moved a point or pressed a button, with its limit set from it. It counts what is left: down to 3 % is `--until 97`; "never ahead of the week" is `--line`. That limit is right as it stands.
 - **Words you cannot read as a limit, or that contradict each other, change nothing**: leave the limits they concern as they were, and tell him in a line which words, quoted, and what you would need to know.
 - **A limit he set by hand since he last changed his words stands**, and the drain refuses yours. So does a pause.
 

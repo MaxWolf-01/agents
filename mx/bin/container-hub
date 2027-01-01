@@ -45,7 +45,7 @@ search still finds it. It is listed again once put back, brought back or set asi
 have no number. A unit goes once its tree is retired, or, with no tree, once every page of it is deleted. The hub tab
 groups the unpinned list by project, each group in that order. A view, which each browser profile keeps and the button
 at the search's end opens, can sort it by the latest turn's end or the latest prompt you sent instead, put the sessions
-at work on top, group it by host or not at all, and filter it by host and by project. A click on a section's heading
+at work on top, group it by host or not at all, and filter it by host, by account and by project. A click on a section's heading
 folds the section to its heading and the count of its rows, which each browser profile keeps too.
 
 A unit's mark on the rail is its session's state: a turning three-quarter ring while it works (still where motion is
@@ -83,8 +83,8 @@ since; a first read of 10 GB takes about half a minute, the search listing meanw
 The sessions are those of every base harness mx has an adapter for (`mx/adapters/`): the adapter says which run, what each
 is doing, what its transcript says, and the command that starts or resumes one, and names nothing here. A unit's account
 is the directory its session runs under, as its adapter gives it: a profile's, or the one directory of a base harness
-that has no profiles. A click on an
-account's name among the limits, or Enter or Space on it, hides the account, and another shows it again; each browser
+that has no profiles. The
+filter of the rail's view leaves an account out, as it does a host or a project, and lists it again; each browser
 profile keeps its own choice, and leaves a hidden account's units out of everything but the hub's state.
 
 Membership, minimized pages, visits and dismissals live in one JSON file per unit under --state, and beside them which
@@ -367,16 +367,22 @@ hub's --url, wherever the hub answers on its socket; where none does, the sessio
 The hook also files in the unit, minimized, each file the session page links that the hub would refuse to serve, but
 for one that holds a secret by its place.
 
-The rail shows what the statusline shows: each session's context use where the hub knows it runs, and each limit of each
-account's plan, read from what mx's status line keeps under `~/.local/state/mx/status/`. A session with no file there
-shows none. Each account's week is a ring beside "hub", filled to the share used, the percentage in it; where a plan has
-a week for each of several models, the one used most. A ring that needs you says the time to its reset instead: red
-where the limit is used up, or will be well before its reset at the pace so far; sand, for what is left, where the week
-ends soon with much of it unused, but never on a plan its profile declares shared, nor while the quota spender spends
-it. Any other limit, such as a plan's 5 hours, has a ring only while it is red. A click on the rings (ctrl+alt+shift+u)
-shows every limit, each a meter in the tone of its pace with a tick at the share of its window gone by, where the use
-would stand spread evenly over the window; and under them, while the quota spender runs on a host the hub reads, what it
-is doing (`quota-spender --help`). The keys are behind the ? at the rail's foot (ctrl+alt+?), as a card over the tab.
+The rail has a battery for each subscription, filled to what is left of its week, over the seven days of that week, those
+still to come filled in. Where the week will not come out even, the part that will not is red, and the word under it says
+which way: "too fast", or how much of it will be wasted. The weeks are those the drain reads (--drain), and of every other
+account the one its sessions' status line kept under `~/.local/state/mx/status/`, judged by its use so far. Beside a
+session that runs is how full its context is.
+
+A click on a battery the drain reads (ctrl+alt+shift+u for the one looked at last) opens the drain's page (/drain, below)
+over the tab, as the landscape opens: what the week went into by day and by kind of work, what came of it, what runs,
+what comes next and what did not work, and the weeks before it. There the drain is paused, let work evenly or let work as
+fast as it can, and a point dragged on the week's line, or a word pressed in the sentence over it, says how far down it
+may go and by when. What is set so is written into the drain's prompt as a sentence, and the prompt can be edited there.
+The tab opens with it at the address /#drain=<budget> (/#drain=agy/gemini, and /#drain for the
+one looked at last), and an open tab sent to its own address with
+that fragment shows it over the view it is at.
+
+The keys are behind the ? at the rail's foot (ctrl+alt+?), as a card over the tab.
 
 The homepage draws the agent hours by week that --agent-hours counts: a line per figure, what the hours went on by week
 and by role, or at a click the dollars their tokens cost, what they were for by the last sample sorted
@@ -411,6 +417,7 @@ import http.client
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -484,6 +491,10 @@ class Args:
     lifelog: Path | None = None
     """lifelog's project directory. With it, the hub lists lifelog's appointments, deadlines and follow-ups among what
     waits on the user. Give it only on the host that holds lifelog's sources: a hub that relays this one shows them."""
+    drain: str = ""
+    """The command, as a shell would split it, that is the drain (`drain --help`): the hub runs it with `watch` for as long as
+    it runs itself, and with the word of each press on its page. With none, the rail's batteries show the weeks as the status
+    line has them, and nothing opens from them."""
     judgments: Path | None = None
     """A JSON file of judgments of the queue's items, by item id: {"urgent", "important", "why", "step",
     "left"}, the grades 0 to 3, why the item sits there, the first small step to start it with, and true where the queue
@@ -549,6 +560,7 @@ def main(args: Args, programs: "Programs") -> None:
     threading.Thread(target=hub.units.keep_reads, daemon=True).start()
     threading.Thread(target=watch_disk, args=(hub, code, servers), daemon=True).start()
     hub.acts.watch_lapses()
+    hub.drain.start()  # pragma: no cover: test_the_drain_page follows one
     if not settings.review:
         hub.handoff.start(hub.at_work)
     for server in servers[1:]:
@@ -585,7 +597,8 @@ def settings_of(args: Args) -> "Settings":
         agent_hours=args.agent_hours, sort_purposes=args.sort_purposes,
         judgments=args.judgments.expanduser().absolute() if args.judgments else None,
         rank=args.rank,
-        lifelog=("uv", "run", "--quiet", "--project", str(args.lifelog.expanduser()), "lifelog") if args.lifelog else ())
+        lifelog=("uv", "run", "--quiet", "--project", str(args.lifelog.expanduser()), "lifelog") if args.lifelog else (),
+        drain=tuple(os.path.expanduser(word) for word in shlex.split(args.drain)))
 
 
 def review_state(state: Path) -> Path:

@@ -53,6 +53,7 @@ Examples:
     sessions list --plain
     echo "the migration is merged" | sessions tell --to k7m4
     echo "the release waits for your yes" | sessions tell --to hypervisor --wake
+    echo "which port does the hub take?" | sessions tell --to k7m4 --answer-wakes
     echo "the figures of the run" | sessions tell --to k7m4 --to wf99 --attach results.csv
     sessions inbox
     echo "fix the board" | sessions start --name board-fix --dir ~/repos/agents --kind code
@@ -212,7 +213,7 @@ def here(record: dict) -> dict:
 
 
 @app.command
-def tell(sender: str = "", to: tyro.conf.UseAppendAction[tuple[str, ...]] = (), pid: int = 0, wake: bool = False,
+def tell(sender: str = "", to: tyro.conf.UseAppendAction[tuple[str, ...]] = (), pid: int = 0, wake: bool = False, answer_wakes: bool = False,
          attach: tyro.conf.UseAppendAction[tuple[Path, ...]] = ()) -> None:
     """Leave each session named the message on stdin, in its mailbox on whichever machine has it, and say of each what became of it.
 
@@ -227,6 +228,8 @@ def tell(sender: str = "", to: tyro.conf.UseAppendAction[tuple[str, ...]] = (), 
         pid: The session's process on this host, as `list` gives it, instead of --to.
         wake: Start a turn on it at once, and the session itself where it has ended and has a command that starts it. The
             answer says whether the session woke.
+        answer_wakes: Have the answer start a turn in the session this runs in: the line on how to answer then names --wake, which
+            whoever answers may leave out. Refused outside a session.
         attach: A file to send along, as it is now; one flag for each. The message says where its reader finds it.
     """
     if bool(to) == bool(pid):
@@ -240,9 +243,11 @@ def tell(sender: str = "", to: tyro.conf.UseAppendAction[tuple[str, ...]] = (), 
     if not (text := sys.stdin.read().strip()):
         sys.exit("the message on stdin is empty")
     me = own_record()
+    if answer_wakes and not me:
+        sys.exit("--answer-wakes wakes the session it is sent from, and this runs in none that mx keeps a record of")
     sender = sender or (base_harness.called(me) if me else window() or str(Path.cwd()))
     try:
-        print("\n".join(base_harness.tell(recipients, text, sender, wake, attach, TO_ANSWER.format(me["code"]) if me else "")))
+        print("\n".join(base_harness.tell(recipients, text, sender, wake, attach, TO_ANSWER.format(me["code"] + " --wake" * answer_wakes) if me else "")))
     except base_harness.Unreachable as why:
         sys.exit(str(why))
 

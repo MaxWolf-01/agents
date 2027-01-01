@@ -20,8 +20,7 @@ test("an account another host alone counts shows too, though its limits were nev
   expect(both({ usage: [{ account: "x", at: 1 }] }, { usage: [{ account: "y" }] }).usage.map((a) => a.account)).toEqual(["x", "y"]);
 });
 
-test("of two quota spenders the newer shows, and of two counts of the hours the widest, then the newer", () => {
-  expect([both({ spender: { at: "1" } }, { spender: { at: "2" } }).spender?.at, both({ spender: { at: "3" } }, {}).spender?.at, both({}, {}).spender]).toEqual(["2", "3", null]);
+test("of two counts of the hours the widest, then the newer", () => {
   const hours = (read: number, at: number) => ({ agent_hours: { at, read: Array(read).fill("home") } });
   expect([both(hours(2, 1), hours(1, 9)), both(hours(1, 1), hours(1, 2)), both(hours(1, 2), hours(1, 1))].map((w) => w.agent_hours?.host))
     .toEqual(["pc", "laptop", "pc"]);
@@ -54,8 +53,8 @@ test("what a tracker holds names the host that read it, and what no host could r
 });
 
 test("numbers told are laid over the rows they name and leave the rest", () => {
-  const told = withNumbers(index([row("a"), row("b")], { accounts: { x: "one" }, spender: { at: "1" } }), { usage: [{ account: "x", at: 9, limits: [] }], accounts: { y: "two" }, rows: { b: { last: 7 } } });
-  expect([told.units.map((u) => u.last), told.usage[0]!.at, told.accounts, told.spender]).toEqual([[0, 7], 9, { x: "one", y: "two" }, null]);
+  const told = withNumbers(index([row("a"), row("b")], { accounts: { x: "one" } }), { usage: [{ account: "x", at: 9, limits: [] }], accounts: { y: "two" }, rows: { b: { last: 7 } } });
+  expect([told.units.map((u) => u.last), told.usage[0]!.at, told.accounts]).toEqual([[0, 7], 9, { x: "one", y: "two" }]);
 });
 
 test("a visit clears what was new before it: opens until then and the unseen record, never an open question", () => {
