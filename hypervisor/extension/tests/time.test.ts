@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatLocal, formatLocalFromISO } from "../src/time.ts";
+import { formatLocal, formatLocalFromISO, formatSpan } from "../src/time.ts";
 
 test("a time is told in max's zone, with its weekday and the zone named, on either side of a clock change", () => {
 	const zone = process.env.TZ;
@@ -22,4 +22,14 @@ test("a time is told in max's zone, with its weekday and the zone named, on eith
 		else process.env.TZ = zone;
 	}
 	assert.equal(formatLocalFromISO("undefined"), "undefined", "a stamp that is no time shows as it came");
+});
+
+test("a span is told in max's zone, with no more of its end than differs from its start", () => {
+	const span = (first: string, last = first) => formatSpan(new Date(first), new Date(last));
+	assert.equal(span("2026-12-28T13:25:10Z"), "12-28 14:25");
+	assert.equal(span("2026-12-28T13:25:10Z", "2026-12-28T13:25:50Z"), "12-28 14:25");
+	assert.equal(span("2026-08-16T12:25:00Z", "2026-08-16T14:35:00Z"), "08-16 14:25-16:35");
+	assert.equal(span("2026-12-25T22:50:00Z", "2026-12-25T23:10:00Z"), "12-25 23:50 - 12-26 00:10", "midnight is his, not UTC's");
+	assert.equal(span("2026-12-31T22:50:00Z", "2026-12-31T23:10:00Z"), "2026-12-31 23:50 - 2027-01-01 00:10");
+	assert.equal(span("2026-12-28T13:25:00Z", "2027-12-28T13:25:00Z"), "2026-12-28 14:25 - 2027-12-28 14:25");
 });

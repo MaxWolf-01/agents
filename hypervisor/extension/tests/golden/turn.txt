@@ -16,7 +16,11 @@ starting "[hypervisor status]" is your harness's own note, not the user's.
 The view: the whole chat between the hypervisor and the user, oldest first, inside
 <chat> tags, as one-line summaries. Each line is
 
-  id+n|text   the n messages from id on, summarized (newlines shown as spaces)
+  id+n time|text   the n messages from id on, summarized (newlines shown as spaces)
+
+The time is when the first and the last of them were said, on the user's clock,
+month first: 12-28 14:25, or 12-25 14:25-16:35, or 12-25 14:25 - 12-27 09:10.
+The year is given only where the two fall in different years; date(id) always has it.
 
 A summary tags each item with its kind: user (the user's words), talk
 (your replies), tool (your tool calls), echo (their results), or work (a
@@ -68,13 +72,13 @@ Bash, Read, zoom, date
 
 === user
 <chat>
-0+1|user: The hypervisor has no record of when it last ran; it started at <time>. Now: <time>. No earlier turn of yours on record. what runs? (saved as ~/.local/share/hypervisor-inputs/1.txt)
-1+1|talk: made-up answer 1
-2+1|user: Now: <time>. Your last turn was 0m ago, <time>. anything new? (saved as ~/.local/share/hypervisor-inputs/2.txt)
+0+1 <when>|user: The hypervisor has no record of when it last ran; it started at <time>. Now: <time>. No earlier turn of yours on record. what runs? (saved as ~/.local/share/hypervisor-inputs/1.txt)
+1+1 <when>|talk: made-up answer 1
+2+1 <when>|user: Now: <time>. Your last turn was 0m ago, <time>. anything new? (saved as ~/.local/share/hypervisor-inputs/2.txt)
 
 --- cached up to here: {"type":"ephemeral","ttl":"1h"}
 ---
-3+1|talk: made-up answer 2
+3+1 <when>|talk: made-up answer 2
 </chat>
 ---
 

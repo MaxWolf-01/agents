@@ -44,6 +44,7 @@ Examples:
 import fcntl
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -109,8 +110,8 @@ def main() -> None:
     if given == ["_superseded"]:
         print(json.dumps(superseded_here()))
         return
-    if given == ["_may"]:
-        sys.exit(may())
+    if given in (["_may"], ["_may", "--ask"]):
+        sys.exit(may(ask=given != ["_may"]))
     args = tyro.cli(Args, args=given, description=__doc__)
     if not may_lead():
         fail('no machine in the list may lead (`hosts --help`: "queue")', 2)
@@ -151,12 +152,16 @@ NOT_YET = {"not taken over": ", but has not taken over what the one before it he
 UNHEARD = "no other machine has answered since {here} booted, and the lead may have moved: this starts once one has. `leader {here} --off` gives {here} the lead without waiting"
 
 
-def may() -> int:
-    """For what may run only where the lead is: exit 0 here, else 3 where another machine leads and 4 where nobody has said yet who does."""
+def may(ask: bool = False) -> int:
+    """For the hypervisor and what belongs to it: exit 0 where it may run here, else 3 where another machine has it and 4 where nobody has said yet who leads.
+    With <ask>, the other machines are asked first, as one that slept may not have heard of a move."""
     now = leading.may_run(hosts.machines(), here())
-    if now == "nobody said":
+    if ask or now == "nobody said":
         leading.ask_around(hosts.machines(), here())
         now = leading.may_run(hosts.machines(), here())
+    if now == "leads" and not leading.heard().number and (named := set_up_on()) not in ("", here()):
+        print(f"the hypervisor runs on {named} until the lead has first moved; `leader {here()}` brings it here", file=sys.stderr)
+        return 3
     if now == "leads":
         return 0
     name = leading.leader(hosts.machines())["name"]
@@ -166,6 +171,12 @@ def may() -> int:
         why = f"{name} leads{NOT_YET[now]}" if name == here() else UNHEARD.format(here=here())
     print(why, file=sys.stderr)
     return 3 if now == "follows" else 4
+
+
+def set_up_on() -> str:
+    """The machine the hypervisor runs on before the first move; "" where this one is not told."""
+    at = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "hypervisor/host"
+    return at.read_text().strip() if at.exists() else ""
 
 
 # --- what is superseded

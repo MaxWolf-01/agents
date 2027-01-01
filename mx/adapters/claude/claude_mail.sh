@@ -39,6 +39,14 @@ follow() {
     REPLY=$cur
 }
 
+# No step brings a letter, which waits until the session opens it. A `"` within a JSON string is escaped, so no body holds this.
+letters_alone() {
+    local file
+    for file; do
+        [[ $(<"$file") =~ \"letter\":\ ?true ]] || return 1
+    done
+}
+
 follow "$ctx"
 canon=$REPLY
 
@@ -48,12 +56,8 @@ for dir in "$mail"/*/; do
     name=${dir##*/}
     files=("$dir"/*.json)
     (( ${#files[@]} )) || continue
-    if [ "$name" = "$canon" ] || [ "$name" = "$ctx" ]; then
-        has_mail=1
-        break
-    fi
     follow "$name"
-    if [ "$REPLY" = "$canon" ]; then
+    if [[ $name == "$ctx" || $name == "$canon" || $REPLY == "$canon" ]] && ! letters_alone "${files[@]}" 2>/dev/null; then
         has_mail=1
         break
     fi

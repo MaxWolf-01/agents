@@ -21,6 +21,7 @@ def launched(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
         starts.append((adapter.name, command, "" if prompted else prompt))
         return 200, {"unit": session, "pane": "%1"}
     monkeypatch.setattr(w.hub.starts, "launch", launch)
+    monkeypatch.setattr(w.hub.starts.front_end.start_place, "brought_up", lambda _: "")
     return starts
 
 
@@ -50,6 +51,28 @@ def test_a_start_goes_to_the_base_harness_picked_else_to_the_one_its_model_runs_
     [(harness, ran, typed)] = launched
     assert (harness, typed) == (("agy", "") if command.startswith("agy") else ("claude", "go"))
     assert ran.replace(f" --session-id {answer['unit']}", "").removeprefix("env -u CLAUDE_CONFIG_DIR ") == command
+
+
+def test_a_start_says_what_kept_its_checkout_behind_whether_it_started_or_not(w: InProcess, launched: list[tuple], monkeypatch: pytest.MonkeyPatch) -> None:
+    before = []
+    monkeypatch.setattr(w.hub.starts.front_end.start_place, "brought_up", lambda project: before.append(list(launched)) or f"{project} is behind")
+    said = f"{w.home} is behind"
+    assert w.hub.starts.start({"project": str(w.home), "prompt": "go"})[1]["said"] == said
+    assert before == [[]] and launched, "before its window opens"
+    monkeypatch.setattr(w.hub.starts, "launch", lambda *_, **__: (409, {"error": "no tmux server runs"}))
+    assert w.hub.starts.start({"project": str(w.home), "prompt": "go"})[1] == {"error": f"no tmux server runs; {said}", "said": said}
+
+
+@pytest.mark.parametrize("listed, peers, first", [
+    ([], ["laptop"], "HERE"),
+    ([{"name": "xmg19"}, {"name": "laptop", "sessions": True}, {"name": "HERE", "sessions": True}], ["laptop"], "laptop"),
+    ([{"name": "laptop", "sessions": True}, {"name": "HERE", "sessions": True}], [], "HERE"),  # this hub cannot reach it
+])
+def test_the_form_says_which_host_a_start_goes_to_where_none_is_picked(w: InProcess, monkeypatch: pytest.MonkeyPatch, listed: list[dict], peers: list[str], first: str) -> None:
+    here = w.hub.sources.host
+    monkeypatch.setattr(w.hub.starts, "machines", lambda: [one | {"name": one["name"].replace("HERE", here)} for one in listed])
+    monkeypatch.setattr(w.hub.starts, "peers", peers)
+    assert w.hub.starts.start_form()["starts_on"] == first.replace("HERE", here)
 
 
 def test_a_start_is_remembered_with_its_base_harness_for_the_host_and_the_project(w: InProcess, launched: list[tuple]) -> None:

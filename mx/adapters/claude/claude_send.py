@@ -7,11 +7,11 @@ import socket
 from base_harness import Tmux, began, own_tmux
 from claude_hook import session_id
 from claude_type import Terminal, processes
-from mailbox import MAIL_MARK, signed
+from mailbox import MAIL_MARK
+from transcripts import MAIL_CAME
 
 HOLDS = ("messagingSocketPath",)
 
-LETTERS = False
 INBOX_SECONDS = 5  # how long a session has to take a message
 
 
@@ -51,7 +51,7 @@ def address() -> dict:
 
 def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux, sender: str = "") -> tuple[bool, str]:
     """Wake an idle Claude Code session once, without waiting: by its inbox socket where another's message has a `sender`,
-    which Claude Code then tells apart from what its user types, else by typing into its tmux pane.
+    which Claude Code then tells apart from what its user types, else by typing into its tmux pane, MAIL_CAME for such a message.
 
     Returns `(True, pane)` when pasted, or `(False, why)` when the session is closed, busy, waiting on a dialog,
     starting, outside tmux, or has a draft in its input box (the mailbox delivers at its next prompt or turn end).
@@ -68,4 +68,4 @@ def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux, send
         return False, f"the session in tmux pane {pane} runs without a terminal to type into"
     if entry and entry.get("status") not in ("idle", "shell"):
         return False, f"the session in tmux pane {pane} is {entry.get('status') or 'starting'}"
-    return terminal.wake(pane, terminal.quoted(signed(text, sender)))
+    return terminal.wake(pane, MAIL_CAME if sender else terminal.quoted(text))

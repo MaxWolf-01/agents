@@ -778,7 +778,7 @@ class Hub:
                                front_end=programs.front_end, handoff_hooks=programs.handoff_hooks, clock=clock,
                                clear_wait=settings.clear_wait)
         self.starts = Starts(self.kept, self.sources, self.panes, front_end=programs.front_end, clock=clock,
-                             start_wait=settings.start_wait)
+                             start_wait=settings.start_wait, machines=programs.leading.listed, peers=settings.peers)
         self.moves = Moves(self.kept, self.sources, self.pages, self.owner, self.peers, self.panes, self.starts,
                            front_end=programs.front_end, clock=clock, pull=settings.pull)
         self.queue = Queue(self.disk, self.kept, self.owner, unfinished=programs.unfinished, clock=clock, judgments=settings.judgments, rank=settings.rank, lifelog=settings.lifelog,
@@ -1188,7 +1188,7 @@ ROUTES = (
           it counts none."""),
     Route("GET", "/api/start", lambda h: (200, h.hub.starts.start_form()),
           doc="""what the form that starts a session offers: {"projects": [{"path", "agent", "at",
-          "last"?}], "profiles", "hidden", "harnesses", "last", "home"}, a
+          "last"?}], "profiles", "hidden", "harnesses", "last", "home", "starts_on"}, a
           project's "at" when a session last ran in it, its "last" what its last start here picked
           ({"harness", "account", "model", "effort", "mode", "at"}); "profiles" those a start is offered under
           (~/.config/container-hub/profiles.json), each {"name",
@@ -1196,7 +1196,8 @@ ROUTES = (
           the base harnesses, the default first, each {"id", "name", "accounts", "models",
           "efforts", "modes"}: "accounts" whether a profile is picked for it, "models" those offered, each
           {"name", "efforts"}, and "efforts" what its default model and any other may take; "last" what the last
-          start on this host picked, "home" the home directory a project's path shows as ~."""),
+          start on this host picked, "home" the home directory a project's path shows as ~, and "starts_on" the host a start goes to where none is picked:
+          the first in the machines list (`hosts --help`) that runs the user's sessions and is this host or a peer."""),
     Route("GET", "/api/dir?path=", lambda h: (200, {"dir": typed_dir(h.query().get("path", [""])[0])}),
           doc="""{"dir"}: whether the path, ~ expanded, is a directory here, which puts it ahead of the
           projects the form finds by what was typed."""),
@@ -1207,7 +1208,8 @@ ROUTES = (
           that one's own default, and "ask" names
           the request in /events' launch events, as it does for /api/resume, /api/move-profile and /api/fork. Answers
           {"unit", "view", "pane"}; 409 {"error": why, "pane"?, "unit"?} where it did not start, or
-          started but took no first prompt."""),
+          started but took no first prompt. "said" beside either is what kept the project's checkout from being
+          brought up to date with its remote."""""),
     Route("POST", "/api/resume", lambda h: h.hub.moves.resume(h.json()), token=True, unforked=True,
           doc="""{"unit", "ask"?}, from the hub tab with its X-Hub-Token: resume the unit's ended session. Answers
           as /api/start does, with "restored" ({"model", "effort", "mode"}, those its transcript

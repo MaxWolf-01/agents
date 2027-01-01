@@ -1,4 +1,4 @@
-// translated from c6e5532be1fa3cc1403888d72ad27f0362461b572e61c03102acc1a198781d70
+// translated from d32b5f750a74464cf20e8cc8352032700995efa11a984b0e2c415db64bcef0b8
 var __defProp = Object.defineProperty;
 var __returnValue = (v) => v;
 function __exportSetter(name, newValue) {
@@ -588,6 +588,7 @@ function versions2(s, texts) {
     const had = memo.get(key);
     if (had !== undefined)
       return had;
+    memo.set(key, false);
     let v = false;
     const f = producer.get(key);
     if (key in texts)
@@ -671,7 +672,7 @@ function composeRun(s, i, j, texts, context) {
           if (ln[0] === 2)
             f.dels++;
         }
-      if (status !== "added" && status !== "deleted") {
+      if (f.hunks.length && status !== "added" && status !== "deleted") {
         f.content = now;
         f.length = now.length;
       }
@@ -1046,11 +1047,16 @@ function marked(markup, parts) {
       return piece;
     const chars = piece.match(/&[^;]+;|[^]/g) ?? [], from = pos;
     pos += chars.length;
-    const part = parts.find(([s, e]) => Math.max(s, from) < Math.min(e, pos));
-    if (!part)
-      return piece;
-    const [a, b] = [Math.max(part[0], from) - from, Math.min(part[1], pos) - from], words = (x, y) => chars.slice(x, y).join("");
-    return `${words(0, a)}<mark>${words(a, b)}</mark>${words(b)}`;
+    const words = (x, y) => chars.slice(x, y).join("");
+    let out = "", done = 0;
+    for (const [s, e] of parts) {
+      const a = Math.max(s, from) - from, b = Math.min(e, pos) - from;
+      if (a >= b)
+        continue;
+      out += `${words(done, a)}<mark>${words(a, b)}</mark>`;
+      done = b;
+    }
+    return out + words(done);
   }).join("");
 }
 
@@ -1638,7 +1644,10 @@ var STORE = {
 };
 var FILE = saving({
   read: () => fetchBeside(".state.json"),
-  write: (file) => fetch(STATE, { method: "POST", body: JSON.stringify(file), keepalive: true }).then((res) => res.status),
+  write: (file) => {
+    const body = JSON.stringify(file);
+    return fetch(STATE, { method: "POST", body, keepalive: body.length < 20000 }).then((res) => res.status);
+  },
   store: STORE,
   now: Date.now,
   every: (ms, run) => {
@@ -1716,8 +1725,7 @@ function merging(merge) {
   keepingPlace(() => {
     for (const key of dirty)
       refreshAnnotations(key);
-    if (draft && !document.querySelector(".cbox[data-editing]"))
-      restoreDraft(draft);
+    restoreDraft(draft);
   });
 }
 function keepingPlace(fn) {
@@ -2156,18 +2164,19 @@ function gutterClick(file, td, shift) {
 }
 function commentOn(ref) {
   exitLineMode();
-  const openBox = document.querySelector(".cbox[data-editing]");
-  if (openBox) {
-    if (openBox.querySelector("textarea").value.trim()) {
-      const { fileKey, hi, side, start, end } = openBox.dataset, tbody = hunkTbody(fileKey, +hi);
-      if (tbody)
-        highlightSel(tbody, side, +start, +end);
-      openBox.querySelector("textarea").focus();
-      return;
-    }
-    openBox.querySelector(".cancel").click();
-  }
   openCommentEditor(ref, null);
+}
+function editorFree() {
+  const openBox = document.querySelector(".cbox[data-editing]");
+  if (openBox?.querySelector("textarea").value.trim()) {
+    const { fileKey, hi, side, start, end } = openBox.dataset, tbody = hunkTbody(fileKey, +hi);
+    if (tbody)
+      highlightSel(tbody, side, +start, +end);
+    openBox.querySelector("textarea").focus();
+    return false;
+  }
+  openBox?.querySelector(".cancel").click();
+  return true;
 }
 function dragLines(file, e) {
   const from = e.target.closest("td.no[data-no]");
@@ -2214,7 +2223,7 @@ function highlightSel(tbody, side, start, end) {
       [td, codeOf(td)].forEach((cell) => cell.classList.add("csel"));
 }
 function openCommentEditor(ref, existing, draft) {
-  if (!canEdit())
+  if (!canEdit() || !editorFree())
     return;
   const file = fileOf2(ref.fileKey), whole = ref.side === "diff";
   const atFile = ref.side === "file" || whole;
@@ -2690,9 +2699,7 @@ function pageWithinHunk(dir) {
 }
 var LINE = null;
 function enterLineMode() {
-  if (S.focus < 0)
-    focusFile(spyCard?.dataset.key);
-  if (S.focus < 0)
+  if (!takenFile())
     return;
   clearAnn();
   const { x, hi } = VIEW.hunks[S.focus];
@@ -2758,8 +2765,13 @@ function commentHere() {
   ensureRendered(ref.fileKey);
   ref.re != null ? openCommentEditor(ref, null) : commentOn(ref);
 }
+function takenFile() {
+  if (S.focus < 0)
+    focusFile(spyCard?.dataset.key);
+  return focusedFile();
+}
 function onFile2(act) {
-  const f = focusedFile();
+  const f = takenFile();
   if (f) {
     act(f);
     focusHunk(S.focus, { scroll: false });
@@ -2864,7 +2876,7 @@ var KEYS = [
   } },
   { group: "viewed", key: "x", short: "on, off", does: "mark the file viewed, or not", at: fileInHand, run: () => onFile2((f) => setViewed(f.key, !MARKS.viewed.has(f.key))) },
   { group: "viewed", key: " ", short: "and next file", does: "mark it viewed and go on to the next", at: fileInHand, run: () => {
-    const f = focusedFile();
+    const f = takenFile();
     if (f) {
       setViewed(f.key, true);
       moveFocus(1, "file");
@@ -3245,7 +3257,7 @@ function takeDraft() {
   };
 }
 function restoreDraft(draft) {
-  if (!draft)
+  if (!draft || document.querySelector(".cbox[data-editing]"))
     return;
   ensureRendered(draft.ref.fileKey);
   const existing = draft.existingId ? FILE.review.comments.find((c) => c.id === draft.existingId) : null;
@@ -3359,12 +3371,18 @@ READY.then(() => {
     persist();
 });
 var SCROLL_KEY = "dv-scroll:" + DATA.key;
-addEventListener("pagehide", () => sessionStorage.setItem(SCROLL_KEY, String(scrollY)));
-var savedScroll = sessionStorage.getItem(SCROLL_KEY);
-if (savedScroll != null) {
-  sessionStorage.removeItem(SCROLL_KEY);
-  requestAnimationFrame(() => scrollTo(0, +savedScroll));
-}
+addEventListener("pagehide", () => {
+  if (spyCard)
+    sessionStorage.setItem(SCROLL_KEY, JSON.stringify({ key: spyCard.dataset.key, top: spyCard.getBoundingClientRect().top }));
+});
+var savedScroll = JSON.parse(sessionStorage.getItem(SCROLL_KEY));
+sessionStorage.removeItem(SCROLL_KEY);
+if (savedScroll)
+  READY.then(() => {
+    const card = ensureRendered(savedScroll.key);
+    if (card)
+      requestAnimationFrame(() => scrollBy(0, card.getBoundingClientRect().top - savedScroll.top));
+  });
 READY.then(() => {
   if (!SERVED)
     return;

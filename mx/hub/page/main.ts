@@ -3319,7 +3319,7 @@ async function saveInto(area, host, key, files, say) {
   }
   edited(); // a draft read from the hub, or a message sent, changes the text with no event
   area.removeEventListener("input", edited);
-  if (!paths.length) return say(refused.join("; "), true);
+  if (!paths.length) return say(refused.join("; "), true), paths;
   const { put, selection } = Insert.putIn(place, paths, [area.selectionStart, area.selectionEnd]);
   putting = n;
   if (document.activeElement === area) { // the browser's own editing, which ctrl+z undoes
@@ -3333,6 +3333,7 @@ async function saveInto(area, host, key, files, say) {
   area.setSelectionRange(...selection);
   if (refused.length) say(refused.join("; "), true);
   else say(`saved: ${paths.join(" ")}`);
+  return paths;
 }
 
 // Going to a session's tmux pane and closing it there; the hub does each, and refuses, saying why, where it cannot.
@@ -3619,18 +3620,27 @@ async function moveHost(from, to) {
 
 const starter = $("starter").querySelector(".card");
 let start = Start.empty("");
-const offering = { asked: new Map(), at: null, dir: null }; // each host's offer as it comes, `acted` at the opening, the host and path asked about
-// The form as it is from here on, drawn, and the hub asked about a path typed that no project is.
+const offering = {
+  asked: new Map(), // each host's offer as it comes
+  at: null, // `acted` at the opening
+  dir: null, // the host and the path asked about
+  heard: null, // settles once that is answered
+  why: null, // why no start can go, as last said
+  starting: false, // a start waits for that answer
+};
+const savedOn = new Map(); // the path of each file put into a first prompt -> the host it was saved on
+// The form as it is from here on, drawn, and its host's hub asked about a path no project there is at.
 function toForm(form) {
   start = form;
   if ($("start-line").value !== form.line) $("start-line").value = form.line;
   drawStarter();
-  const ask = Start.dirAsked(form);
-  if (ask !== offering.dir && (offering.dir = ask)) askDir(Start.unknownPath(form), form.host);
+  const why = Start.blocked(form), ask = Start.dirAsked(form);
+  if (why !== offering.why) say((offering.why = why) ?? "", !!why);
+  if (!Start.sameDir(ask, offering.dir) && (offering.dir = ask)) offering.heard = askDir(ask);
 }
-async function askDir(path, host) {
-  const answer = await readFrom(host, `/api/dir?path=${encodeURIComponent(path)}`, () => Start.isDirectory(start, path, host) !== start); // null once typed on
-  if (answer?.dir) toForm(Start.isDirectory(start, path, host));
+async function askDir(asked) {
+  const answer = await readFrom(asked.host, `/api/dir?path=${encodeURIComponent(asked.path)}`, () => Start.sameDir(Start.dirAsked(start), asked)); // null once typed on
+  if (answer && Start.sameDir(Start.dirAsked(start), asked)) toForm(Start.dirAnswered(start, asked, answer.dir));
 }
 const rowOf = (k) => starter.querySelector(`.pick[data-k="${k}"]`);
 const toPlace = (place) => (place === "line" ? $("start-line") : place === "prompt" ? $("start-prompt") : rowOf(place)).focus();
@@ -3718,10 +3728,14 @@ starter.querySelector(".go").onclick = () => startSession();
 const picker = starter.querySelector(".foot [type=file]");
 starter.querySelector(".upload").onclick = () => picker.click();
 picker.addEventListener("change", () => {
-  if (picker.files.length) saveInto($("start-prompt"), start.host, "", [...picker.files], say);
+  if (picker.files.length) saveForStart([...picker.files]);
   picker.value = ""; // the same file picked again is a change too
 });
-takesFiles($("start-prompt"), (files) => saveInto($("start-prompt"), start.host, "", files, say));
+takesFiles($("start-prompt"), saveForStart);
+async function saveForStart(files) {
+  const host = start.host;
+  for (const path of await saveInto($("start-prompt"), host, "", files, say)) savedOn.set(path, host);
+}
 function say(text, refused = false) {
   const said = starter.querySelector(".say");
   said.textContent = text;
@@ -3741,13 +3755,17 @@ async function openStarter(repo = null) {
   say("");
   const hosts = answering(), at = offering.at = acted, asked = offering.asked = new Map(hosts.map((h) =>
     [h, readFrom(h, "/api/start")]));
-  offering.dir = null;
+  offering.dir = offering.heard = offering.why = null;
+  for (const h of peers) if (!hosts.includes(h)) start = Start.withSilent(start, h, `${h} does not answer`);
   // This host's offer opens the form; a peer's joins it as it comes, bringing its defaults only where you did nothing yet.
   const offered = async (host) => {
     const o = await asked.get(host);
-    if (!o || offering.asked !== asked || !card.open) return;
-    const old = Start.tooOld(host, o);
-    if (old) return say(old, true);
+    if (offering.asked !== asked || !card.open) return;
+    const without = o ? Start.tooOld(host, o) : `${host} does not answer`;
+    if (without) {
+      toForm(Start.withSilent(start, host, without));
+      return o && !offering.why ? say(without, true) : undefined;
+    }
     const untouched = offering.at === at && acted === at, anew = Start.setsAnew(start, untouched);
     if (anew) otherModel.value = "";
     toForm(Start.joined(start, host, o, hosts, untouched, repo));
@@ -3766,8 +3784,13 @@ async function openStarter(repo = null) {
 // colour, saying why. Nothing takes you to it.
 async function startSession() {
   if (document.activeElement === otherModel) rowOf("model").focus(); // which takes the name in it
-  const held = Start.submitted(start, $("start-prompt").value, newAsk());
-  if ("refused" in held) return say(held.refused, true);
+  if (offering.starting) return;
+  offering.starting = true;
+  for (let heard = null; $("starter").open && Start.undecided(start) && heard !== offering.heard;) await (heard = offering.heard);
+  offering.starting = false;
+  if (!$("starter").open) return;
+  const held = Start.submitted(start, $("start-prompt").value, newAsk(), savedOn);
+  if ("refused" in held) return say((offering.why = held.refused), true);
   const id = held.start.ask, host = held.start.host;
   starts.set(id, { ...held.start, unhide: true });
   $("starter").open = false;
@@ -3776,6 +3799,7 @@ async function startSession() {
   const answer = await post(host, "/api/start", held.body), s = Start.answered(starts.get(id) ?? { ...held.start, unhide: true }, answer);
   if (!s.error && s.unit && !read.units.some((u) => u.unit === s.unit)) s.phase = "reading";
   if (starts.has(id) || s.error) starts.set(id, s); // its row back where its session's row took its place, the session having registered before it failed
+  if (!s.error && answer.said) note(`started in ${s.shown} on ${host}; ${answer.said}`);
   await refresh([], host);
   if (s.error && s.prompt.trim()) keepPrompt(s);
   render();

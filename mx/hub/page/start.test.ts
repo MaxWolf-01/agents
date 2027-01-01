@@ -64,16 +64,16 @@ test("a path typed finds projects, offered itself after them; one that finds non
 });
 
 test("a path the hub says is a directory goes ahead of what it finds, unless something else was typed or picked since", () => {
-  const f = S.typed(opened(), "~/repos");
-  expect(S.unknownPath(f)).toBe("~/repos");
-  const said = S.isDirectory(f, "~/repos", "pc");
-  expect([paths(said)[0], said.project?.path, said.shown.length > 1, S.unknownPath(said)]).toEqual([`${HOME}/repos`, `${HOME}/repos`, true, null]);
+  const f = S.typed(opened(), "~/repos"), asked = { host: "pc", path: `${HOME}/repos` };
+  expect(S.dirAsked(f)).toEqual(asked);
+  const said = S.dirAnswered(f, asked, true);
+  expect([paths(said)[0], said.project?.path, said.shown.length > 1, S.dirAsked(said)]).toEqual([`${HOME}/repos`, `${HOME}/repos`, true, null]);
   const since = S.typed(f, "~/repos/x");
-  expect(S.isDirectory(since, "~/repos", "pc")).toBe(since);
-  expect(S.isDirectory(f, "~/repos", "laptop")).toBe(f);
-  expect(S.unknownPath(S.typed(f, "~/repos/alpha"))).toBeNull();
-  const two = S.typed(both(), "~/scratch/foo");
-  expect([two, S.picked(two, "host", "pc"), S.picked(two, "host", "laptop"), said].map(S.dirAsked)).toEqual(["pc ~/scratch/foo", "pc ~/scratch/foo", "laptop ~/scratch/foo", null]);
+  expect(S.dirAnswered(since, asked, true)).toBe(since);
+  expect(S.dirAnswered(f, { ...asked, host: "laptop" }, true)).toBe(f);
+  expect(S.dirAsked(S.typed(f, "~/repos/alpha"))).toBeNull();
+  const two = S.typed(both(), "~/scratch/foo"), path = `${HOME}/scratch/foo`;
+  expect([two, S.picked(two, "host", "laptop"), said].map(S.dirAsked)).toEqual([{ host: "pc", path }, { host: "laptop", path }, null]);
 });
 
 test("typing finds as fzf ranks, the first found picked; the arrows and ctrl+j, k go along the list and stop at its ends", () => {
@@ -172,13 +172,50 @@ const LAPTOP = offer({ profiles: [{ ...PERSONAL, name: "mine", colour: "rose" }]
     { path: repo("gamma"), agent: false, at: NOW - 40, last: picked({ model: "sonnet", effort: "low", at: NOW - 40 }) }] });
 const both = (untouched = true, f = opened()) => S.joined(f, "laptop", LAPTOP, ["pc", "laptop"], untouched);
 
-test("a project both hosts have starts where it last did; one only the laptop has, there, under the laptop's profiles", () => {
-  const f = both(), alpha = S.typed(f, "alpha"), gamma = S.typed(f, "gamma");
+test("a start goes to one host, whichever host the project last started on, with that start's settings, unless another is picked", () => {
+  const f = both(), alpha = S.typed(f, "alpha"), there = S.typed(f, "alpha @laptop ");
   expect(labels(f, "host")).toEqual(["pc", "laptop"]);
   expect(f.projects.find((p) => p.path === repo("alpha"))!.hosts).toEqual(["pc", "laptop"]);
-  expect([alpha.host, alpha.model, alpha.profile]).toEqual(["laptop", "sonnet", "mine"]);
-  expect([gamma.host, gamma.effort, labels(gamma, "profile")]).toEqual(["laptop", "low", ["mine"]]);
-  expect([S.typed(f, "dotfiles").host, S.typed(f, "gamma @pc ").host]).toEqual(["pc", "pc"]);
+  expect([alpha.host, alpha.model, alpha.profile, S.blocked(alpha)]).toEqual(["pc", "sonnet", "personal", null]);
+  expect([there.host, there.model, there.profile, S.blocked(there)]).toEqual(["laptop", "sonnet", "mine", null]);
+  expect(S.typed(there, "dotfiles @laptop ").host).toBe("laptop");
+});
+
+const refusal = (f: S.Form) => { const made = S.submitted(f, "", "a"); return "refused" in made ? made.refused : null; };
+test("a project the host has no session of is asked for there, and where it has none the form says so and offers the host that has", () => {
+  const gamma = S.typed(both(), "gamma"), asked = { host: "pc", path: repo("gamma") };
+  expect([gamma.host, S.dirAsked(gamma), S.blocked(gamma), S.undecided(gamma)]).toEqual(["pc", asked, null, true]);
+  expect(S.blocked(S.dirAnswered(gamma, asked, true))).toBeNull();
+  const none = S.dirAnswered(gamma, asked, false);
+  expect([S.blocked(none), refusal(none)]).toEqual(["pc has no ~/repos/gamma; pick laptop to start it there", "not started: pc has no ~/repos/gamma; pick laptop to start it there"]);
+  expect([S.blocked(S.picked(none, "host", "laptop")), refusal(S.picked(none, "host", "laptop"))]).toEqual([null, null]);
+  expect(S.blocked(S.typed(none, "alpha"))).toBeNull();
+  expect([S.undecided(none), S.undecided(S.typed(none, "alpha"))]).toEqual([false, false]);
+  const neither = [1, 2].reduce((f) => { const g = S.dirAnswered(f, S.dirAsked(f)!, false); return g.host === "pc" ? S.picked(g, "host", "laptop") : g; }, S.typed(both(), "/srv/none"));
+  expect(S.blocked(neither)).toBe("laptop has no /srv/none"); // pc said it has none either
+  const alone = S.typed(opened(), "/srv/none");
+  expect(S.blocked(S.dirAnswered(alone, S.dirAsked(alone)!, false))).toBe("pc has no /srv/none");
+});
+
+/** The form of the laptop's hub, where a start goes to pc, before pc has answered. */
+const onLaptop = () => S.joined(S.empty("laptop"), "laptop", { ...LAPTOP, starts_on: "pc" }, ["laptop", "pc"], true);
+const hostsOn = (f: S.Form) => S.options(f, "host").filter((o) => o.on).map((o) => o.value);
+test("while the host a start goes to has not answered the laptop's offer stands in, and nothing starts there unless it is picked", () => {
+  const f = S.typed(onLaptop(), "alpha");
+  expect([hostsOn(f), S.blocked(f), refusal(f)]).toEqual([[], null, "not started: pc has not answered yet; pick laptop to start it there"]);
+  const off = S.withSilent(f, "pc", "pc does not answer");
+  expect([S.blocked(off), refusal(off)]).toEqual(["pc does not answer; pick laptop to start it there", "not started: pc does not answer; pick laptop to start it there"]);
+  const here = S.picked(off, "host", "laptop");
+  expect([hostsOn(here), S.blocked(here), refusal(here), here.model]).toEqual([["laptop"], null, null, "sonnet"]);
+});
+
+test("once that host answers, a form typed in meanwhile goes to it, and one whose host was picked stays", () => {
+  const late = (f: S.Form) => S.joined(f, "pc", offer(), ["laptop", "pc"], false), typed = S.typed(onLaptop(), "alpha opus");
+  const f = late(typed), stays = late(S.picked(typed, "host", "laptop"));
+  expect([f.host, f.line, f.project?.path, f.model, f.profile, refusal(f)]).toEqual(["pc", "alpha opus", repo("alpha"), "opus", "personal", null]);
+  expect([stays.host, stays.profile]).toEqual(["laptop", "mine"]);
+  const shared = S.joined(S.empty("laptop"), "laptop", offer({ starts_on: "pc" }), ["laptop", "pc"], true);
+  expect(late(S.picked(shared, "profile", "work")).profile).toBe("work");
 });
 
 test("a host's offer that comes late joins what was typed meanwhile, the highlight where it was", () => {
@@ -211,6 +248,12 @@ test("a start asks for what the form holds, and is refused where it holds no pro
   const bare = opened({ profiles: [], hidden: [] });
   expect(S.submitted(bare, "", "a")).toEqual({ refused: "not started: pc offers no profile to start under" });
   expect(S.submitted(S.picked(bare, "harness", "agy"), "", "a")).toMatchObject({ body: { harness: "agy", account: "" } });
+});
+
+test("a first prompt that names a file saved on another host than it starts on is refused", () => {
+  const f = S.typed(both(), "alpha"), saved = new Map([["/tmp/lamp.png", "pc"]]), on = (g: S.Form, prompt: string) => { const made = S.submitted(g, prompt, "a", saved); return "refused" in made ? made.refused : made.start.host; };
+  expect([on(f, "see </tmp/lamp.png>"), on(S.picked(f, "host", "laptop"), "no file")]).toEqual(["pc", "laptop"]);
+  expect(on(S.picked(f, "host", "laptop"), "see </tmp/lamp.png>")).toBe("not started: /tmp/lamp.png was saved on pc, where a session on laptop cannot read it; put the file in again");
 });
 
 const failed = (f: S.Form, prompt = "mend the lamp") => { const made = S.submitted(f, prompt, "a1"); if ("refused" in made) throw new Error(made.refused); return made.start; };

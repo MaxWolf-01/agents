@@ -3229,6 +3229,11 @@ def the_start_form(w: World) -> None:
     landed = "rows => rows.findIndex(r => r.classList.contains('landed'))"
     settles("...until its session's row is in its place, washed as it arrives, and you are where you were", (place, 0, before),
             lambda: (v.locator("#units .unit").evaluate_all(landed), starting.count(), w.current()))
+    v.keyboard.press("Control+Alt+c")
+    until(lambda: PROJECTS(v), "the form's projects again")
+    answers.append((200, {"unit": ORCHESTRATOR, "pane": "%4", "said": "the checkout is behind"}))
+    v.locator("#start-line").press("Control+Enter")
+    settles("a start whose checkout could not be brought up to date says so at the rail's foot", True, lambda: "; the checkout is behind" in v.locator("#log").text_content())
 
     ph = phone_tab(w)
     ph.locator("#start-button").click()
@@ -3340,6 +3345,10 @@ def laptop_relayed(w: World):
 def box(w: World):
     """What the box of the unit the tab is in says it does: its state, and in words."""
     return w.view.evaluate(f"(b => b && [b.dataset.state, b.querySelector('.how').textContent])({BOX})")
+
+
+LACKS = lambda route: route.fulfill(json={"dir": False})
+"""A host's answer on a directory it lacks: the two hosts of a world share this one's disk."""
 
 
 def starts_on(w: World) -> list[str]:
@@ -3531,9 +3540,13 @@ def a_peers_session(w: World) -> None:
 
         # a start of the laptop's: pc's hub would refuse the directory, the laptop's refuses the model, before it starts anything
         fakes.page(w.scratch / "lap-state/project-starts.json", json.dumps({str(lap.shown.parent): {"account": str(lap.home / ".claude"), "model": "haiku", "effort": "max", "mode": "plan", "at": w.t0 - 60}}))
+        intercept(v, "**/api/dir?*", LACKS)
         v.locator("#start-button").click()
         settles("the form names the host a session starts on: either", ["pc", "laptop"], lambda: starts_on(w))
         v.keyboard.type("notes m:no;model")
+        settles("a start goes to pc, which has no such project, so the form offers the laptop", (True, "pc"),
+                lambda: (v.locator("#starter .say").text_content().endswith("; pick laptop to start it there"), v.evaluate("document.querySelector('#starter .pick[data-k=host] .o.on')?.dataset.value")))
+        v.keyboard.type(" @laptop ")
         v.keyboard.press("Control+Enter")
         settles("a start of a project only the laptop has is answered by the laptop's hub", ["not started: 'no;model' is no model name"],
                 lambda: v.locator("#units .unit.failed .phase").all_text_contents())
@@ -3608,6 +3621,26 @@ def a_peer_on_a_line_that_holds(w: World) -> None:
         settles("...and the laptop's joins what was typed meanwhile, once it comes", ({"pc", "laptop"}, "~/typed/meanwhile"),
                 lambda: ({*starts_on(w)} - {"server"}, v.locator("#start-line").input_value()))
         v.keyboard.press("Escape")
+        code = f"~/{w.code.relative_to(w.home)}"
+        intercept(v, "**/h/laptop/api/dir?*", LACKS)
+        fakes.page(w.home / ".config/machines.json", json.dumps([{"name": "laptop", "sessions": True}, {"name": "pc", "sessions": True}]))
+        said, on = lambda: v.locator("#starter .say").text_content(), lambda: v.evaluate("document.querySelector('#starter .pick[data-k=host] .o.on')?.dataset.value ?? null")
+        line.hold()
+        v.keyboard.press("Control+Alt+c")
+        settles("where starts go to the laptop, the form opens with this host's offer all the same, no host picked", ("start-line", None), lambda: (v.evaluate(FOCUSED), on()), within=UNHELD)
+        settles("...and says the laptop does not answer, once that is known", "laptop does not answer; pick pc to start it there", said)
+        v.keyboard.type(code)
+        v.keyboard.press("Control+Enter")
+        settles("...and starts nothing here by itself", "not started: laptop does not answer; pick pc to start it there", said)
+        v.keyboard.press("Escape")
+        line.let_go()
+        v.wait_for_function("!document.querySelector('#rail .conn').checkVisibility()")
+        v.keyboard.press("Control+Alt+c")
+        settles("...the laptop is the host once it answers", ("start-line", "laptop"), lambda: (v.evaluate(FOCUSED), on()))
+        v.keyboard.type(code)
+        settles("...asked whether it has the project, and the form says what it lacks", f"laptop has no {code}; pick pc to start it there", said)
+        v.keyboard.press("Escape")
+        (w.home / ".config/machines.json").unlink()
         line.hold()
         soon("an event of this host is on the rail", lambda: told_of_pc(w, v), told)
         tab = Afresh(w)

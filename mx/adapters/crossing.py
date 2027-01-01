@@ -562,10 +562,11 @@ class Side:
 
 
 def sound(said: dict) -> bool:
-    """Whether every id and machine in a line is one."""
+    """Whether every id and machine in a line is one, and every attached file's name no path."""
     ids = [said[name] for name in ("id", "session") if name in said] + [*said.get("ids", ()), *said.get("jobs", ())]
     ids += [mailbox.job_id_of(said["message"]["id"])] if "message" in said else []
-    return all(NAME.fullmatch(str(id)) for id in ids) and all(MACHINE.fullmatch(str(said[name])) for name in ("at", "machine") if name in said)
+    files = [str(file["name"]) for file in said["message"].get("files", ())] if "message" in said else []
+    return all(NAME.fullmatch(str(id)) for id in ids) and all(name not in ("", ".", "..") and "/" not in name for name in files) and all(MACHINE.fullmatch(str(said[name])) for name in ("at", "machine") if name in said)
 
 
 def from_here(msg: dict) -> dict:
