@@ -188,10 +188,12 @@ def send(host: str, tree: str, repos: Sequence[Sent]) -> None:
     on(host, "rebuild the repos", LAND, tree, given="".join(lines))
 
 
-def push(repo: Path, to: str, *refspecs: str) -> tuple[str, ...]:
-    """The push of `refspecs` to a copy on a host. A repo's own pre-push hook is for its pushes to its real remotes (the
+def push(repo: Path, to: str, *refspecs: str, into_worktree: bool = False) -> tuple[str, ...]:
+    """The push of `refspecs` to a copy on a host; `into_worktree`, with the files of a worktree that has the branch out,
+    where nothing in it is uncommitted. A repo's own pre-push hook is for its pushes to its real remotes (the
     knowledge-base's publishes a site), never for this one."""
-    return ("git", "-C", str(repo), "push", "-q", "--no-verify", to, *refspecs)
+    receiving = ("--receive-pack=git -c receive.denyCurrentBranch=updateInstead receive-pack",) if into_worktree else ()
+    return ("git", "-C", str(repo), "push", "-q", "--no-verify", *receiving, to, *refspecs)
 
 
 def bare_repo(host: str, repo: Path, at: str) -> None:

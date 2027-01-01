@@ -858,6 +858,50 @@ def test_a_push_that_fails_for_one_host_or_ticket_stops_none_of_the_rest(broken:
     assert ("lamp", "agent-far", "main") in pushed(world) and ("Backend", "agent-far-lamp", "+development:refs/heads/development") in pushed(world)
 
 
+def test_a_push_passes_over_a_host_that_does_not_answer_and_names_it() -> None:
+    world = World(tickets=[a_ticket("away"), a_ticket(SLUG)], answers={"^agent@off": Done(255, "ssh: connect to host off port 22: Connection timed out\n")})
+    world.recorded(("main", "away", "agent@off"), ("main", SLUG, FAR))
+    assert (world.play("push"), world.said) == (
+        1, ["agent@off did not answer, so nothing was pushed there: ssh: connect to host off port 22: Connection timed out"])
+    assert pushed(world) == [("agent", "agent-far", "main"), ("lamp", "agent-far", "main")]
+    words = next(one.command for one in world.given if one.command[0] == "ssh")
+    first = {key: int(value) for key, _, value in reversed([word.partition("=") for word in words]) if value.isdecimal()}  # ssh takes an option's first value
+    assert first["ConnectTimeout"] <= 10 and first["ServerAliveInterval"] * (first["ServerAliveCountMax"] + 1) <= 10
+
+
+def test_a_push_to_a_host_whose_runs_cannot_be_read_says_so_and_still_takes_this_branch_there() -> None:
+    world = on_far(answers={"dispatch-ctl probe": Done(127, "bash: dispatch-ctl: No such file or directory\n")})
+    assert (world.play("push"), world.said) == (
+        1, [f"the runs on {FAR} could not be read, so no ticket branch moved here goes there: bash: dispatch-ctl: No such file or directory"])
+    assert pushed(world) == [("agent", "agent-far", "main"), ("lamp", "agent-far", "main")]
+
+
+@pytest.mark.parametrize("state, last_had, goes", [
+    ("exited", "base", True),
+    ("gone", "base", True),
+    ("exited", "code-tip", False),  # nothing moved here, and the run's new commits wait for a fetch
+    ("running", "base", False),
+])
+def test_a_push_takes_a_ticket_branch_moved_here_to_its_ended_run_alone(state: str, last_had: str, goes: bool) -> None:
+    world = on_far(answers={"dispatch-ctl probe": f"dispatch-lamp-{SLUG} {state}  run=1\n"})
+    listing_backend(world)
+    built(world, "code", "Backend")
+    for name, remote in (("code", "agent-far"), ("Backend", "agent-far-lamp")):
+        world.repos[name].tips[f"refs/remotes/{remote}/ticket/{SLUG}"] = last_had.replace("code", name)
+    assert world.play("push") == 0
+    moved = f"ticket/{SLUG}:{BRANCH}"
+    assert [one for one in pushed(world) if one[2] == moved] == ([("lamp", "agent-far", moved), ("Backend", "agent-far-lamp", moved)] if goes else [])
+
+
+def test_a_ticket_branch_its_ended_run_refuses_is_named_with_the_command_that_takes_it_there() -> None:
+    world = on_far(answers={"dispatch-ctl probe": f"dispatch-lamp-{SLUG} exited  run=1\n", "push .*ticket/": Done(
+        1, f" ! [remote rejected] ticket/{SLUG} -> ticket/{SLUG} (Working directory has unstaged changes)\n")})
+    built(world, "code")
+    assert world.play("push") == 1
+    assert world.said[0] == f"pushing ticket/{SLUG} of the code repo to {FAR} failed: Working directory has unstaged changes"
+    assert f"`dispatch fetch {SLUG}`" in world.said[1] and f"`dispatch ctl resume {SLUG} <model> --because unblocked`" in world.said[1]
+
+
 # ---- fetch -----------------------------------------------------------------------------------
 
 
@@ -873,7 +917,7 @@ def test_a_branch_ahead_of_the_hosts_stays_and_is_said() -> None:
     world.repos["code"].tips[BRANCH] = world.repos["code"].commit("mine", "code-round", id="mine")
     assert world.play("fetch", SLUG) == 0
     assert world.repos["code"].tips[BRANCH] == "mine" and world.repos["agent"].tips[BRANCH] == "agent-round"
-    assert world.said == [f"ticket/{SLUG} in {LAMP} is ahead of {FAR}'s, which lacks what was committed here, so it stays"]
+    assert world.said == [f"ticket/{SLUG} in {LAMP} is ahead of {FAR}'s, which lacks what was committed here, so it stays; `dispatch push` takes it there once the run has ended"]
 
 
 def before_and_after(world: World) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
