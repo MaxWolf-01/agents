@@ -26,8 +26,7 @@ def outlive() -> None:
         # the first is answered before the process has moved, the second once it has
         for command in (["busctl", "--user", "--quiet", "call", *systemd, "StartTransientUnit", *asked],
                         ["systemctl", "--user", "--quiet", "start", scope]):
-            if subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                              timeout=10, check=False).returncode:
-                return
+            subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=10, check=False)
     except (OSError, subprocess.TimeoutExpired):
         pass
