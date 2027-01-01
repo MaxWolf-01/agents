@@ -311,7 +311,8 @@ class Handoff:
 
     def records(self) -> dict[str, dict]:
         """What the hub keeps of hand-offs, by session: its process ("pid", "began"), and of "asked", when a request for a
-        handoff was last typed into it at work; "waits", since when a hand-off is kept; "on", what that one goes on in, where that was picked; "held", why that one, due, was refused last;
+        handoff was last typed into it at work; "waits", since when a hand-off is kept; "on", what that one goes on in, where that was
+        picked; "held", why that one, due, was refused last;
         "failed", what one carried out came to where it stopped after its /clear; "spent", the commit time of the handoff
         that was taken back or failed last, which the hub hands off from no more unasked."""
         self.disk.looked(self.records_file())

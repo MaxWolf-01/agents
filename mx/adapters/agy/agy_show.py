@@ -179,10 +179,10 @@ def started(session: str, home: Path, picked: dict[str, str], prompt: str) -> st
 def at_effort(picked: dict[str, str]) -> dict[str, str]:
     """agy 1.6.2 refuses an effort beside a model whose name says one, so the name says the one picked."""
     model, effort = picked.get("model", ""), picked.get("effort", "")
-    if not (named := effort_in(model)):
+    if not effort or not (named := effort_in(model)):
         return picked
     at = model.lower().rindex(named)
-    said = (effort.capitalize() if model[at].isupper() else effort) or model[at:at + len(named)]
+    said = effort.capitalize() if model[at].isupper() else effort
     return picked | {"model": model[:at] + said + model[at + len(named):], "effort": ""}
 
 

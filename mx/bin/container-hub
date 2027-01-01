@@ -245,11 +245,12 @@ A click on update or write types one request, `/mx:handoff` with what to do, and
 commits before the next click hands off. A hand-off types `/clear` into the pane. It waits up to --clear-wait
 seconds for the registry entry of the same process to name a new context that is not working, then types the line that has
 it pick the handoff up. Those two lines are all it types.
-Beside hand off stand the base harness, the model and the effort the next context goes on in, as the session runs now. Where one of them is
-changed, the hub types no /clear: it ends the session's process and starts the base harness in the same pane, with the line as its first
-prompt. The permission mode stays on the same base harness, and is the default of another. What the base harness ran in the background
-would end with the process, so such a hand-off is kept until that has ended, and a draft in the input box refuses it. Where nothing takes over after
-the process has ended, the session shows as closed unexpectedly, with the reason and its resume.
+Beside hand off stand the base harness, the model and the effort the next context goes on in, as the session runs now.
+Where one of them is changed, the hub types no /clear: it ends the session's process and starts the base harness in the
+same pane, with the line as its first prompt. The permission mode stays on the same base harness, and is the default of
+another. What the base harness ran in the background would end with the process, so such a hand-off is kept until that
+has ended, and a draft in the input box refuses it. Where nothing takes over after the process has ended, the session
+shows as closed unexpectedly, with the reason and its resume.
 While the session is at work, a request waits its turn there, as anything typed into it does, and the handoff counts as
 stale until it is committed after the request; a base harness that queues nothing is asked only once it is idle. A click on hand
 off is kept, over a restart of the hub too, and carried out once the turn has ended and the handoff is fresh, as is one the
