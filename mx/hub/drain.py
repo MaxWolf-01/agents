@@ -38,8 +38,11 @@ class Drain:
     def follow(self) -> None:  # pragma: no cover: test_the_drain_page follows one, and sees one that failed
         while True:
             # Its errors come down the same pipe: read apart, a full one would hold it up. One left by this hub's exec ends with its reader.
-            with subprocess.Popen([*self.command, "watch"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as run:
-                self.hear(run.stdout)
+            try:
+                with subprocess.Popen([*self.command, "watch"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as run:
+                    self.hear(run.stdout)
+            except OSError as e:
+                self.hear([f"the drain does not start: {e}"])
             time.sleep(self.AGAIN)
 
     def hear(self, lines: Iterable[str]) -> None:
@@ -82,6 +85,8 @@ class Drain:
             ran = self.run(args)
         except subprocess.TimeoutExpired:
             return 502, f"the drain did not answer in {self.LONGEST:.0f} s"
+        except OSError as e:
+            return 502, f"the drain does not start: {e}"
         if ran.returncode:
             return 409, next((line.strip(" │") for line in reversed(ran.stderr.splitlines()) if line.strip(" │╰╯─╭╮")), f"it ended with {ran.returncode}")
         return 200, ran.stdout

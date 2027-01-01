@@ -44,10 +44,9 @@ function standing(l: Limit, now: number) {
   return { left, fresh, used: fresh ? 0 : Math.floor(l.used), gone: isFinite(left) && l.seconds ? (100 * (l.seconds - left)) / l.seconds : null };
 }
 
-const nameOf = (l: Limit) => words(l.models, l.window);
 function limitWords(l: Limit, now: number): string {
   const { left, fresh, used, gone } = standing(l, now);
-  return `${nameOf(l)}: ${used}% used${gone === null ? "" : `, ${Math.floor(gone)}% of the window gone`}${isFinite(left) && !fresh ? `, resets in ${shortTime(left)}` : ""}`;
+  return `${words(l.models, l.window)}: ${used}% used${gone === null ? "" : `, ${Math.floor(gone)}% of the window gone`}${isFinite(left) && !fresh ? `, resets in ${shortTime(left)}` : ""}`;
 }
 
 /** The week of a limit, as of a subscription the drain leaves alone: used on at the pace it was used at so far. */
@@ -57,7 +56,7 @@ function unheld(p: Plans, a: Usage, l: Limit): Budget {
     five_hour: a.limits.find((x) => x.window === "5h" && x.models === l.models) ?? null, read_at: a.at };
 }
 /** Whether the drain reads this week itself: its key ends on the profile's name, or on the models that share the week. */
-const held = (p: Plans, a: Usage, l: Limit) => Object.keys(p.budgets ?? {}).some((id) => [l.models || (a.name ?? label(p.names, a.account))].includes(id.slice(id.indexOf("/") + 1)));
+const held = (p: Plans, a: Usage, l: Limit) => Object.keys(p.budgets ?? {}).some((id) => id.slice(id.indexOf("/") + 1) === (l.models || (a.name ?? label(p.names, a.account))));
 
 /** A battery for each subscription: what is left of its week, what is left of the seven days, and the word for a week that will not come out
  * even. A press on one the drain reads opens what its week went into. */
@@ -74,15 +73,16 @@ function row(p: Plans, b: Budget, id?: string): El<LimitsDo> {
 
 /** How much of a limit is used, as the statusline last read it: its meter, its percent and the time to its reset, in the tone of its pace,
  * "ok" while usage trails the share of the window gone by, "ahead" up to 15 points past it, "over" beyond; with no reset time to measure that
- * by, "ok". Empty where the statusline read none. */
-function usedOf(l: Limit | undefined, now: number): El<never> {
-  if (!l) return span("win", "");
+ * by, "ok". */
+function usedOf(l: Limit, now: number): El<never> {
   const { left, fresh, used, gone } = standing(l, now);
   const tone = gone === null || used <= gone ? "ok" : used <= gone + 15 ? "ahead" : "over";
   return h("span", { className: "win", title: limitWords(l, now), dataset: { tone } }, meter(used, tone, fresh ? null : gone), span("pct", `${used}%`),
     span("reset", fresh ? "fresh" : isFinite(left) ? shortTime(left) : ""));
 }
 
-const weekOf = (a: Usage | undefined) => a?.limits.find((l) => l.window === "week" && !l.models);
 /** How much of its week an account has used, null where the statusline read none. */
-export const weekUse = (a: Usage | undefined, now: number): El<never> | null => (weekOf(a) ? usedOf(weekOf(a), now) : null);
+export function weekUse(a: Usage | undefined, now: number): El<never> | null {
+  const week = a?.limits.find((l) => l.window === "week" && !l.models);
+  return week ? usedOf(week, now) : null;
+}

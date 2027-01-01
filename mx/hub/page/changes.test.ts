@@ -8,7 +8,7 @@ const WEEK: Budget = { name: "Gemini", used: 20, resets_at: 2e9, until: 50, by: 
 function page() {
   const sent: string[] = [], answers: (string | null)[] = [], waiting: ((why: string | null) => void)[] = [], due: (() => void)[] = [];
   const held = changes({
-    send: (args) => { sent.push(args.slice(0, 4).join(" ")); return new Promise((done) => waiting.push(done)); },
+    send: (args) => { sent.push(args.join(" ")); return new Promise((done) => waiting.push(done)); },
     changed: () => {},
     answered: (why) => { answers.push(why); },
     later: (act) => { due.push(act); return () => { due.splice(due.indexOf(act), 1); }; },
@@ -43,7 +43,7 @@ describe("a change", () => {
     held.heard();
     expect([until(), held.shown("gemini", WEEK).rate]).toEqual([80, FAST]);
     await says();
-    expect(sent).toEqual(["set gemini --until 80", "set gemini --until 80"]);
+    expect(sent).toEqual(["set gemini --until 80 --in-words", `set gemini --until 80 --rate ${FAST} --in-words`]);
   });
 
   test("the drain refuses is taken back and said, unless another came after it", async () => {
@@ -67,7 +67,7 @@ test("the arrows' presses are sent as one, each budget's for itself", async () =
   await paused();
   await says();
   await says();
-  expect(sent).toEqual(["set gemini --until 52", "set claude --until 70"]);
+  expect(sent).toEqual(["set gemini --until 52 --in-words", "set claude --until 70 --in-words"]);
 });
 
 describe("the prompt", () => {
@@ -100,7 +100,7 @@ describe("a dragged point", () => {
     expect([until(), sent]).toEqual([70, []]);
     held.drop(WEEK, true);
     await says();
-    expect(sent).toEqual(["set gemini --until 70"]);
+    expect(sent).toEqual(["set gemini --until 70 --in-words"]);
   });
 
   test("taken back leaves what stood, also where the drain spoke meanwhile", async () => {

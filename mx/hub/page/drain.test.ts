@@ -46,7 +46,7 @@ test("what waits is drawn ahead in the order it runs, as far as the limit lets i
 });
 
 test("an earlier week is told by its days and what was wasted of it, once that is read, and has nothing to press", () => {
-  const was = view({ back: 1, went: went({ course: [[END - 8 * DAY, 88]] }) });
+  const was = view({ back: 1, went: went({ course: [[END - 10 * DAY, 40], [END - 8 * DAY, 88]] }) });
   expect(read(Page.head(was)).join(" ")).toContain("Mon 21 Dec to Mon 28 Dec, 12% wasted");
   expect(read(Page.head({ ...was, went: null })).join(" ")).not.toContain("wasted");
   expect(String(Page.body(was))).not.toMatch(/class="(lever|words|grip)"/);
@@ -57,10 +57,19 @@ test("what did not work stands once for each reason, and can be tried again wher
   const failed = ["a", "b", "c", "d"].map((item, i) => ({ job: i < 3 ? "videos" : "papers", item, title: `The ${item}`, error: "it is private", times: 3, aside: i < 2 }));
   const page = Page.body(view({ went: went({ failed: [...failed, { job: "papers", item: null, title: null, error: null, times: 1, aside: false }] }) })), lines = read(page);
   expect(lines.filter((l) => l === "it is private")).toHaveLength(1);
-  expect(lines.slice(lines.indexOf("Did not work"))).toEqual(["Did not work", "it is private", "The a", "The b", "The c", "and 1 more", "try again", "no reason given", "papers"]);
+  expect(lines.slice(lines.indexOf("Did not work"))).toEqual(["Did not work", "it is private", "The a", "The b", "The c", "and 1 more", "try again", "No reason given.", "papers"]);
   expect(String(page)).toContain(`data-items="[[&#34;videos&#34;,&#34;a&#34;],[&#34;videos&#34;,&#34;b&#34;]]"`);
 });
 
 test("the batteries stand on the page only where no rail has them", () => {
   expect([read(Page.batteries(view())), read(Page.batteries(view({ inHub: true })))]).toEqual([["Gemini"], []]);
+});
+
+test("why a site gave nothing is said in words, with what the log has of it at a closer look", () => {
+  const curl = (code: number) => `the page did not load: curl: (22) The requested URL returned error: ${code}`;
+  const failed = [curl(502), curl(503), curl(429), curl(403), curl(404), "exit 1", "still running after 60 minutes"].map((error, i) => ({ job: "papers", item: `${i}`, title: `Paper ${i}`, error, times: 1, aside: false }));
+  const page = Page.body(view({ went: went({ failed }) })), lines = read(page);
+  expect(lines.slice(lines.indexOf("Did not work") + 1)).toEqual(["The site did not answer.", "Paper 0", "Paper 1", "The site refused us.", "Paper 2", "Paper 3", "The site no longer has it.", "Paper 4",
+    "It stopped and did not say why.", "Paper 5", "still running after 60 minutes", "Paper 6"]);
+  expect(String(page)).toContain(`title="${curl(502)}\n${curl(503)}"`);
 });

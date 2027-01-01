@@ -39,7 +39,7 @@ header > div { display: flex; align-items: center; gap: 12px; padding-bottom: 10
 .pace button[aria-checked=true] { background: var(--accent); color: var(--ground); } .pace button[data-pace=pause][aria-checked=true] { background: var(--muted); } .pace svg.i { width: 13px; height: 13px; fill: currentColor; stroke-width: 1; }
 .val { color: var(--accent); text-decoration: underline 1px color-mix(in srgb, var(--accent) 45%, transparent); text-underline-offset: 3px; white-space: nowrap; } .val:is(:hover, [aria-expanded=true]) { text-decoration-color: var(--accent); background: var(--wash); }
 .at { position: relative; display: inline-block; }
-.menu { position: absolute; z-index: 5; left: 0; top: 1.7em; width: max-content; min-width: 190px; padding: 5px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ground); font-size: 15px; line-height: 1.4; }
+.menu { position: absolute; z-index: 5; left: 0; top: 1.7em; width: max-content; min-width: 190px; padding: 5px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--over); font-size: 15px; line-height: 1.4; }
 .menu button { display: flex; justify-content: space-between; gap: 22px; width: 100%; padding: 5px 9px 3px; border-radius: 4px; } .menu button:is(:hover, :focus-visible, [aria-checked=true]) { background: var(--wash); color: var(--accent); } .num { color: var(--muted); font: 0.86em var(--font-mono); }
 svg.week { display: block; margin-top: 16px; overflow: visible; } svg.week text { font: 12.5px var(--font-mono); fill: var(--muted); } svg.week .lane-name { font: 15.5px var(--font-body); fill: var(--body); }
 .day { cursor: pointer; } .day rect { fill: transparent; } .day path { stroke: var(--edge); } .day.now text { fill: var(--strong); } .day.now rect { fill: color-mix(in srgb, var(--muted) 17%, transparent); } .day:hover rect { fill: var(--wash-ink); } .day.on rect { fill: var(--wash); }
@@ -77,19 +77,19 @@ import * as Week from "./static/drain/week.js";
 import { changes } from "./static/drain/changes.js";
 import * as Page from "./static/drain/drain.js";
 
-const $ = (id) => document.getElementById(id), CODE = "__CODE__", HELD = "drain:budget", MORE = 12;
+const $ = (id) => document.getElementById(id), CODE = "__CODE__", BASE = location.pathname.slice(0, -"/drain".length), HELD = "drain:budget", MORE = 12;
 const inHub = (() => { try { return parent !== window && parent.HUB_TELLS_PAGES === true; } catch { return false; } })();
-const tokenIn = (doc) => doc.querySelector("meta[name=hub-token]")?.content;
-const TOKEN = tokenIn(document) || (inHub && tokenIn(parent.document)) || "";
+const TOKEN = document.querySelector("meta[name=hub-token]").content; // none in a frame, whose tab acts for it
 const now = () => Date.now() / 1000;
 
 let said = null, failed = ""; // what the drain says, and why it says nothing
-let view = { id: new URLSearchParams(location.search).get("budget") ?? localStorage.getItem(HELD) ?? "", back: 0, went: null, day: null, job: null, open: null, result: null, menu: null, more: MORE, trouble: "" };
+let view = { id: new URLSearchParams(location.search).get("budget") ?? localStorage.getItem(HELD) ?? "", back: 0, went: null, day: null, job: null, open: null, result: null, menu: null, more: MORE };
+let refused = "", unread = ""; // why the last change was not taken, and why the week shown could not be read
 let reading = 0, drag = null; // the pointer that holds the point
 
 const budgets = () => Object.fromEntries(Object.entries(said.budgets).map(([id, b]) => [id, held.shown(id, b)]));
 const whole = () => ({ ...view, budgets: budgets(), prompt: said.prompt, readAs: said.read_as, now: now(), width: Math.max($("main").clientWidth - 2 * parseFloat(getComputedStyle($("main")).paddingLeft), 320), inHub,
-  trouble: view.trouble || failed || (said.running ? "" : "The drain does not run, so nothing starts until it does.") });
+  trouble: refused || unread || failed || (said.running ? "" : "The drain does not run, so nothing starts until it does.") });
 const budget = () => budgets()[view.id];
 
 function draw() {
@@ -109,19 +109,20 @@ function draw() {
     field.closest(".words").classList.toggle("changed", words.changed);
   }
   if (focus) document.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+  reloadWhenFree();
 }
 
 // ---- what the drain is asked and told
 
 async function ask(path, body) {
-  const r = await fetch(`./api/drain${path}`, body && { method: "POST", headers: { "Content-Type": "application/json", "X-Hub-Token": TOKEN }, body: JSON.stringify(body) }).catch(() => null);
+  const r = await fetch(`${BASE}/api/drain${path}`, body && { method: "POST", headers: { "Content-Type": "application/json", "X-Hub-Token": TOKEN }, body: JSON.stringify(body) }).catch(() => null);
   const got = r && await r.json().catch(() => null);
   return r?.ok ? got : { error: got?.error ?? "The hub does not answer." };
 }
 const held = changes({
-  send: async (args) => (await ask("", { args })).error ?? null,
+  send: async (args) => (await (inHub ? parent.hubDrain(window, args) : ask("", { args }))).error ?? null,
   changed: () => draw(),
-  answered: (why) => { view.trouble = why === null ? "" : `The drain did not take it: ${why}`; if (why !== null) start(); }, // what stood
+  answered: (why) => { refused = why === null ? "" : `The drain did not take it: ${why}`; if (why !== null) start(); }, // what stood
 });
 const change = (what) => held.change(view.id, said.budgets[view.id], what);
 /** What the shown week went into, read anew as an item ends. */
@@ -129,20 +130,28 @@ async function read() {
   const turn = ++reading, { b, now: at } = Page.shown(whole()), week = Week.weekOf(b, at);
   const got = await ask(`/done?${new URLSearchParams({ budget: view.id, since: Week.moment(week.start), before: Week.moment(Math.min(week.end, now() + 60)) })}`);
   if (turn !== reading) return;
-  if (got.error) view.trouble = `What came of it cannot be read: ${got.error}`;
-  else view.went = got;
+  unread = got.error ? `What came of it cannot be read: ${got.error}` : "";
+  if (!got.error) view.went = got;
   draw();
 }
 const finished = () => JSON.stringify([view.id, view.back, Object.values(said.jobs).map((j) => j.done), said.aside, budget().read_at]);
 let readAt = "";
 function hear(ev) {
-  if (ev.type === "code" && ev.drain && ev.drain !== CODE && !$("main").querySelector(".changed")) return location.reload();
+  if ((ev.base ?? BASE) !== BASE) return; // another host's, which the tab tells its pages too
+  if (ev.type === "code") { stale ||= !!ev.drain && ev.drain !== CODE; return reloadWhenFree(); }
   if (ev.type === "again") return void start();
   if (ev.type !== "drain") return;
   [said, failed] = [ev.state ?? said, ev.failed];
   held.heard();
   if (drag === null) draw();
   if (said && readAt !== finished()) { readAt = finished(); read(); }
+}
+let stale = false; // newer code waits
+window.reloadWouldLose = () => !!$("main").querySelector(".changed"); // the hub's tab asks it too
+function reloadWhenFree() {
+  if (window.reloadWouldLose()) return;
+  if (inHub) parent.pageFree(window);
+  if (stale) location.reload();
 }
 async function start() {
   const got = await ask("");
@@ -158,7 +167,7 @@ const acts = {
   pace: ({ pace }) => change(Week.press(budget(), pace, now())),
   menu: ({ menu }) => { view.menu = view.menu === menu ? null : menu; draw(); document.querySelector(".menu [aria-checked=true], .menu button")?.focus({ focusVisible: false }); },
   choose: ({ menu, i }) => { const to = Week.choices(budget(), menu, now())[+i].change; view.menu = null; change(to); },
-  send: () => { document.activeElement?.blur(); held.tell($("main").querySelector("textarea").value.trim()); draw(); },
+  send: () => { const box = field(); box.blur(); box.value = box.value.trim(); held.tell(box.value); draw(); },
   day: ({ day }) => { Object.assign(view, { day: view.day === +day ? null : +day, open: null, more: MORE }); draw(); },
   job: ({ job }) => { Object.assign(view, { job: view.job === job ? null : job, open: null, more: MORE }); draw(); },
   whole: () => { Object.assign(view, { day: null, job: null }); draw(); },
@@ -178,7 +187,7 @@ document.addEventListener("click", (e) => {
   if (el) act(el);
   else if (view.menu && !e.target.closest(".menu")) { view.menu = null; draw(); }
 });
-document.addEventListener("input", (e) => e.target.closest(".words")?.classList.toggle("changed", held.field(said.prompt, e.target.value).changed));
+document.addEventListener("input", (e) => { e.target.closest(".words")?.classList.toggle("changed", held.field(said.prompt, e.target.value).changed); reloadWhenFree(); });
 
 // ---- the point
 
@@ -245,7 +254,7 @@ else {
     if (data.kind === "open" && dropped) hear({ type: "again" });
     dropped = data.kind === "error";
   };
-  port.postMessage({ follow: "/events/pages" });
+  port.postMessage({ follow: `${BASE}/events/pages` });
   addEventListener("pagehide", () => port.postMessage({ bye: true }));
   addEventListener("pageshow", (e) => e.persisted && location.reload());
 }

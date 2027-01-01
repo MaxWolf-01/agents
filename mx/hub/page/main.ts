@@ -3075,6 +3075,9 @@ const ofUnit = (act) => (win, ...rest) => {
 };
 // The context a session page is of, which its unit's session may have gone on from: what is staged is kept by the page's own.
 const pageKey = (U, win) => win.document.getElementById("session-id")?.dataset.session ?? keyOf(U);
+// What the page of the drain has the drain do: framed, it holds no token to act with.
+window.hubDrain = (win, args) => (framed.get(win.frameElement)?.params.url === Pages.DRAIN ? post(home, "/api/drain", { args })
+  : { ok: false, error: "the tab shows no page of the drain in this frame" });
 window.hubWaiting = {
   holds: (win) => unitOfPage(win) !== undefined,
   restaged: ofUnit((U) => showBox(boxOf(U), unit(U))), // the page has read what it staged: the box counts it

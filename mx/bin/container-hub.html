@@ -304,7 +304,7 @@
   #view-filter .toggle.on { background: var(--wash); color: var(--accent); text-decoration: line-through; }
 
   /* a battery for each subscription, filled to what is left of its week, over the seven days of it */
-  #batteries { --ink: var(--body); margin: -6px -8px 12px; font-size: 13.5px; }
+  #batteries { margin: -6px -8px 12px; font-size: 13.5px; }
   #batteries:empty { display: none; }
   .battery { display: grid; grid-template-columns: minmax(0, 1fr) 42px 54px; gap: 0 9px; align-items: center; box-sizing: border-box; width: 100%; padding: 4px 8px 3px; border-radius: var(--radius); text-align: left; line-height: 20px; }
   button.battery:hover { background: var(--wash-ink); }
@@ -797,7 +797,6 @@
   body.phone #rail { overscroll-behavior: contain; }
   body.phone #rail > .foot { position: static; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
   body.phone #rail > .head > h1 { line-height: 38px; }
-  body.phone .ring { --d: 38px; font-size: 12px; }
   body.phone #batteries { font-size: 15px; }
   body.phone .find { --h: 42px; }
   body.phone .find :is(label svg.i, #view-button svg.i, #start-button svg.i) { width: 18px; height: 18px; }

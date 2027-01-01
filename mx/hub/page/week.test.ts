@@ -120,6 +120,7 @@ describe("what a press makes of it", () => {
   test("a word's menu offers what is still possible, and marks what holds", () => {
     expect(Week.choices(budget({ until: 90 }), "until", NOW).map((c) => [c.small, c.on])).toEqual([["50%", false], ["25%", false], ["10%", true], ["3%", false], ["0%", false]]);
     expect(Week.choices(budget({ used: 80 }), "until", NOW).map((c) => c.small)).toEqual(["10%", "3%", "0%"]);
+    expect(Week.choices(budget({ used: 100, until: 80 }), "until", NOW).map((c) => [c.label, c.on])).toEqual([["down to 20%", true]]);
     expect(Week.choices(budget(), "by", NOW).map((c) => [c.label, c.on])).toEqual([["by Thu 08:00", false], ["by Fri 08:00", false], ["by Fri 16:00", false], ["every week", true]]);
   });
 });
@@ -129,8 +130,7 @@ test("words being typed keep what the prompt became under them", () => {
   expect(Week.carried(was, now, was)).toBe(now);
   expect(Week.carried(was, now, `${was} Then the papers.`)).toBe(`${now} Then the papers.`);
   expect(Week.carried(was, now, `Please: ${was}`)).toBe(`Please: ${now}`);
-  expect(Week.carried("", "Leave Gemini alone.", "Videos")).toContain("Leave Gemini alone.");
-  expect(Week.carried("", "Leave Gemini alone.", "Videos")).toContain("Videos");
+  expect(Week.carried("", "Leave Gemini alone.", "Videos")).toBe("Leave Gemini alone.\nVideos");
 });
 
 test("the caret stays before the letters it stood before, as the prompt changes around it", () => {
@@ -142,7 +142,7 @@ describe("the drawings", () => {
   const filled = (b: Budget, now: number, role: string) => Week.battery(b, now).filter((s) => s.fill === role || s.stroke === role);
   const width = (shapes: Week.Shape[]) => shapes.reduce((n, s) => n + s.rect![2], 0);
   test("a battery is as full as the week, and red only where that does not come out even", () => {
-    const fill = (b: Budget) => Week.battery(b, NOW)[2]!.rect![2];
+    const fill = (b: Budget) => width(filled(b, NOW, "ink").filter((s) => s.opacity === undefined && s.rect![3] > 5));
     expect(fill(budget({ used: 0 }))).toBeCloseTo(2 * fill(budget({ used: 50 })), 5);
     expect(filled(budget(), NOW, "red")).toEqual([]);
     expect(filled(budget({ ...off, used: 70, own: 1 }), NOW, "red").map((s) => s.stroke)).toEqual(["red"]);
@@ -157,8 +157,7 @@ describe("the drawings", () => {
     const drawn = Week.line(b, NOW, 412, BOX), past = drawn.find((s) => s.stroke === "body" && s.opacity === undefined)!.path!;
     expect(past[0]).toEqual([1, 5]);
     expect(past.length).toBe(4);
-    const names = drawn.flatMap((s) => s.text ?? []);
-    expect(names.length).toBe(new Set(names).size + (names[0] === names.at(-1) ? 1 : 0));
+    expect(drawn.flatMap((s) => s.text ?? [])).toEqual(["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"]);
     expect(drawn.filter((s) => s.fill === "today").length).toBe(1);
   });
 });

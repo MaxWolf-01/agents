@@ -79,7 +79,8 @@ def test_nothing_but_the_acts_of_a_page_reaches_the_command(drain: Command, args
     (("", "a line before\ndrain: --until is from 0 to 100\n", 2), (409, "drain: --until is from 0 to 100")),
     (("", "╭─ Error ─╮\n│ no such budget │\n╰─────────╯\n", 2), (409, "no such budget")),
     (("", "", 255), (409, "it ended with 255")),
-    (subprocess.TimeoutExpired("drain", 60), (502, "the drain did not answer in 60 s"))])
+    (subprocess.TimeoutExpired("drain", 60), (502, "the drain did not answer in 60 s")),
+    (FileNotFoundError(2, "No such file", "drain"), (502, "the drain does not start: [Errno 2] No such file: 'drain'"))])
 def test_a_refusal_is_told_in_the_drains_own_last_words(drain: Command, ends: object, said: tuple[int, str]) -> None:
     drain.ends = ends
     want = said[0], {"error": said[1]}
@@ -100,28 +101,34 @@ def test_a_hub_with_no_drain_says_so_and_follows_none(w: InProcess) -> None:
     assert w.hub.drain.act({"args": ["pause"]}) == (409, {"error": NONE})
 
 
-def test_the_streams_name_the_version_of_the_drains_page(w: InProcess) -> None:
+def test_the_streams_name_the_version_of_the_drains_page(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    module = page(w.scratch / "week.js", "one")
+    monkeypatch.setattr("hub.server.DRAIN_CODE", (module,))
     w.hub.script = Script(translate=lambda _: b"")
     w.hub.drain_page = page(w.scratch / "drain.html", "one")
     one = w.hub.code_versions()["drain"]
     page(w.hub.drain_page, "two")
-    assert w.hub.code_versions()["drain"] not in (one, None)
+    two = w.hub.code_versions()["drain"]
+    page(module, "two")
+    assert len({one, two, w.hub.code_versions()["drain"], None}) == 4
 
 
-PROBE = r"""
-import json, os, shutil, sys, time
-from pathlib import Path
+PROBE = r'''
+import json, os, shutil, sys
 from playwright.sync_api import sync_playwright
 
-origin, drained, session, pictures = sys.argv[1], Path(sys.argv[2]), sys.argv[3], os.environ.get("DRAIN_PICTURES")
+origin, session, pictures = sys.argv[1], sys.argv[2], os.environ.get("DRAIN_PICTURES")
 seen = {}
-def until(done, what):
-    deadline = time.monotonic() + 20
-    while not done():
-        assert time.monotonic() < deadline, f"waited for {what}"
-        page.wait_for_timeout(50)  # the log is the drain's, which tells this probe nothing
+def drained(page, test):
+    """What the drain says once `test` holds of it, `d`, as the hub tells its pages."""
+    return page.evaluate("""(test) => new Promise((done, fail) => {
+        const holds = new Function('d', 'return ' + test), told = new EventSource('/events/pages'), late = setTimeout(() => fail(new Error('waited for ' + test)), 20000);
+        const look = (d) => { if (d && holds(d)) { clearTimeout(late); told.close(); done(d); } };
+        told.onmessage = (e) => { const said = JSON.parse(e.data); if (said.type === 'drain') look(said.state); };
+        told.onopen = () => fetch('/api/drain').then((r) => r.json()).then((said) => look(said.state));
+    })""", test)
 
-logged = lambda kind: [line for line in map(json.loads, (drained / "state/log.jsonl").read_text().splitlines()) if line["type"] == kind]
+gemini = lambda d: d["budgets"]["agy/gemini"]
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM") or shutil.which("chromium"))
@@ -157,14 +164,15 @@ with sync_playwright() as pw:
     pictured(page, "dragged", "light")
     page.mouse.up()
     page.wait_for_function("document.querySelector('textarea').value.includes('papers, take Gemini down to')")
-    limit = logged("limit")[-1]["to"]
-    seen["a drag writes its sentence into the prompt, and the limit is that sentence's"] = (limit["words"] in typed(page), logged("prompt")[-1]["to"] == typed(page), 60 < limit["until"] < 97, limit["by"] is not None)
+    d = drained(page, "d.budgets['agy/gemini'].until < 97")
+    limit = gemini(d)
+    seen["a drag writes its sentence into the prompt, and the limit is that sentence's"] = (limit["words"] in typed(page), d["prompt"] == typed(page), 60 < limit["until"] < 97, limit["by"] is not None)
 
     page.keyboard.press("g")
     page.keyboard.press("ArrowDown")
     page.keyboard.press("ArrowDown")
     page.wait_for_function("(t) => document.querySelector('textarea').value.includes(t)", arg=f"down to {100 - limit['until'] - 2:g}%")
-    seen["the arrows move the point, and the keyboard stays on it"] = (logged("limit")[-1]["to"]["until"] - limit["until"], page.evaluate("document.activeElement.classList.contains('grip')"))
+    seen["the arrows move the point, and the keyboard stays on it"] = (gemini(drained(page, f"d.budgets['agy/gemini'].until > {limit['until']}"))["until"] - limit["until"], page.evaluate("document.activeElement.classList.contains('grip')"))
 
     page.click("[data-act=menu][data-menu=until]")
     pictured(page, "menu", "light")
@@ -184,8 +192,7 @@ with sync_playwright() as pw:
     page.keyboard.press("Enter")
     page.wait_for_selector(".words:not(.changed)")
     page.wait_for_function("document.activeElement === document.body")
-    until(lambda: "Sundays" in logged("prompt")[-1]["to"], "the prompt in the log")
-    seen["words typed and sent are the prompt"] = logged("prompt")[-1]["to"].endswith(" And no more videos on Sundays.")
+    seen["words typed and sent are the prompt"] = drained(page, "d.prompt.includes('Sundays')")["prompt"].endswith(" And no more videos on Sundays.")
 
     page.keyboard.press("j")
     page.wait_for_selector(".result:has-text('It holds up')")
@@ -221,8 +228,7 @@ with sync_playwright() as pw:
     tab.mouse.move(900, 400)
     pictured(tab, "tab")
     framed.locator("[data-pace=pause]").click()
-    tab.wait_for_function("fetch('/api/drain').then((r) => r.json()).then((d) => d.state.budgets['claude/helferline'].paused)")
-    seen["a press in the tab's frame reaches the drain"] = framed.locator("#batteries button").count()
+    seen["a press in the tab's frame, which has no batteries of its own, reaches the drain"] = (drained(tab, "d.budgets['claude/helferline'].paused")["budgets"]["claude/helferline"]["paused"], framed.locator("#batteries button").count())
     framed.locator("body").press("Control+Alt+Shift+U")
     tab.wait_for_selector("iframe[src*='/drain']", state="detached")
 
@@ -239,7 +245,7 @@ with sync_playwright() as pw:
     seen["errors"] = errors
     browser.close()
 print(json.dumps(seen))
-"""
+'''
 
 
 @pytest.mark.full_path
@@ -257,10 +263,9 @@ def test_the_drain_page(tmp_path: Path) -> None:
     running = subprocess.Popen(["sleep", "600"], env=hub.env)
     made.registered(ORCHESTRATOR, pid=running.pid, started=started(running.pid), name="Tending the lamp", at=time.time())
     try:
-        request(port, "POST", "/api/open", {"target": str(page(made.home / "show/lamp/index.html")), "session": ORCHESTRATOR})
         with (tmp_path / "drained/state/loop.lock").open("w") as loop:  # held, as by a drain that runs
             fcntl.flock(loop, fcntl.LOCK_EX)
-            seen = browsing.run(["probe", f"http://127.0.0.1:{port}", tmp_path / "drained", ORCHESTRATOR], code=PROBE, timeout=200, env=dict(os.environ))
+            seen = browsing.run(["probe", f"http://127.0.0.1:{port}", ORCHESTRATOR], code=PROBE, timeout=200, env=dict(os.environ))
     finally:
         running.kill()
         running.wait()
@@ -275,7 +280,7 @@ def test_the_drain_page(tmp_path: Path) -> None:
         "a kind of work pressed lists its items alone": ["videos"],
         "an earlier week is as it went, with nothing to press": [0, True],
         "the rail has a battery for each subscription": ["Claude", "Helferline", "Gemini", "agy Claude"],
-        "a press in the tab's frame reaches the drain": 0,
+        "a press in the tab's frame, which has no batteries of its own, reaches the drain": [True, 0],
         "an address opens a week over the tab, and is then the tab's own again": [False, False],
         "no page is wider than a phone": True,
         "errors": [],
@@ -284,7 +289,7 @@ def test_the_drain_page(tmp_path: Path) -> None:
 
 @pytest.mark.full_path
 @pytest.mark.starts_process
-def test_a_drain_that_cannot_be_followed_says_why_on_the_page(w: InProcess, tmp_path: Path) -> None:
+def test_the_tabs_are_told_why_a_drain_cannot_be_followed(w: InProcess, tmp_path: Path) -> None:
     broken = page(tmp_path / "broken", "#!/bin/sh\necho 'no route to host' >&2\nexit 255\n")
     broken.chmod(0o755)
     w.hub = w.loaded(w.hub.kept.state, drain=(str(broken),))

@@ -57,9 +57,11 @@ const named = (v, job) => (job === OTHERS ? (v.budgets[v.id]?.shared ? "the team
 /** @param {string} s */
 const capital = (s) => s.slice(0, 1).toUpperCase() + s.slice(1);
 
+/** The subscription in hand. @param {View} v */
+const current = (v) => /** @type {Budget} */ (v.budgets[v.id]);
 /** The week shown, as a budget: the one it is in, or an earlier one as it went. @param {View} v */
 export function shown(v) {
-  const b = /** @type {Budget} */ (v.budgets[v.id]), { end } = Week.weekOf(b, v.now);
+  const b = current(v), { end } = Week.weekOf(b, v.now);
   if (!v.back) return { b, now: v.now };
   const over = end - v.back * Week.WEEK, course = v.went?.course ?? [];
   return { b: { ...b, resets_at: over, used: course.at(-1)?.[1] ?? 0, until: 0, own: 0, queued: [], five_hour: null, error: null, course }, now: over - 1 };
@@ -67,15 +69,15 @@ export function shown(v) {
 
 // ---- the lever
 
-/** @param {string} id @param {Budget} b @param {number} now */
-const buttons = (id, b, now) => html`<div class="pace" role="radiogroup" aria-label="the drain on ${b.name}">${/** @type {Week.Pace[]} */ (["pause", "play", "fast"]).map((p) =>
+/** @param {Budget} b @param {number} now */
+const buttons = (b, now) => html`<div class="pace" role="radiogroup" aria-label="the drain on ${b.name}">${/** @type {Week.Pace[]} */ (["pause", "play", "fast"]).map((p) =>
   button("pace", { pace: p }, icon(p), "", { role: "radio", "aria-checked": Week.paceOf(b, now) === p, "aria-label": Week.PACES[p], title: Week.PACES[p] }))}</div>`;
 /** @param {View} v */
 function sentence(v) {
-  const b = /** @type {Budget} */ (v.budgets[v.id]);
-  return html`<p class="said">${Week.says(b, v.now).map((line) => html`<span>${line.map((s) => s.menu ? html`<span class="at">${button("menu", { menu: s.menu }, s.text, "val", { "aria-haspopup": "menu", "aria-expanded": v.menu === s.menu })}${v.menu === s.menu
-    ? html`<span class="menu" role="menu">${Week.choices(b, s.menu, v.now).map((c, i) => button("choose", { menu: /** @type {string} */ (s.menu), i }, html`<span>${c.label}</span><span class="num">${c.small}</span>`, "", { role: "menuitemradio", "aria-checked": c.on }))}</span>` : ""}</span>`
-    : s.red ? html`<b class="red">${s.text}</b>` : s.text)}</span>`)}</p>`;
+  const b = current(v);
+  return html`<p class="said">${Week.says(b, v.now).map((line) => html`<span>${line.map(({ text, menu, red }) => menu ? html`<span class="at">${button("menu", { menu }, text, "val", { "aria-haspopup": "menu", "aria-expanded": v.menu === menu })}${v.menu === menu
+    ? html`<span class="menu" role="menu">${Week.choices(b, menu, v.now).map((c, i) => button("choose", { menu, i }, html`<span>${c.label}</span><span class="num">${c.small}</span>`, "", { role: "menuitemradio", "aria-checked": c.on }))}</span>` : ""}</span>`
+    : red ? html`<b class="red">${text}</b>` : text)}</span>`)}</p>`;
 }
 /** @param {View} v */
 const prompt = (v) => html`<div class="words">${icon("pen")}<textarea rows="1" aria-label="what the drain should do, in your words" placeholder="what the drain should do, in your words">${v.prompt}</textarea>${button("send", {}, icon("send"), "send", { "aria-label": "tell the drain", title: "Tell the drain (enter)" })}</div>
@@ -144,21 +146,27 @@ function results(v) {
     return html`${head !== day && v.day === null ? html`<h3>${(day = head)}</h3>` : ""}${i.result ? button("item", { item: key }, inner, `item${open ? " on" : ""}`, { "aria-expanded": open }) : html`<div class="item">${inner}</div>`}${open ? html`<div class="result">${v.result ?? "…"}</div>` : ""}`;
   });
   return html`<section><h2>${what || "What came of it"}${what ? button("whole", {}, icon("x"), "bare", { "aria-label": "show the whole week", title: "Show the whole week" }) : ""}</h2>
-    ${!v.went ? html`<p class="dim">…</p>` : rows.length ? rows : html`<p class="dim">Nothing${v.back || what ? "" : " yet"}.</p>`}${all.length > v.more ? button("more", {}, `${all.length - v.more} more`, "button") : ""}</section>`;
+    ${!v.went ? html`<p class="dim">…</p>` : rows.length ? rows : html`<p class="dim">Nothing${v.back || what ? "" : " yet"}.</p>`}${all.length > v.more ? button("more", {}, `${all.length - v.more} more`, "button", { title: "List more of them" }) : ""}</section>`;
+}
+/** Why an item did not work, where the drain's log has the number a site answered with or a command ended on. @param {string | null} error */
+function inWords(error) {
+  const answered = Number(error?.match(/returned error: (\d{3})\b/)?.[1]);
+  return !error ? "No reason given." : [401, 403, 429].includes(answered) ? "The site refused us." : [404, 410].includes(answered) ? "The site no longer has it." : answered >= 500 ? "The site did not answer."
+    : /^exit -?\d+$/.test(error) ? "It stopped and did not say why." : error;
 }
 /** @param {number} n @param {string} job */
 const count = (n, job) => `${n.toLocaleString("en")} ${n === 1 ? job.replace(/s$/, "") : job}`;
 /** @param {View} v */
 function beside(v) {
-  const b = /** @type {Budget} */ (v.budgets[v.id]), items = v.back ? [] : b.items ?? [], queued = v.back ? [] : b.queued ?? [];
+  const b = current(v), items = v.back ? [] : b.items ?? [], queued = v.back ? [] : b.queued ?? [];
   /** @type {Map<string, Failed[]>} */
   const why = new Map();
-  for (const f of v.went?.failed ?? []) why.set(f.error ?? "no reason given", [...(why.get(f.error ?? "no reason given") ?? []), f]);
+  for (const f of v.went?.failed ?? []) why.set(inWords(f.error), [...(why.get(inWords(f.error)) ?? []), f]);
   return html`<aside>${items.length ? html`<section><h2>Running</h2>${items.map((r) => html`<div class="item"><span class="t">${r.title || r.job}</span><span class="when">${Math.max(1, Math.round((v.now - r.since) / 60))} min</span></div>`)}</section>` : ""}
     ${queued.length ? html`<section><h2>${Week.isOn(b, v.now) ? "What comes next" : "What waits"}</h2>${queued.map((q) => html`<div class="item"><span class="t">${q.items === null ? q.job : count(q.items, q.job)}</span>${q.points === null ? "" : html`<span class="when">${q.points < 1 ? "<1" : Math.round(q.points)}%</span>`}</div>`)}</section>` : ""}
     ${why.size ? html`<section><h2>Did not work</h2>${[...why].map(([error, fs]) => {
       const aside = fs.filter((x) => x.aside);
-      return html`<div class="failed"><p>${error}</p><ul>${fs.slice(0, 3).map((x) => html`<li>${x.title || x.item || x.job}</li>`)}</ul>${fs.length > 3 ? html`<p class="dim">and ${fs.length - 3} more</p>` : ""}${aside.length ? button("retry", { items: JSON.stringify(aside.map((x) => [x.job, x.item])) }, html`${icon("again")}try again`, "button") : ""}</div>`;
+      return html`<div class="failed"><p title="${[...new Set(fs.map((x) => x.error ?? error))].join("\n")}">${error}</p><ul>${fs.slice(0, 3).map((x) => html`<li>${x.title || x.item || x.job}</li>`)}</ul>${fs.length > 3 ? html`<p class="dim">and ${fs.length - 3} more</p>` : ""}${aside.length ? button("retry", { items: JSON.stringify(aside.map((x) => [x.job, x.item])) }, html`${icon("again")}try again`, "button", { title: "The drain set these aside after three attempts. This has it try them again." }) : ""}</div>`;
     })}</section>` : ""}</aside>`;
 }
 
@@ -176,5 +184,5 @@ export const batteries = (v) => (v.inHub ? html`` : html`${Object.entries(v.budg
   return button("budget", { budget: id }, html`${b.name}<svg width="42" height="19" viewBox="0 0 42 19" aria-hidden="true">${raw(svg(Week.battery(b, v.now, 42)))}</svg>${w ? html`<span class="${w.red ? "red" : "dim"}">${w.text}</span>` : ""}`, "", { "aria-current": id === v.id, title: Week.closer(b, v.now) });
 })}`);
 /** @param {View} v */
-export const body = (v) => html`${v.trouble ? html`<p class="trouble">${v.trouble}</p>` : ""}${v.back ? "" : html`<div class="lever">${buttons(v.id, /** @type {Budget} */ (v.budgets[v.id]), v.now)}${sentence(v)}</div>`}
+export const body = (v) => html`${v.trouble ? html`<p class="trouble">${v.trouble}</p>` : ""}${v.back ? "" : html`<div class="lever">${buttons(current(v), v.now)}${sentence(v)}</div>`}
   ${calendar(v)}${v.back ? "" : prompt(v)}<div class="body">${results(v)}${beside(v)}</div>`;

@@ -208,8 +208,10 @@ export function press(b, pace, now) {
 export function choices(b, word, now) {
   const { end, used } = weekOf(b, now);
   if (word === "until") {
-    const named = /** @type {[string, number][]} */ ([["half", 50], ["a quarter", 25], ["a tenth", 10], ["almost nothing", 3], ["nothing", 0]]);
-    return named.filter(([, left]) => left < 100 - used || 100 - left === b.until).map(([name, left]) => ({ label: `down to ${name}`, small: percent(left), on: 100 - left === b.until, change: { until: 100 - left } }));
+    const named = /** @type {[string, number][]} */ ([["half", 50], ["a quarter", 25], ["a tenth", 10], ["almost nothing", 3], ["nothing", 0]]), held = 100 - b.until;
+    return [...named, ...(named.some(([, left]) => left === held) ? [] : [/** @type {[string, number]} */ ([percent(held), held])])]
+      .filter(([, left]) => left < 100 - used || left === held).sort(([, a], [, b]) => b - a)
+      .map(([name, left]) => ({ label: `down to ${name}`, small: name === percent(left) ? "" : percent(left), on: left === held, change: { until: 100 - left } }));
   }
   const mornings = [];
   for (let day = nextDay(now); day + 8 * HOUR < end - 3 * HOUR; day = nextDay(day)) mornings.push(day + 8 * HOUR);
@@ -241,6 +243,7 @@ function placed(b, until, t, now, end) {
  * @param {string} was @param {string} now @param {string} draft */
 export function carried(was, now, draft) {
   if (draft === was || draft === now) return now;
+  if (!was) return `${now}\n${draft}`;
   let from = 0, to = 0;
   while (from < Math.min(was.length, now.length) && was[from] === now[from]) from++;
   while (to < Math.min(was.length, now.length) - from && was.at(-1 - to) === now.at(-1 - to)) to++;
