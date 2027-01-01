@@ -793,6 +793,8 @@ def start_hub() -> str:
         service = False
     if not service:
         hub = Path(__file__).resolve().parent / "container-hub"
+        if not os.access(hub, os.X_OK):  # what gives it a scope would say so in the log alone
+            return f"the container hub could not be started from {hub}: it is not there to run"
         log.parent.mkdir(parents=True, exist_ok=True)
         try:
             with log.open("a") as out:
