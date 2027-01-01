@@ -1168,8 +1168,6 @@ def push_to(here: Here, host: str) -> Steps[bool]:
 
 def push_listed(here: Here, host: str, listed: TicketRepos) -> Steps[bool]:
     """Each listed base the ticket names to its bare repo on <host>, origin/<trunk> arriving as <trunk>."""
-    if here.on_me(host):
-        return True
     ok = True
     for name, repo in listed.repos.items():
         remote, bare = remote_of(here, name, host), f"repos/dispatch/{here.repo}-{name}.git"
