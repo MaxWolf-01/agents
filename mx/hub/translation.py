@@ -48,7 +48,7 @@ class Script:
             return instead
 
 
-IMPORTED = re.compile(r"""^(?:import|export)\b[^"';]*["'](\.[^"']*\.ts)["']""", re.M)
+IMPORTED = re.compile(r"""^(?:import|export)\b[^"';]*["'](\.[^"']*\.[jt]s)["']""", re.M)
 
 
 def sources(page: Path = PAGE) -> list[Path]:
