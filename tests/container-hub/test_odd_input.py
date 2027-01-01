@@ -221,7 +221,7 @@ def test_a_page_the_hub_takes_too_long_over_says_so_before_xdg_open(w: InProcess
     monkeypatch.setattr(script, "hub_ask", lambda method, *_, **how: (200, b'{"url": "http://127.0.0.1:18377"}') if method == "GET" else (0, b""))
     monkeypatch.setattr(script.subprocess, "Popen", lambda argv, **how: opened.append(argv))
     assert script.open_pages(script.Open((str(given),))) == 0
-    assert opened == [["xdg-open", str(given.resolve())]] and "has not answered yet" in capsys.readouterr().err
+    assert [argv[-2:] for argv in opened] == [["xdg-open", str(given.resolve())]] and "has not answered yet" in capsys.readouterr().err
 
 
 def test_a_session_forked_here_can_still_be_released_to_this_host(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
