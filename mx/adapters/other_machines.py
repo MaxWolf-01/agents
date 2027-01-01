@@ -7,6 +7,7 @@ import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from base_harness import copied_homes, host, machine_of, newness
@@ -51,10 +52,6 @@ def over_ssh(argv: list[str], given: str, within: float | None = None) -> tuple[
         return code, out.read(), err.read()
 
 
-def asked_within(argv: list[str], given: str) -> tuple[int, str, str]:  # pragma: no cover: starts ssh; test_start_session_full_path.py holds it
-    return over_ssh(argv, given, WITHIN)
-
-
 def that_may_hold(machines: Sequence[Mapping]) -> dict[str, str]:
     """Every login whose sessions are read here, by where ssh reaches it, with its machine's name: each one a copy is kept of, and each
     machine of the list (`hosts --help`) that runs the user's sessions, which may have no copy yet."""
@@ -64,7 +61,7 @@ def that_may_hold(machines: Sequence[Mapping]) -> dict[str, str]:
     return {at: name for at, name in (copied | {at: name for at, name in listed.items() if name not in known}).items() if name != host()}
 
 
-def asked(which: str, machines: Sequence[Mapping], run: Run = asked_within) -> tuple[list[dict], list[str]]:
+def asked(which: str, machines: Sequence[Mapping], run: Run = partial(over_ssh, within=WITHIN)) -> tuple[list[dict], list[str]]:
     """The sessions that `which` names on the other machines, each once and with `at`, the login that has it; and the names of the
     machines that did not say. Waits for every machine, since two may have given one code."""
     logins = that_may_hold(machines)
