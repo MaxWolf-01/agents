@@ -78,7 +78,7 @@ def list_of(env: Mapping[str, str], shared: Path = Path("/run/room")) -> Path:
 DIR = list_of(os.environ)
 CGROUPS = Path("/sys/fs/cgroup")
 USERS = CGROUPS / "user.slice"
-ARCSTATS = Path("/proc/spl/kstat/zfs/arcstats")
+MEMINFO, ARCSTATS = Path("/proc/meminfo"), Path("/proc/spl/kstat/zfs/arcstats")
 GIB = 2**30
 
 KEEP = 8  # the part of what the users may hold that stays free: one eighth
@@ -922,7 +922,7 @@ def machine() -> Machine:
 
 def memory() -> tuple[float, float]:
     """The GiB the users may hold, and those free of it: the machine's, held to what user.slice's limit leaves."""
-    said = {line.split(":")[0]: int(line.split()[1]) / 2**20 for line in Path("/proc/meminfo").read_text().splitlines()}
+    said = {line.split(":")[0]: int(line.split()[1]) / 2**20 for line in MEMINFO.read_text().splitlines()}
     most, free = said["MemTotal"], said["MemAvailable"] + zfs_cache()
     if limit := limit_of(USERS):
         kept = {path.parent: int(text) / GIB for path in USERS.glob("user-*.slice/memory.low") if (text := path.read_text().strip()).isdigit()}

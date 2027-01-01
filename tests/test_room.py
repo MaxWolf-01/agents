@@ -755,9 +755,12 @@ def test_the_memory_of_a_machine_is_what_its_users_may_hold_less_what_is_kept_fo
 
 def test_what_zfs_caches_counts_as_free_and_a_machine_without_zfs_has_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(room, "ARCSTATS", tmp_path / "arcstats")
-    assert room.zfs_cache() == 0
+    monkeypatch.setattr(room, "MEMINFO", tmp_path / "meminfo")
+    monkeypatch.setattr(room, "USERS", tmp_path / "none")
+    (tmp_path / "meminfo").write_text(f"MemTotal: {16 * 2**20} kB\nMemAvailable: {5 * 2**20} kB\n")
+    assert room.memory() == (16, 5)
     (tmp_path / "arcstats").write_text(f"9 1 0x01 147 39984 5 6\nname type data\nhits 4 7\nc_max 4 {9 * 2**30}\nsize 4 {3 * 2**30}\n")
-    assert room.zfs_cache() == 3
+    assert room.memory() == (16, 8)
 
 
 def test_a_machine_is_read_whole(kept: Path, monkeypatch: pytest.MonkeyPatch) -> None:

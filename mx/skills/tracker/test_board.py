@@ -2528,9 +2528,10 @@ def test_the_first_pass_draws_the_page_again_where_the_tracker_moved_since_it_wa
     Briefing("Two builds wait on your ruling.", when, "abc-123", when, when, 0).write(cache_path(out))  # so the first pass asks no model
     monkeypatch.setattr(board, "tracker_snapshot", lambda *_: ("now",))
     monkeypatch.setattr(board, "tracker_statuses", lambda *_: (("second", "open"),))
-    monkeypatch.setattr(board, "render", lambda *_: drew.append(1))
-    seen = look(Seen(drawn=drawn), board.Briefer(tmp_path, out), tmp_path, tmp_path, out)
-    assert (len(drew), seen.snapshot, seen.statuses) == (draws, ("now",), (("second", "open"),))
+    monkeypatch.setattr(board, "render", lambda *where: drew.append(where))
+    tickets, repo = tmp_path / "tickets", tmp_path
+    seen = look(Seen(drawn=drawn), board.Briefer(repo, out), tickets, repo, out)
+    assert (drew, seen.snapshot, seen.statuses) == ([(tickets, repo, out)] * draws, ("now",), (("second", "open"),))
 
 
 def test_a_session_told_nothing_yet_is_told_of_every_file(monkeypatch: pytest.MonkeyPatch) -> None:

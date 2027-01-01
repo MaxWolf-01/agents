@@ -1720,7 +1720,7 @@ def test_a_retire_removes_a_tracked_file_of_any_name_by_git(tickets: Path, repo:
 def test_a_retire_is_refused_while_an_operation_is_underway(lamp: Project, monkeypatch: pytest.MonkeyPatch) -> None:
     lamp.ticket("one-flow", status="done")
     monkeypatch.setattr(tr, "writing", lambda: lamp.tracker)
-    monkeypatch.setattr(in_step, "underway_in", lambda top: "a merge")
+    monkeypatch.setattr(in_step, "underway_in", {lamp.tracker.top: "a merge"}.get)
     monkeypatch.setattr(tr, "git", None)  # nothing is asked of git after it
     assert refused(tr.retire) == f"a merge is underway in {lamp.tracker.top}; nothing was retired, so retire once it is over"
 
@@ -1740,9 +1740,11 @@ def test_a_write_waits_for_the_one_before_it_says_so_once_and_gives_up_in_the_en
     monkeypatch.setattr(tr, "TURNS", {})
     if held < tr.WAITED:
         tr.take_turn(Path("/lamp"))
-        with (tmp_path / "tracker.lock").open("w") as third, pytest.raises(BlockingIOError):
+        with (tmp_path / "tracker.lock").open("w") as third:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(third, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            tr.end_turns()
             fcntl.flock(third, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        tr.end_turns()
     else:
         assert refused(tr.take_turn, Path("/lamp")) == "another tracker command has been writing in /lamp for 120 s"
         assert clock[0] == pytest.approx(120, abs=0.2) and not tr.TURNS

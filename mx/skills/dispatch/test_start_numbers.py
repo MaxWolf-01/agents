@@ -92,10 +92,10 @@ def test_a_start_without_a_number_is_known_by_its_spawn(ask, monkeypatch: pytest
 
 
 def test_a_spawn_is_one_of_this_users_processes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    for pid, words in (("7", "bash /x/lamp-main/dispatch-ctl spawn hub opus"), ("8", "vim /x/lamp-main/dispatch-ctl"), ("self", "bash /x/lamp-main/dispatch-ctl spawn roof opus")):
+    for pid, words in (("7", "bash /x/lamp-main/dispatch-ctl spawn hub opus"), ("8", "bash /x/lamp-main/dispatch-ctl cleanup sill"), ("9", "bash /x/lamp-main/dispatch-ctl resume roof opus"), ("self", "bash /x/lamp-main/dispatch-ctl spawn wall opus")):
         (tmp_path / pid).mkdir()
         (tmp_path / pid / "cmdline").write_text("\0".join(words.split()) + "\0")
-    assert list(numbers.spawns(tmp_path)) == [("lamp-main", "hub")]
+    assert sorted(numbers.spawns(tmp_path)) == [("lamp-main", "hub"), ("lamp-main", "roof")]
     monkeypatch.setattr(numbers.os, "getuid", lambda uid=os.getuid(): uid + 1)
     assert list(numbers.spawns(tmp_path)) == []
 
