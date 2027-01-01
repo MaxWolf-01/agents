@@ -1554,6 +1554,9 @@ def test_every_job_of_this_repo_loads_and_those_on_antigravity_are_the_ones_clea
     # A name more is max's decision. What these read is public text, and of his private repos what drain/read-public reviews.
     assert {name for name, job in jobs.items() if BUDGET in job.budgets} == {"papers", "posts", "reviews", "talks", "videos"}
     assert {name for name, job in jobs.items() if "agy/3p" in job.budgets} == {"papers", "posts", "reviews"}
+    # A team's plan: public text alone, and last, once the budgets of max's own have nothing for it.
+    assert {name: job.budgets for name, job in jobs.items() if "claude/helferline" in job.budgets} == dict.fromkeys(
+        ("posts", "reviews"), ("agy/gemini", "agy/3p", "claude/helferline"))
 
 
 @pytest.mark.parametrize(("week", "why"), [*((week, "the meter said ") for week in (

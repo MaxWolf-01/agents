@@ -110,6 +110,55 @@ def test_a_result_is_made_on_the_budget_it_was_asked_for_and_names_that_ones_mod
     assert '\nmodel: "agy/claude-opus-5-5 high"\n' in desk.results("reviews")[0]
 
 
+def test_on_a_teams_plan_no_private_repo_is_listed_counted_or_read_and_github_is_asked_without_a_login(desk) -> None:
+    repos(desk, blob("a.py"))
+    private(desk, "skilltree")
+    assert desk.left("reviews") == {"new": 0, "backfill": 2}, "on a budget of max's own it counts"
+    desk.signed.clear(), desk.fetched.clear()
+    desk.budget, desk.telemetry = "claude/helferline", "not asked for"
+    assert desk.left("reviews") == {"new": 0, "backfill": 1}
+    assert desk.one("reviews")[-1]["item"] == "tool:a.py" and set(desk.drew_on) == {"claude/helferline"}
+    assert desk.ends("reviews", one=True) == 3
+    (desk.home / "read-public/reviews/public.json").unlink()
+    desk.left("reviews")
+    assert desk.signed == [] and not [url for url in desk.fetched if "skilltree" in url or "/user/" in url]
+    assert not [text for text in desk.asked if "private text" in text]
+
+
+def test_a_file_reviewed_on_one_budget_is_not_read_again_on_another(desk) -> None:
+    repos(desk, blob("a.py"))
+    desk.one("reviews")
+    desk.budget = "claude/helferline"
+    assert desk.ends("reviews", one=True) == 3
+
+
+@pytest.mark.parametrize(("minted", "why"), [(True, None), (False, "no token minted for it")])
+def test_a_run_on_a_claude_account_is_signed_in_by_its_token_alone_or_does_not_start(monkeypatch: pytest.MonkeyPatch, minted: bool, why: str | None) -> None:
+    spender, runs = public.command_module("quota-spender"), []
+
+    def token(account: str) -> str:
+        if not minted:
+            raise spender.UsageUnread("no token minted for it")
+        return f"{account}-token"
+
+    def run(command, env, **_):
+        runs.append((command, env))
+        return SimpleNamespace(returncode=0, stdout="an answer", stderr="")
+
+    monkeypatch.setattr(spender, "account_token", token)
+    monkeypatch.setattr(public.subprocess, "run", run)
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "max's own")
+    if why:
+        with pytest.raises(public.Failed, match=why):
+            public.ask("the prompt", "the text", "check", "claude/helferline")
+        assert runs == []
+        return
+    public.ask("the prompt", "the text", "check", "claude/helferline")
+    [(command, env)] = runs
+    assert (env["CLAUDE_CODE_OAUTH_TOKEN"], env["CLAUDE_ACCOUNT"], env["CLAUDE_ACCOUNT_SWITCH"]) == ("helferline-token", "helferline", "keep")
+    assert "claude-opus-5-6" in command and "helferline-token" not in " ".join(map(str, command)), "a command line is read by anybody on the machine"
+
+
 def test_a_file_without_a_defect_takes_one_run(desk) -> None:
     repos(desk, blob("small.py"))
     desk.answers = iter(["No defects found."])

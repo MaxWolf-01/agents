@@ -8,7 +8,7 @@ the papers of his scholar inbox.
 
 The model run is given the text of one item and no tool, so nothing else can reach it. All but the code of his private
 repos is public text, fetched without a login. $SCHOLAR_INBOX__REST_API_KEY lists the papers, the login of `gh` reads
-the private repos, and neither goes anywhere else.
+the private repos, and neither goes anywhere else. On claude/helferline, a team's plan, the private repos are not even listed.
 
     reviews   a source file of a repo of max's that is no fork and was pushed to in the last 180
               days, from its branch `dev` where it has one: its defects, each held against the file by a second run. A file that changed is read again after 30 days.
@@ -59,7 +59,8 @@ REPO = Path(__file__).resolve().parents[1]
 MODEL_RUNS = REPO / "mx/bin/model-runs"
 DIR = Path(os.environ.get("DRAIN_DIR") or Path.home() / ".local/state/drain")
 OWNER = "MaxWolf-01"
-RUNS_ON = {"agy/gemini": ("gemini-4-neon", "high"), "agy/3p": ("agy/claude-opus-5-5", "high")}  # by budget, the model and effort
+RUNS_ON = {"agy/gemini": ("gemini-4-neon", "high"), "agy/3p": ("agy/claude-opus-5-5", "high"), "claude/helferline": ("claude-opus-5-6", "high")}  # by budget, the model and effort
+PUBLIC_ALONE = {"claude/helferline"}  # budgets on which nothing private is listed, counted or read
 DAY = 86400
 LIST_EVERY = 3600  # seconds a list counts; no feed, repo or digest tells when it has more
 RUN_WITHIN = 1500
@@ -84,8 +85,9 @@ def main(args: Args) -> None:
     job, now = JOBS[args.job], time.time()
     try:
         aside = json.loads(os.environ.get("DRAIN_ASIDE") or "[]")
-        due = [i for i in listed(args.job, job, now) if job.may_go(i) and is_due(args.job, i, now) and i.id not in aside]
-        why = job.withheld(LIST_EVERY)
+        private_too = args.budget not in PUBLIC_ALONE
+        due = [i for i in listed(args.job, job, now, private_too) if job.may_go(i) and is_due(args.job, i, now) and i.id not in aside]
+        why = job.withheld(LIST_EVERY) if private_too else ""
         due = [i for i in due if not (why and i.private)]
         if args.left:
             new = sum(i.at >= now - 7 * DAY for i in due)
@@ -113,7 +115,7 @@ class Item:
 
 @dataclass(frozen=True)
 class Job:
-    items: Callable[[float], list[Item]]
+    items: Callable[[float, Path, bool], list[Item]]  # the time, where the last list is, and whether what is private counts
     text: Callable[[Item], str]
     read: Callable[[Item, str, str], str]  # of an item and its text, on a budget
     secrets: Callable[[str], list[str]] = lambda text: []  # what in a text keeps it from being sent
@@ -188,9 +190,9 @@ def write(path: Path, text: str) -> None:
 # --- the list
 
 
-def listed(name: str, job: Job, now: float) -> list[Item]:
+def listed(name: str, job: Job, now: float, private_too: bool) -> list[Item]:
     """The job's items, asked for again once the list is an hour old. One process asks, and the others wait for its list."""
-    path = DIR / "read-public" / name / "list.json"
+    path = DIR / "read-public" / name / ("list.json" if private_too else "public.json")
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix(".lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -198,7 +200,7 @@ def listed(name: str, job: Job, now: float) -> list[Item]:
             if path.stat().st_mtime > now - LIST_EVERY:
                 return read_list(path)
         try:
-            items = job.items(now)
+            items = job.items(now, path, private_too)
         except Offline:
             if not path.exists():
                 raise
@@ -255,15 +257,29 @@ def online() -> bool:
 def ask(system: str, text: str, kind: str, budget: str) -> str:
     model, effort = RUNS_ON[budget]
     run = subprocess.run([MODEL_RUNS, "run", "--site", "drain", "--kind", kind, "--because", "first", "--model", model, "--effort", effort, "--timeout", str(RUN_WITHIN),
-                          "--bare", "--system-prompt", system], input=text, capture_output=True, text=True)
+                          "--bare", "--system-prompt", system], input=text, capture_output=True, text=True, env={**os.environ, **signed_in(budget)})
     if run.returncode or not run.stdout.strip():
         raise (Failed if online() else Offline)(run.stderr.strip()[-1500:] or f"the model run exited {run.returncode} and said nothing")
     return run.stdout
 
 
+def signed_in(budget: str) -> dict[str, str]:
+    """What puts a run on the budget's account where that is not the one this machine's runs are on."""
+    harness, _, account = budget.partition("/")
+    if harness != "claude":
+        return {}
+    spender = command_module("quota-spender")
+    try:
+        token = spender.account_token(account)
+    except spender.UsageUnread as e:
+        raise Failed(str(e)) from None
+    # With `keep`, max's `claude` wrapper leaves the token it is given in place.
+    return {"CLAUDE_CODE_OAUTH_TOKEN": token, "CLAUDE_ACCOUNT": account, "CLAUDE_ACCOUNT_SWITCH": "keep"}
+
+
 def secrets_in(text: str) -> list[str]:
     """The kind and line of each secret, none of them quoted."""
-    redactor = redactor_module()
+    redactor = command_module("claude-redact-secrets")
     found = {(n, f.kind) for n, line in enumerate(text.splitlines(), 1) for f in redactor.scan_line(line, Path(), n, redactor.RULES)}
     # Those rules are for transcripts, where a find is cut out: here a key may span lines and a doubtful password costs one review.
     found |= {(text.count("\n", 0, m.start()) + 1, kind) for kind, rule in ALSO_SECRET.items() for m in rule.finditer(text)
@@ -279,9 +295,9 @@ ALSO_SECRET = {
 }
 
 
-def redactor_module() -> object:
-    """bin/claude-redact-secrets as a module."""
-    if (name := "claude-redact-secrets") not in sys.modules:
+def command_module(name: str) -> object:
+    """A command of bin/ as a module."""
+    if name not in sys.modules:
         loader = importlib.machinery.SourceFileLoader(name, str(REPO / "bin" / name))
         made = sys.modules[name] = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
         sys.dont_write_bytecode = True  # its cache would land in bin/
@@ -300,12 +316,11 @@ SOURCE = {".py", ".ts", ".tsx", ".js", ".mjs", ".svelte", ".sh", ".bash", ".zsh"
 NOT_READ = re.compile(r"(^|/)(tests?|fixtures?|vendor|node_modules|dist|build|old|archive|resources|prototypes?|examples?)/|(^|/)(test_|conftest)|\.(test|full|min|d)\.")
 
 
-def repo_files(now: float) -> list[Item]:
-    path = DIR / "read-public/reviews/list.json"
+def repo_files(now: float, path: Path, private_too: bool) -> list[Item]:
     before = {(i.id, i.version): i.at for i in read_list(path)} if path.exists() else None
     listed_before = {id.partition(":")[0] for id, _ in before or {}}
     found = []
-    for repo in repos():
+    for repo in repos(private_too):
         if repo["fork"] or repo["archived"] or stamp(repo["pushed_at"]) < now - 180 * DAY or not repo["size"]:
             continue
         name, private = repo["name"], repo["private"]
@@ -329,11 +344,11 @@ def worked_on(repo: dict, signed: dict[str, str] | None) -> str:
     return "dev" if any(r["ref"] == "refs/heads/dev" for r in refs) else repo["default_branch"]
 
 
-def repos() -> list[dict]:
-    """The repos of OWNER's that may be reviewed, the private ones where there is a login. An organization's have another owner."""
+def repos(private_too: bool) -> list[dict]:
+    """The repos of OWNER's that may be reviewed, the private ones where they count and there is a login. An organization's have another owner."""
     found = json.loads(fetch(f"{API}/users/{OWNER}/repos?per_page=100&type=owner"))
     with suppress(Failed):  # private_withheld says so
-        found += private_repos()
+        found += private_repos() if private_too else []
     return [r for r in found if not left_out(r["name"])]
 
 
@@ -433,7 +448,7 @@ def review(item: Item, text: str, budget: str) -> str:
 # --- posts and papers
 
 
-def posts(now: float) -> list[Item]:
+def posts(now: float, path: Path, private_too: bool) -> list[Item]:
     urls = re.findall(r'\{ url = "(https?://[^"]+)"', fetch(f"https://raw.githubusercontent.com/{OWNER}/dotfiles/HEAD/nix/home/newsboat.nix").decode())
     found: dict[str, Item] = {}
     for url in urls:
@@ -481,7 +496,7 @@ def post_text(item: Item) -> str:
     return long_enough(trafilatura.extract(fetch(item.url), output_format="markdown", include_tables=True) or "", 400)
 
 
-def papers(now: float) -> list[Item]:
+def papers(now: float, path: Path, private_too: bool) -> list[Item]:
     if not (key := os.environ.get("SCHOLAR_INBOX__REST_API_KEY")):
         sys.exit("read-public: papers needs $SCHOLAR_INBOX__REST_API_KEY")
     day = lambda at: time.strftime("%Y-%m-%d", time.gmtime(at))
