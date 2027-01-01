@@ -198,7 +198,7 @@ def unblind(page) -> None:
     page.locator("#items tr", has_text="a.svg").click()
     settles("a row leads to its item", "1 / 4 · 4 rated", shown)
     page.keyboard.press("7")
-    settles("and a rating changed there comes back marked", ["Piper", "7name known", "", "a.svg"], lambda: (rows("items") or [[]] * 3)[2])
+    settles("and a rating changed there comes back marked", ["Piper", "7rated knowing the name", "", "a.svg"], lambda: (rows("items") or [[]] * 3)[2])
     check("with the mean it makes", ["Piper", "6.0", "2"], rows("means")[1])
     page.keyboard.press("Escape")
     page.keyboard.press("Backspace")
