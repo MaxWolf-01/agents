@@ -62,7 +62,7 @@ def start(name: str, directory: Path, prompt: str, place: Place, by: str, tmux: 
     if not record and began(int(pid)) is None:
         raise NotStarted(f"{opening.argv[0]} ended as it started, and its window {group}:{window} closed")
     return [f"Started {group}:{window} on {host()} in {where}. Step in from the hub, or there with: tmux switch-client -t {pane}",
-            reached_by(record) if record else without_code(name, opening.warning), place.says, *filter(None, [behind])]
+            reached_by(record) if record else without_code(name, opening.warning), place.says, *([behind] if behind else [])]
 
 
 def reached_by(record: dict) -> str:
