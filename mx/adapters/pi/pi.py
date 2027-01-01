@@ -4,6 +4,8 @@ from pathlib import Path
 
 from base_harness import state
 
+MESSAGES_BY: tuple[str, ...] = ()
+LOOKED_UP_IN = "1.12.0"
 MODELS: tuple[str, ...] = ()
 ELSEWHERE: tuple[str, ...] = ()
 

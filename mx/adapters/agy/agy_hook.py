@@ -83,8 +83,10 @@ class Event:
         return (Call(call["id"], *from_agy_tool(call["name"], call["args"]), failed or self.hook.get("result"), bool(failed)),)
 
     def answer(self, context: str = "", shown: str = "", refuse: str = "", called: str = "") -> None:
-        """Nothing on PreToolUse, where any answer decides the call's permission, so a refused call is never said."""
-        if self.name == "PostToolUse" and context:
+        """On PreToolUse nothing but a refusal, since any answer there decides the call's permission."""
+        if refuse and self.kind == "call":
+            print(json.dumps({"decision": "deny", "reason": refuse}))
+        elif self.name == "PostToolUse" and context:
             print(json.dumps({"overwriteResult": f"{self.hook.get('result') or ''}\n\n{context}"}))
         elif refuse and self.kind == "prompt":
             print(json.dumps({"injectSteps": [{"errorMessage": {"userMessage": refuse}}], "terminationBehavior": "terminate"}))

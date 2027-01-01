@@ -36,6 +36,11 @@ TURN_END_WAIT = 35.0
 _IN_WATCH = 0x2 | 0x4 | 0x8 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400 | 0x800 | 0x1000000
 
 
+# Why a base harness's own message to the session `to` is refused.
+BY_TELL = ("Sessions message each other by mx: `sessions tell --to {to}`, with the message on stdin. It reaches a session on any base harness "
+           "and machine, and starts a turn there only with `--wake`. `sessions list --plain` shows who runs here.")
+
+
 class Unreachable(Exception):
     """Why a session was given no message."""
 

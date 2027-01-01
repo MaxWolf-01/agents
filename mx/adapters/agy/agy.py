@@ -4,7 +4,9 @@ from pathlib import Path
 
 from base_harness import state
 
-HOLDS = ("transcript_full.jsonl", "antigravity-cli", ".gemini", ".system_generated")
+HOLDS = ("transcript_full.jsonl", "antigravity-cli", ".gemini", ".system_generated", "send_message")
+MESSAGES_BY = ("send_message", "run_command")  # the second by `agentapi send-message`
+LOOKED_UP_IN = "1.6.2"
 MODELS = ("gemini-*",)
 # Files of agy's outside this directory, where agy looks for them.
 ELSEWHERE = ("hooks.json", ".antigravity-plugin/plugin.json")
