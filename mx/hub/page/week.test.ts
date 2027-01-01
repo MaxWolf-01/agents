@@ -51,6 +51,7 @@ describe("its words", () => {
     expect(red(idle, last)).toEqual(["48% will be wasted:"]);
     expect(Week.word(idle, NOW)).toBeNull();
     expect(said(idle)[1]).toBe("At this pace 33% is left over.");
+    expect(said(budget({ queued: [{ job: "videos", items: 9, points: 10 }] }))[1]).toMatch(/^It has work until .+, and 40% is left over\.$/);
     expect(said(budget({ queued: [{ job: "videos", items: 9, points: 10 }] }), last)[1]).toStartWith("50% will be wasted: the drain has work until ");
   });
   test("what the drain may do is said as it was set", () => {

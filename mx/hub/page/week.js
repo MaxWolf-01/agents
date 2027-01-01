@@ -176,7 +176,7 @@ export function says(b, now) {
   /** @type {Said[]} */
   const then = f.fast ? [{ text: "Used too fast:", red: true }, { text: ` at this pace it is empty ${when(wholeHour(f.empty ?? end), now)}.` }]
     : f.wasted ? [{ text: `${percent(f.atEnd)} will be wasted:`, red: true }, { text: f.short ? ` the drain has work until ${stop}.` : isOn(b, now) ? " the week ends before that." : " nobody is going to use it." }]
-    : f.short ? [{ text: `It has work until ${stop}.` }]
+    : f.short ? [{ text: `It has work until ${stop}${f.atEnd >= 1 ? `, and ${percent(f.atEnd)} is left over` : ""}.` }]
     : !isOn(b, now) && f.atEnd >= 10 ? [{ text: `At this pace ${percent(f.atEnd)} is left over.` }] : [];
   return then.length ? [may, then] : [may];
 }

@@ -31,7 +31,7 @@ def write(directory: Path, now: float) -> None:
     used, limits = dict.fromkeys(resets, 0.0), {"until": 0, "by": None, "rate": None, "paused": False, "words": None}
     begins = now - 9 * DAY
     say(begins, "prompt", "max", **{"from": "", "to": PROMPT})
-    say(begins + 60, "read_as", "hypervisor", said="Gemini to 97 points each week for videos and papers, Helferline to 36, Claude left alone.")
+    say(begins + 60, "read_as", "hypervisor", said="Gemini down to 3% each week, for videos and papers. Helferline down to 64%, a tenth more than the team uses. Claude left alone.")
     for budget, until, words in (("agy/gemini", 97, "down to 3% by the end of each week"), ("claude/helferline", 36, "take no more than a tenth of it")):
         say(begins + 60, "limit", "hypervisor", budget=budget, **{"from": limits, "to": {**limits, "until": until, "words": words}})
     at, step = begins + 2 * HOUR, 2 * HOUR
