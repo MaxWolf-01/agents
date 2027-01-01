@@ -425,7 +425,6 @@ async function showNames() {
     $("stage").replaceChildren();   // a clip playing stops
     $("main").hidden = true;
     $("names").hidden = false;
-    $("names").scrollTop = 0;
     return true;
   } catch (e) {
     $("error").textContent = `The names did not come: ${e.message}. Is ratings serve still running?`;
