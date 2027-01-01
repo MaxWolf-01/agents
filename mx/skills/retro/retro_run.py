@@ -118,7 +118,7 @@ from in_step import underway_in  # noqa: E402
 from retro_collect import git, parse_time, stamp  # noqa: E402
 from retro_decisions import (  # noqa: E402
     APART, BACKSTOP, BUILT, DIFFS, DIFFS_PATH, FIRST_WEEKS, PATCHES, REPO, REPORT_PATH, SEND_AT_MOST, TAKE_UPS, WORKFLOW, Kind, Reach, Read, Stage, Terms,
-    batches, code_of, commit_message, delegation, dirname, earlier_reports, environment, failure, filing, gate, held, kept_repos, launch, pack, patch_opening, period_start,
+    batches, code_of, commit_message, delegation, dirname, earlier_reports, environment, failure, filing, gate, held, kept_repos, launch, pack, period_start,
     picked_up, prompt_values, reach, resumed, stage_prompt, stages_command, stages_to_run, start_line, started, take_ups, told_line, unbuildable, uncommittable, uncommitted,
     went_wrong, why_started)
 
@@ -412,7 +412,7 @@ def run_stage(stage: Stage, run: Path, values: dict[str, str], within: Reach, re
         finally:
             end_readers(place, env)
             keep(place, run / "readers" / stage.name)
-    if stage.prepares:
+    if stage.prepares and process.returncode == 0:  # one cut off leaves BUILT, by which --resume knows what failed before
         build_patches(run, repos)
     return went_wrong(stage, process.returncode, reads(run))
 
@@ -428,12 +428,17 @@ def build_patches(run: Path, repos: Mapping[str, Path]) -> None:
             built[entry.name] = why
             continue
         try:
-            diff = diff_of(entry / held[0], repos[held[0]])
+            repo = repos[held[0]]
+            diff = diff_of(entry / held[0], repo)
         except subprocess.CalledProcessError as e:
             built[entry.name] = f"is no change git can make a patch of: {e.stderr.decode(errors='replace').strip()}"
             continue
-        built[entry.name] = "" if diff else f"changes nothing in {held[0]}"
-        opening = patch_opening(entry.name, repos[held[0]], git(repos[held[0]], "rev-parse", "--short", "HEAD").strip())
+        if not diff:
+            built[entry.name] = f"changes nothing in {held[0]}"
+            continue
+        built[entry.name] = ""
+        # above the diff, where `git apply` passes over it
+        opening = f"The retro's {entry.name}, prepared against {repo} at {git(repo, 'rev-parse', '--short', 'HEAD').strip()}: git -C {repo} apply <this file>\n\n"
         (run / PATCHES / f"{entry.name}.patch").write_bytes(opening.encode() + diff)
     (run / BUILT).write_text(json.dumps(built) + "\n")
 

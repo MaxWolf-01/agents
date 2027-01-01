@@ -481,11 +481,6 @@ def prepared_problems(read: Read) -> list[str]:
                        for eid, patch in sorted(named) if patch != eid or eid not in built]
 
 
-def patch_opening(eid: str, repo: Path, commit: str) -> str:
-    """What stands above the diff in a prepared patch, which `git apply` passes over."""
-    return f"The retro's {eid}, prepared against {repo} at {commit}: git -C {repo} apply <this file>\n\n"
-
-
 # ── the commit ───────────────────────────────────────────────────────────────
 
 
