@@ -161,6 +161,9 @@ class Windows:
 
 PLACE = start_session.Place("claude-opus-5-6", "low", "", "claude-opus-5-6 at low effort")
 UP_TO_DATE = lambda _: ""
+RECORD = base_harness.DEFAULTS | {"id": "k7m4xfrtwy246792", "code": "k7m4", "names": ["Board fix!"]}
+AT_ONCE = lambda _pid, _seconds: RECORD
+NEVER = lambda _pid, _seconds: None
 
 
 def test_a_started_session_is_a_window_of_its_repo_that_runs_the_session_itself(host: Path) -> None:
@@ -169,21 +172,44 @@ def test_a_started_session_is_a_window_of_its_repo_that_runs_the_session_itself(
     worktree.mkdir()
     (worktree / ".git").write_text(f"gitdir: {host}/ledger/.git/worktrees/ledger-board\n")
     tmux = Windows("other")
-    [said, on, *_] = start_session.start("Board fix!", worktree, "--help", PLACE, "", tmux, UP_TO_DATE)
+    [said, code, on, *_] = start_session.start("Board fix!", worktree, "--help", PLACE, "", tmux, UP_TO_DATE, AT_ONCE)
     assert (said, on) == (f"Started ledger:Board-fix on {base_harness.host()} in {worktree}. Step in from the hub, or there with: tmux switch-client -t %9", PLACE.says)
+    assert code == "It is session k7m4 (Board fix!): `sessions tell --to k7m4` reaches it."
     assert tmux.opened[:7] == ["new-window", "-d", "-t", "=ledger:", "-n", "Board-fix", "-c"]
     assert tmux.opened[tmux.opened.index("env") :][-4:] == ["--effort", "low", "--", "--help"]
-    start_session.start("board", worktree, "fix it", PLACE, "", empty := Windows(), UP_TO_DATE)
+    start_session.start("board", worktree, "fix it", PLACE, "", empty := Windows(), UP_TO_DATE, AT_ONCE)
     assert empty.opened[:4] == ["new-session", "-d", "-s", "ledger"]
-    start_session.start("board", host / "ledger", "fix it", PLACE, "", beside := Windows("other"), UP_TO_DATE)
+    start_session.start("board", host / "ledger", "fix it", PLACE, "", beside := Windows("other"), UP_TO_DATE, AT_ONCE)
     assert beside.opened[:4] == ["new-window", "-d", "-t", "=ledger:"]
 
 
 def test_a_start_says_what_kept_its_checkout_behind(host: Path) -> None:
     (host / "ledger").mkdir()
     tmux, asked = Windows("other"), []
-    said = start_session.start("board", host / "ledger", "fix it", PLACE, "", tmux, lambda at: asked.append((at, list(tmux.opened))) or "it is on no branch")
+    said = start_session.start("board", host / "ledger", "fix it", PLACE, "", tmux, lambda at: asked.append((at, list(tmux.opened))) or "it is on no branch", AT_ONCE)
     assert "it is on no branch" in said and asked == [(host / "ledger", [])], "before its window opens"
+
+
+def test_a_start_that_no_first_prompt_follows_says_that_the_session_has_no_code_and_why(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (host / "ledger").mkdir()
+    monkeypatch.setattr(start_session, "began", lambda pid: "77")
+    waited = []
+    starts = lambda: start_session.start("the board", host / "ledger", "fix it", PLACE, "", Windows("other"), UP_TO_DATE, lambda pid, seconds: waited.append((pid, seconds)))
+    said = starts()[1]
+    assert said.startswith("It has no code yet, since mx heard of no first prompt within 15 s. Claude Code has no record of being trusted in")
+    assert said.endswith("From its first prompt on, `sessions tell --to 'the board'` reaches it.")
+    (host / ".claude.json").write_text(json.dumps({"projects": {str(host): {"hasTrustDialogAccepted": True}}}))
+    assert "Its window shows what holds it." in starts()[1]
+    assert waited == [(4242, 15)] * 2
+    (base_harness.records() / "off").touch()
+    assert starts()[1] == f"It has no code, since {base_harness.records()}/off stops mx's records on this machine." and len(waited) == 2
+
+
+def test_a_session_that_ends_as_it_starts_was_not_started(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (host / "ledger").mkdir()
+    monkeypatch.setattr(start_session, "began", lambda pid: None)
+    with pytest.raises(start_session.NotStarted, match="claude ended as it started, and its window ledger:board closed"):
+        start_session.start("board", host / "ledger", "fix it", PLACE, "", Windows("other"), UP_TO_DATE, NEVER)
 
 
 @pytest.mark.parametrize(("name", "where", "why"), [
@@ -194,7 +220,7 @@ def test_a_session_that_cannot_get_its_window_is_not_started(host: Path, name: s
     (host / "a#b").mkdir()
     tmux = Windows("other")
     with pytest.raises(start_session.NotStarted, match=why):
-        start_session.start(name, host / where, "fix it", PLACE, "", tmux, UP_TO_DATE)
+        start_session.start(name, host / where, "fix it", PLACE, "", tmux, UP_TO_DATE, AT_ONCE)
     assert tmux.opened == []
 
 
@@ -204,7 +230,7 @@ def test_a_window_tmux_refuses_is_said_in_tmuxs_words(host: Path) -> None:
     def refuses(*args: str) -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess(args, 1, "", "no space for new pane\n")
     with pytest.raises(start_session.NotStarted, match="tmux: no space for new pane"):
-        start_session.start("board", host / "ledger", "fix it", PLACE, "", refuses, UP_TO_DATE)
+        start_session.start("board", host / "ledger", "fix it", PLACE, "", refuses, UP_TO_DATE, AT_ONCE)
 
 
 def test_a_variable_the_session_must_not_have_is_unset_in_its_window() -> None:
@@ -247,6 +273,7 @@ def test_sessions_start_asks_pick_model_and_has_the_session_report_to_the_one_th
     monkeypatch.setattr(start_session, "interactive", lambda _name, _where, prompt, *_: base_harness.Opening(["claude", prompt], "classifier", {}, ""))
     monkeypatch.setattr(base_harness, "own_tmux", tmux := Windows("other"))
     monkeypatch.setattr(start_place, "brought_up", UP_TO_DATE)
+    monkeypatch.setattr(base_harness, "first_prompted", AT_ONCE)
     monkeypatch.setattr(sessions, "own_record", lambda: None)
     begins = ("start", "--name", "board", "--dir", str(host), "--kind", "code")
     assert run(*begins, "--account", "work", stdin="fix it").stdout.startswith("Started ")

@@ -327,6 +327,9 @@ def start(name: str, dir: Path, kind: str, model: str = "", effort: str = "", ac
     step into it. `pick-model` says what it runs on, and the answer says that and why. Started from a session, its first message
     ends in how to report back to that one.
 
+    It answers once the session has taken that message and can be written to, and names its code. Where that takes longer than 15 s, as
+    with a dialog open in the window, it answers that the session has no code yet, and why.
+
     It starts on the first machine that runs the user's sessions (`sessions` in the list `hosts --help` describes), whichever
     machine this is run on, and on this one where there is no list. A checkout is first brought up to date with its branch's
     upstream, by a fast-forward that leaves uncommitted changes as they are; the answer says what kept it from that.
@@ -358,7 +361,7 @@ def start(name: str, dir: Path, kind: str, model: str = "", effort: str = "", ac
         if here or (on := host or first) == this:
             start_session.existing(dir)  # before `pick-model`, which can take a minute
             return print("\n".join(start_session.start(name, dir, prompt, start_session.picked(kind, model, effort, account, wrote), by, base_harness.own_tmux,
-                                                       start_place.brought_up)))
+                                                       start_place.brought_up, base_harness.first_prompted)))
         given = {"name": name, "dir": os.path.abspath(dir.expanduser()), "kind": kind, "model": model, "effort": effort, "account": account, "wrote": wrote, "by": by}
         print(start_session.start_on(on, start_session.reached_at(on, machines), ["--here", *(f"--{flag}={value}" for flag, value in given.items() if value)], prompt))
     except start_session.NotThere as why:
