@@ -169,7 +169,7 @@ def test_a_transcript_says_where_and_on_what_its_session_ran(account: Path) -> N
     wrote(account, TWO, request(model="opus", betas=["context-1m-2025"]), {"type": "assistant", "message": {"model": "opus"}, "effort": "none"},
           said(2, "go", permissionMode="default"))
     other = account / "projects" / "p" / f"{TWO}.jsonl"
-    assert claude.ran_with(other) == {"model": "opus[1m]"}
+    assert claude.ran_with(other) == {"model": "opus[1m]", "mode": "manual"}, "left out, it would go on in auto mode, in which Claude Code starts"
     assert (claude.started_in(other), claude.branch_of(other), claude.started_in(other.with_name("gone.jsonl"))) == (("", False), "", ("", False))
     assert claude.turns_ended(b"".join(json.dumps(line, separators=(",", ":")).encode() + b"\n" for line in (turn_over(1), turn_over(2, isSidechain=True), turn_over(3)))) == 2
 
