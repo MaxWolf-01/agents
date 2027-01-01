@@ -4,7 +4,7 @@
 # dependencies = ["playwright"]
 # ///
 """Drive the page `ratings serve` shows for a file of texts, by key, by swipe and with a comment, and read the
-verdicts back through `ratings list`; then tag a folder's pictures by key on the tags scale. Skips with no Chromium."""
+verdicts back through `ratings list`; then tag a folder's pictures by key on the tags scale, and rate them blind until the names show. Skips with no Chromium."""
 
 import contextlib
 import json
@@ -174,6 +174,40 @@ def tag(page) -> None:
     settles("a tap saves too, as on a phone", {"a": ["people", "food"], "b": ["people", "food"], "c": [], "d": ["text"]}, tags)
 
 
+def unblind(page) -> None:
+    """Four pictures of two makers, rated without knowing whose each is."""
+    shown = lambda: page.locator("#count").inner_text()  # noqa: E731
+    rows = lambda table: [[c.strip() for c in row.split("\t")]  # noqa: E731
+                          for row in page.eval_on_selector_all(f"#{table} tbody tr", "rs => rs.map(r => [...r.cells].map(c => c.textContent).join('\\t'))")]
+    offer = page.get_by_role("button", name="show the names")
+    for n, key in enumerate("385", 2):
+        page.keyboard.press(key)
+        settles(f"rated, on to {n}", f"{n} / 4 · {n - 1} rated", shown)
+    check("before the last one nothing offers the names", False, offer.is_visible())
+    page.keyboard.press("s")
+    check("nor does their key show them", (False, False), (page.locator("#names").is_visible(), "Kokoro" in page.content()))
+    page.keyboard.press("c")
+    page.keyboard.type("crisp")
+    page.keyboard.press("Enter")
+    settles("its comment is kept", "crisp", lambda: page.locator("#note").inner_text())
+    page.keyboard.press("9")
+    settles("the last rating offers them", True, offer.is_visible)
+    check("without showing one yet", False, "Kokoro" in page.content())
+    offer.click()
+    settles("the mean by name is there, the best first", [["Kokoro", "8.5", "2"], ["Piper", "4.0", "2"]], lambda: rows("means"))
+    check("and each item, with its rating and comment",
+          [["Kokoro", "9", "crisp", "d.svg"], ["Kokoro", "8", "", "b.svg"], ["Piper", "5", "", "c.svg"], ["Piper", "3", "", "a.svg"]], rows("items"))
+    page.locator("#items tr", has_text="a.svg").click()
+    settles("a row leads to its item", "1 / 4 · 4 rated", shown)
+    page.keyboard.press("7")
+    settles("and a rating changed there comes back marked", ["Piper", "7name known", "", "a.svg"], lambda: (rows("items") or [[]] * 3)[2])
+    check("with the mean it makes", ["Piper", "6.0", "2"], rows("means")[1])
+    page.keyboard.press("Escape")
+    page.keyboard.press("Backspace")
+    settles("a cleared rating takes the offer away", False, offer.is_visible)
+    check("and leaves no name on the page", False, "Kokoro" in page.content())
+
+
 @contextlib.contextmanager
 def served(file: Path, *flags: str):
     server = subprocess.Popen([RATINGS, "serve", str(file), "--port", "0", *flags], stderr=subprocess.PIPE, text=True)
@@ -191,9 +225,12 @@ passages.write_text("A sentence of a passage that goes on. " * 80 + "\n\nA short
 pictures = Path(tempfile.mkdtemp())
 for n, name in enumerate("abcd"):   # tiny, each its own content
     (pictures / f"{name}.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{n + 1}" height="1"/>')
+key = Path(tempfile.mkdtemp()) / "key.json"
+key.write_text(json.dumps({"a.svg": "Piper", "b.svg": "Kokoro", "c.svg": "Piper", "d.svg": "Kokoro"}))
 try:
     with (sync_playwright() as p, served(file, "--ask", "Titles: would you click it?") as titles, served(passages) as long, served(undone) as again,
-          served(pictures, "--scale", "tags", "--tags", "people", "text", "food") as tagged):
+          served(pictures, "--scale", "tags", "--tags", "people", "text", "food") as tagged,
+          served(pictures, "--key", str(key)) as hidden):
         browser = chromium(p)
         page = browser.new_page()
         page.route(re.compile(r"^https?://(?!127\.0\.0\.1)"), lambda route: None)  # what leaves this machine is never answered
@@ -206,6 +243,8 @@ try:
         undoing(page)
         page.goto(tagged)
         tag(page)
+        page.goto(hidden)
+        unblind(page)
         browser.close()
 except Skip as e:
     skip(str(e))

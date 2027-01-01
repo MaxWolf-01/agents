@@ -97,6 +97,27 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; align-item
 #comment { border: 0; background: none; color: var(--muted); cursor: pointer; text-decoration: underline dotted; }
 #comment:hover { color: var(--body); }
 
+/* What the key hid, in place of the item once every one is rated. */
+main[hidden], #names[hidden], #show[hidden] { display: none; }
+#show { border: 1px solid var(--accent); border-radius: var(--radius); background: var(--accent); color: var(--ground);
+        padding: 0.45rem 1.1rem; font: inherit; font-size: 1rem; cursor: pointer; }
+#show kbd { font: inherit; opacity: 0.75; margin-right: 0.5rem; }
+@media (pointer: coarse) { #show kbd { display: none; } }
+#names { flex: 1; min-height: 0; overflow-y: auto; padding: 1.5rem 1.5rem calc(2rem + env(safe-area-inset-bottom)); }
+#names > * { max-width: 56rem; margin: 0 auto 2.25rem; }
+#names table { width: 100%; border-collapse: collapse; }
+#names th { text-align: left; font-weight: inherit; border-bottom: 1px solid var(--muted); }
+#names th, #names td { padding: 0.45rem 1.25rem 0.45rem 0; vertical-align: baseline; overflow-wrap: anywhere; }
+#names td { border-bottom: 1px solid var(--edge); line-height: 1.4; }
+#names .n { text-align: right; white-space: nowrap; font-family: var(--font-mono); font-size: 0.85em; }
+#names td.name { color: var(--strong); font-weight: 600; }
+#names .what, #names .note { color: var(--muted); font-size: 0.85em; }
+#names .note { font-style: italic; }
+#names .known { display: block; }
+#names #items tbody tr { cursor: pointer; }
+#names #items tbody tr:hover { background: var(--wash); }
+#names button { border: 0; background: none; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+
 #help { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
         background: color-mix(in srgb, var(--ground) 70%, transparent); }
 #help[hidden] { display: none; }
@@ -123,7 +144,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; align-item
   <span class="v-meta" id="folder"></span>
   <span class="v-meta" id="count"></span>
 </header>
-<main>
+<main id="main">
   <div id="card">
     <button class="step" id="back" title="Previous ( [ )"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
     <div id="stage"></div>
@@ -141,6 +162,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; align-item
   <button class="v-meta" id="comment" title="Comment on this one ( C )">comment</button>
   <input id="notebox" hidden maxlength="2000" placeholder="A comment on this one; Enter or a rating keeps it, Escape drops it">
   <div id="scale"></div>
+  <button id="show" hidden><kbd>S</kbd>show the names</button>
   <div class="v-meta" id="moves">
     <button id="save" hidden><kbd>Enter</kbd>save and on</button>
     <button id="undo"><kbd>U</kbd>undo the last rating</button>
@@ -150,6 +172,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; align-item
   </div>
   <div class="v-meta" id="error"></div>
 </main>
+<section id="names" hidden></section>
 <div id="help" hidden><table id="keys"></table></div>
 <script>
 const DATA = /*DATA*/null;
@@ -197,6 +220,7 @@ const KEYS = [
   ["N", "Next unrated"],
   ["U", "Undo the last rating and go back to it"],
   ["Backspace", "Clear the rating"],
+  ...(DATA.blind ? [["S", "Show the names, once every one is rated; S or Escape goes back"]] : []),
   ["?", "These keys"],
 ];
 for (const [k, what] of KEYS) {
@@ -230,7 +254,7 @@ function fit(words) {
     if (words.scrollHeight <= words.clientHeight) return;
   }
 }
-function refit() { if (items[at].kind === "words") fit($("stage").firstChild); }
+function refit() { if (!$("main").hidden && items[at].kind === "words") fit($("stage").firstChild); }
 addEventListener("resize", refit);
 document.fonts.ready.then(refit);   // the web font's lines break elsewhere than the fallback's
 
@@ -282,6 +306,7 @@ function paint() {
   $("count").textContent = `${at + 1} / ${items.length} · ${done} rated`;
   $("undo").disabled = last < 0;
   $("unrated").disabled = nextUnrated(at) < 0;
+  $("show").hidden = !DATA.blind || nextUnrated(at) >= 0;
   $("progress").firstChild.style.width = `${100 * done / items.length}%`;
 }
 
@@ -346,6 +371,7 @@ async function rate(rating, { moveOn = true, undoing = false } = {}) {
       ratings[item.sha] = rating;
       if (moveOn) {
         await fly(values.find(v => v.value === rating)?.fly);
+        if (looked && nextUnrated(at) < 0 && await showNames()) return true;
         advance();
       }
     }
@@ -359,6 +385,66 @@ async function rate(rating, { moveOn = true, undoing = false } = {}) {
     busy = false;
   }
 }
+
+// The names the key gives, which the server holds back while an item is unrated. They are on the page only while this view is
+// open, so clearing a rating never leaves one behind. A rating changed after a look comes back here.
+let looked = false;
+async function showNames() {
+  try {
+    const r = await fetch("/names", { method: "POST" });
+    if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+    const { means, items: rated } = await r.json();
+    const cell = (text, className = "") => Object.assign(document.createElement("td"), { className, textContent: text });
+    const table = (id, heads, rows) => {
+      const t = Object.assign(document.createElement("table"), { id });
+      t.createTHead().insertRow().append(...heads.map(([text, className = ""]) =>
+        Object.assign(document.createElement("th"), { className: `v-meta ${className}`, textContent: text })));
+      t.createTBody().append(...rows.map(cells => { const tr = document.createElement("tr"); tr.append(...cells); return tr; }));
+      return t;
+    };
+    const list = table("items", [["name"], ["rating", "n"], ["comment"], [items[0].kind === "words" ? "text" : "file"]],
+      rated.map(i => {
+        const name = cell("", "name"), rating = cell(ratingName(i.rating), "n");
+        name.append(Object.assign(document.createElement("button"), { textContent: i.name, title: "Go to this one",
+          onclick: e => { e.stopPropagation(); hideNames(i.sha); } }));
+        if (i.known) rating.append(Object.assign(document.createElement("span"), { className: "v-meta known", textContent: "name known" }));
+        return [name, rating, cell(i.note, "note"), cell(i.what, "what")];
+      }));
+    [...list.tBodies[0].rows].forEach((tr, n) => { tr.onclick = () => hideNames(rated[n].sha); });
+    const back = Object.assign(document.createElement("button"), { className: "v-meta", textContent: "back to the items", onclick: () => hideNames() });
+    $("names").replaceChildren(
+      table("means", [["name"], ["mean", "n"], ["items", "n"]], means.map(m => [cell(m.name, "name"), cell(meanName(m.mean), "n"), cell(m.count, "n")])),
+      list, back);
+    looked = true;
+    $("error").textContent = "";
+    $("stage").replaceChildren();   // a clip playing stops
+    $("main").hidden = true;
+    $("names").hidden = false;
+    $("names").scrollTop = 0;
+    return true;
+  } catch (e) {
+    $("error").textContent = `The names did not come: ${e.message}. Is ratings serve still running?`;
+    return false;
+  }
+}
+function hideNames(sha) {
+  $("names").replaceChildren();
+  $("names").hidden = true;
+  $("main").hidden = false;
+  if (sha) at = items.findIndex(it => it.sha === sha);
+  render();
+}
+async function openNames() {
+  if (busy || $("show").hidden) return;
+  if (unsaved() && !await rate(pending, { moveOn: false })) return;
+  busy = true;
+  if (!$("notebox").hidden) await keepNote();
+  if ($("notebox").hidden) await showNames();
+  busy = false;
+}
+$("show").onclick = openNames;
+const ratingName = r => tagged ? r.join(", ") || "none" : values.find(v => v.value === r).label;
+const meanName = m => swipe ? `${Math.round(100 * m)}% ${values[1].label}` : tagged ? `${m.toFixed(1)} tags` : m.toFixed(1);
 
 // The comment box: C opens it on the item shown, Enter or a rating keeps what
 // it holds (empty clears the comment), Escape closes it unchanged.
@@ -473,6 +559,11 @@ addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === "Enter" && e.target.matches("button:not(.cell):focus-visible")) return;   // it presses that button
   if (!$("help").hidden && (e.key === "Escape" || e.key === "?")) { $("help").hidden = true; e.preventDefault(); return; }
+  if (!$("names").hidden) {
+    if (e.key === "Escape" || e.key === "s" || e.key === "S") { hideNames(); e.preventDefault(); }
+    else if (e.key === "?") $("help").hidden = false;
+    return;
+  }
   const v = byKey[norm(e.key)];
   if (v) press(v);
   else if (tagged && e.key === "Enter") rate(pending);
@@ -482,6 +573,7 @@ addEventListener("keydown", e => {
   else if (e.key === "c" || e.key === "C") openNote();
   else if (e.key === "n" || e.key === "N") toUnrated();
   else if (e.key === "u" || e.key === "U") undo();
+  else if (e.key === "s" || e.key === "S") openNames();
   else if (e.key === "?") $("help").hidden = false;
   else return;
   e.preventDefault();
