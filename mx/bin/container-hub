@@ -560,7 +560,7 @@ def main(args: Args, programs: "Programs") -> None:
     threading.Thread(target=hub.units.keep_reads, daemon=True).start()
     threading.Thread(target=watch_disk, args=(hub, code, servers), daemon=True).start()
     hub.acts.watch_lapses()
-    hub.drain.start()
+    hub.drain.start()  # pragma: no cover: test_the_drain_page follows one
     if not settings.review:
         hub.handoff.start(hub.at_work)
     for server in servers[1:]:
