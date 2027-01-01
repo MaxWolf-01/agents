@@ -630,6 +630,54 @@ def test_a_start_tmux_refuses_leaves_the_kept_hand_off_to_be_tried_again(desk: D
     assert desk.box()["kept"]["on"] == NEURAL
 
 
+def left_something_running(desk: Desk) -> None:
+    desk.runs("shell")
+
+
+def directory_gone(desk: Desk) -> None:
+    there = os.path.isdir
+    desk.patch.setattr(os.path, "isdir", lambda path: path != str(desk.alpha) and there(path))
+
+
+def another_starts(desk: Desk) -> None:
+    desk.hub.starts.starting.acquire()
+    desk.patch.setattr(desk.hub.starts, "START_QUEUE", 0)
+
+
+def no_longer_offered(desk: Desk) -> None:
+    desk.patch.setattr(desk.hub.handoff.front_end.SHOWN["agy"], "OFFERED", {"gemini-4-neon": ()})
+
+
+@pytest.mark.parametrize("meanwhile, why", [
+    (left_something_running, "what the session left running"), (directory_gone, "is gone"), (another_starts, "start"), (no_longer_offered, "'low' is no effort")])
+def test_a_kept_hand_off_that_could_not_start_ends_nothing_and_says_why(desk: Desk, launches: Launches, meanwhile: Callable, why: str) -> None:
+    desk.runs("busy")
+    picks(desk, NEURAL)
+    desk.runs("idle")
+    [(entry, offer, record)] = desk.hub.handoff.due(desk.hub.sources.registry())
+    meanwhile(desk)
+    assert desk.hub.handoff.carried_out(entry, offer, record) is True
+    assert launches.made == [] and why in desk.box()["kept"]["held"]
+
+
+@pytest.mark.parametrize("refuses, ended", [("respawn-pane", False), ("display-message", True)])
+def test_a_pane_that_does_not_start_what_was_picked_ends_the_session_only_where_its_process_has_gone(desk: Desk, launches: Launches, refuses: str, ended: bool) -> None:
+    desk.patch.undo()
+    desk.runs_on(desk.hub)
+    asked, tmux = [], desk.hub.panes.tmux
+
+    def answers(*args, **more) -> subprocess.CompletedProcess:
+        asked.append(args[0])
+        if args[0] == refuses and "respawn-pane" in asked:
+            return subprocess.CompletedProcess("tmux", 1, "", "no such pane")
+        if args[0] == "respawn-pane":
+            desk.ends()
+        return tmux(*args, **more)
+    desk.patch.setattr(desk.hub.panes, "tmux", answers)
+    status, answer = picks(desk, NEURAL)
+    assert (status, desk.w.view(ORCHESTRATOR)["state"]) == ((409, "ended") if ended else (502, "idle")), answer
+
+
 def test_a_session_that_ended_with_nothing_to_take_over_shows_as_closed_unexpectedly(desk: Desk, launches: Launches) -> None:
     launches.answer = (409, {"error": "Antigravity had not registered the session after 60 s", "pane": "%7"})
     assert picks(desk, NEURAL)[0] == 409

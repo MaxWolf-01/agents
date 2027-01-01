@@ -628,7 +628,7 @@ while data := os.read(0, 4096):
         typed_in.write_bytes(b"")
         commit_handoff(h0 + 10)
         check("once the handoff is committed after the last prompt, it is offered to "
-              "hand off from", {"offer": "hand-off", **offer, "behind": False}, offered())
+              "hand off from", {"offer": "hand-off", **offer, "behind": False, "harness": "claude"}, offered())
         transcript_line(h0 + 20, [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}], toolUseResult={"stdout": "ok"})
         transcript_line(h0 + 21, "Base directory for this skill: /somewhere", isMeta=True)
         transcript_line(h0 + 22, "<task-notification>done</task-notification>", promptSource="system", origin={"kind": "task-notification"})
@@ -637,14 +637,14 @@ while data := os.read(0, 4096):
         check("...and stays fresh through a tool's result, a hook's or a skill's text, a task notification and a subagent's prompt",
               "hand-off", (offered() or {}).get("offer"))
         commit_handoff(h0 + 25, "# A side quest\n", handoffs / "2026-10-07-side-quest.md", "another")
-        check("...and a handoff another session wrote since is not one to hand off from", {"offer": "hand-off", **offer, "behind": False}, offered())
+        check("...and a handoff another session wrote since is not one to hand off from", {"offer": "hand-off", **offer, "behind": False, "harness": "claude"}, offered())
         handoff.write_text(handoff.read_text() + "\nOne more thing.\n")
         check("a handoff edited since it was committed is offered to update, not to hand off from", {"offer": "update", **offer}, offered())
         git(kappa / "agent", "checkout", "--", "handoffs")
         fresh = shown()
         prompt(h0 + 30, "keep going")
         check("a prompt sent after the handoff's commit leaves it to hand off from, behind",
-              {"offer": "hand-off", **offer, "behind": True}, offered())
+              {"offer": "hand-off", **offer, "behind": True, "harness": "claude"}, offered())
         status_code, answer = asked("hand-off", box=fresh)
         check("...and a click that hands off from what was fresh when the box offered it is refused, nothing typed",
               (409, True, b""), (status_code, "changed since" in answer.get("error", ""), got()))
@@ -667,7 +667,7 @@ while data := os.read(0, 4096):
                 {"type": "tool_use", "id": "w1", "name": "Write", "input": {"file_path": str(handoff), "content": "..."}}]}},
                 separators=(",", ":")) + "\n")
         check("a handoff written in another project's agent repo, as the transcript names it, is offered from a working "
-              "directory with none", {"offer": "hand-off", **offer, "behind": False}, offered())
+              "directory with none", {"offer": "hand-off", **offer, "behind": False, "harness": "claude"}, offered())
         idle_in_pane()
         read = shown()
         commit_handoff(h0 + 70, "# Hand the work on, rewritten after you read it\n")
@@ -689,7 +689,7 @@ while data := os.read(0, 4096):
         idle_in_pane("shell")
         check("a session idle but for what it left running is offered to hand off, with its jobs the hand-off carries over: "
               "not one that ended, another session's, or a spawned agent's, whose end that agent is told",
-              {"offer": "hand-off", **offer, "behind": False, "jobs": jobs}, offered())
+              {"offer": "hand-off", **offer, "behind": False, "harness": "claude", "background": True, "jobs": jobs}, offered())
         then.write_text(json.dumps({"sessionId": CARRIED, "status": "shell"}))
         status_code, answer = asked("hand-off")
         check("a hand-off from it waits, after the /clear, for the new session's start to end, which its transcript "
