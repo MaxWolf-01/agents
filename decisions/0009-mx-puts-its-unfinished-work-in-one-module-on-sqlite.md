@@ -59,3 +59,8 @@ max ruled on 2026-12-30 that it is SQLite "only if it's the better choice, right
   A tool call of a session for which nothing waits costs nothing more.
 - Once a pi session, or the hypervisor, has read a message, a Python ends it, for which pi stands still for 0.1 to 0.3 s.
 - A damaged database can cost what was written in the ten minutes since the last copy, and sets aside the unfinished work that only the copy still had, since it may have gone on.
+
+## Changes
+
+- 2027-01-01: a session's mail is kept in it, with a notice beside each message for what only looks at a mailbox.
+  The mailbox was files of its own, a part of which a power cut could take after the sender had been told that the message was there.

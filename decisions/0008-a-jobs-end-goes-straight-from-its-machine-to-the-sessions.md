@@ -115,3 +115,7 @@ What else is kept under `~/.local/state/mx/links/` is then read by nothing and d
 - Each pull of `session-copies` also brings a few small files for each job whose end is still to be told, and the unread mail.
 - What is owed to a machine that has not answered for 30 days is given up, as mail that nobody read for as long is.
 - Every reader of a session's mail asks first which machine has the session.
+
+## Changes
+
+- 2027-01-01: a message on its way is kept in `unfinished` (ADR 0009), where it was a file, which a power cut could take.
