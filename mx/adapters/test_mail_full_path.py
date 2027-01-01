@@ -868,6 +868,7 @@ def test_an_answer_by_the_line_a_question_ends_in_starts_a_turn_in_the_session_t
     asker.says("run: ./ask")
     if kind is Agy:
         until(lambda: base_harness.ADAPTERS["agy"].terminal().holds_nothing(asker.pane), lambda: f"agy box not ready:\n{asker.screen()}")
+    other.says("go on")  # the turn that tells of the question, whose notice would hide a `run: ` from the stand-in model
     before = len(Model.heard)
     other.says("run: ./answer")
     until(lambda: any("said first" in said and "port 8080" in said for said in Model.heard[before:]), lambda: f"{kind.name} not woken:\n{asker.screen()}\n{other.screen()}")
