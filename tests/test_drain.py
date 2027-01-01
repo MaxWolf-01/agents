@@ -798,6 +798,8 @@ def test_a_limit_set_in_words_stands_in_the_prompt_where_the_words_it_was_read_f
     assert own.says("prompt") == whole.rstrip() + "\n"
     budget = json.loads(own.says("status", "--json"))["budgets"][BUDGET]
     assert (budget["until"], budget["from"], budget["words"] in whole) == (97, "words", True)
+    own.says("set", BUDGET, "--until", "97", "--by", "2100-01-08 18:00", "--in-words")
+    assert own.says("prompt") == whole.rstrip() + "\n", "said again, it stands as it was"
     # The next one takes its place, and the words max wrote around it stay.
     own.says("set", BUDGET, "--until", "50", "--rate", "1000", "--in-words")
     assert own.says("prompt").strip() == whole.replace("3% by Fri 8 Jan 18:00", "50% each week, as fast as you can").strip()

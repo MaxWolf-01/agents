@@ -352,14 +352,6 @@ class Handler(BaseHTTPRequestHandler):
         except FileNotFoundError:
             self.send_json(None, 404)
 
-    def drain_page(self) -> None:
-        page = self.hub.drain_page.read_bytes().replace(b"__CODE__", (self.hub.page_version(self.hub.drain_page, *DRAIN_CODE) or "").encode())
-        self.send_page(page.replace(b"__TOKEN__", self.hub.kept.token.encode() if top_level(self.headers) else b""))
-
-    def drain_code(self) -> None:
-        file = next((path for path in DRAIN_CODE if path.name == self.rest), None)
-        self.send(200, file.read_bytes(), "text/javascript; charset=utf-8") if file else self.send(404, b"not found", "text/plain")
-
     def stand_in(self) -> None:
         view = self.hub.units.serve_unit(self.hub.pages.current(urllib.parse.unquote(self.rest)))
         if view is READING:
@@ -1000,6 +992,11 @@ class Hub:
         """The version of the code a hub tab runs: its page as tab_page has it, the shared worker holding its streams, and the trellis it loads."""
         return version_of(tab + self.streams.read_bytes() + TRELLIS_VERSION.encode())
 
+    def drain_page_for(self, tab: bool) -> bytes:
+        """The drain's page; a `tab` of its own acts with the token, which a page that frames it could read."""
+        page = self.drain_page.read_bytes().replace(b"__CODE__", (self.page_version(self.drain_page, *DRAIN_CODE) or "").encode())
+        return page.replace(b"__TOKEN__", self.kept.token.encode() if tab else b"")
+
     def page_version(self, *code: Path) -> str | None:
         try:
             return version_of(b"".join(path.read_bytes() for path in code))
@@ -1029,6 +1026,11 @@ class Hub:
 
 def version_of(code: bytes) -> str:
     return hashlib.sha256(code).hexdigest()[:16]
+
+
+def drain_code(name: str) -> tuple[int, bytes, str]:
+    file = next((path for path in DRAIN_CODE if path.name == name), None)
+    return (200, file.read_bytes(), "text/javascript; charset=utf-8") if file else (404, b"not found", "text/plain")
 
 
 def top_level(headers) -> bool:
@@ -1286,7 +1288,7 @@ ROUTES = (
           doc="""{"view", "by"?}: set the view on every open page, what "view" leaves out as it is and null as an address
           without it has it; with "by", a page saying what the user moved on it. Answers as GET /api/landscape does. The
           event streams say {"type": "landscape-view", "view", "by"}."""),
-    Route("GET", "/drain", lambda h: h.drain_page(),
+    Route("GET", "/drain", lambda h: h.send_page(h.hub.drain_page_for(top_level(h.headers))),
           doc="""what each subscription's week goes into, and how far down the drain may take it (--drain): ?budget= opens it at
           one."""),
     Route("GET", "/api/drain", lambda h: (200, h.hub.drain.told()),
@@ -1454,7 +1456,7 @@ ROUTES = (
           doc="""what every page the hub writes wears its colour scheme by."""),
     Route("GET", "/static/keys.js", lambda h: h.send(200, h.hub.programs.house_css.SCRIPTS["keys"].read_bytes(), "text/javascript; charset=utf-8"),
           doc="""what a page of the hub's own binds and shows its keys by."""),
-    Route("GET", "/static/drain/<name>", lambda h: h.drain_code()),
+    Route("GET", "/static/drain/<name>", lambda h: h.send(*drain_code(h.rest))),
     Route("GET", "/static/fonts/<name>", lambda h: h.send(*house_font(h.rest)),
           doc="""the house fonts: `fonts.css` and the files it names."""),
     Route("GET", "/static/streams.js", lambda h: h.send(200, h.hub.streams.read_bytes().replace(b"__KEEPALIVE__", str(h.hub.keepalive).encode()),

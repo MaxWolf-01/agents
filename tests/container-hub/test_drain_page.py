@@ -9,6 +9,7 @@ import json
 import os
 import queue
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -19,6 +20,7 @@ import drained_week
 from check import BIN, free_port, uv_homes
 from fakes import Hub, InProcess, World, page, process_kept, request, started, with_trellis
 from hub.drain import NONE
+from hub.server import drain_code
 from hub.translation import Script
 from hub_checks import ORCHESTRATOR
 
@@ -99,6 +101,19 @@ def test_a_hub_with_no_drain_says_so_and_follows_none(w: InProcess) -> None:
     w.hub.drain.start()
     assert w.hub.drain.told() == {"state": None, "failed": NONE}
     assert w.hub.drain.act({"args": ["pause"]}) == (409, {"error": NONE})
+
+
+def test_a_hub_with_a_drain_follows_it(drain: Command) -> None:
+    followed = threading.Event()
+    drain.of.follow = followed.set
+    drain.of.start()
+    assert followed.wait(20)
+
+
+def test_only_a_page_in_a_tab_of_its_own_is_given_the_token(w: InProcess) -> None:
+    token = w.hub.kept.token.encode()
+    assert [token in w.hub.drain_page_for(tab) for tab in (True, False)] == [True, False]
+    assert (drain_code("week.js")[0], drain_code("main.ts")[0], drain_code("../server.py")[0]) == (200, 404, 404)
 
 
 def test_the_streams_name_the_version_of_the_drains_page(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
