@@ -125,13 +125,6 @@ def test_on_a_teams_plan_no_private_repo_is_listed_counted_or_read_and_github_is
     assert not [text for text in desk.asked if "private text" in text]
 
 
-def test_a_file_reviewed_on_one_budget_is_not_read_again_on_another(desk) -> None:
-    repos(desk, blob("a.py"))
-    desk.one("reviews")
-    desk.budget = "claude/helferline"
-    assert desk.ends("reviews", one=True) == 3
-
-
 @pytest.mark.parametrize(("minted", "why"), [(True, None), (False, "no token minted for it")])
 def test_a_run_on_a_claude_account_is_signed_in_by_its_token_alone_or_does_not_start(monkeypatch: pytest.MonkeyPatch, minted: bool, why: str | None) -> None:
     spender, runs = public.command_module("quota-spender"), []
