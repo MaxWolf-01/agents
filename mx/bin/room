@@ -278,8 +278,11 @@ class Over:
     Prints nothing where it has not, or where that was said before.
     """
 
+    cgroup: Path | None = None
+    """Another cgroup than the one this runs in, by its directory."""
+
     def run(self, _: Sequence[str]) -> int:
-        at = own_cgroup()
+        at = self.cgroup or own_cgroup()
         told = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "mx-room" / at.name
         if at.name.startswith(UNIT) or not (limit := limit_of(at)):  # a heavy run says it itself
             return 0
@@ -971,7 +974,12 @@ def on_battery() -> bool:
 
 
 def own_cgroup() -> Path:
-    return CGROUPS / Path("/proc/self/cgroup").read_text().rpartition(":")[2].strip().lstrip("/")
+    return unit_of(CGROUPS / Path("/proc/self/cgroup").read_text().rpartition(":")[2].strip().lstrip("/"))
+
+
+def unit_of(cgroup: Path) -> Path:
+    """The scope or service it is a part of, as the one a job's command is in is of its scope; itself where it is of none."""
+    return next((at for at in (cgroup, *cgroup.parents) if at.suffix in (".scope", ".service")), cgroup)
 
 
 def limit_of(cgroup: Path) -> float | None:

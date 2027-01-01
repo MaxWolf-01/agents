@@ -733,6 +733,19 @@ def test_nothing_is_said_where_asking_would_not_have_helped(name: str, limit: st
     assert in_process(room.main, "over").stdout == ""
 
 
+def test_another_cgroup_is_told_of_by_its_own_events(kernel: Callable[..., Path], in_process: Callable) -> None:
+    (job := kernel("job-1.scope", memory_max=str(2**30)) / "memory.events.local").write_text("oom 1\noom_kill 1\n")
+    (kernel("tmux-spawn-1.scope", memory_max=str(3 * 2**30)) / "memory.events.local").write_text("oom 0\noom_kill 0\n")
+    assert "ended a process here: a command that did not ask for room may hold 1.0G." in in_process(room.main, "over", "--cgroup", str(job.parent)).stdout
+
+
+@pytest.mark.parametrize(("cgroup", "unit"), [
+    ("user@1.service/app.slice/job-1.scope/command", "user@1.service/app.slice/job-1.scope"), ("user@1.service/app.slice/job-1.scope",) * 2,
+    ("system.slice/a.service/part/of", "system.slice/a.service"), ("user.slice/user-1.slice",) * 2])
+def test_a_part_of_a_units_cgroup_stands_for_the_unit(cgroup: str, unit: str) -> None:
+    assert room.unit_of(Path("/sys/fs/cgroup") / cgroup) == Path("/sys/fs/cgroup") / unit
+
+
 def test_what_a_cgroup_holds_leaves_out_file_cache(kernel: Callable[..., Path]) -> None:
     at = kernel("a.scope", memory_current=str(5 * 2**30), memory_stat=f"anon 1\ninactive_file {2**30}\nactive_file {2**30}")
     assert room.holds(at) == 3
