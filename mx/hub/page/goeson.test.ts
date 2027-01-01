@@ -56,9 +56,12 @@ test("nothing is offered to pick where the host's hub is older, or the session i
 });
 
 test("a pick that waits for what the session left running asks nothing, and a kept one names where it goes", () => {
-  const left = on("agy", "Gemini Neon", "low", { handoff: { ...FRESH, harness: "agy", unheard: true } });
-  expect(click(row(left), "button", "hand off")).toEqual({ confirm: true });
-  expect(click(row(left, { effort: "high" }), "button", "hand off")).toMatchObject({ as: "hand-off", on: { effort: "high" } });
+  for (const over of [{ unheard: true }, { behind: true }]) {
+    const left = on("agy", "Gemini Neon", "low", { handoff: { ...FRESH, harness: "agy", background: true, ...over } }), picked = row(left, { effort: "high" });
+    expect(click(row(left), "button", "hand off")).toEqual({ confirm: true });
+    expect(click(picked, "button", "hand off")).toMatchObject({ as: "hand-off", on: { effort: "high" } });
+    expect(all(picked, "button")[0]!.props.title).toStartWith("once what it left running has ended and its handoff is up to date: ends the session's process");
+  }
   const kept = { ...OPUS, state: "busy", handoff: { ...FRESH, harness: "claude", kept: { waits: 1, on: { harness: "agy", effort: "low" } } } };
   expect(text(row(kept))).toBe("handoffhands off to Antigravity, low effort once its turn has endedtake back");
 });

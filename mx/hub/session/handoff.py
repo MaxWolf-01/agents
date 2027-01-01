@@ -186,7 +186,7 @@ class Handoff:
         {"offer": "update"} with one edited since, or {"offer": "write"}; a handoff as {"path", "url"}; and the "jobs" a
         hand-off carries to the new context (`carried_jobs`), where there are any, or "unheard" where the new context would not
         hear how what this one left running ended (`unheard`); "harness", the base harness it runs on, where a hand-off may pick
-        another or other settings of it; and "kept", what of a kept hand-off the box shows
+        another or other settings of it, and then "background", where it left something running that such a hand-off waits for; and "kept", what of a kept hand-off the box shows
         (`record_of`). Looked for only where the registry names a pane."""
         if not entry or self.panes.untyped(entry) or not entry["pane"]:
             return None
@@ -197,7 +197,8 @@ class Handoff:
             record = self.record_of(entry)
             if offer["offer"] == "hand-off":
                 offer = {**offer, **({"unheard": True} if self.unheard(entry, record.get("on")) else {}),
-                         **({} if self.sources.dispatched(int(entry["pid"])) else {"harness": self.sources.adapter_at(entry["account"]).name})}
+                         **({} if self.sources.dispatched(int(entry["pid"])) else
+                            {"harness": self.sources.adapter_at(entry["account"]).name, **({"background": True} if self.unheard(entry, {"picked": True}) else {})})}
             queued = record.get("asked", 0) > (self.sources.transcript_read(entry["session"], memo).prompted or 0)
             if shown := {k: v for k, v in record.items() if k in ("waits", "held", "failed", "on") or k == "asked" and queued}:
                 offer = {**offer, "kept": shown}
@@ -483,14 +484,17 @@ class Handoff:
         return 200, {"kept": True}
 
     def goes_on_in(self, entry: dict, on: dict) -> Settings | str:
-        """What the next context is started with, where `on` was picked, or why it cannot be: what `on` leaves out is as the
-        session runs now, where it stays on its base harness and the model picked takes it, else the base harness's default."""
+        """What `on`, as it was picked, has the next context started with, or why it cannot be."""
         if self.sources.dispatched(int(entry["pid"])):
             return "a dispatched worker runs on what its dispatcher picked"
         here = self.sources.adapter_at(entry["account"])
-        stays = on.get("harness") in (None, here.name)
-        settings = self.starts.settings({"account": entry["account"] if stays else "", "harness": here.name, **on})
-        if isinstance(settings, str) or not stays:
+        return self.starts.settings({"account": entry["account"] if on.get("harness") in (None, here.name) else "", "harness": here.name, **on})
+
+    def filled_in(self, entry: dict, settings: Settings) -> Settings:
+        """The settings with what was not picked as the session runs now, where they stay on its base harness and the model
+        picked takes it."""
+        here = self.sources.adapter_at(entry["account"])
+        if settings.adapter.name != here.name:
             return settings
         transcript = self.sources.transcript(entry["session"], Memo())
         takes = {"effort": here.OFFERED.get(settings.picked["model"], here.EFFORTS), "mode": here.MODES}
@@ -528,7 +532,7 @@ class Handoff:
                 self.keep(entry, asked=asked)
             self.disk.watch.ask(key, REGISTRY)
             return 200, {"asked": offered, "pane": pane, "queued": working, "at": self.clock.time()}
-        if self.unheard(entry) and not shown["unheard"]:
+        if not shown["on"] and self.unheard(entry) and not shown["unheard"]:
             return 409, {"error": "a command the session left in the background still runs, and the new context would not hear of its end; "
                                   "hand off again to do it all the same"}
         jobs = carried_jobs(self.sources.session_jobs(self.sources.running_jobs(wait=True), self.sources.registry()).get(entry["session"], []))
@@ -575,7 +579,7 @@ class Handoff:
             return 409, {"error": "what the session left running in the background would end with its process; try again once it has ended"}
         if not os.path.isdir(entry["cwd"]):
             return 409, {"error": f"the directory the session runs in, {entry['cwd']}, is gone"}
-        adapter, account, picked = settings
+        adapter, account, picked = self.filled_in(entry, settings)
         typist, session = self.panes.terminal(entry), str(uuid.uuid4())
         line = self.pickup_line(state["path"], jobs, adapter.terminal(self.panes.tmux).quoted)
         if not self.starts.starting.acquire(timeout=self.starts.START_QUEUE):
@@ -587,15 +591,17 @@ class Handoff:
                 if unattended and (why := self.untimely(entry, pane, typist)):
                     return 409, {"error": why}
             self.went[entry["session"]] = session  # a message to it waits for the line to be typed first
-            code, answer = self.starts.launch(
-                session, Path(entry["cwd"]), adapter, adapter.started(session, Path(account), picked, line), line, str(shown["ask"] or ""),
-                prompted=adapter.NAMES_ITS_SESSIONS, into=pane, opened=lambda: typed.append(f"{adapter.NAME} started in {pane} in place of the session"))
+            try:
+                code, answer = self.starts.launch(
+                    session, Path(entry["cwd"]), adapter, adapter.started(session, Path(account), picked, line), line, str(shown["ask"] or ""),
+                    prompted=adapter.NAMES_ITS_SESSIONS, into=pane, opened=lambda: typed.append(f"{adapter.NAME} started in {pane} in place of the session"))
+            finally:
+                if not typed:
+                    self.went.pop(entry["session"], None)
+                    if unattended:
+                        self.keep(entry, waits=unattended["waits"])
         finally:
             self.starts.starting.release()
-            if not typed:
-                self.went.pop(entry["session"], None)
-                if unattended:
-                    self.keep(entry, waits=unattended["waits"])
         new = answer.get("unit")
         if typed:
             self.keep(entry, asked=None, waits=None, held=None, on=None, failed=None, spent=None if new else state["at"])

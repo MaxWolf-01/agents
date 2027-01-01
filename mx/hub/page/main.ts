@@ -2843,6 +2843,7 @@ function actButton(className, words, title) {
 function showOffer(box, u) {
   const offer = Box.offerKey(u), confirming = box.confirming?.offer === offer && performance.now() < box.confirming.until, choice = choiceOf(u, targets.get(hostOf(box.unit)));
   const shows = Box.offerShows(u, confirming, choice, box.on);
+  if (Box.offerOf(u)?.harness) needTargets(hostOf(box.unit));
   box.offer.hidden = !Box.offerOf(u);
   if (box.offer.dataset.shows === shows) return;
   box.offer.dataset.shows = shows;
@@ -2870,7 +2871,7 @@ async function requested(box, text, host, path, body, doing = null) {
   box.howDrawn = null;
   box.how.classList.remove("refused");
   box.how.textContent = text;
-  box.launch = doing && { ask: newAsk(), doing };
+  box.launch = doing && { ask: newAsk(), doing, inPane: path === "/api/hand-off" };
   const answer = await post(host, path, { ...body, ...(doing && { ask: box.launch.ask }) });
   box.sending = false;
   box.launch = null;
@@ -3406,9 +3407,8 @@ async function resumeIn(box) {
 let launches = 0;
 const newAsk = () => `${TAB}-${++launches}`;
 function launchAt({ phase, ask, unit }) {
-  const words = Box.LAUNCH_WORDS[phase];
-  if (!words) return;
-  for (const box of boxes.values()) if (ask && box.launch?.ask === ask) box.how.textContent = `${box.launch.doing}: ${words}`;
+  if (!Box.launchWords(phase)) return;
+  for (const box of boxes.values()) if (ask && box.launch?.ask === ask) box.how.textContent = `${box.launch.doing}: ${Box.launchWords(phase, box.launch.inPane)}`;
   const s = ask && starts.get(ask);
   if (!s || s.error) return;
   Object.assign(s, { phase, unit: keyIn(s.host, unit) });
@@ -3442,7 +3442,7 @@ const answering = () => (read.hosts ?? [{ host: home, unreachable: null, stale: 
 // a click opens the places it may move to under it, each profile with its week's usage and each host with its free
 // slots and its sessions at work, read from each host's hub at each opening (/api/move-targets). A click on one arms
 // it, a second moves the session there; esc closes. A session that may not move keeps its label as the page wrote it.
-const targets = new Map(); // each answering host's {profiles, slots}, as its hub last said
+const targets = new Map(); // each answering host's {profiles, harnesses, slots}, as its hub last said
 function readTargets(host) {
   return readFrom(host, "/api/move-targets").then((o) => { if (o) { targets.set(host, o); drawTools(); if (current && hostOf(current) === host) showBox(boxOf(current), unit(current)); } });
 }

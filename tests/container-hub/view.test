@@ -2711,6 +2711,17 @@ time.sleep(600)
 """
 
 
+# ...and one which registers at once, then records what is typed into its pane
+REGISTERS_IN_PANE = """#!{python}
+import json, os, sys, time
+session = sys.argv[sys.argv.index("--session-id") + 1]
+started = open(f"/proc/{{os.getpid()}}/stat").read().rsplit(")", 1)[1].split()[19]
+open(os.path.expanduser(f"~/.claude/sessions/{{os.getpid()}}.json"), "w").write(json.dumps({{"pid": os.getpid(), "procStart": started,
+    "sessionId": session, "status": "idle", "statusUpdatedAt": int(time.time() * 1000), "cwd": os.getcwd(), "tmux": "answering:@0." + os.environ["TMUX_PANE"]}}))
+os.execv({python!r}, [{python!r}, "{recorder}", "{arrived}"])
+"""
+
+
 # whether the element `$` names is drawn in the alarm colour
 IN_ALARM = """(() => { const probe = Object.assign(document.createElement('span'), { style: 'color: var(--alarm)' });
     document.body.append(probe);
@@ -2955,13 +2966,15 @@ def a_hand_off_pressed_at_work(w: World) -> None:
 @scenario
 def a_hand_off_to_another_program(w: World) -> None:
     """In a browser for the selects, by hand and by keyboard, and in a real pane, where the program picked takes the place of the one that
-    ran. What is offered and what a pick sends is held by mx/hub/page/goeson.test.ts, what the hub starts by test_handoff.py."""
+    ran: Antigravity, told on its command line to pick the handoff up, then Claude Code, which has the line typed. What is offered and what a pick sends is held by mx/hub/page/goeson.test.ts, what the hub starts by test_handoff.py."""
     v, p = w.view, Pane(w, draws=True)
     w.statusline(ANSWERING, w.home / ".claude", context=(42.5, 85000))
     took_over = session_id(0x22)
     stub, ran = w.scratch / "agy-bin", w.scratch / "agy-ran"
     stub.mkdir()
     (stub / "agy").symlink_to(Path(__file__).resolve().parent / "fake-agy")
+    arrived = w.scratch / "claude-got"
+    fakes.page(stub / "claude", REGISTERS_IN_PANE.format(python=sys.executable, recorder=w.scratch / "recorder.py", arrived=arrived)).chmod(0o755)
     for name, value in {"PATH": f"{stub}:{w.env['PATH']}", "FAKE_AGY_RAN": ran, "FAKE_AGY_GOT": w.scratch / "agy-got", "FAKE_AGY_SESSIONS": took_over}.items():
         w.tmux("set-environment", "-g", name, str(value))
     w.tmux("set-option", "-g", "default-shell", "/bin/sh")
@@ -2985,6 +2998,18 @@ def a_hand_off_to_another_program(w: World) -> None:
     check("...started in the session's directory on what was picked, told to pick the handoff up", True,
           ran.read_text().startswith(f"{w.code}: --model gemini-4-neon --effort low --prompt-interactive Continue from {handoff.resolve()}: first run"))
     check("...with no /clear typed into the one before, which has ended", (b"", False), (p.arrived(), Path(f"/proc/{p.pid}").exists()))
+
+    handoff = fakes.page(w.agent / "handoffs/2026-12-31-unit-2.md", f"---\nsession: {took_over}\n---\n\n# Unit 1, handed back\n")
+    w.git(w.agent, "add", "handoffs")
+    w.git(w.agent, "commit", "-q", "-m", "handoff", at=int(time.time()))
+    [registered] = (w.home / ".local/state/mx/agy-running").glob("*.json")
+    fakes.page(registered, json.dumps({**json.loads(registered.read_text()), "state": "idle"}))  # as its hook does once the pickup's turn has ended
+    v.reload()  # a tab that has shown no session but this one, which may not move
+    settles("a session of Antigravity's is offered the same", "Antigravity", lambda: (stands() or [""])[0])
+    harness.select_option(label="Claude Code")
+    offer.locator("button", has_text="hand off").click()
+    settles("Claude Code, picked, has the line that picks the handoff up typed into the same pane", (True, [p.id]),
+            lambda: (arrived.exists() and b"Continue from " + str(handoff.resolve()).encode() in arrived.read_bytes(), w.tmux("list-panes", "-a", "-F", "#{pane_id}").split()))
 
 
 @scenario

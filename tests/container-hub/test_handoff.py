@@ -100,6 +100,13 @@ class Desk:
         """The hub looks at what it keeps, as it does once it hears of a change."""
         return self.hub.handoff.carry_round(self.hub.at_work)
 
+    def message_waits(self) -> threading.Event:
+        """Set once a message waits for a change of context to be over."""
+        waits, changed = threading.Event(), self.hub.handoff.changed
+        wait_for = changed.wait_for
+        self.patch.setattr(changed, "wait_for", lambda over: wait_for(lambda: over() or waits.set()))
+        return waits
+
     def renews(self) -> list[str]:
         """What it types once it has kept one itself."""
         self.looks()
@@ -414,9 +421,7 @@ def test_an_answer_from_the_queue_as_a_change_of_context_is_due_goes_to_the_new_
 def test_a_message_sent_while_a_change_of_context_runs_goes_to_the_new_one_after_what_starts_it(desk: Desk, to: str) -> None:
     desk.commits_handoff(desk.w.clock.now - 50)
     desk.runs("idle")
-    waits = threading.Event()
-    wait_for = desk.hub.handoff.changed.wait_for
-    desk.patch.setattr(desk.hub.handoff.changed, "wait_for", lambda over: wait_for(lambda: over() or waits.set()))
+    waits = desk.message_waits()
     with ThreadPoolExecutor() as pool:
         def changes() -> int:
             desk.runs("busy", WORKER)  # its start's hooks run
@@ -499,7 +504,7 @@ NEURAL = {"harness": "agy", "model": "gemini-4-neon", "effort": "low"}
 
 
 class Launches:
-    """tmux, which starts a base harness in a pane: what it was told to start and where, and what came of it."""
+    """tmux, which starts a base harness in a pane: what it was told to start and where, the line to type once it is idle, and what came of it."""
 
     def __init__(self, desk: Desk):
         self.desk, self.made = desk, []
@@ -509,7 +514,8 @@ class Launches:
         """What happens before the session it starts has its first prompt."""
 
     def __call__(self, session, cwd, adapter, command, prompt, ask, prompted, into, opened) -> tuple[int, dict]:
-        self.made.append((command.replace(f" --session-id {session}", "").replace("env -u CLAUDE_CONFIG_DIR ", "").replace(str(self.desk.handoff.resolve()), "HANDOFF").split(": first run")[0], cwd, into))
+        told = lambda text: text.replace(str(self.desk.handoff.resolve()), "HANDOFF").split(": first run")[0]
+        self.made.append((told(command.replace(f" --session-id {session}", "").replace("env -u CLAUDE_CONFIG_DIR ", "")), "" if prompted else told(prompt), cwd, into))
         if self.opens:
             opened()
             self.desk.ends()
@@ -537,17 +543,35 @@ def picks(desk: Desk, on: dict, **more) -> tuple[int, dict]:
     return desk.hub.handoff.hand_off({"unit": ORCHESTRATOR, **desk.box(), "offer": "hand-off", "on": on, **more})
 
 
-@pytest.mark.parametrize("on, command", [
-    (NEURAL, "agy --model gemini-4-neon --effort low --prompt-interactive 'Continue from HANDOFF"),
-    ({"harness": "agy"}, "agy --prompt-interactive 'Continue from HANDOFF"),
-    ({"model": "sonnet"}, "claude --model sonnet --effort high --permission-mode plan"),
-    ({"effort": "low"}, "claude --model claude-opus-5-5 --effort low --permission-mode plan"),
+@pytest.mark.parametrize("on, command, typed", [
+    (NEURAL, "agy --model gemini-4-neon --effort low --prompt-interactive 'Continue from HANDOFF", ""),
+    ({"harness": "agy"}, "agy --prompt-interactive 'Continue from HANDOFF", ""),
+    ({"model": "sonnet"}, "claude --model sonnet --effort high --permission-mode plan", "Continue from HANDOFF"),
+    ({"effort": "low"}, "claude --model claude-opus-5-5 --effort low --permission-mode plan", "Continue from HANDOFF"),
 ])
-def test_a_hand_off_goes_on_in_what_was_picked_in_the_same_pane_and_the_rest_as_it_ran(desk: Desk, launches: Launches, on: dict, command: str) -> None:
+def test_a_hand_off_goes_on_in_what_was_picked_in_the_same_pane_and_the_rest_as_it_ran(desk: Desk, launches: Launches, on: dict, command: str, typed: str) -> None:
     status, answer = picks(desk, on)
     assert (status, answer["unit"]) == (200, WORKER)
-    assert launches.made == [(command, desk.alpha, "%7")]
+    assert launches.made == [(command, typed, desk.alpha, "%7")]
     assert desk.terminal.sent == [], "no /clear in a session that ends"
+
+
+def test_an_effort_the_session_ran_at_is_left_out_where_the_model_picked_does_not_take_it(desk: Desk, launches: Launches) -> None:
+    claude = desk.hub.handoff.front_end.SHOWN["claude"]
+    desk.patch.setattr(claude, "OFFERED", {**claude.OFFERED, "haiku": ("low",)})
+    picks(desk, {"model": "haiku"})
+    assert launches.made[0][0] == "claude --model haiku --permission-mode plan"
+
+
+@pytest.mark.parametrize("ran_under, on", [(".claude", {"account": ".claude-work"}), (".claude-work", {})])
+def test_a_hand_off_starts_under_the_account_picked_else_under_the_one_it_ran_under(desk: Desk, launches: Launches, ran_under: str, on: dict) -> None:
+    work = desk.w.home / ".claude-work"
+    (work / "projects").mkdir(parents=True)
+    if ran_under == work.name:
+        (desk.w.home / ".claude/sessions").rename(work / "sessions")
+        desk.ends = lambda: next((work / "sessions").glob("the-process*")).unlink()
+    picks(desk, {"effort": "low", **{k: str(desk.w.home / v) for k, v in on.items()}})
+    assert f"CLAUDE_CONFIG_DIR={work} " in launches.made[0][0]
 
 
 @pytest.mark.parametrize("on, why", [
@@ -572,11 +596,23 @@ def test_what_was_picked_at_work_is_kept_until_the_turn_has_ended(desk: Desk, la
 
 def test_a_hand_off_that_would_end_what_the_session_left_running_waits_for_it(desk: Desk, launches: Launches) -> None:
     desk.runs("shell")
+    assert (desk.box()["background"], "unheard" in desk.box()) == (True, False), "a /clear would carry it over"
     assert picks(desk, {"effort": "low"}) == (200, {"kept": True})
     assert (desk.looks(), desk.box()["unheard"], launches.made) == (False, True, [])
     desk.runs("idle")
     desk.looks()
     assert len(launches.made) == 1
+
+
+def test_what_was_picked_and_taken_back_as_it_comes_due_starts_nothing_then_or_later(desk: Desk, launches: Launches) -> None:
+    desk.runs("busy")
+    picks(desk, NEURAL)
+    desk.runs("idle")
+    desk.terminal.looked_at = lambda: desk.press("take-back")
+    desk.looks()
+    desk.terminal.looked_at = lambda: None
+    desk.looks()
+    assert (launches.made, desk.terminal.sent, "kept" in desk.box()) == ([], [], False)
 
 
 def test_a_draft_is_not_lost_with_the_process_it_was_typed_into(desk: Desk, launches: Launches) -> None:
@@ -611,9 +647,7 @@ def test_a_kept_hand_off_whose_line_was_not_typed_says_so_in_the_session_it_star
 
 
 def test_a_message_sent_while_another_program_starts_goes_to_it_after_its_first_prompt(desk: Desk, launches: Launches) -> None:
-    waits = threading.Event()
-    wait_for = desk.hub.handoff.changed.wait_for
-    desk.patch.setattr(desk.hub.handoff.changed, "wait_for", lambda over: wait_for(lambda: over() or waits.set()))
+    waits = desk.message_waits()
     desk.patch.setattr(desk.hub.panes, "tmux", lambda *args, **__: subprocess.CompletedProcess("tmux", 0, str(desk.pid), ""))
     with ThreadPoolExecutor() as pool:
         sent: list[Future] = []

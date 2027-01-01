@@ -590,9 +590,9 @@
   .reply .handoff a { color: var(--accent); text-decoration: none; } .reply .handoff a:hover { text-decoration: underline; }
   .reply .handoff button { padding: 2px 9px; white-space: nowrap; border: 1px solid var(--accent); border-radius: var(--radius); color: var(--accent); }
   .reply .handoff button:hover { background: var(--wash); }
-  .reply .handoff select { max-width: 22ch; padding: 2px 4px; font: inherit; color: var(--muted); background: var(--ground-2); border: 1px solid var(--edge); border-radius: var(--radius); }
+  .reply .handoff select { max-width: 22ch; cursor: pointer; padding: 2px 4px; font: inherit; color: var(--muted); background: var(--ground-2); border: 1px solid var(--edge); border-radius: var(--radius); }
   .reply .handoff select.picked { color: var(--body); }
-  .reply .handoff select:focus-visible { outline: none; border-color: var(--accent); }
+  .reply .handoff select:is(:hover, :focus-visible) { outline: none; border-color: var(--accent); }
   .reply .handoff .failed { color: var(--accent-2); }
   .reply .handoff button.behind { border-color: var(--edge); color: var(--muted); }
   /* the acts: a file attached, its tmux pane gone to or closed; each an icon and a

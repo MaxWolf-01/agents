@@ -100,6 +100,8 @@ export interface Handoff {
   jobs?: { job: string; command: string }[];
   /** The base harness the session runs on, where a hand-off may pick what it goes on in. */
   harness?: string;
+  /** It left something running, which a hand-off that goes on in something else waits for. */
+  background?: boolean;
   /** A hand-off kept since `waits`, `held` where it was due and refused; `failed` where one stopped after its /clear, `asked` when a request was typed that
    * still waits its turn. */
   kept?: { asked?: number; waits?: number; held?: string; failed?: string; on?: GoesOn };

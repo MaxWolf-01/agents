@@ -90,7 +90,7 @@ const OFFERS: Record<Handoff["offer"], { button: string; title: string }> = {
 };
 export const offerOf = (u: Box["u"]): Handoff | null => (u?.unreachable ? null : u?.handoff ?? null);
 /** Which offer it is: a refused hand-off stays said while the box offers what it offered then. */
-export const offerKey = (u: Box["u"]): string => JSON.stringify(offerOf(u) && [offerOf(u)!.offer, offerOf(u)!.path, offerOf(u)!.at, !!offerOf(u)!.behind, !!offerOf(u)!.unheard, offerOf(u)!.jobs, offerOf(u)!.kept]);
+export const offerKey = (u: Box["u"]): string => JSON.stringify(offerOf(u) && [offerOf(u)!.offer, offerOf(u)!.path, offerOf(u)!.at, !!offerOf(u)!.behind, !!offerOf(u)!.unheard, !!offerOf(u)!.background, offerOf(u)!.jobs, offerOf(u)!.kept]);
 export const working = (u: Box["u"]): boolean => u?.state !== "idle";
 /** What a kept hand-off goes on in, where that was picked, and waits for. */
 function waitsFor(u: Box["u"], o: Handoff, choice: Choice | null): string {
@@ -106,7 +106,7 @@ export const offerShows = (u: Box["u"], confirming: boolean, choice: Choice | nu
  * first), and offered to update beside that; so is one from a session whose command left running would tell the new context nothing of its
  * end, with no update. While it is at work, a press on hand off is kept instead, with nothing to confirm, as it waits for a fresh handoff;
  * a kept one says what it waits for, and is taken back. Beside hand off stands what it goes on in (`choice`), `on` what of it was picked: one that
- * goes on in something else ends what the session left running, so it waits for that, with nothing to confirm. */
+ * goes on in something else ends what the session left running, so it is kept until that has ended, as one pressed at work is. */
 export function offerRow(u: Box["u"], confirming = false, choice: Choice | null = null, on: GoesOn = {}): El<OfferDo>[] {
   const o = offerOf(u), jobs = o?.jobs ?? [];
   if (!o) return [];
@@ -123,8 +123,9 @@ export function offerRow(u: Box["u"], confirming = false, choice: Choice | null 
   const link = h("a", { href: o.url!, textContent: "handoff", title: `${o.path}\n${o.behind ? "written before your last message" : o.offer === "update" ? "edited since its commit" : "committed"}`, do: { read: o.url! } });
   const update = o.behind || o.offer === "update" ? [request("update")] : [];
   if (waits) return [link, ...carried, ...waits, ...update];
-  if (working(u) && o.offer === "hand-off") return [...failed, link, ...carried, go("hand-off", `once its turn has ended and its handoff is up to date: ${handsOff}`), ...chosen, ...update];
-  if (!o.behind && (!o.unheard || changes)) return [...failed, link, ...carried, ...(update.length ? update : [go(o.offer, handsOff), ...chosen])];
+  const keptUntil = working(u) ? "its turn has ended" : changes && o.background ? "what it left running has ended" : "";
+  if (keptUntil && o.offer === "hand-off") return [...failed, link, ...carried, go("hand-off", `once ${keptUntil} and its handoff is up to date: ${handsOff}`), ...chosen, ...update];
+  if (!o.behind && !o.unheard) return [...failed, link, ...carried, ...(update.length ? update : [go(o.offer, handsOff), ...chosen])];
   const asks = h("button", { type: "button", className: "behind", textContent: confirming ? "hand off anyway? again to confirm" : OFFERS["hand-off"].button,
     title: `${o.unheard ? "a command it left running still runs, and the new context will not hear of its end\n" : ""}${handsOff}`,
     do: confirming ? { handOff: o, as: "hand-off" as const, ...(changes && { on }) } : { confirm: true as const } });
@@ -187,7 +188,7 @@ export const sentSaid = (a: Answer & { stuck?: boolean }, staged = 0): Said => a
   : !a.ok ? refused(`not sent: ${a.error}`) : { text: `sent to tmux pane ${a.pane}${staged ? ` · ${staged} staged, not sent` : ""}` };
 /** What is said while the hub works on a press. */
 export const askingWords = (as: Asks, u: Box["u"], changes = false): string => as === "take-back" ? "taking the hand-off back" : as !== "hand-off" ? `asking the session to ${as} its handoff`
-  : working(u) ? "keeping the hand-off for the end of its turn" : changes ? "handing off: what you picked starts in its pane, then picks up the handoff" : "handing off: /clear, then the new context picks up the handoff";
+  : working(u) ? "keeping the hand-off for the end of its turn" : changes && offerOf(u)?.background ? "keeping the hand-off until what it left running has ended" : changes ? "handing off: what you picked starts in its pane, then picks up the handoff" : "handing off: /clear, then the new context picks up the handoff";
 /** What a hand-off came to where it did not end in the new context, whose `unit` the answer names: a step refused after the /clear started it
  * is for that one's box to say; one kept or taken back, its offer says. */
 export const handedSaid = (a: Answer & { asked?: string; queued?: boolean; unit?: string }, as: Asks): Said | null =>
@@ -231,9 +232,9 @@ export function hostMovedSaid(a: Answer & { taken?: unknown[]; released?: unknow
   return `moved ${taken} of ${from}'s sessions to ${to}${more > 0 ? `; ${more} more released, taken over at their resume: ${a.pulled}` : ""}`
     + (a.refused?.length ? `; refused: ${a.refused.map((r) => `${r.title} (${r.error})`).join("; ")}` : "");
 }
-/** What a launch's host is at: the new window's shell loading the project's environment, however long that takes, then the base harness
- * starting there. */
-export const LAUNCH_WORDS: Record<string, string> = {
-  environment: "the new tmux window's shell is loading the project's environment; the session starts once it has",
-  session: "started in a new tmux window, waiting for the session to register there",
-};
+/** What a launch's host is at: the shell of the new window, or of the session's own pane, loading the project's environment, however long that
+ * takes, then the base harness starting there. */
+export const launchWords = (phase: string, inPane = false): string | undefined => ({
+  environment: `the ${inPane ? "pane's new shell" : "new tmux window's shell"} is loading the project's environment; the session starts once it has`,
+  session: `started in ${inPane ? "its pane" : "a new tmux window"}, waiting for the session to register there`,
+})[phase];

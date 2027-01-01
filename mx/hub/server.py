@@ -1378,7 +1378,7 @@ ROUTES = (
           ({"place", "at"}, where it is pinned), "started" (when the hub first saw it), "prompted" (when the user last sent its session a prompt), "project" (its
           tracker's repo, else the directory its session runs in),
           "handoff" (what its box offers: {"offer", "path"?, "url"?, "at"?, its last commit,
-          "harness"?, what it runs on, where the hand-off may pick another, "behind"?, a prompt sent since that commit or a newer handoff asked for, "unheard"?, what it left running would tell the new
+          "harness"?, what it runs on, where the hand-off may pick another, "background"?, it left something running that such a hand-off waits for, "behind"?, a prompt sent since that commit or a newer handoff asked for, "unheard"?, what it left running would tell the new
           session nothing of its end, "kept"?: {"waits"?, since when a hand-off is kept, "held"?, why it was refused though due,
           "failed"?, where one stopped after its /clear, "asked"?, when a request was typed that still waits its turn}}, as above),
           "background" (its session's jobs that still run, the oldest first: [{"what", the job's name,
