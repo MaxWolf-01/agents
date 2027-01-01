@@ -66,7 +66,7 @@ export const clock = (t) => `${two(date(t).getHours())}:${two(date(t).getMinutes
 /** @param {number} t */
 export const midnight = (t) => date(t).setHours(0, 0, 0, 0) / 1000;
 /** The midnight after the day of `t`, on a day of 23 or 25 hours too. @param {number} t */
-export const nextDay = (t) => midnight(midnight(t) + 1.5 * DAY);
+const nextDay = (t) => midnight(midnight(t) + 1.5 * DAY);
 /** @param {number} t @param {number} now */
 const daysOff = (t, now) => Math.round((midnight(t) - midnight(now)) / DAY);
 /** @param {number} t */
@@ -76,7 +76,7 @@ export const when = (t, now) => `${daysOff(t, now) === 0 ? "today" : Math.abs(da
 /** @param {number} t @param {number} now */
 export const dayName = (t, now) => ({ 0: "Today", "-1": "Yesterday", 1: "Tomorrow" })[daysOff(t, now)] ?? `${weekday(t)} ${date(t).getDate()} ${MONTHS[date(t).getMonth()]}`;
 /** @param {number} t */
-export const wholeHour = (t) => Math.round(t / HOUR) * HOUR;
+const wholeHour = (t) => Math.round(t / HOUR) * HOUR;
 /** A moment as `drain set --by` takes it, with the zone it was picked in, since the drain may run in another. @param {number} t */
 export function moment(t) {
   const d = date(t), off = -d.getTimezoneOffset(), at = Math.abs(off);
