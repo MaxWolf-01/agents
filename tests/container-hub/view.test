@@ -2482,6 +2482,24 @@ def with_plugin_page(w: World) -> Pane:
     return p
 
 
+def drag_the_edge(v, dy: float) -> None:
+    """Drag the box's top edge by `dy`, pressed again only where it moved between the look and the press, as it does when a refusal
+    under the box goes after its seconds."""
+    edge = lambda: v.locator("#box-grip").bounding_box()
+    while True:
+        grip = edge()
+        x, y = grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2
+        v.mouse.move(x, y)
+        v.mouse.down()
+        if v.evaluate("document.body.classList.contains('resizing')"):
+            break
+        v.mouse.up()
+        if edge() == grip:
+            raise RuntimeError("the box's edge was pressed and did not take it")
+    v.mouse.move(x, y + dy, steps=5)
+    v.mouse.up()
+
+
 @scenario
 def replies_in_the_session_box(w: World) -> None:
     """a-question-is-replied-to-with-a-quote: a reply to a question the user asked is typed in the hub's box under its quote,
@@ -2549,19 +2567,10 @@ def replies_in_the_session_box(w: World) -> None:
     page().evaluate("document.querySelector('.turn').open = false")
     v.locator("#session-box .quoted").nth(0).click()
     settles("a click on a quote opens the turn that asked", True, lambda: page().evaluate("document.querySelector('.turn').open"))
-
-    def takes_the_edge() -> dict | None:
-        """Where the edge was pressed; None where it moved first, as when the line on the failed send goes after its seconds."""
-        grip = v.locator("#box-grip").bounding_box()
-        v.mouse.move(grip["x"] + 50, grip["y"] + 3)
-        v.mouse.down()
-        if v.evaluate("document.body.classList.contains('resizing')"):
-            return grip
-        v.mouse.up()
-    grip, tall = until(takes_the_edge, "the box's edge under the pointer"), line.bounding_box()["height"]
-    v.mouse.move(grip["x"] + 50, grip["y"] - 57)
-    v.mouse.up()
-    settles("a drag on the box's edge sizes the box's words, not a reply", True, lambda: abs(line.bounding_box()["height"] - tall - 60) <= 1)
+    tall, replies = line.bounding_box()["height"], [f.bounding_box()["height"] for f in fields().all()]
+    drag_the_edge(v, -60)
+    settles("a drag on the box's edge sizes the box's words, not a reply", (True, replies), lambda: (
+        abs(line.bounding_box()["height"] - tall - 60) <= 1, [f.bounding_box()["height"] for f in fields().all()]))
     v.locator("#box-grip").dblclick()
     intercept(v, "**/api/staged", held.append)
     render_session_page(p.session_page.parent)
@@ -2908,15 +2917,7 @@ def the_session_box(w: World) -> None:
     height = lambda: box.bounding_box()["height"]
     near = lambda want: abs(height() - want) <= 1
     natural = height()
-
-    def drag(dy: float) -> None:
-        grip = v.locator("#box-grip").bounding_box()
-        x, y = grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2
-        v.mouse.move(x, y)
-        v.mouse.down()
-        v.mouse.move(x, y + dy, steps=5)
-        v.mouse.up()
-    drag(-100)
+    drag_the_edge(v, -100)
     settles("a drag up on the box's top edge makes it taller by as much", True, lambda: near(natural + 100))
     fresh = w.fresh_tab(f"(() => {{ try {{ return !!{area}; }} catch {{ return false; }} }})()")
     check("...and a tab opened afresh has it as tall, and the rail as large", (True, "1.1"),
