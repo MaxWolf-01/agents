@@ -4,7 +4,7 @@
 // VPS cannot open a connection to max's machines, so the one the hypervisor runs on pulls.
 
 import { existsSync } from "node:fs";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import path from "node:path";
 import { run } from "./run.ts";
@@ -72,12 +72,6 @@ async function takeKey(key: string, secret: string): Promise<void> {
 	const text = await run("sops", ["decrypt", secret]).catch((error: Error) => {
 		throw new Error(`no mailbox key at ${key}, and the one in max's secrets cannot be read: ${error.message}`);
 	});
-	const coming = `${key}.${process.pid}`;
-	try {
-		await mkdir(path.dirname(key), { recursive: true, mode: 0o700 });
-		await writeFile(coming, text, { mode: 0o600 });
-		await rename(coming, key);
-	} finally {
-		await rm(coming, { force: true });
-	}
+	await mkdir(path.dirname(key), { recursive: true, mode: 0o700 });
+	await writeFile(key, text, { mode: 0o600 });
 }
