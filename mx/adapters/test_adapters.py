@@ -7,6 +7,7 @@ payload its base harness writes, as that base harness writes it.
 """
 
 import ast
+import json
 import re
 import subprocess
 import sys
@@ -105,6 +106,24 @@ def test_an_adapter_defines_every_function_of_each_operation_it_implements() -> 
         if lacks := sorted(f for f in needed if not hasattr(adapter, f)):
             missing[name] = lacks
     assert missing == {}
+
+
+def test_every_adapter_says_which_tools_message_another_session_and_in_which_version_that_was_looked_up() -> None:
+    """An empty MESSAGES_BY says that none does."""
+    assert [name for name, adapter in ADAPTERS.items()
+            if not isinstance(getattr(adapter, "MESSAGES_BY", None), tuple) or not re.match(r"\d+\.\d", getattr(adapter, "LOOKED_UP_IN", ""))] == []
+
+
+def test_a_hook_stands_before_every_tool_that_messages_another_session() -> None:
+    """One of the adapter's own, in a manifest of its base harness."""
+    unheld = {}
+    for name, adapter in ADAPTERS.items():
+        manifests = [json.loads(text_of(Path(file))) for file in adapter.ELSEWHERE if Path(file).name == "hooks.json"]
+        entries = [entry for manifest in manifests for named in ([manifest["hooks"]] if "hooks" in manifest else manifest.values()) for entry in named.get("PreToolUse", [])]
+        matchers = {entry["matcher"] for entry in entries if any(f"{name}_message." in hook["command"] for hook in entry["hooks"])}
+        if missing := [tool for tool in adapter.MESSAGES_BY if not any(re.fullmatch(matcher, tool) for matcher in matchers)]:
+            unheld[name] = missing
+    assert unheld == {}
 
 
 def clashing(modules: list[str], names: set[str] | None = None) -> dict[str, list[str]]:
