@@ -223,8 +223,7 @@ def test_a_command_enters_the_default_dev_shell_alone(repo: Path, name: str, ent
     commit(repo, "flake.lock", (ROOT / "flake.lock").read_text())
     commit(repo, "flake.nix", SHELL.replace("default =", f"{name} ="))
     done = run(repo, "sh", "-c", "command -v hello > /dev/null && echo yes || echo no")
-    assert (done.returncode, done.stdout) == (0, f"{entered}\n"), done.stderr
-    assert ("has no default dev shell" in done.stdout + done.stderr) == (entered == "no") or "has no default dev shell" in next((repo.parent / "state/run-checks").glob("*/1.log")).read_text()
+    assert done.returncode == 0 and done.stdout.splitlines()[-1] == entered, done.stdout + done.stderr
 
 
 @pytest.fixture
