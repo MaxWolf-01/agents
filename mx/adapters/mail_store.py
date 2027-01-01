@@ -132,7 +132,7 @@ class MailStore:
         def opens(old: dict | None) -> dict | None:
             return {**old, "about": {**old["about"], "opened": by}} if waits(old) else None
         if opened := self.change(id, opens):
-            self.take_in(self.notice(opened["about"]), id)  # the notice goes last, as one that went first would have been taken by an older mx
+            self.drop(self.notice(opened["about"]), id)  # the notice goes last, as one that went first would have been taken by an older mx
 
     def judge(self, id: str, has_it: bool) -> None:
         """Ends one that was opened, or has it wait again."""
@@ -163,15 +163,17 @@ class MailStore:
 
     # --- how its files are brought together with it
 
+    def drop(self, path: Path, id: str) -> None:
+        """Removes a notice that a move or an end has left behind, or one that was cut off."""
+        def without(old: dict | None) -> dict | None:
+            if not (waits(old) and not old["about"].get("opened") and self.notice(old["about"]) == path):
+                self.gone(path)
+            return None
+        self.change(id, without)
+
     def take_in(self, path: Path, id: str) -> None:
-        if path.name == notice_name(id):
-            def without(old: dict | None) -> dict | None:
-                if old and not (waits(old) and not old["about"].get("opened") and self.notice(old["about"]) == path):  # left where a move or an end was cut off
-                    self.gone(path)
-                return None
-            if self.store.read("work", name_of(id)):
-                self.change(id, without)
-                return
+        if path.name == notice_name(id) and self.store.read("work", name_of(id)):
+            return self.drop(path, id)
         aside = path.with_name(f"older-{secrets.token_hex(4)}.json")  # taken in as any other, should this be cut off
         with contextlib.suppress(FileNotFoundError):  # another was faster, or its session has it
             path.rename(aside)
@@ -192,7 +194,7 @@ class MailStore:
                 self.write(to, about["message"])
             return {**old, "about": {**about, "notice": str(to.relative_to(self.root)), "boot": self.boot}}
         self.change(id, how)
-        self.take_in(was, id)  # which removes it where the notice has moved
+        self.drop(was, id)
 
     def write(self, at: Path, message: dict, file: Path | None = None) -> None:
         """Puts the notice there whole. A `file` that holds the message becomes it, so that no reader finds it twice."""

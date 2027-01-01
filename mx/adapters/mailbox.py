@@ -196,8 +196,6 @@ def short_id(msg: dict) -> str:
 def should_replace(existing: dict, incoming: dict) -> bool:
     """Whether `incoming` replaces `existing` in the same slot."""
     cur_id, new_id = str(existing.get("id", "")), str(incoming.get("id", ""))
-    if cur_id == new_id:
-        return False
     if is_reminder(new_id):
         if not is_reminder(cur_id):
             return False
@@ -262,8 +260,8 @@ def remove_job_mail(session_id: str, job_id: str, context_id: str = "") -> bool:
 
 def removed(session_id: str, context_id: str, which: Callable[[dict], bool]) -> bool:
     settle()
-    found = [(path, msg) for path, msg in list_messages(kept_for(session_id, context_id)) if which(msg)]
-    return any([store().end(path, msg["id"], "removed") for path, msg in found])
+    kept = store()
+    return any([kept.end(path, msg["id"], "removed") for path, msg in list_messages(kept_for(session_id, context_id)) if which(msg)])
 
 
 def mailboxes_for(session_id: str, context_id: str = "") -> list[Path]:
@@ -308,11 +306,12 @@ def open_letter(path: Path, letter: dict, by: dict | None = None) -> None:
 def took(ids: Iterable[str], keep: bool) -> None:
     """Their session has these messages on the disk, as its extension says. `keep` puts them among those it has read."""
     settle()
+    kept = store()
     for path, msg in list_messages(boxes()):
         if msg["id"] in ids:
             if keep:
                 keep_read(path.parent.name, msg)
-            store().end(path, msg["id"], READ)
+            kept.end(path, msg["id"], READ)
 
 
 def keep_read(session: str, msg: dict) -> None:
@@ -377,9 +376,10 @@ def clear_delivered(folders: list[Path], transcripts: list[Path]) -> list[tuple[
     until it is opened, so for one alone no transcript is read."""
     entries = list_messages(folders)
     already = seen_in_transcripts(transcripts, (msg["id"] for _, msg in entries if not msg.get("letter")))
+    kept = store()
     for path, msg in entries:
         if msg["id"] in already:
-            store().end(path, msg["id"], READ)
+            kept.end(path, msg["id"], READ)
     return [(path, msg) for path, msg in entries if msg["id"] not in already]
 
 
@@ -421,10 +421,11 @@ def expire_mail(now: float | None = None, jobs_dir: Path | None = None, ttl: flo
     at = time.time() if now is None else now
     jroot = jobs_root() if jobs_dir is None else jobs_dir
     expired: list[dict] = []
+    kept = store()
     for path, msg in list_messages(boxes()):
         if at - float(msg.get("at", at)) > ttl and not sender_of(msg):
             note_job_expired(jroot, msg, at)
-            store().end(path, msg["id"], "expired")
+            kept.end(path, msg["id"], "expired")
             expired.append(msg)
     old = []
     for place in files_root().glob("*"):
@@ -467,6 +468,9 @@ def _take_fresh(remaining: list[tuple[Path, dict]], holder: tuple[int, str] | No
     return sorted(fresh, key=lambda m: (float(m.get("at", 0)), m["id"]))
 
 
+taken: list[Path] = []  # the marks of what the hook of this process gives
+
+
 def this_hook() -> str:
     return f"{os.getpid()} {began(os.getpid())}"
 
@@ -486,15 +490,16 @@ def takes(mark: Path) -> bool:
         if is_given(mark):
             return False
         mark.write_text(this_hook())
+    taken.append(mark)
     return True
 
 
 def handed_over() -> None:
     """The hook of this process has answered, with the messages it took."""
-    for mark in mail_root().glob("*/.given-*"):
-        with contextlib.suppress(OSError):
-            if mark.read_text() == this_hook():
-                mark.write_text(unquote(mark.name.split("-", 3)[3]) + "\n")
+    while taken:
+        mark = taken.pop()
+        with contextlib.suppress(OSError):  # its mailbox is gone
+            mark.write_text(unquote(mark.name.split("-", 3)[3]) + "\n")
 
 
 def fitting(taken: list[dict], more: list[dict]) -> list[dict]:
