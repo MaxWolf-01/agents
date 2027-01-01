@@ -74,7 +74,7 @@ again later, and waits likewise. Once the lead has moved, the hypervisor runs be
                           "own": points an hour of everybody else this week, over a day at least,
                           "top": points an hour that 12 items at once use | null while not known,
                           "queued": [{"job", "items": int | null while not counted, "points": what they cost | null while not known}], in the order they run,
-                          "course": [[at, used]], this week's readings at each whole point,
+                          "course": [[at, used]], this week's readings at each whole point, and the last,
                           "last_week": {"used", "held": {by: hours of its last day}} | null}},
      "jobs": {job: {"budgets": [str], "cost": {budget: points an item}, "left": {budget: {"new", "backfill", "waiting"?, "away"?: why it was not counted anew}|{"error"}|null},
                     "held": {budget: why its next item does not start now, or null}, for a job with `due`,
@@ -357,16 +357,14 @@ class Watch:
 
     def run(self) -> None:
         log, last = Log(), None
-        notify, waiting = Inotify(DIR), select.poll()
-        waiting.register(notify.fd, select.POLLIN)
-        waiting.register(sys.stdout, 0)  # which still says that its other end is closed
+        notify = Inotify(DIR)
         while True:
             with log:
                 line = json.dumps(status(log.state, time.time()), ensure_ascii=False)
             if line != last:
                 print(line, flush=True)
                 last = line
-            if [fd for fd, _ in waiting.poll()] != [notify.fd]:
+            if readable([notify.fd], to=sys.stdout) != [notify.fd]:
                 return
             notify.drain()
 
@@ -602,7 +600,7 @@ class State:
     # ran and every rise.
     shown: dict = field(default_factory=lambda: {b: deque(maxlen=200) for b in BUDGETS})
     spans: dict = field(default_factory=lambda: {b: deque() for b in BUDGETS})
-    course: dict = field(default_factory=lambda: {b: deque() for b in BUDGETS})  # (at, used), a point or more apart
+    course: dict = field(default_factory=lambda: {b: deque() for b in BUDGETS})  # (at, used): the last read, and before it each a point or more past the one before
     lasted: dict = field(default_factory=dict)  # by (budget, job): how long its last items took
     costs: dict = field(default_factory=dict)  # what `cost` answered since a run last ended or a reading came
     left: dict = field(default_factory=dict)  # by (budget, job): its last count, None where not known
@@ -766,8 +764,9 @@ class State:
                         run.priced = run.priced and (run.budget != budget or run.since >= at)
                 self.attribute(budget, before, reading["used"], at, bool(reset))
             course = self.course[budget]
-            if not course or abs(reading["used"] - course[-1][1]) >= 1:
-                course.append((at, reading["used"]))
+            if len(course) > 1 and 0 <= course[-1][1] - course[-2][1] < 1 and course[-1][1] <= reading["used"]:
+                course.pop()
+            course.append((at, reading["used"]))
             while course and course[0][0] < at - self.keep:
                 course.popleft()
             held = self.held[budget]
@@ -1322,11 +1321,13 @@ def attend(child: subprocess.Popen, stop: int, within: float, run: str, writes: 
     return child.wait(), ended
 
 
-def readable(fds: list[int], within: float | None = None) -> list[int]:
-    """Which of the fds are readable, once one is or `within` seconds are over."""
+def readable(fds: list[int], within: float | None = None, to: IO | None = None) -> list[int]:
+    """Which of the fds are readable, once one is or `within` seconds are over, and the fd of `to` once nobody reads what is written to it."""
     waiting = select.poll()
     for fd in fds:
         waiting.register(fd, select.POLLIN)
+    if to:
+        waiting.register(to, 0)
     return [fd for fd, _ in waiting.poll(None if within is None else within * 1000)]
 
 

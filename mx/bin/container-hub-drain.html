@@ -59,7 +59,7 @@ h2 { margin-bottom: 6px; font: 600 17px/1.5 var(--font-body); color: var(--stron
 .item .t { flex: 1; min-width: 0; overflow-wrap: anywhere; } button.item .t { color: var(--strong); } .item .kind { color: var(--muted); font-size: 15px; } .when { font: 12.5px/1.5 var(--font-mono); color: var(--muted); white-space: nowrap; }
 .result { max-width: 44rem; padding: 4px 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .button { display: inline-flex; align-items: center; gap: 7px; margin-top: 8px; padding: 3px 11px 2px; border: 1px solid var(--edge); border-radius: var(--radius); font-size: 15px; } .button:hover { border-color: var(--accent); color: var(--accent); } .button svg.i { width: 14px; height: 14px; }
-.failed { padding-bottom: 16px; overflow-wrap: anywhere; } .failed ul { margin-top: 2px; list-style: none; color: var(--muted); font-size: 15px; } .failed li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.failed { padding-bottom: 16px; overflow-wrap: anywhere; } .failed p:first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; } .failed ul { margin-top: 2px; list-style: none; color: var(--muted); font-size: 15px; } .failed li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 1000px) { main, header { padding-inline: 20px; } .body { grid-template-columns: minmax(0, 1fr); gap: 28px; } .lever { flex-direction: column; gap: 8px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>

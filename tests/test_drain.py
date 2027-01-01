@@ -900,6 +900,16 @@ def test_items_that_failed_before_they_said_their_id_are_told_apart_by_title(own
     assert [(f["title"], f["times"]) for f in failed] == [("Kites", 2), ("Maps", 1)]
 
 
+def test_the_readings_of_a_week_are_kept_at_each_point_with_the_last_of_them(own) -> None:
+    course = lambda: [used for _, used in json.loads(own.says("done", BUDGET, "--json"))["course"]]
+    for used in (10, 10.4, 10.8, 11.2, 12.4, 12.9):
+        read(used)
+    assert course() == [10, 11.2, 12.4, 12.9]
+    read(0, resets_in=WEEK)
+    read(0.5, resets_in=WEEK)
+    assert course() == [10, 11.2, 12.4, 12.9, 0, 0.5]
+
+
 @pytest.mark.parametrize("before", [90, 1])
 def test_a_new_week_counts_only_what_the_drain_used_of_it(own, before: float) -> None:
     clock = [drain.time.time() - 60]
@@ -1809,11 +1819,12 @@ def test_a_watch_prints_a_line_a_change_and_none_where_nothing_changed(own, caps
     changes = iter([lambda: own.says("prompt", "videos"), lambda: put("left", job="x", budget=BUDGET, new=1, backfill=0)])
     seen = []
 
-    def change(*_) -> None:
+    def change(log: list[int], **_) -> list[int]:
         seen.append(capsys.readouterr().out)
         if not (do := next(changes, None)):
             raise KeyboardInterrupt
         do()
+        return log
 
     own.monkeypatch.setattr(drain, "readable", change)
     assert own.refuses("watch") == ""
