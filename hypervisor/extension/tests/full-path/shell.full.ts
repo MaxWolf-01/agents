@@ -25,9 +25,15 @@ const turns: Request[] = [];
 const anthropic = await standInAnthropic((request) => (isSummary(request) ? { text: "a line of memory" } : (turns.push(request), plan.shift() ?? { text: "ok" })));
 writeFileSync(path.join(agent, "models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: anthropic.url } } }));
 
-const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, HV_HOME: home, HV_STORE: `${store}/`, PI_OFFLINE: "1", ANTHROPIC_OAUTH_TOKEN: "sk-ant-oat01-own-sign-in" };
-for (const name of ["TMUX", "TMUX_PANE", "MX_SPAWNED", "JOB_TMUX_SOCKET", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"]) delete env[name];
+for (const [own, command] of [["bin", "with-secrets"], [".local/bin", "memex"], [".dotfiles/secrets/scripts", "lifelog"]] as const) {
+	mkdirSync(path.join(home, own), { recursive: true });
+	writeFileSync(path.join(home, own, command), "#!/bin/sh\n", { mode: 0o755 });
+}
+const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, HV_HOME: home, HV_STORE: `${store}/`, PI_OFFLINE: "1", ANTHROPIC_OAUTH_TOKEN: "sk-ant-oat01-own-sign-in", TZ: "UTC" };
+for (const name of ["TZDIR", "TMUX", "TMUX_PANE", "MX_SPAWNED", "JOB_TMUX_SOCKET", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"]) delete env[name];
 const tmux = (...args: string[]) => execFileSync("tmux", args, { env, encoding: "utf8", stdio: "pipe" });
+// As the service that restores the sessions after a boot starts it: with none of his commands on its PATH.
+execFileSync(realTmux, ["-L", path.basename(dir), "-f", "/dev/null", "new-session", "-d", "-s", "work", "sleep", "600"], { env: { ...env, PATH: path.dirname(execFileSync("sh", ["-c", "command -v sleep"], { encoding: "utf8" }).trim()) } });
 const ping = (text: string) => execFileSync(HV, ["tell", "--ping", text], { env, encoding: "utf8", timeout: 60_000 });
 const sessions = (input: string, ...args: string[]) => execFileSync(path.join(MX_BIN, "sessions"), args, { env, encoding: "utf8", input, timeout: 60_000 });
 const record = () => JSON.parse(sessions("", "records", "hypervisor")).sessions[0] as { id: string; names: string[]; contexts: object[] };
@@ -53,11 +59,13 @@ after(async () => {
 });
 
 test("the hypervisor's bash runs in max's environment without its own sign-in, a long output fills neither its context nor its memory, and a job's end starts a turn, after a restart too, as does a message to it by its name", { timeout: 300_000 }, async () => {
-	plan.push(bash('command -v job; pwd; env | grep -E "^(PI_CODING_AGENT_DIR|PI_CACHE_RETENTION|ANTHROPIC_)|own-sign-in"; echo looked'), bash("seq 200000"), { text: "looked" });
+	plan.push(bash('command -v job; pwd; env | grep -E "^(PI_CODING_AGENT_DIR|PI_CACHE_RETENTION|ANTHROPIC_)|own-sign-in"; echo looked; command -v with-secrets memex lifelog; date -d "2027-01-01 09:00" +%s; date -d @1782900000 +%H:%M'), bash("seq 200000"), { text: "looked" });
 	ping("look around");
 	await asked("the first turn", 3);
 	const [quick, long] = [turns[1]!, turns[2]!].map((request) => said(request).replaceAll("\\n", "\n"));
 	assert.ok(quick!.includes(`${MX_BIN}/job\n${home}\nlooked\n`), quick);
+	assert.ok(quick!.includes(`looked\n${home}/bin/with-secrets\n${home}/.local/bin/memex\n${home}/.dotfiles/secrets/scripts/lifelog\n`), quick);
+	assert.match(quick!, /\n1798790400\n12:00\n/, "a time it gives and one it is given are in max's zone, winter and summer");
 	assert.ok(long!.length < 2000 && long!.includes(".outputs/"), long!.slice(0, 2000));
 	const echoes = () => log().filter(({ kind, text }) => kind === "echo" && text.startsWith("bash: "));
 	assert.match(echoes()[0]!.text, /\nlooked\n/);

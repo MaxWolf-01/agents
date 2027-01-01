@@ -1,15 +1,17 @@
 // The seam to Jarvis: a message hv jarvis sends lands in Jarvis's inbox, and what Jarvis leaves in its outbox
-// reaches the hypervisor by `hv fetch`. ssh is a stand-in on PATH that runs the real mailbox script, the key's
+// reaches the hypervisor by `hv fetch`, on one machine. ssh is a stand-in on PATH that runs the real mailbox script, the key's
 // forced command, against a workspace in a scratch directory, as sshd would with the request in SSH_ORIGINAL_COMMAND.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
+import { fetchWhereItRuns } from "../src/hv-fetch.ts";
 import { fetchFromJarvis, type JarvisConfig, tellJarvis } from "../src/jarvis.ts";
+import { ELSEWHERE, HERE, OPEN } from "../src/leads.ts";
 
 const MAILBOX = fileURLToPath(new URL("../../jarvis-mailbox", import.meta.url));
 /** The biggest report the mailbox takes: its `max_bytes`. */
@@ -40,7 +42,7 @@ function laptopAndJarvis() {
 	const key = path.join(at, "key");
 	writeFileSync(key, "");
 	process.env.JARVIS_WORKSPACE = workspace;
-	const config: JarvisConfig = { host: "jarvis", key };
+	const config: JarvisConfig = { host: "jarvis", key, secret: path.join(at, "secret"), machine: "pc" };
 	return { config, workspace, store: path.join(at, "store"), outbox: path.join(workspace, "outbox/hypervisor") };
 }
 
@@ -75,22 +77,40 @@ test("Jarvis's messages, left while the laptop was off, are left for the hypervi
 	const left: { at: string; text: string }[] = [];
 	const leave = async (message: (typeof left)[0]) => void left.push(message);
 	await assert.rejects(fetchFromJarvis(config, () => Promise.reject(new Error("no inbox"))), /no inbox/);
-	assert.equal(readdirSync(outbox).length, 3, "what could not be left stays");
+	assert.equal(await fetchFromJarvis({ ...config, machine: "laptop" }, () => assert.fail("pc has them")), 0, "what one machine could not leave waits for it");
 	assert.equal(await fetchFromJarvis(config, leave), 2);
 	assert.deepEqual(left, [
 		{ at: "2026-10-13T21:00:00.000Z", text: "max asked me to tell you: no coding on Sunday." },
 		{ at: "2026-10-14T08:00:00.000Z", text: "The thesis deadline is in your calendar now." },
 	]);
-	assert.deepEqual(readdirSync(outbox), [".being-written.md"], "a message Jarvis is still writing stays for the next fetch");
+	assert.deepEqual(readdirSync(outbox).filter((name) => !name.startsWith(".held-")), [".being-written.md"], "a message Jarvis is still writing stays for the next fetch");
 	assert.equal(await fetchFromJarvis(config, leave), 0, "a fetched message arrives once");
-	assert.equal(mailbox(workspace, "fetch").stdout, "", "and an outbox Jarvis never made fetches nothing");
+	const fresh = laptopAndJarvis();
+	const none = mailbox(fresh.workspace, "fetch pc");
+	assert.deepEqual([none.status, none.stdout, existsSync(fresh.outbox)], [0, "", false], "an outbox Jarvis never made fetches nothing, and is not made for it");
+});
+
+test("of two machines that fetch at the same moment each message reaches one, and what a machine held and never deleted reaches the next after a day", async () => {
+	const { config, workspace, outbox } = laptopAndJarvis();
+	mkdirSync(outbox, { recursive: true });
+	const names = Array.from({ length: 40 }, (_, n) => `m${n}`);
+	for (const name of names) writeFileSync(path.join(outbox, name), name);
+	const got: string[] = [];
+	await Promise.all(["pc", "laptop"].map((machine) => fetchFromJarvis({ ...config, machine }, async ({ text }) => void got.push(text))));
+	assert.deepEqual(got.sort(), [...names].sort());
+
+	for (const name of ["a", "b"]) writeFileSync(path.join(outbox, name), name);
+	assert.equal(mailbox(workspace, "fetch pc").stdout.trim().split("\n").length, 2, "and pc dies before it has them");
+	const yesterday = new Date(Date.now() - 25 * 3600_000);
+	utimesSync(path.join(outbox, ".held-pc"), yesterday, yesterday);
+	assert.equal(await fetchFromJarvis({ ...config, machine: "laptop" }, async () => {}), 2);
 });
 
 test("the mailbox key runs tell, fetch and delete of an outbox message, and refuses a shell or any other path", () => {
 	const { workspace, outbox } = laptopAndJarvis();
 	mkdirSync(outbox, { recursive: true });
 	writeFileSync(path.join(workspace, "secret"), "x");
-	for (const request of [undefined, "", "bash", "cat /etc/shadow", "delete ../secret", "delete ../../workspace/secret", "delete *", "tell; rm -rf /"]) {
+	for (const request of [undefined, "", "bash", "cat /etc/shadow", "delete pc ../secret", "delete pc ../../workspace/secret", "delete pc *", "delete .. secret", "fetch", "fetch ../..", "fetch .held-pc", "tell; rm -rf /"]) {
 		const ran = mailbox(workspace, request, "hello");
 		assert.notEqual(ran.status, 0, `${request} is refused`);
 	}
@@ -105,8 +125,22 @@ test("an empty message and one over the mailbox's limit leave nothing in Jarvis'
 	assert.deepEqual(readdirSync(path.join(workspace, "inbox")), []);
 });
 
-test("without its key, hv jarvis says where the key should be", async () => {
-	const { config } = laptopAndJarvis();
-	const missing = { ...config, key: path.join(dir, "no-such-key") };
-	await assert.rejects(tellJarvis(missing, "hi"), /no mailbox key at .*no-such-key/);
+test("a machine without the mailbox key takes it from max's secrets, and says which is missing where they have none or cannot be read", async () => {
+	const { config, workspace } = laptopAndJarvis();
+	const fresh = { ...config, key: path.join(dir, "fresh/.ssh/hypervisor-jarvis") };
+	await assert.rejects(tellJarvis(fresh, "hi"), /no mailbox key at .*fresh.*, and none in max's secrets to take there \(.*secret\)/);
+	writeFileSync(config.secret, "sealed");
+	const sops = path.join(bin, "sops");
+	writeFileSync(sops, `#!/bin/sh\necho "no age key" >&2; exit 128\n`, { mode: 0o755 });
+	await assert.rejects(tellJarvis(fresh, "hi"), /cannot be read: .*no age key/);
+	assert.equal(existsSync(fresh.key), false);
+	writeFileSync(sops, `#!/bin/sh\n[ "$*" = "decrypt ${config.secret}" ] && echo "the key"\n`, { mode: 0o755 });
+	await tellJarvis(fresh, "hi");
+	assert.deepEqual([readFileSync(fresh.key, "utf8"), statSync(fresh.key).mode & 0o777], ["the key\n", 0o600]);
+	assert.equal(readdirSync(path.join(workspace, "inbox")).length, 1);
+});
+
+test("hv fetch brings Jarvis's messages only where the hypervisor runs, and says why not elsewhere or while that is open", async () => {
+	for (const said of [ELSEWHERE, OPEN]) assert.equal(await fetchWhereItRuns({ said, why: "pc leads" }, () => assert.fail("it fetched")), "Nothing fetched here: pc leads");
+	assert.equal(await fetchWhereItRuns({ said: HERE, why: "" }, async () => 2), "2 from Jarvis left in the hypervisor's inbox.");
 });

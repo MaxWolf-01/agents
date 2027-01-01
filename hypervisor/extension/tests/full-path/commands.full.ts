@@ -1,5 +1,5 @@
 // hv's own commands as the hypervisor runs them, from its shell, beside a stand-in for the hub and one for ssh that runs the
-// real mailbox script on a scratch workspace.
+// real mailbox script on a scratch workspace, and answers for another machine who leads.
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -20,14 +20,16 @@ test("hv lists what waits, judges it, keeps what he says matters, speaks in the 
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const [home, bin, workspace] = ["home", "bin", "workspace"].map((name) => path.join(dir, name)) as [string, string, string];
 	for (const made of [path.join(home, ".local/state/container-hub"), bin, path.join(workspace, "inbox"), path.join(workspace, "outbox/hypervisor")]) mkdirSync(made, { recursive: true });
-	writeFileSync(path.join(bin, "ssh"), `#!/usr/bin/env bash\nwhile [[ $1 == -* ]]; do shift 2; done\nshift\nSSH_ORIGINAL_COMMAND="$*" exec ${JSON.stringify(MAILBOX)}\n`, { mode: 0o755 });
+	writeFileSync(path.join(bin, "ssh"), `#!/usr/bin/env bash\nwhile [[ $1 == -* ]]; do shift 2; done\nhost=$1; shift\n[[ $host == jarvis ]] || { cat "${dir}/lead"; exit; }\nSSH_ORIGINAL_COMMAND="$*" exec ${JSON.stringify(MAILBOX)}\n`, { mode: 0o755 });
 	writeFileSync(path.join(dir, "key"), "");
+	writeFileSync(path.join(dir, "lead"), "lead=0 - -\n"); // what the other machine says of who leads
 	const id = "efefefef-0000-4000-8000-000000000009/Q1";
 	const ask = { handle: "Q1", kind: "question", written: 1_798_100_000, headline: "Does a third failure tell the user?", detail: "", recap: "", unblocks: "", options: [], links: [] };
 	const hub = await standInHub(t, { "/api/hub": { units: [{ unit: id.split("/")[0], session: id.split("/")[0], project: "app", title: "Upload retries", asks: [ask] }], life: { items: [], failed: [] }, queue: {}, peers: [] } });
 	await hub.start();
 	symlinkSync(hub.config.socket, path.join(home, ".local/state/container-hub/hub.sock"));
-	const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, HV_STORE: hub.store, HV_JARVIS_KEY: path.join(dir, "key"), JARVIS_WORKSPACE: workspace };
+	const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, HV_STORE: hub.store, HV_JARVIS_KEY: path.join(dir, "key"), JARVIS_WORKSPACE: workspace, MACHINES_FILE: path.join(dir, "machines.json") };
+	writeFileSync(env.MACHINES_FILE!, JSON.stringify([hostname(), "elsewhere"].map((name) => ({ name, ssh: name, queue: "/mx/bin/queue" }))));
 	for (const name of ["TMUX", "TMUX_PANE"]) delete env[name];
 	const hv = (args: string[], input = "") => new Promise<{ code: number; out: string; err: string }>((resolve) => {
 		const child = execFile(HV, args, { env, encoding: "utf8" }, (error, out, err) => resolve({ code: error ? Number(error.code) : 0, out, err }));
@@ -62,8 +64,13 @@ test("hv lists what waits, judges it, keeps what he says matters, speaks in the 
 	const answer = path.join(workspace, "outbox/hypervisor/answer.md");
 	writeFileSync(answer, "It is.\nAll day.\n");
 	utimesSync(answer, new Date("2026-12-20T09:00:00Z"), new Date("2026-12-20T09:00:00Z"));
+	const host = path.join(home, ".config/hypervisor/host");
+	mkdirSync(path.dirname(host), { recursive: true });
+	writeFileSync(host, "elsewhere\n");
+	assert.match((await hv(["fetch"])).out, /^Nothing fetched here: the hypervisor runs on elsewhere until the lead has first moved/);
+	writeFileSync(host, `${hostname()}\n`);
 	assert.equal((await hv(["fetch"])).out.trim().split("\n").at(-1), "1 from Jarvis left in the hypervisor's inbox.");
-	assert.deepEqual(readdirSync(path.dirname(answer)), []);
+	assert.deepEqual(readdirSync(path.dirname(answer), { recursive: true }), [`.held-${hostname()}`], "no message is left there");
 	const told = readdirSync(path.join(hub.store, "inbox")).map((name) => JSON.parse(readFileSync(path.join(hub.store, "inbox", name), "utf8")));
 	assert.deepEqual(told.map(({ from, text, ping }) => [from, text, ping]), [["jarvis", "(written Sun, 20 Dec 2026, 10:00 CET) It is.\nAll day.", false]]);
 
@@ -79,4 +86,9 @@ test("hv lists what waits, judges it, keeps what he says matters, speaks in the 
 	const { body, letter } = JSON.parse(readFileSync(path.join(box, readdirSync(box)[0]!), "utf8"));
 	assert.equal(letter, true);
 	assert.ok(readFileSync(/Attached: `~\/([^`]+)`/.exec(body)![1]!.replace(/^/, `${home}/`), "utf8").includes(long));
+
+	writeFileSync(answer, "And Saturday.\n");
+	writeFileSync(path.join(dir, "lead"), `lead=1 elsewhere ${hostname()}\n`); // it moved while this machine slept
+	assert.match((await hv(["fetch"])).out, /^Nothing fetched here: elsewhere leads/);
+	assert.ok(readdirSync(path.dirname(answer)).includes("answer.md"));
 });

@@ -11,6 +11,7 @@
 # keeps whatever the file holds.
 # It runs on the machine that leads (`leader --help`): on any other, a start is refused, and one that runs ends once another machine leads.
 # `hv stop` ends it, and waits until it has let go of its memory; it stays off until it is started.
+# Whatever else ends it, a quit in its window too, `hv keep` starts it again, which a systemd user service runs (`hv keep --help`).
 # `hv account` prints the account it runs on, personal unless set; `hv account <name>` sets it, and starts the hypervisor
 # again on it where it runs.
 #
@@ -27,6 +28,13 @@
 # `hv talk` opens a talk by voice about what waits on max (`hv talk --help`).
 # `hv mail` prints what the hypervisor and Jarvis sent each other, as one timeline (`hv mail --help`).
 set -euo pipefail
+
+# Each of those that start it (ssh, the hub, a unit, the drain) has a PATH of its own, which tmux hands on to pi and pi to its commands.
+for dir in ~/.nix-profile/bin "/etc/profiles/per-user/${USER:-$(id -un)}/bin" ~/.local/bin ~/bin ~/.dotfiles/secrets/scripts /run/wrappers/bin /run/current-system/sw/bin /usr/bin /bin; do
+	[[ :$PATH: == *":$dir:"* ]] || PATH+=:$dir
+done
+export PATH
+
 case ${1:-} in -h|--help) awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/,""); print}' "$0"; exit 0 ;; esac
 
 here=$(dirname "$(readlink -f "$0")")
@@ -40,9 +48,17 @@ export PI_CODING_AGENT_DIR=$store/optchat-pi
 # The id mx knows it by, as extension/src/config.ts works it out.
 session=hypervisor-$(printf %s "$memory" | sha256sum | head -c 12)
 
+lead=${LEAD_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/mx/lead}
+# There from a start to the next `hv stop`. It is this machine's own, where the store moves with the lead.
+on=$lead/hypervisor-on
+
+# One at a time starts the hypervisor or ends it, until `exec 9>&-` or this script's end. What may outlive this script, a tmux
+# server above all, is started with 9>&-.
+one_at_a_time() { mkdir -p "$lead"; exec 9>"$lead/hypervisor.lock"; flock 9; }
+
 # The pane pi runs in, as `<pane id> <pid>`; nothing where it does not run. Told by what a pane was started with: one
 # that tmux-resurrect brought back was started with a shell, and max may split the window beside pi.
-pi_pane() { tmux list-panes -t =hypervisor:=hv -F '#{pane_id} #{pane_pid} #{pane_start_command}' 2>/dev/null | awk '/pi-coding-agent/ {print $1, $2; exit}'; }
+pi_pane() { tmux list-panes -t =hypervisor:=hv -F '#{pane_id} #{pane_pid} #{?pane_dead,,#{pane_start_command}}' 2>/dev/null | awk '/pi-coding-agent/ {print $1, $2; exit}'; }
 running() { [[ -n $(pi_pane) ]]; }
 
 # pi's sign-in on account $1, from max's secrets. Exits 1 where the file cannot be read, and returns 1 where the account has no token.
@@ -108,6 +124,9 @@ end_pi() {
 }
 
 if [[ ${1:-} == stop && $# -eq 1 ]]; then
+	[[ -e $on ]] || running || exit 0
+	one_at_a_time
+	rm -f "$on"
 	read -r _ pid < <(pi_pane) || exit 0
 	end_pi "$pid"
 	exit
@@ -126,6 +145,7 @@ if [[ ${1:-} == account ]]; then
 	fi
 	account=$2
 	echo "$account" >"$store/account"
+	one_at_a_time
 	read -r again pid < <(pi_pane) || exit 0
 	# Else the pane closes with pi, and the window with its last pane.
 	tmux set-option -p -t "$again" remain-on-exit on
@@ -179,10 +199,12 @@ if [[ ${1:-} == rank ]]; then
 		echo "hv: the hypervisor does not run, and no tmux server does to start it in; open a terminal with tmux first" >&2
 		exit 1
 	fi
+	# Before the message is left, which nobody here would read.
+	running || "$here/../bin/leader" _may || exit
 	tell --wake --sender "what waits on max" <<<"max wants it ranked now, by your skill ranking."
 	exit
 fi
-if [[ ${1:-} =~ ^(fetch|mail|waiting|judge|matters|say|jarvis)$ ]]; then
+if [[ ${1:-} =~ ^(fetch|keep|mail|waiting|judge|matters|say|jarvis)$ ]]; then
 	command=$1
 	shift
 	HV_STORE=$store HV_PROFILE=$profile exec node "$extension/src/hv-$command.ts" "$@"
@@ -212,6 +234,9 @@ fi
 
 # `hv start --here [pi's options]` runs pi in the place of the process that asks, which is how the running one takes on new code.
 in_place=
+# `hv start --kept` is `hv keep`'s: it prints the process the hypervisor runs in, started where it did not run. Where it is to stay
+# off, or there is no tmux server to start it in, it says that on stderr alone.
+kept=
 if [[ ${1:-} == start && ${2:-} == --here ]]; then
 	in_place=1
 	shift 2
@@ -219,11 +244,19 @@ elif [[ ${1:-} == start && $# -eq 1 ]]; then
 	! running || exit 0
 	detached=1
 	set --
+elif [[ ${1:-} == start && ${2:-} == --kept && $# -eq 2 ]]; then
+	kept=1 detached=1
+	set --
+	[[ -e $on ]] || { echo "the hypervisor was not started here, or hv stop ended it" >&2; exit 0; }
+	tmux list-sessions >/dev/null 2>&1 || { echo "no tmux server runs to start it in" >&2; exit 0; }
+	# A server that is still being filled with the saved sessions holds the session 0 and this lock (nix/home/tmux-restore.sh in the dotfiles).
+	! tmux has-session -t =0 2>/dev/null || timeout 60 tmux wait-for -L tmux-restore \; wait-for -U tmux-restore
+	read -r _ pid < <(pi_pane) && { echo "$pid"; exit; }
 fi
 
 # Anything else would start the TUI, which a typo, or a timer running a subcommand this hv lacks, must not.
 if [[ -z $in_place && $# -gt 0 && $1 != explore ]]; then
-	echo "hv: no command $1; hv alone starts the hypervisor or attaches to it, beside hv start, hv stop, hv account, hv tell, hv rank, hv waiting, hv judge, hv matters, hv say, hv jarvis, hv talk, hv fetch, hv mail and hv explore (each takes --help)" >&2
+	echo "hv: no command $1; hv alone starts the hypervisor or attaches to it, beside hv start, hv stop, hv account, hv tell, hv rank, hv waiting, hv judge, hv matters, hv say, hv jarvis, hv talk, hv fetch, hv keep, hv mail and hv explore (each takes --help)" >&2
 	exit 2
 fi
 
@@ -235,12 +268,19 @@ fi
 # `leader` itself is broken, what runs goes on; newcode.ts tells the two apart by the exit.
 { [[ -z $in_place ]] && running; } || "$here/../bin/leader" _may || exit
 
+# It is wanted here from now on, whether or not this start takes. A try of new code asks for none.
+wanted() { mkdir -p "$lead"; : >"$on"; }
+if [[ -n $in_place ]]; then [[ $# -gt 0 ]] || (one_at_a_time; wanted); elif [[ -z $kept ]]; then wanted; fi
+
 # A try of new code (`--here --help`) installs nothing, since an install may be what it was tried for.
 [[ -n $in_place && $# -gt 0 || -d $extension/node_modules/memtree ]] || npm ci --prefix "$extension" --no-audit --no-fund
 export HV_STORE=$store HV_PROFILE=$profile
 mkdir -p "$PI_CODING_AGENT_DIR"
 # In a shell of its own where it runs already: its sign-in is there, and a secret that cannot be read is not to end it.
-if [[ -z $in_place ]]; then sign_in "$account" || true; elif [[ $# -eq 0 ]]; then (sign_in "$account") || true; fi
+if [[ -n $kept ]]; then
+	# After a boot his secrets can stay locked for hours, and the sign-in of the last start goes on working.
+	(sign_in "$account") || jq -e .anthropic "$PI_CODING_AGENT_DIR/auth.json" >/dev/null 2>&1 || { echo "hv: there is no sign-in for account $account" >&2; exit 1; }
+elif [[ -z $in_place ]]; then sign_in "$account" || true; elif [[ $# -eq 0 ]]; then (sign_in "$account") || true; fi
 
 # memtree writes batch.json as it opens a memory, so a log without one is as pi-optchat left it.
 if [[ -d $memory/main && ! -e $memory/batch.json && ! -e $memory.before-memtree ]] && ! running; then
@@ -259,6 +299,8 @@ env=("HV_STORE=$HV_STORE" "PI_CODING_AGENT_DIR=$PI_CODING_AGENT_DIR" "HV_PROFILE
 [[ -z $in_place ]] || exec env "${env[@]}" "${pi[@]}" "$@"
 mapfile -t env < <(printf -- '-e\n%s\n' "${env[@]}")
 
+[[ -n $again ]] || one_at_a_time
+if [[ -n $kept ]]; then [[ -e $on ]] || { echo "hv stop ended the hypervisor" >&2; exit 0; }; else wanted; fi
 if [[ -n $again ]]; then
 	start=(tmux respawn-pane -k -t "$again" -c "$HOME" "${env[@]}" "${pi[@]}")
 elif tmux has-session -t =hypervisor:=hv 2>/dev/null; then
@@ -271,15 +313,21 @@ fi
 
 if [[ ${1:-} == explore ]]; then
 	shift
+	exec 9>&-
 	exec node "$extension/src/hv-explore.ts" "$@" -- "${start[@]}"
 fi
 
 if [[ -n $again ]]; then
-	"${start[@]}"
+	"${start[@]}" 9>&-
 	tmux set-option -pu -t "$again" remain-on-exit
 elif ! running; then
-	"${start[@]}"
+	"${start[@]}" 9>&-
 fi
+if [[ -n $kept ]]; then
+	read -r _ pid < <(pi_pane) || { echo "hv: the hypervisor ended as it started" >&2; exit 1; }
+	echo "$pid"
+fi
+exec 9>&-
 [[ -z $detached ]] || exit 0
 tmux select-window -t =hypervisor:=hv
 if [[ -n ${TMUX:-} ]]; then exec tmux switch-client -t =hypervisor; else exec tmux attach -t =hypervisor; fi
