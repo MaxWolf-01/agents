@@ -86,7 +86,10 @@ def main(args: Args) -> None:
     try:
         aside = json.loads(os.environ.get("DRAIN_ASIDE") or "[]")
         private_too = args.budget not in PUBLIC_ALONE
-        due = [i for i in listed(args.job, job, now, private_too) if job.may_go(i) and is_due(args.job, i, now) and i.id not in aside]
+        items = listed(args.job, "public", job.items, now)
+        if private_too and job.private_items:
+            items += listed(args.job, "private", job.private_items, now)
+        due = [i for i in items if job.may_go(i) and is_due(args.job, i, now) and i.id not in aside]
         why = job.withheld(LIST_EVERY) if private_too else ""
         due = [i for i in due if not (why and i.private)]
         if args.left:
@@ -115,9 +118,10 @@ class Item:
 
 @dataclass(frozen=True)
 class Job:
-    items: Callable[[float, Path, bool], list[Item]]  # the time, where the last list is, and whether what is private counts
+    items: Callable[[float], list[Item]]
     text: Callable[[Item], str]
     read: Callable[[Item, str, str], str]  # of an item and its text, on a budget
+    private_items: Callable[[float], list[Item]] | None = None
     secrets: Callable[[str], list[str]] = lambda text: []  # what in a text keeps it from being sent
     withheld: Callable[[float], str] = lambda within: ""  # why no private item may be sent, by an answer at most that many seconds old
     may_go: Callable[[Item], bool] = lambda item: True  # asked of a list on disk too, which may be from before a rule
@@ -190,9 +194,14 @@ def write(path: Path, text: str) -> None:
 # --- the list
 
 
-def listed(name: str, job: Job, now: float, private_too: bool) -> list[Item]:
+def list_of(name: str, which: Literal["public", "private"]) -> Path:
+    """Two lists, so that a budget on which nothing private is listed shares the public one with the others."""
+    return DIR / "read-public" / name / f"{which}.json"
+
+
+def listed(name: str, which: Literal["public", "private"], ask_for: Callable[[float], list[Item]], now: float) -> list[Item]:
     """The job's items, asked for again once the list is an hour old. One process asks, and the others wait for its list."""
-    path = DIR / "read-public" / name / ("list.json" if private_too else "public.json")
+    path = list_of(name, which)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix(".lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -200,7 +209,7 @@ def listed(name: str, job: Job, now: float, private_too: bool) -> list[Item]:
             if path.stat().st_mtime > now - LIST_EVERY:
                 return read_list(path)
         try:
-            items = job.items(now, path, private_too)
+            items = ask_for(now)
         except Offline:
             if not path.exists():
                 raise
@@ -218,7 +227,7 @@ def read_list(path: Path) -> list[Item]:
 
 
 class Offline(Exception):
-    """The connection is gone or a server asks to wait, which is no item's fault."""
+    """The connection is gone, a server asks to wait or an account has no token here, which is no item's fault."""
 
 
 class Failed(Exception):
@@ -272,7 +281,7 @@ def signed_in(budget: str) -> dict[str, str]:
     try:
         token = spender.account_token(account)
     except spender.UsageUnread as e:
-        raise Failed(str(e)) from None
+        raise Offline(str(e)) from None
     # With `keep`, max's `claude` wrapper leaves the token it is given in place.
     return {"CLAUDE_CODE_OAUTH_TOKEN": token, "CLAUDE_ACCOUNT": account, "CLAUDE_ACCOUNT_SWITCH": "keep"}
 
@@ -316,12 +325,25 @@ SOURCE = {".py", ".ts", ".tsx", ".js", ".mjs", ".svelte", ".sh", ".bash", ".zsh"
 NOT_READ = re.compile(r"(^|/)(tests?|fixtures?|vendor|node_modules|dist|build|old|archive|resources|prototypes?|examples?)/|(^|/)(test_|conftest)|\.(test|full|min|d)\.")
 
 
-def repo_files(now: float, path: Path, private_too: bool) -> list[Item]:
+def public_files(now: float) -> list[Item]:
+    found = json.loads(fetch(f"{API}/users/{OWNER}/repos?per_page=100&type=owner"))  # an organization's have another owner
+    return repo_files(found, list_of("reviews", "public"), now)
+
+
+def private_files(now: float) -> list[Item]:
+    found = []
+    with suppress(Failed):  # private_withheld says so
+        found = private_repos()
+    return repo_files(found, list_of("reviews", "private"), now)
+
+
+def repo_files(repos: list[dict], path: Path, now: float) -> list[Item]:
+    """The files of those of the repos that may be reviewed. `path` holds the list before."""
     before = {(i.id, i.version): i.at for i in read_list(path)} if path.exists() else None
     listed_before = {id.partition(":")[0] for id, _ in before or {}}
     found = []
-    for repo in repos(private_too):
-        if repo["fork"] or repo["archived"] or stamp(repo["pushed_at"]) < now - 180 * DAY or not repo["size"]:
+    for repo in repos:
+        if left_out(repo["name"]) or repo["fork"] or repo["archived"] or stamp(repo["pushed_at"]) < now - 180 * DAY or not repo["size"]:
             continue
         name, private = repo["name"], repo["private"]
         signed = login() if private else None
@@ -342,14 +364,6 @@ def worked_on(repo: dict, signed: dict[str, str] | None) -> str:
     """The branch the work goes into: `dev` where there is one, else the default branch."""
     refs = json.loads(fetch(f"{API}/repos/{OWNER}/{repo['name']}/git/matching-refs/heads/dev", signed))  # by prefix
     return "dev" if any(r["ref"] == "refs/heads/dev" for r in refs) else repo["default_branch"]
-
-
-def repos(private_too: bool) -> list[dict]:
-    """The repos of OWNER's that may be reviewed, the private ones where they count and there is a login. An organization's have another owner."""
-    found = json.loads(fetch(f"{API}/users/{OWNER}/repos?per_page=100&type=owner"))
-    with suppress(Failed):  # private_withheld says so
-        found += private_repos() if private_too else []
-    return [r for r in found if not left_out(r["name"])]
 
 
 def left_out(repo: str) -> bool:
@@ -448,7 +462,7 @@ def review(item: Item, text: str, budget: str) -> str:
 # --- posts and papers
 
 
-def posts(now: float, path: Path, private_too: bool) -> list[Item]:
+def posts(now: float) -> list[Item]:
     urls = re.findall(r'\{ url = "(https?://[^"]+)"', fetch(f"https://raw.githubusercontent.com/{OWNER}/dotfiles/HEAD/nix/home/newsboat.nix").decode())
     found: dict[str, Item] = {}
     for url in urls:
@@ -496,7 +510,7 @@ def post_text(item: Item) -> str:
     return long_enough(trafilatura.extract(fetch(item.url), output_format="markdown", include_tables=True) or "", 400)
 
 
-def papers(now: float, path: Path, private_too: bool) -> list[Item]:
+def papers(now: float) -> list[Item]:
     if not (key := os.environ.get("SCHOLAR_INBOX__REST_API_KEY")):
         sys.exit("read-public: papers needs $SCHOLAR_INBOX__REST_API_KEY")
     day = lambda at: time.strftime("%Y-%m-%d", time.gmtime(at))
@@ -540,7 +554,7 @@ def marked(said: str, text: str) -> str:
 
 
 JOBS = {
-    "reviews": Job(repo_files, source, review, secrets_in, private_withheld, lambda i: not left_out(i.id.partition(":")[0])),
+    "reviews": Job(public_files, source, review, private_files, secrets_in, private_withheld, lambda i: not left_out(i.id.partition(":")[0])),
     "posts": Job(posts, post_text, claims()),
     "papers": Job(papers, paper_text, claims(PAPER)),
 }

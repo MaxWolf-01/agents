@@ -42,11 +42,6 @@ def test_the_pace_line(hours_left, points):
     assert qs.line(hours_left, S) == (None if points is None else pytest.approx(points))
 
 
-def test_a_teams_week_is_held_to_the_line_up_to_its_reset():
-    assert qs.line(1, qs.settings_of("helferline", S)) == pytest.approx(100 * (1 - 1 / 168))
-    assert qs.line(1, qs.settings_of("alpha", S)) == 100
-
-
 @pytest.mark.parametrize(("hours_left", "used", "pause", "mode"), [
     pytest.param(30, 0, None, "idle", id="before the window"),
     pytest.param(12, 50, None, "spending", id="behind the line"),
@@ -449,6 +444,15 @@ def controller(outside, monkeypatch):
     made = qs.Controller(qs.Settings(accounts=("alpha", "beta")))
     yield made
     made.selector.close()
+
+
+def test_a_teams_week_is_held_to_the_line_up_to_its_reset(outside, monkeypatch):
+    outside.weeks |= {"alpha": week("0.996"), "helferline": week("0.996")}
+    monkeypatch.setattr(qs.time, "time", lambda: AT - HOUR)
+    made = qs.Controller(qs.Settings(accounts=("alpha", "helferline")))
+    made.step()
+    made.selector.close()
+    assert [(a["account"], a["mode"]) for a in qs.read_state()["accounts"]] == [("alpha", "spending"), ("helferline", "armed")]
 
 
 def modes() -> tuple:

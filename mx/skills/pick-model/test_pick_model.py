@@ -119,8 +119,11 @@ def test_an_unattended_run_waits_while_the_teams_week_is_above_the_line(laptop, 
     answer = choose(Work("code", runs, named=named, account="helferline"), pick_model.held_to_the_line(runs, both(CALM, CALM) | {HELD: week}, UNREAD))
     assert answer.wait == (None if wait is None else pytest.approx(wait))
     assert wait is not None or answer.run.subscription == HELD
-    attended = choose(Work("code", "window", account="helferline"), pick_model.held_to_the_line("window", both(CALM, CALM) | {HELD: week}, UNREAD))
-    assert (attended.run is None) == (used == 96), "a session max opens may fall back on it"
+
+
+def test_a_session_max_opens_may_fall_back_on_the_teams_week_above_the_line(laptop) -> None:
+    read = both(CALM, CALM) | {HELD: Subscription(1, None, {"week": Window(45, 0.7 * 168)})}
+    assert choose(Work("code", "window", account="helferline"), pick_model.held_to_the_line("window", read, UNREAD)).run.subscription == HELD
 
 
 @pytest.mark.parametrize("read", [{}, {HELD: UNREAD}, {HELD: Subscription(60, None, CALM.windows)}, {HELD: Subscription(1, None, {"5h": Window(1, 3)})}],

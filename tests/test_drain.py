@@ -722,10 +722,14 @@ def test_a_budget_above_the_line_says_so_and_when_its_next_item_may_start(own) -
     read(48, resets_in=3.5 * day)
     assert says_of(own) == "videos is next"
     put("start", run="a", budget=BUDGET, job="videos", entry=None)
+    now += 60
     put("end", run="a", outcome="done", item="1", title="one", error=None)
     now += 120
     read(49.5, resets_in=3.5 * day)
-    assert "49.5 points are used and 0.0 running" in says_of(own)
+    put("start", run="b", budget=BUDGET, job="videos", entry=None)
+    # What one costs: the 1.5 points it rose by, and the 0.1 a reading of Gemini may leave unseen.
+    # With both items 52.7 points, which the line is at 4 h 32 min after 12:03.
+    assert "49.5 points are used and 1.6 running" in says_of(own) and "videos at about 1.6 points, may start Thu 16:35" in says_of(own)
     put("reading", read_at=now, budgets={BUDGET: {"used": 0, "resets_at": None, "five_hour": None}})
     assert says_of(own) == "at the line, which stands at 0 until somebody's first use begins the week"
     own.says("set", BUDGET, "--until", "97", "--line", "--rate", "2", "--who", "max")
