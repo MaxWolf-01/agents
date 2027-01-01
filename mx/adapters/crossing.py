@@ -51,6 +51,7 @@ import mailbox
 from operation_hook import state
 from operation_record import Claim, claim_heard, claims, given_up, gone_to, is_here, let_go_to, machine, record_in, records, unless_answered
 from operation_sessions import began
+from outlives import outliving
 
 SILENT = 600  # seconds without a job's machine after which its session is told so
 UNANSWERED = 10  # and after which one that was taken over from it is told what may be missing
@@ -144,7 +145,7 @@ def shown(session: str, on: str, jobs: list[str], status: str, reader: dict | No
                     if mailbox.job_id_of(msg["id"]) in elsewhere and not mailbox.is_reminder(msg["id"])]
             # Its directory may be gone by the time the message is wanted.
             here = [msg | {"status": status} for run, id, job, meta in ended
-                    if (msg := mailbox.job_end_message(job, meta, status, id, (run / "status").stat().st_mtime))]
+                    if (msg := mailbox.job_end_message(job, meta, status, id, (run / "status").stat().st_mtime, mailbox.left_by(run)))]
             said |= {"reader": reader, "mail": [*(before or {}).get("mail", ()), *came, *here]}
         if "reader" in said or outlasts(said):
             mailbox.write_atomic(mark, json.dumps(said))
@@ -320,7 +321,7 @@ def start_links(peers: set[str] | None = None, unheld: bool = False) -> None:
 
 def started(*args: str) -> None:
     """`link.py` with these arguments, as a process of its own that outlives this one."""
-    subprocess.Popen([sys.executable, str(LINK), *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    subprocess.Popen(outliving([sys.executable, str(LINK), *args]), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True, cwd="/")
 
 

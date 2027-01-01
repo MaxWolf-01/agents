@@ -69,6 +69,7 @@ from base_harness import by_context, called, moved_away, picked_up, session_id, 
 import crossing  # noqa: E402
 import found_threads  # noqa: E402
 import out_of_reach  # noqa: E402
+from outlives import outliving  # noqa: E402
 from left_open import ASK_S, BIN, CARRIED, Ask, asked, left_open, line_of, put_on_page, said  # noqa: E402
 from live_hook import locked  # noqa: E402
 from said_before import SHOWS, said_before  # noqa: E402
@@ -308,7 +309,7 @@ def continues(text: str) -> str:
 
 def start_render(*directories: Path) -> None:
     """In a process of its own, since reading a long session's transcript and rendering its page takes seconds."""
-    subprocess.Popen([sys.executable, __file__, "render", *map(str, directories)],
+    subprocess.Popen(outliving([sys.executable, __file__, "render", *map(str, directories)]),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 

@@ -212,12 +212,21 @@ def session_of_page() -> tuple[str, str]:
     return session, front_end.resume_line(session) if session else ""
 
 
-@functools.cache
 def adapters() -> ModuleType:
     """mx's interface to the base harnesses."""
+    return adapter("front_end")
+
+
+def outlives() -> ModuleType:
+    """What runs on after the command it was started in."""
+    return adapter("outlives")
+
+
+@functools.cache
+def adapter(name: str) -> ModuleType:
     sys.dont_write_bytecode = True  # its cache would land in mx's directory
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters"))
-    return importlib.import_module("front_end")
+    return importlib.import_module(name)
 
 
 TEMPLATE = Path(__file__).resolve().parent / "diffview.html"
@@ -708,7 +717,7 @@ def page_url(out: Path) -> str:
 
 def launch(url: str) -> None:
     browser = shlex.split(os.environ.get("DIFFVIEW_BROWSER") or "xdg-open")
-    subprocess.Popen([*browser, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.Popen(outlives().outliving([*browser, url]), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def serve_root(root_spec: str) -> None:
@@ -792,7 +801,7 @@ def start_hub() -> str:
         log.parent.mkdir(parents=True, exist_ok=True)
         try:
             with log.open("a") as out:
-                subprocess.Popen([str(hub), "--socket", str(HUB_SOCKET), "--port", str(HUB_PORT)],
+                subprocess.Popen(outlives().outliving([str(hub), "--socket", str(HUB_SOCKET), "--port", str(HUB_PORT)]),
                                  stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
         except OSError as e:
             return f"the container hub could not be started from {hub}: {e}"
@@ -1942,6 +1951,7 @@ def finish_summary(out: Path, body: str, model: str, data: dict, hljs: str, rend
     devnull = os.open(os.devnull, os.O_RDWR)
     for fd in (0, 1, 2):
         os.dup2(devnull, fd)
+    outlives().outlive()
     try:
         summary, error = generate_summary(body, model)
         write_summary(out, summary, error, data["size"], None if summary else summary_run(model))

@@ -105,6 +105,7 @@ sys.path[:0] = [str(SKILL.parent / "tracker"), str(SKILL.parent / "run-checks"),
 import base_harness  # noqa: E402
 import dispatch_steps as steps  # noqa: E402  what each command does, for this file to perform
 import landing  # noqa: E402
+from outlives import outliving  # noqa: E402
 import on_host  # noqa: E402
 import ticket_files  # noqa: E402  the repos a ticket lands in, as the tracker reads them
 import trial  # noqa: E402
@@ -384,8 +385,8 @@ def _(step: steps.DrawBoard, shell: Shell) -> None:
     with open(state / "board.lock", "a") as lock, open(state / "board.log", "a") as log:
         with contextlib.suppress(BlockingIOError):  # held by an earlier render, which the one below waits for
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        subprocess.Popen(["bash", "-c", 'flock "$1" && shift && exec "$@"', "_", str(lock.fileno()),
-                          "board", tickets, "--no-watch", "--no-open"],
+        subprocess.Popen(outliving(["bash", "-c", 'flock "$1" && shift && exec "$@"', "_", str(lock.fileno()),
+                                    "board", tickets, "--no-watch", "--no-open"]),
                          stdin=subprocess.DEVNULL, stdout=log, stderr=log, pass_fds=(lock.fileno(),), start_new_session=True)
 
 

@@ -96,6 +96,7 @@ import tracker  # what holds a ticket back, beside this script
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "session-page"))
 from session_page import PAGE as SESSION_PAGE, SESSIONS, agent_repo_at, pages_directory  # noqa: E402  where a session's page lives
+from outlives import outliving  # noqa: E402
 from base_harness import Session as Recorded, own_homes, read_transcript, recorded_sessions, title as kept_title  # noqa: E402  the sessions of this machine
 
 STATUS_SYMBOL = {"done": "✓", "review": "◉", "claimed": "⟳", "open": "○", "blocked": "⊘", "proposed": "◌", "unread": "?"}
@@ -180,7 +181,7 @@ def started(args: Args, tickets_root: Path, repo: Path, out: Path) -> "Watch":
     if args.open:
         address = served(tickets_root.parent, out)
         browser = os.environ.get("DIFFVIEW_BROWSER") or "xdg-open"
-        subprocess.Popen([browser, address or str(out)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(outliving([browser, address or str(out)]), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return Watch(Seen(drawn=drawn), Briefer(repo, out), address)
 
 
