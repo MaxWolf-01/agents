@@ -23,7 +23,7 @@ max ruled on 2026-12-26 that a message goes straight between the two machines, w
   The hub writes the note before the release that lets the other host take it.
   Between the two no machine has the mailbox, and mail waits where it is.
 - **Mail for a session that is elsewhere is kept apart from every mailbox**, so no session can read it by mistake, and leaves only once the other machine says that it is on its disk.
-- **Each side writes down what it owes before anything depends on it**, in files: a message on its way, a job whose end a session waits for, a session the other machine is still to hear of.
+- **Each side writes down what it owes before anything depends on it**: a message on its way in `unfinished` (ADR 0009), and in files a job whose end a session waits for and a session the other machine is still to hear of.
   What was said and not answered before a line broke is said again on the next, and hearing it twice changes nothing.
 - **Which jobs may still have an end to tell is noted as each starts**, by an empty file beside the jobs that goes once the end is told.
   So a prompt reads those few, and none of the thousands that ended long ago.

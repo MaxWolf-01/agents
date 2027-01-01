@@ -245,9 +245,9 @@
 # only the latest is. A job whose runner was killed, so that no status line will
 # come, tells that in place of its end. A message names the job, its command
 # shortened (or `run`'s --as text) and its exit or its age, and never holds
-# anything of its log. Each message is stored in the session's durable mailbox
-# (`~/.local/state/mx/mail/<session id>/`) under one slot per job run (by the
-# job's id), so reminders never pile up and the end replaces them while an
+# anything of its log. Each message waits in the session's mailbox (`mailbox.py`
+# beside the adapters), one at most per job run (by the job's id), so reminders
+# never pile up and the end replaces them while an
 # earlier run's unread end stays; an idle session is woken at once without
 # leaving a waiting process beside the job, one at work reads the message at the
 # next step of its turn, and a closed one with its first prompt once it is
