@@ -15,7 +15,7 @@
                                 two watches run, jobs are started, and processes of them are killed at random moments.
 
 The cases, in cases/: job-end, the end of a job on pc whose session is on the laptop, and hv-wait, a timer and a wait for a command.
-Two are of a session's mail as the mailbox's own code carries it: mail, where a job's end, a message and a letter reach a session on pc, and mail-moves,
+Two are of a session's mail as the mailbox's own code carries it: mail, where a job's reminders and its end, a message and a letter reach a session on pc, and mail-moves,
 where the session is taken over by the laptop meanwhile.
 Two more take every call of the module in turn, each on the disk once it has returned: calls, and damaged, where the database is damaged
 between them. `calls-normal` is calls with `synchronous=NORMAL`, and has to go wrong, which shows that the check finds what it is for.
@@ -57,6 +57,7 @@ PROGRAMS = {
                   UNFINISHED_NOW=$((UNFINISHED_NOW + 3700)) on pc unfinished go
                   on pc session hypervisor""",
     "mail": """echo mail:j1 >> "$WORLD/returned"
+               on pc mail tells j1:remind:600; on pc mail tells j1:remind:1200
                on pc mail tells m1; echo mail:m1 >> "$WORLD/returned"
                on pc mail tells letter-1 --letter; echo mail:letter-1 >> "$WORLD/returned"
                on pc mail session""",
