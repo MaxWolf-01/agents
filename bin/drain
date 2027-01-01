@@ -85,7 +85,7 @@ again later, and waits likewise. Once the lead has moved, the hypervisor runs be
      "aside": [{"job", "item", "error"}]}
 
 `done --json`, its items the newest first:
-    {"since", "before", "course": [[at, used]], "jobs": [{"job", "done", "points"}],
+    {"since", "before", "course": [[at, used]], "used": what a week of these readings ended at | null, "jobs": [{"job", "done", "points"}],
      "bins": [{"at", "job", "points"}], what each job used in each three hours from `since` on, `job` null for everybody else,
      "failed": [{"job", "item", "title", "error", "times", "aside": bool}],
      "items": [{"at", "job", "item", "title", "result": whether `drain results` has one}]}
@@ -130,6 +130,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import IO, Annotated, Literal, NoReturn, Union
 
@@ -773,9 +774,13 @@ class State:
             self.readings[budget] = {**reading, "at": at}
             if before:
                 due = before["resets_at"] and before["resets_at"] <= at
-                if due or next_week(before, reading):
-                    self.last_week[budget] = {"used": before["used"], "held": self.held_for(budget, min(before["resets_at"], at))}
-                if reset := due or reading["used"] < before["used"] - 1 or next_week(before, reading):
+                later = due or next_week(before, reading)
+                if later or before["resets_at"] and went_back(before["used"], reading["used"]):
+                    begins = min(before["resets_at"] - WEEK, before["at"])
+                    ended, used = came_to([(when, used) for when, used in self.course[budget] if when >= begins])
+                    if ended == before["at"]:  # else the meter went back earlier, and the week was kept then
+                        self.last_week[budget] = {"used": used, "held": self.held_for(budget, min(before["resets_at"], at))}
+                if reset := later or reading["used"] < before["used"] - 1:
                     self.recent[budget].clear()
                     for run in (*self.ended, *self.runs.values()):
                         run.priced = run.priced and (run.budget != budget or run.since >= at)
@@ -843,6 +848,17 @@ def next_week(before: dict, reading: dict) -> bool:
     on with the clock, and points used fall by themselves now and then, so neither alone tells."""
     was, now, fell = before["resets_at"], reading["resets_at"], reading["used"] < before["used"] - 1
     return bool(was) and (now - was > (3600 if fell else WEEK / 2) if now else fell)
+
+
+def went_back(before: float, used: float) -> bool:
+    """Whether the meter began anew between two readings, as it may before the reset it names, which it then goes on naming."""
+    return used < min(before - 1, before / 2)
+
+
+def came_to(course: list[tuple[float, float]]) -> tuple[float, float]:
+    """The reading a week ended at: its last, or the last before the meter went back where more was used by then."""
+    ends = [was for was, now in pairwise(course) if went_back(was[1], now[1])]
+    return max([course[-1], *reversed(ends)], key=lambda reading: reading[1])
 
 
 def points_a_second(shown: Iterable[tuple[float, dict]]) -> dict[str, float]:
@@ -1871,7 +1887,8 @@ def done(events: list[dict], state: State, budget: str, since: float, before: fl
     times = Counter(which(e) for e in ends if e["outcome"] == "failed")
     kept = {job: {r["item"] for r in results(job)} for job in {e["job"] for e in whole}}
     counts = Counter(e["job"] for e in whole)
-    return {"since": since, "before": before, "course": [[round(at), used] for at, used in state.course[budget] if since < at <= before],
+    course = [(at, used) for at, used in state.course[budget] if since < at <= before]
+    return {"since": since, "before": before, "course": [[round(at), used] for at, used in course], "used": came_to(course)[1] if course else None,
             "jobs": [{"job": j, "done": counts[j], "points": round(points.get(j, 0.0), 2)}
                      for j in dict.fromkeys([*counts, *(j for j, p in points.items() if round(p, 2))])],
             "bins": bins,

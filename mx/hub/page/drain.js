@@ -7,7 +7,7 @@ import { HATCH, svg } from "./svg.js";
 /** @typedef {{ at: number, job: string | null, points: number }} Bin */
 /** @typedef {{ at: number, job: string, item: string, title: string | null, result: boolean }} Done */
 /** @typedef {{ job: string, item: string | null, title: string | null, error: string | null, times: number, aside: boolean }} Failed */
-/** @typedef {{ since: number, before: number, course: number[][], jobs: { job: string, done: number, points: number }[], bins: Bin[], failed: Failed[], items: Done[] }} Went what `drain done --json` says */
+/** @typedef {{ since: number, before: number, course: number[][], used: number | null, jobs: { job: string, done: number, points: number }[], bins: Bin[], failed: Failed[], items: Done[] }} Went what `drain done --json` says */
 /**
  * @typedef {object} View
  * @property {Record<string, Budget & { shared?: boolean }>} budgets
@@ -64,7 +64,7 @@ export function shown(v) {
   const b = current(v), { end } = Week.weekOf(b, v.now);
   if (!v.back) return { b, now: v.now };
   const over = end - v.back * Week.WEEK, course = v.went?.course ?? [];
-  return { b: { ...b, resets_at: over, used: course.at(-1)?.[1] ?? 0, until: 0, own: 0, queued: [], five_hour: null, error: null, course }, now: over - 1 };
+  return { b: { ...b, resets_at: over, used: v.went?.used ?? 0, until: 0, own: 0, queued: [], five_hour: null, error: null, course }, now: over - 1 };
 }
 
 // ---- the lever

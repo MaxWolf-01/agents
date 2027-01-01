@@ -1036,6 +1036,26 @@ def test_the_readings_of_a_week_are_kept_at_each_point_with_the_last_of_them(own
     assert course() == [10, 11.2, 12.4, 12.9, 0, 0.5]
 
 
+def test_a_week_whose_meter_goes_back_before_its_reset_is_kept_as_what_was_used_by_then(own) -> None:
+    reset = drain.time.time() - 600
+    at = lambda minutes, used, resets_at=reset: put("reading", read_at=reset + 60 * minutes, budgets={BUDGET: {"used": used, "resets_at": resets_at, "five_hour": None}})
+    ended = lambda: (json.loads(own.says("status", "--json"))["budgets"][BUDGET]["last_week"] or {}).get("used")
+    at(-3000, 3)
+    at(-2990, 1.5)  # points used fall by themselves now and then
+    at(-15, 96.71)
+    assert ended() is None
+    at(-13, 0)
+    assert ended() == 96.71
+    at(-1, 2.56)
+    at(1, 2.6, reset + WEEK)
+    assert ended() == 96.71 and "the week before ended at 96.7" in own.says("status")
+    since, before = (drain.datetime.fromtimestamp(t).isoformat() for t in (reset - WEEK, reset))
+    assert json.loads(own.says("done", BUDGET, "--since", since, "--before", before, "--json"))["used"] == 96.71
+    at(5, 40, reset + WEEK)
+    at(6, 0, reset + 2 * WEEK)
+    assert ended() == 40, "the week after is kept in its turn"
+
+
 @pytest.mark.parametrize("before", [90, 1])
 def test_a_new_week_counts_only_what_the_drain_used_of_it(own, before: float) -> None:
     clock = [drain.time.time() - 60]
