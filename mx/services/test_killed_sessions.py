@@ -123,8 +123,6 @@ class World:
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    for variable in ("CLAUDE_CONFIG_DIR", "CLAUDE_ACCOUNT"):
-        monkeypatch.delenv(variable, raising=False)
     machine = Machine("lamp", tmp_path / "lamp" / "max", monkeypatch)
     machine.sits()
     return World(machine, monkeypatch)

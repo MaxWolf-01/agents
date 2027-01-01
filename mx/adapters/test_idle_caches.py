@@ -143,8 +143,7 @@ class World:
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable[..., subprocess.CompletedProcess]) -> World:
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setattr(tempfile, "tempdir", None)
-    for variable in ("CLAUDE_CONFIG_DIR", "CLAUDE_ACCOUNT", "NO_COLOR"):
-        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.delenv("NO_COLOR", raising=False)
     machine = Machine("lamp", tmp_path / "lamp" / "max", monkeypatch)
     machine.sits()
     world = World(machine, in_process)
