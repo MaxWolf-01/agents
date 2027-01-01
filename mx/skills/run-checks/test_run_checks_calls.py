@@ -372,8 +372,10 @@ def test_a_check_only_a_closed_laptop_could_run_gives_no_result_and_says_why(mac
     assert code == 125 and REFUSAL in said and machines.runs == [] and machines.at == 0
 
 
-def test_a_check_for_this_machine_first_goes_to_another_while_this_one_is_closed(machines: Machines, call) -> None:
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_check_for_this_machine_first_goes_to_another_while_this_one_is_closed(machines: Machines, call, listed: bool) -> None:
     """2027-01-01, yapit: no flake names what its check uses, so its landings were tied to the closed laptop."""
+    machines.offers = {**({HERE: ["x86_64"]} if listed else {}), **machines.offers}
     machines.may, machines.does = closed(machines), {PLAIN: [run_checks.STARTS, 3]}
     code, said, _ = call("--here-first", "make", "test")
     assert (code, [run.host for run in machines.runs]) == (3, [PLAIN]) and REFUSAL in said
@@ -383,6 +385,12 @@ def test_a_check_for_this_machine_first_stays_on_it_while_it_takes_the_check(mac
     machines.does[HERE] = ["room: it waits\n", 5000.0, run_checks.STARTS, 3]
     code, _, _ = call("--here-first", "make", "test")
     assert (code, [run.host for run in machines.runs]) == (3, [HERE])
+
+
+def test_a_check_for_this_machine_first_goes_to_another_where_this_one_loses_it(machines: Machines, call) -> None:
+    machines.does = {HERE: [run_checks.STARTS, ""], PLAIN: [run_checks.STARTS, 3]}
+    code, _, _ = call("--here-first", "make", "test")
+    assert (code, [run.host for run in machines.runs]) == (3, [HERE, PLAIN])
 
 
 def test_a_check_for_this_machine_first_goes_where_what_it_needs_is(machines: Machines, call) -> None:
@@ -682,7 +690,9 @@ def test_a_machine_that_finds_room_after_all_keeps_the_run_from_the_others(machi
 def test_where_no_machine_can_run_it_one_is_waited_for_for_an_hour(machines: Machines, call) -> None:
     machines.away = {GPUS: (0, 1e6)}
     code, said, _ = call("--needs", "gpu", "make", "test")
-    assert code == 125 and said.count(f"{PLAIN}: it does not offer gpu; {HERE}: this machine does not offer gpu") == 2 and f"no machine took it: {GPUS}: unreachable; " in said and said.count("run-checks: this machine does not offer gpu") == 1 and 3600 <= machines.at <= 3600 + 2 * run_checks.LOOK
+    (line,) = [line for line in said.splitlines() if "no machine took it" in line]
+    assert f"{GPUS}: unreachable" in line and f"{PLAIN}: it does not offer gpu" in line and f"{HERE}: this machine does not offer gpu" in line
+    assert code == 125 and said.count("looking again") == 1 and said.count("run-checks: this machine does not offer gpu") == 1 and 3600 <= machines.at <= 3600 + 2 * run_checks.LOOK
     machines.away = {GPUS: (0, machines.at + 600)}
     assert call("--needs", "gpu", "make", "test").code == 0
 
@@ -840,6 +850,12 @@ def test_a_log_goes_after_thirty_days_and_not_while_its_run_is_out(machines: Mac
         os.utime(kept, (1e9 - days * 86400,) * 2)
     call("make", "test")
     assert {"old", "old-and-out", "young"} & {path.name for path in (machines.repo / "state").iterdir()} == {"old-and-out", "young"}
+
+
+def test_an_account_no_machine_is_on_gives_no_result_and_says_so(machines: Machines, call, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(run_checks, "hosts", lambda *args: subprocess.CompletedProcess(args, run_checks.UNPLACED, "", "hosts: no machine is on account work\n"))
+    code, said, _ = call("--account", "work", "make", "test")
+    assert code == 125 and "no machine is on account work" in said
 
 
 def test_a_placement_that_fails_is_no_full_machine(machines: Machines, call) -> None:

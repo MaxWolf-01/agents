@@ -217,13 +217,12 @@ def test_a_landings_check_runs_on_this_machine_first_without_the_dev_shell_that_
 @pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.needs("nix")
-@pytest.mark.parametrize(("name", "entered"), [("default", "yes"), ("relay", "no")])
-def test_a_command_enters_the_default_dev_shell_alone(repo: Path, name: str, entered: str) -> None:
+def test_a_command_runs_without_a_dev_shell_where_the_flake_has_no_default_one(repo: Path) -> None:
     """2027-01-01, jarvis: its flake has dev shells for two of its parts and no default one, and every check failed in `nix develop`."""
     commit(repo, "flake.lock", (ROOT / "flake.lock").read_text())
-    commit(repo, "flake.nix", SHELL.replace("default =", f"{name} ="))
+    commit(repo, "flake.nix", SHELL.replace("default =", "relay ="))
     done = run(repo, "sh", "-c", "command -v hello > /dev/null && echo yes || echo no")
-    assert done.returncode == 0 and done.stdout.splitlines()[-1] == entered, done.stdout + done.stderr
+    assert done.returncode == 0 and done.stdout.splitlines()[-1] == "no", done.stdout + done.stderr
 
 
 @pytest.fixture

@@ -569,6 +569,7 @@ class Out:
                     return this | {"exempt": False}
             if self.asked.here == "only" or any(one.host == here for one in self.tries):
                 return None
+            tried = tried | {here}
         answer = hosts("place", self.asked.account, "--json", "--heavy", str(held_to(needs) or HEAVY), *(word for need in needs for word in ("--needs", need)))
         if answer.returncode not in (0, UNPLACED, WAITS) or not answer.stdout:  # as for an account no machine is on
             sys.exit(f"`hosts place` failed: {answer.stderr.strip()}")

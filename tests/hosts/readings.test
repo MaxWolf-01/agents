@@ -174,8 +174,8 @@ else
     check "a spawn placed on shed prints it as user@host, a tab, and whether it is isolated" "$(printf 'agent@shed\tisolated')" "$placed"
     check "a command a spawn needs is looked for on each host's PATH, and one no host has is waited for on the locked one" "0 3" \
         "$("$bin/hosts" place personal --needs nproc >/dev/null 2>&1 && echo -n "$? "; "$bin/hosts" place personal --needs no-such-command >/dev/null 2>&1; echo $?)"
-    check "place --json gives the chosen hosts' readings, the commands asked for among their offers" "agent@shed nproc" \
-        "$("$bin/hosts" place personal --needs nproc --json 2>/dev/null | jq -r '.[] | "\(.target) \(.offers[] | select(. == "nproc"))"')"
+    check "place --json gives the readings of the hosts that could take it, the commands asked for among their offers" "agent@shed nproc" \
+        "$("$bin/hosts" place personal --needs nproc --json 2>/dev/null | jq -r '.[] | select(.never == null) | "\(.target) \(.offers[] | select(. == "nproc"))"')"
 fi
 out=$("$bin/hosts" place personal --needs gpu 2>&1)
 check "a GPU no host on the account offers now, with one locked, is waited for" 3 "$?"
