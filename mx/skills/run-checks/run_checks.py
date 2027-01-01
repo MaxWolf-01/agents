@@ -15,7 +15,7 @@ A line that drops, or this machine asleep, costs nothing: the run goes on there,
 
 A pytest test says what it needs with `@pytest.mark.needs("gpu")`, and `-m gpu` selects it; run-checks loads the mark's plugin itself. The tests that need what the first machine did not offer run next, alone, by the same command, on a machine that offers it, and ask for the memory that they need themselves, not for what the whole command did. Those that no other machine could run go to this one whatever `room may` says. A test that needs `gpu` is always one of them, unless the command was placed for it. The end says which tests went where, and names each that skipped itself, with its reason. A test that no machine could run fails the call, by name. Another test runner takes part through CHECK_OFFERS, CHECK_REPORT and CHECK_ONLY, as check_needs.py beside this script describes.
 
-ROOM_WAITS in the environment names FIFOs, as `room --help` has it: this holds them open for as long as the command runs on no machine, whether it waits for room on one or for one that takes it.
+ROOM_WAITS in the environment names FIFOs, as `room --help` has it: this holds them open for as long as the command runs on no machine, whether it waits for room on one or for one that takes it. ROOM_LANDING=1 there reaches the `room run` of each machine, which puts the run before those that wait (`room --help`).
 
 Exit codes: the command's own; where every run passed and a test found no machine, 1; 125 where there is no result, as after a wrong option, which stderr explains.
 
@@ -81,10 +81,10 @@ REFUSED = 3  # `room may`'s exit, and that of a `room run --may`, on a machine t
 UNPLACED, WAITS = 1, 3  # `hosts place`'s exits where no machine ever could, and where one may later
 STARTS = "run-checks: the command starts\n"  # in a run's log, after what its machine said while it had no room for it
 # Runs the command once the machine has room for it, given the memory it asks for, its estimate for the GPU's queue, what to
-# call it there, the worker it belongs to, what the machine offers it, and whether it need not ask if the machine takes
-# checks at all. A `room` without --may knows no such question. `stop` ends what is left of it, for this script and
+# call it there, the worker it belongs to, what the machine offers it, whether it need not ask if the machine takes
+# checks at all, and 1 for a landing. A `room` without --may knows no such question. `stop` ends what is left of it, for this script and
 # for `on_host.remove`. Only `room` is told the worker: whose runs are held there is said by worker.
-SCRIPT = r"""mem=$1 eta=$2 as=$3 worker=$4 CHECK_OFFERS=$5 starts=$6 at=$7 unasked=$8; shift 8
+SCRIPT = r"""mem=$1 eta=$2 as=$3 worker=$4 CHECK_OFFERS=$5 starts=$6 at=$7 unasked=$8 landing=$9; shift 9
 tree=$PWD unit=mx-$(basename "$PWD") held=()
 TMPDIR=$(mktemp -d /tmp/mx-XXXXXX) || exit 125
 export TMPDIR CHECK_OFFERS CHECK_REPORT=$tree/report
@@ -97,7 +97,7 @@ room=() may=()
 if command -v room > /dev/null; then
     if [ -n "$unasked" ]; then export ROOM_MAY=0
     elif room run --help 2> /dev/null | grep -q -e --may; then may=(--may); fi
-    if room list > /dev/null 2>&1; then room=(env "MX_RUN=$worker" room run "${may[@]}" --needs "${mem:-HEAVYG}" --as "$as" --) mem=
+    if room list > /dev/null 2>&1; then room=(env "MX_RUN=$worker" "ROOM_LANDING=$landing" room run "${may[@]}" --needs "${mem:-HEAVYG}" --as "$as" --) mem=
     elif [ ${#may[@]} != 0 ]; then room may --as "$as" || { bash stop; exit REFUSED; }; fi
 fi
 if systemctl --user show-environment > /dev/null 2>&1; then
@@ -107,7 +107,7 @@ elif [ -n "$mem" ]; then
     echo "run-checks: no room and no user systemd manager here, either of which would hold the run to $mem" >&2; exit 125
 fi
 [ -z "$eta" ] || ! command -v gpu-run > /dev/null || held+=(gpu-run --eta "$eta" --name run-checks --)
-(cd "$at" && exec "${held[@]}" "${room[@]}" env -u MX_RUN -u ROOM_MAY bash -c 'printf %s "$0"; exec "$@"' "$starts" "$@")
+(cd "$at" && exec "${held[@]}" "${room[@]}" env -u MX_RUN -u ROOM_MAY -u ROOM_LANDING bash -c 'printf %s "$0"; exec "$@"' "$starts" "$@")
 status=$?
 bash stop
 exit $status
@@ -348,7 +348,7 @@ class Tried:
         label, most = (f"{asked.label}, the tests left", min(most, HEAVY)) if only else (asked.label, most)
         unasked = self.machine["exempt"] or host == on_host.this_host() and not of_an_agent()
         on_host.start(host, tree, SCRIPT, f"{held}G" if held else "", asked.eta if "gpu" in needs else "", label, os.environ.get("MX_RUN", ""),
-                      " ".join(offered(needs, self.machine["offers"], most)), STARTS, asked.repo.name, "unasked" if unasked else "", *asked.command, as_worker=False)
+                      " ".join(offered(needs, self.machine["offers"], most)), STARTS, asked.repo.name, "unasked" if unasked else "", os.environ.get("ROOM_LANDING", ""), *asked.command, as_worker=False)
 
     def look_whether_it_started(self) -> None:
         """Until the command starts, the log holds what its machine says meanwhile, which goes to stderr."""
