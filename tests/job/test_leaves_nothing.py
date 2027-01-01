@@ -53,8 +53,8 @@ class Desk:
         return subprocess.run([BIN / "job", *args], env=self.env, cwd=self.at / "work", capture_output=True, text=True, timeout=120,
                               stdin=subprocess.DEVNULL, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (limit, hard)))
 
-    def state(self, name: str, home: str = "here") -> Path:
-        return self.at / home / ".local/state/jobs" / name
+    def state(self, name: str) -> Path:
+        return self.at / "here/.local/state/jobs" / name
 
     def runner(self, name: str) -> int:
         return int(re.match(r"pid=(\d+)", (self.state(name) / "meta").read_text())[1])
@@ -64,11 +64,11 @@ class Desk:
         return until(lambda: next((line for line in (self.at / "said").read_text().splitlines() if line.startswith(f"Job {name} ")), None), f"a message of {name}")
 
 
-def until(holds, what: str, within: float = 60):
+def until(holds, what: str):
     """What `holds` says, looked for again and again, since no event tells of another process's file or end."""
-    by = time.monotonic() + within
+    by = time.monotonic() + 60
     while not (said := holds()):
-        assert time.monotonic() < by, f"waited {within} s for {what}"
+        assert time.monotonic() < by, f"waited 60 s for {what}"
         time.sleep(0.05)
     return said
 
