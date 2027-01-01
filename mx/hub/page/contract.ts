@@ -448,6 +448,8 @@ export interface StartOffer {
   last: Partial<Picked>;
   /** The home directory there. */
   home: string;
+  /** The host a start goes to where none is picked, as this host's hub says; an older hub says none. */
+  starts_on?: string;
 }
 
 /** A page a scheduled job rewrites and names in its run log. */

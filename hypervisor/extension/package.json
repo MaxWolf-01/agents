@@ -20,7 +20,7 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "memtree": "https://github.com/MaxWolf-01/memtree/releases/download/v0.1.0/memtree-0.1.0.tgz",
+    "memtree": "https://github.com/MaxWolf-01/memtree/releases/download/v0.3.0/memtree-0.3.0.tgz",
     "ws": "^8.23.4"
   }
 }

@@ -998,7 +998,7 @@ def test_a_pi_is_in_no_front_end_and_finds_a_message_in_its_mailbox(here: Machin
     assert [waits["why"] for waits in mailbox.waiting_mail()["waiting"]] == ["session has yet to open it"]
 
 
-def test_an_agy_session_is_listed_beside_a_claude_code_one_and_has_a_message_whole_at_its_next_step(here: Machine, run: Callable[..., subprocess.CompletedProcess]) -> None:
+def test_an_agy_session_is_listed_beside_a_claude_code_one_and_has_a_message_that_was_to_wake_it_whole_at_its_next_prompt(here: Machine, run: Callable[..., subprocess.CompletedProcess]) -> None:
     claude, agy = here.start(Claude), here.start(Agy)
     claude.turn()
     agy.turn()
@@ -1007,10 +1007,10 @@ def test_an_agy_session_is_listed_beside_a_claude_code_one_and_has_a_message_who
         "claude": (claude.context, claude.pid), "agy": (agy.context, agy.pid)}
     here.patch.setattr(base_harness.ADAPTERS["agy"], "wake", lambda *_, **__: (False, "it is busy"))
     code = one(agy.context)["code"]
-    assert run("tell", "--to", code, "--sender", "hypervisor", stdin="merged").stdout == f"{code} has it at its next step or prompt: it is busy\n"
+    assert run("tell", "--to", code, "--sender", "hypervisor", "--wake", stdin="merged").stdout == f"did not wake {code}, which has it at its next step or prompt: it is busy\n"
     assert "[hypervisor] merged\n[mx-mail:" in agy.say("go on").told
     mailbox.stop_deliveries()
-    assert run("tell", "--to", code, "--sender", "hypervisor", stdin="and pushed").stdout == f"kept for {code} until `job mail start`, since deliveries are stopped\n"
+    assert run("tell", "--to", code, "--sender", "hypervisor", "--wake", stdin="and pushed").stdout == f"kept for {code} until `job mail start`, since deliveries are stopped\n"
     assert "pushed" not in agy.say("go on").told
 
 
@@ -1032,7 +1032,7 @@ def test_the_command_finds_frees_and_messages_a_session_of_this_host(machine: Ca
     assert one(code)["held"] is None
     claude.turn()
     lamp.patch.setattr(base_harness.ADAPTERS["claude"], "wake", lambda *_, **__: (False, "it is busy"))
-    assert run("tell", "--to", code, "--sender", "hypervisor", stdin="merged").stdout == f"{code} has it at its next step or prompt: it is busy\n"
+    assert run("tell", "--to", code, "--sender", "hypervisor", "--wake", stdin="merged").stdout == f"did not wake {code}, which has it at its next step or prompt: it is busy\n"
     assert "[hypervisor] merged\n[mx-mail:" in claude.say("go on").told
     wrote = lamp.start(Claude)
     wrote.turn()
@@ -1182,17 +1182,82 @@ def test_a_message_to_a_session_that_ended_waits_for_the_process_that_resumes_it
     pi.turn()
     pi.killed()
     code, mine = one(pi.context)["code"], one(board.context)["code"]
-    assert tells(board, "merged", to=code) == f"{code} has ended, and finds it when it is resumed\n"
+    assert tells(board, "merged", to=(code,)) == f"{code} has ended, and finds it when it is resumed\n"
     again = here.start(Pi, pi.context)
-    assert re.fullmatch(rf'\w+  {mine}  \d+ B  0 min old  "merged"\n', again.calls(lambda: sessions.inbox()))
+    assert re.fullmatch(rf'\w+  {mine} to {code}  \d+ B  0 min old  "merged"\n', again.calls(lambda: sessions.inbox()))
     opened = again.calls(lambda: sessions.inbox(again.calls(lambda: sessions.inbox()).split()[0]))
-    assert opened.startswith(f"[{mine}] (sent ") and opened.endswith(f') "merged"\n\n(To answer: `sessions tell --to {mine}`, with the message on stdin.)\n')
+    assert opened.startswith(f"{mailbox.NOT_TYPED}\n\n[{mine} to {code}] (sent ") and opened.endswith(f') "merged"\n\n(To answer: `sessions tell --to {mine}`, with the message on stdin.)\n')
     assert again.calls(lambda: sessions.inbox()) == "Nothing waits in the mailbox.\n"
     with pytest.raises(SystemExit, match="no unread message k7m4: `sessions inbox` lists what waits"):
         again.calls(lambda: sessions.inbox("k7m4"))
     board.killed()
-    tells(again, "thanks", to=mine)
-    assert f'[{code}] "thanks"' in here.start(Claude, board.context, ago=-1).say("go on").told
+    tells(again, "thanks", to=(mine,))
+    assert f', from {code} to {mine}: "thanks"' in here.start(Claude, board.context, ago=-1).say("go on").told
+
+
+@pytest.mark.parametrize("kind", [Claude, Agy])
+def test_a_message_starts_no_turn_and_the_session_opens_it_when_it_chooses(here: Machine, monkeypatch: pytest.MonkeyPatch, kind: type[Harness]) -> None:
+    board, other = here.start(Claude), here.start(kind)
+    board.turn()
+    other.turn()
+    monkeypatch.setattr(operation_send, "wake_session", lambda *_, **__: pytest.fail("nobody asked to wake it"))
+    code = one(other.context)["code"]
+    assert "is told of it at its next turn" in tells(board, f"merged {'x' * 80} all of it", to=(code,))
+    told = other.say("go on").told
+    [short] = re.findall(r"- (\w+), from ", told)
+    assert "all of it" not in told
+    assert "all of it" in other.calls(lambda: sessions.inbox(short))
+    assert other.calls(lambda: sessions.inbox()) == "Nothing waits in the mailbox.\n"
+
+
+def test_a_message_to_several_reaches_all_or_none_and_names_who_is_nobody(here: Machine, tmp_path: Path) -> None:
+    board, docs, pi = here.start(Claude), here.start(Claude), here.start(Pi)
+    for each in (board, docs, pi):
+        each.turn()
+    codes = [one(each.context)["code"] for each in (docs, pi)]
+    waits = lambda: [(msg["to"], msg["body"].partition("\n")[0]) for each in (docs, pi) for _, msg in mailbox.list_messages(mailbox.mailboxes_for("", each.context))]
+    with pytest.raises(SystemExit, match="^no session is zoo\nno session is moon\nso none of those named was given anything$"):
+        tells(board, "merged", to=(codes[0], "zoo", "moon", codes[1]))
+    assert waits() == []
+    (taken := mailbox.mail_dir(one(pi.context)["id"])).parent.mkdir(parents=True, exist_ok=True)
+    taken.write_text("a file where the second mailbox would be")
+    (report := tmp_path / "report.csv").write_text("loss")
+    with pytest.raises(SystemExit, match="^nobody was given the message: "):
+        tells(board, "merged", to=tuple(codes), attach=(report,))
+    taken.unlink()
+    assert (waits(), list(mailbox.files_root().glob("*"))) == ([], [])
+    assert len(tells(board, "merged", to=(*codes, one(docs.context)["id"])).splitlines()) == 2, "one named twice has it once"
+    assert waits() == [(codes, '"merged"')] * 2
+
+
+def test_a_message_that_is_too_long_is_refused_and_what_is_attached_reaches_the_session_wherever_it_is(
+        machine: Callable[[str], Machine], monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    lamp, desk = machine("lamp"), machine("desk")
+    pi = lamp.start(Pi)
+    pi.turn()
+    session = one(pi.context)
+    board = desk.start(Claude)
+    board.turn()
+    desk.pulls(lamp)
+    (report := tmp_path / "report.bin").write_bytes(bytes(range(256)))
+    (tmp_path / "other").mkdir()
+    (twin := tmp_path / "other/report.bin").write_text("x")
+    to = {"to": (session["code"],)}
+    for text, attach, why in (("x" * 9000, (), "put it in a file, and send a short one with `--attach FILE`"), ("see", (tmp_path / "gone",), "cannot attach .*gone: No such file"),
+                              ("see", (report, twin), "two attached files are called report.bin")):
+        with pytest.raises(SystemExit, match=why):
+            tells(board, text, **to, attach=attach)
+    monkeypatch.setattr(operation_send, "FILES_MOST", 300)
+    tells(board, "see", **to, attach=(report,))
+    [(_, sent)] = mailbox.list_messages([base_harness.state() / "links/out" / session["id"]])
+    report.unlink()
+    lamp.sits()
+    crossing.Side("max@desk", lambda *_: None).put({"session": session["id"], "message": crossing.from_here(sent)})
+    [place] = re.findall(r"Attached: `(.*)`", pi.calls(lambda: sessions.inbox(all=True)))
+    assert Path(place).expanduser().read_bytes() == bytes(range(256))
+    monkeypatch.setattr(operation_send, "FILES_MOST", 200)
+    with pytest.raises(SystemExit, match="have 256 bytes, and at most 200 go with a message"):
+        pi.calls(lambda: sessions.tell(to=(session["code"],), attach=(Path(place).expanduser(),)), "see")
 
 
 def test_a_message_that_is_to_wake_a_session_that_ended_starts_the_one_that_has_a_command_for_it(here: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1205,11 +1270,13 @@ def test_a_message_that_is_to_wake_a_session_that_ended_starts_the_one_that_has_
     exits = 0
     monkeypatch.setattr(operation_send, "subprocess", SimpleNamespace(DEVNULL=None, run=lambda argv, **_: ran.append(argv) or SimpleNamespace(returncode=exits)))
     code = one(pi.context)["code"]
-    assert "when it is resumed" in tells(board, "merged", to=code) and ran == []
-    assert (tells(board, "needs you", to=code, wake=True), ran) == (f"{code} was started on it\n", [["hv", "start"]])
+    assert "when it is resumed" in tells(board, "merged", to=(code,)) and ran == []
+    assert (tells(board, "needs you", to=(code,), wake=True), ran) == (f"{code} was started on it\n", [["hv", "start"]])
     exits = 3
-    with pytest.raises(SystemExit, match="when it is resumed: hv start exited 3"):
-        tells(board, "needs you", to=code, wake=True)
+    other = one(board.context)["code"]
+    monkeypatch.setattr(operation_send, "wake_session", lambda *_, **__: (False, "it is busy"))
+    with pytest.raises(SystemExit, match=f"^{code} has ended, did not wake, and finds the message when it is resumed: hv start exited 3\ndid not wake {other}, which has it at its next step or prompt: it is busy$"):
+        tells(board, "needs you", to=(code, other), wake=True)
 
 
 @pytest.mark.parametrize("wake", [False, True])
@@ -1222,7 +1289,7 @@ def test_a_message_to_a_session_on_another_machine_goes_to_its_mailbox_there(mac
     board.turn()
     desk.pulls(lamp)
     monkeypatch.setattr(crossing, "started", lambda *args: links.append(args))
-    assert tells(board, "merged", to=session["code"], wake=wake) == f"on its way to {session['code']}, which is on max@lamp\n"
+    assert tells(board, "merged", to=(session["code"],), wake=wake) == f"on its way to {session['code']}, which is on max@lamp{'; whether it wakes there is not known here' * wake}\n"
     assert links == [("keep", "max@lamp")]
     [(_, waits)] = mailbox.list_messages([base_harness.state() / "links/out" / session["id"]])
     assert (waits["body"].partition("\n")[0], waits["wake"], waits.get("letter", False)) == ('"merged"', wake, not wake)

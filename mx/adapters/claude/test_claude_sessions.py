@@ -20,6 +20,7 @@ from hypothesis import strategies as st
 
 import base_harness
 import claude_send
+from transcripts import MAIL_CAME
 import operation_hook
 
 RUNNING = "3ee16d82-d5b5-4b53-8601-7cc46fc4966f"
@@ -221,7 +222,7 @@ def test_sending_ends_once_the_session_has_read_the_message(profile: Path, tmp_p
     assert early == [False]
 
 
-def test_a_message_is_typed_where_no_inbox_takes_it_with_who_sent_it_and_a_jobs_is_always_typed(
+def test_that_a_message_came_is_typed_where_no_inbox_takes_it_and_a_jobs_end_is_always_typed(
         profile: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     typed: list[str] = []
     monkeypatch.setattr(claude_send.Terminal, "find", lambda *_: ("%7", {"status": "idle"}, ""))
@@ -232,7 +233,7 @@ def test_a_message_is_typed_where_no_inbox_takes_it_with_who_sent_it_and_a_jobs_
     for fields in ({}, {"messagingSocketPath": str(tmp_path / "gone.sock")}):
         register(profile, os.getpid(), RUNNING, status="idle", **fields)
         assert claude_send.wake("merged", HERE, "m-1", sender="hypervisor") == (True, "%7")
-    assert (typed, received) == (["Job build ended.", "[hypervisor] merged", "[hypervisor] merged"], [])
+    assert (typed, received) == (["Job build ended.", MAIL_CAME, MAIL_CAME], []), "what another sent never comes as the user's own words do"
 
 
 def test_a_busy_sessions_inbox_is_given_nothing_that_its_next_step_brings(profile: Path, tmp_path: Path) -> None:

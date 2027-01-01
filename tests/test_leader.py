@@ -741,6 +741,23 @@ def test_a_machine_that_may_not_lead_is_refused_and_another_is_asked_over_ssh(sa
     assert says("laptop", "--off")[0] == 255 and went == [['PATH="$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:$PATH"', "/bin/leader", "laptop", "--off"]]
 
 
+def test_before_the_first_move_the_hypervisor_may_run_only_where_it_is_set_up(before_any_move: Fleet, says: Callable) -> None:
+    named = before_any_move.dir / "pc-home/.config/hypervisor/host"
+    named.parent.mkdir(parents=True)
+    named.write_text("laptop\n")
+    assert says("_may") == (3, "", "the hypervisor runs on laptop until the lead has first moved; `leader pc` brings it here\n")
+    before_any_move.types_leader(PC)
+    assert says("_may")[0] == 0
+
+
+def test_a_leader_that_slept_through_a_move_hears_of_it_where_it_asks_first(fleet: Fleet, says: Callable) -> None:
+    fleet.cut(("pc", "laptop"), ("pc", "xmg19"))
+    fleet.types_leader(LAPTOP, off=True)
+    fleet.down.clear()
+    assert says("_may")[0] == 0
+    assert says("_may", "--ask")[0] == 3
+
+
 def test_what_may_run_only_where_the_lead_is_is_told_why_not(fleet: Fleet, says: Callable) -> None:
     assert says("_may")[0] == 0
     fleet.types_leader(LAPTOP)

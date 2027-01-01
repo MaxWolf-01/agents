@@ -520,6 +520,8 @@ def test_a_late_answer_for_a_job_whose_session_is_back_drops_nothing(world: Worl
     {"here": {"session": SESSION, "ids": [], "moves": 1, "jobs": ["a/b"]}},
     {"moved": {"session": SESSION, "at": "-oProxyCommand=x@y", "moves": 9}},
     {"put": {"session": SESSION, "message": msg("../../x")}},
+    {"put": {"session": SESSION, "message": msg("1-ab") | {"files": [{"name": "../../x.json", "base64": "eA=="}]}}},
+    {"put": {"session": SESSION, "message": msg("1-ab") | {"files": [{"name": "..", "base64": "eA=="}]}}},
 ])
 def test_a_line_that_is_none_changes_nothing(world: World, line: dict) -> None:
     with world[LAP].here():
