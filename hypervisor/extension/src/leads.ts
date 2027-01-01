@@ -16,20 +16,23 @@ export interface LeadConfig {
 
 const LEADER = fileURLToPath(new URL("../../../bin/leader", import.meta.url));
 /** `leader _may`'s exits: where this machine leads, where another does, and where that is still open, as in the middle of a move. */
-const [HERE, ELSEWHERE, OPEN] = [0, 3, 4];
+export const [HERE, ELSEWHERE, OPEN] = [0, 3, 4];
 /** How long after a look that could not tell it looks again: what broke it, a checkout half updated say, gives no notice of its end. */
 const AGAIN_MS = 60_000;
 
+/** What `leader _may` says of the hypervisor on this machine: whether it may run here, and why not. It throws where that cannot be told. */
+export const mayRun = (command = LEADER, ...options: string[]) =>
+	new Promise<{ said: number; why: string }>((resolve, reject) =>
+		execFile(command, ["_may", ...options], (error, _, why) => {
+			const said = error ? error.code : HERE;
+			if (said === HERE || said === ELSEWHERE || said === OPEN) resolve({ said, why: why.trim() });
+			else reject(error);
+		}),
+	);
+
 export const leadOf = (home: string, command = LEADER): LeadConfig => ({
 	dir: process.env.LEAD_DIR ?? path.join(process.env.XDG_STATE_HOME ?? path.join(home, ".local/state"), "mx/lead"),
-	elsewhere: () =>
-		new Promise((resolve, reject) =>
-			execFile(command, ["_may"], (error) => {
-				const said = error ? error.code : HERE;
-				if (said === HERE || said === ELSEWHERE || said === OPEN) resolve(said === ELSEWHERE);
-				else reject(error);
-			}),
-		),
+	elsewhere: async () => (await mayRun(command)).said === ELSEWHERE,
 	end: () => void process.kill(process.pid, "SIGTERM"), // by which pi lets go of its memory, as `hv stop` has it
 });
 
