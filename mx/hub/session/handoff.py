@@ -230,7 +230,7 @@ class Handoff:
             named = [Path(h) for h in read.handoffs if os.path.isabs(h)]  # a refused tool call's relative one is none
             found = {p.resolve() for p in [*(self.disk.globbed(handoffs, "*.md") if handoffs else ()), *named] if self.disk.is_file(p)}
             written = [p for p in found if self.handoff_hooks.continuation_of(p.read_text(errors="replace"), session)]
-            newest = max(written, key=lambda p: p.stat().st_mtime, default=None)
+            wrote, newest = max(((p.stat().st_mtime, p) for p in written), default=(0.0, None))
         except OSError:  # one picked up between the look and the read: looked at again at the next read
             return None
         if not newest:
@@ -241,7 +241,7 @@ class Handoff:
         if at is None:
             return {"offer": "update", "path": str(newest), "url": self.pages.page_of_path(newest).url, "at": at}
         return {"offer": "hand-off", "path": str(newest), "url": self.pages.page_of_path(newest).url, "at": at,
-                "behind": prompted >= at}
+                "behind": prompted >= (wrote if int(wrote) == at else at)}  # git keeps whole seconds, and a prompt may open the commit's
 
     def handoffs_dir(self, cwd: str, wait: bool = False):
         """The handoffs directory of a session's working directory, as the hook module last found it (`tracker root`),

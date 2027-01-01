@@ -26,8 +26,7 @@ MADE = 1_798_500_000.0  # when the copy was made
 @pytest.fixture
 def lamp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
     """A machine whose session has written a handoff, with nothing open."""
-    for variable in ("CLAUDE_CONFIG_DIR", "CLAUDE_ACCOUNT", "JOB_STATE_DIR"):
-        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.delenv("JOB_STATE_DIR", raising=False)
     lamp = Machine("lamp", tmp_path / "lamp" / "max", monkeypatch)
     lamp.wrote = lamp.start(Claude)
     lamp.wrote.turn()

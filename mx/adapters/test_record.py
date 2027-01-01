@@ -45,8 +45,6 @@ sessions = script("sessions")
 def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], Machine]:
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setattr(tempfile, "tempdir", None)
-    for variable in ("CLAUDE_CONFIG_DIR", "CLAUDE_ACCOUNT"):
-        monkeypatch.delenv(variable, raising=False)
     monkeypatch.setattr(crossing, "started", lambda *_: None)  # these machines have no line to each other
     return lambda host: Machine(host, tmp_path / host / "max", monkeypatch)
 
@@ -1279,6 +1277,11 @@ def test_record_hook_delivers_mail_on_prompt_and_turn_end_and_sweeps_for_pi_and_
 def test_an_end_printed_to_a_session_that_dies_is_told_once_it_is_resumed_but_where_its_transcript_has_it(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: type[Harness], dies: str) -> None:
     machine, jobs = Machine("desk", tmp_path / "desk" / "home", monkeypatch), tmp_path / "jobs"
+    callers = tmp_path / "callers" / ".claude"  # whose registry still lists a killed session under the pid that the first process gets
+    (callers / "sessions").mkdir(parents=True)
+    pid = os.getpid() + 1
+    (callers / "sessions" / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": "another", "status": "idle"}))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(callers))
     machine.sits()
     monkeypatch.setenv("JOB_STATE_DIR", str(jobs))
     process = machine.start(kind)
