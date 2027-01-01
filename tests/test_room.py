@@ -392,6 +392,7 @@ def test_whether_an_agents_heavy_command_may_run_here_and_why(desk: Path, others
     pytest.param("make test of lamp-a", on(XMG19, heavy("a"), waits_for_memory=26), id="all work here waits for memory"),
     pytest.param(None, on(XMG19, heavy("b", started=NOW - 600, holds=4), heavy("a"), running=13), id="one that lacks threads alone"),
     pytest.param(None, on(XMG19, heavy("a", needs=8), free=7, held={"dispatch-lamp-a": "noon"}), id="one that is held"),
+    pytest.param(None, on(XMG19, heavy("a", needs=8, asked=NOW - 3601), free=7), id="one that an hour without background work did not help"),
 ])
 def test_background_work_gives_way_to_a_heavy_run_that_waits_for_memory(behind: str | None, here: Machine, kept: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable) -> None:
     monkeypatch.setattr(room, "machine", lambda: here)

@@ -93,6 +93,7 @@ LINE = 1  # heavy runs that may wait here before no worker starts here any more
 WAITING_FOR_MEMORY = 10  # percent of the last 10 s in which some task waited for memory
 WORKER = 0.6  # GiB a worker holds while it runs nothing heavy
 LANDINGS_PASS = 3600  # seconds a run is passed by landings: half of what mq lets a landing wait unless told otherwise
+BACKGROUND_WAITS = 3600  # seconds background work gives way to one run: by then what it held has ended, and what the run still lacks is held by others
 PASSED = 600  # seconds a run is passed by before memory is kept for it: longer than most heavy runs last
 ORDER_LASTS = 600  # seconds
 CLOSED = 3  # the exit of what a machine closed for agents' work does not do
@@ -149,7 +150,7 @@ class May:
     label: Annotated[str, arg(name="as")] = ""
     """What the refusal calls the command."""
     background: bool = False
-    """Ask for work that gives way: no as well while a heavy run, whoever's, waits here for memory."""
+    """Ask for work that gives way: no as well while a heavy run, whoever's, waits here for memory, for the first hour it does."""
     as_json: Annotated[bool, arg(name="json")] = False
     """As JSON, on one line."""
 
@@ -431,8 +432,9 @@ def no_room(here: Machine, at: float, needs: float, processes: int = 0) -> str |
 
 
 def lacks_memory(here: Machine, at: float) -> Heavy | None:
-    """The first heavy run that waits for memory; one that is held, or waits for threads or its turn alone, does not."""
-    return next((run for run in here.next(at) if not here.held(run) and no_room(here, at, run.needs)), None)
+    """The first heavy run that background work gives way to: it waits for memory, and has not for so long that giving way is no help.
+    One that is held, or waits for threads or its turn alone, does not wait for memory."""
+    return next((run for run in here.next(at) if at - run.asked <= BACKGROUND_WAITS and not here.held(run) and no_room(here, at, run.needs)), None)
 
 
 def unclaimed(here: Machine, at: float) -> float:
