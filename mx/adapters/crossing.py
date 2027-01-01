@@ -519,15 +519,14 @@ class Side:
             if on_screen and "reader" in on_screen:
                 mark = shown_root() / on_screen.pop("id")
                 mailbox.write_atomic(mark, json.dumps(on_screen | {"mail": [*on_screen["mail"], msg]}))
-            waits = False
             if not on_screen:
                 msg["wake"] = mailbox.may_wake(session, msg)
-                waits = mailbox.deposit(session, msg) is not None
+                mailbox.deposit(session, msg)
             if ended:
                 said_there(msg["machine"], job)
                 keep({"id": job_id, "job": job, "machine": msg["machine"], "session": session, "state": "told", "silent": False,
                       "status": status, "at": time.time()})
-        return waits
+        return not on_screen
 
     def whereabouts(self, session: str) -> list[dict]:
         """Where a stray session is; nothing while it is on its way, or the machine that has it has not heard which ends to expect and

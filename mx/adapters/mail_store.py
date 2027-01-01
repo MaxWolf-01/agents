@@ -70,8 +70,8 @@ def waits(work: dict | None) -> bool:
 
 
 class MailStore:
-    """`root` is the directory the mailboxes are below, `box` says in which directory the mailbox of a session is now, `boxes` which there are, `files_of` where the files attached to a
-    message lie, and `boot` names this start of the machine."""
+    """`root` is the directory the mailboxes are below, `box` says in which the mailbox of a session is now, `boxes` which there are, `files_of`
+    where the files attached to a message lie, `is_here` whether a directory is one a session of this machine reads, and `boot` names this start of it."""
 
     def __init__(self, root: Path, box: Callable[[str], Path], boxes: Callable[[], list[Path]], files_of: Callable[[str], Path], is_here: Callable[[Path], bool], boot: str):
         self.root = root
