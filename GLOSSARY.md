@@ -197,6 +197,11 @@ Heavy now from its start to its end, heavy next while it waits.
 _In code_: `room run`
 _Avoid_: heavy job, check (which is any check)
 
+**Landing**:
+A merge, or the commits a command makes, whose turn in the merge queue has come and that is being built and checked.
+_In code_: `ROOM_LANDING`, `landing`
+_Avoid_: merge (the commit it makes), release (one kind of it)
+
 **Room**:
 Whether a machine can take one more heavy run or worker now, by its own word.
 _Avoid_: slot, capacity

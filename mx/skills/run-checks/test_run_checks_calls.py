@@ -177,9 +177,9 @@ class Machines:
         self.trees.append((host, tree))
 
     def start(self, host: str, tree: str, script: str, memory: str, eta: str, label: str, worker: str, offers: str, starts: str, at: str,
-              unasked: str, *command: str, as_worker: bool) -> None:
+              unasked: str, landing: str, *command: str, as_worker: bool) -> None:
         self.runs.append(SimpleNamespace(host=host, memory=memory, eta=eta, label=label, worker=worker, offers=offers.split(), command=command, at=self.at,
-                                         unasked=bool(unasked), only=self.only.get(tree, [])))
+                                         unasked=bool(unasked), landing=landing, only=self.only.get(tree, [])))
 
     def followed(self, host: str, tree: str, log, show: Callable[[bytes], object]) -> str | None:
         while True:
@@ -305,6 +305,14 @@ def test_a_test_the_first_machine_lacks_something_for_runs_on_one_that_has_it(ma
     assert [(run.host, run.eta, "gpu" in run.offers) for run in machines.runs] == [(PLAIN, "", False), (GPUS, "5m", True)]
     assert machines.brought == [str(machines.repo / "out.xml"), str(machines.repo / "out.xml.2")]
     assert "goes to agent@gpus for 1 test: t.py::test_forward (needs gpu)" in said
+
+
+@pytest.mark.parametrize("landing", ["1", ""])
+def test_each_machine_is_told_whether_the_run_is_a_landing(machines: Machines, call, monkeypatch: pytest.MonkeyPatch, landing: str) -> None:
+    monkeypatch.setenv("ROOM_LANDING", landing)
+    machines.reports = [GPU_TEST, json.dumps({"test": "t.py::test_forward", "ran": True})]
+    call("make", "test")
+    assert [(run.host, run.landing) for run in machines.runs] == [(PLAIN, landing), (GPUS, landing)]
 
 
 def test_a_test_no_machine_takes_fails_the_call_by_name(machines: Machines, call) -> None:
