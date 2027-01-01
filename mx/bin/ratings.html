@@ -107,16 +107,20 @@ main[hidden], #names[hidden], #show[hidden] { display: none; }
 #names > * { max-width: 56rem; margin: 0 auto 2.25rem; }
 #names table { width: 100%; border-collapse: collapse; }
 #names th { text-align: left; font-weight: inherit; border-bottom: 1px solid var(--muted); }
-#names th, #names td { padding: 0.45rem 1.25rem 0.45rem 0; vertical-align: baseline; overflow-wrap: anywhere; }
+#names th, #names td { padding: 0.45rem 1.25rem 0.45rem 0; vertical-align: baseline; }
+#names th:last-child, #names td:last-child { padding-right: 0; }
 #names td { border-bottom: 1px solid var(--edge); line-height: 1.4; }
-#names .n { text-align: right; white-space: nowrap; font-family: var(--font-mono); font-size: 0.85em; }
+#names .n { text-align: right; white-space: nowrap; }
+#names td.n { font-family: var(--font-mono); font-size: 0.85em; }
 #names td.name { color: var(--strong); font-weight: 600; }
-#names .what, #names .note { color: var(--muted); font-size: 0.85em; }
+#names .what, #names .note { color: var(--muted); font-size: 0.85em; overflow-wrap: anywhere; }
 #names .note { font-style: italic; }
 #names .known { display: block; }
 #names #items tbody tr { cursor: pointer; }
 #names #items tbody tr:hover { background: var(--wash); }
 #names button { border: 0; background: none; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+#names > button { display: block; width: 100%; color: var(--muted); }
+#names > button:hover { color: var(--strong); }
 
 #help { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
         background: color-mix(in srgb, var(--ground) 70%, transparent); }
@@ -135,6 +139,8 @@ main[hidden], #names[hidden], #show[hidden] { display: none; }
   #scale.swipe { grid-template-columns: repeat(2, minmax(7rem, 44vw)); }
   #scale.tags { grid-template-columns: repeat(2, minmax(7rem, 44vw)); }
   .cell { height: 3.25rem; }
+  #names { padding-left: 1rem; padding-right: 1rem; }
+  #names th, #names td { padding-right: 0.7rem; }
 }
 </style>
 </head>
@@ -405,13 +411,12 @@ async function showNames() {
     const list = table("items", [["name"], ["rating", "n"], ["comment"], [items[0].kind === "words" ? "text" : "file"]],
       rated.map(i => {
         const name = cell("", "name"), rating = cell(ratingName(i.rating), "n");
-        name.append(Object.assign(document.createElement("button"), { textContent: i.name, title: "Go to this one",
-          onclick: e => { e.stopPropagation(); hideNames(i.sha); } }));
-        if (i.known) rating.append(Object.assign(document.createElement("span"), { className: "v-meta known", textContent: "name known" }));
+        name.append(Object.assign(document.createElement("button"), { textContent: i.name, title: "Go to this one" }));
+        if (i.known) rating.append(Object.assign(document.createElement("span"), { className: "v-meta known", textContent: "name known", title: "Rated after the names were shown" }));
         return [name, rating, cell(i.note, "note"), cell(i.what, "what")];
       }));
     [...list.tBodies[0].rows].forEach((tr, n) => { tr.onclick = () => hideNames(rated[n].sha); });
-    const back = Object.assign(document.createElement("button"), { className: "v-meta", textContent: "back to the items", onclick: () => hideNames() });
+    const back = Object.assign(document.createElement("button"), { textContent: "back to the items", onclick: () => hideNames() });
     $("names").replaceChildren(
       table("means", [["name"], ["mean", "n"], ["items", "n"]], means.map(m => [cell(m.name, "name"), cell(meanName(m.mean), "n"), cell(m.count, "n")])),
       list, back);
