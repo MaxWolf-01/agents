@@ -199,7 +199,7 @@ class Set(Changed):
             die("--until is from 0 to 100")
         if self.rate != "none" and not 0 < self.rate < float("inf"):
             die("--rate is above 0, or none; --until 0 turns a budget off")
-        by, now = self.by and moment(self.by), time.time()
+        by, now = None if self.by is None else moment(self.by), time.time()
         if by is not None and by <= now:
             die(f"--by {self.by} is over")
         read = self.words is not None or self.who == HYPERVISOR
@@ -475,8 +475,12 @@ def there(host: str, args: list[str]) -> int:
 
 
 def zone() -> str:
-    """This machine's time zone as its rule, which needs no list of zones on another; a zone file ends with it (RFC 9636, 3.3)."""
-    return os.environ.get("TZ") or (LOCALTIME.read_bytes().rsplit(b"\n", 2)[-2].decode() if LOCALTIME.exists() else "UTC")
+    """The caller's time zone as its rule, with which a zone file ends (RFC 9636, 3.3). A machine that lacks the file of a zone it
+    is given by name takes it for UTC, without a word."""
+    named = os.environ.get("TZ", "").lstrip(":")
+    files = [Path(at) / named for at in (os.environ.get("TZDIR"), "/etc/zoneinfo", "/usr/share/zoneinfo") if at] if named else [LOCALTIME]
+    file = next((file for file in files if file.is_file()), None)
+    return file.read_bytes().rsplit(b"\n", 2)[-2].decode() if file else named or "UTC"
 
 
 def die(message: str) -> NoReturn:
@@ -564,14 +568,16 @@ class State:
         unless it was `every_week`."""
         if not to["rate"]:
             return Limits(paused=to["paused"])
-        by = None if to["every_week"] else (self.readings.get(budget) or {}).get("resets_at") or at + WEEK
+        reset = (self.readings.get(budget) or {}).get("resets_at") or 0
+        by = None if to["every_week"] else reset if reset > at else at + WEEK
         return Limits(to["until"], by, to["rate"], to["paused"], None)
 
     def on_lapse(self, e: dict) -> None:
         """Until January 2027 a budget could start by itself."""
 
     def on_prompt(self, e: dict) -> None:
-        self.prompt, self.prompt_at, self.read_as = e["to"], e["at"], None
+        if e["to"] != self.prompt:
+            self.prompt, self.prompt_at, self.read_as = e["to"], e["at"], None
 
     def on_read_as(self, e: dict) -> None:
         self.read_as = e["said"]
@@ -765,7 +771,7 @@ def changed(e: dict) -> str:
 
 def moved(e: dict) -> dict[str, str]:
     """What a `limit` line changed, by name."""
-    shown = lambda k, v: time.strftime("%Y-%m-%d %H:%M %Z", time.localtime(v)) if k == "by" and v else json.dumps(v, ensure_ascii=False) if k == "words" else v
+    shown = lambda k, v: time.strftime("%Y-%m-%d %H:%M %Z", time.localtime(v)) if k == "by" and v else "by hand" if k == "words" and v is None else json.dumps(v, ensure_ascii=False) if k == "words" else v
     return {k: f"{shown(k, e['from'].get(k))} -> {shown(k, v)}" for k, v in e["to"].items() if e["from"].get(k) != v}
 
 
@@ -1485,7 +1491,7 @@ def read_weeks(budgets: list[str]) -> dict[str, dict]:
             for plan in read_plans(adapter, held):
                 if "error" in found.get(budget := f"{adapter.name}/{plan.account}", {}):
                     found[budget] = week_of_plan(plan)
-            if adapter.name != "claude" or not any("error" in found[b] for b in budgets if b.startswith("claude/")):
+            if adapter.name != "claude" or not any("error" in found[b] and found[b] != NO_PLAN for b in budgets if b.startswith("claude/")):
                 break
     # An account this host has a token of and no profile.
     for budget in [b for b in budgets if b.startswith("claude/") and found[b] == NO_PLAN]:
@@ -1509,9 +1515,9 @@ def token_week(account: str) -> dict:
 
 def of_token(account: str) -> dict:
     """The reading of a Claude account by its setup-token alone."""
-    week, spender = token_week(account), quota_spender()
-    spender.keep_week(account, week, time.time())
-    window = lambda w: {"used": w["used"], "resets_at": spender.parse(w["resets_at"])} if w and "used" in w else None
+    week = token_week(account)
+    sys.modules["quota_spender"].keep_week(account, week, time.time())
+    window = lambda w: {"used": w["used"], "resets_at": datetime.fromisoformat(w["resets_at"]).timestamp()} if w and "used" in w else None
     return {**window(week), "five_hour": window(week["five_hour"])}
 
 

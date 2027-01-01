@@ -378,21 +378,21 @@ class Weeks:
         return [e["at"] / 3600 for e in self.log if e["type"] == "start"]
 
 
-@pytest.mark.parametrize(("cost", "dearer", "hour"), [(0.4, 0.4, 0), (4, 4, 0), (0.4, 1.6, 100), (0.4, 1.6, 166)],
-                         ids=["runs of 0.4 points", "a first run four times as dear as counted", "dearer from hour 100 on", "dearer in the last two hours"])
-def test_a_limit_without_an_end_spends_each_week_evenly_to_just_below_its_cap(cost: float, dearer: float, hour: float) -> None:
+@pytest.mark.parametrize(("cost", "dearer", "hour", "over"), [(0.4, 0.4, 0, 0), (4, 4, 0, 0), (0.4, 1.6, 100, 0), (0.4, 1.6, 166, 1)],
+                         ids=["runs of 0.4 points", "a first run four times as dear as counted", "dearer from hour 100 on", "dearer in the last two hours, a point over"])
+def test_a_limit_without_an_end_spends_each_week_evenly_to_just_below_its_cap(cost: float, dearer: float, hour: float, over: float) -> None:
     weeks = Weeks(cost, his=0.3)
     drain.limit(weeks, BUDGET, "hypervisor", "", until=90.0, words="up to 90 %")
     weeks.run(hour)
     weeks.cost = dearer
     weeks.run(168 - hour)
-    assert 90 - 1.5 * dearer - 0.5 < weeks.ended[0] <= 90 + dearer
+    assert 90 - 1.5 * dearer - 0.5 < weeks.ended[0] <= 90 + over + 1e-6
     if hour != 166:
         days = [b - a for a, b in zip([0, *weeks.daily], weeks.daily)]
-        assert weeks.daily[2] < 60 and all(90 / 7 * 0.3 < day < 90 / 7 * 1.6 for day in days), "neither empty on its third day nor idle on any"
+        assert weeks.daily[2] < 90 * 3 / 7 + 0.3 * 48 and all(90 / 7 * 0.3 < day < 90 / 7 * 1.6 for day in days), "neither empty on its third day nor idle on any"
     weeks.restart()
     weeks.run(168)
-    assert 90 - 1.5 * dearer - 0.5 < weeks.ended[1] <= 90 + dearer, "the limit holds over the reset"
+    assert 90 - 1.5 * dearer - 0.5 < weeks.ended[1] <= 90 + 1e-6, "the limit holds over the reset"
 
 
 def test_a_limit_with_an_end_is_spent_by_then_and_leaves_the_budget_off() -> None:
@@ -401,21 +401,31 @@ def test_a_limit_with_an_end_is_spent_by_then_and_leaves_the_budget_off() -> Non
     weeks.run(50)
     assert weeks.used == pytest.approx(30, abs=1.5)
     weeks.run(50)
-    assert 58.5 < weeks.used <= 60.4
+    assert 58.5 < weeks.used <= 60 + 1e-6
     weeks.run(100)
     assert max(weeks.starts()) < 100 and weeks.state.limits[BUDGET] == drain.Limits()
+
+
+def test_a_limit_whose_end_lies_past_the_reset_is_spent_in_both_weeks() -> None:
+    weeks = Weeks(0.4, his=0)
+    drain.limit(weeks, BUDGET, "hypervisor", "", until=60.0, by=216 * 3600.0, words="up to 60 %")
+    weeks.run(300)
+    assert 58.5 < weeks.ended[0] <= 60 + 1e-6 and 58.5 < weeks.used <= 60 + 1e-6 and 214 < max(weeks.starts()) < 216
 
 
 def test_what_an_outage_left_undone_is_spread_over_what_is_left() -> None:
     weeks = Weeks(0.4, his=0, fails=lambda hours: 50 < hours < 90)
     drain.limit(weeks, BUDGET, "max", "", until=97.0, words=None)
-    weeks.run(168)
-    assert not [h for h in weeks.starts() if 50.3 < h < 90] and 95.5 < weeks.ended[0] <= 97.4
+    weeks.run(90)
+    left = 97 - weeks.used
+    weeks.run(39)
+    assert 97 - weeks.used == pytest.approx(left / 2, rel=0.05), "half the time that was left is over"
+    weeks.run(39)
+    assert not [h for h in weeks.starts() if 50.3 < h < 90] and 95.5 < weeks.ended[0] <= 97 + 1e-6
 
 
-@pytest.mark.parametrize("used", [0, 10, 60])
-def test_a_budget_nothing_is_set_for_never_starts_however_much_of_its_week_is_left(used: float) -> None:
-    weeks = Weeks(0.4, his=used / 48)
+def test_a_budget_nothing_is_set_for_never_starts_though_its_week_goes_unused() -> None:
+    weeks = Weeks(0.4, his=0)
     weeks.run(2 * 168)
     assert weeks.starts() == []
 
@@ -500,16 +510,17 @@ def test_from_a_pause_on_nothing_starts_and_from_a_resume_on_it_goes_on() -> Non
     assert count[0] > 0 and count[1] == 0 and count[2] > 0
 
 
-@pytest.mark.parametrize(("to", "limit"), [
-    ({"rate": 25.0, "until": 60.0, "every_week": False, "by_hand": True}, (60.0, 5000.0, 25.0, None)),
-    ({"rate": 5.0, "until": 97.0, "every_week": True, "by_hand": True, "lapse_hours": 24.0, "lapse_left": 80.0}, (97.0, None, 5.0, None)),
-    ({"rate": 0.0, "until": 100.0, "every_week": False}, (0.0, None, None, "")),
-], ids=["of one week", "of every week", "off"])
-def test_a_log_written_before_the_words_ruled_is_still_read(to: dict, limit: tuple) -> None:
+@pytest.mark.parametrize(("at", "to", "limit"), [
+    (30, {"rate": 25.0, "until": 60.0, "every_week": False, "by_hand": True}, (60.0, 5000.0, 25.0, None)),
+    (6000, {"rate": 25.0, "until": 60.0, "every_week": False, "by_hand": True}, (60.0, 6000 + WEEK, 25.0, None)),
+    (30, {"rate": 5.0, "until": 97.0, "every_week": True, "by_hand": True, "lapse_hours": 24.0, "lapse_left": 80.0}, (97.0, None, 5.0, None)),
+    (30, {"rate": 0.0, "until": 100.0, "every_week": False}, (0.0, None, None, "")),
+], ids=["of one week", "of one week, set after the last reset a reading gave", "of every week", "off"])
+def test_a_log_written_before_the_words_ruled_is_still_read(at: float, to: dict, limit: tuple) -> None:
     past = Past(rate=1, resets_at=5000.0)
     past.read(10, used=10)
     past.fold(20, "lapse", budget=BUDGET, used=10, resets_at=5000)
-    past.fold(30, "limit", budget=BUDGET, **{"from": to, "to": {**to, "paused": False}})
+    past.fold(at, "limit", budget=BUDGET, **{"from": to, "to": {**to, "paused": False}})
     now = past.state.limits[BUDGET]
     assert (now.until, now.by, now.rate, now.words) == limit
 
@@ -556,10 +567,11 @@ def put(kind: str, **fields: object) -> None:
         log.append(kind, "loop", **fields)
 
 
-def by_words(budget: str, until: float, rate: float | None = None) -> None:
-    """A limit the hypervisor read from the words."""
-    with drain.Log() as log:
-        drain.limit(log, budget, "hypervisor", "", until=until, rate=rate, words="all of it")
+def by_words(own, budget: str, until: float, rate: float) -> None:
+    """A limit the hypervisor read from the prompt, whatever it says."""
+    if own.says("prompt") == "none\n":
+        own.says("prompt", "all of it", "--who", "hypervisor")
+    own.says("set", budget, "--until", str(until), "--rate", str(rate), "--who", "hypervisor", "--words", own.says("prompt"))
 
 
 def read(used: float, five_hour: dict | None = None, resets_in: float = 3600.0, budget: str = BUDGET) -> None:
@@ -578,7 +590,7 @@ def test_every_change_is_a_line_that_says_who_changed_what_and_why(own) -> None:
     own.says("plan", json.dumps({BUDGET: [{"job": "videos", "items": 4}]}), "--who", "hypervisor", "--why", "he said videos")
     read(9)
     lines = [line.split(" ", 2)[2] for line in own.says("log").splitlines()]
-    assert lines == [f'max limit budget={BUDGET} until=0.0 -> 60.0 rate=None -> 25.0 words="" -> null (a day off)',
+    assert lines == [f'max limit budget={BUDGET} until=0.0 -> 60.0 rate=None -> 25.0 words="" -> by hand (a day off)',
                      'max prompt "" -> "mostly videos"',
                      f'hypervisor plan null -> {{"{BUDGET}": [{{"job": "videos", "items": 4}}]}} (he said videos)']
     assert own.says("prompt") == "mostly videos\n"
@@ -592,6 +604,7 @@ def test_every_change_is_a_line_that_says_who_changed_what_and_why(own) -> None:
     (("set", BUDGET, "--rate", "0", "--until", "100"), "--rate is above 0, or none; --until 0 turns a budget off"),
     (("set", BUDGET, "--until", "101"), "--until is from 0 to 100"),
     (("set", BUDGET, "--until", "50", "--by", "Sunday"), '--by is a moment as "2027-01-08 18:00", not Sunday'),
+    (("set", BUDGET, "--until", "50", "--by", ""), '--by is a moment as "2027-01-08 18:00", not '),
     (("set", BUDGET, "--until", "50", "--by", "2026-12-01 18:00"), "--by 2026-12-01 18:00 is over"),
     (("set", BUDGET, "--until", "50", "--words", "up to 50 %"), 'the prompt does not say "up to 50 %"'),
     (("set", BUDGET, "--until", "50", "--words", " "), "--words names the words of the prompt"),
@@ -639,11 +652,14 @@ def test_his_words_become_a_limit_that_says_which_words_and_how_they_were_read(o
     said = own.says("set", BUDGET, "--until", "60", "--by", "2027-01-10 18:00", "--who", "hypervisor", "--words", "up to 60 % of gemini until Sunday evening")
     assert said == f"{BUDGET}: up to 60 until 2027-01-10 18:00, spread evenly, now {50 / 78:.3g} points an hour\n"
     own.says("read-as", "Gemini up to 60 % until Sunday 18:00", "--who", "hypervisor")
+    own.says("prompt", own.says("prompt").rstrip("\n"), "--who", "max")
     state = json.loads(own.says("status", "--json"))
     budget = state["budgets"][BUDGET]
     assert (budget["until"], budget["by"], budget["rate"], budget["from"]) == (60, now + 78 * 3600, None, "words")
     assert state["read_as"] == "Gemini up to 60 % until Sunday 18:00" and says_of(own) == "videos is next"
     assert '  from the words "up to 60 % of gemini until Sunday evening"\n' in own.says("status")
+    own.says("set", BUDGET, "--until", "60", "--by", "2027-01-10T18:00+05:00", "--who", "hypervisor", "--words", "up to 60 %")
+    assert json.loads(own.says("status", "--json"))["budgets"][BUDGET]["by"] == 1_799_586_000, "2027-01-10 13:00 UTC"
     now += 78 * 3600
     assert says_of(own) == "off: the time of its limit is over", "with no loop to end it, too"
     own.says("prompt", "leave it all")
@@ -656,13 +672,18 @@ def test_a_limit_set_by_hand_stands_until_the_words_or_the_limit_change(own) -> 
     of = lambda: [json.loads(own.says("status", "--json"))["budgets"][BUDGET][k] for k in ("until", "from")]
     own.says(*words)
     own.says("set", BUDGET, "--until", "30", "--who", "max")
+    own.says("prompt", "up to 60 % of Gemini")
     for refused in (words, ("set", BUDGET, "--until", "0", "--who", "hypervisor")):
         assert "was set by hand since the prompt last changed, and that stands" in own.refuses(*refused)
     own.says("pause", BUDGET)
+    assert own.says("set", BUDGET, "--until", "30", "--who", "max").endswith(", paused\n")
     own.says("resume", BUDGET)
     assert of() == [30, "hand"] and "  set by hand\n" in own.says("status")
     own.says("prompt", "Up to 60 % of Gemini, papers first")
     assert of() == [30, "hand"], "until the hypervisor has read them"
+    own.says("set", BUDGET, "--until", "30", "--who", "max")
+    assert "that stands" in own.refuses(*words), "set again as it was, it is set since"
+    own.says("prompt", "up to 60 % of Gemini, pictures first")
     own.says(*words)
     assert of() == [60, "words"]
     own.says("set", BUDGET, "--until", "0", "--who", "max")
@@ -811,12 +832,13 @@ def test_an_account_this_host_has_a_token_of_and_no_profile_is_a_budget_too(own)
     sys.path.insert(0, str(drain.REPO / "mx/adapters"))
     import base_harness
 
-    spender = drain.quota_spender()
+    asked, spender = [], drain.quota_spender()
     spender.account_token = lambda account: account
     spender.read_week = lambda token: {"used": 62.5, "resets_at": "2027-01-08T12:00:00Z", "five_hour": {"unread": "no headers"}, "org": token}
     own.monkeypatch.setattr(drain, "quota_spender", lambda: spender)
-    own.monkeypatch.setattr(base_harness, "implementing", lambda operation: [SimpleNamespace(name="claude", plans=lambda week_of: [])])
+    own.monkeypatch.setattr(base_harness, "implementing", lambda operation: [SimpleNamespace(name="claude", plans=lambda week_of: asked.append(1) or [base_harness.Plan("personal")])])
     assert json.loads(own.says("meter", "claude/helferline")) == {"claude/helferline": {"used": 62.5, "resets_at": 1_799_409_600, "five_hour": None}}
+    assert len(asked) == 1, "what its profiles say of another account costs a request"
     assert json.loads((own.home / "mx/plan-use.jsonl").read_text())["plan"] == "claude/helferline", "for `plan-use`"
 
     def none(account: str) -> str:
@@ -1265,7 +1287,7 @@ def test_a_job_that_cannot_count_what_is_left_is_broken_and_its_budget_not_dry(d
     if one == "fails":
         desktop.answers["one"] = (1, "", "no such file")
     for budget in (BUDGET, "claude/personal"):
-        by_words(budget, 100, 1000000)
+        by_words(desktop.own, budget, 100, 1000000)
     if planned:
         desktop.own.says("plan", json.dumps({BUDGET: [{"job": "stand-in"}], "claude/personal": [{"job": "stand-in", "items": 1}]}))
         put("told", about="dry", upto=len(desktop.own.says("log").splitlines()), budgets=["claude/personal"], said="")
@@ -1311,6 +1333,13 @@ def test_a_week_nobody_has_used_is_spent_as_if_it_began_now(desktop: Desktop) ->
     desktop.stand.run(lambda: len(desktop.paid) == 3)
     first, second, _ = (e["at"] for e in desktop.log("start"))
     assert second - first == pytest.approx(4 * 3600, rel=0.1), "84 points a week are 2 in 4 hours"
+
+
+def test_a_week_nobody_has_used_stays_unopened_where_nothing_is_set(desktop: Desktop) -> None:
+    ends = desktop.stand.now + 86400
+    desktop.answers["meter"] = lambda command: (0, json.dumps({b: {"used": 0, "resets_at": None, "five_hour": None} for b in command[1:]}), "")
+    desktop.stand.run(lambda: desktop.stand.now > ends)
+    assert desktop.log("start") == [] and desktop.told == []
 
 
 def test_hours_no_loop_ran_are_put_to_no_limit(desktop: Desktop) -> None:
@@ -1394,7 +1423,7 @@ def test_what_is_due_says_that_its_job_is_set_aside(own) -> None:
     assert "  held on claude/personal: it is set aside\n" in own.says("status")
 
 
-def test_what_falls_due_is_counted_and_shown_as_held_while_the_rate_is_0_and_starts_once_there_is_one(desktop: Desktop) -> None:
+def test_what_falls_due_is_counted_and_shown_as_held_while_nothing_is_set_and_starts_once_there_is_one(desktop: Desktop) -> None:
     own, runs = desktop.own, []
     own.job("retros", RETROS)
     desktop.answers["left"] = lambda command: (0, json.dumps({"new": 0, "backfill": 0, "waiting": []} if runs else DUE), "")
@@ -1464,11 +1493,12 @@ def test_a_reading_that_is_none_is_an_error_and_the_log_still_replays(desktop: D
 def test_the_hypervisor_is_told_once_of_what_others_changed_and_once_a_plan_that_a_budget_ran_dry(desktop: Desktop) -> None:
     desktop.own.says("set", BUDGET, "--rate", "1000000", "--until", "97", "--who", "max")
     desktop.own.says("prompt", "mostly videos", "--who", "max")
-    by_words("agy/3p", 100, 3)
+    by_words(desktop.own, "agy/3p", 100, 3)
     desktop.own.says("plan", json.dumps({BUDGET: [{"job": "stand-in", "items": 2}], "agy/3p": []}), "--who", "hypervisor")
     desktop.stand.run(lambda: len(desktop.told) > 1 and desktop.stand.now > 1_800_020_000)
     [change, dry] = desktop.told
     assert len(desktop.paid) == 2
+    assert desktop.log("told")[0]["at"] - desktop.log("prompt")[0]["at"] <= 60, "an item takes the stand-in clock a minute on"
     assert "max set agy/gemini: until 0.0 -> 97.0, rate None -> 1000000.0" in change and 'max set the prompt to "mostly videos"' in change
     assert "rate None -> 3" not in change and f"{BUDGET} is open and nothing is left to do on it" in dry
     # The words by which the hypervisor's harness adds a skill's text to a message (hypervisor/extension/src/skills.ts).
@@ -1483,7 +1513,7 @@ def test_a_plan_written_while_the_hypervisor_is_told_of_the_one_before_is_told_d
         return 0, "", ""
 
     desktop.answers["tell"] = tell
-    by_words(BUDGET, 97, 1000000)
+    by_words(desktop.own, BUDGET, 97, 1000000)
     desktop.own.says("plan", json.dumps({BUDGET: []}), "--who", "hypervisor")
     desktop.stand.run(lambda: desktop.stand.now > 1_800_020_000)
     assert len(desktop.paid) == 2 and len(desktop.told) == 2
@@ -1613,6 +1643,12 @@ def test_on_another_host_than_the_drains_a_command_becomes_the_same_one_there(ow
     # What the far shell makes of the line, with `env` standing for the program it would start.
     words = shlex.split(line)
     assert words[1:] == ["env", "DRAIN_WHO=an agent", "TZ=CET-1CEST,M3.5.0,M10.5.0/3", "bin/drain", "prompt", "it's $HOME; first"]
+    (own.home / "zones/Europe").mkdir(parents=True)
+    (own.home / "localtime").rename(own.home / "zones/Europe/Berlin")
+    own.monkeypatch.setenv("TZDIR", str(own.home / "zones"))
+    for named, rule in (("Europe/Berlin", "CET-1CEST,M3.5.0,M10.5.0/3"), ("EST5EDT,M3.2.0,M11.1.0", "EST5EDT,M3.2.0,M11.1.0"), ("", "UTC")):
+        own.monkeypatch.setenv("TZ", named)
+        assert drain.zone() == rule, "a machine without the list of zones takes a name for UTC"
     own.monkeypatch.setattr(drain, "readable", lambda *_: sys.exit(1))
     assert "waits until this machine leads; pc" in own.refuses("run"), "a second loop would work beside the first"
     own.monkeypatch.setenv("DRAIN_DIR", str(own.home / "state"))

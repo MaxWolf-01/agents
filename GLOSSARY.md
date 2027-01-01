@@ -252,9 +252,9 @@ _Avoid_: quota spender, usage drain (the tickets once filed for one account's la
 One subscription's week, counted in points, each a percent of it.
 _Avoid_: account (one may hold several budgets), quota
 
-**Limit** (of a budget):
+**Budget limit**:
 How many points of its week may be used, by anyone, and until when; read from the user's words or set by hand.
-_Avoid_: cap and rate as two settings, threshold
+_Avoid_: limit (bare, where a subscription's own could be meant), threshold
 
 **Drain job**:
 A command the drain runs again and again, one item a call, on the budgets its file lists.
