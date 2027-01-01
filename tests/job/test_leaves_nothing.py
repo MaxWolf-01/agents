@@ -244,7 +244,7 @@ INCIDENTS = [
     Incident("29 Dec", "several suites at once took the laptop down", f"{SPINS}; {EATS}", ROOM),
     Incident("25 Dec", "build caches filled a disk", "setsid bash -c 'while mktemp -p \"$0\"; do sleep 0.05; done' \"$FILES\" > /dev/null 2>&1 &", WATCHED),
     Incident("27 Dec", "tests left 37,000 environments", "for i in $(seq 20); do mktemp -d -p \"$FILES\"; done; setsid sleep 6176 > /dev/null 2>&1 &", WATCHED),
-    Incident("26 Sep", "a worker ended every Chromium", "setsid bash -c 'exec -a chromium-stand-in sleep 6177' > /dev/null 2>&1 &", SEALED),
+    Incident("26 Sep", "a worker ended every Chromium", "setsid perl -e '$0 = \"chromium\"; sleep' > /dev/null 2>&1 & sleep 0.3", SEALED),
     Incident("10 Dec", "a test started a real hub", "setsid perl -MIO::Socket::INET -e '$s = IO::Socket::INET->new(Listen => 1, LocalAddr => \"127.0.0.1\"); $s->accept' > /dev/null 2>&1 &", SEALED),
     Incident("22 Dec", "a test had systemd end the user's tmux", "tmux -L \"$MINE\" -f /dev/null new-session -d 'setsid sleep 6178 & sleep 6178'", SEALED),
 ]
