@@ -13,11 +13,12 @@ It wakes you when max changed his prompt or a limit, when the time of a limit is
 
 Read the whole prompt, set every limit it names, say how you read it, then look at the plan. Done is when each budget's limit follows from the words as they stand now, and `drain read-as` says so.
 
-`drain set <budget> --until <points> [--by "<YYYY-MM-DD HH:MM>"] [--rate <points an hour>] --words "<his words>" --who=hypervisor` sets one limit, whole. Points are percent of the week, used by anyone.
+`drain set <budget> --until <points> [--by "<YYYY-MM-DD HH:MM>"] [--rate <points an hour>] [--line] --words "<his words>" --who=hypervisor` sets one limit, whole. Points are percent of the week, used by anyone.
 
 - **`--words` quotes the part of the prompt that the limit comes from**, and the limit goes no further than it says. "Up to 60 %" is `--until 60`, "leave me 30 %" is `--until 70`, and "use it up" is `--until 97`.
 - **`--by` is for an end he names**: "until Sunday evening" is that Sunday, 18:00. Where he means this week alone, it is the week's reset. With no end, leave it out: the limit then holds for each week.
 - **The pace is even unless he speaks of speed**, and then `--rate` is the pace: "as fast as you like" is 1000, "5 % a day" is 0.2, "no faster than 2 an hour" is 2.
+- **`--line` is for words that hold the use to how much of the week has passed**: "keep it at or below the line of % week passed" is `--until 97 --line`. It names an amount, so it is enough for a `claude/` budget. What is free below the line is used at once, so it needs no `--rate` unless he speaks of speed.
 - **One limit stands at a time.** Of "60 % until Thursday, then whatever is left", set the first with its `--by`; you are woken when it is over, and set the next.
 - **Gemini and agy's Claude need no amount**: words that give them work with no number are `--until 97`, evenly. A `claude/` budget is one max or his team works on, so there his words have to name an amount.
 - **Where the words name limits, a budget they leave out is off**: `--until 0`. Where they name none, as "papers first", every limit stays.
@@ -38,6 +39,7 @@ Whether a week is about to go unused is yours to see in `drain status` and to ju
 - **The limits say how much there is.** What a budget has left under its limit, over what one item costs, is how many items it can do. Where the first job alone would take all of that and his words want several, give each an `items` that shares it out by his words, and end the list with one that has none, so the budget does not run dry.
 - **"Use it up"**, in whatever words, asks that a budget still has work at its reset: plan every job it allows, what serves him most first, each with its share as `items`, and end on the one with the most left, which has none. A five-hour window holds about a quarter of Gemini's week, so work left for the last hours goes unused.
 - **`claude/personal` is for the sessions max works in and the workers they start**, which gain most from the more capable model. Plan the drain's jobs on `agy/gemini` and `agy/3p`, and on `claude/personal` the retros alone, unless his prompt names it.
+- **`claude/helferline` is his old team's week**, and the drain takes its leftovers. Where a limit stands on it, plan `reviews` and then `posts`; `drain status` counts no private repo there.
 - **A retro that is due goes first**: every plan opens claude/personal with `{"job": "retros"}`, without `items`. Few are ever due, and one that does not fit under the cap lets the next job on. `drain status` shows each due retro and what holds it; one held by the plan is yours to put in.
 - **A job runs only on the budgets it lists**, since some of what it reads must not go to every provider.
 - **With no prompt**, plan the jobs with something new left before the ones with only older items.
