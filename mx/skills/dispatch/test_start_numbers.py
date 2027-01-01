@@ -91,6 +91,15 @@ def test_a_start_without_a_number_is_known_by_its_spawn(ask, monkeypatch: pytest
     assert ask(3, name="dispatch-barn-hub") == "not" and ask(4, name="dispatch-lamp-roof") == "not"
 
 
+def test_a_spawn_is_one_of_this_users_processes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for pid, words in (("7", "bash /x/lamp-main/dispatch-ctl spawn hub opus"), ("8", "vim /x/lamp-main/dispatch-ctl"), ("self", "bash /x/lamp-main/dispatch-ctl spawn roof opus")):
+        (tmp_path / pid).mkdir()
+        (tmp_path / pid / "cmdline").write_text("\0".join(words.split()) + "\0")
+    assert list(numbers.spawns(tmp_path)) == [("lamp-main", "hub")]
+    monkeypatch.setattr(numbers.os, "getuid", lambda uid=os.getuid(): uid + 1)
+    assert list(numbers.spawns(tmp_path)) == []
+
+
 def test_a_home_that_is_locked_answers_nothing(home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     monkeypatch.setenv("HOME", str(home / "locked"))
     assert numbers.main("ask", BY, "1", "0", NAME, "60") == 1 and capsys.readouterr().out == "" and not (home / "locked").exists()
