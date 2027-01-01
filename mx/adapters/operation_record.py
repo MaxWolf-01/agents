@@ -393,20 +393,21 @@ def new_session(adapter, event, pid: int, now: float) -> dict:
     session = by_context(before) if before else None
     if why == "clear" and session and session["contexts"][-1]["id"] == before and not holds_another(session, pid, before):
         return session | {"contexts": [*session["contexts"], context_of(adapter, context, now, "clear")]}
-    record = fresh(new_id(), adapter, context, now, "fork" if why == "fork" else "new") | {"started_by": starter(pid)}
+    record = fresh(new_id(), adapter, context, now, "fork" if why == "fork" else "new") | started_as(pid)
     return record | {"origin": origin(anywhere(before), before)} if why else record | {"held": held_before(context, pid, now)}
 
 
-def starts(pid: int, by: str) -> None:
-    """Note that the session `by` started process `pid`, for the record that the process's first prompt begins."""
-    written(records() / "started" / str(pid), json.dumps({"began": began(pid), "by": by}))
+def starts(pid: int, name: str, by: str) -> None:
+    """Note what the session that process `pid` was started for is called, and the session `by` that started it, empty where none did,
+    for the record that the process's first prompt begins."""
+    written(records() / "started" / str(pid), json.dumps({"began": began(pid), "name": name, "by": by}))
 
 
-def starter(pid: int) -> str:
-    """The session that started the process, told once: a later session of the process's is its user's."""
+def started_as(pid: int) -> dict:
+    """What `starts` noted of the process, as its record has it, told once: a later session of the process's is its user's."""
     noted = loaded_json(note := records() / "started" / str(pid))
     note.unlink(missing_ok=True)
-    return noted["by"] if noted.get("began") == began(pid) else ""
+    return {"names": [noted["name"]] if noted.get("name") else [], "started_by": noted["by"]} if noted.get("began") == began(pid) else {}
 
 
 def fresh(id: str, adapter, context: str, now: float, why: str) -> dict:

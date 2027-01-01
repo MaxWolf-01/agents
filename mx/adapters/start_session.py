@@ -53,8 +53,7 @@ def start(name: str, directory: Path, prompt: str, place: Place, by: str, tmux: 
     if opened.returncode:
         raise NotStarted(f"tmux: {opened.stderr.strip()}")
     pane, pid = opened.stdout.split()
-    if by:
-        starts(int(pid), by)
+    starts(int(pid), name, by)
     return [f"Started {group}:{window} on {host()} in {where}. Step in from the hub, or there with: tmux switch-client -t {pane}", place.says,
             *filter(None, [behind, opening.warning])]
 

@@ -241,19 +241,19 @@ def test_sessions_start_asks_pick_model_and_has_the_session_report_to_the_one_th
     asked, by = [], []
     answers = [json.dumps(pick())] * 3 + [""]
     monkeypatch.setattr(start_session, "subprocess", SimpleNamespace(run=lambda argv, **_: asked.append(argv[1:]) or SimpleNamespace(stdout=answers.pop(0), stderr="no kind x\n")))
-    monkeypatch.setattr(start_session, "starts", lambda pid, me: by.append((pid, me)))
+    monkeypatch.setattr(start_session, "starts", lambda pid, name, me: by.append((pid, name, me)))
     monkeypatch.setattr(start_session, "interactive", lambda _name, _where, prompt, *_: base_harness.Opening(["claude", prompt], "classifier", {}, ""))
     monkeypatch.setattr(base_harness, "own_tmux", tmux := Windows("other"))
     monkeypatch.setattr(start_place, "brought_up", UP_TO_DATE)
     monkeypatch.setattr(sessions, "own_record", lambda: None)
     begins = ("start", "--name", "board", "--dir", str(host), "--kind", "code")
     assert run(*begins, "--account", "work", stdin="fix it").stdout.startswith("Started ")
-    assert (asked, tmux.opened[-1], by) == ([["code", "--runs=window", "--account=work", "--json"]], "fix it", [])
+    assert (asked, tmux.opened[-1], by) == ([["code", "--runs=window", "--account=work", "--json"]], "fix it", [(4242, "board", "")])
     monkeypatch.setattr(sessions, "own_record", lambda: base_harness.DEFAULTS | {"id": "k7m4xyz", "code": "k7m4", "names": ["hypervisor"]})
     run(*begins, stdin="fix it")
-    assert "`sessions tell --to k7m4`" in tmux.opened[-1] and by == [(4242, "k7m4xyz")]
+    assert "`sessions tell --to k7m4`" in tmux.opened[-1] and by[-1] == (4242, "board", "k7m4xyz")
     run(*begins, "--here", "--by", "wf99abc", stdin="fix it")
-    assert (tmux.opened[-1], by[-1]) == ("fix it", (4242, "wf99abc")), "handed over from another machine, where its report was asked for"
+    assert (tmux.opened[-1], by[-1]) == ("fix it", (4242, "board", "wf99abc")), "handed over from another machine, where its report was asked for"
     assert run(*begins, stdin="fix it").stderr == "no kind x\n"
     assert run(*begins).stderr == "the first message, on stdin, is empty\n"
 

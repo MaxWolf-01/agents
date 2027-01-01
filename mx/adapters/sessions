@@ -318,7 +318,7 @@ def start(name: str, dir: Path, kind: str, model: str = "", effort: str = "", ac
     Exits 3, with nothing started, where that machine does not answer or lacks the directory.
 
     Args:
-        name: What the window and the session are called.
+        name: What the window and the session are called. The session answers to it from its first prompt on.
         dir: The directory it runs in, by the path it has on the machine it starts on.
         kind: The kind of work, as `pick-model --help` lists them.
         model: A model to use in the default's place: one the user named, or one you have a reason for.

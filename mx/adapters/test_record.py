@@ -1001,8 +1001,8 @@ def test_a_message_reaches_a_session_that_began_elsewhere_after_the_last_copy(
     desk.sits()
     desk.pulls(lamp)
     began = lamp.start(kind)
+    base_harness.starts(began.pid, "board", "")
     began.turn()
-    base_harness.save(one(began.context) | {"names": ["board"]})
     session = one("board")
     reach = net(desk, lamp)
     assert every() == [], "the copy is older than the session"
@@ -1411,13 +1411,23 @@ def test_a_message_to_a_session_on_another_machine_goes_to_its_mailbox_there(mac
     assert not mailbox.mail_dir(session["id"]).exists(), "no session here has it"
 
 
+def test_a_session_is_found_by_the_name_it_was_started_with_whatever_its_work_is_called_later(here: Machine, kind: type[Harness]) -> None:
+    started = here.start(kind)
+    base_harness.starts(started.pid, "Trial from laptop", "")
+    started.say()
+    assert one("trial from laptop")["contexts"][0]["id"] == started.context, "before its first turn ends"
+    started.titles(started.context, "Mend the lamp")
+    started.ends_turn()
+    assert one("trial from laptop")["id"] == one("mend the lamp")["id"]
+
+
 def test_a_record_names_the_session_that_started_its_own_and_a_later_process_of_that_number_has_none(here: Machine, kind: type[Harness]) -> None:
     by, started = here.start(Claude), here.start(kind)
     by.turn()
-    base_harness.starts(started.pid, one(by.context)["id"])
+    base_harness.starts(started.pid, "board", one(by.context)["id"])
     started.turn()
     assert one(started.context)["started_by"] == one(by.context)["id"]
-    base_harness.starts(started.pid, one(by.context)["id"])
+    base_harness.starts(started.pid, "board", one(by.context)["id"])
     started.killed()
     here.pids = count(started.pid)
     later = here.start(kind, ago=5)
