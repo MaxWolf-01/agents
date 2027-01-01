@@ -17,6 +17,7 @@ The machines are listed in ~/.config/machines.json (MACHINES_FILE points elsewhe
                   "placement": "first" to be chosen before the others, "last" only when no other host can take the spawn,
                   "record": the text of the user's HOST.md, for when the machine is down}],
      "ssh": the destination that reaches it as you,
+     "sessions": whether your own sessions run on it; a new one starts on the first such machine unless you pick another,
      "unlock": [{"run": [a command's words], "secret": the sops file it reads on stdin, "ageKey": true to read the
                  age key there instead}],
      "backups": [the restic backups it runs, by unit name],

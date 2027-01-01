@@ -11,6 +11,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from typing import Callable, Collection
 
 from ..hub_state import Kept, UNITS, key_path, read_json, write_json
 from .facts import REGISTRY, RUNNING, Sources, account_of
@@ -42,9 +43,12 @@ class Starts:
     """Seconds a start waits for `starting`, which the starts and resumes hold only while they talk to tmux: a start submitted
     right behind another goes ahead once that one waits on its window."""
 
-    def __init__(self, kept: Kept, sources: Sources, panes: Panes, *, front_end, clock, start_wait: float):
+    def __init__(self, kept: Kept, sources: Sources, panes: Panes, *, front_end, clock, start_wait: float,
+                 machines: Callable[[], list[dict]], peers: Collection[str]):
         self.kept, self.sources, self.panes, self.front_end, self.clock = kept, sources, panes, front_end, clock
         self.start_wait = start_wait
+        self.machines, self.peers = machines, peers
+        """The machines list (`hosts --help`), as it is now, and the other hosts a start can go to through this hub."""
         self.starting = threading.Lock()  # one at a time: two resumes of one session would both find it not running
         self.launched: dict[str, tuple[str, int]] = {}
         """The tmux pane each session was last started or resumed in by the hub, with the pid of the shell it runs, where
@@ -67,7 +71,14 @@ class Starts:
         projects = sorted(({**p, **({"last": starts[p["path"]]} if p["path"] in starts else {})} for p in projects), key=lambda p: -p["at"])
         return {"projects": projects, "profiles": shown, "hidden": hidden,
                 "harnesses": [offered_by(name, adapter) for name, adapter in self.front_end.SHOWN.items()],
-                "last": self.with_harness(last) if last and isinstance(last, dict) else {}, "home": str(self.sources.home)}
+                "last": self.with_harness(last) if last and isinstance(last, dict) else {}, "home": str(self.sources.home),
+                "starts_on": self.starts_on()}
+
+    def starts_on(self) -> str:
+        """The host a start goes to where none is picked."""
+        here = self.sources.host
+        listed = self.front_end.start_place.machines_for_sessions(self.machines(), here)
+        return next((name for name in listed if name == here or name in self.peers), here)
 
     def with_harness(self, picked: dict) -> dict:
         """What a start picked, as kept: a hub that kept no base harness started each on the one its model runs on."""
@@ -114,7 +125,8 @@ class Starts:
 
     def start(self, body: dict) -> tuple[int, dict]:
         """Start a session on the base harness picked, else the one its model runs on, in a new tmux window, with its first
-        prompt typed once it is idle, or handed over on the command line where the base harness picks the session's id at that prompt."""
+        prompt typed once it is idle, or handed over on the command line where the base harness picks the session's id at that prompt. The answer's "said" is what
+        kept the project's checkout from being brought up to date first."""
         project = expanded(str(body.get("project") or ""))
         if not project.is_absolute() or not project.is_dir():
             return 400, {"error": f"{project} is no directory to start a session in" if str(project) != "." else "no project"}
@@ -137,6 +149,7 @@ class Starts:
             return 400, {"error": "the prompt is no text"}
         if adapter.NAMES_ITS_SESSIONS and not prompt.strip():
             return 400, {"error": f"{adapter.NAME} makes a session at its first prompt, so a start on it takes one"}
+        said = self.front_end.start_place.brought_up(project)
         session = str(uuid.uuid4())
         command = adapter.started(session, Path(account), picked, prompt)
         if not self.starting.acquire(timeout=self.START_QUEUE):
@@ -151,7 +164,9 @@ class Starts:
             starts = read_json(self.kept.state / "project-starts.json")
             starts = starts if isinstance(starts, dict) else {}
             write_json(self.kept.state / "project-starts.json", {**starts, str(project): {**kept, "at": self.clock.time()}})
-        return code, answer
+        if said and "error" in answer:
+            answer["error"] += f"; {said}"
+        return code, {**answer, **({"said": said} if said else {})}
 
     def still_starting(self, session: str) -> str | None:
         """The pane the hub started the session in, where its base harness has not registered it, while that pane's shell still

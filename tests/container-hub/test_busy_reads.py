@@ -306,6 +306,7 @@ def test_writes_across_panes_handoff_starts_and_moves_return_at_and_mark_due(
 
     # Starts.start marks the new session due and returns `at`.
     entry = hub.sources.registry()[WORKER]
+    monkeypatch.setattr(hub.starts.front_end.start_place, "brought_up", lambda project: "")
     monkeypatch.setattr(hub.starts, "environment_loaded", lambda ch, pid: "")
     monkeypatch.setattr(hub.starts, "registered", lambda s, a, pid: (entry, ""))
     two.clock.tick(1)
