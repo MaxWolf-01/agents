@@ -104,6 +104,35 @@ def test_a_drain_of_a_claude_account_runs_on_that_account(laptop) -> None:
     assert (answer["model"], answer["subscription"]) == (OPUS, "claude/work")
 
 
+HELD = "claude/helferline"
+
+
+@pytest.mark.parametrize("runs", ["worker", "task", "gated"])
+@pytest.mark.parametrize("named", ["", "opus"])
+@pytest.mark.parametrize("used, left, wait", [
+    (45, 0.7 * 168, 0.15 * 168),  # 45 % used with 30 % of the week gone waits until 45 % is gone
+    (20, 0.7 * 168, None), (30, 0.7 * 168, None),
+    (96, 10, 10),  # the week is full, whatever the line says
+])
+def test_an_unattended_run_waits_while_the_teams_week_is_above_the_line(laptop, runs: str, named: str, used: float, left: float, wait: float | None) -> None:
+    week = Subscription(1, None, {"5h": Window(10, 3), "week": Window(used, left)})
+    answer = choose(Work("code", runs, named=named, account="helferline"), pick_model.held_to_the_line(runs, both(CALM, CALM) | {HELD: week}, UNREAD))
+    assert answer.wait == (None if wait is None else pytest.approx(wait))
+    assert wait is not None or answer.run.subscription == HELD
+    attended = choose(Work("code", "window", account="helferline"), pick_model.held_to_the_line("window", both(CALM, CALM) | {HELD: week}, UNREAD))
+    assert (attended.run is None) == (used == 96), "a session max opens may fall back on it"
+
+
+@pytest.mark.parametrize("read", [{}, {HELD: UNREAD}, {HELD: Subscription(60, None, CALM.windows)}, {HELD: Subscription(1, None, {"5h": Window(1, 3)})}],
+                         ids=["not listed", "refused", "old", "no week in it"])
+def test_an_unattended_run_is_refused_while_the_teams_week_is_unread(laptop, read: dict) -> None:
+    held = pick_model.held_to_the_line("worker", both(CALM, CALM) | read, UNREAD)
+    for work in (Work("code", "worker", account="helferline"), Work("code", "worker", drain=HELD)):
+        answer = choose(work, held)
+        assert (answer.run, answer.wait) == (None, None) and "is not known" in answer.why
+    assert choose(Work("code", "worker"), held).run.subscription == "claude/personal", "other work goes on"
+
+
 def test_a_named_model_waits_for_its_own_subscription(laptop) -> None:
     assert said(choose(Work("light", "worker", named="opus"), both(FULL, CALM)))["wait"] == 48
     both_windows = said(choose(Work("light", "worker", named="opus"), both(sub(93, 97, 2), CALM)))
@@ -232,6 +261,19 @@ def test_full_work_says_when_it_resets_and_exits_3(laptop) -> None:
     assert done.returncode == 3
     assert json.loads(done.stdout)["wait"]["until"] == "2099-01-02T00:00:00Z"
     assert "until 2099-01-02T00:00:00Z" in pick(laptop, "code").stdout
+
+
+def test_the_command_holds_a_worker_to_the_line_and_says_so(laptop, monkeypatch, capsys) -> None:
+    read = {HELD: Subscription(1, None, {"week": Window(45, 0.7 * 168)})}
+    monkeypatch.setattr(pick_model, "read_subscriptions", lambda: (read, "" if read else "signed out"))
+    monkeypatch.setattr("sys.argv", ["pick-model", "code", "--runs", "worker", "--account", "helferline", "--json"])
+    assert pick_model.main() == 3
+    answer = json.loads(capsys.readouterr().out)
+    assert (answer["why"], answer["wait"]["hours"]) == (f"{HELD} above the line", 25.2)
+    assert "no unattended run starts on it" in answer["readings"][HELD]["why"]
+    read.clear()
+    assert pick_model.main() == 1
+    assert json.loads(capsys.readouterr().out)["readings"][HELD]["why"] == "signed out"
 
 
 @pytest.mark.starts_process
