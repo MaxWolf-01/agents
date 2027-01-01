@@ -22,6 +22,7 @@ import * as Finding from "./finding.ts";
 import { connShown, mark, paneRefusal, silent, staleHosts, stateShown, turnRuns } from "./sessions.ts";
 import { dollarsExplained, givenBack, HOURS_UI, unheard } from "./hours.ts";
 import * as Start from "./start.ts";
+import { choiceOf, repicked } from "./goeson.ts";
 import { inkOf, pickRow, profileList, projectList } from "./startview.ts";
 import * as Box from "./box.ts";
 import * as Sent from "./sent.ts";
@@ -2840,12 +2841,19 @@ function actButton(className, words, title) {
 
 // Drawn again only when the offer changes, or a click asked to be confirmed.
 function showOffer(box, u) {
-  const offer = Box.offerKey(u), confirming = box.confirming?.offer === offer && performance.now() < box.confirming.until, shows = Box.offerShows(u, confirming);
+  const offer = Box.offerKey(u), confirming = box.confirming?.offer === offer && performance.now() < box.confirming.until, choice = choiceOf(u, targets.get(hostOf(box.unit)));
+  const shows = Box.offerShows(u, confirming, choice, box.on);
   box.offer.hidden = !Box.offerOf(u);
   if (box.offer.dataset.shows === shows) return;
   box.offer.dataset.shows = shows;
-  box.offer.replaceChildren(...Box.offerRow(u, confirming).map((part) => mount(part, (does, e) => {
-    if ("handOff" in does) return handOff(box, does.handOff, does.as);
+  box.offer.replaceChildren(...Box.offerRow(u, confirming, choice, box.on).map((part) => mount(part, (does, e) => {
+    if ("handOff" in does) return handOff(box, does.handOff, does.as, does.on);
+    if ("pick" in does) {
+      const select = e.target as HTMLSelectElement;
+      box.on = repicked(choice, box.on, does.pick, select.value);
+      showOffer(box, unit(box.unit));
+      return box.offer.querySelector(`select[aria-label="${select.ariaLabel}"]`)?.focus();
+    }
     if ("read" in does) { e.preventDefault(); return route(new URL(does.read, location.href).href, box.unit); }
     box.confirming = { offer, until: performance.now() + CONFIRM_MS };
     showOffer(box, unit(box.unit));
@@ -2870,11 +2878,12 @@ async function requested(box, text, host, path, body, doing = null) {
   return answer;
 }
 
-async function handOff(box, { path, at, behind, unheard }: Partial<Handoff>, offer) {
+async function handOff(box, { path, at, behind, unheard }: Partial<Handoff>, offer, on = undefined) {
   const from = current;
-  const answer = await requested(box, Box.askingWords(offer, unit(box.unit)),
-    hostOf(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard, working: Box.working(unit(box.unit)) });
+  const answer = await requested(box, Box.askingWords(offer, unit(box.unit), !!on),
+    hostOf(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard, on, working: Box.working(unit(box.unit)) }, on ? "handing off" : null);
   if (!answer) return;
+  if (answer.ok && offer === "hand-off") box.on = {};
   const { to, said: came, refused } = Box.handed(answer, offer);
   if (!to) {
     if (!refused) {
@@ -2950,7 +2959,7 @@ function boxOf(U) {
   const replies = Object.assign(document.createElement("div"), { className: "replies" });
   composer.append(replies, line, foot);
   root.append(bar, composer, picker);
-  const box = { unit: U, root, how, offer, area, replies, fields: new Map(), typed: new Map(), acts, pick, jump, close, held: null, sending: false, closes: null, stuck: null, unsaved: unsaved !== null };
+  const box = { unit: U, root, how, offer, area, replies, fields: new Map(), typed: new Map(), acts, pick, jump, close, held: null, sending: false, closes: null, stuck: null, on: {}, unsaved: unsaved !== null };
   pick.addEventListener("click", () => picker.click());
   picker.addEventListener("change", () => {
     if (picker.files.length) attach(box, [...picker.files]);
@@ -3435,7 +3444,7 @@ const answering = () => (read.hosts ?? [{ host: home, unreachable: null, stale: 
 // it, a second moves the session there; esc closes. A session that may not move keeps its label as the page wrote it.
 const targets = new Map(); // each answering host's {profiles, slots}, as its hub last said
 function readTargets(host) {
-  return readFrom(host, "/api/move-targets").then((o) => { if (o) { targets.set(host, o); drawTools(); } });
+  return readFrom(host, "/api/move-targets").then((o) => { if (o) { targets.set(host, o); drawTools(); if (current && hostOf(current) === host) showBox(boxOf(current), unit(current)); } });
 }
 const needTargets = (host) => { if (!targets.has(host)) targets.set(host, null), readTargets(host); };
 const moveMenu = { U: null, doc: null, moving: null }; // the menu open, in which unit's page; `moving` the row armed

@@ -13,7 +13,7 @@ import pytest
 
 import fakes
 from fakes import InProcess, page, started
-from hub_checks import NOVICE, ORCHESTRATOR, TREE, WORKER, line, prompted, transcript_of, written
+from hub_checks import NOVICE, ORCHESTRATOR, TREE, WORKER, line, prompted, said, transcript_of, written
 
 HANDOFF = "handoffs/2026-12-30-columns.md"
 BESIDE = os.getppid()
@@ -41,6 +41,9 @@ class Terminal:
 
     def quoted(self, command: str) -> str:
         return command
+
+    def held(self, pane: str) -> str | None:
+        return self.draft or None
 
     def paste(self, pane: str, text: str) -> str:
         if self.fails and text != "/clear":
@@ -487,3 +490,141 @@ def test_a_handoff_written_and_committed_at_work_is_heard_and_a_step_of_the_turn
         assert hears(lambda: index.write_text("committed"))
     finally:
         disk.watch.off("the test is done")
+
+
+# ---- one that goes on in what was picked
+
+
+NEURAL = {"harness": "agy", "model": "gemini-4-neon", "effort": "low"}
+
+
+class Launches:
+    """tmux, which starts a base harness in a pane: what it was told to start and where, and what came of it."""
+
+    def __init__(self, desk: Desk):
+        self.desk, self.made = desk, []
+        self.answer: tuple[int, dict] = (200, {"unit": WORKER, "pane": "%7"})
+        self.opens = True
+        self.meanwhile: Callable[[], object] = lambda: None
+        """What happens before the session it starts has its first prompt."""
+
+    def __call__(self, session, cwd, adapter, command, prompt, ask, prompted, into, opened) -> tuple[int, dict]:
+        self.made.append((command.replace(f" --session-id {session}", "").replace("env -u CLAUDE_CONFIG_DIR ", "").replace(str(self.desk.handoff.resolve()), "HANDOFF").split(": first run")[0], cwd, into))
+        if self.opens:
+            opened()
+            self.desk.ends()
+            self.meanwhile()
+        if "unit" in self.answer[1]:
+            self.desk.pid = BESIDE
+            self.desk.runs("idle", WORKER)
+        return self.answer
+
+
+@pytest.fixture
+def launches(desk: Desk) -> Launches:
+    desk.ends = lambda: next((desk.w.home / ".claude/sessions").glob("the-process*")).unlink()
+    made = Launches(desk)
+    desk.patch.setattr(desk.hub.starts, "launch", made)
+    page(transcript_of(desk.w, ORCHESTRATOR), "")
+    written(transcript_of(desk.w, ORCHESTRATOR), said(desk.w.clock.now - 90, "go", promptSource="typed", origin={"kind": "human"}, permissionMode="plan"),
+            line(type="assistant", effort="high", message={"model": "claude-opus-5-5", "content": []}))
+    desk.commits_handoff(desk.w.clock.now - 50)
+    desk.runs("idle")
+    return made
+
+
+def picks(desk: Desk, on: dict, **more) -> tuple[int, dict]:
+    return desk.hub.handoff.hand_off({"unit": ORCHESTRATOR, **desk.box(), "offer": "hand-off", "on": on, **more})
+
+
+@pytest.mark.parametrize("on, command", [
+    (NEURAL, "agy --model gemini-4-neon --effort low --prompt-interactive 'Continue from HANDOFF"),
+    ({"harness": "agy"}, "agy --prompt-interactive 'Continue from HANDOFF"),
+    ({"model": "sonnet"}, "claude --model sonnet --effort high --permission-mode plan"),
+    ({"effort": "low"}, "claude --model claude-opus-5-5 --effort low --permission-mode plan"),
+])
+def test_a_hand_off_goes_on_in_what_was_picked_in_the_same_pane_and_the_rest_as_it_ran(desk: Desk, launches: Launches, on: dict, command: str) -> None:
+    status, answer = picks(desk, on)
+    assert (status, answer["unit"]) == (200, WORKER)
+    assert launches.made == [(command, desk.alpha, "%7")]
+    assert desk.terminal.sent == [], "no /clear in a session that ends"
+
+
+@pytest.mark.parametrize("on, why", [
+    ({"harness": "vi"}, "'vi' is no base harness the hub starts"),
+    ({"harness": "agy", "model": "gemini-4-carbon", "effort": "xhigh"}, "'xhigh' is no effort Antigravity takes on gemini-4-carbon"),
+])
+@pytest.mark.parametrize("status", ["idle", "busy"])
+def test_a_pick_no_base_harness_takes_is_refused_as_it_is_pressed(desk: Desk, launches: Launches, on: dict, why: str, status: str) -> None:
+    desk.runs(status)
+    assert picks(desk, on) == (400, {"error": why})
+    assert (launches.made, "kept" in desk.box()) == ([], False)
+
+
+def test_what_was_picked_at_work_is_kept_until_the_turn_has_ended(desk: Desk, launches: Launches) -> None:
+    desk.runs("busy")
+    assert picks(desk, NEURAL) == (200, {"kept": True})
+    assert desk.box()["kept"] == {"waits": desk.w.clock.now, "on": NEURAL}
+    desk.runs("idle")
+    desk.looks()
+    assert (len(launches.made), desk.terminal.sent) == (1, [])
+
+
+def test_a_hand_off_that_would_end_what_the_session_left_running_waits_for_it(desk: Desk, launches: Launches) -> None:
+    desk.runs("shell")
+    assert picks(desk, {"effort": "low"}) == (200, {"kept": True})
+    assert (desk.looks(), desk.box()["unheard"], launches.made) == (False, True, [])
+    desk.runs("idle")
+    desk.looks()
+    assert len(launches.made) == 1
+
+
+def test_a_draft_is_not_lost_with_the_process_it_was_typed_into(desk: Desk, launches: Launches) -> None:
+    desk.terminal.draft = "half a thou"
+    status, answer = picks(desk, NEURAL)
+    assert (status, launches.made) == (409, []) and "holds something" in answer["error"]
+
+
+def test_a_start_tmux_refuses_leaves_the_kept_hand_off_to_be_tried_again(desk: Desk, launches: Launches) -> None:
+    desk.runs("busy")
+    picks(desk, NEURAL)
+    desk.runs("idle")
+    launches.opens, launches.answer = False, (502, {"error": "tmux could not start anything in pane %7"})
+    assert (desk.looks(), desk.box()["kept"]["held"]) == (True, "tmux could not start anything in pane %7")
+    assert desk.box()["kept"]["on"] == NEURAL
+
+
+def test_a_session_that_ended_with_nothing_to_take_over_shows_as_closed_unexpectedly(desk: Desk, launches: Launches) -> None:
+    launches.answer = (409, {"error": "Antigravity had not registered the session after 60 s", "pane": "%7"})
+    assert picks(desk, NEURAL)[0] == 409
+    u = desk.w.view(ORCHESTRATOR)
+    assert (u["state"], u["killed"]["cause"]) == ("ended", "its hand-off to Antigravity failed: Antigravity had not registered the session after 60 s")
+
+
+def test_a_kept_hand_off_whose_line_was_not_typed_says_so_in_the_session_it_started(desk: Desk, launches: Launches) -> None:
+    desk.runs("busy")
+    picks(desk, {"effort": "low"})
+    desk.runs("idle")
+    launches.answer = (409, {"error": "its first prompt was not typed", "unit": WORKER})
+    desk.looks()
+    assert desk.box(WORKER)["kept"] == {"failed": f"its first prompt was not typed; the handoff is {desk.handoff.resolve()}"}
+
+
+def test_a_message_sent_while_another_program_starts_goes_to_it_after_its_first_prompt(desk: Desk, launches: Launches) -> None:
+    waits = threading.Event()
+    wait_for = desk.hub.handoff.changed.wait_for
+    desk.patch.setattr(desk.hub.handoff.changed, "wait_for", lambda over: wait_for(lambda: over() or waits.set()))
+    desk.patch.setattr(desk.hub.panes, "tmux", lambda *args, **__: subprocess.CompletedProcess("tmux", 0, str(desk.pid), ""))
+    with ThreadPoolExecutor() as pool:
+        sent: list[Future] = []
+        launches.meanwhile = lambda: (sent.append(pool.submit(desk.hub.handoff.say, {"unit": ORCHESTRATOR, "text": "and the footer"})), waits.wait(20))
+        assert picks(desk, NEURAL)[0] == 200
+        assert sent[0].result(timeout=20)[0] == 200
+    assert waits.is_set() and desk.terminal.said == [("and the footer", WORKER)]
+
+
+def test_a_dispatched_workers_box_offers_no_pick_and_takes_none(desk: Desk, launches: Launches) -> None:
+    assert desk.box()["harness"] == "claude"
+    desk.w.workers.add(desk.pid)
+    assert "harness" not in desk.box()
+    assert picks(desk, NEURAL)[0] == 400

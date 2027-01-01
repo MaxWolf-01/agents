@@ -10,7 +10,7 @@ from pathlib import Path
 
 import agy
 import agy_sessions
-from agy_sessions import EFFORTS, PICK_FLAGS
+from agy_sessions import EFFORTS, PICK_FLAGS, effort_in
 from agy_transcript import agy_time, transcript_of, usage
 from base_harness import Copied, Indexed, Reply, SessionState, flags, loaded_json
 from looks import globbed, looked, stamp
@@ -173,7 +173,17 @@ def bring(transcript: Path, home: Path) -> Path:
 
 def started(session: str, home: Path, picked: dict[str, str], prompt: str) -> str:
     """agy gives the conversation an id of its own, at its first prompt."""
-    return shlex.join(["agy", *flags(PICK_FLAGS, picked), "--prompt-interactive", prompt])
+    return shlex.join(["agy", *flags(PICK_FLAGS, at_effort(picked)), "--prompt-interactive", prompt])
+
+
+def at_effort(picked: dict[str, str]) -> dict[str, str]:
+    """agy 1.6.2 refuses an effort beside a model whose name says one, so the name says the one picked."""
+    model, effort = picked.get("model", ""), picked.get("effort", "")
+    if not (named := effort_in(model)):
+        return picked
+    at = model.lower().rindex(named)
+    said = (effort.capitalize() if model[at].isupper() else effort) or model[at:at + len(named)]
+    return picked | {"model": model[:at] + said + model[at + len(named):], "effort": ""}
 
 
 def resumed(session: str, home: Path, picked: dict[str, str]) -> str:

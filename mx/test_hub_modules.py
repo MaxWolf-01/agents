@@ -10,7 +10,7 @@ import pytest
 
 HUB = Path(__file__).resolve().parent / "hub"
 ORDER = ("unix_http", "mx_programs", "disk_watch", "hub_state", "session.facts", "pages", "session.ownership", "other_hubs", "session.panes",
-         "session.handoff", "session.start", "session.transfer", "user_queue.ranking", "units", "user_queue.actions", "session.search", "reports",
+         "session.start", "session.handoff", "session.transfer", "user_queue.ranking", "units", "user_queue.actions", "session.search", "reports",
          "landscape", "file_responses", "translation", "server")
 """The modules, from the one that imports no other to the one that may import them all."""
 FOLDERS = {name.rpartition(".")[0] for name in ORDER if "." in name}

@@ -774,11 +774,11 @@ class Hub:
         self.peers = Peers(self.kept, clock=clock, peers=settings.peers)
         self.panes = Panes(self.kept, self.sources, self.owner, front_end=programs.front_end, clock=clock,
                            tmux_socket=settings.tmux_socket)
-        self.handoff = Handoff(self.disk, self.kept, self.sources, self.pages, self.owner, self.panes,
-                               front_end=programs.front_end, handoff_hooks=programs.handoff_hooks, clock=clock,
-                               clear_wait=settings.clear_wait)
         self.starts = Starts(self.kept, self.sources, self.panes, front_end=programs.front_end, clock=clock,
                              start_wait=settings.start_wait, machines=programs.leading.listed, peers=settings.peers)
+        self.handoff = Handoff(self.disk, self.kept, self.sources, self.pages, self.owner, self.panes, self.starts,
+                               front_end=programs.front_end, handoff_hooks=programs.handoff_hooks, clock=clock,
+                               clear_wait=settings.clear_wait)
         self.moves = Moves(self.kept, self.sources, self.pages, self.owner, self.peers, self.panes, self.starts,
                            front_end=programs.front_end, clock=clock, pull=settings.pull)
         self.queue = Queue(self.disk, self.kept, self.owner, unfinished=programs.unfinished, clock=clock, judgments=settings.judgments, rank=settings.rank, lifelog=settings.lifelog,
@@ -1148,9 +1148,10 @@ ROUTES = (
           text /api/type left stuck there; only where the session is idle and its input box holds
           something. Answers as /api/type does."""),
     Route("POST", "/api/hand-off", lambda h: h.hub.handoff.hand_off(h.json()), token=True, unforked=True,
-          doc="""{"unit", "offer", "path"?, "at"?, "behind"?, "unheard"?, "working"?}, from the hub tab with its X-Hub-Token: what the
+          doc="""{"unit", "offer", "path"?, "at"?, "behind"?, "unheard"?, "working"?, "on"?, "ask"?}, from the hub tab with its X-Hub-Token: what the
           unit's box offered, as /api/u/<key> gave its "handoff", "working": whether it showed the session at work, "offer" the one clicked: "update" is
-          also taken where it offered to hand off. "hand-off" answers {"unit", "view", "pane", "handoff"},
+          also taken where it offered to hand off, and "on" what the next context goes on in, where that was picked: {"harness"?, "account"?, "model"?,
+          "effort"?}, each left out as it is now, or the default of another base harness. "hand-off" answers {"unit", "view", "pane", "handoff"},
           "unit" the new context's, or, of a session at work, {"kept": true}: it is carried out once the turn has ended
           and the handoff is fresh, which /events tells as {"type": "handed-off", "unit", "to"}, "to" the
           new context's unit; the offer "take-back" lets go of it, and of what its failure said, and answers {"taken_back": true};
@@ -1183,8 +1184,8 @@ ROUTES = (
           "agent_hours" then shows. Answers {"ok"}; 409 {"error": why} where one is under way or this hub starts none, 502
           where it did not start."""),
     Route("GET", "/api/move-targets", lambda h: (200, h.hub.moves.targets()),
-          doc="""where this host offers a session a move: {"profiles", "slots"}, "profiles" as /api/start gives
-          them and "slots" {"held", "slots"}, the tmux-job slots its workers hold of all it has, or null where
+          doc="""where this host offers a session a move: {"profiles", "harnesses", "slots"}, all but the last as /api/start gives
+          them, and "slots" {"held", "slots"}, the tmux-job slots its workers hold of all it has, or null where
           it counts none."""),
     Route("GET", "/api/start", lambda h: (200, h.hub.starts.start_form()),
           doc="""what the form that starts a session offers: {"projects": [{"path", "agent", "at",
@@ -1377,7 +1378,7 @@ ROUTES = (
           ({"place", "at"}, where it is pinned), "started" (when the hub first saw it), "prompted" (when the user last sent its session a prompt), "project" (its
           tracker's repo, else the directory its session runs in),
           "handoff" (what its box offers: {"offer", "path"?, "url"?, "at"?, its last commit,
-          "behind"?, a prompt sent since that commit or a newer handoff asked for, "unheard"?, what it left running would tell the new
+          "harness"?, what it runs on, where the hand-off may pick another, "behind"?, a prompt sent since that commit or a newer handoff asked for, "unheard"?, what it left running would tell the new
           session nothing of its end, "kept"?: {"waits"?, since when a hand-off is kept, "held"?, why it was refused though due,
           "failed"?, where one stopped after its /clear, "asked"?, when a request was typed that still waits its turn}}, as above),
           "background" (its session's jobs that still run, the oldest first: [{"what", the job's name,

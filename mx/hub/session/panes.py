@@ -18,8 +18,8 @@ DROP_LIMIT = 200 * 2**20
 
 TMUX_COMMANDS = {"display-message", "capture-pane", "load-buffer", "paste-buffer", "delete-buffer", "send-keys",
                  "list-clients", "switch-client", "kill-pane", "list-sessions", "show-environment", "show-options", "new-window",
-                 "new-session", "wait-for"}
-"""All the hub ever asks of tmux, as `container-hub --help` lists it. kill-pane only ever runs on a pane `holds` found
+                 "new-session", "respawn-pane", "wait-for"}
+"""All the hub ever asks of tmux, as `container-hub --help` lists it. kill-pane and respawn-pane only ever run on a pane `holds` found
 holding a session's own process in the same request."""
 TMUX_READS = {"display-message", "capture-pane", "list-clients", "list-sessions", "show-environment", "show-options"}
 """What of TMUX_COMMANDS only reads, and all a review hub asks of tmux."""
