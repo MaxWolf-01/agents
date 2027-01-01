@@ -353,18 +353,21 @@ class Status:
 
 @dataclass(frozen=True)
 class Watch:
-    """`status --json` now, then a line at every change, until killed."""
+    """`status --json` now, then a line at every change, until nobody reads them."""
 
     def run(self) -> None:
         log, last = Log(), None
-        notify = Inotify(DIR)
+        notify, waiting = Inotify(DIR), select.poll()
+        waiting.register(notify.fd, select.POLLIN)
+        waiting.register(sys.stdout, 0)  # which still says that its other end is closed
         while True:
             with log:
                 line = json.dumps(status(log.state, time.time()), ensure_ascii=False)
             if line != last:
                 print(line, flush=True)
                 last = line
-            readable([notify.fd])
+            if [fd for fd, _ in waiting.poll()] != [notify.fd]:
+                return
             notify.drain()
 
 
@@ -516,6 +519,7 @@ def there(host: str, args: list[str]) -> int:
     command = shlex.join([f"DRAIN_WHO={WHO}", f"TZ={zone()}", str(here.relative_to(Path.home())), *args])
     remote = f'PATH="$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:$PATH" env {command}'
     order = shlex.join(leading.numbered(leading.heard(), ["sh", "-c", remote]))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # which ends the ssh with it
     try:
         code = subprocess.call(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30", host, order])
     except KeyboardInterrupt:

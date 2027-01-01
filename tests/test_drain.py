@@ -639,6 +639,17 @@ def says_of(own, budget: str = BUDGET) -> str:
     return json.loads(own.says("status", "--json"))["budgets"][budget]["says"]
 
 
+def test_a_watch_ends_once_nobody_reads_it(own) -> None:
+    there, here = os.pipe()
+    own.monkeypatch.setattr(sys, "stdout", os.fdopen(here, "w"))
+    watch = threading.Thread(target=drain.Watch().run, daemon=True)
+    watch.start()
+    with os.fdopen(there) as lines:
+        assert set(json.loads(lines.readline())["budgets"]) == set(drain.BUDGETS)
+    watch.join(20)
+    assert not watch.is_alive()
+
+
 def test_every_change_is_a_line_that_says_who_changed_what_and_why(own) -> None:
     own.job("videos", VIDEOS)
     own.says("set", BUDGET, "--rate", "25", "--until", "60", "--who", "max", "--why", "a day off")

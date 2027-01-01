@@ -37,7 +37,7 @@ class Drain:
 
     def follow(self) -> None:  # pragma: no cover: test_the_drain_page follows one, and sees one that failed
         while True:
-            # Its errors come down the same pipe: read apart, a full one would hold it up. One left by this hub's exec ends at its next line, which nobody reads.
+            # Its errors come down the same pipe: read apart, a full one would hold it up. One left by this hub's exec ends with its reader.
             with subprocess.Popen([*self.command, "watch"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as run:
                 self.hear(run.stdout)
             time.sleep(self.AGAIN)
