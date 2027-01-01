@@ -261,6 +261,7 @@ def remove_job_mail(session_id: str, job_id: str, context_id: str = "") -> bool:
 
 
 def removed(session_id: str, context_id: str, which: Callable[[dict], bool]) -> bool:
+    settle()
     found = [(path, msg) for path, msg in list_messages(kept_for(session_id, context_id)) if which(msg)]
     return any([store().end(path, msg["id"], "removed") for path, msg in found])
 
@@ -296,9 +297,9 @@ def kept_letter(session: str, id: str) -> Path:
 
 def open_letter(path: Path, letter: dict, by: dict | None = None) -> None:
     """It no longer waits, and is among those the session has read. `by` is the process of the session that was given it as a command's output,
-    {"pid", "began"}: should that end before the session's transcript has the letter on the disk, it waits again (`settle`)."""
+    {"pid", "began"}, where that writes a transcript mx can read: should it end before that has the letter on the disk, it waits again (`settle`)."""
     keep_read(path.parent.name, letter)
-    if by and session_transcripts(path.parent.name):
+    if by:
         store().open(letter["id"], by)
     else:
         store().end(path, letter["id"], READ)
@@ -395,6 +396,10 @@ def session_transcripts(session_id: str, context_id: str = "") -> list[Path]:
     return transcripts
 
 
+def is_transcribed(context_id: str) -> bool:
+    return any(transcript_of(home, context_id) for home in homes())
+
+
 def has_message(session_id: str, msg_id: str, context_id: str = "", *, folders: list[Path] | None = None) -> bool:
     """Whether `msg_id` still sits in `session_id`'s mailbox (without reading any transcript)."""
     dirs = mailboxes_for(session_id, context_id) if folders is None else folders
@@ -468,20 +473,19 @@ def this_hook() -> str:
 
 def is_given(mark: Path) -> bool:
     try:
-        by, _, since = mark.read_text().strip().partition(" ")
+        said = mark.read_text()
     except OSError:
         return False
-    return not since or began(int(by)) == since
+    by, _, since = said.partition(" ")
+    return said.endswith("\n") or bool(since) and began(int(by)) == since
 
 
 def takes(mark: Path) -> bool:
     """Whether the message is this hook's to give, and not one's beside it."""
-    mark.unlink(missing_ok=True)
-    try:
-        with mark.open("x") as file:
-            file.write(this_hook())
-    except OSError:  # another has it, or its mailbox has just gone
-        return False
+    with locked_dir(mark.parent):
+        if is_given(mark):
+            return False
+        mark.write_text(this_hook())
     return True
 
 

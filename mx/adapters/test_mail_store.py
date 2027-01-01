@@ -3,6 +3,7 @@
 Run: make test TESTS=mx/adapters/test_mail_store.py
 """
 
+import base64
 import json
 import os
 import re
@@ -131,6 +132,50 @@ def test_what_a_hook_took_is_given_by_another_where_it_was_killed_before_it_answ
             mailbox.handed_over()
     assert ("m-1" in gives()) != answered
     assert gives() == "", "the hook beside it is still at it"
+
+
+def test_two_hooks_beside_each_other_give_a_message_once_and_one_killed_at_its_mark_has_given_nothing(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (transcript := own_home / "t.jsonl").touch()
+    record = make_record(SESSION, CONTEXT)
+    gives = lambda: mailbox.for_tool_hook(SESSION, CONTEXT, transcript, record, holder=(100, "10"))
+    takes, beside = mailbox.takes, []
+
+    def after_the_other(mark: Path) -> bool:
+        """Between this hook's look and its mark the other runs whole."""
+        other.undo()
+        beside.append(gives())
+        return takes(mark)
+
+    def killed() -> str:
+        raise KeyboardInterrupt
+    mailbox.deposit(SESSION, note("m-1"))
+    with monkeypatch.context() as dies, pytest.raises(KeyboardInterrupt):
+        dies.setattr(mailbox, "this_hook", killed)
+        gives()
+    with monkeypatch.context() as other:
+        other.setattr(mailbox, "takes", after_the_other)
+        mine = gives()
+    assert ["m-1" in said for said in (*beside, mine)] == [True, False]
+
+
+def test_a_jobs_end_that_was_shown_is_not_told_though_its_file_went_with_the_power(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mailbox.deposit(SESSION, note("j-1", about="job:j-1"))
+    monkeypatch.setattr(mailbox, "boot_id", lambda: "the next one")
+    for path in mailbox.mail_dir(SESSION).glob("*.json"):
+        path.unlink()
+    assert mailbox.remove_job_mail(SESSION, "j-1")
+    assert waits() == []
+
+
+def test_a_file_that_comes_with_its_message_once_more_stays_whole_for_who_reads_it(own_home: Path) -> None:
+    sent = note("l-1", letter=True, files=[{"name": "r.bin", "base64": base64.b64encode(b"all of it").decode()}])
+    mailbox.deposit(SESSION, sent)
+    came = (file := mailbox.files_of("l-1") / "r.bin").stat()
+    mailbox.deposit(SESSION, sent)
+    assert file.stat().st_mtime_ns == came.st_mtime_ns
+    file.write_bytes(b"")  # as a power cut leaves one nobody was told of
+    mailbox.deposit(SESSION, sent)
+    assert file.read_bytes() == b"all of it"
 
 
 def test_what_an_mx_left_where_its_session_no_longer_is_goes_after_it(own_home: Path) -> None:

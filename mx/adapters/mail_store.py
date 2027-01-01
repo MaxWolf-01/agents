@@ -213,10 +213,13 @@ class MailStore:
         for file in message["files"]:
             if "base64" in file:
                 place.mkdir(parents=True, exist_ok=True)
-                (place / file["name"]).write_bytes(base64.b64decode(file["base64"]))
-                on_disk(place / file["name"])
-                on_disk(place)
-                on_disk(place.parent)
+                at, holds = place / file["name"], base64.b64decode(file["base64"])
+                if not at.exists() or at.read_bytes() != holds:  # a session may be reading the one that came before
+                    partial = place / f".{at.name}.{os.getpid()}"
+                    partial.write_bytes(holds)
+                    partial.replace(at)
+                for each in (at, place, place.parent, place.parent.parent):
+                    on_disk(each)
         return message | {"files": [{"name": file["name"]} for file in message["files"]]}
 
     def with_files_in_it(self, message: dict) -> dict:

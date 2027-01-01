@@ -297,9 +297,10 @@ def started_anew(there: list[tuple], what: str) -> str | None:
 def written(disk: Disk) -> Path:
     world = new_world()
     for path in sorted(disk.dirs):
-        (world / path).mkdir(parents=True, exist_ok=True)
-    for path, number in disk.files.items():
         if (world / path).parent.is_dir():  # an entry of a directory that is itself gone
+            (world / path).mkdir(exist_ok=True)
+    for path, number in disk.files.items():
+        if (world / path).parent.is_dir():
             (world / path).write_bytes(disk.data[number])
     return world
 

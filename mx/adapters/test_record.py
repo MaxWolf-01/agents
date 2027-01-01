@@ -1210,6 +1210,19 @@ def test_a_message_starts_no_turn_and_the_session_opens_it_when_it_chooses(here:
     assert other.calls(lambda: sessions.inbox()) == "Nothing waits in the mailbox.\n"
 
 
+def test_a_letter_opened_in_pi_stays_read_once_that_ends_though_the_session_began_in_claude(here: Machine) -> None:
+    board, first = here.start(Claude), here.start(Claude)
+    for each in (board, first):
+        each.turn()
+    pi = here.start(Pi)
+    pi.picks_up(first.context)
+    pi.turn()
+    tells(board, "merged", to=(one(pi.context)["code"],))
+    assert "merged" in pi.calls(lambda: sessions.inbox(all=True))
+    pi.killed()
+    assert here.start(Pi, pi.context).calls(lambda: sessions.inbox()) == "Nothing waits in the mailbox.\n"
+
+
 def test_a_message_to_several_reaches_all_or_none_and_names_who_is_nobody(here: Machine, tmp_path: Path) -> None:
     board, docs, pi = here.start(Claude), here.start(Claude), here.start(Pi)
     for each in (board, docs, pi):
