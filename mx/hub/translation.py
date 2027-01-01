@@ -12,7 +12,7 @@ from pathlib import Path
 
 PAGE = Path(__file__).resolve().parent / "page"
 DIFFVIEW = PAGE.parents[1] / "diffview" / "page"
-DRAIN_CODE = tuple(PAGE / name for name in ("week.js", "svg.js", "drain.js"))
+DRAIN_CODE = tuple(PAGE / name for name in ("week.js", "changes.js", "svg.js", "drain.js"))
 """What the drain's page imports, served as it is."""
 PAGES = {PAGE: "the hub tab", DIFFVIEW: "diffview's page"}
 RELEASED = "released.js"

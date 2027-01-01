@@ -74,6 +74,7 @@ h2 { margin-bottom: 6px; font: 600 17px/1.5 var(--font-body); color: var(--stron
 </template>
 <script type="module">
 import * as Week from "./static/drain/week.js";
+import { changes } from "./static/drain/changes.js";
 import * as Page from "./static/drain/drain.js";
 
 const $ = (id) => document.getElementById(id), CODE = "__CODE__", HELD = "drain:budget", MORE = 12;
@@ -82,14 +83,14 @@ const tokenIn = (doc) => doc.querySelector("meta[name=hub-token]")?.content;
 const TOKEN = tokenIn(document) || (inHub && tokenIn(parent.document)) || "";
 const now = () => Date.now() / 1000;
 
-let said = null, failed = "", mine = {}; // what the drain says, why it says nothing, and what was changed here that it has not said back yet, by budget
+let said = null, failed = ""; // what the drain says, and why it says nothing
 let view = { id: new URLSearchParams(location.search).get("budget") ?? localStorage.getItem(HELD) ?? "", back: 0, went: null, day: null, job: null, open: null, result: null, menu: null, more: MORE, trouble: "" };
-let saved = "", reading = 0, drag = null;
+let saved = "", reading = 0, drag = null; // the pointer that holds the point
 
-const budgets = () => Object.fromEntries(Object.entries(said.budgets).map(([id, b]) => [id, { ...b, ...mine[id] }]));
+const budgets = () => Object.fromEntries(Object.entries(said.budgets).map(([id, b]) => [id, held.shown(id, b)]));
 const whole = () => ({ ...view, budgets: budgets(), prompt: saved, readAs: said.read_as, now: now(), width: Math.max($("main").clientWidth - 2 * parseFloat(getComputedStyle($("main")).paddingLeft), 320), inHub,
   trouble: view.trouble || failed || (said.running ? "" : "The drain does not run, so nothing starts until it does.") });
-const held = () => budgets()[view.id];
+const budget = () => budgets()[view.id];
 
 function draw() {
   if (!said) return void ($("main").innerHTML = String(Page.html`<p class="trouble">${failed || "…"}</p>`));
@@ -118,27 +119,12 @@ async function ask(path, body) {
   const got = r && await r.json().catch(() => null);
   return r?.ok ? got : { error: got?.error ?? "The hub does not answer." };
 }
-let sending = Promise.resolve(); // one change lands before the next is sent, in the order they were made
-const landed = {}; // by budget, what of `mine` the drain took, which its next word holds
-function run(commands, id) {
-  const sent = id && mine[id];
-  return (sending = sending.then(async () => {
-    for (const args of commands) {
-      const { error } = await ask("", { args });
-      view.trouble = error ? `The drain did not take it: ${error}` : "";
-      if (!error) continue;
-      if (id && mine[id] === sent) delete mine[id];
-      return start(); // what stood
-    }
-    if (id) landed[id] = sent;
-  }));
-}
-function change(what) {
-  const commands = Week.commands(view.id, held(), what);
-  mine[view.id] = { ...mine[view.id], ...what };
-  draw();
-  run(commands, view.id);
-}
+const held = changes({
+  send: async (args) => (await ask("", { args })).error ?? null,
+  changed: () => draw(),
+  answered: (why) => { view.trouble = why === null ? "" : `The drain did not take it: ${why}`; if (why !== null) start(); }, // what stood
+});
+const change = (what) => held.change(view.id, said.budgets[view.id], what);
 /** What the shown week went into, read anew as an item ends. */
 async function read() {
   const turn = ++reading, { b, now: at } = Page.shown(whole()), week = Week.weekOf(b, at);
@@ -148,15 +134,15 @@ async function read() {
   else view.went = got;
   draw();
 }
-const finished = () => JSON.stringify([view.id, view.back, Object.values(said.jobs).map((j) => j.done), said.aside, held().read_at]);
+const finished = () => JSON.stringify([view.id, view.back, Object.values(said.jobs).map((j) => j.done), said.aside, budget().read_at]);
 let readAt = "";
 function hear(ev) {
   if (ev.type === "code" && ev.drain && ev.drain !== CODE && !$("main").querySelector(".changed")) return location.reload();
   if (ev.type === "again") return void start();
   if (ev.type !== "drain") return;
   [said, failed] = [ev.state ?? said, ev.failed];
-  for (const id in landed) { if (mine[id] === landed[id]) delete mine[id]; delete landed[id]; }
-  if (!drag) draw();
+  held.heard();
+  if (drag === null) draw();
   if (said && readAt !== finished()) { readAt = finished(); read(); }
 }
 async function start() {
@@ -170,10 +156,10 @@ const go = (to) => { Object.assign(view, { went: null, day: null, job: null, ope
 const acts = {
   budget: ({ budget }) => go({ id: budget, back: 0 }),
   back: ({ by }) => go({ back: Math.max(view.back + +by, 0) }),
-  pace: ({ pace }) => change(Week.press(held(), pace, now())),
+  pace: ({ pace }) => change(Week.press(budget(), pace, now())),
   menu: ({ menu }) => { view.menu = view.menu === menu ? null : menu; draw(); document.querySelector(".menu [aria-checked=true], .menu button")?.focus({ focusVisible: false }); },
-  choose: ({ menu, i }) => { const to = Week.choices(held(), menu, now())[+i].change; view.menu = null; change(to); },
-  send: () => { const words = $("main").querySelector("textarea").value.trim(); said.prompt = words; said.read_as = null; document.activeElement?.blur(); draw(); run([["prompt", "--", words]]); },
+  choose: ({ menu, i }) => { const to = Week.choices(budget(), menu, now())[+i].change; view.menu = null; change(to); },
+  send: () => { const words = $("main").querySelector("textarea").value.trim(); said.prompt = words; said.read_as = null; document.activeElement?.blur(); draw(); held.run([["prompt", "--", words]]); },
   day: ({ day }) => { Object.assign(view, { day: view.day === +day ? null : +day, open: null, more: MORE }); draw(); },
   job: ({ job }) => { Object.assign(view, { job: view.job === job ? null : job, open: null, more: MORE }); draw(); },
   whole: () => { Object.assign(view, { day: null, job: null }); draw(); },
@@ -185,7 +171,7 @@ const acts = {
     const at = item.indexOf("/"), got = await ask(`/result?${new URLSearchParams({ job: item.slice(0, at), item: item.slice(at + 1) })}`);
     if (view.open === item) { view.result = got.error ?? got.text.replace(/^[^]*?\n---\n/, "").trim(); draw(); }
   },
-  retry: ({ items }) => run(JSON.parse(items).map(([job, item]) => ["retry", job, ...(item === null ? [] : ["--", item])])),
+  retry: ({ items }) => held.run(JSON.parse(items).map(([job, item]) => ["retry", job, ...(item === null ? [] : ["--", item])])),
 };
 const act = (el) => acts[el.dataset.act](el.dataset);
 document.addEventListener("click", (e) => {
@@ -198,35 +184,24 @@ document.addEventListener("input", (e) => e.target.closest(".words")?.classList.
 // ---- the point
 
 const box = () => Page.calendarBox(whole().width);
-const at = (e) => { const r = document.querySelector("svg.week").getBoundingClientRect(); return Week.dragged(held(), e.clientX - r.left, e.clientY - r.top, box(), now()); };
+const at = (e) => { const r = document.querySelector("svg.week").getBoundingClientRect(); return Week.dragged(budget(), e.clientX - r.left, e.clientY - r.top, box(), now()); };
 document.addEventListener("pointerdown", (e) => {
   if (!e.target.closest(".grip") || e.button) return;
   e.preventDefault();
-  drag = { was: mine[view.id], to: null, pointer: e.pointerId };
+  drag = e.pointerId;
   view.menu = null;
   document.body.classList.add("dragging");
 });
-document.addEventListener("pointermove", (e) => { if (drag?.pointer === e.pointerId) { drag.to = at(e); mine[view.id] = { ...drag.was, ...drag.to }; draw(); } });
+document.addEventListener("pointermove", (e) => { if (drag === e.pointerId) held.attempt(view.id, at(e)); });
 const drop = (keeps) => {
-  if (!drag) return;
-  const { was, to } = drag;
+  if (drag === null) return;
   drag = null;
   document.body.classList.remove("dragging");
-  if (was) mine[view.id] = was; else delete mine[view.id];
-  if (keeps && to) change(to); else draw();
+  held.drop(said.budgets[view.id], keeps);
 };
 document.addEventListener("pointerup", () => drop(true));
 document.addEventListener("pointercancel", () => drop(false));
-let nudging = 0; // each press of an arrow shows at once; the drain hears where they end
-function nudge(e) {
-  const to = Week.nudged(held(), e.key, e.shiftKey, now());
-  if (!to) return;
-  const { id } = view;
-  mine[id] = { ...mine[id], ...to };
-  draw();
-  clearTimeout(nudging);
-  nudging = setTimeout(() => run(Week.commands(id, said.budgets[id], mine[id]), id), 700);
-}
+const nudge = (e) => { const to = Week.nudged(budget(), e.key, e.shiftKey, now()); if (to) held.nudge(view.id, said.budgets[view.id], to); };
 
 // ---- its keys
 
@@ -260,8 +235,8 @@ pageKeys([
 // ---- start
 
 addEventListener("storage", (e) => { if (e.key === HELD && e.newValue && e.newValue !== view.id && said) go({ id: e.newValue, back: 0 }); });
-new ResizeObserver(() => said && !drag && draw()).observe(document.body);
-setInterval(() => !drag && !document.hidden && draw(), 60000); // the week goes on with no word of the drain's
+new ResizeObserver(() => said && drag === null && draw()).observe(document.body);
+setInterval(() => drag === null && !document.hidden && draw(), 60000); // the week goes on with no word of the drain's
 if (inHub) window.hubTold = hear;
 else {
   const shared = window.SharedWorker && new SharedWorker("./static/streams.js"), port = shared ? shared.port : new Worker("./static/streams.js");
