@@ -226,6 +226,12 @@ with sync_playwright() as pw:
     framed.locator("body").press("Control+Alt+Shift+U")
     tab.wait_for_selector("iframe[src*='/drain']", state="detached")
 
+    tab.evaluate("location.hash = 'drain=agy/gemini'")
+    framed.locator("h1:text('Gemini')").wait_for()
+    asked = opened("/#drain=agy/3p", viewport={"width": 1500, "height": 950})
+    asked.frame_locator("iframe[src*='/drain']").locator("h1:text('agy Claude')").wait_for()
+    seen["an address opens a week over the tab, and is then the tab's own again"] = ["#" in t.url for t in (tab, asked)]
+
     phone = opened("/drain", viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
     phone.wait_for_selector("h3, .dim")
     pictured(phone, "phone")
@@ -270,6 +276,7 @@ def test_the_drain_page(tmp_path: Path) -> None:
         "an earlier week is as it went, with nothing to press": [0, True],
         "the rail has a battery for each subscription": ["Claude", "Helferline", "Gemini", "agy Claude"],
         "a press in the tab's frame reaches the drain": 0,
+        "an address opens a week over the tab, and is then the tab's own again": [False, False],
         "no page is wider than a phone": True,
         "errors": [],
     }

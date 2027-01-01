@@ -105,7 +105,7 @@ const details = new Map(); // /api/u/<key> of each unit the tab lays out: its pa
 let state: Pick<Shown, "units" | "members"> = { units: [], members: [] }; // those answers as the tab shows them: the shown accounts', with the user's changes
 // The unit you are in, by its session, so a reorder of the rail never moves you; null on the homepage. The tab's address
 // names it (record), and puts you there (Opening.starts).
-const kept = history.state as Phone.Step | null, waitingAsked = Links.listAsked(location.hash);
+const kept = history.state as Phone.Step | null, waitingAsked = Links.listAsked(location.hash), weekAsked = Links.drainAsked(location.hash);
 let { asked, current: startsIn } = Opening.starts(location.pathname, kept, localStorage.getItem("hub:current"));
 let current = startsIn;
 let goneUnit = null; // the unit that went while you were in it, which left you on the homepage
@@ -754,10 +754,13 @@ const toggleLandscape = () => (phone() ? openOnPhone(current, Pages.LANDSCAPE, "
 // What a subscription's week went into, at the one pressed, or at the one it was at last. The page in the tab's frame hears of another picked (storage).
 function openDrain(budget = localStorage.getItem("drain:budget")) {
   if (!drain.state) return note(`nothing is known of the drain: ${drain.failed}`);
-  const was = localStorage.getItem("drain:budget");
+  if (!phone() && over === "drain" && localStorage.getItem("drain:budget") === budget) return showOver("");
+  showWeek(budget);
+}
+function showWeek(budget: string | null) {
   if (budget) localStorage.setItem("drain:budget", budget);
   if (phone()) openOnPhone(current, Pages.DRAIN, "the drain");
-  else showOver(over === "drain" && was === budget ? "" : "drain");
+  else showOver("drain");
 }
 
 // focus is false for a board an agent handed in, which never takes the keyboard from what you are typing
@@ -4013,6 +4016,8 @@ function openOnPhone(U, url, title) {
 addEventListener("popstate", async (e) => {
   const asks = Links.listAsked(location.hash);
   if (begun && !e.state && asks) { record("replaceState"); return raiseQueue(asks); }
+  const week = Links.drainAsked(location.hash);
+  if (begun && !e.state && week) { record("replaceState"); return showWeek(week); }
   // an address typed that differs in its fragment alone, which the browser loads nothing for, or a step taken before the tab started
   if (!e.state || !begun) return location.reload();
   const was: Phone.Step = e.state, here = () => history.state?.unit === was.unit, now = () => Hosts.named(state.units, was.unit)?.unit ?? was.unit;
@@ -4250,6 +4255,7 @@ function begin(sought = false) {
   if (front && ws.view(front)) ws.focus(front);
   if (phone()) tab.moved ? drawPhone() : startPhone(arrived);
   if (waitingAsked) raiseQueue(waitingAsked);
+  if (weekAsked) showWeek(weekAsked);
   painted().then(tabDrawn); // trellis mounts the pages meanwhile
 }
 if (answered) begin();
