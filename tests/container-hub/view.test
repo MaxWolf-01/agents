@@ -2953,6 +2953,41 @@ def a_hand_off_pressed_at_work(w: World) -> None:
 
 
 @scenario
+def a_hand_off_to_another_program(w: World) -> None:
+    """In a browser for the selects, by hand and by keyboard, and in a real pane, where the program picked takes the place of the one that
+    ran. What is offered and what a pick sends is held by mx/hub/page/goeson.test.ts, what the hub starts by test_handoff.py."""
+    v, p = w.view, Pane(w, draws=True)
+    w.statusline(ANSWERING, w.home / ".claude", context=(42.5, 85000))
+    took_over = session_id(0x22)
+    stub, ran = w.scratch / "agy-bin", w.scratch / "agy-ran"
+    stub.mkdir()
+    (stub / "agy").symlink_to(Path(__file__).resolve().parent / "fake-agy")
+    for name, value in {"PATH": f"{stub}:{w.env['PATH']}", "FAKE_AGY_RAN": ran, "FAKE_AGY_GOT": w.scratch / "agy-got", "FAKE_AGY_SESSIONS": took_over}.items():
+        w.tmux("set-environment", "-g", name, str(value))
+    w.tmux("set-option", "-g", "default-shell", "/bin/sh")
+    handoff = fakes.page(w.agent / "handoffs/2026-12-31-unit-1.md", f"---\nsession: {ANSWERING}\n---\n\n# Unit 1, handed on\n")
+    w.git(w.agent, "add", "handoffs")
+    w.git(w.agent, "commit", "-q", "-m", "handoff", at=int(time.time()))
+    p.in_pane(cwd=str(w.code))
+    offer = v.locator("#session-box .reply .handoff")
+    harness, model, effort = (offer.locator(f'select[aria-label="{k}"]') for k in ("base harness", "model", "effort"))
+    stands = lambda: [s.evaluate("(s) => s.selectedOptions[0].textContent") for s in (harness, model, effort) if s.count()]
+    settles("the box offers what a hand-off goes on in, as the session runs now", "Claude Code", lambda: (stands() or [""])[0])
+    harness.select_option("agy")
+    settles("another program is picked on its own defaults, the keyboard still on its select", (["Antigravity", "default", "default"], "base harness"),
+            lambda: (stands(), v.evaluate("document.activeElement.ariaLabel")))
+    model.select_option("gemini-4-neon")
+    effort.focus()
+    v.keyboard.type("low")
+    settles("...an effort by its first letters", ["Antigravity", "gemini-4-neon", "low"], stands)
+    offer.locator("button", has_text="hand off").click()
+    settles("the program picked takes the session's pane, and the tab goes along", (took_over, [p.id]), lambda: (w.current(), w.tmux("list-panes", "-a", "-F", "#{pane_id}").split()))
+    check("...started in the session's directory on what was picked, told to pick the handoff up", True,
+          ran.read_text().startswith(f"{w.code}: --model gemini-4-neon --effort low --prompt-interactive Continue from {handoff.resolve()}: first run"))
+    check("...with no /clear typed into the one before, which has ended", (b"", False), (p.arrived(), Path(f"/proc/{p.pid}").exists()))
+
+
+@scenario
 def a_session_closed_handed_on_and_resumed(w: World) -> None:
     """In a browser for a key held down, the menu that goes from the tab's document to the session page's with the
     keyboard, and the way of a close and a hand-off through real panes and the hub's events to where the tab ends up.
