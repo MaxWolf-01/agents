@@ -1446,9 +1446,10 @@ def test_a_session_started_to_pick_up_a_handoff_answers_to_the_name_it_was_given
     wrote.killed()
     started = here.start(kind)
     base_harness.starts(started.pid, "board", "")
-    started.say()
+    started.named("noted")
+    started.turn()
     started.picks_up(wrote.context)
-    assert one("board")["id"] == one(wrote.context)["id"]
+    assert (one("board")["id"], one("board")["names"]) == (one(wrote.context)["id"], ["board"]), "and not to the title of what it did before"
 
 
 def test_a_record_names_the_session_that_started_its_own_and_a_later_process_of_that_number_has_none(here: Machine, kind: type[Harness]) -> None:

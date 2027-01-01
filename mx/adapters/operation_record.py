@@ -10,14 +10,15 @@ of its own. Every session a base harness runs mx's hooks in has a record, `<id>.
      "machine": {"host": str, "moves": int},
      "cwd": str, "runs_on": {"model": str, "effort": str},
      "context": {"used": float, "tokens": int}|null,
-     "start": [str], "started_by": str}
+     "start": [str], "started_by": str, "given": str}
 
 `code` is the start of the id that the session is called by, settled as it is made (`code_of`).
 `names` has the newest first, `contexts` the newest last, each by its base harness's own id, which a compaction keeps.
 `origin` is the session a fork came from, whose id is empty where that one has no record.
 `held` is the process that last went on with the session, in which context, and when it was last heard of.
 `start` is the command that starts the session again without a terminal of its own, for one that has such a command.
-`started_by` is the id of the session that started this one with `sessions start`, empty for any other.
+`started_by` is the id of the session that started this one with `sessions start`, empty for any other, and `given` the name it was
+started with, which a pickup takes along to the session it joins.
 `moves` counts the moves from machine to machine, so the higher of two machines' records of one session is the newer.
 
 Beside the records, `ids/<an id>` holds the id that one leads to: a context's its session's, and that of a session a
@@ -63,9 +64,9 @@ NUMBER = (int, float)
 SHAPE = {  # a tuple holds what a value may be, a list what each of its values is
     "id": str, "code": str, "names": [str], "contexts": [{"id": str, "harness": str, "since": NUMBER, "why": str}], "origin": (None, {"session": str, "context": str}),
     "held": (None, {"pid": int, "began": str, "pane": str, "context": str, "last": NUMBER}), "machine": {"host": str, "moves": int},
-    "cwd": str, "runs_on": {"model": str, "effort": str}, "context": (None, {"used": NUMBER, "tokens": int}), "start": [str], "started_by": str}
+    "cwd": str, "runs_on": {"model": str, "effort": str}, "context": (None, {"used": NUMBER, "tokens": int}), "start": [str], "started_by": str, "given": str}
 DEFAULTS = {"names": [], "origin": None, "held": None, "machine": {"host": "", "moves": 0},
-            "cwd": "", "runs_on": {"model": "", "effort": ""}, "context": None, "start": [], "started_by": ""}
+            "cwd": "", "runs_on": {"model": "", "effort": ""}, "context": None, "start": [], "started_by": "", "given": ""}
 
 
 # ---- what names a session ----------------------------------------------------
@@ -407,7 +408,10 @@ def started_as(pid: int) -> dict:
     """What `starts` noted of the process, as its record has it, told once: a later session of the process's is its user's."""
     noted = loaded_json(note := records() / "started" / str(pid))
     note.unlink(missing_ok=True)
-    return {"names": [noted["name"]] if noted.get("name") else [], "started_by": noted["by"]} if noted.get("began") == began(pid) else {}
+    if noted.get("began") != began(pid):
+        return {}
+    given = noted.get("name", "")  # which an older mx does not note
+    return {"names": [given] if given else [], "given": given, "started_by": noted["by"]}
 
 
 def fresh(id: str, adapter, context: str, now: float, why: str) -> dict:
@@ -550,7 +554,7 @@ def picked_up(context: str, before: str, now: float) -> dict | None:
         lead(context if rest else own["id"], wrote["id"])
         # as often moved as the one it gives up, so that a machine that one came from finds this newer
         machine = {"host": host(), "moves": max(r["machine"]["moves"] for r in (wrote, own))}
-        return save(wrote | {"cwd": own["cwd"], "machine": machine, "names": [*dict.fromkeys([*own["names"], *wrote["names"]])]} | went_on | {"contexts": [*wrote["contexts"], *went_on["contexts"]]})
+        return save(wrote | {"cwd": own["cwd"], "machine": machine, "names": [*dict.fromkeys([*filter(None, [own["given"]]), *wrote["names"]])]} | went_on | {"contexts": [*wrote["contexts"], *went_on["contexts"]]})
 
 
 def arrived(context: str, copied: Path) -> dict | None:
