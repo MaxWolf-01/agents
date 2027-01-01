@@ -318,11 +318,12 @@ class Pi(Real):
 
 
 def unhurried(mx: Path) -> None:
-    """mx as a plugin at this path, whose hooks have two minutes. A prompt goes on without its record after the seconds they
+    """mx as a plugin at this path, whose hooks and starts have two minutes. A prompt goes on without its record after the seconds they
     have elsewhere, which a busy machine takes to start one."""
     shutil.copytree(ROOT / "mx", mx, ignore=shutil.ignore_patterns("node_modules", "__pycache__", ".hypothesis"))
     for path, limit, longer in (("hooks/hooks.json", r'"timeout": \d+', '"timeout": 120'), ("hooks.json", r'"timeout": \d+', '"timeout": 120'),
                                 ("hooks/record_hook.py", r"(?m)^DEADLINE = \d+", "DEADLINE = 100"),
+                                ("adapters/start_session.py", r"(?m)^CODE_WAIT = \d+", "CODE_WAIT = 120"),
                                 ("adapters/pi/session.ts", r"(?m)^const DEADLINE = \d+_000", "const DEADLINE = 120_000")):
         text, found = re.subn(limit, longer, (mx / path).read_text())
         assert found, f"{path} sets no limit"
@@ -486,7 +487,7 @@ def sessions_at(host: Callable[..., Real], own_home: Path, tmp_path_factory: pyt
     """The `sessions` command on this host, or on a desk that reaches it by ssh as the machine `away`: a home, a state directory and a host's name apart."""
     with_mx(own_home)
     (own_home / ".local/bin").mkdir(parents=True)
-    (own_home / ".local/bin/job").symlink_to(ROOT / "mx/bin/job")
+    (own_home / ".local/bin/job").symlink_to(own_home / "mx/bin/job")
     desk = tmp_path_factory.mktemp("desk")
     (ssh := desk / "bin/ssh").parent.mkdir()
     ssh.write_text(f"""#!/bin/sh
@@ -497,8 +498,8 @@ exec bwrap --dev-bind / / --unshare-user --unshare-uts --hostname away env HOME=
     (listed := desk / "machines.json").write_text(json.dumps([{"name": "away", "ssh": "max@away", "sessions": True}]))
     at_desk = {"HOME": str(desk), "XDG_STATE_HOME": str(desk / "state"), "MACHINES_FILE": str(listed), "PATH": f"{ssh.parent}:{os.environ['PATH']}"}
 
-    def run(*args: str, stdin: str, elsewhere: bool) -> subprocess.CompletedProcess:
-        return subprocess.run([ROOT / "mx/bin/sessions", *args], input=stdin, capture_output=True, text=True, timeout=300, check=False,
+    def run(*args: str, stdin: str, elsewhere: bool = False, mx: Path = own_home / "mx") -> subprocess.CompletedProcess:
+        return subprocess.run([mx / "bin/sessions", *args], input=stdin, capture_output=True, text=True, timeout=300, check=False,
                               env=os.environ | (at_desk if elsewhere else {}))
     return run
 
@@ -522,7 +523,8 @@ def test_a_message_to_the_code_that_a_start_printed_finds_the_session_at_once(
 @pytest.mark.parametrize("name", OPENED)
 def test_a_start_that_a_trust_dialog_holds_answers_without_a_code_and_says_so(sessions_at: Callable[..., subprocess.CompletedProcess], own_home: Path, name: str) -> None:
     (own_home / "strange").mkdir()
-    started = sessions_at("start", "--name", "board", "--dir", str(own_home / "strange"), "--kind", "code", "--model", STARTED[name], stdin="draw the board", elsewhere=False)
+    started = sessions_at("start", "--name", "board", "--dir", str(own_home / "strange"), "--kind", "code", "--model", STARTED[name], stdin="draw the board",
+                          mx=ROOT / "mx")
     assert started.returncode == 0, started.stderr
     screen = tmux("capture-pane", "-p", "-t", "=strange:=board")
     assert "It has no code yet" in started.stdout and "its trust dialog may hold the prompt" in started.stdout, f"{started.stdout}\n{screen}"

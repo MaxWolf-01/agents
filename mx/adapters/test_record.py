@@ -1487,7 +1487,7 @@ def test_a_message_to_a_session_on_another_machine_goes_to_its_mailbox_there(mac
     assert not mailbox.mail_dir(session["id"]).exists(), "no session here has it"
 
 
-def test_a_start_hears_of_the_record_as_the_first_prompt_begins_it_and_of_an_end(here: Machine, kind: type[Harness], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_start_hears_of_the_record_as_the_first_prompt_begins_it(here: Machine, kind: type[Harness], monkeypatch: pytest.MonkeyPatch) -> None:
     started, waits, select = here.start(kind), threading.Event(), operation_send.select.select
     base_harness.starts(started.pid, "board", "")
     assert base_harness.first_prompted(started.pid, 0) is None
@@ -1498,7 +1498,22 @@ def test_a_start_hears_of_the_record_as_the_first_prompt_begins_it_and_of_an_end
         started.say()
         assert heard.result(60)["id"] == one("board")["id"]
     assert one("board")["state"] != "ended", "so that a message finds it running"
-    ended = here.start(kind)
+
+
+def test_a_start_waits_no_longer_than_it_says_however_much_goes_on_beside_it(here: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    started, now = here.start(Claude), [100.0]
+
+    def select(*_: object) -> tuple[list[int], list, list]:
+        now[0] += 4
+        return [1], [], []
+    monkeypatch.setattr(operation_send, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(operation_send, "select", SimpleNamespace(select=select))
+    assert base_harness.first_prompted(started.pid, 15) is None
+    assert 115 <= now[0] < 120
+
+
+def test_a_start_hears_of_no_record_where_the_session_has_ended(here: Machine) -> None:
+    ended = here.start(Claude)
     ended.killed()
     assert base_harness.first_prompted(ended.pid, 600) is None
 

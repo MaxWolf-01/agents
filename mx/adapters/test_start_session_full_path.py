@@ -7,16 +7,33 @@ import json
 import os
 import signal
 import subprocess
+import time
 from functools import partial
 from pathlib import Path
 
 import pytest
 
 import base_harness
+import operation_send
 import other_machines
 import start_session
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_start_hears_at_once_of_a_session_that_ends_before_its_first_prompt(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    process, select = subprocess.Popen(["sleep", "600"]), operation_send.select.select
+
+    def ends(*args: object) -> tuple:
+        process.kill()
+        process.wait()
+        return select(*args)
+    monkeypatch.setattr(operation_send.select, "select", ends)
+    began = time.monotonic()
+    assert base_harness.first_prompted(process.pid, 300) is None
+    assert time.monotonic() - began < 150
 
 
 @pytest.mark.full_path

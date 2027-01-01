@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 import base_harness
+import operation_hook
 import start_place
 import start_session
 
@@ -190,24 +191,36 @@ def test_a_start_says_what_kept_its_checkout_behind(host: Path) -> None:
     assert "it is on no branch" in said and asked == [(host / "ledger", [])], "before its window opens"
 
 
+def has_process(pid: int, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A table of processes with this one alone."""
+    (stat := home / "proc" / str(pid) / "stat").parent.mkdir(parents=True)
+    stat.write_text(f"{pid} (claude) S 1 {'0 ' * 17}77")
+    monkeypatch.setattr(operation_hook, "PROC", home / "proc")
+
+
 def test_a_start_that_no_first_prompt_follows_says_that_the_session_has_no_code_and_why(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (host / "ledger").mkdir()
-    monkeypatch.setattr(start_session, "began", lambda pid: "77")
+    has_process(4242, host, monkeypatch)
     waited = []
     starts = lambda: start_session.start("the board", host / "ledger", "fix it", PLACE, "", Windows("other"), UP_TO_DATE, lambda pid, seconds: waited.append((pid, seconds)))
+    (off := base_harness.records() / "off").parent.mkdir(parents=True)
+    off.touch()
+    unrecorded = f"It has no code, since {off} stops mx's records on this machine."
+    assert starts()[1].startswith(f"{unrecorded} Claude Code has no record of being trusted in") and waited == []
+    off.unlink()
     said = starts()[1]
     assert said.startswith("It has no code yet, since mx heard of no first prompt within 15 s. Claude Code has no record of being trusted in")
     assert said.endswith("From its first prompt on, `sessions tell --to 'the board'` reaches it.")
     (host / ".claude.json").write_text(json.dumps({"projects": {str(host): {"hasTrustDialogAccepted": True}}}))
     assert "Its window shows what holds it." in starts()[1]
     assert waited == [(4242, 15)] * 2
-    (base_harness.records() / "off").touch()
-    assert starts()[1] == f"It has no code, since {base_harness.records()}/off stops mx's records on this machine." and len(waited) == 2
+    off.touch()
+    assert starts()[1] == unrecorded
 
 
 def test_a_session_that_ends_as_it_starts_was_not_started(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (host / "ledger").mkdir()
-    monkeypatch.setattr(start_session, "began", lambda pid: None)
+    has_process(1, host, monkeypatch)
     with pytest.raises(start_session.NotStarted, match="claude ended as it started, and its window ledger:board closed"):
         start_session.start("board", host / "ledger", "fix it", PLACE, "", Windows("other"), UP_TO_DATE, NEVER)
 
