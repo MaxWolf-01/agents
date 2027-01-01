@@ -10,7 +10,7 @@ misses = 5
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/disk_watch.py"]
-misses = 27
+misses = 16
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/hub_state.py"]
@@ -38,7 +38,7 @@ misses = 72
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/session/handoff.py"]
-misses = 102
+misses = 100
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/session/start.py"]
