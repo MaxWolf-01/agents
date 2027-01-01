@@ -13,8 +13,8 @@ export const USAGE = `usage: hv keep [--again SECONDS]
 Keeps the hypervisor running where it was started and hv stop has not ended it since: starts it again once it has ended,
 by a crash or a quit, and after a boot. It waits until a tmux server runs, whose saved sessions are restored first, and
 until this machine leads (leader --help). After a start that failed, or that did not last SECONDS (default 60), it waits
-SECONDS before the next. It runs until it is ended, which leaves the hypervisor as it is; a systemd
-user service runs it.`;
+SECONDS before the next, or until one of those changes. It runs until it is ended, which leaves the hypervisor as it is;
+a systemd user service runs it.`;
 
 const HV = fileURLToPath(new URL("../../hv", import.meta.url));
 export interface Kept {
@@ -26,7 +26,7 @@ export interface Kept {
 	changed(look: () => void): () => void;
 }
 
-/** Keeps the hypervisor running until the function it returns is called. After a start that failed or did not last `againMs`, the next comes that much later: what broke it gives no notice of its end. */
+/** Keeps the hypervisor running until the function it returns is called. After a start that failed or did not last `againMs`, the next comes that much later, or with a change: what broke it may give no notice of its end. */
 export function keep({ start, ended, changed }: Kept, failed: (error: unknown) => void, againMs: number): () => void {
 	let stopped = false;
 	let follows = false;

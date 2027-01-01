@@ -162,6 +162,7 @@ class Fleet:
         patch.setattr(leader, "bring_session", lambda copy: self.sessions.append(machine(self.me)))
         patch.setattr(os, "fsync", lambda fd: None)  # no power is cut here, and it takes most of a run's time
         patch.setenv("HOME", str(at / "pc-home"))
+        patch.delenv("XDG_CONFIG_HOME", raising=False)
         for one in (PC, LAPTOP):
             with self.as_(one):
                 leading.was_said()

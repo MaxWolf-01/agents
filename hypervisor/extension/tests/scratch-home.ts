@@ -19,5 +19,5 @@ process.env.HV_STORE = path.join(home, ".local", "share", "hypervisor");
 delete process.env.HV_HOME;
 // Which account and base harness the tests' work is placed from.
 for (const name of ["CLAUDE_CONFIG_DIR", "CLAUDE_ACCOUNT", "CLAUDE_CODE_OAUTH_TOKEN", "DISPATCH_ACCOUNT", "ANTIGRAVITY_CONVERSATION_ID"]) delete process.env[name];
-delete process.env.XDG_STATE_HOME;
+for (const name of ["XDG_STATE_HOME", "XDG_CONFIG_HOME", "LEAD_DIR"]) delete process.env[name];
 process.on("exit", () => rmSync(home, { recursive: true, force: true }));

@@ -19,10 +19,16 @@ is not there yet).`;
 /** The `hv` script, whose `tell` reaches the hypervisor. */
 const HV = fileURLToPath(new URL("../../hv", import.meta.url));
 
+/** Has `fetch` bring the messages, and counts them, where the hypervisor runs here by what `leader` said; what hv fetch says of it. */
+export async function fetchWhereItRuns({ said, why }: Awaited<ReturnType<typeof mayRun>>, fetch: () => Promise<number>): Promise<string> {
+	if (said !== HERE) return `Nothing fetched here: ${why}`;
+	const count = await fetch();
+	return count ? `${count} from Jarvis left in the hypervisor's inbox.` : "Nothing from Jarvis.";
+}
+
 if (import.meta.main)
-	await command(USAGE, (args) => !args.length, async () => {
-		const { said, why } = await mayRun(undefined, "--ask");
-		if (said !== HERE) return `Nothing fetched here: ${why}`;
-		const count = await fetchFromJarvis(jarvisFromEnvironment(), async ({ at, text }) => void (await run(HV, ["tell", "--sender", JARVIS], { input: `(written ${formatLocalFromISO(at)}) ${text}` })));
-		return count ? `${count} from Jarvis left in the hypervisor's inbox.` : "Nothing from Jarvis.";
-	});
+	await command(USAGE, (args) => !args.length, async () =>
+		fetchWhereItRuns(await mayRun(undefined, "--ask"), () =>
+			fetchFromJarvis(jarvisFromEnvironment(), async ({ at, text }) => void (await run(HV, ["tell", "--sender", JARVIS], { input: `(written ${formatLocalFromISO(at)}) ${text}` }))),
+		),
+	);

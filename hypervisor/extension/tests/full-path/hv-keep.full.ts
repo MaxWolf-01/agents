@@ -24,7 +24,7 @@ writeFileSync(path.join(creds, "claude-personal.env"), "");
 writeFileSync(path.join(bin, "sops"), "#!/bin/sh\necho 'no age key' >&2; exit 128\n", { mode: 0o755 });
 writeFileSync(path.join(store, "optchat-pi/auth.json"), JSON.stringify({ anthropic: { type: "oauth", access: "a", refresh: "", expires: Date.now() + 1e9 } }));
 const machines = path.join(dir, "machines.json");
-writeFileSync(machines, JSON.stringify([hostname(), "laptop"].map((name) => ({ name, ssh: name, queue: "/mx/bin/queue" }))));
+writeFileSync(machines, JSON.stringify([hostname(), "elsewhere"].map((name) => ({ name, ssh: name, queue: "/mx/bin/queue" }))));
 const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, HV_HOME: home, HV_STORE: store, LEAD_DIR: lead, MACHINES_FILE: machines, TMUX_TMPDIR: sockets, PI_OFFLINE: "1" };
 delete env.TMUX;
 const run = (command: string, ...args: string[]) => spawnSync(command, args, { env, encoding: "utf8", timeout: 60_000 });
@@ -43,8 +43,10 @@ after(() => {
 
 test("it starts again after a crash, after a boot once the saved sessions are back and another machine has answered, and not after hv stop", { timeout: 180_000 }, async () => {
 	assert.ok(await says(/waits: the hypervisor was not started here/), said);
+	said = "";
 	run("tmux", "new-session", "-d", "-s", "work");
 	assert.equal(run(path.join(ROOT, "bin/leader"), hostname(), "--off").status, 0);
+	assert.ok(await says(/waits: the hypervisor was not started here/), said);
 	assert.equal(pid(), 0, "what never ran here is not started");
 
 	writeFileSync(path.join(lead, "hypervisor-on"), ""); // as the start before the boot left it
@@ -66,6 +68,12 @@ test("it starts again after a crash, after a boot once the saved sessions are ba
 	run("tmux", "kill-session", "-t", "=0", ";", "wait-for", "-U", "tmux-restore");
 	assert.ok(await says(/no other machine has answered since/), said);
 	assert.equal(pid(), 0);
+	said = "";
+	assert.equal(run(HV, "stop").status, 0); // while it is down
+	assert.ok(await says(/hv stop ended it/), said);
+	said = "";
+	writeFileSync(path.join(lead, "hypervisor-on"), "");
+	assert.ok(await says(/no other machine has answered since/), said);
 	writeFileSync(path.join(lead, "said"), boot); // another machine asks who leads
 	assert.ok(await until(() => pid() > 0, 30_000), said);
 

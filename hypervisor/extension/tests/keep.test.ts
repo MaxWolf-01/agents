@@ -39,8 +39,8 @@ function kept(t: { mock: typeof import("node:test").mock }, ...answers: (number 
 	};
 }
 
-test("a hypervisor that ends after it ran for long starts again at once, and one that ended at once only after a while", async (t) => {
-	const { seen, settled, ends, passes, changes } = kept(t, 11, 12, 13);
+test("a hypervisor that ends after it ran for long starts again at once, and one that ended at once only after a while or a change", async (t) => {
+	const { seen, settled, ends, passes, changes } = kept(t, 11, 12, 13, 14);
 	await settled();
 	await changes();
 	assert.equal(seen.starts, 1, "while it runs nothing is started");
@@ -52,6 +52,9 @@ test("a hypervisor that ends after it ran for long starts again at once, and one
 	assert.equal(seen.starts, 2);
 	await passes(1);
 	assert.equal(seen.starts, 3);
+	await ends();
+	await changes();
+	assert.equal(seen.starts, 4, "a change may be what it needed");
 });
 
 test("a start that failed is said and tried again, and one that has to wait comes with the next change alone", async (t) => {

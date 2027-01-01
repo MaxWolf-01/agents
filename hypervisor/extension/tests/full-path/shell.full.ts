@@ -29,9 +29,11 @@ for (const [own, command] of [["bin", "with-secrets"], [".local/bin", "memex"], 
 	mkdirSync(path.join(home, own), { recursive: true });
 	writeFileSync(path.join(home, own, command), "#!/bin/sh\n", { mode: 0o755 });
 }
-const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, HV_HOME: home, HV_STORE: `${store}/`, PI_OFFLINE: "1", ANTHROPIC_OAUTH_TOKEN: "sk-ant-oat01-own-sign-in" };
-for (const name of ["TZ", "TZDIR", "TMUX", "TMUX_PANE", "MX_SPAWNED", "JOB_TMUX_SOCKET", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"]) delete env[name];
+const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, HV_HOME: home, HV_STORE: `${store}/`, PI_OFFLINE: "1", ANTHROPIC_OAUTH_TOKEN: "sk-ant-oat01-own-sign-in", TZ: "UTC" };
+for (const name of ["TZDIR", "TMUX", "TMUX_PANE", "MX_SPAWNED", "JOB_TMUX_SOCKET", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"]) delete env[name];
 const tmux = (...args: string[]) => execFileSync("tmux", args, { env, encoding: "utf8", stdio: "pipe" });
+// As the service that restores the sessions after a boot starts it: with none of his commands on its PATH.
+execFileSync(realTmux, ["-L", path.basename(dir), "-f", "/dev/null", "new-session", "-d", "-s", "work", "sleep", "600"], { env: { ...env, PATH: path.dirname(execFileSync("sh", ["-c", "command -v sleep"], { encoding: "utf8" }).trim()) } });
 const ping = (text: string) => execFileSync(HV, ["tell", "--ping", text], { env, encoding: "utf8", timeout: 60_000 });
 const sessions = (input: string, ...args: string[]) => execFileSync(path.join(MX_BIN, "sessions"), args, { env, encoding: "utf8", input, timeout: 60_000 });
 const record = () => JSON.parse(sessions("", "records", "hypervisor")).sessions[0] as { id: string; names: string[]; contexts: object[] };

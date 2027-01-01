@@ -240,7 +240,7 @@ elif [[ ${1:-} == start && ${2:-} == --kept && $# -eq 2 ]]; then
 	tmux list-sessions >/dev/null 2>&1 || { echo "no tmux server runs to start it in" >&2; exit 0; }
 	# A server that is still being filled with the saved sessions holds the session 0 and this lock (nix/home/tmux-restore.sh in the dotfiles).
 	! tmux has-session -t =0 2>/dev/null || timeout 60 tmux wait-for -L tmux-restore \; wait-for -U tmux-restore
-	if running; then pi_pane | cut -d' ' -f2; exit; fi
+	read -r _ pid < <(pi_pane) && { echo "$pid"; exit; }
 fi
 
 # Anything else would start the TUI, which a typo, or a timer running a subcommand this hv lacks, must not.
@@ -312,8 +312,11 @@ if [[ -n $again ]]; then
 elif ! running; then
 	"${start[@]}" 9>&-
 fi
+if [[ -n $kept ]]; then
+	read -r _ pid < <(pi_pane) || { echo "hv: the hypervisor ended as it started" >&2; exit 1; }
+	echo "$pid"
+fi
 exec 9>&-
-[[ -z $kept ]] || pi_pane | cut -d' ' -f2
 [[ -z $detached ]] || exit 0
 tmux select-window -t =hypervisor:=hv
 if [[ -n ${TMUX:-} ]]; then exec tmux switch-client -t =hypervisor; else exec tmux attach -t =hypervisor; fi
