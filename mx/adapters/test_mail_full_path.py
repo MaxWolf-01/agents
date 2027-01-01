@@ -851,3 +851,23 @@ def test_a_session_is_told_of_a_letter_once_opens_it_when_it_chooses_and_a_wake_
     until(lambda: any("it needs you" in said for said in Model.heard[woken:]), lambda: f"{kind.name} not woken:\n{first.screen()}")
     until(lambda: first.state() in ("idle", "background") and not mailbox.list_messages([mailbox.mail_dir(first.record()["id"])]), lambda: "the message still waits")
     assert Model.heard[-1].count("it needs you") == 1
+
+
+@pytest.mark.starts_process
+def test_an_answer_by_the_line_a_question_ends_in_starts_a_turn_in_the_session_that_asked(
+    env_setup: tuple[Callable[..., Real], Path, Path], kind: type[Real], own_home: Path
+) -> None:
+    begin, _, _ = env_setup
+    asker, other = begin(kind), begin(kind)
+    asker.says("said first")
+    other.says("said second")
+    (ask := own_home / "work/ask").write_text(f"#!/bin/sh -e\necho 'which port?' | sessions tell --to {other.record()['code']} --answer-wakes\n")
+    ask.chmod(0o755)
+    (own_home / "work/answer").write_text("#!/bin/sh -e\nline=$(sessions inbox --all | sed -n 's/^(To answer: `\\(.*\\)`.*/\\1/p')\necho 'port 8080' | $line\n")
+    (own_home / "work/answer").chmod(0o755)
+    asker.says("run: ./ask")
+    if kind is Agy:
+        until(lambda: base_harness.ADAPTERS["agy"].terminal().holds_nothing(asker.pane), lambda: f"agy box not ready:\n{asker.screen()}")
+    before = len(Model.heard)
+    other.says("run: ./answer")
+    until(lambda: any("said first" in said and "port 8080" in said for said in Model.heard[before:]), lambda: f"{kind.name} not woken:\n{asker.screen()}\n{other.screen()}")
