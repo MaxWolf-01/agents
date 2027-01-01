@@ -100,6 +100,7 @@ from typing import Any
 # Where the scripts it stages are: beside this file as it was named, a link to it included.
 SKILL = Path(os.path.abspath(__file__)).parent
 ADAPTERS = SKILL.parents[1] / "adapters"
+UNFINISHED = SKILL.parents[1] / "unfinished" / "unfinished.py"
 sys.path[:0] = [str(SKILL.parent / "tracker"), str(SKILL.parent / "run-checks"), str(SKILL.parent / "model-runs"), str(ADAPTERS)]
 
 import base_harness  # noqa: E402
@@ -410,7 +411,7 @@ def locked(record: Path) -> Iterator[None]:
 
 def staged_files(aside: Path) -> list[Path]:
     """What `steps.stage` copies to a host's scratch dir, no reader of a ticket file among them. The base
-    harnesses' adapters go as an archive in <aside>, whose bytes depend on their contents alone, as
+    harnesses' adapters go with the module they keep a session's mail in, as an archive in <aside>, whose bytes depend on their contents alone, as
     their digest is the host's stamp."""
     def plain(member: tarfile.TarInfo) -> tarfile.TarInfo | None:
         name = os.path.basename(member.name)
@@ -422,7 +423,8 @@ def staged_files(aside: Path) -> list[Path]:
     # dereference: a checkout may link them in.
     with tarfile.open(aside / "adapters.tar", "w", dereference=True) as archive:
         archive.add(ADAPTERS, "adapters", filter=plain)
-    return [SKILL / "dispatch-ctl", SKILL / "start-numbers", SKILL.parents[1] / "unfinished" / "unfinished.py", SKILL / "run-worker.sh", SKILL / "worker-prompt.md", SKILL.parent / "model-runs" / "model-runs",
+        archive.add(UNFINISHED, "unfinished/unfinished.py", filter=plain)
+    return [SKILL / "dispatch-ctl", SKILL / "start-numbers", UNFINISHED, SKILL / "run-worker.sh", SKILL / "worker-prompt.md", SKILL.parent / "model-runs" / "model-runs",
             SKILL.parent / "tracker" / "pre-commit", SKILL.parents[1] / "bin" / "job", SKILL.parents[1] / "bin" / "room", aside / "adapters.tar"]
 
 

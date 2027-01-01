@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import dispatch
 import dispatch_steps as steps
 import landing
 from history import InMemory
@@ -22,7 +23,7 @@ def stage_runner(state: Path) -> None:
     for name in ("run-worker.sh", "worker-prompt.md"):
         shutil.copy(SKILL / name, state / name)
     shutil.copy(SKILL.parent / "model-runs" / "model-runs", state / "model-runs")
-    shutil.make_archive(str(state / "adapters"), "tar", SKILL.parents[1], "adapters")
+    dispatch.staged_files(state)
 
 
 def mx(tmp_path: Path) -> Path:

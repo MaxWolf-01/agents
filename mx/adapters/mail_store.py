@@ -24,8 +24,7 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-HERE = Path(__file__).resolve().parents[1]
-sys.path += [str(HERE / "unfinished"), str(HERE)]  # in mx, and as `dispatch` stages it beside the adapters
+sys.path.append(str(Path(__file__).resolve().parents[1] / "unfinished"))
 from unfinished import NAME, Unfinished, fresh, now, on_disk  # noqa: E402
 
 READ = "read"  # the one end after which a message that comes again stays away: one sent on, or taken back, may return

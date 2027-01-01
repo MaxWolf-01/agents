@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 
 import base_harness
+import dispatch
 import real_gemini
 from base_harness import Ask, Launch, Refused, launch
 from model_runs import Conclusion, concluded, end_line, lacking, repo_of, report
@@ -618,7 +619,7 @@ def test_a_run_reads_its_output_by_the_adapters_it_started_on(tmp_path: Path) ->
     staged = tmp_path / "staged"
     staged.mkdir()
     shutil.copy(SCRIPT, staged / "model-runs")
-    shutil.make_archive(str(staged / "adapters"), "tar", SCRIPT.parents[2], "adapters")
+    dispatch.staged_files(staged)
     fake_agy(tmp_path, AGY_INIT, agy_result(), then=f'echo another > "{staged}/adapters.tar"')
     done = subprocess.run([str(staged / "model-runs"), "run", "--site", "one", *ON_AGY], cwd=tmp_path, input="x", capture_output=True, text=True,
                           env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"})
@@ -649,7 +650,7 @@ def test_a_staged_copy_reports_and_pulls_with_the_adapters_beside_it(tmp_path: P
     staged, scratch = tmp_path / "staged", tmp_path / "scratch"
     staged.mkdir(), scratch.mkdir()
     shutil.copy(SCRIPT, staged / "model-runs")
-    shutil.make_archive(str(staged / "adapters"), "tar", SCRIPT.parents[2], "adapters")
+    dispatch.staged_files(staged)
     (tmp_path / "runs.jsonl").write_text(stream(logged(id="a")))
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "ssh").write_text(f"#!/bin/sh\ncat <<'END'\n{stream(logged(id='b'))}END\n")
