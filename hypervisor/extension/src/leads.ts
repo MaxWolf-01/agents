@@ -20,6 +20,9 @@ export const [HERE, ELSEWHERE, OPEN] = [0, 3, 4];
 /** How long after a look that could not tell it looks again: what broke it, a checkout half updated say, gives no notice of its end. */
 const AGAIN_MS = 60_000;
 
+/** Where a machine keeps what it has heard of the lead (`leading.py`). */
+export const leadDirOf = (home: string) => process.env.LEAD_DIR ?? path.join(process.env.XDG_STATE_HOME ?? path.join(home, ".local/state"), "mx/lead");
+
 /** What `leader _may` says of the hypervisor on this machine: whether it may run here, and why not. It throws where that cannot be told. */
 export const mayRun = (command = LEADER, ...options: string[]) =>
 	new Promise<{ said: number; why: string }>((resolve, reject) =>
@@ -31,7 +34,7 @@ export const mayRun = (command = LEADER, ...options: string[]) =>
 	);
 
 export const leadOf = (home: string, command = LEADER): LeadConfig => ({
-	dir: process.env.LEAD_DIR ?? path.join(process.env.XDG_STATE_HOME ?? path.join(home, ".local/state"), "mx/lead"),
+	dir: leadDirOf(home),
 	elsewhere: async () => (await mayRun(command)).said === ELSEWHERE,
 	end: () => void process.kill(process.pid, "SIGTERM"), // by which pi lets go of its memory, as `hv stop` has it
 });
