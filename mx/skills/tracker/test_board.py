@@ -2520,6 +2520,19 @@ def test_a_ticket_that_changes_while_the_board_starts_reaches_the_page(
     assert "new chore" in out.read_text()
 
 
+@pytest.mark.parametrize(("drawn", "draws"), [(("before",), 1), (("now",), 0), (None, 0)], ids=["moved since", "as drawn", "nothing drawn"])
+def test_the_first_pass_draws_the_page_again_where_the_tracker_moved_since_it_was_drawn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drawn: tuple | None, draws: int
+) -> None:
+    out, when, drew = tmp_path / "board.html", datetime.now().astimezone(), []
+    Briefing("Two builds wait on your ruling.", when, "abc-123", when, when, 0).write(cache_path(out))  # so the first pass asks no model
+    monkeypatch.setattr(board, "tracker_snapshot", lambda *_: ("now",))
+    monkeypatch.setattr(board, "tracker_statuses", lambda *_: (("second", "open"),))
+    monkeypatch.setattr(board, "render", lambda *_: drew.append(1))
+    seen = look(Seen(drawn=drawn), board.Briefer(tmp_path, out), tmp_path, tmp_path, out)
+    assert (len(drew), seen.snapshot, seen.statuses) == (draws, ("now",), (("second", "open"),))
+
+
 def test_a_session_told_nothing_yet_is_told_of_every_file(monkeypatch: pytest.MonkeyPatch) -> None:
     """What a watcher restarted on new code hands on where none of its passes had succeeded."""
     monkeypatch.setattr(board, "git_log", lambda code: "0123abc the last commit")
