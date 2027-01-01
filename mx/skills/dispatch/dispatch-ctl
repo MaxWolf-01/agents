@@ -489,7 +489,7 @@ link_command() { # <command>
     found=$(command -v "$1" || echo "$at")
     [ "$found" = "$at" ] || [ "$found" -ef "$at" ] || return 0
     [ "$(readlink "$at")" != "$plugin_dir/bin/$1" ] || return 0
-    run mkdir -p "$(dirname "$at")" && run ln -sfn "$plugin_dir/bin/$1" "$at.$$" && run mv -fT "$at.$$" "$at" ||
+    run mkdir -p "$(dirname "$at")" && run ln -sf "$plugin_dir/bin/$1" "$at.$$" && run mv -f "$at.$$" "$at" ||
         die "could not link $1 at $at"
 }
 
