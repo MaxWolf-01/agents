@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -1487,6 +1488,37 @@ def test_a_message_to_a_session_on_another_machine_goes_to_its_mailbox_there(mac
     [(_, waits)] = mailbox.list_messages([base_harness.state() / "links/out" / session["id"]])
     assert (waits["body"].partition("\n")[0], waits["wake"], waits.get("letter", False)) == ('"merged"', wake, not wake)
     assert not mailbox.mail_dir(session["id"]).exists(), "no session here has it"
+
+
+def test_a_start_hears_of_the_record_as_the_first_prompt_begins_it(here: Machine, kind: type[Harness], monkeypatch: pytest.MonkeyPatch) -> None:
+    started, waits, select = here.start(kind), threading.Event(), operation_send.select.select
+    base_harness.starts(started.pid, "board", "")
+    assert base_harness.first_prompted(started.pid, 0) is None
+    monkeypatch.setattr(operation_send, "select", SimpleNamespace(select=lambda *args: waits.set() or select(*args)))
+    with ThreadPoolExecutor(1) as pool:
+        heard = pool.submit(base_harness.first_prompted, started.pid, 600)
+        assert waits.wait(60), "it waits for the prompt"
+        started.say()
+        assert heard.result(60)["id"] == one("board")["id"]
+    assert one("board")["state"] != "ended", "so that a message finds it running"
+
+
+def test_a_start_waits_no_longer_than_it_says_however_much_goes_on_beside_it(here: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    started, now = here.start(Claude), [100.0]
+
+    def select(*_: object) -> tuple[list[int], list, list]:
+        now[0] += 4
+        return [1], [], []
+    monkeypatch.setattr(operation_send, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(operation_send, "select", SimpleNamespace(select=select))
+    assert base_harness.first_prompted(started.pid, 15) is None
+    assert 115 <= now[0] < 120
+
+
+def test_a_start_hears_of_no_record_where_the_session_has_ended(here: Machine) -> None:
+    ended = here.start(Claude)
+    ended.killed()
+    assert base_harness.first_prompted(ended.pid, 600) is None
 
 
 def test_a_session_is_found_by_the_name_it_was_started_with_whatever_its_work_is_called_later(here: Machine, kind: type[Harness]) -> None:

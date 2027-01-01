@@ -318,11 +318,12 @@ class Pi(Real):
 
 
 def unhurried(mx: Path) -> None:
-    """mx as a plugin at this path, whose hooks have two minutes. A prompt goes on without its record after the seconds they
+    """mx as a plugin at this path, whose hooks and starts have two minutes. A prompt goes on without its record after the seconds they
     have elsewhere, which a busy machine takes to start one."""
     shutil.copytree(ROOT / "mx", mx, ignore=shutil.ignore_patterns("node_modules", "__pycache__", ".hypothesis"))
     for path, limit, longer in (("hooks/hooks.json", r'"timeout": \d+', '"timeout": 120'), ("hooks.json", r'"timeout": \d+', '"timeout": 120'),
                                 ("hooks/record_hook.py", r"(?m)^DEADLINE = \d+", "DEADLINE = 100"),
+                                ("adapters/start_session.py", r"(?m)^CODE_WAIT = \d+", "CODE_WAIT = 120"),
                                 ("adapters/pi/session.ts", r"(?m)^const DEADLINE = \d+_000", "const DEADLINE = 120_000")):
         text, found = re.subn(limit, longer, (mx / path).read_text())
         assert found, f"{path} sets no limit"
@@ -453,11 +454,16 @@ def test_a_second_process_is_refused_with_its_message_kept_and_the_session_keeps
     assert {r["state"] for r in base_harness.every_session(time.time())[1]} == {"ended"}
 
 
+def with_mx(home: Path) -> None:
+    """Has a `claude` that is given no plugin load this mx."""
+    (claude := home / "bin/claude").write_text(f'#!/bin/sh\ncase "$*" in *--plugin-dir*) ;; *) set -- --plugin-dir {home}/mx "$@" ;; esac\nexec {shutil.which("claude")} "$@"\n')
+    claude.chmod(0o755)
+
+
 @pytest.mark.starts_process
 @pytest.mark.needs("claude")
 def test_a_session_that_one_starts_stands_in_a_window_of_its_repo_and_its_record_names_that_one(host: Callable[..., Real], own_home: Path) -> None:
-    (with_mx := own_home / "bin/claude").write_text(f'#!/bin/sh\ncase "$*" in *--plugin-dir*) ;; *) set -- --plugin-dir {ROOT}/mx "$@" ;; esac\nexec {shutil.which("claude")} "$@"\n')
-    with_mx.chmod(0o755)
+    with_mx(own_home)
     work = own_home / "work"
     (work / ".git").mkdir()
     (begin := work / "start-board").write_text(f"#!/bin/sh\necho 'draw the board' | {ROOT}/mx/bin/sessions start --name board --dir {work} --kind code\n")
@@ -470,6 +476,59 @@ def test_a_session_that_one_starts_stands_in_a_window_of_its_repo_and_its_record
     assert [record["held"]["pane"], str(record["held"]["pid"])] == pane
     report = f"sessions tell --to {boss.record()['code']}"
     until(lambda: any("draw the board" in said and report in said for said in Model.heard), lambda: f"it was not asked:\n{tmux('capture-pane', '-p', '-t', pane[0])}")
+
+
+STARTED = {"claude": "claude-opus-5-5", "agy": "gemini-3.1-pro"}  # pi is no base harness that `sessions start` opens
+OPENED = [pytest.param(name, id=name, marks=pytest.mark.needs(name)) for name in STARTED]
+
+
+@pytest.fixture
+def sessions_at(host: Callable[..., Real], own_home: Path, tmp_path_factory: pytest.TempPathFactory) -> Callable[..., subprocess.CompletedProcess]:
+    """The `sessions` command on this host, or on a desk that reaches it by ssh as the machine `away`: a home, a state directory and a host's name apart."""
+    with_mx(own_home)
+    (own_home / ".local/bin").mkdir(parents=True)
+    (own_home / ".local/bin/job").symlink_to(own_home / "mx/bin/job")
+    desk = tmp_path_factory.mktemp("desk")
+    (ssh := desk / "bin/ssh").parent.mkdir()
+    ssh.write_text(f"""#!/bin/sh
+for line; do :; done
+exec bwrap --dev-bind / / --unshare-user --unshare-uts --hostname away env HOME={own_home} XDG_STATE_HOME={own_home}/state SHELL=/bin/sh sh -c "$line"
+""")
+    ssh.chmod(0o755)
+    (listed := desk / "machines.json").write_text(json.dumps([{"name": "away", "ssh": "max@away", "sessions": True}]))
+    at_desk = {"HOME": str(desk), "XDG_STATE_HOME": str(desk / "state"), "MACHINES_FILE": str(listed), "PATH": f"{ssh.parent}:{os.environ['PATH']}"}
+
+    def run(*args: str, stdin: str, elsewhere: bool = False, mx: Path = own_home / "mx") -> subprocess.CompletedProcess:
+        return subprocess.run([mx / "bin/sessions", *args], input=stdin, capture_output=True, text=True, timeout=300, check=False,
+                              env=os.environ | (at_desk if elsewhere else {}))
+    return run
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("elsewhere", [False, True], ids=["here", "elsewhere"])
+@pytest.mark.parametrize("name", OPENED)
+def test_a_message_to_the_code_that_a_start_printed_finds_the_session_at_once(
+        sessions_at: Callable[..., subprocess.CompletedProcess], own_home: Path, awaited: Callable[..., None], name: str, elsewhere: bool) -> None:
+    started = sessions_at("start", "--name", "board", "--dir", str(own_home / "work"), "--kind", "code", "--model", STARTED[name], stdin="draw the board", elsewhere=elsewhere)
+    assert started.returncode == 0, started.stderr
+    code = re.search(r"^It is session (\w+) \(board\)", started.stdout, re.M)
+    assert code, f"{started.stdout}\n{tmux('capture-pane', '-p', '-t', '=work:=board')}"
+    told = sessions_at("tell", "--to", code[1], stdin="the ink is blue", elsewhere=elsewhere)
+    awaited("link.py", kill=True)
+    assert told.returncode == 0, told.stderr
+    assert told.stdout.startswith(f"on its way to {code[1]} (board), which is on " if elsewhere else f"waits for {code[1]} (board), which is told of it at its next turn"), told.stdout
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("name", OPENED)
+def test_a_start_that_a_trust_dialog_holds_answers_without_a_code_and_says_so(sessions_at: Callable[..., subprocess.CompletedProcess], own_home: Path, name: str) -> None:
+    (own_home / "strange").mkdir()
+    started = sessions_at("start", "--name", "board", "--dir", str(own_home / "strange"), "--kind", "code", "--model", STARTED[name], stdin="draw the board",
+                          mx=ROOT / "mx")
+    assert started.returncode == 0, started.stderr
+    screen = tmux("capture-pane", "-p", "-t", "=strange:=board")
+    assert "It has no code yet" in started.stdout and "its trust dialog may hold the prompt" in started.stdout, f"{started.stdout}\n{screen}"
+    assert "trust" in screen.lower(), screen
 
 
 @pytest.mark.starts_process

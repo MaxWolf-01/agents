@@ -3,17 +3,19 @@
 
 import json
 import re
+import shlex
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from base_harness import Opening, Tmux, host, interactive, starts
+from base_harness import Opening, Tmux, began, called, host, interactive, off, records, starts
 from other_machines import LOST, Run, over_ssh, sessions_on
 
 PICK_MODEL = Path(__file__).resolve().parents[1] / "skills" / "pick-model" / "pick_model.py"
 NOT_THERE = 3  # what `sessions start` exits with for NotThere
+CODE_WAIT = 15  # seconds a start waits for the session's first prompt, which a dialog can hold for as long as nobody answers it
 
 
 class NotStarted(Exception):
@@ -34,9 +36,11 @@ class Place:
     says: str
 
 
-def start(name: str, directory: Path, prompt: str, place: Place, by: str, tmux: Tmux, brought_up: Callable[[Path], str]) -> list[str]:
-    """Open the window, and say where and on what the session runs. `by` is the id of the session that starts it, if one does.
-    `brought_up` brings its checkout up to date first, and says what kept it from that."""
+def start(name: str, directory: Path, prompt: str, place: Place, by: str, tmux: Tmux, brought_up: Callable[[Path], str],
+          first_prompted: Callable[[int, float], dict | None]) -> list[str]:
+    """Open the window, wait until the session can be written to, and say where and on what it runs and what its code is. `by` is the id of
+    the session that starts it, if one does. `brought_up` brings its checkout up to date first, and says what kept it from that.
+    `first_prompted` waits for the record of the session in a process."""
     window, where = slug(name), existing(directory)
     group = slug(repo(where).name)
     if not window or not group:
@@ -54,8 +58,23 @@ def start(name: str, directory: Path, prompt: str, place: Place, by: str, tmux: 
         raise NotStarted(f"tmux: {opened.stderr.strip()}")
     pane, pid = opened.stdout.split()
     starts(int(pid), name, by)
-    return [f"Started {group}:{window} on {host()} in {where}. Step in from the hub, or there with: tmux switch-client -t {pane}", place.says,
-            *filter(None, [behind, opening.warning])]
+    record = None if off() else first_prompted(int(pid), CODE_WAIT)
+    if not record and began(int(pid)) is None:
+        raise NotStarted(f"{opening.argv[0]} ended as it started, and its window {group}:{window} closed")
+    return [f"Started {group}:{window} on {host()} in {where}. Step in from the hub, or there with: tmux switch-client -t {pane}",
+            reached_by(record) if record else without_code(name, opening.warning), place.says, *([behind] if behind else [])]
+
+
+def reached_by(record: dict) -> str:
+    return f"It is session {called(record)}: `sessions tell --to {record['code']}` reaches it."
+
+
+def without_code(name: str, warning: str) -> str:
+    """Why the session has no code, and how to reach it all the same."""
+    if off():
+        return " ".join(filter(None, [f"It has no code, since {records() / 'off'} stops mx's records on this machine.", warning]))
+    return (f"It has no code yet, since mx heard of no first prompt within {CODE_WAIT} s. {warning or 'Its window shows what holds it.'} "
+            f"From its first prompt on, `sessions tell --to {shlex.quote(name)}` reaches it.")
 
 
 def existing(directory: Path) -> Path:

@@ -67,6 +67,7 @@ Each check is in `mx/adapters/test_record.py` where the table names no other fil
 | Two machines that had not heard of each other give one code to two sessions | Neither changes; the code names both, and one more sign of the id decides | `two_sessions_two_machines_gave_one_code_…` |
 | A machine does not answer | A reader shows the last copy and names the machine | `a_reader_on_any_machine_…` |
 | A session is named that began after the last copy | The machines are asked for it, and it is reached; where none has it, the refusal names those that did not answer | `a_message_reaches_a_session_that_began_elsewhere_…`, `a_name_found_nowhere_…` |
+| A started session takes no first prompt, as with a trust dialog open | It has no record, so no code: `sessions start` says so after 15 s, and why | `test_sessions.py`: `a_start_that_no_first_prompt_follows_…` |
 | A record, or what leads to it, is damaged, or holds what no record does | The session keeps its id and its code where either can still be read, and the record is begun anew | `a_damaged_record_…`, `a_session_whose_record_is_damaged_keeps_its_code_…`, `a_record_whose_content_is_wrong_…` |
 | An older mx and a newer one share the directory | Each fills in the fields it misses and keeps those it does not know. A field keeps its shape for good, and what needs another is a new field | `an_older_and_a_newer_mx_…` |
 | An older mx, which kept no record, has the session open | The base harness's own list of its processes says so, and the second is refused | `a_session_an_older_mx_has_open_…` |
@@ -105,3 +106,4 @@ A file `off` in `~/.local/state/mx/sessions/` stops the records altogether, and 
 
 - 2026-12-29: the machine a session was taken from hears of it over the link of ADR 0008, before its next pull.
 - 2027-01-01: a session that no copy holds is asked of the other machines, since one just started could not be written to for two minutes; and a session keeps the name `sessions start` gave it.
+- 2027-01-01: `sessions start` answers once the session has its record, and with its code, since a caller that wrote to it at once was told there was none.

@@ -174,6 +174,20 @@ def kept_from(session: LiveSession) -> str:
             drain_inotify(ifd)
 
 
+def first_prompted(pid: int, seconds: float) -> dict | None:
+    """The record of the session in process `pid`, once its first prompt has begun it and its base harness lists the process, so that
+    `tell` finds it running. None where the process ends first, or `seconds` pass."""
+    deadline = time.monotonic() + seconds
+    while True:
+        with event_watch(_watch_dirs([]), pid) as (_, fds):  # anew each time, since a base harness makes its registry's directory with its first entry
+            entry = next((s for s in live_sessions() if s.pid == pid), None)
+            if entry and (record := by_context(entry.id)):
+                return record
+            if began(pid) is None or (left := deadline - time.monotonic()) <= 0:
+                return None
+            select.select(fds, [], [], left)
+
+
 def wake_for(session: str, msg: dict, address: dict | None = None, wait: float = TURN_END_WAIT) -> tuple[bool, str]:
     """Wake a session on this machine for a message in its mailbox, as `wake_session`. One that has ended and has a command
     that starts it is started, but for no job's end."""
