@@ -1246,6 +1246,13 @@ def test_a_stop_waits_for_the_runner_and_not_for_what_the_item_left_running(own)
     os.close(exited)
 
 
+def test_a_run_whose_file_is_gone_is_lost_and_the_loop_goes_on(desktop: Desktop) -> None:
+    put("start", run="gone", budget=BUDGET, job="stand-in", entry=None)
+    desktop.own.says("set", BUDGET, "--rate", "1", "--until", "97")
+    desktop.stand.run(lambda: len(desktop.log("end")) == 2)
+    assert {(e["run"] == "gone", e["outcome"]) for e in desktop.log("end")} == {(True, "lost"), (False, "done")}
+
+
 def test_a_launch_the_disk_has_no_room_for_leaves_no_runner_at_work(desktop: Desktop) -> None:
     write, refused = os.pwrite, iter([True])
 

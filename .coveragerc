@@ -19,8 +19,11 @@ omit =
     */test_*.py
     */conftest.py
     # What a skill's checks share beside their fixtures: test code imported only by its test files.
+    */crossing_checks.py
+    */cut_checks.py
     */dispatch_checks.py
     */lint_checks.py
+    */mailbox_checks.py
     */plugin_session_checks.py
     */project_checks.py
     */record_checks.py

@@ -589,6 +589,14 @@ def test_a_spawn_in_a_permission_mode_its_base_harness_has_no_worker_in_is_refus
     assert world.play("ctl", "spawn", SLUG, "opus") == 0
 
 
+def test_a_spawn_whose_message_went_while_it_waited_for_a_slot_starts_no_worker() -> None:
+    world = spawning()
+    world.answers["dispatch-ctl spawn"] = 3
+    world.waited = lambda: world.files.pop(PROMPT)
+    assert world.play("ctl", "--host", FAR, "spawn", SLUG, "opus") == 1
+    assert world.said[-1] == f"no message for {SLUG} here; write one: dispatch prompt {SLUG} < <file>" and len(started(world)) == 1
+
+
 def test_a_spawn_with_no_message_stays_out_of_the_queue() -> None:
     world = World(answers={"^queue add": 0})
     assert (world.play("ctl", "spawn", SLUG, "opus"), world.said) == (1, [f"no message for {SLUG} here; write one: dispatch prompt {SLUG} < <file>"])
@@ -1290,6 +1298,14 @@ def test_a_run_holding_the_only_other_copy_of_a_listed_branch_stays_and_says_why
         built(world, "jarvis")
     assert world.play("review", SLUG) == 1
     assert world.said == [says] and len(world.runs) == 1 and not any("cleanup" in line for line in world.ran)
+
+
+def test_a_run_whose_host_cannot_say_which_listed_branches_it_holds_stays_and_says_what_tries_again() -> None:
+    world = done("code", "agent", answers={"cat .*/repos-": NOBODY})
+    assert world.play("review", SLUG) == 1
+    assert world.said == [f"the listed repos {FAR} holds ticket/{SLUG} of could not be read there; run this again once it answers",
+                          f"{SLUG} is done, and its cleanup on {FAR} failed; `dispatch ctl cleanup {SLUG}` from main tries again"]
+    assert len(world.runs) == 1 and BRANCH in world.repos["code"].tips
 
 
 def test_a_run_holding_a_listed_branch_the_ticket_names_is_retired_whatever_became_of_it() -> None:
