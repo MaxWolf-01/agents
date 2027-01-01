@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { began, clearLegacy, clearMail, everyMessage, handsOver, type Holder, isStopped, mailboxesFor, type Message, readMail, readsInbox, resolveSession, takeLegacy } from "./inbox.ts";
+import { keepsFiles } from "./keeps_files.ts";
 
 const HERE = { pid: String(process.pid), began: began(process.pid)! };
 const ENDED = { pid: String(2 ** 22 + 1), began: "7" }; // past the highest pid Linux gives
@@ -18,6 +19,7 @@ let mailRoot: string;
 let recordsDir: string;
 let legacyInbox: string;
 let closed = () => {};
+const keeper = keepsFiles(() => path.join(state, "mx"));
 const before = process.env.XDG_STATE_HOME;
 beforeEach(() => {
 	state = mkdtempSync(path.join(tmpdir(), "pi-mail-"));
@@ -74,7 +76,7 @@ test("resolveSession and mailboxesFor follow lasting ids and given-up handoff id
 	expect(readMail(folders, new Set(), 50).map(({ id }) => id)).toEqual(["1", "2"]);
 });
 
-test("readMail orders oldest first, skips held and expired messages, and clearMail removes only durable held files", () => {
+test("readMail orders oldest first, skips held and expired messages, and clearMail ends only held ones, once they are on the disk", () => {
 	const now = 1_800_000_000;
 	const dir = deposit(SESSION, "old", { at: now - 31 * 86400 });
 	deposit(SESSION, "second", { at: now - 10 });
@@ -82,26 +84,12 @@ test("readMail orders oldest first, skips held and expired messages, and clearMa
 	writeFileSync(path.join(dir, "broken.json"), "{bad");
 
 	expect(readMail([dir], new Set(["first"]), now).map(({ id }) => id)).toEqual(["second"]);
-	clearMail([dir], false, new Set(["first"]));
+	clearMail([dir], { durable: false, held: new Set(["first"]) }, keeper);
 	expect(readdirSync(dir).length).toBe(4);
-	clearMail([dir], true, new Set(["first"]), path.join(dir, "no-transcript"));
+	clearMail([dir], { durable: true, held: new Set(["first"]), file: path.join(dir, "no-transcript") }, keeper);
 	expect(readdirSync(dir).length).toBe(4); // the transcript could not be put on the disk
-	clearMail([dir], true, new Set(["first"]));
+	clearMail([dir], { durable: true, held: new Set(["first"]) }, keeper);
 	expect(readMail([dir], new Set(), now).map(({ id }) => id)).toEqual(["second"]);
-});
-
-test("an end that takes its reminder's place as that is removed stays", () => {
-	const about = "job:1";
-	const dir = deposit(SESSION, "1:remind:5", { about });
-	const held = new Set(["1:remind:5"]);
-	let looks = 0;
-	held.has = (id) => {
-		if (!looks++) deposit(SESSION, "1", { about }); // once the reminder was read
-		return id === "1:remind:5";
-	};
-	clearMail([dir], true, held);
-	expect(readMail([dir], new Set()).map(({ id }) => id)).toEqual(["1"]);
-	expect(readdirSync(dir)).toEqual(["about-job%3A1.json"]);
 });
 
 test("an extension that keeps its messages itself has all that wait at once, those an earlier release left too, again until it takes them, and more as they come", async () => {
@@ -117,7 +105,7 @@ test("an extension that keeps its messages itself has all that wait at once, tho
 	deposit("ctx", "2", { at: Date.now() / 1000 - 60 });
 	deposit("b", "4");
 	writeFileSync(path.join(mailRoot, "stopped"), "{}");
-	const { look, letters, stop } = handsOver("ctx", (messages) => (offered.push(messages.map(({ id }) => id)), takes && more(), takes), (error) => { throw error; });
+	const { look, letters, stop } = handsOver("ctx", (messages) => (offered.push(messages.map(({ id }) => id)), takes && more(), takes), (error) => { throw error; }, keeper);
 	closed = stop;
 	expect(offered).toEqual([]);
 	rmSync(path.join(mailRoot, "stopped"));
@@ -133,6 +121,24 @@ test("an extension that keeps its messages itself has all that wait at once, tho
 	deposit(SESSION, "6");
 	await promise;
 	expect(offered.at(-1)).toEqual(["6"]);
+});
+
+test("what an extension took is not handed to it again where mx could not be told, which it is at the next look", () => {
+	const offered: string[][] = [];
+	const errors: unknown[] = [];
+	let broken = true;
+	deposit("a", "1");
+	const { look, stop } = handsOver("a", (messages) => offered.push(messages.map(({ id }) => id)) > 0, (error) => errors.push(error), {
+		...keeper,
+		took(...asked) {
+			if (broken) throw new Error("no uv");
+			keeper.took(...asked);
+		},
+	});
+	closed = stop;
+	broken = false;
+	look();
+	expect([offered, errors.length, readdirSync(mailRoot)]).toEqual([[["1"]], 1, []]);
 });
 
 test("a letter wakes no session and goes into no turn whole: each context is told of it once, however long it waited", () => {
@@ -212,7 +218,7 @@ function pi({
 			heard();
 		},
 		sendUserMessage: (content: object[], how: object) => queued.push({ content, how }),
-	} as unknown as ExtensionAPI);
+	} as unknown as ExtensionAPI, keeper);
 	let currentId = session;
 	const ctx = {
 		mode,

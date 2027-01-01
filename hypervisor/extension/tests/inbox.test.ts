@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import fc from "fast-check";
 import { handsOver, type Message } from "../../../mx/adapters/pi/inbox.ts";
+import { keepsFiles } from "../../../mx/adapters/pi/keeps_files.ts";
 import { delivered, emptiesOldInbox, statusLine } from "../src/inbox.ts";
 import { sessionOf } from "../src/config.ts";
 import { hypervisorInbox } from "../src/mail.ts";
@@ -17,6 +18,7 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 /** When the messages that are handed over were sent, not so long ago that they had run out. */
 const START = Date.now() - 86_400_000;
 const NOW = Date.parse("2026-12-20T10:00:00Z");
+const keeper = keepsFiles(() => path.join(process.env.HOME!, ".local/state/mx"));
 const letter = (from: string, body: string, minutes: number): Message => ({ id: "ab12", from, body, at: NOW / 1000 - minutes * 60, letter: true });
 
 test("a message names its sender and when it was sent, in max's zone", () => {
@@ -41,12 +43,12 @@ test("what waited in the store's own inbox reaches the hypervisor once, a ping t
 	const thrown = (error: unknown) => {
 		throw error;
 	};
-	for (const _ of [1, 2]) emptiesOldInbox(store, "hypervisor-1", thrown)();
+	for (const _ of [1, 2]) emptiesOldInbox(store, "hypervisor-1", thrown, keeper.leave)();
 	assert.deepEqual(hypervisorInbox(store, "hypervisor-1").filter(({ from }) => from === "agents:board").map(({ at }) => at), [at], "hv mail shows it once");
 	assert.deepEqual(readdirSync(old), ["read"]);
 	assert.equal(readdirSync(path.join(old, "read")).length, 4);
 	const taken: Message[] = [];
-	const { letters, stop } = handsOver("hypervisor-1", (messages) => taken.push(...messages) > 0, thrown);
+	const { letters, stop } = handsOver("hypervisor-1", (messages) => taken.push(...messages) > 0, thrown, keeper);
 	stop();
 	assert.deepEqual(taken.map(delivered), ["[/home/max] (sent Sun, 20 Dec 2026, 10:00 CET) drain open"]);
 	assert.deepEqual(letters().map(({ from, subject }) => [from, subject]), [["agents:board", "done, see the ticket"], ["x", "undated"]]);
@@ -69,7 +71,7 @@ test("every message that is to wake the hypervisor is handed over exactly once, 
 				if (answer === "fails") throw new Error("not now");
 				if (answer === "takes") taken.push(...offered);
 				return answer === "takes";
-			}, () => {});
+			}, () => {}, keeper);
 			for (const one of steps) {
 				if (typeof one === "object") {
 					const id = tell(store, { from: "k7m4", text: "x", at: new Date(START + one.minute * 60_000).toISOString(), letter: one.letter });
