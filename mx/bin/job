@@ -1184,7 +1184,7 @@ tell_left() {
 
 # That what the command leaves is not ended, where that is so.
 tell_unscoped() { # <before the line> <file>
-    [ ! -s "$2" ] || echo "$1what its command leaves running is not ended$on, which takes a systemd of the user's: $(< "$2")"
+    [ ! -s "$2" ] || echo "$1what its command leaves running is not ended, which takes a systemd of the user's: $(< "$2")"
 }
 
 # What perl runs before "$in_env", in the scope: it starts the holder, and goes itself, which becomes the command, to its
