@@ -1,4 +1,4 @@
-// translated from 05c4c5c47604bc93cb71ba038922d9efd9c97d00cd3b06e2ebff3da00729ff78
+// translated from eb5572cbb2fcbbc49fe80d3cbec5060572e903b7722fa2df0e9b484cb26f0e22
 // mx/hub/page/main.ts
 import { createWorkspace, createDocument, layout as L } from "__TRELLIS__/index.js";
 
@@ -1481,13 +1481,14 @@ var ROWS = ["harness", "profile", "host", "model", "effort", "mode"];
 var empty = (home) => ({
   home,
   offers: new Map,
+  silent: new Map,
   projects: [],
   line: "",
   shown: [],
   hl: 0,
   project: null,
   taken: false,
-  typedDir: null,
+  dirs: new Map,
   touched: new Set,
   host: "",
   harness: "",
@@ -1497,6 +1498,10 @@ var empty = (home) => ({
   mode: ""
 });
 var offerOf = (f, host = f.host) => f.offers.get(host);
+var startsOn = (f) => offerOf(f, f.home)?.starts_on ?? f.home;
+var standsIn = (f) => f.host !== startsOn(f) && !f.touched.has("host");
+var dirKey = (host, path) => `${host} ${path}`;
+var has = (f, path, host = f.host) => offerOf(f, host)?.projects.some((p) => p.path === path) || f.dirs.get(dirKey(host, path));
 var profiles = (f, host = f.host) => offerOf(f, host)?.profiles ?? [];
 var profileNamed = (f, name = f.profile, host = f.host) => profiles(f, host).find((p) => p.name === name);
 var tilde = (path, home = "") => home && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
@@ -1541,7 +1546,7 @@ function merged(all) {
   return [...byPath.values()].sort((a, b) => b.at - a.at);
 }
 function defaultsFor(f, p) {
-  const hosts = p?.hosts ?? [...f.offers.keys()], host = p?.last?.host ?? (hosts.includes(f.home) ? f.home : hosts[0] ?? "");
+  const hosts = p?.hosts ?? [...f.offers.keys()], first = startsOn(f), host = f.offers.has(first) ? first : hosts.includes(f.home) ? f.home : hosts[0] ?? "";
   const last = p?.last ?? offerOf(f, host)?.last ?? {};
   return {
     host,
@@ -1571,7 +1576,7 @@ function picked(f, k, value) {
   if (k !== "host")
     return held(next);
   const keeps = profileNamed(next) && f.touched.has("profile");
-  return held(find({ ...next, typedDir: null, ...!keeps && { profile: usual(next) ?? defaultsFor(next, null).profile } }));
+  return held(find({ ...next, ...!keeps && { profile: usual(next) ?? defaultsFor(next, null).profile } }));
 }
 function token(f, word) {
   const w = word.toLowerCase(), on = harnessOf(f);
@@ -1617,20 +1622,28 @@ function find(f, keep) {
   const typed = query(f), terms = words2(typed.toLowerCase()), typedIs = (p) => [p.path, p.shown].includes(typed);
   const ranked = terms.length ? fzfRank(f.projects, terms, (p) => p.shown, typedIs) : f.projects;
   const itself = { path: untilde(typed, offerOf(f)?.home), shown: typed, typed: true, hosts: [f.host] };
-  const shown = !/^[/~]/.test(typed) || ranked.some(typedIs) ? ranked : typed === f.typedDir ? [itself, ...ranked] : [...ranked, itself];
+  const shown = !/^[/~]/.test(typed) || ranked.some(typedIs) ? ranked : has(f, itself.path) ? [itself, ...ranked] : [...ranked, itself];
   const kept = shown.findIndex((p) => p.path === keep), hl = kept >= 0 ? kept : Math.min(f.hl, Math.max(0, shown.length - 1)), at = shown[hl];
   const found = { ...f, shown, hl };
   return withTokens(!f.taken && at && f.project?.path !== at.path ? withProject(found, at) : found);
 }
-var unknownPath = (f) => {
-  const path = f.shown.find((p) => p.typed)?.shown;
-  return path && path !== f.typedDir ? path : null;
-};
-var dirAsked = (f) => {
-  const path = unknownPath(f);
-  return path && `${f.host} ${path}`;
-};
-var isDirectory = (f, path, host) => query(f) === path && f.host === host ? find({ ...f, typedDir: path }) : f;
+function dirAsked(f) {
+  const unknown = [f.shown.find((p) => p.typed), f.project].find((p) => p && has(f, p.path) === undefined);
+  return unknown && f.offers.has(f.host) ? { host: f.host, path: unknown.path } : null;
+}
+var undecided = (f) => !!f.project && f.offers.has(f.host) && has(f, f.project.path) === undefined;
+var sameDir = (a, b) => a?.host === b?.host && a?.path === b?.path;
+var dirAnswered = (f, asked, dir) => sameDir(dirAsked(f), asked) ? find({ ...f, dirs: new Map([...f.dirs, [dirKey(asked.host, asked.path), dir]]) }) : f;
+function instead(f, not) {
+  const others = [...f.offers.keys()].filter((x) => x !== not && !(f.project && has(f, f.project.path, x) === false)), other = others.find((x) => f.project?.hosts.includes(x)) ?? others[0];
+  return other ? `; pick ${other} to start it there` : "";
+}
+function blocked(f) {
+  const first = startsOn(f);
+  if (standsIn(f))
+    return f.silent.has(first) ? f.silent.get(first) + instead(f, first) : null;
+  return f.project && has(f, f.project.path) === false ? `${f.host} has no ${f.project.shown}${instead(f, f.host)}` : null;
+}
 var typed = (f, line) => find({ ...f, line, taken: false, hl: 0 });
 var completed = (f, word) => find({ ...f, line: f.line.replace(/\S*$/, `${word} `) });
 function took(f, at = f.hl) {
@@ -1679,7 +1692,7 @@ function options(f, k) {
     const letters = o.label.toLowerCase(), key = [...letters].findIndex((c) => /[a-z]/.test(c) && !used.has(c));
     if (key >= 0)
       used.add(letters[key]);
-    return { ...o, key, on: o.value === OTHER ? custom : f[k] === o.value };
+    return { ...o, key, on: o.value === OTHER ? custom : f[k] === o.value && !(k === "host" && standsIn(f)) };
   });
 }
 var optionAt = (row, key) => /^[1-9]$/.test(key) ? row[+key - 1] : row.find((o) => o.key >= 0 && o.label[o.key].toLowerCase() === key.toLowerCase());
@@ -1690,18 +1703,28 @@ function joined(f, host, offer, hosts, untouched, repo = null) {
     const o = x === host ? offer : f.offers.get(x);
     return o ? [[x, o]] : [];
   })), projects = merged(offers);
-  if (offers.size > 1 && !untouched)
-    return find({ ...f, offers, projects }, f.shown[f.hl]?.path);
-  const anew = find(withProject({ ...empty(f.home), offers, projects }, null));
+  if (offers.size > 1 && !untouched) {
+    const g = { ...f, offers, projects }, project = projects.find((p) => p.path === f.project?.path) ?? f.project;
+    const on = standsIn(g) && offers.has(startsOn(g)) ? withProject(g, project) : g;
+    return find({ ...on, ...f.touched.has("profile") && profileNamed(on, f.profile) && { profile: f.profile } }, f.shown[f.hl]?.path);
+  }
+  const anew = find(withProject({ ...empty(f.home), silent: f.silent, offers, projects }, null));
   if (!repo)
     return anew;
   const checkout = projects.find((p) => p.agent && p.path.split("/").pop().replace(/^\./, "") === repo), at = find({ ...anew, line: checkout?.shown ?? repo });
   return checkout ? took(at, 0) : at;
 }
-function submitted(f, prompt, ask) {
+var withSilent = (f, host, why) => ({ ...f, silent: new Map([...f.silent, [host, why]]) });
+function submitted(f, prompt, ask, saved = new Map) {
   const profile = takesProfile(f) ? profileNamed(f) : null;
   if (!f.project)
     return { refused: "not started: no project picked" };
+  const first = startsOn(f), why = blocked(f) ?? (standsIn(f) ? `${first} has not answered yet${instead(f, first)}` : null);
+  if (why)
+    return { refused: `not started: ${why}` };
+  const astray = [...saved].find(([path, host]) => host !== f.host && prompt.includes(path));
+  if (astray)
+    return { refused: `not started: ${astray[0]} was saved on ${astray[1]}, where a session on ${f.host} cannot read it; put the file in again` };
   if (profile === undefined)
     return { refused: `not started: ${f.host} offers no profile to start under` };
   const { harness, model, effort, mode } = f, project = f.project.path;
@@ -1826,7 +1849,7 @@ function boxState(u, enter = true, manyHosts = false) {
   return { state: working ? "working" : "waiting", say: "", title: `${enter ? "enter" : "↑"} types into ${where}${working ? ", queued as typing there would be" : ""}` };
 }
 var button2 = (textContent, does, title, className = "resume-now") => h("button", { type: "button", className, textContent, do: does, ...title && { title } });
-function instead({ u, net, answering, units }) {
+function instead2({ u, net, answering, units }) {
   if (!u?.session)
     return [];
   const known = (host, session) => {
@@ -1849,8 +1872,12 @@ function under2(b, staged) {
   return [...say ? [say] : [], ...staged && state !== "none" ? [
     h("span", { className: "staged", textContent: `${say ? " · " : ""}${staged} staged: ${key} shows them with your text, ${key} again sends both` }),
     button2("send the text alone", { alone: true }, "ctrl+enter; the answers stay staged", "alone")
-  ] : [], ...instead(b)];
+  ] : [], ...instead2(b)];
 }
+var replyHead = ({ id, from, quote }) => [
+  h("button", { type: "button", className: "quoted", title: "go to the question, in its turn", do: { goTo: id } }, h("span", { className: "from", textContent: from }), h("span", { className: "words", textContent: quote })),
+  h("button", { type: "button", className: "out", title: "take the reply out; the question stays in the list of what you asked", ariaLabel: "take the reply out", do: { takeOut: id } }, icon(ACT_ICONS.close))
+];
 function panesOf(u) {
   const n = u?.state === "ended" ? 0 : u?.panes?.length ?? 0;
   return n ? { jump: n > 1 ? `jump · ${n} panes` : "jump", close: n > 1 ? String(n) : "", reached: !u.unreachable } : null;
@@ -1916,13 +1943,13 @@ function boxKey(e, enter, reviewing) {
   return e.repeat ? "nothing" : e.ctrlKey ? "alone" : "send";
 }
 var COMMAND = /^\/[\w:-]+(\s|$)/;
-function sends(text, { stuck = null, alone = false, reviewing = false, staged = 0 } = {}) {
+function sends(text, { stuck = null, alone = false, reviewing = false, staged = 0, replies = 0 } = {}) {
   if (stuck !== null && text === stuck)
     return "enter";
   if (!alone && reviewing)
     return "batch";
-  if (!alone && staged && !COMMAND.test(text))
-    return "review";
+  if (!alone && (staged || replies) && !COMMAND.test(text))
+    return staged ? "review" : "batch";
   return text.trim() ? "words" : null;
 }
 var batchWith = (batch, typed) => [batch, typed.trim()].filter(Boolean).join(`
@@ -2227,9 +2254,21 @@ function marksOf(u, members) {
     return [p.artefact, p.tab ? "tab" : !m ? "" : shown2(m) ? "open" : "minimized"];
   }));
 }
+var CHEVRON = () => h("svg", {
+  className: "ico chev",
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  "stroke-width": "1.7",
+  "stroke-linecap": "round",
+  "stroke-linejoin": "round",
+  "aria-hidden": "true",
+  innerHTML: '<path d="m9 18 6-6-6-6"/>'
+});
 function unlinked(net, pages) {
   const rest = pages.filter((p) => !p.linked);
-  return rest.length ? h("section", { className: "group", id: "hub-unlinked", dataset: { listed: JSON.stringify(rest.map((p) => [p.url, p.title])) } }, h("span", { className: "v-num turn-ref", title: "pages of this unit no turn links", textContent: "+" }), h("div", { className: "tl" }, h("span", { className: "hl", textContent: "pages no turn links" }), h("ol", {}, ...rest.map((p) => h("li", {}, h("span", { className: "n" }), h("a", {
+  return rest.length ? h("details", { className: "more-links", id: "hub-unlinked", dataset: { listed: JSON.stringify(rest.map((p) => [p.url, p.title])) } }, h("summary", { className: "fold-head", dataset: { tip: `Pages this session opened on the hub
+No turn told you of them.` } }, CHEVRON(), h("span", { className: "count", textContent: `${rest.length} other page${rest.length > 1 ? "s" : ""} it opened` })), h("ul", {}, ...rest.map((p) => h("li", {}, h("span", { className: "name" }, h("a", {
     className: "artefact",
     href: new URL(p.url, net.origin).href,
     textContent: pageTitle(net, [], p),
@@ -2412,7 +2451,7 @@ var ROWS2 = [
   { acts: { i: "scheme" }, shift: true, words: "the hub's colour scheme, picked on a card at the rail's foot: ← → to another, ↑ ↓ between night, day and the button under them, enter keeps it, esc away. Each kind of page keeps a pick of its own" },
   { keys: "i, I", words: "with the keyboard in no page or field: the hub by day or by night, and the same card" },
   { acts: { w: "closeFocused" }, shift: false, words: "minimize the page (–); the session page still lists it" },
-  { keys: "click its line", words: "in the session page's artefact column: the page back in its pane, or, for one that refuses to be framed (↗), a browser tab" },
+  { keys: "click its line", words: "in the session page's right rail: the page back in its pane, or, for one that refuses to be framed (↗), a browser tab" },
   { keys: "1…9", words: "in the session page: the focused turn's pages, back in their panes" },
   { acts: { w: "restoreLast" }, shift: true, words: "the page minimized last, back in its pane, or as a browser tab for one that refuses to be framed" },
   { keys: "ctrl+alt+ +/-", words: "zoom what holds the keyboard alone: the focused page; the session sidebar while the keyboard is in its page or box; the rail while it is in the rail. The − + at the rail's foot and at the session sidebar's top do the same" },
@@ -5172,25 +5211,15 @@ function listKeys(e) {
   e.stopPropagation();
   return true;
 }
-var keysAfter;
-var keysOff = () => {
-  clearTimeout(keysAfter);
-  document.body.classList.remove("q-keys-on");
-};
+var keysOff = () => document.body.classList.remove("q-keys-on");
+heldCtrl((e) => {
+  if (!e.altKey)
+    document.body.classList.add("q-keys-on");
+}, keysOff);
 addEventListener("keydown", (e) => {
-  if (e.repeat && e.key === "Control")
-    return;
-  if (e.key === "Control" && !e.altKey && !e.shiftKey && !e.metaKey)
-    keysAfter = setTimeout(() => document.body.classList.add("q-keys-on"), 400);
-  else
+  if (e.key !== "Control")
     keysOff();
 }, true);
-addEventListener("keyup", (e) => {
-  if (e.key === "Control")
-    keysOff();
-}, true);
-addEventListener("pointerdown", keysOff, true);
-addEventListener("blur", keysOff);
 function drawQueueIn(root) {
   const q = queueNow();
   root.dataset.view = Q.view;
@@ -5539,6 +5568,7 @@ var MARKS = `
   .hub-mark[data-hub="open"] { color: var(--accent, green); }
   a[data-artefact][data-hub="open"] { font-weight: 600; }
   a[data-artefact][data-hub="minimized"] { color: var(--muted, gray); }`;
+var unlinkedOpen = new Map;
 function markSessionPages() {
   for (const [U, view] of sessionPages)
     markSessionPage(view.element.querySelector("iframe")?.contentDocument, U);
@@ -5552,8 +5582,11 @@ function markSessionPage(doc, U) {
   const listed = unlinked(net(), u.pages), section = doc.getElementById("hub-unlinked");
   if (section?.dataset.listed !== listed?.props.dataset.listed) {
     section?.remove();
-    if (listed)
-      column.insertBefore(mount(listed), column.querySelector(":scope > .tl-end.previous"));
+    if (listed) {
+      const fold = Object.assign(mount(listed), { open: unlinkedOpen.get(U) ?? !column.querySelector("a[data-artefact]") });
+      fold.querySelector("summary").addEventListener("click", () => unlinkedOpen.set(U, !fold.open));
+      column.insertBefore(fold, column.querySelector(":scope > .tl-end.previous"));
+    }
   }
   const marks = marksOf(u, state.members);
   for (const a of doc.querySelectorAll("a[data-artefact]")) {
@@ -5654,7 +5687,7 @@ new ResizeObserver(() => {
 }).observe(SIDES.session);
 $("box-grip").ondblclick = () => stepBox("fit");
 $("box-grip").onpointerdown = (e) => {
-  const grip = e.currentTarget, area = $("session-box").querySelector("textarea");
+  const grip = e.currentTarget, area = boxes.get(current)?.area;
   if (!area)
     return;
   e.preventDefault();
@@ -5829,9 +5862,63 @@ var onBox = (box) => (does) => {
     return resumeOn(box, does.resumeOn);
   return does.go ? frameUnit(does.go) : forkIn(box, does.fork);
 };
+var repliesOn = (U) => sessionWin(U)?.waitingReplies?.() ?? null;
+function passTyped(box) {
+  const page = sessionWin(box.unit);
+  if (page?.waitingReply)
+    for (const [id, words] of box.typed)
+      Promise.resolve(page.waitingReply(id, words)).then(() => {
+        if (box.typed.get(id) === words)
+          box.typed.delete(id);
+      });
+}
+function showReplies(box) {
+  passTyped(box);
+  const list = repliesOn(box.unit);
+  if (!list)
+    return;
+  for (const [id, { root, field }] of box.fields)
+    if (!list.some((r) => r.id === id)) {
+      if (document.activeElement === field)
+        keyboardBack(box);
+      root.remove();
+      box.fields.delete(id);
+      box.typed.delete(id);
+    }
+  for (const r of list) {
+    const { field } = box.fields.get(r.id) ?? replyField(box, r);
+    if (!box.typed.has(r.id) && field.value !== r.words)
+      field.value = r.words;
+  }
+}
+function takeOut(box, id) {
+  box.typed.set(id, null);
+  box.fields.get(id).root.hidden = true;
+  showReplies(box);
+  keyboardBack(box);
+}
+var keyboardBack = (box) => phone() ? document.activeElement?.blur() : box.area.focus();
+function replyField(box, r) {
+  const head = Object.assign(document.createElement("div"), { className: "quote" });
+  head.append(...replyHead(r).map((part) => mount(part, (does) => ("goTo" in does) ? sessionWin(box.unit)?.waitingReplied?.(does.goTo) : takeOut(box, does.takeOut))));
+  const field = Object.assign(document.createElement("textarea"), { rows: 1, spellcheck: true, placeholder: "your reply; empty, the question is asked again", ariaLabel: `your reply to: ${r.quote}` });
+  const root = Object.assign(document.createElement("div"), { className: "one" });
+  root.append(head, field);
+  field.addEventListener("input", () => {
+    box.typed.set(r.id, field.value);
+    passTyped(box);
+  });
+  field.addEventListener("keydown", (e) => boxKeys(box, e, () => sendBox(box)));
+  takesFiles(field, (files) => attach(box, files, field));
+  box.replies.append(root);
+  const made = { root, field };
+  box.fields.set(r.id, made);
+  return made;
+}
 function showBox(box, u) {
   const { state, title } = boxState(u, enterSends()), panes = panesOf(u);
   showOffer(box, u);
+  showReplies(box);
   box.root.dataset.state = state;
   for (const b of [box.pick, box.jump, box.close])
     b.hidden = !panes;
@@ -5962,9 +6049,10 @@ function boxOf(U) {
   const line = Object.assign(document.createElement("div"), { className: "line" });
   line.append(area, send);
   const composer = Object.assign(document.createElement("div"), { className: "composer" });
-  composer.append(line, foot);
+  const replies = Object.assign(document.createElement("div"), { className: "replies" });
+  composer.append(replies, line, foot);
   root.append(bar, composer, picker);
-  const box = { unit: U, root, how, offer, area, acts, pick, jump, close, held: null, sending: false, closes: null, stuck: null, unsaved: unsaved !== null };
+  const box = { unit: U, root, how, offer, area, replies, fields: new Map, typed: new Map, acts, pick, jump, close, held: null, sending: false, closes: null, stuck: null, unsaved: unsaved !== null };
   pick.addEventListener("click", () => picker.click());
   picker.addEventListener("change", () => {
     if (picker.files.length)
@@ -5979,20 +6067,21 @@ function boxOf(U) {
     keepDraft(box);
     sessionWin(box.unit)?.waitingWords?.();
   });
-  area.addEventListener("keydown", (e) => {
-    const does = e.isTrusted && !e.isComposing && boxKey(e, enterSends(), reviewing(box.unit));
-    if (!does)
-      return;
-    e.preventDefault();
-    if (does === "leave review")
-      closeReview(box);
-    else if (does !== "nothing")
-      sendBox(box, does === "alone");
-  });
+  area.addEventListener("keydown", (e) => boxKeys(box, e, (alone) => sendBox(box, alone)));
   takesFiles(area, (files) => attach(box, files));
   showBox(box, unit(U));
   syncDraft(box);
   return box;
+}
+function boxKeys(box, e, send) {
+  const does = e.isTrusted && !e.isComposing && boxKey(e, enterSends(), reviewing(box.unit));
+  if (!does)
+    return;
+  e.preventDefault();
+  if (does === "leave review")
+    closeReview(box);
+  else if (does !== "nothing")
+    send(does === "alone");
 }
 var post = (host, path, body, type = "application/json") => hubFetch(base2(host) + path, {
   method: "POST",
@@ -6001,7 +6090,9 @@ var post = (host, path, body, type = "application/json") => hubFetch(base2(host)
 }).then(async (r) => hosted2(host, { ok: r.ok, ...await r.json().catch(() => ({ error: `the hub answered ${r.status}` })) }), () => ({ ok: false, error: "the hub is down; nothing was sent" }));
 var postAlone = (host, path, body) => alone("change", host, () => post(host, path, body));
 async function sendBox(box, alone = false) {
-  const text = box.area.value, staged = stagedOn(box.unit), sends2 = (alone) => sends(text, { stuck: box.stuck?.typed ?? null, alone, reviewing: reviewing(box.unit), staged });
+  if (!alone && box.fields.size && !repliesOn(box.unit))
+    return tell(box, "not sent: the session page, which keeps your replies, is still loading", true);
+  const text = box.area.value, staged = stagedOn(box.unit), sends2 = (alone) => sends(text, { stuck: box.stuck?.typed ?? null, alone, reviewing: reviewing(box.unit), staged, replies: repliesOn(box.unit)?.length });
   let does = sends2(alone);
   if (does === "review")
     does = openReview(box) ? null : sends2(true);
@@ -6018,14 +6109,17 @@ async function sendBox(box, alone = false) {
     said(box, sentSaid(answer, left));
 }
 var reviewing = (U) => !!sessionWin(U)?.waitingReviewing?.();
+var typedIn = (box) => [...box.fields.values()].find(({ field }) => field === document.activeElement)?.field ?? box.area;
 function openReview(box) {
+  const field = typedIn(box);
   sessionDoc(box.unit)?.querySelector('[data-act="review"]')?.click();
-  phone() ? box.area.blur() : box.area.focus();
+  phone() ? field.blur() : field.focus();
   return reviewing(box.unit);
 }
 function closeReview(box) {
+  const field = typedIn(box);
   sessionDoc(box.unit)?.getElementById("card-dialog")?.click();
-  box.area.focus();
+  field.focus();
 }
 async function typeInto(box, text, typed, then = () => {}) {
   return sendToPane(box, { unit: box.unit, text }, "/api/type", { text, typed, then });
@@ -6085,6 +6179,12 @@ window.hubWaiting = {
   stagedOf: ofUnit((U, win, session) => postAlone(hostOf2(U), "/api/staged", { unit: session })),
   stageOn: ofUnit((U, win, session, doc) => postAlone(hostOf2(U), "/api/staged", { unit: session, staged: doc, by: null })),
   words: ofUnit((U) => boxOf(U).area.value),
+  boxed: ofUnit((U) => boxOf(U).root.dataset.state !== "none"),
+  reply: ofUnit((U, win, id) => {
+    const box = boxOf(U);
+    showReplies(box);
+    box.fields.get(id)?.field.focus();
+  }),
   drop: ofUnit((U, win, file) => saveFile(hostOf2(U), keyOf(U), file)),
   send: ofUnit(async (U, win) => {
     if (!(Date.now() - (gestured.get(win.document) ?? 0) < GESTURE_MS))
@@ -6099,7 +6199,7 @@ function sendBatch(U) {
   return typeInto(box, text, typed, async () => {
     if (!batch)
       return;
-    const inBox = document.activeElement === box.area;
+    const inBox = box.root.contains(document.activeElement);
     await sessionWin(U)?.waitingSent?.(batch);
     if (inBox && !phone())
       box.area.focus();
@@ -6170,6 +6270,7 @@ function showSent(U, doc = sessionDoc(U), rendered = true) {
   }), turns = doc.querySelector(".turns");
   section.dataset.drawn = JSON.stringify(turn);
   was ? was.replaceWith(section) : turns ? turns.prepend(section) : doc.body.append(section);
+  doc.defaultView.linkQuotes?.(section);
   const text = section.querySelector(".said-text");
   if (text.classList.contains("clamped") && text.scrollHeight <= text.clientHeight + 2) {
     text.classList.remove("clamped");
@@ -6301,7 +6402,7 @@ function takesFiles(area, take) {
   });
 }
 var saveFile = (host, key, file) => post(host, `/api/drop?${key ? `unit=${encodeURIComponent(key)}&` : ""}name=${encodeURIComponent(file.name)}`, file, "application/octet-stream");
-var attach = (box, files) => saveInto(box.area, hostOf2(box.unit), keyOf(box.unit), files, (text, refused) => tell(box, text, refused));
+var attach = (box, files, into = box.area) => saveInto(into, hostOf2(box.unit), keyOf(box.unit), files, (text, refused) => tell(box, text, refused));
 var pastes = 0;
 var putting = 0;
 async function saveInto(area, host, key, files, say) {
@@ -6324,7 +6425,7 @@ async function saveInto(area, host, key, files, say) {
   edited2();
   area.removeEventListener("input", edited2);
   if (!paths.length)
-    return say(refused.join("; "), true);
+    return say(refused.join("; "), true), paths;
   const { put, selection } = putIn(place, paths, [area.selectionStart, area.selectionEnd]);
   putting = n;
   if (document.activeElement === area) {
@@ -6340,6 +6441,7 @@ async function saveInto(area, host, key, files, say) {
     say(refused.join("; "), true);
   else
     say(`saved: ${paths.join(" ")}`);
+  return paths;
 }
 async function jumpTo(box) {
   const why = paneRefusal(unit(box.unit));
@@ -6671,20 +6773,30 @@ async function moveHost(from, to) {
 }
 var starter = $("starter").querySelector(".card");
 var start = empty("");
-var offering = { asked: new Map, at: null, dir: null };
+var offering = {
+  asked: new Map,
+  at: null,
+  dir: null,
+  heard: null,
+  why: null,
+  starting: false
+};
+var savedOn = new Map;
 function toForm(form) {
   start = form;
   if ($("start-line").value !== form.line)
     $("start-line").value = form.line;
   drawStarter();
-  const ask = dirAsked(form);
-  if (ask !== offering.dir && (offering.dir = ask))
-    askDir(unknownPath(form), form.host);
+  const why = blocked(form), ask = dirAsked(form);
+  if (why !== offering.why)
+    say((offering.why = why) ?? "", !!why);
+  if (!sameDir(ask, offering.dir) && (offering.dir = ask))
+    offering.heard = askDir(ask);
 }
-async function askDir(path, host) {
-  const answer = await readFrom(host, `/api/dir?path=${encodeURIComponent(path)}`, () => isDirectory(start, path, host) !== start);
-  if (answer?.dir)
-    toForm(isDirectory(start, path, host));
+async function askDir(asked) {
+  const answer = await readFrom(asked.host, `/api/dir?path=${encodeURIComponent(asked.path)}`, () => sameDir(dirAsked(start), asked));
+  if (answer && sameDir(dirAsked(start), asked))
+    toForm(dirAnswered(start, asked, answer.dir));
 }
 var rowOf = (k) => starter.querySelector(`.pick[data-k="${k}"]`);
 var toPlace = (place) => (place === "line" ? $("start-line") : place === "prompt" ? $("start-prompt") : rowOf(place)).focus();
@@ -6811,10 +6923,15 @@ var picker = starter.querySelector(".foot [type=file]");
 starter.querySelector(".upload").onclick = () => picker.click();
 picker.addEventListener("change", () => {
   if (picker.files.length)
-    saveInto($("start-prompt"), start.host, "", [...picker.files], say);
+    saveForStart([...picker.files]);
   picker.value = "";
 });
-takesFiles($("start-prompt"), (files) => saveInto($("start-prompt"), start.host, "", files, say));
+takesFiles($("start-prompt"), saveForStart);
+async function saveForStart(files) {
+  const host = start.host;
+  for (const path of await saveInto($("start-prompt"), host, "", files, say))
+    savedOn.set(path, host);
+}
 function say(text, refused = false) {
   const said = starter.querySelector(".say");
   said.textContent = text;
@@ -6832,14 +6949,19 @@ async function openStarter(repo = null) {
   $("start-projects").replaceChildren();
   say("");
   const hosts = answering(), at = offering.at = acted, asked = offering.asked = new Map(hosts.map((h) => [h, readFrom(h, "/api/start")]));
-  offering.dir = null;
+  offering.dir = offering.heard = offering.why = null;
+  for (const h of peers)
+    if (!hosts.includes(h))
+      start = withSilent(start, h, `${h} does not answer`);
   const offered = async (host) => {
     const o = await asked.get(host);
-    if (!o || offering.asked !== asked || !card.open)
+    if (offering.asked !== asked || !card.open)
       return;
-    const old = tooOld(host, o);
-    if (old)
-      return say(old, true);
+    const without = o ? tooOld(host, o) : `${host} does not answer`;
+    if (without) {
+      toForm(withSilent(start, host, without));
+      return o && !offering.why ? say(without, true) : undefined;
+    }
     const untouched = offering.at === at && acted === at, anew = setsAnew(start, untouched);
     if (anew)
       otherModel.value = "";
@@ -6863,9 +6985,17 @@ async function openStarter(repo = null) {
 async function startSession() {
   if (document.activeElement === otherModel)
     rowOf("model").focus();
-  const held = submitted(start, $("start-prompt").value, newAsk());
+  if (offering.starting)
+    return;
+  offering.starting = true;
+  for (let heard = null;$("starter").open && undecided(start) && heard !== offering.heard; )
+    await (heard = offering.heard);
+  offering.starting = false;
+  if (!$("starter").open)
+    return;
+  const held = submitted(start, $("start-prompt").value, newAsk(), savedOn);
   if ("refused" in held)
-    return say(held.refused, true);
+    return say(offering.why = held.refused, true);
   const id = held.start.ask, host = held.start.host;
   starts2.set(id, { ...held.start, unhide: true });
   $("starter").open = false;
@@ -6876,6 +7006,8 @@ async function startSession() {
     s.phase = "reading";
   if (starts2.has(id) || s.error)
     starts2.set(id, s);
+  if (!s.error && answer.said)
+    note(`started in ${s.shown} on ${host}; ${answer.said}`);
   await refresh([], host);
   if (s.error && s.prompt.trim())
     keepPrompt(s);
