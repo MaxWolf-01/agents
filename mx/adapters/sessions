@@ -250,6 +250,8 @@ def tell(sender: str = "", to: tyro.conf.UseAppendAction[tuple[str, ...]] = (), 
         print("\n".join(base_harness.tell(recipients, text, sender, wake, attach, TO_ANSWER.format(me["code"] + " --wake" * answer_wakes) if me else "")))
     except base_harness.Unreachable as why:
         sys.exit(str(why))
+    if me and not answer_wakes:
+        print("An answer waits until this session's next turn; `sessions tell --answer-wakes` has it start one.")
 
 
 def process_of(record: dict) -> base_harness.LiveSession | None:

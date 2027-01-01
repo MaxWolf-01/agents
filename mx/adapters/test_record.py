@@ -1183,7 +1183,7 @@ def test_a_message_to_a_session_that_ended_waits_for_the_process_that_resumes_it
     pi.turn()
     pi.killed()
     code, mine = one(pi.context)["code"], one(board.context)["code"]
-    assert tells(board, "merged", to=(code,)) == f"{code} has ended, and finds it when it is resumed\n"
+    assert tells(board, "merged", to=(code,)).startswith(f"{code} has ended, and finds it when it is resumed\n")
     again = here.start(Pi, pi.context)
     assert re.fullmatch(rf'\w+  {mine} to {code}  \d+ B  0 min old  "merged"\n', again.calls(lambda: sessions.inbox()))
     opened = again.calls(lambda: sessions.inbox(again.calls(lambda: sessions.inbox()).split()[0]))
@@ -1254,7 +1254,8 @@ def test_an_answer_by_the_line_a_question_ends_in_wakes_who_asked_where_they_wan
     asks = one(asker.context)
     if apart:
         desk.pulls(lamp)
-    tells(asker, "which port?", to=(answerer["code"],), **flags)
+    said = tells(asker, "which port?", to=(answerer["code"],), **flags).splitlines()
+    assert ["--answer-wakes" in line for line in said] == ([False] if wakes else [False, True]), "the flag is named where it was left out"
     if apart:
         cross(lamp, "max@desk", answerer["id"])
         lamp.pulls(desk)
@@ -1283,7 +1284,7 @@ def test_a_message_to_several_reaches_all_or_none_and_names_who_is_nobody(here: 
         tells(board, "merged", to=tuple(codes), attach=(report,))
     taken.unlink()
     assert (waits(), list(mailbox.files_root().glob("*"))) == ([], [])
-    assert len(tells(board, "merged", to=(*codes, one(docs.context)["id"])).splitlines()) == 2, "one named twice has it once"
+    assert len(tells(board, "merged", to=(*codes, one(docs.context)["id"]), answer_wakes=True).splitlines()) == 2, "one named twice has it once"
     assert waits() == [(codes, '"merged"')] * 2
 
 
@@ -1328,7 +1329,7 @@ def test_a_message_that_is_to_wake_a_session_that_ended_starts_the_one_that_has_
     monkeypatch.setattr(operation_send, "subprocess", SimpleNamespace(DEVNULL=None, run=lambda argv, **_: ran.append(argv) or SimpleNamespace(returncode=exits)))
     code = one(pi.context)["code"]
     assert "when it is resumed" in tells(board, "merged", to=(code,)) and ran == []
-    assert (tells(board, "needs you", to=(code,), wake=True), ran) == (f"{code} was started on it\n", [["hv", "start"]])
+    assert (tells(board, "needs you", to=(code,), wake=True, answer_wakes=True), ran) == (f"{code} was started on it\n", [["hv", "start"]])
     exits = 3
     other = one(board.context)["code"]
     monkeypatch.setattr(operation_send, "wake_session", lambda *_, **__: (False, "it is busy"))
@@ -1346,7 +1347,7 @@ def test_a_message_to_a_session_on_another_machine_goes_to_its_mailbox_there(mac
     board.turn()
     desk.pulls(lamp)
     monkeypatch.setattr(crossing, "started", lambda *args: links.append(args))
-    assert tells(board, "merged", to=(session["code"],), wake=wake) == f"on its way to {session['code']}, which is on max@lamp{'; whether it wakes there is not known here' * wake}\n"
+    assert tells(board, "merged", to=(session["code"],), wake=wake, answer_wakes=True) == f"on its way to {session['code']}, which is on max@lamp{'; whether it wakes there is not known here' * wake}\n"
     assert links == [("keep", "max@lamp")]
     [(_, waits)] = mailbox.list_messages([base_harness.state() / "links/out" / session["id"]])
     assert (waits["body"].partition("\n")[0], waits["wake"], waits.get("letter", False)) == ('"merged"', wake, not wake)
