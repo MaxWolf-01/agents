@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""A session's mail, by the code that carries it (`mx/adapters`). Each machine of $WORLD has a home of its own, and `boot` in it names its start.
+
+    mail stands <moves>          before a run: the machine has a record of the session, and pc a job of it that has ended
+    mail tells <id> [--letter]   has a message wait for the session, a letter with a file attached
+    mail gives                   the laptop has taken the session over
+    mail links                   holds the link to the laptop until nothing is owed
+    mail session                 a prompt of the session, `sessions inbox --all`, and a prompt: each has what it gives put in the transcript
+    mail back [<machine> <verb>]...   those one after another, each in a process of its own, as once the machines are back
+"""
+import base64
+import contextlib
+import json
+import os
+import re
+import sys
+import time
+import traceback
+from collections.abc import Callable
+from pathlib import Path
+
+for name in ("XDG_STATE_HOME", "JOB_STATE_DIR", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SESSION_ID"):
+    os.environ.pop(name, None)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "adapters"))
+import base_harness  # noqa: E402
+import crossing  # noqa: E402
+import link  # noqa: E402
+import mailbox  # noqa: E402
+
+SESSION, CONTEXT, FILE = "y6m6w6kymk7k779w", "ctx-1111", bytes(range(256))
+
+
+def on(machine: str) -> None:
+    """From here on this process is one of that machine."""
+    global HOME, TRANSCRIPT
+    HOME = Path(os.environ["WORLD"]) / machine
+    os.environ.update(HOME=str(HOME), UNFINISHED_DIR=str(HOME / "unfinished"), MX_MACHINE=f"max@{machine}")
+    mailbox.BOOT_ID_PATH = HOME / "boot"
+    TRANSCRIPT = HOME / f".claude/projects/p/{CONTEXT}.jsonl"
+
+
+def stands(moves: str) -> None:
+    TRANSCRIPT.parent.mkdir(parents=True)
+    TRANSCRIPT.touch()
+    base_harness.save({"id": SESSION, "code": SESSION[:4], "names": ["work"], "contexts": [{"id": CONTEXT, "harness": "claude", "since": 1000.0, "why": "new"}], "origin": None,
+                       "held": None, "machine": {"host": HOME.name, "moves": int(moves)}, "cwd": "/tmp", "runs_on": {"model": "", "effort": ""}, "context": None})
+    if HOME.name == "pc":
+        (run := mailbox.jobs_root() / "build").mkdir(parents=True)
+        (run / "meta").write_text(f"pid={2**22 + 1}\nborn=an-earlier-one 1\nid=j1\nstarted={mailbox.iso(time.time())}\nsession={SESSION}\nagent=\ncall=0\nas=\ncmd=make\n")
+        (run / "status").write_text(f"exit=0 ended={mailbox.iso(time.time())} secs=9\n")
+        (run.parent / ".open").mkdir()
+        (run.parent / ".open/j1.build").touch()
+
+
+def tells(id: str, letter: str = "") -> None:
+    file = {"letter": True, "wake": False, "files": [{"name": "report.bin", "base64": base64.b64encode(FILE).decode()}]} if letter else {}
+    mailbox.deposit(SESSION, {"id": id, "from": "k7m4", "subject": id, "body": f"about {id}", "at": time.time(), **file})
+
+
+def links() -> None:
+    from_there, to_here = os.pipe()
+    from_here, to_there = os.pipe()
+
+    def serves() -> None:
+        on("laptop")
+        os.close(to_there)
+        link.talk(crossing.Side("max@pc", lambda *_: None), from_here, lambda text: os.write(to_here, text.encode()), False)
+    there = forked(serves)
+    os.close(to_here)
+    link.talk(crossing.Side("max@laptop", lambda *_: None), from_there, lambda text: os.write(to_there, text.encode()), True)
+    os.close(to_there)
+    ended(there, "the other end of the link")
+
+
+def session() -> None:
+    me = (os.getpid(), base_harness.began(os.getpid()))
+    record = base_harness.record_in(base_harness.records(), SESSION)
+
+    def prompt() -> None:
+        print(mailbox.for_session_hook(SESSION, CONTEXT, TRANSCRIPT, record, prompt="go on", holder=me)[0], flush=True)
+        mailbox.handed_over()
+
+    def inbox() -> None:
+        mailbox.settle()
+        letters = mailbox.letters(SESSION, CONTEXT)
+        print(*(mailbox.MAIL_MARK.format(id=one["id"]) for _, one in letters), flush=True)
+        for path, one in letters:
+            mailbox.open_letter(path, one, {"pid": me[0], "began": me[1]})
+
+    for each in (prompt, inbox, prompt):
+        shown(of_its_own(each))
+
+
+def forked(does: Callable[[], object]) -> int:
+    if child := os.fork():
+        return child
+    with contextlib.suppress(BaseException):
+        try:
+            does()
+            sys.stdout.flush()
+            os._exit(0)
+        except BaseException:
+            traceback.print_exc()
+    os._exit(1)
+
+
+def ended(child: int, what: str) -> None:
+    if os.waitpid(child, 0)[1]:
+        raise SystemExit(f"{what} failed")
+
+
+def of_its_own(does: Callable[[], None]) -> str:
+    """What it prints in a process of its own."""
+    read, write = os.pipe()
+
+    def prints() -> None:
+        sys.stdout = open(write, "w")
+        does()
+    child = forked(prints)
+    os.close(write)
+    with open(read) as out:
+        printed = out.read()
+    ended(child, does.__name__)
+    return printed
+
+
+def shown(printed: str) -> None:
+    """In the transcript, which no harness forces to the disk."""
+    lines = [{"id": f"mail:{id}", "whole": not id.startswith("letter") or (mailbox.files_of(id) / "report.bin").read_bytes() == FILE, "body": f"[mx-mail:{id}]"}
+             for id in re.findall(r"\[mx-mail:(\S+)\]", printed)]
+    if lines:
+        torn = TRANSCRIPT.read_bytes()[-1:] not in (b"", b"\n")
+        with TRANSCRIPT.open("a") as file:
+            file.write("\n" * torn + "".join(json.dumps(line) + "\n" for line in lines))
+
+
+def back(*parts: str) -> None:
+    for machine, verb in zip(parts[::2], parts[1::2], strict=True):
+        ended(forked(lambda: (on(machine), VERBS[verb]())), verb)
+
+
+VERBS = {"stands": stands, "tells": tells, "gives": lambda: base_harness.let_go_to(SESSION, "max@laptop", 1), "links": links, "session": session, "back": back}
+on(Path(os.environ["UNFINISHED_DIR"]).parent.name)
+VERBS[sys.argv[1]](*sys.argv[2:])
