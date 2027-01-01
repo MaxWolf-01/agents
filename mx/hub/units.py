@@ -845,7 +845,7 @@ class Units:
                 self.disk.watch.drop(reader)
                 self.page_said.pop(reader[1][1], None)
         self.disk.watch.settled()
-        limits = [{**row, **self.common["plans"].get(row["account"], {})} for row in usage(self.common["inputs"])]
+        limits = [{**row, **self.common["plans"].get(row["account"], {})} for row in usage(self.common["inputs"], self.sources.paying_account)]
         return {"units": rail_order(units), "usage": limits, "spender": self.common["spender"],
                 "agent_hours": (hours := self.common["agent_hours"]) and hours | {"purposes": self.common["purposes"]},
                 "tracked": self.common["tracked"], "judged": self.common["judged"], "set_aside": self.common["set_aside"], "ranking": self.common["ranking"], "kills_missed": self.common["recorder"]["missed"]}, details
