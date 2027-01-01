@@ -31,7 +31,7 @@ CONFLICT, RED = 3, 4  # mq's exits for a branch that does not merge, and for a c
 # since `ps` asks its hosts at once in the background, where a passphrase prompt would have no
 # terminal of its own.
 SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2")
-AT_ONCE = ("-o", "ConnectTimeout=5")  # before SSH_OPTIONS, as ssh takes an option's first value
+AT_ONCE = ("-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=2", "-o", "ServerAliveCountMax=2")  # before SSH_OPTIONS, as ssh takes an option's first value
 FULL = 3  # dispatch-ctl's exit for a machine with no room
 LOCKED, UNSTAGED = 3, 4  # `host_gap`'s exits
 SLOT_WAIT = 60  # seconds between two rounds of asking machines that were all full
@@ -270,6 +270,9 @@ def push(args: list[str], caller: Caller) -> Steps[int]:
             yield Say(f"{host} did not answer, so nothing was pushed there: {probe.out.strip()}")
             ok = False
             continue
+        if probe.code:
+            yield Say(f"the runs on {host} could not be read, so no ticket branch moved here goes there: {probe.out.strip()}")
+            ok = False
         ok &= yield from push_to(here, host)
         for slug in runs_on(record, here.base, host):
             if not (yield IsFile(here.tickets / f"{slug}.md")):  # retired
@@ -277,7 +280,7 @@ def push(args: list[str], caller: Caller) -> Steps[int]:
             try:  # one unreadable ticket stops no other
                 listed = yield from ticket_listed(here, one_ticket((yield from tracked(slug)), slug))
                 ok &= yield from push_listed(here, host, listed)
-                if any(line.startswith(f"{session_of(here, slug)} exited ") for line in probe.out.splitlines()):
+                if any(line.startswith((f"{session_of(here, slug)} exited ", f"{session_of(here, slug)} gone ")) for line in probe.out.splitlines()):
                     ok &= yield from push_moved(here, host, slug, listed)
             except Died as died:
                 yield from told(died)
@@ -1219,7 +1222,7 @@ def push_moved(here: Here, host: str, slug: str, listed: TicketRepos) -> Steps[b
         if tip and tip != repo.tip(f"refs/remotes/{remote}/{branch}"):
             ok &= yield from push_named(host, f"{branch} of the {name} repo", repo.top, remote, f"{branch}:refs/heads/{branch}", into_worktree=True)
     if not ok:
-        yield Say(f"a host whose branch is ahead wants `dispatch fetch {slug}` first. One whose worktree has uncommitted changes wants its worker resumed "
+        yield Say(f"where the host's branch has commits this one lacks, `dispatch fetch {slug}` brings them or says how to keep both. One whose worktree has uncommitted changes wants its worker resumed "
                   f"to commit them (`dispatch ctl resume {slug} <model> --because unblocked`), then `dispatch push` once that has ended.")
     return ok
 

@@ -217,7 +217,8 @@ class World:
         return [self.on_run(one) for one in step.runs]
 
     def on_astheyend(self, step: steps.AsTheyEnd) -> list[tuple[int, steps.Done]]:
-        return list(enumerate(self.on_together(step)))
+        """The last asked first, so that no answer's turn is its place."""
+        return list(enumerate(self.on_together(step)))[::-1]
 
     def tracker_said(self, args: tuple[str, ...]) -> str | None:
         line = " ".join(args)

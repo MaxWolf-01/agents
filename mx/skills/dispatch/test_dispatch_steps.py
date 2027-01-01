@@ -864,19 +864,33 @@ def test_a_push_passes_over_a_host_that_does_not_answer_and_names_it() -> None:
     assert (world.play("push"), world.said) == (
         1, ["agent@off did not answer, so nothing was pushed there: ssh: connect to host off port 22: Connection timed out"])
     assert pushed(world) == [("agent", "agent-far", "main"), ("lamp", "agent-far", "main")]
+    words = next(one.command for one in world.given if one.command[0] == "ssh")
+    first = {key: int(value) for key, _, value in reversed([word.partition("=") for word in words]) if value.isdecimal()}  # ssh takes an option's first value
+    assert first["ConnectTimeout"] <= 10 and first["ServerAliveInterval"] * (first["ServerAliveCountMax"] + 1) <= 10
+
+
+def test_a_push_to_a_host_whose_runs_cannot_be_read_says_so_and_still_takes_this_branch_there() -> None:
+    world = on_far(answers={"dispatch-ctl probe": Done(127, "bash: dispatch-ctl: No such file or directory\n")})
+    assert (world.play("push"), world.said) == (
+        1, [f"the runs on {FAR} could not be read, so no ticket branch moved here goes there: bash: dispatch-ctl: No such file or directory"])
+    assert pushed(world) == [("agent", "agent-far", "main"), ("lamp", "agent-far", "main")]
 
 
 @pytest.mark.parametrize("state, last_had, goes", [
     ("exited", "base", True),
+    ("gone", "base", True),
     ("exited", "code-tip", False),  # nothing moved here, and the run's new commits wait for a fetch
     ("running", "base", False),
 ])
 def test_a_push_takes_a_ticket_branch_moved_here_to_its_ended_run_alone(state: str, last_had: str, goes: bool) -> None:
     world = on_far(answers={"dispatch-ctl probe": f"dispatch-lamp-{SLUG} {state}  run=1\n"})
-    built(world, "code")
-    world.repos["code"].tips[f"refs/remotes/agent-far/{BRANCH.removeprefix('refs/heads/')}"] = last_had
+    listing_backend(world)
+    built(world, "code", "Backend")
+    for name, remote in (("code", "agent-far"), ("Backend", "agent-far-lamp")):
+        world.repos[name].tips[f"refs/remotes/{remote}/ticket/{SLUG}"] = last_had.replace("code", name)
     assert world.play("push") == 0
-    assert (("lamp", "agent-far", f"ticket/{SLUG}:{BRANCH}") in pushed(world)) is goes
+    moved = f"ticket/{SLUG}:{BRANCH}"
+    assert [one for one in pushed(world) if one[2] == moved] == ([("lamp", "agent-far", moved), ("Backend", "agent-far-lamp", moved)] if goes else [])
 
 
 def test_a_ticket_branch_its_ended_run_refuses_is_named_with_the_command_that_takes_it_there() -> None:
