@@ -744,3 +744,29 @@ def test_a_killed_session_is_listed_until_the_command_it_is_listed_with_has_resu
     tmux("new-session", "-d", record["resume"])
     until(lambda: not killed_ones(), lambda: f"it is still listed:\n{tmux('list-panes', '-a')}")
     assert [s.id for s in base_harness.live_sessions()] == [context]
+
+
+# The tools each base harness offers a session, looked through for one that messages another session.
+LOOKED_THROUGH = {
+    "claude": {
+        "Agent", "AskUserQuestion", "Bash", "CronCreate", "CronDelete", "CronList", "Edit", "EnterPlanMode", "EnterWorktree", "ExitPlanMode", "ExitWorktree",
+        "ListAgents", "McpTaskCheck", "Monitor", "NotebookEdit", "Read", "ReportFindings", "ScheduleWakeup", "SendMessage", "Skill", "TaskStop", "WebFetch",
+        "WebSearch", "Workflow", "Write"},
+    "agy": {
+        "ask_question", "define_subagent", "edit_file", "invoke_subagent", "manage_subagents", "manage_task", "read_file", "run_command", "run_workflow",
+        "schedule", "search_web", "send_message", "swarm", "update_steps", "write_file"},
+    "pi": {"bash", "edit", "read", "write"},
+}
+
+
+@pytest.mark.starts_process
+def test_a_tool_that_a_new_version_brings_is_looked_at_for_messages_to_another_session(start: Callable[..., Real], kind: type[Real], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENABLE_TOOL_SEARCH", "false")  # Claude Code otherwise leaves some tools out of its request
+    assert start().says("said first")
+    groups = [tool for _, tools, _ in Model.opened for tool in tools]
+    offered = {tool["name"] for group in groups for tool in group.get("functionDeclarations", [group])}
+    adapter = base_harness.ADAPTERS[kind.name]
+    assert set(adapter.MESSAGES_BY) <= offered
+    assert offered - LOOKED_THROUGH[kind.name] == set(), (
+        f"{kind.name} has tools it did not offer in {adapter.LOOKED_UP_IN}. One that messages another session goes into MESSAGES_BY in "
+        f"mx/adapters/{kind.name}/{kind.name}.py, with a hook that refuses it; then name each in LOOKED_THROUGH and the version in LOOKED_UP_IN.")
