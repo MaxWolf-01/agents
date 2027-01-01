@@ -55,13 +55,15 @@ export const profileNamed = (f: Form, name = f.profile, host = f.host): Profile 
 export const tilde = (path: string, home = ""): string => (home && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path);
 const untilde = (path: string, home = ""): string => (path === "~" ? home : path.startsWith("~/") ? home + path.slice(1) : path);
 
-/** The profile a path starts under on a host: the shown one owning the longest prefix of it, else the default. */
-export function ownerOf(f: Form, path: string, host = f.host): { profile?: Profile; prefix: string } {
-  const full = untilde(path, offerOf(f, host)?.home).replace(/(.)\/$/, "$1"), all = profiles(f, host);
-  const owning = all.flatMap((profile) => profile.paths.map((prefix) => ({ profile, prefix })))
+/** The profile a path starts under on a host. */
+export const ownerOf = (f: Form, path: string, host = f.host): { profile?: Profile; prefix: string } => owning(profiles(f, host), untilde(path, offerOf(f, host)?.home));
+/** The profile of these a path starts under: the one owning the longest prefix of it, else the default. */
+export function owning(all: readonly Profile[], path: string): { profile?: Profile; prefix: string } {
+  const full = path.replace(/(.)\/$/, "$1");
+  const owner = all.flatMap((profile) => profile.paths.map((prefix) => ({ profile, prefix })))
     .filter(({ prefix: x }) => full === x || full.startsWith(x === "/" ? x : `${x}/`)).sort((a, b) => b.prefix.length - a.prefix.length)[0];
   const profile = all.find((p) => p.default) ?? all[0];
-  return owning ?? { ...(profile && { profile }), prefix: "" };
+  return owner ?? { ...(profile && { profile }), prefix: "" };
 }
 /** A base harness as a host's hub offers it; the default one, the first, where that hub offers no such. */
 export const harnessOf = (f: Form, host = f.host, id = f.harness): Harness | undefined => {
@@ -71,7 +73,7 @@ export const harnessOf = (f: Form, host = f.host, id = f.harness): Harness | und
 /** Whether a start there is made under a profile. */
 export const takesProfile = (f: Form, host = f.host, id = f.harness): boolean => harnessOf(f, host, id)?.accounts !== false;
 const offers = (on: Harness | undefined, model: string): boolean => !!on?.models.some((m) => m.name === model);
-const effortsOf = (on: Harness, model: string): string[] => on.models.find((m) => m.name === model)?.efforts ?? on.efforts;
+export const effortsOf = (on: Harness, model: string): string[] => on.models.find((m) => m.name === model)?.efforts ?? on.efforts;
 const usual = (f: Form): string | undefined => f.project ? ownerOf(f, f.project.path).profile?.name : undefined;
 /** Whether the profile picked is not the project's usual one. */
 export const overridden = (f: Form): boolean => !!f.project && !!f.profile && f.profile !== usual(f);

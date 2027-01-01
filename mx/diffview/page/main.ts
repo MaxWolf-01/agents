@@ -204,7 +204,7 @@ function copyText(t, onDone) {
 
 Object.assign(window, { commentsMarkdown, diffText });   // what the message above names
 /* the button pressed copies its text, and says so for a moment */
-function copyFrom({ copy }: { copy: string }, e: MouseEvent) {
+function copyFrom({ copy }: { copy: string }, e: Event) {
   const btn = e.currentTarget as HTMLElement, words = btn.lastChild as Text, was = btn.dataset.says ??= words.data;   // pressed again, it shows "copied" already
   copyText(copy, () => { words.data = "copied"; setTimeout(() => words.data = was, 1200); });
 }

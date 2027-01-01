@@ -11,7 +11,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Callable, Collection
+from typing import Callable, Collection, NamedTuple
 
 from ..hub_state import Kept, UNITS, key_path, read_json, write_json
 from .facts import REGISTRY, RUNNING, Sources, account_of
@@ -31,6 +31,15 @@ BUSY = "a start, resume, fork or release is under way; try again once it is done
 
 COLOURS = ("blue", "violet", "cyan", "rose", "olive")
 """The colours of the profiles where none is declared, in turn: those the hub tab draws."""
+
+
+class Settings(NamedTuple):
+    """What a base harness is started with."""
+
+    adapter: object
+    account: str
+    picked: dict[str, str]
+    """Each of CHOICES, empty for the base harness's own default."""
 
 
 class Starts:
@@ -70,9 +79,13 @@ class Starts:
                      for path, picked in starts.items() if path not in listed and os.path.isdir(path)]
         projects = sorted(({**p, **({"last": starts[p["path"]]} if p["path"] in starts else {})} for p in projects), key=lambda p: -p["at"])
         return {"projects": projects, "profiles": shown, "hidden": hidden,
-                "harnesses": [offered_by(name, adapter) for name, adapter in self.front_end.SHOWN.items()],
+                "harnesses": self.harnesses(),
                 "last": self.with_harness(last) if last and isinstance(last, dict) else {}, "home": str(self.sources.home),
                 "starts_on": self.starts_on()}
+
+    def harnesses(self) -> list[dict]:
+        """Each base harness the hub starts, the default first, with what it takes."""
+        return [offered_by(name, adapter) for name, adapter in self.front_end.SHOWN.items()]
 
     def starts_on(self) -> str:
         """The host a start goes to where none is picked."""
@@ -130,20 +143,10 @@ class Starts:
         project = expanded(str(body.get("project") or ""))
         if not project.is_absolute() or not project.is_dir():
             return 400, {"error": f"{project} is no directory to start a session in" if str(project) != "." else "no project"}
-        picked = {k: str(body.get(k) or "") for k in CHOICES}
-        if picked["model"] and not MODEL_NAME.fullmatch(picked["model"]):
-            return 400, {"error": f"{picked['model']!r} is no model name"}
-        harness = str(body.get("harness") or "")
-        if harness and harness not in self.front_end.SHOWN:
-            return 400, {"error": f"{harness!r} is no base harness the hub starts"}
-        adapter = self.front_end.running(picked["model"], harness)
-        account = account_of(adapter.ACCOUNTS and body.get("account") or adapter.home())
-        if adapter.ACCOUNTS and not self.sources.is_account(account):
-            return 400, {"error": f"{account} is no account of this host's"}
-        efforts = adapter.OFFERED.get(picked["model"], adapter.EFFORTS)
-        for k, allowed, on in (("effort", efforts, picked["model"] and f" on {picked['model']}"), ("mode", adapter.MODES, "")):
-            if picked[k] and picked[k] not in allowed:
-                return 400, {"error": f"{picked[k]!r} is no {k} {adapter.NAME} takes{on}"}
+        settings = self.settings(body)
+        if isinstance(settings, str):
+            return 400, {"error": settings}
+        adapter, account, picked = settings
         prompt = body.get("prompt") or ""
         if not isinstance(prompt, str):
             return 400, {"error": "the prompt is no text"}
@@ -168,6 +171,24 @@ class Starts:
             answer["error"] += f"; {said}"
         return code, {**answer, **({"said": said} if said else {})}
 
+    def settings(self, body: dict) -> Settings | str:
+        """What a request picked, or why no base harness can be started with it."""
+        picked = {k: str(body.get(k) or "") for k in CHOICES}
+        if picked["model"] and not MODEL_NAME.fullmatch(picked["model"]):
+            return f"{picked['model']!r} is no model name"
+        harness = str(body.get("harness") or "")
+        if harness and harness not in self.front_end.SHOWN:
+            return f"{harness!r} is no base harness the hub starts"
+        adapter = self.front_end.running(picked["model"], harness)
+        account = account_of(adapter.ACCOUNTS and body.get("account") or adapter.home())
+        if adapter.ACCOUNTS and not self.sources.is_account(account):
+            return f"{account} is no account of this host's"
+        efforts = adapter.OFFERED.get(picked["model"], adapter.EFFORTS)
+        for k, allowed, on in (("effort", efforts, picked["model"] and f" on {picked['model']}"), ("mode", adapter.MODES, "")):
+            if picked[k] and picked[k] not in allowed:
+                return f"{picked[k]!r} is no {k} {adapter.NAME} takes{on}"
+        return Settings(adapter, account, picked)
+
     def still_starting(self, session: str) -> str | None:
         """The pane the hub started the session in, where its base harness has not registered it, while that pane's shell still
         runs a command: the shell runs the base harness, and runs itself again once that has exited. A pane gone, or
@@ -181,8 +202,10 @@ class Starts:
         self.launched.pop(session, None)
         return None
 
-    def launch(self, session: str, cwd: Path, adapter, command: str, prompt: str, ask: str = "", prompted: bool = False) -> tuple[int, dict]:
-        """Run the adapter's `command` in a new tmux window in `cwd`, and wait for the registry to name the session idle; then
+    def launch(self, session: str, cwd: Path, adapter, command: str, prompt: str, ask: str = "", prompted: bool = False,
+               into: str = "", opened: Callable[[], None] = lambda: None) -> tuple[int, dict]:
+        """Run the adapter's `command` in a new tmux window in `cwd`, or in the pane `into` in place of what runs there, which
+        that ends; call `opened` once tmux has done so; and wait for the registry to name the session idle; then
         type the prompt, where there is one. A session `prompted` by the command itself has an id its base harness picks at that prompt,
         and is known by its process running in that window; `session` names the start until then. Called under `starting`,
         which it releases while the window's shell loads the project's environment and while the base harness registers:
@@ -207,11 +230,16 @@ class Starts:
             # hub's own: run from the server's, it gets what a window opened in tmux gets.
             server = self.panes.tmux("show-environment", "-g").stdout.splitlines()
             env = dict(line.split("=", 1) for line in server if "=" in line and not line.startswith("-"))
-            run = (self.panes.tmux("new-window", "-t", f"={WINDOWS}:", *made, *run_in, env=env) if WINDOWS in listed.stdout.split("\n")
+            run = (self.panes.tmux("respawn-pane", "-k", "-t", into, "-c", unformatted(str(cwd)), *run_in, env=env) if into
+                   else self.panes.tmux("new-window", "-t", f"={WINDOWS}:", *made, *run_in, env=env) if WINDOWS in listed.stdout.split("\n")
                    else self.panes.tmux("new-session", "-s", WINDOWS, "-x", "200", "-y", "50", *made, *run_in, env=env))
             if run.returncode != 0:
-                return 502, {"error": f"tmux could not open a window: {run.stderr.strip()}"}
-            pane, shell_pid = run.stdout.split()
+                return 502, {"error": f"tmux could not {f'start anything in pane {into}' if into else 'open a window'}: {run.stderr.strip()}"}
+            opened()
+            shown = self.panes.tmux("display-message", "-p", "-t", into, "#{pane_id} #{pane_pid}") if into else run
+            if shown.returncode != 0 or not shown.stdout.strip():
+                return 409, {"error": f"the shell started in tmux pane {into} exited at once, and its pane with it"}
+            pane, shell_pid = shown.stdout.split()
             self.launched[session] = pane, int(shell_pid)
             self.kept.broadcast({"type": "launch", "phase": "environment", "unit": session, "ask": ask})
             self.loading.add(session)

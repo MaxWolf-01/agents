@@ -431,6 +431,9 @@ def test_a_session_is_started_with_its_first_prompt_and_resumed_on_what_is_picke
     picked = {"model": "gemini-4-neon", "effort": "", "mode": "plan"}
     assert agy.started("", place, picked, "mend 'it'") == "agy --model gemini-4-neon --mode plan --prompt-interactive 'mend '\"'\"'it'\"'\"''"
     assert agy.resumed(FIRST, place, picked) == f"agy --conversation {FIRST} --model gemini-4-neon --mode plan"
+    # agy refuses an effort beside a model whose name says one
+    for named, effort, runs in (("Gemini Carbon (High)", "low", "'Gemini Carbon (Low)'"), ("gemini-4-neon-low", "high", "gemini-4-neon-high"), ("Gemini Carbon (High)", "", "'Gemini Carbon (High)'")):
+        assert agy.started("", place, {"model": named, "effort": effort}, "go") == f"agy --model {runs} --prompt-interactive go"
     assert agy.home() == place
     place.mkdir(parents=True)
     assert front_end.restore_line(FIRST, place, "/srv", ".gone.json") == f"cd /srv && agy --conversation {FIRST}"

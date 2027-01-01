@@ -375,8 +375,8 @@ def ran_with(transcript: Path) -> dict[str, str]:
     """The model, effort and permission mode a session last ran with, as its transcript records them, by the names
     PICK_FLAGS gives them: its main thread's last reply's model and effort (an assistant line's `message.model`
     and `effort`), and the permission mode of the user's last prompt (a user line's `permissionMode`), as Claude Code
-    2.1.309 writes them. One recorded nowhere, or as nothing Claude Code takes as a flag (a `<synthetic>` reply's
-    model, the `default` permission mode), is left out. A reply's model names no context window, so a model whose
+    2.1.309 writes them, where the `manual` mode is called `default`. One recorded nowhere, or as nothing Claude Code
+    takes as a flag (a `<synthetic>` reply's model), is left out. A reply's model names no context window, so a model whose
     last request asked for the 1M one (an `api-request` line's `context-1m` beta) gets Claude Code's `[1m]`."""
     found: dict[str, str] = {}
     betas: list | None = None  # the last request's for the model found
@@ -401,7 +401,7 @@ def ran_with(transcript: Path) -> dict[str, str]:
             if "effort" not in found and said.get("effort") in EFFORTS:
                 found["effort"] = said["effort"]
         elif said.get("type") == "user" and "mode" not in found and "permissionMode" in said:
-            found["mode"] = said["permissionMode"]
+            found["mode"] = "manual" if said["permissionMode"] == "default" else said["permissionMode"]
     if "model" in found and any(str(b).startswith("context-1m") for b in betas or []):
         found["model"] += "[1m]"
     return {k: v for k, v in found.items() if k != "mode" or v in MODES}

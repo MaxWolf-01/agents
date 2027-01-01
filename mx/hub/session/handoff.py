@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Callable
 
@@ -17,6 +18,7 @@ from .facts import REGISTRY, RUNNING, Sources, said_command
 from ..pages import Pages
 from .ownership import Owner
 from .panes import Panes
+from .start import BUSY, CHOICES, Settings, Starts
 
 
 RELOAD_EVERY = 15  # seconds between two looks at every session, where the hub cannot hear the disk
@@ -43,9 +45,9 @@ so a handoff is fresh again only once a commit after it touches the file."""
 class Handoff:
     """Handing a session off in its pane, and keeping each on the newest mx."""
 
-    def __init__(self, disk: Disk, kept: Kept, sources: Sources, pages: Pages, owner: Owner, panes: Panes, *, front_end,
+    def __init__(self, disk: Disk, kept: Kept, sources: Sources, pages: Pages, owner: Owner, panes: Panes, starts: Starts, *, front_end,
                  handoff_hooks, clock, clear_wait: float):
-        self.disk, self.kept, self.sources, self.pages, self.owner, self.panes = disk, kept, sources, pages, owner, panes
+        self.disk, self.kept, self.sources, self.pages, self.owner, self.panes, self.starts = disk, kept, sources, pages, owner, panes, starts
         self.front_end, self.handoff_hooks, self.clock = front_end, handoff_hooks, clock
         self.reload_heard = self.disk.watch.apart(RELOADS)
         """Set by the disk watch once a file RELOADS was read from changed."""
@@ -183,7 +185,8 @@ class Handoff:
         with an agent repo: {"offer": "hand-off"} with its committed handoff, "behind" where a prompt came after that commit,
         {"offer": "update"} with one edited since, or {"offer": "write"}; a handoff as {"path", "url"}; and the "jobs" a
         hand-off carries to the new context (`carried_jobs`), where there are any, or "unheard" where the new context would not
-        hear how what this one left running ended (`unheard`); and "kept", what of a kept hand-off the box shows
+        hear how what this one left running ended (`unheard`); "harness", the base harness it runs on, where a hand-off may pick
+        another or other settings of it, and then "background", where it left something running that such a hand-off waits for; and "kept", what of a kept hand-off the box shows
         (`record_of`). Looked for only where the registry names a pane."""
         if not entry or self.panes.untyped(entry) or not entry["pane"]:
             return None
@@ -191,19 +194,22 @@ class Handoff:
             offer = self.handoff_state(entry, memo)
             if not offer or not self.pane_held(entry):
                 return None
-            if offer["offer"] == "hand-off" and self.unheard(entry):
-                offer = {**offer, "unheard": True}
             record = self.record_of(entry)
+            if offer["offer"] == "hand-off":
+                offer = {**offer, **({"unheard": True} if self.unheard(entry, record.get("on")) else {}),
+                         **({} if self.sources.dispatched(int(entry["pid"])) else
+                            {"harness": self.sources.adapter_at(entry["account"]).name, **({"background": True} if self.unheard(entry, {"picked": True}) else {})})}
             queued = record.get("asked", 0) > (self.sources.transcript_read(entry["session"], memo).prompted or 0)
-            if shown := {k: v for k, v in record.items() if k in ("waits", "held", "failed") or k == "asked" and queued}:
+            if shown := {k: v for k, v in record.items() if k in ("waits", "held", "failed", "on") or k == "asked" and queued}:
                 offer = {**offer, "kept": shown}
             return {**offer, "jobs": carried} if (carried := carried_jobs(jobs)) else offer
         except OSError:
             return None
 
-    def unheard(self, entry: dict) -> bool:
-        """Whether something the session left running in the background would tell its end to nobody after a /clear."""
-        return entry["status"] == "background" and not self.sources.adapter_at(entry["account"]).CLEAR_CARRIES
+    def unheard(self, entry: dict, on: dict | None = None) -> bool:
+        """Whether something the session left running in the background would tell its end to nobody after a /clear, or would
+        be ended by a start in its place, `on` what was picked."""
+        return entry["status"] == "background" and (bool(on) or not self.sources.adapter_at(entry["account"]).CLEAR_CARRIES)
 
     def handoff_state(self, entry: dict, memo: Memo, wait: bool = False) -> dict | None:
         """The session's handoff, and so what may be done with it: the newest one naming it, in the agent repo
@@ -306,7 +312,8 @@ class Handoff:
 
     def records(self) -> dict[str, dict]:
         """What the hub keeps of hand-offs, by session: its process ("pid", "began"), and of "asked", when a request for a
-        handoff was last typed into it at work; "waits", since when a hand-off is kept; "held", why that one, due, was refused last;
+        handoff was last typed into it at work; "waits", since when a hand-off is kept; "on", what that one goes on in, where that was
+        picked; "held", why that one, due, was refused last;
         "failed", what one carried out came to where it stopped after its /clear; "spent", the commit time of the handoff
         that was taken back or failed last, which the hub hands off from no more unasked."""
         self.disk.looked(self.records_file())
@@ -371,7 +378,7 @@ class Handoff:
         records = self.records()
         kept = [(entry, record) for entry in live.values() if "waits" in (record := self.record_of(entry, records))]
         return [(entry, offer, record) for entry, record in kept if self.sources.shown_state(entry, Memo()) == "idle"
-                and (offer := self.fresh(entry)) and not self.unheard(entry)]
+                and (offer := self.fresh(entry)) and not self.unheard(entry, record.get("on"))]
 
     def renewing(self, live: dict[str, dict]) -> list[dict]:
         """The registry entry of each of these sessions the hub is to keep a hand-off for itself: with a fresh handoff that says
@@ -405,9 +412,10 @@ class Handoff:
         """Carry out a kept hand-off, and tell the tabs of the session it started; whether it was refused with nothing
         typed, and so stays kept."""
         typed: list[str] = []
-        status, answer = self.hand_off({"unit": entry["session"], **offer}, typed, record)
+        status, answer = self.hand_off({"unit": entry["session"], **offer, "on": record.get("on")}, typed, record)
         if status != 200 and typed:
-            self.keep(entry, waits=None, held=None, failed=f"{answer['error']}; the handoff is {offer['path']}", spent=offer["at"])
+            entry = self.sources.registry().get(answer.get("unit"), entry)
+            self.keep(entry, waits=None, held=None, on=None, failed=f"{answer['error']}; the handoff is {offer['path']}", spent=offer["at"])
         elif status != 200 and "waits" in (now := self.record_of(entry)) and now.get("held") != answer["error"]:
             self.keep(entry, held=answer["error"])
         if new := answer.get("unit"):
@@ -432,7 +440,7 @@ class Handoff:
             else:
                 self.changing = self.sources.registry().get(body["unit"])
                 try:
-                    status, answer = self.hand_off_in(body["unit"], {k: body.get(k) for k in ("offer", "path", "at", "behind", "unheard")}, typed, unattended)
+                    status, answer = self.hand_off_in(body["unit"], {k: body.get(k) for k in ("offer", "path", "at", "behind", "unheard", "on", "ask")}, typed, unattended)
                 except (OSError, subprocess.TimeoutExpired) as e:  # no tmux on PATH, or a server that does not answer
                     status, answer = 502, {"error": f"tmux: {e}"}
                 finally:
@@ -462,15 +470,36 @@ class Handoff:
             with self.kept.lock:
                 if not self.record_of(entry).keys() & {"waits", "failed"}:
                     return 409, {"error": "no hand-off of the session is kept"}
-                self.keep(entry, waits=None, held=None, failed=None, spent=at)
+                self.keep(entry, waits=None, held=None, on=None, failed=None, spent=at)
             return 200, {"taken_back": True}
-        if not body.get("working") and self.sources.shown_state(entry, Memo()) == "idle":
+        on = body.get("on")
+        if on and isinstance(why := self.goes_on_in(entry, on), str):
+            return 400, {"error": why}
+        if not body.get("working") and self.sources.shown_state(entry, Memo()) == "idle" and not (on and self.unheard(entry, on)):
             return None
         if (self.handoff_state(entry, Memo(), wait=True) or {}).get("offer") not in ("hand-off", "update"):
             return 409, {"error": "the session has no handoff any more; read what its box offers now"}
-        self.keep(entry, waits=self.clock.time(), held=None, failed=None)
+        self.keep(entry, waits=self.clock.time(), held=None, on=on or None, failed=None)
         self.kept_heard.set()
         return 200, {"kept": True}
+
+    def goes_on_in(self, entry: dict, on: dict) -> Settings | str:
+        """What `on`, as it was picked, has the next context started with, or why it cannot be."""
+        if self.sources.dispatched(int(entry["pid"])):
+            return "a dispatched worker runs on what its dispatcher picked"
+        here = self.sources.adapter_at(entry["account"])
+        return self.starts.settings({"account": entry["account"] if on.get("harness") in (None, here.name) else "", "harness": here.name, **on})
+
+    def filled_in(self, entry: dict, settings: Settings) -> Settings:
+        """The settings with what was not picked as the session runs now, where they stay on its base harness and the model
+        picked takes it."""
+        here = self.sources.adapter_at(entry["account"])
+        if settings.adapter.name != here.name:
+            return settings
+        transcript = self.sources.transcript(entry["session"], Memo())
+        takes = {"effort": here.OFFERED.get(settings.picked["model"], here.EFFORTS), "mode": here.MODES}
+        ran = {k: v for k, v in (here.ran_with(transcript) if transcript else {}).items() if k not in takes or v in takes[k]}
+        return settings._replace(picked={k: settings.picked[k] or ran.get(k, "") for k in CHOICES})
 
     def hand_off_in(self, key: str, shown: dict, typed: list[str], unattended: dict | None) -> tuple[int, dict]:
         """Do what the box offered, where the session and its handoff are still as they were then: hand off from a fresh
@@ -503,10 +532,12 @@ class Handoff:
                 self.keep(entry, asked=asked)
             self.disk.watch.ask(key, REGISTRY)
             return 200, {"asked": offered, "pane": pane, "queued": working, "at": self.clock.time()}
-        if self.unheard(entry) and not shown["unheard"]:
+        if not shown["on"] and self.unheard(entry) and not shown["unheard"]:
             return 409, {"error": "a command the session left in the background still runs, and the new context would not hear of its end; "
                                   "hand off again to do it all the same"}
         jobs = carried_jobs(self.sources.session_jobs(self.sources.running_jobs(wait=True), self.sources.registry()).get(entry["session"], []))
+        if shown["on"]:
+            return self.started_in_its_place(entry, pane, state, jobs, shown, typed, unattended)
         typist = self.panes.terminal(entry)
         with self.panes.typing, typist.typing:
             if unattended and (why := self.untimely(entry, pane, typist)):
@@ -537,6 +568,54 @@ class Handoff:
                 return 502, {"error": failed, "unit": session, "at": self.clock.time()}
         return 200, {"unit": session, "view": "/u/" + key_path(session), "pane": pane, "handoff": state["path"], "at": self.clock.time()}
 
+    def started_in_its_place(self, entry: dict, pane: str, state: dict, jobs: list[dict], shown: dict, typed: list[str],
+                             unattended: dict | None) -> tuple[int, dict]:
+        """Hand off to what was picked (`shown["on"]`): end the session's process and start that in its pane, with the line that
+        picks the handoff up as its first prompt. What ends it with nothing to take over shows as the session's unexpected close,
+        with its resume."""
+        if isinstance(settings := self.goes_on_in(entry, shown["on"]), str):
+            return 400, {"error": settings}
+        if self.unheard(entry, shown["on"]):
+            return 409, {"error": "what the session left running in the background would end with its process; try again once it has ended"}
+        if not os.path.isdir(entry["cwd"]):
+            return 409, {"error": f"the directory the session runs in, {entry['cwd']}, is gone"}
+        adapter, account, picked = self.filled_in(entry, settings)
+        typist, session = self.panes.terminal(entry), str(uuid.uuid4())
+        line = self.pickup_line(state["path"], jobs, adapter.terminal(self.panes.tmux).quoted)
+        if not self.starts.starting.acquire(timeout=self.starts.START_QUEUE):
+            return 409, {"error": BUSY}
+        try:
+            with self.panes.typing, typist.typing:
+                if draft := typist.held(pane):
+                    return 409, {"error": f"the input box in tmux pane {pane} holds something, which would be lost: {draft}"}
+                if unattended and (why := self.untimely(entry, pane, typist)):
+                    return 409, {"error": why}
+            self.went[entry["session"]] = session  # a message to it waits for the line to be typed first
+            try:
+                code, answer = self.starts.launch(
+                    session, Path(entry["cwd"]), adapter, adapter.started(session, Path(account), picked, line), line, str(shown["ask"] or ""),
+                    prompted=adapter.NAMES_ITS_SESSIONS, into=pane, opened=lambda: typed.append(f"{adapter.NAME} started in {pane} in place of the session"))
+            finally:
+                if not typed:
+                    self.went.pop(entry["session"], None)
+                    if unattended:
+                        self.keep(entry, waits=unattended["waits"])
+        finally:
+            self.starts.starting.release()
+        new = answer.get("unit")
+        if typed:
+            self.keep(entry, asked=None, waits=None, held=None, on=None, failed=None, spent=None if new else state["at"])
+        if typed and not new:
+            self.went.pop(entry["session"], None)
+            self.front_end.killed.keep_killed({
+                "id": entry["session"], "harness": self.sources.adapter_at(entry["account"]).name, "home": entry["account"], "cwd": entry["cwd"],
+                "name": entry.get("name") or "", "at": self.clock.time(), "cause": f"its hand-off to {adapter.NAME} failed: {answer['error']}"})
+        if new:
+            self.went[entry["session"]] = new
+            self.pages.adopt(new, str(Path(state["path"]).parent.parent / "tickets"))
+            self.disk.watch.ask(entry["session"], new, REGISTRY, UNITS)
+        return code, {**answer, "handoff": state["path"]}
+
     def say(self, body: dict) -> tuple[int, dict]:
         """Type the user's words into the unit's session (`Panes.type_into`), into the context it goes on in where a hand-off of it
         is due or under way: the one about to go answers nothing more."""
@@ -558,7 +637,7 @@ class Handoff:
     def changes(self, context: str) -> bool:
         """Whether a hand-off is under way of a context, or is still to start the first turn of it."""
         of, now = self.changing, self.sources.registry().get(context)
-        return bool(of) and (context == of["session"] or bool(now) and now["pid"] == of["pid"])
+        return bool(of) and (context in (of["session"], self.went.get(of["session"])) or bool(now) and now["pid"] == of["pid"])
 
     def now_in(self, unit: str) -> str:
         """The context a session goes on in, `unit` where that one still runs."""

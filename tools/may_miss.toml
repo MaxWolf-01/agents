@@ -42,7 +42,7 @@ misses = 100
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/session/start.py"]
-misses = 81
+misses = 79
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/session/transfer.py"]

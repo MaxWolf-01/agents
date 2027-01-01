@@ -79,6 +79,14 @@ export interface Context {
   effort?: string | null;
 }
 
+/** What a hand-off goes on in, where that was picked: what it leaves out is as the session runs now, or the default of another base harness. */
+export interface GoesOn {
+  harness?: string;
+  account?: string;
+  model?: string;
+  effort?: string;
+}
+
 /** What the session's box offers it. */
 export interface Handoff {
   offer: "hand-off" | "update" | "write";
@@ -90,9 +98,13 @@ export interface Handoff {
   /** What the session left running would tell its end to nobody. */
   unheard?: boolean;
   jobs?: { job: string; command: string }[];
+  /** The base harness the session runs on, where a hand-off may pick what it goes on in. */
+  harness?: string;
+  /** It left something running, which a hand-off that goes on in something else waits for. */
+  background?: boolean;
   /** A hand-off kept since `waits`, `held` where it was due and refused; `failed` where one stopped after its /clear, `asked` when a request was typed that
    * still waits its turn. */
-  kept?: { asked?: number; waits?: number; held?: string; failed?: string };
+  kept?: { asked?: number; waits?: number; held?: string; failed?: string; on?: GoesOn };
 }
 
 /** A unit as both the index and its details have it. */
@@ -424,9 +436,11 @@ export interface Harness {
   efforts: string[];
   modes: string[];
 }
-/** GET /api/move-targets: what a host offers a session moving to it, its job slots null where it counts none. */
+/** GET /api/move-targets: what a host offers a session moving to it, its job slots null where it counts none, and the base harnesses a hand-off there
+ * may go on in, which an older hub leaves out. */
 export interface Targets {
   profiles: Profile[];
+  harnesses?: Harness[];
   slots: { slots: number; held: number } | null;
 }
 

@@ -46,9 +46,9 @@ class Moves:
         """The command that pulls the peers' session copies once (--pull), run before this host takes over a session."""
 
     def targets(self) -> dict:
-        """Where this host offers a session a move (GET /api/move-targets): the profiles a start is offered under, and the
-        tmux-job slots its workers hold of all it has, as `host-slots count` says, null where this host counts none."""
-        return {"profiles": self.starts.profiles()[0], "slots": slots()}
+        """Where this host offers a session a move (GET /api/move-targets): the profiles a start is offered under, the
+        base harnesses a hand-off may go on in, and the tmux-job slots its workers hold of all it has, as `host-slots count` says, null where this host counts none."""
+        return {"profiles": self.starts.profiles()[0], "harnesses": self.starts.harnesses(), "slots": slots()}
 
     def resume(self, body: dict) -> tuple[int, dict]:
         """Resume an ended session under its own id, in a new tmux window, in the directory, under the account and on the
