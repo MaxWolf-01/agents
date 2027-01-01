@@ -482,12 +482,11 @@ find_plugin() {
 }
 
 # Links a command of the mx in `plugin_dir` where the shells on this host, and the other machines that ask it, find it. A link,
-# since `job` runs what lies beside it in that mx. One found elsewhere on PATH stays, as home-manager's, which is read-only.
-# Compared with -ef, since PATH may spell the directory otherwise. Renamed into place, so a command starting meanwhile finds one.
+# since `job` runs what lies beside it in that mx. Where only another place on PATH has one, as home-manager's, none is added.
+# Renamed into place, so a command starting meanwhile finds one.
 link_command() { # <command>
-    local at=$HOME/.local/bin/$1 found
-    found=$(command -v "$1" || echo "$at")
-    [ "$found" = "$at" ] || [ "$found" -ef "$at" ] || return 0
+    local at=$HOME/.local/bin/$1
+    [ -e "$at" ] || [ -L "$at" ] || ! command -v "$1" > /dev/null || return 0
     [ "$(readlink "$at")" != "$plugin_dir/bin/$1" ] || return 0
     run mkdir -p "$(dirname "$at")" && run ln -sf "$plugin_dir/bin/$1" "$at.$$" && run mv -f "$at.$$" "$at" ||
         die "could not link $1 at $at"

@@ -3641,22 +3641,23 @@ def spawned_with_mx(toy: Path, staged: Path, path: str) -> dict[str, str]:
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-@pytest.mark.parametrize("before", ["none", "a copy of its own, its directory on PATH through a symlink"])
+@pytest.mark.parametrize("before", ["none", "a copy", "a copy, another first on the spawn's PATH", "a link to an older mx"])
 def test_a_worker_host_finds_the_job_and_the_room_of_its_mx(toy: Path, staged: Path, before: str) -> None:
-    """`job` takes mail and links to other machines by files beside it, which a copy of it alone lacks."""
-    installed, path = toy.parent / "home" / ".local" / "bin", path_without_job(toy)
-    if before != "none":
+    """Another machine that asks the host for a link gets one: `job` holds it by files beside it, which a copy of it alone lacks."""
+    installed, older, login = toy.parent / "home" / ".local" / "bin", toy.parent / "older" / "bin", path_without_job(toy)
+    stale_job(older)
+    if before.startswith("a copy"):
         stale_job(installed)
-        (toy.parent / "linked-bin").symlink_to(installed)
-        path = f"{toy.parent / 'linked-bin'}:{path}"
-    env = spawned_with_mx(toy, staged, path)
+    elif before != "none":
+        installed.mkdir(parents=True)
+        (installed / "job").symlink_to(older / "job")
+    env = spawned_with_mx(toy, staged, f"{older}:{login}" if "first" in before else login)
     assert {p.name: p.resolve() for p in installed.iterdir()} == {name: SKILL.parents[1] / "bin" / name for name in ("job", "room")}
-    asked = (SKILL.parents[1] / "job" / "there.sh").read_text() + 'echo "$job"; exec "$job" mail --json'
-    mail = subprocess.run(["bash", "-c", asked], capture_output=True, text=True, env=env, timeout=60)
-    assert mail.returncode == 0, mail.stderr
-    _, job, said = mail.stdout.split("\n", 2)
-    assert Path(job).resolve() == SKILL.parents[1] / "bin" / "job"
-    assert json.loads(said)["waiting"] == []
+    asked = (SKILL.parents[1] / "job" / "there.sh").read_text() + 'exec "$job" __link serve "$1"'
+    link = subprocess.run(["bash", "-c", asked, "job", "agent@away.invalid"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          env={**env, "PATH": login}, timeout=60)
+    assert link.returncode == 0, link.stderr
+    assert '{"hello": {}}' in link.stdout.splitlines()
 
 
 @pytest.mark.starts_process
