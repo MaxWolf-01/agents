@@ -3761,6 +3761,20 @@ def test_commands_run_at_once_are_answered_in_the_order_asked(shell: dispatch.Sh
     assert dispatch.act(dispatch_steps.Together(asked), shell) == [(0, "first\n"), (0, "second\n")]
 
 
+def test_the_command_that_ends_first_is_answered_while_another_still_runs(shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+
+    def called(command: Sequence[str], **_: object) -> subprocess.CompletedProcess:
+        assert command[0] == "answers" or release.wait(60), "the first answer was held up by the second"
+        return subprocess.CompletedProcess(command, 0, command[0])
+
+    monkeypatch.setattr(dispatch.landing, "called", called)
+    ended = dispatch.act(dispatch_steps.AsTheyEnd(tuple(dispatch_steps.Run((one,), "both") for one in ("is off", "answers"))), shell)
+    assert next(ended) == (1, (0, "answers"))
+    release.set()
+    assert list(ended) == [(0, (0, "is off"))]
+
+
 @pytest.mark.starts_process
 def test_what_steps_and_their_commands_print_aside_goes_to_stderr_and_stdout_is_back_after(
         shell: dispatch.Shell, capfd: pytest.CaptureFixture[str]) -> None:
@@ -3946,6 +3960,35 @@ def test_push_brings_both_repos_tips_to_the_host_a_run_is_on(toy: Path, staged: 
     bare = remote / "repos" / "dispatch"
     assert git(bare / "lamp.git", "rev-parse", "main") == git(toy, "rev-parse", "main")
     assert git(bare / "lamp-agent.git", "rev-parse", "main") == git(toy / "agent", "rev-parse", "main")
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_push_takes_a_ticket_branch_moved_here_into_the_worktree_of_its_ended_run(toy: Path, staged: Path) -> None:
+    """A file left uncommitted in one repo's worktree keeps that one as it was."""
+    env, worktree = built_on_host(toy, staged, "agent@far")
+    assert dispatched(toy, staged, env, "fetch", "warm-preset").returncode == 0
+    for at in (toy, toy / "agent"):
+        git(at, "switch", "-q", "ticket/warm-preset")
+        (at / "moved.md").write_text("moved here\n")
+        git(at, "add", "moved.md")
+        git(at, "commit", "-q", "-m", "moved here")
+        git(at, "switch", "-q", "main")
+    report = worktree / "agent" / "show" / "warm-preset" / "report.md"
+    committed = report.read_text()
+    report.write_text("half written\n")
+
+    refused = dispatched(toy, staged, env, "push")
+
+    assert refused.returncode == 1
+    assert "pushing ticket/warm-preset of the agent repo to agent@far failed: Working directory has unstaged changes" in refused.stderr, refused.stderr
+    assert (worktree / "moved.md").read_text() == "moved here\n" and git(worktree, "status", "--porcelain", "-uno") == ""
+    assert report.read_text() == "half written\n" and not (worktree / "agent" / "moved.md").exists()
+
+    report.write_text(committed)
+    again = dispatched(toy, staged, env, "push")
+    assert again.returncode == 0, again.stderr
+    assert (worktree / "agent" / "moved.md").read_text() == "moved here\n"
 
 
 @pytest.mark.starts_process

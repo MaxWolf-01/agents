@@ -38,9 +38,9 @@ wait <slug> [--stall SECS] [--deadline SECS]
                 5 --deadline passed. The worker runs on.
 fetch <slug>    brings every ticket/<slug> branch of the run here. Exit 1,
                 none moved: one is missing or drops a local commit.
-push            pushes this branch, and each run's listed bases, to every host
-                with a run of it. Exit 1: a host refused (named); the rest
-                have it.
+push            pushes this branch, runs' listed bases and ended runs'
+                moved ticket branches, worktrees too, to their hosts.
+                Exit 1: a host refused or was silent (named); others have it.
 review <slug> [--merge [--verify <cmd>]]
                 lands the round (`tracker land --help` says what it gives the
                 ticket), a squashed or rebased PR read from GitHub first, then
@@ -59,7 +59,7 @@ accept <slug> [--verify <cmd>]
                 one commit, squashed or rebased PRs read as `review` does.
                 Exit 1: as for review, or an unmerged parent.
 ps [--color] [--follow | --session <id>...]
-                a table of every worker on every host; --follow redraws it
+                every worker on every host; --follow redraws it
                 until Ctrl-C. Exit 1: a host or a scratch dir unread.
                 --session lists the runs those sessions started, resumed or
                 waited on from here.
@@ -91,7 +91,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Iterator, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -232,6 +232,14 @@ def _(step: steps.Run, shell: Shell) -> steps.Done:
 def _(step: steps.Together, shell: Shell) -> list[steps.Done]:
     with ThreadPoolExecutor(len(step.runs)) as asking:
         return list(asking.map(lambda one: act(one, shell), step.runs))
+
+
+@act.register
+def _(step: steps.AsTheyEnd, shell: Shell) -> Iterator[tuple[int, steps.Done]]:
+    with ThreadPoolExecutor(max(1, len(step.runs))) as asking:
+        places = {asking.submit(act, one, shell): at for at, one in enumerate(step.runs)}
+        for ended in as_completed(places):
+            yield places[ended], ended.result()
 
 
 @act.register

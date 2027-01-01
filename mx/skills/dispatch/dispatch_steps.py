@@ -31,6 +31,7 @@ CONFLICT, RED = 3, 4  # mq's exits for a branch that does not merge, and for a c
 # since `ps` asks its hosts at once in the background, where a passphrase prompt would have no
 # terminal of its own.
 SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2")
+AT_ONCE = ("-o", "ConnectTimeout=5")  # before SSH_OPTIONS, as ssh takes an option's first value
 FULL = 3  # dispatch-ctl's exit for a machine with no room
 LOCKED, UNSTAGED = 3, 4  # `host_gap`'s exits
 SLOT_WAIT = 60  # seconds between two rounds of asking machines that were all full
@@ -65,6 +66,13 @@ class Done(NamedTuple):
 @dataclass(frozen=True)
 class Together:
     """Commands run at once, answered with a `Done` each."""
+
+    runs: tuple[Run, ...]
+
+
+@dataclass(frozen=True)
+class AsTheyEnd:
+    """Commands run at once, answered with an iterator over each one's place and its `Done`, the first to end first."""
 
     runs: tuple[Run, ...]
 
@@ -244,23 +252,33 @@ def prompt(args: list[str], caller: Caller) -> Steps[int]:
 
 
 def push(args: list[str], caller: Caller) -> Steps[int]:
-    """This branch of both repos, and each run's listed bases, to every host with a run of it; a
-    host that fails stops none of the others."""
+    """This branch of both repos, each run's listed bases and each ended run's ticket branches, to every
+    host with a run of it; a host that fails stops none of the others."""
     here = yield from locate(caller)
     record = yield from recorded(here)
     hosts = hosts_used(record, here.base)
     if not hosts:
         yield Print(f"no run recorded for {here.base}: no host holds it yet")
         return 0
+    # This machine cuts ticket branches from these checkouts.
+    hosts = [host for host in hosts if not here.on_me(host)]
     ok = True
-    for host in hosts:
+    for at, probe in (yield AsTheyEnd(tuple(
+            Run(("ssh", *AT_ONCE, *SSH_OPTIONS, host, remote_line(("bash", f"{scratch_dir(here, host)}/dispatch-ctl", "probe"))), "both") for host in hosts))):
+        host = hosts[at]
+        if probe.code == SSH_LOST:
+            yield Say(f"{host} did not answer, so nothing was pushed there: {probe.out.strip()}")
+            ok = False
+            continue
         ok &= yield from push_to(here, host)
         for slug in runs_on(record, here.base, host):
             if not (yield IsFile(here.tickets / f"{slug}.md")):  # retired
                 continue
             try:  # one unreadable ticket stops no other
-                ticket = one_ticket((yield from tracked(slug)), slug)
-                ok &= yield from push_listed(here, host, (yield from ticket_listed(here, ticket)))
+                listed = yield from ticket_listed(here, one_ticket((yield from tracked(slug)), slug))
+                ok &= yield from push_listed(here, host, listed)
+                if any(line.startswith(f"{session_of(here, slug)} exited ") for line in probe.out.splitlines()):
+                    ok &= yield from push_moved(here, host, slug, listed)
             except Died as died:
                 yield from told(died)
                 ok = False
@@ -1161,10 +1179,10 @@ def push_listed(here: Here, host: str, listed: TicketRepos) -> Steps[bool]:
     return ok
 
 
-def push_named(host: str, what: str, top: Path, remote: str, refspec: str) -> Steps[bool]:
+def push_named(host: str, what: str, top: Path, remote: str, refspec: str, into_worktree: bool = False) -> Steps[bool]:
     """Pushes <refspec> from <top> to <remote>, git's lines shown as they come; a refusal is named
     with the reason the host's git gave."""
-    pushed = yield run(*shared.push(top, remote, refspec), out="relayed")
+    pushed = yield run(*shared.push(top, remote, refspec, into_worktree=into_worktree), out="relayed")
     if pushed.code != 0:
         yield Say(f"pushing {what} to {host} failed: {refused_for(pushed.out) or 'the lines above say why'}")
     return pushed.code == 0
@@ -1187,9 +1205,23 @@ def push_branches(here: Here, host: str, slug: str, listed: TicketRepos) -> Step
         if not repo.tip(f"refs/heads/{branch}"):
             continue
         if not (yield from push_named(host, f"{branch} of the {name} repo", repo.top, remote_of(here, name, host), f"{branch}:refs/heads/{branch}")):
-            yield Say(f"a host whose branch is ahead wants `dispatch fetch {slug}` first. One with it out in a worktree at another tip wants `dispatch ctl cleanup {slug}`, once fetched.")
+            yield Say(f"a host whose branch is ahead wants `dispatch fetch {slug}` first. One with it out in a worktree at another tip wants `dispatch push`, once its run has ended.")
             return False
     return True
+
+
+def push_moved(here: Here, host: str, slug: str, listed: TicketRepos) -> Steps[bool]:
+    """Each ticket/<slug> branch moved here since its last fetch or push, to <host> and into the worktree
+    of its ended run. git refuses one whose branch or files hold what this machine lacks."""
+    branch, ok = f"ticket/{slug}", True
+    for name, repo in {**(yield from own_repos(here)), **listed.repos}.items():
+        remote, tip = remote_of(here, name, host), repo.tip(f"refs/heads/{branch}")
+        if tip and tip != repo.tip(f"refs/remotes/{remote}/{branch}"):
+            ok &= yield from push_named(host, f"{branch} of the {name} repo", repo.top, remote, f"{branch}:refs/heads/{branch}", into_worktree=True)
+    if not ok:
+        yield Say(f"a host whose branch is ahead wants `dispatch fetch {slug}` first. One whose worktree has uncommitted changes wants its worker resumed "
+                  f"to commit them (`dispatch ctl resume {slug} <model> --because unblocked`), then `dispatch push` once that has ended.")
+    return ok
 
 
 def spawn_repos(here: Here, host: str, slug: str, listed: TicketRepos) -> tuple[list[str], str]:
@@ -1360,7 +1392,7 @@ def fetched_over(here: Here, host: str, branch: str, repos: Mapping[str, Repo]) 
         fetching[name] = {"fetched": repo.tip(marks[name]), "last": last}
     plan = landing.fetch_of(branch, fetching, histories_of(repos))
     for name in plan["ahead"]:
-        yield Say(f"{branch} in {repos[name].top} is ahead of {host}'s, which lacks what was committed here, so it stays")
+        yield Say(f"{branch} in {repos[name].top} is ahead of {host}'s, which lacks what was committed here, so it stays; `dispatch push` takes it there once the run has ended")
     if plan["lost"]:
         lost = "".join(f"  in {repos[name].top}, whose branch on {host} is at {short_of(repos[name], fetching[name]['fetched'])}:\n"
                        + "".join(f"    {one}\n" for one in made) for name, made in plan["lost"].items())
