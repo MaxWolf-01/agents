@@ -512,6 +512,51 @@ def test_a_synthesis_whose_take_ups_and_report_disagree_is_named_where_they_do(f
     assert len(found) == len(says) and all(f.startswith(s) for f, s in zip(found, says)), found
 
 
+def listing(findings: int, candidates: int = 0, dismissed: int = 0) -> str:
+    return ("# R\n\nRun x\n\n## Findings and candidates\n\n"
+            + "".join(f"### F{n} A friction\n\n- **State**: live\n\n" for n in range(findings))
+            + "".join(f"### A{n} A change\n\n- **State**: taken up as a-ticket\n\n" for n in range(candidates))
+            + "## Proposed tickets\n\n- a-ticket, b-ticket: one cause, F1\n\n## Watched\n\n- A miss: the rule. \"no\" (0123abcd, 2026-10-06)\n\n## Dismissed\n\n" + "".join(f'- **F{900 + n}** Another. "no" (2026-10-01)\n' for n in range(dismissed)))
+
+
+def test_a_report_of_more_than_fifty_findings_and_candidates_fails_synthesis_which_a_resumed_run_runs_again() -> None:
+    within, over = (WRITTEN | {"report.md": listing(30, candidates, dismissed=12)} for candidates in (20, 21))
+    assert decide.went_wrong(decide.SYNTHESIZE, 0, within.get) == "", "the other sections are outside the limit"
+    assert decide.went_wrong(decide.SYNTHESIZE, 0, over.get) == (
+        "wrote what fails its check: report.md holds 51 findings and candidates, more than the 50 a report may")
+    assert names(decide.stages_to_run(WORKFLOW, True, over.get, "", "")) == ["synthesize"]
+    prompting = {"report.md": listing(51).replace("- **State**", "- **Lens**: prompting\n- **State**", 4)}
+    assert len(decide.over_limit(prompting.get)) == 1, "a prompting finding counts"
+
+
+def prepared(built: dict[str, str], **named: str) -> dict[str, str]:
+    """A report whose entries each name in their Artefacts the patch of the entry given, in the shape REPORT.md gives an entry."""
+    return {"patches/built.json": json.dumps(built), "report.md": "# R\n\nRun x\n\n## Findings and candidates\n\n" + "".join(
+        f"### {eid} A friction\n\n**Problem**: it hurts.\n\n#### Evidence and references\n\n- **State**: live\n"
+        + (f"- **Artefacts**: `show/x/a.svg`, `retro/diffs/{patch}.patch`\n\n" if patch else "\n") for eid, patch in named.items())}
+
+
+@pytest.mark.parametrize(("files", "says"), [
+    (prepared({"F1": "", "A2": "", "F3": ""}, F1="F1", A2="A2", F3="F3", F4=""), []),
+    (prepared(dict.fromkeys(("F1", "F2", "F3", "F4"), ""), F1="F1", F2="F2", F3="F3", F4="F4"), ["diffs/ prepares 4 diffs, more than the 3 a report may"]),
+    (prepared({"F1": "changes nothing in agents"}, F1="F1"), ["diffs/F1 changes nothing in agents"]),
+    (prepared({"F1": ""}, F1=""), ["F1's Artefacts do not name `retro/diffs/F1.patch`, or the report has no F1"]),
+    (prepared({"F9": ""}, F1=""), ["F9's Artefacts do not name `retro/diffs/F9.patch`, or the report has no F9"]),
+    (prepared({}, F1="F1"), ["F1's Artefacts name `retro/diffs/F1.patch`, which this run did not prepare for it"]),
+    (prepared({"F2": ""}, F1="F2", F2="F2"), ["F1's Artefacts name `retro/diffs/F2.patch`, which this run did not prepare for it"]),
+])
+def test_a_prepared_diff_is_of_an_entry_that_names_it_three_at_most_and_none_is_left_from_an_earlier_run(files: dict[str, str], says: list[str]) -> None:
+    assert decide.prepared_problems(files.get) == says
+    assert bool(says) == (names(decide.stages_to_run(WORKFLOW, True, (WRITTEN | files).get, "", "")) == ["synthesize"])
+
+
+def test_a_prepared_diff_is_of_one_of_the_runs_repos() -> None:
+    repos = ["agents", "dotfiles"]
+    assert decide.unbuildable(["dotfiles"], repos) == ""
+    for held, what in (([], "no directory"), (["quartz"], "quartz"), (repos, "agents, dotfiles")):
+        assert decide.unbuildable(held, repos) == f"holds {what}, where one directory has the name of one of the run's repos"
+
+
 COMMENTS = [{"id": "C1", "at": "2026-10-14T09:00:00Z", "text": "definitely fix this\n\nplease"}]
 [TAKE_UP] = decide.take_ups(json.dumps([FAST]))
 

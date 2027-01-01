@@ -481,8 +481,12 @@ What a trial gives a thing: its default or one of its options.
 _Avoid_: arm, variant, bucket, group
 
 **Living report**:
-A retro's one report for its tracker, which each run rewrites whole from the last few, so the newest holds what the earlier runs found.
+A retro's one report for its tracker, which each run rewrites whole from the one before it, within a limit on its findings and candidates, so the newest holds the strongest of what the runs so far found.
 _Avoid_: weekly report, retro report
+
+**Prepared diff**:
+The change one of the living report's surest entries suggests, carried as a patch that is ready to apply.
+_Avoid_: suggested fix, draft patch
 
 **Execution problem**:
 An agent's miss against guidance that covers the case clearly, where the agent reads it as it acts.

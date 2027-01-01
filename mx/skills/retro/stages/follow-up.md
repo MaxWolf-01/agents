@@ -16,7 +16,7 @@ The report's shape and rules are `{{skills}}/retro/REPORT.md`. You may read the 
 
 ## Steps
 
-1. Read `previous/` and list each finding and candidate in it that is not dismissed, with its id, its state and its evidence, and each line of `current.md`'s Watched section. Where `current.md` differs from the last run's report, the difference is the user's verdict, and it holds. A seed report without ids gives its findings none yet: list each under its own name, with the user's verdict on it where the seed carries one.
+1. List each finding and candidate of `previous/current.md`, with its id, its state and its evidence, each dismissed one, and each line of its Watched section. The last runs' reports are the history of these: an entry they hold and `current.md` does not was dropped, and is not followed up. With no `current.md`, list a seed's. Where `current.md` differs from the last run's report, the difference is the user's verdict, and it holds. A seed report without ids gives its findings none yet: list each under its own name, with the user's verdict on it where the seed carries one.
 2. Check each against the period. A finding: search the digests and the git records for its pattern, not the notes alone. A candidate: read its files as they stand, the commits that touched them, and the agent repo's tickets for one that took it up. What you find names its state in the report, REPORT.md's **State** field:
    - it happened again in the period, or the candidate still holds in the code: **live**;
    - a ticket cites it and no fix has landed: **taken up as <ticket>**;
@@ -46,6 +46,6 @@ Each state rests on evidence with its source and absolute date, as REPORT.md's r
 
 `again.md`: one section per thing the user had to say again: its verdict; the rule, quoted, by path and line, with its commit and date; and the cases that decide it, quoted and dated. With nothing under What the user had to say again, it says so.
 
-The stage is done when every finding and candidate in `previous/` has its section in `follow-up.md`, every Watched line has been searched for, and every group of what the user had to say again is accounted for in `again.md`.
+The stage is done when every finding and candidate step 1 lists has its section in `follow-up.md`, every Watched line has been searched for, and every group of what the user had to say again is accounted for in `again.md`.
 
 {{readers}}

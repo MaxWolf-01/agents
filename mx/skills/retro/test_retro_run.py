@@ -44,7 +44,8 @@ def reported(agent: Path, state: str = "live", runs: int = 1) -> None:
     for back in reversed(range(runs)):
         until = FIRST - back * WEEK
         tip = (held.commit(f"retro: a run\n\nRetro-since: {retro_run.stamp(until - WEEK)}\nRetro-until: {retro_run.stamp(until)}", *tip,
-                           files={**files, "retro/report.md": f"# Workflow retro: agents\n\nRun {until.date()}\n", "retro/report.html": "a page", "retro/prompting.json": "{}"},
+                           files={**files, "retro/report.md": f"# Workflow retro: agents\n\nRun {until.date()}\n", "retro/report.html": "a page", "retro/prompting.json": "{}",
+                                  "retro/diffs/F1.patch": "the last run's\n", "retro/diffs/F9.patch": "the last run's\n"},
                            at=at(until)),)
     held.tips["refs/heads/main"] = held.commit("verdict", *tip, files={
         "retro/report.md": f"# Workflow retro: agents\n\nRun {FIRST.date()}\n\n" + SLOW_SUITE.format(state=state, history="; answered C2 2026-10-12: kept")},
@@ -60,6 +61,10 @@ def took_up(*slugs: str, comment: str = "C1") -> str:
     return json.dumps([dict(entry="F1", comment=comment, slug=slug, title="Run the suite in parallel", priority=2, size="S",
                             brief="The suite takes nine minutes.", criteria=["The suite runs in under two minutes"])
                        for slug in slugs])
+
+
+def names_its_patch(eid: str) -> str:
+    return f"## Findings and candidates\n\n### {eid} The suite is slow\n\n#### Evidence and references\n\n- **State**: live\n- **Artefacts**: `retro/diffs/{eid}.patch`\n"
 
 
 def ran(stub: Path) -> list[str]:
@@ -94,6 +99,18 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
     git(repo, "worktree", "add", "-q", "-b", branch, str(worktree))
     git(agent, "worktree", "add", "-q", "-b", branch, str(worktree / "agent"))
     ticket_branch = git(agent, "rev-parse", branch)
+    (worktree / "notes.txt").write_bytes(b"caf\xe9\r\nopen\r\n")
+    (worktree / "notes.txt").chmod(0o755)
+    (worktree / "draft.txt").touch()
+    git(worktree, "add", "notes.txt", "draft.txt")
+    git(worktree, "commit", "-qm", "notes")
+    (worktree / "draft.txt").write_text("not committed yet\n")
+    git(worktree, "add", "draft.txt")
+    git(worktree, "config", "diff.noprefix", "true")
+    before = git(worktree, "count-objects"), git(worktree, "status", "--porcelain")
+    monkeypatch.setenv("STUB_REPORT", names_its_patch("F1"))
+    monkeypatch.setenv("STUB_BEFORE_SYNTHESIS", "d=diffs/F1/agents-ticket; mkdir -p $d/mx/.claude-plugin $d/docs; "
+                       "printf 'caf\\351\\r\\nshut\\r\\n' > $d/notes.txt; printf '{}' > $d/mx/.claude-plugin/plugin.json; echo new > $d/docs/new.md")
     dotfiles = InMemory()
     dotfiles.tips["refs/heads/main"] = dotfiles.commit("backup: retry once", at=at(SINCE + DAY))
     (agent / "retro/repos").write_text(f"{dotfiles.write(tmp_path / 'dotfiles')}\n")
@@ -102,7 +119,14 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
     run = retro_run.run_retro(worktree, tmp_path / "data", [tmp_path / ".claude"], SINCE, until=FIRST)
 
     assert ran(stub) == ["read fresh", "follow up", "go deep", "lens pass", "how the user prompts", "synthesize"]
-    assert git(agent, "show", "--name-only", "--format=", "HEAD").split() == ["retro/prompting.json", "retro/report.html", "retro/report.md"]
+    assert git(agent, "show", "--name-only", "--format=", "HEAD").split() == [
+        "retro/diffs/F1.patch", "retro/prompting.json", "retro/report.html", "retro/report.md"]
+    assert (git(worktree, "count-objects"), git(worktree, "status", "--porcelain")) == before, "building the patch wrote nothing into the repo"
+    assert b"draft.txt" not in (agent / "retro/diffs/F1.patch").read_bytes(), "nor does it hold what the user has staged there"
+    git(worktree, "apply", str(agent / "retro/diffs/F1.patch"))
+    assert [(worktree / name).read_bytes() for name in ("notes.txt", "mx/.claude-plugin/plugin.json", "docs/new.md")] == [
+        b"caf\xe9\r\nshut\r\n", b"{}", b"new\n"], "the patch gives the files as synthesis wrote them"
+    assert os.access(worktree / "notes.txt", os.X_OK)
     assert git(agent, "diff", "--cached", "--name-only").split() == ["tickets/a.md"], \
         "the session's staged ticket is neither committed nor unstaged"
     assert git(agent, "show", "HEAD:retro/report.md") == (run / "report.md").read_text()
@@ -155,8 +179,9 @@ def test_a_comment_that_takes_an_entry_up_is_filed_as_an_open_ticket_the_entry_n
     told = (stub / "hv.argv").read_text().splitlines()
     assert told[:2] == ["tell", "--ping"] and "parallel-suite (F1, C1)" in told[2] and f"workflow retro of {repo} filed tickets in {agent / 'tickets'}," in told[2]
     assert last_logged(tmp_path) == "told the hypervisor of parallel-suite (F1, C1)"
-    assert git(agent, "show", "--name-only", "--format=", "HEAD").split() == [
-        "retro/prompting.json", "retro/report.html", "retro/report.html.state.json", "retro/report.md"]
+    assert git(agent, "show", "--name-status", "--format=", "HEAD").split() == [
+        "D", "retro/diffs/F1.patch", "D", "retro/diffs/F9.patch", "M", "retro/prompting.json", "M", "retro/report.html", "A", "retro/report.html.state.json", "M", "retro/report.md"], \
+        "a prepared diff goes with the report it was made for"
     assert "definitely fix this please" in git(agent, "show", "HEAD:retro/report.html"), "the page bakes the comments in"
 
     assert "previous" not in (stub / "read fresh.seen").read_text()
@@ -221,13 +246,25 @@ def test_a_resumed_run_keeps_its_period_and_runs_only_the_stages_that_left_out_a
         return retro_run.run_retro(repo, tmp_path / "data", [], resume=run, model="claude-sonnet-5-5", effort="medium", stages_only=stages_only)
 
     head = git(repo / "agent", "rev-parse", "HEAD")
-    assert resume(stages_only=True) == run
+    monkeypatch.setenv("STUB_BEFORE_SYNTHESIS", "mkdir -p diffs/F1/agents/mx/.claude-plugin diffs/F2/agents; echo x > diffs/F4; echo x > diffs/F2/agents/mx; "
+                       "printf '{\"version\": \"1.0.0\"}' > diffs/F1/agents/mx/.claude-plugin/plugin.json")
+    with pytest.raises(SystemExit):
+        resume()
+    for why in ("diffs/F1 changes nothing in agents", "diffs/F2 is no change git can make a patch of: error: ", "diffs/F4 holds no directory, "):
+        assert why in (tmp_path / "data/agents/runs.log").read_text()
+    monkeypatch.setenv("STUB_FAILS_AT", "synthesize")
+    with pytest.raises(SystemExit):
+        resume()
+    monkeypatch.delenv("STUB_FAILS_AT")
+    monkeypatch.delenv("STUB_BEFORE_SYNTHESIS")
+    assert resume(stages_only=True) == run, "synthesis starts without what it prepared before"
     assert last_logged(tmp_path) == f"stages done; the report is {run / 'report.md'}"
     assert git(repo / "agent", "rev-parse", "HEAD") == head, "a run of its stages alone commits nothing"
     assert resume() == run
-    assert ran(stub) == ["follow up", "go deep", "lens pass", "how the user prompts", "synthesize"], "the stage that wrote what it owes ran once"
+    assert ran(stub) == ["follow up", "go deep", "lens pass", "how the user prompts", "synthesize", "synthesize", "synthesize"], \
+        "the stages that wrote what they owe ran once, and synthesis until what it wrote passed its check"
     logged = [json.loads(line)["because"] for line in (tmp_path / "runs.jsonl").read_text().splitlines()]
-    assert logged == ["first", "first", "cut-off", "first", "first", "first", "first"], "the stages it had not come to run for the first time"
+    assert logged == ["first", "first", "cut-off", "first", "first", "first", "first", "checks", "checks"], "the stages it had not come to run for the first time"
     message = git(repo / "agent", "log", "-1", "--format=%B")
     assert f"Retro-since: {retro_run.stamp(SINCE)}\nRetro-until: {retro_run.stamp(FIRST)}" in message
     args = (stub / "synthesize.argv").read_text().splitlines()
@@ -352,8 +389,8 @@ def test_a_stage_that_outlives_its_grace_after_term_is_killed() -> None:
 def land(tmp_path: Path, repo: Path, report: str = "", asked: str = "[]", base: str | None = "at HEAD") -> Path:
     """Land a run whose period ended a week after FIRST and whose stages are done; its run directory."""
     run = tmp_path / "data/agents/runs" / dirname(FIRST + WEEK)
-    run.mkdir(parents=True, exist_ok=True)
-    for name, text in {"report.md": f"# Workflow retro: agents\n\nRun 2026-10-19\n\n{report}", "changes.md": "- F1 new\n", "take-ups.json": asked, "prompting.json": '{"weeks": []}'}.items():
+    (run / "patches").mkdir(parents=True, exist_ok=True)
+    for name, text in {"patches/built.json": '{"F1": ""}', "patches/F1.patch": "a prepared diff\n", "report.md": f"# Workflow retro: agents\n\nRun 2026-10-19\n\n{report}", "changes.md": "- F1 new\n", "take-ups.json": asked, "prompting.json": '{"weeks": []}'}.items():
         (run / name).write_text(text)
     agent = repo / "agent"
     terms = Terms(repo, FIRST, FIRST + WEEK, "", [], retro_run.blob(agent, "retro/report.md") if base == "at HEAD" else base)
@@ -397,6 +434,8 @@ def test_a_hypervisor_that_cannot_be_told_leaves_the_ticket_filed_and_the_run_lo
         land(tmp_path, repo, asked=took_up("parallel-suite"))
     assert untold.value.code == retro_run.UNTOLD, "a run whose take-ups nobody heard of reads apart from one that went through"
     assert git(agent, "log", "-1", "--format=%s").startswith("retro: "), "the report is committed"
+    assert git(agent, "ls-tree", "--name-only", "HEAD", "retro/diffs/").split() == ["retro/diffs/F1.patch"]
+    assert git(agent, "show", "HEAD:retro/diffs/F1.patch") == "a prepared diff\n", "in place of the last run's of that entry"
     assert (agent / "tickets/parallel-suite.md").is_file()
     assert last_logged(tmp_path) == "the hypervisor was not told of parallel-suite (F1, C1): no hv on PATH"
 
