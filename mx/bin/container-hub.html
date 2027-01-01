@@ -303,48 +303,19 @@
   #view-filter .toggle { border: 0; background: none; font: inherit; padding: 0 6px; color: var(--body); }
   #view-filter .toggle.on { background: var(--wash); color: var(--accent); text-decoration: line-through; }
 
-  /* the plans' limits, a ring each beside "hub": filled to the use, the percentage in it. One about to run out is filled
-     in the alarm's colour, one about to lapse has what is left of it in sand, and either says the time to its reset */
-  #limits { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 8px; margin: -4px -4px 0 auto; padding: 4px; border-radius: var(--radius); position: relative; transition: background-color 150ms; }
-  #limits:is(:hover, [aria-expanded="true"]) { background: var(--wash-ink); }
-  #limits:empty { display: none; }
-  #limits .none { font: 10.5px/26px var(--font-mono); color: var(--muted); }
-  .ring { --d: 30px; display: grid; grid-template-rows: var(--d) auto; justify-items: center; min-width: var(--d); font: 10px/1.3 var(--font-mono); color: var(--muted); }
-  .ring > * { grid-column: 1; }
-  .ring svg { grid-row: 1; width: var(--d); height: var(--d); fill: none; stroke-width: 3; transform: rotate(-90deg); }
-  .ring .rest { stroke: var(--edge); }
-  .ring .used { stroke: var(--muted); }
-  .ring .in { grid-row: 1; align-self: center; color: var(--body); }
-  [data-need="out"] { --need: var(--alarm); }
-  [data-need="lapse"] { --need: var(--accent-2); }
-  .ring[data-need] { color: var(--strong); }
-  .ring[data-need] .in { font-weight: 500; color: var(--need); }
-  .ring[data-need="out"] .used { stroke: var(--need); }
-  .ring[data-need="lapse"] .rest { stroke: var(--need); }
-  .ring[data-need="lapse"] .used { stroke: var(--edge); }
-  .ring.off { opacity: 0.45; }
-  /* every limit, over the list while the rings are open. Each account's week is a row, under one line naming the
-     window: a meter filled to the use in one of three tones, a tick on it at the share of the window gone by, the
-     percentage, the time to the reset. A running session's context use is a meter at the end of its entry's ids. */
-  .usage { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; align-items: baseline;
-    position: absolute; top: calc(100% + 2px); left: -6px; right: -6px; z-index: 6; padding: 8px 10px 10px; background: var(--over);
-    border: 1px solid var(--edge); border-radius: var(--radius); font: 10.5px/1.5 var(--font-mono); color: var(--muted); }
-  .usage[hidden] { display: none; }
-  .usage .says { grid-column: 1 / -1; text-align: right; color: var(--need); margin-top: -2px; }
-  .usage .window { text-align: left; padding-left: 1px; }
-  .usage .win { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
-  .usage .win .meter { flex: 1; width: auto; } /* the week's bar takes the row's width */
-  .usage .win .pct { min-width: 3ch; text-align: right; color: var(--body); }
-  .usage .win .reset { min-width: 2.5ch; }
-  /* an account's name, which shows and hides its orchestrators: struck through while they are hidden */
-  .usage .account { min-width: 0; color: var(--body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  button.account:hover { text-decoration: underline; }
-  .usage .limit { padding-left: 1ch; color: var(--muted); white-space: nowrap; }
-  .usage .account.off { text-decoration: line-through; }
-  .usage .account.off:hover { text-decoration: line-through underline; }
-  .usage .off { opacity: 0.55; }
-  .usage .spender { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-  .usage .spender[data-mode="spending"] { color: var(--accent); }
+  /* a battery for each subscription, filled to what is left of its week, over the seven days of it */
+  #batteries { margin: -6px -8px 12px; font-size: 13.5px; }
+  #batteries:empty { display: none; }
+  .battery { display: grid; grid-template-columns: minmax(0, 1fr) 42px 54px; gap: 0 9px; align-items: center; box-sizing: border-box; width: 100%; padding: 4px 8px 3px; border-radius: var(--radius); text-align: left; line-height: 20px; }
+  button.battery:hover { background: var(--wash-ink); }
+  button.battery[aria-current] { background: var(--wash); }
+  .battery .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .battery svg { width: 42px; height: 19px; }
+  .battery .left { text-align: right; white-space: nowrap; color: var(--muted); }
+  .battery .num { font: 11.5px var(--font-mono); color: var(--body); }
+  .battery .says { grid-column: 1 / -1; font-size: 13px; line-height: 17px; color: var(--muted); }
+  .battery .says[data-red] { color: var(--red); }
+  /* a running session's context use, at the end of its entry's ids, and an account's week in the start form, in three tones */
   .meter { position: relative; display: inline-block; width: 28px; height: 4px; border-radius: 2px; background: var(--edge); flex: none; }
   .meter .fill { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--accent); }
   /* where the use would stand were it spread evenly over the window: left of it is under pace, past it ahead */
@@ -829,9 +800,7 @@
   body.phone #rail { overscroll-behavior: contain; }
   body.phone #rail > .foot { position: static; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
   body.phone #rail > .head > h1 { line-height: 38px; }
-  body.phone .ring { --d: 38px; font-size: 12px; }
-  body.phone #limits { gap: 4px 14px; }
-  body.phone .usage { font-size: 12.5px; gap: 8px 12px; padding: 12px; }
+  body.phone #batteries { font-size: 15px; }
   body.phone .find { --h: 42px; }
   body.phone .find :is(label svg.i, #view-button svg.i, #start-button svg.i) { width: 18px; height: 18px; }
   body.phone #view-button { padding: 8px; }
@@ -1072,8 +1041,8 @@
 <div class="side" id="rail-side">
 <aside id="rail">
   <div class="head"><h1 class="v-h3"><button id="hub-name" title="home: the sessions by project (ctrl+alt+0)">hub</button><span class="conn"></span></h1>
-    <button id="limits" data-cap="⇧u" aria-label="the plans' limits" aria-expanded="false" aria-controls="usage"></button>
-    <div class="usage" id="usage" hidden></div></div>
+  </div>
+  <div id="batteries" role="group" aria-label="what is left of each subscription's week" data-cap="⇧u"></div>
   <div class="v-meta status" id="status">hub: connecting</div>
   <div class="find"><div class="field" data-cap="f"><label><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><input
     id="search" type="search" placeholder="find a session" autocomplete="off" spellcheck="false"></label><button id="view-button" data-cap="v" aria-label="the rail's view" title="the rail's view: its order, the sessions at work on top, grouping and filters (ctrl+alt+v)" aria-controls="view"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg></button></div><button

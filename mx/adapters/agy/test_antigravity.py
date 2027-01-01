@@ -190,13 +190,13 @@ CALL = {"id": "call_1", "name": "write_file", "args": {"Path": "/w/a.md", "Conte
 
 
 @given(st.text(), st.text(), st.text())
-def test_no_answer_to_a_call_that_has_not_run_says_anything(context: str, shown: str, refuse: str) -> None:
+def test_an_answer_to_a_call_that_has_not_run_says_a_refusal_alone(context: str, shown: str, refuse: str) -> None:
     """agy reads anything a PreToolUse hook prints as its decision on the call's permission."""
     import contextlib
     import io
     with contextlib.redirect_stdout(io.StringIO()) as out:
         read(payload("PreToolUse", toolCall=CALL)).answer(context, shown, refuse)
-    assert out.getvalue() == ""
+    assert (json.loads(out.getvalue()) if refuse else out.getvalue()) == ({"decision": "deny", "reason": refuse} if refuse else "")
 
 
 def test_what_a_hook_says_after_a_call_comes_under_the_calls_own_result(capsys: pytest.CaptureFixture) -> None:
@@ -320,10 +320,6 @@ def test_the_live_hook_decides_nothing_and_returns_before_its_work_is_done(tmp_p
     assert '"subject": "/w/a.md"' in (page / "live-calls.js").read_text()
 
 
-def test_the_live_hook_is_all_that_runs_before_a_call() -> None:
-    assert registered("PreToolUse") == [registered("PostToolUse")[-1]]
-
-
 def test_agy_runs_each_hook_on_the_events_it_is_for() -> None:
     """The oracle is what a Claude Code session gets at the same moments (`mx/hooks/hooks.json`)."""
     runs = [(event, entry.get("matcher"), [w.rsplit("/", 1)[-1] for w in h["command"].split() if w.startswith("./") or w in ("turn-end", "context-new", "checkpoint", "start", "started", "ended")])
@@ -339,6 +335,7 @@ def test_agy_runs_each_hook_on_the_events_it_is_for() -> None:
         ("PreInvocation", None, ["agy_when.py", "context-new", "checkpoint.py", "start"]),
         ("PreInvocation", None, ["checkpoint.py", "checkpoint"]),
         ("PreInvocation", None, ["agy_live.sh"]),
+        ("PreToolUse", "send_message|run_command", ["agy_message.sh"]),
         ("PreToolUse", "*", ["agy_live.sh"]),
         ("PostToolUse", "write_file|edit_file", ["write_hook.py"]),
         ("PostToolUse", "*", ["agy_live.sh"]),
@@ -359,13 +356,14 @@ ONLY = {
     "claude": {
         "live_hook.py": "agy waits for a hook, so `agy_live.sh` starts it",
         "answer_hook.py": "under agy an answered item is among the answered once its turn ends",
-        "self_matching_pkill.py": "it refuses a call, and on agy any answer before a call decides its permission",
+        "self_matching_pkill.py": "agy waits for a hook, and this one starts Python before every shell command",
         "plugin_updates.py": "agy gives a plugin no data directory to keep the version a session had in",
-        "claude_message.py": "agy has no tool that messages another session",
+        "claude_message.py": "`agy_message.sh` is its counterpart",
         "claude_mail.sh": "agy checks mail between steps in `PreInvocation` via `record_hook.py` already",
     },
     "agy": {
         "agy_live.sh": "starts `live_hook.py`",
+        "agy_message.sh": "`claude_message.py` is its counterpart",
         "agy_registry.py": "agy lists its running sessions nowhere",
         "agy_when.py": "agy has no event of its own for a compaction or a turn's end",
     },

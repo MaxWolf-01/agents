@@ -3585,13 +3585,12 @@ CURRENT_JOB = "#!/bin/sh\nexit 5\n"  # as `job wait` ends at its deadline
 
 
 def ctl_with_job(toy: Path, path: str, *args: str) -> subprocess.CompletedProcess:
-    """`dispatch-ctl <args>` from a scratch dir that `init` has set up with CURRENT_JOB staged in it as `job` and as `room`, `path` the host's PATH."""
+    """`dispatch-ctl <args>` from a scratch dir that `init` has set up with CURRENT_JOB staged in it as `job`, `path` the host's PATH."""
     scratch, repos = toy.parent / "scratch", toy.parent / "repos"
     scratch.mkdir()
     shutil.copy(SKILL / "dispatch-ctl", scratch / "dispatch-ctl")
     shutil.copy(SKILL.parent / "tracker" / "pre-commit", scratch / "pre-commit")
-    for command in ("job", "room"):
-        (scratch / command).write_text(CURRENT_JOB)
+    (scratch / "job").write_text(CURRENT_JOB)
     (scratch / "manifest").write_text("dispatch-lamp-warm-preset\trun-1\n")
     (scratch / "run-1.status").write_text("exit=0\n")
     ctl = ["bash", str(scratch / "dispatch-ctl")]
@@ -3611,9 +3610,9 @@ def stale_job(at: Path) -> None:
 
 
 def path_without_job(toy: Path) -> str:
-    """This machine's PATH, each directory that holds a `job` or a `room` stood in for by links to the rest of it."""
+    """The PATH of `environment`, each directory that holds a `job` or a `room` stood in for by links to the rest of it."""
     kept = []
-    for n, at in enumerate(Path(one) for one in os.environ["PATH"].split(":")):
+    for n, at in enumerate(Path(one) for one in environment(toy)["PATH"].split(":")):
         if (at / "job").exists() or (at / "room").exists():
             links = toy.parent / f"path-{n}"
             links.mkdir()
@@ -3625,30 +3624,60 @@ def path_without_job(toy: Path) -> str:
     return ":".join(kept)
 
 
+def spawned_with_mx(toy: Path, staged: Path, path: str) -> dict[str, str]:
+    """A worker spawned on a host whose claude lists this checkout's mx, `path` its PATH; the environment it was spawned in."""
+    run(toy, "claim", "warm-preset")
+    env = environment(toy)
+    env.pop("DISPATCH_PLUGIN_DIR")
+    env["PATH"] = path
+    listed = json.dumps([{"id": "mx@MaxWolf-01", "scope": "user", "version": "1", "installPath": str(SKILL.parents[1])}])
+    (toy.parent / "bin" / "claude").write_text(FAKE_CLAUDE.replace("CALLS", str(toy.parent / "bin" / "claude.calls")).replace(
+        "esac", f"    plugin) case $2 in list) echo '{listed}' ;; update) exit 1 ;; esac ;;\nesac"))
+    said = spawn(toy, staged, "warm-preset", "Work it.\n", env=env)
+    waited(toy)
+    assert said.returncode == 0, said.stderr
+    return env
+
+
 @pytest.mark.starts_process
 @pytest.mark.full_path
-@pytest.mark.parametrize("before", ["none", "a stale one, its directory on PATH through a symlink"])
-def test_init_gives_a_host_the_staged_job_and_room(toy: Path, before: str) -> None:
-    """A fresh host gets the `job` and the `room` staged with `dispatch-ctl`, and so does one whose `job` an earlier `init` installed."""
-    installed, path = toy.parent / "home" / ".local" / "bin", path_without_job(toy)
-    if before != "none":
+@pytest.mark.parametrize("before", ["none", "a copy", "a copy, another first on the spawn's PATH", "a link to an older mx"])
+def test_a_worker_host_finds_the_job_and_the_room_of_its_mx(toy: Path, staged: Path, before: str) -> None:
+    """Another machine that asks the host for a link gets one: `job` holds it by files beside it, which a copy of it alone lacks."""
+    installed, older, login = toy.parent / "home" / ".local" / "bin", toy.parent / "older" / "bin", path_without_job(toy)
+    stale_job(older)
+    if before.startswith("a copy"):
         stale_job(installed)
-        (toy.parent / "linked-bin").symlink_to(installed)
-        path = f"{toy.parent / 'linked-bin'}:{path}"
-    ctl_with_job(toy, path, "probe")
-    assert {p.name: p.read_text() for p in installed.iterdir()} == {"job": CURRENT_JOB, "room": CURRENT_JOB}
-    assert all(os.access(p, os.X_OK) for p in installed.iterdir())
+    elif before != "none":
+        installed.mkdir(parents=True)
+        (installed / "job").symlink_to(older / "job")
+    env = spawned_with_mx(toy, staged, f"{older}:{login}" if "first" in before else login)
+    assert {p.name: p.resolve() for p in installed.iterdir()} == {name: SKILL.parents[1] / "bin" / name for name in ("job", "room")}
+    asked = (SKILL.parents[1] / "job" / "there.sh").read_text() + 'exec "$job" __link serve "$1"'
+    link = subprocess.run(["bash", "-c", asked, "job", "agent@away.invalid"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          env={**env, "PATH": login}, timeout=60)
+    assert link.returncode == 0, link.stderr
+    assert '{"hello": {}}' in link.stdout.splitlines()
 
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_a_job_elsewhere_on_path_stays_and_dispatch_ctl_runs_the_staged_one(toy: Path) -> None:
-    """home-manager's `job` on the orchestrator's machine is not dispatch's to replace, and may be of another version."""
+def test_a_job_elsewhere_on_path_stays(toy: Path, staged: Path) -> None:
+    """home-manager's `job` on the orchestrator's machine is not dispatch's to replace."""
+    elsewhere = toy.parent / "nix-profile" / "bin"
+    stale_job(elsewhere)
+    spawned_with_mx(toy, staged, f"{elsewhere}:{path_without_job(toy)}")
+    assert (elsewhere / "job").read_text() == STALE_JOB
+    assert not (toy.parent / "home" / ".local" / "bin" / "job").exists()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_dispatch_ctl_runs_the_staged_job(toy: Path) -> None:
+    """A `job` elsewhere on PATH may be of another version."""
     elsewhere = toy.parent / "nix-profile" / "bin"
     stale_job(elsewhere)
     waited = ctl_with_job(toy, f"{elsewhere}:{os.environ['PATH']}", "wait", "warm-preset")
-    assert (elsewhere / "job").read_text() == STALE_JOB
-    assert not (toy.parent / "home" / ".local" / "bin" / "job").exists()
     assert waited.returncode == 5, waited.stderr
 
 

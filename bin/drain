@@ -15,6 +15,9 @@ A limit is an amount and a time: nothing starts once `until` points of the week 
 no `by` is given, and the pace is computed anew from each reading. A `rate` is the pace in its place. Without `by` the limit holds for
 each week, over every reset. A budget without a limit is off.
 
+A limit may hold to the line as well, which is 100 points times the share of the week that has passed: an item starts only where what anyone
+used, what runs and the item itself stay at or under it. What is free below the line goes at once, or by the `rate` where one is given.
+
 The prompt is max's words for all of it. The hypervisor reads them, sets the limits they name, each with the words it comes from,
 and writes the plan. A limit set by hand stands until the prompt or the limit is changed.
 
@@ -31,6 +34,8 @@ A job is a file drain/jobs/<name>.toml:
 
 An item starts only where all it costs fits under `until`; until it does it waits, and the next job goes on.
 With `due`, a `--left` that exits 4 leaves what was waiting in the status, with what it wrote on stderr as what holds it.
+As soon as it has taken an item, `--one` prints {"title": str} as a line of its own, flushed, and what runs is shown by it.
+An item of a job that prints none is shown as the job.
 `--one` exits 3 when nothing is left, 4 when the connection is gone, and any other code but 0 when the item failed;
 it prints the item then too, so three failures set that item aside. $DRAIN_ASIDE holds the job's items set aside, a
 JSON list of ids to pass over, for both calls. Three failures that name no item, or five items set aside in a row, set the whole job
@@ -40,12 +45,13 @@ a file of $DRAIN_DIR/results/<job>/, opening with a head that gives `item` and `
 
 Everything is one line of $DRAIN_DIR/log.jsonl (default ~/.local/state/drain), which is only appended to:
 {"at": seconds since the epoch, "who", "type", "why", ...}, the types
-    limit   {"budget", "from": limit, "to": limit}, limit = {"until", "by": seconds since the epoch | null, "rate": number | null, "paused",
+    limit   {"budget", "from": limit, "to": limit}, limit = {"until", "by": seconds since the epoch | null, "rate": number | null, "line": whether it holds to the line, "paused",
             "words": those of the prompt it was read from, empty where none name the budget | null where it was set by hand}
     prompt  {"from": str, "to": str}
     read_as {"said": how the hypervisor read the prompt, in a line}
     plan    {"from": plan, "to": plan}, plan = {budget: [{"job": str, "items": int|null}]} | null
     start   {"run", "budget", "job", "entry": its place in the plan | null}
+    title   {"run", "title"}, once the item has said it
     end     {"run", "outcome": "done"|"nothing"|"offline"|"failed"|"stopped"|"lost", "item", "title", "error"}
     reading {"read_at": when the meter was asked, "budgets": {budget: {"used", "resets_at", "five_hour": {"used", "resets_at"} | null} | {"error": str}}}
     left    {"job", "budget", "new", "backfill", "waiting"?, "away"?: why it was not counted anew} or {"job", "budget", "error"}
@@ -65,19 +71,33 @@ again later, and waits likewise. Once the lead has moved, the hypervisor runs be
 
 `status --json`, and each line of `watch`:
     {"running": bool, "prompt": str, "read_as": how the hypervisor read it | null until it has, "plan": plan, "errors": [str],
-     "budgets": {budget: {"until": 0 where it is off, "by", "rate", "paused", "words", "from": "words" | "hand", "pace": points an hour now | null where it is off, "used", "resets_at", "five_hour", "read_at", "error",
-                          "burn": points in the hour before the last reading, "items": [{"run", "job", "since"}], "says",
+     "budgets": {budget: {"name": what a person calls it, "shared": whether others than max use it too, "until": 0 where it is off, "by", "rate", "line", "paused", "words", "from": "words" | "hand", "pace": points an hour now, the line's own rise where it goes by that | null where it is off, "used", "resets_at", "five_hour", "read_at", "error",
+                          "burn": points in the hour before the last reading, "items": [{"run", "job", "title": str | null, "since"}], "says",
+                          "drained": points of this week the drain used, and max's too where he worked beside more than half of what it ran,
+                          "own": points an hour of everybody else this week, over a day at least,
+                          "top": points an hour that 12 items at once use | null while not known,
+                          "queued": [{"job", "items": int | null while not counted, "points": what they cost | null while not known}], in the order they run,
+                          "course": [[at, used]], this week's readings at each whole point, and the last,
                           "last_week": {"used", "held": {by: hours of its last day}} | null}},
      "jobs": {job: {"budgets": [str], "cost": {budget: points an item}, "left": {budget: {"new", "backfill", "waiting"?, "away"?: why it was not counted anew}|{"error"}|null},
                     "held": {budget: why its next item does not start now, or null}, for a job with `due`,
                     "done": int, "aside": str|null}},
      "aside": [{"job", "item", "error"}]}
 
+`done --json`, its items the newest first:
+    {"since", "before", "course": [[at, used]], "jobs": [{"job", "done", "points"}],
+     "bins": [{"at", "job", "points"}], what each job used in each three hours from `since` on, `job` null for everybody else,
+     "failed": [{"job", "item", "title", "error", "times", "aside": bool}],
+     "items": [{"at", "job", "item", "title", "result": whether `drain results` has one}]}
+
 Examples:
 
     drain set agy/gemini --until 97
     drain set agy/gemini --until 60 --by "2027-01-10 18:00"
+    drain set claude/helferline --until 97 --line
     drain set agy/gemini --until 0
+    drain set agy/gemini --until 97 --in-words
+    drain done agy/gemini --since "2027-01-01 08:00"
     drain pause
     drain status --json | jq '.budgets["agy/gemini"].says'
     job run drain --awake --until-stopped -- drain run
@@ -88,8 +108,10 @@ import fcntl
 import importlib.machinery
 import importlib.util
 import json
+import math
 import os
 import queue
+import re
 import select
 import selectors
 import shlex
@@ -102,7 +124,7 @@ import time
 import tomllib
 import uuid
 import weakref
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
@@ -126,6 +148,8 @@ HOST_FILE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") /
 # By meter: a call asks for the budgets of one.
 METERS = (("claude/personal",), ("claude/helferline",), ("agy/gemini", "agy/3p"))
 BUDGETS = tuple(budget for budgets in METERS for budget in budgets)
+NAMES = {"claude/personal": "Claude", "claude/helferline": "Helferline", "agy/gemini": "Gemini", "agy/3p": "agy Claude"}
+SHARED = {"claude/helferline"}
 DAY = 86400
 WEEK = 7 * DAY
 AT_ONCE = 12
@@ -145,6 +169,9 @@ NO_LOOP = "a loop that did not run"
 HYPERVISOR = "hypervisor"  # as the log's `who`; what it changes it is not told of
 OFFLINE_WAIT = 60  # seconds a budget waits after an item found the connection gone
 GRACE = 10  # seconds a stopped item has to end by itself
+STRETCH = 2.0  # points over which what the drain's items cost is read, twice what a meter of whole points tells apart
+BIN = 3 * 3600
+FAST = 1000  # points an hour from which a rate is no pace any more
 
 
 # --- the commands
@@ -190,8 +217,12 @@ class Set(Changed):
     """The moment the limit ends and the budget is off, as "2027-01-08 18:00", in the zone of whoever types it, or "2027-01-08T18:00+01:00". Without it the limit holds for each week until its reset."""
     rate: float | Literal["none"] = "none"
     """Points of the week an hour, in place of the even pace; 1000 is as fast as 12 items at once go."""
+    line: bool = False
+    """Hold to the line too: nothing starts that would take the week's use above the share of the week that has passed."""
     words: str | None = None
     """The words of the prompt the limit is read from, as they stand there. Refused while a limit set by hand since the prompt last changed stands."""
+    in_words: bool = False
+    """Write the limit into the prompt too, as a sentence in place of the words it was read from, and take it as read from that sentence."""
 
     def run(self) -> None:
         known([self.budget])
@@ -202,7 +233,9 @@ class Set(Changed):
         by, now = None if self.by is None else moment(self.by), time.time()
         if by is not None and by <= now:
             die(f"--by {self.by} is over")
-        read = self.words is not None or self.who == HYPERVISOR
+        if self.in_words and self.words is not None:
+            die("--in-words writes the words, and --words names those that stand there; give one of them")
+        read = not self.in_words and (self.words is not None or self.who == HYPERVISOR)
         with Log() as log:
             state = log.state
             if read:
@@ -212,8 +245,11 @@ class Set(Changed):
                     die(f"the prompt does not say {json.dumps(self.words, ensure_ascii=False)}; `drain prompt` shows it")
                 if state.limits[self.budget].words is None and state.set_at[self.budget] > state.prompt_at:
                     die(f"{self.budget} was set by hand since the prompt last changed, and that stands")
-            limit(log, self.budget, self.who, self.why, until=self.until, by=by, rate=None if self.rate == "none" else self.rate,
-                  words=(self.words or "") if read else None)
+            to = {"until": self.until, "by": by, "rate": None if self.rate == "none" else self.rate, "line": self.line}
+            if self.in_words:
+                set_in_words(log, self, self.budget, to, now)
+            else:
+                limit(log, self.budget, self.who, self.why, **to, words=(self.words or "") if read else None)
             print(f"{self.budget}: {said_of(asdict(state.limits[self.budget]), pace(state, self.budget, now))}" + (", paused" if state.limits[self.budget].paused else ""))
 
 
@@ -323,7 +359,7 @@ class Status:
 
 @dataclass(frozen=True)
 class Watch:
-    """`status --json` now, then a line at every change, until killed."""
+    """`status --json` now, then a line at every change, until nobody reads them."""
 
     def run(self) -> None:
         log, last = Log(), None
@@ -334,8 +370,30 @@ class Watch:
             if line != last:
                 print(line, flush=True)
                 last = line
-            readable([notify.fd])
+            if readable([notify.fd], to=sys.stdout) != [notify.fd]:
+                return
             notify.drain()
+
+
+@dataclass(frozen=True)
+class Done:
+    """What a budget's points went into in a period: of each job how many items and what they cost, what failed, and the items."""
+
+    budget: Annotated[Positional[str], arg(metavar="BUDGET")]
+    since: str | None = None
+    """Its start, a moment as for `set --by`; a day ago where none is given."""
+    before: str | None = None
+    """Its end; now where none is given."""
+    as_json: AsJson = False
+    """As one line of JSON."""
+
+    def run(self) -> None:
+        known([self.budget])
+        before = moment(self.before, "--before") if self.before else time.time()
+        since = moment(self.since, "--since") if self.since else before - DAY
+        log = Log(keep=float("inf"))
+        found = done(log.read(), log.state, self.budget, since, before)
+        print(json.dumps(found, ensure_ascii=False) if self.as_json else done_described(found))
 
 
 @dataclass(frozen=True)
@@ -385,7 +443,7 @@ class Meter:
 
 
 COMMANDS = {"run": Run, "set": Set, "prompt": Prompt, "read-as": ReadAs, "plan": Plan, "status": Status, "watch": Watch, "pause": Pause,
-            "resume": Resume, "stop": Stop, "retry": Retry, "log": ShowLog, "results": Results, "meter": Meter}
+            "resume": Resume, "stop": Stop, "retry": Retry, "done": Done, "log": ShowLog, "results": Results, "meter": Meter}
 
 
 def main() -> None:
@@ -466,12 +524,23 @@ def there(host: str, args: list[str]) -> int:
     remote = f'PATH="$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:$PATH" env {command}'
     order = shlex.join(leading.numbered(leading.heard(), ["sh", "-c", remote]))
     try:
-        code = subprocess.call(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30", host, order])
+        code = relayed(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30", host, order])
     except KeyboardInterrupt:
         return 130
     if code == leading.REFUSED:
         leading.ask_around(leading.listed(), os.uname().nodename)
     return code
+
+
+def relayed(command: list[str]) -> int:  # pragma: no cover: test_a_command_on_another_host_ends_with_its_reader_or_its_caller
+    """Runs a command that prints to this one's reader: its exit. It ends with this process, and once nobody reads."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    with subprocess.Popen(command) as running, open(os.pidfd_open(running.pid)) as ended:
+        try:
+            readable([ended.fileno()], to=sys.stdout)
+        finally:
+            running.terminate()
+        return running.wait()
 
 
 def zone() -> str:
@@ -498,6 +567,7 @@ class Limits:
     rate: float | None = None
     paused: bool = False
     words: str | None = ""
+    line: bool = False
 
 
 @dataclass
@@ -507,13 +577,28 @@ class Running:
     job: str
     entry: int | None
     since: float
+    title: str | None = None
     ended: float | None = None
     outcome: str | None = None
     priced: bool = True  # not where the week reset under it: the readings show a part of its points alone
 
 
+@dataclass(frozen=True)
+class Span:
+    """The time between two readings of a budget: what its week rose by, and by run the job and the seconds it ran."""
+
+    at: float
+    rose: float
+    ran: dict[str, tuple[str, float]]
+
+    @property
+    def seconds(self) -> float:
+        return sum(s for _, s in self.ran.values())
+
+
 @dataclass
 class State:
+    keep: float = WEEK  # seconds of `spans` and `course` held
     limits: dict = field(default_factory=lambda: {b: Limits() for b in BUDGETS})
     set_at: dict = field(default_factory=dict)  # by budget: when its limit was last set, a pause aside
     prompt: str = ""
@@ -527,12 +612,16 @@ class State:
     ended: list = field(default_factory=list)  # runs ended since their budget's last reading
     paced: dict = field(default_factory=dict)  # by budget: its last run that counts against the rate
     offline: dict = field(default_factory=dict)  # by budget: when an item last found the connection gone
-    # By budget, what each time between two readings showed: the points the week rose by, and by run its job and the
-    # seconds it ran. And by (budget, job), how long its last items took.
+    # By budget, what each time between two readings showed. `shown` is what an item's cost is read from, so it leaves out the
+    # runs the readings show a part of alone: (what the week rose by, by run its job and its seconds). `spans` holds all that
+    # ran and every rise.
     shown: dict = field(default_factory=lambda: {b: deque(maxlen=200) for b in BUDGETS})
-    lasted: dict = field(default_factory=dict)
+    spans: dict = field(default_factory=lambda: {b: deque() for b in BUDGETS})
+    course: dict = field(default_factory=lambda: {b: deque() for b in BUDGETS})  # (at, used): the last read, and before it each a point or more past the one before
+    lasted: dict = field(default_factory=dict)  # by (budget, job): how long its last items took
     costs: dict = field(default_factory=dict)  # what `cost` answered since a run last ended or a reading came
     left: dict = field(default_factory=dict)  # by (budget, job): its last count, None where not known
+    counted: dict = field(default_factory=dict)  # by (budget, job): the last count that came, less the items done since
     made: dict = field(default_factory=dict)  # items done since the plan was written, by (budget, entry)
     done: dict = field(default_factory=dict)  # by job
     failures: dict = field(default_factory=dict)  # by (job, item): how often, and the last error
@@ -590,16 +679,21 @@ class State:
     def on_start(self, e: dict) -> None:
         self.runs[e["run"]] = Running(e["run"], e["budget"], e["job"], e["entry"], e["at"])
 
+    def on_title(self, e: dict) -> None:
+        if run := self.runs.get(e["run"]):
+            run.title = e["title"]
+
     def on_end(self, e: dict) -> None:
         if not (run := self.runs.pop(e["run"], None)):
             return
         run.ended, run.outcome, self.costs = e["at"], e["outcome"], {}
         if e["outcome"] not in ("done", "failed"):  # it was cut short, so its time says nothing of what a whole item costs
-            for _, ran in self.shown[run.budget]:
+            for ran in (*(ran for _, ran in self.shown[run.budget]), *(span.ran for span in self.spans[run.budget])):
                 ran.pop(run.run, None)
         key, item = (run.budget, run.job), e.get("item")
         if e["outcome"] == "nothing":
             self.left[key] = {k: v for k, v in (self.left.get(key) or {}).items() if k in ("waiting", "away")} | {"new": 0, "backfill": 0}
+            self.counted[key] = 0
             return
         if e["outcome"] != "done":
             self.left[key] = None  # its item is there to do again
@@ -611,6 +705,8 @@ class State:
             self.offline[run.budget] = e["at"]
         elif e["outcome"] == "done":
             self.done[run.job] = self.done.get(run.job, 0) + 1
+            for waits in [k for k in self.counted if k[1] == run.job]:
+                self.counted[waits] = max(self.counted[waits] - 1, 0)
             self.in_a_row[run.job] = 0
             for failed in ((run.job, item), (run.job, None)):
                 self.failures.pop(failed, None)
@@ -652,6 +748,8 @@ class State:
 
     def on_left(self, e: dict) -> None:
         self.left[e["budget"], e["job"]] = {k: e[k] for k in ("new", "backfill", "waiting", "away", "error") if k in e}
+        if "error" not in e:
+            self.counted[e["budget"], e["job"]] = e["new"] + e["backfill"]
 
     def on_held(self, e: dict) -> None:
         self.held[e["budget"]].append((e["since"], e["by"]))
@@ -677,11 +775,17 @@ class State:
                 due = before["resets_at"] and before["resets_at"] <= at
                 if due or next_week(before, reading):
                     self.last_week[budget] = {"used": before["used"], "held": self.held_for(budget, min(before["resets_at"], at))}
-                if due or reading["used"] < before["used"] - 1 or next_week(before, reading):
+                if reset := due or reading["used"] < before["used"] - 1 or next_week(before, reading):
                     self.recent[budget].clear()
                     for run in (*self.ended, *self.runs.values()):
                         run.priced = run.priced and (run.budget != budget or run.since >= at)
-                self.attribute(budget, before, reading["used"], at)
+                self.attribute(budget, before, reading["used"], at, bool(reset))
+            course = self.course[budget]
+            if len(course) > 1 and 0 <= course[-1][1] - course[-2][1] < 1 and course[-1][1] <= reading["used"]:
+                course.pop()
+            course.append((at, reading["used"]))
+            while course and course[0][0] < at - self.keep:
+                course.popleft()
             held = self.held[budget]
             while len(held) > 1 and held[1][0] <= at - DAY:
                 held.popleft()
@@ -690,16 +794,22 @@ class State:
             while recent[0][0] < at - 3600:
                 recent.popleft()
 
-    def attribute(self, budget: str, before: dict, used: float, at: float) -> None:
+    def attribute(self, budget: str, before: dict, used: float, at: float, reset: bool) -> None:
         """Keeps what ran since the reading before and what the week rose by. What max used meanwhile counts as theirs. A
         run may have ended after `at`, while the meter was asked: it ran until then, and is whole in the next reading."""
-        whole = [r for r in self.ended if r.budget == budget and r.priced and r.outcome in ("done", "failed")]
-        ran = {r.run: (r.job, max(min(r.ended or at, at) - max(r.since, before["at"]), 0))
-               for r in [*whole, *self.on(budget)] if r.priced and r.since < at}
-        if ran:
-            self.shown[budget].append((max(used - before["used"], 0), ran))
+        whole = [r for r in self.ended if r.budget == budget and r.outcome in ("done", "failed")]
+        runs = [r for r in [*whole, *self.on(budget)] if r.since < at]
+        ran = {r.run: (r.job, max(min(r.ended or at, at) - max(r.since, before["at"]), 0)) for r in runs}
+        rose = used - before["used"]
+        if priced := {r.run: ran[r.run] for r in runs if r.priced}:
+            self.shown[budget].append((max(rose, 0), priced))
+        if ran or rose:
+            spans = self.spans[budget]
+            spans.append(Span(at, used if reset else rose, ran))
+            while spans[0].at < at - self.keep:
+                spans.popleft()
         for run in whole:
-            if run.ended <= at:
+            if run.priced and run.ended <= at:
                 self.lasted.setdefault((budget, run.job), deque(maxlen=30)).append(run.ended - run.since)
         self.ended = [r for r in self.ended if r.budget != budget or r.ended > at]
 
@@ -714,7 +824,7 @@ class State:
         mean = max(sum(lasted) / len(lasted), 1e-3)
         return points_a_second(shown)[job] * mean + UNSEEN[budget] / max(seconds / mean, 1)
 
-    def expected(self, budget: str, job: str, guess: float, sure: bool = False) -> float:
+    def expected(self, budget: str, job: str, guess: float | None, sure: bool = False) -> float | None:
         """`cost`, or the guess where the meter has shown none."""
         if (budget, job, sure) not in self.costs:
             self.costs[budget, job, sure] = self.cost(budget, job, sure)
@@ -759,6 +869,90 @@ def points_a_second(shown: Iterable[tuple[float, dict]]) -> dict[str, float]:
             rest = sum(square.get((job, other), 0) * found[other] for other in found if other != job)
             found[job] = max((side[job] - rest) / (square[job, job] or 1), 0)
     return found
+
+
+@dataclass(frozen=True)
+class Parts:
+    """What each job's items used, told apart from what max used beside them.
+
+    An item costs what it cost in the middle one of its job's stretches, so max's use counts as the drain's where it goes on
+    beside more than half of the job's work. What jobs that ran side by side used is split by what a second of each costs,
+    and an item cut short counts as max's."""
+
+    spans: dict[str, list[Span]]  # by job, each with its share of the rise
+    usual: dict[str, float]  # by job: points a second
+
+    def used(self, since: float, before: float = float("inf")) -> dict[str, float]:
+        """The points of each job from `since` on."""
+        found = {}
+        for job, its in self.spans.items():
+            within = [s for s in its if since < s.at <= before]
+            found[job] = max(min(sum(s.rose for s in within), self.usual[job] * sum(s.seconds for s in within)), 0.0)
+        return found
+
+
+def told_apart(spans: Iterable[Span]) -> Parts:
+    with_work = [s for s in spans if s.ran]
+    weigh = points_a_second((max(s.rose, 0), s.ran) for s in with_work)
+    parts: dict[str, list[Span]] = {}
+    for span in with_work:
+        whole = sum(weigh[job] * s for job, s in span.ran.values())
+        for name in {job for job, _ in span.ran.values()}:
+            its = {run: r for run, r in span.ran.items() if r[0] == name}
+            share = weigh[name] * sum(s for _, s in its.values()) / whole if whole else 0.0
+            parts.setdefault(name, []).append(Span(span.at, span.rose * share, its))
+    return Parts(parts, {job: usual_cost(its) for job, its in parts.items()})
+
+
+def usual_cost(spans: list[Span]) -> float:
+    """The points a second of the middle stretch of STRETCH points, by the seconds run."""
+    stretches, rose, seconds = [], 0.0, 0.0
+    for i, span in enumerate(spans, 1):
+        rose, seconds = rose + span.rose, seconds + span.seconds
+        if seconds and (rose >= STRETCH or i == len(spans)):  # the last one is not full, and says so by its seconds
+            stretches.append((rose / seconds, seconds))
+            rose = seconds = 0.0
+    before, half = 0.0, sum(s for _, s in stretches) / 2
+    for cost, seconds in sorted(stretches):
+        before += seconds
+        if before >= half:
+            return cost
+    return 0.0
+
+
+def whose(state: State, budget: str, now: float) -> dict:
+    """What the drain used of this week, and the pace of everybody else, taken over a day at least, so that a week's first
+    hours foretell nothing."""
+    reading = state.readings.get(budget)
+    if not reading or not reading["resets_at"] or reading["resets_at"] <= now:
+        return {"drained": None, "own": None}
+    start = reading["resets_at"] - WEEK
+    drained = min(sum(told_apart(state.spans[budget]).used(start).values()), reading["used"])
+    return {"drained": round(drained, 2), "own": round((reading["used"] - drained) / max(reading["at"] - start, DAY) * 3600, 3)}
+
+
+def queued(state: State, jobs: dict[str, "Job"], budget: str, now: float) -> list[dict]:
+    """The work that waits on the budget, in the order it runs, no item counted twice."""
+    found, _ = candidates(state, jobs, budget, now)
+    taken: Counter = Counter()
+    for start in found:
+        name, count = start.job, state.counted.get((budget, start.job))
+        most = None if start.entry is None else state.plan[budget][start.entry].get("items")
+        if most is not None:
+            most = max(most - state.made.get((budget, start.entry), 0), 0)
+        taken[name] += 0 if count is None else min(count - taken[name], count if most is None else most)
+    return [{"job": name, "items": items if (known := (budget, name) in state.counted) else None,
+             "points": round(cost * items, 1) if known and (cost := state.expected(budget, name, None)) is not None else None}
+            for name, items in taken.items()]
+
+
+def top_speed(state: State, budget: str, work: list[dict]) -> float | None:
+    """The points an hour that as many items at once as may run use, by the first work whose cost is known."""
+    name = next((w["job"] for w in work if w["points"] is not None), None)
+    if name is None:
+        return None
+    lasted = state.lasted[budget, name]
+    return round(AT_ONCE * state.cost(budget, name) / max(sum(lasted) / len(lasted), 1e-3) * 3600, 2)
 
 
 def changed(e: dict) -> str:
@@ -814,9 +1008,16 @@ def pace(state: State, budget: str, now: float) -> float | None:
     limits, reading = state.limits[budget], state.readings.get(budget) or {"used": 0, "resets_at": None}
     if not limits.until or limits.by and limits.by <= now:
         return None
+    if limits.line:
+        return limits.rate or 100 / WEEK * 3600
     # The meter gives a week's reset only once something was used of it, and the week then starts.
     reset = reading["resets_at"] if (reading["resets_at"] or 0) > now else now + WEEK
     return limits.rate or max(limits.until - reading["used"], 0) / (min(limits.by or reset, reset) - now) * 3600
+
+
+def line_meets(points: float, reading: dict) -> float | None:
+    """When the line comes to so many points, None in a week that its first use has yet to begin."""
+    return reading["resets_at"] and reading["resets_at"] - WEEK * (1 - points / 100)
 
 
 def closed(state: State, budget: str, now: float) -> Wait | None:
@@ -910,6 +1111,15 @@ def decide(state: State, jobs: dict[str, Job], budget: str, now: float, only: st
     unmetered = {r.job for r in [*running, *state.ended] if r.budget == budget and state.cost(budget, r.job) is None}
     if not (start := next((s for s in fits if s.job not in unmetered), None)):
         return Wait(f"the first item of {fits[0].job} shows what one costs", "the first item of a job")
+    if limits.line:
+        takes = reading["used"] + coming + cost(start.job)
+        if (meets := line_meets(takes, reading)) is None:
+            return Wait("at the line, which stands at 0 until somebody's first use begins the week", "the line")
+        if meets > now:
+            return Wait(f"at the line: {reading['used']:.1f} points are used and {coming:.1f} running, with {100 - (reading['resets_at'] - now) / WEEK * 100:.1f} % of the week gone; "
+                        f"the next item, {start.job} at about {cost(start.job):.1f} points, may start {clock(meets, day=True)}", "the line", meets)
+        if not limits.rate:
+            return start
     # One that began at a time to come began before the clock was set back, and paces nothing.
     began = [r for r in [*running, *([state.paced[budget]] if budget in state.paced else [])] if r.since <= now]
     last = max(began, key=lambda r: r.since, default=None)
@@ -948,12 +1158,12 @@ def closed_with(owner: object, *fds: int) -> None:
 class Log:
     """The log, folded up to where it was last read."""
 
-    def __init__(self):
+    def __init__(self, keep: float = WEEK):
         DIR.mkdir(parents=True, exist_ok=True)
         self.fd = os.open(LOG, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_CLOEXEC, 0o600)
         closed_with(self, self.fd)
         self.at = 0
-        self.state = State()
+        self.state = State(keep)
 
     def __enter__(self) -> "Log":
         """Holds the log: nobody else appends until it is let go, and the state is up to its last line."""
@@ -998,6 +1208,49 @@ def limit(log: Log, budget: str, who: str, why: str, **changes: object) -> None:
     was = log.state.limits[budget]
     now = replace(was, **changes)
     log.append("limit", who, why, budget=budget, named=list(changes), **{"from": asdict(was), "to": asdict(now)})
+
+
+def set_in_words(log: Log, said: Changed, budget: str, to: dict, now: float) -> None:
+    """Sets a limit and writes it into the prompt, in place of the words that said it before. A budget read from the same words
+    gets a sentence of its own there, since those are gone."""
+    was, limits = log.state.prompt, log.state.limits
+    prompt, sentences = was, {budget: sentence(budget, to)}
+    own = re.compile(r"[ \t]*" + OWN_SENTENCE.format(name=re.escape(NAMES[budget])))
+    quote = limits[budget].words and re.compile(r"(?:\btake\s+)?" + r"\s+".join(map(re.escape, limits[budget].words.split())), re.IGNORECASE)
+    at = quote and quote.search(prompt) or own.search(prompt)
+    rest = "" if at is None else own.sub("", prompt[:at.start()]) + "\0" + own.sub("", prompt[at.end():])
+    for other, its in limits.items():
+        if at and other != budget and its.words and plain(its.words) in plain(prompt) and plain(its.words) not in plain(rest):
+            sentences[other] = sentence(other, asdict(its))
+    if at is None:
+        prompt = "\n".join(filter(None, (prompt.rstrip(), sentences[budget])))
+    else:
+        if re.search(r"\0[^\s\0]" if at.group().endswith((".", "!", "?")) else r"\0[ \t]*[^\s\0]", rest):  # it stands inside a sentence of max's
+            sentences = {b: s.removesuffix(".") for b, s in sentences.items()}
+        if re.search(r"[^\s.!?][ \t]*\0", rest):
+            first, said_first = next(iter(sentences.items()))
+            sentences[first] = said_first[0].lower() + said_first[1:]
+        between = " " if all(s.endswith(".") for s in sentences.values()) else ", "
+        prompt = rest.replace("\0", (" " if re.search(r"\S\0", rest) else "") + between.join(sentences.values())).strip()
+    if prompt != was:
+        log.append("prompt", said.who, said.why, **{"from": was, "to": prompt})
+    for which, words in sentences.items():
+        limit(log, which, said.who, said.why, **(to if which == budget else {}), words=words)
+
+
+OWN_SENTENCE = (r"(?:[Tt]ake {name} down to [\d.]+% (?:each week|by \w{{3}} \d+ \w{{3}} \d\d:\d\d)(?:, as fast as you can|, at [\d.]+ points an hour)?(?:, never ahead of the week)?"
+                r"|[Ll]eave {name} alone)\.?")
+
+
+def sentence(budget: str, limits: dict) -> str:
+    """A limit as max would say it, which OWN_SENTENCE finds again."""
+    if not limits["until"]:
+        return f"Leave {NAMES[budget]} alone."
+    at = time.localtime(limits["by"]) if limits["by"] else None
+    end = f"by {time.strftime('%a', at)} {at.tm_mday} {time.strftime('%b %H:%M', at)}" if at else "each week"
+    rate = "" if not limits["rate"] else ", as fast as you can" if limits["rate"] >= FAST else f", at {limits['rate']:g} points an hour"
+    line = ", never ahead of the week" if limits["line"] else ""
+    return f"Take {NAMES[budget]} down to {100 - limits['until']:g}% {end}{rate}{line}."
 
 
 def expire(log: Log, now: float) -> None:
@@ -1045,22 +1298,24 @@ def run_item(run: str, budget: str, job: dict, fd: int) -> None:
     signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     out, err = lock_of(run + ".out"), lock_of(run + ".err")
-    code, ended = None, ""
+    code, ended, writes = None, "", []
     try:
         with out.open("wb") as o, err.open("wb") as e:
             if readable([stop], 0):
                 ended = "stopped"
             else:
+                with suppress(OSError):  # a host that can watch no more files leaves the item without a name
+                    writes.append(watch_writes(out))
                 child = subprocess.Popen([*job["command"], "--one", "--budget", budget], stdin=subprocess.DEVNULL, stdout=o,
                                          stderr=e, cwd=Path.home(), pass_fds=[fd], start_new_session=True)
                 os.pwrite(fd, f"{os.getpid()} {child.pid}".encode(), 0)  # over the same pid, whichever of the two writes it first
-                code, ended = attend(child, stop, job["minutes"] * 60)
+                code, ended = attend(child, stop, job["minutes"] * 60, run, writes)
     except OSError as e:
         err.write_text(str(e))
     finally:
         signal.set_wakeup_fd(-1)
-        os.close(stop)
-        os.close(wake)
+        for held in (stop, wake, *writes):
+            os.close(held)
     said = parsed(out)
     error = (err.read_text(errors="replace").strip() or f"exit {code}")[-2000:]
     item = said.get("item")
@@ -1080,12 +1335,18 @@ def run_item(run: str, budget: str, job: dict, fd: int) -> None:
     forget(run)
 
 
-def attend(child: subprocess.Popen, stop: int, within: float) -> tuple[int, str]:
+def attend(child: subprocess.Popen, stop: int, within: float, run: str, writes: list[int]) -> tuple[int, str]:
     """Waits for the command: its exit code, and `stopped` or `late` where it was ended for that. Nothing it left running
-    outlives it."""
-    ended = ""
-    with open(os.pidfd_open(child.pid)) as exited:
-        ready = readable([exited.fileno(), stop], within)
+    outlives it. Its title goes to the log as soon as it says one; `writes` is readable when it wrote."""
+    ended, until, rest = "", time.monotonic() + within, b""
+    with open(os.pidfd_open(child.pid)) as exited, lock_of(run + ".out").open("rb") as out:
+        while (ready := readable([exited.fileno(), stop, *writes], max(until - time.monotonic(), 0))) and ready == writes:
+            os.read(writes[0], 65536)
+            *lines, rest = (rest + out.read()).split(b"\n")
+            if title := next((t for line in lines if isinstance(t := (said_in(line) or {}).get("title"), str) and t), None):
+                with Log() as log:
+                    log.append("title", "loop", run=run, title=title)
+                writes = []
         if exited.fileno() not in ready:
             ended = "stopped" if ready else "late"
             os.killpg(child.pid, signal.SIGTERM)
@@ -1094,11 +1355,13 @@ def attend(child: subprocess.Popen, stop: int, within: float) -> tuple[int, str]
     return child.wait(), ended
 
 
-def readable(fds: list[int], within: float | None = None) -> list[int]:
-    """Which of the fds are readable, once one is or `within` seconds are over."""
+def readable(fds: list[int], within: float | None = None, to: IO | None = None) -> list[int]:
+    """Which of the fds are readable, once one is or `within` seconds are over, and the fd of `to` once nobody reads what is written to it."""
     waiting = select.poll()
     for fd in fds:
         waiting.register(fd, select.POLLIN)
+    if to:
+        waiting.register(to, 0)
     return [fd for fd, _ in waiting.poll(None if within is None else within * 1000)]
 
 
@@ -1109,14 +1372,16 @@ def forget(run: str) -> None:
 
 def parsed(out: Path) -> dict:
     """The last line of an item's output that is a JSON object, empty where none is."""
-    # At newlines alone: `splitlines` also cuts at U+2028 and its like, which JSON leaves as they are in a title.
-    for line in reversed(out.read_text(errors="replace").split("\n") if out.exists() else []):
-        try:
-            if isinstance(said := json.loads(line), dict):
-                return said
-        except ValueError:
-            continue
-    return {}
+    lines = out.read_bytes().split(b"\n") if out.exists() else []
+    return next((said for line in reversed(lines) if (said := said_in(line)) is not None), {})
+
+
+def said_in(line: bytes) -> dict | None:
+    try:
+        said = json.loads(line.decode(errors="replace"))
+    except ValueError:
+        return None
+    return said if isinstance(said, dict) else None
 
 
 # --- the loop
@@ -1555,12 +1820,14 @@ def status(state: State, now: float) -> dict:
     budgets = {}
     for b in BUDGETS:
         reading, recent, found = state.readings.get(b) or {}, state.recent[b], decide(state, jobs, b, now)
-        limits = state.limits[b]
-        budgets[b] = {**asdict(limits), "from": "hand" if limits.words is None else "words", "pace": None if (at := pace(state, b, now)) is None else round(at, 2), **{k: reading.get(k) for k in ("used", "resets_at", "five_hour")},
+        limits, work, week = state.limits[b], queued(state, jobs, b, now), (reading.get("resets_at") or 0) - WEEK
+        budgets[b] = {"name": NAMES[b], "shared": b in SHARED, **asdict(limits), "from": "hand" if limits.words is None else "words", "pace": None if (at := pace(state, b, now)) is None else round(at, 2), **{k: reading.get(k) for k in ("used", "resets_at", "five_hour")},
                       "read_at": reading.get("at"), "error": state.unread.get(b),
                       "burn": round(recent[-1][1] - recent[0][1], 2) if recent else None,
-                      "items": [{"run": r.run, "job": r.job, "since": r.since} for r in state.on(b)],
+                      "items": [{"run": r.run, "job": r.job, "title": r.title, "since": r.since} for r in state.on(b)],
                       "says": found.why if isinstance(found, Wait) else state.shut or f"{found.job} is next",
+                      **whose(state, b, now), "top": top_speed(state, b, work), "queued": work,
+                      "course": [[round(at), used] for at, used in state.course[b] if at >= week],
                       "last_week": state.last_week.get(b)}
     return {"running": loop_runs(), "prompt": state.prompt, "read_as": state.read_as, "plan": state.plan, "errors": errors, "budgets": budgets,
             "jobs": {name: {"budgets": list(job.budgets),
@@ -1577,7 +1844,60 @@ def said_of(limits: dict, at: float | None) -> str:
     if at is None:
         return "off"
     end = f"until {clock(limits['by'], date=True)}" if limits["by"] else "each week"
+    if limits["line"]:
+        return f"up to {limits['until']:g} {end}, never above the share of the week that has passed" + (f", {at:.3g} points an hour" if limits["rate"] else "")
     return (f"up to {limits['until']:g} {end}, " + ("" if limits["rate"] else "spread evenly, now ") + f"{at:.3g} points an hour")
+
+
+def done(events: list[dict], state: State, budget: str, since: float, before: float) -> dict:
+    """What `done --json` says, of a state that kept every span."""
+    started, ends = {}, []
+    for e in events:
+        if e["type"] == "start":
+            started[e["run"]] = e
+        elif e["type"] == "end" and (start := started.pop(e["run"], None)) and since < e["at"] <= before and start["budget"] == budget:
+            ends.append({**e, "job": start["job"]})
+    whole = [e for e in ends if e["outcome"] == "done"]
+    parts = told_apart(state.spans[budget])
+    points = parts.used(since, before)
+    rose = [(s.at, s.rose) for s in state.spans[budget] if since < s.at <= before]
+    bins = []
+    for n in range(math.ceil((before - since) / BIN)):
+        at, to = since + n * BIN, min(since + (n + 1) * BIN, before)
+        used = {job: p for job, p in parts.used(at, to).items() if round(p, 2)}
+        others = sum(r for when, r in rose if at < when <= to) - sum(used.values())
+        bins += [{"at": at, "job": job, "points": round(p, 2)} for job, p in [*used.items(), (None, others)] if p >= 0.005]
+    latest = {which(e): e for e in ends if e["outcome"] in ("done", "failed")}
+    times = Counter(which(e) for e in ends if e["outcome"] == "failed")
+    kept = {job: {r["item"] for r in results(job)} for job in {e["job"] for e in whole}}
+    counts = Counter(e["job"] for e in whole)
+    return {"since": since, "before": before, "course": [[round(at), used] for at, used in state.course[budget] if since < at <= before],
+            "jobs": [{"job": j, "done": counts[j], "points": round(points.get(j, 0.0), 2)}
+                     for j in dict.fromkeys([*counts, *(j for j, p in points.items() if round(p, 2))])],
+            "bins": bins,
+            "failed": [{**{k: e[k] for k in ("job", "item", "title", "error")}, "times": times[key], "aside": key[:2] in state.aside}
+                       for key, e in latest.items() if e["outcome"] == "failed"],
+            "items": [{**{k: e[k] for k in ("at", "job", "item", "title")}, "result": e["item"] in kept[e["job"]]} for e in reversed(whole)]}
+
+
+def which(e: dict) -> tuple:
+    """The item an end is of, by its title where it was ended before it said its id."""
+    return e["job"], e["item"], None if e["item"] else e["title"]
+
+
+def done_described(found: dict) -> str:
+    period = f"from {clock(found['since'], date=True)} to {clock(found['before'], date=True)}:"
+    lines = [period + ("" if found["jobs"] or found["failed"] else " nothing")]
+    lines += [f"{j['job']}: {j['done']} done for {j['points']:.1f} points" for j in found["jobs"]]
+    if others := sum(b["points"] for b in found["bins"] if b["job"] is None):
+        lines.append(f"everybody else: {others:.1f} points")
+    lines += [f"failed {f['times']} times{', set aside' if f['aside'] else ''}: {named(f)}: {f['error']}" for f in found["failed"]]
+    lines += [f"  {clock(i['at'], day=True)} {named(i)}" for i in found["items"]]
+    return "\n".join(lines)
+
+
+def named(item: dict) -> str:
+    return " ".join(filter(None, (item["job"], item["title"] or item.get("item"))))
 
 
 def loop_runs() -> bool:
@@ -1601,9 +1921,11 @@ def described(s: dict) -> str:
             lines.append("  set by hand" if b["from"] == "hand" else f"  from the words {json.dumps(b['words'], ensure_ascii=False)}")
         if b["burn"]:
             lines.append(f"  {b['burn']:.1f} points in the last hour")
+        if b["drained"]:
+            lines.append(f"  {b['drained']:.1f} of what is used is the drain's")
         if b["error"]:
             lines.append(f"  the last reading failed: {b['error']}")
-        lines += [f"  {i['job']} since {clock(i['since'])}" for i in b["items"]]
+        lines += [f"  {named(i)} since {clock(i['since'])}" for i in b["items"]]
         if last := b["last_week"]:
             held = ", ".join(f"{by} for {h:g} h" for by, h in last["held"].items())
             lines.append(f"  the week before ended at {last['used']:.1f}" + (f"; its last day was held by {held}" if held else ""))
@@ -1663,11 +1985,11 @@ def known(budgets: tuple | list) -> list[str]:
     return list(budgets)
 
 
-def moment(said: str) -> float:
+def moment(said: str, flag: str = "--by") -> float:
     try:
         return datetime.fromisoformat(said).timestamp()
     except ValueError:
-        die(f'--by is a moment as "2027-01-08 18:00", not {said}')
+        die(f'{flag} is a moment as "2027-01-08 18:00", not {said}')
 
 
 def plain(said: str) -> str:
@@ -1761,18 +2083,26 @@ def await_end(run: str) -> None:
 # --- inotify, which the stdlib does not reach
 
 
+def watch_writes(path: Path, mask: int = 0x2 | 0x8) -> int:  # IN_MODIFY | IN_CLOSE_WRITE
+    """An fd that is readable once the file, or a file of the directory, was written."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
+    if fd < 0 or libc.inotify_add_watch(fd, str(path).encode(), mask) < 0:
+        raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+    return fd
+
+
 class Inotify:
     """The writes to a directory's files, as an fd to wait on; the lock of a loop that ends counts as one."""
 
-    MASK = 0x2 | 0x8  # IN_MODIFY | IN_CLOSE_WRITE
     PUT_THERE = 0x80  # IN_MOVED_TO: for files that are only ever replaced whole
 
-    def __init__(self, directory: Path, mask: int = MASK):
-        libc = ctypes.CDLL(None, use_errno=True)
-        self.fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
+    def __init__(self, directory: Path, mask: int = 0x2 | 0x8):
+        try:
+            self.fd = watch_writes(directory, mask)
+        except OSError as e:
+            die(f"cannot watch {directory}: {e.strerror}")
         closed_with(self, self.fd)
-        if self.fd < 0 or libc.inotify_add_watch(self.fd, str(directory).encode(), mask) < 0:
-            die(f"cannot watch {directory}: {os.strerror(ctypes.get_errno())}")
 
     def drain(self) -> None:
         os.read(self.fd, 65536)

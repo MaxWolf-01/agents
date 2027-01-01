@@ -42,12 +42,13 @@ from .units import READING, Units, disk_event
 from .session.search import Search
 from .reports import Reports
 from .landscape import Landscape
+from .drain import Drain
 from .file_responses import (
     FONTS, MARKDOWN_SUFFIXES, Serving, TEXT, TOKENS, TRELLIS, TRELLIS_PATH, TRELLIS_VERSION, after_body, banner,
     content_type, copy_banner, fork_line, gzipped_json, house_font, html_type, listing, markdown_page, renders_with,
     review_badge, stream_headers, takes_gzip, unreachable_page, with_links_caught,
 )
-from .translation import DIFFVIEW, Script, for_script_element, sources
+from .translation import DIFFVIEW, DRAIN_CODE, Script, for_script_element, sources
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,8 @@ class Settings:
     rank: str
     lifelog: tuple[str, ...]
     """The command that runs lifelog, which `sql --json <query>` follows; empty where this hub lists no life items."""
+    drain: tuple[str, ...]
+    """The command that is the drain; empty where this hub follows none."""
     review: bool
 
     @property
@@ -790,6 +793,7 @@ class Hub:
         self.search = Search(self.kept, self.sources, self.pages, self.owner, front_end=programs.front_end)
         self.reports = Reports(self.sources, clock=clock)
         self.landscape = Landscape(self.kept, self.queue, self.units, clock=clock)
+        self.drain = Drain(self.kept, settings.drain)
         self.serving = Serving(self.kept, self.sources, self.pages, self.owner, self.reports, diffview=programs.diffview,
                                clock=clock, url=settings.url)
         self.tailnet, self.tab_origins = settings.tailnet, settings.tab_origins
@@ -803,7 +807,8 @@ class Hub:
         """What the hub tab runs, translated."""
         self.streams = self.sources.bin / "container-hub-streams.js"
         self.landscape_page = self.sources.bin / "container-hub-landscape.html"
-        self.page_code = (self.tab, *sources(self.script.page), self.streams, self.landscape_page, self.sources.bin / "diffview.html", *sources(DIFFVIEW), TOKENS, FONTS / "fonts.css",
+        self.drain_page = self.sources.bin / "container-hub-drain.html"
+        self.page_code = (self.tab, *sources(self.script.page), self.streams, self.landscape_page, self.drain_page, *DRAIN_CODE, self.sources.bin / "diffview.html", *sources(DIFFVIEW), TOKENS, FONTS / "fonts.css",
                           *sorted(programs.house_css.SCHEMES.glob("*.css")), *programs.house_css.SCRIPTS.values())
         """The pages' code, which the hub reads at each request: a change to it is told to every event stream (tell_code)."""
         self.answering: set["Handler"] = set()
@@ -987,20 +992,25 @@ class Hub:
         """The version of the code a hub tab runs: its page as tab_page has it, the shared worker holding its streams, and the trellis it loads."""
         return version_of(tab + self.streams.read_bytes() + TRELLIS_VERSION.encode())
 
-    def landscape_version(self) -> str | None:
+    def drain_page_for(self, tab: bool) -> bytes:
+        """The drain's page; a `tab` of its own acts with the token, which a page that frames it could read."""
+        page = self.drain_page.read_bytes().replace(b"__CODE__", (self.page_version(self.drain_page, *DRAIN_CODE) or "").encode())
+        return page.replace(b"__TOKEN__", self.kept.token.encode() if tab else b"")
+
+    def page_version(self, *code: Path) -> str | None:
         try:
-            return version_of(self.landscape_page.read_bytes())
+            return version_of(b"".join(path.read_bytes() for path in code))
         except OSError:
             return None
 
     def code_versions(self) -> dict:
-        """The event each stream opens with: the version of the code a hub tab, a diffview page and the landscape would be served now,
+        """The event each stream opens with: the version of the code a hub tab, a diffview page, the landscape and the drain's page would be served now,
         which a page that runs other code reloads on, once that loses nothing typed. None for a page the hub cannot serve."""
         try:
             tab = self.tab_version(self.tab_page())
         except OSError:
             tab = None
-        return {"type": "code", "hub": tab, "landscape": self.landscape_version(), "diffview": self.programs.diffview.template_version() if self.programs.diffview else None}
+        return {"type": "code", "hub": tab, "landscape": self.page_version(self.landscape_page), "drain": self.page_version(self.drain_page, *DRAIN_CODE), "diffview": self.programs.diffview.template_version() if self.programs.diffview else None}
 
     def tell_code(self) -> None:
         """Every event stream hears the versions anew once the pages' code changed on disk and held still for a moment, so a
@@ -1016,6 +1026,11 @@ class Hub:
 
 def version_of(code: bytes) -> str:
     return hashlib.sha256(code).hexdigest()[:16]
+
+
+def drain_code(name: str) -> tuple[int, bytes, str]:
+    file = next((path for path in DRAIN_CODE if path.name == name), None)
+    return (200, file.read_bytes(), "text/javascript; charset=utf-8") if file else (404, b"not found", "text/plain")
 
 
 def top_level(headers) -> bool:
@@ -1072,9 +1087,9 @@ ROUTES = (
           doc="""server-sent events: something in the hub changed. One stream per browser, which its hub tabs share
           through /static/streams.js, a shared worker. A change on disk
           is {"type": "disk", "units"}, naming the units whose details (as /api/hub leaves them
-          out) changed, or, where only the numbers did, {"type": "numbers", "usage", "spender", "agent_hours", "accounts",
-          "rows"}: the usage, the spender, the agent hours and the names of the accounts in sight as /api/hub gives them, and of each unit, by its key, what its row there holds of ROW. Each
-          stream opens with {"type": "code", "hub", "diffview", "landscape"}, the versions of the code each
+          out) changed, or, where only the numbers did, {"type": "numbers", "usage", "agent_hours", "accounts",
+          "rows"}: the usage, the agent hours and the names of the accounts in sight as /api/hub gives them, and of each unit, by its key, what its row there holds of ROW. Each
+          stream opens with {"type": "code", "hub", "diffview", "landscape", "drain"}, the versions of the code each
           page would be served now, and hears it again once that code changes on disk. A start, resume, move or
           fork under way is {"type": "launch", "phase", "unit", "ask"}: "phase" "environment" while the new
           window's shell loads the project's environment, then "session" once the base harness starts; "unit" the
@@ -1250,7 +1265,7 @@ ROUTES = (
     Route("POST", "/api/look", lambda h: h.hub.reports.look(h.json()),
           doc="""{"job"}: the user looked at that job's report, a line in ~/logs/looks.jsonl. Answers
           as GET /api/reports does."""),
-    Route("GET", "/landscape", lambda h: h.send_page(h.hub.landscape_page.read_bytes().replace(b"__CODE__", h.hub.landscape_version().encode())),
+    Route("GET", "/landscape", lambda h: h.send_page(h.hub.landscape_page.read_bytes().replace(b"__CODE__", h.hub.page_version(h.hub.landscape_page).encode())),
           doc="""the unfinished tickets of this host's trackers and its open sessions as a landscape, drawn as the page is
           opened, with the last drawing there meanwhile. Its address holds the view, which a link opens it at: ?view=land
           or hour (what an hour of the user's buys, "time" minutes long), "show" what is lit up, one id or several
@@ -1274,6 +1289,20 @@ ROUTES = (
           doc="""{"view", "by"?}: set the view on every open page, what "view" leaves out as it is and null as an address
           without it has it; with "by", a page saying what the user moved on it. Answers as GET /api/landscape does. The
           event streams say {"type": "landscape-view", "view", "by"}."""),
+    Route("GET", "/drain", lambda h: h.send_page(h.hub.drain_page_for(top_level(h.headers))),
+          doc="""what each subscription's week goes into, and how far down the drain may take it (--drain): ?budget= opens it at
+          one."""),
+    Route("GET", "/api/drain", lambda h: (200, h.hub.drain.told()),
+          doc="""{"state": what the drain said last, as its `status --json` has it, null before it did, "failed": why it is not
+          followed now, else ""}. /events and /events/pages say {"type": "drain", "state", "failed"} as either changes."""),
+    Route("POST", "/api/drain", lambda h: h.hub.drain.act(h.json()), token=True,
+          doc="""{"args"}, from the hub tab with its X-Hub-Token: run the drain's command with these words, the first of them set,
+          pause, resume, prompt or retry. Answers {"ok"}; 409 {"error"} with what it said where it refused."""),
+    Route("GET", "/api/drain/done?budget=&since=&before=", lambda h: h.hub.drain.done(*(h.query().get(key, [""])[0] for key in ("budget", "since", "before"))),
+          doc="""what the drain's `done --json` says of that budget and period."""),
+    Route("GET", "/api/drain/result?job=&item=", lambda h: h.hub.drain.result(*(h.query().get(key, [""])[0] for key in ("job", "item"))),
+          doc="""{"text"}: what came of one item of a job, as the drain's `results` has it. It is a model's text on text from
+          the web."""),
     Route("POST", "/api/serve", lambda h: h.hub.serving.share(h.json()), tool=no_page,
           doc="""{"path"}: from a local tool only, serve a page with what sits beside it, or a
           directory with everything under it, without making it a member. Answers {"url"}, at
@@ -1305,7 +1334,7 @@ ROUTES = (
           GET /api/hub then shows. Answers {"ok"}; 409 {"error": why} where one is under way or this hub asks for none, 502
           where the command failed."""),
     Route("GET", "/api/hub", lambda h: h.hub.hub_answer(),
-          doc="""{"units": [...], "usage": [...], "spender", "agent_hours", "accounts"}: the rail's index. Every unit, the numbered ones
+          doc="""{"units": [...], "usage": [...], "agent_hours", "accounts"}: the rail's index. Every unit, the numbered ones
           first in the rail's order, then the loose pages, then the ended, the latest turn first,
           then the dismissed, the latest used first, as /api/u/<key> has it but for its details:
           "members", "pages", "tickets" and "session_page", whose "digest" both have: the details
@@ -1313,8 +1342,7 @@ ROUTES = (
           of its pages that refuse to be framed, and "agent_opened_at", the times an agent opened
           a page of it since the unit's last visit. Beside the units, the newest "limits" of each
           account's plan, where a session has any, with the "name" of its profile and whether its
-          plan is "shared" where it is a declared one's; "spender", the quota spender's state where it
-          runs on this host (`quota-spender --help`), else null; "agent_hours", what this host
+          plan is "shared" where it is a declared one's; "agent_hours", what this host
           counts (--agent-hours), null before it has or where there are none, with "purposes", null where this host sorts
           none: the "result", "failed" and "running" that --sort-purposes says, and "can_sort", whether /api/sort-purposes starts one;
           "accounts", what each account's directory is called; "host", this host's name, and "peers", the hosts it relays.
@@ -1411,8 +1439,8 @@ ROUTES = (
           asking for its summary again: of its diffview watcher, or, with none running and no summary yet, of
           the hub itself; 409 where neither can"""),
     Route("GET", "/events/pages", lambda h: h.stream(pages=True),
-          doc="""an event stream for a diffview page or a landscape in no hub tab, and a program of the desktop's: the landscape
-          events, that of POST /api/queue/away, and
+          doc="""an event stream for a diffview page, a landscape or a drain's page in no hub tab, and a program of the desktop's: the
+          events of those two, that of POST /api/queue/away, and
           {"type": "page", "url", "saved": true} once the page's state file is written, and
           {"type": "page", "url", "watch"} with its watch record as GET answers it, once its watcher
           writes the record or exits; and the "code" events of /events"""),
@@ -1429,6 +1457,7 @@ ROUTES = (
           doc="""what every page the hub writes wears its colour scheme by."""),
     Route("GET", "/static/keys.js", lambda h: h.send(200, h.hub.programs.house_css.SCRIPTS["keys"].read_bytes(), "text/javascript; charset=utf-8"),
           doc="""what a page of the hub's own binds and shows its keys by."""),
+    Route("GET", "/static/drain/<name>", lambda h: h.send(*drain_code(h.rest))),
     Route("GET", "/static/fonts/<name>", lambda h: h.send(*house_font(h.rest)),
           doc="""the house fonts: `fonts.css` and the files it names."""),
     Route("GET", "/static/streams.js", lambda h: h.send(200, h.hub.streams.read_bytes().replace(b"__KEEPALIVE__", str(h.hub.keepalive).encode()),

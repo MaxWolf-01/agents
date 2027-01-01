@@ -51,6 +51,7 @@ for item in items:
         continue
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(os.write(os.open(here / "let-go", os.O_WRONLY | os.O_APPEND), b"x")))
     os.write(os.open(here / "claims", os.O_RDWR), f"{item} {os.getpid()} {os.getppid()}\\n".encode())
+    print(json.dumps({"title": f"item {item}"}), flush=True)
     said = json.dumps({"item": item, "title": f"item {item}"})
     if item in (here / "bad").read_text().split():
         print(said)
@@ -136,6 +137,22 @@ def desk(tmp_path: Path, awaited):
     desk.claims.close()
 
 
+@pytest.mark.full_path
+@pytest.mark.starts_process
+@pytest.mark.parametrize("goes", ["reader", "caller"])
+def test_a_command_on_another_host_ends_with_its_reader_or_its_caller(tmp_path: Path, goes: str) -> None:
+    (tmp_path / "ssh").write_text('#!/bin/sh\necho $$\nexec sleep 600\n')
+    (tmp_path / "ssh").chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k != "DRAIN_DIR"} | {"DRAIN_HOST": "pc", "XDG_STATE_HOME": str(tmp_path), "MACHINES_FILE": str(tmp_path / "none.json"), "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    with subprocess.Popen([DRAIN, "watch"], stdout=subprocess.PIPE, text=True, env=env) as watch:
+        try:
+            with open(os.pidfd_open(int(watch.stdout.readline()))) as ssh:
+                watch.stdout.close() if goes == "reader" else watch.terminate()
+                assert select.select([ssh], [], [], 20)[0], "the ssh goes on"
+        finally:
+            watch.terminate()
+
+
 def running(n: int):
     return lambda state: len(state["budgets"][BUDGET]["items"]) == n
 
@@ -175,7 +192,8 @@ def test_a_pause_starts_nothing_more_and_a_stop_ends_what_runs_until_it_is_resum
         fcntl.flock(gate, fcntl.LOCK_EX)
         desk.drain("set", BUDGET, "--rate", "100000", "--until", "97")
         desk.start()
-        desk.claim()
+        item, _, _ = desk.claim()
+        desk.until(lambda s: [i["title"] for i in s["budgets"][BUDGET]["items"]] == [f"item {item}"], "the title of what runs")
         desk.drain("stop", "--why", "a game")
         assert desk.paid() == Counter()
         desk.until(running(0), "nothing running")
@@ -231,15 +249,16 @@ WEEK = 7 * 86400.0
 
 class Week:
     """A budget's week run forward by a stand-in clock: an item of each job costs its points and lasts its seconds, its
-    points are used evenly while it runs, and max uses `his` points an hour beside them. The meter says nothing in
+    points are used evenly while it runs, and max uses `his` points an hour beside them until `gone`. The meter says nothing in
     `silent` and takes `lag` seconds to answer, and an item started in `offline` finds no connection when it is done and
     costs nothing. `before` points were used when it begins, and where `five` is given, so many fill a five-hour window."""
 
     def __init__(self, rate: float, until: float, costs: dict[str, tuple[float, float]], his: float = 0,
                  silent: tuple[float, float] = (0, 0), offline: tuple[float, float] = (0, 0), lag: float = 0,
-                 before: float = 0, five: float | None = None):
+                 before: float = 0, five: float | None = None, gone: float = float("inf")):
         self.state, self.jobs = drain.State(), {name: drain.Job(name, ("x",), (BUDGET,)) for name in costs}
         self.now, self.costs, self.his, self.silent, self.offline = 1000.0, costs, his, silent, offline
+        self.his_end = gone
         self.lag, self.asked = lag, None  # the reading the meter has yet to give
         self.gone: set[str] = set()
         self.before, self.five, self.window = before, five, (self.now, before)  # when the five-hour window began, and what was used by then
@@ -251,8 +270,11 @@ class Week:
         self.state.fold({"at": self.now, "who": "loop", "type": kind, "why": "", **fields})
 
     def used(self) -> float:
-        return self.before + self.his * (self.now - 1000) / 3600 + sum(
+        return self.before + self.by_him() + sum(
             self.costs[job][0] * min((self.now - at) / self.costs[job][1], 1) for job, at in self.starts)
+
+    def by_him(self) -> float:
+        return self.his * (min(self.now, self.his_end) - 1000) / 3600
 
     def five_hour(self) -> dict | None:
         if self.five is None:
@@ -332,13 +354,14 @@ def test_a_week_at_half_a_day_before_its_reset_ends_above_90_inside_the_five_hou
 
 class Weeks:
     """The budget over whole weeks run forward by a stand-in clock, its log a list: the loop's own functions say when the meter is
-    asked and what starts. max uses `his` points an hour in the first two days of a week, an item is `cost` points in
+    asked and what starts. `his` is what max uses in points an hour, by the hour of the week or as one number for its first two days, an item is `cost` points in
     `lasts` seconds, and the meter fails while `fails` holds of the hours since the start."""
 
-    def __init__(self, cost: float, his: float, lasts: float = 900, fails: Callable[[float], bool] = lambda hours: False):
+    def __init__(self, cost: float, his: float | Callable[[float], float], lasts: float = 900, fails: Callable[[float], bool] = lambda hours: False, tick: int = 60):
         self.log, self.state, self.now, self.asked = [], drain.State(), 0.0, float("-inf")
         self.jobs = {"reviews": drain.Job("reviews", ("x",), (BUDGET,))}
-        self.cost, self.his, self.lasts, self.fails = cost, his, lasts, fails
+        self.cost, self.his, self.lasts, self.fails = cost, his if callable(his) else lambda hour: his if hour < 48 else 0, lasts, fails
+        self.tick = tick  # seconds a step takes
         self.used, self.ended, self.daily = 0.0, [], []
 
     def append(self, kind: str, who: str, why: str = "", **fields: object) -> None:
@@ -352,12 +375,12 @@ class Weeks:
             self.state.fold(event)
 
     def run(self, hours: float) -> None:
-        for _ in range(int(hours * 60)):
+        for _ in range(int(hours * 3600 / self.tick)):
             self.step()
 
     def step(self) -> None:
-        self.now += 60
-        self.used += self.cost * len(self.state.runs) * 60 / self.lasts + (self.his / 60 if self.now % WEEK < 2 * 86400 else 0)
+        self.now += self.tick
+        self.used += self.cost * len(self.state.runs) * self.tick / self.lasts + self.his(self.now % WEEK / 3600) * self.tick / 3600
         if self.now % 86400 == 0:
             self.daily.append(self.used)
         if self.now % WEEK == 0:
@@ -422,6 +445,46 @@ def test_what_an_outage_left_undone_is_spread_over_what_is_left() -> None:
     assert 97 - weeks.used == pytest.approx(left / 2, rel=0.05), "half the time that was left is over"
     weeks.run(39)
     assert not [h for h in weeks.starts() if 50.3 < h < 90] and 95.5 < weeks.ended[0] <= 97 + 1e-6
+
+
+TEAM = st.lists(st.floats(0, 3), min_size=14, max_size=14)  # points an hour, by the half day
+
+
+@settings(max_examples=10, deadline=None)
+@given(team=TEAM, cost=st.floats(0.2, 3), lasts=st.sampled_from([300, 900, 3600]))
+@example(team=[3] + [0] * 13, cost=1, lasts=900)
+@example(team=[0] * 7 + [3] + [0] * 6, cost=1, lasts=900)
+def test_a_limit_to_the_line_never_takes_the_week_above_the_share_of_it_that_has_passed(team: list[float], cost: float, lasts: int) -> None:
+    his = lambda hour: team[int(hour // 12) % 14]
+    weeks = Weeks(cost, his, lasts, tick=300)
+    weeks.jobs = {"reviews": drain.Job("reviews", ("x",), (BUDGET,), points=cost)}
+    drain.limit(weeks, BUDGET, "hypervisor", "", until=97.0, line=True, words="at or below the line")
+    teams, started = 0.0, 0
+    for step in range(1, 168 * 12):
+        weeks.step()
+        teams += his(step / 12) / 12
+        if len(weeks.starts()) > started:
+            started = len(weeks.starts())
+            # What was started counts whole. The reading is of this step, so it holds all that the team used.
+            assert weeks.state.readings[BUDGET]["at"] == weeks.now
+            assert teams + started * cost <= min(100 * step / (168 * 12), 97) + 1e-6
+    if teams < 80:
+        assert weeks.used > 97 - 2 * cost - 1.5, "and what the team leaves is used"
+
+
+def test_what_is_free_below_the_line_goes_at_once_and_what_is_above_it_waits_for_the_line() -> None:
+    hour = lambda share: share * 1.68
+    behind = Weeks(0.5, his=lambda h: 2 if h < 10 else 0)
+    behind.run(hour(30))
+    drain.limit(behind, BUDGET, "max", "", until=97.0, line=True, words=None)
+    behind.run(6)
+    assert behind.used == pytest.approx(100 * (hour(30) + 6) / 168, abs=1.5), "10 points were free"
+    ahead = Weeks(0.5, his=lambda h: 4.5 if h < 10 else 0)
+    drain.limit(ahead, BUDGET, "max", "", until=97.0, line=True, words=None)
+    ahead.run(hour(30))
+    assert ahead.starts() == [] and ahead.used == pytest.approx(45, abs=0.1)
+    ahead.run(hour(20))
+    assert hour(45) < ahead.starts()[0] < hour(46.5)
 
 
 def test_a_budget_nothing_is_set_for_never_starts_though_its_week_goes_unused() -> None:
@@ -499,6 +562,56 @@ def test_an_item_that_ends_just_after_the_reset_does_not_read_as_free() -> None:
     past.read(1120, used=0)
     past.start(1130, "next")
     assert past.decide(1200).why == "the first item of videos shows what one costs"
+
+
+@settings(max_examples=15, deadline=None)
+@given(rate=st.floats(5, 10), cost=COSTS, his=st.floats(5, 10), worked=st.floats(0.2, 0.4))
+@example(rate=6, cost=(0.25, 1011), his=9, worked=0.375)  # he stopped partway through a stretch that holds most of the work
+def test_the_points_max_used_beside_less_than_half_of_the_drains_work_are_not_the_drains(rate, cost, his, worked) -> None:
+    hours = 30 / rate
+    week = Week(rate, 100, {"stand-in": cost}, his, gone=1000 + worked * hours * 3600)
+    while week.now < 1000 + hours * 3600 and week.used() < 95:
+        week.step()
+    by_drain = week.used() - week.by_him()
+    # What an item costs is read over stretches of two points, and few points make few stretches, one of them partly his.
+    assert abs(drain.whose(week.state, BUDGET, week.now)["drained"] - by_drain) <= 0.1 * by_drain + (2 if by_drain >= 8 else 6)
+
+
+def test_two_jobs_side_by_side_split_what_the_week_rose_by() -> None:
+    both = [drain.Span(at, 3, {f"v{at}": ("videos", 60), f"p{at}": ("pictures", 60)}) for at in range(10)]
+    alone = [drain.Span(at, 1, {f"v{at}": ("videos", 60)}) for at in range(10, 20)]
+    found = drain.told_apart([*both, *alone]).used(0)
+    assert found == {"videos": pytest.approx(19, abs=1), "pictures": pytest.approx(18, abs=1)}  # the span at 0 is not since 0
+
+
+def test_the_work_that_waits_is_what_was_counted_less_what_was_done_since_at_what_an_item_costs() -> None:
+    week = Week(20, 100, {"videos": (0.5, 600)})
+    waits = lambda: [w["points"] for w in drain.queued(week.state, week.jobs, BUDGET, week.now)]
+    assert waits() == [None]  # nobody has counted yet
+    week.fold("left", job="videos", budget=BUDGET, new=3, backfill=97)
+    while week.state.done.get("videos", 0) < 20:
+        week.step()
+    assert waits() == [pytest.approx(80 * 0.5, rel=0.1)]
+    week.fold("end", run=next(iter(week.state.runs)), outcome="failed", item="x", title=None, error="refused")
+    assert waits() == [pytest.approx(80 * 0.5, rel=0.1)]
+    week.fold("plan", **{"from": None, "to": {BUDGET: [{"job": "videos", "items": 30}, {"job": "videos", "items": 10}, {"job": "gone", "items": None}]}})
+    assert waits() == [pytest.approx(40 * 0.5, rel=0.1)]
+    week.fold("plan", **{"from": None, "to": {BUDGET: [{"job": "videos", "items": 30}, {"job": "videos", "items": None}]}})
+    assert waits() == [pytest.approx(80 * 0.5, rel=0.1)], "no item counts twice"
+    work = drain.queued(week.state, week.jobs, BUDGET, week.now)
+    assert drain.top_speed(week.state, BUDGET, work) == pytest.approx(12 * 0.5 * 6, rel=0.1), "twelve at once, each six times an hour"
+    week.fold("left", job="videos", budget=BUDGET, new=0, backfill=0)
+    assert waits() == []
+
+
+def test_a_job_that_got_dearer_is_counted_at_its_new_cost_once_most_of_a_week_ran_at_it() -> None:
+    state, half_hour, used = drain.State(), 1800, 0.0
+    state.fold({"at": 0, "who": "loop", "type": "start", "why": "", "run": "a", "budget": BUDGET, "job": "videos", "entry": None})
+    for n in range(1, 781):
+        used += 0.05 if n <= 600 else 0.25
+        state.fold({"at": n * half_hour, "who": "loop", "type": "reading", "why": "", "read_at": n * half_hour,
+                    "budgets": {BUDGET: {"used": used, "resets_at": None, "five_hour": None}}})
+    assert drain.told_apart(state.spans[BUDGET]).used(732 * half_hour)["videos"] == pytest.approx(12)
 
 
 def test_from_a_pause_on_nothing_starts_and_from_a_resume_on_it_goes_on() -> None:
@@ -583,6 +696,17 @@ def says_of(own, budget: str = BUDGET) -> str:
     return json.loads(own.says("status", "--json"))["budgets"][budget]["says"]
 
 
+def test_a_watch_ends_once_nobody_reads_it(own) -> None:
+    there, here = os.pipe()
+    own.monkeypatch.setattr(sys, "stdout", os.fdopen(here, "w"))
+    watch = threading.Thread(target=drain.Watch().run, daemon=True)
+    watch.start()
+    with os.fdopen(there) as lines:
+        assert set(json.loads(lines.readline())["budgets"]) == set(drain.BUDGETS)
+    watch.join(20)
+    assert not watch.is_alive()
+
+
 def test_every_change_is_a_line_that_says_who_changed_what_and_why(own) -> None:
     own.job("videos", VIDEOS)
     own.says("set", BUDGET, "--rate", "25", "--until", "60", "--who", "max", "--why", "a day off")
@@ -645,7 +769,7 @@ def test_a_budget_says_what_keeps_it_from_starting(own) -> None:
 def test_his_words_become_a_limit_that_says_which_words_and_how_they_were_read(own) -> None:
     own.job("videos", VIDEOS)
     now = time.mktime((2027, 1, 7, 12, 0, 0, 0, 0, -1))
-    own.monkeypatch.setattr(drain, "time", SimpleNamespace(time=lambda: now, strftime=time.strftime, localtime=time.localtime))
+    own.monkeypatch.setattr(drain, "time", SimpleNamespace(time=lambda: now, strftime=time.strftime, localtime=time.localtime, monotonic=time.monotonic))
     read(10, resets_in=6 * 86400)
     own.says("prompt", "You may use up to 60 % of Gemini\nuntil Sunday evening, then leave it", "--who", "max")
     assert "  read as: the hypervisor has not said yet\n" in own.says("status")
@@ -664,6 +788,46 @@ def test_his_words_become_a_limit_that_says_which_words_and_how_they_were_read(o
     assert says_of(own) == "off: the time of its limit is over", "with no loop to end it, too"
     own.says("prompt", "leave it all")
     assert json.loads(own.says("status", "--json"))["read_as"] is None
+
+
+def test_a_budget_above_the_line_says_so_and_when_its_next_item_may_start(own) -> None:
+    own.job("videos", VIDEOS)
+    now = time.mktime((2027, 1, 7, 12, 0, 0, 0, 0, -1))
+    own.monkeypatch.setattr(drain, "time", SimpleNamespace(time=lambda: now, strftime=time.strftime, localtime=time.localtime))
+    own.says("prompt", "let's keep it at or below the line of %week passed")
+    said = own.says("set", BUDGET, "--until", "97", "--line", "--who", "hypervisor", "--words", "at or below the line of %week passed")
+    assert said == f"{BUDGET}: up to 97 each week, never above the share of the week that has passed\n"
+    day = WEEK / 7
+    read(60, resets_in=3.5 * day)
+    # 61 points are 11 above the half of the week that is gone: 18 h 28 min.
+    assert says_of(own) == ("at the line: 60.0 points are used and 0.0 running, with 50.0 % of the week gone; "
+                            "the next item, videos at about 1.0 points, may start Fri 06:28")
+    read(48, resets_in=3.5 * day)
+    assert says_of(own) == "videos is next"
+    put("start", run="a", budget=BUDGET, job="videos", entry=None)
+    now += 60
+    put("end", run="a", outcome="done", item="1", title="one", error=None)
+    now += 120
+    read(49.5, resets_in=3.5 * day)
+    put("start", run="b", budget=BUDGET, job="videos", entry=None)
+    # What one costs: the 1.5 points it rose by, and the 0.1 a reading of Gemini may leave unseen.
+    # With both items 52.7 points, which the line is at 4 h 32 min after 12:03.
+    assert "49.5 points are used and 1.6 running" in says_of(own) and "videos at about 1.6 points, may start Thu 16:35" in says_of(own)
+    put("reading", read_at=now, budgets={BUDGET: {"used": 0, "resets_at": None, "five_hour": None}})
+    assert says_of(own) == "at the line, which stands at 0 until somebody's first use begins the week"
+    own.says("set", BUDGET, "--until", "97", "--line", "--rate", "2", "--who", "max")
+    assert "the week that has passed, 2 points an hour\n" in own.says("status")
+    assert json.loads(own.says("status", "--json"))["budgets"][BUDGET]["line"] is True
+    own.says("set", BUDGET, "--until", "97", "--who", "max")
+    assert json.loads(own.says("status", "--json"))["budgets"][BUDGET]["line"] is False, "a limit is set whole"
+
+
+def test_a_rate_still_paces_what_is_free_below_the_line() -> None:
+    weeks = Weeks(0.5, his=0)
+    weeks.run(84)
+    drain.limit(weeks, BUDGET, "max", "", until=97.0, line=True, rate=1.0, words=None)
+    weeks.run(20)
+    assert 17 < weeks.used <= 20.5
 
 
 def test_a_limit_set_by_hand_stands_until_the_words_or_the_limit_change(own) -> None:
@@ -688,6 +852,59 @@ def test_a_limit_set_by_hand_stands_until_the_words_or_the_limit_change(own) -> 
     assert of() == [60, "words"]
     own.says("set", BUDGET, "--until", "0", "--who", "max")
     assert says_of(own) == "off: it was set to 0 by hand" and f"{BUDGET}: unread; off\n" in own.says("status")
+
+
+IN_WORDS = [
+    # the prompt, which of its words the limit was read from, and the prompt once Gemini is dragged
+    ("", None, "{said}"),
+    ("Videos first.", None, "Videos first.\n{said}"),
+    ("Gemini down to a tenth\nby Friday evening. Videos first.", "gemini down to a tenth by friday evening.", "{said} Videos first."),
+    ("Be quiet by night, gemini down to a tenth, videos first.", "gemini down to a tenth", "Be quiet by night, {said}, videos first."),
+    ("Take gemini down to a tenth for the videos.", "gemini down to a tenth", "{said} for the videos."),
+    ("Take Gemini down to 40% each week, at 2.5 points an hour. Videos first.\nLeave Gemini alone.", None, "{said} Videos first."),
+    ("Leave agy Claude alone.", None, "Leave agy Claude alone.\n{said}"),
+]
+
+
+@pytest.mark.parametrize(("prompt", "quote", "after"), IN_WORDS)
+def test_a_limit_set_in_words_stands_in_the_prompt_where_the_words_it_was_read_from_stood(own, prompt: str, quote: str | None, after: str) -> None:
+    own.says("prompt", prompt)
+    if quote:
+        own.says("set", BUDGET, "--until", "90", "--words", quote, "--who", "hypervisor")
+    own.says("set", BUDGET, "--until", "97", "--by", "2100-01-08 18:00", "--in-words")
+    said = "Take Gemini down to 3% by Fri 8 Jan 18:00."
+    if any(on in after for on in ("{said},", "{said} for")):  # within a sentence it goes on as one
+        said = (said if after.startswith("{said}") else "t" + said[1:]).removesuffix(".")
+    whole = after.format(said=said)
+    assert own.says("prompt") == whole.rstrip() + "\n"
+    budget = json.loads(own.says("status", "--json"))["budgets"][BUDGET]
+    assert (budget["until"], budget["from"], budget["words"] in whole) == (97, "words", True)
+    own.says("set", BUDGET, "--until", "97", "--by", "2100-01-08 18:00", "--in-words")
+    assert own.says("prompt") == whole.rstrip() + "\n", "said again, it stands as it was"
+    # The next one takes its place, and the words max wrote around it stay.
+    own.says("set", BUDGET, "--until", "50", "--rate", "1000", "--in-words")
+    assert own.says("prompt").strip() == whole.replace("3% by Fri 8 Jan 18:00", "50% each week, as fast as you can").strip()
+    own.says("set", BUDGET, "--until", "0", "--in-words")
+    assert own.says("prompt").count("eave Gemini alone") == 1 and "down to 50%" not in own.says("prompt")
+
+
+def test_a_budget_whose_words_went_with_anothers_keeps_its_limit_in_a_sentence_of_its_own(own) -> None:
+    own.says("prompt", "Everything down to a fifth each week. Videos first.")
+    for budget in (BUDGET, "claude/personal"):
+        own.says("set", budget, "--until", "80", "--words", "Everything down to a fifth each week.", "--who", "hypervisor")
+    own.says("set", BUDGET, "--until", "97", "--in-words")
+    assert own.says("prompt") == "Take Gemini down to 3% each week. Take Claude down to 20% each week. Videos first.\n"
+    budgets = json.loads(own.says("status", "--json"))["budgets"]
+    assert [(budgets[b]["until"], budgets[b]["words"]) for b in (BUDGET, "claude/personal")] == [
+        (97, "Take Gemini down to 3% each week."), (80, "Take Claude down to 20% each week.")]
+    assert [b for b in budgets if budgets[b]["shared"]] == ["claude/helferline"]
+    own.says("set", "claude/personal", "--until", "80", "--line", "--in-words")
+    own.says("set", "claude/personal", "--until", "70", "--line", "--in-words")
+    assert own.says("prompt") == "Take Gemini down to 3% each week. Take Claude down to 30% each week, never ahead of the week. Videos first.\n"
+    assert json.loads(own.says("status", "--json"))["budgets"]["claude/personal"]["line"]
+    # The hypervisor may still read max's words anew.
+    own.says("set", BUDGET, "--until", "90", "--words", "Take Gemini down to 3% each week.", "--who", "hypervisor")
+    assert "give one of them" in own.refuses("set", BUDGET, "--until", "90", "--words", "Videos first.", "--in-words")
 
 
 def test_a_plan_is_worked_through_in_its_order_and_a_job_without_one_runs_on_the_budget_it_prefers(own) -> None:
@@ -740,6 +957,104 @@ def test_the_status_reads_as_a_page_of_what_there_is(own) -> None:
                  "the last reading failed: signed out", "claude/personal: 2 new, 7 older left", "the hypervisor could not be told: no hv here",
                  f"the plan names videos on {BUDGET}, which no job file allows", "broken.toml: budgets are claude/personal", "  videos since "):
         assert line in said
+
+
+def test_what_was_done_in_a_period_says_what_it_cost_what_failed_and_what_was_kept_of_it(own) -> None:
+    clock = [drain.time.time() - 7200]
+    own.monkeypatch.setattr(drain.time, "time", lambda: clock[0])
+    own.job("videos", VIDEOS)
+    done = lambda *args: json.loads(own.says("done", BUDGET, *args, "--json"))
+    day = lambda at: drain.datetime.fromtimestamp(at).isoformat()
+
+    def ran(run: str, item: str | None, outcome: str = "done", budget: str = BUDGET) -> None:
+        put("start", run=run, budget=budget, job="videos", entry=None)
+        clock[0] += 60
+        put("end", run=run, outcome=outcome, item=item, title=item and f"title {item}", error=None if outcome == "done" else "no captions")
+
+    read(10, resets_in=20000)
+    ran("a", "early")
+    read(11, resets_in=20000)
+    clock[0] += 3600
+    began = clock[0]
+    assert own.says("done", BUDGET, "--since", day(began - 1800)).strip().endswith("nothing")
+    read(13, resets_in=16000)
+    ran("other", "elsewhere", budget="claude/personal")
+    for i, (item, outcome) in enumerate([("one", "done"), ("bad", "failed"), ("again", "failed"), ("again", "done"), ("bad", "failed"), ("bad", "failed"), (None, "failed")]):
+        ran(str(i), item, outcome)
+    read(20, resets_in=15000)
+    kept = own.home / "state/results/videos/one.md"
+    kept.parent.mkdir(parents=True)
+    kept.write_text('---\nitem: "one"\ntitle: "title one"\n---\n\nIts text.\n')
+    found = done("--since", day(began - 1))
+    assert found["jobs"] == [{"job": "videos", "done": 2, "points": 7}]
+    assert sorted((b["job"] or "", b["points"]) for b in found["bins"]) == [("", 2), ("videos", 7)]
+    assert found["failed"] == [{"job": "videos", "item": "bad", "title": "title bad", "error": "no captions", "times": 3, "aside": True},
+                               {"job": "videos", "item": None, "title": None, "error": "no captions", "times": 1, "aside": False}]
+    assert [(i["title"], i["result"]) for i in found["items"]] == [("title again", False), ("title one", True)]
+    assert [i["title"] for i in done("--before", day(began))["items"]] == ["title early"]
+    said = own.says("done", BUDGET)
+    assert "videos: 3 done for 8.0 points" in said and "everybody else: 2.0 points" in said
+    assert "failed 3 times, set aside: videos title bad: no captions" in said and "failed 1 times: videos: no captions" in said
+
+
+def test_a_week_before_the_last_is_told_whole_and_by_when_it_was_used(own) -> None:
+    began = drain.time.time() // 3600 * 3600 - 15 * 86400
+    clock = [began]
+    own.monkeypatch.setattr(drain.time, "time", lambda: clock[0])
+    own.job("videos", VIDEOS)
+    read(10, resets_in=began + 5 * 86400 - clock[0])
+    for run, hours, used in (("a", 1, 13), ("b", 7, 18)):
+        clock[0] = began + hours * 3600
+        put("start", run=run, budget=BUDGET, job="videos", entry=None)
+        clock[0] += 600
+        put("end", run=run, outcome="done", item=run, title=run, error=None)
+        read(used, resets_in=began + 5 * 86400 - clock[0])
+    clock[0] = began + 15 * 86400
+    read(1, resets_in=WEEK)
+    day = lambda at: drain.datetime.fromtimestamp(at).isoformat()
+    found = json.loads(own.says("done", BUDGET, "--since", day(began - 1), "--before", day(began + 86400), "--json"))
+    assert ([i["title"] for i in found["items"]], [used for _, used in found["course"]]) == (["b", "a"], [10, 13, 18])
+    assert [(round((b["at"] - began) / 3600), b["job"]) for b in found["bins"] if b["job"]] == [(0, "videos"), (6, "videos")]
+
+
+def test_items_that_failed_before_they_said_their_id_are_told_apart_by_title(own) -> None:
+    own.job("videos", VIDEOS)
+    for run, title in (("a", "Kites"), ("b", "Maps"), ("c", "Kites")):
+        put("start", run=run, budget=BUDGET, job="videos", entry=None)
+        put("end", run=run, outcome="failed", item=None, title=title, error="still running after 60 minutes")
+    failed = json.loads(own.says("done", BUDGET, "--json"))["failed"]
+    assert [(f["title"], f["times"]) for f in failed] == [("Kites", 2), ("Maps", 1)]
+
+
+def test_the_readings_of_a_week_are_kept_at_each_point_with_the_last_of_them(own) -> None:
+    course = lambda: [used for _, used in json.loads(own.says("done", BUDGET, "--json"))["course"]]
+    for used in (10, 10.4, 10.8, 11.2, 12.4, 12.9):
+        read(used)
+    assert course() == [10, 11.2, 12.4, 12.9]
+    read(0, resets_in=WEEK)
+    read(0.5, resets_in=WEEK)
+    assert course() == [10, 11.2, 12.4, 12.9, 0, 0.5]
+
+
+@pytest.mark.parametrize("before", [90, 1])
+def test_a_new_week_counts_only_what_the_drain_used_of_it(own, before: float) -> None:
+    clock = [drain.time.time() - 60]
+    own.monkeypatch.setattr(drain.time, "time", lambda: clock[0])
+    read(before, resets_in=30)
+    put("start", run="a", budget=BUDGET, job="videos", entry=None)
+    clock[0] += 60
+    put("end", run="a", outcome="done", item="a", title="a", error=None)
+    read(2, resets_in=WEEK - 30)
+    budget = json.loads(own.says("status", "--json"))["budgets"][BUDGET]
+    assert (budget["drained"], budget["own"], budget["course"]) == (2, 0, [[round(clock[0]), 2]])
+    assert "  2.0 of what is used is the drain's" in own.says("status")
+
+
+def test_everybody_elses_pace_is_taken_over_a_day_at_least(own) -> None:
+    read(12, resets_in=WEEK - 3600)
+    assert json.loads(own.says("status", "--json"))["budgets"][BUDGET]["own"] == 0.5
+    read(48, resets_in=WEEK - 4 * 86400)
+    assert json.loads(own.says("status", "--json"))["budgets"][BUDGET]["own"] == 0.5
 
 
 @pytest.mark.parametrize(("text", "why"), [
@@ -897,7 +1212,7 @@ class Stand:
 
         monkeypatch.setattr(drain.subprocess, "Popen", Process)
         monkeypatch.setattr(drain.selectors, "DefaultSelector", Selector)
-        monkeypatch.setattr(drain, "time", SimpleNamespace(time=lambda: self.now, strftime=time.strftime, localtime=time.localtime))
+        monkeypatch.setattr(drain, "time", SimpleNamespace(time=lambda: self.now, strftime=time.strftime, localtime=time.localtime, monotonic=lambda: self.now))
         monkeypatch.setattr(drain, "GRACE", 0)
         monkeypatch.setattr(os, "pidfd_open", self.pidfd)
         monkeypatch.setattr(os, "killpg", lambda pid, sig: self.die(pid) if pid in self.runners else
@@ -1092,7 +1407,57 @@ def test_how_an_item_ended_is_in_the_log(desktop: Desktop, answer: object, outco
     desktop.stand.run(lambda: bool(desktop.log("end")))
     end = desktop.log("end")[0]
     assert (end["outcome"], end["error"]) == (outcome, error)
-    assert answer is not None or 60 * 60 * 1000 in waits, "an hour, in poll's milliseconds"
+    assert answer is not None or 3_600_000 in waits, "an hour, in poll's milliseconds"
+
+
+def test_what_runs_is_named_once_it_has_said_its_title_and_by_its_job_until_then(desktop: Desktop) -> None:
+    own, seen, waits, poll = desktop.own, [], [], select.poll
+    says = iter(['reading the page\n[1]\n{"title": 7}\n{"title": "Kites of', ' the 1920s"}\n', '{"title": "Maps"}\n'])
+
+    class Poll:
+        """A poll(2) where the runner would wait: it is looked at, then the command says more, and at the end nothing."""
+
+        def __init__(self):
+            self.real = poll()
+            self.register = self.real.register
+
+        def poll(self, within: float | None) -> list:
+            if (ready := self.real.poll(0)) or not within:
+                return ready
+            waits.append(within)
+            desktop.stand.now += 60
+            [item] = json.loads(own.says("status", "--json"))["budgets"][BUDGET]["items"]
+            [line] = [line for line in own.says("status").splitlines() if " since " in line]
+            seen.append((item["title"], line.split(" since ")[0].strip()))
+            if (said := next(says, None)) is None:
+                return []
+            with (drain.DIR / "runs" / f"{item['run']}.out").open("a") as out:
+                out.write(said)
+            return self.poll(within)
+
+    own.monkeypatch.setattr(drain.select, "poll", Poll)
+    desktop.answers["one"] = None
+    own.says("set", BUDGET, "--rate", "1", "--until", "97")
+    desktop.stand.run(lambda: bool(desktop.log("end")))
+    unnamed, named = (None, "stand-in"), ("Kites of the 1920s", "stand-in Kites of the 1920s")
+    assert seen[:3] == [unnamed, unnamed, named]
+    assert waits[:3] == [3_600_000, 3_540_000, 3_480_000], "what it says gives it no more time"
+    [failed] = json.loads(own.says("done", BUDGET, "--json"))["failed"]
+    assert failed["error"] == "still running after 60 minutes"
+
+
+def test_an_item_is_done_on_a_host_that_can_watch_no_more_files(desktop: Desktop) -> None:
+    watch = drain.watch_writes
+
+    def full(path: Path, *mask: int) -> int:
+        if path.suffix == ".out":
+            raise OSError(24, "Too many open files")
+        return watch(path, *mask)
+
+    desktop.own.monkeypatch.setattr(drain, "watch_writes", full)
+    desktop.own.says("set", BUDGET, "--rate", "1", "--until", "97")
+    desktop.stand.run(lambda: bool(desktop.log("end")))
+    assert desktop.log("end")[0]["outcome"] == "done"
 
 
 def open_fds() -> dict[str, str]:
@@ -1484,6 +1849,9 @@ def test_every_job_of_this_repo_loads_and_those_on_antigravity_are_the_ones_clea
     # A name more is max's decision. What these read is public text, and of his private repos what drain/read-public reviews.
     assert {name for name, job in jobs.items() if BUDGET in job.budgets} == {"papers", "posts", "reviews", "talks", "videos"}
     assert {name for name, job in jobs.items() if "agy/3p" in job.budgets} == {"papers", "posts", "reviews"}
+    # A team's plan: public text alone, and last, once the budgets of max's own have nothing for it.
+    assert {name: job.budgets for name, job in jobs.items() if "claude/helferline" in job.budgets} == dict.fromkeys(
+        ("posts", "reviews"), ("agy/gemini", "agy/3p", "claude/helferline"))
 
 
 @pytest.mark.parametrize(("week", "why"), [*((week, "the meter said ") for week in (
@@ -1590,11 +1958,12 @@ def test_a_watch_prints_a_line_a_change_and_none_where_nothing_changed(own, caps
     changes = iter([lambda: own.says("prompt", "videos"), lambda: put("left", job="x", budget=BUDGET, new=1, backfill=0)])
     seen = []
 
-    def change(*_) -> None:
+    def change(log: list[int], **_) -> list[int]:
         seen.append(capsys.readouterr().out)
         if not (do := next(changes, None)):
             raise KeyboardInterrupt
         do()
+        return log
 
     own.monkeypatch.setattr(drain, "readable", change)
     assert own.refuses("watch") == ""
@@ -1612,6 +1981,7 @@ def test_a_run_whose_end_stands_in_the_log_twice_ended_once(own) -> None:
     put("start", run="a", budget=BUDGET, job="videos", entry=None)
     for _ in range(2):
         put("end", run="a", outcome="done", item="1", title="one", error=None)
+        put("title", run="a", title="one")
     assert json.loads(own.says("status", "--json"))["jobs"]["videos"]["done"] == 1
 
 
@@ -1640,7 +2010,7 @@ def test_on_another_host_than_the_drains_a_command_becomes_the_same_one_there(ow
     own.monkeypatch.setattr(drain, "LOCALTIME", own.home / "localtime")
     own.monkeypatch.setattr(drain.Path, "home", lambda: DRAIN.parents[1])
     went = []
-    own.monkeypatch.setattr(drain.subprocess, "call", lambda words: went.append(words) or 5)
+    own.monkeypatch.setattr(drain, "relayed", lambda words: went.append(words) or 5)
     with pytest.raises(SystemExit) as ended:
         own.says("prompt", "it's $HOME; first")
     *_, host, order = went[0]
@@ -1688,7 +2058,7 @@ def test_a_command_refused_under_a_lead_that_is_over_goes_to_the_machine_that_le
         return drain.leading.REFUSED
 
     moves = iter([("laptop", 3), (os.uname().nodename, 4)])
-    own.monkeypatch.setattr(drain.subprocess, "call", call)
+    own.monkeypatch.setattr(drain, "relayed", call)
     own.monkeypatch.setattr(drain.leading, "ask_around", lambda *_: leads(own, *next(moves)))
     assert own.says("prompt") == "none\n", "that one is this machine"
     assert went == [["2", "laptop", "pc"], ["3", "laptop", "pc"]]
@@ -1701,7 +2071,7 @@ def test_a_command_broken_off_on_another_host_ends_quietly(own) -> None:
     def interrupted(words: list[str]) -> int:
         raise KeyboardInterrupt
 
-    own.monkeypatch.setattr(drain.subprocess, "call", interrupted)
+    own.monkeypatch.setattr(drain, "relayed", interrupted)
     with pytest.raises(SystemExit) as ended:
         own.says("watch")
     assert ended.value.code == 130

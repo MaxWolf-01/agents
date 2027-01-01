@@ -14,7 +14,8 @@ that file, the personal account. It reads an account's week from the rate-limit 
 that account's setup-token (`claude_account_token <account>`, ~/.dotfiles/nix/home/claude-accounts.sh); that token may not read
 the usage endpoint `clawd quota` asks. The headers are undocumented: a reply without them is an error, which keeps the
 last reading and starts nothing new. The line is `100 × (1 − t/168)` percent for `t` hours until the reset, from
-`window_hours` before it, and 100 from `all_in_hours` before it; before the window there is no drain. A drain is
+`window_hours` before it, and 100 from `all_in_hours` before it, but never for an account whose week others work on, which
+`to_the_line` in mx/skills/pick-model/kinds.toml lists; before the window there is no drain. A drain is
 named `<account>@<reset>`, and every ticket filed for it is filed by a commit carrying the trailer
 `Usage-drain: <drain id>`.
 
@@ -83,6 +84,7 @@ sys.dont_write_bytecode = True  # its cache would land in mx's directory
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mx/adapters"))
 from base_harness import FIVE_HOURS, Limit, for_model, keep_use  # noqa: E402
 
+KINDS = Path(__file__).resolve().parents[1] / "mx/skills/pick-model/kinds.toml"
 DOTFILES = Path.home() / ".dotfiles"
 DIR = Path(os.environ.get("QUOTA_SPENDER_DIR") or Path.home() / ".local/state/quota-spender")
 SETTINGS = Path(__file__).resolve().with_name("quota-spender.toml")
@@ -268,6 +270,12 @@ def load_accounts(path: Path) -> tuple:
     if bad := [a for a in accounts if not isinstance(a, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", a)]:
         die(f"the accounts {path} list names that are not an account's: {bad}")
     return accounts
+
+
+def settings_of(account: str, s: Settings) -> Settings:
+    """The settings as they hold for one account."""
+    held = f"claude/{account}" in tomllib.loads(KINDS.read_text())["limits"]["to_the_line"]
+    return replace(s, all_in_hours=0) if held else s
 
 
 # --- the decision
@@ -479,7 +487,7 @@ class Controller:
 
     def step(self) -> None:
         now, pause = time.time(), pause_state()
-        entries = [a.step(now, pause, self.s, self.tell) for a in self.accounts]
+        entries = [a.step(now, pause, settings_of(a.name, self.s), self.tell) for a in self.accounts]
         state = described({"pause": pause, "accounts": entries, "mode": most_active(pause, entries)})
         if {k: v for k, v in read_state().items() if k != "at"} != state:
             write_atomic(DIR / "state.json", json.dumps({"at": iso(now), **state}) + "\n")

@@ -75,9 +75,9 @@ def test_the_digest_leaves_out_what_the_tab_does_not_run(page: Path) -> None:
 def test_a_module_of_another_pages_directory_is_one_of_the_sources(page: Path) -> None:
     other = page / "other"
     other.mkdir()
-    (other / "main.ts").write_text("import {\n  said,\n} from '../words.ts';\nimport '../apart.ts';\n")
-    (page / "apart.ts").write_text("")
-    assert translation.sources(other) == [page / "apart.ts", other / "main.ts", page / "words.ts"]
+    (other / "main.ts").write_text("import {\n  said,\n} from '../words.ts';\nimport '../apart.js';\n")
+    (page / "apart.js").write_text("")
+    assert translation.sources(other) == [page / "apart.js", other / "main.ts", page / "words.ts"]
 
 
 def test_bun_is_the_one_on_path_else_the_checkouts_own(tmp_path: Path) -> None:

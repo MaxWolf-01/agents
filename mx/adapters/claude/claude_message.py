@@ -17,11 +17,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from base_harness import by_context, every_session, live_sessions, meant, read  # noqa: E402
+from base_harness import BY_TELL, by_context, every_session, live_sessions, meant, read  # noqa: E402
 
-HOLDS = ("SendMessage",)
-REASON = ("Sessions message each other by mx: `sessions tell --to {to}`, with the message on stdin. It reaches a session on any base harness "
-          "and machine, and starts a turn there only with `--wake`. `sessions list --plain` shows who runs here.")
 REF = re.compile(r" \[\w+\]$")
 
 
@@ -42,7 +39,7 @@ def main() -> None:
     event = read(json.load(sys.stdin))
     for call in event.calls:
         if to := another_session(str(call.input.get("to", "")), event.session):
-            event.answer(refuse=REASON.format(to=to))
+            event.answer(refuse=BY_TELL.format(to=to))
 
 
 if __name__ == "__main__":

@@ -17,7 +17,8 @@ import { h, plain } from "./view.ts";
 import * as Rows from "./rows.ts";
 import * as Bar from "./viewbar.ts";
 import { ACT_ICONS, icon, QUEUE_ICONS } from "./icons.ts";
-import { contextUse, limitsList, rings } from "./limits.ts";
+import { batteries, contextUse, label } from "./limits.ts";
+import type * as Week from "./week.js";
 import * as Finding from "./finding.ts";
 import { connShown, mark, paneRefusal, silent, staleHosts, stateShown, turnRuns } from "./sessions.ts";
 import { dollarsExplained, givenBack, HOURS_UI, unheard } from "./hours.ts";
@@ -105,7 +106,7 @@ const details = new Map(); // /api/u/<key> of each unit the tab lays out: its pa
 let state: Pick<Shown, "units" | "members"> = { units: [], members: [] }; // those answers as the tab shows them: the shown accounts', with the user's changes
 // The unit you are in, by its session, so a reorder of the rail never moves you; null on the homepage. The tab's address
 // names it (record), and puts you there (Opening.starts).
-const kept = history.state as Phone.Step | null, waitingAsked = Links.listAsked(location.hash);
+const kept = history.state as Phone.Step | null, waitingAsked = Links.listAsked(location.hash), weekAsked = Links.drainAsked(location.hash);
 let { asked, current: startsIn } = Opening.starts(location.pathname, kept, localStorage.getItem("hub:current"));
 let current = startsIn;
 let goneUnit = null; // the unit that went while you were in it, which left you on the homepage
@@ -576,7 +577,7 @@ function apply({ select }: { select?: string } = {}) {
     ? [{ panel: L.panel({ id: "board-panel" }, L.view(over, { id: top.id, title: over, params: { url: top.url, kind: over } })),
          rect: boardRect, layer: "overlay" }]
     : [];
-  const doc = s ? createDocument(s, { floating }) : { schema: 1, root: null, floating, hidden: [], views: {} };
+  const doc = createDocument(s, { floating });
   // News that leaves the layout as it is (most of it: a turn ending in some unit, a session going busy) builds
   // nothing anew: a new document would reframe the camera and lay every page out again, under the user's hands.
   const layout = (d) => JSON.stringify([d.root, d.floating, d.hidden, d.views]);
@@ -751,6 +752,17 @@ function toggleBoard() {
   showOver(over === "board" ? "" : "board");
 }
 const toggleLandscape = () => (phone() ? openOnPhone(current, Pages.LANDSCAPE, "landscape") : showOver(over === "landscape" ? "" : "landscape"));
+// What a subscription's week went into, at the one pressed, or at the one it was at last. The page in the tab's frame hears of another picked (storage).
+function openDrain(budget = localStorage.getItem("drain:budget")) {
+  if (!drain.state) return note(`nothing is known of the drain: ${drain.failed}`);
+  if (!phone() && over === "drain" && localStorage.getItem("drain:budget") === budget) return showOver("");
+  showWeek(budget);
+}
+function showWeek(budget: string | null) {
+  if (budget) localStorage.setItem("drain:budget", budget);
+  if (phone()) openOnPhone(current, Pages.DRAIN, "the drain");
+  else showOver("drain");
+}
 
 // focus is false for a board an agent handed in, which never takes the keyboard from what you are typing
 function showOver(what: Pages.Over, focus = true) {
@@ -933,9 +945,8 @@ const KEY_ACTS: Record<Keys.Act, () => unknown> = {
   armPin, enterSections, toggleViewPanel, startSearch, nextUnit: () => stepUnit(1), previousUnit: () => stepUnit(-1), nextNewUnit, toggleAside, toggleListed,
   paneLeft: () => focusPane(-1), paneRight: () => focusPane(1), toggleSession, toggleQuestions, toNewestTurn, focusBox, jump: () => paneKey(jumpTo),
   closePanes: () => paneKey(closePanes), toggleMaximize: () => toggleMaximize(), previousTab: () => cycleTab(-1), nextTab: () => cycleTab(1),
-  limits() { $("limits").focus(); showLimits(); },
   scheme() { if (SIDES.rail.classList.contains("folded")) toggleRail(); $("scheme").click(); },
-  closeFocused, restoreLast, openFocusedInTab, turnHours, toggleQueue: () => toggleQueue(), openStarter: () => openStarter(), toggleProfiles, toggleBoard, toggleLandscape, toggleRail: () => toggleRail(),
+  closeFocused, restoreLast, openFocusedInTab, turnHours, toggleQueue: () => toggleQueue(), openStarter: () => openStarter(), toggleProfiles, toggleBoard, toggleLandscape, toggleDrain: () => openDrain(), toggleRail: () => toggleRail(),
 };
 
 let acted = 0; // keys pressed and clicks made in the tab, its pages' keys included (wire): what the tab does on its own waits on none
@@ -1569,7 +1580,7 @@ const types = {
   // A diffview reflows badly when narrow, so it lays out wide and scales down instead.
   diff: { title: (v) => v.title, minSize: { width: 1180, height: 640 }, menu: tabMenu, mount: (el, view) => frame(el, view) },
   // One of them floats over every unit, toggled rather than closed.
-  ...Object.fromEntries(["board", "landscape"].map((title) => [title, {
+  ...Object.fromEntries(["board", "landscape", "drain"].map((title) => [title, {
     title,
     minSize: { width: 900, height: 560 },
     menu: tabMenu,
@@ -1579,11 +1590,13 @@ const types = {
 
 // ---- the rail: every unit
 
-// A press on the rail holds the rail's redraw until the click it makes has landed, which a row drawn anew under the pointer
+// A press on the rail, or on the filter's list over it, holds their redraw until the click it makes has landed, which a row drawn anew under the pointer
 // would never hear, the middle button's too. So does Space on a button of it, which acts as the key is let go.
 let pressing: { by: "pointer" | "key" } | null = null, railDue = false;
-$("rail").addEventListener("pointerdown", (e) => { pressing = e.button <= 1 ? { by: "pointer" } : null; }, true);
-$("rail").addEventListener("keydown", (e) => { if (e.key === " " && e.target.closest("button")) pressing = { by: "key" }; }, true);
+for (const drawn of [$("rail"), $("view-filter")]) {
+  drawn.addEventListener("pointerdown", (e) => { pressing = e.button <= 1 ? { by: "pointer" } : null; }, true);
+  drawn.addEventListener("keydown", (e) => { if (e.key === " " && e.target.closest("button")) pressing = { by: "key" }; }, true);
+}
 addEventListener("click", () => { pressing = null; }, true);
 const released = () => {
   const press = pressing;
@@ -1617,7 +1630,7 @@ function render() {
   if (!ws) return;
   railDue = !!pressing;
   if (!pressing) {
-    drawUsage();
+    drawBatteries();
     const said = Rows.jobsUnread(read.units);
     if ($("jobs-unread").textContent !== said) $("jobs-unread").textContent = said;
     drawStale();
@@ -1823,16 +1836,17 @@ function leaveView() {
   if ($("view").contains(document.activeElement) || $("view-filter").contains(document.activeElement)) document.activeElement.blur();
   back?.focus?.();
 }
-const onView = (what) => (what.filters ? showFilters(!filterShown()) : setView(what.view));
+const onView = (what) => (what.filters ? showFilters(!filterShown()) : what.account ? toggleAccount(what.account) : setView(what.view));
+const leavableAccounts = () => accounts().map((account) => ({ account, name: label(read.accounts ?? {}, account), hidden: hiddenAccounts.has(account) }));
 function drawView() {
   const button = $("view-button");
-  button.classList.toggle("on", Rail.viewChanged(railView));
+  button.classList.toggle("on", Rail.viewChanged(railView) || hiddenAccounts.size > 0);
   button.setAttribute("aria-expanded", String(viewOpen));
   const panel = $("view");
   const focused = [panel, $("view-filter")].some((p) => p.contains(document.activeElement)) ? document.activeElement.dataset.pill : null;
   panel.hidden = !viewOpen;
   if (!viewOpen) return;
-  panel.replaceChildren(mount(Bar.viewBar(state.units, railView), onView));
+  panel.replaceChildren(mount(Bar.viewBar(state.units, railView, leavableAccounts()), onView));
   if (filterShown()) drawFilters();
   if (focused) document.querySelector(`#view [data-pill="${CSS.escape(focused)}"], #view-filter [data-pill="${CSS.escape(focused)}"]`)?.focus();
 }
@@ -1846,7 +1860,7 @@ function showFilters(open) {
 }
 function drawFilters() {
   const list = $("view-filter");
-  list.replaceChildren(...Bar.filterList(state.units, railView).map((c) => mount(c, onView)));
+  list.replaceChildren(...Bar.filterList(state.units, railView, leavableAccounts()).map((c) => mount(c, onView)));
   const at = $("view").querySelector('[data-pill="filters"]').getBoundingClientRect();
   list.style.top = `${at.bottom + 4}px`;
   list.style.left = `${Math.max(6, at.left)}px`;
@@ -2332,35 +2346,28 @@ async function sortPurposes(host) {
   render();
 }
 
-// ---- the statusline's numbers, as the hub read them from what the statusline keeps
+// ---- what is left of each subscription's week
 
-// The rings beside "hub"; a click on them opens every limit over the list, and esc or a click elsewhere puts it away.
-function showLimits(open = $("usage").hidden) {
-  $("usage").hidden = !open;
-  $("limits").setAttribute("aria-expanded", String(open));
-  if (open) drawUsage();
-  tipAt(null); // a ring's words are in what opened
+let drain: { state: { budgets: Record<string, Week.Budget> } | null; failed: string } = { state: null, failed: "" }; // what the drain last said, or why it says nothing
+async function askDrain() {
+  const r = await ask(home, "/api/drain").catch(() => null);
+  if (!r?.ok) return;
+  drain = await r.json();
+  drawBatteries();
 }
-$("limits").onclick = () => showLimits();
-document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#limits, #usage")) showLimits(false); }, true);
-
-let limitsDrawn = "", usageDrawn = "";
-function drawUsage() {
-  const plans = { usage: read.usage ?? [], spender: read.spender, accounts: accounts(), hidden: hiddenAccounts, names: read.accounts ?? {}, now: Math.floor(now() / 60) * 60 };
-  const ringNodes = rings(plans), ringShown = JSON.stringify(ringNodes);
-  if (ringShown !== limitsDrawn) {
-    limitsDrawn = ringShown;
-    $("limits").replaceChildren(...ringNodes.map((r) => mount(r)));
+let batteriesDrawn = "";
+function drawBatteries() {
+  const nodes = batteries({ budgets: drain.state?.budgets ?? null, silent: drain.failed, usage: read?.usage ?? [], names: read?.accounts ?? {}, now: Math.floor(now() / 60) * 60 });
+  const shown = JSON.stringify(nodes), at = over === "drain" ? localStorage.getItem("drain:budget") : null;
+  if (shown !== batteriesDrawn) {
+    batteriesDrawn = shown;
+    const focused = $("batteries").contains(document.activeElement) ? document.activeElement.dataset.budget : null;
+    $("batteries").replaceChildren(...nodes.map((n) => mount(n, ({ budget }) => openDrain(budget))));
+    if (focused) $("batteries").querySelector(`[data-budget="${CSS.escape(focused)}"]`)?.focus(); // drawn anew, it keeps the keyboard
   }
-  const listNodes = limitsList(plans), listShown = JSON.stringify(listNodes);
-  if (listShown !== usageDrawn) {
-    usageDrawn = listShown;
-    const focused = $("usage").contains(document.activeElement) ? document.activeElement.dataset.account : null;
-    $("usage").replaceChildren(...listNodes.map((l) => mount(l, ({ toggle }) => toggleAccount(toggle))));
-    if (focused) $("usage").querySelector(`[data-account="${CSS.escape(focused)}"]`)?.focus(); // drawn anew, it keeps the keyboard
-  }
+  for (const el of $("batteries").children) el.ariaCurrent = at && el.dataset.budget === at ? "true" : null;
 }
-setInterval(() => { if (pressing) railDue = true; else drawUsage(); }, 60000); // the time to each reset moves on with no read of the hub
+setInterval(() => { if (pressing) railDue = true; else drawBatteries(); }, 60000); // the week goes on with no read of the hub
 // How long ago a unit's session last finished a turn, as its row on the rail says it; the minute moves on with no read.
 const ago = (at) => agoAt(at, now());
 setInterval(() => { for (const el of document.querySelectorAll(".unit .ago[data-at], #home .ago[data-at]")) el.textContent = ago(+el.dataset.at); }, 30000);
@@ -3078,6 +3085,9 @@ const ofUnit = (act) => (win, ...rest) => {
 };
 // The context a session page is of, which its unit's session may have gone on from: what is staged is kept by the page's own.
 const pageKey = (U, win) => win.document.getElementById("session-id")?.dataset.session ?? keyOf(U);
+// What the page of the drain has the drain do: framed, it holds no token to act with.
+window.hubDrain = (win, args) => (framed.get(win.frameElement)?.params.url === Pages.DRAIN ? post(home, "/api/drain", { args })
+  : { ok: false, error: "the tab shows no page of the drain in this frame" });
 window.hubWaiting = {
   holds: (win) => unitOfPage(win) !== undefined,
   restaged: ofUnit((U) => showBox(boxOf(U), unit(U))), // the page has read what it staged: the box counts it
@@ -3936,7 +3946,6 @@ document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if ($("starter").open && !$("start-profiles").hidden) foldProfiles();
   else if (["keys", "starter"].some((card) => $(card).open)) for (const card of ["keys", "starter"]) $(card).open = false;
-  else if (!$("usage").hidden) { showLimits(false); $("limits").focus(); }
 });
 $("board").onclick = () => (phone() && boardOf() ? openOnPhone(current, boardOf(), "board") : toggleBoard());
 $("landscape").onclick = toggleLandscape;
@@ -4019,6 +4028,8 @@ function openOnPhone(U, url, title) {
 addEventListener("popstate", async (e) => {
   const asks = Links.listAsked(location.hash);
   if (begun && !e.state && asks) { record("replaceState"); return raiseQueue(asks); }
+  const week = Links.drainAsked(location.hash);
+  if (begun && !e.state && week !== null) { record("replaceState"); return showWeek(week); }
   // an address typed that differs in its fragment alone, which the browser loads nothing for, or a step taken before the tab started
   if (!e.state || !begun) return location.reload();
   const was: Phone.Step = e.state, here = () => history.state?.unit === was.unit, now = () => Hosts.named(state.units, was.unit)?.unit ?? was.unit;
@@ -4256,6 +4267,7 @@ function begin(sought = false) {
   if (front && ws.view(front)) ws.focus(front);
   if (phone()) tab.moved ? drawPhone() : startPhone(arrived);
   if (waitingAsked) raiseQueue(waitingAsked);
+  if (weekAsked !== null) showWeek(weekAsked);
   painted().then(tabDrawn); // trellis mounts the pages meanwhile
 }
 if (answered) begin();
@@ -4344,6 +4356,7 @@ function tellPages(ev) {
 events.onopen = () => {
   status.textContent = "hub: connected";
   status.classList.remove("lost");
+  askDrain();
   // The hub tells this stream of what changes from when it opened; the view's first read came before that.
   if (!begun) { // the tab's first read found the hub restarting: this read starts it
     lost = saidDown = false;
@@ -4466,6 +4479,7 @@ function finishArrival(ev, m, { was, own, inLayout }) {
 }
 async function heard(ev, host = home) {
   if (ev.type === "code") return newCode(ev);
+  if (ev.type === "drain" && host === home) { drain = ev; drawBatteries(); }
   if (Events.forPages(ev)) return tellPages({ ...ev, base: base(host) });
   if (ev.type === "under-way") return ev.by === TAB ? undefined : underWay(Hosts.named(read.units, ev.unit)?.unit ?? ev.unit, ev.kind);
   if (ev.type === "numbers") return layOver(null, ev);

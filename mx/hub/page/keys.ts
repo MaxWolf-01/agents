@@ -15,13 +15,13 @@ interface Row {
 }
 export type Act = "armPin" | "enterSections" | "toggleViewPanel" | "startSearch" | "nextUnit" | "previousUnit" | "nextNewUnit" | "toggleAside" | 
   "toggleListed" | "paneLeft" | "paneRight" | "toggleSession" | "toggleQuestions" | "toNewestTurn" | "focusBox" | "jump" | "closePanes" | 
-  "toggleMaximize" | "previousTab" | "nextTab" | "limits" | "scheme" | "closeFocused" | "restoreLast" | "openFocusedInTab" | "turnHours" | 
+  "toggleMaximize" | "previousTab" | "nextTab" | "toggleDrain" | "scheme" | "closeFocused" | "restoreLast" | "openFocusedInTab" | "turnHours" | 
   "toggleQueue" | "openStarter" | "toggleProfiles" | "toggleBoard" | "toggleLandscape" | "toggleRail";
 const ROWS: readonly Row[] = [
   { keys: "ctrl+alt+1…9", words: "the orchestrator with that number on the rail: 1 to 5 the places pinned on top, the rest numbered on down the list" },
   { acts: { p: "armPin" }, then: ", then 1…5", words: "pin the orchestrator you are in to that place on top of the rail, as the pin on its row does; then 0, unpin it" },
   { acts: { e: "enterSections" }, words: "the keyboard to the rail's section headings, at the section you are in: ↑ ↓ (j k) to another, enter or space folds it to its heading and the count of its rows, and back, as a click on it does; esc, back where you were" },
-  { acts: { v: "toggleViewPanel" }, words: "the rail's view, the keyboard on it: its order, the sessions at work on top, grouped by host or project, hosts or projects left out. ← → (h l) to a control, enter or space or its letter toggles it, esc back where you were; again, it folds away" },
+  { acts: { v: "toggleViewPanel" }, words: "the rail's view, the keyboard on it: its order, the sessions at work on top, grouped by host or project, hosts, accounts or projects left out. ← → (h l) to a control, enter or space or its letter toggles it, esc back where you were; again, it folds away" },
   { acts: { f: "startSearch" }, words: 'find a session of any host, ended ones and those the rail does not list too, by its title as fzf would, or by a name it had, its code (k7m4) or an id, whole (hbrd finds "Hub redesign"; a space starts another term; a title holding the word typed comes first); ↑ ↓ pick, enter goes there and keeps the query, esc clears' },
   { acts: { j: "nextUnit", k: "previousUnit" }, repeats: true, words: "the next, previous orchestrator down the rail, past nine too" },
   { acts: { enter: "nextNewUnit" }, words: "next orchestrator with something new" },
@@ -38,7 +38,7 @@ const ROWS: readonly Row[] = [
   { acts: { x: "closePanes" }, words: 'close every tmux pane the session runs in, shell and all, as "close" over the box and the ✕ on its row on the rail do; again to confirm. One at work, or with something running in the background, is told what still runs, and killed only by the second press' },
   { acts: { z: "toggleMaximize" }, words: "the focused panel over the whole window, the sidebars out of sight, and back, as a double-click on a panel's tabs does for that panel; with the keyboard in the session page or its box, the session page over the whole window. Moving the keyboard to another pane, ctrl+alt+a or s, or another orchestrator brings everything back" },
   { acts: { u: "previousTab", i: "nextTab" }, shift: false, repeats: true, words: "previous, next tab in the panel" },
-  { acts: { u: "limits" }, shift: true, words: "every limit of every plan, as a click on the rings beside the hub's name shows them, tab then to an account's name, which hides its orchestrators; again, or esc, away" },
+  { acts: { u: "toggleDrain" }, shift: true, words: "what each subscription's week goes into, over everything, as a click on its battery on the rail shows it, and how far down the drain may take it; again, away" },
   { acts: { i: "scheme" }, shift: true, words: "the hub's colour scheme, picked on a card at the rail's foot: ← → to another, ↑ ↓ between night, day and the button under them, enter keeps it, esc away. Each kind of page keeps a pick of its own" },
   { keys: "i, I", words: "with the keyboard in no page or field: the hub by day or by night, and the same card" },
   { acts: { w: "closeFocused" }, shift: false, words: "minimize the page (–); the session page still lists it" },

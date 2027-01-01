@@ -65,5 +65,5 @@ test("a board an agent hands the hub opens over the tab, but a hidden account's,
 });
 
 test("what the hub tells of a page or the landscape or of its list put away is not for the tab, a board or a page added is", () => {
-  expect(["page", "landscape", "landscape-view", "queue-away", "board", "added"].map((type) => forPages({ type }))).toEqual([true, true, true, true, false, false]);
+  expect(["page", "landscape", "landscape-view", "drain", "queue-away", "board", "added"].map((type) => forPages({ type }))).toEqual([true, true, true, true, true, false, false]);
 });

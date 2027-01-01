@@ -6,6 +6,9 @@ ADAPTER_DEFINES which functions an adapter that implements it defines, and every
 An adapter implements an operation by an `<adapter>_<operation>.py` in its directory.
 What its operations share is in its `<adapter>.py`, with the models it runs (MODELS, as `fnmatch` patterns) and its files
 that sit where the base harness looks for them, outside its directory (ELSEWHERE).
+It also says by which tools of the base harness one session can message another, none where there is no such tool
+(MESSAGES_BY), and in which version that was looked up (LOOKED_UP_IN). A hook of the adapter's refuses such a message
+with the command of mx's that sends it (BY_TELL).
 What dispatch asks of an adapter is in shell, the `<adapter>_worker.sh` its scripts source; `claude_worker.sh` says what
 each function of it is for.
 Each of these modules of an adapter lists the names of the base harness's own that it writes and no file outside the
