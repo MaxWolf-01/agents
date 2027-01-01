@@ -65,13 +65,13 @@ def test_any_other_command_that_names_a_session_passes(refused, command: str) ->
     assert refused("run_command", CommandLine=command.format(to=RECORDED)) == ""
 
 
+@pytest.mark.full_path
 @pytest.mark.starts_process
-@pytest.mark.parametrize("given, runs", [
-    (call("run_command", CommandLine="ls"), False), (call("run_command", CommandLine="agentapi send-message x y"), True),
-    (call("send_message", Recipient="x", Message="y"), True)])
-def test_only_a_call_that_may_message_a_session_waits_for_python(tmp_path: Path, given: str, runs: bool) -> None:
-    (at := tmp_path / "adapters/agy").mkdir(parents=True)
-    (at / "agy_message.py").write_text("#!/bin/sh\ncat\n")
-    (at / "agy_message.py").chmod(0o755)
-    done = subprocess.run([MX / "adapters/agy/agy_message.sh"], cwd=tmp_path, input=given, capture_output=True, text=True, check=True)
-    assert done.stdout == (given if runs else "")
+@pytest.mark.parametrize("given, by", [
+    (call("send_message", Recipient=RECORDED, Message="merged"), SESSION[:4]),
+    (call("run_command", CommandLine=f'agentapi send-message "{RECORDED}" merged'), SESSION[:4]), (call("run_command", CommandLine="ls"), "")])
+def test_the_command_agy_runs_before_a_call_refuses_it_or_says_nothing(refused, given: str, by: str) -> None:
+    entries = [entry for named in json.loads((MX / "hooks.json").read_text()).values() for entry in named.get("PreToolUse", [])]
+    [command] = [hook["command"] for entry in entries if entry["matcher"] != "*" for hook in entry["hooks"]]
+    said = subprocess.run(["sh", "-c", command], cwd=MX, input=given, capture_output=True, text=True, check=True).stdout
+    assert f"`sessions tell --to {by}`" in json.loads(said)["reason"] if by else said == ""
