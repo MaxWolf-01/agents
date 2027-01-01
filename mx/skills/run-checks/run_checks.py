@@ -7,7 +7,7 @@
 
     run-checks [options] <command> [args...]
 
-The options end at the command's first word, or at `--`. `hosts place` picks the machine, this one among them, and says what a need may be: one that would start the command at once, else the one with the shortest line, a laptop on battery last. The command starts there once that machine has room for it (`room run`), and while it waits, another that has room first gets it instead. Where no other machine answers, it runs on this one. A machine is asked first whether it takes a heavy run of an agent's (`room may`), as a laptop does only while no other machine answers; where it does not, the command waits for another, or ends with the reason where no other could run it. This one is asked only where an agent makes the call, which ROOM_MAY=1 in the environment says: what a person types here starts here. Where this one lacks something it needs, a machine is waited for, for an hour. A call of which a run has failed waits for none. With `--here` it runs on this one without looking for another, and ends with the reason where this one takes none of an agent's.
+The options end at the command's first word, or at `--`. `hosts place` picks the machine, this one among them, and says what a need may be: one that would start the command at once, else the one with the shortest line, a laptop on battery last. The command starts there once that machine has room for it (`room run`), and while it waits, another that has room first gets it instead. Where no other machine answers, it runs on this one. A machine is asked first whether it takes a heavy run of an agent's (`room may`), as a laptop does only while no other machine answers; where it does not, the command waits for another, or ends with the reason where no other could run it. This one is asked only where an agent makes the call, which ROOM_MAY=1 in the environment says: what a person types here starts here. Where this one lacks something it needs, a machine is waited for, for an hour. A call of which a run has failed waits for none. With `--here` it runs on this one without looking for another, and ends with the reason where this one takes none of an agent's; with `--here-first` it goes to another only then, or where this one lacks a need or gives no result. Where no machine takes the command, stderr names each with its reason.
 
 The command runs in a fresh clone of the commit there, with every branch and tag of this repo and none of its uncommitted or ignored files, in that user's login environment, and in this one's where the machine is this one. Where the commit has a `flake.nix` with a dev shell, any machine with nix will do, and the command runs in the flake's default shell (`nix develop`), so nothing that brings has to be named as a need; a flake whose shells all have other names gives it none. What it prints is printed here as it comes. It has a TMPDIR of its own, and what it left running is ended with it. A run placed for `gpu` goes through that machine's `gpu-run`; one placed for `mem=<N>G` asks its machine for that much.
 
@@ -128,6 +128,9 @@ class Options:
     here: FlagCreatePairsOff[bool] = False
     """Run on this machine. A test that needs what it lacks still goes to one that has it."""
 
+    here_first: FlagCreatePairsOff[bool] = False
+    """Run on this machine, and on another only where this one does not take the command, lacks a need or gives no result."""
+
     label: Annotated[str, arg(name="as")] = ""
     """What a machine's list of heavy runs calls it (`room list`), and what it knows it by when it asks for memory; the command itself unless given."""
 
@@ -165,7 +168,7 @@ def main() -> int:
     if changed:
         say(f"{len(changed)} uncommitted changes here are not in {commit[:12]}, which this runs on")
     in_shell = on_host.has_dev_shell(top, commit)
-    asked = Asked(on_host.home_of(top), commit, (*(DEV_SHELL if in_shell else ()), *command), (*options.needs, *(("nix",) if in_shell else ())), options.bring, options.here, options.label or " ".join(command),
+    asked = Asked(on_host.home_of(top), commit, (*(DEV_SHELL if in_shell else ()), *command), (*options.needs, *(("nix",) if in_shell else ())), options.bring, "only" if options.here else "first" if options.here_first else "", options.label or " ".join(command),
                   options.account or os.environ.get("DISPATCH_ACCOUNT") or base_harness.session_account() or "personal", options.eta)
     runs = carried_out(asked, top, Wait(told))
     print("\n".join(f"run-checks: {line}" for line in summary(runs)), file=sys.stderr)
@@ -176,7 +179,7 @@ def split(words: Sequence[str]) -> tuple[list[str], list[str]]:
     """The options, most of which take a value, and the command."""
     at = 0
     while at < len(words) and words[at].startswith("-") and words[at] != "--":
-        at += 1 if "=" in words[at] or words[at] in ("-h", "--help", "--here") else 2
+        at += 1 if "=" in words[at] or words[at] in ("-h", "--help", "--here", "--here-first") else 2
     return list(words[:at]), list(words[at + 1:] if words[at:at + 1] == ["--"] else words[at:])
 
 
@@ -189,7 +192,7 @@ class Asked:
     command: tuple[str, ...]
     needs: tuple[str, ...]
     bring: tuple[str, ...]
-    here: bool
+    here: Literal["only", "first", ""]
     label: str
     account: str
     eta: str
@@ -400,7 +403,8 @@ class Out:
         """The machines that gave no result, each with why."""
         self.shown: Tried | None = None
         """The one whose output is printed here."""
-        self.refusals = ""
+        self.reasons: dict[str, str] = {}
+        """Why each machine did not take it, as of the last look."""
         self.said: set[str] = set()
         kept, state.out = state.out, [one for one in state.out if one["sent"]]
         for one in kept:
@@ -429,13 +433,13 @@ class Out:
                 waited = now - max([self.dropped, *(one.silent for one in tries if one.silent is not None)])
                 if not tries and (not self.more or not self.patient or waited > on_host.GIVE_UP):
                     if self.failed:
-                        sys.exit("; ".join(self.failed.values()))
-                    print(self.refusals, end="", file=sys.stderr)
+                        sys.exit(f"no machine took it: {self.why_none()}")
+                    say(f"no machine took it: {self.why_none()}")
                     return Run("", only=self.upcoming.only)
                 if want == "any" and waited > on_host.GIVE_UP:
                     sys.exit(f"{tries[0].host} has not answered for {on_host.GIVE_UP // 60} minutes, or its home is locked; the same call again goes on with the run there")
                 if want == "any":
-                    self.say_once(f"no other machine that could run it answers; looking again every {LOOK} s")
+                    self.say_once(f"no other machine that could run it takes it; looking again every {LOOK} s. {self.why_none()}", "looking again")
             waits = [next_silence(tries, now), looked + LOOK - now if want else None]
             try:
                 one, what, said = self.news.get(timeout=min((seconds for seconds in waits if seconds is not None), default=None))
@@ -552,15 +556,25 @@ class Out:
     def placed(self, tried: set[str], want: Literal["any", "at once"]) -> dict | None:
         """The reading (`hosts place --json`) of the machine to try the run on now, and whether the run is `exempt`
         from the question whether that machine takes checks; without one, `more` says whether one may come."""
-        needs, here, self.more = self.upcoming.needs, on_host.this_host(), False
+        needs, here, self.more, self.reasons = self.upcoming.needs, on_host.this_host(), False, {}
         if self.asked.here and not self.upcoming.only:
-            if here not in tried and (why := refusal_here(self.asked.label)):
-                sys.exit(why)
-            return None if here in tried or not (this := self.this_machine()) else this | {"exempt": False}
+            if here not in tried:
+                why = refusal_here(self.asked.label)
+                if why and self.asked.here == "only":
+                    sys.exit(why)
+                if why:
+                    self.reasons[here] = why
+                    self.say_once(why)
+                elif this := self.this_machine():
+                    return this | {"exempt": False}
+            if self.asked.here == "only" or any(one.host == here for one in self.tries):
+                return None
         answer = hosts("place", self.asked.account, "--json", "--heavy", str(held_to(needs) or HEAVY), *(word for need in needs for word in ("--needs", need)))
-        if answer.returncode not in (0, UNPLACED, WAITS):
+        if answer.returncode not in (0, UNPLACED, WAITS) or not answer.stdout:  # as for an account no machine is on
             sys.exit(f"`hosts place` failed: {answer.stderr.strip()}")
-        self.refusals, machines = answer.stderr, json.loads(answer.stdout)
+        readings = json.loads(answer.stdout)
+        self.reasons |= {one["target"]: why for one in readings if (why := one["never"] or one["closed"] or one["refusal"])}
+        machines = [one for one in readings if not one["never"]]
         others = [one for one in machines if one["target"] != here]
         # A closed laptop takes a check only while no other machine answers, and these tests would then never run: nothing
         # else, known or silent, could offer what they need. They are a few, and max ruled that they run there (2026-12-30).
@@ -572,6 +586,7 @@ class Out:
             machine, last_resort = self.this_machine(), True
         if machine and machine["target"] == here and not exempt and (why := refusal_here(self.asked.label)):
             self.say_once(why)
+            self.reasons.setdefault(here, why)
             machines, machine = others, chosen([one for one in takes if one["target"] != here], tried, now)
         self.more = any(one["target"] not in tried for one in machines)
         if machine and last_resort:
@@ -580,12 +595,17 @@ class Out:
 
     def this_machine(self) -> dict | None:
         if not (this := this_machine(self.upcoming.needs)):
-            self.say_once(f"this machine does not offer {' '.join(self.upcoming.needs)}")
+            self.reasons[on_host.this_host()] = why = f"this machine does not offer {' '.join(self.upcoming.needs)}"
+            self.say_once(why)
         return this
 
-    def say_once(self, line: str) -> None:
-        if line not in self.said:
-            self.said.add(line)
+    def why_none(self) -> str:
+        return "; ".join(f"{host}: {why}" for host, why in (self.reasons | self.failed).items())
+
+    def say_once(self, line: str, about: str = "") -> None:
+        """`about` stands for a line whose wording changes from one look to the next."""
+        if (about or line) not in self.said:
+            self.said.add(about or line)
             say(line)
 
 

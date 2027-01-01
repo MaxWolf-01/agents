@@ -148,11 +148,12 @@ class Machines:
         needs = {need for need in args if need in ("gpu", "camera")}
         could = [dict(target=name, offers=offers, for_one_kb=32 * 1048576, state="unreachable" if self.is_away(name) else "up",
                       refusal="unreachable" if self.is_away(name) else "0G is free" if self.at < self.room_from.get(name, 0) else None,
-                      closed="closed" if self.is_closed(name) else None)
+                      closed="closed" if self.is_closed(name) else None, never=None)
                  for name, offers in self.offers.items() if needs <= set(offers)]
         could.sort(key=lambda one: (one["refusal"] or one["closed"]) is not None)
         code = self.fails or (run_checks.UNPLACED if not could else run_checks.WAITS if could[0]["refusal"] or could[0]["closed"] else 0)
-        return subprocess.CompletedProcess(args, code, json.dumps(could), "none takes it\n" if code else "")
+        others = [dict(target=name, refusal=None, closed=None, never=f"it does not offer {' '.join(needs - set(offers))}") for name, offers in self.offers.items() if not needs <= set(offers)]
+        return subprocess.CompletedProcess(args, code, json.dumps(could + others), "none takes it\n" if code else "")
 
     def room(self, *args: str) -> subprocess.CompletedProcess[str]:
         if args == ("run", "--help"):
@@ -369,6 +370,32 @@ def test_a_check_only_a_closed_laptop_could_run_gives_no_result_and_says_why(mac
     machines.may, machines.here = closed(machines), "camera"
     code, said, _ = call(*args, "make", "test")
     assert code == 125 and REFUSAL in said and machines.runs == [] and machines.at == 0
+
+
+def test_a_check_for_this_machine_first_goes_to_another_while_this_one_is_closed(machines: Machines, call) -> None:
+    """2027-01-01, yapit: no flake names what its check uses, so its landings were tied to the closed laptop."""
+    machines.may, machines.does = closed(machines), {PLAIN: [run_checks.STARTS, 3]}
+    code, said, _ = call("--here-first", "make", "test")
+    assert (code, [run.host for run in machines.runs]) == (3, [PLAIN]) and REFUSAL in said
+
+
+def test_a_check_for_this_machine_first_stays_on_it_while_it_takes_the_check(machines: Machines, call) -> None:
+    machines.does[HERE] = ["room: it waits\n", 5000.0, run_checks.STARTS, 3]
+    code, _, _ = call("--here-first", "make", "test")
+    assert (code, [run.host for run in machines.runs]) == (3, [HERE])
+
+
+def test_a_check_for_this_machine_first_goes_where_what_it_needs_is(machines: Machines, call) -> None:
+    code, said, _ = call("--here-first", "--needs", "gpu", "make", "test")
+    assert (code, [run.host for run in machines.runs]) == (0, [GPUS]), said
+
+
+def test_a_check_no_machine_takes_names_each_with_its_reason(machines: Machines, call) -> None:
+    machines.may, machines.no_send, machines.here = closed(machines), {GPUS}, "gpu"
+    code, said, _ = call("--here-first", "--needs", "gpu", "make", "test")
+    assert code == 125 and machines.runs == []
+    (line,) = [line for line in said.splitlines() if "no machine took it" in line]
+    assert f"{PLAIN}: it does not offer gpu" in line and f"{HERE}: {REFUSAL}" in line and f"{GPUS}: could not make the tree on {GPUS}: no route" in line
 
 
 @pytest.mark.parametrize("shell", [{}, {"ROOM_MAY": "0"}])
@@ -655,7 +682,7 @@ def test_a_machine_that_finds_room_after_all_keeps_the_run_from_the_others(machi
 def test_where_no_machine_can_run_it_one_is_waited_for_for_an_hour(machines: Machines, call) -> None:
     machines.away = {GPUS: (0, 1e6)}
     code, said, _ = call("--needs", "gpu", "make", "test")
-    assert code == 125 and "none takes it" in said and said.count("this machine does not offer gpu") == 1 and 3600 <= machines.at <= 3600 + 2 * run_checks.LOOK
+    assert code == 125 and said.count(f"{PLAIN}: it does not offer gpu; {HERE}: this machine does not offer gpu") == 2 and f"no machine took it: {GPUS}: unreachable; " in said and said.count("run-checks: this machine does not offer gpu") == 1 and 3600 <= machines.at <= 3600 + 2 * run_checks.LOOK
     machines.away = {GPUS: (0, machines.at + 600)}
     assert call("--needs", "gpu", "make", "test").code == 0
 

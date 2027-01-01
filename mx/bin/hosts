@@ -144,9 +144,9 @@ class Place:
     With --heavy it is a heavy run (`room run`) that is placed instead of a worker: on a host that says it would start
     one of that size at once. A host on battery takes none while another could, now or later.
 
-    JSON (--json): the reading of every host that could take it, now or later, best first, each as `hosts --json` gives
-    it, less its description, with "for_one_kb": the most memory one heavy run may ever get there, "refusal": why it has no room for it now, or null, and "closed": why it takes none by
-    word (`hosts open`), or null; its offers name a command only where --needs asked for it.
+    JSON (--json): the reading of every host, those that could take it, now or later, first, and of these the best first, each as `hosts --json` gives
+    it, less its description, with "for_one_kb": the most memory one heavy run may ever get there, "refusal": why it has no room for it now, or null, "closed": why it takes none by
+    word (`hosts open`), or null, and "never": why it never could take it, or null, the two before it being null where it is not; its offers name a command only where --needs asked for it.
     """
 
     account: Annotated[Positional[str], arg(metavar="ACCOUNT")]
@@ -158,7 +158,7 @@ class Place:
     heavy: Annotated[int, arg(metavar="GIB")] = 0
     """Place a heavy run that needs this much memory, and no worker."""
     as_json: Annotated[bool, arg(name="json")] = False
-    """The readings of the hosts that could take it, as JSON."""
+    """The readings of the hosts, as JSON."""
 
     def run(self) -> NoReturn:
         for need in self.needs:
@@ -174,7 +174,9 @@ class Place:
         unlisted = any(e.get("unlisted") for e in entries)
         chosen, code = place(readings, self.account, self.needs, self.harness, unlisted, self.heavy)
         if self.as_json:
-            print(json.dumps([asdict(r) | {"for_one_kb": for_one_kb(r), "refusal": why, "closed": closed} for r, why, closed in takers(readings, self.account, self.needs, unlisted, self.heavy, self.harness)]))
+            others = [(r, None, None, why) for r in readings if (why := never(r, self.account, self.needs, here(), unlisted))]
+            print(json.dumps([asdict(r) | {"for_one_kb": for_one_kb(r), "refusal": why, "closed": closed, "never": ruled_out}
+                              for r, why, closed, ruled_out in [*((*taker, None) for taker in takers(readings, self.account, self.needs, unlisted, self.heavy, self.harness)), *others]]))
         else:
             print("".join(f"{target}\t{'isolated' if isolated else 'not isolated'}\n" for target, isolated in chosen), end="")
         asked_for = "a heavy run" if self.heavy else "a worker"
@@ -624,13 +626,23 @@ def takers(readings: list[Reading], account: str, needs: tuple[str, ...], unlist
 
 
 def could_ever(r: Reading, account: str, needs: tuple[str, ...], by: str, unlisted: bool = False) -> bool:
-    """Whether a spawn from the dispatcher <by>, a user@host, may go there, now or later. A record naming no account
-    takes a spawn on any account from a dispatcher on its machine."""
-    if r.account != account and not (r.account is None and r.target == by):
-        return False
+    return never(r, account, needs, by, unlisted) is None
+
+
+def never(r: Reading, account: str, needs: tuple[str, ...], by: str, unlisted: bool = False) -> str | None:
+    """Why a spawn from the dispatcher <by>, a user@host, can never go there; None where it may, now or later. A record
+    naming no account takes a spawn on any account from a dispatcher on its machine."""
+    if r.account is None and r.target != by:
+        return "it takes only what is asked for on it"
+    if r.account not in (None, account):
+        return f"it is on account {r.account}"
     if r.state != "up":
-        return not set(needs) & set(r.withholds)
-    return (unlisted or r.room is not None or r.slots is not None) and all(offers(r, need) for need in needs)
+        withheld = [need for need in needs if need in r.withholds]
+        return f"it withholds {', '.join(withheld)}" if withheld else None
+    if not unlisted and r.room is None and r.slots is None:
+        return "it does not say whether it has room"
+    lacking = [need for need in needs if not offers(r, need)]
+    return f"it does not offer {', '.join(lacking)}" if lacking else None
 
 
 def cannot_run(r: Reading, harness: str) -> str | None:
