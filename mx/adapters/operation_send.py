@@ -97,8 +97,8 @@ def tell(recipients: list[Recipient], text: str, sender: str, wake: bool = False
 
 def login_of(record: dict) -> str:
     """The login on another machine that has the session: the one that said so when asked, else the one whose copy holds it."""
-    if at := record.get("at"):
-        return at
+    if login := record.get("login"):
+        return login
     return machine_of(copy) if (copy := copy_with(anywhere(record["contexts"][-1]["id"]))) else ""
 
 

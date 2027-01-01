@@ -73,7 +73,8 @@ class Machine:
     def sits(self) -> None:
         """What runs from here on runs on this machine."""
         self.patch.setenv("HOME", str(self.home))
-        self.patch.delenv("XDG_STATE_HOME", raising=False)
+        for variable in ("XDG_STATE_HOME", "XDG_CONFIG_HOME", "MACHINES_FILE"):
+            self.patch.delenv(variable, raising=False)
         self.patch.setattr(operation_hook, "PROC", self.table)
         self.patch.setattr(os, "uname", lambda: SimpleNamespace(nodename=self.host))
 

@@ -17,6 +17,7 @@ Four things are kept apart, so that changing one touches no other:
 
 - **What names a session** is a random id, made where the session starts.
 - **What the user calls it** is its code, and beside it the name that follows the work.
+  The name it was started with stays one of its names.
   The code is the shortest start of the id, four signs or more, that has been no other session's code, on this machine or in its copies of others.
   It is settled as the session is made, kept in the record, and never changes.
 - **Who holds it** is the process that last went on with it.
@@ -30,7 +31,7 @@ The rules that follow from it:
   Beside the records, a small file per context and per id given up at a pickup names the session it leads to, and one per code names the session it was given to, or both where two machines gave it.
 - Only that machine's hooks and mx's commands write there, under one lock.
   Other machines read it from the copies that `session-copies` pulls every two minutes.
-  A session that `sessions` is asked for and no copy holds is asked of each of them over ssh.
+  Where no copy holds the session that `sessions` is given, it asks each of those machines over ssh.
 - No record and no code's file is ever deleted, so a code once given is not given again, and one given up at a pickup still leads on.
   What a prompt waits for therefore reads only the records written since its process began, and a new session looks its code up file by file.
 - One process at a time goes on with a session.
@@ -103,4 +104,4 @@ A file `off` in `~/.local/state/mx/sessions/` stops the records altogether, and 
 ## Changes
 
 - 2026-12-29: the machine a session was taken from hears of it over the link of ADR 0008, before its next pull.
-- 2027-01-01: a session that no copy holds is asked of the other machines, since one just started could not be written to for two minutes.
+- 2027-01-01: a session that no copy holds is asked of the other machines, since one just started could not be written to for two minutes; and a session keeps the name `sessions start` gave it.

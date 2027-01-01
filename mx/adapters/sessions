@@ -20,6 +20,7 @@ newest first, are those of the record mx keeps of it, and `ids` its code and eve
 in the background.
 
 `records`, the record mx keeps of each session, running or ended, from this host and from the copies it keeps of others,
+or from another itself where no copy has the one asked for,
 and when each host was read, `answered` being false for one whose copy is old, so whose sessions may have moved on.
 `machine.host` says whose each is, `names` has the newest first and `contexts` the newest last, `was` holds the sessions
 joined to it at a pickup, and `origin` is what a fork came from:
@@ -29,7 +30,7 @@ joined to it at a pickup, and `origin` is what a fork came from:
                    "machine": {"host": "str", "moves": "int"}, "cwd": "str",
                    "runs_on": {"model": "str", "effort": "str"}, "context": {"used": "percent", "tokens": "int"},
                    "contexts": [{"id": "str", "harness": "str", "since": "float", "why": "new|clear|handoff|compact|resume|fork"}],
-                   "origin": {"session": "str", "context": "str"}, "held": {"pid": "int", ...}, ...}]}
+                   "origin": {"session": "str", "context": "str"}, "held": {"pid": "int", ...}, "login": "user@host, of one another host was asked for", ...}]}
 
 `killed`, each session of this host that closed unexpectedly and has not gone on since, the last first, as long as
 `mx/services/killed-sessions` runs here, whose --help says which count. `at` is when it ended, `cause` what ended it, in words, and `resume` the shell command that goes on with it
@@ -142,7 +143,7 @@ def id(code: bool = False) -> None:
 def records(which: tyro.conf.Positional[str] = "", here: bool = False) -> None:
     """Print the record of every session, or of the one asked for. Exits 1 where that is no session, or several.
 
-    One asked for that neither this host nor a copy holds is asked of the other hosts, and has `at`, the login that has it.
+    One asked for that neither this host nor a copy holds is asked of the other hosts, and has `login`, as `user@host`, the one that has it.
 
     Args:
         which: The session: its code, its id, one it was given up from or that of one of its contexts, any start of one of
@@ -189,30 +190,37 @@ def free(which: tyro.conf.Positional[str]) -> None:
     Args:
         which: The session, as `records` takes it.
     """
-    record = here(the_one(which, base_harness.every_session(time.time())[1]))
+    record = here(the_one(which, base_harness.every_session(time.time())[1], ask=False))
     base_harness.let_go(record["id"])
     print(f"{base_harness.called(record)} is free: send the message again")
 
 
-def the_one(which: str, sessions: list[dict]) -> dict:
-    return the_ones((which,), sessions)[0]
+def the_one(which: str, sessions: list[dict], ask: bool = True) -> dict:
+    return the_ones((which,), sessions, ask)[0]
 
 
-def the_ones(names: tuple[str, ...], sessions: list[dict]) -> list[dict]:
-    """The session each of `names` means, one named twice once; one that is none of `sessions` is asked of the other machines.
+def the_ones(names: tuple[str, ...], sessions: list[dict], ask: bool = True) -> list[dict]:
+    """The session each of `names` means, one named twice once; one that `is_known` does not settle is asked of the other machines, if `ask`.
     Exits where a name means none, or several, saying so of each such name."""
     found, wrong = {}, []
     for which in names:
         them, silent = base_harness.meant(which, sessions), []
-        if not them:
-            them, silent = other_machines.asked(which, leading.listed())
+        if ask and not is_known(which, them):
+            there, silent = other_machines.asked(which, leading.listed())
+            newest = {record["id"]: record for record in sorted([*them, *there], key=base_harness.newness)}
+            them = base_harness.meant(which, [*newest.values()])
         if len(them) == 1:
             found[them[0]["id"]] = them[0]
         else:
-            wrong.append(several(which, them) if them else f"no session is {which}" + (f"; not answering, so it may be there: {', '.join(silent)}" if silent else ""))
+            wrong.append(several(which, them) if them else f"no session is {which}" + (f"; it may be on {', '.join(silent)}, which did not say" if silent else ""))
     if wrong:
         sys.exit("\n".join([*wrong, *(["so none of those named was given anything"] if len(names) > 1 else [])]))
     return [*found.values()]
+
+
+def is_known(which: str, found: list[dict]) -> bool:
+    """Whether no other machine need be asked. A name that only ended sessions have may be given anew since the last copy; an id or a code is not."""
+    return any(record["state"] != "ended" or which.strip().casefold() in base_harness.ids_of(record, record["was"]) for record in found)
 
 
 def several(which: str, found: list[dict]) -> str:

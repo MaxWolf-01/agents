@@ -550,7 +550,7 @@ def picked_up(context: str, before: str, now: float) -> dict | None:
         lead(context if rest else own["id"], wrote["id"])
         # as often moved as the one it gives up, so that a machine that one came from finds this newer
         machine = {"host": host(), "moves": max(r["machine"]["moves"] for r in (wrote, own))}
-        return save(wrote | {"cwd": own["cwd"], "machine": machine} | went_on | {"contexts": [*wrote["contexts"], *went_on["contexts"]]})
+        return save(wrote | {"cwd": own["cwd"], "machine": machine, "names": [*dict.fromkeys([*own["names"], *wrote["names"]])]} | went_on | {"contexts": [*wrote["contexts"], *went_on["contexts"]]})
 
 
 def arrived(context: str, copied: Path) -> dict | None:

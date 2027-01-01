@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-from base_harness import copied_homes, host, machine_of, newness
+from base_harness import copied_homes, host, machine_of
 from link import MARK, SSH, THERE
 
 ALIVE = ["-oServerAliveInterval=15", "-oServerAliveCountMax=2"]  # so that a line that breaks ends the wait
@@ -62,14 +62,12 @@ def that_may_hold(machines: Sequence[Mapping]) -> dict[str, str]:
 
 
 def asked(which: str, machines: Sequence[Mapping], run: Run = partial(over_ssh, within=WITHIN)) -> tuple[list[dict], list[str]]:
-    """The sessions that `which` names on the other machines, each once and with `at`, the login that has it; and the names of the
-    machines that did not say. Waits for every machine, since two may have given one code."""
+    """What each other machine has that `which` names, with the `login` that has it; and the names of the machines that did not say. Waits for every machine, since two may have given one code."""
     logins = that_may_hold(machines)
     with ThreadPoolExecutor(max_workers=len(logins) or 1) as pool:
         answers = dict(zip(logins, pool.map(lambda at: read(sessions_on(at, ["records", "--here", which], "", run)), logins), strict=True))
     found = [record for answer in answers.values() for record in answer or []]
-    newest = {record["id"]: record for record in sorted(found, key=newness)}
-    return [*newest.values()], [*dict.fromkeys(logins[at] for at, answer in answers.items() if answer is None)]
+    return found, [*dict.fromkeys(logins[at] for at, answer in answers.items() if answer is None)]
 
 
 def read(answer: Answer) -> list[dict] | None:
@@ -77,6 +75,6 @@ def read(answer: Answer) -> list[dict] | None:
     try:
         said = json.loads(answer.out) if answer.reached and answer.code == 0 else {}
         [place] = said["places"]
-        return [record | {"at": f"{place['user']}@{place['host']}"} for record in said["sessions"]]
+        return [record | {"login": f"{place['user']}@{place['host']}"} for record in said["sessions"]]
     except (ValueError, KeyError, TypeError):
         return None

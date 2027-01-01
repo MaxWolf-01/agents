@@ -7,6 +7,7 @@ import json
 import os
 import signal
 import subprocess
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -79,5 +80,7 @@ def test_a_session_no_copy_holds_is_found_on_the_machine_that_has_it_and_one_tha
         monkeypatch.setenv(name, value)
     done = subprocess.run([ROOT / "mx/bin/sessions", "records", "board"], capture_output=True, text=True, timeout=120, check=False)
     assert done.stderr == ""
-    assert [(one["id"], one["at"]) for one in json.loads(done.stdout)["sessions"]] == [(id, f"max@{host}")]
-    assert other_machines.over_ssh(["sleep", "600"], "", 0.1)[0] == other_machines.LOST
+    assert [(one["id"], one["login"]) for one in json.loads(done.stdout)["sessions"]] == [(id, f"max@{host}")]
+    ssh.write_text("#!/bin/sh\nexec sleep 600\n")
+    machines = json.loads(listed.read_text())
+    assert other_machines.asked("board", machines, partial(other_machines.over_ssh, within=0.1)) == ([], ["away"])
