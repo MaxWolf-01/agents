@@ -119,16 +119,16 @@ def test_a_failure_is_said_on_stderr_and_answers_nothing(host: Path, run: Callab
 
 def test_a_message_goes_to_the_session_named_and_the_answer_is_how_it_went(host: Path, run: Callable[..., subprocess.CompletedProcess], monkeypatch: pytest.MonkeyPatch) -> None:
     given = []
-    monkeypatch.setattr(base_harness, "tell", lambda record, session, text, sender, wake: given.append((record, session.id, text, sender, wake)) or "board has it")
+    monkeypatch.setattr(base_harness, "tell", lambda to, text, sender, wake, attach, answer: given.append(([(one.record, one.session.id) for one in to], text, sender, wake)) or ["woke board"])
     monkeypatch.delenv("TMUX_PANE", raising=False)
     monkeypatch.setattr(base_harness, "session_id", lambda: "")
     me = ("tell", "--pid", str(os.getpid()))
-    assert run(*me, "--wake", stdin="needs you\n").stdout == "board has it\n"
+    assert run(*me, "--wake", stdin="needs you\n").stdout == "woke board\n"
     run(*me, "--sender", "board", stdin="merged")
-    assert given == [(None, "c-1", "needs you", str(Path.cwd()), True), (None, "c-1", "merged", "board", False)]
+    assert given == [([(None, "c-1")], "needs you", str(Path.cwd()), True), ([(None, "c-1")], "merged", "board", False)]
     assert run(*me).stderr == "the message on stdin is empty\n"
     assert run("tell", stdin="merged").stderr == "say which session, by --to or by --pid\n"
-    monkeypatch.setattr(base_harness, "tell", lambda *_: (_ for _ in ()).throw(base_harness.Unreachable("its pane is gone")))
+    monkeypatch.setattr(base_harness, "tell", lambda *_: (_ for _ in ()).throw(base_harness.Unreachable("agents-46 cannot be messaged: its pane is gone")))
     assert run(*me, stdin="merged").stderr == "agents-46 cannot be messaged: its pane is gone\n"
 
 

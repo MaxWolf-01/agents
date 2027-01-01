@@ -8,7 +8,7 @@ from pathlib import Path
 
 from agy import LOG, about, agy_directory, conversation_of, home
 from base_harness import loaded_json
-from transcripts import JOB_FAILED, JOB_SAYS, call_entry, user_entry
+from transcripts import BY_MX, JOB_FAILED, JOB_SAYS, MAIL_CAME, call_entry, user_entry
 
 HOLDS = ("PLANNER_RESPONSE", "USER_INPUT", "step_index", "run_command", "read_file", "invoke_subagent")
 
@@ -68,7 +68,7 @@ def translated(lines: Iterable[dict]) -> list[dict]:
         kind, at, text = line["type"], agy_time(line, line["created_at"]), line.get("content") or ""
         if kind == "USER_INPUT":
             if not (typed := agy_request(text)).startswith("/compact"):  # agy answers that one itself
-                entries.append(user_entry(at, typed))
+                entries.append(user_entry(at, typed) | (BY_MX if typed.strip() == MAIL_CAME else {}))
                 resting, woke = False, {}
         elif kind == "PLANNER_RESPONSE":
             entries.append({"type": "assistant", "timestamp": at, "message": {"usage": usage(line), "content": [

@@ -21,6 +21,7 @@ const letter = (from: string, body: string, minutes: number): Message => ({ id: 
 
 test("a message names its sender and when it was sent, in max's zone", () => {
 	assert.equal(delivered(letter("k7m4 (board)", "merged", 60)), "[k7m4 (board)] (sent Sun, 20 Dec 2026, 10:00 CET) merged");
+	assert.equal(delivered({ ...letter("k7m4 (board)", "merged", 60), to: ["hypervisor", "wf99"] }), "[k7m4 (board) to hypervisor, wf99] (sent Sun, 20 Dec 2026, 10:00 CET) merged");
 });
 
 test("the status line counts what waits by sender, with its size and its age, and holds none of it", () => {

@@ -1,14 +1,17 @@
 """Give a session a message from outside it: store it in the session's mailbox and wake the session if idle."""
 
+import base64
 import contextlib
 import ctypes
 import json
 import os
 import secrets
 import select
+import shutil
 import subprocess
 import time
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import mailbox
@@ -17,9 +20,11 @@ from operation_hook import current, session_id
 from operation_record import anywhere, by_context, called, copy_with, gone_to, host, is_open, let_go_to, machine_of, record_in, records
 from operation_sessions import LiveSession, began, live_sessions, registries
 
-ADAPTER_DEFINES = ("address", "wake", "LETTERS")
-# LETTERS says whether its sessions are told of the letters in their mailbox, and open them themselves; any other session is given each message whole.
+ADAPTER_DEFINES = ("address", "wake")
 
+BODY_MOST = 8000  # characters of a message, which goes with its frame into `mailbox.HOOK_MOST`
+FILES_MOST = 1_000_000  # bytes attached to a message, which cross to another machine as one line
+BEGINS_WITHIN = 10  # seconds an idle session has to begin a turn on what woke it
 # Outcomes of `deliver`: in the session's mailbox, or no way to reach it.
 SENT, NO_WAY = 0, 3
 
@@ -38,45 +43,122 @@ class NotTaken(str):
     """Why words typed into a session's terminal wait in its input box: they were typed, but not sent."""
 
 
-def tell(record: dict | None, session: LiveSession | None, text: str, sender: str, wake: bool) -> str:
-    """Leave a session a message from `sender` in its mailbox, on whichever machine has it, and say how it goes on from
-    there. `session` is the process that has it open here, `record` what mx keeps of it, and one of the two may be missing.
-    Without `wake`, a session that is told of its letters opens it when it chooses. Any other has it at once, or as soon as
-    it can. A `wake` also starts a session that has ended and has a command for it. Raises Unreachable where nobody would read it."""
-    adapter = holding("sessions", session.home) if session else next(a for a in implementing("send") if a.name == record["contexts"][-1]["harness"])
-    name = called(record) if record else session.name or session.id
-    if session and adapter.name == "pi" and not session.interactive:
-        raise Unreachable(f"pi process {session.pid} runs without a terminal, where mx gives a session no message")
-    if record and record["machine"]["host"] != host() and (copy := copy_with(anywhere(record["contexts"][-1]["id"]))):
-        let_go_to(record["id"], machine_of(copy), record["machine"]["moves"])
-    target = record["id"] if record else mailbox.resolve_session(session.id)
-    letter = adapter.LETTERS and not wake
-    message = {"id": f"{time.time_ns()}-{secrets.token_hex(4)}", "from": sender, "subject": text.strip().partition("\n")[0][:80], "body": text, "at": time.time(),
-               "wake": not letter, "letter": letter}
-    mailbox.deposit(target, message)
-    if away := gone_to(target):
+@dataclass(frozen=True)
+class Recipient:
+    """A session to be given a message: what mx keeps of it, the process that has it open here, or both."""
+
+    record: dict | None
+    session: LiveSession | None
+
+    @property
+    def name(self) -> str:
+        return called(self.record) if self.record else self.session.name or self.session.id
+
+    @property
+    def id(self) -> str:
+        return self.record["id"] if self.record else mailbox.resolve_session(self.session.id)
+
+
+def tell(recipients: list[Recipient], text: str, sender: str, wake: bool = False, files: tuple[Path, ...] = (), answer: str = "") -> list[str]:
+    """Leave each session a message from `sender` in its mailbox, on whichever machine has it, and say of each how it goes on
+    from there. A session is told of it at its next turn and opens it when it chooses; with `wake` it has it whole, and at
+    once where it is idle or has ended and has a command that starts it.
+    `answer` is how to answer it, which ends the message.
+    Raises Unreachable before any of them has it, and once all have it where one that ended was to be woken and did not start."""
+    if len(text) > BODY_MOST:
+        raise Unreachable(f"the message has {len(text)} characters, and at most {BODY_MOST} go in one: put it in a file, and send a short one with `--attach FILE`")
+    attached = attachments(files)
+    for each in recipients:
+        if each.session and not each.session.interactive and holding("sessions", each.session.home).name == "pi":
+            raise Unreachable(f"{each.name} cannot be messaged: pi process {each.session.pid} runs without a terminal, where mx gives a session no message")
+    sent: list[tuple[Recipient, dict]] = []
+    try:
+        for each in recipients:
+            record = each.record
+            if record and record["machine"]["host"] != host() and (copy := copy_with(anywhere(record["contexts"][-1]["id"]))):
+                let_go_to(record["id"], machine_of(copy), record["machine"]["moves"])
+            id = f"{time.time_ns()}-{secrets.token_hex(4)}"  # its own for each, since a link to another machine knows a message by it
+            subject = text.strip().partition("\n")[0][:80]
+            places = "".join(f"\n\nAttached: `{in_home(mailbox.files_of(id) / file['name'])}`" for file in attached)
+            message = {"id": id, "from": sender, "to": [one.name for one in recipients], "subject": subject, "body": "".join((text, places, answer and f"\n\n{answer}")),
+                       "at": time.time(), "wake": wake, "letter": not wake, "files": attached}
+            sent.append((each, message))
+            mailbox.deposit(each.id, message)
+    except OSError as why:
+        for each, message in sent:
+            mailbox.remove_message(each.id, message["id"])
+            shutil.rmtree(mailbox.files_of(message["id"]), ignore_errors=True)
+        raise Unreachable(f"nobody was given the message: {why}") from why
+    went = [goes_on(each, message) for each, message in sent]
+    if not all(ok for ok, _ in went):
+        raise Unreachable("\n".join(said for _, said in went))
+    return [said for _, said in went]
+
+
+def attachments(files: tuple[Path, ...]) -> list[dict]:
+    """The files as a message carries them."""
+    if twice := {file.name for file in files if [other.name for other in files].count(file.name) > 1}:
+        raise Unreachable(f"two attached files are called {min(twice)}: give one another name")
+    try:
+        if (size := sum(file.stat().st_size for file in files)) > FILES_MOST:
+            raise Unreachable(f"the attached files have {size} bytes, and at most {FILES_MOST} go with a message: leave them where the session can fetch them, and say where")
+        return [{"name": file.name, "base64": base64.b64encode(file.read_bytes()).decode()} for file in files]
+    except OSError as why:
+        raise Unreachable(f"cannot attach {why.filename}: {why.strerror}") from why
+
+
+def in_home(path: Path) -> str:
+    """The path as it reads on every machine of the user's."""
+    return f"~/{path.relative_to(Path.home())}" if path.is_relative_to(Path.home()) else str(path)
+
+
+def goes_on(to: Recipient, message: dict) -> tuple[bool, str]:
+    """Wake the session where the message is to, and say how it is with it now; False where it had to be started and was not."""
+    name, record, session, wake = to.name, to.record, to.session, message["wake"]
+    if away := gone_to(to.id):
         import crossing  # which imports what this one is part of
 
         crossing.start_links({away.at})
-        return f"on its way to {name}, which is on {away.at}"
+        return True, f"on its way to {name}, which is on {away.at}" + ("; whether it wakes there is not known here" if wake else "")
     if mailbox.is_stopped():
-        return f"kept for {name} until `job mail start`, since deliveries are stopped"
+        return True, f"kept for {name} until `job mail start`, since deliveries are stopped"
     if not session:
         if wake and record["start"]:
-            if failed := start_again(record):
-                raise Unreachable(f"it has ended, and finds the message when it is resumed: {failed}")
-            return f"{name} was started on it"
-        return f"{name} has ended, and finds it when it is resumed"
-    if letter:
-        return f"waits for {name}, which is told of it at its next turn; --wake starts one"
-    at = {"base": adapter.name, "pid": session.pid, "started": began(session.pid), "session": session.id}
-    given, why = wake_session(target, at, text, message["id"], wait=0, sender=sender)
-    if given:
-        return f"{name} has it"
-    import crossing
+            failed = start_again(record)
+            return not failed, f"{name} has ended, did not wake, and finds the message when it is resumed: {failed}" if failed else f"{name} was started on it"
+        return True, f"{name} has ended, and finds it when it is resumed"
+    if not wake:
+        return True, f"waits for {name}, which is told of it at its next turn; --wake starts one"
+    at = {"base": holding("sessions", session.home).name, "pid": session.pid, "started": began(session.pid), "session": session.id}
+    given, why = wake_session(to.id, at, message["body"], message["id"], wait=0, sender=mailbox.sender_of(message))
+    if given and session.state not in ("idle", "background"):
+        return True, f"{name} was awake, and has it at its next step"
+    if given and not (why := kept_from(session)):
+        return True, f"woke {name}"
+    if not given and not isinstance(why, NotTaken):
+        import crossing
 
-    crossing.started("wake", target, message["id"], json.dumps(at))  # which waits for a turn that is ending
-    return f"{name} has it at its next step or prompt: {why}"
+        crossing.started("wake", to.id, message["id"], json.dumps(at))  # which waits for a turn that is ending
+    return True, f"did not wake {name}, which has it at its next step or prompt: {why}"
+
+
+def kept_from(session: LiveSession) -> str:
+    """Why the session, which was idle until it was woken, began no turn; nothing where it did."""
+    deadline = time.monotonic() + BEGINS_WITHIN
+    process = {"pid": session.pid, "started": session.began or began(session.pid)}
+    with event_watch(_watch_dirs([]), session.pid) as (ifd, fds):
+        while True:
+            now = _live_entry(process)
+            if not now and began(session.pid) is None:
+                return "it ended"
+            if now and now.state == "waiting":
+                return "it waits for its user, who may have to let the message through"
+            # A command it left running may have ended, which makes an idle session of one in the background without a turn.
+            if now and (now.state == "busy" or (now.changed or 0) > (session.changed or 0) and (session.state, now.state) != ("background", "idle")):
+                return ""
+            if (left := deadline - time.monotonic()) <= 0 or not select.select(fds, [], [], left)[0]:
+                return f"it began no turn within {BEGINS_WITHIN} s"
+            drain_inotify(ifd)
 
 
 def wake_for(session: str, msg: dict, address: dict | None = None, wait: float = TURN_END_WAIT) -> tuple[bool, str]:

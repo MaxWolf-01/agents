@@ -4,7 +4,7 @@ import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from transcripts import flat
+from transcripts import BY_MX, MAIL_CAME, flat
 
 HOLDS = ("cross-session-message", "agent-message")
 
@@ -31,6 +31,8 @@ def added(line: dict) -> dict:
     keys: dict = {}
     if SENT.match(prompt):
         keys["peers"] = [{"name": m[1] if (m := FROM_NAME.search(own)) else "", "text": text, "session": True, "failed": False} for own, text in PEER.findall(prompt)]
+    if prompt.strip() == MAIL_CAME:
+        keys |= BY_MX
     if isinstance(decision, dict) and decision.get("decision") == "accept" and decision.get("reasonType") == "classifier":
         keys["classifier_allowed"] = True
     if line.get("customTitle") or line.get("aiTitle"):

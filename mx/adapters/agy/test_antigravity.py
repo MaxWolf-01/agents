@@ -23,6 +23,7 @@ import agy_when
 from base_harness import context_tokens, read, read_transcript
 from session_page import said, turn_starts
 from steps import spent_of, steps_of, summary
+from transcripts import MAIL_CAME
 
 HERE = Path(__file__).resolve().parent
 ADAPTERS = HERE.parent
@@ -105,6 +106,12 @@ def test_results_go_to_one_replys_calls_in_order_and_lines_short_of_a_field_are_
     assert [m for _, m in said(read_transcript(held))] == ["bare"]
     assert [(s.tool, s.output) for s in steps_of(read_transcript(held))] == [
         ("", "hm"), ("manage_task", "no header"), ("send_message", "the second call's")]
+
+
+def test_the_line_mx_types_to_wake_a_session_is_not_the_users(tmp_path: Path) -> None:
+    held = tmp_path / "t.jsonl"
+    held.write_text(json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "status": "DONE", "created_at": "2026-12-18T08:59:09Z", "type": "USER_INPUT", "content": f"<USER_REQUEST>\n{MAIL_CAME}\n</USER_REQUEST>"}) + "\n")
+    assert [peer["name"] for entry in read_transcript(held) for peer in entry["peers"]] == ["mx"]
 
 
 def test_a_line_agy_is_still_writing_is_passed_over(tmp_path: Path) -> None:
@@ -354,6 +361,7 @@ ONLY = {
         "answer_hook.py": "under agy an answered item is among the answered once its turn ends",
         "self_matching_pkill.py": "it refuses a call, and on agy any answer before a call decides its permission",
         "plugin_updates.py": "agy gives a plugin no data directory to keep the version a session had in",
+        "claude_message.py": "agy has no tool that messages another session",
         "claude_mail.sh": "agy checks mail between steps in `PreInvocation` via `record_hook.py` already",
     },
     "agy": {

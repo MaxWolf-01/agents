@@ -6,13 +6,16 @@ import json
 import os
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import base_harness
 import mailbox
+import operation_send
 import pi_send
 from base_harness import NO_WAY, SENT
+from mailbox_checks import DEAD_PID
 
 ENDED = 2**22 + 1  # past the highest pid Linux gives
 MESSAGE = "Job build ended with exit 0 after 41 s."
@@ -100,20 +103,59 @@ def test_a_pi_session_keeps_its_pages_with_mxs_own_files_and_is_not_on_the_hub(c
     assert (base_harness.on_the_hub(), base_harness.named_account()) == (False, "")
 
 
+def tell(to: base_harness.LiveSession, text: str, sender: str, wake: bool) -> list[str]:
+    return base_harness.tell([base_harness.Recipient(None, to)], text, sender, wake)
+
+
+def registers(pid: int, **entry: object) -> None:
+    """What the pi's registry says of it from now on."""
+    mailbox.write_atomic(base_harness.state() / "pi" / "running" / f"{pid}.json", json.dumps(
+        {"session": "s", "cwd": "/", "mode": "tui", "began": base_harness.began(pid) or "gone", "state": "idle", "changed": 100.0} | entry))
+
+
+@pytest.mark.parametrize("was, now, said", [
+    ("idle", {"state": "busy", "changed": 101.0}, "woke board"),
+    ("idle", {"changed": 101.0}, "woke board"),
+    ("background", {"changed": 101.0}, "did not wake board, which has it at its next step or prompt: it began no turn within 0 s"),
+    ("idle", {}, "did not wake board, which has it at its next step or prompt: it began no turn within 0 s"),
+    ("idle", {"state": "waiting", "changed": 101.0}, "did not wake board, which has it at its next step or prompt: it waits for its user, who may have to let the message through"),
+], ids=["it works on it", "it did, and is idle again", "a command it had running ended", "nothing happened", "it is held for its user"])
+def test_a_session_woke_where_it_began_a_turn(own_home: Path, monkeypatch: pytest.MonkeyPatch, was: str, now: dict, said: str) -> None:
+    monkeypatch.setattr(operation_send, "BEGINS_WITHIN", 0)
+    registers(os.getpid(), **now)
+    pi = base_harness.LiveSession("s", base_harness.state() / "pi", "", pid=os.getpid(), name="board", state=was, updated=0, changed=100.0)
+    assert tell(pi, "needs you", "hypervisor", True) == [said]
+
+
+def test_a_session_that_takes_a_moment_to_begin_its_turn_woke(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    registers(os.getpid())
+    monkeypatch.setattr(operation_send, "select", SimpleNamespace(select=lambda fds, *_: registers(os.getpid(), state="busy") or (fds, [], [])))
+    pi = base_harness.LiveSession("s", base_harness.state() / "pi", "", pid=os.getpid(), name="board", state="idle", updated=0, changed=100.0)
+    assert tell(pi, "needs you", "hypervisor", True) == ["woke board"]
+
+
+def test_a_session_whose_process_ended_as_it_was_woken_did_not_wake(own_home: Path) -> None:
+    pi = base_harness.LiveSession("s", base_harness.state() / "pi", "", pid=DEAD_PID, name="board", state="idle", updated=0, changed=100.0, began="1")
+    assert operation_send.kept_from(pi) == "it ended"
+
+
 def test_another_sessions_message_is_left_in_the_mailbox_unless_the_pi_runs_without_a_terminal(own_home: Path) -> None:
     pi = base_harness.LiveSession("s", base_harness.state() / "pi", "", pid=os.getpid(), name="board", state="idle", updated=0)
-    assert base_harness.tell(None, pi, "merged\nall of it", "hypervisor", True) == "board has it"
+    registers(os.getpid(), state="busy")
+    assert tell(pi, "merged\nall of it", "hypervisor", True) == ["woke board"]
+    assert tell(replace(pi, id="t", state="busy"), "merged", "hypervisor", True) == ["board was awake, and has it at its next step"]
     [(_, stored)] = mailbox.list_messages([mailbox.mail_dir("s")])
     assert {key: stored[key] for key in ("from", "subject", "body", "wake")} == {"from": "hypervisor", "subject": "merged", "body": "merged\nall of it", "wake": True}
-    with pytest.raises(base_harness.Unreachable, match="without a terminal"):
-        base_harness.tell(None, replace(pi, interactive=False), "merged", "hypervisor", True)
+    with pytest.raises(base_harness.Unreachable, match="^board cannot be messaged: .*without a terminal"):
+        tell(replace(pi, interactive=False), "merged", "hypervisor", True)
 
 
 def test_a_message_that_wakes_nobody_waits_until_the_session_opens_it_and_is_kept(call: pytest.MonkeyPatch) -> None:
     pi = base_harness.LiveSession("s-pi", base_harness.state() / "pi", "", pid=os.getppid(), name="", state="idle", updated=0)
-    assert "is told of it at its next turn" in base_harness.tell(None, pi, "merged\nall of it", "k7m4 (board)", False)
-    base_harness.tell(None, pi, "needs you", "k7m4 (board)", True)
-    base_harness.tell(None, replace(pi, id="another", pid=os.getpid()), "not yours", "k7m4 (board)", False)
+    assert "is told of it at its next turn" in tell(pi, "merged\nall of it", "k7m4 (board)", False)[0]
+    registers(os.getppid(), session="s-pi", state="busy")
+    tell(pi, "needs you", "k7m4 (board)", True)
+    tell(replace(pi, id="another", pid=os.getpid()), "not yours", "k7m4 (board)", False)
     [(path, letter)] = base_harness.letters()
     assert (letter["from"], letter["subject"], letter["body"]) == ("k7m4 (board)", "merged", "merged\nall of it")
     mailbox.expire_mail(now=letter["at"] + 2 * mailbox.MAIL_TTL)
@@ -124,9 +166,14 @@ def test_a_message_that_wakes_nobody_waits_until_the_session_opens_it_and_is_kep
     assert [m["body"] for _, m in mailbox.list_messages([mailbox.mail_dir("s-pi")])] == ["needs you"]
 
 
+def test_a_pi_reads_of_another_sessions_message_in_the_same_words_as_every_base_harness() -> None:
+    source = Path(pi_send.__file__).with_name("inbox.ts").read_text()
+    assert [json.dumps(words) in source for words in (mailbox.NOT_TYPED, mailbox.TOLD_OF)] == [True, True]
+
+
 def test_nothing_waits_for_a_shell_that_is_in_no_session(call: pytest.MonkeyPatch) -> None:
     pi = base_harness.LiveSession("s-pi", base_harness.state() / "pi", "", pid=os.getppid(), name="", state="idle", updated=0)
-    base_harness.tell(None, pi, "merged", "k7m4 (board)", False)
+    tell(pi, "merged", "k7m4 (board)", False)
     assert len(base_harness.letters()) == 1
     for variable in PI:
         call.delenv(variable)

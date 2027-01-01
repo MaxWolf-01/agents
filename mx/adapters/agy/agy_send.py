@@ -9,14 +9,10 @@ from agy_hook import process, session_id
 from agy_sessions import registered
 from agy_type import Terminal
 from base_harness import Tmux, began, holds, own_tmux, placed, proc, runs
-from mailbox import signed
+from transcripts import MAIL_CAME
 
 HOLDS = ("agentapi", "ANTIGRAVITY_AGENTAPI_EXE")
 WAKE_TIMEOUT = 3.0
-# agy runs PreInvocation before writing an agentapi message into transcript_full.jsonl, so PreInvocation delivers the
-# waiting mail from the mailbox and agentapi only wakes the idle turn.
-WAKE_NUDGE = "New mail arrived."
-LETTERS = False
 
 
 def address() -> dict:
@@ -29,9 +25,10 @@ def address() -> dict:
 def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux, sender: str = "") -> tuple[bool, str]:
     """Wake an idle agy session once, without waiting.
 
-    Where the original process still holds the session and is idle, `agentapi` wakes it with `WAKE_NUDGE` when `msg_id`
-    names a mailbox message (delivered by `PreInvocation`), or `text` directly otherwise. Otherwise, if an idle resumed
-    process sits in a tmux pane with an empty input box, types `text` there once.
+    Where the original process still holds the session and is idle, `agentapi` wakes it, with MAIL_CAME when `msg_id`
+    names a mailbox message, since agy runs PreInvocation, which hands that over, before it writes what `agentapi` sent
+    into transcript_full.jsonl. Otherwise, if an idle resumed process sits in a tmux pane with an empty input box, types
+    `text` there once, or MAIL_CAME for another's message, which has a `sender`.
     """
     pid, session = int(address.get("pid") or 0), str(address.get("session") or "")
     live_list = list(registered(home()))
@@ -42,7 +39,7 @@ def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux, send
         held = open_in(pid)
         to, why = reached(address, held)
         if to:
-            payload = WAKE_NUDGE if msg_id else text
+            payload = MAIL_CAME if msg_id else text
             if not (err := refused(payload, to, WAKE_TIMEOUT)):
                 return True, to
             why = err
@@ -54,7 +51,7 @@ def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux, send
         if live.id == session and live.interactive and runs(live) and live.state in ("idle", "background"):
             pane = placed(live).pane
             if pane and holds(pane, live.pid, tmux):
-                return Terminal(tmux).wake(pane, signed(text, sender))
+                return Terminal(tmux).wake(pane, MAIL_CAME if sender else text)
     return False, f"no idle agy pane holds session {session}"
 
 
