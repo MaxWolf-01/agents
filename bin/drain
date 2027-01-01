@@ -1142,7 +1142,8 @@ class Loop:
         self.led_away = False
         (DIR / "runs").mkdir(parents=True, exist_ok=True)
         self.held = os.open(DIR / "loop.lock", os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o600)
-        for more in range(10, -1, -1):
+        more = 10
+        while True:
             try:
                 fcntl.flock(self.held, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
@@ -1150,6 +1151,7 @@ class Loop:
                 if not more:
                     os.close(self.held)
                     die("a loop runs already; `drain status` shows what it does")
+                more -= 1
                 select.select([], [], [], 0.05)
         self.meter = shlex.split(os.environ.get("DRAIN_METER") or shlex.join([sys.executable, __file__, "meter"]))
         beside = lead and leading.heard().number  # the hypervisor, which runs elsewhere until the lead has moved

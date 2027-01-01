@@ -7,10 +7,13 @@ import json
 import os
 import signal
 import subprocess
+from functools import partial
 from pathlib import Path
 
 import pytest
 
+import base_harness
+import other_machines
 import start_session
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,9 +53,34 @@ def test_a_start_there_gets_the_message_whole_and_its_answer_comes_back_without_
         script.chmod(0o755)
     monkeypatch.setenv("SHELL", "/bin/sh")
     monkeypatch.setenv("PATH", f"{own_home}/.local/bin:{os.environ['PATH']}")
-    monkeypatch.setattr(start_session, "SSH", [str(ssh)])
+    monkeypatch.setattr(other_machines, "SSH", [str(ssh)])
     try:
         assert start_session.start_on("away", "max@away", ["--dir=/srv/no ledger"], "draw 'the' board\n") == "Started start --dir=/srv/no ledger"
     finally:
         os.kill(int((own_home / "proxy").read_text()), signal.SIGKILL)  # which outlives ssh, as a proxy it started can
     assert (own_home / "heard").read_text() == "draw 'the' board\n"
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_session_no_copy_holds_is_found_on_the_machine_that_has_it_and_one_that_hangs_is_not_waited_for(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    away = own_home / "away/max"
+    (away / ".local/bin").mkdir(parents=True)
+    (away / ".local/bin/job").symlink_to(ROOT / "mx/bin/job")
+    (away / ".profile").write_text("echo a word of the login shell\n")
+    (kept := away / base_harness.IN_A_HOME).mkdir(parents=True)
+    id, host = "k7m4xfrtwy246792", os.uname().nodename
+    (kept / f"{id}.json").write_text(json.dumps({"id": id, "code": "k7m4", "names": ["board"], "contexts": [{"id": "c-1", "harness": "agy", "since": 1.0, "why": "new"}],
+                                                "machine": {"host": host, "moves": 0}}))
+    (ssh := own_home / "ssh-bin/ssh").parent.mkdir()
+    ssh.write_text(f'#!/bin/sh\nfor line; do :; done\nunset XDG_STATE_HOME\nexport HOME={away}\nexec sh -c "$line"\n')
+    ssh.chmod(0o755)
+    (listed := own_home / "machines.json").write_text(json.dumps([{"name": "away", "ssh": "max@away", "sessions": True}]))
+    for name, value in (("MACHINES_FILE", str(listed)), ("SHELL", "/bin/sh"), ("PATH", f"{ssh.parent}:{os.environ['PATH']}")):
+        monkeypatch.setenv(name, value)
+    done = subprocess.run([ROOT / "mx/bin/sessions", "records", "board"], capture_output=True, text=True, timeout=120, check=False)
+    assert done.stderr == ""
+    assert [(one["id"], one["login"]) for one in json.loads(done.stdout)["sessions"]] == [(id, f"max@{host}")]
+    ssh.write_text("#!/bin/sh\nexec sleep 600\n")
+    machines = json.loads(listed.read_text())
+    assert other_machines.asked("board", machines, partial(other_machines.over_ssh, within=0.1)) == ([], ["away"])

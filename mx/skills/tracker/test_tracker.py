@@ -20,6 +20,7 @@ what a merge gives a ticket. The corpus beside this file is the board-orients fe
 the one-ticket model by hand: real ticket files, the shapes their writers actually wrote.
 """
 
+import fcntl
 import io
 import json
 import os
@@ -359,6 +360,12 @@ def test_a_byte_that_is_no_utf_8_is_refused_at_its_line_and_survives_a_write(tic
         assert said.code == code and refusal in said.said, said.said
     assert run(repo, "set", "one-flow", "priority=2").code == 0
     assert path.read_bytes().endswith(b"A caf\xe9.\n") and b"priority: 2" in path.read_bytes()
+
+
+def test_a_byte_that_is_no_utf_8_is_refused_at_its_line(lamp: Project) -> None:
+    path = lamp.ticket("one-flow")
+    lamp.texts[path] += "A caf\udce9.\nAnd \udce9 again.\n"
+    assert f"{path}:{lamp.line_of(path, 'A caf')}: this line holds a byte that is no UTF-8" in lamp.check(path).splitlines()
 
 
 def test_a_field_written_twice_is_set_once(lamp: Project) -> None:
@@ -1708,6 +1715,41 @@ def test_a_retire_removes_a_tracked_file_of_any_name_by_git(tickets: Path, repo:
     assert said.code == 0 and not show.exists() and not (repo / "home").exists(), said.said
     assert git(repo, "status", "--porcelain") == "", "every removal is in the commit"
     assert git(repo, "show", "HEAD~1:agent/show/one-flow/größe.svg") == "größe.svg"
+
+
+def test_a_retire_is_refused_while_an_operation_is_underway(lamp: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    lamp.ticket("one-flow", status="done")
+    monkeypatch.setattr(tr, "writing", lambda: lamp.tracker)
+    monkeypatch.setattr(in_step, "underway_in", {lamp.tracker.top: "a merge"}.get)
+    monkeypatch.setattr(tr, "git", None)  # nothing is asked of git after it
+    assert refused(tr.retire) == f"a merge is underway in {lamp.tracker.top}; nothing was retired, so retire once it is over"
+
+
+@pytest.mark.parametrize("held", [3, 10_000], ids=["ends", "goes on"])
+def test_a_write_waits_for_the_one_before_it_says_so_once_and_gives_up_in_the_end(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, held: float) -> None:
+    clock, other = [0.0], (tmp_path / "tracker.lock").open("w")
+    fcntl.flock(other, fcntl.LOCK_EX)
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+        if clock[0] >= held:
+            other.close()
+    monkeypatch.setattr(tr, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
+    monkeypatch.setattr(tr, "tried", lambda *_: subprocess.CompletedProcess([], 0, f"{tmp_path}\n", ""))
+    monkeypatch.setattr(tr, "TURNS", {})
+    if held < tr.WAITED:
+        tr.take_turn(Path("/lamp"))
+        with (tmp_path / "tracker.lock").open("w") as third:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(third, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            tr.end_turns()
+            fcntl.flock(third, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    else:
+        assert refused(tr.take_turn, Path("/lamp")) == "another tracker command has been writing in /lamp for 120 s"
+        assert clock[0] == pytest.approx(120, abs=0.2) and not tr.TURNS
+        other.close()
+    assert capsys.readouterr().err.count("waiting for another tracker command's write in /lamp") == 1
 
 
 @pytest.mark.starts_process

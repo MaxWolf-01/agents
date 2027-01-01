@@ -12,8 +12,8 @@ def test_a_process_asks_systemd_to_move_itself(monkeypatch: pytest.MonkeyPatch) 
     asked: list[list[str]] = []
     monkeypatch.setattr(subprocess, "run", lambda command, **_: asked.append(command))
     outlives.outlive()
-    (command,) = asked
-    assert command[:2] == ["busctl", "--user"] and command[command.index("PIDs") + 1:][:3] == ["au", "1", str(os.getpid())]
+    move = asked[0]
+    assert move[:2] == ["busctl", "--user"] and move[move.index("PIDs") + 1:][:3] == ["au", "1", str(os.getpid())]
 
 
 @pytest.mark.parametrize("why", [FileNotFoundError("busctl"), subprocess.TimeoutExpired("busctl", 10)])

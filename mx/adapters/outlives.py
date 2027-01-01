@@ -17,12 +17,16 @@ def outliving(command: Sequence[str]) -> list[str]:
 
 
 def outlive() -> None:
-    """Moves this process into a scope of its own."""
+    """Moves this process into a scope of its own, and returns once it is there, so that what it starts is born there."""
     systemd = ("org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager")
-    asked = ("ssa(sv)a(sa(sv))", f"mx-{os.getpid()}-{os.urandom(4).hex()}.scope", "fail",
+    scope = f"mx-{os.getpid()}-{os.urandom(4).hex()}.scope"
+    asked = ("ssa(sv)a(sa(sv))", scope, "fail",
              "2", "PIDs", "au", "1", str(os.getpid()), "CollectMode", "s", "inactive-or-failed", "0")
     try:
-        subprocess.run(["busctl", "--user", "--quiet", "call", *systemd, "StartTransientUnit", *asked],
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+        # the first is answered before the process has moved, the second once it has
+        for command in (["busctl", "--user", "--quiet", "call", *systemd, "StartTransientUnit", *asked],
+                        ["systemctl", "--user", "--quiet", "start", scope]):
+            subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=10, check=False)
     except (OSError, subprocess.TimeoutExpired):
         pass

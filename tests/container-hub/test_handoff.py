@@ -8,11 +8,13 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import fakes
 from fakes import InProcess, page, started
+from hub.session import handoff
 from hub_checks import NOVICE, ORCHESTRATOR, TREE, WORKER, line, prompted, said, transcript_of, written
 
 HANDOFF = "handoffs/2026-12-30-columns.md"
@@ -433,6 +435,22 @@ def test_a_message_sent_while_a_change_of_context_runs_goes_to_the_new_one_after
         desk.terminal.cleared = lambda: change.append(pool.submit(changes))
         assert (desk.press("hand-off")[0], change[0].result()) == (200, 200)
     assert desk.terminal.said == [("/clear", ORCHESTRATOR), ("Continue from " + str(desk.handoff.resolve()), WORKER), ("and the footer", WORKER)]
+
+
+@pytest.mark.parametrize(("ends", "why"), [(True, ""), (False, f"session {WORKER[:8]} it started was still working after 30 s")], ids=["ends", "goes on"])
+def test_the_context_a_clear_starts_takes_nothing_while_its_starts_hooks_run(desk: Desk, ends: bool, why: str) -> None:
+    before, clock = desk.hub.sources.registry()[ORCHESTRATOR], [0.0]
+    desk.runs("busy", WORKER)
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+        if ends and clock[0] > 5:
+            desk.runs("idle", WORKER)
+
+    desk.patch.setattr(handoff, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
+    new, said = desk.hub.handoff.cleared(before)
+    assert (new and new["session"], said) == (WORKER if ends else None, why)
+    assert clock[0] == pytest.approx(5 if ends else 30, abs=0.5)
 
 
 def test_a_message_to_another_session_waits_for_no_change_of_context(desk: Desk) -> None:

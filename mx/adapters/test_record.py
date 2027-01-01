@@ -12,9 +12,11 @@ import runpy
 import shlex
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from itertools import count
 from pathlib import Path
@@ -30,6 +32,7 @@ import front_end
 import mailbox
 import operation_record
 import operation_send
+import other_machines
 import record_hook
 from mailbox_checks import jobs_read, make_meta, make_record, notes_open
 from record_checks import HARNESSES, Agy, Claude, Harness, Machine, Pi, lines, script
@@ -947,6 +950,137 @@ def test_an_ended_process_leaves_the_entry_of_another_harness_that_has_its_pid_n
     assert [s.id for s in base_harness.running_in(copied)] == [agy.context]
 
 
+# ---- a session that no copy holds yet ------------------------------------------------------
+
+
+class Net:
+    """ssh between machines of the check: each answers with its own `sessions`, but for one that is off or runs an older mx."""
+
+    def __init__(self, run: Callable[..., subprocess.CompletedProcess], *machines: Machine) -> None:
+        self.run, self.by_login, self.off, self.older, self.dialled = run, {f"max@{m.host}": m for m in machines}, set(), set(), []
+
+    def asked(self, here: Machine) -> Callable[..., tuple[list[dict], list[str]]]:
+        def ssh(argv: list[str], given: str) -> tuple[int, str, str]:
+            self.dialled.append(argv[-2])
+            there, words = self.by_login.get(argv[-2]), shlex.split(argv[-1])
+            if there is None or there.host in self.off:
+                return 255, "", "ssh: No route to host\n"
+            if there.host in self.older:
+                return 2, "job answers\n", "job answers\nUnrecognized options: --here\n"
+            there.sits()
+            stdin = sys.stdin
+            done = self.run(*words[words.index("sessions") + 1 :])
+            sys.stdin = stdin
+            here.sits()
+            return done.returncode, f"job answers\na word of the login\njob answers\n{done.stdout}", f"job answers\n{done.stderr}"
+        return lambda which, machines: real_asked(which, machines, ssh)
+
+
+real_asked = other_machines.asked
+
+
+@pytest.fixture
+def net(run: Callable[..., subprocess.CompletedProcess], monkeypatch: pytest.MonkeyPatch) -> Callable[..., Net]:
+    """Has the first of the machines, where the check goes on, reach the others, one at a time."""
+    monkeypatch.setattr(other_machines, "ThreadPoolExecutor", lambda max_workers: ThreadPoolExecutor(1))
+
+    def joined(here: Machine, *others: Machine) -> Net:
+        net = Net(run, *others)
+        monkeypatch.setattr(other_machines, "asked", net.asked(here))
+        here.sits()
+        return net
+    return joined
+
+
+def test_a_message_reaches_a_session_that_began_elsewhere_after_the_last_copy(
+        machine: Callable[[str], Machine], net: Callable[..., Net], run: Callable[..., subprocess.CompletedProcess], monkeypatch: pytest.MonkeyPatch) -> None:
+    desk, lamp = machine("desk"), machine("lamp")
+    lamp.sits()
+    desk.sits()
+    desk.pulls(lamp)
+    began = lamp.start(Claude)
+    base_harness.starts(began.pid, "board", "")
+    began.turn()
+    session = one("board")
+    reach = net(desk, lamp)
+    assert every() == [], "the copy is older than the session"
+    for which in (session["code"], "board"):
+        links = []
+        monkeypatch.setattr(crossing, "started", lambda *args: links.append(args))
+        assert run("tell", "--to", which, "--sender", "hypervisor", stdin=f"to {which}").stdout == f"on its way to {session['code']} (board), which is on max@lamp\n"
+        assert links == [("keep", "max@lamp")]
+    waits = [message["body"] for _, message in mailbox.list_messages([base_harness.state() / "links/out" / session["id"]])]
+    assert waits == [f"to {session['code']}", "to board"]
+    [found] = json.loads(run("records", "board").stdout)["sessions"]
+    assert (found["id"], found["login"]) == (session["id"], "max@lamp")
+    desk.pulls(lamp)
+    reach.dialled.clear()
+    assert run("records", "board").returncode == 0 and reach.dialled == [], "a copy that holds it is enough"
+
+
+def test_a_name_found_nowhere_is_refused_with_each_machine_that_did_not_answer_once(
+        machine: Callable[[str], Machine], net: Callable[..., Net], run: Callable[..., subprocess.CompletedProcess]) -> None:
+    desk, lamp, attic, tower = (machine(name) for name in ("desk", "lamp", "attic", "tower"))
+    for there in (lamp, attic, tower):
+        desk.pulls(there)
+    worker = desk.home / base_harness.COPIES / "attic" / "agent"
+    worker.mkdir()
+    worker.with_name("agent.pulled.json").write_text(json.dumps({"at": time.time(), "home": "/home/agent"}))
+    (listed := desk.home / ".config/machines.json").parent.mkdir()
+    listed.write_text(json.dumps([
+        {"name": "desk", "ssh": "desk", "sessions": True}, {"name": "lamp", "ssh": "lamp-alias", "sessions": True},
+        {"name": "shed", "ssh": "max@shed", "sessions": True}, {"name": "vps", "ssh": "vps"}]))
+    reach = net(desk, lamp, attic, tower)
+    reach.off, reach.older = {"attic"}, {"tower"}
+    assert run("tell", "--to", "nobody", stdin="merged").stderr == "no session is nobody; it may be on attic, tower, shed, which did not say\n"
+    assert sorted(reach.dialled) == ["agent@attic", "max@attic", "max@lamp", "max@shed", "max@tower"], "no machine by two names, nor one that runs no sessions"
+    reach.off, reach.older = set(), set()
+    worker.with_name("agent.pulled.json").unlink()
+    listed.write_text("[]")
+    desk.pulls(attic, at=1)
+    assert run("records", "nobody").stderr == "no session is nobody\n", "every machine said so, whatever the age of its copy"
+
+
+def test_a_session_asked_of_two_machines_is_where_it_moved_to(
+        machine: Callable[[str], Machine], net: Callable[..., Net], run: Callable[..., subprocess.CompletedProcess]) -> None:
+    desk, lamp, tower = machine("desk"), machine("lamp"), machine("tower")
+    for there in (lamp, tower):
+        there.sits()
+        desk.pulls(there)
+    began = tower.start(Claude)
+    began.turn()
+    code = one(began.context)["code"]
+    lamp.sits()
+    lamp.pulls(tower)
+    base_harness.arrived(began.context, base_harness.roots()[1])
+    net(desk, lamp, tower)
+    [found] = json.loads(run("records", code).stdout)["sessions"]
+    assert (found["machine"]["host"], found["login"]) == ("lamp", "max@lamp"), "though tower, asked last, still has its own record"
+    tower.sits()
+    base_harness.let_go_to(found["id"], "max@lamp")
+    assert json.loads(run("records", "--here").stdout)["sessions"] == [], "tower has it no more"
+
+
+def test_a_name_that_an_ended_session_has_too_is_asked_of_the_others_and_a_code_is_not(
+        machine: Callable[[str], Machine], net: Callable[..., Net], run: Callable[..., subprocess.CompletedProcess]) -> None:
+    desk, lamp = machine("desk"), machine("lamp")
+    codes = []
+    for _ in range(2):
+        process = lamp.start(Claude)
+        base_harness.starts(process.pid, "board", "")
+        process.turn()
+        codes.append(one(process.context)["code"])
+        if len(codes) == 1:
+            process.killed()
+            desk.pulls(lamp)
+            front_end.drop_ended(desk.home / base_harness.COPIES / "lamp" / "max", lambda pid, began: False)
+    reach = net(desk, lamp)
+    refused = run("tell", "--to", "board", stdin="merged").stderr
+    assert refused.startswith("board names 2 sessions") and all(f"  {code}" in refused for code in codes)
+    reach.dialled.clear()
+    assert "max@lamp" in run("tell", "--to", codes[0], stdin="merged").stdout and reach.dialled == []
+
+
 # ---- the commands ----------------------------------------------------------------------
 
 
@@ -1049,7 +1183,6 @@ def test_the_command_finds_frees_and_messages_a_session_of_this_host(machine: Ca
     desk.sits()
     desk.pulls(lamp, at=1)
     assert "is on lamp, and this reaches the sessions of this host alone" in run("free", code).stderr
-    assert run("records", "nobody").stderr == "no session is nobody; not answering, so read from an old copy: lamp\n"
     other = desk.start(Claude)
     other.turn()
     several = run("records", "0000").stderr
@@ -1353,13 +1486,35 @@ def test_a_message_to_a_session_on_another_machine_goes_to_its_mailbox_there(mac
     assert not mailbox.mail_dir(session["id"]).exists(), "no session here has it"
 
 
+def test_a_session_is_found_by_the_name_it_was_started_with_whatever_its_work_is_called_later(here: Machine, kind: type[Harness]) -> None:
+    started = here.start(kind)
+    base_harness.starts(started.pid, "Trial from laptop", "")
+    started.say()
+    assert one("trial from laptop")["contexts"][0]["id"] == started.context, "before its first turn ends"
+    started.titles(started.context, "Mend the lamp")
+    started.ends_turn()
+    assert one("trial from laptop")["id"] == one("mend the lamp")["id"]
+
+
+def test_a_session_started_to_pick_up_a_handoff_answers_to_the_name_it_was_given(here: Machine, kind: type[Harness]) -> None:
+    wrote = here.start(kind)
+    wrote.turn()
+    wrote.killed()
+    started = here.start(kind)
+    base_harness.starts(started.pid, "board", "")
+    started.named("noted")
+    started.turn()
+    started.picks_up(wrote.context)
+    assert (one("board")["id"], one("board")["names"]) == (one(wrote.context)["id"], ["board"]), "and not to the title of what it did before"
+
+
 def test_a_record_names_the_session_that_started_its_own_and_a_later_process_of_that_number_has_none(here: Machine, kind: type[Harness]) -> None:
     by, started = here.start(Claude), here.start(kind)
     by.turn()
-    base_harness.starts(started.pid, one(by.context)["id"])
+    base_harness.starts(started.pid, "board", one(by.context)["id"])
     started.turn()
     assert one(started.context)["started_by"] == one(by.context)["id"]
-    base_harness.starts(started.pid, one(by.context)["id"])
+    base_harness.starts(started.pid, "board", one(by.context)["id"])
     started.killed()
     here.pids = count(started.pid)
     later = here.start(kind, ago=5)

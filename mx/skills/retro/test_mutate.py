@@ -73,7 +73,7 @@ def test_each_patch_reads_killed_naming_its_failed_test_survived_or_not_applied_
 
     done = mutate(checkout, minus, swapped, stale, "--", *PYTEST)
 
-    assert [Path(line.split(": ")[0]).stem for line in done.stdout.splitlines()] == ["minus", "swapped", "stale"]
+    assert [Path(line.split(": ")[0]).stem for line in done.stdout.splitlines()] == ["minus", "swapped", "stale"], done.stdout
     found = verdicts(done)
     assert found["minus"].startswith("killed:") and "test_m.py::test_add" in found["minus"], done.stdout
     assert found["swapped"] == "survived"

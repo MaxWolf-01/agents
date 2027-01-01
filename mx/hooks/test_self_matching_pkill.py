@@ -28,6 +28,7 @@ from self_matching_pkill import self_matches
     "pkill -f -uagent container-hub",
     "pkill -int -f container-hub",
     "pkill -fu agent container-hub",
+    "pkill -f container-hub # the old one",
 ])
 def test_a_pattern_that_matches_its_own_command_line_is_found(command: str) -> None:
     assert self_matches(command, command) == "container-hub"

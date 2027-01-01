@@ -508,5 +508,24 @@ def test_a_copy_cut_short_leaves_nothing_in_the_checkout(agent: Path, worked_exa
     assert in_status(agent) == []
 
 
+def test_a_copy_cut_short_takes_back_what_it_wrote_before_any_commit(worked_example: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """By calls, git stood in for: it holds none of the records."""
+    agent, whole = agent_repo_of(worked_example), shutil.copy2
+
+    def answers(command: list[str], **_: object) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess(command, 0, f"{agent.resolve()}\n" if command[3] == "rev-parse" else "", "")
+
+    def fills_up(src: Path, to: Path) -> None:
+        whole(src, to)
+        if src.name == "04.md":
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(subprocess, "run", answers)
+    monkeypatch.setattr(shutil, "copy2", fills_up)
+    with pytest.raises(OSError, match="No space left"):
+        end_hook.commit_records(worked_example)
+    assert [path for path in (agent / "sessions").rglob("*") if path.is_file()] == []
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

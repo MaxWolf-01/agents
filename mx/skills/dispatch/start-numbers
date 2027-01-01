@@ -87,9 +87,9 @@ def unnumbered(name: str, age: int) -> str:
                              for repo in [name.removeprefix("dispatch-").removesuffix(f"-{slug}")]) else "not"
 
 
-def spawns() -> Iterator[tuple[str, str]]:
+def spawns(processes: Path = Path("/proc")) -> Iterator[tuple[str, str]]:
     """The scratch directory and the ticket of each spawn that is at it here."""
-    for one in Path("/proc").glob("[0-9]*"):
+    for one in processes.glob("[0-9]*"):
         with contextlib.suppress(OSError):
             if one.stat().st_uid == os.getuid():
                 words = (one / "cmdline").read_text(errors="replace").split("\0")
