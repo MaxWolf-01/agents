@@ -20,13 +20,14 @@ import traceback
 from collections.abc import Callable
 from pathlib import Path
 
-for name in ("XDG_STATE_HOME", "JOB_STATE_DIR", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SESSION_ID"):
-    os.environ.pop(name, None)
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "adapters"))
 import base_harness  # noqa: E402
 import crossing  # noqa: E402
 import link  # noqa: E402
 import mailbox  # noqa: E402
+
+for name in ("XDG_STATE_HOME", "JOB_STATE_DIR", *(name for adapter in base_harness.ADAPTERS.values() for name in (*adapter.HOLDS, *getattr(adapter, "SESSION_VARIABLES", ())))):
+    os.environ.pop(name, None)
 
 SESSION, CONTEXT, FILE = "y6m6w6kymk7k779w", "ctx-1111", bytes(range(256))
 

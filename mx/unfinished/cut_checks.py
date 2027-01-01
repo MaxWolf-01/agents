@@ -341,7 +341,7 @@ def recovered(world: Path, case: str, say=lambda *_: None) -> dict:
             break
     transcript = next((world / machine).rglob(f"{session}.jsonl"), None)
     # What no harness forces to the disk may come back with a hole where a write is missing that another followed.
-    told = [json.loads(line) for line in transcript.read_text().replace("\0", "").splitlines() if line.endswith("}")] if transcript else []
+    told = [json.loads(line) for line in transcript.read_text().replace("\0", "\n").splitlines() if line.startswith("{") and line.endswith("}")] if transcript else []
     return {"told": told, "ran": (world / "effects").read_text().count("ran") if (world / "effects").exists() else 0,
             "left": [f"{work['name']} {work['stands']}: {work['why']}" for _, work in works], "errors": errors}
 
