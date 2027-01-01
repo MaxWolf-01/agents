@@ -286,9 +286,11 @@ def inbox(which: tyro.conf.Positional[str] = "", all: bool = False) -> None:
     chosen = [(path, one) for path, one, short in letters if all or which == short]
     if not chosen:
         sys.exit(f"no unread message {which}: `sessions inbox` lists what waits")
+    marks = " ".join(mailbox.MAIL_MARK.format(id=one["id"]) for _, one in chosen)  # first, as a base harness may cut what follows
+    print(f"{mailbox.NOT_TYPED}\n{marks}", *(f"[{one['from']}{mailbox.addressed(one)}] (sent {time.strftime('%a %Y-%m-%d %H:%M %Z', time.localtime(one['at']))}) {one['body']}" for _, one in chosen), sep="\n\n", flush=True)
+    by = base_harness.reader()
     for path, one in chosen:
-        mailbox.open_letter(path, one)
-    print(mailbox.NOT_TYPED, *(f"[{one['from']}{mailbox.addressed(one)}] (sent {time.strftime('%a %Y-%m-%d %H:%M %Z', time.localtime(one['at']))}) {one['body']}" for _, one in chosen), sep="\n\n")
+        mailbox.open_letter(path, one, by)
 
 
 @app.command

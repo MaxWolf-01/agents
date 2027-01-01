@@ -11,7 +11,7 @@ session of another machine asked for: MX_ASKED_BY then holds that session's addr
 
 `is`, run by a command of a session, exits 0 where that is the session at an address, and 1 where it is another, or none.
 
-`send` stores the message in the session's mailbox (`~/.local/state/mx/mail/<session id>/`) and wakes an idle session at
+`send` stores the message in the session's mailbox and wakes an idle session at
 once. For a busy one it waits up to 35 s, in which a turn that was just ending has ended or the message was read. Else, and
 where the session is closed or has a draft or dialog in the way, the message stays in the mailbox until the session's next
 step, prompt or end of a turn.
@@ -19,6 +19,10 @@ step, prompt or end of a turn.
 `shown` marks a job's end as already shown directly to the session that started it and removes its unread mail, until the
 session proves to have died before its transcript held that.
 `shown-away` does so for the jobs of other machines whose ends stand in what `job` printed, which it reads on stdin.
+
+`leave` and `took` are for a program that gives a session its messages itself, as the extensions of pi do: `leave` has a
+message, JSON on stdin as the mailbox keeps one (`mailbox.py`), wait for a session, and wakes nobody; `took` says that the
+session has the messages with these ids on its disk, so that they wait no longer.
 
 Exit codes of `send`:
 
@@ -28,6 +32,7 @@ Exit codes of `send`:
 Examples:
 
     session-message address
+    session-message took 1798818299000000000-4e5f6a7b --keep
     session-message send 'Job build ended with exit 0.' --to "$(session-message address | tail -n 1)" --sender 'job build'
 """
 
@@ -87,21 +92,25 @@ def mark_shown(job_dir: Path, to: str, msg_id: str, reads_stdout: bool, untold: 
     if untold:
         mailbox.remove_job_mail(mailbox.resolve_session(raw), msg_id or mailbox.job_id_for(job_dir.name, meta), raw)
     else:
-        crossing.shown(raw, base_harness.machine(), [job_dir.name], mailbox.status_in(job_dir), reader())
+        crossing.shown(raw, base_harness.machine(), [job_dir.name], mailbox.status_in(job_dir), base_harness.reader())
     return 0
-
-
-def reader() -> dict | None:
-    """The process of the session this runs in, whose memory a crash takes; None where nobody goes on with that session."""
-    here = json.loads(base_harness.address() or "{}")
-    return {"pid": here["pid"], "began": here["started"]} if here.get("pid") and not here["unattended"] else None
 
 
 def shown_away(printed: str, reads_stdout: bool) -> int:
     session = base_harness.session_id() if base_harness.address() else ""
     if not session or reads_stdout and not base_harness.reads(sys.stdout.fileno()):
         return 1
-    crossing.shown_in(session, printed, reader())
+    crossing.shown_in(session, printed, base_harness.reader())
+    return 0
+
+
+def leave(session: str, message: str) -> int:
+    mailbox.deposit(session, json.loads(message))
+    return 0
+
+
+def took(ids: tuple[str, ...], keep: bool) -> int:
+    mailbox.took(ids, keep)
     return 0
 
 
@@ -183,8 +192,30 @@ def command():
         def run(self) -> int:
             return shown_away(sys.stdin.read(), self.reads_stdout)
 
+    @dataclass
+    class Leave:
+        """Have the message on stdin, a JSON object with at least an `id` and a `body`, wait for a session."""
+
+        session: tyro.conf.Positional[str]
+        """Any id of the session."""
+
+        def run(self) -> int:
+            return leave(self.session, sys.stdin.read())
+
+    @dataclass
+    class Took:
+        """Messages that their session has read wait no longer."""
+
+        ids: tyro.conf.Positional[tuple[str, ...]]
+        """Their ids. One that waits nowhere is passed over."""
+        keep: bool = False
+        """Keep each among those its session has read (`~/.local/state/mx/mail-read/`)."""
+
+        def run(self) -> int:
+            return took(self.ids, self.keep)
+
     return tyro.extras.subcommand_cli_from_dict(
-        {"address": Address, "is": Is, "send": Send, "shown": Shown, "shown-away": ShownAway},
+        {"address": Address, "is": Is, "send": Send, "shown": Shown, "shown-away": ShownAway, "leave": Leave, "took": Took},
         description=__doc__,
     )
 

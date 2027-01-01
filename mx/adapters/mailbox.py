@@ -1,6 +1,6 @@
 """Durable mailbox for a session, job-end recovery after a crash, reboot or killed tmux server, and `job mail`.
 
-A session's mailbox is `state() / "mail" / <session id>/`, one JSON file per unread message, written whole and synced:
+What waits is kept in `unfinished`, and lies in a session's mailbox, `state() / "mail" / <session id>/`, as one JSON file per unread message (`mail_store.py`):
 
     {"id": str, "about": str, "from": str, "to": [str], "subject": str, "body": str, "at": float, "wake": bool}
 
@@ -10,14 +10,13 @@ A file attached to a message crosses to another machine in it, under `files`, ea
 What a session opened is kept in `state() / "mail-read" / <session id>/`.
 
 A message for a session that another machine has waits in `state() / "links" / "out" / <session id>/` instead, which no session reads, until that machine has it on its disk (`crossing.py`); `machine` in one says which machine it came from.
-Messages about the same job run (`about`, such as `job:<job id>`) share one filename, so a later reminder or end replaces an earlier unread message of that run atomically while leaving unread ends of earlier runs of the same name intact.
+Of the messages about the same job run (`about`, such as `job:<job id>`) one waits at most: a later reminder or end replaces an earlier unread one of that run, and leaves unread ends of earlier runs of the same name.
 A message stays in the mailbox until its `id` stands in the session's transcript (or, of a job's, until 30 days pass, when `job log` notes the expiry).
-Transient `.given-<pid>-<began>` markers inside a mailbox folder keep rapid step hooks in one process from doubling a message before the transcript flushes, and go once the folder empties.
+Transient `.given-<pid>-<began>-<message id>` markers inside a mailbox folder keep rapid step hooks in one process from doubling a message before the transcript flushes, and go once the folder empties.
 
 Only the standard library, since every prompt hook imports this.
 """
 
-import base64
 import contextlib
 import fcntl
 import hashlib
@@ -31,8 +30,9 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
+from mail_store import READ, MailStore, files_in
 from operation_hook import homes, state
 from operation_record import by_context, fsync_dir, given_up, gone_to, led, machine, opened, record_in, records
 from operation_sessions import began, live_sessions
@@ -80,18 +80,22 @@ def boxes() -> list[Path]:
     return [folder for root in (mail_root(), out_root()) if root.is_dir() for folder in sorted(root.iterdir()) if folder.is_dir()]
 
 
+def store() -> MailStore:
+    return MailStore(state(), lambda session: box(resolve_session(session)), boxes, files_of, lambda folder: folder.parent == mail_root(), boot_id())
+
+
 def settle() -> None:
-    """Move each message that lies where its session no longer is, as after a move of the session in either direction."""
-    for folder in boxes():
-        session = resolve_session(folder.name)
-        if (gone_to(session) is None) == (folder.parent == mail_root()):
-            continue
-        for path, msg in list_messages([folder]):
-            deposit(session, msg)
-            with locked_dir(folder):
-                if (load_message(path) or {}).get("id") == msg["id"]:
-                    path.unlink(missing_ok=True)
-        _cleanup_empty_folder(folder)
+    """Bring what is kept and what lies in the mailboxes together (`mail_store.py`), as after a crash, or a move of a session in either
+    direction, and have each letter that was opened wait again where its session lost it."""
+    kept = store()
+    for letter in kept.settle():
+        id, by = letter["message"]["id"], letter["opened"]
+        if seen_in_transcripts(session_transcripts(letter["session"]), [id]):
+            kept.judge(id, True)
+        elif began(by["pid"]) != by["began"]:
+            kept.judge(id, False)
+            kept_letter(letter["session"], id).unlink(missing_ok=True)
+    outdated(kept, boxes())  # where a sender was cut off between two messages about the same
 
 
 def jobs_root() -> Path:
@@ -152,13 +156,6 @@ def resolve_session(session_id: str) -> str:
     return led(records(), session_id) if session_id else ""
 
 
-def mail_filename(about: str, msg_id: str) -> str:
-    """One filename per topic (`about`), or per message id where there is no topic."""
-    if about:
-        return f"about-{quote(about, safe='')}.json"
-    return f"msg-{quote(msg_id, safe='')}.json"
-
-
 def is_reminder(msg_id: str) -> bool:
     return ":remind:" in msg_id
 
@@ -212,16 +209,6 @@ def should_replace(existing: dict, incoming: dict) -> bool:
     return True
 
 
-def load_message(path: Path) -> dict | None:
-    try:
-        data = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
-    if not isinstance(data, dict) or not isinstance(data.get("id"), str) or not isinstance(data.get("body"), str):
-        return None
-    return data
-
-
 def files_root() -> Path:
     return state() / "mail-files"
 
@@ -231,23 +218,9 @@ def files_of(msg_id: str) -> Path:
     return files_root() / quote(msg_id, safe="")
 
 
-def placed_files(message: dict, here: bool) -> list[dict]:
-    """The message's files as it holds them once each lies in `files_of` where its session is `here`, or as it takes them to another machine."""
-    place = files_of(message["id"])
-    if not here:
-        return [file | {"base64": base64.b64encode((place / file["name"]).read_bytes()).decode()} if "base64" not in file and (place / file["name"]).exists() else file
-                for file in message.get("files", ())]
-    for file in message.get("files", ()):
-        if "base64" in file:
-            write_atomic(place / file["name"], base64.b64decode(file["base64"]))
-    return [{"name": file["name"]} for file in message.get("files", ())]
-
-
-def deposit(session_id: str, message: dict) -> Path:
-    """Store `message` in `session_id`'s mailbox, replacing an earlier message with the same `about` where newer.
-    """
-    folder = box(resolve_session(session_id))
-    path = folder / mail_filename(str(message.get("about", "")), str(message["id"]))
+def deposit(session_id: str, message: dict) -> Path | None:
+    """Have `message` wait for the session, in place of an earlier one with the same `about` where it is newer. Gives the file it lies in, and
+    None where it does not wait, since the session has read it or has a newer one."""
     payload = message | {
         "id": str(message["id"]),
         "about": str(message.get("about", "")),
@@ -257,54 +230,39 @@ def deposit(session_id: str, message: dict) -> Path:
         "at": float(message.get("at", time.time())),
         "wake": bool(message.get("wake", True)),
     }
-    if message.get("files"):
-        payload["files"] = placed_files(message, here=folder.parent == mail_root())
-    with locked_dir(folder):
-        if (existing := load_message(path)) is not None and not should_replace(existing, payload):
-            return path
-        write_atomic(path, json.dumps(payload) + "\n")
-    return path
+    session, kept = resolve_session(session_id), store()
+    path = kept.keep(session, payload)
+    return path if path and payload["id"] not in outdated(kept, [path.parent], payload) else None
 
 
-def _cleanup_empty_folder(folder: Path) -> None:
-    """Remove transient per-process delivery markers and the folder itself once no unread messages remain."""
-    if any(folder.glob("*.json")):
-        return
-    for stale in folder.glob(".given-*"):
-        stale.unlink(missing_ok=True)
-    with contextlib.suppress(OSError):
-        folder.rmdir()
+def outdated(kept: MailStore, folders: list[Path], incoming: dict | None = None) -> set[str]:
+    """Ends each message that a newer one about the same has made idle, `incoming` being the last that came where that is known."""
+    newest: dict[tuple[Path, str], tuple[Path, dict]] = {}
+    ended = set()
+    for path, msg in sorted(list_messages(folders), key=lambda each: each[1]["id"] == (incoming or {}).get("id")):
+        if not (about := msg.get("about")) or incoming and about != incoming["about"]:
+            continue
+        other = newest.setdefault((path.parent, about), (path, msg))
+        if other[1]["id"] != msg["id"]:
+            newest[path.parent, about], (old, loser) = ((path, msg), other) if should_replace(other[1], msg) else (other, (path, msg))
+            kept.end(old, loser["id"], "replaced")
+            ended.add(loser["id"])
+    return ended
 
 
 def remove_message(session_id: str, msg_id: str, context_id: str = "") -> bool:
     """Delete the unread message with `msg_id` from `session_id`'s mailbox; whether one was removed."""
-    removed = False
-    for folder in kept_for(session_id, context_id):
-        with locked_dir(folder):
-            for path in sorted(folder.glob("*.json")):
-                msg = load_message(path)
-                if msg and msg["id"] == msg_id:
-                    path.unlink(missing_ok=True)
-                    fsync_dir(folder)
-                    removed = True
-        _cleanup_empty_folder(folder)
-    return removed
+    return removed(session_id, context_id, lambda msg: msg["id"] == msg_id)
 
 
 def remove_job_mail(session_id: str, job_id: str, context_id: str = "") -> bool:
     """Delete every unread message (end or reminder) belonging to `job_id` from `session_id`'s mailbox."""
-    removed = False
-    slot = f"job:{job_id}"
-    for folder in kept_for(session_id, context_id):
-        with locked_dir(folder):
-            for path in sorted(folder.glob("*.json")):
-                msg = load_message(path)
-                if msg and (msg["id"] == job_id or job_id_of(msg["id"]) == job_id or msg.get("about") == slot):
-                    path.unlink(missing_ok=True)
-                    fsync_dir(folder)
-                    removed = True
-        _cleanup_empty_folder(folder)
-    return removed
+    return removed(session_id, context_id, lambda msg: job_id_of(msg["id"]) == job_id or msg.get("about") == f"job:{job_id}")
+
+
+def removed(session_id: str, context_id: str, which: Callable[[dict], bool]) -> bool:
+    found = [(path, msg) for path, msg in list_messages(kept_for(session_id, context_id)) if which(msg)]
+    return any([store().end(path, msg["id"], "removed") for path, msg in found])
 
 
 def mailboxes_for(session_id: str, context_id: str = "") -> list[Path]:
@@ -324,15 +282,7 @@ def kept_for(session_id: str, context_id: str = "") -> list[Path]:
 
 def list_messages(folders: Iterable[Path]) -> list[tuple[Path, dict]]:
     """Every readable message in `folders`, oldest first."""
-    found: list[tuple[Path, dict]] = []
-    for folder in folders:
-        if not folder.is_dir():
-            continue
-        for path in sorted(folder.glob("*.json")):
-            if (msg := load_message(path)) is not None:
-                found.append((path, msg))
-    found.sort(key=lambda pair: (float(pair[1].get("at", 0)), pair[1]["id"]))
-    return found
+    return sorted(files_in(folders), key=lambda pair: (float(pair[1].get("at", 0)), pair[1]["id"]))
 
 
 def letters(session_id: str, context_id: str = "") -> list[tuple[Path, dict]]:
@@ -340,13 +290,34 @@ def letters(session_id: str, context_id: str = "") -> list[tuple[Path, dict]]:
     return [(path, msg) for path, msg in list_messages(mailboxes_for(session_id, context_id)) if msg.get("letter")]
 
 
-def open_letter(path: Path, letter: dict) -> None:
-    """It no longer waits, and is kept."""
-    kept = read_dir(resolve_session(path.parent.name)) / mail_filename("", letter["id"])
-    kept.parent.mkdir(parents=True, exist_ok=True)
-    with locked_dir(path.parent):
-        path.replace(kept)
-    _cleanup_empty_folder(path.parent)
+def kept_letter(session: str, id: str) -> Path:
+    return read_dir(resolve_session(session)) / f"msg-{quote(id, safe='')}.json"
+
+
+def open_letter(path: Path, letter: dict, by: dict | None = None) -> None:
+    """It no longer waits, and is among those the session has read. `by` is the process of the session that was given it as a command's output,
+    {"pid", "began"}: should that end before the session's transcript has the letter on the disk, it waits again (`settle`)."""
+    keep_read(path.parent.name, letter)
+    if by and session_transcripts(path.parent.name):
+        store().open(letter["id"], by)
+    else:
+        store().end(path, letter["id"], READ)
+
+
+def took(ids: Iterable[str], keep: bool) -> None:
+    """Their session has these messages on the disk, as its extension says. `keep` puts them among those it has read."""
+    settle()
+    for path, msg in list_messages(boxes()):
+        if msg["id"] in ids:
+            if keep:
+                keep_read(path.parent.name, msg)
+            store().end(path, msg["id"], READ)
+
+
+def keep_read(session: str, msg: dict) -> None:
+    read = kept_letter(session, msg["id"])
+    read.parent.mkdir(parents=True, exist_ok=True)
+    read.write_text(json.dumps(msg) + "\n")
 
 
 # ---- transcript deduplication and hook delivery ------------------------------
@@ -405,24 +376,10 @@ def clear_delivered(folders: list[Path], transcripts: list[Path]) -> list[tuple[
     until it is opened, so for one alone no transcript is read."""
     entries = list_messages(folders)
     already = seen_in_transcripts(transcripts, (msg["id"] for _, msg in entries if not msg.get("letter")))
-    remaining: list[tuple[Path, dict]] = []
-    by_folder: dict[Path, list[tuple[Path, dict]]] = {}
     for path, msg in entries:
         if msg["id"] in already:
-            by_folder.setdefault(path.parent, []).append((path, msg))
-        else:
-            remaining.append((path, msg))
-    for folder, stale in by_folder.items():
-        if not folder.is_dir():
-            continue
-        with locked_dir(folder):
-            for path, _ in stale:
-                # Re-check under the lock so a concurrent `mail again` replacement is never unlinked.
-                if (current := load_message(path)) is not None and current["id"] in already:
-                    path.unlink(missing_ok=True)
-            fsync_dir(folder)
-        _cleanup_empty_folder(folder)
-    return remaining
+            store().end(path, msg["id"], READ)
+    return [(path, msg) for path, msg in entries if msg["id"] not in already]
 
 
 def session_transcripts(session_id: str, context_id: str = "") -> list[Path]:
@@ -459,22 +416,11 @@ def expire_mail(now: float | None = None, jobs_dir: Path | None = None, ttl: flo
     at = time.time() if now is None else now
     jroot = jobs_root() if jobs_dir is None else jobs_dir
     expired: list[dict] = []
-    for folder in boxes():
-        changed = False
-        with locked_dir(folder):
-            for path in sorted(folder.glob("*.json")):
-                msg = load_message(path)
-                if msg is None:
-                    continue
-                if at - float(msg.get("at", at)) > ttl and not sender_of(msg):
-                    note_job_expired(jroot, msg, at)
-                    path.unlink(missing_ok=True)
-                    expired.append(msg)
-                    changed = True
-            if changed:
-                fsync_dir(folder)
-        if changed:
-            _cleanup_empty_folder(folder)
+    for path, msg in list_messages(boxes()):
+        if at - float(msg.get("at", at)) > ttl and not sender_of(msg):
+            note_job_expired(jroot, msg, at)
+            store().end(path, msg["id"], "expired")
+            expired.append(msg)
     old = []
     for place in files_root().glob("*"):
         with contextlib.suppress(OSError):  # another session's hook removed it
@@ -506,28 +452,45 @@ def note_job_expired(jobs_dir: Path, msg: dict, now: float) -> None:
 
 
 def _take_fresh(remaining: list[tuple[Path, dict]], holder: tuple[int, str] | None) -> list[dict]:
-    """Messages not yet handed to `holder` (`(pid, began)`), as many as one hook hands over, recording them under lock so
-    parallel or rapid tool hooks in the same process never double a message before the transcript flushes to disk."""
+    """Messages not yet handed to `holder` (`(pid, began)`), as many as one hook hands over, each marked as it is taken, so that
+    parallel or rapid tool hooks in the same process never double a message before the transcript flushes to disk.
+    A mark holds this hook's own process until the hook has answered (`handed_over`): one that dies before has given nothing."""
     if holder is None:
         return fitting([], [msg for _, msg in remaining])
-    fresh: list[dict] = []
-    by_folder: dict[Path, list[dict]] = {}
-    for path, msg in remaining:
-        by_folder.setdefault(path.parent, []).append(msg)
-    for folder, msgs in by_folder.items():
-        with locked_dir(folder):
-            gpath = folder / f".given-{holder[0]}-{holder[1]}"
-            try:
-                already = set(gpath.read_text().splitlines())
-            except OSError:
-                already = set()
-            new_msgs = fitting(fresh, [m for m in msgs if m["id"] not in already])
-            if new_msgs:
-                already.update(m["id"] for m in new_msgs)
-                write_atomic(gpath, "\n".join(sorted(already)) + "\n")
-                fresh.extend(new_msgs)
-    fresh.sort(key=lambda m: (float(m.get("at", 0)), m["id"]))
-    return fresh
+    waiting = {msg["id"]: path.parent / f".given-{holder[0]}-{holder[1]}-{quote(msg['id'], safe='')}" for path, msg in remaining}
+    fresh = [msg for msg in fitting([], [msg for _, msg in remaining if not is_given(waiting[msg["id"]])]) if takes(waiting[msg["id"]])]
+    return sorted(fresh, key=lambda m: (float(m.get("at", 0)), m["id"]))
+
+
+def this_hook() -> str:
+    return f"{os.getpid()} {began(os.getpid())}"
+
+
+def is_given(mark: Path) -> bool:
+    try:
+        by, _, since = mark.read_text().strip().partition(" ")
+    except OSError:
+        return False
+    return not since or began(int(by)) == since
+
+
+def takes(mark: Path) -> bool:
+    """Whether the message is this hook's to give, and not one's beside it."""
+    mark.unlink(missing_ok=True)
+    try:
+        with mark.open("x") as file:
+            file.write(this_hook())
+    except OSError:  # another has it, or its mailbox has just gone
+        return False
+    return True
+
+
+def handed_over() -> None:
+    """The hook of this process has answered, with the messages it took."""
+    for mark in mail_root().glob("*/.given-*"):
+        with contextlib.suppress(OSError):
+            if mark.read_text() == this_hook():
+                mark.write_text(unquote(mark.name.split("-", 3)[3]) + "\n")
 
 
 def fitting(taken: list[dict], more: list[dict]) -> list[dict]:
@@ -547,6 +510,7 @@ def for_tool_hook(
     """Unread mail to inject between two steps of a turn, clearing anything already in the session's transcript(s)."""
     if is_stopped():
         return ""
+    settle()
     folders = mailboxes_for(session_id, context_id)
     if not folders:
         return ""
@@ -582,7 +546,9 @@ def for_session_hook(
     at = time.time() if now is None else now
     jroot = jobs_root() if jobs_dir is None else jobs_dir
     canonical = resolve_session(session_id or context_id)
-    if not is_stopped():
+    if is_stopped():
+        settle()
+    else:
         other_wake = (
             (lambda target, agent, msg: wake_fn(target, agent, msg) if target != canonical else None)
             if wake_fn is not None
@@ -1052,7 +1018,8 @@ def waiting_mail(
     current_boot: str | None = None,
     ttl: float = MAIL_TTL,
 ) -> dict:
-    """Everything waiting to be delivered on this machine: unmailed jobs and unread mailbox files."""
+    """Everything waiting to be delivered on this machine: unmailed jobs and unread mail."""
+    settle()
     at = time.time() if now is None else now
     jroot = jobs_root() if jobs_dir is None else jobs_dir
     boot = boot_id() if current_boot is None else current_boot

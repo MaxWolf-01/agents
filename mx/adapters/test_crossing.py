@@ -539,17 +539,17 @@ def test_a_machine_told_that_it_has_a_session_itself_keeps_what_it_knows(world: 
 def test_a_message_replaced_while_the_older_is_put_where_its_session_went_is_not_lost(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     older, newer = (msg(id, about="job:build", sender="job build", subject=id) for id in ("build:remind:1", "build:remind:2"))
     newer["at"] = older["at"] + 1
-    deposit = mailbox.deposit
+    put_right = mailbox.MailStore.put_right
     with world[LAP].here():
-        path = deposit(SESSION, older)
+        mailbox.deposit(SESSION, older)
         let_go_to(SESSION, PC)
 
-        def slowly(session: str, message: dict) -> Path:
-            mailbox.write_atomic(path, json.dumps(newer))  # by a process that had looked before the session was let go of
-            return deposit(session, message)
+        def slowly(*asked: object) -> None:
+            (mailbox.mail_dir(SESSION) / "about-job%3Abuild.json").write_text(json.dumps(newer))  # by an older mx that had looked before the session was let go of
+            put_right(*asked)
 
         with monkeypatch.context() as meanwhile:
-            meanwhile.setattr(mailbox, "deposit", slowly)
+            meanwhile.setattr(mailbox.MailStore, "put_right", slowly)
             mailbox.settle()
         mailbox.settle()
         assert [message["subject"] for _, message in crossing.owed()[PC].mail] == ["build:remind:2"]
