@@ -332,13 +332,14 @@ def test_a_week_at_half_a_day_before_its_reset_ends_above_90_inside_the_five_hou
 
 class Weeks:
     """The budget over whole weeks run forward by a stand-in clock, its log a list: the loop's own functions say when the meter is
-    asked and what starts. max uses `his` points an hour in the first two days of a week, an item is `cost` points in
+    asked and what starts. `his` is what max uses in points an hour, by the hour of the week or as one number for its first two days, an item is `cost` points in
     `lasts` seconds, and the meter fails while `fails` holds of the hours since the start."""
 
-    def __init__(self, cost: float, his: float, lasts: float = 900, fails: Callable[[float], bool] = lambda hours: False):
+    def __init__(self, cost: float, his: float | Callable[[float], float], lasts: float = 900, fails: Callable[[float], bool] = lambda hours: False, tick: int = 60):
         self.log, self.state, self.now, self.asked = [], drain.State(), 0.0, float("-inf")
         self.jobs = {"reviews": drain.Job("reviews", ("x",), (BUDGET,))}
-        self.cost, self.his, self.lasts, self.fails = cost, his, lasts, fails
+        self.cost, self.his, self.lasts, self.fails = cost, his if callable(his) else lambda hour: his if hour < 48 else 0, lasts, fails
+        self.tick = tick  # seconds a step takes
         self.used, self.ended, self.daily = 0.0, [], []
 
     def append(self, kind: str, who: str, why: str = "", **fields: object) -> None:
@@ -352,12 +353,12 @@ class Weeks:
             self.state.fold(event)
 
     def run(self, hours: float) -> None:
-        for _ in range(int(hours * 60)):
+        for _ in range(int(hours * 3600 / self.tick)):
             self.step()
 
     def step(self) -> None:
-        self.now += 60
-        self.used += self.cost * len(self.state.runs) * 60 / self.lasts + (self.his / 60 if self.now % WEEK < 2 * 86400 else 0)
+        self.now += self.tick
+        self.used += self.cost * len(self.state.runs) * self.tick / self.lasts + self.his(self.now % WEEK / 3600) * self.tick / 3600
         if self.now % 86400 == 0:
             self.daily.append(self.used)
         if self.now % WEEK == 0:
@@ -422,6 +423,46 @@ def test_what_an_outage_left_undone_is_spread_over_what_is_left() -> None:
     assert 97 - weeks.used == pytest.approx(left / 2, rel=0.05), "half the time that was left is over"
     weeks.run(39)
     assert not [h for h in weeks.starts() if 50.3 < h < 90] and 95.5 < weeks.ended[0] <= 97 + 1e-6
+
+
+TEAM = st.lists(st.floats(0, 3), min_size=14, max_size=14)  # points an hour, by the half day
+
+
+@settings(max_examples=10, deadline=None)
+@given(team=TEAM, cost=st.floats(0.2, 3), lasts=st.sampled_from([300, 900, 3600]))
+@example(team=[3] + [0] * 13, cost=1, lasts=900)
+@example(team=[0] * 7 + [3] + [0] * 6, cost=1, lasts=900)
+def test_a_limit_to_the_line_never_takes_the_week_above_the_share_of_it_that_has_passed(team: list[float], cost: float, lasts: int) -> None:
+    his = lambda hour: team[int(hour // 12) % 14]
+    weeks = Weeks(cost, his, lasts, tick=300)
+    weeks.jobs = {"reviews": drain.Job("reviews", ("x",), (BUDGET,), points=cost)}
+    drain.limit(weeks, BUDGET, "hypervisor", "", until=97.0, line=True, words="at or below the line")
+    teams, started = 0.0, 0
+    for step in range(1, 168 * 12):
+        weeks.step()
+        teams += his(step / 12) / 12
+        if len(weeks.starts()) > started:
+            started = len(weeks.starts())
+            # What was started counts whole. The reading is of this step, so it holds all that the team used.
+            assert weeks.state.readings[BUDGET]["at"] == weeks.now
+            assert teams + started * cost <= min(100 * step / (168 * 12), 97) + 1e-6
+    if teams < 80:
+        assert weeks.used > 97 - 2 * cost - 1.5, "and what the team leaves is used"
+
+
+def test_what_is_free_below_the_line_goes_at_once_and_what_is_above_it_waits_for_the_line() -> None:
+    hour = lambda share: share * 1.68
+    behind = Weeks(0.5, his=lambda h: 2 if h < 10 else 0)
+    behind.run(hour(30))
+    drain.limit(behind, BUDGET, "max", "", until=97.0, line=True, words=None)
+    behind.run(6)
+    assert behind.used == pytest.approx(100 * (hour(30) + 6) / 168, abs=1.5), "10 points were free"
+    ahead = Weeks(0.5, his=lambda h: 4.5 if h < 10 else 0)
+    drain.limit(ahead, BUDGET, "max", "", until=97.0, line=True, words=None)
+    ahead.run(hour(30))
+    assert ahead.starts() == [] and ahead.used == pytest.approx(45, abs=0.1)
+    ahead.run(hour(20))
+    assert hour(45) < ahead.starts()[0] < hour(46.5)
 
 
 def test_a_budget_nothing_is_set_for_never_starts_though_its_week_goes_unused() -> None:
@@ -664,6 +705,42 @@ def test_his_words_become_a_limit_that_says_which_words_and_how_they_were_read(o
     assert says_of(own) == "off: the time of its limit is over", "with no loop to end it, too"
     own.says("prompt", "leave it all")
     assert json.loads(own.says("status", "--json"))["read_as"] is None
+
+
+def test_a_budget_above_the_line_says_so_and_when_its_next_item_may_start(own) -> None:
+    own.job("videos", VIDEOS)
+    now = time.mktime((2027, 1, 7, 12, 0, 0, 0, 0, -1))
+    own.monkeypatch.setattr(drain, "time", SimpleNamespace(time=lambda: now, strftime=time.strftime, localtime=time.localtime))
+    own.says("prompt", "let's keep it at or below the line of %week passed")
+    said = own.says("set", BUDGET, "--until", "97", "--line", "--who", "hypervisor", "--words", "at or below the line of %week passed")
+    assert said == f"{BUDGET}: up to 97 each week, never above the share of the week that has passed\n"
+    day = WEEK / 7
+    read(60, resets_in=3.5 * day)
+    # 61 points are 11 above the half of the week that is gone: 18 h 28 min.
+    assert says_of(own) == ("at the line: 60.0 points are used and 0.0 running, with 50.0 % of the week gone; "
+                            "the next item, videos at about 1.0 points, may start Fri 06:28")
+    read(48, resets_in=3.5 * day)
+    assert says_of(own) == "videos is next"
+    put("start", run="a", budget=BUDGET, job="videos", entry=None)
+    put("end", run="a", outcome="done", item="1", title="one", error=None)
+    now += 120
+    read(49.5, resets_in=3.5 * day)
+    assert "49.5 points are used and 0.0 running" in says_of(own)
+    put("reading", read_at=now, budgets={BUDGET: {"used": 0, "resets_at": None, "five_hour": None}})
+    assert says_of(own) == "at the line, which stands at 0 until somebody's first use begins the week"
+    own.says("set", BUDGET, "--until", "97", "--line", "--rate", "2", "--who", "max")
+    assert "the week that has passed, 2 points an hour\n" in own.says("status")
+    assert json.loads(own.says("status", "--json"))["budgets"][BUDGET]["line"] is True
+    own.says("set", BUDGET, "--until", "97", "--who", "max")
+    assert json.loads(own.says("status", "--json"))["budgets"][BUDGET]["line"] is False, "a limit is set whole"
+
+
+def test_a_rate_still_paces_what_is_free_below_the_line() -> None:
+    weeks = Weeks(0.5, his=0)
+    weeks.run(84)
+    drain.limit(weeks, BUDGET, "max", "", until=97.0, line=True, rate=1.0, words=None)
+    weeks.run(20)
+    assert 17 < weeks.used <= 20.5
 
 
 def test_a_limit_set_by_hand_stands_until_the_words_or_the_limit_change(own) -> None:

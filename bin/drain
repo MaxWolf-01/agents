@@ -15,6 +15,9 @@ A limit is an amount and a time: nothing starts once `until` points of the week 
 no `by` is given, and the pace is computed anew from each reading. A `rate` is the pace in its place. Without `by` the limit holds for
 each week, over every reset. A budget without a limit is off.
 
+A limit may hold to the line as well, which is 100 points times the share of the week that has passed: an item starts only where what anyone
+used, what runs and the item itself stay at or under it. What is free below the line goes at once, or by the `rate` where one is given.
+
 The prompt is max's words for all of it. The hypervisor reads them, sets the limits they name, each with the words it comes from,
 and writes the plan. A limit set by hand stands until the prompt or the limit is changed.
 
@@ -40,7 +43,7 @@ a file of $DRAIN_DIR/results/<job>/, opening with a head that gives `item` and `
 
 Everything is one line of $DRAIN_DIR/log.jsonl (default ~/.local/state/drain), which is only appended to:
 {"at": seconds since the epoch, "who", "type", "why", ...}, the types
-    limit   {"budget", "from": limit, "to": limit}, limit = {"until", "by": seconds since the epoch | null, "rate": number | null, "paused",
+    limit   {"budget", "from": limit, "to": limit}, limit = {"until", "by": seconds since the epoch | null, "rate": number | null, "line": whether it holds to the line, "paused",
             "words": those of the prompt it was read from, empty where none name the budget | null where it was set by hand}
     prompt  {"from": str, "to": str}
     read_as {"said": how the hypervisor read the prompt, in a line}
@@ -65,7 +68,7 @@ again later, and waits likewise. Once the lead has moved, the hypervisor runs be
 
 `status --json`, and each line of `watch`:
     {"running": bool, "prompt": str, "read_as": how the hypervisor read it | null until it has, "plan": plan, "errors": [str],
-     "budgets": {budget: {"until": 0 where it is off, "by", "rate", "paused", "words", "from": "words" | "hand", "pace": points an hour now | null where it is off, "used", "resets_at", "five_hour", "read_at", "error",
+     "budgets": {budget: {"until": 0 where it is off, "by", "rate", "line", "paused", "words", "from": "words" | "hand", "pace": points an hour now, the line's own rise where it goes by that | null where it is off, "used", "resets_at", "five_hour", "read_at", "error",
                           "burn": points in the hour before the last reading, "items": [{"run", "job", "since"}], "says",
                           "last_week": {"used", "held": {by: hours of its last day}} | null}},
      "jobs": {job: {"budgets": [str], "cost": {budget: points an item}, "left": {budget: {"new", "backfill", "waiting"?, "away"?: why it was not counted anew}|{"error"}|null},
@@ -77,6 +80,7 @@ Examples:
 
     drain set agy/gemini --until 97
     drain set agy/gemini --until 60 --by "2027-01-10 18:00"
+    drain set claude/helferline --until 97 --line
     drain set agy/gemini --until 0
     drain pause
     drain status --json | jq '.budgets["agy/gemini"].says'
@@ -190,6 +194,8 @@ class Set(Changed):
     """The moment the limit ends and the budget is off, as "2027-01-08 18:00", in the zone of whoever types it, or "2027-01-08T18:00+01:00". Without it the limit holds for each week until its reset."""
     rate: float | Literal["none"] = "none"
     """Points of the week an hour, in place of the even pace; 1000 is as fast as 12 items at once go."""
+    line: bool = False
+    """Hold to the line too: nothing starts that would take the week's use above the share of the week that has passed."""
     words: str | None = None
     """The words of the prompt the limit is read from, as they stand there. Refused while a limit set by hand since the prompt last changed stands."""
 
@@ -212,7 +218,7 @@ class Set(Changed):
                     die(f"the prompt does not say {json.dumps(self.words, ensure_ascii=False)}; `drain prompt` shows it")
                 if state.limits[self.budget].words is None and state.set_at[self.budget] > state.prompt_at:
                     die(f"{self.budget} was set by hand since the prompt last changed, and that stands")
-            limit(log, self.budget, self.who, self.why, until=self.until, by=by, rate=None if self.rate == "none" else self.rate,
+            limit(log, self.budget, self.who, self.why, until=self.until, by=by, rate=None if self.rate == "none" else self.rate, line=self.line,
                   words=(self.words or "") if read else None)
             print(f"{self.budget}: {said_of(asdict(state.limits[self.budget]), pace(state, self.budget, now))}" + (", paused" if state.limits[self.budget].paused else ""))
 
@@ -498,6 +504,7 @@ class Limits:
     rate: float | None = None
     paused: bool = False
     words: str | None = ""
+    line: bool = False
 
 
 @dataclass
@@ -814,9 +821,16 @@ def pace(state: State, budget: str, now: float) -> float | None:
     limits, reading = state.limits[budget], state.readings.get(budget) or {"used": 0, "resets_at": None}
     if not limits.until or limits.by and limits.by <= now:
         return None
+    if limits.line:
+        return limits.rate or 100 / WEEK * 3600
     # The meter gives a week's reset only once something was used of it, and the week then starts.
     reset = reading["resets_at"] if (reading["resets_at"] or 0) > now else now + WEEK
     return limits.rate or max(limits.until - reading["used"], 0) / (min(limits.by or reset, reset) - now) * 3600
+
+
+def line_meets(points: float, reading: dict) -> float | None:
+    """When the line comes to so many points, None in a week that its first use has yet to begin."""
+    return reading["resets_at"] and reading["resets_at"] - WEEK * (1 - points / 100)
 
 
 def closed(state: State, budget: str, now: float) -> Wait | None:
@@ -910,6 +924,15 @@ def decide(state: State, jobs: dict[str, Job], budget: str, now: float, only: st
     unmetered = {r.job for r in [*running, *state.ended] if r.budget == budget and state.cost(budget, r.job) is None}
     if not (start := next((s for s in fits if s.job not in unmetered), None)):
         return Wait(f"the first item of {fits[0].job} shows what one costs", "the first item of a job")
+    if limits.line:
+        takes = reading["used"] + coming + cost(start.job)
+        if (meets := line_meets(takes, reading)) is None:
+            return Wait("at the line, which stands at 0 until somebody's first use begins the week", "the line")
+        if meets > now:
+            return Wait(f"at the line: {reading['used']:.1f} points are used and {coming:.1f} running, with {100 - (reading['resets_at'] - now) / WEEK * 100:.1f} % of the week gone; "
+                        f"the next item, {start.job} at about {cost(start.job):.1f} points, may start {clock(meets, day=True)}", "the line", meets)
+        if not limits.rate:
+            return start
     # One that began at a time to come began before the clock was set back, and paces nothing.
     began = [r for r in [*running, *([state.paced[budget]] if budget in state.paced else [])] if r.since <= now]
     last = max(began, key=lambda r: r.since, default=None)
@@ -1575,6 +1598,8 @@ def said_of(limits: dict, at: float | None) -> str:
     if at is None:
         return "off"
     end = f"until {clock(limits['by'], date=True)}" if limits["by"] else "each week"
+    if limits["line"]:
+        return f"up to {limits['until']:g} {end}, never above the share of the week that has passed" + (f", {at:.3g} points an hour" if limits["rate"] else "")
     return (f"up to {limits['until']:g} {end}, " + ("" if limits["rate"] else "spread evenly, now ") + f"{at:.3g} points an hour")
 
 
