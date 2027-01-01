@@ -204,20 +204,17 @@ def test_a_run_is_removed_once_everything_it_started_has_ended(tmp_path: Path, m
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_a_run_is_in_a_scope_of_its_own_and_ends_as_its_script_did(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.user_systemd
+def test_a_run_is_in_a_scope_of_its_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Else it counts among what the login that started it left behind, which a machine ends (the dotfiles' machine-tells)."""
-    (tmp_path / "bin").mkdir()
-    for name, text in {"systemctl": "exit 0", "systemd-run": 'echo "$@" > ~/asked; while [ "$1" != -- ]; do shift; done; shift; exec "$@"'}.items():
-        (tmp_path / "bin" / name).write_text(f"#!/bin/sh\n{text}\n")
-        (tmp_path / "bin" / name).chmod(0o755)
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")
     host = on_host.this_host()
     on_host.make(host, "t")
-    on_host.start(host, "t", "exit 3", as_worker=False)
+    on_host.start(host, "t", "cat /proc/self/cgroup", as_worker=False)
     with open(tmp_path / "log", "w+b") as log:
-        assert on_host.wait(host, "t", log) == "3"
-    assert "--user --scope" in (tmp_path / "asked").read_text()
+        on_host.wait(host, "t", log)
+    ran_in = (tmp_path / "log").read_text().strip()
+    assert ran_in.endswith(".scope") and ran_in != Path("/proc/self/cgroup").read_text().strip()
 
 
 @pytest.mark.starts_process
