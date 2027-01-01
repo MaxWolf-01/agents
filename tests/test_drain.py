@@ -637,7 +637,7 @@ def test_his_words_become_a_limit_that_says_which_words_and_how_they_were_read(o
     own.says("prompt", "You may use up to 60 % of Gemini\nuntil Sunday evening, then leave it", "--who", "max")
     assert "  read as: the hypervisor has not said yet\n" in own.says("status")
     said = own.says("set", BUDGET, "--until", "60", "--by", "2027-01-10 18:00", "--who", "hypervisor", "--words", "up to 60 % of gemini until Sunday evening")
-    assert said == f"{BUDGET}: up to 60 until Sun 18:00, spread evenly, now {50 / 78:.3g} points an hour\n"
+    assert said == f"{BUDGET}: up to 60 until 2027-01-10 18:00, spread evenly, now {50 / 78:.3g} points an hour\n"
     own.says("read-as", "Gemini up to 60 % until Sunday 18:00", "--who", "hypervisor")
     state = json.loads(own.says("status", "--json"))
     budget = state["budgets"][BUDGET]
@@ -1598,6 +1598,9 @@ def test_on_another_host_than_the_drains_a_command_becomes_the_same_one_there(ow
     else:
         own.monkeypatch.setenv("DRAIN_HOST", "pc")
     own.monkeypatch.setattr(drain, "WHO", "an agent")
+    own.monkeypatch.delenv("TZ", raising=False)
+    (own.home / "localtime").write_bytes(b"TZif2\x00\n\xff\nCET-1CEST,M3.5.0,M10.5.0/3\n")
+    own.monkeypatch.setattr(drain, "LOCALTIME", own.home / "localtime")
     own.monkeypatch.setattr(drain.Path, "home", lambda: DRAIN.parents[1])
     went = []
     own.monkeypatch.setattr(drain.subprocess, "call", lambda words: went.append(words) or 5)
@@ -1609,7 +1612,7 @@ def test_on_another_host_than_the_drains_a_command_becomes_the_same_one_there(ow
     assert (dashes, sh, c) == ("--", "sh", "-c")
     # What the far shell makes of the line, with `env` standing for the program it would start.
     words = shlex.split(line)
-    assert words[1:] == ["env", "DRAIN_WHO=an agent", "bin/drain", "prompt", "it's $HOME; first"]
+    assert words[1:] == ["env", "DRAIN_WHO=an agent", "TZ=CET-1CEST,M3.5.0,M10.5.0/3", "bin/drain", "prompt", "it's $HOME; first"]
     own.monkeypatch.setattr(drain, "readable", lambda *_: sys.exit(1))
     assert "waits until this machine leads; pc" in own.refuses("run"), "a second loop would work beside the first"
     own.monkeypatch.setenv("DRAIN_DIR", str(own.home / "state"))

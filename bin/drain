@@ -121,6 +121,7 @@ import leading  # noqa: E402
 DIR = Path(os.environ.get("DRAIN_DIR") or Path.home() / ".local/state/drain")
 JOBS = Path(os.environ.get("DRAIN_JOBS") or REPO / "drain/jobs")
 LOG = DIR / "log.jsonl"
+LOCALTIME = Path("/etc/localtime")
 HOST_FILE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "drain/host"
 # By meter: a call asks for the budgets of one.
 METERS = (("claude/personal",), ("claude/helferline",), ("agy/gemini", "agy/3p"))
@@ -186,7 +187,7 @@ class Set(Changed):
     until: float = field(kw_only=True)
     """The points used of the week, by anyone, from which nothing starts. 0 turns the budget off."""
     by: str | None = None
-    """The moment the limit ends and the budget is off, as "2027-01-08 18:00". Without it the limit holds for each week until its reset."""
+    """The moment the limit ends and the budget is off, as "2027-01-08 18:00", in the zone of whoever types it, or "2027-01-08T18:00+01:00". Without it the limit holds for each week until its reset."""
     rate: float | Literal["none"] = "none"
     """Points of the week an hour, in place of the even pace; 1000 is as fast as 12 items at once go."""
     words: str | None = None
@@ -461,7 +462,7 @@ def there(host: str, args: list[str]) -> int:
     here = Path(__file__).resolve()
     if not here.is_relative_to(Path.home()):
         die(f"{here} is not under the home directory, so {host} has none at the same place")
-    command = shlex.join([f"DRAIN_WHO={WHO}", str(here.relative_to(Path.home())), *args])
+    command = shlex.join([f"DRAIN_WHO={WHO}", f"TZ={zone()}", str(here.relative_to(Path.home())), *args])
     remote = f'PATH="$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:$PATH" env {command}'
     order = shlex.join(leading.numbered(leading.heard(), ["sh", "-c", remote]))
     try:
@@ -471,6 +472,11 @@ def there(host: str, args: list[str]) -> int:
     if code == leading.REFUSED:
         leading.ask_around(leading.listed(), os.uname().nodename)
     return code
+
+
+def zone() -> str:
+    """This machine's time zone as its rule, which needs no list of zones on another; a zone file ends with it (RFC 9636, 3.3)."""
+    return os.environ.get("TZ") or (LOCALTIME.read_bytes().rsplit(b"\n", 2)[-2].decode() if LOCALTIME.exists() else "UTC")
 
 
 def die(message: str) -> NoReturn:
@@ -759,7 +765,7 @@ def changed(e: dict) -> str:
 
 def moved(e: dict) -> dict[str, str]:
     """What a `limit` line changed, by name."""
-    shown = lambda k, v: clock(v, date=True) if k == "by" and v else json.dumps(v, ensure_ascii=False) if k == "words" else v
+    shown = lambda k, v: time.strftime("%Y-%m-%d %H:%M %Z", time.localtime(v)) if k == "by" and v else json.dumps(v, ensure_ascii=False) if k == "words" else v
     return {k: f"{shown(k, e['from'].get(k))} -> {shown(k, v)}" for k, v in e["to"].items() if e["from"].get(k) != v}
 
 
@@ -1562,7 +1568,7 @@ def said_of(limits: dict, at: float | None) -> str:
     """A limit in words, with the pace it gives now."""
     if at is None:
         return "off"
-    end = f"until {clock(limits['by'], day=True) if limits['by'] - time.time() < WEEK else clock(limits['by'], date=True)}" if limits["by"] else "each week"
+    end = f"until {clock(limits['by'], date=True)}" if limits["by"] else "each week"
     return (f"up to {limits['until']:g} {end}, " + ("" if limits["rate"] else "spread evenly, now ") + f"{at:.3g} points an hour")
 
 
