@@ -705,7 +705,7 @@ def test_a_stopped_check_takes_the_request_it_made_in_another_repo_with_it(repo:
         assert git(one, "worktree", "list", "--porcelain").count("worktree ") == 1
 
 
-FINISHES = "import signal, sys; signal.signal(signal.SIGTERM, lambda *_: sys.exit((open('gate').close(), open('finished', 'w').close())[1])); open('ready', 'w').close(); signal.pause()"
+FINISHES = "import signal; signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM]); open('ready', 'w').close(); signal.sigwait([signal.SIGTERM]); open('gate').close(); open('finished', 'w').close()"
 IGNORES = "import os, signal; os.closerange(3, 256); signal.signal(signal.SIGTERM, signal.SIG_IGN); open('ready', 'w').close(); open('never')"
 
 
