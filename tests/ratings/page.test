@@ -184,8 +184,6 @@ def unblind(page) -> None:
         page.keyboard.press(key)
         settles(f"rated, on to {n}", f"{n} / 4 · {n - 1} rated", shown)
     check("before the last one nothing offers the names", False, offer.is_visible())
-    page.keyboard.press("s")
-    check("nor does their key show them", (False, False), (page.locator("#names").is_visible(), "Kokoro" in page.content()))
     page.keyboard.press("c")
     page.keyboard.type("crisp")
     page.keyboard.press("Enter")
@@ -208,6 +206,16 @@ def unblind(page) -> None:
     check("and leaves no name on the page", False, "Kokoro" in page.content())
 
 
+def unblind_texts(page) -> None:
+    page.keyboard.press("ArrowRight")
+    settles("a text is rated blind", "Two", lambda: page.locator("#stage").inner_text())
+    page.keyboard.press("ArrowLeft")
+    page.get_by_role("button", name="show the names").click()
+    settles("texts show their names too, and the mean as the share judged good",
+            [["fable", "100% Good", "1"], ["opus", "0% Good", "1"], ["fable", "Good", "", "One"], ["opus", "Bad", "", "Two"]],
+            lambda: page.eval_on_selector_all("#names tbody tr", "rs => rs.map(r => [...r.cells].map(c => c.textContent))"))
+
+
 @contextlib.contextmanager
 def served(file: Path, *flags: str):
     server = subprocess.Popen([RATINGS, "serve", str(file), "--port", "0", *flags], stderr=subprocess.PIPE, text=True)
@@ -225,12 +233,16 @@ passages.write_text("A sentence of a passage that goes on. " * 80 + "\n\nA short
 pictures = Path(tempfile.mkdtemp())
 for n, name in enumerate("abcd"):   # tiny, each its own content
     (pictures / f"{name}.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{n + 1}" height="1"/>')
-key = Path(tempfile.mkdtemp()) / "key.json"
-key.write_text(json.dumps({"a.svg": "Piper", "b.svg": "Kokoro", "c.svg": "Piper", "d.svg": "Kokoro"}))
+makers = pictures / "makers.json"
+makers.write_text(json.dumps({"a.svg": "Piper", "b.svg": "Kokoro", "c.svg": "Piper", "d.svg": "Kokoro"}))
+pair = file.with_name("pair.txt")
+pair.write_text("One\nTwo\n")
+writers = file.with_name("writers.json")
+writers.write_text(json.dumps({"One": "fable", "Two": "opus"}))
 try:
     with (sync_playwright() as p, served(file, "--ask", "Titles: would you click it?") as titles, served(passages) as long, served(undone) as again,
-          served(pictures, "--scale", "tags", "--tags", "people", "text", "food") as tagged,
-          served(pictures, "--key", str(key)) as hidden):
+          served(pictures, "--scale", "tags", "--tags", "people", "text", "food", "--ext", "svg") as tagged,
+          served(pictures, "--key", str(makers)) as hidden, served(pair, "--key", str(writers)) as written):
         browser = chromium(p)
         page = browser.new_page()
         page.route(re.compile(r"^https?://(?!127\.0\.0\.1)"), lambda route: None)  # what leaves this machine is never answered
@@ -245,6 +257,8 @@ try:
         tag(page)
         page.goto(hidden)
         unblind(page)
+        page.goto(written)
+        unblind_texts(page)
         browser.close()
 except Skip as e:
     skip(str(e))

@@ -464,6 +464,10 @@ def make_server(root: Path, items: list[dict], log: Path, scale: str, host: str,
     shown = items if names is None else [{**item, "name": "", "paths": []} for item in items]
     lock = threading.Lock()
 
+    def broken(why: SystemExit) -> bytes:
+        """load's message, without the log's path and line where the page is blind, since either may hold a name."""
+        return (str(why) if names is None else "ratings: the log holds a broken line; ratings serve says which when it starts again").encode()
+
     class Handler(BaseHTTPRequestHandler):
         def addressed(self) -> str | None:
             """The Host this request names, when it is one of this machine's own."""
@@ -478,7 +482,7 @@ def make_server(root: Path, items: list[dict], log: Path, scale: str, host: str,
                 try:
                     ratings = {sha: r for sha, r in load(log, scale).items() if sha in by_sha}
                 except SystemExit as e:   # what `list` ends on; here it would end the thread, and the browser get no answer
-                    return self.reply(500, str(e).encode())
+                    return self.reply(500, broken(e))
                 page = TEMPLATE.read_text().replace("/*HOUSE*/", house_css()).replace("/*DATA*/null", inline(
                     {"items": shown, "ratings": ratings, "notes": load_notes(log, scale),
                      "root": root.name if names is None else "", "blind": names is not None, "ask": ask, "scale": scale, "values": scale_values(scale, labels, tags)}))
@@ -566,7 +570,7 @@ def make_server(root: Path, items: list[dict], log: Path, scale: str, host: str,
                 try:
                     ratings = load(log, scale)
                 except SystemExit as e:
-                    return self.reply(500, str(e).encode())
+                    return self.reply(500, broken(e))
                 if any(sha not in ratings for sha in by_sha):
                     return self.reply(409, b"the names show once every item is rated")
                 before = names_shown(log)

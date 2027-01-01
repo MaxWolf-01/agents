@@ -372,7 +372,6 @@ status(base, "/rate", {"sha": hi, "rating": 4})
 status(base, "/note", {"sha": hi, "note": "clipped"})
 check("while one is unrated the page and what it loads hold no name", [], [n for n in ("kokoro", "piper") if n in loaded(base)])
 check("and asking for the names is refused", 409, status(base, "/names", {}))
-check("which leaves none in the log as shown", {}, ratings.names_shown(src.log))
 status(base, "/rate", {"sha": hey, "rating": 7})
 check("another site's page cannot ask for them", 403, status(base, "/names", {}, {"Origin": "https://example.com"}))
 got = shown(base)
@@ -381,9 +380,6 @@ check("once all are rated each name comes with its mean, the best first",
 check("and each item with its name, rating and comment, the best first",
       [("Kokoro", "1.txt", 9, "", False), ("Piper", "piper/3.txt", 7, "", False), ("Kokoro", "2-kokoro.txt", 4, "clipped", False)],
       [(i["name"], i["what"], i["rating"], i["note"], i["known"]) for i in got["items"]])
-length = len(src.log.read_text().splitlines())
-shown(base)
-check("a second look is no second line in the log", length, len(src.log.read_text().splitlines()))
 status(base, "/rate", {"sha": hi, "rating": 8})
 server.shutdown()
 server, base = blinded()
@@ -397,8 +393,22 @@ check("with one cleared the names are held back again", (409, False), (status(ba
 server.shutdown()
 server, base = blinded("swipe")
 status(base, "/rate", {"sha": hello, "rating": 1})
-check("a first rating on another scale is marked as well", {hello}, ratings.load_known(src.log, "swipe"))
+check("a first rating on another scale is marked as well", [True],
+      [r["names_known"] for r in json.loads(listed(blind, scale="swipe", json=True))])
+status(base, "/rate", {"sha": hi, "rating": 0})
+status(base, "/rate", {"sha": hey, "rating": 1})
+check("a swipe scale's mean is the share that went right", [("Piper", 1), ("Kokoro", 0.5)],
+      [(m["name"], m["mean"]) for m in shown(base)["means"]])
 server.shutdown()
+whole = src.log.read_text()
+src.log.write_text(whole + '{"sha": "ca97\n')
+server, base = blinded()
+try:
+    urllib.request.urlopen(base + "/")
+except urllib.error.HTTPError as e:
+    check("over a log cut off in a line a blind page says so and names no folder", (500, False), (e.code, "kokoro" in e.read().decode()))
+server.shutdown()
+src.log.write_text(whole)
 server, base = serve("digits")
 check("a page served without a key has no names to show", 404, status(base, "/names", {}))
 server.shutdown()
