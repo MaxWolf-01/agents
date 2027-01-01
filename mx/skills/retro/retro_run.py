@@ -41,6 +41,7 @@ the run and the output of each.
 
 The commit's body is the why of each change synthesis made, its `changes.md`. The commit holds the report, its page, `report.html` beside it, which `report_page.py` builds from it,
 what its part on how the user prompts draws, `prompting.json`, their quoted messages among it,
+the patches of its prepared diffs, `diffs/<id>.patch`, in place of the last run's,
 and the comments the user saved on the page, `report.html.state.json`, alone, and leaves whatever else is
 staged in the agent repo staged. It is not made, and the report stays in the run directory, when the
 agent repo is in the middle of a git operation, when the report or its page has
@@ -97,7 +98,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -116,9 +117,9 @@ from base_harness import recording_homes  # noqa: E402
 from in_step import underway_in  # noqa: E402
 from retro_collect import git, parse_time, stamp  # noqa: E402
 from retro_decisions import (  # noqa: E402
-    APART, BACKSTOP, FIRST_WEEKS, REPO, REPORT_PATH, SEND_AT_MOST, TAKE_UPS, WORKFLOW, Kind, Reach, Read, Stage, Terms,
-    batches, code_of, commit_message, delegation, dirname, earlier_reports, environment, failure, filing, gate, held, kept_repos, launch, pack, period_start,
-    picked_up, prompt_values, reach, resumed, stage_prompt, stages_command, stages_to_run, start_line, started, take_ups, told_line, uncommittable, uncommitted,
+    APART, BACKSTOP, BUILT, DIFFS, DIFFS_PATH, FIRST_WEEKS, PATCHES, REPO, REPORT_PATH, SEND_AT_MOST, TAKE_UPS, WORKFLOW, Kind, Reach, Read, Stage, Terms,
+    batches, code_of, commit_message, delegation, dirname, earlier_reports, environment, failure, filing, gate, held, kept_repos, launch, pack, patch_opening, period_start,
+    picked_up, prompt_values, reach, resumed, stage_prompt, stages_command, stages_to_run, start_line, started, take_ups, told_line, unbuildable, uncommittable, uncommitted,
     went_wrong, why_started)
 
 SKIPPED = 3  # the exit status of an --after-merges run that was not due, or was held
@@ -228,7 +229,7 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
             where = stage.name
             if not stage.fresh and not (run / "previous").exists():
                 write_previous(run, agent, runs, terms.seed)
-            if failed := run_stage(stage, run, values, within):
+            if failed := run_stage(stage, run, values, within, dict(zip(retro_collect.repo_names(repos), repos))):
                 log(f"failed: {stage.name} {failed}; its output is {run / stage.name}.log")
                 sys.exit(1)
             log(f"{stage.name} done")
@@ -383,9 +384,12 @@ def read_list(path: Path) -> list[str]:
 # ── the stages ───────────────────────────────────────────────────────────────
 
 
-def run_stage(stage: Stage, run: Path, values: dict[str, str], within: Reach) -> str:
-    """One stage, a model run from its prompt filled in with `values`, or a script; what went wrong, or nothing. Its readers end with it."""
+def run_stage(stage: Stage, run: Path, values: dict[str, str], within: Reach, repos: Mapping[str, Path]) -> str:
+    """One stage, a model run from its prompt filled in with `values`, or a script; what went wrong, or nothing. Its readers end with it.
+    `repos` is the run's repos by their names in its directory."""
     prompt = ""
+    if stage.prepares:  # a stage that ran before can delete none of what it prepared then
+        shutil.rmtree(run / DIFFS, ignore_errors=True)
     if not stage.script:
         prompt = stage_prompt(stage, *((HERE / "stages" / f"{name}.md").read_text() for name in (stage.name, "readers")), values)
         (run / "prompts").mkdir(exist_ok=True)
@@ -408,7 +412,52 @@ def run_stage(stage: Stage, run: Path, values: dict[str, str], within: Reach) ->
         finally:
             end_readers(place, env)
             keep(place, run / "readers" / stage.name)
+    if stage.prepares:
+        build_patches(run, repos)
     return went_wrong(stage, process.returncode, reads(run))
+
+
+def build_patches(run: Path, repos: Mapping[str, Path]) -> None:
+    """Build the patch of each prepared diff under DIFFS into PATCHES, and say in BUILT of each why it has none."""
+    shutil.rmtree(run / PATCHES, ignore_errors=True)
+    (run / PATCHES).mkdir()
+    built = {}
+    for entry in sorted((run / DIFFS).glob("*")):
+        held = sorted(d.name for d in entry.iterdir()) if entry.is_dir() else []
+        if why := unbuildable(held, repos):
+            built[entry.name] = why
+            continue
+        try:
+            diff = diff_of(entry / held[0], repos[held[0]])
+        except subprocess.CalledProcessError as e:
+            built[entry.name] = f"is no change git can make a patch of: {e.stderr.decode(errors='replace').strip()}"
+            continue
+        built[entry.name] = "" if diff else f"changes nothing in {held[0]}"
+        opening = patch_opening(entry.name, repos[held[0]], git(repos[held[0]], "rev-parse", "--short", "HEAD").strip())
+        (run / PATCHES / f"{entry.name}.patch").write_bytes(opening.encode() + diff)
+    (run / BUILT).write_text(json.dumps(built) + "\n")
+
+
+def diff_of(files: Path, repo: Path) -> bytes:
+    """What `git apply` takes to give `repo`, as its HEAD stands, the files under `files`, each at its path there.
+    The index and the objects it takes are in a directory of its own, so nothing is written into the repo."""
+    with tempfile.TemporaryDirectory() as scratch:
+        objects = Path(scratch) / "objects"
+        objects.mkdir()
+        env = {**os.environ, "GIT_INDEX_FILE": f"{scratch}/index", "GIT_OBJECT_DIRECTORY": str(objects),
+               "GIT_ALTERNATE_OBJECT_DIRECTORIES": git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects").strip()}
+
+        def scratch_git(*args: str) -> bytes:
+            return subprocess.run(["git", "-C", str(repo), "--literal-pathspecs", *args], check=True, capture_output=True, env=env).stdout
+
+        scratch_git("read-tree", "HEAD")
+        for file in sorted(f for f in files.rglob("*") if f.is_file()):
+            path = file.relative_to(files).as_posix()
+            mode = scratch_git("ls-files", "--stage", "--", path)[:6].decode() or "100644"
+            blob = scratch_git("hash-object", "-w", "--no-filters", str(file)).decode().strip()
+            scratch_git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}")
+        # not `git diff`, which takes the user's settings, a prefix `git apply` cannot read among them
+        return scratch_git("diff-index", "--cached", "--patch", "--binary", "HEAD")
 
 
 @contextmanager
@@ -528,9 +577,12 @@ def saved_comments(agent: Path) -> dict | None:
 
 
 def commit_report(agent: Path, run: Path, terms: Terms, kind: Kind) -> str:
-    """Copy the run's report into the report's directory, build its page there, and commit those with
-    the page's comments alone. Why nothing was committed, or nothing."""
-    paths = [REPORT_PATH, PAGE_PATH, CHARTS_PATH]
+    """Copy the run's report and its prepared diffs, in place of the last run's, into the report's directory, build its page
+    there, and commit those with the page's comments alone. Why nothing was committed, or nothing."""
+    patches = {f"{DIFFS_PATH}/{eid}.patch": run / PATCHES / f"{eid}.patch" for eid in json.loads(reads(run)(BUILT) or "{}")}
+    last = git(agent, "ls-tree", "--name-only", "HEAD", f"{DIFFS_PATH}/").splitlines()
+    written = [REPORT_PATH, PAGE_PATH, CHARTS_PATH, *sorted({*patches, *last})]
+    paths = list(written)
     if refused := (uncommittable(agent, terms.base, underway_in(agent), blob(agent, REPORT_PATH),
                                  git(agent, "status", "--porcelain", "--", *paths))
                    or file_take_ups(agent, run, terms.until)):
@@ -539,6 +591,11 @@ def commit_report(agent: Path, run: Path, terms: Terms, kind: Kind) -> str:
     try:
         shutil.copy(run / "report.md", agent / REPORT_PATH)
         shutil.copy(run / prompting.CHARTS, agent / CHARTS_PATH)
+        for path in last:
+            (agent / path).unlink(missing_ok=True)
+        for path, patch in patches.items():
+            (agent / DIFFS_PATH).mkdir(exist_ok=True)
+            shutil.copy(patch, agent / path)
         # the page reads the report's history beside it, so it is built where the report is committed
         report_page.render(agent / REPORT_PATH, agent / PAGE_PATH)
         link_tags(agent)
@@ -550,7 +607,7 @@ def commit_report(agent: Path, run: Path, terms: Terms, kind: Kind) -> str:
             git(agent, "add", "--", *new)
         git(agent, "commit", "--quiet", "--only", "-m", commit_message(kind, terms, (run / "changes.md").read_text()), "--", *paths)
     except Exception as e:
-        restore(agent, [REPORT_PATH, PAGE_PATH, CHARTS_PATH])
+        restore(agent, written)
         subprocess.run(["git", "-C", str(agent), "reset", "--quiet", "--", COMMENTS_PATH], capture_output=True)
         return uncommitted(e)
     return ""
