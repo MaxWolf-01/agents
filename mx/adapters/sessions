@@ -81,6 +81,7 @@ import base_harness  # noqa: E402
 import front_end  # noqa: E402
 import killed  # noqa: E402
 import mailbox  # noqa: E402
+import other_machines  # noqa: E402
 import start_place  # noqa: E402
 import start_session  # noqa: E402
 from transcripts import TO_ANSWER  # noqa: E402
@@ -138,15 +139,22 @@ def id(code: bool = False) -> None:
 
 
 @app.command
-def records(which: tyro.conf.Positional[str] = "") -> None:
+def records(which: tyro.conf.Positional[str] = "", here: bool = False) -> None:
     """Print the record of every session, or of the one asked for. Exits 1 where that is no session, or several.
+
+    One asked for that neither this host nor a copy holds is asked of the other hosts, and has `at`, the login that has it.
 
     Args:
         which: The session: its code, its id, one it was given up from or that of one of its contexts, any start of one of
             these, its name, or one it had before.
+        here: Read this host's own alone and ask no other: the sessions it has now, or every one of them that is asked for, which
+            may be none.
     """
     places, sessions = base_harness.every_session(time.time())
-    print(json.dumps({"places": places, "sessions": [the_one(which, places, sessions)] if which else sessions}))
+    if here:
+        own = [record for record in sessions if record["machine"]["host"] == base_harness.host() and base_harness.is_here(record["id"])]
+        return print(json.dumps({"places": places[:1], "sessions": base_harness.meant(which, own) if which else own}))
+    print(json.dumps({"places": places, "sessions": [the_one(which, sessions)] if which else sessions}))
 
 
 @app.command(name="killed")
@@ -181,23 +189,30 @@ def free(which: tyro.conf.Positional[str]) -> None:
     Args:
         which: The session, as `records` takes it.
     """
-    record = here(the_one(which, *base_harness.every_session(time.time())))
+    record = here(the_one(which, base_harness.every_session(time.time())[1]))
     base_harness.let_go(record["id"])
     print(f"{base_harness.called(record)} is free: send the message again")
 
 
-def the_one(which: str, places: list[dict], sessions: list[dict]) -> dict:
-    return the_ones((which,), places, sessions)[0]
+def the_one(which: str, sessions: list[dict]) -> dict:
+    return the_ones((which,), sessions)[0]
 
 
-def the_ones(names: tuple[str, ...], places: list[dict], sessions: list[dict]) -> list[dict]:
-    """The session each of `names` means, one named twice once. Exits where a name means none, or several, saying so of each such name."""
-    found = {which: base_harness.meant(which, sessions) for which in names}
-    silent = [p["host"] for p in places if not p["answered"]]
-    old = f"; not answering, so read from an old copy: {', '.join(silent)}" if silent else ""
-    if wrong := [several(which, them) if them else f"no session is {which}{old}" for which, them in found.items() if len(them) != 1]:
+def the_ones(names: tuple[str, ...], sessions: list[dict]) -> list[dict]:
+    """The session each of `names` means, one named twice once; one that is none of `sessions` is asked of the other machines.
+    Exits where a name means none, or several, saying so of each such name."""
+    found, wrong = {}, []
+    for which in names:
+        them, silent = base_harness.meant(which, sessions), []
+        if not them:
+            them, silent = other_machines.asked(which, leading.listed())
+        if len(them) == 1:
+            found[them[0]["id"]] = them[0]
+        else:
+            wrong.append(several(which, them) if them else f"no session is {which}" + (f"; not answering, so it may be there: {', '.join(silent)}" if silent else ""))
+    if wrong:
         sys.exit("\n".join([*wrong, *(["so none of those named was given anything"] if len(names) > 1 else [])]))
-    return [*{them[0]["id"]: them[0] for them in found.values()}.values()]
+    return [*found.values()]
 
 
 def several(which: str, found: list[dict]) -> str:
@@ -232,7 +247,7 @@ def tell(sender: str = "", to: tyro.conf.UseAppendAction[tuple[str, ...]] = (), 
     if bool(to) == bool(pid):
         sys.exit("say which session, by --to or by --pid")
     if to:
-        recipients = [base_harness.Recipient(record, process_of(record)) for record in the_ones(to, *base_harness.every_session(time.time()))]
+        recipients = [base_harness.Recipient(record, process_of(record)) for record in the_ones(to, base_harness.every_session(time.time())[1])]
     elif session := next((s for s in base_harness.live_sessions() if s.pid == pid), None):
         recipients = [base_harness.Recipient(base_harness.by_context(session.id), session)]
     else:

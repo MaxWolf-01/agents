@@ -75,8 +75,8 @@ def tell(recipients: list[Recipient], text: str, sender: str, wake: bool = False
     try:
         for each in recipients:
             record = each.record
-            if record and record["machine"]["host"] != host() and (copy := copy_with(anywhere(record["contexts"][-1]["id"]))):
-                let_go_to(record["id"], machine_of(copy), record["machine"]["moves"])
+            if record and record["machine"]["host"] != host() and (at := login_of(record)):
+                let_go_to(record["id"], at, record["machine"]["moves"])
             id = f"{time.time_ns()}-{secrets.token_hex(4)}"  # its own for each, since a link to another machine knows a message by it
             subject = text.strip().partition("\n")[0][:80]
             places = "".join(f"\n\nAttached: `{in_home(mailbox.files_of(id) / file['name'])}`" for file in attached)
@@ -93,6 +93,13 @@ def tell(recipients: list[Recipient], text: str, sender: str, wake: bool = False
     if not all(ok for ok, _ in went):
         raise Unreachable("\n".join(said for _, said in went))
     return [said for _, said in went]
+
+
+def login_of(record: dict) -> str:
+    """The login on another machine that has the session: the one that said so when asked, else the one whose copy holds it."""
+    if at := record.get("at"):
+        return at
+    return machine_of(copy) if (copy := copy_with(anywhere(record["contexts"][-1]["id"]))) else ""
 
 
 def attachments(files: tuple[Path, ...]) -> list[dict]:

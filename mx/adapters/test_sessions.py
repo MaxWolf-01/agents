@@ -298,7 +298,7 @@ def test_a_start_with_no_machine_picked_goes_to_the_first_that_runs_sessions_and
     assert (done.stdout, done.returncode) == ("Started ledger:board on pc\n", 0)
     [(argv, prompt)] = pc.asked
     assert argv[-2] == "max@pc"
-    assert argv[-1].endswith("sessions --here --name=board --dir=/srv/no/ledger --kind=code --effort=high --by=k7m4xyz")
+    assert argv[-1].endswith("sessions start --here --name=board --dir=/srv/no/ledger --kind=code --effort=high --by=k7m4xyz")
     assert prompt.startswith("fix it\n") and "`sessions tell --to k7m4`" in prompt
 
 
