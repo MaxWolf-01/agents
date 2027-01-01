@@ -983,7 +983,7 @@ def short(state: State, budget: str, now: float, own: float | None, top: float |
         return None
     end = min(limits.by or math.inf, reading["resets_at"])
     until = min(limits.until, 100 - (reading["resets_at"] - end) / WEEK * 100) if limits.line else limits.until
-    ends_at = reading["used"] + ((own or 0) + min(limits.rate or math.inf, top) * (1 - min(held / 24, 1))) * (end - now) / 3600
+    ends_at = reading["used"] + ((own or 0) + min(limits.rate or math.inf, top) * (1 - held / 24)) * (end - now) / 3600
     return {"ends_at": round(ends_at, 1), "held": held} if ends_at < until else None
 
 
