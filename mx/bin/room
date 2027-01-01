@@ -137,22 +137,29 @@ class Run:
 
 @dataclass(frozen=True)
 class May:
-    """Whether this machine takes a heavy command of an agent's now. It says nothing of whether there is room for it, which `room run` waits for.
+    """Whether this machine takes a heavy command of an agent's now, or background work. It says nothing of whether there is room for it, which `room run` waits for.
 
     Exit 0: it does, always, as it is open, or as it is closed and no other machine answers, which it asks them over ssh.
     Exit 3: it does not, and stderr holds the refusal. Any other exit: it could not tell.
 
-    JSON (--json), on stdout with exit 0 and 3: {"may": bool, "why": "always"|"open"|"alone"|"closed", "open_until": seconds since the
-    epoch, or null, "others": [the machines that answer, asked for only where it is closed]}
+    JSON (--json), on stdout with exit 0 and 3: {"may": bool, "why": "always"|"open"|"alone"|"closed"|"behind", "open_until": seconds since the
+    epoch, or null, "others": [the machines that answer, asked for only where it is closed], "behind": the heavy run that background work gives way to, or null}
     """
 
     label: Annotated[str, arg(name="as")] = ""
     """What the refusal calls the command."""
+    background: bool = False
+    """Ask for work that gives way: no as well while a heavy run, whoever's, waits here for memory."""
     as_json: Annotated[bool, arg(name="json")] = False
     """As JSON, on one line."""
 
     def run(self, _: Sequence[str]) -> int:
         said = may()
+        if self.background and said.may and kept():
+            with locked(fcntl.LOCK_SH):
+                here = machine()
+            if first := lacks_memory(here, time.time()):
+                said = replace(said, why="behind", behind=called(first))
         if self.as_json:
             print(json.dumps({"may": said.may, **asdict(said)}))
         if not said.may:
@@ -363,13 +370,14 @@ class Share:
 class Allowed:
     """Whether a machine takes agents' work, and why."""
 
-    why: Literal["always", "open", "alone", "closed"]
+    why: Literal["always", "open", "alone", "closed", "behind"]
     open_until: int | None = None
     others: tuple[str, ...] = ()
+    behind: str | None = None
 
     @property
     def may(self) -> bool:
-        return self.why != "closed"
+        return self.why not in ("closed", "behind")
 
 
 @dataclass(frozen=True)
@@ -420,6 +428,11 @@ def no_room(here: Machine, at: float, needs: float, processes: int = 0) -> str |
     if processes and here.now and here.running + processes > PER_THREAD * here.threads:
         return f"{here.running} processes want the {here.threads} threads already"
     return None
+
+
+def lacks_memory(here: Machine, at: float) -> Heavy | None:
+    """The first heavy run that waits for memory; one that is held, or waits for threads or its turn alone, does not."""
+    return next((run for run in here.next(at) if not here.held(run) and no_room(here, at, run.needs)), None)
 
 
 def unclaimed(here: Machine, at: float) -> float:
@@ -729,6 +742,8 @@ def closed(said: Allowed) -> str | None:
 
 def refusal(what: str, said: Allowed) -> str:
     name, run = os.uname().nodename, f"`{what}`" if what else "this"
+    if said.behind:
+        return f"Refused on {name}: {run} is background work, and gives way to {said.behind}, which waits here for memory. `room list` shows what it waits for."
     return (f"Refused on {name}: {run} is a test suite, a build or another heavy run, and {name} is {closed(said)}. "
             f"Run it there: `hosts` says which has room and as whom, ssh gets you there, and a worker goes there with `dispatch`. "
             f"Do not look for a way around this; where the run can only happen here, ask the user to open {name} (`hosts open {name} --until HH:MM`).")

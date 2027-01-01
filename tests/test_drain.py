@@ -1948,6 +1948,19 @@ def test_nothing_starts_where_the_machine_takes_no_agents_work_now_and_the_statu
     assert "this machine's room" in [e["by"] for e in desktop.log("held") if e["budget"] == BUDGET]
 
 
+def test_no_item_starts_while_a_heavy_run_waits_for_memory_and_the_status_says_so(desktop: Desktop) -> None:
+    waits = lambda: 1_800_001_000 < desktop.stand.now < 1_800_009_000
+    desktop.answers["room"] = lambda _: (3, '{"others": [], "behind": "make check of lamp"}', "Refused on pc") if waits() else (0, "{}", "")
+    desktop.own.says("set", BUDGET, "--rate", "10", "--until", "97")
+    desktop.stand.run(lambda: desktop.stand.now > 1_800_008_000)
+    assert says_of(desktop.own) == "it gives way to make check of lamp, which waits for memory on this machine"
+    before = len(desktop.log("start"))
+    desktop.stand.run(lambda: len(desktop.paid) == 8)
+    starts = [e["at"] for e in desktop.log("start")]
+    assert before and not [at for at in starts if 1_800_001_000 + drain.ROOM_COUNTS < at < 1_800_009_000]
+    assert starts[before] <= 1_800_009_000 + drain.POLL, "it goes on by itself"
+
+
 def test_a_command_that_is_not_there_is_an_answer_too(desktop: Desktop) -> None:
     def missing(command: list[str]):
         raise FileNotFoundError("no such meter")

@@ -8,7 +8,8 @@
 A budget is one subscription's week: claude/personal, claude/helferline, agy/gemini (Gemini through Antigravity), agy/3p
 (Claude and GPT through Antigravity). Its points are percent of that week. `drain run` is the loop. On each budget it starts
 items by its limit, at most 12 at once, never without a reading of the week younger than 15 minutes, and never from 85 % of
-the 5-hour limit on. On a machine that takes agents' work by word (`room --help`), it starts one only where `room may` allows it.
+the 5-hour limit on. It starts one only where `room may --background` allows it: not while a heavy run waits for memory on this machine,
+nor, on one that takes agents' work by word (`room --help`), while that is closed.
 
 A limit is an amount and a time: nothing starts once `until` points of the week are used, by anyone, nor from the moment
 `by` on. What is left under `until` is spread evenly over the time to `by`, or to the week's reset where that is sooner or
@@ -59,7 +60,7 @@ Everything is one line of $DRAIN_DIR/log.jsonl (default ~/.local/state/drain), w
     retry   {"job", "item": str|null}
     told    {"about": "change"|"dry", "upto": lines of the log it covers, "budgets": [str], "said": str}
     untold  {"error": str}
-    room    {"shut": why this machine takes no agents' work now, or null}
+    room    {"shut": why this machine takes none of the drain's work now, or null}
 
 The loop runs $DRAIN_TELL (default `hv tell --ping`, with the bin/hv beside this file) with a message for the hypervisor on its stdin, once when somebody but the
 hypervisor changed the prompt or a limit, once when the time of a limit is over, and once a plan when a budget has nothing left to do.
@@ -168,6 +169,7 @@ SETTLE = float(os.environ.get("DRAIN_SETTLE") or 15)  # seconds after a change, 
 TELL_AGAIN = 300  # seconds after a message that did not get through
 NO_LOOP = "a loop that did not run"
 HYPERVISOR = "hypervisor"  # as the log's `who`; what it changes it is not told of
+ROOM_COUNTS = 10  # seconds a yes of this machine's counts for what starts: a heavy run may begin to wait at any moment
 OFFLINE_WAIT = 60  # seconds a budget waits after an item found the connection gone
 GRACE = 10  # seconds a stopped item has to end by itself
 STRETCH = 2.0  # points over which what the drain's items cost is read, twice what a meter of whole points tells apart
@@ -636,7 +638,7 @@ class State:
     looped: float | None = None  # when the loop last wrote a line
     held: dict = field(default_factory=lambda: {b: deque() for b in BUDGETS})  # (at, by what), back to a day before the last reading
     last_week: dict = field(default_factory=dict)  # by budget: what was used of the week before, and what held its last day
-    shut: str | None = None  # why this machine takes no agents' work, as it last said
+    shut: str | None = None  # why this machine takes none of the drain's work, as it last said
 
     def fold(self, e: dict) -> None:
         self.lines += 1
@@ -1437,7 +1439,7 @@ class Loop:
         self.meter = shlex.split(os.environ.get("DRAIN_METER") or shlex.join([sys.executable, __file__, "meter"]))
         beside = lead and leading.heard().number  # the hypervisor, which runs elsewhere until the lead has moved
         self.teller = shlex.split(not beside and os.environ.get("DRAIN_TELL") or shlex.join([str(REPO / "bin/hv"), "tell", "--ping"]))
-        self.room = shlex.split(os.environ.get("DRAIN_ROOM") or shlex.join([str(REPO / "mx/bin/room"), "may", "--json"]))
+        self.room = shlex.split(os.environ.get("DRAIN_ROOM") or shlex.join([str(REPO / "mx/bin/room"), "may", "--background", "--json"]))
         self.log = Log()
         with self.log as log:
             if (since := log.state.looped) is not None:
@@ -1457,6 +1459,7 @@ class Loop:
         self.watched: set[str] = set()
         self.probes: dict[object, Probe] = {}
         self.asked: dict[object, float] = {}
+        self.room_said = 0.0  # when this machine last said whether it takes the drain's work
         self.ending = self.led_away
 
     def loop(self) -> None:
@@ -1515,7 +1518,8 @@ class Loop:
                     return found.until
                 if "room" in self.probes:
                     return None
-                if (due := self.asked.get("room", 0.0) + POLL) <= now:
+                due = self.room_said + (POLL if log.state.shut else ROOM_COUNTS)
+                if not self.room_said <= now < due:
                     self.ask_room()
                     return now + POLL
                 if log.state.shut:
@@ -1619,13 +1623,15 @@ class Loop:
         probe.answer(None if late else code, said[0], f"no answer within {self.WITHIN} s" if late else said[1].strip(), probe.asked)
 
     def ask_room(self) -> None:
-        """Asks whether this machine takes agents' work now; the answer wakes the loop."""
+        """Asks whether this machine takes the drain's work now; the answer wakes the loop."""
         def answer(code, out, error, asked) -> None:
-            shut = None
+            shut, self.room_said = None, time.time()
             if code != 0:
                 try:
-                    shut = f"this machine is closed for agents' work while {' or '.join(json.loads(out)['others'])} answers"
-                except (ValueError, TypeError, KeyError):
+                    said = json.loads(out)
+                    shut = (f"it gives way to {behind}, which waits for memory on this machine" if (behind := said.get("behind"))
+                            else f"this machine is closed for agents' work while {' or '.join(said['others'])} answers")
+                except (ValueError, TypeError, KeyError, AttributeError):
                     shut = f"it is not known whether this machine takes agents' work: {(error or f'exit {code}')[-500:]}"
             with self.log as log:
                 if log.state.shut != shut:
