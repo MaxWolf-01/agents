@@ -4017,7 +4017,7 @@ addEventListener("popstate", async (e) => {
   const asks = Links.listAsked(location.hash);
   if (begun && !e.state && asks) { record("replaceState"); return raiseQueue(asks); }
   const week = Links.drainAsked(location.hash);
-  if (begun && !e.state && week) { record("replaceState"); return showWeek(week); }
+  if (begun && !e.state && week !== null) { record("replaceState"); return showWeek(week); }
   // an address typed that differs in its fragment alone, which the browser loads nothing for, or a step taken before the tab started
   if (!e.state || !begun) return location.reload();
   const was: Phone.Step = e.state, here = () => history.state?.unit === was.unit, now = () => Hosts.named(state.units, was.unit)?.unit ?? was.unit;
@@ -4255,7 +4255,7 @@ function begin(sought = false) {
   if (front && ws.view(front)) ws.focus(front);
   if (phone()) tab.moved ? drawPhone() : startPhone(arrived);
   if (waitingAsked) raiseQueue(waitingAsked);
-  if (weekAsked) showWeek(weekAsked);
+  if (weekAsked !== null) showWeek(weekAsked);
   painted().then(tabDrawn); // trellis mounts the pages meanwhile
 }
 if (answered) begin();

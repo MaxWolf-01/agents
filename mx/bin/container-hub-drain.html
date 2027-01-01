@@ -85,10 +85,10 @@ const now = () => Date.now() / 1000;
 
 let said = null, failed = ""; // what the drain says, and why it says nothing
 let view = { id: new URLSearchParams(location.search).get("budget") ?? localStorage.getItem(HELD) ?? "", back: 0, went: null, day: null, job: null, open: null, result: null, menu: null, more: MORE, trouble: "" };
-let saved = "", reading = 0, drag = null; // the pointer that holds the point
+let reading = 0, drag = null; // the pointer that holds the point
 
 const budgets = () => Object.fromEntries(Object.entries(said.budgets).map(([id, b]) => [id, held.shown(id, b)]));
-const whole = () => ({ ...view, budgets: budgets(), prompt: saved, readAs: said.read_as, now: now(), width: Math.max($("main").clientWidth - 2 * parseFloat(getComputedStyle($("main")).paddingLeft), 320), inHub,
+const whole = () => ({ ...view, budgets: budgets(), prompt: said.prompt, readAs: said.read_as, now: now(), width: Math.max($("main").clientWidth - 2 * parseFloat(getComputedStyle($("main")).paddingLeft), 320), inHub,
   trouble: view.trouble || failed || (said.running ? "" : "The drain does not run, so nothing starts until it does.") });
 const budget = () => budgets()[view.id];
 
@@ -96,8 +96,7 @@ function draw() {
   if (!said) return void ($("main").innerHTML = String(Page.html`<p class="trouble">${failed || "…"}</p>`));
   if (!(view.id in said.budgets)) view.id = Object.keys(said.budgets)[0];
   const focus = document.activeElement?.dataset?.key, box = $("main").querySelector("textarea"), typed = box && { text: box.value, at: box.selectionStart, in: box === document.activeElement };
-  const before = saved;
-  saved = said.prompt;
+  const words = held.field(said.prompt, typed ? typed.text : said.prompt);
   const v = whole();
   $("head").innerHTML = String(Page.head(v));
   $("batteries").innerHTML = String(Page.batteries(v));
@@ -105,9 +104,9 @@ function draw() {
   document.title = `${v.budgets[view.id].name}, the drain`;
   const field = $("main").querySelector("textarea");
   if (field && typed) {
-    field.value = Week.carried(before, saved, typed.text);
+    field.value = words.text;
     if (typed.in) { field.focus({ preventScroll: true }); const at = Week.caret(typed.text, field.value, typed.at); field.setSelectionRange(at, at); }
-    field.closest(".words").classList.toggle("changed", field.value !== saved);
+    field.closest(".words").classList.toggle("changed", words.changed);
   }
   if (focus) document.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
 }
@@ -159,7 +158,7 @@ const acts = {
   pace: ({ pace }) => change(Week.press(budget(), pace, now())),
   menu: ({ menu }) => { view.menu = view.menu === menu ? null : menu; draw(); document.querySelector(".menu [aria-checked=true], .menu button")?.focus({ focusVisible: false }); },
   choose: ({ menu, i }) => { const to = Week.choices(budget(), menu, now())[+i].change; view.menu = null; change(to); },
-  send: () => { const words = $("main").querySelector("textarea").value.trim(); said.prompt = words; said.read_as = null; document.activeElement?.blur(); draw(); held.run([["prompt", "--", words]]); },
+  send: () => { document.activeElement?.blur(); held.tell($("main").querySelector("textarea").value.trim()); draw(); },
   day: ({ day }) => { Object.assign(view, { day: view.day === +day ? null : +day, open: null, more: MORE }); draw(); },
   job: ({ job }) => { Object.assign(view, { job: view.job === job ? null : job, open: null, more: MORE }); draw(); },
   whole: () => { Object.assign(view, { day: null, job: null }); draw(); },
@@ -179,7 +178,7 @@ document.addEventListener("click", (e) => {
   if (el) act(el);
   else if (view.menu && !e.target.closest(".menu")) { view.menu = null; draw(); }
 });
-document.addEventListener("input", (e) => e.target.closest(".words")?.classList.toggle("changed", e.target.value !== saved));
+document.addEventListener("input", (e) => e.target.closest(".words")?.classList.toggle("changed", held.field(said.prompt, e.target.value).changed));
 
 // ---- the point
 

@@ -70,6 +70,28 @@ test("the arrows' presses are sent as one, each budget's for itself", async () =
   expect(sent).toEqual(["set gemini --until 52", "set claude --until 70"]);
 });
 
+describe("the prompt", () => {
+  test("typed is kept as the drain's own changes, and stays as sent until it says it back", async () => {
+    const { held, says } = page();
+    expect(held.field("Videos first.", "")).toEqual({ text: "Videos first.", changed: false });
+    expect(held.field("Take Gemini down to 3%. Videos first.", "Videos first. No papers.")).toEqual({ text: "Take Gemini down to 3%. Videos first. No papers.", changed: true });
+    held.tell("Papers first.");
+    held.heard(); // of something before it
+    expect(held.field("Videos first.", "Papers first.")).toEqual({ text: "Papers first.", changed: false });
+    await says();
+    held.heard();
+    expect(held.field("Papers first.", "Papers first.")).toEqual({ text: "Papers first.", changed: false });
+  });
+
+  test("the drain could not be told is still there to send", async () => {
+    const { held, answers, says } = page();
+    held.field("Videos first.", "");
+    held.tell("Papers first.");
+    await says("no route to host");
+    expect([held.field("Videos first.", "Papers first."), answers]).toEqual([{ text: "Papers first.", changed: true }, ["no route to host"]]);
+  });
+});
+
 describe("a dragged point", () => {
   test("shows where it is and is sent where it is let go", async () => {
     const { held, sent, until, says } = page();

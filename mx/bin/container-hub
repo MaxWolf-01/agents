@@ -378,7 +378,8 @@ over the tab, as the landscape opens: what the week went into by day and by kind
 what comes next and what did not work, and the weeks before it. There the drain is paused, let work evenly or let work as
 fast as it can, and a point dragged on the week's line, or a word pressed in the sentence over it, says how far down it
 may go and by when. What is set so is written into the drain's prompt as a sentence, and the prompt can be edited there.
-The tab opens with it at the address /#drain=<budget> (/#drain=agy/gemini), and an open tab sent to its own address with
+The tab opens with it at the address /#drain=<budget> (/#drain=agy/gemini, and /#drain for the
+one looked at last), and an open tab sent to its own address with
 that fragment shows it over the view it is at.
 
 The keys are behind the ? at the rail's foot (ctrl+alt+?), as a card over the tab.

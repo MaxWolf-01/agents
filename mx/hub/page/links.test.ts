@@ -68,8 +68,8 @@ test("an address asks for the list of what waits on you by its fragment alone", 
   expect(["#waiting", "#waiting-toggle", "", "#p", "#waiting-room"].map(listAsked)).toEqual(["show", "toggle", null, null, null]);
 });
 
-test("an address asks for a budget's week by its fragment", () => {
-  expect(["#drain=agy/gemini", "#drain=agy%2Fgemini", "#drain", "#waiting", ""].map(drainAsked)).toEqual(["agy/gemini", "agy/gemini", null, null, null]);
+test("an address asks for a budget's week by its fragment, or for the one looked at last", () => {
+  expect(["#drain=agy/gemini", "#drain=agy%2Fgemini", "#drain", "#waiting", ""].map(drainAsked)).toEqual(["agy/gemini", "agy/gemini", "", null, null]);
 });
 
 test("a link to what waits on you or to a unit's address asks the hub nothing, a peer's unit under its host", () => {
