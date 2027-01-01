@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
@@ -453,6 +454,12 @@ class Sources:
         may be a link."""
         return self.front_end.homes()
 
+    def paying_account(self, status: dict) -> Path:
+        """The account whose plan a kept status tells of: the one its session runs on the token of, where this host has its
+        directory, else the one whose directory the session runs in."""
+        named = lambda home: (adapter := self.adapter_at(home)).name == status["harness"] and adapter.account_of(home) == status["account"]
+        return next((home for home in self.accounts() if status["account"] and named(home)), Path(status["home"]))
+
     def own_account(self, name: str) -> Path | None:
         """This host's account whose directory has that name, as another host's account is matched to it."""
         return next((a for a in self.accounts() if a.name == name), None)
@@ -540,18 +547,19 @@ def context_use(inputs: list[dict]) -> dict[str, dict]:
                            "model": d["model"] or None, "effort": d["effort"] or None} for d in inputs}
 
 
-def usage(inputs: list[dict]) -> list[dict]:
+def usage(inputs: list[dict], paying: Callable[[dict], Path]) -> list[dict]:
     """How much of each account's plan is used, from the statusline input whose limits are the newest: [{"account",
     "at", "limits"}], "at" when those limits came, None where that is not known, and "limits" as the input has them.
-    An account is left out where no input has its limits. A base harness without accounts counts as one account, its
+    `paying` says whose plan an input's limits are of. An account is left out where no input has its limits. A base harness without accounts counts as one account, its
     home."""
     newest, accounts = {}, {}
     for d in inputs:
         if not d["limits"]:
             continue
-        if d["home"] not in accounts:
-            accounts[d["home"]] = account_of(d["home"])
-        account, rank = accounts[d["home"]], (d["limits_at"] or 0, d["at"])
+        plan = d["harness"], d["home"], d["account"]
+        if plan not in accounts:
+            accounts[plan] = account_of(paying(d))
+        account, rank = accounts[plan], (d["limits_at"] or 0, d["at"])
         if account not in newest or rank > newest[account][0]:
             newest[account] = rank, {"account": account, "at": d["limits_at"], "limits": d["limits"]}
     return [row for _, (_, row) in sorted(newest.items())]

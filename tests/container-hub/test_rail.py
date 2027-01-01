@@ -415,6 +415,16 @@ def test_the_weekly_usage_is_the_newest_answers_where_statuslines_say_when_their
     assert usage(drawn) == [week(claude, t0 - 20, 28, resets)], "an idle session drawing its old ones again changes nothing"
 
 
+def test_a_sessions_limits_count_for_the_account_whose_token_it_runs_on(drawn: InProcess) -> None:
+    t0, claude, work = drawn.clock.now, drawn.home / ".claude", drawn.home / ".claude-work"
+    work.mkdir(exist_ok=True)
+    drawn.statusline(WORKER, t0 - 30, claude, seven_day=(87, t0 + 86400), limits_at=t0 - 30, token_of="work")
+    drawn.statusline(SPIKER, t0 - 20, work, seven_day=(2, t0 + 6 * 86400), limits_at=t0 - 20, token_of="personal")
+    assert usage(drawn) == [week(claude, t0 - 20, 2, t0 + 6 * 86400), week(work, t0 - 30, 87, t0 + 86400)]
+    drawn.statusline(ORCHESTRATOR, t0, claude, seven_day=(40, t0 + 9), limits_at=t0, token_of="elsewhere")
+    assert usage(drawn)[0] == week(claude, t0, 40, t0 + 9), "an account with no directory here is its session's"
+
+
 def test_a_base_harness_with_no_accounts_has_a_usage_of_its_own(drawn: InProcess) -> None:
     t0, claude, mx = drawn.clock.now, drawn.home / ".claude", drawn.home / ".local/state/mx"
     gemini = lambda used: [{"id": "gemini-5h", "window": "5h", "seconds": 18000, "used": used, "resets_at": t0 + 9, "models": "gemini"}]
