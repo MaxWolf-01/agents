@@ -106,6 +106,7 @@ NOT_THEIRS = {
     "another session, as Claude Code takes it in": [typed("09:00", f"Another Claude session sent a message:\n{PEER}")],
     "another session, mid-turn": [queued("09:00", PEER)],
     "another session, typed into the terminal": [typed("09:00", MAIL)],
+    "another session whose answer is to wake it, typed into the terminal": [typed("09:00", MAIL.replace("k3f2`", "k3f2 --wake`"))],
     "another session, typed into the terminal and taken in mid-turn": [queued("09:00", MAIL)],
     "mx, waking it for another session's message": [typed("09:00", "New mail came. (typed by mx, not by the user)")],
     "a job": [typed("09:00", "Job lint ended with exit 0 after 2 min: `make`. `job log lint` shows its output.")],
