@@ -206,14 +206,16 @@ def test_a_heavy_runs_leftover_ends_with_the_job_it_ran_in(desk: Desk) -> None:
 
 @pytest.mark.starts_process
 def test_a_process_with_a_scope_of_its_own_outlives_the_job(desk: Desk) -> None:
-    """As mx starts what is to run on after a command: the holder of an ask, a link to another machine."""
+    """As mx starts what is to run on after a command: the holder of an ask, a link to another machine, and what either starts.
+    Twenty move at once, since a child born before its parent has moved is a matter of a few milliseconds."""
     started = f"import subprocess, sys; sys.path.insert(0, '{BIN.parent}/adapters'); import outlives; "
     wrapped = started + "subprocess.Popen(outlives.outliving(['sleep', '6172']), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)"
-    moved = started + "import os, time\nif not os.fork():\n os.close(1); os.close(2); outlives.outlive(); time.sleep(6173)"
-    for name, program in (("wrapped", wrapped), ("moved", moved)):
+    moved = started + ("import os\nfor _ in range(20):\n if not os.fork():\n  os.close(1); os.close(2); outlives.outlive()\n"
+                       "  os.posix_spawnp('sleep', ['sleep', '6173'], os.environ); os._exit(0)\nfor _ in range(20): os.wait()")
+    for name, program, count in (("wrapped", wrapped, 1), ("moved", moved, 20)):
         done = desk.job("call", name, "--", "env", f"{MARK}={name}", "python3", "-c", program)
         try:
-            assert (done.returncode, done.stderr, len(running(name))) == (0, "", 1)
+            assert (done.returncode, done.stderr, len(running(name))) == (0, "", count)
         finally:
             for pid in running(name):
                 os.kill(pid, signal.SIGKILL)

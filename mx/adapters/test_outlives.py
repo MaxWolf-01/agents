@@ -8,12 +8,20 @@ import pytest
 import outlives
 
 
-def test_a_process_asks_systemd_to_move_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("answer", "waits"), [(0, True), (1, False)])
+def test_a_process_asks_systemd_to_move_itself_and_waits_for_a_move_that_was_granted(
+        monkeypatch: pytest.MonkeyPatch, answer: int, waits: bool) -> None:
     asked: list[list[str]] = []
-    monkeypatch.setattr(subprocess, "run", lambda command, **_: asked.append(command))
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        asked.append(command)
+        return subprocess.CompletedProcess(command, answer)
+    monkeypatch.setattr(subprocess, "run", run)
     outlives.outlive()
-    (command,) = asked
-    assert command[:2] == ["busctl", "--user"] and command[command.index("PIDs") + 1:][:3] == ["au", "1", str(os.getpid())]
+    move, *wait = asked
+    assert move[:2] == ["busctl", "--user"] and move[move.index("PIDs") + 1:][:3] == ["au", "1", str(os.getpid())]
+    scope = next(word for word in move if word.endswith(".scope"))
+    assert wait == ([["systemctl", "--user", "--quiet", "start", scope]] if waits else [])
 
 
 @pytest.mark.parametrize("why", [FileNotFoundError("busctl"), subprocess.TimeoutExpired("busctl", 10)])
