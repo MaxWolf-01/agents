@@ -227,7 +227,7 @@ test("a call reads what a job there waits for, of a `job` that writes `asks` and
     rmSync(at, { recursive: true });
     return [name, said];
   });
-  const all = (asks: string) => `job answers\n\n${asks}\nits first line\nits last`;
+  const all = (asks: string) => `job answers\n\n${asks}\n\nits first line\nits last`;
   expect(Object.fromEntries(read)).toEqual({ typed: all("typed"), touch: all("touch"), none: all(""), older: all("typed"), olderNone: all("") });
 });
 

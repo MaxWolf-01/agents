@@ -199,6 +199,8 @@ def test_reboot_and_killed_tmux_server_distinguish_cut_off_from_written_end(
     # 4. Ended (status written) before crash -> told as ended!
     make_meta(jobs / "ended-unsent", pid=DEAD_PID, born=f"{BOOT_A} 100", job_id="j-ended", started=started, session=SESSION)
     (jobs / "ended-unsent" / "status").write_text(f"exit=2 ended={mailbox.iso(now - 5)} secs=55\n")
+    for name in ("runner-dead", "ended-unsent"):
+        (jobs / name / "left").write_text("1 process running, now ended: `sleep 60` (pid 7)\n")
     # 5. Still running on current boot -> untouched!
     live_ticks = base_harness.began(os.getpid())
     make_meta(jobs / "still-live", pid=os.getpid(), born=f"{BOOT_B} {live_ticks}", job_id="j-live", started=started, session=SESSION)
@@ -212,6 +214,8 @@ def test_reboot_and_killed_tmux_server_distinguish_cut_off_from_written_end(
     assert "its tmux server died" in by_name["tmux-dead"]["body"]
     assert "its runner died" in by_name["runner-dead"]["body"]
     assert "ended with exit 2 after 55 s" in by_name["ended-unsent"]["body"]
+    left = " It left 1 process running, now ended: `sleep 60` (pid 7). "
+    assert {name for name, mail in by_name.items() if left in mail["body"]} == {"runner-dead", "ended-unsent"}
     assert {mailbox.job_name_of(m) for _, _, m in woken} == {"tmux-dead", "runner-dead", "ended-unsent"}
     assert not (jobs / "still-live" / "mailed").exists()
     assert json.loads((jobs / "rebooted" / "cut_off").read_text())["why"] == "the machine restarted"

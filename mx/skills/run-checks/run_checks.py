@@ -57,6 +57,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "adapters")]
 import base_harness  # noqa: E402
 import on_host  # noqa: E402
+from outlives import outliving  # noqa: E402
 from check_runs import (HEAVY, NO_RESULT, Next, Run, Needing, Try, beaten, chosen, counted, held_to, lives, named, next_run, next_silence,  # noqa: E402
                         offered, reported, summary, verdict, wanted)
 
@@ -74,7 +75,6 @@ DEV_SHELL = ("sh", "-c", r"""has_default=$(nix --extra-experimental-features 'ni
 exec nix --extra-experimental-features 'nix-command flakes' develop --command env TMPDIR="$TMPDIR" \
     sh -c 'exec env PYTHONPATH="$0${PYTHONPATH:+:$PYTHONPATH}" "$@"' "${CHECK_REPORT%/report}/plugin" "$@"
 """, "sh")
-OUTLIVES = 'systemctl --user show-environment > /dev/null 2>&1 && exec systemd-run --user --scope --quiet --collect "$@"; exec "$@"'
 LOOK = 30  # seconds between two looks for a machine that has room, which has no way to say so
 REST = 300  # seconds at most between two tries to end what is left on a silent machine
 REFUSED = 3  # `room may`'s exit, and that of a `room run --may`, on a machine that takes no check of an agent's now
@@ -637,7 +637,7 @@ def ended_on(host: str, tree: str) -> bool:
 def have_ended_what_is_left() -> None:
     """Leaves it to a process of its own, which goes on once this call is over, and the systemd unit it is in."""
     if LEFT.is_dir() and any(LEFT.iterdir()):
-        subprocess.Popen(["sh", "-c", OUTLIVES, "sh", sys.executable, os.path.realpath(__file__), "__end-what-is-left"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        subprocess.Popen(outliving([sys.executable, os.path.realpath(__file__), "__end-what-is-left"]), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True, cwd="/")
 
 

@@ -364,7 +364,7 @@ def test_sweep_runner_and_session_hook_race_never_doubles_wake_or_delivery(
 
     elif order == "runner_then_hook_before_wake":
         # Runner claims `mailed`, then session's hook reads + records it in transcript BEFORE runner reaches wake_session.
-        m = mailbox.job_end_message("build", mailbox.parse_meta(d / "meta"), status_line, "jid-race", now)
+        m = mailbox.job_end_message("build", mailbox.parse_meta(d / "meta"), status_line, "jid-race", now, "")
         assert mailbox.deliver_job_end(d, SESSION, m, now)[0] is True
         run_hook("user typed first")
         assert len(deliveries) == 1 and "Job build ended with exit 0" in deliveries[0]
@@ -375,7 +375,7 @@ def test_sweep_runner_and_session_hook_race_never_doubles_wake_or_delivery(
     elif order == "hook_between_deposit_and_sweep":
         # Runner deposits and dies before `mailed`; session reads & records it in transcript (without sweeping `jobs`),
         # then sweep runs later: sweep writes `mailed`, sees transcript already holds id, and suppresses any wake!
-        m = mailbox.job_end_message("build", mailbox.parse_meta(d / "meta"), status_line, "jid-race", now)
+        m = mailbox.job_end_message("build", mailbox.parse_meta(d / "meta"), status_line, "jid-race", now, "")
         mailbox.deposit(SESSION, m)
         ctx = mailbox.format_mail([m])
         deliveries.append(ctx)
@@ -736,3 +736,15 @@ def test_record_hook_mail_only_and_agy_step_deliver_between_steps(
     })
     assert record_hook.kept(end_ev)["context"] == ""
 
+
+
+def test_the_end_says_what_the_command_left_running_and_not_that_output_is_missing(tmp_path: Path) -> None:
+    (tmp_path / "left").write_text("1 process running, now ended: `sleep 60` (pid 7)\n")
+    status = "exit=0 ended=2026-12-29T17:05:00+00:00 secs=3 left=1"
+    left = mailbox.left_by(tmp_path)
+    for said, lost in ((status, ""), (f"{status} output missing: No space left on device", ", output missing: No space left on device")):
+        message = mailbox.job_end_message("build", {"cmd": "make"}, said, "jid", 0, left)
+        assert message and message["body"] == (
+            f"Job build ended with exit 0 after 3 s{lost}: `make`. It left 1 process running, now ended: `sleep 60` (pid 7). `job log build` shows its output.")
+    assert " It left 1 process running, " in mailbox.job_cut_off_message("build", {"cmd": "make"}, "reboot", "jid", 0, left)["body"]
+    assert mailbox.left_by(tmp_path / "left nothing") == ""

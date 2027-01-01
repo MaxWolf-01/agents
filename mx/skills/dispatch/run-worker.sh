@@ -21,6 +21,11 @@
 #                             worktree holds a handoff, `handoff`, unless set
 #   DISPATCH_CPU_WEIGHT       the CPUWeight of each attempt's scope; 100, every worker's
 #                             equal share, unless set
+#   AGENT_FILE_LIMIT          the largest file anything an attempt runs writes: a size as
+#                             `numfmt --from=iec` reads one, or `unlimited`; 50G unless set.
+#                             The soft limit alone, so a command raises it for itself
+#                             (`ulimit -S -f unlimited`); a session started by hand has the
+#                             same variable from the dotfiles' wrapper of its base harness
 #   DISPATCH_PLUGIN_DIR       the mx install the worker loads by path, as the skills its
 #                             skills/dispatch/worker-skills names; required, and `dispatch-ctl`
 #                             resolves it on the host
@@ -78,6 +83,20 @@ asking_rule=$(awk '/^## What the user decides$/ { on = 1; print; next } on && /^
     refuse "no '## What the user decides' section in $rules; is this host's mx older than the dispatcher's?"
 worker_skills=$plugin/skills/dispatch/worker-skills
 [ -f "$worker_skills" ] || refuse "no $worker_skills; is this host's mx older than the dispatcher's?"
+# A runaway writer is killed by SIGXFSZ ("File size limit exceeded", exit 153) at this size,
+# rather than fill the host's disk. Every attempt inherits it, whatever its base harness.
+want=${AGENT_FILE_LIMIT:-50G}
+hard=$(ulimit -H -f)
+if [ "$want" = unlimited ]; then
+    blocks=$hard
+elif bytes=$(numfmt --from=iec -- "$want" 2> /dev/null) && [[ $bytes =~ ^[0-9]{4,18}$ ]] && [ "$bytes" -ge 1024 ]; then
+    blocks=$((bytes / 1024))
+    [ "$hard" = unlimited ] || [ "$blocks" -le "$hard" ] || blocks=$hard
+else
+    blocks=
+fi
+[ -n "$blocks" ] && ulimit -S -f "$blocks" 2> /dev/null ||
+    refuse "AGENT_FILE_LIMIT='$want' is neither a size of 1K or more (50G, 512M, a byte count) nor 'unlimited'"
 # Kept from the worker, so a `dispatch-ctl` it runs lists the host's mx for itself.
 unset DISPATCH_PLUGIN_DIR
 # Not beside this script, since a socket path over about a hundred bytes is refused.

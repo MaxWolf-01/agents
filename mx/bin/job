@@ -34,7 +34,12 @@
 #          jobs <project>-<activity> (api-migrate, docs-build); the name is
 #          also what shows up in `tmux ls`. The command runs in the caller's
 #          environment, so `FOO=1 job run ...` and a `nix develop` shell's
-#          PATH reach it as they would a command run in place.
+#          PATH reach it as they would a command run in place. It runs under the
+#          caller's file-size limit (`ulimit -f`), soft and hard, where the
+#          tmux server's hard limit allows it. Where the caller's soft one is
+#          none, it is $AGENT_FILE_LIMIT, in bytes or with K, M, G or T, 50G
+#          unless set; `unlimited` sets none. What it leaves running
+#          ends with it (Leftovers, below).
 #          --awake wraps the command in `nosleep`, where that is on PATH, for a finite job that has
 #          to survive a closed lid: a laptop measures idleness as no keyboard
 #          input, so a detached pane crunching for an hour gets suspended on
@@ -136,8 +141,10 @@
 #          Ctrl-C in the job's pane, reaches the command itself, and the
 #          status line holds whatever exit the command made of it. Refused,
 #          with nothing signalled, where the job's pid is another process's
-#          now, as after a reboot
-#   rm     kill the session and forget the job and its previous run. A message
+#          now, as after a reboot. A command that has not ended 30 s later is
+#          sent KILL
+#   rm     kill the session and forget the job and its previous run. What of
+#          its command lives on 30 s after the hangup is sent KILL. A message
 #          of its end that waits already is still read
 #          Refused where the job runs and its session is not to be found, as
 #          after its tmux server died: `job stop` ends such a job
@@ -228,8 +235,21 @@
 #     whether or not anything behind it asks. Unmarked there: every prompt
 #     after the first Enter.
 #
-# Where $JOB_SLICE names a slice of the user's systemd, the command runs in a
-# scope of its own there, under that slice's ceilings.
+# Leftovers. A command runs in a scope of its own of the user's systemd, and what
+# is left in it once the command has ended, was stopped or lost its runner is
+# ended, however it was detached: it gets 2 s to end by itself, then TERM, and KILL
+# 2 s later. The job's message, `log`, `stop`, `wait` and a call say how many
+# processes that were and which. A heavy run that `room` gave a scope to goes with
+# the command it was started by.
+#   - What is to go on is a job of its own: `job run <name> --until-stopped`.
+#   - A tmux server that the command started is kept, with all that runs in it, until
+#     the agent's session has ended; for good where no agent started the job, or one
+#     on another machine did.
+#   - What the command itself had systemd run, as a unit or a scope, is systemd's.
+#   - Without a user's systemd nothing is ended, and `run`, a call that leaves its
+#     job running and `log` say so.
+# The scope has the memory limits of the pane that the command was started in, and is
+# in its slice, or in the one that $JOB_SLICE names.
 #
 # Messages. A job started by an agent tells that agent how it goes, through
 # mx's `session-message`, found on the caller's PATH: once when it ends, and
@@ -323,6 +343,11 @@
 #            --as, on one line, a call's line ends as `;`, else empty), and
 #            cmd last. A call's session, agent, unknown and as are empty
 #            until it leaves its job running
+#   scope    where the command's processes are: the scope's cgroup, and the pid of
+#            the process that ends what is left in it
+#   left     how many processes the command left, and which, where it did
+#   unscoped why the command has no scope, where it has none
+#   scoping  what systemd-run said, until the command has ended
 #   marks    the lock held while meta's waits and asks are changed
 #   start    a fifo, there while an --ask-first job waits for its start, which a line written to it is
 #   unnamed  the ask that is up without the session that asks, as none is known yet
@@ -335,7 +360,8 @@
 #   tmux     the tmux session the run created, the only one job changes or
 #            closes for it: the pid of its server, its id, its pane's id and
 #            the server's socket
-#   status   exit code, end time, duration, written by the runner on exit, once
+#   status   exit code, end time, duration, and `left=<N>` where the command left
+#            processes that were ended, written by the runner on exit, once
 #            all that the command wrote is in the log; it ends in `output
 #            missing: <why>` where some of that is not, as on a full disk. What
 #            a process that the command left running writes is waited for up to
@@ -502,14 +528,17 @@ cmd_run() {
         if [ "$(exit_of "$status")" != 0 ]; then
             echo "job: $name failed at once  $(cat "$status")" >&2
             echo "-- log, last line: $(last_lines 1 "$log")" >&2
+            tell_left
             shown "$name" >&2
             exit 1
         fi
         echo "done $name  $(cat "$status")"
+        tell_left
         shown "$name"
         return
     fi
     echo "started $name  pid=$(metaval pid "$meta")  (tmux attach -t $attaches)"
+    tell_unscoped "job: " "$dir/unscoped" >&2
     [ "$ask_first" = 0 ] || echo "its command waits for the user to start it, on the card that asks them or by Enter in that session"
     # An answer still to come after that is no failure. Where mx is not installed nobody expects a message, and nothing
     # is said.
@@ -580,6 +609,8 @@ cmd_call() {
         gone)    echo told > "$dir/agent"; mkdir "$dir/claim" 2>/dev/null  # by this call, not by the runner's reminder
                  output "exit 4, " ""
                  echo "job: $name's runner $detail died without a status line" >&2
+                 await_ending
+                 tell_left
                  exit 4 ;;
         removed) echo "job: $name was removed before this call saw its end" >&2
                  exit 4 ;;
@@ -589,6 +620,7 @@ cmd_call() {
         rc=${detail#exit=} rc=${rc%% *}
         output "exit $rc, " ""
         [ "$detail" = "${detail#* output missing: }" ] || echo "job: some of $name's output is missing: ${detail#* output missing: }" >&2
+        tell_left
         forget
         exit "$rc"
     fi
@@ -603,6 +635,7 @@ cmd_call() {
         *)     state="waits for input in its pane, which \`tmux attach -t $attaches\` reaches" ;;
     esac
     echo "job $name $state: \`job wait $name\` waits for its end, \`job log $name\` reads its output, \`job stop $name\` ends it$([ "$window" = 0 ] || promise ", and ")"
+    tell_unscoped "job: " "$dir/unscoped" >&2
 }
 
 # output <before> <after>: the job's log as a call returns it, whole up to 10000 characters, and past that a line
@@ -680,6 +713,8 @@ start() {
     case $cwd in /*) ;; *) cwd=$PWD/$cwd ;; esac
     type -P tmux >/dev/null || die "tmux is not installed"
     type -P perl >/dev/null || die "perl is not installed"
+    local file_limit
+    file_limit=$(limit_of_files) || exit 64
     # One start of a name at a time, until its runner has written meta: a second would find a session and no meta yet,
     # take that for a run that never started, and replace it, with both callers told that theirs had started.
     mkdir -p "$state_root/.starting" || die "cannot create $state_root/.starting"
@@ -704,8 +739,8 @@ start() {
     # command asking for the terminal, which a shell cannot undo.
     # The shell enters the directory itself, and not by -c: tmux reads a format in the directory it is given, so it takes
     # `C#Sharp` for another name, and starts the pane in the home directory, without a word, where it finds none.
-    line=$(printf 'CDPATH= cd -- %q || exit 1; resume() { [ $? != 148 ] || { fg; resume; }; }; JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_ASK_FIRST=%q JOB_UNTIL_STOPPED=%q JOB_ONLY_FAILURE=%q JOB_CALL=%q JOB_CALLER=%q %q %q __exec %q; resume >/dev/null 2>&1; exec -l "$SHELL"' \
-        "$cwd" "$state_root" "$awake" "$tty" "$ask_first" "$until_stopped" "$only_failure" "$call" "$$" "$BASH" "$self" "$name")
+    line=$(printf 'CDPATH= cd -- %q || exit 1; resume() { [ $? != 148 ] || { fg; resume; }; }; JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_ASK_FIRST=%q JOB_UNTIL_STOPPED=%q JOB_ONLY_FAILURE=%q JOB_CALL=%q JOB_CALLER=%q JOB_FSIZE=%q %q %q __exec %q; resume >/dev/null 2>&1; exec -l "$SHELL"' \
+        "$cwd" "$state_root" "$awake" "$tty" "$ask_first" "$until_stopped" "$only_failure" "$call" "$$" "$file_limit" "$BASH" "$self" "$name")
     tmux new-session -d -P -F '#{pid} #{session_id} #{pane_id} #{socket_path}' -s "$session" \
         /usr/bin/env --default-signal=TTIN,TTOU "$BASH" -mc "$line" > "$session_file" {starting}>&- || {
         tmux has-session -t "=$session" 2>/dev/null && die "a tmux session $session exists that this job has no record of creating; close it or pick another name"
@@ -727,6 +762,18 @@ start() {
         die "$name wrote no meta in 10s; the pane's last lines are above"
     fi
     exec {starting}>&-
+}
+
+# The file-size limit the command gets, soft and hard, in KiB: this caller's, and where it has none, AGENT_FILE_LIMIT or 50G.
+limit_of_files() {
+    local soft want=${AGENT_FILE_LIMIT:-50G} bytes
+    soft=$(ulimit -S -f)
+    if [ "$soft" = unlimited ] && [ "$want" != unlimited ]; then
+        bytes=$(numfmt --from=iec -- "$want" 2>/dev/null) && [[ $bytes =~ ^[0-9]{4,18}$ ]] && [ "$bytes" -ge 1024 ] ||
+            die "AGENT_FILE_LIMIT='$want' is neither a size of 1K or more (50G, 512M, a byte count) nor 'unlimited'"
+        soft=$(( bytes / 1024 ))
+    fi
+    echo "$soft:$(ulimit -H -f)"
 }
 
 # --- the agent that started the job
@@ -826,7 +873,9 @@ retire() {
         ends_in 5
         until_event pid "$(metaval pid "$meta")" ends "$ends"
     fi
-    rm -f "$dir/env" "$dir/argv"
+    # What the command of a run whose runner was killed left may still be ending, and is written down with that run.
+    [ -f "$status" ] || await_ending
+    rm -f "$dir/env" "$dir/argv" "$dir/scope" "$dir/scoping"
     rmdir "$dir/claim" 2>/dev/null
     # A run that never wrote meta (a failed start) left nothing to keep, and
     # the run before it is still the previous one.
@@ -837,7 +886,7 @@ retire() {
     flock "$moving"
     rm -rf "$dir/prev"
     mkdir "$dir/prev" || die "cannot create $dir/prev"
-    for f in "$log" "$meta" "$status" "$kept" "$untold" "$dir/agent" "$dir/above" "$dir/told" "$dir/mailed" "$dir/cut_off" "$dir/expired"; do
+    for f in "$log" "$meta" "$status" "$kept" "$untold" "$dir/left" "$dir/unscoped" "$dir/agent" "$dir/above" "$dir/told" "$dir/mailed" "$dir/cut_off" "$dir/expired"; do
         [ -e "$f" ] && mv "$f" "$dir/prev/"
     done
     exec {moving}<&-
@@ -879,6 +928,11 @@ cmd_exec() {
     session_id=\$${TMUX##*,} socket=${TMUX%,*} pane_id=$TMUX_PANE
     server_pid=${socket##*,} socket=${socket%,*}
     runner=$$
+    # The pane inherits the tmux server's limits, not the caller's. Soft first, so
+    # a hard limit lowered below the server's soft one is not refused; a caller's
+    # limit above the server's hard one stays at the server's.
+    ulimit -S -f "${JOB_FSIZE%%:*}" 2>/dev/null
+    ulimit -H -f "${JOB_FSIZE#*:}" 2>/dev/null
     load_caller_env
     caller_var PATH PATH
     mapfile -d '' -t argv < "$dir/argv"
@@ -938,8 +992,13 @@ cmd_exec() {
     # and the question is whose it is.
     wrap=()
     [ "$awake" = 1 ] && command -v nosleep >/dev/null && wrap=(nosleep --why "job $name")
+    local bare=("${wrap[@]}") scope=job-$job_id.scope left= keeps= asks_room=
+    export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$UID}
     caller_var JOB_SLICE slice
-    [ -n "$slice" ] && wrap+=(systemd-run --user --scope --quiet --collect --expand-environment=no --slice="$slice")
+    wrap+=(systemd-run --user --scope --quiet --collect --expand-environment=no --unit="$scope" --description="job $name" --property=Delegate=yes --property=OOMPolicy=continue)
+    if [ -n "$slice" ]; then wrap+=(--slice="$slice"); else mapfile -t -O "${#wrap[@]}" wrap < <(limits_of_pane); fi
+    # The holder's two lines: what the runner tells it, and what it answers.
+    exec {tells}<> <(:) {answers}<> <(:)
     # The copier writes its answer where the runner has only `said`, to read from, which ends without an answer where the
     # copier died.
     if [ "$tty" = 1 ]; then
@@ -970,25 +1029,30 @@ cmd_exec() {
     # hangup, when its session is killed, reach the foreground group
     # alone, the runner's, which hands them on.
     set -m
-    if [ "$tty" = 1 ]; then
-        "${wrap[@]}" env PERL_BADLANG=0 perl -e "$in_env" "$dir/env" "$@" {said}<&- &
-    else
-        # The redirects sit inside nosleep so systemd-inhibit's own failure
-        # message stays out of the log. The command does not get the copier's fds: a
-        # daemon it starts with its output sent elsewhere would hold the copier open.
-        "${wrap[@]}" bash -c 'PERL_BADLANG=0 exec perl -e "$@" </dev/null 2>&1' job-exec "$in_env" "$dir/env" "$@" >&"$out" {out}>&- {tell}>&- {said}<&- &
-    fi
-    command=$!
+    start_command "$@"
     # Ignored only now, as the command would inherit it. A trap would interrupt `wait` while the same TERM ends the
     # command, and bash can then lose the exit it was reaping and wait for good.
     # What the runner starts meanwhile inherits it too, so `keep_asks` traps TERM, which gives its children the default back.
     trap '' TERM
-    [ "$tty" = 1 ] || exec {out}>&-
     trap 'hand_on INT' INT
-    trap 'hand_on HUP' HUP
+    trap 'hand_on HUP; echo hangup >&"$tells"' HUP
     # bash says of a job that it was stopped, which is not for the pane.
     await_command "$@" 2>/dev/null
-    # What the command left running stays when the session closes.
+    # Its environment is still there, so systemd-run ended before the command began: no user's systemd takes a scope here.
+    if [ -e "$dir/env" ] && [ "$rc" -lt 128 ]; then
+        scope=
+        tail -n 1 "$dir/scoping" > "$dir/unscoped"
+        wrap=("${bare[@]}")
+        trap : TERM  # as above, it is not to start with TERM ignored
+        start_command "$@"
+        trap '' TERM
+        await_command "$@" 2>/dev/null
+    fi
+    rm -f "$dir/scoping"
+    [ "$tty" = 1 ] || exec {out}>&-
+    asks_room=$(ask_for_room 2>/dev/null)
+    [ -z "$scope" ] || echo ended >&"$tells"
+    # Where nothing ends what the command left running, the session's close does not either.
     trap : INT HUP TERM
     set +m
     if [ "$tty" = 1 ]; then printf '\e]job %s ended\a' $$; else echo >&"$tell"; fi
@@ -996,7 +1060,8 @@ cmd_exec() {
     until read -r copied <&"$said" || [ $? -le 128 ]; do :; done
     lost=
     [ "$copied" = copied ] || lost=" output missing: ${copied:-its copy into the log died}"
-    ask_for_room >> "$log" 2>/dev/null
+    [ -z "$asks_room" ] || printf '%s\n' "$asks_room" >> "$log"
+    [ -z "$scope" ] || await_holder
     # Where the call tells the end, it forgets the job, this runner with it, once it sees the status line.
     local by_call=
     ! call_tells || by_call=1
@@ -1011,7 +1076,7 @@ cmd_exec() {
     [ ! -e "$dir/env" ] || rm -f "$dir/env"
     # Written aside and moved into place, so whoever sees the file sees it whole.
     secs=$(( EPOCHSECONDS - started ))
-    printf 'exit=%s ended=%s secs=%s%s\n' "$rc" "$(iso)" "$secs" "$lost" > "$status.new"
+    printf 'exit=%s ended=%s secs=%s%s%s\n' "$rc" "$(iso)" "$secs" "${left:+ left=$left}" "$lost" > "$status.new"
     mv "$status.new" "$status"
     if [ -z "$by_call" ]; then
         # The reminder asks which agent it is, unless it was killed.
@@ -1026,7 +1091,7 @@ cmd_exec() {
         echo "$why" > "$dir/untold"
         as_caller session-message shown "$dir" --to "$agent" --id "$job_id" --untold >/dev/null 2>&1 || true
     elif [ -n "$agent" ] && [ ! -e "$dir/told" ]; then
-        message "Job $name ended with exit $rc" " after $(span "$secs")${lost:+,$lost}: \`$(said_command)\`. \`job log $name\` shows its output." \
+        message "Job $name ended with exit $rc" " after $(span "$secs")${lost:+,$lost}: \`$(said_command)\`.$(said_left) \`job log $name\` shows its output." \
             "$job_id" "job:$job_id" "$dir"
     fi
     # tmux closes a session with this option as soon as no client is on it,
@@ -1036,13 +1101,266 @@ cmd_exec() {
     exit "$rc"
 }
 
-# Prints how a command asks for room where the kernel has ended something in this pane's cgroup, as it does on a machine that
+# start_command <command>...: starts it as `command`, in a scope of its own where `scope` names one. What starts it says
+# there why it could not, and not in the job's output. The command does not get the copier's fds: a daemon it starts with
+# its output sent elsewhere would hold the copier open.
+start_command() {
+    local first=("$tty" "$scope" "$name" "$$" "/proc/$$/fd/$tells" "/proc/$$/fd/$answers" "$dir")
+    if [ "$tty" = 1 ]; then
+        PERL_BADLANG=0 "${wrap[@]}" perl -e "$holding$in_env" "${first[@]}" "$dir/env" "$@" 2>"$dir/scoping" {said}<&- {tells}>&- {answers}>&- &
+    else
+        PERL_BADLANG=0 "${wrap[@]}" perl -e "$holding$in_env" "${first[@]}" "$dir/env" "$@" >&"$out" 2>"$dir/scoping" \
+            {out}>&- {tell}>&- {said}<&- {tells}>&- {answers}>&- &
+    fi
+    command=$!
+}
+
+# The scope's place and its limits, as systemd-run takes them: those of this pane's cgroup, which a machine's config can
+# limit and which the command leaves for its own.
+limits_of_pane() {
+    local at most of
+    read -r at < /proc/self/cgroup
+    at=${at#0::}
+    [[ $at != */user@*.service/*.slice/* ]] || { most=${at%/*}; [[ $most != *.slice ]] || echo "--slice=${most##*/}"; }
+    for of in MemoryMax:max MemoryHigh:high MemorySwapMax:swap.max; do
+        { read -r most < "/sys/fs/cgroup$at/memory.${of#*:}"; } 2>/dev/null && [ "$most" != max ] && echo "--property=${of%:*}=$most"
+    done
+}
+
+# Prints how a command asks for room where the kernel has ended something in the command's cgroup, as it does on a machine that
 # limits what a command may hold that did not ask (`room --help`). It alone knows: the command only sees a process gone.
 ask_for_room() {
     local at
     read -r at < /proc/self/cgroup
-    grep -qs '^oom_kill [1-9]' "/sys/fs/cgroup${at#0::}/memory.events.local" && as_caller room over
+    at=/sys/fs/cgroup${at#0::}
+    [ -z "$scope" ] || { { read -r at < "$dir/scope"; } 2>/dev/null || return; }
+    grep -qs '^oom_kill [1-9]' "$at/memory.events.local" && as_caller room over --cgroup "$at"
 }
+
+# --- what the command leaves running
+
+# In the scope of the command, `holder` has one process, which outlives the runner however that ends, `command` the
+# command and all it starts, and `kept` what is to outlive the job. The holder ends the rest and says what that was.
+
+# await_holder: reads what the holder answers once the command has ended: `left`, how many processes that left running,
+# empty for none.
+await_holder() {
+    local pid at answer agent=
+    # A command that never started has no holder.
+    [ ! -e "$dir/env" ] && read -r -t 5 pid at <&"$answers" && [[ $pid == [0-9]* ]] || { scope=; return; }
+    # From here the runner only reads, so that a holder that is killed ends the read.
+    exec {answer}<"/dev/fd/$answers" {answers}>&-
+    until read -r left keeps <&"$answer"; do
+        [ $? -le 128 ] || continue
+        echo 1 > "$at/command/cgroup.kill"
+        left=some
+        echo "some processes running, now ended; which is not known, as what looks for them was killed" > "$dir/left"
+        break
+    done 2>/dev/null
+    [ "$left" != 0 ] || left=
+    [ -n "$keeps" ] || return 0
+    # A tmux server the command started ends with the session that had it started.
+    answered || learn_as_caller >/dev/null 2>&1
+    echo "session $(metaval agent "$meta")" >&"$tells"
+}
+
+# For a job whose runner was killed: returns once the holder has ended what the command left, and the command with it.
+await_ending() {
+    local at=() ends event detail
+    mapfile -t at 2>/dev/null < "$dir/scope"
+    [ -n "${at[1]-}" ] || return 0
+    ends_in 15
+    until_event pid "${at[1]}" ends "$ends"
+}
+
+# What the command left running, as a sentence after another; nothing where it left nothing.
+said_left() { [ ! -s "$dir/left" ] || printf ' It left %s.' "$(< "$dir/left")"; }
+
+# The same to the caller of `job`, and what to do about it.
+tell_left() {
+    [ ! -s "$dir/left" ] ||
+        echo "job: $name left $(< "$dir/left"). What is to go on after its command is a job of its own: job run <name> --until-stopped -- <command>" >&2
+}
+
+# That what the command leaves is not ended, where that is so.
+tell_unscoped() { # <before the line> <file>
+    [ ! -s "$2" ] || echo "$1what its command leaves running is not ended, which takes a systemd of the user's: $(< "$2")"
+}
+
+# What perl runs before "$in_env", in the scope: it starts the holder, and goes itself, which becomes the command, to its
+# own part of the scope. Times are in seconds.
+holding='use strict; use Config;
+    my ($tty, $scope, $name, $runner, $tells, $answers, $dir) = splice @ARGV, 0, 7;
+    my $GRACE = 2;     # for what the command left to end by itself, as what it started last may be about to
+    my $TERMED = 2;    # from TERM to KILL
+    my $KILLED = 5;    # for a process that KILL does not end at once, as one that waits for a disk
+    my $HUNG_UP = 30;  # from the hangup of `job rm` to KILL, for a command that lives on
+    # Linux numbers for calls perl has no function for.
+    my ($PIDFD_OPEN, $SETSID) = (434, $Config{archname} =~ /^x86_64/ ? 112 : 157);
+
+    sub text { open my $f, "<", shift or return ""; local $/; <$f> // "" }
+    sub put { my ($to, $what) = @_; open my $f, ">", $to or return; syswrite $f, $what }
+    sub up { (split " ", text("/proc/uptime"))[0] }
+    # A process: its name, its parent, and when it started.
+    sub stat_of { my ($comm, $rest) = text("/proc/$_[0]/stat") =~ /^\d+ \((.*)\) (.*)/s or return; ($comm, (split " ", $rest)[1, 19]) }
+    # The processes in these cgroups and those under them.
+    sub pids { map { my $d = $_; (split("\n", text("$d/cgroup.procs")), pids(grep { -d } glob "\Q$d\E/*")) } @_ }
+    sub servers { grep { my ($comm) = stat_of($_); ($comm // "") =~ /^tmux: server/ } pids(@_) }
+    # The scopes that systemd made on request whose unit file matches, by name, and the cgroups of scopes.
+    sub units_with { my $with = shift; map { m{([^/]+)$} } grep { text($_) =~ $with } glob "\Q$ENV{XDG_RUNTIME_DIR}\E/systemd/transient/*.scope" }
+    sub groups_of {
+        @_ and open my $said, "-|", qw(systemctl --user show -p ControlGroup --value --), @_ or return;
+        map { m{^(/.+)} ? "/sys/fs/cgroup$1" : () } <$said>;
+    }
+
+    open STDIN, "<", "/dev/null" if !$tty;
+    open STDERR, ">&STDOUT";
+    if ($scope ne "" and my $why = hold()) { put("$dir/unscoped", "$why\n"); put($answers, "none\n") }
+
+    # Returns why there is no holder, or nothing.
+    sub hold {
+        my ($at) = text("/proc/self/cgroup") =~ m{^0::(.*/\Q$scope\E)$}m or return "systemd gave it no cgroup of version 2";
+        $at = "/sys/fs/cgroup$at";
+        for (qw(command holder kept)) { mkdir "$at/$_" or return "$at/$_: $!" }
+        put("$at/command/cgroup.procs", $$) or return "$at/command: $!";
+        my $starts = fork // return "no process for its holder: $!";
+        if ($starts) { waitpid $starts, 0; return $? ? "its holder did not start" : "" }
+        my $lives = syscall $PIDFD_OPEN, $runner + 0, 0;
+        # Away from the signals that reach the session of the pane.
+        $lives >= 0 && syscall($SETSID) >= 0 && put("$at/holder/cgroup.procs", $$) && chdir "/" or exit 1;
+        open my $in, "<", $tells or exit 1;
+        open my $out, ">", $answers or exit 1;
+        $SIG{PIPE} = "IGNORE";
+        open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null";
+        my $holder = fork // exit 1;
+        if ($holder) { put("$dir/scope", "$at\n$holder\n"); syswrite $out, "$holder $at\n"; exit 0 }
+        $0 = "job holder of $name";
+        my $orphan = until_over($at, $in, $lives);
+        my $left = end_left($at, $orphan);
+        my $keeps = servers("$at/kept");
+        syswrite $out, $left . ($keeps ? " keeps\n" : "\n");
+        # By another process, since the end of this one says that what was left is ended.
+        keep($at, $in, $lives) if $keeps && !(fork // 1);
+        exit 0;
+    }
+
+    # Waits until the command has ended, or its runner, and returns whether it was the runner.
+    sub until_over {
+        my ($at, $in, $lives) = @_;
+        my $kills;
+        while (1) {
+            my $ready = "";
+            vec($ready, $_, 1) = 1 for fileno $in, $lives;
+            my $left = defined $kills ? $kills - up() : undef;
+            if (defined $left && $left <= 0) { put("$at/command/cgroup.kill", 1); undef $kills; next }
+            select($ready, undef, undef, $left) > 0 or next;
+            my $said;
+            return 1 if !vec($ready, fileno $in, 1) || !sysread $in, $said, 4096;
+            return 0 if $said =~ /^ended$/m;
+            $kills = up() + $HUNG_UP if $said =~ /^hangup$/m;
+        }
+    }
+
+    # Ends what is left of the command, but for its tmux servers, and returns how many processes that were.
+    sub end_left {
+        my ($at, $orphan) = @_;
+        # A scope bound to this one, as a heavy run has, holds what the command started too.
+        my @of = ("$at/command", groups_of(units_with(qr/^BindsTo=.*\Q$scope\E/m)));
+        return 0 if !$orphan && empty_by(up() + $GRACE, $at, @of);
+        keep_servers($at, @of);
+        my @left = grep { stat_of($_) } pids(@of) or return 0;
+        my $said = named(@left);
+        kill "TERM", @left;
+        kill "CONT", @left;  # a stopped one takes the TERM once it is continued
+        if (!empty_by(up() + $TERMED, $at, @of)) {
+            put("$_/cgroup.kill", 1) for @of;
+            $said .= "; not all of them are gone" if !empty_by(up() + $KILLED, $at, @of);
+        }
+        # Another run may have the name by now.
+        if (((split "\n", text("$dir/scope"))[1] // "") eq $$) { put("$dir/left.new", "$said\n"); rename "$dir/left.new", "$dir/left" }
+        scalar @left;
+    }
+
+    # Whether these cgroups hold no process any more, by then; what tmux servers they hold is kept first where $at is given.
+    sub empty_by {
+        my ($by, $at, @of) = @_;
+        my ($said, @events);
+        for (@of) { open my $f, "<", "$_/cgroup.events" or next; push @events, $f }
+        while (1) {
+            keep_servers($at, @of) if $at;
+            my $holds = "";
+            for my $f (@events) { sysseek $f, 0, 0; vec($holds, fileno $f, 1) = 1 if sysread($f, $said, 4096) && $said =~ /^populated 1/m }
+            return 1 if $holds eq "";
+            my $left = $by - up();
+            return 0 if $left <= 0;
+            select undef, undef, $holds, $left;
+        }
+    }
+
+    # Puts the tmux servers there, with what runs under them, where it outlives the job.
+    sub keep_servers {
+        my ($at, @of) = @_;
+        my %kept = map { $_ => 1 } servers(@of) or return;
+        my %parent = map { my (undef, $parent) = stat_of($_); ($_ => $parent // 0) } pids(@of);
+        while (my @more = grep { !$kept{$_} && $kept{$parent{$_}} } keys %parent) { @kept{@more} = (1) x @more }
+        put("$at/kept/cgroup.procs", $_) for keys %kept;
+    }
+
+    # How many processes, and the first three with their command lines, those first that none of the others started.
+    sub named {
+        my %parent = map { my (undef, $parent) = stat_of($_); ($_ => $parent // 0) } @_;
+        my @them = sort { exists $parent{$parent{$a}} <=> exists $parent{$parent{$b}} || $a <=> $b } @_;
+        my @said = map {
+            my ($pid, $comm) = ($_, stat_of($_));
+            local $_ = text("/proc/$pid/cmdline");
+            tr/\0/ /;
+            '"$redaction"';
+            s/\s+/ /g; s/^ | $//g; s/`/\x27/g;
+            $_ = "[" . ($comm // "ended") . "]" if $_ eq "";
+            if (length > 60) { $_ = substr $_, 0, 60; s/[\xC0-\xFF][\x80-\xBF]*\z//; $_ .= "…" }
+            "`$_` (pid $pid)";
+        } @them[0 .. ($#them < 2 ? $#them : 2)];
+        @them . (@them == 1 ? " process" : " processes") . " running, now ended: " . join(", ", @said) . (@them > 3 ? " and " . (@them - 3) . " more" : "");
+    }
+
+    # Waits for the end of the session that the job is of, and then ends the servers.
+    sub keep {
+        my ($at, $in, $lives) = @_;
+        my $ready = "";
+        vec($ready, $_, 1) = 1 for fileno $in, $lives;
+        select $ready, undef, undef, undef;
+        # A runner that was killed tells nothing more.
+        my $said;
+        my ($agent) = vec($ready, fileno $in, 1) && sysread($in, $said, 65536) ? $said : text("$dir/meta") =~ /^agent=(.*)/m;
+        # The process of a session on another machine is none of this one.
+        my ($pid, $began) = map { ($agent // "") =~ /"$_": "?(\d+)/ } qw(pid started);
+        return if !$pid || $agent =~ /"machine"/;
+        my $session = syscall $PIDFD_OPEN, $pid + 0, 0;
+        my (undef, undef, $started) = stat_of($pid);
+        if ($session >= 0 && defined $started && $started == ($began // $started)) {
+            open my $events, "<", "$at/kept/cgroup.events" or return;
+            while (1) {
+                sysseek $events, 0, 0;
+                return if !sysread($events, $said, 4096) || $said =~ /^populated 0/m;
+                my ($ended, $changed) = ("", "");
+                vec($ended, $session, 1) = 1;
+                vec($changed, fileno $events, 1) = 1;
+                select $ended, undef, $changed, undef;
+                last if vec $ended, $session, 1;
+            }
+        }
+        # A server that jobs run on is of others too.
+        my ($jobs) = $dir =~ m{(.*)/};
+        my %jobs = map { text($_) =~ /^(\d+) / ? ($1 => 1) : () } glob "\Q$jobs\E/*/tmux";
+        my @servers = servers("$at/kept");
+        my @own = grep { !$jobs{$_} } @servers;
+        # tmux has systemd put each pane in a scope of its own.
+        my @panes = map { groups_of(units_with(qr/launched by process $_$/m)) } @own;
+        kill "TERM", @own;
+        put("$_/cgroup.kill", 1) for @panes;
+        put("$at/kept/cgroup.kill", 1) if @own == @servers && !empty_by(up() + $TERMED, undef, "$at/kept");
+    }
+'
 
 # copy <log> <tell> <mark>: becomes the copier, which copies its input into <log>, and says `copied` once everything the
 # command wrote is there, or why some of it is not. The command has ended when a line comes in on descriptor <tell>, or,
@@ -1623,7 +1941,7 @@ remind() {
     answered || learn_whose
     agent=$(metaval agent "$meta")
     [ -z "$agent" ] || message "Job $name lost its runner" \
-        " after $(span "$(( EPOCHSECONDS - started ))"), so nothing will tell how it ends: \`$(said_command)\`. \`job log $name\` shows its output." \
+        " after $(span "$(( EPOCHSECONDS - started ))"), so nothing will tell how it ends: \`$(said_command)\`.$(await_ending; said_left) \`job log $name\` shows its output." \
         "$job_id" "job:$job_id" "$dir"
 }
 
@@ -1782,7 +2100,7 @@ cmd_wait() {
     until_event "${what[@]}" log "$log" watch "$watch" stall "$stall" ends "$ends"
     case $event in
         done)     verdict "done${name:+ $name}" "$detail" "$log"
-                  [ -z "$name" ] || shown "$name"
+                  [ -z "$name" ] || { tell_left; shown "$name"; }
                   [ "$(exit_of <<<"$detail")" = 0 ] && exit 0 || exit 1 ;;
         watch)    verdict "watch" "pattern matched: $watch" "$log"
                   exit 3 ;;
@@ -1790,7 +2108,9 @@ cmd_wait() {
                   exit 2 ;;
         deadline) verdict "deadline" "not finished ${deadline}s into this wait" "$log"
                   exit 5 ;;
-        gone)     verdict "gone" "runner $detail died without a status line" "$log"
+        gone)     [ -z "$name" ] || await_ending
+                  verdict "gone" "runner $detail died without a status line" "$log"
+                  [ -z "$name" ] || tell_left
                   exit 4 ;;
         removed)  echo "gone$on  the job was removed or replaced before this wait saw its end"
                   exit 4 ;;
@@ -2041,6 +2361,10 @@ find_machine() {
     [ ${#holders[@]} = 0 ] || ! can_ask || ask_machines
 }
 
+# The command in "$@" in a scope of its own, which is not ended with the job it was started in, as mx/adapters/outlives.py has it.
+in_own_scope='systemctl --user show-environment >/dev/null 2>&1 &&
+    exec systemd-run --user --scope --quiet --collect --expand-environment=no -- "$@"; exec "$@"'
+
 # Has the machines in "$@" asked what they hold now, which nothing waits for; without any, those that last answered over 5
 # minutes ago. .asking's time is when that was last done, so that a machine that stays silent is not asked at each command.
 ask_again() {
@@ -2052,7 +2376,7 @@ ask_again() {
         [ ${#due[@]} -gt 0 ] || return 0
         : 2>/dev/null > "$machines/.asking"
     fi
-    ( cd / && exec setsid flock -n "$machines/.asking" bun "$asks" "$job_file" "$me" / again "" "" "${due[@]}" >/dev/null 2>&1 </dev/null & )
+    ( cd / && exec setsid sh -c "$in_own_scope" sh flock -n "$machines/.asking" bun "$asks" "$job_file" "$me" / again "" "" "${due[@]}" >/dev/null 2>&1 </dev/null & )
 }
 
 # Whether the others can be asked: not by this file alone, copied to a host without mx.
@@ -2167,11 +2491,12 @@ cmd_log() {
     paths "${1:-}"
     [ -d "$dir" ] || die_of "no job '$name'"
     shift
+    local left=$dir/left unscoped=$dir/unscoped
     lines=20 prev=
     while [ $# -gt 0 ]; do
         case $1 in
             --prev) [ -d "$dir/prev" ] || die_of "job '$name' has no previous run"
-                    log=$dir/prev/log status=$dir/prev/status meta=$dir/prev/meta kept=$dir/prev/kept untold=$dir/prev/untold cut_off=$dir/prev/cut_off expired=$dir/prev/expired
+                    log=$dir/prev/log status=$dir/prev/status meta=$dir/prev/meta kept=$dir/prev/kept untold=$dir/prev/untold cut_off=$dir/prev/cut_off expired=$dir/prev/expired left=$dir/prev/left unscoped=$dir/prev/unscoped
                     prev=" --prev"; shift ;;
             *)      lines=$1; shift ;;
         esac
@@ -2181,6 +2506,8 @@ cmd_log() {
     echo "$name $(job_state "$status" "$meta")$on  ${label:-$(metaval cmd "$meta" | redact)}"
     [ -f "$status" ] && cat "$status"
     local ended=$?
+    [ -s "$left" ] && echo "-- it left $(cat "$left")"
+    tell_unscoped "-- " "$unscoped"
     if [ -f "$log" ]; then
         total=$(awk 'END { print NR }' "$log")
         local print=(last_lines "$lines" "$log")
@@ -2259,8 +2586,13 @@ cmd_stop() {
     done
     ends_in 30
     until_event job "$dir" ends "$ends"
+    if [ "$event" = deadline ] && read -r at 2>/dev/null < "$dir/scope"; then
+        echo 1 > "$at/command/cgroup.kill"
+        ends_in 15
+        until_event job "$dir" ends "$ends"
+    fi
     case $event in
-        done)         echo "stopped $name$on  $detail"; shown "$name"; return ;;
+        done)         echo "stopped $name$on  $detail"; tell_left; shown "$name"; return ;;
         gone|removed) die_of "$name's runner ended without writing a status line" ;;
     esac
     die_of "$name wrote no status line 30s after TERM; \`tmux attach -t $attaches\` shows what it is doing"
@@ -2277,10 +2609,14 @@ cmd_rm() {
 }
 
 forget() {
+    local hangs=
+    [ -e "$status" ] || ! runner_lives "$meta" || hangs=$(metaval pid "$meta")
     if ! { own_session && own_tmux kill-session -t "$session_id" 2>/dev/null; } &&
         [ "$(job_state "$status" "$meta")" = running ]; then
         die "$name is running, and no tmux session is known to be its own; \`job stop $name\` ends it"
     fi
+    # The session's hangup goes to the group that has its terminal, which is the command's own once that has asked.
+    [ -z "$hangs" ] || kill -HUP "$hangs" 2>/dev/null
     end_reminder
     # The runner may write its status line while the directory is being emptied.
     rm -rf "$dir" 2>/dev/null || rm -rf "$dir"

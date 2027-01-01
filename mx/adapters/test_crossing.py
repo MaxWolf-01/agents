@@ -222,10 +222,12 @@ def test_an_end_waits_on_the_disk_of_its_machine_until_the_sessions_is_back(worl
     world.cut_all(LAP)
     world[PC].ends_job("build")
     with world[PC].here():
+        (mailbox.jobs_root() / "build/left").write_text("1 process running, now ended: `sleep 60` (pid 7)\n")
         mailbox.sweep_jobs()
         assert [item["why"] for item in mailbox.waiting_mail()["waiting"]] == [f"the session is on {LAP}"]
     world[PC].loses_power()
     world.talks(LAP, PC)
+    assert " It left 1 process running, now ended: `sleep 60` (pid 7). " in world[LAP].mail()[0]["body"]
     assert world[LAP].reads() == [id]
     with world[PC].here():
         assert json.loads((mailbox.jobs_root() / "build/mailed").read_text())["host"] == LAP

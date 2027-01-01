@@ -4,7 +4,7 @@ import { type Answer, type Asked, type Asking, main, type What, type World } fro
 const [HERE, PC, XMG] = ["max@zephylux", "agent@pc", "agent@xmg19"] as const;
 const AT_FIVE = new Date(2026, 11, 29, 17, 5).getTime();
 
-type Held = { probe: string; log?: string; status?: string; asks?: string };
+type Held = { probe: string; log?: string; status?: string; asks?: string; left?: string };
 /** What a machine does with one question: the job held there answers, or an `Answer` of the test's own. */
 type Machine = { jobs: Record<string, Held>; answers?: (what: What, args: string[], how: Asked) => Partial<Answer> | Promise<Partial<Answer>> | undefined };
 const NO_LINE: Partial<Answer> = { code: null, reached: false, err: "ssh: connect to host pc port 22: No route to host" };
@@ -56,7 +56,7 @@ class Stage implements World {
     const text = (out: string) => answer({ out: Buffer.from(out) });
     if (what === "job" && args[0] === "probe") return text(Object.values(jobs).map((job) => `${job.probe}\n`).join(""));
     const held = jobs[args[what === "job" ? 1 : 0]!];
-    if (what === "read" && held) return text(`${held.status ?? ""}\n${held.asks ?? ""}\n${held.log ?? ""}`);
+    if (what === "read" && held) return text(`${held.status ?? ""}\n${held.asks ?? ""}\n${held.left ?? ""}\n${held.log ?? ""}`);
     if (what === "job" && args[0] === "rm") return delete jobs[args[1]!], text("");
     throw new Error(`nothing answers ${what} ${args}`);
   }
@@ -281,6 +281,28 @@ test("a call on another machine gives the command's own output and exit, and for
   expect(await job(stage, "call", "build", "--on", "pc", "--", "make")).toBe(3);
   expect(stage.said).toBe("abc");
   expect(stage.machines[PC]!.jobs).toEqual({});
+});
+
+test("a call on another machine says what its command left running there", async () => {
+  const stage = new Stage({ [PC]: calling({ ...ENDED, left: "1 process running, now ended: `sleep 60` (pid 7)" }, 1) });
+  expect(await job(stage, "call", "build", "--on", "pc", "--", "make")).toBe(3);
+  expect(stage.said).toBe("abc");
+  expect(stage.complaints).toContain("job: build left 1 process running, now ended: `sleep 60` (pid 7)");
+});
+
+test("a call left running on another machine says what the start there said of leftovers", async () => {
+  const stage = new Stage({ [PC]: calling({ probe: "", log: "a" }, 5) });
+  const { answers } = stage.machines[PC]!;
+  stage.machines[PC]!.answers = (what, args, how) => (what === "run" ? { out: Buffer.from("started build\n"), err: "job: nothing ends leftovers\n" } : answers!(what, args, how));
+  expect(await job(stage, "call", "build", "--on", "pc", "--within", "2", "--", "make")).toBe(0);
+  expect(stage.complaints).toBe("job: nothing ends leftovers on agent@pc\n");
+});
+
+test("the log of a job elsewhere names its file there, also below what its command left", async () => {
+  const log = "build done on agent@pc  make\nexit=0 ended=x secs=9 left=1\n-- it left 1 process running\n-- log, last 1 of 3 lines; all of it: job log build all, or the file /s/build/log\nbye\n";
+  const stage = new Stage({ [PC]: { jobs: { build: { probe: "build  done" } }, answers: (what, args) => (what === "job" && args[0] === "log" ? { out: Buffer.from(log) } : undefined) } });
+  expect(await job(stage, "log", "build@pc", "1")).toBe(0);
+  expect(stage.said).toContain("job log build@pc all, or the file agent@pc:/s/build/log\n");
 });
 
 test("a call's output past 10000 characters is a file here", async () => {

@@ -58,6 +58,10 @@ dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/notify
 
 die() { echo "notify: $1" >&2; exit "${2:-64}"; }
 
+# The holder outlives the command that raises the ask, as mx/adapters/outlives.py has it.
+in_own_scope='systemctl --user show-environment >/dev/null 2>&1 &&
+    exec systemd-run --user --scope --quiet --collect --expand-environment=no -- "$@"; exec "$@"'
+
 valid_key() {
     case $1 in
         ""|.*|*[!A-Za-z0-9._-]*) die "bad key '$1': letters, digits, dot, dash and underscore, not starting with a dot" ;;
@@ -108,7 +112,7 @@ cmd_raise() {
     local answer rc
     # The deadline is for a holder that never answers, as on a session bus that
     # accepts the call and hangs.
-    read -r -t 10 answer < <(setsid -f "$self" __hold "$key" "$caller" "$text" "${fields[@]}" </dev/null 2>/dev/null {turn}>&-)
+    read -r -t 10 answer < <(setsid -f sh -c "$in_own_scope" sh "$self" __hold "$key" "$caller" "$text" "${fields[@]}" </dev/null 2>/dev/null {turn}>&-)
     rc=$?
     # The one it replaces goes only now, so that on the card one becomes the other in its place.
     retire before

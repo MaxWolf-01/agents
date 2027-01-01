@@ -239,8 +239,8 @@ async function call(w: World, m: string, args: string[]): Promise<number> {
   const read = await w.ask(m, "read", [name]);
   if (read.code !== null && end.code === 4 && read.code !== 0) throw new Refused(`${m}: ${name} was removed before this call saw its end`, 4);
   if (read.code !== 0) throw new Refused(`${silence(w, m, read)}; \`job log ${name}@${m}\` shows its output once it is back`, OUT_OF_REACH);
-  const [status, asks] = read.out.toString().split("\n", 2) as [string, string];
-  const log = read.out.subarray(Buffer.byteLength(`${status}\n${asks}\n`));
+  const [status, asks, left] = read.out.toString().split("\n", 3) as [string, string, string];
+  const log = read.out.subarray(Buffer.byteLength(`${status}\n${asks}\n${left}\n`));
   const exit = /exit=(\d+)/.exec(status)?.[1];
   const chars = [...log.toString()].length;
   const long = (before: string, after: string) => {
@@ -256,6 +256,7 @@ async function call(w: World, m: string, args: string[]): Promise<number> {
     if (exit === undefined) w.err(`job: ${name}'s runner on ${m} died without a status line`);
     const missing = /output missing: .*/.exec(status);
     if (missing) w.err(`job: some of ${name}'s ${missing[0]}`);
+    if (left) w.err(`job: ${name} left ${left}`);
     if (exit !== undefined && (await w.ask(m, "job", ["rm", name])).code === 0) heardFrom(w, m, name, false);
     return Number(exit ?? 4);
   }
@@ -267,6 +268,7 @@ async function call(w: World, m: string, args: string[]): Promise<number> {
     touch: "waits for a touch of the user's security key",
   };
   const state = waits[asks] ?? `is still running after ${within}s`;
+  if (start.err.trim()) show(w, placed(start.err.trimEnd(), m), "err");
   const asker = w.asks(m);
   const told = asker !== "" && (await w.ask(m, "tell", [asker, name], { within: ANSWER })).code === 0;
   if (asker) w.asks(m, told ? name : "");
@@ -401,7 +403,7 @@ const attached = (text: string, m: string) => text.replace(/^.*\btmux attach -t 
 /** A `log` of `m`'s, whose file is there and not here. */
 function logOf(text: string, m: string, name: string, asked: string): string {
   const lines = placed(text, m).split("\n");
-  const at = lines.slice(0, 3).findIndex((line) => line.startsWith("-- log, last "));
+  const at = lines.slice(0, 4).findIndex((line) => line.startsWith("-- log, last "));
   if (at >= 0) lines[at] = lines[at]!.replace(`: job log ${name} all`, () => `: job log ${asked} all`).replace(/ or the file (?=\/)/, () => ` or the file ${m}:`);
   return lines.join("\n");
 }
@@ -452,12 +454,13 @@ code=$?
 kill "$!" 2>/dev/null
 exit "$code"`,
   /**
-   * All of one, asked for by its name: its status line, what it waits for the user with (`typed`, `touch` or nothing), and
-   * its log as it is. A `job` whose meta has no `asks` says `tty=1` once its command has asked.
+   * All of one, asked for by its name: its status line, what it waits for the user with (`typed`, `touch` or nothing), what
+   * its command left running, and its log as it is. A `job` whose meta has no `asks` says `tty=1` once its command has asked.
    */
   read: `${FIRST}cd "$jobs/$1" || exit 1
 echo "$(cat status 2>/dev/null)"
 echo "$(sed -n '/^cmd=/q;s/^asks=//p;s/^tty=1$/typed/p' meta)"
+echo "$(cat left 2>/dev/null)"
 cat log`,
 };
 export type What = keyof typeof THERE;

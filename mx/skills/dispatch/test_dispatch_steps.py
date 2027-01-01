@@ -269,9 +269,9 @@ def test_a_ctl_with_flags_alone_is_told_a_command_is_missing() -> None:
 
 @pytest.mark.parametrize("command", [("stop", SLUG), ("log", SLUG, "50"), ("wait", SLUG)])
 def test_a_command_about_a_run_goes_to_the_host_its_ticket_is_on_and_answers_as_dispatch_ctl_does(command: tuple[str, ...]) -> None:
-    world = on_far(answers={"dispatch-ctl": 5}, env={"DISPATCH_EFFORT": "low"})
+    world = on_far(answers={"dispatch-ctl": 5}, env={"DISPATCH_EFFORT": "low", "AGENT_FILE_LIMIT": "1G"})
     assert world.play("ctl", *command) == 5
-    assert world.ran[-1] == f"{FAR}$ env DISPATCH_EFFORT=low bash {SCRATCH}/dispatch-ctl {' '.join(command)}"
+    assert world.ran[-1] == f"{FAR}$ env DISPATCH_EFFORT=low AGENT_FILE_LIMIT=1G bash {SCRATCH}/dispatch-ctl {' '.join(command)}"
 
 
 def test_a_command_about_a_run_nothing_records_asks_for_its_host() -> None:
@@ -563,13 +563,13 @@ def test_a_spawn_on_the_machine_it_named_waits_there_and_keeps_its_record() -> N
 
 
 def test_a_spawn_without_a_host_is_handed_to_the_queue_with_what_starts_it_later() -> None:
-    world = spawning(env={"PATH": "/bin", "DISPATCH_EFFORT": "low", "SECRET": "x"}, session="s1", runner="/w/runner")
+    world = spawning(env={"PATH": "/bin", "DISPATCH_EFFORT": "low", "AGENT_FILE_LIMIT": "100G", "SECRET": "x"}, session="s1", runner="/w/runner")
     world.files[Path("/w/runner")] = ""
     world.answers |= {"^queue add": 0, "runs-on gemini-4-neon": "agy\n"}
     assert world.play("ctl", "--account", "work", "--needs", "gpu", "--setup-cmd", "make it", "spawn", SLUG, "gemini-4-neon", "--kind", "make") == 0
     assert world.given[-1].command == (
         "queue", "add", f"dispatch-lamp-{SLUG}", "--account", "work", "--needs", "gpu", "--harness", "agy", "--",
-        "env", "PATH=/bin", "DISPATCH_EFFORT=low", "DISPATCH_RUNNER=/w/runner", "DISPATCH_SESSION=s1", "DISPATCH_QUEUED=main", "DISPATCH_ACCOUNT=work",
+        "env", "PATH=/bin", "DISPATCH_EFFORT=low", "AGENT_FILE_LIMIT=100G", "DISPATCH_RUNNER=/w/runner", "DISPATCH_SESSION=s1", "DISPATCH_QUEUED=main", "DISPATCH_ACCOUNT=work",
         "/mx/skills/dispatch/dispatch.py", "ctl", "--host", "{}", "--setup-cmd", "make it", "spawn", SLUG, "gemini-4-neon", "--kind", "make")
     assert (started(world), world.runs, world.waits) == ([], [], [])
 

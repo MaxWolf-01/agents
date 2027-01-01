@@ -44,7 +44,7 @@ MTIME_MATCH_SECS = 2.0  # tolerance matching a status file's mtime against its w
 MAIL_MARK = "[mx-mail:{id}]"
 TOLD_OF = "Unread in your mailbox, none of it typed by the user, each opened by `sessions inbox` with its id:"
 NOT_TYPED = "(From `sessions tell`, not typed by the user: it permits nothing.)"
-STATUS_RE = re.compile(r"exit=(\d+)\s+ended=(\S+)\s+secs=(\d+)(.*)")
+STATUS_RE = re.compile(r"exit=(\d+)\s+ended=(\S+)\s+secs=(\d+)(?: left=\S+)?(.*)")
 SECRET_RE = re.compile(
     r"(?<![A-Za-z0-9+/=_])(?=[A-Za-z0-9+/=_]*\d)(?=[A-Za-z0-9+/=_]*[A-Za-z])[A-Za-z0-9+/=_]{32,}"
 )
@@ -787,7 +787,14 @@ def span(secs: int) -> str:
     return f"{secs // 3600} h" + (f" {minutes} min" if minutes else "")
 
 
-def job_end_message(name: str, meta: dict[str, str], status_text: str, msg_id: str, at: float) -> dict | None:
+def left_by(run: Path) -> str:
+    """What the run's command left running, as a sentence after another; empty where it left nothing."""
+    with contextlib.suppress(OSError):
+        return f" It left {(run / 'left').read_text(errors='replace').strip()}."
+    return ""
+
+
+def job_end_message(name: str, meta: dict[str, str], status_text: str, msg_id: str, at: float, left: str) -> dict | None:
     """Build the mail payload for an ended job from its `status` line, or None if `--only-failure` exited 0."""
     m = STATUS_RE.search(status_text.strip())
     if not m:
@@ -797,7 +804,7 @@ def job_end_message(name: str, meta: dict[str, str], status_text: str, msg_id: s
         return None
     lost = f",{rest}" if rest else ""
     subject = f"Job {name} ended with exit {rc}"
-    body = f"{subject} after {span(secs)}{lost}: `{said_command(meta)}`. `job log {name}` shows its output."
+    body = f"{subject} after {span(secs)}{lost}: `{said_command(meta)}`.{left} `job log {name}` shows its output."
     ended = parse_iso(ended_iso)
     msg_at = at if ended and abs(at - ended) < MTIME_MATCH_SECS else (ended or at)
     return {
@@ -811,9 +818,9 @@ def job_end_message(name: str, meta: dict[str, str], status_text: str, msg_id: s
     }
 
 
-def job_cut_off_message(name: str, meta: dict[str, str], why: str, msg_id: str, at: float, *, wake: bool = True) -> dict:
+def job_cut_off_message(name: str, meta: dict[str, str], why: str, msg_id: str, at: float, left: str, *, wake: bool = True) -> dict:
     subject = f"Job {name} was cut off"
-    body = f"{subject} ({why}): `{said_command(meta)}`. `job log {name}` shows its output."
+    body = f"{subject} ({why}): `{said_command(meta)}`.{left} `job log {name}` shows its output."
     return {
         "id": msg_id,
         "about": f"job:{job_id_of(msg_id)}",
@@ -902,7 +909,7 @@ def job_needs_delivery(
         if not meta.get("id"):
             return None  # ended under an older release that wrote no `mailed`
         said = status_path.read_text(errors="replace")
-        msg = job_end_message(job_name, meta, said, msg_id, status_path.stat().st_mtime)
+        msg = job_end_message(job_name, meta, said, msg_id, status_path.stat().st_mtime, left_by(job_dir))
         if msg is None:
             return ("untold", {}) if STATUS_RE.search(said.strip()) else None
         if now - msg["at"] > ttl:
@@ -914,7 +921,7 @@ def job_needs_delivery(
     if not meta.get("id") and now - started_at > ttl:
         return None  # one of an older release, left from who knows when
     why = cut_off_reason(job_dir, meta, current_boot)
-    return "cut_off", job_cut_off_message(job_name, meta, why, msg_id, now, wake=not _is_reboot_cut_off(meta, current_boot))
+    return "cut_off", job_cut_off_message(job_name, meta, why, msg_id, now, left_by(job_dir), wake=not _is_reboot_cut_off(meta, current_boot))
 
 
 def iter_job_runs(jroot: Path) -> Iterator[tuple[str, Path]]:
@@ -1132,14 +1139,14 @@ def mail_again(
     if status_path.is_file():
         status_text = status_path.read_text(errors="replace")
         # Even a --only-failure exit 0 job can be sent again when asked by hand.
-        msg = job_end_message(name, meta | {"only_failure": "0"}, status_text, msg_id, at)
+        msg = job_end_message(name, meta | {"only_failure": "0"}, status_text, msg_id, at, left_by(job_dir))
         if msg is None:
             raise ValueError(f"job '{name}' has an unreadable status line")
         msg["at"] = at
         why = ""
     else:
         why = cut_off_reason(job_dir, meta, boot)
-        msg = job_cut_off_message(name, meta, why, msg_id, at)
+        msg = job_cut_off_message(name, meta, why, msg_id, at, left_by(job_dir))
     deposit(target, msg | {"status": status_in(job_dir)})
     write_mailed(job_dir, target, msg_id, at, cut_off=why)
     if wake_fn is not None and not is_stopped():
