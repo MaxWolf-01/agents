@@ -2549,9 +2549,16 @@ def replies_in_the_session_box(w: World) -> None:
     page().evaluate("document.querySelector('.turn').open = false")
     v.locator("#session-box .quoted").nth(0).click()
     settles("a click on a quote opens the turn that asked", True, lambda: page().evaluate("document.querySelector('.turn').open"))
-    grip, tall = v.locator("#box-grip").bounding_box(), line.bounding_box()["height"]
-    v.mouse.move(grip["x"] + 50, grip["y"] + 3)
-    v.mouse.down()
+
+    def takes_the_edge() -> dict | None:
+        """Where the edge was pressed; None where it moved first, as when the line on the failed send goes after its seconds."""
+        grip = v.locator("#box-grip").bounding_box()
+        v.mouse.move(grip["x"] + 50, grip["y"] + 3)
+        v.mouse.down()
+        if v.evaluate("document.body.classList.contains('resizing')"):
+            return grip
+        v.mouse.up()
+    grip, tall = until(takes_the_edge, "the box's edge under the pointer"), line.bounding_box()["height"]
     v.mouse.move(grip["x"] + 50, grip["y"] - 57)
     v.mouse.up()
     settles("a drag on the box's edge sizes the box's words, not a reply", True, lambda: abs(line.bounding_box()["height"] - tall - 60) <= 1)
