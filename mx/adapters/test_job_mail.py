@@ -693,7 +693,9 @@ def test_record_hook_mail_only_and_agy_step_deliver_between_steps(
     # Main session PostToolUse delivers `additionalContext`, and a rapid second call before transcript flush does not double it.
     monkeypatch.setattr(claude, "open_in", lambda _p: [CTX1])
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
-    record_hook.main(mail_only=True)
+    with monkeypatch.context() as ended:  # as each hook has by the time of the next
+        ended.setattr(mailbox, "this_hook", lambda: f"{DEAD_PID} 1")
+        record_hook.main(mail_only=True)
     out = json.loads(capsys.readouterr().out)
     assert out["hookSpecificOutput"]["hookEventName"] == "PostToolUse"
     assert "[mx-mail:jid-mid]" in out["hookSpecificOutput"]["additionalContext"]

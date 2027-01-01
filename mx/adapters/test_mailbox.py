@@ -716,15 +716,16 @@ def test_session_wait_reasons_and_formatting_helpers(own_home: Path, tmp_path: P
     mailbox.deposit("unrec-ctx", msg("u-1", about="job:u-1", sender="job u", body="done", at=1005.0))
     assert mailbox.is_unread("unrec-ctx", "u-1", "unrec-ctx") is False
     assert not mailbox.mail_dir("unrec-ctx").exists()
-    # While the transcript is read, an older mx leaves a newer message about the same run, and another time the whole folder goes.
-    mailbox.deposit(SESSION, msg("r-1", about="job:r-1", sender="job r", body="v1", at=1005.0))
+    # While the transcript is read, an older mx puts a newer message about the same run in the older one's place, and another time the whole folder goes.
+    mailbox.mail_dir(SESSION).mkdir(parents=True, exist_ok=True)
+    (slot := mailbox.mail_dir(SESSION) / "about-job%3Ar-1.json").write_text(json.dumps(msg("r-1", about="job:r-1", sender="job r", body="v1", at=1005.0)))
     t_clear = tmp_path / "clear.jsonl"
     t_clear.write_text("[mx-mail:r-1]\n")
     orig_seen = mailbox.seen_in_transcripts
 
     def replaced_during_seen(ts, ids):
         res = orig_seen(ts, ids)
-        (mailbox.mail_dir(SESSION) / "about-job%3Ar-1.json").write_text(json.dumps(msg("r-1:again:beef", about="job:r-1", sender="job r", body="v2", at=1006.0)))
+        slot.write_text(json.dumps(msg("r-1:again:beef", about="job:r-1", sender="job r", body="v2", at=1006.0)))
         return res
 
     with pytest.MonkeyPatch.context() as mp:

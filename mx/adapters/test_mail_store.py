@@ -8,9 +8,11 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import tempfile
 from collections import Counter
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from hypothesis import example, given, settings
@@ -19,6 +21,7 @@ from hypothesis import strategies as st
 import mailbox
 from mailbox_checks import CONTEXT, SESSION, make_record, msg
 from operation_record import let_go_to
+from unfinished import Unfinished
 
 NOBODY = {"pid": 2**22 + 1, "began": "7"}  # past the highest pid Linux assigns
 
@@ -35,24 +38,28 @@ def note(id: str, **more: object) -> dict:
 def older_leaves(message: dict) -> Path:
     """As `deposit` did before the store."""
     (folder := mailbox.mail_dir(SESSION)).mkdir(parents=True, exist_ok=True)
-    (path := folder / f"msg-{message['id']}.json").write_text(json.dumps(message))
+    path = folder / f"{quote(f'about-{about}' if (about := message['about']) else 'msg-' + message['id'], safe='')}.json"
+    if not (path.exists() and mailbox.is_reminder(message["id"]) and not mailbox.is_reminder(json.loads(path.read_text())["id"])):
+        path.write_text(json.dumps(message))
     return path
 
 
-STEPS = st.lists(st.one_of(st.sampled_from(["tell", "older tells", "hook", "older hook"]), st.tuples(st.just("power"), st.lists(st.sampled_from(["there", "gone", "empty"]), min_size=3, max_size=3))), max_size=14)
+STEPS = st.lists(st.one_of(st.sampled_from(["tell", "older tells", "reminds", "older reminds", "ends", "older ends", "hook", "older hook"]), st.tuples(st.just("power"), st.lists(st.sampled_from(["there", "gone", "empty"]), min_size=3, max_size=3))), max_size=14)
 
 
 @settings(deadline=None, max_examples=40)
 @given(STEPS)
 @example(["tell", ("power", ["empty"] * 3), "hook"])
 @example(["tell", "older hook", ("power", ["gone"] * 3), "hook"])
+@example(["older reminds", "ends", "older hook"])
+@example(["reminds", "older ends", ("power", ["gone"] * 3), "hook"])
 def test_each_message_is_read_once_whichever_mx_leaves_it_and_reads_it_and_whenever_the_power_goes(steps: list) -> None:
     with tempfile.TemporaryDirectory() as root, pytest.MonkeyPatch.context() as mp:
         for name, value in {"HOME": root, "XDG_STATE_HOME": f"{root}/state"}.items():
             mp.setenv(name, value)
         mp.setattr(mailbox, "BOOT_ID_PATH", Path(root) / "boot")
         (transcript := Path(root) / "t.jsonl").touch()
-        record, told, boots = make_record(SESSION, CONTEXT), [], 0
+        record, told, reminders, boots = make_record(SESSION, CONTEXT), [], [], 0
 
         def files() -> list[Path]:
             return sorted(mailbox.mail_dir(SESSION).glob("*.json"))
@@ -62,9 +69,14 @@ def test_each_message_is_read_once_whichever_mx_leaves_it_and_reads_it_and_whene
 
         for step in [*steps, "hook"]:
             match step:
-                case "tell" | "older tells":
-                    told.append(f"m{len(told)}")
-                    (older_leaves if step == "older tells" else lambda message: mailbox.deposit(SESSION, message))(note(told[-1]))
+                case str() if "hook" not in step:
+                    run = f"r{sum(id.startswith('r') for id in told)}"  # a run that is yet to end
+                    if "remind" in step:
+                        reminders.append(id := f"{run}:remind:{len(reminders)}")
+                    else:
+                        told.append(id := run if "end" in step else f"m{len(told)}")
+                    about = {} if id.startswith("m") else {"about": f"job:{run}", "from": "job build"}
+                    (older_leaves if "older" in step else lambda message: mailbox.deposit(SESSION, message))(note(id) | about)
                 case "hook":
                     reads(mailbox.for_tool_hook(SESSION, CONTEXT, transcript, record))
                 case "older hook":
@@ -83,7 +95,8 @@ def test_each_message_is_read_once_whichever_mx_leaves_it_and_reads_it_and_whene
                             path.write_text("")
                         if how == "gone":
                             path.unlink()
-        assert Counter(re.findall(r"\[mx-mail:(\w+)\]", transcript.read_text())) == Counter(told)
+        read = Counter(re.findall(r"\[mx-mail:(\S+)\]", transcript.read_text()))
+        assert {id: times for id, times in read.items() if id not in reminders} == Counter(told) and all(read[id] <= 1 for id in reminders)
         reads(mailbox.for_tool_hook(SESSION, CONTEXT, transcript, record))
         assert not mailbox.mail_dir(SESSION).exists(), "an empty mailbox has no directory, or a session's every step starts Python"
 
@@ -93,6 +106,11 @@ def test_a_message_that_was_read_stays_away_and_one_that_was_taken_back_may_come
         path = mailbox.deposit(SESSION, note(id))
         mailbox.took([id], keep=True) if read else mailbox.remove_message(SESSION, id)
         assert path and not path.exists()
+    mailbox.deposit(SESSION, note("looked at"))
+    mailbox.deposit(SESSION, note("job's end"))
+    mailbox.took(["job's end"], keep=False)
+    assert waits() == ["looked at"] and not mailbox.kept_letter(SESSION, "job's end").exists()
+    mailbox.took(["looked at"], keep=True)
     assert [mailbox.deposit(SESSION, note(id)) is None for id in ("read", "back")] == [True, False]
     assert waits() == ["back"] and mailbox.kept_letter(SESSION, "read").exists() and not mailbox.kept_letter(SESSION, "back").exists()
 
@@ -165,6 +183,73 @@ def test_a_jobs_end_that_was_shown_is_not_told_though_its_file_went_with_the_pow
         path.unlink()
     assert mailbox.remove_job_mail(SESSION, "j-1")
     assert waits() == []
+
+
+@pytest.mark.parametrize("file", ["unfinished.db", "unfinished.db-journal"], ids=["nothing can be read", "nothing can be written"])
+def test_a_message_that_cannot_be_kept_is_refused_and_leaves_nothing(own_home: Path, file: str) -> None:
+    mailbox.deposit(SESSION, note("before"))
+    (kept := next(Unfinished().at.glob(f"*/{file}"))).chmod(0)
+    try:
+        with pytest.raises((OSError, sqlite3.Error)):
+            mailbox.deposit(SESSION, note("m-1"))
+    finally:
+        kept.chmod(0o600)
+    assert waits() == ["before"]
+
+
+def test_a_message_sent_again_after_an_older_mx_took_it_waits_again(own_home: Path) -> None:
+    mailbox.deposit(SESSION, note("m-1")).unlink()
+    assert mailbox.deposit(SESSION, note("m-1")) and waits() == ["m-1"]
+
+
+def test_what_a_cut_left_half_done_goes_with_the_next_look(own_home: Path) -> None:
+    ended = (path := mailbox.deposit(SESSION, note("ended"))).read_text()
+    mailbox.remove_message(SESSION, "ended")
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(ended)
+    path.with_name("kept-never.json").write_text("")  # whose sender was not told that it was taken
+    assert waits() == [] and not path.parent.exists()
+
+
+def test_a_message_whose_file_was_gone_where_it_came_from_comes_without_it(own_home: Path) -> None:
+    mailbox.deposit(SESSION, note("l-1", files=[{"name": "gone.bin"}]))
+    assert waits() == ["l-1"]
+
+
+@pytest.mark.parametrize("beside, left", [("looks too", ["m-1"]), ("ends it", [])])
+def test_two_that_look_at_once_send_a_message_after_its_session_once(own_home: Path, monkeypatch: pytest.MonkeyPatch, beside: str, left: list[str]) -> None:
+    make_record(SESSION, CONTEXT)
+    path = mailbox.deposit(SESSION, note("m-1"))
+    let_go_to(SESSION, "max@elsewhere")
+    box = mailbox.box
+
+    def meanwhile(session: str) -> Path:
+        """Between the first one's look at what lies there and what it does about it."""
+        other.undo()
+        mailbox.settle() if beside == "looks too" else mailbox.store().end(path, "m-1", "removed")
+        return box(session)
+    with monkeypatch.context() as other:
+        other.setattr(mailbox, "box", meanwhile)
+        mailbox.settle()
+    assert [m["id"] for _, m in mailbox.list_messages(mailbox.boxes())] == left
+
+
+def test_a_letter_taken_back_as_it_is_opened_stays_away_and_two_that_judge_one_at_once_bring_it_back_once(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    taken_back, lost = note("l-1", letter=True), note("l-2", letter=True)
+    path = mailbox.deposit(SESSION, taken_back)
+    mailbox.remove_message(SESSION, "l-1")
+    mailbox.open_letter(path, taken_back, NOBODY)
+    assert waits() == []
+
+    def meanwhile(*_: object) -> list[Path]:
+        other.undo()
+        mailbox.settle()
+        return []
+    mailbox.open_letter(mailbox.deposit(SESSION, lost), lost, NOBODY)
+    with monkeypatch.context() as other:
+        other.setattr(mailbox, "session_transcripts", meanwhile)
+        mailbox.settle()
+    assert waits() == ["l-2"]
 
 
 def test_a_file_that_comes_with_its_message_once_more_stays_whole_for_who_reads_it(own_home: Path) -> None:

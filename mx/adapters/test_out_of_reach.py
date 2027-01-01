@@ -64,10 +64,12 @@ def leaves_jobs(lamp: Machine) -> None:
     (jobs / "build" / "prev" / "status").write_text("exit=0 ended=2026-12-26T09:00:00+01:00 secs=2\n")
     make_meta(jobs / "strangers", job_id="j6", session="another-session")
     make_meta(jobs / "workers", job_id="j7", session=context, agent={"session": context, "unattended": True})
-    for id, name in (("j2", "tests"), ("j3", "lint"), ("j1:remind:600", "build")):
+    for id, name in (("j3", "lint"), ("j2", "tests"), ("j1:remind:600", "build")):
         mailbox.deposit(session, msg(id, about=f"job:{id[:2]}", sender=f"job {name}", subject=f"Job {name} said {id}"))
+        if id == "j3":
+            assert "j3" in mailbox.for_tool_hook(session, context, None, None, holder=(7, "1"))
+            mailbox.handed_over()
     mailbox.deposit("another-session", msg("j6", about="job:j6", sender="job strangers"))
-    (mailbox.mail_dir(session) / ".given-7-1").write_text("j3\n")
     for id, on, state in (("e1", "agent@crew", "waits"), ("e2", "agent@crew", "told"), ("e3", base_harness.machine().replace("lamp", "desk"), "waits")):
         crossing.keep({"id": id, "job": f"far-{id}", "machine": on, "session": session, "state": state, "silent": False, "status": "", "at": 1.0})
 
