@@ -44,7 +44,7 @@ from unfinished import States, Unfinished, Work  # noqa: E402
 START = 1_800_000_000
 MACHINES = ("pc", "laptop")
 MEMORY = "/dev/shm" if Path("/dev/shm").is_dir() else None  # what is cut is rebuilt from the calls, so no fsync has to reach a disk
-WORKERS = max(2, (os.cpu_count() or 4) - 2)
+WORKERS = int(os.environ.get("MOST_JOBS") or 0) or max(2, (os.cpu_count() or 4) - 2)  # MOST_JOBS: the most a test run starts (Makefile)
 PROGRAMS = {
     "job-end": """unfinished() { command unfinished "$@" || return; [ "$1" != put ] || echo "$2" >> "$WORLD/returned"; }; export -f unfinished
                   on pc job-end run build y4t9@laptop 'echo ran >> "$WORLD/effects"'
