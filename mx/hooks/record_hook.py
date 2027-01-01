@@ -46,6 +46,9 @@ def main(deadline: float = DEADLINE, mail_only: bool = False) -> None:
         said = {} if mail_only else ({"shown": f"mx keeps no record of this session for now, and it goes on without: {type(why).__name__}: {why}"} if first_time(event.session) else {})
     if said:
         event.answer(**said)
+        sys.stdout.flush()
+        with suppress(Exception):
+            mailbox.handed_over()
 
 
 def _holder(pid: int) -> tuple[int, str] | None:

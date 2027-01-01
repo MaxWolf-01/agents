@@ -132,7 +132,7 @@ test("what is said is logged in order with its kind and committed, and every cal
 	assert.match(typed.text, /what runs\?[^]*\n\[image [0-9a-f]{16}\]$/);
 	assert.equal(readdirSync(path.join(hv.memory, "images")).length, 1);
 	assert.equal(call.text, 'bash {"command":"sessions inbox --all"}');
-	assert.match(read.text, /not typed by the user[^\n]*\n\n\[agents:board-fix\] \(sent [^)]*\) done, see the ticket (and more ){400}\./, "whole, however long");
+	assert.match(read.text, /not typed by the user[^\n]*\n\[mx-mail:[^\n]*\]\n\n\[agents:board-fix\] \(sent [^)]*\) done, see the ticket (and more ){400}\./, "whole, however long");
 	assert.equal(talk.text, long);
 	assert.deepEqual(hv.usage().filter(({ role }) => role === "main").map(({ usage }) => Math.round(usage.cost.total * 1e6)), [4000, 4000, 4000]);
 	const git = (...args: string[]) => execFileSync("git", ["-C", hv.memory, ...args], { encoding: "utf8" });

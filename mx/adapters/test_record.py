@@ -1187,7 +1187,7 @@ def test_a_message_to_a_session_that_ended_waits_for_the_process_that_resumes_it
     again = here.start(Pi, pi.context)
     assert re.fullmatch(rf'\w+  {mine} to {code}  \d+ B  0 min old  "merged"\n', again.calls(lambda: sessions.inbox()))
     opened = again.calls(lambda: sessions.inbox(again.calls(lambda: sessions.inbox()).split()[0]))
-    assert opened.startswith(f"{mailbox.NOT_TYPED}\n\n[{mine} to {code}] (sent ") and opened.endswith(f') "merged"\n\n(To answer: `sessions tell --to {mine}`, with the message on stdin.)\n')
+    assert re.match(rf"{re.escape(mailbox.NOT_TYPED)}\n\[mx-mail:\S+\]\n\n\[{mine} to {code}\] \(sent ", opened) and opened.endswith(f') "merged"\n\n(To answer: `sessions tell --to {mine}`, with the message on stdin.)\n')
     assert again.calls(lambda: sessions.inbox()) == "Nothing waits in the mailbox.\n"
     with pytest.raises(SystemExit, match="no unread message k7m4: `sessions inbox` lists what waits"):
         again.calls(lambda: sessions.inbox("k7m4"))
@@ -1196,8 +1196,9 @@ def test_a_message_to_a_session_that_ended_waits_for_the_process_that_resumes_it
     assert f', from {code} to {mine}: "thanks"' in here.start(Claude, board.context, ago=-1).say("go on").told
 
 
+@pytest.mark.parametrize("written", [True, False], ids=["and has it", "and dies before it is in the transcript"])
 @pytest.mark.parametrize("kind", [Claude, Agy])
-def test_a_message_starts_no_turn_and_the_session_opens_it_when_it_chooses(here: Machine, monkeypatch: pytest.MonkeyPatch, kind: type[Harness]) -> None:
+def test_a_message_starts_no_turn_and_the_session_opens_it_when_it_chooses(here: Machine, monkeypatch: pytest.MonkeyPatch, kind: type[Harness], written: bool) -> None:
     board, other = here.start(Claude), here.start(kind)
     board.turn()
     other.turn()
@@ -1207,8 +1208,26 @@ def test_a_message_starts_no_turn_and_the_session_opens_it_when_it_chooses(here:
     told = other.say("go on").told
     [short] = re.findall(r"- (\w+), from ", told)
     assert "all of it" not in told
-    assert "all of it" in other.calls(lambda: sessions.inbox(short))
+    opened = other.calls(lambda: sessions.inbox(short))
+    assert "all of it" in opened
     assert other.calls(lambda: sessions.inbox()) == "Nothing waits in the mailbox.\n"
+    if written:
+        lines(other.transcript(), {"stdout": opened})
+    other.killed()
+    assert (here.start(kind, other.context).calls(lambda: sessions.inbox()) == "Nothing waits in the mailbox.\n") == written
+
+
+def test_a_letter_opened_in_pi_stays_read_once_that_ends_though_the_session_began_in_claude(here: Machine) -> None:
+    board, first = here.start(Claude), here.start(Claude)
+    for each in (board, first):
+        each.turn()
+    pi = here.start(Pi)
+    pi.picks_up(first.context)
+    pi.turn()
+    tells(board, "merged", to=(one(pi.context)["code"],))
+    assert "merged" in pi.calls(lambda: sessions.inbox(all=True))
+    pi.killed()
+    assert here.start(Pi, pi.context).calls(lambda: sessions.inbox()) == "Nothing waits in the mailbox.\n"
 
 
 @pytest.mark.parametrize("apart", [False, True], ids=["on one machine", "on two"])

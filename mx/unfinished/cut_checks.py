@@ -15,6 +15,8 @@
                                 two watches run, jobs are started, and processes of them are killed at random moments.
 
 The cases, in cases/: job-end, the end of a job on pc whose session is on the laptop, and hv-wait, a timer and a wait for a command.
+Two are of a session's mail as the mailbox's own code carries it: mail, where a job's reminders and its end, a message and a letter reach a session on pc, and mail-moves,
+where the session is taken over by the laptop meanwhile.
 Two more take every call of the module in turn, each on the disk once it has returned: calls, and damaged, where the database is damaged
 between them. `calls-normal` is calls with `synchronous=NORMAL`, and has to go wrong, which shows that the check finds what it is for.
 A power cut is the strictest reading of POSIX: any part of what was not synced may be missing. ext4 keeps more than that.
@@ -54,9 +56,23 @@ PROGRAMS = {
                   on pc unfinished go
                   UNFINISHED_NOW=$((UNFINISHED_NOW + 3700)) on pc unfinished go
                   on pc session hypervisor""",
+    "mail": """echo mail:j1 >> "$WORLD/returned"
+               on pc mail tells j1:remind:600; on pc mail tells j1:remind:1200
+               on pc mail tells m1; echo mail:m1 >> "$WORLD/returned"
+               on pc mail tells letter-1 --letter; echo mail:letter-1 >> "$WORLD/returned"
+               on pc mail session""",
+    "mail-moves": """echo mail:j1 >> "$WORLD/returned"
+                     on pc mail tells letter-1 --letter; echo mail:letter-1 >> "$WORLD/returned"
+                     on pc mail gives
+                     on pc mail tells m1; echo mail:m1 >> "$WORLD/returned"
+                     on pc mail links
+                     on laptop mail session""",
 }
+STANDS = {"mail": "on pc mail stands 0", "mail-moves": "on pc mail stands 0; on laptop mail stands 1"}  # what is there before a run
+AGAIN = {"job-end": ["on laptop session y4t9"], "hv-wait": ["on pc session hypervisor"], "mail": ["on pc mail session"],
+         "mail-moves": ["on pc mail back pc gives pc links laptop session"]}  # what goes on by itself once the machines are back
 CALLS = ("calls", "damaged", "calls-normal")
-SESSIONS = {"job-end": ("laptop", "y4t9"), "hv-wait": ("pc", "hypervisor")}
+SESSIONS = {"job-end": ("laptop", "y4t9"), "hv-wait": ("pc", "hypervisor"), "mail": ("pc", "ctx-1111"), "mail-moves": ("laptop", "ctx-1111")}
 CHANGES = "openat,write,pwrite64,writev,pwritev,ftruncate,fallocate,fsync,fdatasync,rename,renameat,renameat2,unlink,unlinkat,mkdir,mkdirat,rmdir,link,linkat,copy_file_range"
 
 
@@ -76,8 +92,20 @@ def new_world() -> Path:
 # --- a run as the changes it made to the disk
 
 
-def recorded(case: str) -> list[tuple]:
-    return traced(new_world(), ["bash", "-c", PROGRAMS.get(case, f"on pc python3 {HERE / 'cut_checks.py'} _calls {case}")])
+def recorded(case: str) -> tuple[list[tuple], int]:
+    """And how many of them had been made before the run."""
+    world = new_world()
+    subprocess.run(["bash", "-c", STANDS.get(case, "")], env=environment(world), check=True, stdout=subprocess.DEVNULL)
+    stood = standing(world)
+    return numbered(stood + traced(world, ["bash", "-c", PROGRAMS.get(case, f"on pc python3 {HERE / 'cut_checks.py'} _calls {case}")])), len(stood)
+
+
+def standing(world: Path) -> list[tuple]:
+    """What is there, as changes that are all on the disk."""
+    places = sorted(world.rglob("*"))
+    made = [op for path in places if (at := str(path.relative_to(world))) not in MACHINES
+            for op in ([("mkdir", at)] if path.is_dir() else [("create", at), ("write", at, 0, path.read_bytes()), ("sync", at)])]
+    return made and made + [("sync", str(path.relative_to(world))) for path in places if path.is_dir()]
 
 
 def traced(world: Path, command: list) -> list[tuple]:
@@ -237,14 +265,14 @@ def known(disk: Disk) -> tuple:
     return tuple(sorted((path, bytes(disk.data[number])) for path, number in disk.files.items())), tuple(sorted(disk.dirs))
 
 
-def cuts(ops: list[tuple]) -> dict[tuple, tuple[int, str, list[tuple]]]:
-    """Every different disk a cut can leave: (after how many changes, what was cut, the changes that are there)."""
+def cuts(ops: list[tuple], since: int) -> dict[tuple, tuple[int, str, list[tuple]]]:
+    """Every different disk a cut can leave from the `since`th change on: (after how many, what was cut, the changes that are there)."""
     found: dict[tuple, tuple] = {}
 
     def add(n: int, what: str, there: list[tuple]) -> None:
-        found.setdefault(known(rebuilt(there)), (n, what, there))
+        found.setdefault((known(rebuilt(there)), started_anew(there, what)), (n, what, there))
 
-    for n in range(len(ops) + 1):
+    for n in range(since, len(ops) + 1):
         done = ops[:n]
         add(n, "kill", done)
         for machine in MACHINES:
@@ -261,12 +289,19 @@ def cuts(ops: list[tuple]) -> dict[tuple, tuple[int, str, list[tuple]]]:
     return found
 
 
+def started_anew(there: list[tuple], what: str) -> str | None:
+    """The machine that lost its power, where a program asks for that."""
+    machine = what.rpartition(" ")[2]
+    return machine if "power" in what and any(op[2].startswith(f"{machine}/.local/state/mx/") for op in there) else None
+
+
 def written(disk: Disk) -> Path:
     world = new_world()
     for path in sorted(disk.dirs):
-        (world / path).mkdir(parents=True, exist_ok=True)
-    for path, number in disk.files.items():
         if (world / path).parent.is_dir():  # an entry of a directory that is itself gone
+            (world / path).mkdir(exist_ok=True)
+    for path, number in disk.files.items():
+        if (world / path).parent.is_dir():
             (world / path).write_bytes(disk.data[number])
     return world
 
@@ -282,7 +317,7 @@ def killed_then_cut(case: str, ops: list[tuple], n: int) -> list[tuple]:
                 continue  # what is not forced to the disk yet is taken again, so the disk is the one before
             gone = set(unsynced(then[:m], machine))
             there = [op for i, op in enumerate(then[:m]) if i not in gone]
-            found.setdefault(known(rebuilt(there)), (case, n, f"kill, then power {machine}", there, must(then[:m]), []))
+            found.setdefault((known(rebuilt(there)), started_anew(there, f"power {machine}")), (case, n, f"kill, then power {machine}", there, must(then[:m]), []))
     return list(found.values())
 
 
@@ -296,7 +331,7 @@ def recovered(world: Path, case: str, say=lambda *_: None) -> dict:
     works = every(world)
     for hours in range(0, 40, 3):
         env = environment(world, START + hours * 3600)
-        commands = [["on", name, "unfinished", "go"] for name, work in works if work["go"]] + [["on", machine, "session", session]]
+        commands = [["on", name, "unfinished", "go"] for name, work in works if work["go"]] + [one.split() for one in AGAIN[case]]
         for command in [one for i, one in enumerate(commands) if one not in commands[:i]]:
             done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=120)
             errors += done.stderr.strip().splitlines()[-1:] if done.returncode else []
@@ -304,8 +339,9 @@ def recovered(world: Path, case: str, say=lambda *_: None) -> dict:
         works = every(world)
         if all(work["stands"] == "set aside" for _, work in works):
             break
-    transcript = world / machine / f"{session}.jsonl"
-    told = [json.loads(line) for line in transcript.read_text().splitlines() if line.endswith("}")] if transcript.exists() else []
+    transcript = next((world / machine).rglob(f"{session}.jsonl"), None)
+    # What no harness forces to the disk may come back with a hole where a write is missing that another followed.
+    told = [json.loads(line) for line in transcript.read_text().replace("\0", "\n").splitlines() if line.startswith("{") and line.endswith("}")] if transcript else []
     return {"told": told, "ran": (world / "effects").read_text().count("ran") if (world / "effects").exists() else 0,
             "left": [f"{work['name']} {work['stands']}: {work['why']}" for _, work in works], "errors": errors}
 
@@ -327,6 +363,8 @@ def wrong(case: str, came: dict, must: set[str]) -> str | None:
         return f"left over: {came['left'][0]}"
     if twice := [name for name, times in bodies.items() if times > 1]:
         return f"told twice: {twice[0]}"
+    if torn := [line["id"] for line in came["told"] if not line.get("whole", True)]:
+        return f"without its file: {torn[0]}"
     if case == "job-end":
         if came["ran"] > 1:
             return "the command ran twice"
@@ -397,15 +435,15 @@ def judged_calls(world: Path, snapshots: list[dict | None]) -> str | None:
 
 def prepared(case: str) -> tuple[dict, list[tuple]]:
     """What a run did to the disk, and each disk to try with what judging it takes."""
-    ops = numbered(recorded(case))
+    ops, since = recorded(case)
     snapshots = [json.loads(line) for line in bytes(rebuilt(ops).data[next(op[0] for op in ops if op[2] == "returned")]).splitlines()] if case in CALLS else []
-    return ({"case": case, "changes": len(ops), "syncs": sum(op[1] == "sync" for op in ops)},
-            [(case, n, what, there, must(ops[:n]), snapshots) for n, what, there in cuts(ops).values()])
+    return ({"case": case, "changes": len(ops) - since, "syncs": sum(op[1] == "sync" for op in ops[since:])},
+            [(case, n - since, what, there, must(ops[:n]), snapshots) for n, what, there in cuts(ops, since).values()])
 
 
 def after_a_kill(case: str) -> tuple[dict, list[tuple]]:
-    ops = numbered(recorded(case))
-    kills = {known(rebuilt(ops[:n])): (case, ops, n) for n in range(len(ops) + 1)}
+    ops, since = recorded(case)
+    kills = {known(rebuilt(ops[:n])): (case, ops, n) for n in range(since, len(ops) + 1)}
     return {"case": case}, list(kills.values())
 
 
@@ -413,6 +451,8 @@ def tried(one: tuple) -> dict:
     case, n, what, there, needed, snapshots = one
     os.environ["UNFINISHED_NOW"] = str(START)
     world = written(rebuilt(there))
+    if machine := started_anew(there, what):
+        (world / machine / "boot").write_text("another")
     try:
         if case in CALLS:
             return {"n": n, "what": what, "wrong": judged_calls(world, snapshots)}
@@ -434,7 +474,7 @@ def opened(one: tuple) -> str:
             found[machine] = [sorted(one.name for one in at.iterdir()), sorted(at.glob("*/placed")) != []] if at.exists() else None
             if at.exists():
                 found[f"{machine} has"] = Unfinished(at).store.using(lambda db: db.execute("SELECT kind, name, record FROM records ORDER BY kind, name").fetchall())
-        return json.dumps([found, sorted(one[4])])
+        return json.dumps([found, started_anew(one[3], one[2]), sorted(one[4])])
     finally:
         shutil.rmtree(world)
 
@@ -461,7 +501,7 @@ def wrongs(reports: list[dict]) -> list[str]:
 def must(done: list[tuple]) -> set[str]:
     """The messages that have to come: those of the work whose `put` had returned, which each case notes in $WORLD/returned."""
     names = b"".join(op[4] for op in done if op[1] == "write" and op[2] == "returned").decode().split()
-    return {f"mail:{'y4t9' if name.startswith('job:') else 'hypervisor'}:{name.partition(':')[2]}" for name in names if name[0] != "{"}
+    return {name if name.startswith("mail:") else f"mail:{'y4t9' if name.startswith('job:') else 'hypervisor'}:{name.partition(':')[2]}" for name in names if name[0] != "{"}
 
 
 def table(reports: list[dict]) -> None:
@@ -475,13 +515,15 @@ def table(reports: list[dict]) -> None:
 
 
 def shown(case: str, n: int, power: str | None) -> None:
-    ops = numbered(recorded(case))
-    done = ops[:n]
+    ops, since = recorded(case)
+    done = ops[:since + n]
     lost = set(unsynced(done, power)) if power else set()
-    print(f"{len(ops)} changes to the disk; cut after {n}: {done[-1][1:4] if done else 'nothing yet'}")
+    print(f"{len(ops) - since} changes to the disk; cut after {n}: {done[-1][1:4] if done else 'nothing yet'}")
     if power:
         print(f"power cut on {power}, which takes {len(lost)} changes that were not synced")
     world = written(rebuilt([op for i, op in enumerate(done) if i not in lost]))
+    if power:
+        (world / power / "boot").write_text("another")
     env = environment(world)
     for machine in MACHINES:
         print(f"\n\033[1m{machine}\033[0m $ unfinished list")

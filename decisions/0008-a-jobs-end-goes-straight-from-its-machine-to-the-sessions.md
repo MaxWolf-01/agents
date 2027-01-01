@@ -23,7 +23,7 @@ max ruled on 2026-12-26 that a message goes straight between the two machines, w
   The hub writes the note before the release that lets the other host take it.
   Between the two no machine has the mailbox, and mail waits where it is.
 - **Mail for a session that is elsewhere is kept apart from every mailbox**, so no session can read it by mistake, and leaves only once the other machine says that it is on its disk.
-- **Each side writes down what it owes before anything depends on it**, in files: a message on its way, a job whose end a session waits for, a session the other machine is still to hear of.
+- **Each side writes down what it owes before anything depends on it**: a message on its way in `unfinished` (ADR 0009), and in files a job whose end a session waits for and a session the other machine is still to hear of.
   What was said and not answered before a line broke is said again on the next, and hearing it twice changes nothing.
 - **Which jobs may still have an end to tell is noted as each starts**, by an empty file beside the jobs that goes once the end is told.
   So a prompt reads those few, and none of the thousands that ended long ago.
@@ -115,3 +115,7 @@ What else is kept under `~/.local/state/mx/links/` is then read by nothing and d
 - Each pull of `session-copies` also brings a few small files for each job whose end is still to be told, and the unread mail.
 - What is owed to a machine that has not answered for 30 days is given up, as mail that nobody read for as long is.
 - Every reader of a session's mail asks first which machine has the session.
+
+## Changes
+
+- 2027-01-01: a message on its way is kept in `unfinished` (ADR 0009), where it was a file, which a power cut could take.

@@ -365,7 +365,8 @@ def own_copy(tmp_path: Path) -> Path:
     """The hook at a path uv has no environment for, as on the first session to end on a new mx version."""
     skills = tmp_path / "mx-version" / "skills"
     shutil.copytree(Path(__file__).parents[1], skills, ignore=shutil.ignore_patterns("__pycache__", "fixtures", "node_modules"))
-    shutil.copytree(Path(__file__).parents[2] / "adapters", skills.parent / "adapters", ignore=shutil.ignore_patterns("__pycache__", "fixtures"))
+    for part in ("adapters", "unfinished"):
+        shutil.copytree(Path(__file__).parents[2] / part, skills.parent / part, ignore=shutil.ignore_patterns("__pycache__", "fixtures"))
     return skills / "session-page" / "end_hook.py"
 
 
@@ -387,7 +388,7 @@ def test_the_hook_imports_the_standard_library_alone() -> None:
     operations and its adapters' modules by names it puts together, so those are asked for by name."""
     skills, adapters = Path(__file__).parents[1], Path(__file__).parents[2] / "adapters"
     own = [adapters / name for name in base_harness.NAMES]
-    finder = ModuleFinder([str(p) for p in (*own, skills / "session-page", skills / "tracker", adapters)])
+    finder = ModuleFinder([str(p) for p in (*own, skills / "session-page", skills / "tracker", adapters, adapters.parent / "unfinished")])
     finder.run_script(end_hook.__file__)
     adapted = [(name, f"{name}_{operation}") for name in base_harness.NAMES for operation in base_harness.ADAPTERS[name].IMPLEMENTS]
     for module in {*(f"operation_{name}" for name in base_harness.OPERATIONS), *itertools.chain(*adapted)}:

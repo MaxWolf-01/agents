@@ -343,6 +343,11 @@ The unread messages of one session, kept until it has read them.
 _Avoid_: inbox, queue
 _In code_: `mailbox`, `mail/<session id>`
 
+**Mail notice**:
+The file beside a waiting message that shows, to whoever only looks at a mailbox, that it waits and what it says.
+_Avoid_: mail file, marker
+_In code_: `notice`, `kept-<message id>.json`
+
 **Letter**:
 A message that starts no turn and waits in the mailbox until its session chooses to open it.
 _Avoid_: quiet message, unwaked message

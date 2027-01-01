@@ -8,6 +8,7 @@ import os
 import secrets
 import select
 import shutil
+import sqlite3
 import subprocess
 import time
 from collections.abc import Iterable, Iterator
@@ -84,7 +85,7 @@ def tell(recipients: list[Recipient], text: str, sender: str, wake: bool = False
                        "at": time.time(), "wake": wake, "letter": not wake, "files": attached}
             sent.append((each, message))
             mailbox.deposit(each.id, message)
-    except OSError as why:
+    except (OSError, sqlite3.Error) as why:
         for each, message in sent:
             mailbox.remove_message(each.id, message["id"])
             shutil.rmtree(mailbox.files_of(message["id"]), ignore_errors=True)
@@ -179,7 +180,16 @@ def start_again(record: dict) -> str:
 
 def letters() -> list[tuple[Path, dict]]:
     """The letters that the session this process runs in has not opened, oldest first."""
-    return mailbox.letters(mailbox.resolve_session(session_id()), session_id()) if address() else []
+    if not address():
+        return []
+    mailbox.settle()
+    return mailbox.letters(mailbox.resolve_session(session_id()), session_id())
+
+
+def reader() -> dict | None:
+    """The process of the session this runs in, whose memory a crash takes; None where nobody goes on with that session."""
+    here = json.loads(address() or "{}")
+    return {"pid": here["pid"], "began": here["started"]} if here.get("pid") and not here["unattended"] else None
 
 
 def address() -> str:

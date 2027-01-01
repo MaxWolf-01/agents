@@ -1,4 +1,4 @@
-"""A message that crosses between two machines on different versions of mx, each version in processes of its own.
+"""Two versions of mx that share messages, each in processes of its own: between two machines, and on one.
 
 Run: make test-full-path TESTS=mx/adapters/test_crossing_full_path.py
 """
@@ -51,3 +51,30 @@ def test_a_message_crosses_between_this_mx_and_the_one_before(tmp_path: Path, se
         assert there == letter | {"machine": LAP} | (LATER if sender_is_older or "later" in there else {})
         runs(sender, world[LAP], HEARS, PC, answers)
         assert not world[LAP].mail() and LAP not in world.owed(), "it is on one machine alone"
+
+
+HOOK = """import base_harness, json, mailbox, pathlib, sys
+transcript = pathlib.Path.home() / "t.jsonl"
+said = mailbox.for_tool_hook(sys.argv[1], "ctx-1111", transcript, None)
+transcript.open("a").write(said + "\\n")
+print(json.dumps([m["id"] for m in json.load(sys.stdin) or [] if "[mx-mail:%s]" % m["id"] in said]))"""
+LEAVES = "import base_harness, json, mailbox, sys; [mailbox.deposit(sys.argv[1], m) for m in json.load(sys.stdin)]; print('[]')"
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_both_read_what_the_other_leaves_on_the_same_machine_once_and_letters_are_there_for_both(tmp_path: Path) -> None:
+    this, before = ROOT / "mx", of_version(the_one_before("mx/adapters/mailbox.py"), tmp_path / "before")
+    with world_of(tmp_path, LAP) as world:
+        lap = world[LAP]
+        with lap.here():
+            (Path.home() / "t.jsonl").touch()
+        read: list[str] = []
+        for turn, (leaves, reads) in enumerate([(before, this), (this, before), (this, this), (before, before)] * 2):
+            letter = msg(f"letter-{turn}", about="") | {"letter": True, "wake": False}
+            messages = [msg(f"m-{turn}", about=""), msg(f"j-{turn}:remind:1", about=f"job:j-{turn}"), msg(f"j-{turn}", about=f"job:j-{turn}"), letter]
+            runs(leaves, lap, LEAVES, SESSION, messages)
+            for mx in (reads, reads, before, this):
+                read += runs(mx, lap, HOOK, SESSION, messages)
+        assert sorted(read) == sorted(id for turn in range(8) for id in (f"m-{turn}", f"j-{turn}"))
+        assert sorted(one["id"] for one in lap.mail()) == [f"letter-{turn}" for turn in range(8)]

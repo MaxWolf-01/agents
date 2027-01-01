@@ -44,6 +44,8 @@ STEPS = st.lists(st.tuples(st.sampled_from(["run", "run", "end", "end", "kill", 
 @settings(deadline=None, max_examples=int(os.environ.get("CROSSINGS", 60)))
 @given(STEPS)
 @example([("run", 0, 0), ("end", 0, 0), ("shown", 0, 0), ("give", 1, 0), ("take", 0, 0), ("shown", 0, 0)])
+# The session comes to a machine that has just sent an end of it on to where it was.
+@example([*[("run", 0, 0)] * 17, ("run", 1, 0), ("end", 0, 0), ("give", 2, 0), ("take", 0, 0), ("say", 0, 0), ("give", 1, 0), ("talk", 1, 0), ("talk", 0, 0)])
 def test_each_end_reaches_the_session_once_whatever_breaks_and_one_machine_has_it(steps: list[tuple[str, int, int]]) -> None:
     with tempfile.TemporaryDirectory() as root, world_of(Path(root), LAP, PC, CI) as world, pytest.MonkeyPatch.context() as mp:
         names = list(world.machines)
@@ -539,17 +541,17 @@ def test_a_machine_told_that_it_has_a_session_itself_keeps_what_it_knows(world: 
 def test_a_message_replaced_while_the_older_is_put_where_its_session_went_is_not_lost(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     older, newer = (msg(id, about="job:build", sender="job build", subject=id) for id in ("build:remind:1", "build:remind:2"))
     newer["at"] = older["at"] + 1
-    deposit = mailbox.deposit
+    box = mailbox.box
     with world[LAP].here():
-        path = deposit(SESSION, older)
+        mailbox.deposit(SESSION, older)
         let_go_to(SESSION, PC)
 
-        def slowly(session: str, message: dict) -> Path:
-            mailbox.write_atomic(path, json.dumps(newer))  # by a process that had looked before the session was let go of
-            return deposit(session, message)
+        def slowly(session: str) -> Path:
+            (mailbox.mail_dir(SESSION) / "about-job%3Abuild.json").write_text(json.dumps(newer))  # by an older mx that had looked before the session was let go of
+            return box(session)
 
         with monkeypatch.context() as meanwhile:
-            meanwhile.setattr(mailbox, "deposit", slowly)
+            meanwhile.setattr(mailbox, "box", slowly)
             mailbox.settle()
         mailbox.settle()
         assert [message["subject"] for _, message in crossing.owed()[PC].mail] == ["build:remind:2"]

@@ -686,10 +686,8 @@ def test_session_wait_reasons_and_formatting_helpers(own_home: Path, tmp_path: P
     assert mailbox.waiting_mail(tmp_path / "no-jobs")["waiting"] == []
     assert mailbox.jobs_root().name == "jobs"
     assert mailbox.note_job_expired(tmp_path / "no-jobs", msg("x", about="job:none"), 100.0) is None
-    # Non-dict / non-valid json in load_message.
-    bad = tmp_path / "bad.json"
-    bad.write_text("[]")
-    assert mailbox.load_message(bad) is None
+    (tmp_path / "bad.json").write_text("[]")
+    assert mailbox.list_messages([tmp_path]) == []
     # waiting_mail skips hidden/plain/unparseable/non-due entries and reports cut-off not yet mailed.
     jdir = tmp_path / "wm-jobs"
     (jdir / ".hidden").mkdir(parents=True)
@@ -722,33 +720,27 @@ def test_session_wait_reasons_and_formatting_helpers(own_home: Path, tmp_path: P
     mailbox.deposit("unrec-ctx", msg("u-1", about="job:u-1", sender="job u", body="done", at=1005.0))
     assert mailbox.is_unread("unrec-ctx", "u-1", "unrec-ctx") is False
     assert not mailbox.mail_dir("unrec-ctx").exists()
-    # clear_delivered handles a folder disappearing between listing and locking, and skips if replaced concurrently.
-    mailbox.deposit(SESSION, msg("r-1", about="job:r-1", sender="job r", body="v1", at=1005.0))
+    # While the transcript is read, an older mx puts a newer message about the same run in the older one's place, and another time the whole folder goes.
+    mailbox.mail_dir(SESSION).mkdir(parents=True, exist_ok=True)
+    (slot := mailbox.mail_dir(SESSION) / "about-job%3Ar-1.json").write_text(json.dumps(msg("r-1", about="job:r-1", sender="job r", body="v1", at=1005.0)))
     t_clear = tmp_path / "clear.jsonl"
     t_clear.write_text("[mx-mail:r-1]\n")
-    orig_locked = mailbox.locked_dir
+    orig_seen = mailbox.seen_in_transcripts
 
-    @mailbox.contextmanager
-    def replace_before_lock(folder: Path):
-        if folder == mailbox.mail_dir(SESSION):
-            (folder / "about-job%3Ar-1.json").write_text(json.dumps(msg("r-1:again:beef", about="job:r-1", sender="job r", body="v2", at=1006.0)))
-        with orig_locked(folder):
-            yield
+    def replaced_during_seen(ts, ids):
+        res = orig_seen(ts, ids)
+        slot.write_text(json.dumps(msg("r-1:again:beef", about="job:r-1", sender="job r", body="v2", at=1006.0)))
+        return res
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(mailbox, "locked_dir", replace_before_lock)
+        mp.setattr(mailbox, "seen_in_transcripts", replaced_during_seen)
         mailbox.clear_delivered([mailbox.mail_dir(SESSION)], [t_clear])
-    assert any(m["id"] == "r-1:again:beef" for _, m in mailbox.list_messages([mailbox.mail_dir(SESSION)]))
-
-    @mailbox.contextmanager
-    def vanish_dir(_folder: Path):
-        yield
+    assert {"r-1", "r-1:again:beef"} & {m["id"] for _, m in mailbox.list_messages([mailbox.mail_dir(SESSION)])} == {"r-1:again:beef"}
 
     shutil.rmtree(mailbox.mail_dir(SESSION), ignore_errors=True)
     mailbox.deposit(SESSION, msg("v-1", about="job:v-1", sender="job v", body="v1", at=1005.0))
     t_vanish = tmp_path / "vanish.jsonl"
     t_vanish.write_text("[mx-mail:v-1]\n")
-    orig_seen = mailbox.seen_in_transcripts
 
     def vanish_during_seen(ts, ids):
         res = orig_seen(ts, ids)

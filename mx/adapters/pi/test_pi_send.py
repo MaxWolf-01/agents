@@ -30,7 +30,6 @@ def test_a_message_is_left_whole_in_the_sessions_mailbox(own_home: Path, pid: in
     said = base_harness.deliver(MESSAGE, to(pid, unattended), "job build", "Job build ended with exit 0")
     assert said == (SENT, "the mailbox of session s")
     [(path, message)] = mailbox.list_messages([mailbox.mail_dir("s")])
-    assert path.name == f"about-job%3A{message['id']}.json"
     assert {k: message[k] for k in ("about", "from", "subject", "body", "wake")} == {
         "about": f"job:{message['id']}", "from": "job build", "subject": "Job build ended with exit 0", "body": MESSAGE, "wake": True,
     }

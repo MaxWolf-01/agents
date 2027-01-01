@@ -537,8 +537,10 @@ class Side:
         unheard = {mailbox.resolve_session(said["session"]) for said in (*there.handed, *there.shown)}
         if session in unheard or (away.at == self.peer if away else not is_here(session)):
             return []
+        if away:  # and still a stray: should it come here while this connection stands, the peer has to say it all again
+            return [{"moved": {"session": session, "at": away.at, "moves": away.moves}}] if self.first("moved", session, away) else []
         self.strays.discard(session)
-        return [{"moved": {"session": session, "at": away.at, "moves": away.moves}} if away else {"again": {}}]
+        return [{"again": {}}]
 
     def got(self, said: dict) -> None:
         mine = owed().get(self.peer, Owed())
