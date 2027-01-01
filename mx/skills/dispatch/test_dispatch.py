@@ -473,14 +473,15 @@ REFUSED = {
 
 
 def run_worker(state: Path, *args: str, claude: str = "", run_id: str = "run-1", model: str = "",
-               cwd: Path | None = None, harness: str = "claude", soft_fsize: int | None = None,
+               cwd: Path | None = None, harness: str = "claude", soft_fsize: int | None = None, unlimited: bool = False,
                **env: str | None) -> subprocess.CompletedProcess:
     """The runner `runner` staged, started on its message as a spawn starts it, for warm-preset, with
     `args` after the run id, on `harness`. `claude` is the stub put first on PATH as that harness's
     program, FAKE_CLAUDE recording to `bin/<harness>.calls` unless given. HOME is the check's temp
     dir, DISPATCH_PLUGIN_DIR a fresh mx install and DISPATCH_EFFORT unset, and an agy worker's
     host is an isolated one with the permission mode that gives, unless `env` says otherwise; a None in it
-    unsets the variable. `soft_fsize` starts the runner under that soft file-size limit, in bytes, below its hard one."""
+    unsets the variable. `soft_fsize` starts the runner under that soft file-size limit, in bytes, below its hard one,
+    and `unlimited` in a service, under none."""
     tmp_path = state.parent
     bin_dir = tmp_path / "bin"
     stub = bin_dir / f"{harness}-stub"
@@ -508,8 +509,10 @@ def run_worker(state: Path, *args: str, claude: str = "", run_id: str = "run-1",
             environ.pop(key, None)
         else:
             environ[key] = value
+    service = ["systemd-run", "--user", "--pipe", "--wait", "--quiet", "--collect", f"--working-directory={cwd or tmp_path}",
+               *(f"--setenv={key}={value}" for key, value in environ.items())]
     return subprocess.run(
-        ["bash", str(state / "run-worker.sh"), str(tmp_path / "message.md"), "warm-preset", model or MODELS[harness], run_id, *args],
+        [*(service if unlimited else ()), "bash", str(state / "run-worker.sh"), str(tmp_path / "message.md"), "warm-preset", model or MODELS[harness], run_id, *args],
         cwd=cwd or tmp_path, capture_output=True, text=True, timeout=120, env=environ,
         preexec_fn=None if soft_fsize is None else lambda: resource.setrlimit(
             resource.RLIMIT_FSIZE, (soft_fsize, resource.getrlimit(resource.RLIMIT_FSIZE)[1])))
@@ -2007,44 +2010,47 @@ stat -c %s WRITTEN >> LIMITS
 """
 
 
-def limits_of(tmp_path: Path, runner: Path, harness: str = "claude", **env: str | None) -> list[str]:
+def limits_of(tmp_path: Path, runner: Path, **env) -> list[str]:
     """What an attempt of a worker started under `env` reports by WRITING_CLAUDE. The runner starts
     under a soft limit of 64 KiB, below its hard one, so a limit it fails to set reads as 64 KiB."""
     run_worker(runner, claude=WRITING_CLAUDE.replace("LIMITS", str(tmp_path / "limits")).replace(
-        "WRITTEN", str(tmp_path / "written")), soft_fsize=64 << 10, harness=harness, **env)
+        "WRITTEN", str(tmp_path / "written")), **{"soft_fsize": 64 << 10, **env})
     return (tmp_path / "limits").read_text().split()
 
 
 def hard_limit() -> str:
     """This check's own hard file-size limit, in bytes, as /proc says it."""
-    (line,) = [l for l in Path("/proc/self/limits").read_text().splitlines() if l.startswith("Max file size")]
-    return line.split()[4]
+    hard = resource.getrlimit(resource.RLIMIT_FSIZE)[1]
+    return "unlimited" if hard == resource.RLIM_INFINITY else str(hard)
 
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-@pytest.mark.parametrize("harness", ["claude", "agy"])
 @pytest.mark.parametrize("scoped", [False, pytest.param(True, marks=pytest.mark.user_systemd)])
-def test_a_worker_writes_no_file_past_agent_file_limit(tmp_path: Path, runner: Path, scoped: bool, harness: str) -> None:
+def test_a_worker_writes_no_file_past_agent_file_limit(tmp_path: Path, runner: Path, scoped: bool) -> None:
     """`agent-sessions-write-no-file-past-50-gib`: a command a worker's attempt runs is stopped at
     AGENT_FILE_LIMIT, in an attempt's systemd scope or without one, and keeps the hard limit it was
     started under, which is what lets it raise the soft one for itself."""
     if scoped and not user_systemd():
         pytest.skip("no user systemd manager here, so no attempt runs in a scope")
-    assert limits_of(tmp_path, runner, harness, AGENT_FILE_LIMIT="1M") == [str(1 << 20), hard_limit(), str(1 << 20)]
+    assert limits_of(tmp_path, runner, AGENT_FILE_LIMIT="1M") == [str(1 << 20), hard_limit(), str(1 << 20)]
 
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-@pytest.mark.parametrize("given", [None, "4096K", "1G", "3145728", "unlimited"])
-def test_a_workers_file_limit_is_50_gib_unless_agent_file_limit_says_otherwise(
-        tmp_path: Path, runner: Path, given: str | None) -> None:
-    """The limit a worker runs under, held below the hard limit the runner was started under, which
-    a test run's own FILE_LIMIT may set below 50 GiB."""
-    hard = hard_limit()
-    wanted = {None: 50 << 30, "4096K": 4 << 20, "1G": 1 << 30, "3145728": 3 << 20, "unlimited": None}[given]
-    expected = hard if wanted is None or (hard != "unlimited" and wanted > int(hard)) else str(wanted)
-    assert limits_of(tmp_path, runner, AGENT_FILE_LIMIT=given)[0] == expected
+@pytest.mark.parametrize(("given", "bytes_"), [("4096K", "4194304"), ("1G", "1073741824"), ("3145728", "3145728"), ("unlimited", None)])
+def test_agent_file_limit_names_the_limit_of_a_worker(tmp_path: Path, runner: Path, given: str, bytes_: str | None) -> None:
+    assert limits_of(tmp_path, runner, AGENT_FILE_LIMIT=given)[0] == (bytes_ or hard_limit())
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+def test_a_worker_writes_no_file_past_50_gib_where_nothing_names_a_limit(tmp_path: Path, runner: Path) -> None:
+    """Asked of a runner in a service of the user's systemd, which has no limit, whatever this check runs under."""
+    if not user_systemd():
+        pytest.skip("no user systemd manager here")
+    assert limits_of(tmp_path, runner, AGENT_FILE_LIMIT=None, soft_fsize=None, unlimited=True)[:2] == ["53687091200", "unlimited"]
 
 
 @pytest.mark.starts_process

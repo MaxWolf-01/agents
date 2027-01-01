@@ -34,6 +34,7 @@ SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAl
 FULL = 3  # dispatch-ctl's exit for a machine with no room
 LOCKED, UNSTAGED = 3, 4  # `host_gap`'s exits
 SLOT_WAIT = 60  # seconds between two rounds of asking machines that were all full
+FORWARDED = ("DISPATCH_PERMISSION_MODE", "DISPATCH_EFFORT", "AGENT_FILE_LIMIT")  # the worker's settings, which reach the host as set here
 QUEUED = "DISPATCH_QUEUED"  # set for a spawn that `queue run` makes, to the branch it was handed to the queue from
 SESSION = "DISPATCH_SESSION"  # set beside it, to the session that asked
 START = "QUEUE_START"  # the number `queue` gives each start (`start-numbers`)
@@ -378,7 +379,7 @@ def handed_to_the_queue(here: Here, asked: Ctl) -> Steps[bool]:
     machine keeps a queue."""
     if not (yield Installed("queue")):
         return False
-    env = {key: value for key in ("PATH", "DISPATCH_PERMISSION_MODE", "DISPATCH_EFFORT") if (value := here.caller.env.get(key))}
+    env = {key: value for key in ("PATH", *FORWARDED) if (value := here.caller.env.get(key))}
     env |= {"DISPATCH_RUNNER": here.caller.runner} if here.caller.runner else {}
     env |= {SESSION: here.caller.session, QUEUED: here.base, "DISPATCH_ACCOUNT": asked.account}
     setup = ("--setup-cmd", asked.setup) if asked.setup else ()
@@ -570,8 +571,7 @@ def mode_taken(here: Here, asked: Ctl, mode: str) -> Steps[None]:
 def forward(here: Here, host: str, args: Sequence[str], env: Sequence[str] = ()) -> Steps[int]:
     """`dispatch-ctl <args>` on <host>, with the worker's settings set here; unset, the host's
     default holds. Exit 3 is that machine with no room."""
-    forwarded = ("DISPATCH_PERMISSION_MODE", "DISPATCH_EFFORT", "AGENT_FILE_LIMIT")
-    settings = [f"{key}={value}" for key in forwarded if (value := here.caller.env.get(key))]
+    settings = [f"{key}={value}" for key in FORWARDED if (value := here.caller.env.get(key))]
     return (yield on_host(here, host, "env", *settings, *env, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", *args, shown=True)).code
 
 
