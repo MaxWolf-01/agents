@@ -78,6 +78,7 @@ def list_of(env: Mapping[str, str], shared: Path = Path("/run/room")) -> Path:
 DIR = list_of(os.environ)
 CGROUPS = Path("/sys/fs/cgroup")
 USERS = CGROUPS / "user.slice"
+ARCSTATS = Path("/proc/spl/kstat/zfs/arcstats")
 GIB = 2**30
 
 KEEP = 8  # the part of what the users may hold that stays free: one eighth
@@ -942,7 +943,7 @@ def share() -> Share | None:
 def zfs_cache() -> float:
     """What ZFS caches, which MemAvailable counts as held and ZFS gives back."""
     try:
-        return next(int(line.split()[2]) for line in Path("/proc/spl/kstat/zfs/arcstats").read_text().splitlines() if line.startswith("size ")) / GIB
+        return next(int(line.split()[2]) for line in ARCSTATS.read_text().splitlines() if line.startswith("size ")) / GIB
     except (OSError, StopIteration):
         return 0
 
