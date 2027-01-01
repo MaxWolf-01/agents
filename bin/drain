@@ -517,14 +517,24 @@ def there(host: str, args: list[str]) -> int:
     command = shlex.join([f"DRAIN_WHO={WHO}", f"TZ={zone()}", str(here.relative_to(Path.home())), *args])
     remote = f'PATH="$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:$PATH" env {command}'
     order = shlex.join(leading.numbered(leading.heard(), ["sh", "-c", remote]))
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # which ends the ssh with it
     try:
-        code = subprocess.call(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30", host, order])
+        code = relayed(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30", host, order])
     except KeyboardInterrupt:
         return 130
     if code == leading.REFUSED:
         leading.ask_around(leading.listed(), os.uname().nodename)
     return code
+
+
+def relayed(command: list[str]) -> int:  # pragma: no cover: test_a_command_on_another_host_ends_with_its_reader_or_its_caller
+    """Runs a command that prints to this one's reader: its exit. It ends with this process, and once nobody reads."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    with subprocess.Popen(command) as running, open(os.pidfd_open(running.pid)) as ended:
+        try:
+            readable([ended.fileno()], to=sys.stdout)
+        finally:
+            running.terminate()
+        return running.wait()
 
 
 def zone() -> str:
@@ -1183,7 +1193,7 @@ def set_in_words(log: Log, said: Changed, budget: str, to: dict, now: float) -> 
     was, limits = log.state.prompt, log.state.limits
     prompt, sentences = was, {budget: sentence(budget, to)}
     own = re.compile(r"[ \t]*" + OWN_SENTENCE.format(name=re.escape(NAMES[budget])))
-    quote = limits[budget].words and re.compile(r"\s+".join(map(re.escape, limits[budget].words.split())), re.IGNORECASE)
+    quote = limits[budget].words and re.compile(r"(?:\btake\s+)?" + r"\s+".join(map(re.escape, limits[budget].words.split())), re.IGNORECASE)
     at = quote and quote.search(prompt) or own.search(prompt)
     rest = "" if at is None else own.sub("", prompt[:at.start()]) + "\0" + own.sub("", prompt[at.end():])
     for other, its in limits.items():
@@ -1192,7 +1202,7 @@ def set_in_words(log: Log, said: Changed, budget: str, to: dict, now: float) -> 
     if at is None:
         prompt = "\n".join(filter(None, (prompt.rstrip(), sentences[budget])))
     else:
-        if re.search(r"\0[^\s\0]", rest):  # it stands inside a sentence of max's
+        if re.search(r"\0[^\s\0]" if at.group().endswith((".", "!", "?")) else r"\0[ \t]*[^\s\0]", rest):  # it stands inside a sentence of max's
             sentences = {b: s.removesuffix(".") for b, s in sentences.items()}
         if re.search(r"[^\s.!?][ \t]*\0", rest):
             first, said_first = next(iter(sentences.items()))

@@ -137,6 +137,22 @@ def desk(tmp_path: Path, awaited):
     desk.claims.close()
 
 
+@pytest.mark.full_path
+@pytest.mark.starts_process
+@pytest.mark.parametrize("goes", ["reader", "caller"])
+def test_a_command_on_another_host_ends_with_its_reader_or_its_caller(tmp_path: Path, goes: str) -> None:
+    (tmp_path / "ssh").write_text('#!/bin/sh\necho $$\nexec sleep 600\n')
+    (tmp_path / "ssh").chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k != "DRAIN_DIR"} | {"DRAIN_HOST": "pc", "XDG_STATE_HOME": str(tmp_path), "MACHINES_FILE": str(tmp_path / "none.json"), "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    with subprocess.Popen([DRAIN, "watch"], stdout=subprocess.PIPE, text=True, env=env) as watch:
+        try:
+            with open(os.pidfd_open(int(watch.stdout.readline()))) as ssh:
+                watch.stdout.close() if goes == "reader" else watch.terminate()
+                assert select.select([ssh], [], [], 20)[0], "the ssh goes on"
+        finally:
+            watch.terminate()
+
+
 def running(n: int):
     return lambda state: len(state["budgets"][BUDGET]["items"]) == n
 
@@ -763,6 +779,7 @@ IN_WORDS = [
     ("Videos first.", None, "Videos first.\n{said}"),
     ("Gemini down to a tenth\nby Friday evening. Videos first.", "gemini down to a tenth by friday evening.", "{said} Videos first."),
     ("Be quiet by night, gemini down to a tenth, videos first.", "gemini down to a tenth", "Be quiet by night, {said}, videos first."),
+    ("Take gemini down to a tenth for the videos.", "gemini down to a tenth", "{said} for the videos."),
     ("Take Gemini down to 40% each week, at 2.5 points an hour. Videos first.\nLeave Gemini alone.", None, "{said} Videos first."),
     ("Leave agy Claude alone.", None, "Leave agy Claude alone.\n{said}"),
 ]
@@ -775,7 +792,9 @@ def test_a_limit_set_in_words_stands_in_the_prompt_where_the_words_it_was_read_f
         own.says("set", BUDGET, "--until", "90", "--words", quote, "--who", "hypervisor")
     own.says("set", BUDGET, "--until", "97", "--by", "2100-01-08 18:00", "--in-words")
     said = "Take Gemini down to 3% by Fri 8 Jan 18:00."
-    whole = after.format(said=said if "{said}," not in after else "t" + said[1:].removesuffix("."))  # within a sentence it goes on as one
+    if any(on in after for on in ("{said},", "{said} for")):  # within a sentence it goes on as one
+        said = (said if after.startswith("{said}") else "t" + said[1:]).removesuffix(".")
+    whole = after.format(said=said)
     assert own.says("prompt") == whole.rstrip() + "\n"
     budget = json.loads(own.says("status", "--json"))["budgets"][BUDGET]
     assert (budget["until"], budget["from"], budget["words"] in whole) == (97, "words", True)
@@ -891,6 +910,26 @@ def test_what_was_done_in_a_period_says_what_it_cost_what_failed_and_what_was_ke
     assert "failed 3 times, set aside: videos title bad: no captions" in said and "failed 1 times: videos: no captions" in said
 
 
+def test_a_week_before_the_last_is_told_whole_and_by_when_it_was_used(own) -> None:
+    began = drain.time.time() // 3600 * 3600 - 15 * 86400
+    clock = [began]
+    own.monkeypatch.setattr(drain.time, "time", lambda: clock[0])
+    own.job("videos", VIDEOS)
+    read(10, resets_in=began + 5 * 86400 - clock[0])
+    for run, hours, used in (("a", 1, 13), ("b", 7, 18)):
+        clock[0] = began + hours * 3600
+        put("start", run=run, budget=BUDGET, job="videos", entry=None)
+        clock[0] += 600
+        put("end", run=run, outcome="done", item=run, title=run, error=None)
+        read(used, resets_in=began + 5 * 86400 - clock[0])
+    clock[0] = began + 15 * 86400
+    read(1, resets_in=WEEK)
+    day = lambda at: drain.datetime.fromtimestamp(at).isoformat()
+    found = json.loads(own.says("done", BUDGET, "--since", day(began - 1), "--before", day(began + 86400), "--json"))
+    assert ([i["title"] for i in found["items"]], [used for _, used in found["course"]]) == (["b", "a"], [10, 13, 18])
+    assert [(round((b["at"] - began) / 3600), b["job"]) for b in found["bins"] if b["job"]] == [(0, "videos"), (6, "videos")]
+
+
 def test_items_that_failed_before_they_said_their_id_are_told_apart_by_title(own) -> None:
     own.job("videos", VIDEOS)
     for run, title in (("a", "Kites"), ("b", "Maps"), ("c", "Kites")):
@@ -920,7 +959,7 @@ def test_a_new_week_counts_only_what_the_drain_used_of_it(own, before: float) ->
     put("end", run="a", outcome="done", item="a", title="a", error=None)
     read(2, resets_in=WEEK - 30)
     budget = json.loads(own.says("status", "--json"))["budgets"][BUDGET]
-    assert (budget["drained"], budget["own"], budget["course"][-1:]) == (2, 0, [[round(clock[0]), 2]][:len(budget["course"])])
+    assert (budget["drained"], budget["own"], budget["course"]) == (2, 0, [[round(clock[0]), 2]])
     assert "  2.0 of what is used is the drain's" in own.says("status")
 
 
@@ -1086,7 +1125,7 @@ class Stand:
 
         monkeypatch.setattr(drain.subprocess, "Popen", Process)
         monkeypatch.setattr(drain.selectors, "DefaultSelector", Selector)
-        monkeypatch.setattr(drain, "time", SimpleNamespace(time=lambda: self.now, strftime=time.strftime, localtime=time.localtime, monotonic=time.monotonic))
+        monkeypatch.setattr(drain, "time", SimpleNamespace(time=lambda: self.now, strftime=time.strftime, localtime=time.localtime, monotonic=lambda: self.now))
         monkeypatch.setattr(drain, "GRACE", 0)
         monkeypatch.setattr(os, "pidfd_open", self.pidfd)
         monkeypatch.setattr(os, "killpg", lambda pid, sig: self.die(pid) if pid in self.runners else
@@ -1281,11 +1320,11 @@ def test_how_an_item_ended_is_in_the_log(desktop: Desktop, answer: object, outco
     desktop.stand.run(lambda: bool(desktop.log("end")))
     end = desktop.log("end")[0]
     assert (end["outcome"], end["error"]) == (outcome, error)
-    assert answer is not None or any(3_590_000 < w <= 3_600_000 for w in waits if w), "an hour, in poll's milliseconds"
+    assert answer is not None or 3_600_000 in waits, "an hour, in poll's milliseconds"
 
 
 def test_what_runs_is_named_once_it_has_said_its_title_and_by_its_job_until_then(desktop: Desktop) -> None:
-    own, seen, poll = desktop.own, [], select.poll
+    own, seen, waits, poll = desktop.own, [], [], select.poll
     says = iter(['reading the page\n[1]\n{"title": 7}\n{"title": "Kites of', ' the 1920s"}\n', '{"title": "Maps"}\n'])
 
     class Poll:
@@ -1298,6 +1337,8 @@ def test_what_runs_is_named_once_it_has_said_its_title_and_by_its_job_until_then
         def poll(self, within: float | None) -> list:
             if (ready := self.real.poll(0)) or not within:
                 return ready
+            waits.append(within)
+            desktop.stand.now += 60
             [item] = json.loads(own.says("status", "--json"))["budgets"][BUDGET]["items"]
             [line] = [line for line in own.says("status").splitlines() if " since " in line]
             seen.append((item["title"], line.split(" since ")[0].strip()))
@@ -1313,6 +1354,7 @@ def test_what_runs_is_named_once_it_has_said_its_title_and_by_its_job_until_then
     desktop.stand.run(lambda: bool(desktop.log("end")))
     unnamed, named = (None, "stand-in"), ("Kites of the 1920s", "stand-in Kites of the 1920s")
     assert seen[:3] == [unnamed, unnamed, named]
+    assert waits[:3] == [3_600_000, 3_540_000, 3_480_000], "what it says gives it no more time"
     [failed] = json.loads(own.says("done", BUDGET, "--json"))["failed"]
     assert failed["error"] == "still running after 60 minutes"
 
@@ -1871,7 +1913,7 @@ def test_on_another_host_than_the_drains_a_command_becomes_the_same_one_there(ow
     own.monkeypatch.setattr(drain, "LOCALTIME", own.home / "localtime")
     own.monkeypatch.setattr(drain.Path, "home", lambda: DRAIN.parents[1])
     went = []
-    own.monkeypatch.setattr(drain.subprocess, "call", lambda words: went.append(words) or 5)
+    own.monkeypatch.setattr(drain, "relayed", lambda words: went.append(words) or 5)
     with pytest.raises(SystemExit) as ended:
         own.says("prompt", "it's $HOME; first")
     *_, host, order = went[0]
@@ -1919,7 +1961,7 @@ def test_a_command_refused_under_a_lead_that_is_over_goes_to_the_machine_that_le
         return drain.leading.REFUSED
 
     moves = iter([("laptop", 3), (os.uname().nodename, 4)])
-    own.monkeypatch.setattr(drain.subprocess, "call", call)
+    own.monkeypatch.setattr(drain, "relayed", call)
     own.monkeypatch.setattr(drain.leading, "ask_around", lambda *_: leads(own, *next(moves)))
     assert own.says("prompt") == "none\n", "that one is this machine"
     assert went == [["2", "laptop", "pc"], ["3", "laptop", "pc"]]
@@ -1932,7 +1974,7 @@ def test_a_command_broken_off_on_another_host_ends_quietly(own) -> None:
     def interrupted(words: list[str]) -> int:
         raise KeyboardInterrupt
 
-    own.monkeypatch.setattr(drain.subprocess, "call", interrupted)
+    own.monkeypatch.setattr(drain, "relayed", interrupted)
     with pytest.raises(SystemExit) as ended:
         own.says("watch")
     assert ended.value.code == 130
